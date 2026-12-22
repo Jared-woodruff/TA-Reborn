@@ -646,6 +646,7 @@ impl LauncherApp {
     fn map_actions(&mut self, ui: &mut Ui, entry: &Entry, idle: bool) {
         const GAP: f32 = 8.0;
         const TALL: f32 = 34.0;
+        let options = self.maps.take_quick_battle();
         let mounted = entry.active && !entry.shadowed;
         let why = self.map_blocked(entry, idle);
         let fix = self.map_fix(entry);
@@ -672,11 +673,11 @@ impl LauncherApp {
                 };
                 if paired {
                     ui.horizontal(|ui| {
-                        self.quick_battle_button(ui, entry, why, idle, width - GAP - setup_width, TALL);
+                        self.quick_battle_button(ui, entry, why, idle, vec2(width - GAP - setup_width, TALL), options);
                         setup(self, ui, setup_width);
                     });
                 } else {
-                    self.quick_battle_button(ui, entry, why, idle, width, TALL);
+                    self.quick_battle_button(ui, entry, why, idle, vec2(width, TALL), options);
                     setup(self, ui, width);
                 }
             }
@@ -725,18 +726,23 @@ impl LauncherApp {
     }
 
     /// QUICK BATTLE and its ▾ (the opponents, their difficulty and bonus, SURPRISE ME), side by
-    /// side, `width` wide together and `height` tall.
-    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, idle: bool, width: f32, height: f32) {
+    /// side, `size` across together; its `options` opened now, where they were asked for with the
+    /// map (the Play page's map of the day).
+    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, idle: bool, size: egui::Vec2, options: bool) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            let play = ui.add_enabled(why.is_none(), ActionButton::primary("QUICK BATTLE").size((width - 2.0 - MORE).max(110.0), height));
+            let play = ui.add_enabled(why.is_none(), ActionButton::primary("QUICK BATTLE").size((size.x - 2.0 - MORE).max(110.0), size.y));
             let play = match why { Some(why) => play.disabled_tip(why), None => play.hover_tip(self.quick_battle_tip(entry.players)) };
             if play.clicked() { self.push(Action::Maps(maps::Action::Play(entry.key.clone()))); }
             // (Held back with QUICK BATTLE: its options are that battle's.)
             let more = widgets::glyph_button(ui, widgets::Glyph::Down, vec2(MORE, play.rect.height()), widgets::Tone::Primary, why.is_none());
             ui.ctx().accesskit_node_builder(more.id, |node| node.set_label(t("Quick battle options")));
             let more = match why { Some(why) => more.disabled_tip(why), None => more.hover_tip(t("Opponents, difficulty and bonus, and SURPRISE ME")) };
-            if std::mem::take(&mut self.maps.open_quick_battle) { egui::Popup::open_id(ui.ctx(), quick_battle_menu_id()); }
+            if options && why.is_none() {
+                egui::Popup::open_id(ui.ctx(), quick_battle_menu_id());
+                // (With the keys or a pad, Enter or A then fights it.)
+                if crate::pad::keys_in_use(ui.ctx()) { play.request_focus(); }
+            }
             egui::Popup::menu(&more).id(quick_battle_menu_id()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::emath::RectAlign::BOTTOM_END)
                 .width(300.0_f32.min(ui.ctx().content_rect().width() - 24.0))
                 .show(|ui| self.quick_battle_options(ui, entry.players, idle));

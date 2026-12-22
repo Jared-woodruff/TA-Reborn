@@ -21,6 +21,8 @@ mod credits_play;
 mod clip_play;
 mod spy;
 mod memory_guard;
+mod pause;
+mod career;
 
 use crate::Args;
 use crate::audio::GameAudio;
@@ -113,6 +115,10 @@ impl App {
         if let Some(lobby) = state.menu.lobby.as_mut() {
             lobby.goodbye(wait);
         }
+        // (The one of a battle still loading is with the transition to it.)
+        if let Some(session) = self.active_load.as_mut().and_then(|load| load.transition.as_mut()).and_then(Transition::session) {
+            session.goodbye(wait);
+        }
     }
 }
 
@@ -146,9 +152,11 @@ struct Egui {
 }
 
 impl Egui {
-    /// The window's input for the next pass, on the clock that carries on.
+    /// The window's input for the next pass, on the clock that carries on, the pointer where it is
+    /// in the window after a change of the interface's scale too.
     fn take_input(&mut self, window: &Window) -> egui::RawInput {
         let mut raw = self.state.take_egui_input(window);
+        ta_ui::zoom::keep_pointer(&self.ctx, &mut raw);
         if let Some(time) = raw.time.as_mut() {
             *time += self.clock;
         }
@@ -218,6 +226,9 @@ struct State {
     match_xp: u64,
     /// Notices of achievements earned and promotions, shown at the top right one at a time.
     achievement_toasts: ta_ui::profiles::CareerNotices,
+    /// The highlights asked for (their moments, the battle's copies along the way, its replay),
+    /// while that replay loads.
+    reel_next: Option<(Vec<crate::highlights::Moment>, Vec<crate::highlights::Snapshot>, Arc<crate::replay::Record>)>,
     /// The career's XP of every kind when this battle began (with a profile), and the
     /// achievements earned in it and their XP: its record on the result's page.
     battle_start_xp: Option<u64>,
@@ -226,10 +237,14 @@ struct State {
     /// Achievements earned this moment, waiting for their picture (the battle, without the
     /// interface) at the next frame drawn.
     unlock_picture: Option<Vec<String>>,
-    /// The tick the next look ahead for achievements earned between checkpoints is due, and
-    /// those a look ahead has already saved early for (never twice for one).
+    /// The tick the next look ahead for achievements earned between checkpoints is due, those
+    /// a look ahead has already saved early for (never twice for one), and whether one is still
+    /// to be (the worker was writing).
     unlock_look_tick: u64,
     unlock_looked: std::collections::BTreeSet<&'static str>,
+    unlock_due: bool,
+    /// Writes the career while the battle goes on (`app/career.rs`).
+    career_writer: career::Writer,
     window: Arc<Window>,
     /// Whether the loading presenter has exposed the initialized native window.
     window_shown: bool,
@@ -387,8 +402,9 @@ struct State {
     /// The pad's d-pad moved the keyboard focus since its pointer or the mouse last moved: its A
     /// works what has the focus, not what is under the pointer.
     pad_focus: bool,
-    /// Scrolls the control the pad's d-pad moved the focus to into view.
+    /// Scrolls the control the pad's d-pad moved the focus to into view; the direction held on it.
     pad_follow: ta_ui::pad::FocusFollow,
+    pad_held: ta_ui::pad::Held,
     /// A script's pad buttons for the next reading of the pads (`TA_UI_PAD`), and whether it
     /// has pressed any (a pad in use, as far as the menus are told).
     demo_pad: Vec<crate::gamepad::Nav>,
@@ -514,6 +530,23 @@ impl Transition {
 
     fn leave_network_for_menu(&self, connection: &mut Option<ta_net::Session>) {
         if self.prepares_menu_backdrop() && let Some(mut session) = connection.take() {
+            session.leave();
+        }
+    }
+
+    /// The session a multiplayer battle starts with: the transition's until the battle has it.
+    fn session(&mut self) -> Option<&mut ta_net::Session> {
+        match self {
+            Self::StartNet(_, session) => Some(session),
+            _ => None,
+        }
+    }
+
+    /// The battle this was to start is not coming, its load having failed: the other players are
+    /// told that we left (they took it for a connection that failed, and were offered a way back
+    /// into a battle that was gone).
+    fn give_up(&mut self) {
+        if let Some(session) = self.session() {
             session.leave();
         }
     }
@@ -1233,6 +1266,10 @@ impl App {
         let mut load = self.active_load.take().expect("completed load");
         let adapter = load.host.take_accessibility();
         let loaded = load.ready.take().expect("loaded resources")?;
+        if matches!(loaded, Loaded::BattleFailed(..)) {
+            if let Some(t) = load.transition.as_mut() { t.give_up(); }
+            if let Some(state) = self.state.as_mut() { state.reel_next = None; }
+        }
         // (Not over a capture's first frames, which start as they always have; nor between a
         // benchmark's scenes.)
         let curtain = !(matches!(loaded, Loaded::Startup(_)) && self.args.screenshot.is_some()) && self.args.benchmark.is_none() && !matches!(loaded, Loaded::BenchmarkPass(_));
@@ -1351,13 +1388,21 @@ impl App {
             return Ok(());
         }
         if let Some(t) = state.pending.take() {
-            let t = if matches!(t, Transition::ToMenu) && state.test_editor.is_some() { Transition::ResumeEditor } else { t };
+            let mut t = if matches!(t, Transition::ToMenu) && state.test_editor.is_some() { Transition::ResumeEditor } else { t };
+            // (The highlights are a replay, loaded as any other: `State::take_highlights`.)
+            if matches!(t, Transition::Highlights) {
+                match state.take_highlights() {
+                    Some(record) => t = Transition::Play(record),
+                    None => return state.frame(event_loop),
+                }
+            }
             let validation = match &t {
                 Transition::Play(record) => state.assets.validate_record(record),
                 Transition::Rewind(record, _) => state.assets.validate_record(record),
                 _ => Ok(false),
             };
             if let Err(error) = validation {
+                state.reel_next = None;
                 state.menu.record_error = Some(format!("{error:#}"));
                 state.game.paused = true;
                 state.screen = Screen::Menu;
@@ -1384,6 +1429,8 @@ impl App {
                 // menu with the reason, as for a record that cannot be played.)
                 hold_ballast(&state.renderer.gpu.device, &state.renderer.gpu.queue, true, false);
                 if !ta_render::can_allocate(&state.renderer.gpu.device) {
+                    t.give_up();
+                    state.reel_next = None;
                     if matches!(t, Transition::RestoreMenuBackdrop) {
                         // (The menu's own world, in place of a battlefield that ran short: again in a
                         // moment, the menu drawn meanwhile.)
@@ -1567,7 +1614,9 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
         }
         // A capture (`--screenshot`) plays only what its script gives it: the mouse and keys of
         // whoever is at the computer while it runs would turn a ride's view, hover units and
-        // buttons, and press keys in the picture. (Scripted clicks and keys come another way.)
+        // buttons, and press keys in the picture. (Scripted clicks and keys come another way.) Nor
+        // does it lose the focus: another window opened meanwhile let go of the script's held buttons
+        // and keys, a slider halfway along its rail.
         if self.args.screenshot.is_some()
             && matches!(
                 event,
@@ -1580,6 +1629,7 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                     | WindowEvent::KeyboardInput { .. }
                     | WindowEvent::ModifiersChanged(_)
                     | WindowEvent::Touch(_)
+                    | WindowEvent::Focused(_)
             )
         {
             return;
@@ -1640,7 +1690,9 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
         // A focused non-text widget must not swallow the history shortcut. The
         // Playing update still checks its modifiers and whether history may open.
         let history_key = state.screen == Screen::Playing && !state.egui.ctx.text_edit_focused() && is_on("event_history");
-        let game_key = keyboard_pointer_key || history_key;
+        // (Nor the Escape that puts away the panel it is in: `close_top_panel`.)
+        let panel_key = key == Some(KeyCode::Escape) && state.panel_open() && !state.egui.ctx.text_edit_focused();
+        let game_key = keyboard_pointer_key || history_key || panel_key;
         if !response.consumed || (tab && !wants_keyboard && state.screen == Screen::Playing) || game_key {
             state.input.on_event(&event, wants_pointer, wants_keyboard && !game_key);
         } else if let WindowEvent::MouseInput { .. } | WindowEvent::KeyboardInput { .. }
@@ -1662,14 +1714,11 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
                     state.window.request_redraw();
                     return;
                 }
-                // (A multiplayer battle is asked about only by its host, whose leaving ends it for
-                // everyone: a player's goes on without them.)
-                let networked = state.game.net.is_some() && !state.game.hosting_others();
-                if lifecycle::confirm_window_close(state.screen, networked, state.game.leaving_asks(), &mut state.game.leave_asked) {
-                    state.in_game_menu = true;
+                if state.closing_asks() {
                     state.window.request_redraw();
                     return;
                 }
+                state.close_options();
                 // (A unit driven from its eyes is let go, and the word sent before the window goes:
                 // in a battle over the network it went on with its last input in the others' games
                 // until the battle let it go.)
@@ -2226,7 +2275,7 @@ impl State {
                 step(&mut steps, vec![DemoAction::Key(KeyCode::KeyN)], "N: a unit of ours off the screen");
                 step(&mut steps, vec![DemoAction::Key(KeyCode::KeyN)], "N again (the rest are on the screen now)");
                 step(&mut steps, vec![DemoAction::SelectCommander, DemoAction::AppKey(KeyCode::F1)], "F1 on the Commander");
-                step(&mut steps, vec![DemoAction::Key(KeyCode::Escape)], "Escape closes it, the Commander stays selected");
+                step(&mut steps, vec![DemoAction::AppKey(KeyCode::Escape)], "Escape closes it, the Commander stays selected");
                 step(&mut steps, vec![DemoAction::Say("hello", false), DemoAction::Key(KeyCode::Delete)], "Delete: the chat cleared");
                 step(&mut steps, vec![DemoAction::Deselect, DemoAction::AppKey(KeyCode::F2)], "F2: the menu");
                 step(&mut steps, vec![DemoAction::AppKey(KeyCode::F2)], "F2 again: closed");
@@ -2636,6 +2685,7 @@ impl State {
         let earlier = profile.as_ref().filter(|_| crate::profile_progress::ordinary_run(args))
             .and_then(|p| ta_config::profiles::ProfileStore::open(ta_config::config_dir()).ok()?.refresh_achievements(&p.id).ok()).unwrap_or_default();
         let career = profile.as_ref().and_then(|p| ta_config::profiles::ProfileStore::open(ta_config::config_dir()).ok()?.career(&p.id).ok()).unwrap_or_default();
+        let battle_start_xp = profile.as_ref().filter(|_| screen == Screen::Playing).map(|_| career.total_xp());
         ta_ui::badges::preload();
         if let Some(profile) = &profile { menu.use_profile(&assets, profile); } else { menu.restore_skirmish(&assets); }
         // (The command line's map over the one kept from last time, and its computer player in
@@ -2656,12 +2706,17 @@ impl State {
             profile_network: setup_required.then(|| (args.host, args.join.clone())),
             match_xp: 0,
             achievement_toasts: Default::default(),
-            battle_start_xp: None,
+            reel_next: None,
+            // (A battle the command line starts, the launcher's QUICK BATTLE say, is loaded by now:
+            // the others start through `Transition::StartGame`.)
+            battle_start_xp,
             battle_achievements: Vec::new(),
             battle_achievement_xp: 0,
             unlock_picture: None,
             unlock_look_tick: 0,
             unlock_looked: Default::default(),
+            unlock_due: false,
+            career_writer: career::Writer::new(ta_config::config_dir()),
             window,
             window_shown: true,
             renderer: RenderSlot(Some(renderer)),
@@ -2761,6 +2816,7 @@ impl State {
             pad: Default::default(),
             pad_focus: false,
             pad_follow: Default::default(),
+            pad_held: Default::default(),
             demo_pad: Vec::new(),
             demo_pad_used: false,
             keyboard_pointer: Default::default(),
@@ -3007,7 +3063,8 @@ impl State {
             // any of: `-lens` or `-tilt` (a depth of field), `-hidden` (no panel), `-take` (a
             // photo a frame before the capture, to `TA_PICTURES`).
             Some(o) if o == "photo" || o.starts_with("photo-") => {
-                state.photo_capture = Some((o.to_string(), args.frames.saturating_sub(8)));
+                // (Early enough for its panel to have faded in.)
+                state.photo_capture = Some((o.to_string(), args.frames.saturating_sub(40)));
                 if o.split('-').any(|w| w == "take") {
                     state.photo_take_frame = Some(args.frames.saturating_sub(1));
                 }
@@ -3143,8 +3200,8 @@ impl State {
         };
         match t {
             Transition::StartGame(setup) | Transition::StartNet(setup, _) => Some(map(setup)),
+            Transition::Play(_) if self.reel_next.is_some() => Some(ta_ui::i18n::t("Highlights").to_string()),
             Transition::Play(record) => Some(record.title.clone()),
-            Transition::Highlights => Some(ta_ui::i18n::t("Highlights").to_string()),
             Transition::StartTutorial(n) => Some(ta_ui::i18n::tf("Tutorial · lesson {n}", &[("n", &(n + 1))])),
             Transition::Benchmark(n) => self.benchmark.as_ref().and_then(|b| b.scene(*n).map.clone()),
             _ => None,
@@ -3180,42 +3237,10 @@ impl State {
                     b.loaded();
                 }
             }
-            Transition::Highlights => {
-                if !self.game.highlights_available() {
-                    self.game.message(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED));
-                    return Ok(());
-                }
-                let tally = std::mem::take(&mut self.game.tally);
-                let moments = tally.moments();
-                log::info!("highlights: {}", tally.summary());
-                if moments.is_empty() {
-                    self.game.tally = tally;
-                    self.game.message(ta_ui::i18n::t("Nothing to show yet"));
-                    return Ok(());
-                }
-                log::info!("highlights: {}", moments.iter().map(|m| format!("{:?} {}-{} at {:.0},{:.0} ({} units)", m.kind, m.start, m.end, m.focus.x, m.focus.z, m.units)).collect::<Vec<_>>().join("; "));
-                let g = &self.game;
-                let record = match g.playback.as_ref().and_then(|p| p.source.clone()) {
-                    Some(r) => r,
-                    None => {
-                        let Some(ticks) = g.record.snapshot() else {
-                            self.game.tally = tally;
-                            self.game.message(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED));
-                            return Ok(());
-                        };
-                        Arc::new(crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, record_title(g, &self.assets)).with_profile(g))
-                    }
-                };
-                if let Some(net) = self.game.net.as_mut() {
-                    net.leave();
-                }
-                self.apply_transition(Transition::Play((*record).clone()), event_loop)?;
-                self.game.tally.enabled = false;
-                self.tip = None;
-                self.game.messages.clear();
-                self.reel = Some(crate::highlights::Reel::new(moments, tally.snapshots, record));
-            }
+            // (`App::draw` has made a replay's start of it: `take_highlights`.)
+            Transition::Highlights => {}
             Transition::Quit => {
+                self.close_options();
                 self.archive_replay();
                 event_loop.exit();
             }
@@ -3233,8 +3258,12 @@ impl State {
                 }
                 if !resume {
                     self.game.spectator = true;
+                    // (At its own pace: the options' GAME SPEED is for battles played.)
+                    self.game.speed = 1.0;
                     self.game.selection.clear();
                     self.game.view_as = None;
+                    // (Watched, a Conquest battle's nothing to its conquest, whatever the battle itself was.)
+                    self.game.conquest_standing = Default::default();
                     self.game.replay_approximate = approximate;
                     log::info!("replay compatibility: {}", if approximate { "approximate; current engine/data" } else { "matching engine/data" });
                 }
@@ -3245,11 +3274,22 @@ impl State {
                 if resume && let Some((id, disqualified)) = &record.profile_match {
                     self.game.profile_progress.resume(id.clone(), *disqualified);
                 }
+                // (A Conquest battle's save may be older than its conquest: decided there since, or
+                // the conquest given up. Said now, not after an hour of it.)
+                if resume && let Some(start) = &record.setup.conquest {
+                    match crate::conquest::Conquest::load_at(&crate::conquest::Conquest::path()) {
+                        Ok(saved) => self.game.conquest_standing = crate::conquest::Standing::of(start, saved.as_ref()),
+                        Err(e) => log::warn!("could not read the conquest of a saved battle: {e}"),
+                    }
+                }
                 let (end_tick, ticks) = (record.end_tick, record.ticks.iter().cloned().collect());
                 // (A saved game's next autosave at the next five minutes of battle past where it was
-                // saved: not on its first frame live, over the rolling file another battle wrote.)
+                // saved: not on its first frame live, over the rolling file another battle wrote. And
+                // it is saved, as far as it goes: leaving it at once loses nothing.)
                 if resume {
                     self.autosave.saved(end_tick);
+                    self.game.saved_at = Some(end_tick);
+                    if let Some(chatter) = self.game.chatter.as_mut() { chatter.taken_up(); }
                 }
                 // (A saved game's constructors on duty, put back once it has caught up.)
                 let duties = if resume { record.duties.clone() } else { Vec::new() };
@@ -3270,6 +3310,12 @@ impl State {
                 if !resume {
                     self.film_capture = crate::film::FilmSettings::from_env();
                     self.clip_capture = std::env::var("TA_CLIP").ok().and_then(|v| crate::clips::ClipSpec::parse(&v));
+                }
+                // (A battle's highlights: this is its replay, flown through from moment to moment.)
+                if let Some((moments, snapshots, record)) = self.reel_next.take() {
+                    self.game.tally.enabled = false;
+                    self.game.messages.clear();
+                    self.reel = Some(crate::highlights::Reel::new(moments, snapshots, record));
                 }
             }
             Transition::Rewind(record, tick) => {
@@ -3316,10 +3362,10 @@ impl State {
                 self.tutorial = None;
                 editor.resume(&self.assets, &mut self.renderer);
                 self.audio.reset_scene();
+                self.close_options();
                 self.editor = Some(editor);
                 self.screen = Screen::Editor;
                 self.in_game_menu = false;
-                self.options_open = false;
                 self.fog_key = None;
                 self.audio.set_mood(ta_audio::Mood::Briefing);
             }
@@ -3328,10 +3374,11 @@ impl State {
                     // (Not the menu film's lens: see `battle_camera`; the editor frames the map.)
                     self.camera = Camera::new(self.camera.viewport);
                     self.audio.reset_scene();
+                    self.close_options();
                     self.editor = Some(editor);
                     self.screen = Screen::Editor;
+                    self.backdrop_retry = None;
                     self.in_game_menu = false;
-                    self.options_open = false;
                     self.fog_key = None;
                     self.audio.set_mood(ta_audio::Mood::Briefing);
                 }
@@ -3392,8 +3439,9 @@ impl State {
                 }
             }
             Transition::ToConquest => {
-                // (After a battle of the conquest: its report opens once the result is in.)
-                let battle = self.game.setup.conquest.as_ref().map(|cs| cs.battle);
+                // (After a battle of the conquest: its report opens once the result is in. None comes
+                // of one decided before: the last there is would be another battle's.)
+                let battle = self.game.setup.conquest.as_ref().filter(|_| self.game.conquest_standing == crate::conquest::Standing::Awaited).map(|cs| cs.battle);
                 self.apply_transition(Transition::ToMenu, event_loop)?;
                 self.menu.open_conquest();
                 if let Some(battle) = battle {
@@ -3419,11 +3467,14 @@ impl State {
             Transition::StartGame(setup) => {
                 // (The battle it replaces, if it is to be kept and was not, whatever the screen.)
                 self.archive_replay();
+                // (The menu's world has no more need to be tried again.)
+                self.backdrop_retry = None;
                 self.autosave = Default::default();
                 self.match_xp = 0;
                 self.unlock_picture = None;
                 self.unlock_look_tick = 0;
                 self.unlock_looked.clear();
+                self.unlock_due = false;
                 self.battle_start_xp = self.profile.as_ref().map(|_| self.career.total_xp());
                 self.battle_achievements.clear();
                 self.battle_achievement_xp = 0;
@@ -3446,11 +3497,15 @@ impl State {
                     crate::tips::pick(self.tips_shown, &self.settings.gameplay, &self.settings.keys)
                 });
                 self.coach = coach_for(&self.settings, &self.career, &setup, self.script.is_empty());
+                // (The same Conquest battle over again, RESTART: it counts for what it did.)
+                let battle_of = |setup: &GameSetup| setup.conquest.as_ref().map(|c| (c.seed, c.battle));
+                let standing = if battle_of(&setup) == battle_of(&self.game.setup) { self.game.conquest_standing } else { Default::default() };
                 self.game = match self.loaded_game.take() {
                     Some(game) => game,
                     None => Game::new(&self.assets, &mut self.renderer, &setup)?,
                 };
                 self.game.show_ranges = self.show_ranges;
+                self.game.conquest_standing = standing;
                 // Nothing of the battle before in this one: the minimap's picture (a map of the
                 // same name, size and tiles was taken for it, the map editor's after an edit), the
                 // transmissions, the camera's bookmarks (a replay started over keeps its own).
@@ -3695,6 +3750,9 @@ impl State {
     /// rest, as far as it leaves them 800 x 480 points (at 2.0 in a 1280 x 720 window, Options
     /// had room for its search and little else, and START CONQUEST covered the sides). The
     /// battlefield and remaining menus still need 1024 x 600 points and keep their fit limit.
+    /// In a tall window the menus are drawn larger, in proportion (`menu::menus_scale`), and a
+    /// battle's result with them, which takes the screen as a page of theirs does, the battle's own
+    /// interface gone; not the options, where INTERFACE SCALE shows what it makes of that.
     fn ui_zoom(&self) -> f32 {
         let size = self.window.inner_size();
         // (The companion screen's page over the battle: laid out as a companion screen of the
@@ -3702,8 +3760,19 @@ impl State {
         if self.screen == Screen::Playing && self.companion_overlay_open() {
             return crate::hud::companion_zoom(size.width as f32, size.height as f32, self.window.scale_factor() as f32);
         }
-        let reflowing = self.options_open || self.screen == Screen::Menu && self.menu.page == crate::menu::Page::Conquest;
-        ui_zoom_for(self.settings.gameplay.ui_scale, (size.width, size.height), self.window.scale_factor() as f32, reflowing)
+        let result = self.game.outcome.is_some() && !self.game.history_open && self.photo.is_none() && self.perspective.is_none() && self.reel.is_none();
+        if (self.screen == Screen::Menu || self.screen == Screen::Playing && result) && !self.options_open {
+            return self.menus_zoom();
+        }
+        ui_zoom_for(self.settings.gameplay.ui_scale, (size.width, size.height), self.window.scale_factor() as f32, self.options_open)
+    }
+
+    /// The menus' scale in this window ([`State::ui_zoom`]).
+    fn menus_zoom(&self) -> f32 {
+        let (size, display) = (self.window.inner_size(), self.window.scale_factor() as f32);
+        let points = egui::vec2(size.width as f32, size.height as f32) / display.max(0.5);
+        let scale = crate::menu::menus_scale(points, self.settings.gameplay.ui_scale);
+        ui_zoom_for(scale, (size.width, size.height), display, self.screen == Screen::Menu && self.menu.page == crate::menu::Page::Conquest)
     }
 
     /// In battle, Tab is the game's (held, the players panel): egui would otherwise move the
@@ -3760,6 +3829,56 @@ impl State {
         }
     }
 
+    /// Something is over the battle (the jukebox over the menus too) that is no dialog, and that
+    /// Escape puts away: the jukebox, a unit's page (F1), CHEATS, SHARE, the companion's page.
+    fn panel_open(&self) -> bool {
+        self.jukebox.open || self.game.unit_info.is_some() || self.game.cheat_panel || self.game.share_panel || self.companion_overlay_open()
+    }
+
+    /// Escape was struck this frame, or a gamepad's B or Start, which are its Escape.
+    fn back_struck(&self) -> bool {
+        use crate::gamepad::Nav;
+        self.input.pressed(KeyCode::Escape) || self.pad.nav.iter().any(|n| matches!(n, Nav::Back | Nav::Menu))
+    }
+
+    /// That Escape has done what it was struck for: neither the battle nor (its copy dropped as the
+    /// frame's input is gathered) the interface hears of it.
+    fn claim_back(&mut self) {
+        use crate::gamepad::Nav;
+        self.input.claim_keys(&[KeyCode::Escape]);
+        self.pad.nav.retain(|n| !matches!(n, Nav::Back | Nav::Menu));
+    }
+
+    /// Escape (a gamepad's B or Start) puts away the panel on top, of the jukebox, a unit's page (F1),
+    /// CHEATS and SHARE, and does nothing else that frame: true when it did. They are no dialogs, which
+    /// take the key by themselves, and while one is up the battle's own keys wait
+    /// (`battle_overlay_open`), so that Escape did nothing over a battle; over the menus it went past
+    /// the jukebox to the page behind. Not while words are typed or a drop-down is open (it leaves
+    /// those first), nor while the options wait for an action's new key.
+    fn close_top_panel(&mut self) -> bool {
+        use lifecycle::OpenPanel;
+        let ctx = &self.egui.ctx;
+        if !self.back_struck() || ctx.text_edit_focused() || self.game.chat_input.is_some() || egui::Popup::is_any_open(ctx) || self.options_open && self.settings_view.capturing() {
+            return false;
+        }
+        let top = lifecycle::top_panel(ctx, |panel| match panel {
+            OpenPanel::Jukebox => self.jukebox.open,
+            OpenPanel::UnitInfo => self.game.unit_info.is_some(),
+            // (A cheat's tool at work on the map goes first, as a building about to be placed does.)
+            OpenPanel::Cheats => self.game.cheat_panel && self.game.spawn_tool.is_none(),
+            OpenPanel::Share => self.game.share_panel,
+        });
+        match top {
+            Some(OpenPanel::Jukebox) => self.jukebox.open = false,
+            Some(OpenPanel::UnitInfo) => self.game.unit_info = None,
+            Some(OpenPanel::Cheats) => self.game.cheat_panel = false,
+            Some(OpenPanel::Share) => self.game.share_panel = false,
+            None => return false,
+        }
+        self.claim_back();
+        true
+    }
+
     /// A dialog over the battle that the battle steps back behind, graded down and softly out
     /// of focus, so the dialog reads over it: the pause menu, the statistics, the controls, the
     /// event history, a unit's page, sharing. Not the options (their effects are judged on the
@@ -3792,6 +3911,8 @@ impl State {
             || self.hud.export_dialog_open()
             // (The companion's page over the battle: it takes the pointer, Escape puts it away.)
             || self.companion_overlay_open()
+            // (LOADING SAVED GAME, FAST-FORWARDING: a gamepad's B gives them up as Escape does.)
+            || self.game.catch_up_progress().is_some()
     }
 
     /// The companion screen's page is shown over the battle (one display: `companion::Overlay`).
@@ -3827,7 +3948,7 @@ impl State {
                 DemoAction::UiButton(x, y, pressed) => {
                     self.demo_ui.push(egui::Event::PointerButton { pos: egui::pos2(x / ppp, y / ppp), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() });
                 }
-                // (The game had it at the start of the frame: `run_demo`.)
+                // (The game had it as the frame began: `script_mouse`.)
                 DemoAction::UiMouse(x, y, button) => {
                     let pos = egui::pos2(x / ppp, y / ppp);
                     self.demo_ui.push(egui::Event::PointerMoved(pos));
@@ -3857,6 +3978,7 @@ impl State {
     /// `ui_script`.)
     fn script_keys(&mut self) {
         let typing = self.egui.ctx.egui_wants_keyboard_input();
+        let panel = self.panel_open() && !self.egui.ctx.text_edit_focused();
         for (_, action) in self.script.iter().filter(|(f, _)| *f == self.frames) {
             if let DemoAction::UiKey(chord, pressed) = *action
                 && let Some(binding) = crate::keys::Binding::of(chord)
@@ -3865,9 +3987,45 @@ impl State {
                 self.input.script_modifiers(if pressed { binding.modifiers() } else { Default::default() });
                 if !pressed {
                     self.input.release(key);
-                } else if !typing {
+                } else if !typing || panel && key == KeyCode::Escape {
                     self.input.press(key);
                 }
+            }
+        }
+    }
+
+    /// The script's mouse due this frame (`TA_UI_MOUSE`) for the game and the map editor, as the
+    /// window's events come to them before a frame: a press or the wheel over the interface is the
+    /// interface's (its half: `ui_script`).
+    fn script_mouse(&mut self) {
+        use winit::event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase};
+        let device_id = DeviceId::dummy();
+        let over_ui = self.egui.ctx.egui_wants_pointer_input() || self.egui.ctx.is_pointer_over_egui();
+        for (_, action) in self.script.iter().filter(|(f, _)| *f == self.frames) {
+            let (DemoAction::UiMouse(x, y, _) | DemoAction::UiWheel(x, y, _)) = *action else { continue };
+            let position = winit::dpi::PhysicalPosition::new(x as f64, y as f64);
+            self.input.on_event(&WindowEvent::CursorMoved { device_id, position }, false, false);
+            match *action {
+                DemoAction::UiMouse(_, _, Some((chord, pressed))) => {
+                    let modifiers = crate::keys::Binding::of(chord).map(|b| b.modifiers()).unwrap_or_default();
+                    let button = match chord.key {
+                        "MouseLeft" => MouseButton::Left,
+                        "MouseRight" => MouseButton::Right,
+                        "MouseMiddle" => MouseButton::Middle,
+                        "Mouse4" => MouseButton::Back,
+                        _ => MouseButton::Forward,
+                    };
+                    let state = if pressed { ElementState::Pressed } else { ElementState::Released };
+                    self.input.script_modifiers(modifiers);
+                    self.input.on_event(&WindowEvent::MouseInput { device_id, state, button }, over_ui, false);
+                    if !pressed {
+                        self.input.script_modifiers(Default::default());
+                    }
+                }
+                DemoAction::UiWheel(_, _, lines) => {
+                    self.input.on_event(&WindowEvent::MouseWheel { device_id, delta: MouseScrollDelta::LineDelta(0.0, lines), phase: TouchPhase::Moved }, over_ui, false);
+                }
+                _ => {}
             }
         }
     }
@@ -4276,39 +4434,8 @@ impl State {
                     }
                 }
                 DemoAction::Key(k) => self.input.press(k),
-                // The game's half (the interface's: `ui_script`): a press over the interface
-                // is the interface's, as the window's events reach the game.
-                DemoAction::UiMouse(x, y, button) => {
-                    use winit::event::{DeviceId, ElementState, MouseButton};
-                    let over_ui = self.egui.ctx.egui_wants_pointer_input() || self.egui.ctx.is_pointer_over_egui();
-                    let position = winit::dpi::PhysicalPosition::new(x as f64, y as f64);
-                    self.input.on_event(&WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position }, false, false);
-                    if let Some((chord, pressed)) = button {
-                        let modifiers = crate::keys::Binding::of(chord).map(|b| b.modifiers()).unwrap_or_default();
-                        let button = match chord.key {
-                            "MouseLeft" => MouseButton::Left,
-                            "MouseRight" => MouseButton::Right,
-                            "MouseMiddle" => MouseButton::Middle,
-                            "Mouse4" => MouseButton::Back,
-                            _ => MouseButton::Forward,
-                        };
-                        let state = if pressed { ElementState::Pressed } else { ElementState::Released };
-                        self.input.script_modifiers(modifiers);
-                        self.input.on_event(&WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button }, over_ui, false);
-                        if !pressed {
-                            self.input.script_modifiers(Default::default());
-                        }
-                    }
-                }
-                DemoAction::UiWheel(x, y, lines) => {
-                    use winit::event::{DeviceId, MouseScrollDelta, TouchPhase};
-                    let over_ui = self.egui.ctx.egui_wants_pointer_input() || self.egui.ctx.is_pointer_over_egui();
-                    let position = winit::dpi::PhysicalPosition::new(x as f64, y as f64);
-                    self.input.on_event(&WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position }, false, false);
-                    self.input.on_event(&WindowEvent::MouseWheel { device_id: DeviceId::dummy(), delta: MouseScrollDelta::LineDelta(0.0, lines), phase: TouchPhase::Moved }, over_ui, false);
-                }
-                // On every screen: see `ui_script`.
-                DemoAction::UiMove(..) | DemoAction::UiHover(..) | DemoAction::UiButton(..) | DemoAction::UiText(..) | DemoAction::UiPad(..) | DemoAction::UiKey(..) => {}
+                // On every screen: see `ui_script`, `script_keys` and `script_mouse`.
+                DemoAction::UiMove(..) | DemoAction::UiHover(..) | DemoAction::UiButton(..) | DemoAction::UiText(..) | DemoAction::UiPad(..) | DemoAction::UiKey(..) | DemoAction::UiMouse(..) | DemoAction::UiWheel(..) => {}
                 DemoAction::AppKey(k) => self.demo_keys.push(k),
                 DemoAction::Switch(on) => self.game.set_active(on),
                 DemoAction::Attacked(dx, dz) => {
@@ -4318,7 +4445,7 @@ impl State {
                     // (A unit of ours that is no Commander: the plain notice.)
                     let unit = self.game.sim.units().find(|u| u.owner == me && u.id != c).map_or(c, |u| u.id);
                     let now = self.game.sim.tick as f32 / 30.0;
-                    self.game.units_attacked(base + Vec3::new(dx, 0.0, dz), unit, now);
+                    self.game.units_attacked(base + Vec3::new(dx, 0.0, dz), unit, now, false);
                 }
                 DemoAction::SelectType(name) => {
                     let me = self.game.local_player;
@@ -4690,9 +4817,10 @@ impl State {
         if self.screen == Screen::Intro || self.showroom.is_some() {
             return None;
         }
+        // (The menus' scale whatever page is up: the film stays where it is behind the options.)
+        let ppp = self.menus_zoom() * self.window.scale_factor() as f32;
         let film = self.menu_film.as_mut()?;
         let viewport = self.camera.viewport;
-        let ppp = self.egui.ctx.pixels_per_point();
         // The title menu's room on the left: the picture's middle halfway along what it leaves.
         let shift = crate::menu::title_column_right(viewport.y / ppp) * ppp * 0.5;
         let focused = self.window.has_focus() || self.exit_after_screenshot;
@@ -5887,7 +6015,8 @@ impl State {
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         self.game.keys.place = self.place();
-        if self.backdrop_retry.is_some_and(|at| Instant::now() >= at) && self.pending.is_none() {
+        let menu_busy = self.pending.is_some() || self.showroom.is_some() || self.credits_show.is_some() || self.menu.lobby.is_some();
+        if lifecycle::backdrop_due(self.backdrop_retry, Instant::now(), self.screen, menu_busy) {
             self.backdrop_retry = None;
             self.pending = Some(Transition::RestoreMenuBackdrop);
         }
@@ -5905,6 +6034,7 @@ impl State {
             self.input.press(k);
         }
         self.script_keys();
+        self.script_mouse();
         // Poll first: otherwise the controller can put battle actions back after the
         // dialog discarded keyboard input. Its separate egui navigation stays available.
         if self.profile_editor.is_some() || self.career_window.is_open() { self.input.ignore(); }
@@ -5958,18 +6088,26 @@ impl State {
         // options, the battle's leave question.)
         let over_the_battle = self.screen == Screen::Playing && self.game.outcome.is_none() && self.photo.is_none() && self.perspective.is_none() && self.reel.is_none() && self.film.is_none();
         let menu = self.in_game_menu || self.options_open;
+        let back = self.back_struck();
+        let mut back_taken = false;
         if let Some(overlay) = self.companion_overlay.as_mut().filter(|o| o.open)
-            && !overlay_stays(over_the_battle, self.input.pressed(KeyCode::Escape), menu)
+            && !overlay_stays(over_the_battle, back, menu)
         {
             overlay.open = false;
-            self.input.claim_keys(&[KeyCode::Escape]);
+            back_taken = back;
+            self.claim_back();
         }
         self.game.companion_open = self.companion.is_some() || self.companion_overlay_open();
+        // (Then the panels: the jukebox, a unit's page, CHEATS, SHARE.)
+        back_taken |= self.close_top_panel();
 
         // F1: TA's information on the selected unit (or the one under the pointer) in a battle,
-        // the controls reference otherwise; Ctrl+F1: the developer panel.
+        // the controls reference otherwise; Ctrl+F1: the developer panel. (Not where neither is
+        // drawn, photo mode, the highlights, the battle's result and a battle catching up: it came
+        // up on leaving them.)
         if self.game.keys.pressed(&self.input, "help") {
-            if self.game.unit_info.take().is_none() {
+            let drawn = self.photo.is_none() && self.reel.is_none() && self.game.outcome.is_none() && self.game.catch_up_progress().is_none();
+            if self.game.unit_info.take().is_none() && (self.screen != Screen::Playing || drawn) {
                 match (self.screen == Screen::Playing && !self.controls_open).then(|| self.game.info_target()).flatten() {
                     Some(info) => self.game.unit_info = Some(info),
                     // (The reference is a battle's: on a menu page the key used to set it to pop
@@ -5985,7 +6123,7 @@ impl State {
         // replay kept); elsewhere it closes the program as the menu's QUIT does.
         if self.game.keys.pressed(&self.input, "quit") {
             if self.screen == Screen::Playing {
-                self.in_game_menu = true;
+                self.open_battle_menu();
             } else {
                 self.pending = Some(Transition::Quit);
             }
@@ -6173,7 +6311,7 @@ impl State {
                     let post = self.settled_post();
                     self.photo = Some(crate::photo::PhotoMode::enter(&mut self.game, post, &self.camera));
                     self.in_game_menu = false;
-                    self.options_open = false;
+                    self.close_options();
                     self.controls_open = false;
                     self.game.stats_open = false;
                 }
@@ -6260,21 +6398,28 @@ impl State {
                 let menu_key = self.game.keys.pressed(&self.input, "game_menu") && !self.egui.ctx.egui_wants_keyboard_input()
                     && !self.options_open && !self.controls_open && !self.game.history_open && (self.in_game_menu || !self.battle_overlay_open());
                 // Escape opens the menu once nothing else wants it (a placement, the selection...),
-                // and closes it whatever is selected.
-                let escape = self.input.pressed(KeyCode::Escape)
+                // and closes it whatever is selected, as a gamepad's B does. (With LEAVE THE BATTLE?
+                // over it, Escape is that question's: STAY.)
+                let escape = (self.input.pressed(KeyCode::Escape) || self.in_game_menu && self.pad.nav.contains(&crate::gamepad::Nav::Back))
+                    && !(self.in_game_menu && self.game.leave_asked.is_some())
                     && !self.game.history_open
                     && !self.options_open
                     && !self.controls_open
                     && (self.in_game_menu || (!self.battle_overlay_open() && self.game.placement.is_none() && self.game.spawn_tool.is_none() && self.game.selection.is_empty()));
-                if !left_photo && (escape || menu_key) {
+                if escape && self.in_game_menu && self.game.stats_open {
+                    // (The statistics go back to the menu they were opened from.)
+                    self.game.stats_open = false;
+                } else if !left_photo && (escape || menu_key) {
                     self.in_game_menu = !self.in_game_menu;
                 }
                 // (Tutorial enemies are players without a computer: count connections.)
-                // The menu closed: RESIGN disarms, and the statistics page is left (the next
-                // F2 opens the menu itself).
+                // The menu closed: RESIGN disarms, and the statistics page and the question over
+                // it are left (the next F2 opens the menu itself). (The host's question over the
+                // result is the result's.)
                 if !self.in_game_menu {
                     self.game.resign_armed = false;
                     self.game.stats_open = false;
+                    if self.game.outcome.is_none() { self.game.leave_asked = None; }
                 }
                 let single_player = self.game.net.is_none();
                 let frozen = self.in_game_menu && single_player;
@@ -6285,8 +6430,11 @@ impl State {
                     self.result_camera(dt);
                     let ui_pointer = self.egui.ctx.egui_wants_pointer_input() || self.egui.ctx.is_pointer_over_egui();
                     self.game.ppp = self.egui.ctx.pixels_per_point();
-                    let free = self.hud.free_view(&self.egui.ctx);
-                    self.game.battle_view = Some((Vec2::new(free.min.x, free.min.y) * self.game.ppp, Vec2::new(free.max.x, free.max.y) * self.game.ppp));
+                    let ppp = self.game.ppp;
+                    let pixels = |r: egui::Rect| Some((Vec2::new(r.min.x, r.min.y) * ppp, Vec2::new(r.max.x, r.max.y) * ppp));
+                    let free = pixels(self.hud.free_view(&self.egui.ctx));
+                    // (A box is dragged on down between the deck's plates, to the window's foot.)
+                    self.game.battle_view = pixels(self.hud.box_view(&self.egui.ctx));
                     // The classic interface's page takes TA's own letters (from its last frame).
                     self.game.keys.claimed = self.hud.classic_claims();
                     let keyboard_free = input_free && !self.egui.ctx.egui_wants_keyboard_input();
@@ -6298,7 +6446,11 @@ impl State {
                         self.game.cancel_pointer_gestures();
                     } else {
                         self.game.handle_input(&self.input, &self.camera, &self.renderer, ui_pointer);
+                        if self.game.keys.pressed(&self.input, "stop") && !self.game.selection.is_empty() {
+                            self.hud.stop_pressed();
+                        }
                     }
+                    self.game.battle_view = free;
                     self.game.update(dt);
                     if let Some(t) = self.tutorial.as_mut() {
                         t.update(&mut self.game, &self.camera, dt);
@@ -6321,9 +6473,13 @@ impl State {
         self.film_after_update(dt);
         self.clip_previews_after_update();
         if let Some(at) = self.game.radial.as_mut().and_then(|r| r.warp.take()) {
-            self.input.mouse = at;
-            self.pad.cursor = Some(at);
-            let _ = self.window.set_cursor_position(winit::dpi::PhysicalPosition::new(at.x as f64, at.y as f64));
+            // (A capture leaves the pointer of whoever is at the computer alone.)
+            if self.exit_after_screenshot || self.window.set_cursor_position(winit::dpi::PhysicalPosition::new(at.x as f64, at.y as f64)).is_ok() {
+                self.input.mouse = at;
+                self.pad.cursor = Some(at);
+            } else if let Some(radial) = self.game.radial.as_mut() {
+                radial.stay_at(self.input.mouse);
+            }
         }
         if let Some(at) = self.keyboard_pointer.snap_target(&self.game, &self.camera) {
             self.input.mouse = at;
@@ -6349,6 +6505,7 @@ impl State {
             }
         }
         self.checkpoint_profile(false);
+        self.career_for_the_result();
         let genuine_play = self.profile_eligible && self.profile_editor.is_none() && self.screen == Screen::Playing
             && !self.game.spectator && self.game.playback.is_none() && !self.game.staged && !self.game.cheated()
             && !self.game.profile_progress.disqualified;
@@ -6403,8 +6560,9 @@ impl State {
                 }
             }
         }
-        // Quick save (single player), one rolling file; the main menu's Continue loads it.
-        if self.screen == Screen::Playing && self.game.keys.pressed(&self.input, "quick_save") {
+        // Quick save (single player), one rolling file; the main menu's Continue loads it. (Not while a
+        // battle catches up, a saved game's: it was told that only single-player games can be saved.)
+        if self.screen == Screen::Playing && self.game.catch_up_progress().is_none() && self.game.keys.pressed(&self.input, "quick_save") {
             let g = &self.game;
             if g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && let Some(ticks) = g.record.snapshot() {
                 let title = ta_ui::i18n::tf("Quick save · {game}", &[("game", &record_title(g, &self.assets))]);
@@ -6537,6 +6695,10 @@ impl State {
         self.feed_pad_to_egui(&mut raw);
         self.ui_script();
         raw.events.append(&mut self.demo_ui);
+        // (The Escape that put a panel away is not the page's behind it too: `close_top_panel`.)
+        if back_taken {
+            raw.events.retain(|e| !matches!(e, egui::Event::Key { key: egui::Key::Escape, .. }));
+        }
         // (A demo's Shift, held for the interface too: the routes it shows while planning.)
         if self.game.demo_shift {
             raw.events.push(egui::Event::ModifiersChanged(egui::Modifiers { shift: true, ..Default::default() }));
@@ -6606,6 +6768,7 @@ impl State {
         let soundtracks = audio.soundtrack_names();
         let fa_menus = self.menu_theme_installed;
         let loading = self.loading.clone();
+        let capturing = self.exit_after_screenshot;
         let curtain = &mut self.curtain;
         let curtain_picture = self.curtain_picture.clone();
         let tutorial = &mut self.tutorial;
@@ -6707,7 +6870,7 @@ impl State {
             match screen {
                 Screen::Intro => {
                     if let Some(m) = movie.as_mut() {
-                        m.update(ui.ctx(), audio);
+                        m.update(ui.ctx(), audio, ui.input(|i| i.time), capturing);
                         if !m.for_room {
                             m.draw(ui);
                         }
@@ -6857,12 +7020,12 @@ impl State {
                             *options_open = false;
                             options_closed = true;
                         }
-                    } else if !game.history_open && let Some(t) = in_game_overlays(ui.ctx(), game, assets, in_game_menu, options_open, controls_open, open_photo, back_to, view.shrink(16.0)) {
+                    } else if !game.history_open && let Some(t) = in_game_overlays(ui.ctx(), game, assets, in_game_menu, options_open, controls_open, open_photo, back_to, ui.ctx().content_rect()) {
                         transition = Some(t);
                     }
-                    // "Change keys" in the reference opens the options at the controls. (It keeps
-                    // clear of the interface's bars.)
-                    if *controls_open && crate::controls::window(ui.ctx(), controls_open, &settings.keys, &settings.gameplay, view.shrink(16.0)) {
+                    // "Change keys" in the reference opens the options at the controls. (It has the
+                    // whole screen, as the menu does: the screen behind it is dimmed anyway.)
+                    if *controls_open && crate::controls::window(ui.ctx(), controls_open, &settings.keys, &settings.gameplay, ui.ctx().content_rect()) {
                         settings_view.open(ta_ui::settings::Category::Controls);
                         *options_open = true;
                     }
@@ -6875,9 +7038,14 @@ impl State {
                 Screen::Editor | Screen::Space => {}
             }
             // The commander's identity card, on the title screen (`shows_identity_card`).
+            // The jukebox stands under it; where the window is too low for both, the card gives way.
             let film_watch = menu.film.as_ref().map_or(0.0, |f| f.watch);
-            if screen == Screen::Menu && shows_identity_card(menu.page, *options_open, film_watch) && let Some(profile) = profile {
-                egui::Area::new(egui::Id::new("game_profile_identity"))
+            let mut jukebox_top = crate::jukebox::TOP;
+            let gives_way = jukebox.open && ui.ctx().content_rect().height() < crate::jukebox::WITH_CARD;
+            if screen == Screen::Menu && gives_way {
+                jukebox_top = 14.0;
+            } else if screen == Screen::Menu && shows_identity_card(menu.page, *options_open, film_watch) && let Some(profile) = profile {
+                let card = egui::Area::new(egui::Id::new("game_profile_identity"))
                     .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 14.0))
                     .show(ui.ctx(), |ui| {
                         ui.multiply_opacity(1.0 - film_watch);
@@ -6903,7 +7071,9 @@ impl State {
                             });
                             ta_ui::profiles::xp_progress(ui, career);
                         });
-                        let response = card.response.interact(egui::Sense::click()).on_hover_text(ta_ui::i18n::t("VIEW PROFILE")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        // (A control of its own: the frame's, which senses nothing by itself, let go of the
+                        // keyboard's focus each time the frame was laid out.)
+                        let response = ui.interact(card.response.rect, card.response.id.with("open"), egui::Sense::click()).on_hover_text(ta_ui::i18n::t("VIEW PROFILE")).on_hover_cursor(egui::CursorIcon::PointingHand);
                         let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), 0.12);
                         let rect = card.response.rect;
                         ui.painter().set(slot, egui::Shape::Vec(vec![
@@ -6915,6 +7085,7 @@ impl State {
                         ta_ui::widgets::focus_ring(ui, &response, response.rect);
                         if response.clicked() { open_career = true; }
                     });
+                jukebox_top = card.response.rect.max.y - ui.ctx().content_rect().min.y + 8.0;
             }
             // Achievements earned: their notices at the top right (on the title screen, under
             // the commander's card).
@@ -6936,7 +7107,7 @@ impl State {
                 } else {
                     (14.0, None)
                 };
-                jukebox_requests = jukebox.draw(ui.ctx(), &ta_tracks, &jukebox_soundtracks, &music, &music_source, &settings.audio, bottom, left, lockup);
+                jukebox_requests = jukebox.draw(ui.ctx(), &ta_tracks, &jukebox_soundtracks, &music, &music_source, &settings.audio, (jukebox_top, bottom), left, lockup);
             }
             if dev.visible && !minimal_view {
                 draw_dev_panel(ui.ctx(), dev, lighting, post, camera, game);
@@ -6974,19 +7145,7 @@ impl State {
         if companion_overlay_closed && let Some(overlay) = self.companion_overlay.as_mut() {
             overlay.open = false;
         }
-        // (The coach as Options left it: its hidden advice the settings' (SHOW AGAIN), and none
-        // with COACH off.)
-        if options_closed {
-            if self.settings.gameplay.coach == ta_config::Coach::Off {
-                self.coach = None;
-            } else if let Some(coach) = self.coach.as_mut() {
-                coach.set_muted(&self.settings.gameplay.coach_muted);
-            } else if self.screen == Screen::Playing {
-                // (Turned on again, or on for the first time, in the battle: a coach for it, as
-                // its start would have made one.)
-                self.coach = coach_for(&self.settings, &self.career, &self.game.setup, self.script.is_empty());
-            }
-        }
+        if options_closed { self.coach_after_options(); }
         if tip_put_away {
             self.tip = None;
         }
@@ -7120,6 +7279,7 @@ impl State {
         // (The menus' theme's art for this pass alone; whether its pictures stood behind them.)
         ta_ui::panel::set_art(None);
         self.menu_pictures_shown = menu_pictures_shown;
+        crate::ui_walk::frame(&self.egui.ctx, &output, self.frames);
         // Multiplayer: what the interface ordered goes out now, with the frame's other orders,
         // rather than with the next frame's.
         if let Some(net) = self.game.net.as_mut() {
@@ -7164,6 +7324,8 @@ impl State {
                 self.egui.renderer.update_texture(&self.renderer.gpu.device, &self.renderer.gpu.queue, id, &delta);
             }
         }
+        // The maps on the menus' sand tables, as this frame's interface has them.
+        crate::sand_table::draw(&self.egui.ctx, &self.renderer.gpu.device, &self.renderer.gpu.queue, &mut self.egui.renderer);
 
         // The portraits of units the interface asked for, drawn now, before the frame's models are
         // prepared (they draw with the same buffers): shown from the next frame on.
@@ -7715,8 +7877,26 @@ fn in_game_overlays(
         let page = Panel::new(if saved { "LOADING SAVED GAME" } else { "FAST-FORWARDING" }).subtitle("REPLAYING THE BATTLE SO FAR").width(440.0);
         panel::modal_within(ctx, "catch_up", page, false, room, |ui| {
             panel::progress_bar(ui, p, ui.available_width());
+            // (A Conquest battle that no longer counts: before it is played.)
+            if let Some(past) = game.conquest_standing.before().filter(|_| saved) {
+                ui.add_space(10.0);
+                w::pretty_label(ui, RichText::new(ta_ui::i18n::t(past)).color(AMBER));
+            }
+            // A long battle takes a while to play again: a way out of it, Escape too. A saved game
+            // is left for the menu it came from; a replay goes on from where it has got to.
+            ui.add_space(12.0);
+            ui.vertical_centered(|ui| {
+                let button = ActionButton::secondary(if saved { "CANCEL" } else { "WATCH FROM HERE" });
+                if ui.add(button).clicked() || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                    if saved {
+                        out = Some(Transition::ToMenu);
+                    } else if let Some(pb) = game.playback.as_mut() {
+                        pb.seek_to = Some(game.sim.tick);
+                    }
+                }
+            });
         });
-        return None;
+        return out;
     }
     // Multiplayer, watching a battle that is over: the host has gone back to the lobby (a
     // player follows), or, for the host, the battle is won (everyone back).
@@ -7727,7 +7907,7 @@ fn in_game_overlays(
             ta_ui::i18n::t("THE BATTLE IS OVER").to_string()
         } else {
             let host = net.host_player().map(|p| game.player_label(p)).unwrap_or_else(|| net.host_name());
-            ta_ui::i18n::tf("{name} IS BACK IN THE LOBBY", &[("name", &host.to_uppercase())])
+            ta_ui::i18n::tf("{name} IS BACK IN THE LOBBY", &[("name", &ta_ui::i18n::upper(&host))])
         };
         panel::strip(ctx, "back_to_lobby", egui::Align2::CENTER_TOP, egui::vec2(0.0, 110.0), |ui| {
             ui.horizontal(|ui| {
@@ -7804,198 +7984,22 @@ fn in_game_overlays(
         if let Some(who) = game.setup.bonus_words() {
             subtitle = format!("{subtitle} · {}", ta_ui::i18n::tf("COMPUTER BONUS · {who}", &[("who", &ta_ui::i18n::upper(&who))]));
         }
-        let page = Panel::new("BATTLE STATISTICS").subtitle(&subtitle).width(fit_room(940.0)).exit(Exit::Close);
+        // (Its graph larger in a larger window.)
+        let across = fit_room((room.width() * 0.58).clamp(1040.0, 1480.0));
+        let fit = crate::page_fit::PageFit::of(ctx, "stats", across, (150.0, (across * 0.42).max(400.0)));
+        let page = Panel::new("BATTLE STATISTICS").subtitle(&subtitle).width(fit.width).exit(Exit::Close);
         let response = panel::modal_within(ctx, "stats", page, false, room, |ui| {
             let mut series = game.stats_series;
-            crate::stats::panel(ui, game, &mut series);
+            crate::stats::panel(ui, game, &mut series, fit.body);
             game.stats_series = series;
         });
+        fit.drawn(ctx, response.rect.height(), fit.body);
         if response.exit {
             game.stats_open = false;
         }
     } else if *in_game_menu {
-        let subtitle = format!("{} · {clock}", map_title(game, assets).to_uppercase());
-        let briefing = game.mission.is_some() || game.scenario.is_some();
-        // Its buttons in two columns, as wide as their longest label (translated) needs.
-        let companion = if game.companion_open { "CLOSE THE COMPANION SCREEN" } else { "COMPANION SCREEN" };
-        let resign = if game.resign_armed { ta_ui::i18n::n("REALLY RESIGN?") } else { ta_ui::i18n::n("RESIGN") };
-        // (The way back names where it goes: the page the battle came from.)
-        let leave = if game.from_editor { ta_ui::i18n::n("BACK TO THE EDITOR") } else { back_label(back_to) };
-        let labels = ["SAVE GAME", "STATISTICS", "BATTLE EVENT HISTORY", "PHOTO MODE", companion, "OPTIONS", "CONTROLS", "CHEATS", resign, "RESTART", leave, "QUIT TO DESKTOP"];
-        let column = labels.iter().map(|label| button_width(ctx, label)).fold(196.0, f32::max).ceil();
-        let buttons = column * 2.0 + 10.0;
-        // (A multiplayer battle goes on while the menu is open.)
-        let (title, subtitle) = if game.net.is_some() && !game.paused {
-            (ta_ui::i18n::n("BATTLE MENU"), format!("{} · {}", ta_ui::i18n::t("THE BATTLE GOES ON"), subtitle))
-        } else {
-            (ta_ui::i18n::n("PAUSED"), subtitle)
-        };
-        let page = Panel::new(title).subtitle(&subtitle).width(if briefing { 460.0 } else { 268.0 } + 22.0 + buttons).exit(Exit::Close);
-        let response = panel::modal_within(ctx, "pause", page, false, room, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 22.0;
-                // The battle so far, at a glance (a mission's or a scenario's briefing in its
-                // place).
-                if !briefing {
-                    ui.vertical(|ui| {
-                        ui.set_width(268.0);
-                        battle_card(ui, game);
-                    });
-                }
-                if let Some(m) = &game.mission {
-                    // Mission objectives and briefing, as a reminder.
-                    ui.vertical(|ui| {
-                        ui.set_width(460.0);
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        if !m.name.is_empty() {
-                            w::fitted_title(ui, &crate::campaign::mission_title(&m.name), 24.0, TEXT_BRIGHT);
-                            ui.add_space(6.0);
-                        }
-                        panel::section(ui, "OBJECTIVES");
-                        crate::campaign::objectives(ui, &m.victory, &m.defeat, assets);
-                        // (In the language picked since, where a mod translates it.)
-                        if game.briefing_in != ta_ui::i18n::data_generation() && !m.brief.is_empty() {
-                            game.briefing = crate::campaign::briefing(&assets.vfs, &m.brief);
-                            game.briefing_in = ta_ui::i18n::data_generation();
-                        }
-                        if !game.briefing.is_empty() {
-                            ui.add_space(10.0);
-                            let narration = format!("camps/briefs/{}.wav", m.narration.to_ascii_lowercase());
-                            ui.horizontal(|ui| {
-                                ui.label(w::caption("BRIEFING"));
-                                // The narrator again.
-                                if !m.narration.is_empty() && assets.vfs.exists(&narration) && ui.add(ActionButton::secondary("HEAR IT AGAIN")).clicked() {
-                                    game.music_requests.push(crate::chat::MusicRequest::Narration(narration.clone()));
-                                }
-                            });
-                            let area = egui::ScrollArea::vertical().max_height(ta_ui::scroll::whole_lines(240.0, crate::campaign::BRIEF_LINE, 6.0));
-                            ta_ui::scroll::well(ui, area, |ui| {
-                                egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    crate::campaign::briefing_text(ui, &game.briefing);
-                                });
-                            });
-                        }
-                    });
-                }
-                if let Some(run) = &game.scenario {
-                    // The scenario's briefing, as a reminder (its goals are on screen).
-                    ui.vertical(|ui| {
-                        ui.set_width(460.0);
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        w::fitted_title(ui, crate::scenario::words(&run.id, &run.title), 24.0, TEXT_BRIGHT);
-                        ui.add_space(6.0);
-                        panel::section(ui, "BRIEFING");
-                        ta_ui::scroll::well(ui, egui::ScrollArea::vertical().max_height(300.0), |ui| {
-                            egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.add(egui::Label::new(RichText::new(crate::scenario::words(&run.id, run.briefing.trim())).color(TEXT)).wrap());
-                            });
-                        });
-                    });
-                }
-                ui.vertical(|ui| {
-                    ui.set_width(buttons);
-                    ui.spacing_mut().item_spacing.y = 5.0;
-                    if ui.add(ActionButton::primary(if game.net.is_some() && !game.paused { "BACK TO THE BATTLE" } else { "RESUME" }).size(buttons, 42.0)).clicked() {
-                        *in_game_menu = false;
-                    }
-                    if !game.record.available() {
-                        ui.label(RichText::new(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED)).color(AMBER));
-                    }
-                    ui.add_space(4.0);
-                    let b = |ui: &mut egui::Ui, button: ActionButton| ui.add(button.size(column, 34.0)).clicked();
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        // The battle: keeping it, its figures, its story, its pictures.
-                        ui.vertical(|ui| {
-                            ui.set_width(column);
-                            ui.spacing_mut().item_spacing.y = 5.0;
-                            ui.label(w::caption("THE BATTLE"));
-                            let can_save = game.net.is_none() && game.playback.is_none() && !game.spectator && !game.tutorial;
-                            if can_save && ui.add_enabled(game.record.available(), ActionButton::secondary("SAVE GAME").size(column, 34.0)).on_disabled_hover_text(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED)).clicked() {
-                                save_battle(game, assets);
-                            }
-                            // (When it was last saved, in the battle's time: the menu stays open.)
-                            if can_save && let Some(at) = game.saved_at {
-                                let secs = at / 30;
-                                ui.label(RichText::new(ta_ui::i18n::tf("Saved at {time}", &[("time", &format!("{:02}:{:02}", secs / 60, secs % 60))])).font(body(12.0)).color(STEEL));
-                            }
-                            if b(ui, ActionButton::secondary("STATISTICS")) {
-                                game.stats_open = !game.stats_open;
-                            }
-                            if ui.add(ActionButton::secondary("BATTLE EVENT HISTORY").size(column, 34.0))
-                                .on_hover_text(game.keys.tip(ta_ui::i18n::n("What happened in this battle, and where ({key})"), "event_history")).clicked() {
-                                game.history_open = true;
-                            }
-                            if b(ui, ActionButton::secondary("PHOTO MODE")) {
-                                *open_photo = true;
-                                *in_game_menu = false;
-                            }
-                            if ui.add(ActionButton::secondary(if game.companion_open { "CLOSE THE COMPANION SCREEN" } else { "COMPANION SCREEN" }).size(column, 34.0))
-                                .on_hover_text(game.keys.tip(ta_ui::i18n::n("The map and intel on a second display, or over the battle with one ({key})"), "companion")).clicked() {
-                                game.companion_toggle = true;
-                            }
-                        });
-                        // The settings, and the ways out.
-                        ui.vertical(|ui| {
-                            ui.set_width(column);
-                            ui.spacing_mut().item_spacing.y = 5.0;
-                            ui.label(w::caption("SETTINGS"));
-                            if b(ui, ActionButton::secondary("OPTIONS")) {
-                                *options_open = true;
-                            }
-                            if b(ui, ActionButton::secondary("CONTROLS")) {
-                                *controls_open = !*controls_open;
-                            }
-                            if game.cheats_available() && b(ui, ActionButton::secondary("CHEATS")) {
-                                game.cheat_panel = true;
-                                *in_game_menu = false;
-                            }
-                            ui.add_space(4.0);
-                            ui.label(w::caption("LEAVE"));
-                            // Resign (skirmish and multiplayer): a second click confirms.
-                            // (In a team game the army goes to the allies: said on hover.)
-                            let to_allies = !game.allies().is_empty();
-                            if game.mission.is_none() && !game.tutorial && !game.spectator && game.playback.is_none() && {
-                                let r = ui.add(ActionButton::danger(resign).size(column, 34.0));
-                                (if to_allies { r.on_hover_text(ta_ui::i18n::t("Your army goes to your allies; your Commander blows up")) } else { r }).clicked()
-                            } {
-                                if game.resign_armed {
-                                    game.issue(ta_sim::Command::Resign { player: game.local_player });
-                                    *in_game_menu = false;
-                                }
-                                game.resign_armed = !game.resign_armed;
-                            }
-                            // Starting over (single player): asked first.
-                            if game.can_save() && !game.from_editor && game.outcome.is_none()
-                                && ui.add(ActionButton::secondary("RESTART").size(column, 34.0)).on_hover_text(ta_ui::i18n::t("The same battle again, from its start")).clicked()
-                            {
-                                game.leave_asked = Some(crate::game::Leave::Restart);
-                            }
-                            // The ways out: asked first while there is something to lose.
-                            if b(ui, ActionButton::secondary(leave)) {
-                                if game.leaving_asks() { game.leave_asked = Some(crate::game::Leave::Menu); } else { out = Some(Transition::ToMenu); }
-                            }
-                            if b(ui, ActionButton::secondary("QUIT TO DESKTOP")) {
-                                if game.leaving_asks() { game.leave_asked = Some(crate::game::Leave::Quit); } else { out = Some(Transition::Quit); }
-                            }
-                        });
-                    });
-                });
-            });
-            ui.add_space(10.0);
-            panel::rule(ui);
-            ui.add_space(2.0);
-            let back = if game.net.is_some() && !game.paused { ta_ui::i18n::n("BACK TO THE BATTLE") } else { ta_ui::i18n::n("RESUME") };
-            let keyed = [("photo_mode", ta_ui::i18n::n("PHOTO MODE")), ("screenshot", ta_ui::i18n::n("SCREENSHOT"))].into_iter().filter(|(action, _)| game.keys.has(action));
-            let hints: Vec<(String, &str)> = std::iter::once(("Esc".to_string(), back)).chain(keyed.map(|(action, what)| (game.keys.text(action), what))).collect();
-            panel::key_hints(ui, &hints.iter().map(|(key, what)| (key.as_str(), *what)).collect::<Vec<_>>());
-        });
-        if response.exit {
-            *in_game_menu = false;
-            game.leave_asked = None;
-        }
+        let opens = pause::Opens { menu: in_game_menu, options: options_open, controls: controls_open, photo: open_photo };
+        out = pause::menu(ctx, game, assets, opens, back_to, room).or(out);
         // Leaving (or starting over) asked: the question over the menu.
         if let Some(leave) = game.leave_asked
             && let Some(answer) = leave_question(ctx, game, assets, leave)
@@ -8102,15 +8106,17 @@ fn leave_question(ctx: &egui::Context, game: &mut Game, assets: &Assets, leave: 
                 let secs = at / 30;
                 tf("Last saved at {time} of the battle: what happened since is lost.", &[("time", &format!("{:02}:{:02}", secs / 60, secs % 60))])
             }
-            None => t("This battle has not been saved: it is lost.").to_string(),
+            None => t("This battle has not been saved: you cannot go on with it later.").to_string(),
         }
     };
+    // (Whichever way it is left, `archive_replay`.)
+    let kept = game.keeps_replay() && game.record.available();
     let saves = game.can_save() && leave != Leave::Restart && game.record.available();
     let mut answer = None;
     let page = Panel::new(title).width(460.0).exit(Exit::Close).accent(RED);
     let response = panel::modal(ctx, "leave_battle", page, true, |ui| {
         ui.add(egui::Label::new(RichText::new(&lost).color(TEXT)).wrap());
-        if leave == Leave::Restart {
+        if kept {
             ui.add(egui::Label::new(RichText::new(t("Its replay so far is kept.")).color(STEEL)).wrap());
         }
         ui.add_space(10.0);
@@ -8131,104 +8137,6 @@ fn leave_question(ctx: &egui::Context, game: &mut Game, assets: &Assets, leave: 
         answer = Some(None);
     }
     answer
-}
-
-/// How wide a pause menu's button must be for its label (`label`, translated): as an
-/// `ActionButton` of its height sizes itself.
-fn button_width(ctx: &egui::Context, label: &str) -> f32 {
-    let text = ta_ui::i18n::t(label);
-    let width = ctx.fonts_mut(|f| f.layout_no_wrap(text.to_string(), crate::theme::strong(13.5), egui::Color32::WHITE).size().x);
-    width + ta_ui::i18n::tracking(0.8) * text.chars().count().saturating_sub(1) as f32 + 30.0
-}
-
-/// The pause menu's card of the battle so far, for the player: the army and the economy now,
-/// what has been built, lost and destroyed, and the Commander's health.
-fn battle_card(ui: &mut egui::Ui, game: &Game) {
-    use crate::theme::*;
-    use egui::RichText;
-    use ta_ui::i18n::n;
-    use ta_ui::widgets as w;
-    let me = game.local_player as usize;
-    let Some(player) = game.sim.players.get(me) else { return };
-    let now = crate::stats::finals(game).get(me).copied().flatten();
-    w::card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 4.0;
-        w::card_title(ui, "YOUR FORCES");
-        // A figure, large, over what it is.
-        let figure = |ui: &mut egui::Ui, value: String, what: &str, colour: egui::Color32| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new(value).font(display(26.0)).color(colour));
-                ui.label(w::caption(what));
-            });
-        };
-        ui.columns(2, |cols| {
-            figure(&mut cols[0], now.map_or(player.unit_count, |s| s.units).to_string(), n("UNITS"), TEXT_BRIGHT);
-            figure(&mut cols[1], now.map_or_else(|| "0".to_string(), |s| crate::stats::big(s.army_value)), n("ARMY VALUE"), TEXT_BRIGHT);
-        });
-        ui.add_space(4.0);
-        ta_ui::panel::rule(ui);
-        // A caption with its figure at the right.
-        let row = |ui: &mut egui::Ui, what: &str, value: String, colour: egui::Color32| {
-            ui.horizontal(|ui| {
-                ui.label(w::caption(what));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(value).font(strong(15.0)).color(colour));
-                });
-            });
-        };
-        // The economy: what each brings in a second.
-        row(ui, n("METAL"), format!("+{:.1}", now.map_or(0.0, |s| s.metal_income.to_f32())), STEEL);
-        row(ui, n("ENERGY"), format!("+{:.1}", now.map_or(0.0, |s| s.energy_income.to_f32())), AMBER);
-        ui.add_space(4.0);
-        ta_ui::panel::rule(ui);
-        let s = &player.stats;
-        row(ui, n("BUILT"), s.built.to_string(), TEXT);
-        row(ui, n("LOST"), s.lost.to_string(), if s.lost > 0 { RED } else { TEXT });
-        row(ui, n("KILLS"), s.kills.to_string(), if s.kills > 0 { GREEN } else { TEXT });
-        // The Commander, while there is one.
-        if let Some(unit) = game.local_commander().and_then(|id| game.sim.unit(id)).filter(|_| !game.spectator) {
-            ui.add_space(4.0);
-            ta_ui::panel::rule(ui);
-            let health = unit.health_percent(game.sim.unit_type(unit));
-            ui.horizontal(|ui| {
-                ui.label(w::caption("COMMANDER"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let colour = if health > 60 { GREEN } else if health > 30 { AMBER } else { RED };
-                    ui.label(RichText::new(format!("{health}%")).font(strong(15.0)).color(colour));
-                });
-            });
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
-            ui.painter().add(ta_ui::metal::well(rect, INSET));
-            let fill = egui::Rect::from_min_max(rect.min + egui::vec2(1.0, 1.0), egui::pos2(rect.min.x + 1.0 + (rect.width() - 2.0) * health as f32 / 100.0, rect.max.y - 1.0));
-            if fill.width() > 0.5 {
-                let (top, bottom) = if health > 60 { (GREEN, GREEN.gamma_multiply(0.45)) } else if health > 30 { (AMBER_BRIGHT, AMBER_DIM) } else { (RED, RED.gamma_multiply(0.45)) };
-                ui.painter().add(ta_ui::metal::vgrad(fill, top, bottom));
-            }
-        }
-        // The skirmish's mutators, and the ceasefire's time left.
-        let tags = crate::menu::mutator_tags(&game.sim.mutators);
-        if !tags.is_empty() {
-            ui.add_space(4.0);
-            ta_ui::panel::rule(ui);
-            ui.horizontal(|ui| {
-                ui.label(w::caption("MUTATORS"));
-                if let Some(left) = game.sim.ceasefire_left() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let s = left / 30;
-                        let clock = format!("{:02}:{:02}", s / 60, s % 60);
-                        ui.label(RichText::new(ta_ui::i18n::tf("ceasefire {clock}", &[("clock", &clock)])).font(strong(13.0)).color(AMBER));
-                    });
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for tag in &tags {
-                    w::tag(ui, tag, AMBER);
-                }
-            });
-        }
-    });
 }
 
 /// A new battle's single-player touches: our name on the chat line, and the enemy's computer
@@ -8354,8 +8262,6 @@ fn record_title(game: &Game, assets: &Assets) -> String {
 }
 
 impl State {
-    /// Reads the gamepads into the input: the cursor (the system's follows where it can),
-    /// clicks unless over the interface, keys, actions and bumpers.
     /// Saves a screenshot: a scripted capture's failure ends the run, a player's is reported.
     fn save_screenshot(&mut self, path: &std::path::Path, shot: &ta_render::Screenshot) -> Result<()> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -8379,6 +8285,8 @@ impl State {
         }
     }
 
+    /// Reads the gamepads into the input: the cursor (the system's follows where it can),
+    /// clicks unless over the interface, keys, actions and bumpers.
     fn poll_gamepad(&mut self) {
         if self.benchmark.is_some() {
             self.pad = Default::default();
@@ -8395,10 +8303,14 @@ impl State {
         let focused = self.window.has_focus() || self.companion_has_keyboard();
         self.pad = self.gamepad.update(dt, self.input.mouse, window, self.settings.gameplay.gamepad_deadzone, self.settings.gameplay.gamepad_sensitivity, focused);
         if !self.demo_pad.is_empty() {
+            // (Start is the battle's Escape too, as `Gamepad::update` gives it.)
+            if self.demo_pad.contains(&crate::gamepad::Nav::Menu) {
+                self.pad.keys.push(KeyCode::Escape);
+            }
             self.pad.nav.append(&mut self.demo_pad);
             self.demo_pad_used = true;
         }
-        self.pad_on_interface();
+        self.pad_on_interface(dt);
         let available = self.keyboard_pointer_available();
         if available && self.game.keys.pressed(&self.input, "keyboard_pointer") {
             self.settings.gameplay.keyboard_pointer = !self.settings.gameplay.keyboard_pointer;
@@ -8439,36 +8351,46 @@ impl State {
     }
 
     /// On the menus and over a battle's dialogs the pad works the interface as keys do
-    /// (`ta_ui::pad::nav_events`): its d-pad no control group there (they did nothing but that,
+    /// (`ta_ui::pad::nav_events`; `dt` seconds since the last frame): its left stick a second d-pad
+    /// there, either held on and on; its d-pad no control group (they did nothing but that,
     /// and nothing went back but the pointer taken to BACK), nor its B a right-click; its A, once
-    /// the d-pad has moved the focus, no click wherever the pointer happens to be. Elsewhere its
-    /// moves are dropped. (The menu shows how, while a pad is in use.)
-    fn pad_on_interface(&mut self) {
+    /// the d-pad has moved the focus or a page has opened with it, no click wherever the pointer
+    /// happens to be. Elsewhere its moves are dropped. (The menu shows how, while a pad is in use.)
+    fn pad_on_interface(&mut self, dt: f32) {
         use crate::gamepad::Nav;
         self.menu.pad = self.gamepad.active || self.demo_pad_used;
+        ta_ui::pad::set_in_use(&self.egui.ctx, self.menu.pad);
+        let radial = self.screen == Screen::Playing && self.game.radial.is_some();
+        let interface = !radial && (self.screen == Screen::Menu || self.screen == Screen::Playing && self.battle_overlay_open());
+        let more = self.pad_held.moves(interface, self.pad.dpad, egui::vec2(self.pad.pan.x, self.pad.pan.y), dt);
         // A unit's radial menu has the d-pad while it is up (and the pointer's clicks, which are
         // A and B).
-        if self.screen == Screen::Playing && self.game.radial.is_some() {
+        if radial {
             let nav = std::mem::take(&mut self.pad.nav);
             self.game.radial_nav(&nav);
             self.pad.actions.retain(|action| !action.contains("group_"));
             self.pad_focus = false;
             return;
         }
-        if !(self.screen == Screen::Menu || self.screen == Screen::Playing && self.battle_overlay_open()) {
+        if !interface {
             self.pad.nav.clear();
             self.pad_focus = false;
             return;
         }
-        if self.screen == Screen::Playing {
-            // (Start stays the battle's Escape: the game menu.)
+        self.pad.nav.extend(more);
+        self.pad.pan = Vec2::ZERO;
+        if self.screen == Screen::Playing && self.game.catch_up_progress().is_none() {
+            // (Start stays the battle's Escape: the game menu, which does not come up while the
+            // battle catches up. The dialog there takes it.)
             self.pad.nav.retain(|&n| n != Nav::Menu);
         }
         self.pad.actions.retain(|action| !action.contains("group_"));
         if self.pad.cursor.is_some() || self.input.mouse_delta.length_squared() > 4.0 {
             self.pad_focus = false;
         }
-        if self.pad.nav.iter().any(|n| matches!(n, Nav::Up | Nav::Down | Nav::Left | Nav::Right)) {
+        // (A page that opened with the focus on its main button counts as the d-pad there: A does what
+        // the ring is on, PAUSED's RESUME, not what the battle's pointer came to rest over.)
+        if ta_ui::pad::opened_on_main(&self.egui.ctx) || self.pad.nav.iter().any(|n| matches!(n, Nav::Up | Nav::Down | Nav::Left | Nav::Right)) {
             self.pad_focus = true;
         }
         let focused = self.egui.ctx.memory(|m| m.focused()).is_some();
@@ -8482,10 +8404,6 @@ impl State {
         }
     }
 
-    /// Keeps a replay of the game being left (real games of 20 s or more; not the attract
-    /// mode, tutorials or replays themselves).
-    /// The player's own music, as the settings have it, into the music's playlists (and the
-    /// jukebox's list read again).
     /// The jukebox changed the music's settings: to the music now, and kept (`keep`).
     fn apply_jukebox_settings(&mut self, keep: bool) {
         self.audio.apply_config(&self.settings.audio);
@@ -8494,6 +8412,8 @@ impl State {
         }
     }
 
+    /// The player's own music, as the settings have it, into the music's playlists (and the
+    /// jukebox's list read again).
     fn apply_user_music(&mut self) {
         let files = self.jukebox.rescan(&self.settings.audio);
         log::info!("music: {} tracks of the player's own ({:?})", files.len(), self.settings.audio.user_music);
@@ -8858,9 +8778,11 @@ impl State {
             }
         };
         let game = &self.game;
-        let players = game.setup.players.iter().enumerate().filter_map(|(i, _)| {
+        // (Players named alike told apart by their numbers, as the scoreboard under the card has them.)
+        let names = game.watched_names();
+        let players = game.setup.players.iter().zip(names).enumerate().filter_map(|(i, (_, name))| {
             let p = game.sim.players.get(i)?;
-            Some((game.player_label(i as u8), p.side.to_uppercase(), crate::palette::team_color(p.color)))
+            Some(crate::film::Fighter { name, side: p.side.to_uppercase(), kind: game.player_kind(i as u8), team: p.team, colour: crate::palette::team_color(p.color) })
         });
         let card = crate::film::Card { map, players: players.collect() };
         let clip_film = match (&clip, &action) {
@@ -8879,7 +8801,7 @@ impl State {
                     seconds: c.to.min(end).saturating_sub(c.from) as f32 / 30.0,
                     start: c.from,
                     map: card.map.clone(),
-                    players: card.players.clone(),
+                    players: card.players.iter().map(|p| (p.name.clone(), p.side.clone(), p.colour)).collect(),
                     callouts: crate::clips::callouts(&marks, c.from, c.to.min(end), &plan, c.spec.shape),
                     titles: settings.titles,
                     scoreboard: settings.scoreboard,
@@ -8902,7 +8824,8 @@ impl State {
         // (A clip has a scoreboard of its own, and its own camera.)
         self.game.cast = settings.scoreboard && clip.is_none();
         self.game.action_camera = clip.is_none() && settings.shot != crate::film::Shot::AsSet;
-        (self.in_game_menu, self.options_open, self.controls_open, self.game.stats_open, self.game.history_open) = (false, false, false, false, false);
+        self.close_options();
+        (self.in_game_menu, self.controls_open, self.game.stats_open, self.game.history_open) = (false, false, false, false);
         self.renderer.set_film_size(Some(settings.size));
         self.film_ui = None;
         let film = crate::film::Film::new(settings, path, card, stretches, marks, restore, writer);
@@ -9054,7 +8977,7 @@ impl State {
         // the film's own titles are TA Reborn's.)
         ta_ui::theme::follow_fonts(ctx, &self.egui.ctx);
         let output = ctx.run_ui(raw, |ui| {
-            ta_ui::theme::hud(ui, |ui| hud.film_overlay(ui.ctx(), vfs, game, cast, seconds as f64));
+            ta_ui::theme::hud(ui, |ui| hud.film_overlay(ui.ctx(), vfs, game, cast, shown.board_shown(), seconds as f64));
             shown.overlay(ui.ctx(), fade, tick, &armies);
         });
         let out_ppp = output.pixels_per_point;
@@ -9153,7 +9076,10 @@ impl State {
             self.renderer.set_animation_time(None);
         }
         let restore = &film.restore;
+        // (The window's shape as it is now: it may have changed while the film was made.)
+        let viewport = self.camera.viewport;
         self.camera = restore.camera.clone();
+        self.camera.viewport = viewport;
         (self.game.cast, self.game.action_camera) = (restore.cast, restore.action_camera);
         self.game.set_pace(Some(true), Some(restore.speed));
     }
@@ -9293,6 +9219,8 @@ impl State {
                 if let Some((screen, pending)) = self.profile_resume.take() {
                     self.screen = screen;
                     self.pending = pending;
+                    // (Straight into the battle that waited for the profile: its career starts here.)
+                    if screen == Screen::Playing { self.battle_start_xp = Some(self.career.total_xp()); }
                 }
                 if let Some((host, join)) = self.profile_network.take() {
                     let lobby = match (host, join) {
@@ -9311,145 +9239,6 @@ impl State {
             }
             Err(error) => if let Some(editor) = &mut self.profile_editor { editor.error = Some(error.to_string()); },
         }
-    }
-
-    /// A cumulative ledger makes checkpoints, save reloads and process retries idempotent.
-    /// Only presentation statistics are observed; simulation and multiplayer stay unchanged.
-    fn checkpoint_profile(&mut self, force: bool) {
-        if !self.profile_eligible || self.profile_editor.is_some() || self.screen != Screen::Playing || self.game.spectator && !self.game.profile_progress.has_completed() || self.game.staged || self.game.playback.is_some() || self.reel.is_some() {
-            return;
-        }
-        self.game.profile_progress.disqualified |= self.game.cheated();
-        if self.game.profile_progress.disqualified {
-            // (Cheats: what the battle had earned is taken back, the once.)
-            if !self.game.profile_progress.voided && self.game.profile_progress.void_due() {
-                self.void_battle();
-            }
-            return;
-        }
-        if self.game.sim.tick < self.game.profile_progress.resume_at_tick { return; }
-        let Some(profile) = &self.profile else { return };
-        let finished = self.game.outcome.is_some();
-        if self.game.profile_progress.needs_snapshot(finished) {
-            let counters = self.game.profile_progress.counters(&self.game);
-            self.game.profile_progress.snapshot(&counters);
-        }
-        // Between checkpoints, a look ahead once a second of battle: an achievement earned this
-        // moment is saved, and pictured, now rather than at the next checkpoint.
-        let mut force = force;
-        if !force && !finished && !self.game.profile_progress.needs_baseline && self.game.sim.tick >= self.unlock_look_tick {
-            self.unlock_look_tick = self.game.sim.tick + 30;
-            let counters = self.game.profile_progress.counters(&self.game);
-            let saved = self.game.profile_progress.saved_counters.clone().unwrap_or_default();
-            let context = crate::profile_progress::context(&self.game);
-            let ahead = self.career.with_progress(&saved, &counters, &context, self.game.profile_progress.full_match());
-            for achievement in ahead.pending() {
-                force |= self.unlock_looked.insert(achievement.id);
-            }
-        }
-        if !self.game.profile_progress.due(self.game.sim.tick, finished, force) { return; }
-        let counters = self.game.profile_progress.counters(&self.game);
-        let result = (|| -> std::io::Result<_> {
-            let store = ta_config::profiles::ProfileStore::open(ta_config::config_dir())?;
-            let context = crate::profile_progress::context(&self.game);
-            let award = self.game.profile_progress.award(&store, &profile.id, &counters, &context)?;
-            Ok((award, store.career(&profile.id)?))
-        })();
-        match result {
-            Ok((award, career)) => {
-                self.match_xp = self.match_xp.saturating_add(award.xp);
-                self.career = career;
-                self.game.profile_progress.saved(self.game.sim.tick, counters.finished);
-                self.game.profile_progress.remember_saved(&counters);
-                if award.new_rank.level > award.old_rank.level {
-                    self.game.message(ta_ui::i18n::tf("Promoted to rank {rank}", &[("rank", &award.new_rank.level)]));
-                }
-                for id in &award.achievements {
-                    if let Some(achievement) = ta_config::achievements::find(id) {
-                        self.game.message(ta_ui::i18n::tf("Achievement unlocked: {achievement}", &[("achievement", &ta_ui::i18n::t(achievement.name))]));
-                    }
-                }
-                self.achievement_toasts.push(&award.achievements, &award.earlier);
-                // (A new title or a service star: the notice of a promotion, after the achievements.)
-                if (award.new_rank.grade, award.new_rank.stars) > (award.old_rank.grade, award.old_rank.stars) {
-                    self.achievement_toasts.push_promotion(award.new_rank);
-                }
-                let moment: Vec<String> = award.achievements.iter().filter(|id| !award.earlier.contains(id)).cloned().collect();
-                if !moment.is_empty() { self.unlock_picture.get_or_insert_with(Vec::new).extend(moment); }
-                self.battle_achievements.extend(award.achievements.iter().cloned());
-                self.battle_achievement_xp = self.battle_achievement_xp.saturating_add(award.achievement_xp);
-                if let Some(xp_before) = self.battle_start_xp {
-                    self.game.career_record = Some(ta_ui::profiles::BattleRecord {
-                        xp_before, xp_now: self.career.total_xp(), battle_xp: self.match_xp,
-                        breakdown: self.game.profile_progress.full_match().then_some(award.breakdown),
-                        achievements: self.battle_achievements.clone(), achievement_xp: self.battle_achievement_xp, voided: false,
-                    });
-                }
-            }
-            Err(error) => {
-                log::warn!("could not checkpoint player career: {error}");
-                // Retry on the next interval, without dropping a failed import baseline.
-                self.game.profile_progress.retry_after();
-            }
-        }
-    }
-
-    /// Cheats were used: what this battle earned is taken back from the career, and it earns
-    /// nothing more (`ProfileStore::void_match`); the player is told, and the result's record
-    /// says so.
-    fn void_battle(&mut self) {
-        let Some(profile) = &self.profile else {
-            self.game.profile_progress.voided = true;
-            return;
-        };
-        let result = (|| -> std::io::Result<_> {
-            let store = ta_config::profiles::ProfileStore::open(ta_config::config_dir())?;
-            let voided = store.void_match(&profile.id, &self.game.profile_progress.id)?;
-            Ok((voided, store.career(&profile.id)?))
-        })();
-        match result {
-            Ok((voided, career)) => {
-                self.game.profile_progress.voided = true;
-                self.career = career;
-                self.match_xp = 0;
-                self.battle_achievements.clear();
-                self.battle_achievement_xp = 0;
-                self.unlock_picture = None;
-                let now = self.career.total_xp();
-                self.game.career_record = Some(ta_ui::profiles::BattleRecord { xp_before: now, xp_now: now, voided: true, ..Default::default() });
-                self.game.message(if voided.xp > 0 || !voided.achievements.is_empty() {
-                    ta_ui::i18n::t("Cheats used: what this battle earned is taken back, and it earns no XP or achievements")
-                } else {
-                    ta_ui::i18n::t("Cheats used: this battle earns no XP or achievements")
-                });
-            }
-            Err(error) => {
-                log::warn!("could not take back the battle's career progress: {error}");
-                self.game.profile_progress.retry_after();
-            }
-        }
-    }
-
-    /// The picture of the moment an achievement was earned: the battle as the camera sees it,
-    /// without the interface, at the window's size (the scene's own targets, no resizing),
-    /// brought down and kept as a JPEG in the profile's `achievements` folder on a worker.
-    fn take_unlock_picture(&mut self) {
-        let Some(ids) = self.unlock_picture.take() else { return };
-        let Some(profile) = self.profile.as_ref().map(|p| p.id.clone()) else { return };
-        if self.screen != Screen::Playing { return; }
-        let size = self.window.inner_size();
-        let scale = self.renderer.render_scale();
-        let (w, h) = (((size.width as f32 * scale).round() as u32).max(1), ((size.height as f32 * scale).round() as u32).max(1));
-        let Some(shot) = self.renderer.render_image(&self.camera, w, h) else {
-            log::warn!("could not draw the picture of an achievement");
-            return;
-        };
-        std::thread::spawn(move || {
-            let result = crate::profile_progress::unlock_picture(&shot.rgba, shot.width, shot.height)
-                .and_then(|jpeg| ta_config::profiles::ProfileStore::open(ta_config::config_dir())
-                    .and_then(|store| store.save_achievement_picture(&profile, &ids, &jpeg)).map_err(|e| e.to_string()));
-            if let Err(error) = result { log::warn!("could not keep the picture of an achievement: {error}"); }
-        });
     }
 
     /// A saved game or replay's mods turned on (`order`, and no others), and the game started
@@ -9511,6 +9300,99 @@ impl State {
         }
     }
 
+    /// The highlights of the battle on the screen, asked for: what they show worked out, and kept
+    /// aside (`reel_next`) while the replay they are flown through loads, as any replay does (behind
+    /// the loading screen, back to the menu with the reason where it cannot). That replay; none, with
+    /// nothing to show.
+    fn take_highlights(&mut self) -> Option<crate::replay::Record> {
+        if !self.game.highlights_available() {
+            self.game.message(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED));
+            return None;
+        }
+        let moments = self.game.tally.moments();
+        log::info!("highlights: {}", self.game.tally.summary());
+        if moments.is_empty() {
+            self.game.message(ta_ui::i18n::t("Nothing to show yet"));
+            return None;
+        }
+        log::info!("highlights: {}", moments.iter().map(|m| format!("{:?} {}-{} at {:.0},{:.0} ({} units)", m.kind, m.start, m.end, m.focus.x, m.focus.z, m.units)).collect::<Vec<_>>().join("; "));
+        let g = &self.game;
+        let record = match g.playback.as_ref().and_then(|p| p.source.clone()) {
+            Some(r) => r,
+            None => {
+                let Some(ticks) = g.record.snapshot() else {
+                    self.game.message(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED));
+                    return None;
+                };
+                Arc::new(crate::replay::Record::new(crate::replay::RecordKind::Replay, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, record_title(g, &self.assets)).with_profile(g))
+            }
+        };
+        // (A multiplayer battle is left now: nobody listens to it while the replay loads.)
+        if let Some(net) = self.game.net.as_mut() {
+            net.leave();
+        }
+        let snapshots = std::mem::take(&mut self.game.tally).snapshots;
+        let replay = (*record).clone();
+        self.reel_next = Some((moments, snapshots, record));
+        Some(replay)
+    }
+
+    /// The battle's menu, asked for by the quit key (F10) or, with its question, by the window's X:
+    /// from wherever the battle is on the screen. What stands in its place there goes: photo mode,
+    /// the options (kept), the history, the statistics, the reference of the keys. (A unit ridden in
+    /// is left as the menu comes up, see `frame`.) The highlights go to their end, where their ways
+    /// out are; the result has its own on it, and so has the dialog of a battle catching up (the menu
+    /// would come up unasked once it had).
+    fn open_battle_menu(&mut self) {
+        if let Some(reel) = self.reel.as_mut() {
+            reel.skip_to_end(&mut self.game);
+            return;
+        }
+        if let Some(photo) = self.photo.take() {
+            photo.leave(&mut self.game, &mut self.renderer.post.settings, &mut self.camera);
+        }
+        self.close_options();
+        (self.controls_open, self.game.history_open, self.game.stats_open) = (false, false, false);
+        self.in_game_menu = self.game.outcome.is_none() && self.game.catch_up_progress().is_none();
+    }
+
+    /// The window's X (or Alt+F4) where closing would lose a battle: asked about, over its menu, or
+    /// over its result (a host's). Closing again asks again; else the game closes. (A multiplayer
+    /// battle is asked about only by its host, whose leaving ends it for everyone: a player's goes on
+    /// without them. A benchmark's battles are nobody's.)
+    fn closing_asks(&mut self) -> bool {
+        let networked = self.game.net.is_some() && !self.game.hosting_others();
+        let asks = self.benchmark.is_none() && lifecycle::confirm_window_close(self.screen, networked, self.game.leaving_asks(), &mut self.game.leave_asked);
+        if asks {
+            self.open_battle_menu();
+        }
+        asks
+    }
+
+    /// The options put away by something other than their own way out (photo mode, the battle's menu,
+    /// the map editor, the game closing): what was changed is kept as by that. (Each change is made
+    /// at once, and written as they close.)
+    fn close_options(&mut self) {
+        if std::mem::take(&mut self.options_open) {
+            self.save_settings();
+            self.coach_after_options();
+        }
+    }
+
+    /// The coach as Options left it: its hidden advice the settings' (SHOW AGAIN), and none with
+    /// COACH off.
+    fn coach_after_options(&mut self) {
+        if self.settings.gameplay.coach == ta_config::Coach::Off {
+            self.coach = None;
+        } else if let Some(coach) = self.coach.as_mut() {
+            coach.set_muted(&self.settings.gameplay.coach_muted);
+        } else if self.screen == Screen::Playing {
+            // (Turned on again, or on for the first time, in the battle: a coach for it, as its
+            // start would have made one.)
+            self.coach = coach_for(&self.settings, &self.career, &self.game.setup, self.script.is_empty());
+        }
+    }
+
     /// Saves the settings; a failure is said where the player is (in the battle, or a dialog in
     /// the menus): it was only logged, and the changes were gone at the next start.
     fn save_settings(&mut self) {
@@ -9543,6 +9425,14 @@ impl State {
         if flushed.conquest_changed && self.screen == Screen::Menu {
             self.menu.conquest.reload();
         }
+        // (Its result was not wanted: decided meanwhile, in another game under way.)
+        if let (Some(past), Some(start)) = (flushed.conquest_past, &self.game.setup.conquest)
+            && past == (start.seed, start.battle)
+            && self.game.conquest_standing == crate::conquest::Standing::Awaited
+        {
+            let saved = crate::conquest::Conquest::load_at(&crate::conquest::Conquest::path()).ok().flatten();
+            self.game.conquest_standing = crate::conquest::Standing::of(start, saved.as_ref());
+        }
         if let Some(error) = flushed.error {
             log::warn!("could not save player progress: {error}");
             // (Said in the battle, and in the menus too: a battle being left takes its messages
@@ -9565,6 +9455,8 @@ impl State {
         self.pending = Some(Transition::ResumeEditor);
     }
 
+    /// Keeps a replay of the game being left (real games of 20 s or more; not the attract
+    /// mode, tutorials or replays themselves).
     fn archive_replay(&mut self) {
         self.checkpoint_profile(true);
         self.flush_progress(true);
@@ -9695,7 +9587,12 @@ impl State {
     /// powering up), rather than the wall clock's, and so do the renderer's animations (clouds
     /// and their shadows, waves, lava, construction): on the wall clock they ran as many times
     /// too fast as a frame took longer than 1/n s to draw and save, and jumped on slow frames.
+    ///
+    /// (And in any capture the interface has the keyboard, whatever its hidden window has: egui draws
+    /// the ring of what has the focus, and a field's cursor, only where the window has it, so that they
+    /// showed in some pictures and not in others.)
     fn capture_time(&mut self, raw: &mut egui::RawInput) {
+        raw.focused |= self.exit_after_screenshot;
         if let Some(dt) = self.capture_dt() {
             self.capture_clock += dt as f64;
             raw.time = Some(self.capture_clock);
@@ -10454,7 +10351,10 @@ impl State {
             if let Some(path) = self.screenshot_path.take() {
                 self.save_screenshot(&path, &shot)?;
             }
-            if self.exit_after_screenshot {
+            if let Some(next) = self.shots.as_mut().and_then(|s| s.next()) {
+                self.screenshot_path = Some(next);
+                self.screenshot_frame = self.frames + self.shots.as_ref().map_or(1, |s| s.step);
+            } else if self.exit_after_screenshot {
                 println!("map editor, {}", self.dev.times.summary());
                 event_loop.exit();
             }

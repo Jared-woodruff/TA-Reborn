@@ -73,9 +73,10 @@ struct Active {
     /// What the worker is doing, and how far through it is (0..1) where it knows.
     progress: Option<(String, Option<f32>)>,
 }
-/// What the worker tells: how far it is, that the content changed since its kept check (a
-/// look unseen becomes a check), and its result.
-enum Event { Progress(String, Option<f32>), Changed, Finished(Result<SavedReport, String>) }
+/// What the worker tells: how far it is, that there is work for it (files to read whole: more
+/// than a kept check compared), that the content changed since its kept check (a look unseen
+/// becomes a check), and its result.
+enum Event { Progress(String, Option<f32>), Working, Changed, Finished(Result<SavedReport, String>) }
 
 /// A check that finished with a report made just now (not from the cache).
 pub struct Finished { pub id: String, pub status: Status }
@@ -91,8 +92,10 @@ struct Request { id: String, force: bool, verify: bool }
 #[derive(Default)]
 struct Digests {
     known: BTreeMap<FileStamp, String>,
-    /// Those looked up or made this session (what is saved).
+    /// Those looked up or made this session: all that is saved, once every mod was looked at.
     used: BTreeSet<FileStamp>,
+    /// Digests made since they were last saved.
+    unsaved: bool,
 }
 type DigestMemo = Arc<Mutex<Digests>>;
 const DIGESTS: &str = "digests.json";
@@ -112,6 +115,10 @@ pub struct ModValidation {
     stamps: BTreeMap<String, ModStamp>,
     /// When the mods checked were last looked at unseen ([`ModValidation::verify`]).
     verified: Option<Instant>,
+    /// Something of what is queued is really being checked ([`ModValidation::checking`]).
+    working: bool,
+    /// The digests being saved, once the queue has run empty.
+    saving: Option<JoinHandle<()>>,
     paused: bool,
     stopped: bool,
 }
@@ -122,7 +129,7 @@ impl ModValidation {
         Self {
             selected: None, cache_dir, base: None, mods: Arc::default(), entries: BTreeMap::new(),
             queue: VecDeque::new(), active: None, generation: 0, memo, stamps: BTreeMap::new(),
-            verified: None, paused: false, stopped: false,
+            verified: None, working: false, saving: None, paused: false, stopped: false,
         }
     }
 
@@ -219,6 +226,7 @@ impl ModValidation {
         entry.status = if entry.report.is_some() { ValidationStatus::Stale } else { ValidationStatus::Queued };
         self.queue.retain(|request| request.id != id);
         self.queue.push_front(Request { id: id.into(), force: true, verify: false });
+        self.working = true;
         // Explicit rechecks must read the mod's content again, including files whose
         // metadata an external editor preserved (the original game's are kept).
         if let Some(module) = self.mods.iter().find(|m| m.manifest.id == id) && let Ok(mut digests) = self.memo.lock() {
@@ -263,6 +271,13 @@ impl ModValidation {
     }
 
     pub fn busy(&self) -> bool { self.active.is_some() || (!self.paused && !self.queue.is_empty()) }
+
+    /// Whether mods are really being checked: files read whole, a mod's data gone through. Not
+    /// while kept checks are only compared with what is there, as at every start. From the first
+    /// mod that needs it until the queue has run empty: the footer's chip does not come and go
+    /// between them.
+    pub fn checking(&self) -> bool { self.working && self.busy() }
+
     pub fn status(&self, id: &str) -> ValidationStatus {
         self.entries.get(id).map_or(ValidationStatus::Unknown, |entry| entry.status.clone())
     }
@@ -292,11 +307,15 @@ impl ModValidation {
             while let Ok(event) = active.receiver.try_recv() {
                 match event {
                     Event::Progress(text, fraction) => active.progress = Some((text, fraction)),
+                    Event::Working => self.working = true,
                     // (A look unseen found a change: a check, and shown as one.)
-                    Event::Changed => if active.verify {
-                        active.verify = false;
-                        if let Some(entry) = self.entries.get_mut(&active.id) { entry.status = ValidationStatus::Checking; }
-                    },
+                    Event::Changed => {
+                        self.working = true;
+                        if active.verify {
+                            active.verify = false;
+                            if let Some(entry) = self.entries.get_mut(&active.id) { entry.status = ValidationStatus::Checking; }
+                        }
+                    }
                     Event::Finished(result) => finished = Some(result),
                 }
             }
@@ -329,6 +348,7 @@ impl ModValidation {
             drop(active.worker);
             ctx.request_repaint();
         }
+        if self.active.is_none() && self.queue.is_empty() { self.all_looked_at(); }
         if self.stopped || self.paused || self.active.is_some() { return fresh; }
         let Some(request) = self.queue.pop_front() else { return fresh; };
         let Some(entry) = self.entries.get_mut(&request.id) else { return fresh; };
@@ -347,8 +367,8 @@ impl ModValidation {
         let worker = std::thread::spawn(move || {
             let mut last_progress = Instant::now() - Duration::from_secs(1);
             let told = sender.clone();
-            let mut changed = || {
-                let _ = told.send(Event::Changed);
+            let mut tell = |event: Event| {
+                let _ = told.send(event);
                 repaint.request_repaint();
             };
             let mut progress = |message: String, fraction: Option<f32>| {
@@ -359,7 +379,7 @@ impl ModValidation {
                 }
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
-                run(&request, base.as_deref(), &mods, &cache, &memo, &work_cancel, &mut progress, &mut changed)
+                run(&request, base.as_deref(), &mods, &cache, &memo, &work_cancel, &mut progress, &mut tell)
             )).unwrap_or_else(|_| Err(n("The validation worker stopped unexpectedly. Run validation again and include this mod in a bug report if the problem persists.").into()));
             let _ = sender.send(Event::Finished(result));
             repaint.request_repaint();
@@ -369,19 +389,50 @@ impl ModValidation {
         fresh
     }
 
+    /// The queue has run empty: the digests made are saved now, on a thread of their own, not
+    /// only as the launcher closes (a crash, or an update of the launcher, would lose them: the
+    /// next start would read every file whole again).
+    fn all_looked_at(&mut self) {
+        self.working = false;
+        if self.stopped || self.saving.as_ref().is_some_and(|saving| !saving.is_finished()) || !self.memo.lock().is_ok_and(|digests| digests.unsaved) { return; }
+        let (memo, cache) = (self.memo.clone(), self.cache_dir.clone());
+        self.saving = std::thread::Builder::new().name("mod digests".into()).spawn(move || save_digests(&memo, &cache, true)).ok();
+    }
+
     pub fn shutdown(&mut self) {
         if self.stopped { return; }
         self.stopped = true;
+        // (Closed before every mod was looked at: the digests of those not reached are kept, or
+        // the next start would read their files whole again, and so on after every short visit.)
+        let all = self.queue.is_empty() && self.active.is_none();
         self.queue.clear();
         if let Some(active) = &self.active { active.cancel.store(true, Ordering::Relaxed); }
-        if let Ok(digests) = self.memo.lock() && !digests.used.is_empty() {
-            let kept: Vec<(&FileStamp, &String)> = digests.known.iter().filter(|(stamp, _)| digests.used.contains(*stamp)).collect();
-            if let Ok(bytes) = serde_json::to_vec(&kept) && (bytes.len() as u64) <= MAX_DIGEST_BYTES
-                && let Err(error) = ta_config::write_atomic_bytes(&self.cache_dir.join(DIGESTS), &bytes)
-            {
-                log::warn!("could not keep the mod validation digests: {error}");
-            }
-        }
+        if let Some(saving) = self.saving.take() { let _ = saving.join(); }
+        save_digests(&self.memo, &self.cache_dir, all);
+    }
+}
+
+/// Saves the digests for the next launch, where there is anything new to save: every one known,
+/// or, with every mod looked at (`all`), only those of the files there are (the others are of
+/// files changed or gone since). Past what is kept, those used this session alone.
+fn save_digests(memo: &DigestMemo, cache_dir: &Path, all: bool) {
+    let (mut kept, used) = {
+        let Ok(mut digests) = memo.lock() else { return };
+        // (Nothing looked at, the game not found: what an earlier launch kept stays.)
+        if digests.used.is_empty() || !digests.unsaved && !(all && digests.used.len() < digests.known.len()) { return; }
+        digests.unsaved = false;
+        (digests.known.clone(), digests.used.clone())
+    };
+    let written = |kept: &BTreeMap<FileStamp, String>| {
+        serde_json::to_vec(&kept.iter().collect::<Vec<_>>()).ok().filter(|bytes| bytes.len() as u64 <= MAX_DIGEST_BYTES)
+    };
+    if all { kept.retain(|stamp, _| used.contains(stamp)); }
+    let bytes = written(&kept).or_else(|| {
+        kept.retain(|stamp, _| used.contains(stamp));
+        written(&kept)
+    });
+    if let Some(bytes) = bytes && let Err(error) = ta_config::write_atomic_bytes(&cache_dir.join(DIGESTS), &bytes) {
+        log::warn!("could not keep the mod validation digests: {error}");
     }
 }
 
@@ -460,12 +511,13 @@ fn said(text: String) -> Words {
 /// Keep validation ownership distinct from those inherited VFS layers.
 fn mod_layer(id: &str) -> String { format!("mod:{id}") }
 
-/// Checks a mod (or takes its kept check, where its content is as it was then): `changed` is told
-/// when its content is not as it was at its kept check, before it is checked again.
+/// Checks a mod (or takes its kept check, where its content is as it was then): `tell` is told
+/// when files are to be read whole ([`Event::Working`]), and when its content is not as it was at
+/// its kept check, before it is checked again ([`Event::Changed`]).
 #[allow(clippy::too_many_arguments)]
 fn run(
     request: &Request, base: Option<&Path>, mods: &[ModInfo], cache: &Path, memo: &DigestMemo,
-    cancel: &AtomicBool, progress: &mut impl FnMut(String, Option<f32>), changed: &mut impl FnMut(),
+    cancel: &AtomicBool, progress: &mut impl FnMut(String, Option<f32>), tell: &mut impl FnMut(Event),
 ) -> Result<SavedReport, String> {
     let target = mods.iter().find(|m| m.manifest.id == request.id).ok_or(n("The mod is no longer installed."))?;
     let target_layer = mod_layer(&target.manifest.id);
@@ -497,6 +549,7 @@ fn run(
         Ok(snapshot) => snapshot,
         Err(error) => { check_cancel(cancel)?; return Ok(failure(saved, "SOURCE_UNREADABLE", said(without_folders(&error, &folders)))); }
     };
+    if to_read(&before, memo) { tell(Event::Working); }
     saved.fingerprint = match fingerprint(&before, &order, memo, cancel, None, Some(&request.id)) {
         Ok(hash) => hash,
         Err(error) => { check_cancel(cancel)?; return Ok(failure(saved, "SOURCE_UNREADABLE", said(without_folders(&error, &folders)))); }
@@ -508,7 +561,7 @@ fn run(
             return Err(n("Content changed while its cached report was checked. Run validation again.").into());
         }
     }
-    changed();
+    tell(Event::Changed);
     // The same content without the mod, checked once and kept: what is wrong there already
     // is not this mod's doing, what is wrong only with it is (validation::compare).
     let dependencies: Vec<&ModInfo> = order.iter().copied().filter(|m| m.manifest.id != request.id).collect();
@@ -838,6 +891,11 @@ fn is_link(metadata: &std::fs::Metadata) -> bool {
     { metadata.file_type().is_symlink() }
 }
 
+/// Whether a file of `snapshot` has no digest kept: its fingerprint reads it whole.
+fn to_read(snapshot: &Snapshot, memo: &DigestMemo) -> bool {
+    memo.lock().is_ok_and(|digests| snapshot.iter().flat_map(|(_, files)| files).any(|stamp| !digests.known.contains_key(stamp)))
+}
+
 /// The content's fingerprint: the checks' versions and TA Reborn's release (not the launcher's
 /// build: a rebuild that leaves the checks alone keeps every report; a release, whose file readers
 /// and mount rules may read the same files otherwise, checks again), `order`'s mods and what they
@@ -910,6 +968,7 @@ fn fingerprint(snapshot: &Snapshot, order: &[&ModInfo], memo: &DigestMemo, cance
                 let mut digests = memo.lock().map_err(|_| "Content fingerprint cache was interrupted.")?;
                 digests.known.insert(stamp.clone(), digest.clone());
                 digests.used.insert(stamp.clone());
+                digests.unsaved = true;
                 digest
             };
             hash.update(digest.as_bytes());
@@ -979,7 +1038,7 @@ fn load_digests(path: &Path) -> Digests {
         file.take(MAX_DIGEST_BYTES + 1).read_to_end(&mut bytes).ok()?;
         serde_json::from_slice(&bytes).ok()
     };
-    Digests { known: read().unwrap_or_default().into_iter().collect(), used: BTreeSet::new() }
+    Digests { known: read().unwrap_or_default().into_iter().collect(), ..Digests::default() }
 }
 
 fn write_cache(path: &Path, report: &SavedReport) -> Result<(), String> {
@@ -1121,7 +1180,7 @@ mod tests {
         let broken = module("broken", &folder, &[]);
         std::fs::write(folder.join("mod.toml"), toml::to_string(&broken.manifest).unwrap()).unwrap();
         std::fs::write(folder.join("content.ufo"), b"HAPI and nothing a reader can use").unwrap();
-        let result = run(&Request { id: "broken".into(), force: true, verify: false }, Some(&base), std::slice::from_ref(&broken), &dir.0.join("cache"), &Arc::default(), &AtomicBool::new(false), &mut |_, _| {}, &mut || {}).unwrap();
+        let result = run(&Request { id: "broken".into(), force: true, verify: false }, Some(&base), std::slice::from_ref(&broken), &dir.0.join("cache"), &Arc::default(), &AtomicBool::new(false), &mut |_, _| {}, &mut |_| {}).unwrap();
         assert!(result.report.complete, "{}", result.to_text());
         assert_eq!(result.report.status(), Status::Errors, "{}", result.to_text());
         assert!(result.report.issues.iter().any(|i| i.code == "ARCHIVE_UNREADABLE" && i.affects_status));
@@ -1144,7 +1203,7 @@ mod tests {
         ta_vfs::test_archive::write(&folder.join("REV31.GP3"), &[("units/armcom.fbi", b"[UNITINFO]{UnitName=ARMCOM;Objectname=ARMCOM;}")]);
         // (Kept by a hand install: an empty placeholder, which blanks the original's on purpose.)
         std::fs::write(folder.join("btdata.ccx"), b"").unwrap();
-        let result = run(&Request { id: "enhanced".into(), force: true, verify: false }, Some(&base), std::slice::from_ref(&enhanced), &dir.0.join("cache"), &Arc::default(), &AtomicBool::new(false), &mut |_, _| {}, &mut || {}).unwrap();
+        let result = run(&Request { id: "enhanced".into(), force: true, verify: false }, Some(&base), std::slice::from_ref(&enhanced), &dir.0.join("cache"), &Arc::default(), &AtomicBool::new(false), &mut |_, _| {}, &mut |_| {}).unwrap();
         assert!(result.report.complete, "{}", result.to_text());
         assert!(!result.report.issues.iter().any(|i| i.path.starts_with("units/armsub") || i.path.starts_with("units/armhp")), "the original's units in the archives it replaces are not read: {}", result.to_text());
         assert!(result.report.issues.iter().any(|i| i.path.starts_with("units/corsub") && i.message.contains("CORE_TORPEDO")), "the original's other archives are: {}", result.to_text());
@@ -1160,7 +1219,7 @@ mod tests {
     #[test]
     fn missing_dependencies_produce_a_copyable_error_report() {
         let mods = vec![module("test", Path::new("unused"), &["missing"] )];
-        let result = run(&Request { id: "test".into(), force: false, verify: false }, None, &mods, Path::new("unused-cache"), &Arc::default(), &AtomicBool::new(false), &mut |_, _| {}, &mut || {}).unwrap();
+        let result = run(&Request { id: "test".into(), force: false, verify: false }, None, &mods, Path::new("unused-cache"), &Arc::default(), &AtomicBool::new(false), &mut |_, _| {}, &mut |_| {}).unwrap();
         assert_eq!(result.report.status(), Status::Incomplete);
         assert!(!result.report.complete);
         assert!(result.to_text().contains("missing"));
@@ -1584,6 +1643,137 @@ mod tests {
         validation.sync(None, vec![module.clone()], false);
         validation.request("test");
         assert!(validation.memo.lock().unwrap().known.is_empty(), "a recheck reads its mod's files again");
+    }
+
+    /// Two mods on disk, `one` and `two`, each of a weapon file, and the folder of the digests.
+    fn two_mods(dir: &Temp) -> (Vec<ModInfo>, PathBuf) {
+        let mods = ["one", "two"].map(|id| {
+            let content = dir.0.join(id);
+            std::fs::create_dir_all(content.join("weapons")).unwrap();
+            std::fs::write(content.join("weapons/w.tdf"), format!("[{id}]{{rendertype=0;}}")).unwrap();
+            module(id, &content, &[])
+        });
+        (mods.to_vec(), dir.0.join("cache"))
+    }
+
+    /// `module`'s files looked at, as its check does.
+    fn look_at(validation: &ModValidation, module: &ModInfo) -> Snapshot {
+        let roots = vec![(mod_layer(&module.manifest.id), module.path.clone(), false)];
+        let snap = snapshot(&roots, &AtomicBool::new(false)).unwrap();
+        fingerprint(&snap, &[module], &validation.memo, &AtomicBool::new(false), None, Some(&module.manifest.id)).unwrap();
+        snap
+    }
+
+    /// A launcher closed before it has looked at every mod (opened, and PLAY pressed) keeps the
+    /// digests of those it had not come to: the next start reads none of them whole again. Once
+    /// every mod was looked at, the digests of files that are no more go.
+    #[test]
+    fn a_short_visit_keeps_the_digests_of_the_mods_it_did_not_come_to() {
+        let dir = Temp::new();
+        let (mods, cache) = two_mods(&dir);
+        let kept = || ModValidation::new(cache.clone()).memo.lock().unwrap().known.len();
+        let mut first = ModValidation::new(cache.clone());
+        first.sync(None, mods.clone(), false);
+        for module in &mods { look_at(&first, module); }
+        first.queue.clear();
+        first.shutdown();
+        assert_eq!(kept(), 2);
+        // A short visit: the first mod compared, the second still queued.
+        let mut short = ModValidation::new(cache.clone());
+        short.sync(None, mods.clone(), false);
+        look_at(&short, &mods[0]);
+        short.queue.pop_front();
+        short.shutdown();
+        assert_eq!(kept(), 2, "the mod not reached keeps its digests");
+        // The same with something new to save: a file of the first changed since.
+        std::fs::write(mods[0].path.join("weapons/w.tdf"), "[changed]{rendertype=0; range=100;}").unwrap();
+        let mut short = ModValidation::new(cache.clone());
+        short.sync(None, mods.clone(), false);
+        look_at(&short, &mods[0]);
+        short.queue.pop_front();
+        short.shutdown();
+        assert_eq!(kept(), 3, "both mods', and the changed file's of before");
+        // Every mod looked at: the file of before is let go of.
+        let mut whole = ModValidation::new(cache.clone());
+        whole.sync(None, mods.clone(), false);
+        for module in &mods { look_at(&whole, module); }
+        whole.queue.clear();
+        whole.shutdown();
+        assert_eq!(kept(), 2);
+        // (The game not found, nothing looked at: what is kept stays.)
+        let mut none = ModValidation::new(cache.clone());
+        none.sync(None, mods, false);
+        none.queue.clear();
+        none.shutdown();
+        assert_eq!(kept(), 2);
+    }
+
+    /// The digests are saved as soon as the last mod has been looked at, not only as the launcher
+    /// closes: a crash or the launcher's own update loses none.
+    #[test]
+    fn digests_are_saved_once_every_mod_is_looked_at() {
+        let dir = Temp::new();
+        let (mods, cache) = two_mods(&dir);
+        let mut validation = ModValidation::new(cache.clone());
+        validation.sync(None, mods.clone(), false);
+        for module in &mods { look_at(&validation, module); }
+        validation.queue.clear();
+        validation.tick(&egui::Context::default());
+        validation.saving.take().expect("saved on a thread of its own").join().unwrap();
+        assert_eq!(load_digests(&cache.join(DIGESTS)).known.len(), 2);
+        validation.tick(&egui::Context::default());
+        assert!(validation.saving.is_none(), "once: nothing new since");
+    }
+
+    /// The footer says that mods are being checked only while there is something to check: not
+    /// while kept checks are compared with what is there, as at every start; and, once something
+    /// is, until the last mod is through.
+    #[test]
+    fn mods_are_said_to_be_checked_only_when_there_is_something_to_check() {
+        let ctx = egui::Context::default();
+        let dir = Temp::new();
+        let (mods, cache) = two_mods(&dir);
+        let mut validation = ModValidation::new(cache);
+        validation.sync(None, mods.clone(), false);
+        validation.queue.clear();
+        let compare = |validation: &mut ModValidation, id: &str| {
+            let (sender, receiver) = mpsc::channel();
+            validation.active = Some(Active {
+                id: id.into(), force: false, verify: false, generation: validation.generation, cancel: Arc::new(AtomicBool::new(false)), receiver,
+                worker: std::thread::spawn(|| std::thread::sleep(Duration::from_millis(500))), progress: None,
+            });
+            sender
+        };
+        let first = compare(&mut validation, "one");
+        validation.tick(&ctx);
+        assert!(validation.busy() && !validation.checking(), "a kept check compared: nothing to say");
+        first.send(Event::Finished(Ok(report("one")))).unwrap();
+        validation.tick(&ctx);
+        assert!(!validation.busy() && !validation.checking());
+        // One to check, and another queued after it.
+        let first = compare(&mut validation, "one");
+        validation.queue.push_back(Request { id: "two".into(), force: false, verify: false });
+        first.send(Event::Working).unwrap();
+        validation.tick(&ctx);
+        assert!(validation.checking());
+        validation.paused = true;
+        first.send(Event::Finished(Ok(report("one")))).unwrap();
+        validation.tick(&ctx);
+        assert!(!validation.checking(), "held back (a game runs): not said meanwhile");
+        validation.paused = false;
+        assert!(validation.checking(), "said until the last is through, not off and on between them");
+        validation.queue.clear();
+        validation.tick(&ctx);
+        assert!(!validation.checking());
+        // A check asked for is one at once.
+        validation.request("two");
+        assert!(validation.checking());
+        // What there is to check: a file whose digest is not kept.
+        validation.memo = Arc::default();
+        let roots = vec![(mod_layer("one"), mods[0].path.clone(), false)];
+        assert!(to_read(&snapshot(&roots, &AtomicBool::new(false)).unwrap(), &validation.memo));
+        let looked_at = look_at(&validation, &mods[0]);
+        assert!(!to_read(&looked_at, &validation.memo));
     }
 
     #[test]

@@ -83,9 +83,15 @@ impl ConquestPage {
         let room = if short { (width * 0.4).clamp(110.0, 170.0) } else { height.map_or(220.0, |h| (h - 420.0).clamp(140.0, 260.0)) };
         let picture = |ui: &mut egui::Ui, across: f32| match crate::map_preview::picture(ui.ctx(), assets, &s.map, across.max(room)) {
             Some(picture) => {
-                let tall = room.min((across - 10.0) / picture.aspect());
-                let (frame, _) = ui.allocate_exact_size(vec2(across, tall + 10.0), Sense::hover());
-                crate::map_preview::show(ui.painter(), &picture, frame);
+                // (On the sand table where there is the width for one to be told from its picture.)
+                let table = across >= 200.0;
+                let tall = if table { crate::sand_table::height_for(across, picture.aspect()) } else { (across - 10.0) / picture.aspect() + 10.0 };
+                let (frame, _) = ui.allocate_exact_size(vec2(across, tall.min(room + 10.0)), Sense::hover());
+                if !table {
+                    crate::map_preview::show(ui.painter(), &picture, frame);
+                } else if let Some(placed) = crate::sand_table::show(ui, assets, "conquest_system", &s.map, frame) {
+                    placed.hint(ui, "conquest_system_picture", "");
+                }
             }
             None => {
                 let (frame, _) = ui.allocate_exact_size(vec2(across, room * 0.6), Sense::hover());
@@ -476,6 +482,7 @@ impl ConquestPage {
                     for v in &d.returned {
                         self.veteran_portrait(ui, assets, portraits, v, 26.0, false, false);
                     }
+                    and_more(ui, report.returned, d.returned.len());
                     for v in &d.fallen {
                         let r = self.veteran_portrait(ui, assets, portraits, v, 26.0, true, false);
                         fallen_mark(ui.painter(), r.rect);
@@ -483,6 +490,15 @@ impl ConquestPage {
                 });
             }
         });
+    }
+}
+
+/// How many more came home than the report names (a large army's), after the portraits of those it
+/// does.
+pub(super) fn and_more(ui: &mut egui::Ui, home: usize, named: usize) {
+    if home > named {
+        ui.add_space(4.0);
+        ui.label(RichText::new(tf("and {count} more", &[("count", &(home - named))])).color(STEEL));
     }
 }
 

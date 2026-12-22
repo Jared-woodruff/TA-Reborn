@@ -1,6 +1,9 @@
-//! A test film: colour bars that slide and a tone, to try the encoder at a size and rate.
+//! A test film: colour bars that slide over grain that jumps about (as hard to encode as a
+//! battle's dust and smoke) and a tone, to try the encoder at a size and rate.
 //!
 //!     cargo run --release -p ta_mp4 --example film -- out.mp4 [width height fps seconds]
+//!
+//! `TA_MP4_SOFTWARE=1` has Windows' own encoder write it, as where the graphics card has none.
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,14 +22,29 @@ fn main() {
     };
     let bars = [[192, 192, 192], [192, 192, 0], [0, 192, 192], [0, 192, 0], [192, 0, 192], [192, 0, 0], [0, 0, 192], [16, 16, 16]];
     let per_frame = 48_000 / fps as usize;
+    // (The lower half's pixels, twice as many: each picture takes them from another place.)
+    let lower = width as usize * (height as usize / 2);
+    let mut seed = 1u32;
+    let grain: Vec<u8> = (0..lower * 2)
+        .flat_map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let [r, g, b, _] = seed.to_le_bytes();
+            [r, g, b, 255]
+        })
+        .collect();
     for frame in 0..fps * seconds {
         let shift = (frame * 4) as usize;
-        let mut rgba = vec![0u8; width as usize * height as usize * 4];
-        for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let x = (i % width as usize + shift) % width as usize;
-            let c = bars[x * bars.len() / width as usize];
-            *p = [c[0], c[1], c[2], 255];
-        }
+        let row: Vec<u8> = (0..width as usize)
+            .flat_map(|x| {
+                let c = bars[(x + shift) % width as usize * bars.len() / width as usize];
+                [c[0], c[1], c[2], 255]
+            })
+            .collect();
+        let mut rgba = row.repeat(height as usize - height as usize / 2);
+        let from = frame as usize * 7919 % lower * 4;
+        rgba.extend_from_slice(&grain[from..from + lower * 4]);
         film.picture(rgba).expect("picture");
         let samples: Vec<f32> = (0..per_frame)
             .flat_map(|s| {

@@ -5,7 +5,7 @@
 //! panel painted over the view when there is no console.
 
 use egui::{Align2, Color32, Pos2, Rect, TextureId, pos2, vec2};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, tf, upper};
 
 use super::data::{RANK_AT, Readouts};
 use super::kit::Pen;
@@ -155,12 +155,12 @@ pub fn unit(pen: &Pen, g: Rect, rd: &Readouts, face: &Face) {
     pen.frame(pic, 0.45, PHOSPHOR.gamma_multiply(0.6));
     // Its name and kind.
     let (x, room) = (side + 5.0, UNIT_SIZE.0 - side - 5.0);
-    let name = rd.name.to_uppercase();
+    let name = upper(&rd.name);
     // (Narrowed a little, then cut short.)
     let size = shrunk(pen, &name, 10.5, pen.s(room), 0.62);
     pen.name(at(x, 0.0), Align2::LEFT_TOP, pen.fitted_name(&name, size, pen.s(room)), size, PHOSPHOR);
     if !rd.kind.trim().eq_ignore_ascii_case(rd.name.trim()) {
-        let kind = pen.fitted(&rd.kind.to_uppercase(), 6.2, pen.s(room));
+        let kind = pen.fitted(&upper(&rd.kind), 6.2, pen.s(room));
         pen.text(at(x, 13.5), Align2::LEFT_TOP, kind, 6.2, PHOSPHOR.gamma_multiply(0.6));
     }
     // The hull: its name and share, the segments, and the hit points.

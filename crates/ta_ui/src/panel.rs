@@ -189,14 +189,19 @@ impl<'a> Panel<'a> {
         let margin = Margin { left: side, right: side, top: side - 4, bottom: side };
         let inner = Frame::new().inner_margin(margin).show(ui, |ui| {
             crate::theme::roomy(ui.style_mut());
-            ui.set_width(self.width);
+            // (As wide as the body came out the pass before, where its words needed more room than
+            // it was given: the way out and the header's rule reach the frame's corner then too.)
+            let wide_id = ui.id().with("ta_ui::panel::wide");
+            let kept = ui.ctx().data(|d| d.get_temp::<f32>(wide_id));
+            let wide = kept.unwrap_or(0.0).max(self.width);
+            ui.set_width(wide);
             if !self.title.is_empty() || self.exit != Exit::None {
                 ui.horizontal(|ui| {
                     let top = ui.min_rect().min.y;
                     let mut title_mid = None;
                     // The title in the room the way out leaves it: a longer one (a unit's name,
                     // a translation) set smaller in the same place, so the panel keeps its width.
-                    let room = self.width
+                    let room = wide
                         - match self.exit {
                             Exit::None => 0.0,
                             Exit::Close => 26.0 + space::S,
@@ -249,16 +254,27 @@ impl<'a> Panel<'a> {
             // (The footer's room under the body, and the gap above it: the space after the body
             // and a little more.)
             let footer = if footer_height > 0.0 { footer_height + ui.spacing().item_spacing.y + space::M } else { 0.0 };
-            let body = match self.max_height {
-                None => add_contents(ui),
-                Some(height) => {
-                    // Down to the plate's foot, less its margin and the footer's room. (An area
-                    // offers only the room it took last frame: the height is asked for outright.)
-                    let room = (ui.min_rect().min.y - margin.top as f32 + height - margin.bottom as f32 - ui.cursor().min.y - footer).max(48.0);
-                    let area = egui::ScrollArea::vertical().id_salt("ta_ui::panel::body").max_height(room).min_scrolled_height(room).auto_shrink([false, true]);
-                    crate::scroll::show(ui, area, crate::scroll::Behind::Plate, add_contents).inner
+            // Down to the plate's foot, less its margin and the footer's room. (An area offers only
+            // the room it took last frame: the height is asked for outright.)
+            let room = self.max_height.map(|height| (ui.min_rect().min.y - margin.top as f32 + height - margin.bottom as f32 - ui.cursor().min.y - footer).max(48.0));
+            // (In the width asked for, whatever the header has: with shorter words it comes back to
+            // it.)
+            let body = ui.scope(|ui| {
+                ui.set_width(self.width);
+                match room {
+                    None => add_contents(ui),
+                    Some(room) => {
+                        let area = egui::ScrollArea::vertical().id_salt("ta_ui::panel::body").max_height(room).min_scrolled_height(room).auto_shrink([false, true]);
+                        crate::scroll::show(ui, area, crate::scroll::Behind::Plate, add_contents).inner
+                    }
                 }
-            };
+            });
+            let came = body.response.rect.width().max(self.width);
+            if (came - wide).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(wide_id, came));
+                ui.ctx().request_discard("a panel's header is as wide as its body");
+            }
+            let body = body.inner;
             if footer > 0.0 {
                 ui.add_space(space::M);
             }
@@ -266,8 +282,9 @@ impl<'a> Panel<'a> {
         });
         let rect = inner.response.rect;
         ui.painter().set(background, panel_shapes(ui.ctx(), rect));
-        // (Whether a text field is being typed in, for the next frame's Escape.)
-        let typing = ui.ctx().egui_wants_keyboard_input();
+        // (Whether a text field is being typed in, for the next frame's Escape. Not a button with the
+        // keyboard's focus: a gamepad's B went back only at its second press once the d-pad had moved.)
+        let typing = ui.ctx().text_edit_focused();
         ui.ctx().data_mut(|d| d.insert_temp(typing_id(), typing));
         PanelResponse { inner: inner.inner, exit, rect }
     }
@@ -280,11 +297,32 @@ fn typing_id() -> Id {
 /// Escape was pressed to go back: not to leave a text field (egui has already let go of its
 /// focus, so this asks about the frame before), to close a drop-down, or to close a dialog over
 /// the page (`layer` the page's: a dialog open over it last frame, other than itself, takes the
-/// key; the page went back under the dialog closing).
-fn escape_goes_back(ctx: &Context, layer: egui::LayerId) -> bool {
+/// key; the page went back under the dialog closing). For the pages with a way back of their own;
+/// a [`Panel`]'s [`Exit::Back`] asks it itself.
+pub fn escape_goes_back(ctx: &Context, layer: egui::LayerId) -> bool {
     let typing = ctx.data(|d| d.get_temp::<bool>(typing_id())).unwrap_or(false);
-    let dialog_over = ctx.memory(|m| m.top_modal_layer()).is_some_and(|top| top != layer);
-    !typing && !dialog_over && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    !typing && !dialog_over(ctx, layer) && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+}
+
+/// Enter was pressed for what the page on `layer` is for (its [`hero_button`]'s work: the mission
+/// begins, the battle is launched): with no control having the keyboard's focus, no drop-down open
+/// and no dialog over the page. A control with the focus takes Enter as its click, and egui leaves
+/// the key where it is: BACK, or the X, with the focus started the battle it was to leave. Struck,
+/// not held: an Enter still down from the page before began the mission as its briefing opened.
+pub fn enter_goes_ahead(ctx: &Context, layer: egui::LayerId) -> bool {
+    if ctx.memory(|m| m.focused().is_some()) || dialog_over(ctx, layer) || egui::Popup::is_any_open(ctx) {
+        return false;
+    }
+    ctx.input_mut(|i| {
+        let struck = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()));
+        struck && i.consume_key(Modifiers::NONE, Key::Enter)
+    })
+}
+
+/// A dialog was open last frame over what is on `layer`, other than itself: the keys are its (and
+/// what moves by itself under it may as well hold still).
+pub fn dialog_over(ctx: &Context, layer: egui::LayerId) -> bool {
+    ctx.memory(|m| m.top_modal_layer()).is_some_and(|top| top != layer)
 }
 
 // ---- Transitions ---------------------------------------------------------------------------
@@ -423,8 +461,10 @@ pub fn stagger<R>(ui: &mut Ui, since: f64, index: usize, stagger: f32, from: Vec
     let now = ui.input(|i| i.time);
     let t = if crate::motion::reduced(ui.ctx()) { 1.0 } else { crate::motion::progress(now - index as f64 * stagger as f64, since, PAGE_TIME) };
     if t >= 1.0 {
-        // (In its place: drawn as it is, not in a scope of its own.)
-        return add(ui);
+        // (In its place: drawn as it is, in the same two scopes, so that what is in it goes by the
+        // same names as while it came in: a button pressed, or given the focus, on its way there
+        // would lose its click and the focus as it arrived.)
+        return ui.scope(|ui| ui.scope(add).inner).inner;
     }
     ui.ctx().request_repaint();
     let t = crate::motion::out_cubic(t);
@@ -457,6 +497,8 @@ struct Picture {
     time: f64,
     shapes: std::sync::Arc<Vec<egui::epaint::ClippedShape>>,
     to_global: TSTransform,
+    /// The interface's scale it was drawn at.
+    zoom: f32,
     kind: Leaves,
 }
 
@@ -507,6 +549,7 @@ fn remember(ctx: &Context, layer: egui::LayerId, kind: Leaves) {
         time: ctx.input(|i| i.time),
         shapes: std::sync::Arc::new(shapes),
         to_global: ctx.layer_transform_to_global(layer).unwrap_or(TSTransform::IDENTITY),
+        zoom: ctx.zoom_factor(),
         kind,
     };
     ctx.data_mut(|d| {
@@ -610,7 +653,10 @@ fn paint_going(ctx: &Context, going: &Going, moved: TSTransform, alpha: f32) {
     let ghost = egui::LayerId::new(layer.order, id);
     // (An area of its own, so that it is drawn in the order of the others; it takes no input.)
     Area::new(id).order(layer.order).interactable(false).fade_in(false).fixed_pos(Pos2::ZERO).show(ctx, |_| {});
-    ctx.set_transform_layer(ghost, going.picture.to_global * moved);
+    // (As large as it was, where what comes in its place is drawn at another scale: the game's
+    // menus and its options.)
+    let rescaled = TSTransform::from_scaling(going.picture.zoom / ctx.zoom_factor());
+    ctx.set_transform_layer(ghost, rescaled * going.picture.to_global * moved);
     let mut painter = egui::Painter::new(ctx.clone(), ghost, Rect::EVERYTHING);
     painter.set_opacity(alpha);
     for shape in going.picture.shapes.iter() {
@@ -653,6 +699,7 @@ fn page_shown<R>(ctx: &egui::Context, id: Id, panel: Panel<'_>, add_contents: im
             if let Some(to_global) = ctx.layer_transform_to_global(ui.layer_id()) {
                 ui.set_clip_rect(to_global.inverse() * ctx.content_rect());
             }
+            crate::pad::page_on(ctx, ui.layer_id());
             ui.multiply_opacity(t);
             ui.with_visual_transform(TSTransform::from_translation(vec2(slide * (1.0 - t), 0.0)), |ui| panel.show(ui, add_contents)).inner
         });
@@ -745,6 +792,7 @@ fn modal_in<R>(ctx: &egui::Context, id: Id, dismissable: bool, room: Rect, show:
             let screen = ctx.layer_transform_to_global(ui.layer_id()).map_or(ctx.content_rect(), |to_global| to_global.inverse() * ctx.content_rect());
             ui.set_clip_rect(screen);
             ui.painter().rect_filled(screen, 0.0, backdrop);
+            crate::pad::page_on(ctx, ui.layer_id());
             ui.multiply_opacity(t);
             ui.with_visual_transform(rise, show).inner
         });
@@ -860,6 +908,7 @@ pub fn hero_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Respo
     let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
     reveal_focus(ui, &response);
+    crate::pad::main_control(&response);
     if response.clicked() {
         sound::play(ui.ctx(), UiSound::BigButton);
     }
@@ -884,8 +933,10 @@ pub fn hero_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Respo
             painter.add(metal::bolt(c, (size.y * 0.065).clamp(2.6, 3.6)));
         }
     }
-    let text = painter.layout_no_wrap(label.to_owned(), display((size.y * 0.5).round()), color);
     let (tri_w, tri_h, gap) = (size.y * 0.24, size.y * 0.3, size.y * 0.2);
+    // (Words too long for it, a translation's, set smaller: clear of its bolts.)
+    let room = (size.x - tri_w - gap - 2.0 * (size.y * 0.42).min(24.0)).max(20.0);
+    let text = crate::widgets::fitted_galley(ui, |size| RichText::new(label).font(display(size.round())).color(color), (size.y * 0.5).round(), room, 0.55);
     let left = rect.center().x - (tri_w + gap + text.size().x) / 2.0;
     let cy = rect.center().y + if down { 1.0 } else { 0.0 };
     let triangle = |dx: f32, dy: f32| vec![pos2(left + dx, cy - tri_h / 2.0 + dy), pos2(left + tri_w + dx, cy + dy), pos2(left + dx, cy + tri_h / 2.0 + dy)];
@@ -1010,9 +1061,10 @@ pub const LIST_ROW: f32 = 28.0;
 
 /// The step the Up and Down arrow keys take through a list this frame (-1 up, 1 down, 0), while
 /// nothing else has the keyboard: no widget focused (a search or a chat being typed in), no
-/// drop-down open.
+/// drop-down open, no dialog over the list (the keys chose another map behind SKIRMISH's rules, and
+/// behind the lobby's question, for everyone in it).
 pub fn list_arrows(ui: &Ui) -> isize {
-    if ui.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ui.ctx()) {
+    if ui.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ui.ctx()) || dialog_over(ui.ctx(), ui.layer_id()) {
         return 0;
     }
     ui.input(|i| i.key_pressed(Key::ArrowDown) as isize - i.key_pressed(Key::ArrowUp) as isize)
@@ -1099,8 +1151,12 @@ fn row(ui: &mut Ui, selected: bool, enabled: bool, number: Option<(usize, usize)
     let right_width = right.as_ref().map_or(0.0, |g| g.size().x + 12.0);
     let tag_width = tag.as_ref().map_or(0.0, |(_, _, width)| width + 8.0);
     let room = rect.width() - 24.0 - lead - right_width - tag_width;
-    let label = egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-    painter.galley(pos2(rect.min.x + 12.0 + lead, rect.center().y - label.size().y / 2.0), label, color);
+    // (A long name a little smaller before it is cut short.)
+    let mut words = galley(ui, label.clone());
+    if words.size().x > room {
+        words = crate::widgets::fitted_galley(ui, |size| label.clone().size(size), egui::TextStyle::Body.resolve(ui.style()).size, room, 0.84);
+    }
+    painter.galley(pos2(rect.min.x + 12.0 + lead, rect.center().y - words.size().y / 2.0), words, color);
     if let Some((text, tint, width)) = tag {
         // (Its right end 8 before the detail, or at the row's margin.)
         let end = rect.max.x - 10.0 - right.as_ref().map_or(0.0, |g| g.size().x + 8.0);
@@ -1225,7 +1281,7 @@ pub fn switch_row(ui: &mut Ui, label: &str, hint: &str, value: &mut bool) -> boo
             let (state, color) = if *value { (word("ON"), GREEN) } else { (word("OFF"), STEEL) };
             let (slot, _) = ui.allocate_exact_size(vec2(room, state.size().y), Sense::hover());
             ui.painter().galley(slot.min, state, color);
-            changed = crate::widgets::toggle(ui, value).changed();
+            changed = crate::widgets::toggle_named(ui, value, label).changed();
         });
     });
     crate::scroll::keep_together(ui, row.response.rect);
@@ -1235,13 +1291,47 @@ pub fn switch_row(ui: &mut Ui, label: &str, hint: &str, value: &mut bool) -> boo
 
 // ---- Backgrounds ---------------------------------------------------------------------------
 
-/// Darkens the left side and the bottom of `rect` (the title screen over the live battle),
-/// so the menu reads on any terrain; `amount` (0 to 1) fades it in and out.
+/// `rect` darkened as `dark` says (0..1 at a place 0..1 across and down it), in one mesh of
+/// `across` × `down` parts.
+pub fn shade(rect: Rect, across: u32, down: u32, dark: impl Fn(f32, f32) -> f32) -> Shape {
+    let mut mesh = egui::Mesh::default();
+    for j in 0..=down {
+        for i in 0..=across {
+            let (u, v) = (i as f32 / across as f32, j as f32 / down as f32);
+            let alpha = (dark(u, v).clamp(0.0, 1.0) * 255.0).round() as u8;
+            mesh.colored_vertex(rect.min + vec2(u * rect.width(), v * rect.height()), Color32::from_black_alpha(alpha));
+        }
+    }
+    for j in 0..down {
+        for i in 0..across {
+            let at = j * (across + 1) + i;
+            mesh.add_triangle(at, at + 1, at + across + 1);
+            mesh.add_triangle(at + 1, at + across + 2, at + across + 1);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
+/// A shade's fall from all of it (`s` 0) to none of it (1 and on), level at both ends: a straight
+/// gradient shows an edge where it stops.
+pub fn shade_fall(s: f32) -> f32 {
+    let s = s.clamp(0.0, 1.0);
+    (1.0 - s * s).powi(2)
+}
+
+/// Darkens the left side and the foot of `rect` (the title screen over the live battle), its top a
+/// little and its right corner under the film's caption and the footer, so that they read on any
+/// ground, with no edge where the shade ends; `amount` (0 to 1) fades it in and out.
 pub fn vignette(painter: &egui::Painter, rect: Rect, amount: f32) {
-    let shade = |a: f32| Color32::from_black_alpha((a * amount) as u8);
-    crate::widgets::gradient_h(painter, Rect::from_min_max(rect.min, pos2(rect.min.x + rect.width() * 0.45, rect.max.y)), shade(185.0), shade(0.0));
-    crate::widgets::gradient_v(painter, Rect::from_min_max(pos2(rect.min.x, rect.max.y - rect.height() * 0.3), rect.max), shade(0.0), shade(150.0));
-    crate::widgets::gradient_v(painter, Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 90.0)), shade(120.0), shade(0.0));
+    let top = 130.0 / rect.height().max(1.0);
+    let light = |u: f32, v: f32| {
+        let left = 0.74 * shade_fall(u / 0.60);
+        let foot = 0.56 * shade_fall((1.0 - v) / 0.36);
+        let head = 0.44 * shade_fall(v / top);
+        let corner = 0.46 * shade_fall(((1.0 - u) / 0.44).hypot((1.0 - v) / 0.34));
+        (1.0 - left) * (1.0 - foot) * (1.0 - head) * (1.0 - corner)
+    };
+    painter.add(shade(rect, 40, 26, |u, v| (1.0 - light(u, v)) * amount));
 }
 
 /// How dark a [`modal`]'s backdrop is (alpha): the screen behind a dialog that takes the input.
@@ -1290,10 +1380,16 @@ pub fn page_backdrop(painter: &egui::Painter, rect: Rect, amount: f32) {
     painter.add(Shape::mesh(mesh));
 }
 
-/// A soft dark pool under text straight on the battle (a footer's line), `rect` the text's.
+/// A soft dark pool under text straight on the battle (a caption's line), `rect` the text's: all of
+/// it under the words, falling off slowly round them, no edge to it.
 pub fn scrim(rect: Rect) -> Shape {
-    let pool = Shadow { offset: [0, 0], blur: 32, spread: 6, color: Color32::from_black_alpha(150) };
-    Shape::Rect(pool.as_shape(rect, CornerRadius::same(12)))
+    const REACH: f32 = 58.0;
+    let whole = rect.expand(REACH);
+    let away = |at: f32, from: f32, to: f32| (from - at).max(at - to).max(0.0);
+    shade(whole, 28, 16, |u, v| {
+        let p = whole.min + vec2(u * whole.width(), v * whole.height());
+        0.52 * shade_fall(away(p.x, rect.min.x, rect.max.x).hypot(away(p.y, rect.min.y, rect.max.y)) / REACH)
+    })
 }
 
 /// A title in the display font, outlined and shadowed as TA's are, for text straight on
@@ -1446,6 +1542,94 @@ mod tests {
         assert_eq!(step_through::<i32>(&[], 1, 1), None);
     }
 
+    /// An entry of a list is the same control on its way in and in its place: pressed on the way, it has
+    /// its click as it is let go of there.
+    #[test]
+    fn a_button_pressed_on_its_way_in_has_its_click() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let frame = |time: f64, events: Vec<egui::Event>| {
+            let mut entry = None;
+            ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(time), events, ..Default::default() }, |ui| {
+                entry = Some(stagger(ui, 1.0, 0, 0.0, vec2(60.0, 0.0), |ui| ui.button("an entry")));
+            })
+            .drop_without_applying_deltas();
+            entry.unwrap()
+        };
+        let there = 1.0 + PAGE_TIME as f64;
+        frame(1.0, Vec::new());
+        let coming = frame(there - 0.08, Vec::new());
+        let pos = coming.rect.center();
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        assert!(frame(there - 0.06, vec![egui::Event::PointerMoved(pos), button(true)]).is_pointer_button_down_on());
+        let arrived = frame(there + 0.06, vec![button(false)]);
+        assert!(arrived.clicked() && arrived.id == coming.id && arrived.rect == coming.rect);
+    }
+
+    /// A frame of a page with a BACK, a button in it and a list, and over it a dialog with a button of
+    /// its own if `dialog`: what the page's keys did (went back, went ahead, the list's step), and the
+    /// page's button.
+    fn keyed_frame(ctx: &Context, keys: &[(Key, bool)], dialog: bool) -> ((bool, bool, isize), Response) {
+        // (Not interface text: kept out of the languages' template.)
+        let title = String::from("A PAGE");
+        let events = keys.iter().map(|&(key, pressed)| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }).collect();
+        let (mut did, mut button) = ((false, false, 0), None);
+        ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() }, |ui| {
+            let page = Panel::new(&title).width(400.0).exit(Exit::Back).show(ui, |ui| {
+                did.2 = list_arrows(ui);
+                button = Some(ui.button("a button"));
+            });
+            did.1 = enter_goes_ahead(ui.ctx(), ui.layer_id());
+            did.0 = page.exit;
+            if dialog {
+                modal(ui.ctx(), "over it", Panel::new(&title).width(200.0), false, |ui| ui.allocate_space(vec2(100.0, 40.0)));
+            }
+        })
+        .drop_without_applying_deltas();
+        (did, button.unwrap())
+    }
+
+    /// Enter goes ahead only while no control has the focus (it is that control's click then), when
+    /// struck, not held from the page before; Escape goes back at its first press from a button, as
+    /// from nothing.
+    #[test]
+    fn enter_goes_ahead_and_escape_back_as_they_are_struck() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        keyed_frame(&ctx, &[], false);
+        assert_eq!(keyed_frame(&ctx, &[(Key::Enter, true)], false).0, (false, true, 0), "struck with nothing focused: ahead");
+        assert_eq!(keyed_frame(&ctx, &[(Key::Enter, true)], false).0, (false, false, 0), "still held, its repeats go nowhere");
+        keyed_frame(&ctx, &[(Key::Enter, false)], false);
+        // The button focused: Enter is its click.
+        let (_, button) = keyed_frame(&ctx, &[], false);
+        ctx.memory_mut(|m| m.request_focus(button.id));
+        keyed_frame(&ctx, &[], false);
+        let (did, button) = keyed_frame(&ctx, &[(Key::Enter, true), (Key::Enter, false)], false);
+        assert!(button.clicked() && did == (false, false, 0), "the button's click and no more: {did:?}");
+        assert!(ctx.memory(|m| m.has_focus(button.id)));
+        assert_eq!(keyed_frame(&ctx, &[(Key::Escape, true), (Key::Escape, false)], false).0, (true, false, 0), "back at the first press");
+    }
+
+    /// The keys are the dialog's while one is over the page: no arrow goes to the page's list, no Enter
+    /// goes ahead, no Escape goes back.
+    #[test]
+    fn a_dialog_keeps_the_keys_from_the_page_under_it() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let tap = |key| [(key, true), (key, false)];
+        keyed_frame(&ctx, &[], false);
+        assert_eq!(keyed_frame(&ctx, &tap(Key::ArrowDown), false).0, (false, false, 1));
+        assert_eq!(keyed_frame(&ctx, &tap(Key::ArrowUp), false).0, (false, false, -1));
+        keyed_frame(&ctx, &[], true);
+        keyed_frame(&ctx, &[], true);
+        for key in [Key::ArrowDown, Key::ArrowUp, Key::Enter, Key::Escape] {
+            assert_eq!(keyed_frame(&ctx, &tap(key), true).0, (false, false, 0), "{key:?}");
+        }
+        // Closed: the page's again, from the frame after.
+        keyed_frame(&ctx, &[], false);
+        assert_eq!(keyed_frame(&ctx, &tap(Key::ArrowDown), false).0, (false, false, 1));
+    }
+
     /// A body taller than the panel scrolls; the footer under it stays inside the panel.
     #[test]
     fn a_footer_stays_in_sight_under_a_tall_body() {
@@ -1515,6 +1699,24 @@ mod tests {
             frame_with_page(&ctx, 1.05, true, dialog);
             assert!(frame_with_page(&ctx, 1.1, false, dialog).is_some());
             assert_eq!(frame_with_page(&ctx, 1.15, true, dialog), None, "back again: no ghost of it ({dialog})");
+        }
+    }
+
+    /// What comes in its place drawn at another scale (the game's menus, its options), a page goes
+    /// out as large as it was.
+    #[test]
+    fn a_page_going_out_keeps_its_size_at_another_scale() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        for k in 0..4 {
+            frame_with_page(&ctx, k as f64 * 0.05, true, false);
+        }
+        let ghost = egui::LayerId::new(Order::Middle, Id::new("test_page").with("ta_ui::panel::going"));
+        for (zoom, scaling) in [(2.0, 0.5), (0.8, 1.25)] {
+            ctx.set_zoom_factor(zoom);
+            assert!(frame_with_page(&ctx, 0.2, false, false).is_some(), "it goes out");
+            let to_global = ctx.layer_transform_to_global(ghost).unwrap();
+            assert!((to_global.scaling - scaling).abs() < 0.001, "{to_global:?} at {zoom}");
         }
     }
 
@@ -1643,6 +1845,40 @@ mod tests {
             .drop_without_applying_deltas();
         }
         assert_eq!(held, [false; 3]);
+    }
+
+    /// A page whose body needs more room than it was given has its way out in the frame's corner all
+    /// the same, and still there once the body is narrower again.
+    #[test]
+    fn the_way_out_keeps_to_the_corner_of_a_page_wider_than_asked() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        crate::motion::set_reduced(&ctx, true);
+        // (Not interface text: kept out of the languages' template.)
+        let title = String::from("A PAGE");
+        let mut time = 0.0;
+        // How far the way out's right edge is from the page's, and the page's width.
+        let mut settled = |wide: f32| {
+            let mut out = (0.0, 0.0);
+            for _ in 0..6 {
+                time += 0.05;
+                let raw = egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))), ..Default::default() };
+                ctx.run_ui(raw, |ui| {
+                    let shown = page(ui.ctx(), "wide", Panel::new(&title).width(300.0).exit(Exit::Close), |ui| ui.allocate_space(vec2(wide, 60.0)));
+                    out.1 = shown.rect.width();
+                    // (The page itself takes clicks too, to be brought to the front.)
+                    let layer = egui::LayerId::new(Order::Middle, Id::new("wide"));
+                    out.0 = ui.ctx().viewport(|v| v.prev_pass.widgets.get_layer(layer).filter(|w| w.sense.senses_click() && w.rect.width() < 100.0).map(|w| shown.rect.right() - w.rect.right()).fold(f32::MAX, f32::min));
+                })
+                .drop_without_applying_deltas();
+            }
+            out
+        };
+        let (inset, asked) = settled(300.0);
+        assert!(inset > 0.0 && inset < 60.0, "the way out by the frame's right side ({inset})");
+        let (wider, width) = settled(460.0);
+        assert_eq!((wider, width), (inset, asked + 160.0), "as far in on a page 160 points wider than asked");
+        assert_eq!(settled(300.0), (inset, asked), "and back with it");
     }
 
     #[test]

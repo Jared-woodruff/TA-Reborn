@@ -1,5 +1,5 @@
-//! Campaign page: campaigns, missions (unlocked in order), briefing with its glamour art
-//! and narration, objectives, difficulty and start.
+//! Campaign page: campaigns and missions (unlocked in order); the chosen one's ground on the sand
+//! table over its briefing, TA's picture of it, its objectives, the difficulty and the way in.
 
 use std::collections::HashMap;
 
@@ -9,6 +9,7 @@ use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::widgets as w;
 
+use crate::page_fit::PageFit;
 use crate::setup::{Assets, GameSetup};
 use crate::theme::*;
 
@@ -64,6 +65,15 @@ impl CampaignPage {
         self.missions.entry(file.to_string()).or_insert_with(|| Mission::load(&assets.vfs, file)).as_ref()
     }
 
+    /// The map mission `file` is fought on, and where most of the player's forces begin on it.
+    pub fn ground(&mut self, assets: &Assets, file: &str) -> (String, Option<(f32, f32)>) {
+        let difficulty = self.difficulty();
+        match self.mission(assets, file) {
+            Some(m) => (map_name(m), crate::briefing::most_of(&crate::briefing::forces(m, difficulty))),
+            None => (file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_string(), None),
+        }
+    }
+
     fn glamour(&mut self, ctx: &egui::Context, assets: &Assets, name: &str) -> Option<egui::TextureHandle> {
         if name.is_empty() {
             return None;
@@ -104,170 +114,292 @@ impl CampaignPage {
         let campaign = assets.campaigns[self.campaign].clone();
         let unlocked = progress.unlocked(&campaign.id).min(campaign.missions.len().saturating_sub(1));
         let done_count = progress.completed.get(&campaign.id).copied().unwrap_or(0).min(campaign.missions.len());
-        let subtitle = ta_ui::i18n::tf("{campaign} · {done} OF {total} MISSIONS COMPLETE", &[("campaign", &campaign_title(&campaign.title).to_uppercase()), ("done", &done_count), ("total", &campaign.missions.len())]);
-        let page = Panel::new("CAMPAIGN").subtitle(&subtitle).width(1160.0).exit(Exit::Back);
-        // Keep a height, not a screen coordinate: the panel can move between frames
-        // (sizing, animation, resizing) while its columns still need to line up.
-        let height_id = egui::Id::new("campaign_column_height");
-        let briefing_height = ctx.data(|d| d.get_temp::<f32>(height_id));
+        let subtitle = ta_ui::i18n::tf("{campaign} · {done} OF {total} MISSIONS COMPLETE", &[("campaign", &ta_ui::i18n::upper(&campaign_title(&campaign.title))), ("done", &done_count), ("total", &campaign.missions.len())]);
+        // As tall as the screen leaves it: the ground is given what the words under it leave.
+        let fit = PageFit::new(&ctx, "campaign", BODY);
+        let page = Panel::new("CAMPAIGN").subtitle(&subtitle).width(fit.width).exit(Exit::Back);
         let response = panel::page(&ctx, "campaign", page, |ui| {
+            let top = ui.cursor().top();
+            let foot = top + fit.body;
             ui.horizontal_top(|ui| {
-                let column_top = ui.cursor().top();
-                ui.spacing_mut().item_spacing.x = 24.0;
-                // Campaigns and missions.
-                let mut missions_foot = 0.0;
+                ui.spacing_mut().item_spacing.x = GAP;
                 ui.vertical(|ui| {
-                    ui.set_width(330.0);
+                    ui.set_width(LIST);
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    panel::section(ui, "OPERATIONS");
-                    egui::ComboBox::from_id_salt("campaign").width(330.0).selected_text(RichText::new(campaign_title(&campaign.title)).font(strong(14.0))).show_ui(ui, |ui| {
-                        for (i, c) in assets.campaigns.iter().enumerate() {
-                            let done = progress.completed.get(&c.id).copied().unwrap_or(0);
-                            let label = format!("{}   ·   {}/{}", campaign_title(&c.title), done.min(c.missions.len()), c.missions.len());
-                            if ui.selectable_label(i == self.campaign, label).clicked() && i != self.campaign {
-                                self.campaign = i;
-                                self.mission = progress.unlocked(&c.id).min(c.missions.len().saturating_sub(1));
-                            }
-                        }
-                    });
-                    ui.add_space(6.0);
-                    let height = scroll::whole_rows(panel::fit_height(&ctx, 290.0, 260.0, 532.0), panel::LIST_ROW + 1.0, 1.0);
-                    // Up and down the missions open to play, the arrow keys (brought into view).
-                    let open: Vec<usize> = (0..=unlocked).collect();
-                    if let Some(next) = panel::step_through(&open, self.mission, panel::list_arrows(ui)) {
-                        self.mission = next;
-                        self.reveal = true;
-                    }
-                    let reveal = std::mem::take(&mut self.reveal);
-                    // (Where the list's well ends of itself, its rows and margins.)
-                    missions_foot = ui.cursor().top() + height + 12.0;
-                    panel::well(ui, |ui| {
-                        if let Some(height) = briefing_height {
-                            ui.set_min_height((height - 6.0 - (ui.cursor().top() - column_top)).max(0.0));
-                        }
-                        let area = egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
-                        scroll::show(ui, area, Behind::Well, |ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            for (i, m) in campaign.missions.iter().enumerate() {
-                                let locked = i > unlocked;
-                                let done = i < progress.unlocked(&campaign.id);
-                                let name = if m.name.is_empty() { m.file.trim_end_matches(".ota").to_string() } else { mission_title(&m.name) };
-                                let status = if done {
-                                    RichText::new(ta_ui::i18n::t("DONE")).font(strong(11.0)).color(GREEN)
-                                } else if locked {
-                                    RichText::new(ta_ui::i18n::t("LOCKED")).font(strong(11.0))
-                                } else {
-                                    RichText::new(ta_ui::i18n::t("NEXT")).font(strong(11.0)).color(AMBER)
-                                };
-                                let row = panel::numbered_row(ui, i == self.mission, !locked, i + 1, campaign.missions.len(), RichText::new(name), Some(status));
-                                if reveal && i == self.mission {
-                                    row.scroll_to_me(Some(egui::Align::Center));
-                                }
-                                if row.clicked() {
-                                    self.mission = i;
-                                }
-                            }
-                        });
-                    });
+                    self.mission_list(ui, assets, &campaign, progress, unlocked, foot);
                 });
-                // (The briefing's well reaches down level with the missions' list.)
-                let foot = missions_foot;
-                // Briefing.
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let Some(entry) = campaign.missions.get(self.mission).cloned() else { return };
-                    let Some(mission) = self.mission(assets, &entry.file).cloned() else {
-                        ui.label(RichText::new(ta_ui::i18n::tf("Mission file {file} is missing.", &[("file", &entry.file)])).color(RED));
-                        return;
-                    };
-                    let difficulty = self.difficulty();
-                    let why_not = self.not_playable.entry((entry.file.clone(), self.difficulty)).or_insert_with(|| not_playable(assets, &mission, difficulty)).clone();
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 18.0;
-                        if let Some(tex) = self.glamour(&ctx, assets, &mission.glamour) {
-                            let s = tex.size_vec2();
-                            let (rect, _) = ui.allocate_exact_size(s * (320.0 / s.x.max(1.0)), Sense::hover());
-                            ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                            ui.painter().add(ta_ui::metal::bezel(rect, 5.0, true));
-                        }
-                        ui.vertical(|ui| {
-                            ui.label(w::caption(&ta_ui::i18n::tf("MISSION {n} OF {total}", &[("n", &(self.mission + 1)), ("total", &campaign.missions.len())])).color(AMBER));
-                            let title = if entry.name.is_empty() { mission.name.clone() } else { entry.name.clone() };
-                            w::fitted_title(ui, &mission_title(&title), 30.0, TEXT_BRIGHT);
-                            if !mission.planet.is_empty() {
-                                ui.label(RichText::new(ta_ui::i18n::td(&mission.planet).to_uppercase()).font(strong(12.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-                            }
-                            ui.add_space(12.0);
-                            panel::section(ui, "OBJECTIVES");
-                            objectives(ui, &mission.victory, &mission.defeat, assets);
-                            // A mission the mods that are on can't play: said so, and not offered.
-                            if let Some(why) = &why_not {
-                                ui.add_space(10.0);
-                                ui.label(RichText::new(ta_ui::i18n::t(NOT_PLAYABLE)).font(strong(13.0)).color(RED).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-                                ui.add(egui::Label::new(RichText::new(why.as_str()).color(Color32::from_rgb(236, 150, 136))).wrap());
-                            }
-                        });
-                    });
-                    let brief = self.briefings.get(&assets.vfs, &mission.brief);
-                    panel::section(ui, "BRIEFING");
-                    // Down to the foot, less the start row under it and the well's margins, and
-                    // five lines at least (the page grows for them); a longer briefing ends
-                    // between two lines.
-                    let below = ui.spacing().item_spacing.y + 14.0 + 56.0;
-                    let room = (foot - ui.cursor().top() - below - 12.0).max(6.0 + 5.0 * BRIEF_LINE + 6.0);
-                    // (The words keep the well's whole width beside the bar.)
-                    let area = egui::ScrollArea::vertical().id_salt("brief").max_height(room).min_scrolled_height(room).auto_shrink([false, false]);
-                    scroll::text_well(ui, area, egui::Margin::symmetric(8, 6), |ui| {
-                        if brief.is_empty() {
-                            ui.label(RichText::new(ta_ui::i18n::t("No briefing for this mission.")).color(STEEL));
-                        } else {
-                            briefing_text(ui, &brief);
-                        }
-                    });
-                    ui.add_space(14.0);
-                    ui.horizontal(|ui| {
-                        ui.label(w::caption("DIFFICULTY"));
-                        w::segmented(ui, &mut self.difficulty, &[(0, "EASY"), (1, "NORMAL"), (2, "HARD")]);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // The briefing first, as TA gave it; the mission when the player is ready,
-                            // once the campaign has got to it (a victory with cheats unlocks nothing).
-                            // (Captures' `--open briefing` opens any mission's.)
-                            let startable = self.mission <= unlocked && why_not.is_none();
-                            let start = panel::hero_button(ui, "START MISSION", vec2(300.0, 56.0), startable);
-                            let start = match &why_not {
-                                Some(why) => start.on_hover_text(why.as_str()),
-                                None if startable => start.on_hover_text(ta_ui::i18n::t("The briefing, then the mission")),
-                                None => start.on_hover_text(ta_ui::i18n::t("Win the missions before it first")),
-                            };
-                            if (start.clicked() || std::mem::take(&mut self.auto_brief) && why_not.is_none())
-                                && let Some(setup) = GameSetup::mission(assets, &campaign, self.mission, self.difficulty())
-                            {
-                                let title = if entry.name.is_empty() { mission.name.clone() } else { entry.name.clone() };
-                                let glamour = self.glamour(&ctx, assets, &mission.glamour);
-                                let b = crate::briefing::Briefing::new(assets, setup, &campaign.side, self.mission + 1, campaign.missions.len(), &mission_title(&title), &mission, self.difficulty(), glamour);
-                                action = CampaignAction::Narrate(b.narration());
-                                self.briefing = Some(b);
-                            }
-                        });
-                    });
-                    let height = (ui.min_rect().bottom() - column_top).max(0.0);
-                    if briefing_height.is_none_or(|h| (h - height).abs() > 0.5) {
-                        ui.ctx().data_mut(|d| d.insert_temp(height_id, height));
-                        ui.ctx().request_repaint();
+                    if let Some(start) = self.mission_pane(ui, assets, &campaign, unlocked, &fit, foot) {
+                        action = start;
                     }
                 });
             });
+            ui.min_rect().bottom().max(foot) - top
         });
+        fit.drawn(&ctx, response.rect.height(), response.inner);
         if response.exit {
             action = CampaignAction::Back;
         }
         action
     }
+
+    /// The campaigns, and the missions of the one chosen, down to `foot`.
+    fn mission_list(&mut self, ui: &mut egui::Ui, assets: &Assets, campaign: &ta_data::mission::Campaign, progress: &ta_config::CampaignProgress, unlocked: usize, foot: f32) {
+        panel::section(ui, "OPERATIONS");
+        egui::ComboBox::from_id_salt("campaign").width(LIST).selected_text(RichText::new(campaign_title(&campaign.title)).font(strong(14.0))).show_ui(ui, |ui| {
+            for (i, c) in assets.campaigns.iter().enumerate() {
+                let done = progress.completed.get(&c.id).copied().unwrap_or(0);
+                let label = format!("{}   ·   {}/{}", campaign_title(&c.title), done.min(c.missions.len()), c.missions.len());
+                if ui.selectable_label(i == self.campaign, label).clicked() && i != self.campaign {
+                    self.campaign = i;
+                    self.mission = progress.unlocked(&c.id).min(c.missions.len().saturating_sub(1));
+                }
+            }
+        });
+        ui.add_space(6.0);
+        // Up and down the missions open to play, the arrow keys (brought into view).
+        let open: Vec<usize> = (0..=unlocked).collect();
+        if let Some(next) = panel::step_through(&open, self.mission, panel::list_arrows(ui)) {
+            self.mission = next;
+            self.reveal = true;
+        }
+        let reveal = std::mem::take(&mut self.reveal);
+        panel::well(ui, |ui| {
+            // Down to the foot (the well's margin under it), in whole rows.
+            let room = (foot - 6.0 - ui.cursor().top()).max(200.0);
+            ui.set_min_height(room);
+            let height = scroll::whole_rows(room, panel::LIST_ROW + 1.0, 1.0);
+            let area = egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
+            scroll::show(ui, area, Behind::Well, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for (i, m) in campaign.missions.iter().enumerate() {
+                    let locked = i > unlocked;
+                    let done = i < progress.unlocked(&campaign.id);
+                    let name = if m.name.is_empty() { m.file.trim_end_matches(".ota").to_string() } else { mission_title(&m.name) };
+                    let status = if done {
+                        RichText::new(ta_ui::i18n::t("DONE")).font(strong(11.0)).color(GREEN)
+                    } else if locked {
+                        RichText::new(ta_ui::i18n::t("LOCKED")).font(strong(11.0))
+                    } else {
+                        RichText::new(ta_ui::i18n::t("NEXT")).font(strong(11.0)).color(AMBER)
+                    };
+                    let row = panel::numbered_row(ui, i == self.mission, !locked, i + 1, campaign.missions.len(), RichText::new(name), Some(status));
+                    if reveal && i == self.mission {
+                        row.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if row.clicked() {
+                        self.mission = i;
+                    }
+                }
+            });
+        });
+    }
+
+    /// The mission chosen, down to `foot`: its title over the ground it is fought on and its
+    /// briefing, TA's picture of it, what it asks, and the way in.
+    fn mission_pane(&mut self, ui: &mut egui::Ui, assets: &Assets, campaign: &ta_data::mission::Campaign, unlocked: usize, fit: &PageFit, foot: f32) -> Option<CampaignAction> {
+        let ctx = ui.ctx().clone();
+        let entry = campaign.missions.get(self.mission).cloned()?;
+        let Some(mission) = self.mission(assets, &entry.file).cloned() else {
+            ui.label(RichText::new(ta_ui::i18n::tf("Mission file {file} is missing.", &[("file", &entry.file)])).color(RED));
+            return None;
+        };
+        let mut place = ta_ui::i18n::tf("MISSION {n} OF {total}", &[("n", &(self.mission + 1)), ("total", &campaign.missions.len())]);
+        if !mission.planet.is_empty() {
+            place = format!("{place} · {}", ta_ui::i18n::upper(ta_ui::i18n::td(&mission.planet)));
+        }
+        ui.label(w::caption(&place).color(AMBER));
+        let title = mission_title(if entry.name.is_empty() { &mission.name } else { &entry.name });
+        w::fitted_title(ui, &title, 32.0, TEXT_BRIGHT);
+        ui.add_space(4.0);
+        let mut action = None;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            let middle = ui.available_width() - GAP - CARD;
+            ui.vertical(|ui| {
+                ui.set_width(middle);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                self.mission_ground(ui, assets, &mission, foot);
+            });
+            ui.vertical(|ui| {
+                ui.set_width(CARD);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let why_not = self.not_playable.entry((entry.file.clone(), self.difficulty)).or_insert_with(|| not_playable(assets, &mission, DIFFICULTIES[self.difficulty.min(2)])).clone();
+                if self.mission_card(ui, assets, &mission, unlocked, why_not.as_deref(), fit, foot)
+                    && let Some(setup) = GameSetup::mission(assets, campaign, self.mission, self.difficulty())
+                {
+                    let glamour = self.glamour(&ctx, assets, &mission.glamour);
+                    let b = crate::briefing::Briefing::new(assets, setup, &campaign.side, self.mission + 1, campaign.missions.len(), &title, &mission, self.difficulty(), glamour);
+                    action = Some(CampaignAction::Narrate(b.narration()));
+                    self.briefing = Some(b);
+                }
+            });
+        });
+        action
+    }
+
+    /// The mission's ground on the sand table, the player's forces and the ground its goals mark on
+    /// it, and its briefing under it, as tall as its words.
+    fn mission_ground(&mut self, ui: &mut egui::Ui, assets: &Assets, mission: &Mission, foot: f32) {
+        let brief = self.briefings.get(&assets.vfs, &mission.brief);
+        // (Between the two: a gap, the briefing's heading and its well's margins.)
+        let heading = 24.0 + 2.0 * ui.spacing().item_spacing.y + 16.0;
+        let free = foot - ui.cursor().top() - heading - 12.0;
+        let words = if brief.is_empty() { BRIEF_LINE } else { ui.painter().layout_job(briefing_job(&brief, ui.available_width() - 12.0 - 16.0)).size().y };
+        let room = (free - GROUND).max(5.0 * BRIEF_LINE + 8.0);
+        let tall = if words + 8.0 <= room { words + 8.0 } else { scroll::whole_lines(room, BRIEF_LINE, 4.0) };
+        let (frame, _) = ui.allocate_exact_size(vec2(ui.available_width(), (free - tall).max(180.0).floor()), Sense::hover());
+        self.mission_map(ui, assets, mission, frame);
+        let from = ui.cursor().top();
+        panel::section(ui, "BRIEFING");
+        // (The heading as tall as it came out this time: the well still ends on the page's foot.)
+        let tall = tall + (heading - ui.spacing().item_spacing.y - (ui.cursor().top() - from)).min(0.0);
+        let area = egui::ScrollArea::vertical().id_salt(("brief", &mission.file)).max_height(tall).min_scrolled_height(tall).auto_shrink([false, false]);
+        scroll::text_well(ui, area, egui::Margin::symmetric(8, 4), |ui| {
+            if brief.is_empty() {
+                ui.label(RichText::new(ta_ui::i18n::t("No briefing for this mission.")).color(STEEL));
+            } else {
+                briefing_text(ui, &brief);
+            }
+        });
+    }
+
+    fn mission_map(&mut self, ui: &mut egui::Ui, assets: &Assets, mission: &Mission, frame: Rect) {
+        let Some(placed) = crate::sand_table::show(ui, assets, "campaign", &map_name(mission), frame) else {
+            ui.painter().add(ta_ui::metal::well(frame.shrink(5.0), INSET));
+            return;
+        };
+        mark_mission(ui, assets, &placed, &mission.victory, &mission.defeat, &crate::briefing::forces(mission, self.difficulty()));
+    }
+
+    /// TA's picture of the mission, what it asks, its difficulty and the way in; true when it is to
+    /// start. (`why_not`: why the mods that are on can't play it.)
+    #[allow(clippy::too_many_arguments)]
+    fn mission_card(&mut self, ui: &mut egui::Ui, assets: &Assets, mission: &Mission, unlocked: usize, why_not: Option<&str>, fit: &PageFit, foot: f32) -> bool {
+        let ctx = ui.ctx().clone();
+        let (below, asks) = (fit.part(&ctx, "the card's foot", 126.0), fit.part(&ctx, "the goals", 130.0));
+        let top = ui.cursor().top();
+        // The picture whole where there is room for it over the goals, else a band across it.
+        if let Some(tex) = self.glamour(&ctx, assets, &mission.glamour) {
+            let across = ui.available_width() - 10.0;
+            let whole = across * tex.size_vec2().y / tex.size_vec2().x.max(1.0);
+            let tall = (foot - below - asks - top - 24.0).clamp(96.0_f32.min(whole), whole).floor();
+            let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall + 10.0), Sense::hover());
+            let share = (1.0 - tall / whole) * 0.5;
+            ui.painter().image(tex.id(), cell.shrink(5.0), Rect::from_min_max(pos2(0.0, share), pos2(1.0, 1.0 - share)), Color32::WHITE);
+            ui.painter().add(ta_ui::metal::bezel(cell.shrink(5.0), 4.0, true));
+        }
+        let from = ui.cursor().top();
+        panel::section(ui, "OBJECTIVES");
+        let room = (foot - below - ui.cursor().top() - 6.0).max(90.0);
+        let goals = scroll::show(ui, egui::ScrollArea::vertical().id_salt(("mission_goals", &mission.file)).max_height(room).auto_shrink([false, true]), Behind::Plate, |ui| {
+            objectives(ui, &mission.victory, &mission.defeat, assets);
+        });
+        fit.measured(&ctx, "the goals", 130.0, ui.min_rect().bottom() - from + (goals.content_size.y - goals.inner_rect.height()).max(0.0));
+        let at = ui.cursor().top();
+        ui.add_space((foot - below - at).max(0.0));
+        let from = ui.cursor().top();
+        // A mission the mods that are on can't play: said so, and not offered.
+        if let Some(why) = why_not {
+            ui.label(RichText::new(ta_ui::i18n::t(NOT_PLAYABLE)).font(strong(13.0)).color(RED).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+            ui.add(egui::Label::new(RichText::new(why).color(Color32::from_rgb(236, 150, 136))).wrap());
+            ui.add_space(6.0);
+        }
+        ui.add_space(8.0);
+        ui.label(w::caption("DIFFICULTY"));
+        w::segmented_fill(ui, &mut self.difficulty, &[(0, "EASY"), (1, "NORMAL"), (2, "HARD")]);
+        ui.add_space(8.0);
+        // The briefing first, as TA gave it; the mission when the player is ready, once the
+        // campaign has got to it (a victory with cheats unlocks nothing). (Captures' `--open
+        // briefing` opens any mission's.)
+        let startable = self.mission <= unlocked && why_not.is_none();
+        let start = panel::hero_button(ui, "START MISSION", vec2(ui.available_width(), 58.0), startable);
+        let start = match why_not {
+            Some(why) => start.on_hover_text(why),
+            None if startable => start.on_hover_text(ta_ui::i18n::t("The briefing, then the mission")),
+            None => start.on_hover_text(ta_ui::i18n::t("Win the missions before it first")),
+        };
+        fit.measured(&ctx, "the card's foot", 126.0, ui.min_rect().bottom() - from);
+        start.clicked() || std::mem::take(&mut self.auto_brief) && why_not.is_none()
+    }
 }
+
+/// What a mission marks on its map: the ground its goals name in amber and the lines its units are
+/// to cross (one the enemy's must not, in red), what each asks under the pointer; the player's
+/// `forces`, each unit a dot of their colour lying on the ground, and a pin where most of them stand.
+pub(crate) fn mark_mission(ui: &egui::Ui, assets: &Assets, placed: &crate::map_preview::Placed, victory: &[Goal], defeat: &[Goal], forces: &[(f32, f32)]) {
+    use ta_data::mission::Toward;
+    let painter = ui.painter_at(placed.rect);
+    let time = (!ta_ui::motion::still(ui.ctx())).then(|| ui.input(|i| i.time));
+    let mut pointed = false;
+    for (i, goal) in victory.iter().chain(defeat).enumerate() {
+        let mark = match goal {
+            Goal::MoveUnitToRadius { x, z, radius, .. } => {
+                placed.mark_ground(&painter, (*x, *z), *radius, AMBER_BRIGHT, time.map(|t| (t * 0.45).fract() as f32));
+                let across = 2.0 * (*radius * placed.scale_at(*x, *z)).max(12.0);
+                Rect::from_center_size(placed.at(*x, *z), vec2(across, across))
+            }
+            Goal::UnitTypePasses { line, .. } | Goal::AnyUnitPasses(line) => {
+                let (w, h) = placed.area();
+                let on = |v: f32, side: f32| v.clamp(0.0, side);
+                // (The line, its middle, and a place well beyond it on the way that counts.)
+                let (a, b, middle, beyond) = match line.toward {
+                    Toward::East => ((on(line.at, w), 0.0), (on(line.at, w), h), (on(line.at, w), h * 0.5), (w * 4.0, h * 0.5)),
+                    Toward::West => ((on(line.at, w), 0.0), (on(line.at, w), h), (on(line.at, w), h * 0.5), (-w * 4.0, h * 0.5)),
+                    Toward::South => ((0.0, on(line.at, h)), (w, on(line.at, h)), (w * 0.5, on(line.at, h)), (w * 0.5, h * 4.0)),
+                    Toward::North => ((0.0, on(line.at, h)), (w, on(line.at, h)), (w * 0.5, on(line.at, h)), (w * 0.5, -h * 4.0)),
+                };
+                let colour = if goal.is_victory() { AMBER_BRIGHT } else { RED };
+                placed.mark_line(&painter, a, b, colour);
+                placed.advance(&painter, middle, beyond, colour, time);
+                Rect::from_center_size(placed.at(middle.0, middle.1), vec2(44.0, 44.0))
+            }
+            _ => continue,
+        };
+        pointed |= ui.interact(mark.intersect(placed.rect), ui.id().with(("mission_mark", i)), Sense::hover()).on_hover_text(describe(goal, assets)).hovered();
+    }
+    let ours = crate::palette::team_color(0);
+    for &(x, z) in forces {
+        painter.circle(placed.at(x, z), 2.6, ours.lerp_to_gamma(Color32::WHITE, 0.25), Stroke::new(1.0, Color32::from_black_alpha(200)));
+    }
+    if let Some((x, z)) = crate::briefing::most_of(forces) {
+        const MARKER: f32 = 11.0;
+        let c = placed.marker_at(x, z, MARKER);
+        placed.pin(&painter, x, z, MARKER, ours);
+        painter.circle(c, MARKER - 1.5, ours, Stroke::new(1.5, Color32::from_black_alpha(220)));
+        let text = w::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::t("YOU")).font(strong(size)), 8.5, 2.0 * MARKER - 6.0, 0.7);
+        painter.galley_with_override_text_color((c - text.size() / 2.0).round(), text, Color32::WHITE);
+        let mark = Rect::from_center_size(c, vec2(2.0 * MARKER + 4.0, 2.0 * MARKER + 4.0));
+        pointed |= ui.interact(mark, ui.id().with("mission_mark_forces"), Sense::hover()).on_hover_text(ta_ui::i18n::t("Your forces")).hovered();
+    }
+    if !pointed {
+        placed.hint(ui, "mission_map_picture", "");
+    }
+}
+
+/// Whether one of a mission's goals names a place on its map ([`mark_mission`] marks it).
+pub(crate) fn marks_a_place(goals: &[Goal]) -> bool {
+    goals.iter().any(|g| matches!(g, Goal::MoveUnitToRadius { .. } | Goal::UnitTypePasses { .. } | Goal::AnyUnitPasses(_)))
+}
+
+/// The page's columns: the list's width, the card's, the gap between two, and how tall they stand
+/// at the least and at the most; the least the mission's ground is given, a long briefing scrolling
+/// under it.
+const LIST: f32 = 316.0;
+const CARD: f32 = 306.0;
+const GAP: f32 = 24.0;
+const BODY: (f32, f32) = (480.0, 760.0);
+const GROUND: f32 = 250.0;
 
 /// The title of what the game says of a mission it can't play ([`not_playable`]).
 pub const NOT_PLAYABLE: &str = ta_ui::i18n::n("MISSION NOT PLAYABLE");
+
+/// The map a mission is fought on (its file's stem).
+fn map_name(mission: &Mission) -> String {
+    mission.map_path().trim_start_matches("maps/").trim_end_matches(".tnt").to_string()
+}
 
 /// Why a mission can't be played with the game's data as it stands, the mods that are on in it
 /// (`ta_sim::mission::unplayable`), in the player's words; `None` when it can be. Asked before the
@@ -379,27 +511,30 @@ pub(crate) fn dashes(title: &str) -> std::borrow::Cow<'_, str> {
     if title.contains(" - ") { title.replace(" - ", " \u{2013} ").into() } else { title.into() }
 }
 
-/// A mission's goals: what wins it (brass diamonds), what loses it (red crosses).
+/// A goal of a mission's or a scenario's: what wins it after a brass diamond, what loses it after a
+/// red cross.
+pub fn goal_row(ui: &mut egui::Ui, text: &str, win: bool) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::hover());
+        let c = r.center();
+        if win {
+            ui.painter().add(Shape::convex_polygon(vec![pos2(c.x, c.y - 5.0), pos2(c.x + 5.0, c.y), pos2(c.x, c.y + 5.0), pos2(c.x - 5.0, c.y)], AMBER, Stroke::NONE));
+        } else {
+            let s = Stroke::new(1.8, RED);
+            ui.painter().line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], s);
+            ui.painter().line_segment([c + vec2(4.0, -4.0), c + vec2(-4.0, 4.0)], s);
+        }
+        ui.add(egui::Label::new(RichText::new(text).color(if win { TEXT_BRIGHT } else { Color32::from_rgb(236, 150, 136) })).wrap());
+    });
+}
+
+/// A mission's goals ([`goal_row`]).
 pub fn objectives(ui: &mut egui::Ui, victory: &[Goal], defeat: &[Goal], assets: &Assets) {
-    let row = |ui: &mut egui::Ui, text: String, win: bool| {
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::hover());
-            let c = r.center();
-            if win {
-                ui.painter().add(Shape::convex_polygon(vec![pos2(c.x, c.y - 5.0), pos2(c.x + 5.0, c.y), pos2(c.x, c.y + 5.0), pos2(c.x - 5.0, c.y)], AMBER, Stroke::NONE));
-            } else {
-                let s = Stroke::new(1.8, RED);
-                ui.painter().line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], s);
-                ui.painter().line_segment([c + vec2(4.0, -4.0), c + vec2(-4.0, 4.0)], s);
-            }
-            ui.label(RichText::new(text).color(if win { TEXT_BRIGHT } else { Color32::from_rgb(236, 150, 136) }));
-        });
-    };
     for g in victory {
-        row(ui, describe(g, assets), true);
+        goal_row(ui, &describe(g, assets), true);
     }
     for g in defeat {
-        row(ui, ta_ui::i18n::tf("Fail if {goal}", &[("goal", &describe(g, assets))]), false);
+        goal_row(ui, &ta_ui::i18n::tf("Fail if {goal}", &[("goal", &describe(g, assets))]), false);
     }
 }
 
@@ -408,8 +543,13 @@ pub const BRIEF_LINE: f32 = 21.0;
 
 /// Renders briefing text with TA's yellow/red highlights.
 pub fn briefing_text(ui: &mut egui::Ui, brief: &[(BriefColor, String)]) {
+    ui.label(briefing_job(brief, ui.available_width()));
+}
+
+/// The words of [`briefing_text`], laid out `width` wide.
+fn briefing_job(brief: &[(BriefColor, String)], width: f32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = ui.available_width();
+    job.wrap.max_width = width;
     for (color, text) in brief {
         let c = match color {
             BriefColor::Plain => TEXT,
@@ -418,7 +558,7 @@ pub fn briefing_text(ui: &mut egui::Ui, brief: &[(BriefColor, String)]) {
         };
         job.append(text, 0.0, egui::TextFormat { font_id: body(15.0), color: c, line_height: Some(BRIEF_LINE), ..Default::default() });
     }
-    ui.label(job);
+    job
 }
 
 /// A mission goal in plain words.

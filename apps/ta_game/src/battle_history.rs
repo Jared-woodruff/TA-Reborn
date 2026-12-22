@@ -49,6 +49,8 @@ pub struct History {
     revision: u64,
     entries: VecDeque<Entry>,
     serial: u64,
+    /// The last notice of a part of the battle run through fast ([`History::record_past`]).
+    past: u64,
 }
 
 fn next_revision() -> u64 {
@@ -57,7 +59,7 @@ fn next_revision() -> u64 {
 }
 
 impl Default for History {
-    fn default() -> Self { Self { revision: next_revision(), entries: VecDeque::new(), serial: 0 } }
+    fn default() -> Self { Self { revision: next_revision(), entries: VecDeque::new(), serial: 0, past: 0 } }
 }
 
 impl History {
@@ -81,9 +83,17 @@ impl History {
         self.entries.push_back(Entry { tick, text, repeats: 1, serial: self.serial, tone, link, topic });
     }
 
+    /// [`History::record`] in a part of the battle run through fast (a saved game loading, a replay's
+    /// jump): kept like any other, but no news as it comes.
+    pub fn record_past(&mut self, tick: u64, text: &str, tone: Tone, link: Option<Link>, topic: Topic) {
+        self.record(tick, text, tone, link, topic);
+        self.past = self.serial;
+    }
+
     pub fn clear(&mut self) { self.entries.clear(); self.revision = next_revision(); }
     pub fn revision(&self) -> u64 { self.revision }
-    pub fn latest(&self) -> Option<&Entry> { self.entries.back() }
+    /// The newest notice, where it is news (a screen reader says it): told as it happened.
+    pub fn latest(&self) -> Option<&Entry> { self.entries.back().filter(|e| e.serial > self.past) }
     pub fn entries(&self) -> impl DoubleEndedIterator<Item = &Entry> { self.entries.iter() }
 }
 
@@ -224,7 +234,9 @@ fn notice(ui: &mut egui::Ui, entry: &Entry, shaded: bool) -> bool {
             });
             if entry.link.is_some() {
                 let (rect, response) = ui.allocate_exact_size(chip, egui::Sense::click());
-                crate::hint::paint_chip(ui.painter(), rect, response.hovered(), 1.0);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("Look there")));
+                crate::hint::paint_chip(ui.painter(), rect, response.hovered() || response.has_focus(), 1.0);
+                ta_ui::widgets::focus_ring(ui, &response, rect);
                 look = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("Look there")).clicked();
             }
         });
@@ -313,6 +325,20 @@ mod tests {
         assert_ne!(History::default().revision(), revision);
         note(&mut history, 0, "New timeline");
         assert!(history.latest().unwrap().serial > last, "readers can distinguish entries after a rewind");
+    }
+
+    /// What a battle run through fast (a saved game loading) tells is kept with the rest, but is no
+    /// news to say out loud; what happens after it is.
+    #[test]
+    fn the_part_of_a_battle_run_through_fast_is_kept_but_is_no_news() {
+        let mut history = History::default();
+        history.record_past(900, "Units under attack", Tone::Note, None, Topic::Combat);
+        history.record_past(4000, "Missile intercepted", Tone::Note, None, Topic::Combat);
+        assert_eq!(history.entries().map(|e| e.tick).collect::<Vec<_>>(), [900, 4000]);
+        assert!(history.latest().is_none());
+        note(&mut history, 4010, "Metal depleted");
+        assert_eq!(history.latest().unwrap().text, "Metal depleted");
+        assert_eq!(history.entries().count(), 3);
     }
 
     /// A notice keeps its tone, its place and what it is about; one counted again points at the

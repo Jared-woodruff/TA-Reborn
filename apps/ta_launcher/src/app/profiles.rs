@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use egui::{Align, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use ta_config::profiles::{Career, Problem, Profile, ProfileStore, Unreadable};
 use ta_ui::i18n::{grouped, n, t, tf};
-use ta_ui::profiles::{CareerData, CareerView, ProfileDraft, ProfileEditor};
+use ta_ui::profiles::{CampaignSummary, CareerData, CareerView, ProfileDraft, ProfileEditor};
 use ta_ui::panel::{Exit, Panel};
 use crate::persist::ConfigStore;
 use crate::theme::*;
@@ -18,11 +18,39 @@ pub(super) enum ProfileTab { #[default] Overview, Achievements, Campaign, Histor
 /// What the Profile page loads off the interface's thread: the active commander's record, and
 /// the careers of every commander of this device (their ranks, in the Commanders tab; those
 /// that cannot be read apart).
+#[derive(Default)]
 pub(super) struct Details {
     pub record: CareerData,
     pub careers: std::collections::BTreeMap<String, Career>,
     pub unreadable: std::collections::BTreeSet<String>,
+    /// The campaigns there are to play, once they are read (after the rest: [`DetailsRead`]).
+    campaigns: Option<Campaigns>,
+    /// What was amiss with the record's own files.
+    amiss: Option<String>,
 }
+
+/// The campaigns of the game with the mods that are on, or why they could not be read.
+pub(super) type Campaigns = Result<Vec<CampaignSummary>, String>;
+
+impl Details {
+    pub fn new(record: CareerData, careers: std::collections::BTreeMap<String, Career>, unreadable: std::collections::BTreeSet<String>) -> Details {
+        Details { amiss: record.warning.clone(), record, careers, unreadable, campaigns: None }
+    }
+
+    /// Whether the campaigns are read: until then the CAMPAIGN tab has none to show.
+    pub fn campaigns_read(&self) -> bool { self.campaigns.is_some() }
+
+    /// The campaigns come in (or why they do not), for the CAMPAIGN tab.
+    fn take_campaigns(&mut self, campaigns: Campaigns) {
+        self.record.campaigns = campaigns.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
+        self.record.warning = campaigns.as_ref().err().or(self.amiss.as_ref()).cloned();
+        self.campaigns = Some(campaigns);
+    }
+}
+
+/// What the reader of the record sends: the record as soon as it is read, then the campaigns
+/// (the game is mounted with its mods for them: a second or more); or why it cannot be read.
+pub(super) enum DetailsRead { Record(Box<Details>), Campaigns(Campaigns), Failed(DetailsFailed) }
 
 /// Why the Profile page's record could not be read: the commander's career (`career`), or
 /// another of their files; the file's or the system's own words.
@@ -80,7 +108,10 @@ pub(super) struct Profiles {
     pub(super) open_page: Option<ProfileTab>,
     pub(super) view: CareerView,
     pub(super) details: Option<Details>,
-    pub(super) details_pending: Option<Receiver<Result<Details, DetailsFailed>>>,
+    /// The record on show is to be read again (a battle may have been added, the mods changed):
+    /// it stays on show until the new one has come.
+    pub(super) details_stale: bool,
+    pub(super) details_pending: Option<Receiver<DetailsRead>>,
     pub(super) details_error: Option<String>,
     /// A commander whose profile is to be deleted, once asked.
     pub(super) confirm_delete: Option<String>,
@@ -100,7 +131,7 @@ impl Profiles {
         let mut state = Self { store: None, active: None, list: Vec::new(), unreadable: Vec::new(), career: Career::default(),
             career_file: CareerFile::Unknown, career_stale: false, unlock_due: false, notify_unlocks: false, career_pending: None,
             error: None, list_error: None, editor: None, editing: false, required, save_failed: false, tab: ProfileTab::Overview, open_page: None,
-            view: CareerView::default(), details: None, details_pending: None, details_error: None, confirm_delete: None,
+            view: CareerView::default(), details: None, details_stale: false, details_pending: None, details_error: None, confirm_delete: None,
             confirm_fresh: false, natural: false, open_menu: false, toasts: Default::default() };
         let result = (|| -> std::io::Result<()> {
             let store = ProfileStore::open(root.clone())?;
@@ -180,9 +211,7 @@ impl Profiles {
                 if !unlocked.is_empty() {
                     if self.notify_unlocks { self.toasts.push(&unlocked, &unlocked); }
                     // (The record shown is read again, with them.)
-                    self.details = None;
-                    self.details_pending = None;
-                    self.details_error = None;
+                    self.stale_details();
                 }
             }
             Err(error) => {
@@ -231,7 +260,58 @@ impl Profiles {
     /// (`on_page`), what it shows.
     pub(super) fn capture_ready(&self, on_page: bool) -> bool {
         self.active.is_none() || (self.career_file != CareerFile::Unknown && self.career_pending.is_none()
-            && (!on_page || self.details.is_some() || self.details_error.is_some() || matches!(self.career_file, CareerFile::Damaged(_))))
+            && (!on_page || self.record_read() || self.details_error.is_some() || matches!(self.career_file, CareerFile::Damaged(_))))
+    }
+
+    /// Whether the record on show is the newest there is, the campaigns with it.
+    pub(super) fn record_read(&self) -> bool {
+        self.details.is_some() && !self.details_stale && self.details_pending.is_none()
+    }
+
+    /// The Profile page's record to be read again when it is next shown, the one there is shown
+    /// until then (a read under way goes on, and is followed by another).
+    pub(super) fn stale_details(&mut self) {
+        self.details_stale = true;
+        self.details_error = None;
+    }
+
+    /// The Profile page's record let go of: another commander's, or a career begun afresh.
+    fn forget_details(&mut self) {
+        self.details = None;
+        self.details_stale = false;
+        self.details_pending = None;
+        self.details_error = None;
+    }
+
+    /// What the reader of the record has sent so far, taken in ([`DetailsRead`]).
+    pub(super) fn poll_details(&mut self) {
+        while let Some(receiver) = &self.details_pending {
+            match receiver.try_recv() {
+                Ok(DetailsRead::Record(details)) => {
+                    self.career_from_record(Ok(&details.record.career));
+                    let before = self.details.replace(*details);
+                    // (The campaigns as last read, until they come too.)
+                    if let (Some(details), Some(campaigns)) = (&mut self.details, before.and_then(|before| before.campaigns)) {
+                        details.take_campaigns(campaigns);
+                    }
+                }
+                Ok(DetailsRead::Campaigns(campaigns)) => {
+                    if let Some(details) = &mut self.details { details.take_campaigns(campaigns); }
+                    self.details_pending = None;
+                }
+                // (What was on show is no longer what the files say.)
+                Ok(DetailsRead::Failed(failed)) => {
+                    if failed.career { self.career_from_record(Err(&failed.error)); }
+                    self.forget_details();
+                    self.details_error = Some(failed.error);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.forget_details();
+                    self.details_error = Some(t("Could not load profile.").to_string());
+                }
+                Err(TryRecvError::Empty) => return,
+            }
+        }
     }
 
     /// The rank's line as the profile control shows it: the rank, or that the career is being
@@ -293,9 +373,7 @@ impl Profiles {
     pub fn refresh(&mut self) {
         // (What the Profile page shows is read again when it is next shown, and the career with
         // it or on its own: off the interface's thread, never here.)
-        self.details = None;
-        self.details_pending = None;
-        self.details_error = None;
+        self.stale_details();
         let Some(store) = &self.store else { return };
         let result = (|| -> std::io::Result<()> {
             match &mut self.active {
@@ -316,9 +394,7 @@ impl Profiles {
         self.career_file = CareerFile::Unknown;
         self.career_pending = None;
         self.career_stale = self.active.is_some();
-        self.details = None;
-        self.details_pending = None;
-        self.details_error = None;
+        self.forget_details();
     }
 
     fn refresh_list(&mut self) {
@@ -693,9 +769,7 @@ impl LauncherApp {
             }
             self.profiles.active = Some(profile);
             // A record is a snapshot of one pinned identity, never shared on handover.
-            self.profiles.details = None;
-            self.profiles.details_pending = None;
-            self.profiles.details_error = None;
+            self.profiles.forget_details();
             self.profiles.view = CareerView::default();
             self.profiles.begin_career(!cfg!(test));
             self.profiles.error = None;
@@ -1220,15 +1294,80 @@ mod tests {
     fn switching_profiles_discards_open_dossier_and_pending_previous_player_data() {
         let (root, mut app, _, _, second) = launcher("dossier_handover");
         app.profiles.show_career();
-        app.profiles.details = Some(Details { record: CareerData { career: Career { xp: 10000, ..Default::default() }, ..Default::default() }, careers: Default::default(), unreadable: Default::default() });
+        app.profiles.details = Some(Details::new(CareerData { career: Career { xp: 10000, ..Default::default() }, ..Default::default() }, Default::default(), Default::default()));
         let (send, receive) = std::sync::mpsc::channel();
         app.profiles.details_pending = Some(receive);
         assert!(app.switch_profile(&second.id));
         assert!(app.profiles.details.is_none() && app.profiles.details_pending.is_none());
-        assert!(send.send(Ok(Details { record: CareerData::default(), careers: Default::default(), unreadable: Default::default() })).is_err(), "old reader cannot deliver into the new profile");
+        assert!(send.send(DetailsRead::Record(Default::default())).is_err(), "old reader cannot deliver into the new profile");
         app.profiles.show_career();
         app.profiles.settle_career();
         assert_eq!(app.profiles.career.xp, 0);
+        assert!(app.profiles.details.is_none());
+        app.skins.shutdown();
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Coming back to the Profile page, the record stays on show while it is read again: no
+    /// loading line in its place. The record comes as soon as it is read, the campaigns after it
+    /// (those there were shown meanwhile); one read at a time, however often the page is opened;
+    /// a record that cannot be read any more goes.
+    #[test]
+    fn the_record_stays_on_show_while_it_is_read_again() {
+        let (root, mut app, _, _, _) = launcher("record_again");
+        let ctx = egui::Context::default();
+        ta_ui::theme::install(&ctx);
+        let words = |app: &mut LauncherApp| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1120.0, 900.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.profile_page(ui));
+            output.textures_delta.clear();
+            seen(&output).into_iter().map(|(text, ..)| text).collect::<Vec<_>>()
+        };
+        let record = |kills: u64| DetailsRead::Record(Box::new(Details::new(CareerData { career: Career { kills, ..Default::default() }, ..Default::default() }, Default::default(), Default::default())));
+        let campaign = |title: &str| CampaignSummary { id: title.to_lowercase(), title: title.into(), missions: vec!["First".into()] };
+        let kills = |app: &LauncherApp| app.profiles.details.as_ref().map(|d| d.record.career.kills);
+        const LOADING: &str = "Loading service record…";
+        app.profiles.tab = ProfileTab::Campaign;
+        // The first read: the record at once, the campaigns to come (their tab says so).
+        let (send, receive) = std::sync::mpsc::channel();
+        app.profiles.details_pending = Some(receive);
+        assert!(words(&mut app).iter().any(|w| w == LOADING));
+        send.send(record(1)).unwrap();
+        words(&mut app);
+        assert_eq!(kills(&app), Some(1), "on show before the campaigns are read");
+        assert!(words(&mut app).iter().any(|w| w == LOADING), "the CAMPAIGN tab waits for them");
+        assert!(!app.profiles.record_read(), "(a picture taken waits too)");
+        send.send(DetailsRead::Campaigns(Ok(vec![campaign("Arm Campaign")]))).unwrap();
+        let shown = words(&mut app);
+        assert!(shown.iter().any(|w| w == "Arm Campaign") && !shown.iter().any(|w| w == LOADING), "{shown:?}");
+        assert!(app.profiles.record_read());
+        // Opened again, twice while it is read: the record stays, and the read goes on.
+        let (send, receive) = std::sync::mpsc::channel();
+        app.profiles.details_pending = Some(receive);
+        app.profiles.refresh();
+        app.profiles.refresh();
+        let shown = words(&mut app);
+        assert!(shown.iter().any(|w| w == "Arm Campaign") && !shown.iter().any(|w| w == LOADING), "{shown:?}");
+        send.send(record(2)).expect("the read under way goes on");
+        let shown = words(&mut app);
+        assert_eq!(kills(&app), Some(2));
+        assert!(shown.iter().any(|w| w == "Arm Campaign"), "the campaigns there were, until the new ones come: {shown:?}");
+        send.send(DetailsRead::Campaigns(Ok(vec![campaign("Core Campaign")]))).unwrap();
+        app.profiles.poll_details();
+        assert!(app.profiles.details.as_ref().is_some_and(|d| d.record.campaigns[0].title == "Core Campaign"));
+        assert!(!app.profiles.record_read(), "opened since the read began: read once more");
+        let start = std::time::Instant::now();
+        while !app.profiles.record_read() && app.profiles.details_error.is_none() && start.elapsed().as_secs() < 60 {
+            assert!(!words(&mut app).iter().any(|w| w == LOADING));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(kills(&app), Some(0), "the commander's own, from their files");
+        // It cannot be read now: said, not the old one shown on.
+        let (send, receive) = std::sync::mpsc::channel();
+        app.profiles.details_pending = Some(receive);
+        send.send(DetailsRead::Failed(DetailsFailed { career: false, error: "in use".into() })).unwrap();
+        assert!(words(&mut app).iter().any(|w| w == "Could not load profile: in use"));
         assert!(app.profiles.details.is_none());
         app.skins.shutdown();
         drop(app);

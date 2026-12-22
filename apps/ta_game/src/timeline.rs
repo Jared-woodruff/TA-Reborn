@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use egui::text::{CCursor, LayoutJob, TextFormat};
 use egui::{Align, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, pos2, vec2};
 use ta_data::mission::{Campaign, Mission};
-use ta_ui::i18n::{n, t, tf, tracking};
+use ta_ui::i18n::{n, t, tf, tracking, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -401,7 +401,7 @@ impl Timeline {
                         for i in fought {
                             let c = campaigns[i];
                             let done = progress.unlocked(&c.id).min(c.missions.len());
-                            let label = format!("{}  ·  {}/{}", crate::campaign::campaign_title(&c.title).to_uppercase(), done, c.missions.len());
+                            let label = format!("{}  ·  {}/{}", upper(&crate::campaign::campaign_title(&c.title)), done, c.missions.len());
                             if ui.add(ActionButton::secondary(&label).height(30.0)).on_hover_text(t("Its missions, on the CAMPAIGNS tab")).clicked() {
                                 go = Some(i);
                             }
@@ -418,7 +418,7 @@ impl Timeline {
         let ctx = ui.ctx().clone();
         let mut go = None;
         // The campaigns, by their titles as the game data has them.
-        let titles: Vec<String> = campaigns.iter().map(|c| crate::campaign::campaign_title(&c.title).to_uppercase()).collect();
+        let titles: Vec<String> = campaigns.iter().map(|c| upper(&crate::campaign::campaign_title(&c.title))).collect();
         let tracks: Vec<(usize, &str)> = titles.iter().enumerate().map(|(i, title)| (i, title.as_str())).collect();
         if w::segmented_raw(ui, &mut self.track, &tracks).changed() {
             self.selected = 0;
@@ -479,6 +479,7 @@ impl Timeline {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let text = tf("THE CHRONICLE: {chapter}", &[("chapter", &t(CHAPTERS[chapter].title))]);
                             let link = ui.add(egui::Label::new(RichText::new(format!("{text}  ›")).font(strong(11.5)).color(AMBER_BRIGHT).extra_letter_spacing(tracking(1.2))).sense(Sense::click()));
+                            w::focus_ring(ui, &link, link.rect.expand2(vec2(2.0, 0.0)));
                             if link.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("This campaign's place in the war's story")).clicked() {
                                 go = Some(chapter);
                             }
@@ -496,7 +497,7 @@ impl Timeline {
                         let painter = ui.painter().clone();
                         let planet = m.planet.clone();
                         self.planets.paint(&painter, orb.center(), 7.0, &planet, crate::planet::seed_of(&planet), || crate::conquest_ui::paint_planet(&painter, orb.center(), 7.0, crate::conquest_ui::planet_color(&planet)));
-                        ui.label(RichText::new(ta_ui::i18n::td(&m.planet).to_uppercase()).font(strong(12.0)).color(world_colour(&m.planet)).extra_letter_spacing(tracking(1.2)));
+                        ui.label(RichText::new(upper(ta_ui::i18n::td(&m.planet))).font(strong(12.0)).color(world_colour(&m.planet)).extra_letter_spacing(tracking(1.2)));
                     });
                 }
                 ui.add_space(8.0);
@@ -581,6 +582,8 @@ fn told_text(ui: &mut egui::Ui, text: &str, telling: &mut Option<f64>, now: f64,
         let block = Rect::from_min_size(pos2(at.min.x + 1.0, at.center().y - font.size * 0.55), vec2(font.size * 0.5, font.size * 1.1));
         ui.painter().rect_filled(block, 1.0, AMBER.gamma_multiply(0.4 + 0.6 * blink));
         ui.scroll_to_rect(block, None);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("Click to read it all at once")));
+        w::focus_ring(ui, &response, rect.shrink(1.0));
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("Click to read it all at once")).clicked() {
             *telling = None;
         }
@@ -637,9 +640,14 @@ fn ribbon(ui: &mut egui::Ui, chapter: usize, read: Option<f32>) -> Option<usize>
         let hit = Rect::from_min_max(pos2(p.x - gap / 2.0, rect.min.y + 28.0), pos2(p.x + gap / 2.0, rect.max.y - 2.0));
         let response = ui.interact(hit, ui.id().with(("chronicle_chapter", k)), Sense::click());
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, k == chapter, t(c.title)));
+        w::reveal_focus(ui, &response);
+        if k == chapter {
+            ta_ui::pad::main_control(&response);
+        }
         let on = k == chapter;
+        let hot = response.hovered() || response.has_focus();
         let colour = ERA_COLOURS[c.era];
-        let r = if on { 8.5 } else if response.hovered() { 7.0 } else { 5.5 };
+        let r = if on { 8.5 } else if hot { 7.0 } else { 5.5 };
         painter.circle_filled(p, if on { r + 4.5 } else { r + 2.0 }, INSET);
         painter.circle_filled(p, r + 2.0, Color32::from_black_alpha(200));
         painter.circle_filled(p, r, if on { AMBER } else { colour });
@@ -658,7 +666,7 @@ fn ribbon(ui: &mut egui::Ui, chapter: usize, read: Option<f32>) -> Option<usize>
         }
         let text = if on {
             AMBER_BRIGHT
-        } else if response.hovered() {
+        } else if hot {
             TEXT
         } else {
             STEEL
@@ -667,6 +675,7 @@ fn ribbon(ui: &mut egui::Ui, chapter: usize, read: Option<f32>) -> Option<usize>
         painter.galley(pos2(p.x, line_y - 26.0), date, STEEL);
         // Its title centred under it on at most two lines.
         painter.galley(pos2(p.x, line_y + 16.0), fitted(t(c.title), 10.5, text, gap - 6.0, 0.8, 2), text);
+        w::focus_ring(ui, &response, hit.shrink(4.0));
         if response.on_hover_text(t(c.title)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             clicked = Some(k);
         }
@@ -725,8 +734,11 @@ fn strip(ui: &mut egui::Ui, nodes: &[Node], selected: usize, planets: &mut crate
         // (Its whole column answers, its label too.)
         let hit = Rect::from_min_max(pos2(c.x - gap.max(16.0) / 2.0, line_y - 16.0), pos2(c.x + gap.max(16.0) / 2.0, rect.max.y - 4.0));
         let response = ui.interact(hit, ui.id().with(("timeline_node", k)), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, k == selected, format!("{} {}", node.label, node.world).trim()));
+        w::reveal_focus(ui, &response);
         let on = k == selected;
-        let r = if on { 9.0 } else if response.hovered() { 7.5 } else { 6.0 };
+        let hot = response.hovered() || response.has_focus();
+        let r = if on { 9.0 } else if hot { 7.5 } else { 6.0 };
         // The well's own face under the node: the line stops at its socket, and at the halo
         // round the one chosen.
         painter.circle_filled(c, if on { r + 4.5 } else { r + 2.0 }, INSET);
@@ -737,12 +749,13 @@ fn strip(ui: &mut egui::Ui, nodes: &[Node], selected: usize, planets: &mut crate
         }
         let color = if on {
             AMBER_BRIGHT
-        } else if response.hovered() {
+        } else if hot {
             TEXT
         } else {
             STEEL
         };
         painter.text(pos2(c.x, line_y + 22.0), egui::Align2::CENTER_CENTER, &node.label, strong(10.5), color);
+        w::focus_ring(ui, &response, hit.shrink(4.0));
         let response = if node.world.is_empty() { response.on_hover_text(&node.label) } else { response.on_hover_text(node.world.to_uppercase()) };
         if response.clicked() {
             clicked = Some(k);

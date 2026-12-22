@@ -41,6 +41,33 @@ pub struct MatchProgress {
     completed: Option<MatchCounters>,
 }
 
+/// What a checkpoint writes to the career: a battle's progress as it stood when it was due, whole,
+/// for a worker writes it while the battle goes on (`app/career.rs`).
+#[derive(Clone, Debug)]
+pub struct Checkpoint {
+    /// The battle's identity ([`MatchProgress::id`]).
+    pub match_id: String,
+    /// The tick it was taken at.
+    pub tick: u64,
+    /// A resumed battle's counters as it was resumed: written first and never awarded, the once.
+    baseline: Option<MatchCounters>,
+    /// The battle's counters, or those of its first result, however long it goes on.
+    counters: MatchCounters,
+    context: MatchContext,
+}
+
+impl Checkpoint {
+    /// Writes it to `profile`'s career. A failed import write always uses the original
+    /// reconstructed baseline; finished games always use their first result, even if simulation
+    /// has continued since then.
+    pub fn write(&self, store: &ta_config::profiles::ProfileStore, profile: &str) -> std::io::Result<ta_config::profiles::Award> {
+        if let Some(baseline) = &self.baseline {
+            store.baseline(profile, &self.match_id, baseline)?;
+        }
+        store.award_match(profile, &self.match_id, &self.counters, &self.context)
+    }
+}
+
 impl Default for MatchProgress {
     fn default() -> Self {
         Self { id: ta_config::profiles::new_id(), disqualified: false, voided: false, needs_baseline: false, resume_at_tick: 0, buildings: 0, captures: 0, unit_builds: BTreeMap::new(), unit_names: BTreeMap::new(),
@@ -58,11 +85,6 @@ impl MatchProgress {
 
     /// Tracked from its beginning in this session (a loaded battle's records may be another's).
     pub fn full_match(&self) -> bool { !self.resumed }
-
-    /// Notes what a checkpoint saved: what the ledger holds of this match from now on.
-    pub fn remember_saved(&mut self, counters: &MatchCounters) {
-        self.saved_counters = Some(self.completed.clone().unwrap_or_else(|| counters.clone()));
-    }
 
     pub fn note(&mut self, event: &SimEvent, sim: &Sim, player: u8) {
         let ours = |id: &ta_sim::UnitId| sim.unit(*id).is_some_and(|u| u.owner == player);
@@ -173,7 +195,11 @@ impl MatchProgress {
     fn due_at(&self, tick: u64, finished: bool, force: bool, now: Instant) -> bool {
         if self.outcome_saved { return false; }
         if let Some(after) = self.retry_at { return force || now >= after; }
-        self.needs_baseline || force || tick.saturating_sub(self.checkpoint_tick) >= 30 * 30 || finished
+        // (A result already seen is due whatever the battle shows now: KEEP WATCHING clears it.)
+        if self.needs_baseline || finished || self.has_completed() { return true; }
+        // (Leaving asks more than once: nothing has happened since the last one was written.)
+        if self.saved_counters.is_some() && tick == self.checkpoint_tick { return false; }
+        force || tick.saturating_sub(self.checkpoint_tick) >= 30 * 30
     }
 
     pub fn retry_after(&mut self) { self.retry_at = Some(Instant::now() + Duration::from_secs(5)); }
@@ -181,22 +207,24 @@ impl MatchProgress {
     /// Whether to try voiding the battle now (not while a failed attempt waits to retry).
     pub fn void_due(&self) -> bool { self.retry_at.is_none_or(|after| Instant::now() >= after) }
 
-    /// A failed import write always uses the original reconstructed baseline; finished
-    /// games always use their first result, even if simulation has continued since then.
-    pub fn award(&self, store: &ta_config::profiles::ProfileStore, profile: &str, counters: &MatchCounters, context: &MatchContext) -> std::io::Result<ta_config::profiles::Award> {
-        if self.needs_baseline {
-            let baseline = self.baseline.as_ref().ok_or_else(|| std::io::Error::other("resume baseline has not been captured"))?;
-            store.baseline(profile, &self.id, baseline)?;
-        }
-        store.award_match(profile, &self.id, self.completed.as_ref().unwrap_or(counters), context)
+    /// What a checkpoint at `tick` writes, the battle standing at `counters`.
+    pub fn checkpoint(&self, tick: u64, counters: MatchCounters, context: MatchContext) -> Checkpoint {
+        // (The baseline has been captured by now, see `needs_snapshot`; without one, nothing of
+        // the battle so far is awarded.)
+        let baseline = self.needs_baseline.then(|| self.baseline.clone().unwrap_or_else(|| counters.clone()));
+        Checkpoint { match_id: self.id.clone(), tick, baseline, counters: self.completed.clone().unwrap_or(counters), context }
     }
 
-    pub fn saved(&mut self, tick: u64, finished: bool) {
+    /// `checkpoint` is written: what the ledger holds of this match from now on. The battle has
+    /// gone on since it was taken, and may have ended: the outcome is saved only if it was the
+    /// outcome's.
+    pub fn saved(&mut self, checkpoint: Checkpoint) {
         self.retry_at = None;
-        self.checkpoint_tick = tick;
-        self.outcome_saved |= finished || self.has_completed();
+        self.checkpoint_tick = checkpoint.tick;
+        self.outcome_saved |= checkpoint.counters.finished;
         self.needs_baseline = false;
         self.baseline = None;
+        self.saved_counters = Some(checkpoint.counters);
     }
 }
 
@@ -334,17 +362,48 @@ mod tests {
         }
     }
 
+    /// A checkpoint at `tick` of a battle with these figures, written.
+    fn save(p: &mut MatchProgress, tick: u64, finished: bool) {
+        let counters = MatchCounters { played_seconds: tick / 30, finished, ..Default::default() };
+        p.snapshot(&counters);
+        p.saved(p.checkpoint(tick, counters, MatchContext::default()));
+    }
+
     #[test]
     fn checkpoint_is_periodic_and_outcome_is_written_once() {
         let mut p = MatchProgress::default();
         assert!(!p.due(899, false, false));
         assert!(p.due(900, false, false));
-        p.saved(900, false);
+        save(&mut p, 900, false);
         assert!(!p.due(901, false, false));
+        assert!(!p.due(900, false, true), "left at the tick it was written at: nothing to write again");
+        assert!(p.due(901, false, true), "left a tick later");
         assert!(p.due(901, true, false));
-        p.saved(901, true);
+        save(&mut p, 901, true);
         assert!(!p.due(902, true, false));
         assert!(!p.due(902, true, true), "post-outcome simulation cannot farm more XP");
+    }
+
+    /// The battle goes on while a checkpoint is written, and may end meanwhile: the outcome is
+    /// still owed then, at once, and what was written is what the checkpoint held.
+    #[test]
+    fn an_outcome_that_comes_while_a_checkpoint_is_written_is_still_owed() {
+        let mut p = MatchProgress::default();
+        let context = MatchContext::default();
+        let under_way = MatchCounters { played_seconds: 30, kills: 4, ..Default::default() };
+        let taken = p.checkpoint(900, under_way.clone(), context.clone());
+        // The end comes, and is captured, with that one on its way to the disk.
+        let end = MatchCounters { played_seconds: 31, kills: 9, finished: true, won: true, ..Default::default() };
+        assert!(p.needs_snapshot(true));
+        p.snapshot(&end);
+        p.saved(taken);
+        assert_eq!(p.saved_counters, Some(under_way), "what the ledger holds is what was written, not the end");
+        assert!(p.due(931, true, false), "the outcome is due at once");
+        assert!(p.due(931, false, false), "and still is once KEEP WATCHING has cleared it");
+        let last = p.checkpoint(940, MatchCounters { kills: 30, ..Default::default() }, context);
+        assert_eq!(last.counters, end, "the first result, however long the battle goes on");
+        p.saved(last);
+        assert!(!p.due(5000, true, true));
     }
 
     #[test]
@@ -355,7 +414,7 @@ mod tests {
         assert_eq!(p.id, id);
         assert!(p.disqualified && p.needs_baseline);
         assert!(p.due(0, false, false));
-        p.saved(42, false);
+        save(&mut p, 42, false);
         assert!(!p.needs_baseline);
         p.resume(id, false);
         assert!(p.disqualified, "loading may not undo a disqualification");
@@ -409,14 +468,14 @@ mod tests {
     fn failed_career_writes_retry_while_simulation_is_paused() {
         let now = Instant::now();
         let mut progress = MatchProgress::default();
-        progress.saved(900, false);
+        save(&mut progress, 900, false);
         progress.retry_at = Some(now + Duration::from_secs(5));
         assert!(!progress.due_at(900, true, false, now));
         assert!(!progress.due_at(900, true, false, now + Duration::from_secs(4)));
         assert!(progress.due_at(900, true, false, now + Duration::from_secs(5)), "paused ticks must not prevent storage recovery");
         assert!(progress.due_at(900, false, false, now + Duration::from_secs(5)), "a failed forced checkpoint also retries below the periodic tick threshold");
         assert!(progress.due_at(900, false, true, now), "exit retries immediately");
-        progress.saved(900, true);
+        save(&mut progress, 900, true);
         assert!(!progress.due_at(900, true, true, now + Duration::from_secs(10)), "a committed outcome stays final");
     }
 
@@ -434,15 +493,16 @@ mod tests {
         let context = context_for_setup(&crate::setup::GameSetup::duel("test"), false, false);
         progress.snapshot(&before);
         std::fs::write(&ledger, "invalid = [").unwrap();
-        assert!(progress.award(&store, &profile.id, &before, &context).is_err());
+        assert!(progress.checkpoint(9000, before, context.clone()).write(&store, &profile.id).is_err());
         assert_eq!(std::fs::read_to_string(&ledger).unwrap(), "invalid = [", "failure must preserve the existing ledger");
         progress.snapshot(&after); // live activity happened before the retry
         std::fs::remove_file(&ledger).unwrap();
-        let award = progress.award(&store, &profile.id, &after, &context).unwrap();
+        let retry = progress.checkpoint(9900, after, context);
+        let award = retry.write(&store, &profile.id).unwrap();
         assert!(award.xp > 0);
-        let career = store.career(&profile.id).unwrap();
-        assert_eq!((career.kills, career.units_built, career.played_seconds), (2, 1, 30));
-        assert_eq!(progress.award(&store, &profile.id, &after, &context).unwrap().xp, 0, "retrying a published write remains idempotent");
+        assert_eq!((award.career.kills, award.career.units_built, award.career.played_seconds), (2, 1, 30));
+        assert_eq!(award.career, store.career(&profile.id).unwrap());
+        assert_eq!(retry.write(&store, &profile.id).unwrap().xp, 0, "retrying a published write remains idempotent");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -462,15 +522,16 @@ mod tests {
         progress.snapshot(&outcome);
         assert!(!progress.due_at(1800, true, false, now), "result is frozen even before retry becomes due");
         std::fs::write(&ledger, "invalid = [").unwrap();
-        assert!(progress.award(&store, &profile.id, &outcome, &context).is_err());
+        assert!(progress.checkpoint(1800, outcome.clone(), context.clone()).write(&store, &profile.id).is_err());
         let later = MatchCounters { played_seconds: 360, kills: 200, finished: false, won: false, ..outcome.clone() };
         progress.snapshot(&later);
         std::fs::remove_file(&ledger).unwrap();
-        progress.award(&store, &profile.id, &later, &context).unwrap();
+        let last = progress.checkpoint(10_800, later, context);
+        last.write(&store, &profile.id).unwrap();
         assert_eq!(store.history(&profile.id).unwrap()[0].counters, outcome);
         assert_eq!(store.career(&profile.id).unwrap().kills, 2);
         assert!(progress.has_completed(), "KEEP WATCHING cannot discard the already observed result");
-        progress.saved(10_800, false);
+        progress.saved(last);
         assert!(!progress.due_at(10_800, false, true, now + Duration::from_secs(10)), "a committed result stays final after KEEP WATCHING clears the live outcome");
         std::fs::remove_dir_all(root).unwrap();
     }

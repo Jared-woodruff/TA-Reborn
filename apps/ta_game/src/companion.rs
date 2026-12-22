@@ -469,9 +469,13 @@ impl Companion {
         if size.width == 0 || size.height == 0 {
             return (None, Duration::ZERO);
         }
-        if std::mem::take(&mut self.resized) || (self.config.width, self.config.height) != (size.width, size.height) {
+        // (Only for another size: a window tells the one it has again as it is shown, and the
+        // surface is configured no more than it must be, `Gpu::fit_surface`.)
+        if (self.config.width, self.config.height) != (size.width, size.height) {
             (self.config.width, self.config.height) = (size.width, size.height);
             self.surface.configure(&self.device, &self.config);
+        }
+        if std::mem::take(&mut self.resized) {
             // (Perhaps on another display now: its pace.)
             self.pacing = Pacing::new(pace(&self.window));
         }

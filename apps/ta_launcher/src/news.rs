@@ -85,6 +85,41 @@ pub fn brief(summary: &str, sentences: usize) -> String {
     out.trim().to_string()
 }
 
+/// A summary cut to what `fits` (the lines there is room for): its first sentences, as many whole
+/// as do; where the first alone runs on, as many of its clauses as do, unless they leave much of
+/// the room empty, else of its words. An "…" where a sentence is cut short, and never mid-word.
+pub fn cut(summary: &str, fits: impl Fn(&str) -> bool) -> String {
+    let summary = summary.trim();
+    // Where each sentence ends (Chinese and Japanese stops have no space after them), and each
+    // word: the last of a clause among them, outside brackets.
+    let (mut sentences, mut words) = (Vec::new(), Vec::new());
+    let (mut brackets, mut before) = (0i32, ' ');
+    for (at, c) in summary.char_indices() {
+        if c.is_whitespace() && !before.is_whitespace() {
+            let clause = brackets == 0 && (matches!(before, ',' | ';' | ':') || summary[at..].trim_start().starts_with(['—', '–']));
+            words.push((at, clause));
+            if matches!(before, '.' | '!' | '?') { sentences.push(at); }
+        }
+        match c {
+            '(' => brackets += 1,
+            ')' => brackets -= 1,
+            '。' | '！' | '？' => sentences.push(at + c.len_utf8()),
+            _ => {}
+        }
+        before = c;
+    }
+    sentences.push(summary.len());
+    let whole = sentences.partition_point(|&end| fits(&summary[..end]));
+    if whole > 0 {
+        return summary[..sentences[whole - 1]].to_string();
+    }
+    let short = |end: usize| format!("{}…", summary[..end].trim_end_matches(|c: char| c.is_whitespace() || ",;:.—–(".contains(c)));
+    let fitting = &words[..words.partition_point(|&(end, _)| fits(&short(end)))];
+    let Some(&(last, _)) = fitting.last() else { return short(words.first().map_or(summary.len(), |&(end, _)| end)) };
+    let clause = fitting.iter().rev().find(|(_, clause)| *clause).map(|&(end, _)| end).filter(|end| end * 5 >= last * 3);
+    short(clause.unwrap_or(last))
+}
+
 /// Shows changelog text (or a release's notes): `##` and `###` headings, lines in bold (and list
 /// items all in bold) as small headings, `- ` lists (nested ones indented, their lines run on),
 /// paragraphs; `**` and backquotes dropped, links read as their words, pictures left out.
@@ -231,6 +266,32 @@ mod tests {
         // (A summary reads as words, not marks.)
         let marked = "## 2.2.0 — 2026-12-20\n\n**TA Reborn 2.2.0** brings `ta-tools` and [the kit](https://example.com/kit).\n";
         assert_eq!(newest(marked).map(|r| r.summary).as_deref(), Some("TA Reborn 2.2.0 brings ta-tools and the kit."));
+    }
+
+    /// A summary is cut to its room at a sentence's end, else a clause's, else a word's: whole
+    /// sentences as many as fit, "…" only where one is cut short, a clause that leaves most of
+    /// the room empty passed over, none ended inside brackets.
+    #[test]
+    fn a_summary_is_cut_at_a_sentence_a_clause_or_a_word() {
+        let cut_to = |summary: &str, letters: usize| cut(summary, |words| words.chars().count() <= letters);
+        let summary = "Far more can be given a key of your own, turning and moving the view among them, and buildings can be planned over trees, rocks and wrecks, which the constructor reclaims first. On a Mac, two fingers pan. More follows.";
+        assert_eq!(cut_to(summary, 1000), summary, "whole where it fits");
+        assert!(cut_to(summary, 210).ends_with("reclaims first. On a Mac, two fingers pan."), "whole sentences: {}", cut_to(summary, 210));
+        assert!(cut_to(summary, 200).ends_with("reclaims first."), "{}", cut_to(summary, 200));
+        assert_eq!(cut_to(summary, 150), "Far more can be given a key of your own, turning and moving the view among them, and buildings can be planned over trees, rocks and wrecks…");
+        assert_eq!(cut_to(summary, 100), "Far more can be given a key of your own, turning and moving the view among them…");
+        // (A clause that leaves most of the room empty: as many words as fit.)
+        assert_eq!(cut_to("In short, everything that was slow before is now a great deal faster than it was", 50), "In short, everything that was slow before is now…");
+        // (Not at the comma inside the brackets.)
+        assert_eq!(cut_to("Six new maps (Obsidian Wastes, Highland Rift and four more) come with the game now", 50), "Six new maps (Obsidian Wastes, Highland Rift and…");
+        assert_eq!(cut_to("A dash ends a clause too — what comes after it is left out here", 40), "A dash ends a clause too…");
+        assert_eq!(cut_to("TA Reborn 已更新。更新日志说明了此版本的新内容。", 20), "TA Reborn 已更新。");
+        for letters in 1..summary.chars().count() {
+            let short = cut_to(summary, letters);
+            let kept = short.trim_end_matches('…');
+            assert!(summary.starts_with(kept) && !summary[kept.len()..].starts_with(char::is_alphanumeric), "mid-word at {letters}: {short}");
+        }
+        assert_eq!(cut_to("", 10), "");
     }
 
     #[test]

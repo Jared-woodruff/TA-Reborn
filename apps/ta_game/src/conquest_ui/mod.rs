@@ -149,6 +149,12 @@ fn wide_layout(screen: Rect, time: f32) -> (Rect, galaxy::View) {
     (panel, galaxy::View { area: bounds.shrink2(vec2(60.0 * k, 42.0 * k)), bounds, k, time })
 }
 
+/// The least width of the compact map, scrolled sideways in less: room for its systems' names, the
+/// more of them the wider.
+fn least_map_width(systems: usize) -> f32 {
+    if systems > 18 { 840.0 } else { 740.0 }
+}
+
 /// The compact map's room within its scrolled canvas: the map, and what it may paint in.
 fn compact_map_rects(canvas: Rect) -> (Rect, Rect) {
     let bounds = canvas.shrink(8.0);
@@ -242,6 +248,13 @@ impl ConquestPage {
     /// Opens the briefing for the first system within reach (captures).
     pub fn brief_target(&mut self) {
         self.select_target();
+        self.briefing = self.selected;
+    }
+
+    /// Opens the briefing for the next battle to fight ([`Conquest::next_battle`]: the title menu's
+    /// way back).
+    pub fn brief_next(&mut self) {
+        self.selected = self.state.as_ref().and_then(|c| c.next_battle()).map(|(system, _)| system);
         self.briefing = self.selected;
     }
 
@@ -428,6 +441,9 @@ impl ConquestPage {
         let screen = ui.max_rect();
         let time = animation_time(&ctx);
         self.selected = self.selected.filter(|&i| i < c.systems.len());
+        if self.steps_back(ui) {
+            action = ConquestAction::Back;
+        }
         galaxy::paint_space(ui.painter(), screen, time);
         ta_ui::motion::next_frame(&ctx, std::time::Duration::from_millis(33));
         if compact_galaxy(screen.size()) {
@@ -447,6 +463,24 @@ impl ConquestPage {
             self.perk_modal(&ctx, c);
         }
         action
+    }
+
+    /// Escape, or a gamepad's B: what is open on the page is put away, one thing after another (the
+    /// question asked, the details and the system chosen), and then it leaves (true). A dialog over
+    /// the page has the key for itself.
+    fn steps_back(&mut self, ui: &egui::Ui) -> bool {
+        if !panel::escape_goes_back(ui.ctx(), ui.layer_id()) {
+            return false;
+        }
+        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Back);
+        if self.confirm_abandon {
+            self.confirm_abandon = false;
+        } else if self.state.is_some() && (self.sheet || self.selected.is_some()) {
+            (self.sheet, self.selected) = (false, None);
+        } else {
+            return true;
+        }
+        false
     }
 
     /// The galaxy beside its panel: the header over it, the panel at the right, the legend and
@@ -473,6 +507,8 @@ impl ConquestPage {
             let header = title.union(tally);
             let slot = Rect::from_min_max(pos2(header.max.x + 32.0, screen.min.y + 30.0), pos2(back.response.rect.min.x - 32.0, top - 14.0));
             panel::strip_in(&ctx, "conquest_report", slot, view.area.center().x, |ui| {
+                // (The row as high as its button from the start, so that all in it is centred.)
+                ui.spacing_mut().interact_size.y = 28.0;
                 ui.horizontal_wrapped(|ui| {
                     let (head, color) = report_head(c, r);
                     ui.label(RichText::new(t("LAST BATTLE")).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
@@ -492,13 +528,22 @@ impl ConquestPage {
             self.action_bar(ui, assets, c, panel_rect.width());
         });
 
-        // Under the map: what its marks mean, and the campaign's own controls.
+        // Under the map: what its marks mean, in columns, and after them the campaign's own
+        // controls (a question asked there has the whole foot for its words).
         egui::Area::new(egui::Id::new("conquest_footer")).anchor(Align2::LEFT_BOTTOM, [64.0, -30.0]).show(&ctx, |ui| {
-            ui.set_max_width(bounds.width() - 64.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.0;
+            let width = bounds.width() - 64.0;
+            ui.set_max_width(width);
+            if self.confirm_abandon {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 18.0;
+                    self.campaign_controls(ui, c);
+                });
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 26.0;
+                legend(ui, c, width - 200.0);
                 self.campaign_controls(ui, c);
-                legend(ui, c);
             });
         });
     }
@@ -519,14 +564,18 @@ impl ConquestPage {
             });
             ui.add(egui::Label::new(RichText::new(tf("{side} · {held} OF {total} SYSTEMS · {battles} BATTLES, {wins} WON", &[("side", &c.side), ("held", &c.held()), ("total", &c.systems.len()), ("battles", &c.battles), ("wins", &c.wins)])).font(strong(12.5)).color(AMBER)).wrap());
             if let Some(r) = &c.last {
-                ui.horizontal_wrapped(|ui| {
-                    let (head, color) = report_head(c, r);
-                    ui.label(RichText::new(head).font(strong(13.0)).color(color));
-                    if ui.add(ActionButton::secondary("REPORT").height(26.0)).clicked() { self.debrief = true; }
+                ui.scope(|ui| {
+                    // (The row as high as its button from the start, so that all in it is centred.)
+                    ui.spacing_mut().interact_size.y = 26.0;
+                    ui.horizontal_wrapped(|ui| {
+                        let (head, color) = report_head(c, r);
+                        ui.label(RichText::new(head).font(strong(13.0)).color(color));
+                        if ui.add(ActionButton::secondary("REPORT").height(26.0)).clicked() { self.debrief = true; }
+                    });
                 });
             }
             ui.add_space(6.0);
-            let map_width = ui.available_width().max(840.0);
+            let map_width = ui.available_width().max(least_map_width(c.systems.len()));
             let map_height = (ui.available_height() - 40.0).max(520.0);
             let scroll = egui::ScrollArea::both().id_salt("conquest_map").auto_shrink([false, false]).max_height(ui.available_height() - 40.0);
             ta_ui::scroll::show(ui, scroll, ta_ui::scroll::Behind::Picture, |ui| {
@@ -545,7 +594,10 @@ impl ConquestPage {
         // The details, over the map's foot (the map's head still in sight above them).
         if self.sheet || self.selected.is_some() {
             let width = (screen.width() - 24.0).min(620.0);
-            let height = (screen.height() - 110.0).min(560.0).max(screen.height() * 0.62).max(260.0);
+            // (In a low window all of it but a margin: with the map's head kept in sight, what the
+            // system holds was read through a slot.)
+            let head = if screen.height() < 560.0 { 24.0 } else { 110.0 };
+            let height = (screen.height() - head).min(560.0).max(screen.height() * 0.62).max(260.0);
             egui::Area::new(egui::Id::new("conquest_sheet")).anchor(Align2::CENTER_BOTTOM, [0.0, -10.0]).order(egui::Order::Foreground).show(&ctx, |ui| {
                 ui.set_width(width);
                 self.details(ui, assets, portraits, c, width - panel_chrome(), Some(height - self.bar_height(c)));
@@ -599,47 +651,60 @@ fn report_head(c: &Conquest, r: &crate::conquest::Report) -> (String, Color32) {
     }
 }
 
-/// What the map's marks mean: ours and theirs, those within reach, the capital, our home.
-fn legend(ui: &mut egui::Ui, c: &Conquest) {
-    // (Each item one widget of its measured width, so that the row wraps between them.)
-    let item = |ui: &mut egui::Ui, label: &str, paint: &dyn Fn(&egui::Painter, Pos2)| {
-        let text = ta_ui::widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
-        let (rect, _) = ui.allocate_exact_size(vec2(28.0 + text.size().x, text.size().y.max(18.0)), Sense::hover());
-        paint(ui.painter(), pos2(rect.min.x + 11.0, rect.center().y));
-        ui.painter().galley(pos2(rect.min.x + 28.0, rect.center().y - text.size().y / 2.0), text, STEEL);
-    };
-    item(ui, n("YOUR SYSTEMS"), &|p, c| {
-        p.circle_filled(c, 5.0, team_color(0).gamma_multiply(0.5));
-        p.circle_stroke(c, 6.0, Stroke::new(1.6, team_color(0)));
-    });
-    item(ui, n("ENEMY SYSTEMS"), &|p, c| {
-        p.circle_filled(c, 5.0, team_color(1).gamma_multiply(0.5));
-        p.circle_stroke(c, 6.0, Stroke::new(1.6, team_color(1)));
-    });
-    item(ui, n("WITHIN REACH"), &|p, c| {
-        p.circle_stroke(c, 5.0, Stroke::new(1.6, team_color(1)));
-        p.circle_stroke(c, 8.5, Stroke::new(1.4, AMBER));
-    });
-    item(ui, n("THE FRONT"), &|p, c| {
-        p.line_segment([c + vec2(-10.0, 5.0), c + vec2(10.0, -5.0)], Stroke::new(1.8, AMBER.gamma_multiply(0.7)));
-    });
-    item(ui, n("CAPITAL"), &|p, c| galaxy::paint_crown(p, c + vec2(0.0, 9.0), 4.0, 0.8));
-    item(ui, n("REWARD"), &|p, c| {
-        p.circle(c, 7.5, Color32::from_rgba_unmultiplied(8, 10, 14, 225), Stroke::new(1.0, galaxy::reward_color(crate::conquest::Reward::Mines).gamma_multiply(0.7)));
-        galaxy::paint_reward(p, c, 9.4, crate::conquest::Reward::Mines);
-    });
+/// What the map's marks mean: ours and theirs, those within reach, the capital, our home. In as many
+/// columns as `room` holds, each as wide as its widest entry.
+fn legend(ui: &mut egui::Ui, c: &Conquest, room: f32) {
+    type Paint = Box<dyn Fn(&egui::Painter, Pos2)>;
+    let mut items: Vec<(&str, Paint)> = vec![
+        (n("YOUR SYSTEMS"), Box::new(|p, c| {
+            p.circle_filled(c, 5.0, team_color(0).gamma_multiply(0.5));
+            p.circle_stroke(c, 6.0, Stroke::new(1.6, team_color(0)));
+        })),
+        (n("ENEMY SYSTEMS"), Box::new(|p, c| {
+            p.circle_filled(c, 5.0, team_color(1).gamma_multiply(0.5));
+            p.circle_stroke(c, 6.0, Stroke::new(1.6, team_color(1)));
+        })),
+        (n("WITHIN REACH"), Box::new(|p, c| {
+            p.circle_stroke(c, 5.0, Stroke::new(1.6, team_color(1)));
+            p.circle_stroke(c, 8.5, Stroke::new(1.4, AMBER));
+        })),
+        (n("THE FRONT"), Box::new(|p, c| {
+            p.line_segment([c + vec2(-10.0, 5.0), c + vec2(10.0, -5.0)], Stroke::new(1.8, AMBER.gamma_multiply(0.7)));
+        })),
+        (n("CAPITAL"), Box::new(|p, c| galaxy::paint_crown(p, c + vec2(0.0, 9.0), 4.0, 0.8))),
+        (n("REWARD"), Box::new(|p, c| {
+            p.circle(c, 7.5, Color32::from_rgba_unmultiplied(8, 10, 14, 225), Stroke::new(1.0, galaxy::reward_color(crate::conquest::Reward::Mines).gamma_multiply(0.7)));
+            galaxy::paint_reward(p, c, 9.4, crate::conquest::Reward::Mines);
+        })),
+    ];
     // (What only some wars show.)
     if c.counter.is_some() {
-        item(ui, n("UNDER ATTACK"), &|p, c| {
+        items.push((n("UNDER ATTACK"), Box::new(|p, c| {
             p.circle_stroke(c, 5.0, Stroke::new(1.6, team_color(0)));
             p.circle_stroke(c, 8.5, Stroke::new(1.8, RED));
-        });
+        })));
     }
     if c.charted().contains(&false) {
-        item(ui, n("UNCHARTED"), &|p, c| {
+        items.push((n("UNCHARTED"), Box::new(|p, c| {
             p.circle_filled(c, 6.5, Color32::from_rgb(52, 56, 66));
             p.text(c, egui::Align2::CENTER_CENTER, "?", strong(10.0), Color32::from_rgb(170, 178, 192));
-        });
+        })));
+    }
+    const ROW: f32 = 24.0;
+    const GAP: f32 = 18.0;
+    let words: Vec<_> = items.iter().map(|(label, _)| ta_ui::widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)))).collect();
+    let columns = |n: usize| (0..n).map(|k| words.iter().skip(k).step_by(n).map(|w| 28.0 + w.size().x).fold(0.0, f32::max)).collect::<Vec<f32>>();
+    let across = |widths: &[f32]| widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
+    // (Rows alike: 8 marks in 4 columns rather than 5 with a short row under them.)
+    let widths = (1..=items.len()).rev().filter(|n| items.len() % n == 0 || items.len() % n >= n / 2 + 1).map(columns).find(|w| across(w) <= room).unwrap_or_else(|| columns(1));
+    let rows = items.len().div_ceil(widths.len());
+    let (rect, _) = ui.allocate_exact_size(vec2(across(&widths), rows as f32 * ROW), Sense::hover());
+    for (k, ((_, paint), words)) in items.iter().zip(words).enumerate() {
+        let (row, column) = (k / widths.len(), k % widths.len());
+        let x = rect.min.x + widths[..column].iter().sum::<f32>() + GAP * column as f32;
+        let y = rect.min.y + ROW * (row as f32 + 0.5);
+        paint(ui.painter(), pos2(x + 11.0, y));
+        ui.painter().galley(pos2(x + 28.0, y - words.size().y / 2.0), words, STEEL);
     }
 }
 

@@ -18,7 +18,7 @@ use std::ops::Range;
 use egui::layers::ShapeIdx;
 use egui::scroll_area::ScrollAreaOutput;
 use egui::style::{ScrollFadeStyle, ScrollStyle};
-use egui::{Color32, CornerRadius, Id, Key, LayerId, Margin, Mesh, Modifiers, Painter, Pos2, Rangef, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, emath, pos2};
+use egui::{Color32, CornerRadius, FocusDirection, Id, Key, LayerId, Margin, Mesh, Modifiers, Painter, Pos2, Rangef, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, emath, pos2};
 
 use crate::metal;
 use crate::theme::*;
@@ -118,7 +118,7 @@ pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&
         width = ui.available_width();
         let inner = add(ui);
         reveal_focused_child(ui);
-        laid.shapes.end = painted(ui);
+        laid.ends(ui);
         laid.top = ui.max_rect().top();
         laid.foot = ui.min_rect().bottom();
         if pad > 0.0 {
@@ -129,9 +129,10 @@ pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&
     ui.spacing_mut().scroll = own;
     lane.settle(out.id, width, out.content_size.y);
     ui.ctx().data_mut(|d| d.insert_temp(lane_id, lane));
+    let controls = laid.controls.clone();
     let foot = whole(ui, &out, behind, laid, Some(pad_id));
     paint(ui, &out, behind, foot);
-    keyboard_scroll(ui, &out);
+    keyboard_scroll(ui, &out, controls, false);
     out
 }
 
@@ -182,15 +183,16 @@ pub fn show_rows<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, row_height: f
         ui.spacing_mut().scroll = own;
         let inner = add(ui, range);
         reveal_focused_child(ui);
-        laid.shapes.end = painted(ui);
+        laid.ends(ui);
         inner
     });
     ui.spacing_mut().scroll = own;
     laid.top = out.inner_rect.min.y - out.state.offset.y;
     laid.foot = laid.top + out.content_size.y;
+    let controls = laid.controls.clone();
     let foot = whole(ui, &out, behind, laid, None);
     paint(ui, &out, behind, foot);
-    keyboard_scroll(ui, &out);
+    keyboard_scroll(ui, &out, controls, true);
     out
 }
 
@@ -206,30 +208,97 @@ fn reveal_focused_child(ui: &Ui) {
     }
 }
 
+/// The longest stretch of a list without a control in it, of its view's height ([`inside`]): with the
+/// next one scrolled into view, all of the stretch is in sight.
+const STRETCH: f32 = 0.6;
+
+/// Of a scroll area's `controls` those in sight, from the top down; and whether it is a list (always one
+/// of `rows`, all of a kind): the keys see all of it on their way along its controls, as down a page of
+/// settings. A text with a picture to press at its head is none.
+fn inside<R>(ui: &Ui, out: &ScrollAreaOutput<R>, controls: Range<usize>, rows: bool) -> (Vec<(Id, Rect)>, bool) {
+    let mut all: Vec<(Id, Rect)> = ui.ctx().viewport(|v| {
+        let its = v.this_pass.widgets.get_layer(ui.layer_id()).skip(controls.start).take(controls.len());
+        its.filter(|w| w.enabled && w.sense.is_focusable()).map(|w| (w.id, w.rect)).collect()
+    });
+    all.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+    let view = out.inner_rect;
+    let mut seen = view.top() - out.state.offset.y;
+    let foot = seen + out.content_size.y;
+    let mut stretch: f32 = 0.0;
+    for (_, rect) in &all {
+        stretch = stretch.max(rect.top() - seen);
+        seen = seen.max(rect.bottom());
+    }
+    let list = !all.is_empty() && (rows || stretch.max(foot - seen) <= STRETCH * view.height());
+    all.retain(|(_, rect)| view.contains(rect.center()));
+    (all, list)
+}
+
+/// Of `controls`, from the top down, the first the way down or the last (the first the way up), the
+/// leftmost on its line.
+fn first_that_way(controls: &[(Id, Rect)], down: bool) -> Option<Id> {
+    let line = if down { controls.first() } else { controls.last() }?.1.center().y;
+    controls.iter().filter(|(_, rect)| rect.y_range().contains(line)).min_by(|a, b| a.1.left().total_cmp(&b.1.left())).map(|(id, _)| *id)
+}
+
 /// A focusable scroll viewport lets text-only panels and virtualized rows be reached with
 /// the keyboard. It does not take pointer clicks from children, or steal navigation keys
-/// from a focused slider/text field. The outline makes this Tab stop visible.
-fn keyboard_scroll<R>(ui: &mut Ui, out: &ScrollAreaOutput<R>) {
-    let max = (out.content_size - out.inner_rect.size()).max(egui::Vec2::ZERO);
+/// from a focused slider/text field. The outline makes this Tab stop visible. Up and down go in
+/// among a list's controls, and scroll a text to its end, where they go on.
+fn keyboard_scroll<R>(ui: &mut Ui, out: &ScrollAreaOutput<R>, controls: Range<usize>, rows: bool) {
+    let mut max = (out.content_size - out.inner_rect.size()).max(egui::Vec2::ZERO);
+    // (A few points over the side are contents laid out a little too wide, nothing to go and see.)
+    if max.x < 8.0 {
+        max.x = 0.0;
+    }
     if max.x < 1.0 && max.y < 1.0 {
         return;
     }
     let response = ui.interact(out.inner_rect, out.id.with("keyboard"), Sense::focusable_noninteractive());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::ScrollBar, ui.is_enabled(), crate::i18n::t("Scroll content (arrow keys, Page Up/Down, Home/End)")));
     crate::widgets::focus_ring(ui, &response, out.inner_rect.shrink(2.0));
+    if ui.memory(|m| m.focused()).is_none() {
+        return;
+    }
+    let (within, list) = inside(ui, out, controls, rows);
+    if list && !within.is_empty() {
+        crate::pad::list_of(ui.ctx(), response.id);
+    }
     if !response.has_focus() {
+        return;
+    }
+    // (The arrows are the view's while they scroll it, as a slider's are its own: egui took the first
+    // of them for the way to the next control. With no more to see that way they are.)
+    ui.memory_mut(|m| m.set_focus_lock_filter(response.id, egui::EventFilter { horizontal_arrows: max.x >= 1.0, vertical_arrows: max.y >= 1.0, ..Default::default() }));
+    let mut state = out.state;
+    let to = |key: Key| keyboard_offset(key, out.state.offset, max, out.inner_rect.size());
+    let scrolls = |key: Key| (to(key) - out.state.offset).abs().max_elem() > 0.5;
+    // (At a text's end, first to what there is to press there.)
+    let middle = out.inner_rect.center().y;
+    let into = [(Key::ArrowDown, true), (Key::ArrowUp, false)].into_iter().find_map(|(key, down)| {
+        let there: Vec<(Id, Rect)> = within.iter().filter(|(_, rect)| list || (!scrolls(key) && (rect.center().y > middle) == down)).copied().collect();
+        let id = first_that_way(&there, down)?;
+        ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)).then_some(id)
+    });
+    if let Some(id) = into {
+        ui.memory_mut(|m| m.request_focus(id));
+        ui.ctx().request_repaint();
         return;
     }
     let key = ui.input_mut(|i| {
         [Key::PageUp, Key::PageDown, Key::Home, Key::End, Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight]
-            .into_iter().find(|&key| i.consume_key(Modifiers::NONE, key))
+            .into_iter().find(|&key| scrolls(key) && i.consume_key(Modifiers::NONE, key))
     });
     if let Some(key) = key {
-        let mut state = out.state;
-        state.offset = keyboard_offset(key, state.offset, max, out.inner_rect.size());
+        state.offset = to(key);
         state.store(ui.ctx(), out.id);
         ui.ctx().data_mut(|d| d.remove::<Rest>(out.id.with("ta_ui::scroll::rest")));
         ui.ctx().request_repaint();
+        return;
+    }
+    let on = [(Key::ArrowUp, FocusDirection::Up), (Key::ArrowDown, FocusDirection::Down), (Key::ArrowLeft, FocusDirection::Left), (Key::ArrowRight, FocusDirection::Right)];
+    if let Some((_, way)) = ui.input(|i| on.into_iter().find(|&(key, _)| i.key_pressed(key) && i.modifiers.is_none())) {
+        ui.memory_mut(|m| m.move_focus(way));
     }
 }
 
@@ -282,43 +351,74 @@ pub fn text_well<R>(ui: &mut Ui, area: ScrollArea, margin: Margin, add: impl FnO
 /// Keeps `rect` whole at the edges of the scroll area being shown, as a line of text is: a row
 /// of several parts, or a heading reaching into what follows it (so that it never ends a list).
 pub fn keep_together(ui: &Ui, rect: Rect) {
+    kept_in(ui, |kept| kept.rows.push(rect));
+}
+
+/// Keeps the focus's ring (`rect`, all it takes round its control) whole as well, where the contents
+/// go on to give it room: past their first row and their last there is none, and the ring is drawn
+/// within the view there ([`crate::widgets::focus_ring`], as the shapes `drawn`).
+pub(crate) fn keep_ring(ui: &Ui, rect: Rect, drawn: Range<usize>) {
+    kept_in(ui, |kept| kept.ring = Some((rect, drawn)));
+}
+
+/// Tells the scroll area whose contents `ui` lays out, if any, what to keep whole.
+fn kept_in(ui: &Ui, tell: impl FnOnce(&mut KeptIn)) {
     let layer = ui.layer_id();
     ui.ctx().data_mut(|d| {
-        if let Some((on, rects)) = d.get_temp_mut_or_default::<Kept>(kept_id()).0.last_mut()
-            && *on == layer
-        {
-            rects.push(rect);
+        if let Some(kept) = d.get_temp_mut_or_default::<Kept>(kept_id()).0.last_mut().filter(|kept| kept.layer == Some(layer)) {
+            tell(kept);
         }
     });
 }
 
-/// What [`keep_together`] was given in the contents of each scroll area being shown, the
-/// innermost last, with the layer they are painted in (a popup's are not theirs).
+/// What [`keep_together`] and [`keep_ring`] were given in the contents of each scroll area being
+/// shown, the innermost last.
 #[derive(Clone, Default)]
-struct Kept(Vec<(LayerId, Vec<Rect>)>);
+struct Kept(Vec<KeptIn>);
+
+/// One scroll area's, with the layer its contents are painted in (a popup's are not theirs).
+#[derive(Clone, Default)]
+struct KeptIn {
+    layer: Option<LayerId>,
+    rows: Vec<Rect>,
+    ring: Option<(Rect, Range<usize>)>,
+}
 
 fn kept_id() -> Id {
     Id::new("ta_ui::scroll::kept")
 }
 
-/// What a scroll area's contents laid out: the shapes they painted in its layer, and where
-/// they begin and end down the screen (without the room added under them).
+/// What a scroll area's contents laid out: the shapes they painted in its layer and the controls they
+/// put there, and where they begin and end down the screen (without the room added under them).
 struct Laid {
     shapes: Range<usize>,
+    controls: Range<usize>,
     top: f32,
     foot: f32,
 }
 
+impl Laid {
+    /// The contents end here.
+    fn ends(&mut self, ui: &Ui) {
+        (self.shapes.end, self.controls.end) = (painted(ui), laid_out(ui));
+    }
+}
+
 /// Starts reading back the contents about to be shown in a scroll area in `ui`.
 fn begin(ui: &Ui) -> Laid {
-    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Kept>(kept_id()).0.push((ui.layer_id(), Vec::new())));
-    let first = painted(ui);
-    Laid { shapes: first..first, top: 0.0, foot: 0.0 }
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Kept>(kept_id()).0.push(KeptIn { layer: Some(ui.layer_id()), ..KeptIn::default() }));
+    let (first, control) = (painted(ui), laid_out(ui));
+    Laid { shapes: first..first, controls: control..control, top: 0.0, foot: 0.0 }
 }
 
 /// How many shapes `ui`'s layer holds so far.
 fn painted(ui: &Ui) -> usize {
     ui.ctx().graphics(|g| g.get(ui.layer_id()).map_or(0, |list| list.next_idx().0))
+}
+
+/// How many controls (and the like) `ui`'s layer holds so far.
+fn laid_out(ui: &Ui) -> usize {
+    ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(ui.layer_id()).count())
 }
 
 /// Where a scroll area's contents stood last frame, and where they are easing to.
@@ -334,19 +434,35 @@ struct Rest {
 /// over room `pad_id` keeps under them for that).
 fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_id: Option<Id>) -> Option<f32> {
     let ctx = ui.ctx();
-    let kept = ctx.data_mut(|d| d.get_temp_mut_or_default::<Kept>(kept_id()).0.pop()).map(|(_, rects)| rects).unwrap_or_default();
+    let kept = ctx.data_mut(|d| d.get_temp_mut_or_default::<Kept>(kept_id()).0.pop()).unwrap_or_default();
     let view = out.inner_rect;
+    // (Contents that fit want no room under them: what was put there while they did not would keep a
+    // bar beside them for as long as the page is open.)
+    let fit = laid.foot - laid.top <= view.height().ceil();
+    if let Some(pad_id) = pad_id.filter(|id| fit && ctx.data(|d| d.get_temp::<f32>(*id)).is_some_and(|pad| pad != 0.0)) {
+        ctx.data_mut(|d| d.insert_temp(pad_id, 0.0f32));
+        ctx.request_repaint();
+        return None;
+    }
     // (Not a page over the backdrop: cards there come into sight as they are, cut or not.)
     if matches!(behind, Behind::Picture | Behind::Backdrop(_)) || out.content_size.y <= view.height().ceil() || view.height() < 1.0 {
         return None;
     }
     let layer = ui.layer_id();
     let limit = (view.height() * WHOLE).min(ROW_MAX);
-    let mut spans = kept;
+    let mut spans = kept.rows;
+    // (The ring as far as the contents go, not as it is drawn, within the view: a last row whose ring
+    // reached past them was left out for it. In a view too low for all of it, without its dark edge.)
+    let (ring, drawn) = kept.ring.unwrap_or((Rect::NOTHING, 0..0));
+    let contents = Rect::from_x_y_ranges(Rangef::EVERYTHING, laid.top..=laid.foot);
+    let ring = [ring, ring.shrink(2.0)].map(|r| r.intersect(contents));
+    spans.extend(ring.into_iter().filter(|r| r.height() > 0.0 && r.height() <= limit && r.y_range().intersects(view.y_range())));
     ctx.graphics(|g| {
         if let Some(list) = g.get(layer) {
-            for clipped in list.all_entries().skip(laid.shapes.start).take(laid.shapes.len()) {
-                spans_of(&clipped.shape, clipped.clip_rect, limit, &mut spans);
+            for (i, clipped) in list.all_entries().enumerate().skip(laid.shapes.start).take(laid.shapes.len()) {
+                if !drawn.contains(&i) {
+                    spans_of(&clipped.shape, clipped.clip_rect, limit, &mut spans);
+                }
             }
         }
     });
@@ -392,7 +508,7 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
     // end, worked out while that end is in sight.
     if let Some(pad_id) = pad_id {
         let end = laid.top + (laid.foot - laid.top - view.height()).max(0.0);
-        if view.y_range().contains(end) {
+        if !fit && view.y_range().contains(end) {
             let pad = ease_off(&blocks, end, limit).map_or(0.0, |(_, on)| on.ceil());
             if ctx.data(|d| d.get_temp::<f32>(pad_id)).unwrap_or(0.0) != pad {
                 ctx.data_mut(|d| d.insert_temp(pad_id, pad));
@@ -407,13 +523,18 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
     let offset = out.state.offset.y;
     let max = (out.content_size.y - view.height()).max(0.0);
     let last = ctx.data(|d| d.get_temp::<Rest>(rest_id));
+    // (Never so that what has the keyboard's focus, in sight with its ring, goes out of it: the row
+    // the keys were on would be the one left out at the foot.)
+    let held = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).filter(|r| r.layer_id == layer && view.contains(r.rect.center()));
+    let held = held.map(|r| r.rect.expand(crate::widgets::RING_REACH).y_range()).filter(|h| h.min >= view.min.y - 1.0 && h.max <= view.max.y + 1.0);
+    let keeps = |to: &f32| held.is_none_or(|h| h.min + offset - to >= view.min.y - 1.0 && h.max + offset - to <= view.max.y + 1.0);
     let still = last.is_some_and(|l| (l.offset - offset).abs() < 0.01) && out.state.velocity().y == 0.0 && !ctx.input(|i| i.pointer.any_down());
     let target = match last.and_then(|l| l.target) {
         Some(target) if still => Some(target),
         _ if still => ease_off(&blocks, view.min.y, limit).and_then(|(up, on)| {
             let room = if laid.foot > view.max.y + 0.5 { f32::INFINITY } else { view.max.y - laid.foot };
-            let up = (up <= room).then_some(offset - up).map(|o| o.max(0.0));
-            let on = (offset + on <= max + 0.5).then_some((offset + on).min(max));
+            let up = (up <= room).then_some(offset - up).map(|o| o.max(0.0)).filter(keeps);
+            let on = (offset + on <= max + 0.5).then_some((offset + on).min(max)).filter(keeps);
             match (up, on) {
                 (Some(u), Some(o)) => Some(if offset - u <= o - offset { u } else { o }),
                 (u, o) => u.or(o),
@@ -742,6 +863,105 @@ mod tests {
         assert!(!left);
     }
 
+    /// The arrows scroll the view that has the focus, which keeps it until there is no more to see that
+    /// way: then they go on to the next control. (egui went on with the first.)
+    #[test]
+    fn the_arrows_scroll_to_the_end_before_they_go_on() {
+        let ctx = egui::Context::default();
+        let run = |key: Option<Key>| {
+            let events = key.map(|key| [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE })).into_iter().flatten().collect();
+            let mut now = None;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 240.0))), events, ..Default::default() };
+            ctx.run_ui(raw, |ui| {
+                let out = show(ui, ScrollArea::vertical().id_salt("told").max_height(100.0), Behind::Well, |ui| {
+                    ui.set_width(200.0);
+                    ui.allocate_space(egui::vec2(200.0, 200.0));
+                });
+                let after = ui.button("On");
+                now = Some((out.id.with("keyboard"), out.state.offset.y, after.has_focus()));
+            }).drop_without_applying_deltas();
+            now.unwrap()
+        };
+        let view = run(None).0;
+        ctx.memory_mut(|m| m.request_focus(view));
+        run(None);
+        run(None);
+        for down in [32.0, 64.0, 96.0, 100.0] {
+            run(Some(Key::ArrowDown));
+            let (_, at, after) = run(None);
+            assert!((at - down).abs() < 1.0 && !after && ctx.memory(|m| m.has_focus(view)), "{at} for {down}");
+        }
+        run(Some(Key::ArrowDown));
+        assert!(run(None).2, "the end was in view: on to the button under it");
+    }
+
+    /// Of a list, or a page of settings, up and down go in to the last or the first control in sight:
+    /// all of it is seen along them. A text is scrolled through first, whatever there is to press at
+    /// its head and its foot, and then they are reached.
+    #[test]
+    fn the_arrows_go_in_among_a_lists_controls_and_read_a_text_first() {
+        /// The number of the button with the focus after `key`, those in sight, the view, and where it is
+        /// scrolled to: buttons 30 high with `between` points of text from each to the next.
+        fn run(ctx: &egui::Context, key: Option<Key>, buttons: usize, between: f32) -> (Option<usize>, Vec<usize>, Id, f32) {
+            let mut events = key.map(|key| crate::pad::tap(key, Modifiers::NONE).to_vec());
+            let mut now = None;
+            for _ in 0..3 {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 300.0))), events: events.take().unwrap_or_default(), ..Default::default() };
+                ctx.run_ui(raw, |ui| {
+                    let mut all = Vec::new();
+                    let out = show(ui, ScrollArea::vertical().id_salt(buttons).max_height(200.0), Behind::Well, |ui| {
+                        ui.set_width(200.0);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for k in 0..buttons {
+                            if k > 0 {
+                                ui.allocate_space(egui::vec2(200.0, between));
+                            }
+                            all.push(ui.add_sized([120.0, 30.0], egui::Button::new(k.to_string())));
+                        }
+                    });
+                    let focused = all.iter().position(|b| b.has_focus());
+                    let shown = (0..all.len()).filter(|&k| out.inner_rect.contains(all[k].rect.center())).collect();
+                    now = Some((focused, shown, out.id.with("keyboard"), out.state.offset.y));
+                })
+                .drop_without_applying_deltas();
+            }
+            now.unwrap()
+        }
+        let ctx = egui::Context::default();
+        let on_the_view = |ctx: &egui::Context, buttons: usize, between: f32| {
+            let view = run(ctx, None, buttons, between).2;
+            ctx.memory_mut(|m| m.request_focus(view));
+            run(ctx, None, buttons, between);
+            view
+        };
+        // A page of settings: 20 of them, 20 points apart.
+        on_the_view(&ctx, 20, 20.0);
+        assert_eq!(run(&ctx, Some(Key::ArrowDown), 20, 20.0).0, Some(0));
+        assert_eq!(run(&ctx, Some(Key::ArrowDown), 20, 20.0).0, Some(1), "and on along them");
+        on_the_view(&ctx, 20, 20.0);
+        let (focused, shown, _, _) = run(&ctx, Some(Key::PageDown), 20, 20.0);
+        assert!(focused.is_none() && shown[0] > 1, "{focused:?} {shown:?}");
+        assert_eq!(run(&ctx, Some(Key::ArrowUp), 20, 20.0).0, shown.last().copied(), "the last in sight");
+        on_the_view(&ctx, 20, 20.0);
+        let shown = run(&ctx, None, 20, 20.0).1;
+        assert_eq!(run(&ctx, Some(Key::ArrowDown), 20, 20.0).0, shown.first().copied(), "the first in sight");
+
+        // A text of 340 points with a button at its head and one at its foot, seen 200 at a time.
+        let ctx = egui::Context::default();
+        let view = on_the_view(&ctx, 2, 340.0);
+        for _ in 0..7 {
+            let (focused, _, _, at) = run(&ctx, Some(Key::ArrowDown), 2, 340.0);
+            assert!(focused.is_none() && at > 0.0 && ctx.memory(|m| m.has_focus(view)), "it is read: {focused:?} at {at}");
+        }
+        assert_eq!(run(&ctx, None, 2, 340.0).3, 200.0, "to its end");
+        assert_eq!(run(&ctx, Some(Key::ArrowDown), 2, 340.0).0, Some(1), "then what is there to press");
+        on_the_view(&ctx, 2, 340.0);
+        for _ in 0..7 {
+            assert_eq!(run(&ctx, Some(Key::ArrowUp), 2, 340.0).0, None);
+        }
+        assert_eq!((run(&ctx, None, 2, 340.0).3, run(&ctx, Some(Key::ArrowUp), 2, 340.0).0), (0.0, Some(0)));
+    }
+
     #[test]
     fn focusing_an_offscreen_native_text_field_reveals_it() {
         let ctx = egui::Context::default();
@@ -774,6 +994,136 @@ mod tests {
             }
         }
         assert!(offset < 1.0, "newly focused search must return into view: {offset}");
+    }
+    /// The room put under a long list, for its last rows to stand whole at its end, goes once what the
+    /// area shows next fits it (a search with few finds, another tab): it kept a bar beside contents that
+    /// had nothing more to show.
+    #[test]
+    fn the_room_under_a_list_goes_once_its_contents_fit() {
+        let ctx = egui::Context::default();
+        let mut id: Option<Id> = None;
+        // (A frame of blocks as high as `rows` in an area 170 high: how high its contents are, with the
+        // room under them, and how far they are scrolled.)
+        let mut frame = |rows: &[f32], scrolled: Option<f32>| {
+            if let (Some(offset), Some(id)) = (scrolled, id) {
+                let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
+                state.offset.y = offset;
+                state.store(&ctx, id);
+            }
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 240.0))), ..Default::default() };
+            let mut seen = (0.0, 0.0);
+            ctx.run_ui(raw, |ui| {
+                let out = show(ui, ScrollArea::vertical().id_salt("shrinking").max_height(170.0).auto_shrink([false, false]), Behind::Plate, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for &height in rows {
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(200.0, height), egui::Sense::hover());
+                        ui.painter().rect_filled(rect.shrink(1.0), 0.0, Color32::GRAY);
+                    }
+                });
+                id = Some(out.id);
+                seen = (out.content_size.y, out.state.offset.y);
+            }).drop_without_applying_deltas();
+            seen
+        };
+        let mut last = |rows: &[f32], scrolled: Option<f32>| {
+            frame(rows, scrolled);
+            (0..4).map(|_| frame(rows, None)).last().unwrap()
+        };
+        last(&[40.0; 8], None);
+        let (height, _) = last(&[40.0; 8], Some(1000.0));
+        assert!(height > 320.0, "room under the list, its last rows whole at its end: {height}");
+        assert_eq!(last(&[165.0], None), (165.0, 0.0), "all of it in view: no room under it, nowhere to scroll");
+    }
+
+
+    /// Wherever the keys go in a list of cards, down it and up again, the one they are on is in sight
+    /// whole, its ring with it, once the list is still.
+    #[test]
+    fn the_card_with_the_focus_is_never_left_out_at_an_edge() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut frame = |focus: Option<usize>| {
+            time += 1.0 / 60.0;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 400.0))), time: Some(time), ..Default::default() };
+            let output = ctx.run_ui(raw, |ui| {
+                show(ui, ScrollArea::vertical().id_salt("cards").max_height(331.0), Behind::Plate, |ui| {
+                    egui::Frame::new().inner_margin(8.0).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        for k in 0..24 {
+                            let (rect, card) = ui.allocate_exact_size(egui::vec2(300.0, 78.0), Sense::click());
+                            if focus == Some(k) {
+                                card.request_focus();
+                            }
+                            crate::widgets::reveal_focus(ui, &card);
+                            ui.painter().rect_filled(rect, 4.0, PANEL);
+                            crate::widgets::focus_ring(ui, &card, rect);
+                        }
+                    });
+                });
+            });
+            let ring = output.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.stroke.color == AMBER_BRIGHT && r.rect.width() > 200.0 => Some((r.visual_bounding_rect(), c.clip_rect)),
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            ring
+        };
+        frame(None);
+        for k in (0..24).chain((0..23).rev()) {
+            frame(Some(k));
+            let shown = (0..40).map(|_| frame(None)).last().unwrap();
+            let (ring, clip) = shown.unwrap_or_else(|| panic!("card {k}: no ring"));
+            assert!(clip.expand(1.0).contains_rect(ring), "card {k}: its ring {ring:?} is cut off at {clip:?}");
+        }
+    }
+
+    /// Nor is the last row, which the list ends with: there is no room under it for the ring to go on,
+    /// so the ring is drawn within the view, and the row is no less whole for having it. The first the
+    /// same.
+    #[test]
+    fn the_last_row_shows_with_the_focus_on_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let mut time = 0.0;
+        let mut frame = |focus: Option<usize>| {
+            time += 1.0 / 60.0;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 400.0))), time: Some(time), ..Default::default() };
+            let mut view = Rect::NOTHING;
+            let output = ctx.run_ui(raw, |ui| {
+                let area = ScrollArea::vertical().id_salt("rows").max_height(300.0).min_scrolled_height(300.0).auto_shrink([false, false]);
+                view = show(ui, area, Behind::Well, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    for k in 0..13 {
+                        let (rect, row) = ui.allocate_exact_size(egui::vec2(300.0, 48.0), Sense::click());
+                        if focus == Some(k) {
+                            row.request_focus();
+                        }
+                        crate::widgets::reveal_focus(ui, &row);
+                        ui.painter().rect_filled(rect.shrink2(egui::vec2(0.0, 4.0)), 0.0, Color32::from_rgb(1, 2, k as u8));
+                        crate::widgets::focus_ring(ui, &row, rect.shrink(4.0));
+                    }
+                }).inner_rect;
+            });
+            let seen = |on: &dyn Fn(&egui::epaint::RectShape) -> bool| {
+                output.shapes.iter().find_map(|c| match &c.shape {
+                    Shape::Rect(r) if on(r) => Some((r.visual_bounding_rect(), c.clip_rect)),
+                    _ => None,
+                })
+            };
+            let ring = seen(&|r| r.stroke.color == AMBER_BRIGHT && r.rect.width() > 200.0);
+            let rows: Vec<_> = (0..13).map(|k| seen(&|r: &egui::epaint::RectShape| r.fill == Color32::from_rgb(1, 2, k))).collect();
+            output.drop_without_applying_deltas();
+            (ring, rows, view)
+        };
+        frame(None);
+        for k in [12, 11, 0, 12] {
+            frame(Some(k));
+            let (ring, rows, view) = (0..40).map(|_| frame(None)).last().unwrap();
+            let (ring, clip) = ring.unwrap_or_else(|| panic!("row {k}: no ring"));
+            assert!(clip.expand(0.1).contains_rect(ring) && view.expand(0.1).contains_rect(ring), "row {k}: its ring {ring:?} is cut off at {clip:?} in {view:?}");
+            let (row, clip) = rows[k].unwrap_or_else(|| panic!("row {k}: not drawn"));
+            assert!(clip.expand(0.1).contains_rect(row), "row {k}: {row:?} is left out at {clip:?}");
+        }
     }
 
     #[test]

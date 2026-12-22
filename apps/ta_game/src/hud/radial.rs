@@ -128,14 +128,12 @@ impl Hud {
             self.radial_let_go(view, ctx, now, &tm, calm, leaving.chosen, radial.from_pad);
             return;
         }
-        // Kept inside the battlefield the interface leaves free (under the top bar, over the deck),
-        // room under it for the line of words: where it has to move, the pointer goes with it (the
-        // app carries the cursor).
-        let reach = (radial::OUTER + radial::MARGIN) * scale;
-        let free = self.free_view(ctx).intersect(screen);
-        let (low, high) = (free.min + vec2(reach, reach), free.max - vec2(reach, reach + 52.0 * scale));
+        // Round the pointer, all of it on the screen under the top bar, whose figures it leaves to be
+        // read (over the deck: while it is up every click is its own): near an edge, where it has to
+        // move, the pointer goes with it (the app carries the cursor, where the system lets it).
         let at = pos2(radial.centre.x / ppp, radial.centre.y / ppp);
-        let centre = pos2(at.x.clamp(low.x, high.x.max(low.x)), at.y.clamp(low.y, high.y.max(low.y)));
+        let room = egui::Rect::from_min_max(pos2(screen.left(), screen.top().max(self.top_bar_bottom)), screen.max);
+        let centre = if radial.stays { at } else { ring_centre(room, at, scale) };
         if first && centre != at {
             radial.centre = glam::Vec2::new(centre.x, centre.y) * ppp;
             radial.warp = Some(radial.centre);
@@ -328,7 +326,9 @@ impl Hud {
                 }
             }
             paint::hub_face(&painter, &rim_space, &scene.hub.view(hub_hot, page_from, page_mix), face_in);
-            paint::plate(&painter, &rim_space, &line.0, &line.1, mix, (330.0 * scale).min(screen_width - 24.0), 5.0 * tm.travel);
+            // (The words under the ring, or over it where there is no room under it.)
+            let over = centre.y + ring_reach(scale) + WORDS * scale > screen.bottom();
+            paint::plate(&painter, &rim_space, &line.0, &line.1, mix, (330.0 * scale).min(screen_width - 24.0), 5.0 * tm.travel, over);
         });
         ctx.set_cursor_icon(egui::CursorIcon::Default);
         view.last = Some(scene);
@@ -402,6 +402,22 @@ impl Hud {
             }
         });
     }
+}
+
+/// The room the words under the ring take (two lines of them), at the smallest size.
+const WORDS: f32 = 52.0;
+
+/// How far from its middle the ring reaches, the lamps of its rim with it.
+fn ring_reach(scale: f32) -> f32 {
+    (radial::OUTER + radial::MARGIN) * scale
+}
+
+/// Where the middle of a ring opened at `at` stands: there, or, near an edge of its `room` on the
+/// screen, as near to it as leaves the whole ring inside that.
+fn ring_centre(room: egui::Rect, at: Pos2, scale: f32) -> Pos2 {
+    let reach = ring_reach(scale);
+    let (low, high) = (room.min + vec2(reach, reach), room.max - vec2(reach, reach));
+    pos2(at.x.clamp(low.x, high.x.max(low.x)), at.y.clamp(low.y, high.y.max(low.y)))
 }
 
 /// How each plate of the ring on top looks at `now`: lit as far as the pointer's light has come,
@@ -488,6 +504,33 @@ mod tests {
     fn scene_of(entries: Vec<Entry>) -> Scene {
         let n = entries.len();
         Scene { centre: pos2(0.0, 0.0), scale: 1.0, depth: 0, entries, pics: vec![None; n], lit: vec![0.0; n], hub: HubData { picture: None, name: String::new(), health: None, back: None, page: None } }
+    }
+
+    /// The ring opens round the pointer wherever the whole of it fits the screen, over the deck and
+    /// under the top bar too: only near the screen's edges does it stand aside, no further than it
+    /// must. (Kept to the battlefield between those it opened up to 300 points away.)
+    #[test]
+    fn the_ring_opens_round_the_pointer() {
+        for (w, h) in [(1024.0, 600.0), (1067.0, 600.0), (1297.0, 730.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
+            let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            let scale = (h / 720.0).clamp(1.0, 1.5);
+            let reach = ring_reach(scale);
+            for (x, y) in [(0.5, 0.5), (0.3, 0.3), (0.5, 0.72), (0.7, 0.66)] {
+                let at = pos2(w * x, h * y);
+                if screen.shrink(reach).contains(at) {
+                    assert_eq!(ring_centre(screen, at, scale), at, "{w}x{h} at {at:?}");
+                }
+            }
+            for at in [pos2(0.0, 0.0), pos2(w, h), pos2(4.0, h * 0.5), pos2(w * 0.5, h - 1.0), pos2(w * 0.5, 40.0)] {
+                let centre = ring_centre(screen, at, scale);
+                assert!(screen.expand(0.01).contains_rect(egui::Rect::from_center_size(centre, vec2(2.0 * reach, 2.0 * reach))), "{w}x{h} at {at:?}: {centre:?}");
+                let off = centre - at;
+                assert!(off.x.abs() <= reach + 0.01 && off.y.abs() <= reach + 0.01, "no further than it must: {off:?}");
+            }
+        }
+        // Low on a full HD screen, over the deck's edge, it does not move at all.
+        let at = pos2(640.0, 560.0);
+        assert_eq!(ring_centre(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(1297.0, 730.0)), at, 1.0), at);
     }
 
     /// No plates, no looks (a ring that has nothing to choose from must not index into nothing), and one

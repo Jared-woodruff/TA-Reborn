@@ -2,10 +2,12 @@
 //!
 //! The audio track is decoded up front on a worker thread (a few hundred milliseconds in
 //! release builds) and handed to the audio engine as one sound; video frames are then
-//! decoded on demand in step with the wall clock, so picture and sound stay in sync.
+//! decoded on demand in step with the interface's clock, the wall clock for a player (so
+//! picture and sound stay in sync) and the capture's own in a capture (`TA_CAPTURE_FPS`: the
+//! intro's room moves on that, and so does the film on its tube).
 
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ta_video::SmackerVideo;
 
@@ -13,7 +15,8 @@ pub struct MoviePlayer {
     video: SmackerVideo,
     texture: Option<egui::TextureHandle>,
     audio_rx: Option<mpsc::Receiver<Option<ta_audio::SoundData>>>,
-    started: Option<Instant>,
+    /// When it started, on the interface's clock (seconds).
+    started: Option<f64>,
     shown_frame: usize,
     pub finished: bool,
     name: String,
@@ -33,30 +36,31 @@ impl MoviePlayer {
         Some(MoviePlayer { video, texture: None, audio_rx: Some(rx), started: None, shown_frame: usize::MAX, finished: false, name: name.to_string(), for_room: false, fresh: None })
     }
 
-    /// Advances playback; call every frame. Starts the soundtrack once decoded.
-    pub fn update(&mut self, ctx: &egui::Context, audio: &mut crate::audio::GameAudio) {
+    /// Advances playback to `now` (seconds, the interface's clock); call every frame. Starts the
+    /// soundtrack once decoded: a capture (`capturing`) waits for it, so that the movie starts on the
+    /// same frame every time.
+    pub fn update(&mut self, ctx: &egui::Context, audio: &mut crate::audio::GameAudio, now: f64, capturing: bool) {
         if self.finished {
             return;
         }
         if let Some(rx) = &self.audio_rx {
-            match rx.try_recv() {
-                Ok(sound) => {
-                    if let Some(s) = sound {
-                        audio.play_movie_audio(&self.name, s);
-                    }
-                    self.audio_rx = None;
-                    self.started = Some(Instant::now());
-                }
+            let decoded = if capturing { rx.recv().map_err(|_| mpsc::TryRecvError::Disconnected) } else { rx.try_recv() };
+            match decoded {
+                Ok(Some(sound)) => audio.play_movie_audio(&self.name, sound),
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {}
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.audio_rx = None;
-                    self.started = Some(Instant::now());
-                }
             }
+            self.audio_rx = None;
+            self.started = Some(now);
         }
+        self.show_frame_at(ctx, now);
+    }
+
+    /// The picture due at `now`, once it has started; past its last, finished.
+    fn show_frame_at(&mut self, ctx: &egui::Context, now: f64) {
         let Some(start) = self.started else { return };
         let frame_time = self.video.frame_duration().max(Duration::from_millis(1));
-        let target = (start.elapsed().as_secs_f64() / frame_time.as_secs_f64()) as usize;
+        let target = ((now - start).max(0.0) / frame_time.as_secs_f64()) as usize;
         if target >= self.video.frame_count() {
             self.finished = true;
             return;
@@ -176,6 +180,27 @@ mod tests {
             bytes.extend_from_slice(&[0; 4]); // silent chunk + alignment
         }
         bytes
+    }
+
+    /// A movie's pictures keep to the clock they are given, from when it starts: the one due is
+    /// shown however long the frames between took (a capture's take what they take), the rest passed
+    /// over, and it ends with its last.
+    #[test]
+    fn a_movie_keeps_to_the_clock_it_is_given() {
+        // (Four pictures, a tenth of a second each.)
+        let mut movie = MoviePlayer::open(silent_movie(4, 8), "test").expect("a movie");
+        movie.for_room = true;
+        let ctx = egui::Context::default();
+        movie.show_frame_at(&ctx, 100.0);
+        assert!(!movie.showing() && movie.take_frame().is_none(), "not started");
+        movie.started = Some(5.0);
+        for (now, shown, fresh) in [(5.0, 0, true), (5.05, 0, false), (5.25, 2, true), (5.31, 3, true)] {
+            movie.show_frame_at(&ctx, now);
+            assert!(movie.showing() && !movie.finished);
+            assert_eq!((movie.shown_frame, movie.take_frame().is_some()), (shown, fresh), "at {now}");
+        }
+        movie.show_frame_at(&ctx, 5.45);
+        assert!(movie.finished && !movie.showing());
     }
 
     /// A damaged frame loses its own sound alone: the frames after it are heard (the first

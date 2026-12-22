@@ -10,7 +10,7 @@
 //! pointer's picking (`radial::pick`) says it is.
 
 use egui::epaint::{Mesh, Vertex};
-use egui::{Color32, Pos2, TextureId, Vec2, pos2, vec2};
+use egui::{Color32, Pos2, Rect, TextureId, Vec2, pos2, vec2};
 
 /// Where the light comes from on the screen: the top left, as the icon atlas is lit
 /// (`tools/hud/icons.py`).
@@ -90,6 +90,26 @@ impl Sector {
                 if lo < hi { Row { r, lo, hi } } else { Row { r, lo: (self.a0 + self.a1) / 2.0, hi: (self.a0 + self.a1) / 2.0 } }
             })
             .collect()
+    }
+
+    /// Whether the box `b` lies in the sector (of half the ring or less, or a plate on its own),
+    /// `margin` points or more clear of its edges: the room for what is laid on it.
+    pub fn holds(&self, b: Rect, margin: f32) -> bool {
+        let c = self.centre;
+        let corners = [b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()];
+        // (The box's nearest point to the middle is past the inner edge; the outer one bulges away from
+        // it, so that there its corners count.)
+        if (c.clamp(b.min, b.max) - c).length() < self.r0 + margin || corners.iter().any(|&p| (p - c).length() > self.r1 - margin) {
+            return false;
+        }
+        // Its sides, straight and parallel to the lines the gaps are centred on. (One on its own, nearly
+        // all the way round, has its gap opposite.)
+        if self.a1 - self.a0 > 1.05 * std::f32::consts::PI {
+            return true;
+        }
+        let clear = self.gap / 2.0 + margin;
+        let past = |angle: f32, p: Pos2| angle.sin() * (p.y - c.y) + angle.cos() * (p.x - c.x);
+        corners.iter().all(|&p| past(self.a0, p) >= clear && past(self.a1, p) <= -clear)
     }
 
     /// The sector as a grid of triangles.
@@ -320,6 +340,32 @@ mod tests {
             for (p, n) in points.iter().zip(&normals) {
                 assert!(!t.contains(*p + *n * 1.5), "{count}: out of the shape at {p:?}");
                 assert!(t.contains(*p - *n * 1.5), "{count}: in the shape at {p:?}");
+            }
+        }
+    }
+
+    /// A box is held by the sector whose middle it is small enough for, wherever that stands on the ring,
+    /// and what is held is inside its outline; one that reaches over an edge or a side is not.
+    #[test]
+    fn a_sector_holds_what_lies_inside_it() {
+        for count in [2usize, 3, 5, 8, 9] {
+            for i in 0..count {
+                let s = sector(count, i, 3.0, 0.0);
+                let t = s.tessellate();
+                let middle = polar(s.centre, i as f32 * std::f32::consts::TAU / count as f32, (s.r0 + s.r1) / 2.0);
+                assert!(s.holds(Rect::from_center_size(middle, vec2(20.0, 12.0)), 2.0), "{count}/{i}");
+                assert!(!s.holds(Rect::from_center_size(middle, vec2(20.0, 100.0)), 2.0), "{count}/{i}: over an edge");
+                assert!(!s.holds(Rect::from_center_size(s.centre, vec2(20.0, 12.0)), 2.0), "{count}/{i}: in the hub");
+                let next = polar(s.centre, (i as f32 + 0.5) * std::f32::consts::TAU / count as f32, (s.r0 + s.r1) / 2.0);
+                assert!(!s.holds(Rect::from_center_size(next, vec2(20.0, 12.0)), 2.0), "{count}/{i}: over a side");
+                for wide in 4..120 {
+                    let b = Rect::from_center_size(middle, vec2(wide as f32, 14.0));
+                    if s.holds(b, 0.5) {
+                        for p in [b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()] {
+                            assert!(t.contains(p), "{count}/{i}: {p:?} of a box {wide} wide");
+                        }
+                    }
+                }
             }
         }
     }

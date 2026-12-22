@@ -1023,6 +1023,24 @@ mod tests {
         assert!(rec.applied(&g, 1_500));
     }
 
+    /// Applied, the recommendation is the level it names, in the settings too, whatever the
+    /// antialiasing the benchmark was run with: Ultra recommended after a run at 2x is Ultra
+    /// there, not Custom.
+    #[test]
+    fn an_applied_recommendation_is_the_level_it_names() {
+        for (gpu, level) in [([2.0, 3.0, 4.0, 6.0], Preset::Ultra), ([6.0, 9.0, 12.0, 18.0], Preset::High), ([9.0, 12.0, 18.0, 30.0], Preset::Medium), ([20.0, 24.0, 32.0, 48.0], Preset::Low)] {
+            for tested_msaa in [0, 1, 2, 4, 8] {
+                let rec = Report { tested_msaa, ..report(gpu, 60.0) }.recommend();
+                assert_eq!(rec.level, level);
+                let (mut g, mut limit) = (Graphics::default(), 1_000);
+                rec.apply(&mut g, &mut limit);
+                assert_eq!(g.preset, level, "tested at {tested_msaa}x, recommended with {}x", rec.msaa);
+                assert_eq!(g.msaa, rec.msaa, "the antialiasing it recommends, not the level's own");
+                assert!(rec.applied(&g, limit));
+            }
+        }
+    }
+
     /// A report of the first benchmark (no content, its largest battle the nightfall) keeps the
     /// scores its reference gave it.
     #[test]

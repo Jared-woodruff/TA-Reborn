@@ -11,16 +11,22 @@ use ta_sim::{Fx, Order, UnitId};
 use ta_ui::i18n::{t, tf};
 use ta_vfs::Vfs;
 
-use super::layout::{Plate, Want};
+use super::layout::{PAD, Plate, Want};
 use crate::game::Game;
 use crate::hud::Hud;
-use crate::hud::deck::{Force, Part, section};
+use crate::hud::deck::{FORCE_ROW, Force, TRAY, section};
 use crate::hud::eta::Eta;
 use crate::theme::*;
 
-/// A caption's row; a factory's row; the idle line under them; a control group's slot; an
-/// ally's card.
+/// A caption's row; the selection's card at the least, and the gaps over it and under it; a
+/// factory's row; the idle line under them; a control group's slot; an ally's card.
 const CAPTION: f32 = 30.0;
+const CARD: f32 = 96.0;
+const AROUND: f32 = 14.0;
+/// A group of units' row, its hairline with it, and the plate's width inside from which two columns
+/// of them have room for their names.
+const GROUP: f32 = 31.0;
+const APART: f32 = 250.0;
 const ROW: f32 = 30.0;
 const FOOTER: f32 = 26.0;
 const SLOT: egui::Vec2 = egui::Vec2::new(52.0, 40.0);
@@ -218,14 +224,46 @@ fn sort_rows(rows: &mut [FactoryRow]) {
     rows.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.furthest.map_or(0.0, |f| f.1).total_cmp(&a.furthest.map_or(0.0, |f| f.1))).then(a.kind.cmp(&b.kind)).then(a.ids.first().cmp(&b.ids.first())));
 }
 
+/// How tall the card of a selection of `kinds` kinds of unit wants to be, `inside` points wide
+/// (nothing selected: none).
+pub(super) fn card_height(kinds: usize, inside: f32) -> f32 {
+    match kinds {
+        0 => 0.0,
+        1 => CARD,
+        _ => crate::hud::card::height(kinds, inside).max(CARD),
+    }
+}
+
 /// What the forces' plate would hold, `inside` points wide inside: the control groups (rows of
-/// their slots, as many as they wrap onto), the selection, `groups` of units.
-pub(super) fn forces_want(game: &Game, groups: usize, inside: f32) -> Want {
+/// their slots, as many as they wrap onto), the selection's card (of `kinds` kinds of unit), `groups`
+/// of units.
+pub(super) fn forces_want(game: &Game, groups: usize, kinds: usize, inside: f32) -> Want {
     let set = if shows_groups(game) { game.groups.iter().filter(|g| !g.is_empty()).count() } else { 0 };
     let bar = slots_height(set, inside);
-    let selection = if selected(game) { 100.0 } else { 0.0 };
-    let groups = groups.max(1) as f32;
-    Want::new(Plate::Forces, CAPTION + 4.0 + bar + groups * 31.0, CAPTION + 4.0 + bar + selection + groups * 43.0, false)
+    let selection = if kinds > 0 { card_height(kinds, inside) + AROUND } else { 0.0 };
+    let round = CAPTION + 4.0 + bar;
+    Want::new(Plate::Forces, round + forces_least(groups, kinds, inside), round + selection + groups.max(1) as f32 * 43.0, false)
+}
+
+/// The least the plate has room for under its caption, `inside` points wide: a row to each of
+/// `groups`, or with a selection (of `kinds` kinds of unit) the least card and the groups under it as
+/// low as they go.
+fn forces_least(groups: usize, kinds: usize, inside: f32) -> f32 {
+    let rows = groups.max(1) as f32 * GROUP;
+    if kinds > 0 { rows.max(CARD + AROUND + groups_least(groups.max(1), inside) + PAD) } else { rows }
+}
+
+/// The least height that `groups` take in a plate `inside` points wide: a row each, as low as they go;
+/// past four of them, where two columns have room for their names, those.
+fn groups_least(groups: usize, inside: f32) -> f32 {
+    if groups > 4 && inside >= APART { 4.0 * GROUP } else { 2.0 * TRAY + groups as f32 * (FORCE_ROW.1 + 1.0) - 1.0 }
+}
+
+/// How many columns `groups` stand in over `room`: one while they fit it (as low as they go in a
+/// narrow plate, where two would leave them no room for their names), else two past four of them.
+fn group_columns(groups: usize, room: egui::Vec2) -> usize {
+    let one = if room.x < APART { groups_least(groups, room.x) } else { groups as f32 * GROUP };
+    if groups > 4 && one > room.y { 2 } else { 1 }
 }
 
 /// The control groups' slots, `count` of them, wrapped onto rows `inside` points wide: their
@@ -243,8 +281,9 @@ fn slots_height(count: usize, inside: f32) -> f32 {
 /// What the production plate would hold: its rows and the idle line.
 pub(super) fn production_want(census: &Census) -> Want {
     let rows = census.factories.len().max(1) as f32;
-    let least = CAPTION + rows.min(2.0) * (ROW + 3.0) + 2.0 * FOOTER + 6.0;
-    Want::new(Plate::Production, least, CAPTION + rows * (ROW + 3.0) + 2.0 * FOOTER + 6.0, false)
+    // (The plate's padding, the caption's row and the idle lines, and the gaps between them.)
+    let round = 2.0 * PAD + 26.0 + 2.0 * FOOTER + 8.0;
+    Want::new(Plate::Production, round + rows.min(2.0) * (ROW + 3.0), round + rows * (ROW + 3.0), false)
 }
 
 /// What the allies' plate would hold: a card each.
@@ -258,12 +297,13 @@ fn shows_groups(game: &Game) -> bool {
     !game.spectator && game.playback.as_ref().is_none_or(|p| p.resume)
 }
 
-/// Whether something of the player's is selected.
-fn selected(game: &Game) -> bool {
-    !game.spectator && game.selection.iter().any(|&id| game.sim.unit(id).is_some_and(|u| u.owner == game.local_player))
-}
-
 impl Hud {
+    /// How many kinds of unit the player has selected (none of theirs, or watching: none).
+    pub(super) fn companion_kinds(&mut self, ctx: &egui::Context, game: &Game) -> usize {
+        let ours = !game.spectator && game.selection.iter().any(|&id| game.sim.unit(id).is_some_and(|u| u.owner == game.local_player));
+        if ours { self.selection_now(ctx, game).kinds.len() } else { 0 }
+    }
+
     /// The forces: the control groups (a click selects one, Shift adds it, Ctrl sets it to the
     /// selection), the selection as the deck shows it, and the groups of units (a click selects
     /// them).
@@ -273,18 +313,28 @@ impl Hud {
         if shows_groups(game) {
             self.group_slots(ui, vfs, game);
         }
-        if selected(game) {
+        let kinds = self.companion_kinds(&ctx, game);
+        if kinds > 0 {
             ui.add_space(2.0);
-            ui.scope(|ui| self.selection_contents(ui, &ctx, vfs, game, Part::Head));
+            let under = AROUND - 2.0;
+            // (As tall as it wants to be while the groups under it keep their room: their rows as they
+            // are, or where even the least card leaves too little for that, the least they take.)
+            let (room, rows) = (ui.available_height() - under, forces.len() as f32 * GROUP);
+            let rows = if room - CARD >= rows { rows } else { groups_least(forces.len(), ui.available_width()) };
+            let tall = card_height(kinds, ui.available_width()).min(room - rows).max(CARD);
+            let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover());
+            // (In a child of its own: the card is painted, and laid out in the plate it would let what
+            // follows begin where its last button ends.)
+            let mut card = ui.new_child(egui::UiBuilder::new().max_rect(room).id_salt("selection"));
+            self.selection_card(&mut card, &ctx, vfs, game, false);
+            ui.add_space(under - ui.spacing().item_spacing.y);
         }
         if forces.is_empty() {
             ui.label(RichText::new(t("No units left.")).font(body(12.0)).color(pal().steel_dim));
             return;
         }
-        // (Two columns past four groups, unless one column of them fits.)
-        let one_fits = forces.len() as f32 * 31.0 <= ui.available_height();
-        let columns = if forces.len() > 4 && !one_fits { 2 } else { 1 };
-        self.force_grid(ui, &ctx, vfs, game, forces, columns, 28.0);
+        let columns = group_columns(forces.len(), ui.available_size());
+        self.force_grid(ui, &ctx, vfs, game, forces, columns, FORCE_ROW.1);
     }
 
     /// The control groups in slots across the plate (as many rows as they need): each its number,
@@ -332,7 +382,7 @@ impl Hud {
                 if chosen {
                     p.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, pal().accent_bright), StrokeKind::Inside);
                 }
-                let tip = tf("Group {g}: {n} units. Click to select it (Shift adds it), double-click to look at it; Ctrl+click makes it the selection", &[("g", g), ("n", &units.len())]);
+                let tip = tf("{group}. Click to select it (Shift adds it), double-click to look at it; Ctrl+click sets it to the units selected now", &[("group", &crate::chat::group_words(*g, units.len()))]);
                 let response = response.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if response.clicked() {
                     // (Shift as the battle has it too: the keyboard stays the battle window's.)
@@ -355,13 +405,13 @@ impl Hud {
     /// when they are more than the plate holds; a click on a row selects its factories and looks.
     /// Under them the idle constructors and factories, as the battle counts them (NEXT).
     pub(super) fn companion_production(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &mut Game, census: &Census) {
-        section(ui, "PRODUCTION");
+        let seam = section(ui, "PRODUCTION");
         let footer = 2.0 * FOOTER + 4.0;
         let width = ui.available_width();
         if census.factories.is_empty() {
             ui.label(RichText::new(t("No factories.")).font(body(12.5)).color(pal().steel_dim));
         } else {
-            let room = (ui.available_height() - footer - 4.0).max(ROW);
+            let room = super::whole_rows(ui.available_height() - footer - 4.0, census.factories.len(), ROW, 3.0);
             let mut chosen: Option<Vec<UnitId>> = None;
             let shown = egui::ScrollArea::vertical().id_salt("companion_production").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -372,7 +422,7 @@ impl Hud {
                     }
                 }
             });
-            super::more_below(ui, &shown, ROW + 3.0);
+            super::more_below(ui, seam, &shown, ROW + 3.0);
             if let Some(ids) = chosen {
                 match ids.as_slice() {
                     [one] => game.select_and_look(*one),
@@ -504,14 +554,16 @@ fn idle_line(ui: &mut egui::Ui, text: &str, count: usize, tip: &str, width: f32)
 /// name, UNDER ATTACK with LOOK while they are, their army's worth and income, their Commander's
 /// health; SHARE (resources) and GIVE (the selected units).
 pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
-    section(ui, "ALLIES");
+    let seam = section(ui, "ALLIES");
     let now = game.sim.tick as f32 / 30.0;
     let clock = ui.input(|i| i.time) as f32;
     let width = ui.available_width();
     let mut look = None;
     let mut share: Option<(u8, i64, i64)> = None;
     let mut give = None;
-    let shown = egui::ScrollArea::vertical().id_salt("companion_allies").auto_shrink([false, true]).show(ui, |ui| {
+    // (Whole cards: how many more there are stands beside the heading.)
+    let room = super::whole_rows(ui.available_height(), census.allies.len(), ALLY, 4.0);
+    let shown = egui::ScrollArea::vertical().id_salt("companion_allies").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         for ally in &census.allies {
             let Some(player) = game.sim.players.get(ally.player as usize) else { continue };
@@ -597,7 +649,7 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
             }
         }
     });
-    super::more_below(ui, &shown, ALLY + 4.0);
+    super::more_below(ui, seam, &shown, ALLY + 4.0);
     if let Some(at) = look {
         game.focus_request = Some(at);
     }
@@ -623,6 +675,29 @@ mod tests {
         assert_eq!(rows(10, 210.0), 4, "three across in the narrowest column");
         assert_eq!(rows(10, 300.0), 2, "five across in a wider one");
         assert_eq!(rows(1, 20.0), 1, "however narrow, one a row");
+    }
+
+    /// In the least plate the forces ask for with units selected, the groups stand whole under the
+    /// least card, in one column in a narrow plate (two would leave out their names); given more
+    /// room, each has its row's height.
+    #[test]
+    fn the_groups_stand_whole_under_the_selections_card() {
+        for inside in [205.0, 213.0, 266.0, 340.0] {
+            for groups in 1..=6 {
+                for kinds in [1, 3, 10, 24] {
+                    let room = vec2(inside, forces_least(groups, kinds, inside) - CARD - AROUND - PAD);
+                    let columns = group_columns(groups, room);
+                    assert_eq!(columns, if groups > 4 && inside >= APART { 2 } else { 1 }, "{groups} in {room:?}");
+                    let head = usize::from(columns > 1);
+                    let (taken, trays) = crate::hud::deck::force_trays(room, groups, head, columns, FORCE_ROW.1);
+                    assert!(taken.y <= room.y + 0.01, "{groups} in {room:?} take {taken:?}");
+                    assert_eq!(trays.iter().map(|t| t.1).sum::<usize>(), groups);
+                }
+                let room = vec2(inside, groups as f32 * GROUP + 4.0);
+                let (taken, _) = crate::hud::deck::force_trays(room, groups, 0, group_columns(groups, room), FORCE_ROW.1);
+                assert!(group_columns(groups, room) == 1 && taken.y <= room.y && taken.y >= groups as f32 * (GROUP - 1.0), "{groups} in {room:?} take {taken:?}");
+            }
+        }
     }
 
     fn row(kind: usize, doing: Doing, furthest: Option<f32>, slot: u32) -> FactoryRow {

@@ -134,7 +134,8 @@ impl Hud {
         let forces = self.forces_now(game, forces_key);
         // (A plate's room inside: as wide as a column of them, less its padding.)
         let inside = regions.columns.first().map_or(layout::COLUMN_LEAST, |c| c.width()) - 2.0 * PAD;
-        let wants = self.wants(game, &state, mode, forces.len(), inside);
+        let kinds = self.companion_kinds(ui.ctx(), game);
+        let wants = self.wants(game, &state, mode, forces.len(), kinds, inside);
         for (plate, rect) in layout::place(&regions, mode, &wants) {
             self.companion_plate(ui, rect, true, |hud, ui| match plate {
                 Plate::Players => hud.players_plate(ui, vfs, game),
@@ -151,8 +152,8 @@ impl Hud {
     }
 
     /// What each plate would hold this frame, in the order they are read (`groups`: the forces'
-    /// groups of units).
-    fn wants(&self, game: &Game, state: &PageState, mode: Mode, groups: usize, inside: f32) -> Vec<Want> {
+    /// groups of units; `kinds`: the kinds of unit selected).
+    fn wants(&self, game: &Game, state: &PageState, mode: Mode, groups: usize, kinds: usize, inside: f32) -> Vec<Want> {
         let mut wants = Vec::new();
         match mode {
             Mode::Watching => {
@@ -167,7 +168,7 @@ impl Hud {
         if mode != Mode::Watching {
             wants.push(command::production_want(&state.census));
         }
-        wants.push(command::forces_want(game, groups, inside));
+        wants.push(command::forces_want(game, groups, kinds, inside));
         if mode != Mode::Watching && !game.allies().is_empty() {
             wants.push(command::allies_want(&state.census));
         }
@@ -414,23 +415,39 @@ fn chip(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Under a list that scrolls (`shown`, what its scroll area showed), how many more of its rows
-/// (`row` tall) are below what it shows: "N more" over its foot, so that a glance tells there are
-/// more (the scroll bar shows only under the pointer).
-fn more_below<R>(ui: &egui::Ui, shown: &egui::scroll_area::ScrollAreaOutput<R>, row: f32) {
-    let hidden = shown.content_size.y - shown.state.offset.y - shown.inner_rect.height();
-    if hidden < row * 0.5 {
+/// How many more rows (`row` tall) of a list that scrolls (`shown`, what its scroll area showed) are
+/// below what it shows: "N more" at the end of its heading's `seam`, off the rows themselves, so that
+/// a glance tells there are more (the scroll bar shows only under the pointer).
+fn more_below<R>(ui: &egui::Ui, seam: Rect, shown: &egui::scroll_area::ScrollAreaOutput<R>, row: f32) {
+    let count = rows_below(shown.content_size.y - shown.state.offset.y - shown.inner_rect.height(), row);
+    if count == 0 {
         return;
     }
-    let count = (hidden / row).ceil() as usize;
     let p = ui.painter();
-    let text = p.layout_no_wrap(tf("{count} more", &[("count", &count)]), strong(10.5), pal().accent_bright);
-    let chip = Align2::RIGHT_BOTTOM.anchor_size(shown.inner_rect.right_bottom() - vec2(2.0, 1.0), text.size() + vec2(22.0, 4.0));
-    p.rect_filled(chip, 3.0, Color32::from_black_alpha(200));
+    let set = |words: String| p.layout_no_wrap(words, strong(10.5), pal().accent_bright);
+    // (The count alone where a long heading leaves its words no room.)
+    let (around, words) = (vec2(22.0, 4.0), set(tf("{count} more", &[("count", &count)])));
+    let text = if words.size().x + around.x <= seam.width() { words } else { set(count.to_string()) };
+    let chip = Align2::RIGHT_CENTER.anchor_size(seam.right_center(), text.size() + around);
+    // (Solid: the seam under it is not to show through.)
+    p.rect_filled(chip, 3.0, pal().inset.to_opaque());
     p.rect_stroke(chip, 3.0, Stroke::new(1.0, pal().accent.gamma_multiply(0.5)), StrokeKind::Inside);
     let tip = pos2(chip.left() + 9.0, chip.center().y);
     p.add(egui::Shape::convex_polygon(vec![tip + vec2(-4.0, -2.5), tip + vec2(4.0, -2.5), tip + vec2(0.0, 3.0)], pal().accent_bright, Stroke::NONE));
     p.galley(pos2(chip.left() + 17.0, chip.center().y - text.size().y / 2.0), text, pal().accent_bright);
+}
+
+/// How tall a list of `count` rows, each `row` tall and `gap` apart, stands in `room`: all of it where
+/// they fit, else as many whole rows as do (no sliver of the next at its foot).
+fn whole_rows(room: f32, count: usize, row: f32, gap: f32) -> f32 {
+    let rows = (room + gap) / (row + gap);
+    if count as f32 <= rows || rows.fract() > 0.9 { room } else { rows.floor().max(1.0) * (row + gap) - gap }
+}
+
+/// How many rows, each `row` tall, are out of sight in the last `hidden` points of a list: one that
+/// shows but for its last quarter is seen.
+fn rows_below(hidden: f32, row: f32) -> usize {
+    (hidden / row - 0.25).ceil().max(0.0) as usize
 }
 
 /// A button's dark brass (TA Reborn's), as a theme moved the accent's darkest shade.
@@ -514,5 +531,57 @@ mod tests {
         assert_eq!(pack(&[300.0, 100.0, 300.0], 400.0, 2), vec![vec![0], vec![1]], "a third row is left out");
         assert_eq!(pack(&[500.0], 400.0, 2), vec![vec![0]], "one wider than the row has it to itself");
         assert!(pack(&[], 400.0, 2).is_empty());
+    }
+
+    /// Of six cards, two seen and the second's edge cut leave four; a third seen no further than its
+    /// name is one of those; none at the list's end, nor for a hair's breadth.
+    #[test]
+    fn a_row_all_but_whole_is_seen() {
+        let (row, list) = (96.0, 6.0 * 96.0 - 4.0);
+        assert_eq!(rows_below(list - 175.0, row), 4);
+        assert_eq!(rows_below(list - 213.0, row), 4);
+        assert_eq!(rows_below(list - 90.0, row), 5);
+        assert_eq!([rows_below(0.0, row), rows_below(-30.0, row), rows_below(3.0, row)], [0; 3]);
+        assert_eq!(rows_below(40.0, row), 1, "its buttons out of sight");
+    }
+
+    /// A list that scrolls ends with a whole row, or with one cut by a hair's breadth; one that fits
+    /// has all its room.
+    #[test]
+    fn a_list_ends_with_a_whole_row() {
+        assert_eq!(whole_rows(80.0, 8, 22.0, 2.0), 70.0, "three of 22 and their gaps");
+        assert_eq!(whole_rows(93.0, 8, 22.0, 2.0), 93.0, "the fourth all but whole");
+        assert_eq!(whole_rows(80.0, 3, 22.0, 2.0), 80.0, "all three of them");
+        assert_eq!(whole_rows(70.0, 3, 22.0, 2.0), 70.0);
+        assert_eq!(whole_rows(10.0, 8, 22.0, 2.0), 22.0, "one at the least");
+    }
+
+    /// How many more a list holds stands at the end of its heading, off the heading's words and the
+    /// list's rows, in every language and in the narrowest plate; and not at all over a list shown
+    /// whole.
+    #[test]
+    fn how_many_more_keeps_off_the_rows() {
+        crate::hud::languages::each("hud::companion::tests::how_many_more_keeps_off_the_rows", &crate::hud::languages::ALL, |code| {
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            for (wide, rows) in [(160.0, 40), (210.0, 12), (400.0, 12), (400.0, 3)] {
+                for title in ["EVENTS", "PRODUCTION", "ALLIES"] {
+                    let (mut seam, mut list) = (Rect::NOTHING, Rect::NOTHING);
+                    let out = ctx.run_ui(Default::default(), |ui| {
+                        ui.set_width(wide);
+                        seam = crate::hud::deck::section(ui, title);
+                        let shown = egui::ScrollArea::vertical().max_height(80.0).show(ui, |ui| (0..rows).for_each(|_| drop(ui.allocate_exact_size(vec2(wide, 22.0), Sense::hover()))));
+                        more_below(ui, seam, &shown, 22.0);
+                        list = shown.inner_rect;
+                    });
+                    let said: Vec<Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(text) = &s.shape { Some(Rect::from_min_size(text.pos, text.galley.size())) } else { None }).collect();
+                    assert_eq!(said.len(), 1 + usize::from(rows > 3), "{code}: {title} of {rows} rows: the heading, and how many more");
+                    if let Some(more) = said.get(1) {
+                        assert!(more.left() - 17.0 >= seam.left() && more.right() <= seam.right() && more.bottom() + 2.0 <= list.top(), "{code}: {title}, {wide} wide: {more:?} on {seam:?} over {list:?}");
+                    }
+                    out.drop_without_applying_deltas();
+                }
+            }
+        });
     }
 }

@@ -90,6 +90,8 @@ mod film;
 mod companion;
 mod result;
 mod rivals;
+mod page_fit;
+mod sand_table;
 mod scenario;
 mod scene;
 mod setup;
@@ -106,6 +108,7 @@ mod theme;
 mod timeline;
 mod tips;
 mod tutorial;
+mod ui_walk;
 mod world_text;
 
 use std::path::PathBuf;
@@ -431,6 +434,7 @@ fn memory_line() -> String {
 
 /// Whether a module (its file's name, lower case) is part of a graphics driver or the graphics
 /// system: what a crash in it most likely means for the player.
+#[cfg(any(windows, test))]
 fn graphics_module(name: &str) -> bool {
     ["amdvlk", "amdxc", "amdxx", "atiumd", "atidxx", "atig6", "nvoglv", "nvwgf2", "nvd3dum", "nvldumd", "nvgpucomp", "igvk", "igd1", "igd12", "igdumd", "igc64", "intelocl", "vulkan-1", "d3d12", "dxgi", "dxcompiler", "d3dcompiler"]
         .iter()
@@ -529,7 +533,7 @@ fn main() {
     // (The logs of the settings the game plays with: the launcher's folder, `TA_PROFILE_ROOT`,
     // where it looks for the crash report, else the usual one.)
     let log_dir = ta_config::running::profile_root().join("logs");
-    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn"));
+    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn,symphonia=error"));
     // The launcher captures our output into logs\game.log itself; started any other way,
     // we write it.
     if std::env::var_os("TA_LOG_REDIRECTED").is_none() {

@@ -524,6 +524,16 @@ pub fn unit_label(sim: &Sim, type_id: usize) -> String {
     if t.def.display_name.trim().is_empty() { t.name.clone() } else { td(t.def.display_name.trim()).trim().to_string() }
 }
 
+/// So many units in words: "1 unit", "12 units".
+pub fn units(count: usize) -> String {
+    if count == 1 { t("1 unit").to_string() } else { tf("{count} units", &[("count", &count)]) }
+}
+
+/// A control group in words: "Group 2: 12 units".
+pub fn group_words(g: usize, count: usize) -> String {
+    tf("Group {g}: {units}", &[("g", &g), ("units", &units(count))])
+}
+
 /// Unit types matching a search, best first: by key or name (as shown, or in English), whole,
 /// then the start of a word, then anywhere (the description counts last); among equals by name.
 pub fn find_unit_types(sim: &Sim, query: &str) -> Vec<usize> {

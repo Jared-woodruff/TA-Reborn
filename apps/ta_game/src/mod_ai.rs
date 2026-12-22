@@ -9,7 +9,7 @@ use egui::RichText;
 use std::sync::Arc;
 
 use ta_ai_host::{AiFiles, Computer, Failure};
-use ta_ui::i18n::{t, td, tf};
+use ta_ui::i18n::{t, td, tf, upper};
 use ta_ui::widgets as w;
 use ta_vfs::mods::{ComputerPlayer, ModInfo};
 
@@ -100,7 +100,7 @@ fn choice_name(player: Option<&ComputerPlayer>, option: &str, choice: &str) -> S
 /// then its bonus where it has one ("HARD · ZONES · +50%"); `player` is its manifest's, when the
 /// mods in play have it.
 pub fn words(m: &ModComputer, player: Option<&ComputerPlayer>) -> String {
-    let mut parts: Vec<String> = m.options.iter().map(|(option, choice)| choice_name(player, option, choice).to_uppercase()).collect();
+    let mut parts: Vec<String> = m.options.iter().map(|(option, choice)| upper(&choice_name(player, option, choice))).collect();
     if m.bonus.any() {
         parts.push(t(crate::setup::bonus_name(m.bonus)).to_string());
     }
@@ -115,18 +115,12 @@ pub fn level_words(m: &ModComputer, bonus: ta_sim::AiBonus) -> String {
 }
 
 /// The drop-downs choosing a mod's computer player's options, each after its name (what the
-/// option means and what each choice does under the pointer), wrapping where they do not fit;
-/// true when a choice changed. (The lobby's seats, where TA Reborn's own have their difficulty
-/// and persona; the skirmish's lay out [`options_row`] with the bonus after it.) `options` is
-/// made whole first ([`ComputerPlayer::settle`]).
-pub fn options_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, player: &ComputerPlayer, options: &mut Vec<(String, String)>) -> bool {
-    ui.horizontal_wrapped(|ui| options_row(ui, id, player, options)).inner
-}
-
-/// [`options_choice`]'s names and drop-downs, laid out in a wrapping row of the caller's: each
-/// name and its drop-down go on to the next line together where what is left of this one does
-/// not hold them, the name never broken (cut short where even a line of its own would not hold
-/// it); true when a choice changed.
+/// option means under the pointer), in a wrapping row of the caller's: each name and its drop-down
+/// go on to the next line together where what is left of this one does not hold them, the name
+/// never broken (cut short where even a line of its own would not hold it); true when a choice
+/// changed. (The skirmish's seats, where TA Reborn's own have their difficulty and persona; the
+/// lobby's have a card, `lobby/seats.rs`.) `options` is made whole first
+/// ([`ComputerPlayer::settle`]).
 pub fn options_row(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, player: &ComputerPlayer, options: &mut Vec<(String, String)>) -> bool {
     let settled = player.settle(options);
     let mut changed = settled != *options;
@@ -138,7 +132,7 @@ pub fn options_row(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug
         let names: Vec<String> = option.choices.iter().map(|c| td(&c.name).to_string()).collect();
         let width = w::combo_width(ui, names.iter().cloned(), 72.0);
         let gap = ui.spacing().item_spacing.x;
-        let label = RichText::new(td(&option.name).to_uppercase()).font(strong(11.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2));
+        let label = RichText::new(upper(td(&option.name))).font(strong(11.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2));
         let label = egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), (ui.max_rect().width() - gap - width).max(48.0), egui::TextStyle::Body);
         room_for(ui, label.size().x + gap + width);
         let cut = label.elided;

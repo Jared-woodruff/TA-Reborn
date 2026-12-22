@@ -20,13 +20,16 @@ impl ConquestPage {
         let subtitle = tf("{rank} · CHOOSE A PERK", &[("rank", &rank)]);
         let room = ctx.content_rect();
         let width = page_width(room.width(), 860.0);
-        let page = Panel::new("PROMOTION").subtitle(&subtitle).width(width).max_height(room.height() - 40.0).accent(AMBER);
+        // (Closer together in a low window, so that the cards stand whole with their buttons.)
+        let low = room.height() < 520.0;
+        let (medal, margin) = if low { (40.0, 9.0) } else { (52.0, 12.0) };
+        let page = Panel::new("PROMOTION").subtitle(&subtitle).width(width).max_height(room.height() - if low { 24.0 } else { 40.0 }).accent(AMBER);
         let response = panel::modal_with_footer(ctx, "conquest_perks", page, true, 38.0, |ui| {
             w::pretty_label(ui, RichText::new(tf("Your Commander has risen to {rank}. Choose a perk it keeps for the rest of the war.", &[("rank", &rank)])).color(TEXT_BRIGHT));
             if c.perks_due() > 1 {
                 w::pretty_label(ui, RichText::new(t("Another promotion's choice follows.")).color(STEEL));
             }
-            ui.add_space(10.0);
+            ui.add_space(if low { 6.0 } else { 10.0 });
             // Side by side where they fit, else one above the other.
             let across = ui.available_width() >= 600.0;
             let gap = 12.0;
@@ -34,13 +37,14 @@ impl ConquestPage {
             let mut chosen = None;
             let mut card = |ui: &mut egui::Ui, k: usize, perk: Perk| {
                 // (The cards come in one after another as the dialog opens.)
-                panel::list_entry(ui, k, |ui| egui::Frame::new().fill(INSET).stroke(Stroke::new(1.0, LINE_HI)).inner_margin(12.0).corner_radius(4).show(ui, |ui| {
-                    ui.set_width(card_width - 24.0);
+                panel::list_entry(ui, k, |ui| egui::Frame::new().fill(INSET).stroke(Stroke::new(1.0, LINE_HI)).inner_margin(margin).corner_radius(4).show(ui, |ui| {
+                    // (Less its edges.)
+                    ui.set_width(card_width - 2.0 * margin - 2.0);
                     ui.vertical_centered(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
-                        ui.painter().circle(rect.center(), 25.0, Color32::from_rgba_unmultiplied(8, 10, 14, 220), Stroke::new(1.5, AMBER_DIM));
-                        galaxy::paint_perk(ui.painter(), rect.center(), 30.0, perk);
-                        ui.add_space(6.0);
+                        let (rect, _) = ui.allocate_exact_size(vec2(medal, medal), Sense::hover());
+                        ui.painter().circle(rect.center(), medal / 2.0 - 1.0, Color32::from_rgba_unmultiplied(8, 10, 14, 220), Stroke::new(1.5, AMBER_DIM));
+                        galaxy::paint_perk(ui.painter(), rect.center(), medal * 0.58, perk);
+                        ui.add_space(if low { 2.0 } else { 6.0 });
                         ui.label(RichText::new(t(perk.label())).font(strong(14.0)).color(AMBER_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
                         ui.add_space(2.0);
                         ui.add(egui::Label::new(RichText::new(t(perk.effect())).color(TEXT)).wrap());

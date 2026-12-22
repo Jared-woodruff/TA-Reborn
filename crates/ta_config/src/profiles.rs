@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock, atomic::{AtomicU64, Ordering}};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, atomic::{AtomicU64, Ordering}};
 use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use crate::Config;
@@ -816,6 +816,9 @@ pub struct Award {
     /// Those of them that earlier play had already met (the list or the version being new):
     /// earned from the service record, not at this moment of the battle.
     pub earlier: Vec<String>,
+    /// The career as it stands now, what this checkpoint wrote of it (reading the whole file
+    /// again for it is a tenth of a second and more, with a few hundred battles in it).
+    pub career: Career,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -865,6 +868,8 @@ pub struct Voided {
     pub total_xp: u64,
     pub old_rank: Option<Rank>,
     pub new_rank: Option<Rank>,
+    /// The career without what was taken back ([`Award::career`]).
+    pub career: Career,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -878,15 +883,56 @@ impl Default for Ledger {
     fn default() -> Self { Self { version: CAREER_VERSION, career: Career::default(), matches: BTreeMap::new() } }
 }
 
+impl Ledger {
+    /// The ledger once it is found whole, brought up to this version: a damaged one, or one of a
+    /// newer version, is refused rather than written over.
+    fn checked(mut self) -> io::Result<Ledger> {
+        if !(1..=CAREER_VERSION).contains(&self.version) { return Err(invalid("invalid career ledger")); }
+        if self.version < 3 { self.career.retire_old_achievements(); }
+        if self.matches.len() > MAX_MATCHES || !self.career.valid() {
+            return Err(invalid("invalid career ledger"));
+        }
+        for (id, entry) in &self.matches {
+            if !valid_match_id(id) || entry.high_water != entry.high_water.bounded()
+                || entry.baseline_counters != entry.baseline_counters.bounded()
+                || entry.context.as_ref().is_some_and(|c| *c != c.bounded())
+                || entry.started_at > i64::MAX as u64 || entry.updated_at > i64::MAX as u64
+                || entry.baseline_awarded_xp > entry.awarded_xp
+                || entry.baseline_xp > entry.xp_rate.score(&entry.high_water)
+                || entry.awarded_xp > entry.xp_rate.score(&entry.high_water).saturating_sub(entry.baseline_xp).min(MAX_MATCH_XP) {
+                return Err(invalid("invalid career match history"));
+            }
+        }
+        self.version = CAREER_VERSION;
+        Ok(self)
+    }
+}
+
+/// A career ledger as a store last wrote it, and the file's text. While the file still says that,
+/// word for word, the ledger need not be made out of it again: that is most of what a checkpoint
+/// takes once the career is long, and a battle makes one every half minute. The text decides, no
+/// time stamp: the launcher and other games write the same file.
+struct Kept { profile: String, text: String, ledger: Ledger }
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kept").field("profile", &self.profile).field("bytes", &self.text.len()).finish_non_exhaustive()
+    }
+}
+
 /// No credentials or remote account: separate local histories on this device.
 #[derive(Clone, Debug)]
-pub struct ProfileStore { root: PathBuf }
+pub struct ProfileStore {
+    root: PathBuf,
+    /// The ledger this store (and its clones) last wrote, for the next checkpoint.
+    kept: Arc<Mutex<Option<Kept>>>,
+}
 
 impl ProfileStore {
     pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
         if root.as_os_str().is_empty() { return Err(invalid("profile root is empty")); }
-        Ok(Self { root: std::path::absolute(root)? })
+        Ok(Self { root: std::path::absolute(root)?, kept: Default::default() })
     }
     pub fn root(&self) -> &Path { &self.root }
 
@@ -1162,30 +1208,35 @@ impl ProfileStore {
     }
 
     fn ledger(&self, id: &str) -> io::Result<Ledger> {
-        let path = self.data_dir(id)?.join(CAREER_FILE);
-        let mut ledger = match read_toml::<Ledger>(&path, MAX_CAREER_FILE) {
-            Ok(ledger) => ledger,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Ledger::default()),
-            Err(e) => return Err(e),
-        };
-        if !(1..=CAREER_VERSION).contains(&ledger.version) { return Err(invalid("invalid career ledger")); }
-        if ledger.version < 3 { ledger.career.retire_old_achievements(); }
-        if ledger.matches.len() > MAX_MATCHES || !ledger.career.valid() {
-            return Err(invalid("invalid career ledger"));
+        self.ledger_text(id)?.map_or_else(|| Ok(Ledger::default()), |text| from_toml::<Ledger>(&text)?.checked())
+    }
+
+    /// The career ledger's file as it is, or none yet.
+    fn ledger_text(&self, id: &str) -> io::Result<Option<String>> {
+        match read_text(&self.data_dir(id)?.join(CAREER_FILE), MAX_CAREER_FILE) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         }
-        for (id, entry) in &ledger.matches {
-            if !valid_match_id(id) || entry.high_water != entry.high_water.bounded()
-                || entry.baseline_counters != entry.baseline_counters.bounded()
-                || entry.context.as_ref().is_some_and(|c| *c != c.bounded())
-                || entry.started_at > i64::MAX as u64 || entry.updated_at > i64::MAX as u64
-                || entry.baseline_awarded_xp > entry.awarded_xp
-                || entry.baseline_xp > entry.xp_rate.score(&entry.high_water)
-                || entry.awarded_xp > entry.xp_rate.score(&entry.high_water).saturating_sub(entry.baseline_xp).min(MAX_MATCH_XP) {
-                return Err(invalid("invalid career match history"));
-            }
+    }
+
+    /// The career ledger for a writer, which holds the lock: the one this store wrote last where
+    /// the file still says that (see [`Kept`]), checked as any, else made out of the file.
+    fn ledger_to_write(&self, id: &str) -> io::Result<Ledger> {
+        let Some(text) = self.ledger_text(id)? else { return Ok(Ledger::default()) };
+        let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match kept {
+            Some(kept) if kept.profile == id && kept.text == text => kept.ledger.checked(),
+            _ => from_toml::<Ledger>(&text)?.checked(),
         }
-        ledger.version = CAREER_VERSION;
-        Ok(ledger)
+    }
+
+    /// Writes the career ledger, the lock held, and keeps it for the next writer.
+    fn write_ledger(&self, id: &str, ledger: Ledger) -> io::Result<()> {
+        let text = to_toml(&ledger, MAX_CAREER_FILE)?;
+        write_bytes(&self.data_dir(id)?.join(CAREER_FILE), text.as_bytes())?;
+        *self.kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(Kept { profile: id.to_owned(), text, ledger });
+        Ok(())
     }
 
     pub fn career(&self, id: &str) -> io::Result<Career> { Ok(self.ledger(id)?.career) }
@@ -1201,11 +1252,12 @@ impl ProfileStore {
     /// both from one read of the file. Returns the career and the achievements unlocked now.
     pub fn career_refreshed(&self, id: &str) -> io::Result<(Career, Vec<String>)> {
         let _lock = self.lock()?;
-        let mut ledger = self.ledger(id)?;
+        let mut ledger = self.ledger_to_write(id)?;
         if ledger.career.pending().is_empty() { return Ok((ledger.career, Vec::new())); }
         let (unlocked, _) = ledger.career.unlock_all_met(None, None);
-        write_toml_limited(&self.data_dir(id)?.join(CAREER_FILE), &ledger, MAX_CAREER_FILE)?;
-        Ok((ledger.career, unlocked))
+        let career = ledger.career.clone();
+        self.write_ledger(id, ledger)?;
+        Ok((career, unlocked))
     }
 
     /// A career that cannot be read put aside, for a fresh one to begin: `career.toml` renamed
@@ -1237,13 +1289,13 @@ impl ProfileStore {
     pub fn baseline(&self, id: &str, match_id: &str, counters: &MatchCounters) -> io::Result<()> {
         if !valid_match_id(match_id) { return Err(invalid("invalid match ID")); }
         let _lock = self.lock()?;
-        let mut ledger = self.ledger(id)?;
+        let mut ledger = self.ledger_to_write(id)?;
         if ledger.matches.contains_key(match_id) { return Ok(()); }
         if ledger.matches.len() >= MAX_MATCHES { return Err(invalid("career match history limit reached")); }
         let high_water = counters.bounded();
         let baseline_xp = high_water.xp();
         ledger.matches.insert(match_id.to_owned(), MatchEntry { baseline_counters: high_water.clone(), high_water, baseline_xp, details_ready: true, ..Default::default() });
-        write_toml_limited(&self.data_dir(id)?.join(CAREER_FILE), &ledger, MAX_CAREER_FILE)
+        self.write_ledger(id, ledger)
     }
 
     /// Records with no observed post-import play are omitted, as are legacy entries
@@ -1266,7 +1318,7 @@ impl ProfileStore {
     fn award_inner(&self, id: &str, match_id: &str, counters: &MatchCounters, context: Option<&MatchContext>) -> io::Result<Award> {
         if !valid_match_id(match_id) { return Err(invalid("invalid match ID")); }
         let _lock = self.lock()?;
-        let mut ledger = self.ledger(id)?;
+        let mut ledger = self.ledger_to_write(id)?;
         let old_rank = ledger.career.rank();
         let exists = ledger.matches.contains_key(match_id);
         if !exists && ledger.matches.len() >= MAX_MATCHES { return Err(invalid("career match history limit reached")); }
@@ -1274,7 +1326,7 @@ impl ProfileStore {
         // (A match with cheats in it gives nothing, from any copy of its saves.)
         if entry.voided {
             let rank = ledger.career.rank();
-            return Ok(Award { xp: 0, achievement_xp: 0, breakdown: XpBreakdown::default(), total_xp: ledger.career.total_xp(), old_rank: rank, new_rank: rank, achievements: Vec::new(), earlier: Vec::new() });
+            return Ok(Award { xp: 0, achievement_xp: 0, breakdown: XpBreakdown::default(), total_xp: ledger.career.total_xp(), old_rank: rank, new_rank: rank, achievements: Vec::new(), earlier: Vec::new(), career: ledger.career });
         }
         let mut changed = !exists;
         // Old ledgers predate per-unit and loss tracking. Establish those fields at
@@ -1331,9 +1383,10 @@ impl ProfileStore {
             if !entry.gave.achievements.contains(id) { entry.gave.achievements.push(id.clone()); }
         }
         changed |= !achievements.is_empty();
-        if changed { write_toml_limited(&self.data_dir(id)?.join(CAREER_FILE), &ledger, MAX_CAREER_FILE)?; }
         let achievement_xp = achievements.iter().filter_map(|id| crate::achievements::find(id)).map(|a| a.tier.reward()).sum();
-        Ok(Award { xp, achievement_xp, breakdown, total_xp: ledger.career.total_xp(), old_rank, new_rank: ledger.career.rank(), achievements, earlier })
+        let award = Award { xp, achievement_xp, breakdown, total_xp: ledger.career.total_xp(), old_rank, new_rank: ledger.career.rank(), achievements, earlier, career: ledger.career.clone() };
+        if changed { self.write_ledger(id, ledger)?; }
+        Ok(award)
     }
 
     /// Cheats were used in a match: what it gave the career is taken back for good (its XP, its
@@ -1343,11 +1396,11 @@ impl ProfileStore {
     pub fn void_match(&self, id: &str, match_id: &str) -> io::Result<Voided> {
         if !valid_match_id(match_id) { return Err(invalid("invalid match ID")); }
         let _lock = self.lock()?;
-        let mut ledger = self.ledger(id)?;
+        let mut ledger = self.ledger_to_write(id)?;
         let exists = ledger.matches.contains_key(match_id);
         if !exists && ledger.matches.len() >= MAX_MATCHES { return Err(invalid("career match history limit reached")); }
         if ledger.matches.get(match_id).is_some_and(|m| m.voided) {
-            return Ok(Voided { total_xp: ledger.career.total_xp(), ..Voided::default() });
+            return Ok(Voided { total_xp: ledger.career.total_xp(), career: ledger.career, ..Voided::default() });
         }
         // The single-battle records of the battles left (those tracked from their beginning), for
         // the records this one set: one it beat is its again.
@@ -1393,14 +1446,15 @@ impl ProfileStore {
         entry.voided = true;
         entry.awarded_xp = entry.baseline_awarded_xp;
         entry.gave = Gave::default();
-        write_toml_limited(&self.data_dir(id)?.join(CAREER_FILE), &ledger, MAX_CAREER_FILE)?;
+        let voided = Voided { xp, achievements: taken.clone(), total_xp: ledger.career.total_xp(), old_rank: Some(old_rank), new_rank: Some(ledger.career.rank()), career: ledger.career.clone() };
+        self.write_ledger(id, ledger)?;
         // (Their pictures were of a moment that no longer counts.)
         for a in &taken {
             if let Ok(path) = self.achievement_picture_path(id, a) {
                 let _ = fs::remove_file(path);
             }
         }
-        Ok(Voided { xp, achievements: taken, total_xp: ledger.career.total_xp(), old_rank: Some(old_rank), new_rank: Some(ledger.career.rank()) })
+        Ok(voided)
     }
 
     /// Unlocks what the career has already met: after an update brought achievements that
@@ -1626,21 +1680,24 @@ fn reject_link(path: &Path) -> io::Result<()> {
     }
 }
 
-fn read_toml<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> io::Result<T> {
+fn read_toml<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> io::Result<T> { from_toml(&read_text(path, limit)?) }
+fn read_text(path: &Path, limit: u64) -> io::Result<String> {
     reject_link(path)?;
     let file = File::open(path)?;
-    if !file.metadata()?.is_file() || file.metadata()?.len() > limit { return Err(invalid("profile file exceeds size limit")); }
-    let mut text = String::new();
+    let length = file.metadata()?.len();
+    if !file.metadata()?.is_file() || length > limit { return Err(invalid("profile file exceeds size limit")); }
+    let mut text = String::with_capacity(length as usize + 1);
     file.take(limit + 1).read_to_string(&mut text)?;
     if text.len() as u64 > limit { return Err(invalid("profile file exceeds size limit")); }
-    toml::from_str(&text).map_err(io::Error::other)
+    Ok(text)
 }
+fn from_toml<T: serde::de::DeserializeOwned>(text: &str) -> io::Result<T> { toml::from_str(text).map_err(io::Error::other) }
 
-fn write_toml<T: Serialize>(path: &Path, value: &T) -> io::Result<()> { write_toml_limited(path, value, MAX_PROFILE_FILE) }
-fn write_toml_limited<T: Serialize>(path: &Path, value: &T, limit: u64) -> io::Result<()> {
+fn write_toml<T: Serialize>(path: &Path, value: &T) -> io::Result<()> { write_bytes(path, to_toml(value, MAX_PROFILE_FILE)?.as_bytes()) }
+fn to_toml<T: Serialize>(value: &T, limit: u64) -> io::Result<String> {
     let text = toml::to_string_pretty(value).map_err(io::Error::other)?;
     if text.len() as u64 > limit { return Err(invalid("profile file exceeds size limit")); }
-    write_bytes(path, text.as_bytes())
+    Ok(text)
 }
 
 fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -2081,6 +2138,68 @@ mod tests {
         assert_eq!(store.career(&a.id).unwrap(), store.career(&b.id).unwrap());
     }
 
+    /// A checkpoint hands back the career it wrote, whatever it did to it: the file need not be
+    /// read again for it.
+    #[test]
+    fn a_checkpoint_hands_back_the_career_it_wrote() {
+        let root = TestRoot::new();
+        let store = root.store();
+        let p = create(&store, "Player");
+        let context = battle_context(MatchMode::Skirmish);
+        let mut c = MatchCounters { played_seconds: 30, kills: 2, ..Default::default() };
+        for n in 1..=4u64 {
+            (c.played_seconds, c.kills, c.finished) = (30 * n, 40 * n, n == 4);
+            let award = store.award_match(&p.id, "battle", &c, &context).unwrap();
+            assert_eq!(award.career, root.store().career(&p.id).unwrap(), "checkpoint {n}");
+            assert_eq!(award.total_xp, award.career.total_xp());
+        }
+        let again = store.award_match(&p.id, "battle", &c, &context).unwrap();
+        assert_eq!((again.xp, &again.career), (0, &root.store().career(&p.id).unwrap()), "nothing new to write");
+        let voided = store.void_match(&p.id, "battle").unwrap();
+        assert_eq!(voided.career, root.store().career(&p.id).unwrap());
+        assert_eq!(store.void_match(&p.id, "battle").unwrap().career, voided.career, "voided already");
+        assert_eq!(store.award_match(&p.id, "battle", &c, &context).unwrap().career, voided.career, "a voided battle's");
+    }
+
+    /// The ledger a store keeps between checkpoints stands for its file only while the file says
+    /// what the store last wrote: the launcher's or another game's writing in between counts, and
+    /// what is kept writes the file the file itself would.
+    #[test]
+    fn a_ledger_kept_between_checkpoints_never_hides_what_others_wrote() {
+        let root = TestRoot::new();
+        let (game, other) = (root.store(), root.store());
+        let p = create(&game, "Player");
+        let context = battle_context(MatchMode::Skirmish);
+        let path = game.data_dir(&p.id).unwrap().join(CAREER_FILE);
+        let battle = |kills| MatchCounters { played_seconds: 30 * kills, kills, unit_builds: [("ARMPW".to_string(), kills)].into(), ..Default::default() };
+        game.award_match(&p.id, "live", &battle(1), &context).unwrap();
+        let kept = |store: &ProfileStore| store.kept.lock().unwrap().as_ref().map(|k| (k.profile.clone(), k.text.clone()));
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(kept(&game), Some((p.id.clone(), text.clone())), "what was written is kept");
+        assert_eq!(to_toml(&from_toml::<Ledger>(&text).unwrap().checked().unwrap(), MAX_CAREER_FILE).unwrap(), text, "the file read again writes itself");
+        // (A mark on the kept one, which its file does not have, tells the two apart.)
+        let mark = |store: &ProfileStore| store.kept.lock().unwrap().as_mut().unwrap().ledger.career.losses = 77;
+        mark(&game);
+        assert_eq!(game.award_match(&p.id, "live", &battle(2), &context).unwrap().career.losses, 77, "the file unchanged, the kept ledger serves");
+        fs::write(&path, &text).unwrap();
+        mark(&game);
+        assert_eq!(game.award_match(&p.id, "live", &battle(2), &context).unwrap().career.losses, 0, "put back to what it was, the file is read");
+        // Another program's battle between two of ours: both are in the career.
+        other.award_match(&p.id, "elsewhere", &battle(5), &context).unwrap();
+        mark(&game);
+        let career = game.award_match(&p.id, "live", &battle(3), &context).unwrap().career;
+        assert_eq!((career.kills, career.losses, career.unit_usage["ARMPW"]), (8, 0, 8));
+        assert_eq!(career, other.career(&p.id).unwrap());
+        // Another commander's ledger is never taken for this one's, and a damaged file is refused
+        // whatever is kept.
+        let q = create(&game, "Second");
+        assert_eq!(game.award_match(&q.id, "live", &battle(1), &context).unwrap().career.kills, 1);
+        game.award_match(&p.id, "live", &battle(4), &context).unwrap();
+        fs::write(&path, "invalid = [").unwrap();
+        assert!(game.award_match(&p.id, "live", &battle(6), &context).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "invalid = [");
+    }
+
     #[test]
     fn concurrent_instances_merge_career_without_losing_matches() {
         let root = TestRoot::new();
@@ -2316,7 +2435,7 @@ mod tests {
         c.kills += 50;
         assert_eq!(store.award_match(&p.id, "cheated", &c, &context).unwrap().xp, 0);
         assert_eq!(store.career(&p.id).unwrap(), before);
-        assert_eq!(store.void_match(&p.id, "cheated").unwrap(), Voided { total_xp: before.total_xp(), ..Voided::default() });
+        assert_eq!(store.void_match(&p.id, "cheated").unwrap(), Voided { total_xp: before.total_xp(), career: before.clone(), ..Voided::default() });
         // (Voided before it earned anything: it never will.)
         store.void_match(&p.id, "early").unwrap();
         assert_eq!(store.award_match(&p.id, "early", &honest, &context).unwrap().xp, 0);

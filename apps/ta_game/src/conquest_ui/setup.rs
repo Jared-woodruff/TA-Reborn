@@ -1,8 +1,8 @@
 //! A new conquest: the side, the galaxy's size and the opposition at the left, START CONQUEST
 //! always in sight under them; the galaxy they make drawn large at the right, named and laid
 //! out as it will be played (NEW GALAXY draws another), how a conquest goes under it. On narrow
-//! screens the choices scroll, then the galaxy and how it goes, START CONQUEST kept at the foot
-//! of the screen.
+//! screens the choices and the galaxy scroll, beside each other where there is room, and how it
+//! goes under them, START CONQUEST kept at the foot of the screen.
 
 use egui::{Align2, Color32, Rect, RichText, Sense, Vec2, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
@@ -18,6 +18,9 @@ use crate::theme::*;
 /// The side cards' height, and on a short screen.
 const CARD: f32 = 132.0;
 const SHORT_CARD: f32 = 116.0;
+/// The choices' column on a narrow screen, and the least room for the galaxy beside it.
+const CHOICES: f32 = 368.0;
+const BESIDE: f32 = 300.0;
 
 /// How a conquest goes, for the player choosing one.
 const RULES: &str = n("Every system is a battlefield held by the enemy. Attack the systems next to yours; the nearer their capital, the harder they fight, and only those near yours are charted. Units that earn a rank come back as veterans and follow your Commander into the next battle. Every system you hold brings more metal and energy to the start of each fight, and a reward of its own: mines, reactors, a tank plant, an airfield, a war college, a sensor array or a supply depot. The enemy strikes back at what you take. Take the enemy capital to win.");
@@ -39,6 +42,9 @@ impl ConquestPage {
                 action = ConquestAction::Back;
             }
         });
+        if self.steps_back(ui) {
+            action = ConquestAction::Back;
+        }
         let top = title.max.y + 40.0;
         let galaxy = self.new_galaxy(assets).cloned();
         let start_height = 58.0;
@@ -49,16 +55,37 @@ impl ConquestPage {
             ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
                 let area = egui::ScrollArea::vertical().id_salt("conquest_new_scroll").auto_shrink([false, false]).max_height(body.height());
                 ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Picture, |ui| {
-                    ui.set_width(ui.available_width());
-                    self.new_choices(ui, assets, SHORT_CARD);
-                    // (The galaxy before how a conquest goes: under that, it was far out of sight
-                    // with START CONQUEST at hand.)
-                    ui.add_space(12.0);
                     let width = ui.available_width();
-                    let (well, _) = ui.allocate_exact_size(vec2(width, (width * 0.55).clamp(220.0, 340.0)), Sense::hover());
-                    self.new_preview(ui, galaxy.as_ref(), well, time);
-                    ui.add_space(6.0);
-                    self.galaxy_line(ui, galaxy.as_ref());
+                    ui.set_width(width);
+                    let galaxy_in = |page: &mut Self, ui: &mut egui::Ui, width: f32, most: f32| {
+                        let (well, _) = ui.allocate_exact_size(vec2(width, (width * 0.55).clamp(220.0, 340.0).min(most)), Sense::hover());
+                        page.new_preview(ui, galaxy.as_ref(), well, time);
+                        ui.add_space(6.0);
+                        page.galaxy_line(ui, galaxy.as_ref());
+                    };
+                    // (The galaxy beside the choices that make it, or under them: before how a
+                    // conquest goes, under which it was far out of sight with START CONQUEST at
+                    // hand.)
+                    let beside = width - CHOICES - w::COLUMN_GAP;
+                    if beside >= BESIDE {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = w::COLUMN_GAP;
+                            ui.vertical(|ui| {
+                                ui.set_width(CHOICES);
+                                self.new_choices(ui, assets, SHORT_CARD);
+                            });
+                            ui.vertical(|ui| {
+                                ui.set_width(beside);
+                                // (Its frame stands round it, and NEW GALAXY in sight under it.)
+                                ui.add_space(6.0);
+                                galaxy_in(self, ui, beside, (body.height() - 76.0).max(180.0));
+                            });
+                        });
+                    } else {
+                        self.new_choices(ui, assets, SHORT_CARD);
+                        ui.add_space(12.0);
+                        galaxy_in(self, ui, width, f32::INFINITY);
+                    }
                     ui.add_space(14.0);
                     w::card_title(ui, "HOW CONQUEST WORKS");
                     w::pretty_label(ui, RichText::new(t(RULES)).color(TEXT));
@@ -179,6 +206,7 @@ impl ConquestPage {
     }
 
     fn start_button(&mut self, ui: &mut egui::Ui, assets: &Assets, galaxy: Option<&Conquest>, size: Vec2) {
+        ta_ui::pad::page_on(ui.ctx(), ui.layer_id());
         if panel::hero_button(ui, "START CONQUEST", size, galaxy.is_some()).clicked()
             && let Some(c) = galaxy
         {

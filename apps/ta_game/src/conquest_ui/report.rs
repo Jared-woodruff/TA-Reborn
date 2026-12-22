@@ -70,6 +70,7 @@ impl ConquestPage {
                                 response.on_hover_text(t("Newly ranked in this battle"));
                             }
                         }
+                        panels::and_more(ui, r.returned, d.returned.len());
                     });
                 }
                 if !d.fallen.is_empty() {
@@ -179,7 +180,7 @@ impl ConquestPage {
         }, |ui| {
             // CONTINUE (or Enter), in sight however the report scrolls.
             let continued = ui.vertical_centered(|ui| ui.add(ActionButton::primary("CONTINUE").size(220.0, 44.0)).clicked()).inner;
-            continued || ui.input_mut(|inp| inp.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+            continued || panel::enter_goes_ahead(ui.ctx(), ui.layer_id())
         });
         if response.inner.1 || response.exit {
             self.debrief = false;
@@ -244,12 +245,28 @@ impl ConquestPage {
                 });
             }
             ui.add_space(if short { 14.0 } else { 20.0 });
+            if self.confirm_abandon {
+                ui.vertical_centered(|ui| w::pretty_label(ui, RichText::new(t("Start a new conquest? This campaign's record will be cleared.")).color(TEXT_BRIGHT)));
+                ui.add_space(8.0);
+            }
             ui.horizontal(|ui| {
                 let button = ((ui.available_width() - 2.0 * 12.0) / 3.0).min(200.0);
+                // (A new one clears this one's record: asked first, as on the galaxy's page.)
+                if self.confirm_abandon {
+                    ui.add_space(((ui.available_width() - 2.0 * button - 12.0) / 2.0).max(0.0));
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if ui.add(ActionButton::danger("START ANEW").size(button, 44.0)).clicked() {
+                        self.abandon_at(&Conquest::path());
+                    }
+                    if ui.add(ActionButton::secondary("KEEP IT").size(button, 44.0)).clicked() {
+                        self.confirm_abandon = false;
+                    }
+                    return;
+                }
                 ui.add_space(((ui.available_width() - 3.0 * button - 2.0 * 12.0) / 2.0).max(0.0));
                 ui.spacing_mut().item_spacing.x = 12.0;
                 if ui.add(ActionButton::primary("NEW CONQUEST").size(button, 44.0)).clicked() {
-                    self.abandon_at(&Conquest::path());
+                    self.confirm_abandon = true;
                 }
                 if ui.add(ActionButton::secondary("CAMPAIGN RECORD").size(button, 44.0)).clicked() {
                     self.victory_reviewed = true;
@@ -264,6 +281,9 @@ impl ConquestPage {
                 ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());
             }
         });
+        if self.steps_back(ui) {
+            action = ConquestAction::Back;
+        }
         action
     }
 }

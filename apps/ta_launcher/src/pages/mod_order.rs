@@ -331,8 +331,12 @@ impl LauncherApp {
                 match &entry {
                     Some(_) => {
                         let (label, colour) = super::mod_report::validation_badge(&self.mod_validation.status(id));
-                        let badge = widgets::tag(ui, label, colour).interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .hover_tip(t("Open the mod's report (MOD INFO)"));
+                        // (Its click has a place of its own over it: asked of the tag itself, which takes none as
+                        // it is drawn, it lost the keyboard's focus every frame.)
+                        let badge = widgets::tag(ui, label, colour).rect;
+                        let badge = ui.interact(badge, Id::new(("mod_order_report", id)), Sense::click());
+                        badge.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t(label)));
+                        let badge = badge.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Open the mod's report (MOD INFO)"));
                         if badge.clicked() { action = Some(Action::ShowModReport(id.to_string())); }
                     }
                     None => { widgets::tag(ui, "NOT FOUND", RED); }

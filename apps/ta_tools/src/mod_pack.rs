@@ -185,7 +185,7 @@ fn files_in(folder: &Path) -> Result<Vec<PathBuf>> {
             let path = entry?.path();
             if path.is_dir() {
                 pending.push(path);
-            } else if !path.file_name().is_some_and(|n| ["thumbs.db", "desktop.ini", ".ds_store"].contains(&n.to_string_lossy().to_lowercase().as_str())) {
+            } else if !path.file_name().is_some_and(|name| ta_vfs::is_leftover(&name.to_string_lossy())) {
                 found.push(path);
             }
         }

@@ -222,8 +222,8 @@ pub struct Readouts {
     pub health: f32,
     pub hp: i32,
     pub hp_max: i32,
-    /// 0 recruit to 3 elite; the kills scored from this seat; the veterancy that ranks come from
-    /// (0..1), and where each rank begins on it.
+    /// 0 recruit to 3 elite; its kills, all of them, as the rank is its whole life's; the veterancy
+    /// that ranks come from (0..1), and where each rank begins on it.
     pub rank: u8,
     pub kills: u64,
     pub veterancy: f32,
@@ -294,7 +294,7 @@ impl Readouts {
             hp: u.health.to_f32().round() as i32,
             hp_max: u.max_health(ty).to_f32().round() as i32,
             rank: u.rank(),
-            kills: p.hud.kills.saturating_sub(p.hud.kills_before),
+            kills: u.kills,
             veterancy: u.veterancy().to_f32(),
             speed: u.speed.to_f32() * KMH_PER_SPEED,
             throttle: p.hud.speed.x,

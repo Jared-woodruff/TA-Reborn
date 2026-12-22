@@ -279,13 +279,15 @@ fn battle_chart(ui: &mut egui::Ui, game: &Game, label: &str, colour: Color32, re
 }
 
 /// A chart's well at `rect`: lines at its quarters, its name at the top left and `top` (its
-/// scale) at the top right. Returns where the chart goes.
+/// scale) at the top right. Returns where the chart goes: under those, or, readings keeping a tenth
+/// under the top ([`nice_top`]), a tenth of itself higher, so that no line runs through a word.
 fn chart_well(ui: &egui::Ui, rect: Rect, label: &str, colour: Color32, top: &str) -> Rect {
     let name = ta_ui::widgets::galley(ui, ta_ui::widgets::caption(label).font(strong(10.0)).color(colour));
     let scale = ui.painter().layout_no_wrap(top.to_string(), strong(9.5), pal().steel);
     let p = ui.painter();
     p.add(metal::well(rect, pal().inset));
-    let inner = Rect::from_min_max(pos2(rect.left() + 3.0, rect.top() + 3.0 + name.size().y.max(scale.size().y) * 0.5), rect.max - vec2(3.0, 3.0));
+    let words = rect.top() + 3.0 + name.size().y.max(scale.size().y);
+    let inner = Rect::from_min_max(pos2(rect.left() + 3.0, words - (rect.bottom() - 3.0 - words).max(0.0) * 0.1), rect.max - vec2(3.0, 3.0));
     for k in 1..4 {
         p.hline(inner.x_range(), (inner.top() + inner.height() * k as f32 / 4.0).round() + 0.5, Stroke::new(1.0, Color32::from_white_alpha(9)));
     }

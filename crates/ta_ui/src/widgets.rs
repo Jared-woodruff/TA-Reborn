@@ -257,9 +257,10 @@ pub fn gradient_v(painter: &Painter, rect: Rect, top: Color32, bottom: Color32) 
 
 /// Keeps a newly focused control in sight, including when it was below a scroll area's
 /// clipping edge. Called before visibility culling; ordinary pointer scrolling is unchanged.
+/// (With room for its ring: a list ends above a row whose ring its foot would cut.)
 pub fn reveal_focus(ui: &Ui, response: &Response) {
     if response.gained_focus() {
-        ui.scroll_to_rect_animation(response.rect.expand(7.0), None, egui::style::ScrollAnimation::none());
+        ui.scroll_to_rect_animation(response.rect.expand(RING_REACH + 2.0), None, egui::style::ScrollAnimation::none());
     }
 }
 
@@ -287,13 +288,23 @@ pub fn press_light(ui: &Ui, response: &Response) -> f32 {
     }
 }
 
+/// How far out of a control its [`focus_ring`] reaches.
+pub const RING_REACH: f32 = 7.0;
+
 /// Keyboard-focus ring around a custom widget: brass over a dark edge so it remains clear
-/// on both dark steel and bright brass.
+/// on both dark steel and bright brass. Where it would reach out of what is in view it is drawn just
+/// inside, whole: round the first and the last row of a list, which has no more to scroll to there.
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
+    const EDGE: f32 = 4.0;
     if response.has_focus() {
-        let rim = rect.expand(3.0);
-        ui.painter().rect_stroke(rim, CornerRadius::same(3), Stroke::new(4.0, Color32::BLACK), StrokeKind::Outside);
-        ui.painter().rect_stroke(rim, CornerRadius::same(3), Stroke::new(2.0, AMBER_BRIGHT), StrokeKind::Outside);
+        let rim = rect.expand(3.0).intersect(ui.clip_rect().shrink(EDGE));
+        let mut drawn = 0..0;
+        if rim.is_positive() {
+            let dark = ui.painter().rect_stroke(rim, CornerRadius::same(3), Stroke::new(EDGE, Color32::BLACK), StrokeKind::Outside);
+            let brass = ui.painter().rect_stroke(rim, CornerRadius::same(3), Stroke::new(2.0, AMBER_BRIGHT), StrokeKind::Outside);
+            drawn = dark.0..brass.0 + 1;
+        }
+        crate::scroll::keep_ring(ui, rect.expand(RING_REACH), drawn);
     }
 }
 
@@ -566,6 +577,9 @@ impl Widget for ActionButton<'_> {
         let focus = crate::tooltip::stand_in(ui, &response).unwrap_or_else(|| response.clone());
         focus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
         reveal_focus(ui, &focus);
+        if self.tone == Tone::Primary {
+            crate::pad::main_control(&focus);
+        }
         if response.clicked() {
             crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
         }
@@ -629,6 +643,9 @@ pub enum Glyph {
     Speaker,
     /// An arrow going back round (to what something was before it was changed).
     Undo,
+    /// Two sheets, one over the other (copying something), and a tick (done).
+    Copy,
+    Tick,
 }
 
 /// A small square gunmetal button with a painted glyph.
@@ -647,6 +664,7 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
         Glyph::Play => t("Play"), Glyph::Stop => t("Stop"), Glyph::Search => t("Search"),
         Glyph::Trash => t("Remove"), Glyph::Folder => t("Open folder"), Glyph::Top => t("Move to the top"), Glyph::Bottom => t("Move to the bottom"),
         Glyph::Shuffle => t("Shuffle"), Glyph::Repeat => t("Repeat"), Glyph::Speaker => t("Volume"), Glyph::Undo => t("Undo"),
+        Glyph::Copy => t("Copy to the clipboard"), Glyph::Tick => t("COPIED"),
     };
     // (Off, it takes the keyboard's focus all the same where hints follow it: in a disabled `ui`
     // by its stand-in.)
@@ -774,6 +792,15 @@ pub fn paint_glyph(painter: &Painter, glyph: Glyph, c: Pos2, scale: f32, color: 
             }).collect();
             painter.add(Shape::line(arc, Stroke::new(1.6 * scale, color)));
             painter.add(triangle([p(-5.8, -3.2), p(-1.2, -6.6), p(-0.8, -0.6)]));
+        }
+        Glyph::Copy => {
+            // The sheet in front whole, of the one behind what shows round it.
+            let s = Stroke::new(1.5 * scale, color);
+            painter.add(Shape::closed_line(vec![p(-2.2, -2.6), p(5.2, -2.6), p(5.2, 6.2), p(-2.2, 6.2)], s));
+            painter.add(Shape::line(vec![p(-4.0, 2.8), p(-5.2, 2.8), p(-5.2, -6.0), p(2.2, -6.0), p(2.2, -4.6)], s));
+        }
+        Glyph::Tick => {
+            painter.add(Shape::line(vec![p(-5.0, 0.4), p(-1.6, 4.0), p(5.4, -4.2)], Stroke::new(2.2 * scale, color)));
         }
         Glyph::Speaker => {
             // Its box and cone, and two waves of sound.
@@ -1035,6 +1062,12 @@ pub fn figures(ui: &mut Ui, n: usize, digits: usize, zeros: bool, font: egui::Fo
     response
 }
 
+/// The name of a text field for a screen reader (`name` in English, or as it is where it has no
+/// translation): the caption by it, or else its hint.
+pub fn name_field(field: &Response, name: &str) {
+    field.ctx.accesskit_node_builder(field.id, |node| node.set_label(t(name)));
+}
+
 /// A search box that matches the drop-downs it stands with: their height and side padding,
 /// a magnifier in their arrows' column (where the hint leaves room for it), its hint (`hint`,
 /// translated) quieter than typed text. `id` keeps its focus where it is looked up by (Ctrl+F).
@@ -1057,6 +1090,7 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, id: 
         edit = edit.id(id);
     }
     let response = ui.add(edit);
+    name_field(&response, hint);
     if magnifier {
         let glyph = pos2(response.rect.right() - s.button_padding.x - s.icon_width / 2.0, response.rect.center().y);
         let color = if response.has_focus() {
@@ -1083,6 +1117,12 @@ pub fn value_box_width(ui: &Ui, samples: &[&str]) -> f32 {
     (widest + 2.0 * style.spacing.button_padding.x + 2.0).max(style.spacing.interact_size.x).ceil()
 }
 
+/// Where the label of the row being laid out is kept for its slider, which says nothing of itself but
+/// its value: a screen reader reads the two together.
+pub(crate) fn row_label() -> egui::Id {
+    egui::Id::new("ta_ui::widgets::row_label")
+}
+
 /// A slider filling the room it has, its value in a box `value_box` wide at the right: the
 /// rail running in a slot to a gap before the box, the box as tall as a form's other controls
 /// and level with the rail, so a form's sliders and boxes line up whatever their values.
@@ -1100,7 +1140,10 @@ pub fn value_slider(ui: &mut Ui, slider: egui::Slider<'_>, value_box: f32) -> Re
         widgets.inactive.bg_fill = LINE;
         widgets.hovered.bg_fill = Color32::from_rgb(78, 75, 65);
         let slot = ui.painter().add(Shape::Noop);
-        let response = ui.add(slider);
+        let mut response = ui.add(slider);
+        if let Some(label) = ui.data(|d| d.get_temp::<egui::Id>(row_label())) {
+            response = response.labelled_by(label);
+        }
         if response.changed() {
             let key = response.id.with("ta_ui::widgets::slider_tick");
             let now = ui.input(|i| i.time);
@@ -1642,15 +1685,26 @@ pub fn nav_icon_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(Str
 }
 
 /// The brass marker beside the [`nav_item`] chosen (`at`, its rect), gliding to the next one
-/// chosen; `id` names the rail.
+/// chosen; `id` names the rail, whose `ui` this is, its items laid out. It glides between pages
+/// only: a rail that moves on the screen takes it along, and one laid out anew, its rows closer
+/// together in a new scale or a smaller window, has it beside its page at once.
 pub fn nav_marker(ui: &Ui, id: &str, at: Rect) {
-    let y = if crate::motion::reduced(ui.ctx()) { at.center().y } else { ui.ctx().animate_value_with_time(ui.id().with(("ta_ui::nav_marker", id)), at.center().y, 0.18) };
+    let id = ui.id().with(("ta_ui::nav_marker", id));
+    let (rail, down) = (ui.min_rect(), at.center().y - ui.min_rect().min.y);
+    let rows = vec2(rail.height(), at.height());
+    if ui.data(|d| d.get_temp::<egui::Vec2>(id)).is_none_or(|known| (known - rows).abs().max_elem() > 0.25) {
+        ui.data_mut(|d| d.insert_temp(id, rows));
+        crate::motion::glide_at(ui.ctx(), id, down);
+    }
+    let y = rail.min.y + crate::motion::glide(ui.ctx(), id, down, crate::motion::Pace::FULL.glide);
     let marker = Rect::from_center_size(pos2(at.min.x + 2.0, y), vec2(4.0, at.height() - 12.0));
     ui.painter().rect_filled(marker.expand(1.0), CornerRadius::same(1), Color32::from_black_alpha(160));
     ui.painter().add(metal::vgrad(marker, AMBER_BRIGHT, AMBER_DIM));
 }
 
-fn paint_nav_icon(painter: &Painter, icon: NavIcon, r: Rect, color: Color32) {
+/// The rail's `icon` in the middle of `r` (16 points across), in `color`: for what leads to its
+/// page from elsewhere as well.
+pub fn paint_nav_icon(painter: &Painter, icon: NavIcon, r: Rect, color: Color32) {
     let c = r.center();
     let stroke = Stroke::new(1.6, color);
     match icon {
@@ -1931,6 +1985,35 @@ mod tests {
             let (later, _) = chip(1.0, 900.0, fill);
             assert!((later - at).abs() < 0.5, "and it was not gliding: {at} {later}");
         }
+    }
+
+    /// The mark beside a rail's chosen page goes with its rail as that moves on the screen or has its
+    /// rows closer together (a page in a new scale, a window resized): it glides between pages only.
+    #[test]
+    fn a_rails_mark_stays_beside_its_page_as_the_rail_moves() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        // How far the mark is below its page, the rail `down` points down the screen, its rows `row` high.
+        let mark = |time: f64, down: f32, row: f32, chosen: usize| {
+            let mut page = 0.0;
+            let mut out = ctx.run_ui(egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 900.0))), ..Default::default() }, |ui| {
+                ui.add_space(down);
+                ui.vertical(|ui| {
+                    let items: Vec<Rect> = (0..5).map(|_| ui.allocate_space(vec2(180.0, row)).1).collect();
+                    page = items[chosen].center().y;
+                    nav_marker(ui, "test", items[chosen]);
+                });
+            });
+            out.textures_delta.clear();
+            out.shapes.iter().rev().find(|c| matches!(c.shape, Shape::Mesh(_))).expect("the mark").shape.visual_bounding_rect().center().y - page
+        };
+        assert!(mark(0.0, 20.0, 40.0, 1).abs() < 0.5, "beside it at once");
+        assert!(mark(1.0 / 60.0, 420.0, 40.0, 1).abs() < 0.5, "and still, with the rail elsewhere");
+        let gliding = mark(2.0 / 60.0, 420.0, 40.0, 3);
+        assert!(gliding < -20.0, "on its way to another page: {gliding}");
+        assert!(mark(1.0, 420.0, 40.0, 3).abs() < 0.5, "there");
+        assert!(mark(1.0 + 1.0 / 60.0, 420.0, 30.0, 3).abs() < 0.5, "and still, with the rows closer together");
+        assert!(mark(1.0 + 2.0 / 60.0, 420.0, 30.0, 1) > 20.0, "it glides on between those");
     }
 
     /// A row of choices' chosen chip glides to a new choice, and is there at once with reduced

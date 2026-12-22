@@ -218,11 +218,15 @@ fn xp_by_source(ui: &mut Ui, career: &Career, short: bool) -> bool {
         if !short {
             ui.add_space(space::XS);
         }
-        // (On one line at the dossier's width, in English.)
+        // (On one line, closer together where that keeps the last from a line of its own.)
+        let names: Vec<_> = text.iter().map(|line| widgets::galley(ui, RichText::new(line).font(body(12.5)).color(TEXT))).collect();
+        const APART: f32 = space::M + 2.0;
+        let spare = ui.available_width() - names.iter().map(|name| 13.0 + name.size().x).sum::<f32>();
+        let apart = Some(spare / (names.len() as f32 - 1.0).max(1.0) - 0.1).filter(|room| *room >= 6.0).map_or(APART, |room| room.min(APART));
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(space::M + 2.0, 6.0);
-            for ((_, color, _), line) in shares.iter().zip(&text) {
-                let galley = widgets::galley(ui, RichText::new(line).font(body(12.5)).color(TEXT));
+            ui.spacing_mut().item_spacing = vec2(apart, 6.0);
+            ui.spacing_mut().interact_size.y = 0.0;
+            for ((_, color, _), galley) in shares.iter().zip(names) {
                 let (rect, _) = ui.allocate_exact_size(vec2(13.0 + galley.size().x, galley.size().y), Sense::hover());
                 ui.painter().add(metal::lamp(pos2(rect.min.x + 4.5, rect.center().y), 3.5, *color, 0.85));
                 ui.painter().galley(pos2(rect.min.x + 13.0, rect.min.y), galley, TEXT);

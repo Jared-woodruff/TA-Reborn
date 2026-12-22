@@ -360,14 +360,21 @@ impl ConquestPage {
         let names: Vec<std::sync::Arc<egui::Galley>> = c.systems.iter().enumerate().map(|(i, s)| painter.layout_no_wrap(if named(i) { s.name.to_uppercase() } else { String::new() }, strong(11.0 * k.sqrt()), STEEL)).collect();
         let planets: Vec<(Pos2, f32, f32)> = (0..n).map(|i| (points[i], view.radius(c, i), if i == c.capital { 6.0 * k } else { 0.0 })).collect();
         let segments: Vec<(Pos2, Pos2)> = c.lanes.iter().map(|&(a, b)| (points[a], points[b])).collect();
-        let labels = place_labels(&planets, &names.iter().map(|g| g.size()).collect::<Vec<_>>(), &segments, view.bounds, k);
+        let mut sizes: Vec<Vec2> = names.iter().map(|g| g.size()).collect();
+        // (The galaxy a new conquest offers is a picture, small in a small window: there names are left out.)
+        let labels = if interactive { place_labels(&planets, &sizes, &segments, view.bounds, k) } else { place_what_fits(&planets, &mut sizes, &segments, view.bounds, k, [c.capital, c.home]) };
         let mut focused = None;
         if interactive {
-            // (Empty space first: the systems over it take their own clicks.)
-            let space = ui.interact(view.bounds, ui.id().with("conquest_space"), Sense::click());
+            // (Empty space first: the systems over it take their own clicks. The mouse's alone: Escape
+            // lets go of a system too.)
+            let space = ui.interact(view.bounds, ui.id().with("conquest_space"), Sense::CLICK);
             if space.clicked() {
                 input.select = Some(None);
             }
+            // (With a gamepad the map opens on the battle to fight: one to defend, or the first within
+            // reach.)
+            ta_ui::pad::page_on(&ctx, ui.layer_id());
+            let first = (0..n).find(|&i| c.defendable(i)).or_else(|| (0..n).find(|&i| c.attackable(i)));
             for i in 0..n {
                 let id = system_id(i);
                 let planet = Rect::from_center_size(points[i], Vec2::splat(2.0 * planets[i].1 + 12.0 * k));
@@ -375,6 +382,9 @@ impl ConquestPage {
                 let response = ui.interact(rect, id, Sense::click());
                 let label = system_label(c, i);
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+                if first == Some(i) {
+                    ta_ui::pad::main_control(&response);
+                }
                 if response.hovered() {
                     input.hovered = Some(i);
                 }
@@ -567,7 +577,7 @@ impl ConquestPage {
         }
 
         // The names last, over everything, outlined dark so they read over glows and lanes.
-        for (i, galley) in names.into_iter().enumerate() {
+        for (i, galley) in names.into_iter().enumerate().filter(|&(i, _)| sizes[i].x > 0.0) {
             let color = if hot(i) { TEXT_BRIGHT } else if c.systems[i].owner == Owner::Player { Color32::from_rgb(178, 196, 222) } else { STEEL };
             let at = labels[i].min.round();
             for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)] {
@@ -748,9 +758,11 @@ pub(super) fn place_labels(planets: &[(Pos2, f32, f32)], sizes: &[Vec2], lanes: 
         let size = sizes[i];
         let d = r + clear;
         let dd = d * std::f32::consts::FRAC_1_SQRT_2;
+        // (Over or under a planet by the edge a name stands further in, the planet's still.)
+        let across = (p.x - size.x / 2.0).min(bounds.max.x - size.x).max(bounds.min.x);
         let (min, cost) = match side {
-            0 => (pos2(p.x - size.x / 2.0, p.y + d), 0.0),
-            1 => (pos2(p.x - size.x / 2.0, p.y - d - lift - size.y), 0.5),
+            0 => (pos2(across, p.y + d), 0.0),
+            1 => (pos2(across, p.y - d - lift - size.y), 0.5),
             2 => (pos2(p.x + d, p.y - size.y / 2.0), 0.8),
             3 => (pos2(p.x - d - size.x, p.y - size.y / 2.0), 0.8),
             4 => (pos2(p.x + dd, p.y + dd), 1.0),
@@ -804,6 +816,27 @@ pub(super) fn place_labels(planets: &[(Pos2, f32, f32)], sizes: &[Vec2], lanes: 
         }
     }
     placed.into_iter().map(|r| r.unwrap_or(Rect::NOTHING)).collect()
+}
+
+/// [`place_labels`], for a picture that may be too small for all the names: one that has no place of its
+/// own (past the edge, over a planet or another name) is left out, no size left to it, and the rest are
+/// placed again. Those of `dear` go after all the others, the last of them last; a neighbour's name hard
+/// over or under one of them left without its own would read as its, and goes too.
+pub(super) fn place_what_fits(planets: &[(Pos2, f32, f32)], sizes: &mut [Vec2], lanes: &[(Pos2, Pos2)], bounds: Rect, k: f32, dear: [usize; 2]) -> Vec<Rect> {
+    loop {
+        let labels = place_labels(planets, sizes, lanes, bounds, k);
+        let shown = |i: &usize| sizes[*i].x > 0.0;
+        let astray = |i: usize, d: usize| !shown(&d) && labels[i].x_range().contains(planets[d].0.x) && labels[i].distance_to_pos(planets[d].0) <= planets[d].1 + sizes[i].y;
+        let crowded = |i: &usize| {
+            !bounds.contains_rect(labels[*i])
+                || dear.iter().any(|&d| astray(*i, d))
+                || planets.iter().any(|&(p, r, _)| labels[*i].distance_to_pos(p) < r)
+                || (0..labels.len()).any(|j| j != *i && shown(&j) && labels[j].intersects(labels[*i]))
+        };
+        let least = |i: &usize| (dear.iter().position(|d| d == i).map_or(0, |at| at + 1), std::cmp::Reverse(*i));
+        let Some(out) = (0..labels.len()).filter(shown).filter(crowded).min_by_key(least) else { return labels };
+        sizes[out] = Vec2::ZERO;
+    }
 }
 
 /// Where the segment `a`-`b` runs inside `rect`: the stretch of it, as fractions of the way

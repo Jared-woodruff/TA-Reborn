@@ -416,6 +416,48 @@ fn the_ota_carries_the_properties_and_start_positions() {
     assert_eq!(info.schemas[0].start_positions, vec![(1, 100.0, 200.0), (2, 900.0, 300.0), (3, 500.0, 400.0)]);
 }
 
+/// What a map's sea does stays the map's own while its planet does: the mist of a slate world
+/// (`lavaworld=1` on a planet not called Lava, as TA's eighteen slate maps and Red Planet) still
+/// bars the way in a copy, and a mod's harmful water on a green planet still does harm. With another
+/// planet the sea is that one's.
+#[test]
+fn a_copys_sea_is_the_originals_until_its_planet_changes() {
+    let sea = |doc: &super::doc::MapDoc| {
+        let info = MapInfo::from_ota(&tdf::parse_bytes(&doc.to_ota().to_bytes()));
+        (info.lava_world, info.water_does_damage)
+    };
+    let copy = |ota: &str| {
+        let mut doc = blank();
+        let ota = tdf::parse_bytes(ota.as_bytes());
+        doc.props = super::doc::MapProps::from_info(&MapInfo::from_ota(&ota));
+        doc.ota = Some(ota);
+        doc
+    };
+    let mut slate = copy("[GlobalHeader]{missionname=Slate Gordon;planet=Slate ;lavaworld=1;waterdoesdamage=0;[Schema 0]{Type=Network 1;}}");
+    assert_eq!(sea(&slate), (true, false), "its mist still bars the way");
+    slate.props.name = "My Gordon".into();
+    assert_eq!(sea(&slate), (true, false));
+    slate.props.planet = "Green Planet".into();
+    assert_eq!(sea(&slate), (false, false), "a green planet's sea is water");
+    slate.props.planet = "Lava".into();
+    assert_eq!(sea(&slate), (true, false));
+    slate.props.planet = "Acid".into();
+    assert_eq!(sea(&slate), (false, true));
+    slate.props.planet = "slate".into();
+    assert_eq!(sea(&slate), (true, false), "back to its own");
+    let mut harmful = copy("[GlobalHeader]{missionname=Brine;planet=Green Planet;lavaworld=0;waterdoesdamage=1;waterdamage=4;[Schema 0]{Type=Network 1;}}");
+    assert_eq!(sea(&harmful), (false, true), "a mod's harmful water");
+    harmful.props.planet = "Desert".into();
+    assert_eq!(sea(&harmful), (false, false));
+    // A new map has no OTA of its own: its planet's sea.
+    let mut new = blank();
+    new.ota = None;
+    for (planet, expected) in [("Lava", (true, false)), ("Acid", (false, true)), ("Slate", (false, false)), ("Green Planet", (false, false))] {
+        new.props.planet = planet.into();
+        assert_eq!(sea(&new), expected, "a new map on {planet}");
+    }
+}
+
 /// The properties dialog shows a map's own hour as it is: opening it changes nothing, though
 /// the hour is off the quarter hours a drag keeps to.
 #[test]
@@ -859,6 +901,28 @@ fn a_planets_features_are_its_worlds() {
         assert!(world_matches("Earth", world), "{world}");
     }
     assert!(!world_matches("Earth", "crystal") && !world_matches("Earth", "lava") && !world_matches("Earth", "metal"));
+    // Its asteroids: the moon's rocks and metal.
+    assert!(world_matches("Asteroid Belt", "moon") && !world_matches("Asteroid Belt", "greenworld"));
+}
+
+/// TA Reborn's own winter features: the pines and firs are among the trees and the snowy rocks among
+/// the rocks, for all their common category (Hollyridge's forests were under OTHER). The decorated firs
+/// that stand on any world are decorations: no lava world's trees.
+#[test]
+fn winter_trees_and_rocks_are_among_the_trees_and_rocks() {
+    use super::{FeatureGroup, feature_group};
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_mod_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/reborn"), ta_vfs::BUILTIN_LAYER).unwrap();
+    let data = GameData::load(&vfs);
+    let of = |group: FeatureGroup| {
+        let mut names: Vec<&str> = data.features.iter().filter(|f| f.category == "festive" && feature_group(f) == group).map(|f| f.name.as_str()).collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(of(FeatureGroup::Trees), ["FestiveFir2", "IceFir", "SnowPine1", "SnowPine2", "SnowPine3"]);
+    assert_eq!(of(FeatureGroup::Rocks), ["SnowRock1", "SnowRock2", "SnowRock3"]);
+    let other = of(FeatureGroup::Other);
+    assert!(["Cottage1", "FestiveFir1", "Fireworks1", "GreatFir"].iter().all(|name| other.contains(name)), "{other:?}");
 }
 
 /// A converted map's own features (`maps/<map>.features`) and its cliffs go with a copy of it:

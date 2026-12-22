@@ -21,6 +21,13 @@ use crate::setup::{Assets, Controller, GameSetup};
 
 pub const TICK_SECONDS: f32 = 1.0 / 30.0;
 
+/// The owners of the units gone in a tick, which the battle no longer knows.
+type DepartedOwners = rustc_hash::FxHashMap<UnitId, u8>;
+
+fn departed_owners(events: &[SimEvent]) -> DepartedOwners {
+    events.iter().filter_map(|event| if let SimEvent::UnitDestroyed { id, owner, .. } = event { Some((*id, *owner)) } else { None }).collect()
+}
+
 /// Index thrown model pieces once per tick, including the unit generation so a reused
 /// simulation slot cannot contribute debris to a different unit's remains.
 fn thrown_pieces_by_unit(events: &[SimEvent]) -> rustc_hash::FxHashMap<UnitId, Vec<usize>> {
@@ -440,6 +447,14 @@ pub struct Game {
     /// Selected veterans that fly in later (aircraft, `ConquestStart::aircraft_at`): back to the
     /// reserve if the battle ends before they come.
     pub late_conquest_veterans: Vec<crate::conquest::Veteran>,
+    /// In a battle between computer players, the names those who watch it know them by
+    /// ([`crate::chatter::persona_names`]); none for a seat with a name of its own, and in every
+    /// other battle.
+    personas: Vec<Option<&'static str>>,
+    /// What this Conquest battle's result still counts for (a saved game's may be decided already),
+    /// and whether the player has been told of it.
+    pub conquest_standing: crate::conquest::Standing,
+    conquest_standing_told: bool,
     pub profile_progress: crate::profile_progress::MatchProgress,
     pub profile_allegiance: Option<ta_config::profiles::Allegiance>,
     /// The map's world (its OTA's `planet`), for the career's record of where battles were won.
@@ -1055,10 +1070,21 @@ impl Game {
                 Controller::Human => None,
             })
             .collect();
+        // (Nobody at a computer in it: its players are told by their personas. A person's enemies
+        // are told as they were set up; their personas speak on the chat, `Chatter`.)
+        let personas = if setup.local_player.is_none() && setup.players.iter().all(|s| s.controller.is_computer()) {
+            let seats: Vec<Option<&str>> = setup.players.iter().zip(&sim.players).map(|(s, p)| (s.name.is_empty() && matches!(s.controller, Controller::Ai(..))).then_some(p.side.as_str())).collect();
+            crate::chatter::persona_names(&seats, setup.seed)
+        } else {
+            Vec::new()
+        };
         log::info!("game on '{}' ready in {:.0} ms", map_name, t0.elapsed().as_secs_f64() * 1000.0);
         Ok(Game {
             undeployed_conquest_veterans,
             late_conquest_veterans,
+            personas,
+            conquest_standing: Default::default(),
+            conquest_standing_told: false,
             profile_progress: Default::default(),
             profile_allegiance: None,
             world: info.planet.clone(),
@@ -1242,8 +1268,10 @@ impl Game {
             commands.extend(self.ais.think(&self.sim));
             self.tell_stopped_computers();
             self.sim_mut().step(&commands);
-            // (The battle's record keeps up, where it is kept.)
-            for e in self.sim_mut().take_events() {
+            // (The battle's record keeps up, where it is kept, and its history.)
+            let events = self.sim_mut().take_events();
+            self.tell_quietly(&events);
+            for e in events {
                 self.tally.note(&e, &self.sim);
             }
             self.tally.after_tick(&self.sim, &mut self.ais);
@@ -1513,6 +1541,18 @@ impl Game {
         post(&mut self.messages, &mut self.event_history, self.sim.tick, text, secs);
     }
 
+    /// A Conquest battle that no longer counts for its conquest (`conquest_standing`): said as play
+    /// begins, or goes on from a saved game (not in a replay), and up for as long as it takes to be
+    /// seen.
+    fn tell_conquest_standing(&mut self) {
+        if self.playback.is_some() || std::mem::replace(&mut self.conquest_standing_told, true) {
+            return;
+        }
+        if let Some(words) = self.conquest_standing.before() {
+            post_as(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::t(words).to_string(), 14.0, Tone::Trouble);
+        }
+    }
+
     /// Whether the selected builders that would put up a building of `type_id` reclaim what stands
     /// in its way first (the trees, rocks and wrecks on its site): one of them can.
     fn clears_sites(&self, type_id: usize) -> bool {
@@ -1574,6 +1614,7 @@ impl Game {
     pub fn update(&mut self, dt: f32) {
         self.frame_ticks = 0;
         self.frame_tick_ms = 0.0;
+        self.tell_conquest_standing();
         expire_messages(&mut self.messages, dt, self.message_duration, self.paused);
         for c in &mut self.chat_log {
             c.secs -= dt;
@@ -1594,9 +1635,12 @@ impl Game {
         }
         self.accumulator += dt * self.speed;
         let mut steps = 0;
-        // (Paced: another tick only while those of the frame took less than a tick's time.)
+        // (Paced: another tick only while those of the frame took less than a tick's time, and eight
+        // at most. Captures and films, which play on a clock of their own, and the benchmark, whose
+        // frames are a tenth of a second at most, run every tick they are owed: a scene filmed at
+        // two pictures a second lagged behind its camera.)
         let budget = TICK_SECONDS * 1000.0;
-        while self.accumulator >= TICK_SECONDS && steps < 8 && !self.replay_finished() && (steps == 0 || !self.paced || self.frame_tick_ms < budget) {
+        while self.accumulator >= TICK_SECONDS && !self.replay_finished() && (steps == 0 || !self.paced || steps < 8 && self.frame_tick_ms < budget) {
             let commands = std::mem::take(&mut self.commands);
             self.run_tick(commands);
             self.accumulator -= TICK_SECONDS;
@@ -1606,7 +1650,7 @@ impl Game {
             // Hold the recorded final state, including its last tick of interpolation.
             // AI must not invent a continuation after the original game ended.
             self.accumulator = TICK_SECONDS;
-        } else if steps == 8 {
+        } else if self.paced && steps == 8 {
             self.accumulator = 0.0; // can't keep up: drop time rather than spiral
         } else if self.paced && self.frame_tick_ms >= budget {
             // Ticks slower than the clock: what is behind is let go, a tick's worth kept.
@@ -1815,7 +1859,9 @@ impl Game {
             }
             let commands = self.tick_orders(Vec::new());
             self.sim_mut().step(&commands);
-            for e in self.sim_mut().take_events() {
+            let events = self.sim_mut().take_events();
+            self.tell_quietly(&events);
+            for e in events {
                 if let SimEvent::FeatureCreated { index, .. } = &e {
                     self.features.created(*index, self.sim.tick as f32 / 30.0);
                 }
@@ -1951,11 +1997,7 @@ impl Game {
             let wrecks = wrecks_by_unit(&events);
             // Removed units are no longer queryable when their COB pieces are drawn. Keep
             // their owners for newly visible debris and its team markings as well as paint.
-            let departed_owners: rustc_hash::FxHashMap<_, _> = events.iter().filter_map(|event| match event {
-                SimEvent::UnitDestroyed { id, owner, .. } => Some((*id, *owner)),
-                _ => None,
-            }).collect();
-            let watching = self.playback.is_some() || self.spectator;
+            let departed_owners = departed_owners(&events);
             // A scenario's transmissions, at their times.
             let due: Vec<crate::chat::ChatLine> = match self.scenario.as_mut() {
                 Some(run) => {
@@ -1973,159 +2015,12 @@ impl Game {
                 self.transmissions.push(line.clone());
                 self.post_chat(line);
             }
-            // No rush: a minute's warning, then the end of the ceasefire.
-            let ceasefire = self.sim.mutators.ceasefire_ticks();
-            if ceasefire > 0 {
-                let notice = if self.sim.tick == ceasefire {
-                    Some(ta_ui::i18n::t("The ceasefire is over: weapons free!"))
-                } else if ceasefire > 2 * 60 * 30 && self.sim.tick + 60 * 30 == ceasefire {
-                    Some(ta_ui::i18n::t("One minute of ceasefire left"))
-                } else {
-                    None
-                };
-                if let Some(text) = notice {
-                    post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 6.0, Tone::Note, None, Topic::Combat);
-                }
-            }
+            self.tell_ceasefire(false);
             for e in events {
-                // Watching (a replay, spectating): the notable kills for the cast's feed, and told
-                // to the history (not those taken off the map: reclaimed, given up).
-                if watching
-                    && let SimEvent::UnitDestroyed { type_id, owner, killer, pos, removed, .. } = &e
-                    && let Some(note) = self.note_kill(*type_id, *owner, *killer)
-                    && !*removed
-                    && self.spectator
-                {
-                    self.watched_kill(note, *killer, *pos, now);
-                }
+                self.tell_event(&e, now, &departed_owners, false);
                 self.profile_progress.note(&e, &self.sim, self.local_player);
                 if let Some(c) = self.chatter.as_mut() {
                     c.on_event(&e, &self.sim, now);
-                }
-                if let SimEvent::UnderAttack { player, pos, unit } = &e && *player == self.local_player && !self.spectator {
-                    self.units_attacked(Vec3::from_array(pos.to_f32()), *unit, now);
-                }
-                // Watching: every player's units under attack, told to the history with the player
-                // named (the battle's own notices stay a player's).
-                if let SimEvent::UnderAttack { player, pos, unit } = &e && self.spectator {
-                    self.watched_attack(*player, Vec3::from_array(pos.to_f32()), *unit, now);
-                }
-                // An ally attacked (at most once in ten seconds each): where, and F3 looks.
-                if let SimEvent::UnderAttack { player, pos, .. } = &e
-                    && *player != self.local_player
-                    && !self.spectator
-                    && self.sim.allied(*player, self.local_player)
-                {
-                    let at = Vec3::from_array(pos.to_f32());
-                    self.push_alert(at, now);
-                    self.attacked(at, now, Some(*player));
-                    if attack_is_news(&mut self.last_ally_notice, at, now) {
-                        let who = self.player_label(*player);
-                        let key = self.keys.text_or("last_alert", "Backspace");
-                        post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("{player} is under attack ({key} to look)", &[("player", &who), ("key", &key)]), 3.0, Tone::Note, Some(Link::Place(at)));
-                    }
-                }
-                // Resources an ally sent us, or we sent.
-                if let SimEvent::Shared { from, to, metal, energy } = &e && !self.spectator && (*to == self.local_player || *from == self.local_player) {
-                    let (m, en) = (metal.to_int(), energy.to_int());
-                    let what = match (m > 0, en > 0) {
-                        (true, true) => ta_ui::i18n::tf("{metal} metal and {energy} energy", &[("metal", &m), ("energy", &en)]),
-                        (true, false) => ta_ui::i18n::tf("{n} metal", &[("n", &m)]),
-                        _ => ta_ui::i18n::tf("{n} energy", &[("n", &en)]),
-                    };
-                    let text = if *to == self.local_player {
-                        ta_ui::i18n::tf("{player} sent you {what}", &[("player", &self.player_label(*from)), ("what", &what)])
-                    } else {
-                        ta_ui::i18n::tf("Sent {what} to {player}", &[("player", &self.player_label(*to)), ("what", &what)])
-                    };
-                    post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 4.0, Tone::Note, None, Topic::Economy);
-                }
-                // An ally out of the battle (a computer ally says its goodbye).
-                if let SimEvent::PlayerDefeated { player } = &e
-                    && *player != self.local_player
-                    && !self.spectator
-                    && self.sim.allied(*player, self.local_player)
-                {
-                    let who = self.player_label(*player);
-                    post_on(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Your ally {player} has been defeated", &[("player", &who)]), 5.0, Tone::Note, None, Topic::Allies);
-                    if self.is_computer(*player) && self.playback.is_none() {
-                        let from = ta_ui::i18n::tf("{name} (allies)", &[("name", &who)]);
-                        self.post_chat(crate::chat::ChatLine::said(from, ta_ui::i18n::t("I'm out. It's up to you now.").to_string(), Some(*player)));
-                    }
-                }
-                // An ally's signal (ours were shown as we gave them): on the map, in a word,
-                // and F3 looks at it.
-                if let SimEvent::Signal { player, kind, at } = &e
-                    && (self.sees_everything() || self.sim.allied(*player, self.local_player))
-                {
-                    let now = self.sim.tick as f32 / 30.0;
-                    let at = Vec3::from_array(at.to_f32());
-                    let at = Vec3::new(at.x, self.sim.world.height_at(Fx::from_f32(at.x), Fx::from_f32(at.z)).to_f32(), at.z);
-                    let ours = !self.spectator && *player == self.local_player;
-                    let who = if ours && !self.player_name.is_empty() { self.player_name.clone() } else { self.player_label(*player) };
-                    self.pings.push(crate::signals::Ping { at, from: who.clone(), time: now, kind: *kind });
-                    if !ours {
-                        self.push_alert(at, now);
-                        post_on(&mut self.messages, &mut self.event_history, self.sim.tick, crate::signals::notice(*kind, &who), 4.0, Tone::Note, Some(Link::Place(at)), Topic::Allies);
-                    }
-                }
-                if let SimEvent::UnitsGiven { from, to, count } = &e {
-                    use ta_ui::i18n::tf;
-                    if !self.spectator && *to == self.local_player {
-                        let who = self.player_label(*from);
-                        let text = if *count == 1 { tf("{player} gave you a unit", &[("player", &who)]) } else { tf("{player} gave you {n} units", &[("player", &who), ("n", count)]) };
-                        post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 5.0, Tone::Note, None, Topic::Allies);
-                    } else if !self.spectator && *from == self.local_player {
-                        let who = self.player_label(*to);
-                        let text = if *count == 1 { tf("Gave a unit to {player}", &[("player", &who)]) } else { tf("Gave {n} units to {player}", &[("player", &who), ("n", count)]) };
-                        post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, 4.0, Tone::Note, None, Topic::Allies);
-                    }
-                }
-                // Reinforcements for us or an ally: where they came in (Backspace looks).
-                if let SimEvent::WaveArrived { owner, units, pos } = &e
-                    && !self.spectator
-                    && self.sim.allied(*owner, self.local_player)
-                {
-                    let at = Vec3::from_array(pos.to_f32());
-                    let key = self.keys.text_or("last_alert", "Backspace");
-                    let words = if *units == 1 {
-                        ta_ui::i18n::tf("Reinforcements: a unit has arrived ({key} to look)", &[("key", &key)])
-                    } else {
-                        ta_ui::i18n::tf("Reinforcements: {units} units have arrived ({key} to look)", &[("units", units), ("key", &key)])
-                    };
-                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, words, 5.0, Tone::Note, Some(Link::Place(at)));
-                    self.attacked(at, now, Some(*owner));
-                    self.push_alert(at, now);
-                }
-                // A scenario's wave: where it came from (Backspace looks).
-                if let SimEvent::WaveArrived { owner, units, pos } = &e
-                    && !self.spectator
-                    && self.sim.is_enemy(*owner, self.local_player)
-                {
-                    let n = self.sim.mission.as_ref().map_or(0, |m| m.waves_sent);
-                    let at = Vec3::from_array(pos.to_f32());
-                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Wave {n}: {units} enemy units incoming ({key} to look)", &[("n", &n), ("units", units), ("key", &self.keys.text_or("last_alert", "Backspace"))]), 5.0, Tone::Note, Some(Link::Place(at)));
-                    self.attacked(at, now, None);
-                    self.push_alert(at, now);
-                }
-                if let SimEvent::Intercepted { pos, defender, attacker } = &e
-                    && (nuclear::interception_known(&self.sim, self.viewer(), *defender, *attacker, *pos)
-                        || self.view_cheats.reveal == crate::chat::Reveal::Radar && !self.spectator)
-                {
-                    post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::t("Missile intercepted").to_string(), 4.0, Tone::Note, Some(Link::Place(Vec3::from_array(pos.to_f32()))));
-                }
-                if let SimEvent::WeaponFired { unit, weapon, target, .. } = &e {
-                    let w = self.sim.weapon_types.get(*weapon);
-                    if w.nuclear_launch() {
-                        let owner = nuclear::launch_owner(&self.sim, *unit, *weapon)
-                            .or_else(|| self.sim.unit(*unit).map(|u| u.owner)).or_else(|| departed_owners.get(unit).copied());
-                        let known = owner.is_some_and(|owner| nuclear::destination_known(&self.sim, self.viewer(), owner));
-                        let text = if known { ta_ui::i18n::t("Nuclear missile launched") } else { ta_ui::i18n::t("Nuclear launch detected!") };
-                        let link = known.then(|| Link::Place(Vec3::from_array(target.to_f32())));
-                        // (One whose target is unknown, an enemy's, is an alarm.)
-                        let topic = if known { Topic::Combat } else { Topic::Alarm };
-                        post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 6.0, Tone::Note, link, topic);
-                    }
                 }
                 if let SimEvent::PieceExplode { unit, type_id, model_piece, .. } = e {
                     let owner = self.sim.unit(unit).map(|u| u.owner).or_else(|| departed_owners.get(&unit).copied());
@@ -2185,6 +2080,180 @@ impl Game {
                 }
             }
             self.tally.after_tick(&self.sim, &mut self.ais);
+        }
+    }
+
+    /// A notice of the battle's: put up on the screen for `secs`, and kept in its history. `quietly`:
+    /// kept only, the battle being run through fast ([`Game::tell_event`]).
+    #[allow(clippy::too_many_arguments)]
+    fn tell(&mut self, quietly: bool, text: String, secs: f32, tone: Tone, link: Option<Link>, topic: Topic) {
+        if quietly {
+            self.event_history.record_past(self.sim.tick, &text, tone, link, topic);
+        } else {
+            post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text, secs, tone, link, topic);
+        }
+    }
+
+    /// What a tick run through fast tells (its `events`, the ceasefire, the stores), quietly
+    /// ([`Game::tell_event`]): a saved game loaded, a replay sought to a later minute have the history
+    /// of the battle so far, as if it had been played to there.
+    fn tell_quietly(&mut self, events: &[SimEvent]) {
+        let now = self.sim.tick as f32 / 30.0;
+        self.tell_ceasefire(true);
+        let departed = departed_owners(events);
+        for e in events {
+            self.tell_event(e, now, &departed, true);
+        }
+        if !self.spectator {
+            self.tell_stores(now, true);
+        }
+    }
+
+    /// No rush: a minute's warning, then the end of the ceasefire.
+    fn tell_ceasefire(&mut self, quietly: bool) {
+        let ceasefire = self.sim.mutators.ceasefire_ticks();
+        if ceasefire == 0 {
+            return;
+        }
+        let notice = if self.sim.tick == ceasefire {
+            ta_ui::i18n::t("The ceasefire is over: weapons free!")
+        } else if ceasefire > 2 * 60 * 30 && self.sim.tick + 60 * 30 == ceasefire {
+            ta_ui::i18n::t("One minute of ceasefire left")
+        } else {
+            return;
+        };
+        self.tell(quietly, notice.to_string(), 6.0, Tone::Note, None, Topic::Combat);
+    }
+
+    /// What an event of the battle's tells whoever plays or watches it (`now`: seconds in;
+    /// `departed`: the owners of the units gone this tick): its notice, on the screen and in the
+    /// battle's history, with the ring on the minimap, the ping and the place for the alert key that
+    /// go with it. `quietly`, the battle being run through fast (a saved game loading, a replay's jump,
+    /// a battle's first minutes): only what stays of it, the history, the places and the kills
+    /// watched. (An order refused is told as it is given, `run_tick`: old ones are no news.)
+    fn tell_event(&mut self, e: &SimEvent, now: f32, departed: &DepartedOwners, quietly: bool) {
+        use ta_ui::i18n::tf;
+        let me = self.local_player;
+        match e {
+            // Watching (a replay, spectating): the notable kills for the cast's feed, and told
+            // to the history (not those taken off the map: reclaimed, given up).
+            SimEvent::UnitDestroyed { type_id, owner, killer, pos, removed, .. } if self.playback.is_some() || self.spectator => {
+                if !*removed
+                    && let Some(note) = self.note_kill(*type_id, *owner, *killer)
+                    && self.spectator
+                {
+                    self.watched_kill(note, *killer, *pos, now, quietly);
+                }
+            }
+            // Watching: every player's units under attack, told to the history with the player
+            // named (the battle's own notices stay a player's).
+            SimEvent::UnderAttack { player, pos, unit } if self.spectator => self.watched_attack(*player, Vec3::from_array(pos.to_f32()), *unit, now, quietly),
+            SimEvent::UnderAttack { player, pos, unit } if *player == me => self.units_attacked(Vec3::from_array(pos.to_f32()), *unit, now, quietly),
+            // An ally attacked (at most once in ten seconds each): where, and F3 looks.
+            SimEvent::UnderAttack { player, pos, .. } if self.sim.allied(*player, me) => {
+                let at = Vec3::from_array(pos.to_f32());
+                self.push_alert(at, now);
+                if !quietly {
+                    self.attacked(at, now, Some(*player));
+                }
+                if attack_is_news(&mut self.last_ally_notice, at, now) {
+                    let who = self.player_label(*player);
+                    let key = self.keys.text_or("last_alert", "Backspace");
+                    self.tell(quietly, tf("{player} is under attack ({key} to look)", &[("player", &who), ("key", &key)]), 3.0, Tone::Note, Some(Link::Place(at)), Topic::Combat);
+                }
+            }
+            // Resources an ally sent us, or we sent.
+            SimEvent::Shared { from, to, metal, energy } if !self.spectator && (*to == me || *from == me) => {
+                let (m, en) = (metal.to_int(), energy.to_int());
+                let what = match (m > 0, en > 0) {
+                    (true, true) => tf("{metal} metal and {energy} energy", &[("metal", &m), ("energy", &en)]),
+                    (true, false) => tf("{n} metal", &[("n", &m)]),
+                    _ => tf("{n} energy", &[("n", &en)]),
+                };
+                let text = if *to == me {
+                    tf("{player} sent you {what}", &[("player", &self.player_label(*from)), ("what", &what)])
+                } else {
+                    tf("Sent {what} to {player}", &[("player", &self.player_label(*to)), ("what", &what)])
+                };
+                self.tell(quietly, text, 4.0, Tone::Note, None, Topic::Economy);
+            }
+            // An ally out of the battle (a computer ally says its goodbye).
+            SimEvent::PlayerDefeated { player } if *player != me && !self.spectator && self.sim.allied(*player, me) => {
+                let who = self.player_label(*player);
+                self.tell(quietly, tf("Your ally {player} has been defeated", &[("player", &who)]), 5.0, Tone::Note, None, Topic::Allies);
+                if !quietly && self.is_computer(*player) && self.playback.is_none() {
+                    let from = tf("{name} (allies)", &[("name", &who)]);
+                    self.post_chat(crate::chat::ChatLine::said(from, ta_ui::i18n::t("I'm out. It's up to you now.").to_string(), Some(*player)));
+                }
+            }
+            // An ally's signal (ours were shown as we gave them): on the map, in a word,
+            // and F3 looks at it.
+            SimEvent::Signal { player, kind, at } if self.sees_everything() || self.sim.allied(*player, me) => {
+                let at = Vec3::from_array(at.to_f32());
+                let at = Vec3::new(at.x, self.sim.world.height_at(Fx::from_f32(at.x), Fx::from_f32(at.z)).to_f32(), at.z);
+                let ours = !self.spectator && *player == me;
+                let who = if ours && !self.player_name.is_empty() { self.player_name.clone() } else { self.player_label(*player) };
+                if !quietly {
+                    self.pings.push(crate::signals::Ping { at, from: who.clone(), time: now, kind: *kind });
+                }
+                if !ours {
+                    self.push_alert(at, now);
+                    self.tell(quietly, crate::signals::notice(*kind, &who), 4.0, Tone::Note, Some(Link::Place(at)), Topic::Allies);
+                }
+            }
+            SimEvent::UnitsGiven { from, to, count } if !self.spectator && *to == me => {
+                let who = self.player_label(*from);
+                let text = if *count == 1 { tf("{player} gave you a unit", &[("player", &who)]) } else { tf("{player} gave you {n} units", &[("player", &who), ("n", count)]) };
+                self.tell(quietly, text, 5.0, Tone::Note, None, Topic::Allies);
+            }
+            SimEvent::UnitsGiven { from, to, count } if !self.spectator && *from == me => {
+                let who = self.player_label(*to);
+                let text = if *count == 1 { tf("Gave a unit to {player}", &[("player", &who)]) } else { tf("Gave {n} units to {player}", &[("player", &who), ("n", count)]) };
+                self.tell(quietly, text, 4.0, Tone::Note, None, Topic::Allies);
+            }
+            // Reinforcements for us or an ally: where they came in (Backspace looks).
+            SimEvent::WaveArrived { owner, units, pos } if !self.spectator && self.sim.allied(*owner, me) => {
+                let at = Vec3::from_array(pos.to_f32());
+                let key = self.keys.text_or("last_alert", "Backspace");
+                let words = if *units == 1 {
+                    tf("Reinforcements: a unit has arrived ({key} to look)", &[("key", &key)])
+                } else {
+                    tf("Reinforcements: {units} units have arrived ({key} to look)", &[("units", units), ("key", &key)])
+                };
+                self.tell(quietly, words, 5.0, Tone::Note, Some(Link::Place(at)), Topic::Combat);
+                if !quietly {
+                    self.attacked(at, now, Some(*owner));
+                }
+                self.push_alert(at, now);
+            }
+            // A scenario's wave: where it came from (Backspace looks).
+            SimEvent::WaveArrived { owner, units, pos } if !self.spectator && self.sim.is_enemy(*owner, me) => {
+                let n = self.sim.mission.as_ref().map_or(0, |m| m.waves_sent);
+                let at = Vec3::from_array(pos.to_f32());
+                let key = self.keys.text_or("last_alert", "Backspace");
+                self.tell(quietly, tf("Wave {n}: {units} enemy units incoming ({key} to look)", &[("n", &n), ("units", units), ("key", &key)]), 5.0, Tone::Note, Some(Link::Place(at)), Topic::Combat);
+                if !quietly {
+                    self.attacked(at, now, None);
+                }
+                self.push_alert(at, now);
+            }
+            SimEvent::Intercepted { pos, defender, attacker }
+                if nuclear::interception_known(&self.sim, self.viewer(), *defender, *attacker, *pos)
+                    || self.view_cheats.reveal == crate::chat::Reveal::Radar && !self.spectator =>
+            {
+                self.tell(quietly, ta_ui::i18n::t("Missile intercepted").to_string(), 4.0, Tone::Note, Some(Link::Place(Vec3::from_array(pos.to_f32()))), Topic::Combat);
+            }
+            SimEvent::WeaponFired { unit, weapon, target, .. } if self.sim.weapon_types.get(*weapon).nuclear_launch() => {
+                let owner = nuclear::launch_owner(&self.sim, *unit, *weapon)
+                    .or_else(|| self.sim.unit(*unit).map(|u| u.owner)).or_else(|| departed.get(unit).copied());
+                let known = owner.is_some_and(|owner| nuclear::destination_known(&self.sim, self.viewer(), owner));
+                let text = if known { ta_ui::i18n::t("Nuclear missile launched") } else { ta_ui::i18n::t("Nuclear launch detected!") };
+                let link = known.then(|| Link::Place(Vec3::from_array(target.to_f32())));
+                // (One whose target is unknown, an enemy's, is an alarm.)
+                let topic = if known { Topic::Combat } else { Topic::Alarm };
+                self.tell(quietly, text.to_string(), 6.0, Tone::Note, link, topic);
+            }
+            _ => {}
         }
     }
 
@@ -2304,17 +2373,25 @@ impl Game {
         if self.outcome == Some(Outcome::Victory) && !std::mem::replace(&mut self.victory_said, true) {
             self.ui_sounds.push("Victory Condition");
         }
+        self.tell_stores(now, false);
+    }
+
+    /// The player's metal or energy run dry, told every half minute while it is (`quietly`: see
+    /// [`Game::tell_event`]).
+    fn tell_stores(&mut self, now: f32, quietly: bool) {
         let Some(p) = self.sim.players.get(self.local_player as usize) else { return };
         let e = &p.economy;
         let dry = |stock: Fx, expense: Fx, income: Fx| stock < Fx::ONE && expense > income && expense > Fx::ZERO;
         for (k, (is_dry, event)) in [(dry(e.metal, e.metal_expense, e.metal_income), "NOMETAL"), (dry(e.energy, e.energy_expense, e.energy_income), "NOENERGY")].into_iter().enumerate() {
             if is_dry && now - self.dry_said[k] >= 30.0 {
                 self.dry_said[k] = now;
-                self.ui_sounds.push(event);
+                if !quietly {
+                    self.ui_sounds.push(event);
+                }
                 // The classic resource bar has no STALLING label: expose the same warning
                 // in text for both interfaces, even with sound muted or unavailable.
                 let text = if k == 0 { ta_ui::i18n::t("Metal depleted: construction slowed") } else { ta_ui::i18n::t("Energy depleted: construction slowed") };
-                post_on(&mut self.messages, &mut self.event_history, self.sim.tick, text.to_string(), 5.0, Tone::Note, None, Topic::Economy);
+                self.tell(quietly, text.to_string(), 5.0, Tone::Note, None, Topic::Economy);
             }
         }
     }
@@ -2379,6 +2456,23 @@ impl Game {
         }
         let ndc = c.xy() / c.w;
         Some(Vec2::new((ndc.x + 1.0) * 0.5 * camera.viewport.x, (1.0 - ndc.y) * 0.5 * camera.viewport.y))
+    }
+
+    /// The units a box dragged from `lo` to `hi` (window pixels) takes: one's own that stand in it,
+    /// finished and not carried; watching, any that may be picked.
+    pub(crate) fn boxed(&self, camera: &Camera, lo: Vec2, hi: Vec2) -> Vec<UnitId> {
+        let alpha = self.alpha();
+        self.sim
+            .units()
+            .filter(|u| (self.spectator || u.owner == self.local_player) && u.is_complete() && u.carried_by.is_none())
+            .filter(|u| {
+                let p = self.scene.unit_position(u.id, alpha).unwrap_or(Vec3::from_array(u.pos.to_f32()));
+                Self::screen_of(camera, p).is_some_and(|s| s.cmpge(lo).all() && s.cmple(hi).all())
+            })
+            // (A beaten player watching their team picks what the team sees.)
+            .filter(|u| !self.spectator || self.may_pick_watching(u))
+            .map(|u| u.id)
+            .collect()
     }
 
     /// Losing focus cancels unfinished pointer gestures, rather than treating the cleared
@@ -2506,10 +2600,9 @@ impl Game {
             pl.clears = if clearing { clearing_worth(sim, viewer, type_id, &sites) } else { None };
         }
 
+        // (With F1's page or another panel up, Escape was that panel's: `App`'s `close_top_panel`.)
         if input.pressed(KeyCode::Escape) {
-            if self.unit_info.is_some() {
-                self.unit_info = None;
-            } else if self.spawn_tool.is_some() {
+            if self.spawn_tool.is_some() {
                 self.spawn_tool = None;
             } else if self.placement.is_some() || self.command_mode.is_some() {
                 self.placement = None;
@@ -2825,19 +2918,7 @@ impl Game {
                     self.command_mode = None;
                 }
             } else if let Some((lo, hi)) = self.drag_rect.take() {
-                let alpha = self.alpha();
-                let picked: Vec<UnitId> = self
-                    .sim
-                    .units()
-                    .filter(|u| (self.spectator || u.owner == self.local_player) && u.is_complete() && u.carried_by.is_none())
-                    .filter(|u| {
-                        let p = self.scene.unit_position(u.id, alpha).unwrap_or(Vec3::from_array(u.pos.to_f32()));
-                        Self::screen_of(camera, p).is_some_and(|s| s.cmpge(lo).all() && s.cmple(hi).all())
-                    })
-                    // (A beaten player watching their team picks what the team sees.)
-                    .filter(|u| !self.spectator || self.may_pick_watching(u))
-                    .map(|u| u.id)
-                    .collect();
+                let picked = self.boxed(camera, lo, hi);
                 if !shift {
                     self.selection.clear();
                 }
@@ -3244,7 +3325,7 @@ impl Game {
         self.last_order = Some(now);
         let ground = |x: f32, z: f32| self.sim.world.height_at(Fx::from_f32(x), Fx::from_f32(z)).to_f32().max(self.sim.world.sea_level.to_f32());
         let (pos, unit) = match order {
-            Order::Move(p) | Order::Fight(p) | Order::Patrol(p) | Order::Unload(p) => {
+            Order::Move(p) | Order::Fight(p) | Order::Patrol(p) | Order::Unload(p) | Order::Teleport(p) => {
                 let p = p.to_f32();
                 (Vec3::new(p[0], ground(p[0], p[2]), p[2]), None)
             }
@@ -3461,8 +3542,13 @@ impl Game {
     /// (some each way: all one way, the first's other, as the on and off switch goes).
     pub fn toggle_formation(&mut self) {
         let Some(now) = self.selection_formation() else { return };
+        self.set_free_movement(!now.pressed());
+    }
+
+    /// Sets the selection to move free of formations, or (`free` off) in them.
+    pub fn set_free_movement(&mut self, free: bool) {
         self.ui_sounds.push("IMMEDIATEORDERS");
-        self.issue(Command::SetFormation { player: self.local_player, units: self.selection.clone(), free: !now.pressed() });
+        self.issue(Command::SetFormation { player: self.local_player, units: self.selection.clone(), free });
     }
 
     pub fn mode_available(&self, mode: CommandMode) -> bool {
@@ -3607,15 +3693,18 @@ impl Game {
     /// One of our units came under attack at `at`: the place is kept for the alert key and the
     /// minimap, and a notice goes up that looks there when it is clicked (the Commander's, red,
     /// selects it and looks; the rest of a long fight is not told again for a while).
-    pub fn units_attacked(&mut self, at: Vec3, unit: UnitId, now: f32) {
+    pub fn units_attacked(&mut self, at: Vec3, unit: UnitId, now: f32, quietly: bool) {
         self.push_alert(at, now);
-        self.attacked(at, now, None);
-        let key = self.keys.text_or("last_alert", "Backspace");
+        if !quietly {
+            self.attacked(at, now, None);
+        }
         let commander = self.sim.unit(unit).is_some_and(|u| self.sim.unit_type(u).def.is_commander);
         if commander {
-            post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("YOUR COMMANDER IS UNDER ATTACK ({key} to look)", &[("key", &key)]), 6.0, Tone::Trouble, Some(Link::Unit(unit)));
+            let key = self.keys.text_or("last_alert", "Backspace");
+            self.tell(quietly, ta_ui::i18n::tf("YOUR COMMANDER IS UNDER ATTACK ({key} to look)", &[("key", &key)]), 6.0, Tone::Trouble, Some(Link::Unit(unit)), Topic::Alarm);
         } else if attack_is_news(&mut self.last_attack_notice, at, now) {
-            post_to(&mut self.messages, &mut self.event_history, self.sim.tick, ta_ui::i18n::tf("Units under attack ({key} to look)", &[("key", &key)]), 3.0, Tone::Note, Some(Link::Place(at)));
+            let key = self.keys.text_or("last_alert", "Backspace");
+            self.tell(quietly, ta_ui::i18n::tf("Units under attack ({key} to look)", &[("key", &key)]), 3.0, Tone::Note, Some(Link::Place(at)), Topic::Combat);
         }
     }
 
@@ -3792,8 +3881,23 @@ impl Game {
     /// (a computer player of a persona other than Balanced: "Reborn AI (Hard, Rush)", as chosen:
     /// one drawn at random stays "Random"; with a bonus, after its difficulty: "Reborn AI (Hard
     /// +50%)"; a mod's by its own name: "TA42 AI") or
-    /// "Player 3".
+    /// "Player 3". In a battle between computer players, by its persona ("Marshal Hale":
+    /// [`Game::player_kind`] says what it is).
     pub fn player_label(&self, i: u8) -> String {
+        match self.personas.get(i as usize) {
+            Some(Some(name)) => name.to_string(),
+            _ => self.player_as_set_up(i),
+        }
+    }
+
+    /// What a player told by their persona is ("Reborn AI (Hard)"), for a second line under the
+    /// name; none for everybody else, whose name says it.
+    pub fn player_kind(&self, i: u8) -> Option<String> {
+        self.personas.get(i as usize).is_some_and(|name| name.is_some()).then(|| self.player_as_set_up(i))
+    }
+
+    /// [`Game::player_label`] as the battle was set up, whoever its personas are.
+    fn player_as_set_up(&self, i: u8) -> String {
         match self.setup.players.get(i as usize) {
             _ if !self.spectator && i == self.local_player => ta_ui::i18n::t("You").to_string(),
             Some(s) if !s.name.is_empty() => s.name.clone(),
@@ -3900,8 +4004,6 @@ impl Game {
         C::Normal
     }
 
-    /// Where the fighting is thickest: the middle of the busiest 512-pixel patch (with its
-    /// neighbours) of units shooting at something the viewer can see.
     /// A kill worth the cast's feed: a Commander, a costly unit (200 metal and up), a costly
     /// building (400 and up); not a feature. Kept for the feed to take up (the last 40); the note
     /// kept, if it was.
@@ -3969,7 +4071,7 @@ impl Game {
             self.ui_sounds.push("CREATESQUAD");
         }
         self.groups[g] = self.selection.clone();
-        self.message(ta_ui::i18n::tf("Group {g}: {n} units", &[("g", &g), ("n", &self.selection.len())]));
+        self.message(crate::chat::group_words(g, self.selection.len()));
     }
 
     /// Selects control group `g` (a digit): `add` adds it to the selection (Shift); a second
@@ -4144,12 +4246,21 @@ impl Game {
 
     /// Cloaks the selected units that can (or decloaks them if they all are).
     pub fn toggle_cloak(&mut self) {
-        let can: Vec<UnitId> = self.selection.iter().copied().filter(|&id| self.sim.unit(id).is_some_and(|u| self.sim.unit_type(u).def.cloak_cost > 0.0)).collect();
-        if can.is_empty() {
-            return;
+        let all_on = self.cloakable().iter().all(|&id| self.sim.unit(id).is_some_and(|u| u.cloak_on));
+        self.set_cloak(!all_on);
+    }
+
+    /// Cloaks the selected units that can, or (`on` off) shows them.
+    pub fn set_cloak(&mut self, on: bool) {
+        let can = self.cloakable();
+        if !can.is_empty() {
+            self.issue(Command::SetCloak { player: self.local_player, units: can, on });
         }
-        let all_on = can.iter().all(|&id| self.sim.unit(id).is_some_and(|u| u.cloak_on));
-        self.issue(Command::SetCloak { player: self.local_player, units: can, on: !all_on });
+    }
+
+    /// The selected units that can cloak.
+    fn cloakable(&self) -> Vec<UnitId> {
+        self.selection.iter().copied().filter(|&id| self.sim.unit(id).is_some_and(|u| self.sim.unit_type(u).def.cloak_cost > 0.0)).collect()
     }
 
     /// Stops every selected unit.
@@ -4937,14 +5048,6 @@ fn post(messages: &mut Vec<Notice>, history: &mut crate::battle_history::History
 /// [`post`] in a tone of its own.
 fn post_as(messages: &mut Vec<Notice>, history: &mut crate::battle_history::History, tick: u64, text: String, secs: f32, tone: Tone) {
     post_on(messages, history, tick, text, secs, tone, None, Topic::General);
-}
-
-/// [`post_as`] with somewhere to go when it is clicked: news of the fighting (an attack on our
-/// units or an ally's), an alarm in trouble's tone (the Commander's). Other news with a place
-/// goes up with [`post_on`], which says what it is about.
-fn post_to(messages: &mut Vec<Notice>, history: &mut crate::battle_history::History, tick: u64, text: String, secs: f32, tone: Tone, link: Option<Link>) {
-    let topic = if tone == Tone::Trouble { Topic::Alarm } else { Topic::Combat };
-    post_on(messages, history, tick, text, secs, tone, link, topic);
 }
 
 /// [`post_as`] about `topic` (the history keeps it, for the companion screen's filters), with
@@ -5908,8 +6011,8 @@ mod tests {
         let mut messages = Vec::new();
         let mut history = crate::battle_history::History::default();
         let (here, there) = (Link::Place(Vec3::new(10.0, 0.0, 20.0)), Link::Place(Vec3::new(900.0, 0.0, 40.0)));
-        post_to(&mut messages, &mut history, 0, "attack".into(), 3.0, Tone::Note, Some(here));
-        post_to(&mut messages, &mut history, 30, "attack".into(), 3.0, Tone::Note, Some(there));
+        post_on(&mut messages, &mut history, 0, "attack".into(), 3.0, Tone::Note, Some(here), Topic::Combat);
+        post_on(&mut messages, &mut history, 30, "attack".into(), 3.0, Tone::Note, Some(there), Topic::Combat);
         assert_eq!(messages.len(), 1, "one notice, not two");
         assert_eq!(messages[0].link, Some(there));
         post(&mut messages, &mut history, 60, "attack".into(), 3.0);

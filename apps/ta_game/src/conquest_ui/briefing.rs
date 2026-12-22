@@ -1,10 +1,10 @@
 //! A battle's briefing, between ATTACK (or DEFEND) and the battle: the battlefield with where we
 //! land and where the enemy holds (or our base and where the attackers come from), what wins it
 //! (and what loses it), the enemy's strength, what the system brings, the force going in and
-//! the supply it starts with. LAUNCH BATTLE (or Enter) starts it; Escape, a click outside or
+//! the supply it starts with. LAUNCH BATTLE (or Enter, nothing else having the focus) starts it; Escape, a click outside or
 //! BACK returns to the galaxy.
 
-use egui::{Key, Modifiers, RichText, Sense, pos2, vec2};
+use egui::{RichText, Sense, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
@@ -33,29 +33,31 @@ impl ConquestPage {
         let width = page_width(room.width(), 900.0);
         let setup = c.setup(i, &assets.maps);
         let ready = setup.is_some() && self.pending_deployment.is_none();
-        let page = Panel::new(&title).subtitle(&subtitle).width(width).max_height(room.height() - 40.0).exit(Exit::Close).accent(AMBER);
-        let response = panel::modal_with_footer(ctx, "conquest_briefing", page, true, 54.0, |ui| {
-            // The picture beside the orders where they fit, as tall as the room leaves (a short
-            // window shows a smaller picture rather than one to scroll past).
+        // (A short window leaves its height to the briefing: less round it, a lower button.)
+        let short = room.height() < 560.0;
+        let tall = if short { 46.0 } else { 54.0 };
+        let page = Panel::new(&title).subtitle(&subtitle).width(width).max_height(room.height() - if short { 16.0 } else { 40.0 }).exit(Exit::Close).accent(AMBER);
+        let response = panel::modal_with_footer(ctx, "conquest_briefing", page, true, tall, |ui| {
+            // The map beside the orders where they fit, no taller than its heading and its legend
+            // leave of the room: it stands whole however low the window is, the orders going by it.
             let wide = ui.available_width() >= 520.0;
-            let tall = (ui.available_height() - 64.0).max(180.0);
-            let picture_side = if wide { (ui.available_width() * 0.46).min(400.0).min(tall) } else { ui.available_width().min(tall) };
+            let body = ui.available_height();
+            let room = (body - 74.0).max(if wide { 110.0 } else { 180.0 });
+            let picture_side = if wide { (ui.available_width() * 0.47).min(420.0) } else { ui.available_width() };
             let battlefield = |ui: &mut egui::Ui| {
                 w::card_title(ui, "THE BATTLEFIELD");
                 match crate::map_preview::picture(ui.ctx(), assets, &s.map, picture_side) {
                     Some(picture) => {
-                        let tall = (picture_side - 10.0) / picture.aspect();
-                        let (frame, _) = ui.allocate_exact_size(vec2(picture_side, tall.min(picture_side) + 10.0), Sense::hover());
-                        let placed = crate::map_preview::show(ui.painter(), &picture, frame);
+                        let tall = crate::sand_table::height_for(picture_side, picture.aspect()).min(room);
+                        let (frame, _) = ui.allocate_exact_size(vec2(picture_side, tall), Sense::hover());
+                        let Some(placed) = crate::sand_table::show(ui, assets, "conquest_briefing", &s.map, frame) else { return };
+                        placed.hint(ui, "conquest_briefing_picture", "");
                         // Our landing zone and the enemy's bases, as the battle places them.
                         let (enemies, _) = c.enemies(i);
                         if let Some(m) = assets.maps.iter().find(|m| m.name == s.map) {
                             let enemies = enemies.min(m.start_positions.saturating_sub(1)).max(1);
                             let starts = m.info.schemas.first().map(|sc| sc.start_positions.clone()).unwrap_or_default();
-                            for (k, &(_, x, z)) in starts.iter().enumerate().take(1 + enemies) {
-                                let fill = if k == 0 { team_color(0) } else { team_color(1) };
-                                crate::map_preview::start_marker(ui.painter(), placed.marker_at(x, z, 12.0), fill, &format!("{}", k + 1));
-                            }
+                            placed.starts(ui.painter(), starts.iter().enumerate().take(1 + enemies).map(|(k, &(_, x, z))| ((x, z), team_color(if k == 0 { 0 } else { 1 }), k + 1)));
                         }
                     }
                     None => {
@@ -63,18 +65,8 @@ impl ConquestPage {
                         ui.painter().add(ta_ui::metal::well(frame, INSET));
                     }
                 }
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let legend = if defence { [(team_color(0), t("YOUR BASE")), (team_color(1), t("THE ATTACKERS"))] } else { [(team_color(0), t("YOUR LANDING ZONE")), (team_color(1), t("THE ENEMY'S BASES"))] };
-                    for (fill, label) in legend {
-                        let (dot, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 5.0, fill);
-                        ui.label(RichText::new(label).font(strong(10.5)).color(STEEL));
-                    }
-                    if let Some(m) = assets.maps.iter().find(|m| m.name == s.map) {
-                        w::tag(ui, &m.size, STEEL);
-                    }
-                });
+                let colours = if defence { [(team_color(0), t("YOUR BASE")), (team_color(1), t("THE ATTACKERS"))] } else { [(team_color(0), t("YOUR LANDING ZONE")), (team_color(1), t("THE ENEMY'S BASES"))] };
+                crate::map_preview::legend(ui, &colours, assets.maps.iter().find(|m| m.name == s.map).map(|m| m.size.as_str()));
             };
             let orders = |page: &mut ConquestPage, ui: &mut egui::Ui, portraits: &mut crate::encyclopaedia::Portraits| {
                 panel::section(ui, "OBJECTIVE");
@@ -122,7 +114,8 @@ impl ConquestPage {
                     ui.allocate_ui_with_layout(vec2(picture_side, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| battlefield(ui));
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
-                        orders(self, ui, portraits);
+                        let area = egui::ScrollArea::vertical().id_salt("conquest_orders").max_height(body).min_scrolled_height(body).auto_shrink([false, true]);
+                        ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| orders(self, ui, portraits));
                     });
                 });
             } else {
@@ -142,14 +135,15 @@ impl ConquestPage {
             ui.horizontal(|ui| {
                 let back = (ui.available_width() * 0.26).clamp(110.0, 140.0);
                 let launch_width = (ui.available_width() - back - ui.spacing().item_spacing.x).max(180.0);
-                if panel::hero_button(ui, "LAUNCH BATTLE", vec2(launch_width, 54.0), ready).clicked() {
+                if panel::hero_button(ui, "LAUNCH BATTLE", vec2(launch_width, tall), ready).clicked() {
                     launch = Some(true);
                 }
-                if ui.add(ActionButton::secondary("BACK").size(back, 54.0)).clicked() {
+                if ui.add(ActionButton::secondary("BACK").size(back, tall)).clicked() {
                     launch = Some(false);
                 }
             });
-            if ready && ui.input_mut(|inp| inp.consume_key(Modifiers::NONE, Key::Enter)) {
+            // (Not while BACK, the X or MANAGE VETERANS has the focus: Enter, a gamepad's A, is its click.)
+            if ready && panel::enter_goes_ahead(ui.ctx(), ui.layer_id()) {
                 launch = Some(true);
             }
             launch

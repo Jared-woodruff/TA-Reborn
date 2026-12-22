@@ -28,8 +28,8 @@ GLYPHS = [
     "stop", "move", "attack", "fight", "patrol", "guard", "capture", "repair", "load", "unload",
     "resurrect", "reclaim", "dgun", "hold_fire", "return_fire", "fire_at_will", "hold_position",
     "maneuver", "roam", "cloaked", "visible", "power", "self_destruct", "area_mex", "perspective",
-    "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "mixed",
-    "formation", "free_movement",
+    "build", "info", "back", "more", "cancel", "duty", "queue", "upgrade", "teleport", "mixed_fire",
+    "formation", "free_movement", "mixed_move", "mixed_formation", "switch_off", "switch_on",
 ]
 # Pixel sizes: hud_icons::SIZES.
 SIZES = [14, 16, 18, 20, 24, 28, 32, 40, 48, 64]
@@ -111,6 +111,17 @@ def octagon(r, cx=32, cy=32):
     return [(cx + r * math.cos(math.radians(22.5 + 45 * k)), cy + r * math.sin(math.radians(22.5 + 45 * k))) for k in range(8)]
 
 
+def shell(cx, top, w, h, hollow=False):
+    """A round standing on its base, its tip at `top`: the bullet, a groove, the case. Hollow: its
+    outline alone."""
+    l, r, foot, shoulder = cx - w / 2, cx + w / 2, top + h, top + h * 0.44
+    d = (f"M{l:.2f},{foot:.2f} L{l:.2f},{shoulder:.2f} C{l:.2f},{top + h * 0.2:.2f} {cx - w * 0.24:.2f},{top + h * 0.06:.2f} {cx:.2f},{top:.2f} "
+         f"C{cx + w * 0.24:.2f},{top + h * 0.06:.2f} {r:.2f},{top + h * 0.2:.2f} {r:.2f},{shoulder:.2f} L{r:.2f},{foot:.2f} Z")
+    if hollow:
+        return path(d, 4.5)
+    return masked(path(d, fill="white"), f'<rect x="{l - 1:.2f}" y="{top + h * 0.6:.2f}" width="{w + 2:.2f}" height="{max(3.2, h * 0.07):.2f}" fill="black"/>')
+
+
 def star(cx, cy, outer, inner, points):
     return [(cx + (outer if k % 2 == 0 else inner) * math.cos(math.radians(-90 + 180 * k / points)),
              cy + (outer if k % 2 == 0 else inner) * math.sin(math.radians(-90 + 180 * k / points))) for k in range(2 * points)]
@@ -168,13 +179,17 @@ def glyph(name):
         return path("M7,28 H57 L43,57 H21 Z", 6) + line(32, 3, 32, 22, 7) + head(32, 37, 0, 1, 14, 10)
     if name == "dgun":
         return poly(star(32, 32, 29, 12, 8))
+    # The fire orders are of rounds (a sight is ATTACK's): none, one for one, all there are.
     if name == "hold_fire":
-        body = crosshair(5.5)
-        return masked(body, line(10, 54, 54, 10, 15).replace('"white"', '"black"')) + line(13, 51, 51, 13, 7)
+        return masked(shell(32, 4, 22, 56), black(line(6, 56, 58, 8, 16))) + line(9, 53, 55, 11, 7.5)
     if name == "return_fire":
-        return crosshair() + ring(32, 32, 6, 4.5)
+        # One comes in, one goes back.
+        return line(16, 8, 16, 42, 7) + head(16, 60, 0, 1, 21, 12.5) + shell(45, 5, 20, 54)
     if name == "fire_at_will":
-        return crosshair() + circle(32, 32, 10)
+        return shell(11.5, 17, 15, 43) + shell(32, 4, 15, 43) + shell(52.5, 17, 15, 43)
+    if name == "mixed_fire":
+        # Some fire and some do not: a round, and the outline of one.
+        return shell(17, 6, 20, 52) + shell(47, 8, 16, 48, hollow=True)
     if name == "hold_position":
         # A pin in the ground.
         pin = "M32,58 C26,46 15,36 15,24 A17,17 0 1,1 49,24 C49,36 38,46 32,58 Z"
@@ -241,9 +256,19 @@ def glyph(name):
         # a whole one with its mark, and the way between them a dotted arc.
         trail = '<path d="M20,37 Q21,22 33,17" fill="none" stroke="white" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="0.5 8.5"/>'
         return ring(14, 49, 9.5, 5.5, dash="5 4.4") + ring(47, 17, 11.5, 6.5) + circle(47, 17, 4.5) + trail
-    if name == "mixed":
-        # Set some ways and others: a ring, half of it filled.
-        return ring(32, 32, 24, 6.5) + path("M32,8 A24,24 0 0,0 32,56 Z", 1, fill="white")
+    if name == "mixed_move":
+        # Some stay and some go: a pin, and an arrow off from it.
+        pin = "M18,56 C14,47 5,39 5,29 A13,13 0 1,1 31,29 C31,39 22,47 18,56 Z"
+        return masked(path(pin, fill="white"), black(circle(18, 29, 5.5))) + line(37, 34, 47, 34, 7) + head(61, 34, 1, 0, 15, 11.5)
+    if name == "switch_off":
+        # A switch's two places, marked as every machine's are.
+        return ring(32, 32, 18, 7.5)
+    if name == "switch_on":
+        return line(32, 11, 32, 53, 8.5)
+    if name == "mixed_formation":
+        # Some in rows and some each their own way: blocks on the left, circles on the right.
+        blocks = "".join(poly([(x, y), (x + 11, y), (x + 11, y + 11), (x, y + 11)]) for y in (8, 26, 44) for x in (5, 21))
+        return blocks + "".join(circle(x, y, 6.5) for x, y in ((44, 12), (57, 27), (45, 40), (57, 54)))
     if name == "formation":
         # Moving together: a block of units, two rows of three, under a chevron pointing the way.
         blocks = "".join(poly([(x, y), (x + 12, y), (x + 12, y + 12), (x, y + 12)]) for y in (32, 50) for x in (8, 26, 44))

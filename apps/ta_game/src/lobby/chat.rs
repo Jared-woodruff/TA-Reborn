@@ -161,12 +161,13 @@ impl Chat {
         }
     }
 
-    /// The lines, oldest first, in `lobby`'s colours: a person's name in their player colour
-    /// (a spectator's in steel), what happened in quiet italics.
+    /// The lines, oldest first, in `lobby`'s colours: a person's name in their player colour (lit
+    /// where it would not read on the dark well; a spectator's in steel), what happened in quiet
+    /// italics.
     pub fn show(&self, ui: &mut egui::Ui, lobby: &Lobby) {
         let colour_of = |name: &str| {
             lobby.slots.iter().find_map(|s| match &s.kind {
-                SlotKind::Human { name: n, .. } if n == name => Some(team_color(s.color)),
+                SlotKind::Human { name: n, .. } if n == name => Some(ta_ui::theme::legible(team_color(s.color), INSET, 4.5)),
                 _ => None,
             })
         };
@@ -192,7 +193,7 @@ impl Chat {
         }
     }
 
-    /// The line being typed and the hint under it; returns a line to send (Enter).
+    /// The line being typed; returns a line to send (Enter).
     pub fn input(&mut self, ui: &mut egui::Ui) -> Option<String> {
         let resp = ui.add(
             egui::TextEdit::singleline(&mut self.draft)
@@ -201,6 +202,7 @@ impl Chat {
                 .hint_text(RichText::new(t("Say something… (Enter sends)")).color(STEEL_DIM))
                 .margin(egui::Margin::symmetric(8, 6)),
         );
+        ta_ui::widgets::name_field(&resp, "Say something… (Enter sends)");
         if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             let text: String = self.draft.trim().chars().take(200).collect();
             self.draft.clear();

@@ -270,6 +270,11 @@ pub struct Lesson {
     steps: &'static [Step],
 }
 
+/// A lesson's title and about how long it takes (minutes).
+pub fn heading(lesson: usize) -> (&'static str, u8) {
+    LESSONS.get(lesson).map_or(("", 0), |l| (l.title, l.minutes))
+}
+
 /// Every lesson plays here: open desert with clear metal deposits and rocks to reclaim.
 pub const MAP: &str = "Painted Desert";
 
@@ -1340,6 +1345,8 @@ pub fn page(ctx: &egui::Context, done: &[u8]) -> PageAction {
         ui.add_space(6.0);
         // The first lesson not done yet is the one to play.
         let next = (0..LESSONS.len()).find(|i| !done.contains(&(*i as u8)));
+        // (Every card's button as wide as the longer of its words: German's NOCHMAL SPIELEN.)
+        let wide = ["START", "PLAY AGAIN"].map(|word| ActionButton::secondary(word).height(34.0).width_in(ui)).into_iter().fold(118.0, f32::max);
         let mut lessons = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing.y = CARD_GAP;
             for (i, lesson) in LESSONS.iter().enumerate() {
@@ -1354,21 +1361,34 @@ pub fn page(ctx: &egui::Context, done: &[u8]) -> PageAction {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             // (The words wrap short of the button.)
-                            let words = (ui.available_width() - 176.0).max(220.0);
+                            let words = (ui.available_width() - 58.0 - wide).max(220.0);
                             w::figures(ui, i + 1, 2, true, display(30.0), if complete { STEEL } else { AMBER });
                             ui.add_space(8.0);
                             ui.vertical(|ui| {
                                 ui.set_width(words);
+                                // How long it is stands at the end of its title's line, clear of the
+                                // words under it (on a line of its own where the title leaves no room).
+                                // (Its figures whole should it wrap: no "min" alone on a line.)
+                                let facts = w::keep_facts_whole(&tf("{n} steps · about {minutes} min", &[("n", &lesson.steps.len()), ("minutes", &lesson.minutes)]), "");
+                                let facts = RichText::new(facts).font(body(12.5)).color(if next == Some(i) { AMBER } else { STEEL_DIM });
+                                let mut said = false;
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(t(lesson.title)).font(strong(16.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
                                     if complete {
                                         w::tag(ui, "DONE", GREEN);
                                     }
+                                    let across = w::galley(ui, facts.clone()).size().x;
+                                    if ui.available_width() >= across + 12.0 {
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.label(facts.clone());
+                                        });
+                                        said = true;
+                                    }
                                 });
-                                let facts = tf("{summary} · {n} steps · about {minutes} min", &[("summary", &t(lesson.summary)), ("n", &lesson.steps.len()), ("minutes", &lesson.minutes)]);
-                                // (Its figures whole where it wraps: no "min" alone on a line.)
-                                let facts = w::keep_facts_whole(&facts, t(lesson.summary));
-                                ui.add(egui::Label::new(RichText::new(facts).font(body(13.0)).color(STEEL)).wrap());
+                                if !said {
+                                    ui.label(facts);
+                                }
+                                w::pretty_label(ui, RichText::new(t(lesson.summary)).font(body(13.0)).color(STEEL));
                                 // What it teaches.
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -1379,7 +1399,7 @@ pub fn page(ctx: &egui::Context, done: &[u8]) -> PageAction {
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let button = if next == Some(i) { ActionButton::primary("START") } else { ActionButton::secondary(if complete { "PLAY AGAIN" } else { "START" }) };
-                                if ui.add(button.size(118.0, 34.0)).clicked() {
+                                if ui.add(button.size(wide, 34.0)).clicked() {
                                     action = PageAction::Start(i);
                                 }
                             });

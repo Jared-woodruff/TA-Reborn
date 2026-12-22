@@ -95,8 +95,9 @@ const NOTICES_WAITING: usize = 4;
 
 /// What the first start found and set (see [`ta_config::hardware`]).
 pub(crate) struct FirstRun {
-    /// "NVIDIA GeForce RTX 3050 (8 GB) · 8 threads · 32 GB".
-    pub computer: String,
+    /// The computer: the card says it in a line, in the menus' language ("NVIDIA GeForce RTX
+    /// 3050 (8 GB) · 8 threads · 32 GB").
+    pub computer: ta_config::hardware::Hardware,
     pub level: ta_config::Preset,
     pub size: (u32, u32),
     /// The language the menus were set to, as Windows' own (its name).
@@ -261,8 +262,10 @@ pub enum Action {
     PlayWith(Vec<OsString>),
     /// Starts the game drawing with this graphics API, for that start alone (after a crash).
     PlayOn(crate::launch::GraphicsApi),
-    /// The Maps page on this map (by its name), chosen: the banner's map of the day.
+    /// The Maps page on this map (by its name), chosen: the banner's, of the last battle.
     ShowMap(String),
+    /// The Maps page on this map (by its name), QUICK BATTLE's options open: the map of the day.
+    QuickBattle(String),
     /// Asks whether to remove an installed mod (by id).
     Uninstall(String),
     /// Installs a mod from an archive or a folder the player brought.
@@ -390,7 +393,7 @@ pub struct LauncherApp {
     notices: std::collections::VecDeque<Notice>,
     /// `--show achievement-toast:<ids>`: a capture of the notices of achievements earned.
     toasts_in_capture: bool,
-    capture: Option<Capture>,
+    pub(crate) capture: Option<Capture>,
     /// `--scroll`: page offset applied while capturing a screenshot.
     pub(crate) capture_scroll: Option<f32>,
     /// `--show mod-report:<id>:<tab>`: the report's tab to open (`overview`, `findings`, `review`).
@@ -401,8 +404,8 @@ pub struct LauncherApp {
     /// launcher stays open it is asked again now and then ([`UpdateState::asks_again_in`]).
     pub(crate) update: UpdateState,
     update_asked: Instant,
-    /// The map the Maps page is to choose once it has read its maps (the banner's map of the day,
-    /// clicked: [`LauncherApp::show_map`]).
+    /// The map the Maps page is to choose once it has read its maps (the banner's, clicked:
+    /// [`LauncherApp::show_map`]).
     map_wanted: Option<String>,
     /// The new version on its way, whether its setup runs once it is ready (asked for), why it
     /// did not start, and its card put away until the next start.
@@ -517,9 +520,10 @@ pub struct LauncherApp {
     shown_page: Page,
     pub(crate) page_since: f64,
     page_from: f32,
-    /// The Play banner's map (when the player has no photo of their own), and the benchmark's
-    /// worlds before a first run.
+    /// The Play banner's map (when the player has no photo of their own), the map of the day as
+    /// the page offers a battle on it, and the benchmark's worlds before a first run.
     pub(crate) hero: crate::hero::Hero,
+    pub(crate) day: crate::hero::Day,
     pub(crate) worlds: crate::hero::Worlds,
     /// The idle animations' clock (seconds): it runs only while they may move, so they hold
     /// where they were rather than jumping back to a resting pose; and egui's time it last
@@ -590,7 +594,7 @@ impl LauncherApp {
             let hw = ta_config::hardware::Hardware::detect();
             config.set_up_for(&hw);
             log::info!("first start on {}: {} graphics", hw.summary(), config.graphics.preset.label());
-            FirstRun { computer: hw.summary(), level: config.graphics.preset, size: (config.graphics.width, config.graphics.height), language: None }
+            FirstRun { computer: hw, level: config.graphics.preset, size: (config.graphics.width, config.graphics.height), language: None }
         });
         let detection = detect::detect(config.game_dir.as_deref(), args.pretend_missing);
         match &detection.result {
@@ -618,13 +622,19 @@ impl LauncherApp {
             }
             first.language = languages.iter().find(|(c, _)| *c == code).map(|(_, name)| name.clone());
         }
+        // (An update cut off between its two steps is put right before the mods are looked at: the
+        // mod is there again, not "on, but not installed" until some page looks a second time.
+        // With nothing to put right it is a look at what the folders hold. A capture or a film
+        // leaves them as they are.)
+        let capture = args.screenshot.is_some() || args.film.is_some();
+        if !capture { recover_mods(&store.dir().join("mods"), config.mods.extra_dir.as_deref()); }
         // (Scanned in the menus' language: a mod's problems are told in it.)
         let mut mods = ModList::scan(mod_folders(&config, &store), &config.mods.enabled);
         // The mods that come with TA Reborn, on once for these settings (turned off since, they
         // stay off: `ta_config::Mods::adopt`; saved as any change of the settings is). Not in a
         // capture or a film: they show the settings as they are.
         let bundled = mods.bundled_ids();
-        if args.screenshot.is_none() && args.film.is_none() && config.mods.adopt(&bundled) {
+        if !capture && config.mods.adopt(&bundled) {
             log::info!("the mods that come with TA Reborn turned on: {bundled:?}");
             mods.refresh(&config.mods.enabled);
         }
@@ -632,7 +642,6 @@ impl LauncherApp {
         let mut mod_validation = crate::validation::ModValidation::new(store.dir().join("cache/mod-validation"));
         mod_validation.sync(detection.install().map(|i| i.root.clone()), mods.mods.iter().map(|m| m.info.clone()).collect(), false);
         // (Captures and tests stay off the network; a local file source is fine.)
-        let capture = args.screenshot.is_some() || args.film.is_some();
         let offline = capture || args.offline || std::env::var_os("TA_LAUNCHER_OFFLINE").is_some();
         // (A capture asks no one: it shows what the launcher would without a source.)
         let update = update_check(&config, capture || offline, false);
@@ -643,9 +652,8 @@ impl LauncherApp {
         if !capture {
             let cache = store.dir().join("cache");
             let mods_dir = store.dir().join("mods");
-            let extra = config.mods.extra_dir.clone();
             let sweep = std::thread::Builder::new().name("sweep".into())
-                .spawn(move || sweep_working_folders(&cache, &mods_dir, extra.as_deref(), Duration::from_secs(600)));
+                .spawn(move || sweep_working_folders(&cache, &mods_dir, Duration::from_secs(600)));
             if let Err(e) = sweep { log::warn!("could not sweep old working folders: {e}"); }
         }
         if !offline && let Some(entry) = args.get_mod.as_deref().and_then(crate::catalogue::get) {
@@ -741,6 +749,7 @@ impl LauncherApp {
             page_since: 0.0,
             page_from: 1.0,
             hero: Default::default(),
+            day: Default::default(),
             worlds: Default::default(),
             ambient: 0.0,
             ambient_frame: 0.0,
@@ -1103,13 +1112,13 @@ impl LauncherApp {
         self.instance = Some(instance);
     }
 
-    /// Films the launcher (`--film`): the mods' pictures are fetched from the start, so they are
-    /// in before the first frame.
     /// Paces the window's frames ([`MAX_FPS`]): its own, not a test's.
     pub fn pace_frames(&mut self) {
         self.paced = Some(Instant::now());
     }
 
+    /// Films the launcher (`--film`): the mods' pictures are fetched from the start, so they are
+    /// in before the first frame.
     pub fn film(&mut self, film: crate::film::Film) {
         self.media.start(self.store.dir().join("cache").join("moddb"), self.offline);
         self.film = Some(film);
@@ -1372,9 +1381,10 @@ impl LauncherApp {
     }
 
     pub(crate) fn apply(&mut self, action: Action, frame: &eframe::Frame) {
-        // A film launches, opens and asks for nothing.
+        // A film launches, opens and asks for nothing. (A map pressed on the Play page turns to
+        // the launcher's own Maps page.)
         if self.film.is_some() && !matches!(action, Action::Rescan | Action::RescanMods | Action::RescanSkins | Action::UseAutoDetect | Action::ClearExtraModsDir
-            | Action::EnableMod(_) | Action::DisableMod(_) | Action::HideMod(..) | Action::UnhideAllMods) {
+            | Action::EnableMod(_) | Action::DisableMod(_) | Action::HideMod(..) | Action::UnhideAllMods | Action::ShowMap(_) | Action::QuickBattle(_)) {
             return;
         }
         match action {
@@ -1455,6 +1465,7 @@ impl LauncherApp {
             }
             Action::PlayOn(api) => self.play_on(&[], Some(api)),
             Action::ShowMap(name) => self.show_map(&name),
+            Action::QuickBattle(name) => self.quick_battle_on(&name),
             Action::Uninstall(id) => {
                 // (Not a copy in TA Reborn's program folder: changing it needs an administrator.)
                 if !self.game_running() && !self.installer.busy() && !self.map_import_blocks_mod_changes() && !self.mods.in_game_folder(&id) {
@@ -2214,8 +2225,8 @@ impl LauncherApp {
         true
     }
 
-    /// The version of the mod `id` its last update replaced put back in its place (the version
-    /// left deleted on a thread of its own: a large mod takes a moment); said, with what it is now.
+    /// The version of the mod `id` its last update replaced put back in its place, the version left
+    /// to the Recycle Bin; said, with what it is now.
     pub(crate) fn roll_back(&mut self, id: &str) {
         if let Some(why) = self.removal_blocked_for(id) {
             self.notify(why, AMBER);
@@ -2223,15 +2234,21 @@ impl LauncherApp {
         }
         let Some(folder) = self.mods.folder_of(id).map(Path::to_path_buf) else { return };
         let name = self.mod_name(id);
+        let now = self.mods.get(id).map(|m| m.info.manifest.version.clone()).unwrap_or_default();
         // (Nothing of the launcher's may hold the mod's files open: on Windows they could not move.)
         self.maps.release();
         self.mod_validation.stop_active(Duration::from_secs(3));
         match ta_vfs::package::roll_back(&folder, id) {
-            Ok((_, gone)) => {
-                let _ = std::thread::Builder::new().name("rolled back".into()).spawn(move || { let _ = std::fs::remove_dir_all(gone); });
+            Ok((target, gone)) => {
+                // (Where it cannot go there it stays beside the mod, a second copy of it: the Mods
+                // page says so.)
+                let gone = name_version(&target, gone, &now);
+                match to_recycle_bin(&gone) {
+                    Ok(outcome) => log::info!("the {id} rolled back from, {}: {outcome:?}", gone.display()),
+                    Err(error) => log::warn!("the {id} rolled back from, {}: {error}", gone.display()),
+                }
                 self.refresh_mods();
-                let version = self.mods.get(id).map(|m| m.info.manifest.version.clone()).filter(|v| !v.trim().is_empty() && v != "unverified")
-                    .unwrap_or_else(|| ta_ui::i18n::t("Unknown").to_string());
+                let version = crate::pages::version_shown(self.mods.get(id).map_or("", |m| &m.info.manifest.version));
                 log::info!("{id} rolled back to {version}");
                 self.notify(ta_ui::i18n::tf("{name} is back to the version before its update: {version}", &[("name", &name), ("version", &version)]), GREEN);
             }
@@ -2242,8 +2259,8 @@ impl LauncherApp {
         }
     }
 
-    /// The mod `id` removed: its folder (or archive) to the Recycle Bin, and out of the load
-    /// order.
+    /// The mod `id` removed: its folder (or archive) to the Recycle Bin, the version kept from
+    /// before its last update with it, and out of the load order.
     fn uninstall(&mut self, id: &str) {
         use ta_ui::recycle::Outcome;
         if self.game_running() || self.installer.busy() || self.map_import_blocks_mod_changes() || self.mods.in_game_folder(id) { return; }
@@ -2254,7 +2271,7 @@ impl LauncherApp {
         // go. The map library's mounted archives, and a check reading them.)
         self.maps.release();
         self.mod_validation.stop_active(std::time::Duration::from_secs(3));
-        match ta_ui::recycle::recycle(&path) {
+        match to_recycle_bin(&path) {
             Ok(Outcome::Kept) => self.notify(ta_ui::i18n::tf("{name} is left where it is", &[("name", &name)]), AMBER),
             Ok(outcome) => {
                 log::info!("removed {name}: {} ({outcome:?})", path.display());
@@ -2264,7 +2281,8 @@ impl LauncherApp {
                 modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.mod_library.places);
                 self.mod_library.places.remove(id);
                 // (The version its last update replaced goes with it: nothing to roll back to.)
-                if let Some(folder) = &folder && let Err(error) = ta_vfs::package::forget_previous(folder, id) {
+                if let Some(folder) = &folder && let Some((previous, _)) = ta_vfs::package::previous_version(folder, id)
+                    && let Err(error) = to_recycle_bin(&previous).map(|_| ()).or_else(|_| ta_vfs::package::forget_previous(folder, id)) {
                     log::warn!("removing the version {id} had before its update: {error}");
                 }
                 self.refresh_mods();
@@ -2674,6 +2692,14 @@ impl LauncherApp {
         self.map_wanted = Some(name.to_string());
     }
 
+    /// The Maps page on the map named `name` (the map of the day), QUICK BATTLE's options open on
+    /// it once its maps are read: the opponents chosen, and off to it.
+    pub(crate) fn quick_battle_on(&mut self, name: &str) {
+        self.open_page(Page::Maps);
+        self.map_wanted = None;
+        self.maps.want_battle(name);
+    }
+
     /// The map asked for ([`Self::show_map`]) chosen, once the library has read its maps.
     fn choose_wanted_map(&mut self) {
         let Some(name) = &self.map_wanted else { return };
@@ -2759,18 +2785,23 @@ impl LauncherApp {
         }
     }
 
-    /// The Play banner's map: asked for while the Play page shows and the player has no photo
-    /// of their own (looked for first), and taken in once made.
+    /// The Play banner's map (asked for while the page shows and the player has no photo of their
+    /// own, looked for first), then the map of the day's own picture; taken in once made.
     fn banner_picture(&mut self, ctx: &egui::Context) {
-        if self.hero.poll(ctx) | self.worlds.poll(ctx) {
+        if self.hero.poll(ctx) | self.day.poll(ctx) | self.worlds.poll(ctx) {
             ctx.request_repaint();
         }
-        if self.page != Page::Play || self.battles.loading() || self.battles.backdrop.is_some() {
+        if self.page != Page::Play || self.battles.loading() {
             return;
         }
-        let newest = [&self.battles.save, &self.battles.replay].into_iter().flatten().max_by_key(|record| record.when).map(|record| record.title.clone());
+        let (cache, today) = (crate::library::cache_dir(&self.store.dir(), "banner"), crate::hero::today());
         let root = self.detection.install().map(|install| install.root.clone());
-        self.hero.want(root.as_deref(), newest.as_deref(), crate::library::cache_dir(&self.store.dir(), "banner"), crate::hero::today());
+        if self.battles.backdrop.is_none() {
+            let newest = [&self.battles.save, &self.battles.replay].into_iter().flatten().max_by_key(|record| record.when).map(|record| record.title.clone());
+            self.hero.want(root.as_deref(), newest.as_deref(), cache.clone(), today);
+        }
+        // (One after the other: the banner's is what the eye goes to.)
+        self.day.want(root.as_deref(), self.hero.shown.as_ref(), (!self.hero.loading()).then_some(cache), today);
     }
 
     /// Work under way whose progress moves on screen: a download, an install, an import, a
@@ -3396,25 +3427,53 @@ fn out_arrow(painter: &egui::Painter, centre: egui::Pos2, reach: f32, colour: Co
     painter.add(egui::Shape::line(vec![tip + vec2(-reach * 1.2, 0.0), tip, tip + vec2(0.0, reach * 1.2)], stroke));
 }
 
-/// Mod folders for the current settings.
+/// An install or an update stopped half way (closed by force, the power gone) put right, in the
+/// mods folder and the extra one (where a mod kept there is updated): before the mods are first
+/// looked at ([`ta_vfs::package::recover`]).
+fn recover_mods(mods_dir: &Path, extra: Option<&Path>) {
+    for done in ta_vfs::package::recover(mods_dir) { log::info!("mods folder: {done}"); }
+    if let Some(extra) = extra {
+        for done in ta_vfs::package::recover(extra) { log::info!("extra mods folder: {done}"); }
+    }
+}
+
+/// Something of a mod's (its folder or archive) to the Recycle Bin.
+fn to_recycle_bin(path: &Path) -> Result<ta_ui::recycle::Outcome, String> {
+    if !cfg!(test) { return ta_ui::recycle::recycle(path); }
+    // (Tests leave this computer's Recycle Bin alone.)
+    let gone = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+    gone.map(|()| ta_ui::recycle::Outcome::Deleted).map_err(|e| e.to_string())
+}
+
+/// The version of a mod rolled back from (`gone`, under the installer's hidden name:
+/// `ta_vfs::package::roll_back`) named as a mod's folder is, beside `target`, the mod's own, with
+/// its version: put back from the Recycle Bin it is a mod again, where one under the hidden name
+/// would not be seen, and be swept away at the next start. Where it is now.
+fn name_version(target: &Path, gone: PathBuf, version: &str) -> PathBuf {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let versioned = (!version.trim().is_empty() && version != "unverified").then(|| format!("{name} {}", version.trim()));
+    let free = versioned.into_iter().chain((2..100).map(|n| format!("{name} ({n})")))
+        .filter(|name| ta_vfs::package::safe_component(name)).map(|name| target.with_file_name(name)).find(|path| !path.exists());
+    match free {
+        Some(free) if std::fs::rename(&gone, &free).is_ok() => free,
+        _ => gone,
+    }
+}
+
 /// Working folders an earlier run left behind, untouched for `age` (closed mid-download, an
-/// update's setup long since run, a map import cut short: each can hold gigabytes), and an
-/// install stopped half way (closed by force, the power gone) put right, in the mods folder and
-/// the extra one (where a mod kept there is updated). Never this run's own.
-fn sweep_working_folders(cache: &Path, mods_dir: &Path, extra: Option<&Path>, age: Duration) {
+/// update's setup long since run, a map import cut short: each can hold gigabytes). Never this
+/// run's own.
+fn sweep_working_folders(cache: &Path, mods_dir: &Path, age: Duration) {
     crate::getmods::sweep_stale(&cache.join("updates"), "setup", age);
     crate::getmods::sweep_stale(&cache.join("moddb").join("catalogue"), "install", age);
     crate::getmods::sweep_stale(&cache.join("moddb").join("unpack"), "install", age);
     crate::getmods::sweep_stale(&cache.join("map-imports"), ".maps", age);
     crate::getmods::sweep_stale(&cache.join("faction-imports"), ".maps", age);
     crate::getmods::sweep_stale(&cache.join("drop-looks"), "look", age);
-    for done in ta_vfs::package::recover(mods_dir) { log::info!("mods folder: {done}"); }
-    if let Some(extra) = extra {
-        for done in ta_vfs::package::recover(extra) { log::info!("extra mods folder: {done}"); }
-    }
     crate::getmods::sweep_stale_imports(mods_dir, age);
 }
 
+/// Mod folders for the current settings.
 pub(crate) fn mod_folders(config: &Config, store: &ConfigStore) -> Vec<ModFolder> {
     let mut folders = modlist::mod_folders(launch::app_dir().as_deref(), &store.dir(), config.mods.extra_dir.as_deref());
     // (The launcher's tests see their own mods alone, not those that come with the game in the
@@ -3733,6 +3792,8 @@ impl eframe::App for LauncherApp {
             film.input(raw_input);
             return;
         }
+        // (INTERFACE SCALE let go of with the mouse still: the pointer is where it was in the window.)
+        ta_ui::zoom::keep_pointer(ctx, raw_input);
         // The Menu key reaches egui as no key at all: it is read here, and given as Shift+F10
         // (which opens a library's context menu on the card or row with the keys).
         if crate::library::menu::menu_key(&mut self.menu_key, raw_input.focused) {
@@ -3896,10 +3957,10 @@ impl eframe::App for LauncherApp {
             .filter(|entry| entry.bundled_image().is_some()).all(|entry| self.media.pictures.contains_key(entry.id))
             && (self.page != Page::Mods || self.mod_library.changes.idle() && self.mod_media.borrow().idle());
         if let Some(capture) = &mut self.capture {
-            capture.tick(&ctx, !self.battles.loading() && !self.hero.loading() && !self.worlds.loading() && !self.skins.busy() && self.mod_validation.selected.as_ref().is_none_or(|id| !matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Queued | crate::validation::ValidationStatus::Checking)) && (self.page != Page::Skins || self.skins.preview_ready()) && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile) && bundled_pictures_ready && self.supcom.capture_ready());
+            capture.tick(&ctx, !self.battles.loading() && !self.hero.loading() && !self.day.loading() && !self.worlds.loading() && !self.skins.busy() && self.mod_validation.selected.as_ref().is_none_or(|id| !matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Queued | crate::validation::ValidationStatus::Checking)) && (self.page != Page::Skins || self.skins.preview_ready()) && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile) && bundled_pictures_ready && self.supcom.capture_ready());
         }
         let pictures = crate::catalogue::MODS.iter().filter(|e| !e.image.is_empty() || e.bundled_image().is_some()).count();
-        let ready = self.sounds.ready() && self.media.pictures.len() >= pictures && !self.battles.loading() && !self.hero.loading() && !self.worlds.loading()
+        let ready = self.sounds.ready() && self.media.pictures.len() >= pictures && !self.battles.loading() && !self.hero.loading() && !self.day.loading() && !self.worlds.loading()
             && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile);
         if let Some(film) = &mut self.film {
             let sound = self.sounds.take_named(ui.ctx());
@@ -4061,11 +4122,64 @@ mod tests {
                 std::fs::create_dir_all(folder.join("payload")).unwrap();
                 std::fs::write(folder.join("payload").join("big.ufo"), b"HAPI").unwrap();
             }
-            sweep_working_folders(&dir.join("cache"), &dir.join("mods"), None, Duration::ZERO);
+            sweep_working_folders(&dir.join("cache"), &dir.join("mods"), Duration::ZERO);
             assert!(!left.exists(), "{kind}: another run's import workspace is removed");
             assert!(ours.exists(), "{kind}: an import under way in this run is left alone");
             assert!(unrelated.exists(), "{kind}: only the imports' own folders are touched");
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An update cut off between its two steps (the version installed moved aside, the new one not
+    /// yet in its place) is put right before the mods are looked at: the mod is on and there, in
+    /// the mods folder and in the player's own extra one, and nothing says it is not installed.
+    #[test]
+    fn a_mod_whose_update_was_cut_off_is_there_at_the_next_start() {
+        let dir = temp_dir("cut_off_update");
+        let extra = dir.join("extra");
+        for (folder, id) in [(dir.join("mods"), "demo"), (extra.clone(), "other")] {
+            let aside = folder.join(format!(".{id}.old"));
+            std::fs::create_dir_all(aside.join("units")).unwrap();
+            std::fs::write(aside.join("units").join("NEW.FBI"), b"[UNITINFO]{UnitName=NEW;}").unwrap();
+            std::fs::write(aside.join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\n")).unwrap();
+        }
+        let mut config = Config::default();
+        config.mods.enabled = vec!["demo".into(), "other".into()];
+        config.mods.extra_dir = Some(extra.clone());
+        std::fs::write(dir.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
+        let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        assert!(app.mods.get("demo").is_some() && app.mods.get("other").is_some(), "both are back at once");
+        assert!(!app.load_order_broken());
+        assert!(dir.join("mods").join("demo").join("units").join("NEW.FBI").is_file() && !dir.join("mods").join(".demo.old").exists());
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The version of a mod rolled back from goes to the Recycle Bin named as a mod's folder, with
+    /// its version: put back from there it is seen (a second copy of the mod, after the one in
+    /// use), where the installer's own hidden name would not be. A name taken, or a version no
+    /// folder can be named by, gives a number in its place.
+    #[test]
+    fn the_version_rolled_back_from_is_named_as_a_mods_folder() {
+        let dir = temp_dir("rolled_back_name");
+        let target = dir.join("Navy War");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("mod.toml"), "id = \"navy\"\nname = \"Navy War\"\nversion = \"1.0\"\n").unwrap();
+        let left = |version: &str| {
+            let gone = dir.join(".navy.old");
+            std::fs::create_dir_all(&gone).unwrap();
+            std::fs::write(gone.join("mod.toml"), format!("id = \"navy\"\nname = \"Navy War\"\nversion = \"{version}\"\n")).unwrap();
+            let named = name_version(&target, gone.clone(), version);
+            assert!(named.is_dir() && !gone.exists());
+            named.file_name().unwrap().to_string_lossy().into_owned()
+        };
+        assert_eq!(left("2.0"), "Navy War 2.0");
+        let (found, _) = ta_vfs::mods::scan(&dir);
+        assert_eq!(found.iter().map(|m| m.manifest.version.as_str()).collect::<Vec<_>>(), ["1.0", "2.0"], "the one in use first");
+        assert_eq!(left("2.0"), "Navy War (2)", "the name is taken");
+        assert_eq!(left("3/4"), "Navy War (3)", "no folder's name");
+        assert_eq!(left("unverified"), "Navy War (4)");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -4195,11 +4309,11 @@ mod tests {
         app.skins.shutdown();
         let load = |app: &mut LauncherApp| {
             let until = Instant::now() + Duration::from_secs(5);
-            while app.profiles.details.is_none() && Instant::now() < until {
+            while !app.profiles.record_read() && Instant::now() < until {
                 frame(&ctx, app, RawInput::default());
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert!(app.profiles.details.is_some(), "profile details must finish loading");
+            assert!(app.profiles.record_read(), "profile details must finish loading");
         };
         app.open_page(Page::Profile);
         load(&mut app);
@@ -6274,6 +6388,28 @@ name = \"{}\"
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A film shows what stays in the launcher: a map pressed on the Play page opens the Maps page.
+    /// What would open anything else it leaves out.
+    #[test]
+    fn a_film_turns_the_launchers_own_pages() {
+        let dir = temp_dir("film_pages");
+        let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        let script = dir.join("film.toml");
+        std::fs::write(&script, "fps = 10\nseconds = 1.0\npixels = [800,600]\npoints = [800.0,600.0]\npointer = [50.0,60.0]\n").unwrap();
+        app.film = Some(crate::film::Film::open(&script).unwrap());
+        let folder = dir.join("opened");
+        app.apply(Action::OpenFolder(folder.clone()), &eframe::Frame::_new_kittest());
+        assert!(!folder.exists());
+        for action in [Action::ShowMap("Moon Base".into()), Action::QuickBattle("Moon Base".into())] {
+            app.page = Page::Play;
+            app.apply(action, &eframe::Frame::_new_kittest());
+            assert_eq!(app.page, Page::Maps);
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The game started before the launcher ever was takes its version as seen (its first start
     /// set the game up): the launcher opened then tells of no update. (The settings of a player
     /// of an earlier version, which name none, still tell of this one.)
@@ -7118,6 +7254,74 @@ name = \"{}\"
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The map of the day pressed on the Play page: the Maps page with that map chosen once the
+    /// maps are read, whatever was chosen there before, and QUICK BATTLE's options open on it,
+    /// once; not on another map where it is not to be found, nor later, once the player has gone
+    /// on to another page.
+    #[test]
+    fn a_quick_battle_on_the_map_of_the_day_opens_with_it_chosen() {
+        let dir = temp_dir("quick_battle_of_the_day");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.maps.query = "coast".into();
+        app.apply(Action::QuickBattle("Moon Base".into()), &eframe::Frame::_new_kittest());
+        assert_eq!(app.page, Page::Maps);
+        app.maps.choose_wanted(&app.config.maps);
+        assert!(!app.maps.take_quick_battle(), "not before its map is there");
+        app.maps.catalogue = crate::maps::tests::sample_catalogue(&dir);
+        app.maps.loaded_for = Some(String::new());
+        app.maps.needs_scan = false;
+        let key = |app: &LauncherApp, title: &str| app.maps.catalogue.entries.iter().find(|entry| entry.title == title).map(|entry| entry.key.clone()).expect("the map");
+        app.maps.selected = key(&app, "Coast");
+        app.maps.choose_wanted(&app.config.maps);
+        assert_eq!(app.maps.selected, key(&app, "Moon Base"));
+        assert!(app.maps.take_quick_battle() && !app.maps.take_quick_battle(), "open on it, once");
+        // (A map that is not there: no battle on the one that is chosen in its place.)
+        app.apply(Action::QuickBattle("Nowhere".into()), &eframe::Frame::_new_kittest());
+        app.maps.choose_wanted(&app.config.maps);
+        assert!(!app.maps.take_quick_battle());
+        // (Off to another page before it was: nothing opens on the way back.)
+        app.apply(Action::QuickBattle("Moon Base".into()), &eframe::Frame::_new_kittest());
+        app.page = Page::Play;
+        app.maps_tick(&ctx);
+        assert!(!app.maps.open_quick_battle);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The first screen of the launcher in its window as it comes: every way into the game in
+    /// sight, both rows of them whole, right after an update too, with what is new told.
+    #[test]
+    fn every_way_into_the_game_is_on_the_first_screen() {
+        let dir = temp_dir("first_screen");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        app.config.gameplay.reduced_motion = true;
+        // (The very first start has a card of its own there, and nothing it was updated from.)
+        app.first_run = None;
+        ctx.enable_accesskit();
+        let summary = "Far more can be given a key of your own, turning and moving the view among them, and buildings can be planned over trees, rocks and wrecks, which the constructor reclaims first. On a Mac, two fingers on the trackpad pan and pinch.";
+        for news in [true, false] {
+            app.news = news.then(|| crate::news::Release { version: "9.9.9".into(), date: String::new(), summary: summary.into() });
+            app.page = Page::Play;
+            let mut output = frame(&ctx, &mut app, RawInput::default());
+            for _ in 0..4 {
+                output = frame(&ctx, &mut app, RawInput::default());
+            }
+            let nodes = output.platform_output.accesskit_update.expect("a tree").nodes;
+            let place = |name: &str| nodes.iter().find(|(_, node)| node.role() == egui::accesskit::Role::Button && node.label() == Some(name)).and_then(|(_, node)| node.bounds()).unwrap_or_else(|| panic!("{name}"));
+            for name in ["PLAY", "SKIRMISH", "CAMPAIGN", "SCENARIOS", "CONQUEST", "MULTIPLAYER", "TUTORIAL"] {
+                let bounds = place(name);
+                // (Over the footer, 44 points of the window's 720, and the page's fade above it.)
+                assert!(bounds.y0 >= 84.0 && bounds.y1 <= 720.0 - 44.0 - 20.0, "{name} with news={news}: {bounds:?}");
+            }
+            assert_eq!(nodes.iter().any(|(_, node)| node.label() == Some("WHAT'S NEW")), news);
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The first start's card: SETTINGS opens the Settings page at Graphics, which it is about.
     #[test]
     fn the_first_starts_settings_open_on_graphics() {
@@ -7126,7 +7330,8 @@ name = \"{}\"
         app.skins.shutdown();
         use_fake_game(&mut app, &dir);
         ctx.enable_accesskit();
-        app.first_run = Some(FirstRun { computer: "Test GPU".into(), level: ta_config::Preset::High, size: (1920, 1080), language: None });
+        let computer = ta_config::hardware::Hardware { gpu: "Test GPU".into(), threads: 8, ..Default::default() };
+        app.first_run = Some(FirstRun { computer, level: ta_config::Preset::High, size: (1920, 1080), language: None });
         app.settings_view.open(ta_ui::settings::Category::Sound);
         let (_, output) = play_page_words(&ctx, &mut app);
         // (The card's, in the page: not the rail's SETTINGS.)

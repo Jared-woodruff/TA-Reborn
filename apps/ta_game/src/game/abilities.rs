@@ -38,10 +38,15 @@ impl Game {
     /// Switches the selection's weapon toggles: on, or off where every one is on (some on and some
     /// off: all on).
     pub fn toggle_selection_weapons(&mut self) {
-        let units = self.toggles();
         let Some(state) = self.weapon_toggle() else { return };
+        self.switch_selection_weapons(!state.on);
+    }
+
+    /// Switches the selection's weapon toggles on, or off.
+    pub fn switch_selection_weapons(&mut self, on: bool) {
+        let units = self.toggles();
         self.ui_sounds.push("IMMEDIATEORDERS");
-        self.issue(Command::SetToggle { player: self.local_player, units, on: !state.on });
+        self.issue(Command::SetToggle { player: self.local_player, units, on });
     }
 
     /// The weapon toggle's words for its button's tooltip: what it switches to, and its key.

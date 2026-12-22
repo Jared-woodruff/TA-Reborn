@@ -96,6 +96,16 @@ left; the missions and achievements it alone gave, from what `MatchEntry::gave` 
 checkpoints) and refuses further awards, from any copy of its saves; the history leaves it out.
 Nothing in the deterministic simulation depends on profile IDs, wall-clock dates or rank.
 
+The game writes a battle's checkpoints (every thirty seconds, and as something is earned) on a
+worker, one at a time (`apps/ta_game/src/app/career.rs`): reading, checking, writing and flushing
+the ledger of four hundred battles takes a fifth of a second, which the battle stood still for.
+What came of one is taken in at the frame it is back, the career as it was written with it
+(`Award::career`: the file is not read again for it). Only leaving the battle and closing the game
+wait for the one in hand and for the last, and the result's debrief for its record. Each names its
+battle and profile, so none counts for another's. A store keeps the ledger it wrote last beside the
+file's text (`profiles::Kept`): the next checkpoint makes it out of the file again only where
+someone else has written there since.
+
 XP rewards completed units/buildings, kills, captures, produced resources, play time,
 completed matches and wins. Cumulative score division preserves progress between
 checkpoints. Rank thresholds are `250 * (level - 1) * level`, with levels 1 through 100,
@@ -1948,6 +1958,16 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   its first rows.
   The classic camera renders exactly as before, and like TA's never scrolls past the map
   (the part of the screen the interface leaves free stays on it, `clamp_classic_view`).
+* **Sand tables** (`sand_table.rs`, `sand_table.wgsl`; the menus' large pictures of maps, drawn
+  into pictures of their own, nothing of the battle's frame): a map as a slab of its own ground on
+  a turning plate under a lamp. `Ground::read` reads it off the window's thread, a tenth of a
+  second: its relief at up to 257 vertices a side, lifted until TA's low hills read (`LIFT`, never
+  steeper than `STEEPEST`), its art, its sea or lava at its level and cut with it at the edges, its
+  trees and rocks (a forest's thinned evenly to 6,000). `SandTable::lay` puts it on the card and
+  `draw` draws it at the size it is shown at, with 4× multisampling. The shader and `Sight::at`
+  share one matrix, so what a page puts on the map stands where the ground is drawn. Until the
+  ground is read the map's flat picture lies there as a card, out of which the relief rises
+  (`Pose::rise`). `tall_for` says how tall a picture a map of a shape needs for its width.
 
 ## Skirmish AI (`ta_ai`)
 
@@ -2638,7 +2658,8 @@ the keys' legends laid out as the model's `anchor.keys` says, a battle planned i
 print of Coast To Coast (`ta_render::map_preview` of the install's map, its starts ringed and
 crossed), the computer's case badge with TA Reborn's emblem), and paces it: dark, the camera
 coming in to the seat from a step back as the tube warms up from a line and degausses
-(`ARRIVE`), the movies (the last, the main intro, watched from closer:
+(`ARRIVE`), the movies, on the interface's clock, so that a capture films them at their pace
+(`MoviePlayer::update`; the last, the main intro, watched from closer:
 `IntroRoom::focus_on_tube`), the lean-in until the glass fills the view; the mouse pulls the
 view a little. It drives the room's lamps (`RoomFrame::glows`: the
 computer's, the drive's as the movie streams, the modem's data, the displays), the moon behind
@@ -2800,10 +2821,13 @@ dashed, and what it would take under its figures; none far out), the time left o
 stall or a builder joining shows; our own and our allies' only, not far out nor in photo mode),
 the selection's routes (for a moment after an order, `Game::last_order`,
 and while Shift is held), what sensors reach (`hud/ranges.rs`: for the selected buildings and units that
-only sense, the building being placed and a unit the pointer rests on: a radar's disc shading up to its rim
-with a beam sweeping round, a sonar's with pings, a jammer's dashed rim, the unit's own sight thin and
-dashed beside them, each captioned, out of the view's reach beside the unit; the colours are the sight
-overlay's, and the minimap shows the same discs, a radar's whole coverage at a glance; a unit switched
+only sense, the building being placed and a unit the pointer rests on: a clean rim, its colour gathered in a
+band inside it and only a breath of it over the ground within; a beam sweeping round a radar's, pings from a
+sonar's, a jammer's rim dashed, the unit's own sight thin and
+dashed beside them, a weapon's reach in red, each captioned (WEAPON 300) once a type, out of the view's reach
+beside the unit; the colours are the sight
+overlay's, which outlines what radar and sonar cover together,
+and the minimap shows the same discs, a radar's whole coverage at a glance; a unit switched
 off dims them and says OFF; `--demo radar`, `TA_RADAR_UNIT`, `TA_RADAR_OFF`; the player's RANGES,
 `gameplay.range_overlays`, Alt+O, shows them all, the radar, sonar and jammers' alone or none; a
 unit in play shows its own sensors and weapons, as its enhancements have them (`Ranged::unit`,
@@ -2849,6 +2873,28 @@ where the units go (`hud/domain.rs`, below).
   Starting the game it leaves `logs\game-started`, taken away once it sees the game end: still
   there at its next start (it closed as the game started, "When the game starts: Close"), a crash
   report written since is told then.
+* **Maps on the menus' pages** (`sand_table.rs`, `map_preview.rs`): SKIRMISH, SCENARIOS, the
+  campaign, the lobby, the briefings and Conquest show a map as a sand table (`ta_render`'s)
+  wherever its picture is large enough. `sand_table::show` lays it out in the page's frame
+  (`height_for`: as tall as the map asks) and gives back a `Placed`, by which the page puts its
+  markers on the ground (`starts`, `mark_mission`, `legend`), as it does on a flat picture
+  (`map_preview::show`, for small ones, and where no card draws tables). It sways slowly, turns and
+  tips as it is dragged, and holds still under the pointer, under a dialog and with reduced motion.
+  `sand_table::window` shows a part of the ground close to, filling a card: the title screen's way
+  back into a battle, PAUSED. The app calls `sand_table::draw` between laying the interface out and
+  drawing it, so the picture is of the frame it is shown in; nothing is kept a second after a page
+  last showed one. A list walked through with the arrow keys lays each map's picture down and stands
+  up the one it stops at (`SETTLE`). `TA_SAND_TABLE_OFF=1` shows the flat pictures,
+  `TA_SAND_TABLE=<file.wgsl>` reads another shader (no rebuild); `TA_TABLE_OUT=<dir> cargo test
+  --release -p ta_render --lib installed_maps_on_the_table -- --ignored` pictures the installed maps
+  on it.
+* **The menus' scale** (`menu::menus_scale`, `State::menus_zoom`): the title menu and its pages are
+  composed for a window 1,080 points tall and drawn larger in a taller one, at most twice (1.33
+  times at 1440p, twice at 2160p, Windows at 100%), or at the player's INTERFACE SCALE where that is
+  larger; a battle's result, which takes the screen as they do, with them. The options keep the
+  player's own scale (it shows there what it does) and a battle's dialogs the battle's. A changed
+  scale is laid out twice (`ta_ui::zoom::settle`), and a page going out keeps the size it had.
+  `PageFit` (`page_fit.rs`) gives a page the height its panel leaves.
 * **The title menu's film** (`backdrop.rs`; Settings · Interface · MENU BACKDROP, FILM or
   BATTLE): behind the title menu a film of short scenes, each staged live on one of TA Reborn's
   worlds, a world a visit to the menu (`Plan::choose`, `worlds_in_turn`: the one after the
@@ -3053,10 +3099,42 @@ where the units go (`hud/domain.rs`, below).
   as the backdrop darkens (`entrance` restarts whenever something was not drawn the frame
   before). The title menu's entries build up one after another (`stagger`). Escape goes
   back from pages with a BACK button, unless it only left a text field (egui drops the
-  focus first, so the panel remembers whether the last frame was typing) or closed a
-  drop-down; it closes the options and the controls reference, and the pause menu
-  ignores it while one of those is open. The arrow keys focus the title's first entry when
-  nothing has the keyboard, move between entries, and Enter picks one.
+  focus first, so the panel remembers whether the last frame was typing; with a button focused
+  it goes back at the first press) or closed a drop-down; it closes the options and the controls
+  reference, and the pause menu ignores it while one of those is open. A page under a dialog
+  hears nothing of it. The jukebox, a unit's page (F1), CHEATS and SHARE are no dialogs, so they
+  have it from one place before the screens' own keys (`State::close_top_panel`): Escape, a
+  gamepad's B or Start puts away the one on top, and nothing else that frame. The arrow keys
+  focus the title's first entry when nothing has the keyboard, move between entries, and Enter
+  picks one. A page with one way on (a briefing's BEGIN MISSION, Conquest's LAUNCH BATTLE) goes
+  ahead on Enter while nothing has the focus (`enter_goes_ahead`: a button that has it is what
+  Enter clicks).
+* **The keyboard's focus** (`ta_ui::pad`): it stays with the player. Out of a dialog or a drop-down
+  it comes back to what opened it, and a page come back to has it where it was left
+  (`keep_focus`, an egui plugin `theme::install_compact` turns on, so the game's alone). With a
+  gamepad in hand a page or dialog (`page_on`; `list_on` for lists that take turns in one place,
+  the title's menus) opens with it on its main button (`main_control`: hero and primary buttons
+  are one by themselves; the title's first entry, the unit chosen, Conquest's battle to fight and
+  their like say so), one with none on its first control, and A does that at once
+  (`opened_on_main`), not a click where the pad's pointer rests. Up and down go to what is higher
+  or lower on the page however far to the side it lies (egui looks no more than 45 degrees off the
+  way), go in among a list's controls rather than to the list as a whole, and scroll a text that has
+  the focus to its end before they leave it (`scroll.rs`).
+  Whatever can have the focus shows it (`widgets::focus_ring`, drawn within the view), and is
+  brought into view whole (`reveal_focus`, `scroll::show`).
+  `TA_UI_WALK=<file.jsonl>` writes down, each time that changes, what has it and what the screen's
+  controls are called (`ui_walk.rs`), to walk a page with `TA_UI_KEYS` or `TA_UI_PAD` and look for
+  what cannot be reached, or has no name.
+* **Settings that move their own page** (`ta_ui::settings::when_let_go`): INTERFACE SCALE and the
+  window's size are taken as their control is let go (the mouse's button, an arrow key, Enter on a
+  typed number), the page standing still under the pointer until then: taken as they moved, the
+  slider slid and grew under the pointer, which was then read against the new rail, and the scale
+  ran away. The control keeps its focus and stays in sight as the page turns narrow or wide.
+  `ta_ui::zoom::keep_pointer`, on both programs' raw input, moves the pointer's place into the new
+  scale's points, which egui-winit keeps in the old ones until the mouse next moves; the first
+  frame of a new scale is laid out twice (`zoom::settle`, installed with the theme), since what is
+  up is placed by the sizes it had the frame before, and a rail's mark is at its page at once where
+  its rows are laid out anew (`widgets::nav_marker`): it glides between pages only.
 * **Interface sounds** (`ta_ui::sound`): widgets ask for a sound when used (one a frame,
   the last asked for wins: a title entry's own over the button's); the game plays TA's
   sound for the event in `gamedata/allsound.tdf` (`ta_audio::UiSounds`): BIGBUTTON for
@@ -3172,7 +3250,9 @@ where the units go (`hud/domain.rs`, below).
   bound to). The F1 reference lists the layout (`gamepad::LAYOUT`).
   On the menus and over a battle's dialogs the d-pad, A, B and Start work the interface as
   keys (`ta_ui::pad`, shared with the launcher): arrows move the keyboard focus (Tab first,
-  nothing having it), A is Enter on what has it, B and Start are Escape. On a text field,
+  nothing having it), A is Enter on what has it, B and Start are Escape. The left stick is as
+  good as the d-pad there, and either held goes on (`pad::Held`, at the launcher's pace; what
+  was held as the page opened, the stick that panned the camera, waits to be let go). On a text field,
   which keeps the arrows for its cursor (`Context::text_edit_focused`), the d-pad goes on
   with Tab and Shift+Tab. egui leaves a control the keys move to where it is, out of sight in
   a list that scrolls: `pad::FocusFollow` sees the focus go (egui hands it over a frame after
@@ -3325,8 +3405,11 @@ where the units go (`hud/domain.rs`, below).
   resources and units with an ally; the backtick steps through when health bars show; Space
   or TA's Pause key pauses; Ctrl+Shift+S quick-saves. TA's function keys: F1 tells about the
   selected unit or the one under the pointer (`Game::unit_info`, drawn by `hud/info.rs`: cost,
-  build time by its usual builder, health, movement, sensors, weapons, economy, abilities;
-  with nothing to tell about, the controls reference), F2 opens the menu, F3 looks at the
+  build time by its usual builder, health, movement, sensors, weapons, economy, abilities; as tall as
+  it needs, in two columns where one would not fit between the top bar and the deck;
+  with nothing to tell about, the controls reference, `controls.rs`: a sheet of the keys as they are
+  bound and the mouse, its sections side by side in up to four columns, each with a tab), F2 opens the
+  menu, F3 looks at the
   last attack (Backspace too); the map overlays are on Alt+F2 (movement), Alt+F3 (heights),
   F4 (metal) and Alt+L (sight). N looks at the next of our units off the screen, in turn (of
   the selection, if any); Delete clears the messages and the chat (TA's F12, which here takes
@@ -3378,18 +3461,27 @@ where the units go (`hud/domain.rs`, below).
   (`mend_edges`: faces map their texture edge to edge, so it showed as a line). The modern HUD's order and state buttons carry die-stamped icons (`hud_icons.rs`,
   original art drawn by `tools/hud/icons.py` into `apps/ta_game/hud/icons.png`: one row of the
   atlas per pixel size, since egui's wgpu renderer has no mipmaps, the row nearest the size on
-  screen drawn on whole pixels) on gunmetal, the order keys on keycaps under them, in full rows
-  (`orders::rows`: one row for each kind of order); the command deck's plates and the top bar
+  screen drawn on whole pixels) on gunmetal, the order keys on keycaps under them, each order at a
+  place of its own (`orders::places`); the command deck's plates and the top bar
   are tiled with the side's own
   panel metal, the tiles TA fills wide screens with (`hud_skin.rs`: `bitmaps/<side>guisidetile.pcx`,
   `<side>guitoptile.pcx`, cut from their sheets by the backdrop colour; a plate when a
   mod's side has none), with bevelled edges; the minimap and unit pictures sit in
   steel bezels.
-  * **The top bar** (`Hud::top_bar`, `hud/economy.rs`) holds the economy: for metal and for
-    energy a gauge of what is stored with the amount in it, what comes in (green) and what is
-    spent (red when it is more), the warnings (STALLING, FULL, EMPTY IN n S) and, where the bar is
-    wide (`economy::Tier::Wide`), a sparkline of the last three minutes; narrower bars give up the
-    sparklines, then the wind, then the clock, in that order (`Tier`). A click on either opens the
+  * **The top bar** (`Hud::top_bar`, `hud/top_bar.rs`, `hud/economy.rs`) holds the economy: for metal and for
+    energy a gauge of what is stored with the amount and the store's size in it, what comes in (green) and
+    what is spent (red when it is more), the figures counting rather than jumping (`hud::chase`; a rate that
+    only trembles from tick to tick stands still, `economy::settled`), the
+    warnings (STALLING, FULL, EMPTY IN n S) in the gauge and, where the bar is
+    wide (`top_bar::Tier::Wide`), a sparkline of the last three minutes; then the units, the clock, the wind
+    and how many builders and factories stand idle; at the right end MENU, MAP (the overlays), SHARE with
+    allies, the pace and the connection. Each part at the left keeps a place as wide as it can come to be
+    (`Says::most`: the widest figures, every warning in the language in use), so that nothing moves as
+    figures change, and the bar shows as much as those places leave room for beside the right end
+    (`top_bar::fit`, a test of every width, language and unit limit): narrower bars give up the
+    sparklines, then the wind, the side, the clock and the stores' names, in that order (`Tier`; a tip
+    tells the clock and the wind then, `Says::left_out`); before those go, the right end says less (`Ends::width`, `short`: MAP without its overlay's name, the pace
+    as a figure). A click on either store opens the
     economy's panel under the bar (`Hud::economy_panel`): the charts (`EconomyTrend`: a sample each
     game second, the mean of that second's frames, three minutes kept, sampled in `Hud::draw`),
     the battle's tally and what is under construction; a click elsewhere closes it.
@@ -3398,33 +3490,55 @@ where the units go (`hud/domain.rs`, below).
     map's); what hangs at the right edge (the ally strip, the share and cheat panels, the cast's
     kill feed, the achievements' notices, the idle alerts' arrows) keeps below it
     (`Clearance::right_top`, `Hud::notices_room`).
-  * **The command deck** (`hud/deck.rs`) stands along the foot of the screen in up to three
-    plates, a quarter of the screen high (150 to 180 points), laid out by `deck_layout`: the
-    forces at the left (`Hud::forces_plate`: the player's units by `Group`, a row each in one or
-    two columns, the group the selection is lit; a click selects it, a double-click looks at it);
-    the selection in the middle (only with a selection; at most 620 points, centred where it can
-    be): its card (what it is doing, `activity`, read from its build
-    job and first order; its health beside its picture; its rank), beside the kinds of a mixed
-    selection and the switches that narrow it, its queue, or for one kind with nothing queued
-    its figures at a glance (`info::summary_figures`, in the information page's table, F1 a
-    click away), under DETAILS first what the selection makes and uses of metal and energy a second
-    now, all of it together (`Sim::unit_flows` summed, as TA's unit bar gives the first unit's; with
-    a queue shown, DETAILS has these alone); at the right, for a selection of ours, the command plate: ORDERS in rows by
-    kind (`orders::available`: moving and fighting, work, the special ones, each with its key;
-    UPGRADE among the work where the selection has a unit that upgrades in place, its tip the
-    unit it becomes, its price and time: `orders::upgrade_tip`, `Game::upgrade_selection`, Alt+U,
-    Shift queueing the step after; the progress an amber bar under the unit's health, and in its
-    card, `activity`),
-    beside them the STANCE (the standing orders as labelled buttons showing what each is set to,
-    switches some on and some off ON/OFF with a half-lit lamp, as the classic's mixed art, a press
-    all one way: `Game::selection_power`; self-destruct last and apart; a column of glyphs where
-    the room is short), and the build menu
-    grouped by `Purpose` on tabs with the costs on the pictures, as many across as two rows
+  * **The command deck** (`hud/deck.rs`) stands along the foot of the screen, a fifth of it high (141 to
+    181 points), in two wings with the battlefield open between them (`deck_layout`, each plate as large
+    as what it holds). The left wing: the forces (`Hud::forces_plate`: the player's units by `Group`, a row
+    each, the plate as tall as its rows, the group the selection is lit; a click selects it, a
+    double-click looks at it) and, with something selected, its card (`hud/card.rs`): one kind's
+    picture as tall as the deck, never cut, over its gauges (health, a shield, a stockpile), beside it its
+    name, its rank, what it is doing (`activity`, read from its build job and first order), what it makes
+    and uses of metal and energy a second now, all of it together (`Sim::unit_flows` summed, as TA's unit
+    bar gives the first unit's), then its queue, or with nothing queued its figures at a glance
+    (`info::summary_figures`, F1 a click away); several kinds, a picture and a count of each, as large as
+    they fit, and the switches that narrow the selection down, each with how many it would keep. Nothing
+    on the card scrolls: what does not fit is left out whole, the least needed first (`card::keep`).
+  * The right wing, for a selection of ours, is the command plate. At its right end, where they always
+    stand, the orders (`hud/order_block.rs`): two rows of six places (`orders::places`), moving and
+    fighting above, work and the special orders below, each with its key; an order the selection cannot
+    give (`orders::available`) leaves its place empty, so that the others stay where the hand knows them
+    (a seventh column only for a selection with more). UPGRADE is among them where the selection has a unit
+    that upgrades in place, its tip the unit it becomes, its price and time (`orders::upgrade_tip`,
+    `Game::upgrade_selection`, Alt+U, Shift queueing the step after; the progress an amber bar under the
+    unit's health, and in its card). Under them the standing orders: fire, movement, formation, the
+    switches (a press all one way: `Game::selection_power`), duty, and self-destruct last. They stand as
+    the room lets them (`order_block::Form`). Where the lower row has nothing but its end (an army,
+    aircraft: it has no work to give) two or three stand there in rows (`Form::Rows`): a selector with a
+    place for each setting (`hud_icons::selector`: a steel key over the one it is at, which slides; one on
+    each for a mixed selection; a click sets it), the setting in words and its key (`setting_words`: a
+    click sets the next, as the key does), Perspective over self-destruct beside them. What has one or
+    none (a tower, a solar plant, a wall) has it on one line with those, its plate as much lower
+    (`Form::Line`, `order_block::short`). Where the lower row is wanted (a constructor's, a transport's, a
+    mixed selection's, a factory's beside its build menu) they are keys in a strip along the foot
+    (`Form::Keys`), each with the glyph of what it is set to and a lamp a setting. Every setting has a
+    glyph of its own (`orders::FIRE`, `MOVEMENT`, `FORMATION`, `CLOAK`, `SWITCH`, which the radial menu
+    has too), a mixed selection another. The block answers what is done with it (`Answers`): a button
+    lights for a moment as its order goes out, by a click, a key or a click on the battlefield; a row
+    whose setting changes lights its words, and a key says over itself what it is set to now.
+    Before the orders, for a builder, its build menu grouped by `Purpose` on tabs that ride on the plate's
+    top edge, with the costs on the pictures, as many across as two rows
     need (three to nine; `BuildGrid::fit` sizes the pictures to the room, on pages when they do
-    not all fit). Where the room is short the plates give up their words in turn until the
-    selection's plate has what it wants (`MIDDLE_WANTED`): the stance to glyphs, then the forces'
-    columns narrow. The other overlays keep above the deck (`Clearance`); the battlefield's own
-    marks show between its plates.
+    not all fit); a picture fills from its foot as its unit is made, and a light crosses it when it is done (`glint`).
+    Where the room is short the forces' plate narrows until the card has what it wants
+    (`card::WANTED`; not on a small screen for a language whose names it would cut, where the card leaves
+    it the width: `Shown::long_names`), then the build pictures shrink. The other overlays keep above the deck and its tabs
+    (`Clearance`); the battlefield's own marks show between its plates. Plates that were not there rise
+    into place (`RISE`; not with reduced motion). Watching, where there is no command plate, the
+    replay's or the spectator's controls have its place at the foot, clear of the forces and the card
+    (`Hud::controls_at`, `beside_wing`: a replay's on two rows, on three beside a card that leaves less
+    room, over the deck only where neither fits).
+  * **Our allies** (`hud/allies.rs`): their cards under the minimap, as many as fit above the deck, those
+    under attack first, then "+2 more"; and SHARE (key `share`, H): the ally picked once, the amounts
+    and one button for the selected units.
   * **Where a unit goes** (`hud/domain.rs`), as Forged Alliance's build icons tell it: every
     portrait in a build menu (the deck's, and the radial menu's rings of buildings and units)
     stands on the ground of its `Domain`, in place of the gunmetal: grass for land, water for the
@@ -3491,7 +3605,11 @@ where the units go (`hud/domain.rs`, below).
   it came from lit (`Radial::places`), the ring's name (`radial::ring_name`) and, where a ring has
   more than one page, a dot to each (`radial::paging`). A unit or building shows its cost as two
   figures in the deck's colours (`Entry::cost`), a queued count on a brass roundel, and what leads
-  to another ring has an arrowhead after its word.
+  to another ring has an arrowhead at its outer edge, clear of its words (`arrow_turn`). A choice's words stand over its glyph round the
+  top of the ring and under it elsewhere, in capitals and whole (`words_on`): a little to the side
+  where a slanting plate has more room there (`word_box`, `Sector::holds`), smaller, on two or three
+  lines between its words, and broken in a word only where nothing else fits (a test of every
+  language's words on every plate). The ring keeps under the top bar and inside the screen.
   **How it moves** (`radial_motion.rs`: no egui, no drawing; `hud/radial.rs` puts it on the screen):
   everything is a function of the seconds since something began, or a spring moved on by the exact
   solution of its equation (`Spring::step`), never of a count of frames, so a frame every 4 ms and
@@ -3618,7 +3736,8 @@ where the units go (`hud/domain.rs`, below).
   or `seen()` put every hidden unit on radar). Cheats need `Game::cheats_available` (live, not multiplayer); the
   cheat panel (`hud/cheats.rs`, key `cheats`, Ctrl+Alt+C, or the pause menu) has them all,
   and a spawn tool with a searchable list of every unit type (mods' too) whose clicks
-  place units (`spawn_tool_input`). The end panel says CHEATS USED.
+  place units (`spawn_tool_input`), on two tabs, the battle's rules and its units. The end panel says
+  CHEATS USED.
 * **Computer players talk** (`chatter.rs`, setting `ai_chatter`, ENEMY TRANSMISSIONS): in single-player battles
   but campaign missions, each enemy computer player is a persona: a manner from its side
   (Arm officers correct, Core intelligences cold, a third side or a second of a kind brash),
@@ -3951,11 +4070,11 @@ where the units go (`hud/domain.rs`, below).
   ground under their footprint (`World::footprint_top`): TA drew them over a flat picture,
   so on the 3D ground a bump would poke through a pad; the drawn ground is levelled up to
   them once they are put down (see Terrain, `terrain_pads.rs`).
-* **Top bar** (`Hud::top_bar`): the side, the resource bars (narrower on narrow windows or
-  a large interface), units, time, wind, the idle factory and constructor chips; on the
-  right the MAP chips, the pace and the simulation time, in the widest form that fits what
-  the left leaves (`RightGroup`, measured from its pieces' text): all, without the time, or
-  the overlays folded into a "MAP ▾" menu; never drawn over the left.
+* **Top bar** (`Hud::top_bar`, `hud/top_bar.rs`): the side, the resource bars (narrower on narrow
+  windows or a large interface), units, time, wind, the counters of idle constructors and
+  factories; on the right MENU, MAP with the overlays, SHARE, the pace and the connection, in
+  their short form where the left end needs the room (`top_bar::fit`); neither end is ever drawn
+  over the other.
 * **Map overlays** (`overlay.rs`; F2 movement, F3 heights, F4 metal, L sight, or the MAP
   chips in the top bar): metal, movement (the selection's `MoveSpec`, buildings included)
   and sight are colours per heightmap cell uploaded to the terrain
@@ -3976,7 +4095,7 @@ where the units go (`hud/domain.rs`, below).
   farthest from where the builders will start (`far_side_first`): they stand in what is still
   open and finish at its near edge; COMBAT, BUILDERS,
   DAMAGED and IDLE narrow a selection.
-* **Duties** (`game/duty.rs`, key `duty` Alt+D, the stance column's DUTY button and its menu, the
+* **Duties** (`game/duty.rs`, key `duty` Alt+D, the deck's DUTY button and its menu, the
   radial menu's DUTY choice and ring: both read `game::duty::CHOICES` and `Game::duty_control`, so
   they never differ; `ta_ai::DutyOfficer`; off in replays, as a spectator and in lessons): the selected constructors
   (the Commander too) go on one of four duties or back under the player's command (what each
@@ -4130,10 +4249,11 @@ where the units go (`hud/domain.rs`, below).
   `Mutators::parse` reads `resources=8,no_rush=5,no_air` (`TA_MUTATORS` for `--map` captures,
   `TA_TEST_MUTATORS` in the AI soak test).
 * **A computer player's bonus** (`ta_sim::AiBonus`, bonus.rs; Forged Alliance's AIx), chosen for
-  each computer player of a skirmish (the seat's BONUS, `menu::bonus_choice`, under its difficulty
-  and persona; the lobby's computer seats; QUICK BATTLE's ▾, `--bonus`): off, +25%, +50% or
-  +100%. `Sim::set_ai_bonus` as the game is made, from `GameSetup::bonus_of` (a skirmish's alone:
-  none in missions, scenarios or Conquest, whatever a record says). Its units' income in the
+  each computer player of a skirmish (the seat's BONUS under its difficulty and persona,
+  `menu/skirmish.rs`; the lobby's card of a computer's seat, `lobby/seats.rs`; QUICK BATTLE's ▾,
+  `--bonus`): off, +25%, +50% or +100%. `Sim::set_ai_bonus` as the game is made, from
+  `GameSetup::bonus_of` (a skirmish's alone: none in missions, scenarios or Conquest, whatever a
+  record says). Its units' income in the
   economy's tick and the metal and energy of the features it reclaims are so much more, and its
   build power (`Sim::build_power`, where the perks and the build speed mutator apply: construction,
   repair, factories, upgrades, enhancements, resurrection, air repair pads), in integer arithmetic;
@@ -4255,7 +4375,9 @@ where the units go (`hud/domain.rs`, below).
   screen (`Screen::Editor`, frames in `State::editor_frame`; the menu's battle waits). Round
   the view (`ui.rs`, `status.rs`): the top bar (the map's state, its problems from
   `checks.rs`, the file's buttons, TEST PLAY), the labelled tool palette, a status bar (the
-  ground under the pointer, the tool's keys, the KEYS & MOUSE page), switches over the view
+  ground under the pointer, the tool's keys, the KEYS & MOUSE page; Ctrl+Z and the other letters
+  are the player's layout's, `Input::letter_pressed`, where the battle's keys go by their places),
+  switches over the view
   (grid, height map, features, start positions, void cells) and `navigator.rs`'s miniature
   of the map. TEST PLAY saves the map and keeps the editor in `State::test_editor` while a
   duel is fought on it; leaving the battle (`Transition::ToMenu`) becomes
@@ -4275,8 +4397,9 @@ where the units go (`hud/domain.rs`, below).
   heights (with its features and void cells, `Clip::paste`'s `PasteWith`; heights relative
   to the ground there laid on it by the copy's edge level); features filtered to the
   planet's world (`world_matches`: "Green Planet" → greenworld, "Red Planet" → mars,
-  "Lunar" → moon; ALL WORLDS lifts it) and to trees, rocks, metal, vents, wrecks and the rest,
-  shown as a grid of pictures, placed (a see-through, tinted ghost under the pointer, its art
+  "Lunar" and "Asteroid Belt" → moon; ALL WORLDS lifts it) and to trees, rocks, metal, vents,
+  wrecks and the rest (`Editor::count_features`: the groups with none are dim, and on another
+  planet's map the panel goes on to one that has some), shown as a grid of pictures, placed (a see-through, tinted ghost under the pointer, its art
   loaded into the view's sprites with `View::load_visual`), scattered (`tools::Scatter`: random
   tries in the brush, kept a density's spacing apart by `MapDoc::feature_near`, on the land or
   the sea as where the stroke began) or erased, and taken from the map with Alt+click
@@ -4398,6 +4521,13 @@ where the units go (`hud/domain.rs`, below).
   The lobby relays no such envelopes (a player still in the last battle would read them), and
   names a lobby line's sender from its seat. New seats are dealt the game data's sides in
   turn (a mod's own, not ARM and CORE).
+* **The lobby's page** (`lobby/page.rs`): at the left the battlefield (`field.rs`: the map on its
+  sand table, everyone's start a pin with their picture, allies' joined; the rules, and the host's
+  address to share), at the right a plate a seat (`seats.rs`: two across, two teams facing each
+  other), the chat and the way into battle always at the bottom right. The plates and the table
+  take the room the window leaves, so a low window has a layout of its own rather than a page
+  shrunk. The host chooses the map in a dialog (`maps.rs`). `staged.rs` fills a lobby with people
+  for captures (`TA_LOBBY_PEOPLE`, `TA_LOBBY_COMPUTERS`, `TA_LOBBY_TEAMS`, `TA_LOBBY_SEAT=guest`).
 * **The battle's map**: once welcomed, a guest tells the host its maps (`Msg::Maps`: each map's
   file stem with the digest of its `.tnt` and `.ota`, `Compatibility::map_digests`, at most
   16,384), which the host's transport keeps for the connection, battles included
@@ -4535,7 +4665,11 @@ where the units go (`hud/domain.rs`, below).
   them of every player's units under attack (once a fight, half a minute or 700 units apart, the
   Commander's apart) and their notable losses (`Game::note_kill`'s), the player named, each with
   a place for LOOK and the alert key, while the notices under the top bar stay a player's (a
-  spectator's battle window stays clear for a broadcast). A beaten player who keeps watching a
+  spectator's battle window stays clear for a broadcast). A battle between computer players alone
+  is told by their personas' names (`chatter::persona_names`, drawn from the battle's seed and
+  sides, no rivals of the player's among them: everyone who opens the replay reads the same) in the
+  cast, the companion, the statistics, the history and the film's title card, "Reborn AI (Hard)"
+  their second line (`Game::player_label`, `player_kind`). A beaten player who keeps watching a
   team game (`Game::watching_team`, `Game::team_bound`) sees what the team sees while it fights
   on (the team shares one sight, `Sim::vision_slot`), the figures of one of the team (the first
   ally still in, or the one picked), of the enemy only who they are (`Game::may_inspect` keeps
@@ -4551,7 +4685,9 @@ where the units go (`hud/domain.rs`, below).
   and pause state) and fast-forwarding. Construction preserves the recorded local player
   before switching to spectator view: Conquest resources, Commander XP and veterans
   depend on that identity. Seeking clears old effects, restores wreck heat and refreshes
-  the skin perspective. Playback and highlight clips stop at the recorded final tick.
+  the skin perspective. Playback and highlight clips stop at the recorded final tick. The battle's
+  history is told all the way through a battle run through fast (`Game::tell_quietly`: a save
+  loading, a jump in a replay, a capture's), each event at its own time, with no notice or sound.
 * File format (`RECORD_VERSION = 46`) and simulation revision (`SIMULATION_VERSION`) are
   separate. Verified compatible body layouts 36–40 remain readable and have frozen
   fixture coverage; 41 adds bounded compatibility metadata rather than changing commands;
@@ -4617,7 +4753,8 @@ where the units go (`hud/domain.rs`, below).
   kills, the three furthest-along things their factories build), three or more in a table
   with headed columns. Notable kills (`Game::note_kill`: Commanders, mobile units of 200 metal
   and buildings of 400 and up) come into a feed down the right, under the scoreboard where
-  the window is too narrow for both, for 8 s. The deck's forces-and-economy plate steps aside
+  the window is too narrow for both, for 8 s, each on a plate as wide as its words (a loss nobody made
+  has a cross; what is reclaimed, given up or upgraded in place is none). The deck's forces-and-economy plate steps aside
   (the scoreboard has those; a selection still shows), and the replay or spectator bar leaves
   the picture after 3 s without the pointer, a key or a click (`Hud::controls_shown`; not
   while paused or pointed at). The action camera directs (`app.rs`): every 2 s it looks at
@@ -4761,12 +4898,16 @@ where the units go (`hud/domain.rs`, below).
   ticks; the charts of the last three minutes, started from `PlayerStats::history` when the
   page is new to a battle under way, or of the whole battle with the allies' income; what is
   being built and its time left, `hud/eta.rs`), the forces (the control groups, the deck's card
-  of the selection, the groups), production (the factories by kind and what they do, STALLED,
+  of the selection, a mixed one's with its switches under its pictures and as tall as those want,
+  `card::height`, and the groups, in lower rows or two columns where the plate is short,
+  `group_columns`), production (the factories by kind and what they do, STALLED,
   the time left, scrolling; the idle constructors and factories as `Game::idle_builders` and
   `idle_factories` count them), the allies in a team game (army, income, Commander, UNDER
   ATTACK with LOOK, SHARE, GIVE) and the events (`battle_history::Entry` keeps each notice's
   tone, place and topic, as `game.rs`'s `post_on` puts it up; `post_to`, an attack's, is the
   fighting's, or an alarm in trouble's tone: coloured, filtered, LOOK where there is a place).
+  A list that scrolls ends with a whole row (`whole_rows`) and says at the end of its heading how
+  many more are below (`more_below`).
   What it counts among the units it counts in one pass a tick (`companion/command.rs`'s
   `Census`). Watching, a column of its own (`hud/companion_watch.rs`) holds a caster's console:
   a replay's time, end and timeline (the scan's marks), transport and speed, or LIVE; SEE ALL
@@ -4808,10 +4949,13 @@ where the units go (`hud/domain.rs`, below).
   is opened again without hardware transforms when the first will not take the pictures).
   H.264 High at the film's size, rate and bits; NV12 in, converted from RGBA on that thread
   (BT.709, studio range, a band of rows a core; `rgba_to_nv12`), the stream tagged BT.709;
-  AAC-LC 48 kHz stereo at 192 kbit/s from 16-bit PCM. Pictures queue three deep; each
+  AAC-LC 48 kHz stereo at 192 kbit/s from 16-bit PCM. Pictures queue three deep, and the sink
+  writer holds the thread while the encoder is behind (its throttling, left on), so a game that
+  draws faster than the film is encoded waits instead of filling the memory; each
   sample's time is counted in whole pictures and sound frames, so the sound never drifts
   from the pictures. `cargo run --release -p ta_mp4 --example film -- out.mp4 1920 1080 60 5`
-  writes colour bars and a tone to try a size. `Mp4Writer::create_fast_start` (clips) moves the
+  writes colour bars and a tone to try a size (`TA_MP4_SOFTWARE=1`, here and in the game: with
+  Windows' own encoder whatever the card has). `Mp4Writer::create_fast_start` (clips) moves the
   finished file's index (`moov`) before its pictures (`faststart.rs`), so it plays as it downloads.
 
 ## Campaigns
@@ -5163,7 +5307,10 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   unfinished changes nothing. Each report keeps its details (`ReportDetails`: who came home,
   who was newly ranked, who fell, the Commander's experience before and after) for the
   journal's latest 12 battles; older entries keep only their counts, and validation checks
-  the details against the counts.
+  the details against the counts: all are counted, the most experienced named (`LISTED`, as
+  many as may stay on and be sent; an army of sixty home was refused, and its victory lost). A
+  battle taken up from a save older than its conquest (`Standing`: decided there since, or the
+  conquest given up) says so as play begins and on its result: it changes nothing there.
 * Persistence distinguishes a missing save from an unreadable one. `load_at` accepts only
   an ordinary file of at most 1 MiB and validates topology, indices, finite positions,
   ownership/progress consistency and experience before the UI or game uses them. Format 2
@@ -5392,7 +5539,8 @@ deployment on PLAY (`paint_launch`, 1.8 s, while the game starts).
   to the Maps page's import, anything else is installed as a mod. An update the launcher installs
   keeps the version it replaced (`ta_vfs::package::install_keeping_previous`, `.<id>.previous`,
   hidden from discovery) until the mod's next update or its removal, for ROLL BACK
-  (`package::roll_back`); `package::recover` lets go of one whose mod is no longer installed.
+  (`package::roll_back`; the version left goes to the Recycle Bin, named as a mod's folder);
+  `package::recover` lets go of one whose mod is no longer installed.
 * **Context menus** (`library/menu.rs`): a right-click on a card or a list's row of the Mods,
   Maps or Skins library (or the load order's rows) chooses it and opens a plate of what the
   page offers for it, built afresh each frame from what it is now: a vector mark, the action

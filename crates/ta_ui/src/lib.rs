@@ -9,7 +9,8 @@
 //! [`scroll`] scroll areas with a thumb in sight and their contents fading at a cut edge;
 //! [`settings`] the settings screen the game and the launcher share; [`keys`] the game's keys
 //! as they are named, and the wait for a new one; [`sound`] the
-//! interface sounds widgets ask for; [`motion`] whether idle animations run or hold still.
+//! interface sounds widgets ask for; [`motion`] whether idle animations run or hold still;
+//! [`zoom`] keeps the pointer where it is as the interface's scale changes.
 
 pub mod badges;
 pub mod benchmark;
@@ -35,3 +36,4 @@ pub mod sound;
 pub mod theme;
 pub mod tooltip;
 pub mod widgets;
+pub mod zoom;

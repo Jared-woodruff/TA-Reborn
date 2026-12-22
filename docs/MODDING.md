@@ -326,7 +326,9 @@ about the same way, with **AS A MOD OF ITS OWN** to install it beside the catalo
 An update the launcher installs keeps the version it replaced, one at a time, until the mod's next
 update or its removal (`.<id>.previous` beside it, which the game and the launcher do not read).
 **ROLL BACK TO version** in the mod's details, and **ROLL BACK** in the notice of its update, put it
-back after asking: the version installed now is deleted (an update brings it again).
+back after asking: the version installed now goes to the Recycle Bin (or the trash). Put back from
+there, it is a second copy of the mod, which the Mods page says it leaves out: remove the other one
+to play it.
 
 A mod of your own is updated by installing its new version from its file, which replaces the copy
 installed when it is the same mod (the same id).
@@ -343,7 +345,8 @@ installed when it is the same mod (the same id).
 any mod that needs it, then takes the mod out of the load order. It goes to the Recycle Bin on
 Windows (where it cannot, Windows asks before deleting it), to the trash on Linux (the
 freedesktop.org trash your file manager shows) and macOS; where it cannot go to the trash there, it
-stays where it was, and **SHOW SOURCE FILES** leads to it.
+stays where it was, and **SHOW SOURCE FILES** leads to it. The version kept from before its last
+update goes with it.
 **REMOVE** is unavailable while a game runs, an install is under way or maps are being imported,
 and a copy in the program folder must be removed there.
 
@@ -2723,7 +2726,8 @@ given (without resolving dependencies).
 | `ta-tools --mod <mod> data --unit ARMCOM` | One unit's definition as read, with its weapons |
 | `ta-tools --mod <mod> find units --ext fbi` | The files under a folder, each with the archive or folder it comes from (`-r` for subfolders) |
 | `ta-tools --mod <mod> cat units/armcom.fbi` | A file as the game reads it (`--out <file>` saves a binary one) |
-| `ta-tools --mod <mod> validate` | Decodes every GAF, 3DO, COB, TNT, PCX and TDF file and reports failures |
+| `ta-tools --mod <mod> validate` | Decodes every GAF, 3DO, COB, TNT, PCX and TDF file and reports failures; exits 1 when one of the mod's does not read |
+| `ta-tools verify <folder>` | Unpacks every file of every archive in a folder; names an archive that does not open and goes on; exits 1 when anything did not read |
 | `ta-tools --mod <mod> cob scripts/armcom.cob` | Disassembles a script |
 | `ta-tools --mod <mod> model objects3d/armcom.3do` | A model's pieces (`--obj <dir>` writes it as OBJ) |
 | `ta-tools info` | The install found, its folders, and the mods in TA's folder left out of it |

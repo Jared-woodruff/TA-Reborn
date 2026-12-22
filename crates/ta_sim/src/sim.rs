@@ -7056,10 +7056,11 @@ impl Sim {
         lit
     }
 
-    /// Set-up helper (staged scenes): a frame's work done brought up to `work` (never down, and
-    /// short of finished: what finishes it is a build's own end, or `finish_frame`), with the
-    /// health that work brings as building gives it (`apply_build_power`).
-    pub fn advance_frame(&mut self, id: UnitId, work: u64) {
+    /// Set-up helper (staged scenes): a frame's work done set to `work` (short of finished: what
+    /// finishes it is a build's own end, or `finish_frame`), with the health that work brings as
+    /// building gives it (`apply_build_power`). Brought on where the scene builds it faster than its
+    /// builders do, held back where they are the faster.
+    pub fn pace_frame(&mut self, id: UnitId, work: u64) {
         let Some(type_id) = self.unit(id).filter(|u| !u.dead && !u.is_complete()).map(|u| u.type_id) else { return };
         let (total, max_health) = {
             let t = self.types.get(type_id);
@@ -7067,10 +7068,11 @@ impl Sim {
         };
         if let Some(u) = self.unit_mut(id) {
             let done = u.build_work;
-            let work = work.min(total.saturating_sub(1)).max(done);
+            let work = work.min(total.saturating_sub(1));
             let heal = max_health.share(work, total) - max_health.share(done, total);
             u.set_build_work(work, total);
-            u.health = (u.health + heal).min(max_health);
+            // (Held back it is the weaker for it, but never destroyed by it.)
+            u.health = (u.health + heal).min(max_health).max(u.health.min(Fx::ONE));
         }
     }
 

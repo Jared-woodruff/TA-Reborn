@@ -687,6 +687,16 @@ pub fn archive_files(dir: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// Whether a file of this name (its own, in any case) is what a file manager leaves in the
+/// folders it shows (macOS's Finder, Windows' Explorer): never mounted, packed, or counted in what
+/// players and records compare, so that a mod's folder opened to look at stays the mod it was.
+pub fn is_leftover(name: &str) -> bool {
+    [".ds_store", "thumbs.db", "desktop.ini"].iter().any(|leftover| name.eq_ignore_ascii_case(leftover))
+}
+
+/// The files in `dir` and its folders, by their paths from `root`, but links, what file managers
+/// leave ([`is_leftover`]), the archives at the top of `root` (mounted as such) and, with
+/// `skip_root_files`, every file there.
 pub(crate) fn collect_files(root: &Path, dir: &Path, skip_root_files: bool, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if dir.strip_prefix(root).map_or(0, |p| p.components().count()) > 64 {
         return Err(std::io::Error::other("loose content nesting exceeds 64 levels"));
@@ -698,7 +708,7 @@ pub(crate) fn collect_files(root: &Path, dir: &Path, skip_root_files: bool, out:
         if is_link(&std::fs::symlink_metadata(&path)?) { continue; }
         if ty.is_dir() {
             collect_files(root, &path, false, out)?;
-        } else if ty.is_file() && !(skip_root_files && dir == root) {
+        } else if ty.is_file() && !(skip_root_files && dir == root) && !is_leftover(&entry.file_name().to_string_lossy()) {
             let is_archive = path
                 .extension()
                 .and_then(|e| e.to_str())

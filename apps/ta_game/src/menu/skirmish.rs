@@ -8,7 +8,7 @@
 //! whatever the seats, the screen's: they scroll where more than fit.
 
 use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{n, t, tf, tracking};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::widgets::{self as w, ActionButton};
@@ -46,23 +46,7 @@ impl Menu {
         let mut action = MenuAction::None;
         self.selected_map = self.selected_map.min(assets.selectable_maps.len().saturating_sub(1));
         let ctx = ui.ctx().clone();
-        // (A seat nobody plays is gone: seats are added and taken away whole. A skirmish kept
-        // from before had closed ones.)
-        self.slots.retain(|s| s.kind != SlotKind::Closed);
-        let room = self.seats_room(assets);
-        // The seats in view (as many as the map has starts, two at least) each a colour of their
-        // own: a seat back in view on a map with more starts, or a skirmish kept from before, may
-        // share one.
-        let shown = self.slots.len().min(room.max(2));
-        settle_colours(&mut self.slots[..shown], None);
-        // (Starts chosen on another map are no choice on this one.)
-        let map = assets.selectable_maps.get(self.selected_map).map_or_else(String::new, |m| m.name.clone());
-        if !self.starts_map.eq_ignore_ascii_case(&map) {
-            for slot in &mut self.slots {
-                slot.start = None;
-            }
-            self.starts_map = map;
-        }
+        self.settle_seats(assets);
         // The page as tall as the screen leaves it, whatever the seats (they scroll where more
         // than fit: the page no longer grew past the screen with every seat, to be shown smaller);
         // the map as large as the room under it leaves it; the page as wide as that and the
@@ -84,7 +68,12 @@ impl Menu {
                 ui.spacing_mut().item_spacing.x = GAP;
                 ui.vertical(|ui| {
                     ui.set_width(LIST);
+                    let map = self.selected_map;
                     self.map_list(ui, assets, top + body, reveal);
+                    // (Another map chosen: its seats settled before they are shown and played.)
+                    if self.selected_map != map {
+                        self.settle_seats(assets);
+                    }
                 });
                 ui.vertical(|ui| {
                     ui.set_width(middle);
@@ -116,6 +105,29 @@ impl Menu {
             self.page = Page::Title;
         }
         action
+    }
+
+    /// Settles the seats on the map chosen: the player's among those in view, each of those a
+    /// colour of its own, and no start chosen on another map.
+    fn settle_seats(&mut self, assets: &Assets) {
+        // (A seat nobody plays is gone: seats are added and taken away whole. A skirmish kept
+        // from before had closed ones.)
+        self.slots.retain(|s| s.kind != SlotKind::Closed);
+        let room = self.seats_room(assets);
+        self.seat_player_in(room);
+        // The seats in view (as many as the map has starts, two at least) each a colour of their
+        // own: a seat back in view on a map with more starts, or a skirmish kept from before, may
+        // share one.
+        let shown = self.slots.len().min(room.max(2));
+        settle_colours(&mut self.slots[..shown], None);
+        // (Starts chosen on another map are no choice on this one.)
+        let map = assets.selectable_maps.get(self.selected_map).map_or_else(String::new, |m| m.name.clone());
+        if !self.starts_map.eq_ignore_ascii_case(&map) {
+            for slot in &mut self.slots {
+                slot.start = None;
+            }
+            self.starts_map = map;
+        }
     }
 
     /// The maps: a search, where they come from and their order, and the list down to `foot`.
@@ -205,7 +217,8 @@ impl Menu {
         // (the way back to dealing them).
         let heading = ui.cursor().top();
         panel::section(ui, "BATTLEFIELD");
-        let row = Rect::from_min_max(pos2(ui.max_rect().left() + 150.0, heading), pos2(ui.max_rect().right(), ui.cursor().top() - ui.spacing().item_spacing.y));
+        let words = w::galley(ui, RichText::new(t("BATTLEFIELD")).font(strong(13.5)).extra_letter_spacing(tracking(1.6))).size().x;
+        let row = Rect::from_min_max(pos2(ui.max_rect().left() + 32.0 + words, heading), pos2(ui.max_rect().right(), ui.cursor().top() - ui.spacing().item_spacing.y));
         let mut word = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
         self.starts_word(&mut word);
         let Some(m) = assets.selectable_maps.get(self.selected_map).cloned() else { return };
@@ -220,34 +233,13 @@ impl Menu {
         let under = ui.cursor().top();
         ui.add_space(2.0);
         w::fitted_title(ui, &m.title, 26.0, TEXT_BRIGHT);
-        ui.label(RichText::new(tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)])).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-        // (Two lines of what the map is at most, the rest under the pointer.)
-        if !m.description.is_empty() {
-            let mut words = egui::text::LayoutJob::simple(m.description.clone(), body(13.0), TEXT, across);
-            words.wrap.max_rows = 2;
-            words.wrap.overflow_character = Some('…');
-            let shown = ui.add(egui::Label::new(words));
-            if shown.rect.height() > 0.0 {
-                shown.on_hover_text(&m.description);
-            }
-        }
-        ui.add_space(2.0);
-        let i = &m.info;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            let whole = |v: f64| format!("{v:.0}");
-            w::tag(ui, &tf("WIND {low}–{high}", &[("low", &whole(i.min_wind / 100.0)), ("high", &whole(i.max_wind / 100.0))]), STEEL);
-            w::tag(ui, &tf("TIDAL {n}", &[("n", &whole(i.tidal_strength))]), STEEL);
-            w::tag(ui, &tf("GRAVITY {n}", &[("n", &whole(i.gravity))]), STEEL);
-            // (Acid seas eat what goes in them: TA's `waterdoesdamage`.)
-            if i.water_does_damage && i.water_damage > 0.0 {
-                w::tag(ui, &tf("ACID SEA · {n} DAMAGE A SECOND", &[("n", &whole(i.water_damage))]), RED);
-            }
-        });
+        map_facts(ui, &m, across);
         // (The room the picture could not take, over the rules: they stand at the foot.)
         let spare = (free - tall).max(0.0);
         ui.add_space(spare + 6.0);
-        self.rules_strip(ui);
+        if rules_strip(ui, "skirmish_rules_strip", &self.rules, true) {
+            self.rules_open = true;
+        }
         let measured = ui.cursor().top() - under - spare;
         if (measured - below).abs() > 0.5 {
             ui.ctx().data_mut(|d| d.insert_temp(kept("below_map"), measured));
@@ -289,14 +281,11 @@ impl Menu {
     /// right-click deals a start chosen again; allies' starts are joined.
     fn start_map(&mut self, ui: &mut Ui, assets: &Assets, m: &crate::setup::MapEntry, frame: Rect, hot: Option<usize>, hot_now: &mut Option<usize>) {
         let ctx = ui.ctx().clone();
-        let Some(picture) = crate::map_preview::picture(&ctx, assets, &m.name, frame.width().max(frame.height()) - 10.0) else {
+        let Some(placed) = crate::sand_table::show(ui, assets, "skirmish", &m.name, frame) else {
             ui.painter().add(ta_ui::metal::well(frame.shrink(5.0), INSET));
             return;
         };
         let painter = ui.painter().clone();
-        let placed = crate::map_preview::show(&painter, &picture, frame);
-        // (Under the markers: the map says what its starts do, where no marker is pointed at.)
-        let whole = ui.interact(placed.rect, Id::new("skirmish_map_picture"), Sense::hover());
         let room = self.seats_room(assets);
         let seats = self.slots.len().min(room);
         let starts = self.starts_shown(assets, &m.name);
@@ -323,6 +312,7 @@ impl Menu {
         let mut unpinned = None;
         let mut dragging = None;
         let mut pointed = None;
+        let mut focused = None;
         for (i, &p) in at.iter().enumerate() {
             let rect = Rect::from_center_size(p, vec2(2.0 * MARKER + 6.0, 2.0 * MARKER + 6.0));
             let sense = match (&starts, occupant[i]) {
@@ -331,8 +321,11 @@ impl Menu {
                 (Some(_), None) => Sense::click(),
             };
             let response = ui.interact(rect, Id::new(("skirmish_start", i)), sense);
-            if response.hovered() || response.dragged() {
+            if response.hovered() || response.dragged() || response.has_focus() {
                 pointed = Some(i);
+            }
+            if response.has_focus() {
+                focused = Some(i);
             }
             if response.clicked() {
                 clicked = Some(i);
@@ -347,6 +340,9 @@ impl Menu {
                 dropped = ctx.pointer_latest_pos().map(|to| (i, to));
             }
             let words = self.start_words(occupant[i], me, starts.is_some());
+            if sense.is_focusable() {
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{}: {words}", i + 1)));
+            }
             let response = if starts.is_some() { response.on_hover_cursor(if occupant[i].is_some() { egui::CursorIcon::Grab } else { egui::CursorIcon::PointingHand }) } else { response };
             if dragging != Some(i) {
                 response.on_hover_text(words);
@@ -357,9 +353,18 @@ impl Menu {
         if let Some(seat) = pointed.and_then(|i| occupant[i]) {
             *hot_now = Some(seat);
         }
-        // Drawn: the free starts, then the players', then a start dragged.
-        for (i, &p) in at.iter().enumerate() {
-            let seat = occupant[i];
+        // Drawn: each start on its pin (the sand table's), those further off first; then a start
+        // dragged.
+        let colour = |i: usize| match (occupant[i], &starts) {
+            (Some(k), Some(_)) => team_color(self.slots[k].color).gamma_multiply(if dragging == Some(i) { 0.35 } else { 1.0 }),
+            (None, Some(_)) => STEEL,
+            (_, None) => Color32::from_gray(120),
+        };
+        let mut order: Vec<usize> = (0..at.len()).collect();
+        order.sort_by(|&a, &b| at[a].y.total_cmp(&at[b].y));
+        for i in order {
+            let (p, seat) = (at[i], occupant[i]);
+            placed.pin(&painter, spots[i].0, spots[i].1, MARKER + 3.0, colour(i));
             let lit = Some(i) == target || (seat.is_some() && (seat == hot || pointed == Some(i)));
             match (seat, &starts) {
                 (Some(k), Some(_)) => {
@@ -367,7 +372,7 @@ impl Menu {
                     let alpha = if dragging == Some(i) { 0.35 } else { 1.0 };
                     marker(&painter, p, team_color(slot.color).gamma_multiply(alpha), &(k + 1).to_string(), lit, slot.start.is_some());
                     if Some(k) == me {
-                        you_label(&painter, p);
+                        you_label(&painter, p, MARKER);
                     }
                 }
                 (None, Some(_)) => free_marker(&painter, p, lit || pointed == Some(i)),
@@ -381,8 +386,16 @@ impl Menu {
             painter.extend(Shape::dashed_line(&[at[from], end], Stroke::new(2.0, AMBER_BRIGHT), 6.0, 4.0));
             marker(&painter, to, team_color(self.slots[k].color), &(k + 1).to_string(), true, false);
         }
-        if pointed.is_none() && dragging.is_none() && starts.is_some() {
-            whole.on_hover_text(t(MAP_HINT));
+        // (The one the keys are on: ringed, and told of as a pointer's is.)
+        if let Some(i) = focused {
+            painter.circle_stroke(at[i], MARKER + 6.0, Stroke::new(5.0, Color32::BLACK));
+            painter.circle_stroke(at[i], MARKER + 6.0, Stroke::new(2.0, AMBER_BRIGHT));
+            let words = self.start_words(occupant[i], me, starts.is_some());
+            egui::Tooltip::always_open(ctx.clone(), ui.layer_id(), Id::new("skirmish_start_words"), Rect::from_center_size(at[i], egui::Vec2::splat(2.0 * MARKER + 20.0))).show(|ui| ui.label(words));
+        }
+        // (Where no marker is pointed at, the map says what its starts do.)
+        if pointed.is_none() && dragging.is_none() {
+            placed.hint(ui, "skirmish_map_picture", if starts.is_some() { t(MAP_HINT) } else { "" });
         }
         // The pointer's doing.
         let Some(starts) = starts else { return };
@@ -450,60 +463,18 @@ impl Menu {
         } else {
             // (With nobody's seat the player's, the starts are only moved about.)
             let hint = if self.slots.iter().any(|s| s.kind == SlotKind::Human) { t("Click a start to begin there") } else { t("Drag a start onto another to swap them") };
-            ui.add(egui::Label::new(RichText::new(hint).font(body(12.0)).color(STEEL_DIM)).truncate()).on_hover_text(t(MAP_HINT));
+            let words = w::fitted_galley(ui, |size| RichText::new(hint).font(body(size)).color(STEEL_DIM), 12.0, ui.available_width(), 0.82);
+            let (rect, response) = ui.allocate_exact_size(words.size(), Sense::hover());
+            ui.painter().galley(rect.min, words, STEEL_DIM);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint));
+            response.on_hover_text(t(MAP_HINT));
         }
     }
 
-    /// The rules in brief, a strip of tags: a click on it opens their dialog.
-    fn rules_strip(&mut self, ui: &mut Ui) {
-        let background = ui.painter().add(Shape::Noop);
-        let strip = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                ui.label(w::caption("RULES"));
-                for (tag, color) in rules_tags(&self.rules) {
-                    w::tag_words(ui, &tag, color);
-                }
-                ui.label(RichText::new(t("CHANGE")).font(strong(11.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
-            });
-        });
-        let rect = strip.response.rect;
-        let response = ui.interact(rect, Id::new("skirmish_rules_strip"), Sense::click());
-        let hovered = response.hovered();
-        ui.painter().set(
-            background,
-            Shape::Vec(vec![
-                Shape::rect_filled(rect, CornerRadius::same(3), if hovered { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(60) }),
-                Shape::rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, if hovered { AMBER_DIM } else { LINE }), StrokeKind::Inside),
-            ]),
-        );
-        if response.on_hover_text(t("Change the rules and the mutators")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
-            self.rules_open = true;
-        }
-    }
-
-    /// The rules' dialog: the rules and the mutators, a tab each.
+    /// The rules' dialog, while it is open.
     fn rules_dialog(&mut self, ctx: &egui::Context, assets: &Assets) {
-        let presets = assets.mods.presets(&assets.vfs);
-        let dialog = Panel::new("BATTLE RULES").subtitle("HOW THIS SKIRMISH IS FOUGHT").width(520.0).exit(Exit::Close);
-        let response = panel::modal(ctx, "skirmish_rules", dialog, true, |ui| {
-            battle_options(ui, "skirmish", &mut self.rules, true, presets);
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                // (As a new skirmish has them: the unit limit the settings give kept.)
-                let defaults = ta_sim::GameRules { unit_limit: self.rules.unit_limit, ..Default::default() };
-                if ui.add_enabled(self.rules != defaults, ActionButton::secondary("DEFAULTS")).on_hover_text(t("TA Reborn's own rules, and no mutators")).clicked() {
-                    self.rules = defaults;
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.add(ActionButton::primary("DONE")).clicked()).inner
-            })
-            .inner
-        });
-        if response.exit || response.inner {
-            self.rules_open = false;
-        }
+        let (_, closed) = rules_dialog(ctx, "skirmish", n("HOW THIS SKIRMISH IS FOUGHT"), &mut self.rules, true, assets);
+        self.rules_open &= !closed;
     }
 
     /// The players: the match-ups at a click, a card a seat, a seat more, and START BATTLE at
@@ -680,8 +651,10 @@ impl Menu {
                 // The badge: the seat's number in its colour, as its start is marked on the map
                 // (a click, the next colour free).
                 let (badge, response) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                let hovered = response.hovered();
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("Click to change colour")));
+                let hovered = response.hovered() || response.has_focus();
                 marker(ui.painter(), badge.center(), team_color(slot.color), &(k + 1).to_string(), hovered, false);
+                w::focus_ring(ui, &response, badge.shrink(2.0));
                 if response.on_hover_text(t("Click to change colour")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     slot.color = crate::palette::next_free_colour(slot.color, |c| colours.contains(&c));
                 }
@@ -865,7 +838,7 @@ fn match_up(slots: &mut Vec<Slot>, n: usize) {
 }
 
 /// The edges joining `points` the shortest way (Prim's): allies' starts on the map.
-fn spanning_tree(points: &[Pos2]) -> Vec<(usize, usize)> {
+pub(crate) fn spanning_tree(points: &[Pos2]) -> Vec<(usize, usize)> {
     let mut joined = vec![false; points.len()];
     let mut edges = Vec::new();
     if points.is_empty() {
@@ -892,7 +865,7 @@ fn nearest(at: &[Pos2], p: Pos2, reach: f32) -> Option<usize> {
 /// A player's start (and a seat's badge): a disc in their colour, their number on it; `lit`
 /// ringed bright (pointed at, or where a drag would put it), `chosen` ringed in brass (a start
 /// the player chose).
-fn marker(painter: &egui::Painter, p: Pos2, fill: Color32, label: &str, lit: bool, chosen: bool) {
+pub(crate) fn marker(painter: &egui::Painter, p: Pos2, fill: Color32, label: &str, lit: bool, chosen: bool) {
     painter.circle_filled(p + vec2(0.0, 1.5), MARKER + 1.5, Color32::from_black_alpha(100));
     if chosen {
         painter.circle_stroke(p, MARKER + 3.0, Stroke::new(2.0, AMBER));
@@ -908,17 +881,17 @@ fn marker(painter: &egui::Painter, p: Pos2, fill: Color32, label: &str, lit: boo
 }
 
 /// A start nobody is dealt: a dark ring, a point at its heart.
-fn free_marker(painter: &egui::Painter, p: Pos2, lit: bool) {
+pub(crate) fn free_marker(painter: &egui::Painter, p: Pos2, lit: bool) {
     // (No number: the numbers on the map are the players'.)
     let ring = if lit { CREAM } else { Color32::from_white_alpha(110) };
     painter.circle(p, MARKER - 3.0, Color32::from_black_alpha(110), Stroke::new(1.5, ring));
     painter.circle_filled(p, if lit { 3.0 } else { 2.0 }, ring);
 }
 
-/// "YOU" under the player's own start.
-fn you_label(painter: &egui::Painter, p: Pos2) {
+/// "YOU" under the player's own start, its marker of `radius` at `p`.
+pub(crate) fn you_label(painter: &egui::Painter, p: Pos2, radius: f32) {
     let words = painter.layout_no_wrap(t("YOU").to_string(), strong(9.5), CREAM);
-    let at = p + vec2(0.0, MARKER + 4.0 + words.size().y / 2.0);
+    let at = p + vec2(0.0, radius + 4.0 + words.size().y / 2.0);
     let plate = Rect::from_center_size(at, words.size() + vec2(8.0, 2.0));
     painter.rect_filled(plate, CornerRadius::same(2), Color32::from_black_alpha(170));
     painter.galley(plate.center() - words.size() / 2.0, words, CREAM);
@@ -932,6 +905,7 @@ fn text_link(ui: &mut Ui, words: &str) -> egui::Response {
         let rect = response.rect;
         ui.painter().hline(rect.x_range(), rect.bottom() + 1.0, Stroke::new(1.0, AMBER_BRIGHT));
     }
+    w::focus_ring(ui, &response, response.rect.expand2(vec2(2.0, 0.0)));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -975,6 +949,98 @@ fn you_against_all(slots: &mut [Slot]) {
     for slot in slots {
         slot.team = u8::from(slot.kind != SlotKind::Human);
     }
+}
+
+/// A battle's rules in brief, a strip of tags (the skirmish's, the lobby's): true when it is
+/// clicked, for the dialog in which they are changed (`editable`), or only read.
+pub(crate) fn rules_strip(ui: &mut Ui, id: &str, rules: &ta_sim::GameRules, editable: bool) -> bool {
+    let background = ui.painter().add(Shape::Noop);
+    let strip = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            ui.label(w::caption("RULES"));
+            for (tag, color) in rules_tags(rules) {
+                w::tag_words(ui, &tag, color);
+            }
+            ui.label(RichText::new(if editable { t("CHANGE") } else { t("DETAILS") }).font(strong(11.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+        });
+    });
+    let rect = strip.response.rect;
+    let response = ui.interact(rect, Id::new(id), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("RULES")));
+    w::reveal_focus(ui, &response);
+    let hovered = response.hovered();
+    ui.painter().set(
+        background,
+        Shape::Vec(vec![
+            Shape::rect_filled(rect, CornerRadius::same(3), if hovered { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(60) }),
+            Shape::rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, if hovered { AMBER_DIM } else { LINE }), StrokeKind::Inside),
+        ]),
+    );
+    w::focus_ring(ui, &response, rect.shrink(3.0));
+    let hint = if editable { t("Change the rules and the mutators") } else { t("The battle's rules and mutators, the host's to change") };
+    let clicked = response.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    if clicked {
+        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
+    }
+    clicked
+}
+
+/// The dialog of battle `id`'s rules (the skirmish's, the lobby's; `subtitle` its own words): the
+/// rules and the mutators, a tab each, to change (`editable`) or only to read. Whether they were
+/// changed, and whether it is to close.
+pub(crate) fn rules_dialog(ctx: &egui::Context, id: &str, subtitle: &str, rules: &mut ta_sim::GameRules, editable: bool, assets: &Assets) -> (bool, bool) {
+    let presets = assets.mods.presets(&assets.vfs);
+    let dialog = Panel::new("BATTLE RULES").subtitle(subtitle).width(520.0).exit(Exit::Close);
+    let response = panel::modal(ctx, (id, "rules"), dialog, true, |ui| {
+        let mut changed = battle_options(ui, id, rules, editable, presets);
+        ui.add_space(16.0);
+        let done = ui
+            .horizontal(|ui| {
+                if editable {
+                    // (As a new skirmish has them: the unit limit the settings give kept.)
+                    let defaults = ta_sim::GameRules { unit_limit: rules.unit_limit, ..Default::default() };
+                    if ui.add_enabled(*rules != defaults, ActionButton::secondary("DEFAULTS")).on_hover_text(t("TA Reborn's own rules, and no mutators")).clicked() {
+                        *rules = defaults;
+                        changed = true;
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.add(ActionButton::primary("DONE")).clicked()).inner
+            })
+            .inner;
+        (changed, done)
+    });
+    let (changed, done) = response.inner;
+    (changed, done || response.exit)
+}
+
+/// What map `m` is, under its name (`across` wide): its world, its size and how many it is for; what
+/// is said of it, two lines at most (the rest under the pointer); its wind, tides and gravity.
+pub(crate) fn map_facts(ui: &mut Ui, m: &crate::setup::MapEntry, across: f32) {
+    ui.label(RichText::new(tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)])).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+    if !m.description.is_empty() {
+        let mut words = egui::text::LayoutJob::simple(m.description.clone(), body(13.0), TEXT, across);
+        words.wrap.max_rows = 2;
+        words.wrap.overflow_character = Some('…');
+        let shown = ui.add(egui::Label::new(words));
+        if shown.rect.height() > 0.0 {
+            shown.on_hover_text(&m.description);
+        }
+    }
+    ui.add_space(2.0);
+    let i = &m.info;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let whole = |v: f64| format!("{v:.0}");
+        w::tag(ui, &tf("WIND {low}–{high}", &[("low", &whole(i.min_wind / 100.0)), ("high", &whole(i.max_wind / 100.0))]), STEEL);
+        w::tag(ui, &tf("TIDAL {n}", &[("n", &whole(i.tidal_strength))]), STEEL);
+        w::tag(ui, &tf("GRAVITY {n}", &[("n", &whole(i.gravity))]), STEEL);
+        // (Acid seas eat what goes in them: TA's `waterdoesdamage`.)
+        if i.water_does_damage && i.water_damage > 0.0 {
+            w::tag(ui, &tf("ACID SEA · {n} DAMAGE A SECOND", &[("n", &whole(i.water_damage))]), RED);
+        }
+    });
 }
 
 /// The rules in brief, as tags: those that are not a new skirmish's (STANDARD where none is),

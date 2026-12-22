@@ -3,7 +3,7 @@
 //! plate of its own, the badge on it, progress rails and the celebration of an install.
 
 use ta_ui::tooltip::TooltipExt as _;
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 
 use crate::catalogue::{self, Download, Entry, Fit};
@@ -23,6 +23,8 @@ pub(super) enum CardAction {
     Open(String),
     Remove,
     Info,
+    /// Puts away the reason the last install (or update) failed.
+    Dismiss,
 }
 
 /// How long the celebration of a finished install lasts.
@@ -85,9 +87,17 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
         if cancel.hover_tip(t("Cancel")).clicked() { action = Some(CardAction::Cancel); }
     }
     // (A failed install says why where its rail was, over the buttons that try again: under them
-    // it was out of sight, below the details' fold.)
+    // it was out of sight, below the details' fold. Its cross where the rail's was: the mod is as
+    // it was before.)
     if let Some(Stage::Failed(why)) = stage {
-        super::mod_order::marked_lines(ui, widgets::Mark::Error, None, RichText::new(why).color(RED));
+        ui.horizontal_top(|ui| {
+            let room = rail_width(ui);
+            ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(room);
+                super::mod_order::marked_lines(ui, widgets::Mark::Error, None, RichText::new(why).color(RED));
+            });
+            if widgets::icon_button(ui, widgets::Glyph::Close, true).hover_tip(t("Dismiss")).clicked() { action = Some(CardAction::Dismiss); }
+        });
         ui.add_space(space::XS);
     }
     ui.horizontal_wrapped(|ui| {

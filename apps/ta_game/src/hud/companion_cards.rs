@@ -8,7 +8,7 @@
 //! player's figures in it, none of which the page may show.
 
 use egui::{Align2, Color32, Painter, Rect, pos2, vec2};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, tf, upper};
 use ta_ui::metal;
 
 use crate::game::Game;
@@ -282,7 +282,7 @@ fn battle_card(ui: &mut egui::Ui, screen: Rect, picture: Option<&Picture>, lines
     let room = screen.shrink(MARGIN);
     let width = room.width().min(900.0);
     let text_width = (width * 0.5).clamp(220.0_f32.min(width), 420.0);
-    let heading = p.layout(lines.heading.to_uppercase(), strong(13.0), pal().accent, text_width);
+    let heading = p.layout(upper(lines.heading), strong(13.0), pal().accent, text_width);
     let title = p.layout(lines.title.to_string(), display(30.0), pal().text_bright, text_width);
     let words = p.layout(lines.words.to_string(), body(14.0), pal().text, text_width);
     let rail_height = 14.0;

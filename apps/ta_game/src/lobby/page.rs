@@ -1,23 +1,34 @@
-//! The lobby page: the battlefield at the left (the host chooses it), the players in the middle
-//! (each one's picture, ping, side, colour and team, whether they are ready and whether they have
-//! the battle's map; the host's say over every seat), the battle's name, its address to share and
-//! the chat at the right; READY, or the host's START and its countdown, under the players. On a
-//! narrow screen the chat goes under the battlefield.
+//! The lobby page: at the left the battlefield, everyone's start on it, its rules, and for the host
+//! the battle's name and its address to share (`field.rs`); at the right the players, a plate each
+//! (`seats.rs`), and under them the chat and the way into battle: READY, or the host's START BATTLE
+//! and its countdown, always in the bottom right corner. The page takes the screen's height whatever
+//! the seats, and the plates grow and shrink with the room there is. The host chooses the map in a
+//! dialog (`maps.rs`).
 
-use egui::{Align2, Color32, CornerRadius, RichText, Sense, Shape, Stroke, StrokeKind, vec2};
-use ta_net::{LobbySlot, MapStatus, Msg, SlotKind};
-use ta_ui::i18n::{n, t, td, tf};
+use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
+use ta_net::{MapStatus, Msg, SlotKind};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
-use super::{LobbyAction, NetLobby, Role, first_free_color, first_free_team, max_slots, seat_side, set_seat_kind, set_spectator, signal, take_seat};
+use super::{LobbyAction, NetLobby, Role, max_slots, set_seat_kind, set_spectator, take_seat};
+use crate::hud::UnitPic;
+use crate::page_fit::PageFit;
 use crate::palette::team_color;
 use crate::setup::Assets;
 use crate::theme::*;
 
+/// The gap between the page's two columns, and over the chat.
+const GAP: f32 = 22.0;
+const OVER: f32 = 10.0;
+/// The least the chat is tall over the way into battle; with less room the two stand side by side.
+const TALK: f32 = 112.0;
+/// READY's and START BATTLE's height.
+const START: f32 = 54.0;
+
 /// What is said under a person's name of their copy of the battle's map, in its colour (none:
 /// they have it).
-fn map_words(status: MapStatus) -> Option<(&'static str, Color32)> {
+pub(super) fn map_words(status: MapStatus) -> Option<(&'static str, Color32)> {
     match status {
         MapStatus::Ready => None,
         MapStatus::Checking => Some((n("CHECKING THE MAP…"), STEEL)),
@@ -29,8 +40,8 @@ fn map_words(status: MapStatus) -> Option<(&'static str, Color32)> {
 /// What is said under a person's name of their copy of the mod a seated computer player comes
 /// with (`name`, the first they lack or have another version of), in its colour (none: they have
 /// them all).
-fn computer_mod_words(status: MapStatus, name: &str) -> Option<(String, Color32)> {
-    let name = td(name).to_uppercase();
+pub(super) fn computer_mod_words(status: MapStatus, name: &str) -> Option<(String, Color32)> {
+    let name = upper(td(name));
     match status {
         MapStatus::Ready => None,
         MapStatus::Checking => Some((t("CHECKING THE COMPUTER PLAYERS…").to_string(), STEEL)),
@@ -40,7 +51,7 @@ fn computer_mod_words(status: MapStatus, name: &str) -> Option<(String, Color32)
 }
 
 /// The same, told in full (a pointer over it, a list of names).
-fn computer_mod_tip(person: &str, status: MapStatus, name: &str) -> String {
+pub(super) fn computer_mod_tip(person: &str, status: MapStatus, name: &str) -> String {
     let name = td(name);
     match status {
         MapStatus::Ready => tf("{person} has the mods the computer players come with", &[("person", &person)]),
@@ -52,21 +63,21 @@ fn computer_mod_tip(person: &str, status: MapStatus, name: &str) -> String {
 
 /// What is said under a computer player's name: its difficulty, with its bonus where it has
 /// one, and its persona ("HARD · RUSH", "HARD +50% · RUSH").
-fn computer_words(difficulty: u8, persona: u8, bonus: ta_sim::AiBonus) -> String {
+pub(super) fn computer_words(difficulty: u8, persona: u8, bonus: ta_sim::AiBonus) -> String {
     let level = crate::setup::level_words(super::ai_difficulty(difficulty), bonus);
     let persona = t(crate::setup::persona_name(ta_ai::Persona::from_code(persona).unwrap_or_default()));
-    format!("{} · {}", level.to_uppercase(), persona.to_uppercase())
+    format!("{} · {}", upper(&level), upper(persona))
 }
 
 /// A mod's computer player's seat (`SlotKind::ModAi`): `offered`'s, its options at their defaults,
 /// with `bonus`.
-fn mod_seat(offered: &crate::mod_ai::Offered, bonus: ta_sim::AiBonus) -> SlotKind {
+pub(super) fn mod_seat(offered: &crate::mod_ai::Offered, bonus: ta_sim::AiBonus) -> SlotKind {
     let m = offered.seat();
     SlotKind::ModAi { mod_id: m.mod_id, id: m.id, name: m.name, options: m.options, bonus }
 }
 
 /// A computer's seat's bonus (none: a person's, an empty seat).
-fn seat_bonus(kind: &SlotKind) -> ta_sim::AiBonus {
+pub(super) fn seat_bonus(kind: &SlotKind) -> ta_sim::AiBonus {
     match kind {
         SlotKind::Ai { bonus, .. } | SlotKind::ModAi { bonus, .. } => *bonus,
         _ => Default::default(),
@@ -74,12 +85,12 @@ fn seat_bonus(kind: &SlotKind) -> ta_sim::AiBonus {
 }
 
 /// A mod's computer player's seat as the setup has it.
-fn mod_computer(mod_id: &str, id: &str, name: &str, options: &[(String, String)], bonus: ta_sim::AiBonus) -> crate::setup::ModComputer {
+pub(super) fn mod_computer(mod_id: &str, id: &str, name: &str, options: &[(String, String)], bonus: ta_sim::AiBonus) -> crate::setup::ModComputer {
     crate::setup::ModComputer { mod_id: mod_id.to_string(), id: id.to_string(), name: name.to_string(), options: options.to_vec(), bonus }
 }
 
 /// The same, told in full (a pointer over it, a list of names).
-fn map_tip(name: &str, status: MapStatus) -> String {
+pub(super) fn map_tip(name: &str, status: MapStatus) -> String {
     match status {
         MapStatus::Ready => tf("{name} has this map", &[("name", &name)]),
         MapStatus::Checking => tf("{name} has not yet told the host which maps they have", &[("name", &name)]),
@@ -89,7 +100,7 @@ fn map_tip(name: &str, status: MapStatus) -> String {
 }
 
 /// The people in the lobby but the host (players, then spectators), by peer, with their names.
-fn guests(state: &ta_net::Lobby) -> Vec<(u8, String)> {
+pub(super) fn guests(state: &ta_net::Lobby) -> Vec<(u8, String)> {
     state.slots.iter().filter_map(|s| match &s.kind {
         SlotKind::Human { peer, name } if *peer != 0 => Some((*peer, name.clone())),
         _ => None,
@@ -97,7 +108,7 @@ fn guests(state: &ta_net::Lobby) -> Vec<(u8, String)> {
 }
 
 /// What the player asked for on the page, carried out once it is drawn.
-enum Request {
+pub(super) enum Request {
     /// Host: take this person out of the lobby.
     Remove(u8),
     /// Watch (true) or play; the host can send another person to watch.
@@ -110,26 +121,54 @@ enum Request {
     Kind(usize, SlotKind),
 }
 
-/// A row's height, and the widths of its columns.
-const ROW: f32 = 34.0;
-const NAME: f32 = 136.0;
-const PING: f32 = 50.0;
+/// What the page's parts share for a frame: what whoever looks at it may do, and what they did.
+pub(super) struct View<'a> {
+    pub assets: &'a Assets,
+    pub fit: PageFit,
+    pub host: bool,
+    /// The countdown is under way: nothing but it is the host's to change.
+    pub counting: bool,
+    /// How many seats the map has starts for.
+    pub max: usize,
+    pub sides: Vec<crate::setup::SideChoice>,
+    /// The computer players the mods in play bring.
+    pub offered: &'a [crate::mod_ai::Offered],
+    /// Each seat's picture (none: nobody plays there, or it is not drawn yet).
+    pub faces: Vec<Option<UnitPic>>,
+    /// The seat pointed at last frame, on its plate or on the map (the other shows it too), and the
+    /// one pointed at in this.
+    pub hot: Option<usize>,
+    pub hot_now: Option<usize>,
+    /// The host changed the battle; we changed our own seat.
+    pub changed: bool,
+    pub mine: bool,
+    pub requests: Vec<Request>,
+}
 
-/// A connection's bars (three, lit by how quick it is) and its milliseconds.
-fn ping(ui: &mut egui::Ui, ms: Option<u16>) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(PING, ROW), Sense::hover());
-    let painter = ui.painter();
-    signal::bars(painter, rect, ms);
-    let text = ms.map_or_else(|| "—".to_string(), |ms| format!("{ms}"));
-    painter.text(egui::pos2(rect.min.x + 19.0, rect.center().y + 1.0), Align2::LEFT_CENTER, text, strong(11.5), if ms.is_some() { TEXT } else { STEEL_DIM });
-    resp.on_hover_text(match ms {
-        Some(ms) => tf("{ms} ms to the host and back", &[("ms", &ms)]),
-        None => t("Measuring…").to_string(),
-    });
+fn hot_id() -> Id {
+    Id::new("lobby_hot_seat")
+}
+
+/// The width of the battlefield's column on a page `wide` points across.
+fn field_width(wide: f32) -> f32 {
+    (wide * 0.34).clamp(296.0, 500.0).floor()
+}
+
+/// What stands between the lobby and its battle, as it is told at this computer.
+struct Launch {
+    /// The people who play, each with their colour and whether they are ready.
+    people: Vec<(String, u8, bool)>,
+    /// Why the battle cannot start, in its colour.
+    why: Option<(String, Color32)>,
+    /// Those holding it up whom the host can take out (without the map, or a mod), and what that
+    /// does, in full.
+    without: Vec<u8>,
+    remove: &'static str,
+    ok: bool,
 }
 
 impl NetLobby {
-    pub fn draw(&mut self, ui: &mut egui::Ui, assets: &Assets) -> LobbyAction {
+    pub fn draw(&mut self, ui: &mut Ui, assets: &Assets, portraits: &mut crate::encyclopaedia::Portraits) -> LobbyAction {
         if let Some(a) = self.pump(assets) {
             return a;
         }
@@ -148,60 +187,85 @@ impl NetLobby {
                 ta_ui::sound::play(&ctx, ta_ui::sound::UiSound::Toggle);
             }
             self.spoken = self.state.countdown;
+            self.spoken_at = ctx.input(|i| i.time);
         }
         let host = self.is_host();
-        let max = max_slots(&self.state, assets);
-        let mut changed = false;
-        let mut mine = false;
-        let mut requests = Vec::new();
-        let map_title = self.map_title(assets);
-        let title = if self.state.title.trim().is_empty() { t("LOBBY").to_string() } else { self.state.title.to_uppercase() };
+        // (A guest without the map cannot tell how many it has starts for: every seat, as far as they
+        // know.)
+        let known = host || assets.maps.iter().any(|m| m.name == self.state.map);
+        let max = if known { max_slots(&self.state, assets) } else { self.state.slots.len().max(2) };
+        // (As tall as the screen leaves it, and as wide as its columns have a use for.)
+        let fit = PageFit::of(&ctx, "lobby", (ctx.content_rect().width() - 84.0).clamp(900.0, 1470.0).floor(), (400.0, 820.0));
+        let mut v = View {
+            assets,
+            fit,
+            host,
+            counting: self.state.countdown.is_some(),
+            max,
+            sides: crate::setup::side_choices(&assets.data),
+            offered: crate::mod_ai::on_offer(assets),
+            faces: self.faces(&ctx, assets, portraits),
+            hot: ctx.data(|d| d.get_temp::<Option<usize>>(hot_id())).flatten(),
+            hot_now: None,
+            changed: false,
+            mine: false,
+            requests: Vec::new(),
+        };
+        // (Our first lobby still to come from the host.)
+        let waiting = self.state.slots.is_empty();
+        let title = if self.state.title.trim().is_empty() { t("LOBBY").to_string() } else { upper(&self.state.title) };
         let players = self.state.slots.iter().take(max).filter(|s| s.kind.plays()).count();
-        let host_name = self.state.slots.iter().find_map(|s| match &s.kind {
-            SlotKind::Human { peer: 0, name } => Some(name.clone()),
-            _ => None,
-        }).or_else(|| self.state.spectators.iter().find(|(p, _)| *p == 0).map(|(_, n)| n.clone())).unwrap_or_default();
-        let subtitle = tf("HOSTED BY {host} · {map} · {n} OF {max} PLAYERS", &[("host", &host_name.to_uppercase()), ("map", &map_title.to_uppercase()), ("n", &players), ("max", &max)]);
-        let width = (ctx.content_rect().width() - 40.0).clamp(860.0, 1240.0);
-        let wide = width >= 1140.0;
-        let page = Panel::new(&title).subtitle(&subtitle).width(width).exit(Exit::Leave);
+        let host_name = super::person_name(&self.state, 0).unwrap_or_default();
+        let subtitle = if waiting {
+            t("CONNECTING…").to_string()
+        } else {
+            tf("HOSTED BY {host} · {map} · {n} OF {max} PLAYERS", &[("host", &upper(&host_name)), ("map", &upper(&self.map_title(assets))), ("n", &players), ("max", &max)])
+        };
+        let page = Panel::new(&title).subtitle(&subtitle).width(fit.width).exit(Exit::Leave);
         let response = panel::page(&ctx, "mp_lobby", page, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 22.0;
-                ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    self.battlefield(ui, assets, host, &mut changed);
-                    if !wide {
-                        ui.add_space(12.0);
-                        self.talk(ui, host, &mut changed, 220.0);
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(if wide { 488.0 } else { ui.available_width() });
-                    self.players(ui, assets, host, max, &mut changed, &mut mine, &mut requests);
-                    ui.add_space(12.0);
-                    // (The host's mutators reach everyone as they are, whichever preset set them.)
-                    if crate::menu::battle_options(ui, "lobby", &mut self.state.rules, host && self.state.countdown.is_none(), assets.mods.presets(&assets.vfs)) {
-                        changed = true;
-                    }
-                    ui.add_space(12.0);
-                    self.start_area(ui, assets, host, max, &mut mine, &mut requests);
-                });
-                if wide {
+            let top = ui.cursor().top();
+            let foot = top + fit.body;
+            ui.set_min_height(fit.body);
+            if waiting {
+                connecting(ui, Rect::from_min_size(ui.cursor().left_top(), vec2(fit.width, fit.body)));
+            } else {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    ui.vertical(|ui| {
+                        ui.set_width(field_width(fit.width));
+                        self.field(ui, &mut v, foot);
+                    });
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
-                        self.talk(ui, host, &mut changed, 380.0);
+                        let least = fit.part(ui.ctx(), "launch column", 124.0);
+                        self.people(ui, &mut v, foot - least - OVER);
+                        self.foot(ui, &mut v, foot);
                     });
-                }
-            });
+                });
+            }
+            ui.min_rect().bottom().max(foot) - top
         });
-        let mut action = LobbyAction::None;
-        // The host leaving closes the lobby on everyone in it: asked first, while anyone is.
+        fit.drawn(&ctx, response.rect.height(), response.inner);
+        self.rules_shown(&ctx, &mut v);
+        self.maps_shown(&ctx, &mut v);
+        if v.hot != v.hot_now {
+            ctx.data_mut(|d| d.insert_temp(hot_id(), v.hot_now));
+            ctx.request_repaint();
+        }
+        let action = self.way_out(&ctx, host, response.exit);
+        let View { changed, mine, requests, .. } = v;
+        self.carry_out(&ctx, host, max, changed, mine, requests);
+        action
+    }
+
+    /// The way out taken (`exit`: LEAVE was clicked): the host leaving closes the lobby on everyone
+    /// in it, asked first while anyone is.
+    fn way_out(&mut self, ctx: &egui::Context, host: bool, exit: bool) -> LobbyAction {
         let others = self.state.slots.iter().any(|s| matches!(&s.kind, SlotKind::Human { peer, .. } if *peer != self.me)) || self.state.spectators.iter().any(|(p, _)| *p != self.me);
         let mut leave = false;
         if self.closing {
             let mut stay = false;
-            let asked = panel::modal(&ctx, "lobby_close", Panel::new("CLOSE THE LOBBY?").width(460.0).exit(Exit::Close).accent(RED), true, |ui| {
+            let asked = panel::modal(ctx, "lobby_close", Panel::new("CLOSE THE LOBBY?").width(460.0).exit(Exit::Close).accent(RED), true, |ui| {
                 ui.add(egui::Label::new(RichText::new(t("Everyone in it goes back to the Multiplayer page, and the battle is not played.")).color(TEXT)).wrap());
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -213,38 +277,37 @@ impl NetLobby {
             if stay || asked.exit || !others {
                 self.closing = false;
             }
-        } else if response.exit {
+        } else if exit {
             if host && others { self.closing = true } else { leave = true }
         }
-        if leave {
-            self.closing = false;
-            match &mut self.role {
-                Some(Role::Host(h)) => h.broadcast(&Msg::Bye),
-                Some(Role::Client(c)) => c.send(&Msg::Bye),
-                None => {}
-            }
-            action = LobbyAction::Leave;
+        if !leave {
+            return LobbyAction::None;
         }
+        self.closing = false;
+        match &mut self.role {
+            Some(Role::Host(h)) => h.broadcast(&Msg::Bye),
+            Some(Role::Client(c)) => c.send(&Msg::Bye),
+            None => {}
+        }
+        LobbyAction::Leave
+    }
+
+    /// What was asked for on the page, done: the host's here, a guest's told to the host.
+    fn carry_out(&mut self, ctx: &egui::Context, host: bool, max: usize, mut changed: bool, mine: bool, requests: Vec<Request>) {
         for request in requests {
             match (request, &mut self.role) {
                 (Request::Remove(peer), _) => self.remove(peer),
-                (Request::Watch(peer, watch), Some(Role::Host(_))) => {
-                    changed |= set_spectator(&mut self.state, peer, watch, max, &self.sides);
-                }
+                (Request::Watch(peer, watch), Some(Role::Host(_))) => changed |= set_spectator(&mut self.state, peer, watch, max, &self.sides),
                 (Request::Watch(_, watch), Some(Role::Client(c))) => c.send(&Msg::SetSpectator(watch)),
-                (Request::Sit(seat), Some(Role::Host(_))) => {
-                    changed |= take_seat(&mut self.state, 0, seat, max);
-                }
+                (Request::Sit(seat), Some(Role::Host(_))) => changed |= take_seat(&mut self.state, 0, seat, max),
                 (Request::Sit(seat), Some(Role::Client(c))) => c.send(&Msg::TakeSlot(seat as u8)),
                 (Request::Countdown(on), Some(Role::Host(_))) => {
                     if on {
-                        ta_ui::sound::play(&ctx, ta_ui::sound::UiSound::BigButton);
+                        ta_ui::sound::play(ctx, ta_ui::sound::UiSound::BigButton);
                     }
                     self.countdown(on);
                 }
-                (Request::Kind(seat, kind), Some(Role::Host(_))) => {
-                    changed |= set_seat_kind(&mut self.state, seat, kind);
-                }
+                (Request::Kind(seat, kind), Some(Role::Host(_))) => changed |= set_seat_kind(&mut self.state, seat, kind),
                 _ => {}
             }
         }
@@ -258,7 +321,24 @@ impl NetLobby {
                 c.send(&Msg::SetSlot { side: s.side, color: s.color, ready: s.ready });
             }
         }
-        action
+    }
+
+    /// Each seat's picture: a person's own, else, as for every computer player, the Commander they
+    /// bring, in their colour.
+    fn faces(&mut self, ctx: &egui::Context, assets: &Assets, portraits: &mut crate::encyclopaedia::Portraits) -> Vec<Option<UnitPic>> {
+        let mut faces = Vec::with_capacity(self.state.slots.len());
+        for slot in &self.state.slots {
+            let own = match &slot.kind {
+                SlotKind::Human { peer, .. } => self.textures.get(ctx, &self.portraits, *peer).map(|texture| UnitPic { id: texture.id(), portrait: false, allegiance: None }),
+                _ => None,
+            };
+            let commander = || {
+                let side = crate::setup::resolve_side(&assets.data, &slot.side).1.filter(|_| slot.kind.plays())?;
+                portraits.get(ctx, assets.types.id(&side.commander)?, u32::from(slot.color), ta_net::PORTRAIT_SIZE as f32)
+            };
+            faces.push(own.or_else(commander));
+        }
+        faces
     }
 
     /// Coming back to a battle: how much of it has come so far (`tick`), until it is all here.
@@ -279,613 +359,204 @@ impl NetLobby {
         LobbyAction::None
     }
 
-    /// The battlefield: its picture with everyone's start, its name and facts, and for the host
-    /// the maps to choose from.
-    fn battlefield(&mut self, ui: &mut egui::Ui, assets: &Assets, host: bool, changed: &mut bool) {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        panel::section(ui, "BATTLEFIELD");
-        self.map_preview(ui, assets);
-        ui.add_space(6.0);
-        let entry = assets.maps.iter().find(|m| m.name == self.state.map);
-        w::fitted_title(ui, &self.map_title(assets), 24.0, TEXT_BRIGHT);
-        // A guest without the host's map is told so, and what it takes: their own copy of it
-        // (the same as the host's) or another map.
-        let own = if host { MapStatus::Ready } else { self.state.map_status_of(self.me) };
-        let missing = match own {
-            MapStatus::Missing => Some(t("You do not have this map: the battle cannot start until you have it (its map pack, on in the launcher) or the host chooses another.")),
-            MapStatus::Other => Some(t("Your copy of this map is not the host's version: the battle cannot start until you have the host's, or the host chooses another map.")),
-            MapStatus::Ready | MapStatus::Checking => None,
-        };
-        if let Some(why) = missing {
-            ui.add(egui::Label::new(RichText::new(why).font(body(12.5)).color(RED)).wrap());
-        }
-        if let Some(m) = entry {
-            ui.label(RichText::new(tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)])).font(strong(11.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-            if !m.description.is_empty() {
-                ui.add(egui::Label::new(RichText::new(&m.description).font(body(12.5)).color(TEXT)).wrap());
-            }
-        }
-        // The countdown leaves the map be.
-        if host && self.state.countdown.is_none() {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let search = w::search_field(ui, &mut self.map_choice.words, t("Search maps…"), 300.0 - 6.0 - 32.0, None);
-                // (A map at random, of those the list shows with room for the players, else of
-                // them all.)
-                let size = vec2(32.0, search.rect.height());
-                if w::glyph_button(ui, w::Glyph::Shuffle, size, w::Tone::Secondary, assets.selectable_maps.len() > 1).on_hover_text(t("A map at random, with room for these players")).clicked() {
-                    let players = self.state.slots.iter().filter(|s| s.kind.plays()).count().max(2);
-                    let maps = &assets.selectable_maps;
-                    let fits = |pool: Vec<usize>| -> Vec<usize> { pool.into_iter().filter(|&i| maps[i].name != self.state.map && maps[i].start_positions >= players).collect() };
-                    let mut pool = fits(self.map_choice.shown(maps));
-                    if pool.is_empty() {
-                        pool = fits((0..maps.len()).collect());
-                    }
-                    self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                    if !pool.is_empty() {
-                        let chosen = &maps[pool[((self.seed >> 33) % pool.len() as u64) as usize]];
-                        if !self.map_choice.accepts(chosen) {
-                            self.map_choice.clear();
-                        }
-                        self.state.map = chosen.name.clone();
-                        *changed = true;
-                    }
-                }
-            });
-            ui.add_space(4.0);
-            // Where the maps come from, and their order.
-            let mut reveal = self.map_choice.controls(ui, "mp_maps", &assets.selectable_maps, 300.0);
-            // Up and down the list, the arrow keys (the map chosen brought into view).
-            let maps = &assets.selectable_maps;
-            let current = maps.iter().position(|m| m.name == self.state.map).unwrap_or(usize::MAX);
-            if let Some(next) = panel::step_through(&self.map_choice.shown(maps), current, panel::list_arrows(ui)) {
-                self.state.map = maps[next].name.clone();
-                *changed = true;
-                reveal = true;
-            }
-            ui.add_space(4.0);
-            // (Maps someone in the lobby lacks, or has another version of, show it: their count
-            // of players in red, and who, under the pointer.)
-            let people = guests(&self.state);
-            let transport = match &self.role {
-                Some(Role::Host(h)) => Some(h),
-                _ => None,
-            };
-            let own_maps = &self.own_maps;
-            panel::well(ui, |ui| {
-                let height = ta_ui::scroll::whole_rows(200.0, panel::LIST_ROW + 1.0, 1.0);
-                let area = egui::ScrollArea::vertical().id_salt("mp_maps").max_height(height).min_scrolled_height(ta_ui::scroll::whole_rows(160.0, panel::LIST_ROW + 1.0, 1.0)).auto_shrink([false, true]);
-                ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Well, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    let maps = &assets.selectable_maps;
-                    let shown = self.map_choice.shown(maps);
-                    // (The favourites first under their heading; put in order by origin, each
-                    // origin's name over its maps.)
-                    let (headings, counts) = self.map_choice.headings(maps, &shown);
-                    let mut last = None;
-                    for (at, m) in shown.iter().map(|&i| &maps[i]).enumerate() {
-                        if let Some(heading) = headings[at].filter(|heading| last != Some(*heading)) {
-                            last = Some(heading);
-                            crate::map_list::heading(ui, heading, counts.iter().find(|(h, _)| *h == heading).map_or(0, |(_, n)| *n));
-                        }
-                        let lacking: Vec<String> = transport.map_or_else(Vec::new, |h| people.iter().filter_map(|(peer, name)| {
-                            let status = MapStatus::of(own_maps.get(&m.name).copied(), h.peer_map(*peer, &m.name));
-                            matches!(status, MapStatus::Missing | MapStatus::Other).then(|| map_tip(name, status))
-                        }).collect());
-                        let players = RichText::new(tf("{n}P", &[("n", &m.start_positions)])).font(strong(11.5));
-                        let players = if lacking.is_empty() { players } else { players.color(RED) };
-                        let row = crate::map_list::row(ui, m, m.name == self.state.map, players);
-                        // (The map chosen brought into view after the origins or the order changed.)
-                        if reveal && m.name == self.state.map {
-                            row.scroll_to_me(Some(egui::Align::Center));
-                        }
-                        let row = if lacking.is_empty() { row } else { row.on_hover_text(format!("{}\n{}", t("Not everyone in the lobby has this map:"), lacking.join("\n"))) };
-                        if row.clicked() && self.state.map != m.name {
-                            self.state.map = m.name.clone();
-                            *changed = true;
-                        }
-                    }
-                });
-            });
-        }
-    }
-
-    /// The players, a row each: the host's say over every seat, ours over our own.
-    #[allow(clippy::too_many_arguments)]
-    fn players(&mut self, ui: &mut egui::Ui, assets: &Assets, host: bool, max: usize, changed: &mut bool, mine: &mut bool, requests: &mut Vec<Request>) {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        panel::section(ui, "PLAYERS");
+    /// The page's foot, under the players: the chat, and the way into battle in the bottom right
+    /// corner. The chat over the whole width where there is room for both; else side by side.
+    fn foot(&mut self, ui: &mut Ui, v: &mut View, foot: f32) {
         let ctx = ui.ctx().clone();
-        let sides = crate::setup::side_choices(&assets.data);
-        let side_width = w::combo_width(ui, sides.iter().map(|s| s.label.clone()), 66.0);
-        let team_width = w::combo_width(ui, (1..=super::MAX_SLOTS as u8).map(|n| tf("T{n}", &[("n", &n)])), 50.0);
-        let me = self.me;
-        let counting = self.state.countdown.is_some();
-        let watching = self.state.spectators.iter().any(|(p, _)| *p == me);
-        let seated = self.state.slots.iter().any(|s| matches!(&s.kind, SlotKind::Human { peer, .. } if *peer == me));
-        let persona_width = crate::menu::persona_width(ui);
-        // (The computer players the mods in play bring.)
-        let offered = crate::mod_ai::on_offer(assets);
-        // (The colours the seats have, for a click to pass over those taken.)
-        let colours: Vec<(u8, bool)> = self.state.slots.iter().map(|s| (s.color, s.kind.plays())).collect();
-        // (Whether each seat's person has the battle's map, as the host found.)
-        let maps: Vec<MapStatus> = self.state.slots.iter().map(|s| match &s.kind {
-            SlotKind::Human { peer, .. } => self.state.map_status_of(*peer),
-            _ => MapStatus::Ready,
-        }).collect();
-        // (And the mods the seated computer players come with.)
-        let computer_mods: Vec<(MapStatus, String)> = self.state.slots.iter().map(|s| match &s.kind {
-            SlotKind::Human { peer, .. } => {
-                let (status, name) = self.state.computer_mods_of(*peer);
-                (status, name.to_string())
-            }
-            _ => (MapStatus::Ready, String::new()),
-        }).collect();
-        for i in 0..self.state.slots.len() {
-            let pings = &self.pings;
-            let slot = &mut self.state.slots[i];
-            let outside = i >= max;
-            ui.horizontal(|ui| {
-                ui.set_height(ROW);
-                // The seat's number, in its player's colour.
-                let filled = slot.kind.plays();
-                let (badge, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                let painter = ui.painter();
-                painter.rect(badge, CornerRadius::same(2), if filled { PANEL_HI } else { INSET }, Stroke::new(1.0, if filled { team_color(slot.color) } else { LINE }), StrokeKind::Inside);
-                painter.text(badge.center(), Align2::CENTER_CENTER, format!("{}", i + 1), strong(13.0), if filled { TEXT_BRIGHT } else { STEEL_DIM });
-                // Their picture: a person's own, a computer's chip, an empty seat's outline.
-                let (face, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                ui.painter().add(ta_ui::metal::slab(&ctx, face, ta_ui::metal::Slab::Slot, 0.0, false));
-                let inside = face.shrink(2.0);
-                match &slot.kind {
-                    SlotKind::Human { peer, .. } => match self.textures.get(&ctx, &self.portraits, *peer) {
-                        Some(texture) => {
-                            ui.painter().image(texture.id(), inside, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-                        }
-                        None => {
-                            let painter = ui.painter().with_clip_rect(inside);
-                            let c = inside.center();
-                            painter.circle_filled(c - vec2(0.0, 4.0), 5.0, STEEL_DIM);
-                            painter.circle_filled(c + vec2(0.0, 13.0), 10.0, STEEL_DIM);
-                        }
-                    },
-                    SlotKind::Ai { .. } | SlotKind::ModAi { .. } => {
-                        ui.painter().text(inside.center(), Align2::CENTER_CENTER, t("AI"), strong(12.0), team_color(slot.color));
-                    }
-                    SlotKind::Open => {}
-                    SlotKind::Closed => {
-                        let c = inside.center();
-                        let stroke = Stroke::new(1.5, STEEL_DIM);
-                        ui.painter().line_segment([c - vec2(6.0, 6.0), c + vec2(6.0, 6.0)], stroke);
-                        ui.painter().line_segment([c - vec2(-6.0, 6.0), c + vec2(-6.0, 6.0)], stroke);
-                    }
-                }
-                // Who: a name (ours in amber) over what they are; the host chooses an empty
-                // seat's or a computer's kind.
-                let is_human = matches!(slot.kind, SlotKind::Human { .. });
-                let own = matches!(&slot.kind, SlotKind::Human { peer, .. } if *peer == me);
-                ui.allocate_ui_with_layout(vec2(NAME, ROW), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    if host && !is_human && !counting {
-                        ui.add_space(4.0);
-                        let label = match &slot.kind {
-                            SlotKind::Open => t("Open seat").to_string(),
-                            SlotKind::Closed => t("Closed").to_string(),
-                            SlotKind::Ai { .. } => t(crate::setup::REBORN_AI).to_string(),
-                            SlotKind::ModAi { name, .. } => td(name).to_string(),
-                            SlotKind::Human { .. } => String::new(),
-                        };
-                        // (Who sits there: Reborn AI's difficulty and persona are chosen on a line
-                        // of their own under the seat; the mods' computer players after TA
-                        // Reborn's own, their options under them.)
-                        egui::ComboBox::from_id_salt(("mp_kind", i)).selected_text(label).width(NAME).show_ui(ui, |ui| {
-                            for (kind, text) in [(SlotKind::Open, n("Open seat")), (SlotKind::Closed, n("Closed")), (SlotKind::Ai { difficulty: 1, persona: 0, bonus: seat_bonus(&slot.kind) }, crate::setup::REBORN_AI)] {
-                                let chosen = std::mem::discriminant(&slot.kind) == std::mem::discriminant(&kind);
-                                let option = ui.selectable_label(chosen, t(text));
-                                let option = if matches!(kind, SlotKind::Ai { .. }) { option.on_hover_text(t(crate::setup::REBORN_AI_HINT)) } else { option };
-                                if option.clicked() && !chosen {
-                                    requests.push(Request::Kind(i, kind));
-                                }
-                            }
-                            for offered in offered {
-                                let chosen = matches!(&slot.kind, SlotKind::ModAi { mod_id, id, .. } if *mod_id == offered.mod_id && *id == offered.player.id);
-                                if ui.selectable_label(chosen, offered.name()).on_hover_text(offered.hint()).clicked() && !chosen {
-                                    requests.push(Request::Kind(i, mod_seat(offered, seat_bonus(&slot.kind))));
-                                }
-                            }
-                        });
-                    } else {
-                        let (name, sub) = match &slot.kind {
-                            // ("LOBBY HOST": the noun; "HOST" is the connect page's button.)
-                            SlotKind::Human { peer, name } => (name.clone(), if *peer == 0 { t("LOBBY HOST").to_string() } else if outside { t("WATCHES: NO ROOM").to_string() } else { String::new() }),
-                            // (A computer: its difficulty, bonus and persona under it.)
-                            SlotKind::Ai { difficulty, persona, bonus } => (t(crate::setup::REBORN_AI).to_string(), computer_words(*difficulty, *persona, *bonus)),
-                            // (A mod's: its name, its options' choices and bonus under it.)
-                            SlotKind::ModAi { mod_id, id, name, options, bonus } => {
-                                let own = offered.iter().find(|o| o.mod_id == *mod_id && o.player.id == *id).map(|o| &o.player);
-                                (td(name).to_string(), crate::mod_ai::words(&mod_computer(mod_id, id, name, options, *bonus), own))
-                            }
-                            SlotKind::Open => (t("Open seat").to_string(), t("WAITING FOR A PLAYER").to_string()),
-                            SlotKind::Closed => (t("Closed").to_string(), String::new()),
-                        };
-                        // A person without the battle's map (or with another version of it), or
-                        // without the mod a seated computer player comes with: said under their
-                        // name, in red, before anything else (the map first).
-                        let (status, mod_name) = &computer_mods[i];
-                        let alert = map_words(maps[i]).map(|(words, colour)| (t(words).to_string(), colour, map_tip(&name, maps[i])))
-                            .or_else(|| computer_mod_words(*status, mod_name).map(|(words, colour)| (words, colour, computer_mod_tip(&name, *status, mod_name))));
-                        let (sub, sub_colour, tip) = match alert {
-                            Some((words, colour, tip)) => (words, colour, Some(tip)),
-                            None => (sub, STEEL_DIM, None),
-                        };
-                        ui.add_space(if sub.is_empty() { 8.0 } else { 2.0 });
-                        let colour = if own { AMBER } else if filled { TEXT_BRIGHT } else { STEEL };
-                        ui.add(egui::Label::new(RichText::new(&name).font(strong(14.0)).color(colour)).truncate());
-                        if !sub.is_empty() {
-                            let line = ui.add(egui::Label::new(RichText::new(sub).font(strong(9.5)).color(sub_colour).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).truncate());
-                            if let Some(tip) = tip {
-                                line.on_hover_text(tip);
-                            }
-                        }
-                    }
-                });
-                // (The host's own connection is the lobby itself: no ping.)
-                match &slot.kind {
-                    SlotKind::Human { peer, .. } if *peer != 0 => ping(ui, pings.iter().find(|(p, _)| p == peer).map(|(_, ms)| *ms)),
-                    _ => {
-                        ui.allocate_exact_size(vec2(PING, ROW), Sense::hover());
-                    }
-                }
-                if filled {
-                    // Side, colour and team: ours to change, and the host's for its computers
-                    // (the host also sets every team).
-                    let editable = !counting && (own || host && !is_human);
-                    let shown = sides.iter().find(|s| s.key == slot.side).map_or(slot.side.clone(), |s| s.label.clone());
-                    if editable {
-                        egui::ComboBox::from_id_salt(("mp_side", i)).selected_text(&shown).width(side_width).show_ui(ui, |ui| {
-                            for s in &sides {
-                                if ui.selectable_label(slot.side == s.key, &s.label).clicked() {
-                                    slot.side = s.key.clone();
-                                    *changed = true;
-                                    *mine |= own;
-                                }
-                            }
-                        });
-                    } else {
-                        ui.add_sized([side_width, 24.0], egui::Label::new(RichText::new(&shown).color(TEXT)));
-                    }
-                    let (r, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), if editable { Sense::click() } else { Sense::hover() });
-                    let border = if editable && resp.hovered() { AMBER_BRIGHT } else { Color32::from_black_alpha(180) };
-                    ui.painter().add(Shape::convex_polygon(w::chamfer(r, 6.0), team_color(slot.color), Stroke::new(1.0, border)));
-                    if editable && resp.on_hover_text(t("Click to change colour")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        slot.color = crate::palette::next_free_colour(slot.color, |c| colours.iter().enumerate().any(|(j, &(other, plays))| j != i && plays && other == c));
-                        *changed = true;
-                        *mine |= own;
-                    }
-                    if host && !counting {
-                        egui::ComboBox::from_id_salt(("mp_team", i)).selected_text(tf("T{n}", &[("n", &(slot.team + 1))])).width(team_width).show_ui(ui, |ui| {
-                            for team in 0..super::MAX_SLOTS as u8 {
-                                if ui.selectable_label(slot.team == team, tf("Team {n}", &[("n", &(team + 1))])).clicked() {
-                                    slot.team = team;
-                                    *changed = true;
-                                }
-                            }
-                        });
-                    } else {
-                        ui.add_sized([team_width, 24.0], egui::Label::new(RichText::new(tf("T{n}", &[("n", &(slot.team + 1))])).color(TEXT)));
-                    }
-                    // Ready: a lamp (a computer always is).
-                    if is_human {
-                        let (lamp, resp) = ui.allocate_exact_size(vec2(16.0, ROW), Sense::hover());
-                        let ready = slot.ready || matches!(&slot.kind, SlotKind::Human { peer: 0, .. });
-                        ui.painter().add(ta_ui::metal::lamp(lamp.center(), 4.5, if ready { GREEN } else { AMBER }, if ready { 1.0 } else { 0.35 }));
-                        resp.on_hover_text(if ready { t("Ready") } else { t("Not ready yet") });
-                    }
-                    // The host's say over another person: out of the lobby, or to watch.
-                    if host && is_human && !own && !counting
-                        && let SlotKind::Human { peer, .. } = &slot.kind
-                    {
-                        let peer = *peer;
-                        ui.menu_button(RichText::new("⋯").font(strong(16.0)).color(STEEL), |ui| {
-                            if ui.button(t("Move to the spectators")).clicked() {
-                                requests.push(Request::Watch(peer, true));
-                                ui.close();
-                            }
-                            if ui.button(RichText::new(t("Remove from the lobby")).color(RED)).clicked() {
-                                requests.push(Request::Remove(peer));
-                                ui.close();
-                            }
-                        });
-                    }
-                } else if slot.kind == SlotKind::Open && !outside && !counting && (watching || seated || host) && me != u8::MAX {
-                    // An empty seat: ours for the asking.
-                    if ui.add(ActionButton::secondary("SIT HERE").height(28.0)).on_hover_text(t("Take this seat (and its start position)")).clicked() {
-                        requests.push(Request::Sit(i));
-                    }
-                }
-            });
-            // The host's computer player: its difficulty and persona, on a line under its name; its
-            // bonus on the next.
-            if host && !counting && let SlotKind::Ai { difficulty, persona, bonus } = slot.kind {
-                let indent = 26.0 + 30.0 + 2.0 * ui.spacing().item_spacing.x;
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    let (mut level, mut chosen) = (super::ai_difficulty(difficulty), ta_ai::Persona::from_code(persona).unwrap_or_default());
-                    if crate::menu::ai_choice(ui, ("mp_persona", i), &mut level, &mut chosen, persona_width) {
-                        requests.push(Request::Kind(i, SlotKind::Ai { difficulty: super::ai_difficulty_code(level), persona: chosen.code(), bonus }));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    let mut more = bonus;
-                    if crate::menu::bonus_choice(ui, &mut more) {
-                        requests.push(Request::Kind(i, SlotKind::Ai { difficulty, persona, bonus: more }));
-                    }
-                });
-                ui.add_space(4.0);
-            }
-            // A mod's computer player: its options on a line under its name; its bonus on the next.
-            if host && !counting && let SlotKind::ModAi { mod_id, id, name, options, bonus } = &slot.kind {
-                let indent = 26.0 + 30.0 + 2.0 * ui.spacing().item_spacing.x;
-                let own = offered.iter().find(|o| o.mod_id == *mod_id && o.player.id == *id);
-                let mut chosen = options.clone();
-                let mut more = *bonus;
-                let mut changed_here = false;
-                if let Some(own) = own {
-                    ui.horizontal(|ui| {
-                        ui.add_space(indent);
-                        changed_here |= crate::mod_ai::options_choice(ui, ("mp_mod_ai", i), &own.player, &mut chosen);
-                    });
-                }
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    changed_here |= crate::menu::bonus_choice(ui, &mut more);
-                });
-                if changed_here {
-                    requests.push(Request::Kind(i, SlotKind::ModAi { mod_id: mod_id.clone(), id: id.clone(), name: name.clone(), options: chosen, bonus: more }));
-                }
-                ui.add_space(4.0);
-            }
+        let room = Rect::from_min_max(pos2(ui.max_rect().left(), ui.cursor().top() + OVER), pos2(ui.max_rect().right(), foot));
+        let launch = self.launch(v);
+        let line = v.fit.part(&ctx, "launch line", START);
+        if room.height() >= TALK + OVER + line {
+            let (talk, strip) = room.split_top_bottom_at_y(room.bottom() - line - OVER);
+            self.chat_in(ui, talk);
+            let strip = Rect::from_min_max(pos2(strip.left(), strip.bottom() - line), strip.max);
+            let wide = (strip.width() * 0.44).clamp(240.0, 320.0).floor();
+            let start = Rect::from_min_size(pos2(strip.right() - wide, strip.bottom() - START), vec2(wide, START));
+            let words = Rect::from_min_max(strip.min, pos2(start.left() - 16.0, strip.bottom()));
+            // (Down the middle of the line where they are lower than it.)
+            let tall = v.fit.part(&ctx, "launch words", 40.0);
+            let words = Rect::from_min_max(pos2(words.left(), words.top() + ((words.height() - tall) / 2.0).max(0.0)), words.max);
+            let tall = self.launch_words(ui, v, &launch, words, true);
+            v.fit.measured(&ctx, "launch words", 40.0, tall);
+            v.fit.measured(&ctx, "launch line", START, tall.max(START));
+            self.launch_button(ui, v, &launch, start);
+        } else {
+            let wide = (room.width() * 0.42).clamp(236.0, 300.0).floor();
+            let (talk, column) = room.split_left_right_at_x(room.right() - wide - 14.0);
+            self.chat_in(ui, talk);
+            let start = Rect::from_min_max(pos2(column.left() + 14.0, column.bottom() - START), column.max);
+            let kept = v.fit.part(&ctx, "launch column", 124.0) - START - 8.0;
+            let words = Rect::from_min_max(pos2(start.left(), (start.top() - 8.0 - kept).max(column.top())), pos2(start.right(), start.top() - 8.0));
+            let tall = self.launch_words(ui, v, &launch, words, false);
+            // (The chat's own least beside it: a few lines and the one being typed.)
+            v.fit.measured(&ctx, "launch column", 124.0, (tall + 8.0 + START).max(118.0));
+            self.launch_button(ui, v, &launch, start);
         }
-        ui.add_space(4.0);
-        if host && !self.state.countdown.is_some() {
-            // Another seat, at the foot of the seats it adds to; the teams at a click in a row of
-            // their own (four buttons wrapped three and one, the last alone).
-            if self.state.slots.len() < max && ui.add(ActionButton::secondary("+ ADD SEAT")).clicked() {
-                let team = first_free_team(&self.state);
-                let color = first_free_color(&self.state);
-                self.state.slots.push(LobbySlot { kind: SlotKind::Open, side: seat_side(&self.sides, self.state.slots.len()), color, ready: false, team });
-                *changed = true;
-            }
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                let playing: Vec<usize> = (0..self.state.slots.len().min(max)).filter(|&i| self.state.slots[i].kind.plays()).collect();
-                if ui.add(ActionButton::secondary("FREE FOR ALL")).on_hover_text(t("Everyone on a team of their own")).clicked() {
-                    for (team, &i) in playing.iter().enumerate() {
-                        self.state.slots[i].team = team as u8;
-                    }
-                    *changed = true;
-                }
-                if ui.add_enabled(playing.len() >= 2, ActionButton::secondary("TWO TEAMS")).on_hover_text(t("Seats taken in turn by Team 1 and Team 2; allies start side by side")).clicked() {
-                    for (k, &i) in playing.iter().enumerate() {
-                        self.state.slots[i].team = (k % 2) as u8;
-                    }
-                    *changed = true;
-                }
-                // People together against the computers.
-                let computers = playing.iter().any(|&i| self.state.slots[i].kind.computer());
-                let people = playing.iter().any(|&i| matches!(self.state.slots[i].kind, SlotKind::Human { .. }));
-                if ui.add_enabled(computers && people, ActionButton::secondary("PEOPLE VS COMPUTERS")).on_hover_text(t("Every person on one team against the computer players")).clicked() {
-                    for &i in &playing {
-                        self.state.slots[i].team = u8::from(self.state.slots[i].kind.computer());
-                    }
-                    *changed = true;
-                }
-            });
-        }
-        if self.state.slots.len() > max {
-            ui.label(RichText::new(tf("This map has {max} start positions; extra slots stay out (their players watch).", &[("max", &max)])).font(body(12.5)).color(STEEL));
-        }
-        // The spectators, and switching between playing and watching.
-        ui.add_space(10.0);
-        panel::section(ui, "SPECTATORS");
-        ui.horizontal(|ui| {
-            if self.state.spectators.is_empty() {
-                ui.label(RichText::new(t("Nobody is watching.")).color(STEEL));
-            } else {
-                // Their names (ours in amber), each without the battle's map said so after it.
-                let mut job = egui::text::LayoutJob::default();
-                let mut tips = Vec::new();
-                for (k, (peer, name)) in self.state.spectators.iter().enumerate() {
-                    if k > 0 {
-                        job.append(", ", 0.0, egui::TextFormat::simple(body(13.0), TEXT_BRIGHT));
-                    }
-                    job.append(name, 0.0, egui::TextFormat::simple(body(13.0), if *peer == me { AMBER } else { TEXT_BRIGHT }));
-                    let status = self.state.map_status_of(*peer);
-                    let (computers, mod_name) = self.state.computer_mods_of(*peer);
-                    if let Some((words, colour)) = map_words(status) {
-                        job.append(&format!(" · {}", t(words)), 0.0, egui::TextFormat::simple(strong(10.5), colour));
-                        tips.push(map_tip(name, status));
-                    } else if let Some((words, colour)) = computer_mod_words(computers, mod_name) {
-                        job.append(&format!(" · {words}"), 0.0, egui::TextFormat::simple(strong(10.5), colour));
-                        tips.push(computer_mod_tip(name, computers, mod_name));
-                    }
-                }
-                let line = ui.add(egui::Label::new(job).wrap());
-                if !tips.is_empty() {
-                    line.on_hover_text(tips.join("\n"));
-                }
-            }
-            if me != u8::MAX && !counting {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if watching { n("PLAY INSTEAD") } else { n("WATCH INSTEAD") };
-                    if ui.add(ActionButton::secondary(label)).on_hover_text(t("Spectators see the whole battle but take no part in it")).clicked() {
-                        requests.push(Request::Watch(me, !watching));
-                    }
-                });
-            }
-        });
+        ui.advance_cursor_after_rect(room);
     }
 
-    /// Under the players: how many are ready, and READY (ours) or START (the host's), or the
-    /// countdown.
-    fn start_area(&mut self, ui: &mut egui::Ui, assets: &Assets, host: bool, max: usize, mine: &mut bool, requests: &mut Vec<Request>) {
-        let width = ui.available_width();
-        let playing: Vec<&LobbySlot> = self.state.slots.iter().take(max).filter(|s| s.kind.plays()).collect();
-        let humans: Vec<&&LobbySlot> = playing.iter().filter(|s| matches!(s.kind, SlotKind::Human { .. })).collect();
-        let ready = humans.iter().filter(|s| s.ready || matches!(&s.kind, SlotKind::Human { peer: 0, .. })).count();
-        let teams: std::collections::BTreeSet<u8> = playing.iter().map(|s| s.team).collect();
-        let map_available = assets.selectable_maps.iter().any(|map| map.name == self.state.map);
-        if let Some(n) = self.state.countdown {
-            // The countdown, large; the host can call it off.
-            ui.horizontal(|ui| {
-                let label = tf("STARTING IN {n}", &[("n", &n)]);
-                let room = if host { width - 130.0 } else { width };
-                panel::hero_button(ui, &label, vec2(room, 56.0), false);
-                if host && ui.add(ActionButton::danger("CANCEL").size(120.0, 56.0)).clicked() {
-                    requests.push(Request::Countdown(false));
-                }
-            });
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-            return;
-        }
-        ui.label(RichText::new(tf("{ready} of {n} players ready", &[("ready", &ready), ("n", &humans.len())])).font(strong(12.0)).color(if ready == humans.len() { GREEN } else { STEEL }));
-        ui.add_space(4.0);
-        if host {
-            // Everyone in the lobby (spectators too) needs the battle's map, the host's copy of it.
-            let (without, lacking): (Vec<u8>, Vec<String>) = guests(&self.state).into_iter().filter_map(|(peer, name)| match self.state.map_status_of(peer) {
-                MapStatus::Missing => Some((peer, tf("{name}: not installed", &[("name", &name)]))),
-                MapStatus::Other => Some((peer, tf("{name}: another version", &[("name", &name)]))),
-                MapStatus::Ready | MapStatus::Checking => None,
-            }).unzip();
-            let has_map = self.state.everyone_has_the_map();
-            // And the mods the seated computer players come with (every computer runs them all).
-            let (without_mods, lacking_mods): (Vec<u8>, Vec<String>) = guests(&self.state).into_iter().filter_map(|(peer, name)| match self.state.computer_mods_of(peer) {
-                (MapStatus::Missing, m) => Some((peer, tf("{name}: no {mod}", &[("name", &name), ("mod", &td(m))]))),
-                (MapStatus::Other, m) => Some((peer, tf("{name}: another version of {mod}", &[("name", &name), ("mod", &td(m))]))),
-                (MapStatus::Ready | MapStatus::Checking, _) => None,
-            }).unzip();
-            let has_mods = self.state.everyone_has_the_computer_players();
-            let ok = playing.len() >= 2 && teams.len() >= 2 && ready == humans.len() && map_available && has_map && has_mods;
-            let why = if !map_available {
-                Some((t("Activate a map in the launcher before starting a new battle.").to_string(), STEEL))
-            } else if playing.len() < 2 {
-                Some((t("Needs two players: open a seat for a friend, or add a computer.").to_string(), STEEL))
-            } else if !lacking.is_empty() {
-                Some((tf("Not everyone has this map ({names}): choose another, wait while they get it, or remove them.", &[("names", &lacking.join(", "))]), RED))
-            } else if !lacking_mods.is_empty() {
-                Some((tf("Not everyone has the mods these computer players come with ({names}): seat other computer players, wait while they turn the mods on, or remove them.", &[("names", &lacking_mods.join(", "))]), RED))
-            } else if teams.len() < 2 {
-                Some((t("Everyone is on one team: nobody to fight.").to_string(), STEEL))
-            } else if ready < humans.len() {
-                Some((t("Waiting for everyone to be ready.").to_string(), STEEL))
-            } else if !has_map {
-                Some((t("Checking that everyone has this map…").to_string(), STEEL))
-            } else if !has_mods {
-                Some((t("Checking that everyone has these computer players…").to_string(), STEEL))
-            } else {
-                None
-            };
-            if let Some((why, colour)) = why {
-                ui.add(egui::Label::new(RichText::new(why).color(colour)).wrap());
-                ui.add_space(4.0);
-            }
-            // (Those without the map out of the lobby: a spectator has no seat's menu to be
-            // removed from, and would hold the battle back for ever.)
-            if !without.is_empty() && playing.len() >= 2 && map_available {
-                if ui.add(ActionButton::secondary("REMOVE THEM")).on_hover_text(t("Those without the host's copy of this map are taken out of the lobby")).clicked() {
-                    requests.extend(without.iter().map(|&peer| Request::Remove(peer)));
-                }
-                ui.add_space(4.0);
-            } else if !without_mods.is_empty() && playing.len() >= 2 && map_available {
-                if ui.add(ActionButton::secondary("REMOVE THEM")).on_hover_text(t("Those without the host's copies of the mods these computer players come with are taken out of the lobby")).clicked() {
-                    requests.extend(without_mods.iter().map(|&peer| Request::Remove(peer)));
-                }
-                ui.add_space(4.0);
-            }
-            if panel::hero_button(ui, "START BATTLE", vec2(width, 56.0), ok).on_hover_text(t("Everyone gets five seconds' warning")).clicked() {
-                requests.push(Request::Countdown(true));
-            }
-        } else {
-            let me = self.me;
+    /// Whether the host may start the battle as the lobby stands.
+    pub(super) fn can_start(&self, v: &View) -> bool {
+        self.launch(v).ok
+    }
+
+    /// How the lobby stands: who is ready, and what the battle waits for.
+    fn launch(&self, v: &View) -> Launch {
+        let playing: Vec<&ta_net::LobbySlot> = self.state.slots.iter().take(v.max).filter(|s| s.kind.plays()).collect();
+        // (The host is always ready.)
+        let people: Vec<(String, u8, bool)> = playing
+            .iter()
+            .filter_map(|s| match &s.kind {
+                SlotKind::Human { peer, name } => Some((name.clone(), s.color, s.ready || *peer == 0)),
+                _ => None,
+            })
+            .collect();
+        let ready = people.iter().all(|p| p.2);
+        let mut launch = Launch { people, why: None, without: Vec::new(), remove: "", ok: false };
+        if !v.host {
             // Without the mod a seated computer player comes with, a guest is told so, and what it
             // takes: their own copy of it (the host's version), or other computer players.
-            let missing = match self.state.computer_mods_of(me) {
-                (MapStatus::Missing, m) => Some(tf("You do not have {name}, the mod a computer player here comes with: the battle cannot start until you turn it on in the launcher, or the host seats another computer player.", &[("name", &td(m))])),
-                (MapStatus::Other, m) => Some(tf("Your copy of {name}, the mod a computer player here comes with, is not the host's version: the battle cannot start until you have the host's, or the host seats another computer player.", &[("name", &td(m))])),
-                (MapStatus::Ready | MapStatus::Checking, _) => None,
+            launch.why = match self.state.computer_mods_of(self.me) {
+                (MapStatus::Missing, m) => Some((tf("You do not have {name}, the mod a computer player here comes with: the battle cannot start until you turn it on in the launcher, or the host seats another computer player.", &[("name", &td(m))]), RED)),
+                (MapStatus::Other, m) => Some((tf("Your copy of {name}, the mod a computer player here comes with, is not the host's version: the battle cannot start until you have the host's, or the host seats another computer player.", &[("name", &td(m))]), RED)),
+                (MapStatus::Ready | MapStatus::Checking, _) => {
+                    let own = self.state.slots.iter().find(|s| matches!(&s.kind, SlotKind::Human { peer, .. } if *peer == self.me));
+                    own.is_none_or(|s| s.ready).then(|| (t("Waiting for the host to start…").to_string(), STEEL))
+                }
             };
-            if let Some(why) = missing {
-                ui.add(egui::Label::new(RichText::new(why).color(RED)).wrap());
-                ui.add_space(4.0);
+            return launch;
+        }
+        let teams: std::collections::BTreeSet<u8> = playing.iter().map(|s| s.team).collect();
+        let map_available = v.assets.selectable_maps.iter().any(|map| map.name == self.state.map);
+        // Everyone in the lobby (spectators too) needs the battle's map, the host's copy of it.
+        let (without, lacking): (Vec<u8>, Vec<String>) = guests(&self.state).into_iter().filter_map(|(peer, name)| match self.state.map_status_of(peer) {
+            MapStatus::Missing => Some((peer, tf("{name}: not installed", &[("name", &name)]))),
+            MapStatus::Other => Some((peer, tf("{name}: another version", &[("name", &name)]))),
+            MapStatus::Ready | MapStatus::Checking => None,
+        }).unzip();
+        let has_map = self.state.everyone_has_the_map();
+        // And the mods the seated computer players come with (every computer runs them all).
+        let (without_mods, lacking_mods): (Vec<u8>, Vec<String>) = guests(&self.state).into_iter().filter_map(|(peer, name)| match self.state.computer_mods_of(peer) {
+            (MapStatus::Missing, m) => Some((peer, tf("{name}: no {mod}", &[("name", &name), ("mod", &td(m))]))),
+            (MapStatus::Other, m) => Some((peer, tf("{name}: another version of {mod}", &[("name", &name), ("mod", &td(m))]))),
+            (MapStatus::Ready | MapStatus::Checking, _) => None,
+        }).unzip();
+        let has_mods = self.state.everyone_has_the_computer_players();
+        launch.ok = playing.len() >= 2 && teams.len() >= 2 && ready && map_available && has_map && has_mods;
+        launch.why = if !map_available {
+            Some((t("Activate a map in the launcher before starting a new battle.").to_string(), STEEL))
+        } else if playing.len() < 2 {
+            Some((t("Needs two players: open a seat for a friend, or add a computer.").to_string(), STEEL))
+        } else if !lacking.is_empty() {
+            Some((tf("Not everyone has this map ({names}): choose another, wait while they get it, or remove them.", &[("names", &lacking.join(", "))]), RED))
+        } else if !lacking_mods.is_empty() {
+            Some((tf("Not everyone has the mods these computer players come with ({names}): seat other computer players, wait while they turn the mods on, or remove them.", &[("names", &lacking_mods.join(", "))]), RED))
+        } else if teams.len() < 2 {
+            Some((t("Everyone is on one team: nobody to fight.").to_string(), STEEL))
+        } else if !ready {
+            Some((t("Waiting for everyone to be ready.").to_string(), STEEL))
+        } else if !has_map {
+            Some((t("Checking that everyone has this map…").to_string(), STEEL))
+        } else if !has_mods {
+            Some((t("Checking that everyone has these computer players…").to_string(), STEEL))
+        } else {
+            None
+        };
+        // (Those without the map out of the lobby: a spectator has no seat's menu to be removed
+        // from, and would hold the battle back for ever.)
+        if playing.len() >= 2 && map_available {
+            (launch.without, launch.remove) = if !without.is_empty() {
+                (without, n("Those without the host's copy of this map are taken out of the lobby"))
+            } else {
+                (without_mods, n("Those without the host's copies of the mods these computer players come with are taken out of the lobby"))
+            };
+        }
+        launch
+    }
+
+    /// Beside READY or START BATTLE (`beside`), or over it, in `at`: a lamp for each person who
+    /// plays, lit once they are ready; what the battle waits for, and the host's way past those who
+    /// hold it up; or, while it counts down, the host's way to call it off. How tall it came out.
+    fn launch_words(&mut self, ui: &mut Ui, v: &mut View, launch: &Launch, at: Rect, beside: bool) -> f32 {
+        let layout = if v.counting && beside { Layout::right_to_left(Align::Center) } else { Layout::top_down(Align::Min) };
+        let mut child = ui.new_child(UiBuilder::new().id_salt("mp_launch").max_rect(at).layout(layout));
+        let ui = &mut child;
+        ui.spacing_mut().item_spacing = vec2(8.0, 5.0);
+        if v.counting {
+            if v.host && ui.add(ActionButton::danger("CANCEL").min_width(if beside { 120.0 } else { at.width() }).height(if beside { 40.0 } else { 34.0 })).clicked() {
+                v.requests.push(Request::Countdown(false));
             }
-            let slot = self.state.slots.iter_mut().find(|s| matches!(&s.kind, SlotKind::Human { peer, .. } if *peer == me));
-            match slot {
-                Some(slot) => {
-                    let label = if slot.ready { "NOT READY" } else { "READY" };
-                    let clicked = if slot.ready {
-                        ui.add(ActionButton::secondary(label).size(width, 46.0)).clicked()
-                    } else {
-                        panel::hero_button(ui, label, vec2(width, 56.0), true).clicked()
-                    };
-                    if clicked {
-                        slot.ready = !slot.ready;
-                        *mine = true;
-                        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
-                    }
-                    if slot.ready {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(t("Waiting for the host to start…")).color(STEEL));
-                    }
-                }
-                None => {
-                    ui.label(RichText::new(t("Waiting for the host to start…")).color(STEEL));
-                }
+            return ui.min_rect().height();
+        }
+        let ready = launch.people.iter().filter(|p| p.2).count();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(1.0, 3.0);
+            ui.spacing_mut().interact_size.y = 16.0;
+            for (name, colour, ready) in &launch.people {
+                let (rect, lamp) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
+                ui.painter().add(ta_ui::metal::lamp(rect.center(), 4.6, if *ready { GREEN } else { AMBER }, if *ready { 1.0 } else { 0.25 }));
+                ui.painter().hline(rect.center().x - 4.0..=rect.center().x + 4.0, rect.bottom() - 0.5, egui::Stroke::new(1.5, team_color(*colour)));
+                lamp.on_hover_text(if *ready { tf("{name} is ready", &[("name", name)]) } else { tf("{name} is not ready", &[("name", name)]) });
+            }
+            ui.add_space(7.0);
+            let words = tf("{ready} of {n} players ready", &[("ready", &ready), ("n", &launch.people.len())]);
+            ui.label(RichText::new(words).font(strong(12.0)).color(if ready == launch.people.len() { GREEN } else { STEEL }));
+        });
+        if let Some((why, colour)) = &launch.why {
+            ui.add(egui::Label::new(RichText::new(why).font(body(13.0)).color(*colour)).wrap());
+        }
+        if !launch.without.is_empty() && ui.add(ActionButton::secondary("REMOVE THEM").height(28.0)).on_hover_text(t(launch.remove)).clicked() {
+            v.requests.extend(launch.without.iter().map(|&peer| Request::Remove(peer)));
+        }
+        ui.min_rect().height()
+    }
+
+    /// READY (ours), START BATTLE (the host's), or the countdown, in `at`.
+    fn launch_button(&mut self, ui: &mut Ui, v: &mut View, launch: &Launch, at: Rect) {
+        let mut child = ui.new_child(UiBuilder::new().id_salt("mp_start").max_rect(at).layout(Layout::top_down(Align::Min)));
+        let ui = &mut child;
+        if let Some(n) = self.state.countdown {
+            panel::hero_button(ui, &tf("STARTING IN {n}", &[("n", &n)]), at.size(), false);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        } else if v.host {
+            if panel::hero_button(ui, "START BATTLE", at.size(), launch.ok).on_hover_text(t("Everyone gets five seconds' warning")).clicked() {
+                v.requests.push(Request::Countdown(true));
+            }
+        } else if let Some(slot) = self.state.slots.iter_mut().find(|s| matches!(&s.kind, SlotKind::Human { peer, .. } if *peer == self.me)) {
+            let button = if slot.ready { ui.add(ActionButton::secondary("NOT READY").size(at.width(), at.height())) } else { panel::hero_button(ui, "READY", at.size(), true) };
+            ta_ui::pad::main_control(&button);
+            if button.clicked() {
+                slot.ready = !slot.ready;
+                v.mine = true;
+                ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
             }
         }
     }
 
-    /// The battle's name (the host's to give), where others reach it (the host's to share),
-    /// and the chat.
-    fn talk(&mut self, ui: &mut egui::Ui, host: bool, changed: &mut bool, height: f32) {
-        if host {
-            panel::section(ui, "BATTLE NAME");
-            let counting = self.state.countdown.is_some();
-            let field = ui.add_enabled(!counting, egui::TextEdit::singleline(&mut self.state.title).char_limit(48).desired_width(ui.available_width()).margin(egui::Margin::symmetric(8, 6)));
-            // (It goes out once typed: when the field is left.)
-            if field.lost_focus() {
-                *changed = true;
-            }
-            ui.add_space(8.0);
-            if let Some(address) = self.address.clone() {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(tf("On your network: {address}", &[("address", &address)])).font(strong(12.5)).color(TEXT));
-                    if ui.add(ActionButton::secondary("COPY").height(26.0)).on_hover_text(t("Copy the address to give to players")).clicked() {
-                        ui.ctx().copy_text(address.clone());
-                        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Done);
-                    }
-                });
-                if let Some(Role::Host(h)) = &self.role {
-                    ui.add(egui::Label::new(RichText::new(tf("From the internet: your public address, with port {port} let through your router and firewall", &[("port", &h.port)])).font(body(12.0)).color(STEEL_DIM)).wrap());
-                    if h.locked() {
-                        ui.label(RichText::new(t("Players need the battle's password to join.")).font(body(12.0)).color(AMBER));
-                    }
-                }
-                ui.add_space(8.0);
-            }
-        }
-        panel::section(ui, "CHAT");
+    /// The chat, in `at`: what has been said and done, and the line being typed.
+    fn chat_in(&mut self, ui: &mut Ui, at: Rect) {
+        let ctx = ui.ctx().clone();
+        let mut child = ui.new_child(UiBuilder::new().id_salt("mp_talk").max_rect(at).layout(Layout::top_down(Align::Min)));
+        let ui = &mut child;
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let field_id = Id::new("lobby_chat_field");
+        let field = ctx.data(|d| d.get_temp::<f32>(field_id)).unwrap_or(30.0);
         panel::well(ui, |ui| {
+            let height = (at.bottom() - field - 4.0 - 6.0 - ui.cursor().top()).max(40.0);
             let area = egui::ScrollArea::vertical().id_salt("mp_chat").max_height(height).min_scrolled_height(height).auto_shrink([false, false]).stick_to_bottom(true);
             ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Well, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 self.chat.show(ui, &self.state);
             });
         });
-        ui.add_space(4.0);
-        if let Some(text) = self.chat.input(ui) {
+        let top = ui.cursor().top();
+        let said = self.chat.input(ui);
+        let tall = ui.min_rect().bottom() - top;
+        if (tall - field).abs() > 0.5 {
+            ctx.data_mut(|d| d.insert_temp(field_id, tall));
+            ctx.request_discard("the chat ends where the page does");
+        }
+        if let Some(text) = said {
             match &mut self.role {
                 Some(Role::Host(h)) => {
                     self.chat.said(&self.name, &text);
@@ -896,35 +567,116 @@ impl NetLobby {
             }
         }
     }
+}
 
-    /// The chosen map with its start positions, each marked with the colour and number of
-    /// the player who will start there.
-    fn map_preview(&mut self, ui: &mut egui::Ui, assets: &Assets) {
-        let name = self.state.map.clone();
-        let (frame, _) = ui.allocate_exact_size(vec2(300.0, 300.0), Sense::hover());
-        let Some(picture) = crate::map_preview::picture(ui.ctx(), assets, &name, 290.0) else {
-            ui.painter().add(ta_ui::metal::well(frame.shrink(5.0), INSET));
-            // (A map we have no copy of: said in the well its picture would fill.)
-            if !name.is_empty() && !assets.maps.iter().any(|m| m.name == name) {
-                ui.painter().text(frame.center(), Align2::CENTER_CENTER, t("MAP NOT INSTALLED"), strong(13.0), STEEL_DIM);
-            }
-            return;
-        };
-        let placed = crate::map_preview::show(ui.painter(), &picture, frame);
-        // Where each player will start, as the battle seats them (in slot order, empty seats
-        // skipped; a team game's allies side by side); random starts are drawn when it begins.
-        let random = self.state.rules.random_starts;
-        // Only the positions the map offers players (some define spares).
-        let offered = assets.maps.iter().find(|m| m.name == name).map_or(0, |m| m.start_positions);
-        let starts = assets.maps.iter().find(|m| m.name == name).and_then(|m| m.info.schemas.first().map(|sc| sc.start_positions.iter().take(m.start_positions).copied().collect::<Vec<_>>())).unwrap_or_default();
-        let mut seats: Vec<crate::setup::SlotSetup> = self.state.slots.iter().filter(|s| s.kind.plays() && !random).enumerate()
-            .map(|(i, s)| crate::setup::SlotSetup { side: String::new(), color: s.color, controller: crate::setup::Controller::Human, start: i, team: s.team, name: String::new() }).collect();
-        if !seats.is_empty() {
-            crate::setup::assign_starts(&mut seats, offered, 0, false, &crate::setup::start_spots(assets, &name));
+/// In the lobby's place until the host's first word of it: a scope sweeping for it, in `room`.
+fn connecting(ui: &Ui, room: Rect) {
+    let (c, r) = (room.center() - vec2(0.0, 16.0), 74.0);
+    let sweep = (!ta_ui::motion::reduced(ui.ctx())).then(|| super::radar::sweep_at(ui.input(|i| i.time)));
+    super::radar::scope(ui.painter(), c, r, 1.0, sweep, &[]);
+    let words = w::fitted_galley(ui, |size| RichText::new(t("Connecting…")).font(strong(size)).color(STEEL), 15.0, room.width(), 0.7);
+    ui.painter().galley(pos2(c.x - words.size().x / 2.0, c.y + r + 22.0), words, STEEL);
+    ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::ZERO);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{LayerId, Order, Pos2};
+    use ta_net::{Client, Host, Lobby, LobbySlot};
+
+    /// A map of so many starts, and assets with it alone.
+    fn assets(starts: usize) -> Assets {
+        let mut assets = super::super::tests::empty_assets();
+        let map = crate::setup::MapEntry { name: "field".into(), title: "The Field".into(), description: "A field, wide and level.".into(), planet: "Green planet".into(), size: "16 x 16".into(), start_positions: starts, origin: Default::default(), info: Default::default(), favourite: false };
+        (assets.maps, assets.selectable_maps) = (vec![map.clone()], vec![map]);
+        assets
+    }
+
+    /// A lobby of `people` and `computers`, in `teams`, with someone watching.
+    fn state(people: u8, computers: u8, teams: u8) -> Lobby {
+        let person = |peer: u8| SlotKind::Human { peer, name: ["Valkyrie of the Northern Reach", "Ironside", "Hex"][peer as usize % 3].into() };
+        let kinds = (0..people).map(person).chain((0..computers).map(|k| SlotKind::Ai { difficulty: k % 3, persona: k % 7, bonus: ta_sim::AiBonus::Plus100 }));
+        let slots = kinds.enumerate().map(|(i, kind)| LobbySlot { kind, side: ["ARM", "CORE"][i % 2].into(), color: i as u8, ready: i != 1, team: i as u8 % teams }).collect();
+        Lobby { map: "field".into(), slots, spectators: vec![(9, "Someone who watches".into())], title: "Friday night, everyone welcome".into(), ..Default::default() }
+    }
+
+    /// The host's lobby, or the one a guest sees (with the host's end of its connection).
+    fn lobby(assets: &Assets, host: bool, state: Lobby) -> (NetLobby, Option<Host>) {
+        let there = Host::bind(0, assets.network_hash()).unwrap();
+        if host {
+            return (NetLobby::hosting_with(there, "Valkyrie", assets, state), None);
         }
-        for (i, &(_, x, z)) in starts.iter().enumerate() {
-            let fill = seats.iter().find(|s| s.start == i).map_or(Color32::from_gray(58), |s| team_color(s.color));
-            crate::map_preview::start_marker(ui.painter(), placed.marker_at(x, z, 10.0), fill, &format!("{}", i + 1));
+        let client = Client::connect(([127, 0, 0, 1], there.port).into(), "Ironside", assets.network_hash()).unwrap();
+        (NetLobby { me: 1, seen: state.clone(), state, ..NetLobby::new(Role::Client(client), "Ironside", None) }, Some(there))
+    }
+
+    /// The page once it has settled, in a window of `size` points: how large it is shown, its place,
+    /// and those of its controls, as far as they are in view.
+    fn drawn(lobby: &mut NetLobby, assets: &Assets, size: egui::Vec2) -> (f32, Rect, Vec<Rect>) {
+        let ctx = egui::Context::default();
+        ta_ui::theme::install_compact(&ctx);
+        ta_ui::motion::set_reduced(&ctx, true);
+        let mut portraits = crate::encyclopaedia::Portraits::default();
+        for _ in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            ctx.run_ui(input, |ui| assert!(matches!(lobby.draw(ui, assets, &mut portraits), LobbyAction::None))).drop_without_applying_deltas();
+        }
+        let page = LayerId::new(Order::Middle, Id::new("mp_lobby"));
+        let to_window = ctx.layer_transform_to_global(page).unwrap_or_default();
+        let place = to_window * ctx.memory(|m| m.area_rect(page.id)).unwrap();
+        let clicks = ctx.viewport(|v| v.prev_pass.widgets.get_layer(page).filter(|w| w.enabled && w.sense.senses_click() && w.sense.is_focusable() && w.interact_rect.is_positive()).map(|w| to_window * w.interact_rect).collect());
+        (to_window.scaling, place, clicks)
+    }
+
+    /// From the smallest window (1280 x 720 at Windows' 150%) up, with two players or the most a
+    /// battle has, the host's page and a guest's are shown at their full size, whole, nothing on
+    /// them over anything else.
+    #[test]
+    fn the_lobby_has_room_for_everyone_at_every_size() {
+        for size in [vec2(853.0, 480.0), vec2(1053.0, 592.0), vec2(1280.0, 720.0), vec2(1920.0, 1080.0), vec2(2560.0, 1440.0)] {
+            for (people, computers, teams, starts) in [(1, 0, 10, 2), (2, 0, 10, 2), (2, 1, 2, 8), (5, 3, 10, 8), (5, 3, 2, 8), (6, 4, 2, 10), (6, 4, 5, 10), (4, 4, 10, 4)] {
+                for host in [true, false] {
+                    let case = format!("{size:?}, {people} people, {computers} computers, {teams} teams on {starts} starts, {}", if host { "host" } else { "guest" });
+                    let assets = assets(starts);
+                    let (mut lobby, _kept) = lobby(&assets, host, state(people.max(1 + u8::from(!host)), computers, teams));
+                    let (scale, page, clicks) = drawn(&mut lobby, &assets, size);
+                    // (Smaller than that, windows are shown it smaller, as every page.)
+                    assert!(scale > 0.99 || size.x < 1053.0 && scale > 0.8, "{case}: shown at {scale}");
+                    assert!(Rect::from_min_size(Pos2::ZERO, size).expand(0.5).contains_rect(page), "{case}: {page:?}");
+                    assert!(clicks.len() >= 6, "{case}: {} things to click", clicks.len());
+                    for (i, a) in clicks.iter().enumerate() {
+                        assert!(page.expand(0.5).contains_rect(*a), "{case}: {a:?} out of {page:?}");
+                        for b in &clicks[i + 1..] {
+                            let over = a.intersect(*b);
+                            assert!(over.width() < 1.0 || over.height() < 1.0, "{case}: {a:?} and {b:?} over each other");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// While the battle counts down the page keeps its shape, and the host's way to call it off is
+    /// not where START BATTLE was (a double click there would).
+    #[test]
+    fn the_countdown_is_called_off_elsewhere_than_begun() {
+        let assets = assets(8);
+        for size in [vec2(1053.0, 592.0), vec2(1280.0, 720.0)] {
+            for computers in [1, 6] {
+                let mut ready = state(1, computers, 2);
+                ready.spectators.clear();
+                let (mut lobby, _) = lobby(&assets, true, ready);
+                let (_, page, clicks) = drawn(&mut lobby, &assets, size);
+                let corner = page.right_bottom();
+                let start = *clicks.iter().min_by(|a, b| (a.right_bottom() - corner).length().total_cmp(&(b.right_bottom() - corner).length())).unwrap();
+                assert!(start.height() > 50.0, "START BATTLE is in the corner: {start:?}");
+                lobby.countdown(true);
+                let (scale, then, clicks) = drawn(&mut lobby, &assets, size);
+                assert!(scale > 0.99 && (then.min - page.min).length() < 1.0 && (then.max - page.max).length() < 1.0, "{page:?} was {then:?}");
+                let there: Vec<&Rect> = clicks.iter().filter(|r| r.intersects(start.shrink(1.0))).collect();
+                assert!(there.is_empty(), "nothing to click where START BATTLE was: {there:?}");
+            }
         }
     }
 }

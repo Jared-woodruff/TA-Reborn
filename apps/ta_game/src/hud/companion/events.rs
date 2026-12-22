@@ -51,11 +51,25 @@ pub(super) fn want() -> Want {
     Want::new(Plate::Events, 26.0 + SWITCHES + 4.0 * (ROW + 2.0), 26.0 + SWITCHES + 9.0 * (ROW + 2.0), true)
 }
 
+/// The switches' room in the heading's row of a wide and low plate (under a wide map), and how wide
+/// and how low a plate is that has them there.
+const BESIDE: f32 = 300.0;
+const WIDE: (f32, f32) = (460.0, 160.0);
+
 /// The events' plate (see the module's notes); `filter` its switches' (a click changes it).
 pub(super) fn events(ui: &mut egui::Ui, game: &mut Game, filter: &mut Filter) {
-    crate::hud::deck::section(ui, "EVENTS");
-    switches(ui, filter);
-    ui.add_space(4.0);
+    let seam = if ui.available_width() >= WIDE.0 && ui.available_height() < WIDE.1 {
+        // (The heading and its switches in one row: every line under them counts.)
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), SWITCHES - 4.0), Sense::hover());
+        switches(ui, row.with_min_x(row.right() - BESIDE), filter);
+        crate::hud::deck::section_seam(ui, row.with_max_x(row.right() - BESIDE - 8.0), "EVENTS")
+    } else {
+        let seam = crate::hud::deck::section(ui, "EVENTS");
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), SWITCHES - 4.0), Sense::hover());
+        switches(ui, row, filter);
+        ui.add_space(4.0);
+        seam
+    };
     let kept: Vec<&Entry> = game.event_history.entries().rev().filter(|e| filter.keeps(e.topic)).collect();
     if kept.is_empty() {
         let none = if *filter == Filter::All { t("Nothing yet.") } else { t("Nothing of this kind yet.") };
@@ -64,8 +78,9 @@ pub(super) fn events(ui: &mut egui::Ui, game: &mut Game, filter: &mut Filter) {
     }
     let now = game.sim.tick;
     let mut look = None;
-    let shown = egui::ScrollArea::vertical().id_salt(("companion_events", *filter as u8)).auto_shrink([false, false]).show_rows(ui, ROW, kept.len(), |ui, range| {
-        ui.spacing_mut().item_spacing.y = 2.0;
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let tall = super::whole_rows(ui.available_height(), kept.len(), ROW, 2.0);
+    let shown = egui::ScrollArea::vertical().id_salt(("companion_events", *filter as u8)).max_height(tall).auto_shrink([false, false]).show_rows(ui, ROW, kept.len(), |ui, range| {
         let width = ui.available_width();
         for entry in &kept[range] {
             if line(ui, entry, now, width) {
@@ -73,16 +88,15 @@ pub(super) fn events(ui: &mut egui::Ui, game: &mut Game, filter: &mut Filter) {
             }
         }
     });
-    super::more_below(ui, &shown, ROW + 2.0);
+    super::more_below(ui, seam, &shown, ROW + 2.0);
     if let Some(link) = look {
         game.follow(link);
     }
 }
 
-/// The switches across the plate, as wide as they share it; the one shown lit.
-fn switches(ui: &mut egui::Ui, filter: &mut Filter) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, SWITCHES - 4.0), Sense::hover());
+/// The switches across `rect`, as wide as they share it; the one shown lit.
+fn switches(ui: &mut egui::Ui, rect: Rect, filter: &mut Filter) {
+    let width = rect.width();
     let words: Vec<f32> = Filter::ALL.iter().map(|&(_, label, _)| ui.painter().layout_no_wrap(t(label).to_string(), strong(10.0), Color32::WHITE).size().x).collect();
     let widths = switch_widths(&words, width, 3.0);
     let mut x = rect.left();

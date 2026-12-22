@@ -124,11 +124,6 @@ fn grouped(v: f32) -> String {
     ta_ui::i18n::grouped(v.max(0.0).round() as u64)
 }
 
-/// "1 unit", "12 units".
-fn units(count: u32) -> String {
-    if count == 1 { t("1 unit").to_string() } else { tf("{count} units", &[("count", &count)]) }
-}
-
 /// "1 kill", "12 kills".
 fn kills(count: u64) -> String {
     if count == 1 { t("1 kill").to_string() } else { tf("{n} kills", &[("n", &count)]) }
@@ -265,7 +260,7 @@ impl Watch {
 /// A card's figures: what they make a second, metal and energy, their units and kills, each
 /// laid out in its colour.
 fn figures(painter: &egui::Painter, s: &Standing) -> Vec<(Arc<Galley>, Color32)> {
-    [(format!("+{:.1}", s.metal), pal().metal_bar), (format!("+{:.0}", s.energy), pal().energy_bar), (units(s.units), pal().text), (kills(s.kills), pal().accent)]
+    [(format!("+{:.1}", s.metal), pal().metal_bar), (format!("+{:.0}", s.energy), pal().energy_bar), (crate::chat::units(s.units as usize), pal().text), (kills(s.kills), pal().accent)]
         .into_iter()
         .map(|(text, colour)| (painter.layout_no_wrap(text, strong(11.0), colour), colour))
         .collect()
@@ -554,6 +549,14 @@ fn player_card(ui: &mut egui::Ui, game: &mut Game, names: &[String], s: &Standin
     let name_galley = one_line(p, name(game, names, s.player), strong(13.5), name_colour, name_room);
     let name_width = name_galley.size().x;
     p.galley(pos2(left, top - name_galley.size().y / 2.0), name_galley, name_colour);
+    // (What a player told by their persona is, where there is room for it.)
+    if let Some(kind) = &s.told_as {
+        let kind = p.layout_no_wrap(kind.clone(), body(10.5), pal().steel_dim);
+        let x = left + name_width + 6.0 + side.size().x + 8.0;
+        if x + kind.size().x <= right - army_width - out_width - 10.0 {
+            p.galley(pos2(x, top - kind.size().y / 2.0 + 1.0), kind, pal().steel_dim);
+        }
+    }
     p.galley(pos2(left + name_width + 6.0, top - side.size().y / 2.0 + 1.0), side, pal().steel);
     if let Some((value, word)) = army {
         let vx = right - value.size().x;
@@ -881,8 +884,9 @@ mod tests {
     /// One unit, one kill: never "1 units".
     #[test]
     fn one_unit_and_one_kill_are_said_so() {
-        assert_eq!(units(1), "1 unit");
-        assert_eq!(units(2), "2 units");
+        assert_eq!(crate::chat::units(1), "1 unit");
+        assert_eq!(crate::chat::units(2), "2 units");
+        assert_eq!(crate::chat::group_words(3, 1), "Group 3: 1 unit");
         assert_eq!(kills(1), "1 kill");
         assert_eq!(kills(0), "0 kills");
     }

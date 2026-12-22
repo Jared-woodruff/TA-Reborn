@@ -1,8 +1,9 @@
 //! What a sensor reaches: the ground a radar, a sonar or a jammer covers, drawn beside what its
-//! unit sees, when the unit is selected, pointed at, or being placed. A radar's is a disc shading
-//! up to its rim with a beam sweeping round it; a sonar's the same with pings spreading from the
-//! middle; a jammer's a dashed rim; the unit's own sight a thin dashed ring, so that what it
-//! sees, and what it senses beyond, are told apart (the colours are the sight overlay's).
+//! unit sees, when the unit is selected, pointed at, or being placed. A clean line round it, its
+//! colour gathering in a band inside that and only a breath of it over the land within, so that the
+//! battlefield stays in view; round a radar's a beam sweeps, from a sonar's middle pings spread; a
+//! jammer's line is dashed; the unit's own sight is a thin dashed ring, so that what it sees, and
+//! what it senses beyond, are told apart (the colours are the sight overlay's).
 //!
 //! With TA's `+showranges` on (`Game::show_ranges`), holding Shift shows every range of the
 //! selected units and of the unit pointed at, whatever the choice of ranges says: each weapon's
@@ -26,6 +27,8 @@ pub(crate) enum Reach {
     RadarJam,
     SonarJam,
     Interceptor,
+    /// How far its weapons reach (the farthest of them: a building's, selected or being placed).
+    Arms,
     /// A weapon's reach (the weapon type's id).
     Weapon(usize),
     /// How far a constructor builds, repairs and reclaims (its nanolathe's reach).
@@ -52,7 +55,7 @@ impl Reach {
             Reach::Interceptor => Color32::from_rgb(255, 220, 70),
             // (The weapons' red of the buildings' reach; the blast's the red of a mine's, Shift
             // over one.)
-            Reach::Weapon(_) => Color32::from_rgb(255, 90, 70),
+            Reach::Arms | Reach::Weapon(_) => Color32::from_rgb(255, 90, 70),
             Reach::Build => Color32::from_rgb(110, 225, 120),
             Reach::Blast(_) => Color32::from_rgb(230, 60, 50),
         }
@@ -73,6 +76,7 @@ impl Reach {
             Reach::RadarJam | Reach::SonarJam => upper(&tf("Jams {range}", &[("range", &r)])),
             Reach::Interceptor => upper(&tf("Missile defence {range}", &[("range", &r)])),
             Reach::Build => format!("{} {r}", t(n("BUILD"))),
+            Reach::Arms => format!("{} {r}", t(n("WEAPON"))),
             Reach::Weapon(_) => r,
             Reach::Blast(_) => upper(&tf("Blast {range}", &[("range", &r)])),
         }
@@ -351,22 +355,27 @@ pub(crate) enum Power {
     Off,
 }
 
+/// A covered ground's shade: over most of it, and at the rim, where it gathers from this share of
+/// the radius out.
+const INSIDE: f32 = 0.035;
+const RIM: f32 = 0.2;
+const BAND: f32 = 0.84;
+
 /// `c` at an opacity `a` (0 to 1).
 pub(crate) fn tint(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-/// Draws `range` round `centre`: the ground it covers, shaded up to its rim, the rim, what moves in
+/// Draws `range` round `centre`: the ground it covers, shaded along its rim, the rim, what moves in
 /// it, and its caption at the rim's upper right (`captioned`: not another unit's of the same kind
 /// alike). Whatever its reach, only what is in view is made into points ([`super::ground_line`]):
 /// a few thousand at most. Its centre may be behind the eye (a building below a low camera): its
-/// rim is still drawn where it crosses the view, the shading and a radar's beam, drawn from the
-/// centre, left out.
+/// rim is still drawn where it crosses the view, a radar's beam, drawn from the centre, left out.
 pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, captioned: bool) {
     use super::ground_line;
     let colour = range.reach.colour();
     // (A unit that is off still sees, fires and builds: only what it senses is dimmed.)
-    let off = power == Power::Off && !matches!(range.reach, Reach::Sight | Reach::Weapon(_) | Reach::Build | Reach::Blast(_));
+    let off = power == Power::Off && !matches!(range.reach, Reach::Sight | Reach::Arms | Reach::Weapon(_) | Reach::Build | Reach::Blast(_));
     let dim = if off { 0.4 } else { 1.0 };
     let at = |a: f32, r: f32| {
         let (x, z) = (centre.x + a.cos() * r, centre.z + a.sin() * r);
@@ -374,22 +383,32 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
     };
     let middle = at(0.0, 0.0);
     let rim = ground_line::circle(&c.lens, c.ground, centre, range.radius, 2.0);
-    // The ground it covers: clear in the middle, shaded towards the rim (a fan of triangles out to
-    // the rim, those reaching behind the eye left out; none with the middle behind it).
-    if range.reach.shaded() && let Some(middle) = middle {
+    // The ground it covers: a breath of its colour, gathering in a band along the rim (rings of
+    // points at the band's two edges, a fan inside; those reaching behind the eye left out).
+    if range.reach.shaded() {
         const FAN: usize = 128;
-        let edge = ground_line::fan(&c.lens, c.ground, centre, range.radius, 2.0, FAN);
+        let ring = |r: f32| ground_line::fan(&c.lens, c.ground, centre, r, 2.0, FAN);
+        let (inner, edge) = (ring(range.radius * BAND), ring(range.radius));
         let mut mesh = Mesh::default();
-        mesh.colored_vertex(middle, tint(colour, 0.12 * dim));
-        for p in &edge {
-            match p {
-                Some(p) => mesh.colored_vertex(*p, tint(colour, 0.28 * dim)),
-                None => mesh.colored_vertex(middle, Color32::TRANSPARENT),
-            }
+        for (i, e) in inner.iter().zip(&edge) {
+            mesh.colored_vertex(i.unwrap_or_default(), tint(colour, INSIDE * dim));
+            mesh.colored_vertex(e.unwrap_or_default(), tint(colour, RIM * dim));
         }
-        for k in 1..=FAN as u32 {
-            if edge[k as usize - 1].is_some() && edge[k as usize].is_some() {
-                mesh.add_triangle(0, k, k + 1);
+        let middle = middle.map(|m| {
+            mesh.colored_vertex(m, tint(colour, INSIDE * dim));
+            mesh.vertices.len() as u32 - 1
+        });
+        for k in 0..FAN {
+            if inner[k].is_none() || inner[k + 1].is_none() {
+                continue;
+            }
+            let (a, b) = (2 * k as u32, 2 * k as u32 + 2);
+            if let Some(middle) = middle {
+                mesh.add_triangle(middle, a, b);
+            }
+            if edge[k].is_some() && edge[k + 1].is_some() {
+                mesh.add_triangle(a, a + 1, b + 1);
+                mesh.add_triangle(a, b + 1, b);
             }
         }
         c.painter.add(Shape::mesh(mesh));
@@ -399,20 +418,20 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
     if !off && !c.still {
         match range.reach {
             Reach::Radar => if let Some(middle) = middle {
-                // The beam's trailing wedge, brightest at its leading edge, as bright all along its
-                // length (a pair of vertices a step, the middle's and the rim's).
+                // The beam's trailing wedge, brightest at its leading edge and out at the rim, faint
+                // over the land by the unit (a pair of vertices a step, the middle's and the rim's).
                 let head = (c.clock * 0.8) % std::f32::consts::TAU;
                 let (width, steps) = (1.1, 18);
                 let mut mesh = Mesh::default();
                 let mut last: Option<(u32, u32)> = None;
                 for k in 0..=steps {
                     let f = k as f32 / steps as f32;
-                    let shade = tint(colour, 0.46 * f * f);
+                    let shade = |a: f32| tint(colour, a * f * f);
                     match at(head - width * (1.0 - f), range.radius) {
                         Some(p) => {
                             let index = mesh.vertices.len() as u32;
-                            mesh.colored_vertex(middle, shade);
-                            mesh.colored_vertex(p, shade);
+                            mesh.colored_vertex(middle, shade(0.05));
+                            mesh.colored_vertex(p, shade(0.24));
                             if let Some((c0, p0)) = last {
                                 mesh.add_triangle(c0, p0, index + 1);
                                 mesh.add_triangle(c0, index + 1, index);
@@ -424,14 +443,14 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
                 }
                 c.painter.add(Shape::mesh(mesh));
                 if let Some(tip) = at(head, range.radius) {
-                    c.painter.line_segment([middle, tip], Stroke::new(1.4, tint(colour, 0.5)));
+                    c.painter.line_segment([middle, tip], Stroke::new(1.0, tint(colour, 0.34)));
                 }
             }
             Reach::Sonar => {
                 for k in 0..3 {
                     let phase = (c.clock * 0.3 + k as f32 / 3.0) % 1.0;
                     let ring = ground_line::circle(&c.lens, c.ground, centre, range.radius * phase, 2.0);
-                    ground_line::stroke(c.painter, &ring, Stroke::new(1.6, tint(colour, 0.55 * (1.0 - phase))));
+                    ground_line::stroke(c.painter, &ring, Stroke::new(1.2, tint(colour, 0.45 * (1.0 - phase))));
                 }
             }
             // A blast's ring pulsing out to its rim, as a mine's does with Shift over it.
@@ -446,8 +465,8 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
     // The rim, edged dark so that it reads on pale ground: sight thin and dashed, a jammer's dashed,
     // the sensors' solid.
     let sight = range.reach == Reach::Sight;
-    ground_line::stroke(c.painter, &rim, Stroke::new(if sight { 2.6 } else { 3.6 }, Color32::from_black_alpha((70.0 * dim) as u8)));
-    let stroke = Stroke::new(if sight { 1.2 } else { 2.0 }, tint(colour, 0.95 * dim));
+    ground_line::stroke(c.painter, &rim, Stroke::new(if sight { 2.4 } else { 3.0 }, Color32::from_black_alpha((62.0 * dim) as u8)));
+    let stroke = Stroke::new(if sight { 1.1 } else { 1.5 }, tint(colour, 0.95 * dim));
     if matches!(range.reach, Reach::Sight | Reach::RadarJam | Reach::SonarJam) {
         let (dash, gap) = if sight { (4.0, 5.0) } else { (10.0, 6.0) };
         let crawl = if c.still { 0.0 } else { (c.clock * 14.0) % (dash + gap) };
@@ -468,6 +487,17 @@ pub(super) fn draw(c: &Canvas, centre: Vec3, range: Range, power: Power, caption
         text = format!("{text} · {}", t(n("OFF")));
     }
     caption(c, anchor, &text, colour, dim);
+}
+
+/// The edges of what radar and sonar cover together (the sight overlay's), as clean lines on the
+/// ground: `lines` in world units, as the fog's picture has them.
+pub(super) fn outline(c: &Canvas, lines: &[Vec<glam::Vec2>], reach: Reach) {
+    use super::ground_line;
+    for line in lines {
+        let runs = ground_line::path(&c.lens, c.ground, line, 2.0);
+        ground_line::stroke(c.painter, &runs, Stroke::new(3.0, Color32::from_black_alpha(62)));
+        ground_line::stroke(c.painter, &runs, Stroke::new(1.5, tint(reach.colour(), 0.9)));
+    }
 }
 
 /// Where a caption's plate of `size` stands, put at `min` (its top left, over its rim) in `room`:
@@ -648,6 +678,7 @@ mod tests {
         assert_eq!(Reach::Sonar.caption(800.0), "SONAR 800");
         assert_eq!(Reach::RadarJam.caption(450.0), "JAMS 450");
         assert_eq!(Reach::Build.caption(136.0), "BUILD 136");
+        assert_eq!(Reach::Arms.caption(1200.0), "WEAPON 1200");
     }
 
     /// Unit types and the weapons they carry, from FBI keys and a TDF of weapons (as [`types`]).

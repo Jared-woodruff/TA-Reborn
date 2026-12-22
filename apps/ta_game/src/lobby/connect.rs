@@ -1,18 +1,26 @@
-//! The connect page: our name; the battles hosted on this network (their names, hosts, maps,
-//! players and seats, whether they take a password) and those joined lately; hosting one
-//! (its name, port and password); joining one by its address. Connecting goes on away from
-//! the interface (an address that does not answer takes seconds), with a way to give up.
+//! The connect page: the battles hosted on this network, found by a radar that listens for them
+//! (their maps' pictures, names, hosts, players and seats, how quick the way to them is, whether
+//! they take a password), and those joined lately; beside them our name, hosting a battle (its
+//! name and password, and the address to give to friends) and joining one by its address.
+//! Connecting goes on away from the interface (an address that does not answer takes seconds),
+//! with a way to give up.
 
+use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
-use egui::{CornerRadius, Margin, RichText, Stroke, vec2};
+use egui::{Align, Color32, CornerRadius, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use ta_net::Client;
-use ta_net::lan::LanBrowser;
+use ta_net::lan::{Announcement, LanBrowser};
 use ta_ui::i18n::{t, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
+use ta_ui::{metal, motion};
 
-use super::{NetLobby, bind_host, reconnect, refusal_text};
+use super::radar::{self, Blip, Mark};
+use super::{NetLobby, bind_host, reconnect, refusal_text, signal};
+use crate::page_fit::PageFit;
 use crate::setup::Assets;
 use crate::theme::*;
 
@@ -50,6 +58,11 @@ pub struct ConnectForm {
     /// RESTART, beside the refusal); pressed (`restart`).
     switch: Option<(String, String, Vec<String>)>,
     restart: bool,
+    /// How quick the way to each game heard is, and since when it is on the list (it comes in).
+    pings: Pings,
+    heard: HashMap<SocketAddr, f64>,
+    /// Our address on this network (none: no network), and when it was looked up.
+    own: Option<(Instant, Option<std::net::IpAddr>)>,
 }
 
 /// See [`ConnectForm::keep`].
@@ -101,6 +114,9 @@ impl Default for ConnectForm {
             keep: None,
             switch: None,
             restart: false,
+            pings: Pings::default(),
+            heard: HashMap::new(),
+            own: None,
         }
     }
 }
@@ -116,18 +132,103 @@ pub enum ConnectAction {
     RestartWithMods { address: String, password: String, order: Vec<String> },
 }
 
-/// The height of a game's row in the network's list.
-const GAME_ROW: f32 = 52.0;
+/// A game heard on the network: where it is, and what its lobby says of itself.
+type Heard = (SocketAddr, Announcement);
+
+/// The page's columns: the one beside the games (our name, hosting, joining by address), the gap
+/// between the two, and how tall they stand at the least and at the most.
+const SIDE: f32 = 410.0;
+const GAP: f32 = 24.0;
+const BODY: (f32, f32) = (500.0, 720.0);
+/// The height of a game's row in the network's list, of the strip over them the radar is in once
+/// there are any, and of a game joined lately.
+const GAME_ROW: f32 = 72.0;
+const STRIP: f32 = 64.0;
+const RECENT_ROW: f32 = 44.0;
+
+/// How quick the way to each game heard on the network is: how long its host's computer takes to
+/// take a connection up, hung up again at once (the host's game sees a caller who says nothing,
+/// and forgets them). Asked when a game is first heard and every [`PING_EVERY`] seconds after, on
+/// a thread of its own.
+#[derive(Default)]
+struct Pings {
+    heard: HashMap<SocketAddr, Ping>,
+}
+
+struct Ping {
+    ms: Option<u16>,
+    asked: Instant,
+    coming: Option<Receiver<Option<u16>>>,
+}
+
+const PING_EVERY: Duration = Duration::from_secs(5);
+/// A host that takes longer than this to answer is not told of.
+const PING_WAIT: Duration = Duration::from_millis(1500);
+/// How many games are asked at the most (a network with more is not one of friends).
+const PING_GAMES: usize = 16;
+
+impl Pings {
+    fn step(&mut self, ctx: &egui::Context, games: &[Heard]) {
+        self.heard.retain(|address, _| games.iter().any(|(at, _)| at == address));
+        for (address, _) in games.iter().take(PING_GAMES) {
+            let known = self.heard.get_mut(address);
+            if let Some(ping) = known {
+                if let Some(coming) = &ping.coming {
+                    match coming.try_recv() {
+                        // (One answer missed leaves the last known.)
+                        Ok(ms) => (ping.ms, ping.coming) = (ms.or(ping.ms), None),
+                        Err(TryRecvError::Empty) => {}
+                        Err(TryRecvError::Disconnected) => ping.coming = None,
+                    }
+                }
+                if ping.coming.is_some() || ping.asked.elapsed() < PING_EVERY {
+                    continue;
+                }
+            }
+            let ms = self.heard.get(address).and_then(|p| p.ms);
+            self.heard.insert(*address, Ping { ms, asked: Instant::now(), coming: ask(ctx, *address) });
+        }
+    }
+
+    fn of(&self, address: &SocketAddr) -> Option<u16> {
+        self.heard.get(address).and_then(|p| p.ms)
+    }
+}
+
+/// Times one connection to `address` (see [`Pings`]).
+fn ask(ctx: &egui::Context, address: SocketAddr) -> Option<Receiver<Option<u16>>> {
+    let (send, coming) = mpsc::channel();
+    let repaint = ctx.clone();
+    std::thread::Builder::new().name("mp-ping".into()).spawn(move || {
+        let from = Instant::now();
+        let answered = std::net::TcpStream::connect_timeout(&address, PING_WAIT).is_ok();
+        let _ = send.send(answered.then(|| from.elapsed().as_millis().clamp(1, u128::from(u16::MAX)) as u16));
+        repaint.request_repaint();
+    }).ok()?;
+    Some(coming)
+}
 
 /// A text field as tall as the page's other controls, its text in the middle.
 fn field(text: &mut String, width: f32) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).desired_width(width).margin(Margin::symmetric(10, 6)).min_size(vec2(0.0, w::CONTROL_HEIGHT)).vertical_align(egui::Align::Center)
 }
 
+/// The field `width` wide with a `hint` of what goes in it: a little smaller where it is long for the
+/// field, and left to the pointer where it would be cut short even so (the caption beside the field
+/// says what it is for).
+fn hinted(ui: &mut Ui, edit: egui::TextEdit<'_>, width: f32, hint: &str) -> egui::Response {
+    let full = egui::TextStyle::Body.resolve(ui.style()).size;
+    let fits = [full, full - 1.0, full - 2.0].into_iter().find(|&size| w::galley(ui, RichText::new(hint).size(size)).size().x <= width - 24.0);
+    match fits {
+        Some(size) => ui.add(edit.hint_text(RichText::new(hint).size(size).color(STEEL_DIM))),
+        None => ui.add(edit).on_hover_text(hint),
+    }
+}
+
 /// The width of the captions' column, for hosting and joining alike: the two forms stand one
 /// over the other, so their fields start at one place.
 fn caption_column(ui: &egui::Ui) -> f32 {
-    [ta_ui::i18n::n("BATTLE NAME"), ta_ui::i18n::n("PORT"), ta_ui::i18n::n("PASSWORD"), ta_ui::i18n::n("ADDRESS")].iter().map(|c| w::galley(ui, w::caption(c)).size().x).fold(0.0, f32::max) + 10.0
+    [ta_ui::i18n::n("BATTLE NAME"), ta_ui::i18n::n("YOUR ADDRESS"), ta_ui::i18n::n("PASSWORD"), ta_ui::i18n::n("ADDRESS")].iter().map(|c| w::galley(ui, w::caption(c)).size().x).fold(0.0, f32::max) + 10.0
 }
 
 /// A field's caption in a slot `width` wide (a row's fields then start at one place).
@@ -143,28 +244,36 @@ fn entered(ui: &egui::Ui, response: &egui::Response) -> bool {
     response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
-/// The network list with no game in it: a lamp breathing while it listens, and what turns up
-/// there; dark when it cannot listen (another program holds the port).
-fn searching_row(ui: &mut egui::Ui, listening: bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), GAME_ROW), egui::Sense::hover());
-    let time = ui.input(|i| i.time) as f32;
-    let on = if listening { 0.35 + 0.65 * (0.5 + 0.5 * (time * 2.4).sin()) } else { 0.0 };
-    if listening {
-        ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(40));
+/// The heading of one of the page's two cards: its mark, what it does, and a line about it.
+fn card_heading(ui: &mut Ui, mark: Mark, title: &str, line: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let side = Rect::from_min_size(rect.min, vec2(40.0, 40.0));
+    ui.painter().add(metal::slab(ui.ctx(), side.shrink(1.0), metal::Slab::Slot, 0.0, false));
+    radar::mark(ui.painter(), mark, side.center() + vec2(0.0, if mark == Mark::Mast { -0.5 } else { 0.0 }), 1.05, AMBER);
+    let left = side.max.x + 12.0;
+    let title = w::fitted_galley(ui, |size| RichText::new(t(title)).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)), 21.0, rect.max.x - left, 0.7);
+    let line = w::fitted_galley(ui, |size| RichText::new(t(line)).font(body(size)).color(STEEL), 12.5, rect.max.x - left, 0.85);
+    let top = rect.center().y - (title.size().y + line.size().y - 2.0) / 2.0;
+    ui.painter().galley(pos2(left, top + title.size().y - 2.0), line, STEEL);
+    metal::embossed(ui.painter(), pos2(left, top), title, CREAM);
+    ui.add_space(space::S);
+}
+
+/// Copies the address to give to friends, with a tick for a moment once it is copied. (A mark: COPY
+/// is the map editor's tool, a noun in most languages.)
+pub(super) fn copy_button(ui: &mut Ui, address: Option<&str>, height: f32) {
+    let id = ui.id().with("mp_copied");
+    let now = ui.input(|i| i.time);
+    let copied = ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|at| now - at < 1.6);
+    let (glyph, tip) = if copied { (w::Glyph::Tick, ta_ui::i18n::n("COPIED")) } else { (w::Glyph::Copy, ta_ui::i18n::n("Copy the address to give to players")) };
+    if w::glyph_button(ui, glyph, vec2((height * 1.3).round(), height), w::Tone::Secondary, address.is_some()).on_hover_text(t(tip)).clicked()
+        && let Some(address) = address
+    {
+        ui.ctx().copy_text(address.to_string());
+        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Done);
+        ui.data_mut(|d| d.insert_temp(id, now));
+        ui.ctx().request_repaint_after(Duration::from_millis(1650));
     }
-    let painter = ui.painter();
-    painter.add(ta_ui::metal::lamp(egui::pos2(rect.min.x + 16.0, rect.center().y), 4.0, GREEN, on));
-    let (title, line) = if listening {
-        (t("SEARCHING YOUR NETWORK…"), t("A lobby hosted on your network shows up here."))
-    } else {
-        (t("NOT LISTENING ON YOUR NETWORK"), t("Another program holds the network port: join by address below."))
-    };
-    let title = w::galley(ui, RichText::new(title).font(strong(13.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
-    let line = w::galley(ui, RichText::new(line).font(body(12.5)).color(STEEL_DIM));
-    let x = rect.min.x + 32.0;
-    let top = rect.center().y - (title.size().y + line.size().y) / 2.0;
-    painter.galley(egui::pos2(x, top), title.clone(), STEEL);
-    painter.galley(egui::pos2(x, top + title.size().y), line, STEEL_DIM);
 }
 
 /// Why a connection could not be made, in words a player can act on.
@@ -274,58 +383,49 @@ impl ConnectForm {
         let busy = self.connecting.is_some();
         let mut join: Option<(String, String, Place)> = None;
         let mut host = false;
-        let width = (ctx.content_rect().width() - 40.0).clamp(640.0, 1040.0);
-        let wide = width >= 900.0;
-        let page = Panel::new("MULTIPLAYER").subtitle("PLAY ON YOUR NETWORK OR OVER THE INTERNET").width(width).exit(Exit::Back);
+        // As tall as the screen leaves it: the radar and its games take what is left over the rest.
+        let fit = PageFit::new(&ctx, "multiplayer", BODY);
+        let page = Panel::new("MULTIPLAYER").subtitle("PLAY ON YOUR NETWORK OR OVER THE INTERNET").width(fit.width).exit(Exit::Back);
         let response = panel::page(&ctx, "mp_connect", page, |ui| {
+            let from = ui.cursor().top();
             self.status(ui, Place::Top);
-            ui.add_enabled_ui(!busy, |ui| {
-                panel::setting(ui, "YOUR NAME", Some("Your name in the lobby and the battle"), |ui| {
-                    ui.add(field(&mut self.name, 280.0).char_limit(24));
+            let foot = (from + fit.body).max(ui.cursor().top() + fit.part(ui.ctx(), "beside", 0.0));
+            let spacing = ui.spacing().item_spacing.x;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                // (Each part's connecting, or why it could not, under it: the way to give up stays
+                // to hand while the rest waits.)
+                ui.vertical(|ui| {
+                    ui.set_width(fit.width - SIDE - GAP);
+                    ui.spacing_mut().item_spacing.x = spacing;
+                    self.network_games(ui, assets, foot - fit.part(ui.ctx(), "under the games", 0.0), busy, &mut join);
+                    let under = ui.min_rect().bottom();
+                    self.status(ui, Place::Network);
+                    ui.add_enabled_ui(!busy, |ui| self.recent_games(ui, &mut join));
+                    self.status(ui, Place::Recent);
+                    fit.measured(ui.ctx(), "under the games", 0.0, ui.min_rect().bottom() - under);
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(SIDE);
+                    ui.spacing_mut().item_spacing.x = spacing;
+                    let top = ui.cursor().top();
+                    ui.add_enabled_ui(!busy, |ui| self.who(ui));
+                    ui.add_space(space::M);
+                    w::card(ui, |ui| {
+                        ui.add_enabled_ui(!busy, |ui| self.hosting(ui, &mut host));
+                        self.status(ui, Place::Hosting);
+                    });
+                    ui.add_space(space::M);
+                    w::card(ui, |ui| {
+                        ui.add_enabled_ui(!busy, |ui| self.by_address(ui, &mut join));
+                        self.status(ui, Place::Address);
+                    });
+                    fit.measured(ui.ctx(), "beside", 0.0, ui.min_rect().bottom() - top);
                 });
             });
-            ui.add_space(space::XS);
-            // (Each part's connecting, or why it could not, under it: the way to give up stays
-            // to hand while the rest waits.)
-            let column = |ui: &mut egui::Ui, left: bool, this: &mut ConnectForm, join: &mut Option<(String, String, Place)>, host: &mut bool| {
-                if left {
-                    ui.add_enabled_ui(!busy, |ui| this.network_games(ui, assets, join));
-                    this.status(ui, Place::Network);
-                    ui.add_space(space::M);
-                    ui.add_enabled_ui(!busy, |ui| this.recent_games(ui, join));
-                    this.status(ui, Place::Recent);
-                } else {
-                    ui.add_enabled_ui(!busy, |ui| this.hosting(ui, host));
-                    this.status(ui, Place::Hosting);
-                    ui.add_space(space::M);
-                    panel::rule(ui);
-                    ui.add_enabled_ui(!busy, |ui| this.by_address(ui, join));
-                    this.status(ui, Place::Address);
-                }
-            };
-            if wide {
-                // (The columns' gap, not their rows'.)
-                let spacing = ui.spacing().item_spacing.x;
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 28.0;
-                    let half = (ui.available_width() - 28.0) / 2.0;
-                    ui.vertical(|ui| {
-                        ui.set_width(half + 40.0);
-                        ui.spacing_mut().item_spacing.x = spacing;
-                        column(ui, true, self, &mut join, &mut host);
-                    });
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.x = spacing;
-                        column(ui, false, self, &mut join, &mut host);
-                    });
-                });
-            } else {
-                column(ui, true, self, &mut join, &mut host);
-                ui.add_space(space::M);
-                column(ui, false, self, &mut join, &mut host);
-            }
+            ui.min_rect().bottom() - from
         });
+        fit.drawn(&ctx, response.rect.height(), response.inner);
         if response.exit {
             self.connecting = None;
             action = ConnectAction::Back;
@@ -334,6 +434,8 @@ impl ConnectForm {
         if !matches!(action, ConnectAction::None) {
             self.lan = None;
             self.lan_tried = false;
+            self.heard.clear();
+            self.own = None;
         }
         // (Everyone in a lobby needs a name.)
         if (host || join.is_some()) && self.name.trim().is_empty() {
@@ -422,107 +524,230 @@ impl ConnectForm {
         }
     }
 
-    /// The battles hosted on this network, a card each: their name, host, map, players and
-    /// seats, whether they take a password, and JOIN (a password first, for those that do).
-    fn network_games(&mut self, ui: &mut egui::Ui, assets: &Assets, join: &mut Option<(String, String, Place)>) {
+    /// The battles hosted on this network, in a well down to `foot`: the radar listening for them,
+    /// large while there is none, then small over a row for each.
+    fn network_games(&mut self, ui: &mut Ui, assets: &Assets, foot: f32, busy: bool, join: &mut Option<(String, String, Place)>) {
         panel::section(ui, "GAMES ON YOUR NETWORK");
-        let games = self.lan.as_mut().map(|browser| browser.poll().to_vec());
-        panel::well(ui, |ui| {
-            let room = 3.0 * (GAME_ROW + 6.0);
-            let area = egui::ScrollArea::vertical().id_salt("mp_games").max_height(room).min_scrolled_height(room).auto_shrink([false, false]);
+        let games: Option<Vec<Heard>> = self.lan.as_mut().map(|browser| browser.poll().iter().map(|g| (g.address, g.info.clone())).collect());
+        self.games(ui, assets, games.as_deref(), foot, busy, join);
+    }
+
+    /// The well of [`Self::network_games`], with the `games` heard (none: it cannot listen).
+    fn games(&mut self, ui: &mut Ui, assets: &Assets, games: Option<&[Heard]>, foot: f32, busy: bool, join: &mut Option<(String, String, Place)>) {
+        let now = ui.input(|i| i.time);
+        let found = games.unwrap_or_default();
+        self.pings.step(ui.ctx(), found);
+        self.heard.retain(|address, _| found.iter().any(|(at, _)| at == address));
+        for (address, _) in found {
+            self.heard.entry(*address).or_insert(now);
+        }
+        let (well, _) = ui.allocate_exact_size(vec2(ui.available_width(), (foot - ui.cursor().top()).max(220.0)), Sense::hover());
+        ui.painter().add(metal::well(well, INSET));
+        let small = motion::glide(ui.ctx(), ui.id().with("mp_found"), if found.is_empty() { 0.0 } else { 1.0 }, 0.55);
+        self.listening(ui, well, games.map(|games| (games, small)));
+        if found.is_empty() {
+            return;
+        }
+        let rows = Rect::from_min_max(well.min + vec2(6.0, STRIP), well.max - vec2(6.0, 6.0));
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(rows));
+        ui.set_clip_rect(ui.clip_rect().intersect(well));
+        ui.add_enabled_ui(!busy, |ui| {
+            let area = egui::ScrollArea::vertical().id_salt("mp_games").max_height(rows.height()).auto_shrink([false, false]);
             ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Well, |ui| {
                 ui.set_width(ui.available_width());
-                match &games {
-                    Some(games) if games.is_empty() => searching_row(ui, true),
-                    None => searching_row(ui, false),
-                    Some(_) => {}
-                }
-                for g in games.into_iter().flatten() {
-                    let i = &g.info;
-                    let address = g.address.to_string();
-                    // (Another version cannot join; other data can try, to be told which of its
-                    // mods differ. Maps are not the data: a map pack keeps nobody out.)
-                    let same_version = i.protocol == ta_net::PROTOCOL;
-                    let same_data = same_version && i.data_hash == assets.network_hash();
-                    let map = assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(&i.map)).map_or(i.map.clone(), |m| m.title.clone());
-                    egui::Frame::new().fill(PANEL_HI).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(2)).inner_margin(Margin::symmetric(10, 6)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let unlocking = self.unlocking.as_deref() == Some(address.as_str());
-                        // (Its buttons first, its name and line in what room is left.)
-                        egui::Sides::new().shrink_left().truncate().height(40.0).show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                let title = if i.title.trim().is_empty() { tf("{name}'s battle", &[("name", &i.host)]) } else { i.title.clone() };
-                                ui.label(RichText::new(title).font(strong(15.0)).color(TEXT_BRIGHT));
-                                let seats = i.seats.max(i.players.saturating_add(i.open));
-                                ui.label(RichText::new(tf("{host} · {map} · {players} of {seats} players", &[("host", &i.host), ("map", &map), ("players", &i.players), ("seats", &seats)])).font(body(12.5)).color(STEEL))
-                                    .on_hover_text(tf("At {address}", &[("address", &address)]));
-                            });
-                        }, |ui| {
-                            if unlocking {
-                                // Its password, then in.
-                                let clicked = ui.add(ActionButton::primary("JOIN")).clicked();
-                                let edit = ui.add(field(&mut self.password, 120.0).char_limit(64).password(true).hint_text(RichText::new(t("Password")).color(STEEL_DIM)));
-                                if std::mem::take(&mut self.ask_password) {
-                                    edit.request_focus();
-                                }
-                                if clicked || entered(ui, &edit) {
-                                    *join = Some((address.clone(), self.password.clone(), Place::Network));
-                                }
-                            } else if ui.add_enabled(same_version, ActionButton::primary("JOIN")).clicked() {
-                                if i.locked {
-                                    self.unlocking = Some(address.clone());
-                                    self.ask_password = true;
-                                } else {
-                                    *join = Some((address.clone(), String::new(), Place::Network));
-                                }
-                            }
-                            if !same_version {
-                                w::tag(ui, "OTHER VERSION", RED).on_hover_text(t("The host runs another version of TA Reborn: you both need the same one."));
-                            } else if !same_data {
-                                w::tag(ui, "OTHER MODS OR DATA", RED).on_hover_text(t("The host plays with other mods or game data: JOIN to see which of yours differ."));
-                            } else if i.open == 0 {
-                                w::tag(ui, "FULL · YOU CAN WATCH", STEEL);
-                            }
-                            // (Asked for, the password needs no tag.)
-                            if i.locked && !unlocking {
-                                w::tag(ui, "PASSWORD", AMBER);
-                            }
-                        });
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for (address, info) in found {
+                    let since = self.heard.get(address).copied().unwrap_or(now);
+                    let come = if motion::reduced(ui.ctx()) { 1.0 } else { motion::progress(now, since + 0.12, 0.4) };
+                    if come < 1.0 {
+                        ui.ctx().request_repaint();
+                    }
+                    let come = motion::out_cubic(come);
+                    ui.push_id(address, |ui| {
+                        ui.multiply_opacity(come);
+                        ui.with_visual_transform(egui::emath::TSTransform::from_translation(vec2(-26.0 * (1.0 - come), 0.0)), |ui| self.game_row(ui, assets, *address, info, join));
                     });
                 }
             });
         });
     }
 
-    /// The games joined lately: JOIN again, or forget one.
-    fn recent_games(&mut self, ui: &mut egui::Ui, join: &mut Option<(String, String, Place)>) {
+    /// The radar in the games' `well` and its words: in the middle while it finds nothing (dark
+    /// when it cannot listen: another program holds the port), gliding (`small`, 0 to 1) to the
+    /// strip over the games once it has.
+    fn listening(&self, ui: &Ui, well: Rect, games: Option<(&[Heard], f32)>) {
+        let ctx = ui.ctx();
+        let (found, small) = games.unwrap_or_default();
+        let on = motion::glide(ctx, ui.id().with("mp_listening"), if games.is_some() { 1.0 } else { 0.0 }, 0.5);
+        let (title, line) = match (games.is_some(), found.len()) {
+            (false, _) => (t("NOT LISTENING ON YOUR NETWORK").to_string(), t("Another program holds the network port: join by address.")),
+            (true, 0) => (t("SEARCHING YOUR NETWORK…").to_string(), t("A lobby hosted on your network shows up here.")),
+            (true, 1) => (t("1 GAME FOUND").to_string(), t("Still listening: another shows up as it is hosted.")),
+            (true, n) => (tf("{n} GAMES FOUND", &[("n", &n)]), t("Still listening: another shows up as it is hosted.")),
+        };
+        let title = w::galley(ui, RichText::new(title).font(strong(14.0)).color(if games.is_some() { TEXT_BRIGHT } else { STEEL }).extra_letter_spacing(ta_ui::i18n::tracking(1.6)));
+        let line = w::galley(ui, RichText::new(line).font(body(13.0)).color(STEEL));
+        let words = title.size().y + line.size().y;
+        // The scope and its words in the middle of the well; or in the strip at its top.
+        let glass = ((well.height() - words - 70.0) / 2.0).clamp(34.0, 124.0);
+        let top = well.center().y - (2.0 * glass + 26.0 + words) / 2.0;
+        let (r, r_small) = (glass, 19.0);
+        let c = motion::lerp(top + glass, well.min.y + STRIP / 2.0, small);
+        let c = pos2(motion::lerp(well.center().x, well.min.x + 34.0, small), c);
+        let blips: Vec<Blip> = found.iter().map(|(address, _)| Blip::of(address, self.pings.of(address))).collect();
+        let sweep = (games.is_some() && !motion::still(ctx)).then(|| radar::sweep_at(ui.input(|i| i.time)));
+        radar::scope(ui.painter(), c, motion::lerp(r, r_small, small), on, sweep, &blips);
+        let at = |galley: &egui::Galley, y: f32, y_small: f32| {
+            let x = motion::lerp(well.center().x - galley.size().x / 2.0, well.min.x + 68.0, small);
+            pos2(x, motion::lerp(top + 2.0 * glass + 26.0 + y, well.min.y + STRIP / 2.0 - words / 2.0 + y_small, small))
+        };
+        let below = title.size().y;
+        ui.painter().galley(at(&line, below, below), line.clone(), STEEL);
+        ui.painter().galley(at(&title, 0.0, 0.0), title.clone(), STEEL);
+        if sweep.is_some() {
+            motion::next_frame(ctx, Duration::from_millis(16));
+        }
+    }
+
+    /// A battle heard on the network: its map's picture; its name, its host and map, its seats (a
+    /// lamp for each player in them) and how quick the way there is; what stands in the way of
+    /// joining it, and JOIN (a password first, for those that take one).
+    fn game_row(&mut self, ui: &mut Ui, assets: &Assets, at: SocketAddr, i: &Announcement, join: &mut Option<(String, String, Place)>) {
+        let address = at.to_string();
+        // (Another version cannot join; other data can try, to be told which of its mods differ.
+        // Maps are not the data: a map pack keeps nobody out.)
+        let same_version = i.protocol == ta_net::PROTOCOL;
+        let same_data = same_version && i.data_hash == assets.network_hash();
+        let entry = assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(&i.map));
+        let map = entry.map_or(i.map.clone(), |m| m.title.clone());
+        let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), GAME_ROW), Sense::hover());
+        let hot = ui.ctx().animate_bool_with_time(row.id.with("hot"), ui.rect_contains_pointer(rect), 0.15);
+        ui.painter().add(metal::plate(ui.ctx(), rect, PANEL_HI.lerp_to_gamma(LINE, 0.45 * hot)));
+        ui.painter().rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, LINE.lerp_to_gamma(AMBER_DIM, hot)), StrokeKind::Inside);
+        row.on_hover_text(tf("At {address}", &[("address", &address)]));
+
+        // The ground it is fought on (as much of the map's picture as fills its frame), or that we
+        // have no copy of it.
+        let frame = Rect::from_min_size(rect.min + vec2(7.0, 7.0), vec2(98.0, GAME_ROW - 14.0));
+        ui.painter().add(metal::well(frame, INSET));
+        match entry.and_then(|m| crate::map_preview::picture_soon(ui.ctx(), assets, &m.name, 120.0)) {
+            Some(picture) => {
+                ui.painter().image(picture.texture.id(), frame.shrink(1.0), picture.filling(frame.width() / frame.height()), Color32::WHITE);
+            }
+            None if entry.is_none() => {
+                ui.painter().text(frame.center(), egui::Align2::CENTER_CENTER, "?", display(26.0), STEEL_DIM);
+                ui.interact(frame, ui.id().with("no map"), Sense::hover()).on_hover_text(t("MAP NOT INSTALLED"));
+            }
+            None => {}
+        }
+
+        // Its buttons at the right, its name and lines in what room is left.
+        let left = frame.max.x + 14.0;
+        let mut right = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(left, rect.min.y), rect.max - vec2(14.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
+        right.spacing_mut().item_spacing.x = 8.0;
+        let unlocking = self.unlocking.as_deref() == Some(address.as_str());
+        if unlocking {
+            // Its password, then in.
+            let clicked = right.add(ActionButton::primary("JOIN").size(96.0, 34.0)).clicked();
+            let edit = right.add(field(&mut self.password, 130.0).char_limit(64).password(true).hint_text(RichText::new(t("Password")).color(STEEL_DIM)));
+            w::name_field(&edit, "Password");
+            if std::mem::take(&mut self.ask_password) {
+                edit.request_focus();
+            }
+            if clicked || entered(&right, &edit) {
+                *join = Some((address.clone(), self.password.clone(), Place::Network));
+            }
+        } else if right.add_enabled(same_version, ActionButton::primary("JOIN").size(96.0, 34.0)).clicked() {
+            if i.locked {
+                self.unlocking = Some(address.clone());
+                self.ask_password = true;
+            } else {
+                *join = Some((address.clone(), String::new(), Place::Network));
+            }
+        }
+        if !same_version {
+            w::tag(&mut right, "OTHER VERSION", RED).on_hover_text(t("The host runs another version of TA Reborn: you both need the same one."));
+        } else if !same_data {
+            w::tag(&mut right, "OTHER MODS OR DATA", RED).on_hover_text(t("The host plays with other mods or game data: JOIN to see which of yours differ."));
+        } else if i.open == 0 {
+            w::tag(&mut right, "FULL · YOU CAN WATCH", STEEL);
+        }
+        // (Asked for, the password needs no tag.)
+        if i.locked && !unlocking {
+            w::tag(&mut right, "PASSWORD", AMBER);
+        }
+
+        let room = right.min_rect().left() - 12.0 - left;
+        let title = if i.title.trim().is_empty() { tf("{name}'s battle", &[("name", &i.host)]) } else { i.title.clone() };
+        let title = w::fitted_galley(ui, |size| RichText::new(&title).font(strong(size)).color(TEXT_BRIGHT), 17.0, room, 0.7);
+        let line = w::fitted_galley(ui, |size| RichText::new(tf("{host} · {map}", &[("host", &i.host), ("map", &map)])).font(body(size)).color(STEEL), 13.0, room, 0.85);
+        let top = rect.center().y - (title.size().y + line.size().y + 17.0) / 2.0;
+        let foot = top + title.size().y + line.size().y;
+        let painter = ui.painter().clone();
+        painter.galley(pos2(left, top), title, TEXT_BRIGHT);
+        painter.galley(pos2(left, foot - line.size().y), line, STEEL);
+        // Its seats, a lamp each, lit for those taken; and the way there.
+        let seats = i.seats.max(i.players.saturating_add(i.open));
+        let y = foot + 9.0;
+        let mut x = left + 4.0;
+        for k in 0..seats.min(10) {
+            painter.add(metal::lamp(pos2(x, y), 3.0, GREEN, if k < i.players { 1.0 } else { 0.0 }));
+            x += 11.0;
+        }
+        let small = |text: String, colour: Color32| painter.layout_no_wrap(text, body(12.0), colour);
+        let players = small(tf("{players} of {seats} players", &[("players", &i.players), ("seats", &seats)]), TEXT);
+        painter.galley(pos2(x + 2.0, y - players.size().y / 2.0), players.clone(), TEXT);
+        x += players.size().x + 18.0;
+        if let Some(ms) = self.pings.of(&at)
+            && x + 60.0 < left + room.max(170.0)
+        {
+            let way = Rect::from_min_size(pos2(x, y - 9.0), vec2(64.0, 18.0));
+            signal::bars(&painter, way.translate(vec2(0.0, -1.0)), Some(ms));
+            let text = small(tf("{ms} ms", &[("ms", &ms)]), STEEL);
+            painter.galley(pos2(way.min.x + 20.0, y - text.size().y / 2.0), text, STEEL);
+            ui.interact(way, ui.id().with("ping"), Sense::hover()).on_hover_text(tf("{ms} ms to the host and back", &[("ms", &ms)]));
+        }
+    }
+
+    /// The games joined lately, two to a row: JOIN again, or forget one.
+    fn recent_games(&mut self, ui: &mut Ui, join: &mut Option<(String, String, Place)>) {
         if self.recent.is_empty() {
             return;
         }
         panel::section(ui, "RECENT GAMES");
         let mut forget = None;
-        for (address, title) in &self.recent {
-            egui::Sides::new().shrink_left().truncate().height(w::CONTROL_HEIGHT + 4.0).show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    // (Its name once its lobby has told it, and where it is.)
-                    if title.trim().is_empty() {
-                        ui.label(RichText::new(address).font(strong(13.5)).color(TEXT_BRIGHT));
-                    } else {
-                        ui.label(RichText::new(title).font(strong(13.5)).color(TEXT_BRIGHT));
-                        ui.label(RichText::new(address).font(body(11.5)).color(STEEL_DIM));
+        let wide = ((ui.available_width() - 8.0) / 2.0).floor();
+        for pair in self.recent.chunks(2) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (address, title) in pair {
+                    let (rect, _) = ui.allocate_exact_size(vec2(wide, RECENT_ROW), Sense::hover());
+                    ui.painter().add(metal::plate(ui.ctx(), rect, PANEL_HI));
+                    ui.painter().rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, LINE), StrokeKind::Inside);
+                    let mut right = ui.new_child(UiBuilder::new().id_salt(address).max_rect(Rect::from_min_max(rect.min, rect.max - vec2(8.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
+                    right.spacing_mut().item_spacing.x = 6.0;
+                    if w::icon_button(&mut right, w::Glyph::Close, true).on_hover_text(t("Forget this game")).clicked() {
+                        forget = Some(address.clone());
                     }
-                });
-            }, |ui| {
-                if w::icon_button(ui, w::Glyph::Close, true).on_hover_text(t("Forget this game")).clicked() {
-                    forget = Some(address.clone());
-                }
-                if ui.add(ActionButton::secondary("JOIN")).on_hover_text(t("Join again (the password under JOIN BY ADDRESS, if it has one)")).clicked() {
-                    *join = Some((address.clone(), self.password.clone(), Place::Recent));
+                    if right.add(ActionButton::secondary("JOIN")).on_hover_text(t("Join again (the password under JOIN BY ADDRESS, if it has one)")).clicked() {
+                        *join = Some((address.clone(), self.password.clone(), Place::Recent));
+                    }
+                    // (Its name once its lobby has told it, and where it is.)
+                    let left = rect.min.x + 12.0;
+                    let room = right.min_rect().left() - 10.0 - left;
+                    let named = !title.trim().is_empty();
+                    let name = w::fitted_galley(ui, |size| RichText::new(if named { title } else { address }).font(strong(size)).color(TEXT_BRIGHT), 14.0, room, 0.75);
+                    let at = w::fitted_galley(ui, |size| RichText::new(address).font(body(size)).color(STEEL_DIM), 12.0, room, 0.75);
+                    let tall = name.size().y + if named { at.size().y } else { 0.0 };
+                    let top = rect.center().y - tall / 2.0;
+                    let below = top + name.size().y;
+                    ui.painter().galley(pos2(left, top), name, TEXT_BRIGHT);
+                    if named {
+                        ui.painter().galley(pos2(left, below), at, STEEL_DIM);
+                    }
                 }
             });
-            ui.add_space(2.0);
+            ui.add_space(space::XS);
         }
         if let Some(address) = forget {
             self.recent.retain(|(a, _)| *a != address);
@@ -530,9 +755,27 @@ impl ConnectForm {
         }
     }
 
-    /// Hosting: the battle's name, the port and a password (none: anybody may join).
-    fn hosting(&mut self, ui: &mut egui::Ui, host: &mut bool) {
-        panel::section(ui, "HOST A GAME");
+    /// Who we are to the others: our picture and our name.
+    fn who(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            if let Some(profile) = ta_ui::profiles::current(ui.ctx()) {
+                ta_ui::profiles::avatar(ui, &profile, 50.0);
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.label(w::caption("YOUR NAME"));
+                let width = ui.available_width();
+                let name = ui.add(field(&mut self.name, width).char_limit(24)).on_hover_text(t("Your name in the lobby and the battle"));
+                w::name_field(&name, "Your name in the lobby and the battle");
+            });
+        });
+    }
+
+    /// Hosting: the battle's name, a password (none: anybody may join), and the address and port
+    /// to give to friends.
+    fn hosting(&mut self, ui: &mut Ui, host: &mut bool) {
+        card_heading(ui, Mark::Mast, ta_ui::i18n::n("HOST A GAME"), ta_ui::i18n::n("Players on your network see your game listed."));
         let caption = caption_column(ui);
         let rest = (ui.available_width() - caption - 8.0).max(120.0);
         let mut enter = false;
@@ -540,62 +783,203 @@ impl ConnectForm {
             captioned(ui, caption, ta_ui::i18n::n("BATTLE NAME"));
             let hint = tf("{name}'s battle", &[("name", &self.name)]);
             let edit = ui.add(field(&mut self.host_title, rest).char_limit(48).hint_text(RichText::new(hint).color(STEEL_DIM)));
-            enter |= entered(ui, &edit);
-        });
-        ui.add_space(space::XS);
-        ui.horizontal(|ui| {
-            captioned(ui, caption, ta_ui::i18n::n("PORT"));
-            let edit = ui.add(field(&mut self.port, 90.0).char_limit(5));
+            w::name_field(&edit, "BATTLE NAME");
             enter |= entered(ui, &edit);
         });
         ui.add_space(space::XS);
         ui.horizontal(|ui| {
             captioned(ui, caption, ta_ui::i18n::n("PASSWORD"));
-            let edit = ui.add(field(&mut self.host_password, rest.min(300.0)).char_limit(64).password(true).hint_text(RichText::new(t("None: anybody may join")).color(STEEL_DIM)));
+            let edit = hinted(ui, field(&mut self.host_password, rest).char_limit(64).password(true), rest, t("None: anybody may join"));
+            w::name_field(&edit, "PASSWORD");
             enter |= entered(ui, &edit);
         });
-        *host |= enter;
-        ui.add_space(6.0);
+        ui.add_space(space::XS);
+        // Where we are on this network, the port in its place in the address; and COPY.
+        if self.own.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(4)) {
+            self.own = Some((Instant::now(), super::local_ip()));
+        }
+        let ip = self.own.as_ref().and_then(|(_, ip)| *ip);
         ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(ActionButton::primary("HOST").size(140.0, 34.0)).clicked() {
-                    *host = true;
-                }
+            ui.spacing_mut().item_spacing.x = 0.0;
+            captioned(ui, caption + 8.0, ta_ui::i18n::n("YOUR ADDRESS"));
+            let (text, colour) = ip.map_or_else(|| (t("No network").to_string(), STEEL_DIM), |ip| (format!("{ip}:"), TEXT_BRIGHT));
+            ui.label(RichText::new(text).font(strong(15.0)).color(colour)).on_hover_text(t("This computer's address on your network: the one to give to friends there"));
+            ui.add_space(if ip.is_some() { 4.0 } else { 10.0 });
+            let edit = ui.add(field(&mut self.port, 58.0).char_limit(5)).on_hover_text(tf("The port the battle is hosted on ({port} is the game's own)", &[("port", &ta_net::DEFAULT_PORT)]));
+            w::name_field(&edit, &tf("The port the battle is hosted on ({port} is the game's own)", &[("port", &ta_net::DEFAULT_PORT)]));
+            enter |= entered(ui, &edit);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let address = ip.map(|ip| format!("{ip}:{}", self.port.trim()));
+                copy_button(ui, address.as_deref(), w::CONTROL_HEIGHT);
             });
         });
-        for line in [t("Players on your network see your game listed."), t("Others join with your address and this port (let the port through your firewall).")] {
-            ui.add(egui::Label::new(RichText::new(line).font(body(12.5)).color(STEEL_DIM)).wrap());
-        }
+        ui.add_space(6.0);
+        let port = if self.port.trim().is_empty() { ta_net::DEFAULT_PORT.to_string() } else { self.port.trim().to_string() };
+        let hint = tf("Over the internet, friends need your public address: your router's own page shows it, as its WAN address. Let port {port} through router and firewall.", &[("port", &port)]);
+        ui.add(egui::Label::new(RichText::new(hint).font(body(12.5)).color(STEEL_DIM)).wrap());
+        ui.add_space(space::S);
+        *host |= enter | panel::hero_button(ui, "HOST", vec2(ui.available_width(), 40.0), true).clicked();
     }
 
     /// Joining by address (and the password, if the host set one).
-    fn by_address(&mut self, ui: &mut egui::Ui, join: &mut Option<(String, String, Place)>) {
-        panel::section(ui, "JOIN BY ADDRESS");
+    fn by_address(&mut self, ui: &mut Ui, join: &mut Option<(String, String, Place)>) {
+        card_heading(ui, Mark::Link, ta_ui::i18n::n("JOIN BY ADDRESS"), ta_ui::i18n::n("A game over the internet: its host tells you where."));
         let caption = caption_column(ui);
         let rest = (ui.available_width() - caption - 8.0).max(120.0);
         let mut enter = false;
         ui.horizontal(|ui| {
             captioned(ui, caption, ta_ui::i18n::n("ADDRESS"));
-            let edit = ui.add(field(&mut self.address, rest).hint_text(RichText::new(t("host or host:port")).color(STEEL_DIM)));
+            let edit = hinted(ui, field(&mut self.address, rest), rest, t("host or host:port"));
+            w::name_field(&edit, "ADDRESS");
             enter |= entered(ui, &edit);
         });
         ui.add_space(space::XS);
+        let ready = !self.address.trim().is_empty();
         ui.horizontal(|ui| {
             captioned(ui, caption, ta_ui::i18n::n("PASSWORD"));
-            let edit = ui.add(field(&mut self.password, rest.min(300.0)).char_limit(64).password(true).hint_text(RichText::new(t("If the host set one")).color(STEEL_DIM)));
+            let button = ActionButton::primary("JOIN").height(w::CONTROL_HEIGHT).min_width(96.0);
+            let wide = ActionButton::primary("JOIN").width_in(ui).max(96.0);
+            let room = rest - wide - ui.spacing().item_spacing.x;
+            let edit = hinted(ui, field(&mut self.password, room).char_limit(64).password(true), room, t("If the host set one"));
+            w::name_field(&edit, "PASSWORD");
             if self.unlocking.is_none() && std::mem::take(&mut self.ask_password) {
                 edit.request_focus();
             }
             enter |= entered(ui, &edit);
+            if ui.add_enabled(ready, button).clicked() || (enter && ready) {
+                *join = Some((self.address.trim().to_string(), self.password.clone(), Place::Address));
+            }
         });
-        ui.add_space(6.0);
-        let ready = !self.address.trim().is_empty();
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(ready, ActionButton::primary("JOIN").size(140.0, 34.0)).clicked() || (enter && ready) {
-                    *join = Some((self.address.trim().to_string(), self.password.clone(), Place::Address));
-                }
-            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heard(port: u16, host: &str, locked: bool) -> Heard {
+        let info = Announcement { protocol: ta_net::PROTOCOL, data_hash: 0, port, host: host.into(), map: "First map".into(), players: 1, open: 1, title: String::new(), seats: 2, locked };
+        (SocketAddr::from(([192, 0, 2, 7], port)), info)
+    }
+
+    /// The page's games as `form` shows them, with these events; what was asked for, and where text
+    /// was drawn.
+    fn frame(ctx: &egui::Context, form: &mut ConnectForm, assets: &Assets, games: Option<&[Heard]>, events: Vec<egui::Event>) -> (Option<(String, String, Place)>, Vec<(String, Rect)>) {
+        let mut join = None;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))), events, focused: true, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            ui.set_width(720.0);
+            form.games(ui, assets, games, 560.0, false, &mut join);
+            form.recent_games(ui, &mut join);
         });
+        let mut said = Vec::new();
+        fn walk(shape: &egui::Shape, said: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => said.push((text.galley.text().to_string(), text.visual_bounding_rect())),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, said)),
+                _ => {}
+            }
+        }
+        for clipped in &out.shapes {
+            walk(&clipped.shape, &mut said);
+        }
+        out.textures_delta.clear();
+        (join, said)
+    }
+
+    /// The JOIN buttons drawn, from the top and the left (their lettering is struck in layers: one
+    /// place each).
+    fn joins(said: &[(String, Rect)]) -> Vec<Rect> {
+        let mut at: Vec<Rect> = Vec::new();
+        for (_, rect) in said.iter().filter(|(text, _)| text == "JOIN") {
+            if at.iter().all(|r| r.center().distance(rect.center()) > 8.0) {
+                at.push(*rect);
+            }
+        }
+        at.sort_by(|a, b| (a.min.y.round(), a.min.x).partial_cmp(&(b.min.y.round(), b.min.x)).unwrap());
+        at
+    }
+
+    fn click(at: egui::Pos2) -> [Vec<egui::Event>; 2] {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        [vec![egui::Event::PointerMoved(at), button(true)], vec![button(false)]]
+    }
+
+    /// The games heard are listed, each with its host, map and seats, and joined at a click: one
+    /// that takes a password asks for it first. None heard: the radar says that it searches; the
+    /// port taken: that it cannot.
+    #[test]
+    fn the_games_found_are_listed_and_joined() {
+        let assets = crate::menu::test_assets();
+        let ctx = egui::Context::default();
+        ta_ui::theme::install(&ctx);
+        motion::set_reduced(&ctx, true);
+        let mut form = ConnectForm::default();
+        let says = |said: &[(String, Rect)], words: &str| said.iter().any(|(text, _)| text.contains(words));
+        let (_, said) = frame(&ctx, &mut form, &assets, Some(&[]), Vec::new());
+        assert!(says(&said, "SEARCHING YOUR NETWORK"));
+        let (_, said) = frame(&ctx, &mut form, &assets, None, Vec::new());
+        assert!(says(&said, "NOT LISTENING"));
+        // (Nobody is asked how far they are: these addresses are nobody's.)
+        let games = [heard(7890, "Ann", false), heard(7891, "Bo", true)];
+        for (address, _) in &games {
+            form.pings.heard.insert(*address, Ping { ms: Some(23), asked: Instant::now(), coming: None });
+        }
+        frame(&ctx, &mut form, &assets, Some(&games), Vec::new());
+        let (join, said) = frame(&ctx, &mut form, &assets, Some(&games), Vec::new());
+        assert!(join.is_none() && says(&said, "2 GAMES FOUND") && says(&said, "Ann's battle") && says(&said, "Bo · First map") && says(&said, "1 of 2 players") && says(&said, "23 ms"), "{said:?}");
+        let &[first, second] = joins(&said).as_slice() else { panic!("a JOIN for each: {said:?}") };
+        let (first, second) = (first.center(), second.center());
+        assert!(second.y > first.y + GAME_ROW * 0.9);
+        let [down, up] = click(first);
+        frame(&ctx, &mut form, &assets, Some(&games), down);
+        assert_eq!(frame(&ctx, &mut form, &assets, Some(&games), up).0, Some((games[0].0.to_string(), String::new(), Place::Network)));
+        // The locked one: its password first, then in.
+        let [down, up] = click(second);
+        frame(&ctx, &mut form, &assets, Some(&games), down);
+        assert!(frame(&ctx, &mut form, &assets, Some(&games), up).0.is_none());
+        assert_eq!(form.unlocking, Some(games[1].0.to_string()));
+        frame(&ctx, &mut form, &assets, Some(&games), Vec::new());
+        frame(&ctx, &mut form, &assets, Some(&games), vec![egui::Event::Text("open".into())]);
+        let [down, up] = click(second);
+        frame(&ctx, &mut form, &assets, Some(&games), down);
+        assert_eq!(frame(&ctx, &mut form, &assets, Some(&games), up).0, Some((games[1].0.to_string(), "open".into(), Place::Network)));
+    }
+
+    /// The games joined lately are two to a row, by name where their lobby told it; joined again or
+    /// forgotten at a click.
+    #[test]
+    fn a_game_joined_lately_is_joined_again_or_forgotten() {
+        let assets = crate::menu::test_assets();
+        let ctx = egui::Context::default();
+        ta_ui::theme::install(&ctx);
+        motion::set_reduced(&ctx, true);
+        let mut form = ConnectForm { recent: vec![("198.51.100.4:7890".into(), "Friday night".into()), ("198.51.100.9".into(), String::new())], ..Default::default() };
+        frame(&ctx, &mut form, &assets, Some(&[]), Vec::new());
+        let (_, said) = frame(&ctx, &mut form, &assets, Some(&[]), Vec::new());
+        let named = |words: &str| said.iter().find(|(text, _)| text == words).map(|(_, rect)| *rect).unwrap_or_else(|| panic!("{words} is not on the page"));
+        assert!((named("Friday night").min.y - named("198.51.100.9").min.y).abs() < 14.0 && named("Friday night").max.x < named("198.51.100.9").min.x, "side by side");
+        let &[first, second] = joins(&said).as_slice() else { panic!("a JOIN for each: {said:?}") };
+        let [down, up] = click(second.center());
+        frame(&ctx, &mut form, &assets, Some(&[]), down);
+        assert_eq!(frame(&ctx, &mut form, &assets, Some(&[]), up).0, Some(("198.51.100.9".into(), String::new(), Place::Recent)));
+        let [down, up] = click(pos2(first.max.x + 34.0, first.center().y));
+        frame(&ctx, &mut form, &assets, Some(&[]), down);
+        frame(&ctx, &mut form, &assets, Some(&[]), up);
+        assert_eq!(form.recent, [("198.51.100.9".to_string(), String::new())]);
+        assert!(matches!(&form.keep, Some(Keep::Forget(address)) if address == "198.51.100.4:7890"));
+    }
+
+    /// The time an answer takes is measured from the connection alone: the one listening hears a
+    /// caller who hangs up at once, saying nothing.
+    #[test]
+    fn a_ping_is_a_call_hung_up_at_once() {
+        let host = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let ctx = egui::Context::default();
+        let ms = ask(&ctx, host.local_addr().unwrap()).unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(ms.is_some_and(|ms| ms >= 1));
+        let (mut caller, _) = host.accept().unwrap();
+        caller.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(std::io::Read::read(&mut caller, &mut [0u8; 8]).unwrap_or(0), 0, "nothing said, hung up");
     }
 }

@@ -21,7 +21,7 @@ use crate::input::Input;
 use crate::hud::Purpose;
 use crate::hud::domain::{self, Domain};
 use crate::hud_icons::Glyph;
-use crate::orders::{self, Kind};
+use crate::orders::{self, FIRE, Kind, MOVEMENT};
 
 /// The ring's inner and outer radius (points at the smallest window; the interface scales them),
 /// and how far past the ring the pointer may stray before it counts as away from the menu.
@@ -189,8 +189,10 @@ pub struct Radial {
     pub picked: Option<usize>,
     pub refused: Option<usize>,
     /// The window pixels the pointer was moved to for the menu to fit the screen, for the app to
-    /// carry the cursor there.
+    /// carry the cursor there; where the system will not have it moved (Wayland), the ring stays
+    /// round it instead ([`Radial::stay_at`]).
     pub warp: Option<Vec2>,
+    pub stays: bool,
     /// For each ring opened over the first, which choice of the ring before opened it (and how
     /// many it had), so that the middle can show where it came from and going back can return there.
     pub places: Vec<Place>,
@@ -212,7 +214,14 @@ pub struct Leaving {
 
 impl Radial {
     pub fn open(unit: UnitId, centre: Vec2, held: bool) -> Radial {
-        Radial { unit, centre, held, rings: vec![Menu::Main], hover: None, from_pad: false, born: None, leaving: None, picked: None, refused: None, warp: None, places: Vec::new() }
+        Radial { unit, centre, held, rings: vec![Menu::Main], hover: None, from_pad: false, born: None, leaving: None, picked: None, refused: None, warp: None, stays: false, places: Vec::new() }
+    }
+
+    /// The pointer could not be carried to where the whole ring is on the screen: the ring opens round
+    /// it at `pointer` (window pixels), some of its plates past the screen's edge (their keys, and a
+    /// stick, still choose them).
+    pub fn stay_at(&mut self, pointer: Vec2) {
+        (self.centre, self.stays, self.hover) = (pointer, true, None);
     }
 
     pub fn ring(&self) -> Menu {
@@ -689,18 +698,6 @@ fn settings(game: &Game) -> (u8, u8) {
     (fire, movement)
 }
 
-const FIRE: [(Glyph, &str, &str); 3] = [
-    (Glyph::HoldFire, n("HOLD FIRE"), n("Hold fire: never shoots")),
-    (Glyph::ReturnFire, n("RETURN FIRE"), n("Return fire: shoots back when shot at")),
-    (Glyph::FireAtWill, n("FIRE AT WILL"), n("Fire at will: shoots whatever comes in range")),
-];
-
-const MOVEMENT: [(Glyph, &str, &str); 3] = [
-    (Glyph::HoldPosition, n("HOLD POSITION"), n("Hold position: stays where it is")),
-    (Glyph::Maneuver, n("MANEUVER"), n("Maneuver: moves to answer fire nearby")),
-    (Glyph::Roam, n("ROAM"), n("Roam: chases the enemy anywhere")),
-];
-
 /// The fire order as it stands, opening the ring of them.
 fn fire_entry(game: &Game) -> Entry {
     let (fire, _) = settings(game);
@@ -909,7 +906,11 @@ pub fn title(game: &Game, radial: &Radial) -> String {
     match radial.ring() {
         Menu::Confirm if many > 1 => tf("Blow up {n} units?", &[("n", &many)]),
         Menu::Confirm => tf("Blow up {name}?", &[("name", &name)]),
-        _ if many > 1 && game.selection.contains(&radial.unit) => tf("{name} × {n}", &[("name", &name), ("n", &many)]),
+        // (Of one kind, the kind and how many; of several, how many: they are not all the one it was opened on.)
+        _ if many > 1 && game.selection.contains(&radial.unit) => {
+            let alike = game.selection.iter().filter_map(|&id| game.sim.unit(id)).all(|other| other.type_id == u.type_id);
+            if alike { tf("{name} × {n}", &[("name", &name), ("n", &many)]) } else { tf("{n} units", &[("n", &many)]) }
+        }
         _ => name,
     }
 }

@@ -81,8 +81,10 @@ pub mod translations;
 /// (`engine.computer_players`), their modules no files of TA's own computer players; a mod of
 /// them alone not one with nothing to check; 34: the contract's allowances and files (a module
 /// importing them a computer player the game runs), and a mod's files under `ai/` beside its own
-/// computer players' modules theirs to read (`engine.ai_files`), not TA's own computer players'.
-pub const SCHEMA_VERSION: u32 = 34;
+/// computer players' modules theirs to read (`engine.ai_files`), not TA's own computer players';
+/// 35: a missing weapon an error only where it leaves a unit that fights, or a commander, with none
+/// (else a warning), and a small texture whole to its last mip level not noted.
+pub const SCHEMA_VERSION: u32 = 35;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with
@@ -867,9 +869,10 @@ enum Content {
     /// (none: there is none).
     Anims { unfit: Option<Vec<String>> },
     /// A DDS texture (a model's paint: ta_formats::dds): the mip levels it claims, those its size
-    /// has at most and those its file holds, and whether the game reads its blocks as they are (as
-    /// a surface's paint, 512 x 512 block-compressed with every level) or makes them again.
-    Texture { claimed: u32, most: u32, held: u32, as_is: bool },
+    /// has at most and those its file holds, and whether it is kept well for that: the game reads
+    /// its blocks as they are (512 x 512 block-compressed with every level), or it is a smaller one
+    /// kept as whole (a far model's, small on purpose: next to nothing to make again).
+    Texture { claimed: u32, most: u32, held: u32, well_kept: bool },
     /// `patch_values`: those of [`PATCH_VALUES`] it asks or sets.
     Script { pieces: BTreeSet<String>, functions: BTreeSet<String>, problems: Vec<Problem>, patch_values: BTreeSet<i32> },
     /// A GAF's entries; `whole`: the game could decode it all at once (as it does every GAF but
@@ -972,7 +975,8 @@ fn dds_content(bytes: &[u8]) -> Result<Content, Failure> {
         dds::decode(bytes, header.level_for(PAINT_SIDE)).map_err(invalid)?;
     }
     let most = header.width.max(header.height).ilog2() + 1;
-    Ok(Content::Texture { claimed: header.claimed, most, held: header.levels_held(bytes), as_is })
+    let small = header.width == header.height && header.width < PAINT_SIDE && header.read_as_is(bytes, header.width);
+    Ok(Content::Texture { claimed: header.claimed, most, held: header.levels_held(bytes), well_kept: as_is || small })
 }
 
 /// The side the paint of models with surfaces is drawn at (ta_render's `model::surfaced::SIDE`).
@@ -1104,6 +1108,8 @@ fn asked(opcode: u32, recent: &[(u32, u32)]) -> Option<(bool, i32)> {
 struct Reference { key: String, what: Words, severity: Severity }
 impl Reference {
     fn new(kind: &str, name: &str, what: Words, severity: Severity) -> Self { Self { key: key(kind, name), what, severity } }
+    /// Whether it is a weapon the unit fires (its slots', its toggle's), not one it explodes as.
+    fn arms(&self) -> bool { self.severity == Severity::Error && self.key.starts_with("weapon:") }
 }
 
 /// A definition's part, as a reference names it: "{name} model".
@@ -1120,7 +1126,7 @@ enum Use { File(String), Record(String) }
 /// build power (`WorkerTime`), which makes it a builder whatever its Builder flag, as the game
 /// has it; `takes_no_ground`: a mod's upgrade module (`UnitDef::takes_no_ground`).
 /// `icon_type`: the strategic icon its `IconType` names (`looks.rs`).
-struct UnitFacts { name: String, object: String, script: String, builds: bool, upgrades_alone: bool, takes_no_ground: bool, weapons: [bool; crate::unit::MAX_WEAPONS], named_pieces: Vec<String>, icon_type: String }
+struct UnitFacts { name: String, object: String, script: String, commander: bool, builds: bool, upgrades_alone: bool, takes_no_ground: bool, weapons: [bool; crate::unit::MAX_WEAPONS], named_pieces: Vec<String>, icon_type: String }
 #[derive(Default)]
 struct Animation { frames: usize, size: AnimSize }
 
@@ -1488,11 +1494,11 @@ impl<'a> Scan<'a> {
                 }
                 None => self.issue(Severity::Warning, "model.anims", path, Words::text(en("These animations have no model of their name beside them in objects3d, so they are not played.")), en("Name them as their model, with .anims for .3do.")),
             },
-            Content::Texture { claimed, most, held, as_is } => {
+            Content::Texture { claimed, most, held, well_kept } => {
                 if held < claimed.min(most) || claimed > most {
                     self.issue(Severity::Warning, "texture.levels", path, enf("This texture claims {claimed} mip levels; its size has {most} at most, and its file holds {held}. The game reads those it holds and makes the rest again.", [("claimed", Fill::number(claimed)), ("most", Fill::number(most)), ("held", Fill::number(held))]), en("Save the texture again with its mip levels, as many as its size halves into."));
                 }
-                if !as_is {
+                if !well_kept {
                     self.issue(Severity::Info, "texture.paint", path, Words::text(en("As a model's paint, this texture is decoded and encoded again the first time it is drawn (it is not 512 x 512 block-compressed with every mip level), which takes tens of milliseconds.")), en("Save it as DXT5 (BC3) of 512 x 512 with all ten mip levels: then it is read as it is."));
                 }
             }
@@ -1659,7 +1665,7 @@ impl<'a> Scan<'a> {
             // drones are made.)
             let drone_pieces = unit.drones.iter().chain(unit.enhancements.iter().flat_map(|e| e.drones.iter())).map(|d| d.piece.clone());
             let named_pieces = unit.transport_slots.iter().map(|s| s.piece.clone()).chain(Some(unit.build_piece.clone())).chain(drone_pieces).filter(|p| !p.trim().is_empty()).collect();
-            let facts = UnitFacts { name: unit.name.clone(), object: unit.object.clone(), script, builds: unit.worker_time > 0.0, upgrades_alone, takes_no_ground: unit.takes_no_ground, weapons: unit.weapons.clone().map(|w| w.is_some_and(|w| !w.trim().is_empty())), named_pieces, icon_type: unit.icon_type.clone() };
+            let facts = UnitFacts { name: unit.name.clone(), object: unit.object.clone(), script, commander: unit.is_commander, builds: unit.worker_time > 0.0, upgrades_alone, takes_no_ground: unit.takes_no_ground, weapons: unit.weapons.clone().map(|w| w.is_some_and(|w| !w.trim().is_empty())), named_pieces, icon_type: unit.icon_type.clone() };
             self.record(key("unit", &unit.name), Record { path: path.into(), refs, unit: Some(facts) });
         } else if direct(path, "weapons", "tdf") {
             let own = self.own(path);
@@ -1968,8 +1974,15 @@ impl<'a> Scan<'a> {
                 }
             }
         }
+        // (The commanders a side starts with, whatever their own definitions say.)
+        let commanders: BTreeSet<&str> = records.iter().filter(|(k, _)| k.starts_with("side:")).flat_map(|(_, side)| &side.refs).filter(|r| r.key.starts_with("unit:")).map(|r| r.key.as_str()).collect();
         let mut effect_entries = BTreeSet::new();
         for (record_key, record) in &records {
+            // (A weapon that is missing is grave where it leaves a commander, or a unit that fights,
+            // without any. One with another weapon plays without that one, and one that builds
+            // (a mod's minelayers carry a gun too) does its work all the same: a warning.)
+            let fights = record.unit.as_ref().is_some_and(|unit| unit.commander || !unit.builds || unit.upgrades_alone || commanders.contains(record_key.as_str()));
+            let disarmed = fights && !record.refs.iter().any(|r| r.arms() && resolve(&r.key, self.vfs, &records, &self.blank_paths).is_some());
             // (What it names that is missing: told once a thing, with every entry that names it.)
             let mut missing: Vec<(&str, Severity, Vec<&Words>)> = Vec::new();
             for reference in &record.refs {
@@ -1984,12 +1997,13 @@ impl<'a> Scan<'a> {
                     }
                     if record_key.starts_with("weapon:") && reference.key.starts_with("gaf:") { effect_entries.insert(reference.key.clone()); }
                 } else {
+                    let grave = if reference.arms() && !disarmed { Severity::Warning } else { reference.severity };
                     match missing.iter_mut().find(|(key, _, _)| *key == reference.key) {
                         Some((_, severity, whats)) => {
-                            *severity = severity.graver(reference.severity);
+                            *severity = severity.graver(grave);
                             whats.push(&reference.what);
                         }
-                        None => missing.push((&reference.key, reference.severity, vec![&reference.what])),
+                        None => missing.push((&reference.key, grave, vec![&reference.what])),
                     }
                 }
                 if self.halted { break; }
@@ -3123,8 +3137,8 @@ mod tests {
     /// A surface's paint and far model as the game reads them: a DDS claiming more mip levels than
     /// its size has and holding one (the review's 300 x 300 claiming four billion, which froze the
     /// game) is told, and so is a texture not 512 x 512 block-compressed with every level (noted:
-    /// it is made again the first time it is drawn), not one that is; a texture that is no DDS
-    /// and a far model without its model's pieces are told.
+    /// it is made again the first time it is drawn), not one that is, nor a smaller one as whole; a
+    /// texture that is no DDS and a far model without its model's pieces are told.
     #[test]
     fn a_surfaces_paint_and_far_model_are_checked_as_the_game_reads_them() {
         use ta_formats::surface::{Material, Piece, Surface, Vertex};
@@ -3149,6 +3163,13 @@ mod tests {
         let blocks: usize = (0..10).map(|l| ((512u32 >> l).max(1).div_ceil(4).pow(2) * 16) as usize).sum();
         whole.extend(std::iter::repeat_n(0u8, blocks));
         f.put("mod", "textures/p/whole.dds", whole);
+        // (A far model's paint, 128 texels and seven levels down; and one that stops at its first.)
+        for (name, levels) in [("small", 8), ("cut", 1)] {
+            let mut small = ta_formats::dds::header(128, 128, levels, Some(b"DXT5"));
+            let blocks: usize = (0..levels).map(|l| ((128u32 >> l).max(1).div_ceil(4).pow(2) * 16) as usize).sum();
+            small.extend(std::iter::repeat_n(0u8, blocks));
+            f.put("mod", &format!("textures/p/{name}.dds"), small);
+        }
         f.put("mod", "textures/p/relief.png", b"PNG");
         let report = validate_all(&f.vfs(&["mod"]));
         let text = report.to_text();
@@ -3156,7 +3177,7 @@ mod tests {
         assert_eq!(told("texture.levels"), [("textures/p/endless.dds".to_string(), Severity::Warning)], "{text}");
         let levels = report.issues.iter().find(|i| i.code == "texture.levels").unwrap();
         assert!(levels.message.contains("4294967295") && levels.message.contains("9 at most") && levels.message.contains("holds 1."), "{text}");
-        assert_eq!(told("texture.paint"), [("textures/p/endless.dds".to_string(), Severity::Info)], "the whole one is read as it is: {text}");
+        assert_eq!(told("texture.paint"), ["cut", "endless"].map(|name| (format!("textures/p/{name}.dds"), Severity::Info)), "the whole one is read as it is, and the small one is whole: {text}");
         assert_eq!(told("model.surface_texture"), [("objects3d/painted.surface".to_string(), Severity::Warning)], "{text}");
         assert!(report.issues.iter().any(|i| i.code == "model.surface_texture" && i.message.contains("(textures/p/relief.png)")), "{text}");
         assert_eq!(told("model.far"), [("objects3d/painted.surface".to_string(), Severity::Warning)], "{text}");
@@ -3464,6 +3485,37 @@ mod tests {
         let own = report.issues.iter().find(|i| i.path == "anims/broken.gaf").unwrap();
         assert!(own.origin == Origin::Mod && own.affects_status && own.severity == Severity::Error, "{}", report.to_text());
         assert_eq!(report.status(), Status::Errors);
+    }
+
+    /// The game plays a unit without a weapon that is missing: an error where that leaves a unit
+    /// that fights, or a commander, with none at all; a warning where it has another (its toggle's
+    /// too), and for one that builds.
+    #[test]
+    fn a_missing_weapon_is_an_error_where_it_leaves_a_unit_unarmed() {
+        let f = Fixture::new();
+        f.valid("mod");
+        // (The side's commander too, whose definition does not say it is one.)
+        f.put("mod", "units/example.fbi", b"[UNITINFO]{UnitName=EXAMPLE;ObjectName=example;Side=ARM;Builder=1;WorkerTime=100;Weapon1=GONE;}");
+        f.put("mod", "weapons/weapons.tdf", b"[GUN]{range=300;[DAMAGE]{default=1;}}");
+        let units = [
+            ("TANK", "Weapon1=GONE;", Severity::Error),
+            ("BIGTANK", "Weapon1=GONE;Weapon2=LOST;", Severity::Error),
+            ("GUNSHIP", "Weapon1=GONE;Weapon3=GUN;", Severity::Warning),
+            ("SNIPER", "Weapon1=GONE;[TOGGLE]{Name=Long Gun;Weapon1=GUN;}", Severity::Warning),
+            ("MINER", "Builder=1;WorkerTime=90;Weapon1=GONE;", Severity::Warning),
+            ("CHIEF", "Commander=1;Builder=1;WorkerTime=300;Weapon1=GONE;", Severity::Error),
+            ("BOSS", "Commander=1;Builder=1;WorkerTime=300;Weapon1=GONE;Weapon3=GUN;", Severity::Warning),
+        ];
+        for (name, keys, _) in units {
+            f.put("mod", &format!("units/{}.fbi", name.to_lowercase()), format!("[UNITINFO]{{UnitName={name};ObjectName=example;Side=ARM;{keys}}}"));
+        }
+        let report = validate_all(&f.vfs(&["mod"]));
+        let missing = |name: &str| report.issues.iter().filter(|i| i.code == "reference.missing" && i.path == format!("units/{}.fbi", name.to_lowercase())).map(|i| i.severity).collect::<Vec<_>>();
+        for (name, _, severity) in units.into_iter().chain([("EXAMPLE", "", Severity::Error)]) {
+            let found = missing(name);
+            assert!(!found.is_empty() && found.iter().all(|s| *s == severity), "{name}: {found:?}\n{}", report.to_text());
+        }
+        assert_words(&report);
     }
 
     #[test]

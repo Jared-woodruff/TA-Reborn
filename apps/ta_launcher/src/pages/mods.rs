@@ -787,12 +787,13 @@ impl LauncherApp {
         let remake = self.supcom_update(&item.id);
         let on = self.config.mods.enabled.contains(&item.id);
         let stage = self.installer.stages.get(&item.id).filter(|stage| stage.active());
-        // (Its last install failed: said on its card too, its reason on the details.)
+        // (Its last install failed: said on its card too, its reason on the details. An update that
+        // failed left the mod as it was, playing: its lamp stays the one of on or off.)
         let failed = matches!(self.installer.stages.get(&item.id), Some(Stage::Failed(_)));
         let detail = if let Some(stage) = stage {
             getmods::stage_progress(stage).1
         } else if failed {
-            t("INSTALL FAILED").to_string()
+            if installed.is_some() { t("UPDATE FAILED").to_string() } else { t("INSTALL FAILED").to_string() }
         } else if let Some(newer) = update {
             tf("Update: {version}", &[("version", &newer)])
         } else if remake.is_some() {
@@ -812,7 +813,7 @@ impl LauncherApp {
                 None => kind,
             }
         };
-        let lamp = if stage.is_some() { Some(SKY) } else if failed { Some(RED) } else if on { Some(GREEN) } else if update.is_some() || remake.is_some() { Some(AMBER) } else if item.installed { Some(STEEL) } else { None };
+        let lamp = if stage.is_some() { Some(SKY) } else if failed && installed.is_none() { Some(RED) } else if on { Some(GREEN) } else if update.is_some() || remake.is_some() { Some(AMBER) } else if item.installed { Some(STEEL) } else { None };
         // (A mod that needs a newer TA Reborn than this is not mounted: as grave as errors.)
         let newer = installed.is_some_and(|entry| ta_vfs::mods::version_older(ta_vfs::mods::REBORN_VERSION, &entry.info.manifest.requires_reborn) == Some(true));
         let check = if !item.installed { None } else if newer { Some((RED, n("NEEDS A NEWER TA REBORN"))) } else {
@@ -1072,6 +1073,7 @@ impl LauncherApp {
                         CardAction::Open(url) => Action::OpenUrl(url),
                         CardAction::Remove => Action::Uninstall(entry.id.into()),
                         CardAction::Info => Action::ShowModReport(entry.id.into()),
+                        CardAction::Dismiss => Action::DismissInstall(entry.id.into()),
                     });
                 }
             }
@@ -1113,7 +1115,7 @@ impl LauncherApp {
         // The version its last update replaced, kept to go back to (asked first: the one installed
         // now goes).
         if let Some(version) = self.mods.previous.get(&item.id) {
-            let shown = if version.trim().is_empty() || version == "unverified" { t("Unknown") } else { version.as_str() };
+            let shown = super::version_shown(version);
             let blocked = self.removal_blocked_for(&item.id);
             let words = tf("ROLL BACK TO {version}", &[("version", &shown)]);
             let link = ui.add_enabled_ui(blocked.is_none(), |ui| widgets::text_link(ui, &words)).inner;
@@ -1151,7 +1153,7 @@ impl LauncherApp {
                 });
                 getmods::release_details(ui, entry);
                 if let Some(version) = version.as_deref() && mod_library::update(entry, self.mods.updatable_version(&item.id)).is_some() {
-                    let shown = if version.is_empty() || version == "unverified" { t("Unknown") } else { version };
+                    let shown = super::version_shown(version);
                     ui.label(RichText::new(tf("Installed: {version}", &[("version", &shown)])).font(strong(12.5)).color(AMBER));
                 }
                 ui.add(egui::Label::new(RichText::new(t(entry.pitch)).font(body(13.5)).color(TEXT)).wrap());
@@ -2368,10 +2370,12 @@ mod tests {
     }
 
     /// A catalogue mod whose install failed says so on its card, its lamp red, as long as the
-    /// failure stands (its reason is on the details); the next try shows its progress again.
+    /// failure stands (its reason is on the details); the next try shows its progress again. An
+    /// update that failed leaves the mod its lamp, on or off as it is; the reason's cross puts
+    /// either away.
     #[test]
     fn a_failed_install_is_said_on_its_card() {
-        let (_ctx, mut app, dir) = launcher("failed_card", &[]);
+        let (ctx, mut app, dir) = launcher("failed_card", &[("escalation", "version = \"1.0\"\n", &[])]);
         let item = mod_library::items(&app.mods).into_iter().find(|item| item.id == "totalmayhem").expect("Total Mayhem in the catalogue");
         let (detail, lamps, _) = app.mod_card_words(&item);
         assert!(!lamps.contains(&RED) && detail != "INSTALL FAILED", "{detail}");
@@ -2382,6 +2386,24 @@ mod tests {
         app.installer.stages.insert("totalmayhem".into(), Stage::Connecting);
         let (detail, lamps, _) = app.mod_card_words(&item);
         assert_eq!((detail.as_str(), lamps), ("CONNECTING…", vec![SKY]));
+        app.installer.stages.remove("totalmayhem");
+        app.config.mods.enabled = ids(&["escalation"]);
+        app.installer.stages.insert("escalation".into(), Stage::Failed("Connection interrupted".into()));
+        let item = mod_library::items(&app.mods).into_iter().find(|item| item.id == "escalation").expect("TA: Escalation, installed");
+        let (detail, lamps, _) = app.mod_card_words(&item);
+        assert_eq!((detail.as_str(), lamps[0]), ("UPDATE FAILED", GREEN));
+        app.show_mod_details("escalation");
+        let shown = settle(&ctx, &mut app);
+        let why = shown.iter().find(|(text, _)| text == "Connection interrupted").map(|(_, rect)| *rect).expect("the reason on the details");
+        // (Its cross, at the details' right, level with the reason's first line.)
+        let mut gone = false;
+        for x in 1..60 {
+            for events in click(Pos2::new(why.right() + x as f32 * 6.0, why.top() + 9.0)) { whole_frame(&ctx, &mut app, events); }
+            gone = !app.installer.stages.contains_key("escalation");
+            if gone { break; }
+        }
+        assert!(gone, "its cross puts it away");
+        assert_ne!(app.mod_card_words(&item).0, "UPDATE FAILED");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -3114,7 +3136,9 @@ preview = \"media/moving.gif\"
     }
 
     /// An update keeps the version it replaced: the mod's details offer ROLL BACK TO it, which asks
-    /// first, then puts it back (the version left goes); the removal of the mod lets it go.
+    /// first, then puts it back (the version left goes, to the Recycle Bin); the removal of the mod
+    /// takes the version kept with it, as its question says. A package brought by hand asks before
+    /// it takes the installed one's place: that one is kept too, where an archive's is not.
     #[test]
     fn a_mod_rolls_back_to_the_version_its_update_replaced() {
         let (ctx, mut app, dir) = launcher("roll_back", &[]);
@@ -3137,11 +3161,39 @@ preview = \"media/moving.gif\"
         for events in click(link) { whole_frame(&ctx, &mut app, events); }
         assert_eq!(app.confirm_roll_back.as_deref(), Some("navy"), "asked first");
         let shown = settle(&ctx, &mut app);
-        assert!(at(&shown, "Navy goes back to the version its last update replaced (1.0). The version installed now (2.0) is deleted: an update brings it again.").is_some(), "{shown:?}");
+        assert!(at(&shown, "Navy goes back to the version its last update replaced (1.0). The version installed now (2.0) goes to the Recycle Bin.").is_some(), "{shown:?}");
         let roll = shown.iter().rfind(|(text, _)| text == "ROLL BACK").map(|(_, rect)| rect.center()).unwrap();
         for events in click(roll) { whole_frame(&ctx, &mut app, events); }
         assert_eq!(app.mods.get("navy").map(|m| m.info.manifest.version.as_str()), Some("1.0"), "back to the version before");
         assert!(app.mods.previous.is_empty() && app.confirm_roll_back.is_none());
+        let folders = || {
+            let mut names: Vec<String> = std::fs::read_dir(&mods).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(folders(), ["navy"], "the version left is gone from the mods folder");
+        // Updated again, then removed: the version kept goes with it, and the question says so.
+        ta_vfs::package::install_keeping_previous(&source("3.0"), &manifest("3.0"), &mods, || Ok(())).unwrap();
+        app.refresh_mods();
+        assert_eq!(folders(), [".navy.previous", "navy"]);
+        let package = |app: &mut LauncherApp, source| {
+            app.ask_to_replace(source);
+            let shown = settle(&ctx, app);
+            app.confirm_replace.clear();
+            shown
+        };
+        let path = dir.join("Navy.zip");
+        let (id, name) = ("navy".to_string(), "Navy".to_string());
+        let shown = package(&mut app, crate::getmods::Source::Package { path: path.clone(), id: id.clone(), name: name.clone() });
+        assert!(at(&shown, "Navy.zip would take the place of the Navy installed now (version 3.0), which is kept to roll back to.").is_some(), "{shown:?}");
+        let shown = package(&mut app, crate::getmods::Source::Classic { path, id, name });
+        assert!(at(&shown, "Navy.zip would take the place of the Navy installed now (version 3.0): its files would be removed.").is_some(), "{shown:?}");
+        app.apply(Action::Uninstall("navy".into()), &eframe::Frame::_new_kittest());
+        let shown = settle(&ctx, &mut app);
+        assert!(at(&shown, "The version kept from before its last update (1.0) goes with it.").is_some(), "{shown:?}");
+        let remove = shown.iter().rfind(|(text, _)| text == "REMOVE").map(|(_, rect)| rect.center()).unwrap();
+        for events in click(remove) { whole_frame(&ctx, &mut app, events); }
+        assert!(app.mods.get("navy").is_none() && folders().is_empty(), "{:?}", folders());
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -26,6 +26,9 @@ pub(crate) const FORMAT: u32 = 2;
 const MAX_ROSTER: usize = 24;
 /// Veteran berths at most.
 const MAX_BERTHS: usize = 12;
+/// Veterans a battle's report names at most: as many as may stay on, and as many as were sent in. A
+/// large army brings home more with a rank than that, the most experienced named and all counted.
+const LISTED: usize = MAX_ROSTER + MAX_BERTHS;
 /// Units the systems' foundries and airfields send to a battle, at most.
 const MAX_REINFORCEMENTS: usize = 4;
 /// The second a battle's aircraft (an airfield's gunship, veterans that fly) come in: none take
@@ -300,7 +303,8 @@ pub struct Report {
 /// after.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportDetails {
-    /// Veterans home from the battle; those new to the roster are `promoted` (among them).
+    /// Veterans home from the battle; those new to the roster are `promoted` (among them). The
+    /// most experienced of each, [`LISTED`] at most; the report counts them all.
     pub returned: Vec<Veteran>,
     pub promoted: Vec<Veteran>,
     pub fallen: Vec<Veteran>,
@@ -375,6 +379,50 @@ pub struct BattleResult {
     pub undeployed: Vec<Veteran>,
     pub commander_xp: Option<Fx>,
     pub duration_ticks: u64,
+}
+
+/// What a Conquest battle's result still counts for. Each is taken in the once, while its number
+/// matches ([`Conquest::record`]), and a saved game may be older than its conquest: from before the
+/// battle was lost, or of a conquest given up since. Such a battle plays as ever and changes
+/// nothing; the player is told before they play it, and on its result.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Standing {
+    /// The conquest waits for it.
+    #[default]
+    Awaited,
+    /// The conquest has its result already, and is past it.
+    Decided,
+    /// Its conquest is no longer under way.
+    Gone,
+}
+
+impl Standing {
+    /// Of the battle `start`, in the conquest `saved`.
+    pub fn of(start: &ConquestStart, saved: Option<&Conquest>) -> Standing {
+        match saved.filter(|c| c.seed == start.seed) {
+            Some(c) if c.battles == start.battle => Standing::Awaited,
+            Some(c) if c.battles > start.battle => Standing::Decided,
+            _ => Standing::Gone,
+        }
+    }
+
+    /// What the player is told before they play it.
+    pub fn before(self) -> Option<&'static str> {
+        match self {
+            Standing::Awaited => None,
+            Standing::Decided => Some(ta_ui::i18n::n("This battle has been decided in your conquest: playing it again changes nothing there.")),
+            Standing::Gone => Some(ta_ui::i18n::n("This battle's conquest is over: playing it changes nothing in the galaxy.")),
+        }
+    }
+
+    /// What its result says, in place of where its report is.
+    pub fn after(self) -> Option<&'static str> {
+        match self {
+            Standing::Awaited => None,
+            Standing::Decided => Some(ta_ui::i18n::n("This battle was already decided in your conquest: nothing changes there.")),
+            Standing::Gone => Some(ta_ui::i18n::n("This battle's conquest is over: nothing changes in the galaxy.")),
+        }
+    }
 }
 
 /// SplitMix64: galaxies are drawn from their seed.
@@ -563,6 +611,15 @@ impl Conquest {
     pub fn defendable(&self, i: usize) -> bool {
         !self.won && self.battles < u32::MAX && self.counter.is_some_and(|c| c.system == i)
             && self.systems.get(i).is_some_and(|s| s.owner == Owner::Player)
+    }
+
+    /// The next battle to fight, and whether it is a defence: the system the enemy strikes at,
+    /// else the next on the way to their capital, else any within reach.
+    pub fn next_battle(&self) -> Option<(usize, bool)> {
+        if let Some(c) = self.counter.filter(|c| self.defendable(c.system)) {
+            return Some((c.system, true));
+        }
+        self.route_to_capital().into_iter().chain(0..self.systems.len()).find(|&i| self.attackable(i)).map(|i| (i, false))
     }
 
     pub fn held(&self) -> usize {
@@ -827,6 +884,8 @@ impl Conquest {
         promoted.sort_by_key(|v| std::cmp::Reverse(v.xp));
         let mut back: Vec<Veteran> = if r.won { r.survivors } else { Vec::new() };
         back.sort_by_key(|v| std::cmp::Reverse(v.xp));
+        promoted.truncate(LISTED);
+        back.truncate(LISTED);
         let details = ReportDetails { returned: back, promoted, fallen, commander: [commander_before, self.commander_xp], berths: [berths_before, self.slots()] };
         self.roster.sort_by_key(|v| std::cmp::Reverse(v.xp));
         self.roster.truncate(MAX_ROSTER);
@@ -1145,11 +1204,11 @@ fn report_fits(r: &Report, n: usize, home: usize) -> bool {
         && (r.won || (r.returned == 0 && r.new_veterans == 0))
 }
 
-/// A report's details (when it has them) list as many veterans as it counts, each a valid one.
+/// A report's details (when it has them) list as many veterans as it counts, up to [`LISTED`], each
+/// a valid one.
 fn details_agree(r: &Report) -> bool {
     r.details.as_ref().is_none_or(|d| {
-        d.returned.len() == r.returned && d.promoted.len() == r.new_veterans && d.fallen.len() == r.lost
-            && d.returned.len() <= MAX_ROSTER + 12
+        d.returned.len() == r.returned.min(LISTED) && d.promoted.len() == r.new_veterans.min(LISTED) && d.fallen.len() == r.lost
             && d.returned.iter().chain(&d.promoted).chain(&d.fallen).all(valid_veteran)
             && d.commander.iter().all(|xp| *xp >= Fx::ZERO)
             && d.berths.iter().all(|&b| b <= MAX_BERTHS)
@@ -1383,6 +1442,79 @@ mod tests {
         assert!(c.history.iter().rev().take(DETAILED).all(|e| e.report.details.is_some()));
         c.validate().unwrap();
         assert_eq!(c.defeats()[third], DETAILED as u32 + 5);
+    }
+
+    /// A battle counts the once: one played on from a save older than its result, or than another
+    /// conquest, is told from one the conquest waits for, and taken in by neither.
+    #[test]
+    fn a_battle_already_decided_is_told_from_one_the_conquest_waits_for() {
+        let mut c = Conquest::new(&maps(16), "ARM", Level::Standard, Size::Small, 3).unwrap();
+        c.rewards.fill(Reward::None);
+        let target = (0..c.systems.len()).find(|&i| c.attackable(i)).unwrap();
+        let list = maps(16);
+        let start = c.setup(target, &list).and_then(|s| s.conquest).unwrap();
+        assert_eq!(Standing::of(&start, Some(&c)), Standing::Awaited);
+        assert!(Standing::Awaited.before().is_none() && Standing::Awaited.after().is_none());
+        let before = c.clone();
+        assert!(c.record(outcome(&c, target, false)));
+        assert_eq!(Standing::of(&start, Some(&c)), Standing::Decided);
+        assert_eq!(Standing::of(&start, None), Standing::Gone);
+        let another = Conquest::new(&maps(16), "ARM", Level::Standard, Size::Small, 4).unwrap();
+        assert_eq!(Standing::of(&start, Some(&another)), Standing::Gone);
+        // (And won now, it changes nothing in either.)
+        let path = save_path();
+        for saved in [&c, &another] {
+            saved.save_at(&path).unwrap();
+            assert!(!Conquest::record_at(&path, outcome(&before, target, true)).unwrap());
+            assert_eq!(Conquest::load_at(&path).unwrap().as_ref(), Some(saved));
+        }
+        for standing in [Standing::Decided, Standing::Gone] {
+            assert!(standing.before().is_some() && standing.after().is_some());
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A large army comes home with more ranked units than a report names: the victory counts all
+    /// the same, the report counting them all and naming the most experienced. Such a battle was
+    /// refused, its report and its counts not agreeing; the save stayed as it was before that
+    /// battle, so that the same battle, won again (from its save, or fought anew), is recorded now.
+    #[test]
+    fn a_large_army_home_from_a_battle_is_recorded() {
+        let mut c = Conquest::new(&maps(40), "ARM", Level::Standard, Size::Small, 3).unwrap();
+        c.rewards.fill(Reward::None);
+        let path = save_path();
+        let attackable = |c: &Conquest| (0..c.systems.len()).find(|&i| c.attackable(i)).unwrap();
+        let first = attackable(&c);
+        let sent = Veteran { unit: "ARMZEUS".into(), xp: Fx::from_int(9) };
+        assert!(c.record(BattleResult { survivors: vec![sent.clone()], ..outcome(&c, first, true) }));
+        c.save_at(&path).unwrap();
+        // Sixty home: the one sent in, more seasoned, and fifty-nine ranked in the battle.
+        let target = attackable(&c);
+        let survivors: Vec<Veteran> = (0..60).map(|k| if k == 30 { Veteran { xp: Fx::from_int(40), ..sent.clone() } } else { Veteran { unit: "ARMPW".into(), xp: Fx::from_ratio(k + 4, 4) } }).collect();
+        let result = BattleResult { survivors, ..outcome(&c, target, true) };
+        // (Before: its report listed all sixty, and the save that held it was refused.)
+        let mut refused = c.clone();
+        assert!(refused.record(result.clone()));
+        let every = vec![sent.clone(); 60];
+        refused.last.as_mut().unwrap().details.as_mut().unwrap().returned = every.clone();
+        refused.history.last_mut().unwrap().report.details.as_mut().unwrap().returned = every;
+        assert!(refused.save_at(&path).is_err());
+        assert_eq!(Conquest::load_at(&path).unwrap().as_ref(), Some(&c), "nothing of a refused battle is left behind");
+        assert!(Conquest::record_at(&path, result.clone()).unwrap());
+        let saved = Conquest::load_at(&path).unwrap().unwrap();
+        assert_eq!((saved.battles, saved.wins, saved.systems[target].owner), (2, 2, Owner::Player));
+        assert_eq!(saved.roster.len(), MAX_ROSTER);
+        assert_eq!(saved.roster[0].xp, Fx::from_int(40));
+        let report = saved.last.as_ref().unwrap();
+        assert_eq!((report.returned, report.new_veterans, report.lost), (60, 59, 0));
+        let d = report.details.as_ref().unwrap();
+        assert_eq!((d.returned.len(), d.promoted.len(), d.fallen.len()), (LISTED, LISTED, 0));
+        assert!(d.returned.iter().chain(&d.promoted).all(|v| v.xp >= Fx::from_int(6)), "the most experienced are named");
+        assert!(!Conquest::record_at(&path, result).unwrap(), "the once");
+        // (And the war goes on from there.)
+        let next = attackable(&saved);
+        assert!(Conquest::record_at(&path, outcome(&saved, next, true)).unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

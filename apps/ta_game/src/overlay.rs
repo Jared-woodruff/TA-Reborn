@@ -117,9 +117,18 @@ pub fn path(sim: &Sim, type_id: usize) -> Vec<u8> {
     ok.iter().flat_map(|&p| if p { yes } else { no }).collect()
 }
 
+/// How strong radar's and sonar's colours lie over the land they cover in the sight overlay: a light
+/// wash, its edges drawn as lines over it (`hud::ranges::outline`).
+const SENSED: u8 = 58;
+
 /// Sight and sensor coverage of `player` per heightmap cell (vision cells are 32 px, two
-/// heightmap cells).
+/// heightmap cells), in the colours of the sensors' own rings.
 pub fn sight(sim: &Sim, player: u8) -> Vec<u8> {
+    let wash = |reach: crate::hud::ranges::Reach| {
+        let c = reach.colour();
+        [c.r(), c.g(), c.b(), SENSED]
+    };
+    let (radar, sonar) = (wash(crate::hud::ranges::Reach::Radar), wash(crate::hud::ranges::Reach::Sonar));
     let v = &sim.vision;
     let cells = v.player_cells(sim.vision_slot(player));
     let (w, h) = (sim.world.width as usize, sim.world.height as usize);
@@ -131,9 +140,9 @@ pub fn sight(sim: &Sim, player: u8) -> Vec<u8> {
             let c = if f & vision::LOS != 0 {
                 [0, 0, 0, 0]
             } else if f & vision::RADAR != 0 {
-                [60, 130, 255, 110]
+                radar
             } else if f & vision::SONAR != 0 {
-                [40, 200, 190, 110]
+                sonar
             } else if f & vision::EXPLORED != 0 {
                 [0, 0, 10, 140]
             } else {

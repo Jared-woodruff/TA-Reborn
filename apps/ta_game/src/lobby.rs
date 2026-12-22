@@ -12,10 +12,15 @@ const MAX_SLOTS: usize = 10;
 mod chat;
 mod connect;
 mod data;
+mod field;
+mod maps;
 mod page;
 mod portraits;
+mod radar;
 mod reconnect;
+mod seats;
 pub(crate) mod signal;
+mod staged;
 
 pub use connect::{ConnectAction, ConnectForm, Keep};
 
@@ -95,14 +100,17 @@ pub struct NetLobby {
     portrait_sent: bool,
     /// Host: when the countdown last went down a second.
     countdown_at: Option<std::time::Instant>,
+    /// Host: the battle's name as everyone has it ([`Self::name_battle`]).
+    title_sent: String,
     /// Host: the names of those it took out (said so in the chat).
     removed: Vec<String>,
     /// Host: where players on this network reach the lobby ("192.168.1.20:7890").
     address: Option<String>,
     /// The lobby as last seen, for the chat's notices of what changed.
     seen: Lobby,
-    /// The countdown's second last heard.
+    /// The countdown's second last heard, and when (the interface's time).
     spoken: Option<u8>,
+    spoken_at: f64,
     /// The address we joined (for the games joined lately), and the battle's name once the
     /// lobby tells it, for the settings to keep (the app takes it).
     joined: Option<String>,
@@ -116,6 +124,9 @@ pub struct NetLobby {
     told_connected: bool,
     /// Host: the way out asked about (it sends everyone else in the lobby away).
     closing: bool,
+    /// The dialog of the rules is open; the host's of the maps, and the one pointed out in it.
+    rules_open: bool,
+    choosing: Option<maps::Choosing>,
     /// Host: our maps' digests by file stem, to tell who has the battle's map, and their names
     /// (told with the lobby, for those without a copy).
     own_maps: BTreeMap<String, u64>,
@@ -211,7 +222,7 @@ impl NetLobby {
         let titles = assets.maps.iter().map(|m| (m.name.clone(), m.title.clone())).collect();
         let seats = assets.maps.iter().map(|m| (m.name.clone(), start_positions(assets, &m.name))).collect();
         let own_computer_mods = data::our_computer_mods(assets);
-        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
+        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), title_sent: state.title.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
     }
 
     fn joined(client: Client, name: &str, key: reconnect::Key, address: Option<String>) -> NetLobby {
@@ -284,16 +295,20 @@ impl NetLobby {
             textures: portraits::Textures::default(),
             portrait_sent: false,
             countdown_at: None,
+            title_sent: String::new(),
             removed: Vec::new(),
             address: None,
             seen: Lobby::default(),
             spoken: None,
+            spoken_at: 0.0,
             joined: None,
             learned: None,
             server: None,
             sides: Vec::new(),
             told_connected: false,
             closing: false,
+            rules_open: false,
+            choosing: None,
             own_maps: BTreeMap::new(),
             titles: BTreeMap::new(),
             seats: BTreeMap::new(),
@@ -318,17 +333,28 @@ impl NetLobby {
     }
 
     /// Hosts a lobby directly (command line; `TA_LOBBY_PASSWORD` locks it, `TA_LOBBY_MAP=<map
-    /// file stem>` chooses its battlefield, for captures).
+    /// file stem>` chooses its battlefield, for captures; those also fill it, or show it as one of
+    /// its guests sees it: `staged.rs`).
     pub fn host_now(port: u16, name: &str, assets: &Assets) -> std::io::Result<NetLobby> {
+        if staged::as_a_guest() {
+            return staged::joined_as_a_guest(port, name, assets);
+        }
+        let lobby = NetLobby::hosted_now(port, name, assets)?;
+        staged::people_join(port, assets);
+        Ok(lobby)
+    }
+
+    fn hosted_now(port: u16, name: &str, assets: &Assets) -> std::io::Result<NetLobby> {
         let mut host = bind_host(port, assets)?;
         host.set_password(std::env::var("TA_LOBBY_PASSWORD").ok().as_deref());
         let mut lobby = NetLobby::hosting(host, name, assets, &ta_ui::i18n::tf("{name}'s battle", &[("name", &name)]));
-        if let Ok(wanted) = std::env::var("TA_LOBBY_MAP")
-            && let Some(map) = assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case(wanted.trim()) || m.title.eq_ignore_ascii_case(wanted.trim()))
+        if let Some(wanted) = staged::wanted_map()
+            && let Some(map) = assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case(&wanted) || m.title.eq_ignore_ascii_case(&wanted))
         {
             lobby.state.map = map.name.clone();
             lobby.seen.map = map.name.clone();
         }
+        staged::set_up(&mut lobby, assets);
         Ok(lobby)
     }
 
@@ -404,6 +430,17 @@ impl NetLobby {
             let max = self.seats.get(&self.state.map).copied().unwrap_or(2);
             self.state.computer_mods = computer_mods(h, &self.state, &self.own_computer_mods, max);
             h.broadcast(&Msg::Lobby(self.state.clone()));
+            self.title_sent.clone_from(&self.state.title);
+        }
+    }
+
+    /// The battle's name goes out once typed: as its field is left, when it is another than everyone
+    /// has. On its own, not as a change to the battle ([`Self::changed`]), which calls a countdown
+    /// off: START BATTLE takes the keyboard from the field it is clicked past, and the name just
+    /// typed called off the countdown that very click had begun.
+    fn name_battle(&mut self) {
+        if self.state.title != self.title_sent {
+            self.broadcast_lobby();
         }
     }
 
@@ -722,14 +759,18 @@ impl NetLobby {
 /// Seconds the battle counts down from once the host starts it.
 const COUNTDOWN: u8 = 5;
 
-/// Where players on this computer's network reach a lobby on `port`: the address the computer
-/// goes out on. (Connecting a UDP socket sends nothing: the system only picks the way out,
-/// here towards a documentation address no one owns.)
-fn local_address(port: u16) -> Option<String> {
+/// This computer's address on its network: the one it goes out on. (Connecting a UDP socket sends
+/// nothing: the system only picks the way out, here towards a documentation address no one owns.)
+fn local_ip() -> Option<std::net::IpAddr> {
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("192.0.2.1", 9)).ok()?;
     let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_unspecified() && !ip.is_loopback()).then(|| format!("{ip}:{port}"))
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
+/// Where players on this computer's network reach a lobby on `port`.
+fn local_address(port: u16) -> Option<String> {
+    local_ip().map(|ip| format!("{ip}:{port}"))
 }
 
 /// Player slots the lobby offers: the chosen map's start positions.
@@ -741,11 +782,16 @@ fn start_positions(assets: &Assets, map: &str) -> usize {
     assets.maps.iter().find(|m| m.name == map).map_or(2, |m| m.start_positions.clamp(2, MAX_SLOTS))
 }
 
-/// Seats a person: the first open slot, a new one while the map has room, else the
-/// spectators' bench.
+/// Seats a person: the first open slot (its side and its team theirs: the teams the host set up
+/// fill as people come), a new one while the map has room, else the spectators' bench.
 fn place_player(state: &mut Lobby, slot: LobbySlot, max: usize) {
     match state.slots.iter().take(max).position(|s| s.kind == SlotKind::Open) {
-        Some(i) => state.slots[i] = LobbySlot { side: state.slots[i].side.clone(), ..slot },
+        Some(i) => {
+            // (Not where nobody is on another team, nor will be: they would have no one to fight.)
+            let team = state.slots[i].team;
+            let foes = state.slots.iter().take(max).any(|s| s.kind != SlotKind::Closed && s.team != team);
+            state.slots[i] = LobbySlot { side: state.slots[i].side.clone(), team: if foes { team } else { slot.team }, ..slot };
+        }
         None if state.slots.len() < max => state.slots.push(slot),
         None => {
             if let SlotKind::Human { peer, name } = slot.kind {
@@ -856,6 +902,17 @@ fn first_free_team(state: &Lobby) -> u8 {
     (0..10u8).find(|t| !state.slots.iter().any(|s| s.kind.plays() && s.team == *t)).unwrap_or(0)
 }
 
+/// The team another seat goes to: the smaller where two teams stand against each other, one of them
+/// of two at least; else one nobody is on, nor any open seat.
+fn joining_team(state: &Lobby) -> u8 {
+    let mut teams = BTreeMap::<u8, usize>::new();
+    state.slots.iter().filter(|s| s.kind != SlotKind::Closed).for_each(|s| *teams.entry(s.team).or_default() += 1);
+    if teams.len() == 2 && teams.values().any(|&n| n > 1) {
+        return teams.into_iter().min_by_key(|&(team, n)| (n, team)).map_or(0, |(team, _)| team);
+    }
+    (0..10u8).find(|team| !teams.contains_key(team)).unwrap_or(0)
+}
+
 fn first_free_color(l: &Lobby) -> u8 {
     (0..10u8).find(|c| !l.slots.iter().any(|s| s.kind.plays() && s.color == *c)).unwrap_or(0)
 }
@@ -912,7 +969,7 @@ fn setup_from(info: &StartInfo, local: Option<u8>, available: usize, spots: &[(f
 mod tests {
     use super::*;
 
-    fn empty_assets() -> Assets {
+    pub(super) fn empty_assets() -> Assets {
         let vfs = std::sync::Arc::new(ta_vfs::Vfs::new());
         let data = std::sync::Arc::new(ta_data::GameData::load(&vfs));
         let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
@@ -951,6 +1008,38 @@ mod tests {
         }
         assert_eq!(lobby.state.slots[index], guest, "the host keeps the guest's available colour");
         assert_eq!(lobby.state.countdown, Some(COUNTDOWN), "no real change means no cancellation");
+    }
+
+    /// The battle's name typed, then START BATTLE clicked: the field gives the keyboard up on that
+    /// click, and the name goes out without calling off the countdown the click began.
+    #[test]
+    fn a_name_just_typed_goes_out_and_calls_no_countdown_off() {
+        use std::time::{Duration, Instant};
+        let assets = empty_assets();
+        let host = Host::bind(0, 7).unwrap();
+        let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", 7).unwrap();
+        let mut lobby = NetLobby::hosting(host, "Host", &assets, "Test");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // (The guest's lobby, once it has one whose name is `title`.)
+        let mut told = |lobby: &mut NetLobby, title: &str| loop {
+            lobby.pump(&assets);
+            if client.poll().iter().any(|m| matches!(m, Msg::Lobby(state) if state.title == title)) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{title}");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        told(&mut lobby, "Test");
+        lobby.countdown(true);
+        lobby.state.title = "Friday night".into();
+        lobby.name_battle();
+        assert_eq!(lobby.state.countdown, Some(COUNTDOWN), "the countdown goes on");
+        told(&mut lobby, "Friday night");
+        assert_eq!(lobby.title_sent, "Friday night");
+        // A field left as it was sends nothing (its lobby would be everyone's to read again).
+        lobby.state.map_title = "not sent".into();
+        lobby.name_battle();
+        assert_eq!(lobby.state.map_title, "not sent", "nothing went out");
     }
 
     /// A folder of game data for a test, gone with it.
@@ -1191,6 +1280,34 @@ mod tests {
         place_player(&mut lobby, human(3, "Nova"), 5);
         assert_eq!(lobby.slots[1].kind, SlotKind::Closed);
         assert_eq!(lobby.spectators, [(3, "Nova".into())], "no open seat left: Nova watches");
+    }
+
+    /// The teams the host sets up fill as people come: whoever takes an open seat is on its team; not
+    /// where nobody is on another, nor will be. Another seat goes to the smaller of two teams, or
+    /// to one of its own.
+    #[test]
+    fn a_person_joins_the_team_their_seat_is_on() {
+        let on = |mut slot: LobbySlot, team: u8| {
+            slot.team = team;
+            slot
+        };
+        let teams = |l: &Lobby| l.slots.iter().map(|s| s.team).collect::<Vec<_>>();
+        let mut lobby = Lobby { slots: vec![on(human(0, "Host"), 0), on(slot(SlotKind::Open), 0), on(slot(SlotKind::Open), 1), on(slot(SlotKind::Open), 1)], ..Default::default() };
+        for peer in 1..4 {
+            let team = first_free_team(&lobby);
+            place_player(&mut lobby, on(human(peer, "Guest"), team), 8);
+        }
+        assert_eq!(teams(&lobby), [0, 0, 1, 1], "two against two, as set up");
+        assert_eq!(joining_team(&lobby), 0);
+        lobby.slots.push(on(slot(SlotKind::Open), joining_team(&lobby)));
+        assert_eq!(joining_team(&lobby), 1, "the smaller team's");
+        // A seat on the host's own team, and no other: a team of their own to fight on.
+        let mut lobby = Lobby { slots: vec![on(human(0, "Host"), 0), on(slot(SlotKind::Open), 0)], ..Default::default() };
+        place_player(&mut lobby, on(human(1, "Guest"), 1), 8);
+        assert_eq!(teams(&lobby), [0, 1]);
+        // Everyone for themselves: another team each, the open seats' counted.
+        lobby.slots.push(on(slot(SlotKind::Open), 2));
+        assert_eq!(joining_team(&lobby), 3);
     }
 
     /// An open seat keeps the colour it was added with, which is nobody's: a player may take it

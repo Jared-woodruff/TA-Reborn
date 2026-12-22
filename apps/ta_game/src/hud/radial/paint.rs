@@ -255,7 +255,9 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     // Its contents, fitted to the room the plate has.
     let ink = fade(if hot > 0.5 { skin.ink_lit } else { skin.ink }, alpha);
     let ink = if hot > 0.01 && hot <= 0.5 { skin.ink.lerp_to_gamma(skin.ink_lit, hot * 2.0).gamma_multiply(alpha) } else { ink };
-    content(p, sp, a, (r0, r1), width, e, pic, &skin, hot, look.alpha * sp.alpha, ink, look.pop);
+    let home = radial::angle(i, count);
+    let rest = Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: home - (a1 - a0) / 2.0, a1: home + (a1 - a0) / 2.0, gap: sp.pt(3.2), corner: 0.0 };
+    content(p, sp, a, &sector, &rest, e, pic, &skin, hot, alpha, ink, look.pop);
 
     // Its key, on the rim outside; and a lamp where it is set.
     if let Some(key) = &e.key {
@@ -263,49 +265,103 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     }
 }
 
-/// The glyph or picture, the words, the cost and the badges of a plate.
-#[allow(clippy::too_many_arguments)]
-fn content(p: &Painter, sp: &Space, a: f32, (r0, r1): (f32, f32), width: f32, e: &Entry, pic: Option<UnitPic>, skin: &Skin, hot: f32, alpha: f32, ink: Color32, pop: f32) {
-    let centre = sp.centre;
-    let rm = (r0 + r1) / 2.0 - sp.pt(3.0);
-    let at = polar(centre, a, rm);
-    // The room a line of the word has: the plate's width where it faces up or down, its depth where
-    // it faces sideways (a ring of five or fewer is wider than it is deep, and a long word on a side
-    // plate would run under the middle).
-    let across = (2.0 * rm * (width / 2.0).sin()).max(sp.pt(46.0)) - 8.0;
-    let depth = (r1 - r0) - sp.pt(16.0);
-    let chord = across.min(1.0 / ((a.sin() / depth).powi(2) + (a.cos() / across).powi(2)).sqrt());
-    // (What leads to another ring has a mark after its word: room for it.)
-    let marker = if e.opens { sp.pt(9.0) } else { 0.0 };
-    let label = fitted(p, &e.label, sp.text(10.5), chord - marker, ink);
+/// How a plate's contents are stacked for words `word` points tall: the glyph's (or the picture's)
+/// size, and from the middle of the stack down the top of the glyph, that of the words and that of the
+/// cost. Round the top of the ring the words stand over the glyph (`over`), elsewhere under it: on the
+/// side towards the rim, where a plate is widest.
+fn stack(sp: &Space, e: &Entry, over: bool, word: f32) -> (f32, f32, f32, f32) {
     let extra = if e.cost.is_some() { sp.pt(12.5) } else if e.detail.is_some() { sp.pt(11.0) } else { 0.0 };
     let gap = sp.pt(2.0);
-    let mut icon = if e.picture.is_some() { sp.pt(34.0) } else { sp.pt(26.0) };
-    let room = (r1 - r0) - sp.pt(18.0);
-    let block = icon + gap + label.size().y + extra;
-    if block > room {
-        icon = (icon - (block - room)).max(sp.pt(18.0));
+    let wanted = if e.picture.is_some() { sp.pt(34.0) } else { sp.pt(26.0) };
+    let icon = wanted.min((sp.r1 - sp.r0 - sp.pt(18.0) - gap - word - extra).max(sp.pt(18.0)));
+    let top = -(icon + gap + word + extra) / 2.0;
+    if over { (icon, top + word + gap, top, top + word + gap + icon + sp.pt(1.0)) } else { (icon, top, top + icon + gap, top + icon + gap + word + sp.pt(1.0)) }
+}
+
+/// Whether the words on a plate whose middle is at the angle `a` stand over its glyph.
+fn words_over(a: f32) -> bool {
+    a.cos() > 0.6
+}
+
+/// The middle of a plate's contents, a little in from its own.
+fn middle(sp: &Space, centre: Pos2, a: f32, (r0, r1): (f32, f32), over: bool) -> Pos2 {
+    polar(centre, a, (r0 + r1) / 2.0 - sp.pt(2.0)) - vec2(0.0, sp.pt(if over { 1.0 } else { 2.0 }))
+}
+
+/// Where words of `size` stand on the plate `rest`, a margin clear of its edges: over or under the middle
+/// of it, or as little to the side of that as gives them the room (a plate at a slant has more on its
+/// outer side); none where it has no room for them.
+fn word_box(sp: &Space, rest: &Sector, e: &Entry, size: EVec2) -> Option<Rect> {
+    let a = (rest.a0 + rest.a1) / 2.0;
+    let over = words_over(a);
+    let at = middle(sp, rest.centre, a, (rest.r0, rest.r1), over);
+    let top = at.y + stack(sp, e, over, size.y).2;
+    let holds = |from: f32, to: f32| rest.holds(Rect::from_min_max(pos2(from, top), pos2(to, top + size.y)), sp.pt(1.6));
+    if !holds(at.x, at.x) {
+        return None;
     }
-    // (As the plate rises its picture rises with it and its word settles under it.)
-    let lift = sp.pt(1.8) * hot;
-    let top = at.y - (icon + gap + label.size().y + extra) / 2.0 - sp.pt(2.0) - lift;
-    let icon_rect = Rect::from_center_size(pos2(at.x, top + icon / 2.0), EVec2::splat(icon * (1.0 + 0.1 * hot)));
+    // (How far the room reaches to the left and to the right, to a fraction of a point.)
+    let reach = |side: f32| {
+        let (mut within, mut past) = (0.0f32, size.x);
+        while past - within > 0.2 {
+            let x = (within + past) / 2.0;
+            if holds((at.x + side * x).min(at.x), (at.x + side * x).max(at.x)) { within = x } else { past = x }
+        }
+        within
+    };
+    let (from, to) = (at.x - reach(-1.0) + size.x / 2.0, at.x + reach(1.0) - size.x / 2.0);
+    (from <= to + 0.5).then(|| Rect::from_min_size(pos2(at.x.clamp(from.min(to), from.max(to)) - size.x / 2.0, top), size))
+}
+
+/// How far round the rim from the middle of the plate `rest` its arrowhead stands (radians): as little
+/// as keeps it clear of its words `on`, which on the ring's lower half reach the rim there.
+fn arrow_turn(sp: &Space, rest: &Sector, on: Option<Rect>) -> f32 {
+    let (a, half) = ((rest.a0 + rest.a1) / 2.0, (rest.a1 - rest.a0) / 2.0);
+    let clear = |turn: f32| on.is_none_or(|words| !words.intersects(Rect::from_center_size(polar(rest.centre, a + turn, rest.r1 - sp.pt(6.0)), EVec2::splat(sp.pt(10.0)))));
+    (0..=8).flat_map(|i| [1.0, -1.0].map(|way| way * half * 0.1 * i as f32)).find(|&turn| clear(turn)).unwrap_or(0.0)
+}
+
+/// A plate's words, in the room it has where they stand: an order's or a menu's in capitals, as on the
+/// command plate, a unit's name as it is.
+fn words_on(p: &Painter, sp: &Space, rest: &Sector, e: &Entry, ink: Color32) -> Arc<Galley> {
+    let words = if matches!(e.id, Id::Produce(_) | Id::Place(_)) { e.label.clone() } else { ta_ui::i18n::upper(&e.label) };
+    worded(p, &words, sp.text(10.5), ink, &|size| word_box(sp, rest, e, size).is_some())
+}
+
+/// The glyph or picture, the words, the cost and the badges of a plate: `plate` as it stands now, at
+/// the angle `a`, and `rest` as it is in its place (what its words are fitted to: they keep their size as
+/// it comes, rises and shakes).
+#[allow(clippy::too_many_arguments)]
+fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &Entry, pic: Option<UnitPic>, skin: &Skin, hot: f32, alpha: f32, ink: Color32, pop: f32) {
+    let (centre, r0, r1) = (plate.centre, plate.r0, plate.r1);
+    let over = words_over((rest.a0 + rest.a1) / 2.0);
+    let label = words_on(p, sp, rest, e, ink);
+    // (Where long words have to stand a little to the side, the glyph goes with them.)
+    let on = word_box(sp, rest, e, label.size());
+    let side = on.map_or(0.0, |b| b.center().x - middle(sp, rest.centre, (rest.a0 + rest.a1) / 2.0, (rest.r0, rest.r1), over).x);
+    let at = middle(sp, centre, a, (r0, r1), over) + vec2(side, 0.0);
+    let (icon, icon_top, word_top, below) = stack(sp, e, over, label.size().y);
+    // (As the plate rises its picture swells and its word moves off it, towards the rim.)
+    let off = sp.pt(1.4) * hot * if over { -1.0 } else { 1.0 };
+    let icon_rect = Rect::from_center_size(pos2(at.x, at.y + icon_top + icon / 2.0), EVec2::splat(icon * (1.0 + 0.1 * hot)));
     if let Some(pic) = pic {
         pic.paint_on(p, icon_rect, Color32::WHITE.gamma_multiply(alpha * if e.disabled { 0.5 } else { 1.0 }), e.ground);
         p.add(crate::hud::pic_frame(icon_rect, hot > 0.5));
     } else if let Some(glyph) = e.glyph {
         stamp(p, icon_rect, glyph, ink, alpha, skin.dark_ink_lit && hot > 0.5);
     }
-    let label_at = pos2(at.x - (label.size().x + marker) / 2.0, top + icon + gap + sp.pt(1.2) * hot);
-    outlined(p, label_at.round(), label.clone(), ink, alpha, !(skin.dark_ink_lit && hot > 0.5));
+    outlined(p, pos2(at.x, at.y + word_top + off), label, ink, alpha, !(skin.dark_ink_lit && hot > 0.5));
     if e.opens {
-        // A small arrowhead after the word: it opens a ring of its own.
-        let tip = pos2(label_at.x + label.size().x + sp.pt(7.5), label_at.y + label.size().y / 2.0);
-        let (h, w) = (sp.pt(3.1), sp.pt(4.2));
+        // A small arrowhead at its outer edge, pointing out: it opens a ring of its own.
+        let at = a + arrow_turn(sp, rest, on);
+        let out = vec2(at.sin(), -at.cos());
+        let side = vec2(-out.y, out.x) * sp.pt(4.4);
+        let tip = polar(centre, at, r1 - sp.pt(4.2 - 1.2 * hot));
+        let foot = tip - out * sp.pt(4.2);
         let (fill, edge) = if skin.dark_ink_lit && hot > 0.5 { (Color32::from_rgb(40, 28, 8), Color32::from_white_alpha(70)) } else { (pal().accent, Color32::from_black_alpha(170)) };
-        p.add(Shape::convex_polygon(vec![tip, tip + vec2(-w, -h), tip + vec2(-w, h)], fade(fill, alpha), Stroke::new(1.0, fade(edge, alpha))));
+        p.add(Shape::convex_polygon(vec![tip, foot + side, foot - side], fade(fill, alpha), Stroke::new(1.0, fade(edge, alpha))));
     }
-    let below = label_at.y + label.size().y + sp.pt(1.0);
+    let below = at.y + below + off.max(0.0);
     if let Some((metal_cost, energy_cost)) = e.cost {
         cost_chip(p, pos2(at.x, below), (metal_cost, energy_cost), alpha, sp);
     } else if let Some(detail) = &e.detail {
@@ -316,7 +372,9 @@ fn content(p: &Painter, sp: &Space, a: f32, (r0, r1): (f32, f32), width: f32, e:
         let queued = matches!(e.id, Id::Produce(_));
         // (A unit just queued: the count swells and settles.)
         let radius = sp.pt(if queued { 8.0 } else { 7.0 }) * (1.0 + 0.45 * pop);
-        badge(p, icon_rect.right_top() + vec2(sp.pt(1.0), sp.pt(1.0)), radius, &count_text(e.count), alpha, queued, sp);
+        // (Lower on a picture whose name stands over it.)
+        let from = if over { vec2(3.0, 7.0) } else { vec2(1.0, 1.0) } * sp.scale;
+        badge(p, icon_rect.right_top() + from, radius, &count_text(e.count), alpha, queued, sp);
     }
     // On or the setting it has: a lamp on the inner edge.
     if e.lit && !e.disabled {
@@ -328,20 +386,84 @@ fn count_text(n: usize) -> String {
     if n > 99 { "99+".to_string() } else { n.to_string() }
 }
 
-/// `text` in lettering `size` points high on one line in `room` points: a smaller size (down to
-/// four fifths) where it does not fit at that, and past that a second line.
-pub fn fitted(painter: &Painter, text: &str, size: f32, room: f32, color: Color32) -> Arc<Galley> {
-    for k in [1.0, 0.92, 0.84] {
-        let galley = painter.layout_no_wrap(text.to_string(), strong(size * k), color);
-        if galley.size().x <= room {
-            return galley;
-        }
-    }
-    painter.layout(text.to_string(), strong(size * 0.84), color, room)
+/// `text` in lettering `size` points high, where there is room for it (`holds`, of its lines' size): on
+/// one line, a little smaller where it has to be, else on two or three broken between its words, smaller
+/// still where that takes it; and a word too long for any of that broken itself, with a hyphen. Its
+/// lines are centred: it is drawn from the middle of its top ([`outlined`]).
+fn worded(p: &Painter, text: &str, size: f32, ink: Color32, holds: &dyn Fn(EVec2) -> bool) -> Arc<Galley> {
+    const TRIES: [(usize, f32); 12] = [(1, 1.0), (1, 0.92), (1, 0.84), (2, 0.92), (2, 0.84), (2, 0.76), (1, 0.76), (3, 0.84), (3, 0.76), (1, 0.7), (2, 0.7), (3, 0.7)];
+    let laid = |text: &str, k: f32| {
+        let mut job = egui::text::LayoutJob::simple(text.to_string(), strong(size * k), ink, f32::INFINITY);
+        job.halign = egui::Align::Center;
+        p.layout_job(job)
+    };
+    let width = |part: &str| p.layout_no_wrap(part.to_string(), strong(size), ink).size().x;
+    let on = |lines: usize| if lines == 1 { Some(text.to_string()) } else { broken(text, lines, &between_words(text), &width) };
+    let found = TRIES.into_iter().find_map(|(lines, k)| on(lines).map(|text| laid(&text, k)).filter(|galley| holds(galley.size())));
+    found.unwrap_or_else(|| {
+        let mut breaks = between_words(text);
+        breaks.extend(in_words(text));
+        breaks.sort_unstable();
+        let parts = |lines: usize| broken(text, lines, &breaks, &width).unwrap_or_else(|| text.to_string());
+        [(2, 0.84), (2, 0.76), (3, 0.84), (3, 0.76)].into_iter().map(|(lines, k)| laid(&parts(lines), k)).find(|galley| holds(galley.size())).unwrap_or_else(|| laid(&parts(3), 0.7))
+    })
 }
 
-/// Lettering with the dark edge TA's has (and its own shadow below): `thick` for light letters on dark.
+/// Where a line may end in `text` (as bytes into it, and whether it takes a hyphen there): at a space
+/// or after a hyphen; in writing without spaces, between two signs, but not before one that belongs
+/// to the one before it.
+fn between_words(text: &str) -> Vec<(usize, bool)> {
+    let sign = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}');
+    let tied = |c: char| "ー・ァィゥェォッャュョぁぃぅぇぉっゃゅょ".contains(c);
+    text.char_indices().zip(text.chars().skip(1)).map(|((i, before), c)| (i + before.len_utf8(), before, c)).filter(|&(_, before, c)| c == ' ' || before == '-' && c != ' ' || sign(before) && sign(c) && !tied(c)).map(|(i, ..)| (i, false)).collect()
+}
+
+/// Where a word may be broken with a hyphen: between two syllables, as near as its letters tell them
+/// (before the last consonant between two vowels, or before the last two where they are said as one:
+/// "tele-trans-por-tar"), or where they tell nothing of it, anywhere.
+fn in_words(text: &str) -> Vec<(usize, bool)> {
+    let letters: Vec<(usize, char)> = text.char_indices().map(|(i, c)| (i, c.to_lowercase().next().unwrap_or(c))).collect();
+    let at = |k: usize| letters.get(k).map_or(' ', |&(_, c)| c);
+    let is = |k: usize| "aeiouyäöüáéíóúàèìòùâêîôûãõåæøœąęıаеёиоуыэюяіїє".contains(at(k));
+    let not = |k: usize| at(k).is_alphabetic() && !is(k);
+    let as_one = |k: usize| "bcdfgkptvбвгдкптф".contains(at(k)) && "lrлр".contains(at(k + 1));
+    let syllable = |k: usize| not(k) && is(k + 1) && !as_one(k - 1) || as_one(k) && is(k + 2);
+    // (Never so near an end that a letter is left alone, nor in the middle of a word with no vowel before it.)
+    let inside = |k: usize| at(k - 1).is_alphabetic() && at(k).is_alphabetic() && at(k + 1).is_alphabetic() && at(k - 2).is_alphabetic();
+    let voiced = |k: usize| (0..k).rev().take_while(|&i| at(i).is_alphabetic()).any(is);
+    let breaks = |test: &dyn Fn(usize) -> bool| -> Vec<(usize, bool)> { (2..letters.len().saturating_sub(1)).filter(|&k| inside(k) && test(k)).map(|k| (letters[k].0, true)).collect() };
+    let told = breaks(&|k| voiced(k) && syllable(k));
+    if told.is_empty() { breaks(&|_| true) } else { told }
+}
+
+/// `text` on so many `lines`, as even as can be, `width` measuring a piece of it: broken at some of
+/// `breaks`, sooner between its words than in one; none where there are not enough of those.
+fn broken(text: &str, lines: usize, breaks: &[(usize, bool)], width: &dyn Fn(&str) -> f32) -> Option<String> {
+    if lines <= 1 {
+        return Some(text.to_string());
+    }
+    let mut best: Option<(f32, String)> = None;
+    for (k, &(at, hyphen)) in breaks.iter().enumerate() {
+        let first = format!("{}{}", text[..at].trim_end(), if hyphen { "-" } else { "" });
+        let rest = &text[at..];
+        let after: Vec<(usize, bool)> = breaks[k + 1..].iter().map(|&(i, h)| (i - at, h)).collect();
+        let Some(rest) = broken(rest, lines - 1, &after, width) else { continue };
+        let lines = format!("{first}\n{}", rest.trim_start());
+        let hyphens = lines.matches("-\n").count() - text.matches('-').count().min(lines.matches("-\n").count());
+        let wide = lines.lines().map(width).fold(0.0, f32::max) * (1.0 + 0.15 * hyphens as f32);
+        if best.as_ref().is_none_or(|&(was, _)| wide < was) {
+            best = Some((wide, lines));
+        }
+    }
+    best.map(|(_, lines)| lines)
+}
+
+/// Lettering with the dark edge TA's has (and its own shadow below), from the middle of its top at `at`:
+/// `thick` for light letters on dark.
 fn outlined(p: &Painter, at: Pos2, galley: Arc<Galley>, ink: Color32, alpha: f32, thick: bool) {
+    // (Its first line's left edge on a whole point, as lettering is sharpest.)
+    let left = at.x + galley.rect.left();
+    let at = pos2(at.x + left.round() - left, at.y.round());
     if thick {
         let edge = Color32::from_black_alpha((205.0 * alpha) as u8);
         for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0)] {
@@ -595,23 +717,25 @@ pub fn hub_face(p: &Painter, sp: &Space, h: &Hub, face_alpha: f32) {
             p.add(Shape::mesh(shape::ring(dial, (di, dr), (lo, hi), 1, |_, w| if w < 0.0 { inner.gamma_multiply(a) } else { outer.gamma_multiply(a) })));
         }
         stamp(p, Rect::from_center_size(dial, EVec2::splat(13.0 * s)), Glyph::Back, fade(pal().button_text, a.min(1.0)), a, false);
-        let name = hud_icons::lettering(p, ring, sp.text(9.5), r * 1.5, fade(pal().button_text, a));
-        let at = pos2(c.x - name.size().x / 2.0, c.y + 14.0 * s);
-        outlined(p, at.round(), name, fade(pal().button_text, a), a, true);
+        let ink = fade(pal().button_text, a);
+        let (name, top) = under(p, ring, sp.text(9.5), ink, r - 3.0 * s, (13.0 * s, 8.5 * s));
+        let foot = top + name.size().y;
+        outlined(p, pos2(c.x, c.y + top), name, ink, a, true);
         let caption = p.layout_no_wrap(ta_ui::i18n::t("BACK").to_string(), strong(sp.text(8.0)), fade(pal().steel, a));
-        p.galley(pos2(c.x - caption.size().x / 2.0, c.y + 26.0 * s), caption, fade(pal().steel, a));
+        p.galley(pos2(c.x - caption.size().x / 2.0, c.y + foot - 0.5 * s), caption, fade(pal().steel, a));
     } else {
+        let ink = fade(pal().button_text, a);
+        let (name, top) = under(p, h.name, sp.text(9.5), ink, r - 8.0 * s, (13.0 * s, 7.0 * s));
+        let two = name.rows.len() > 1;
         if let Some(pic) = h.picture {
-            let size = 36.0 * s;
-            let rect = Rect::from_center_size(pos2(c.x, c.y - 8.0 * s), EVec2::splat(size));
+            // (A little smaller, and higher, over a name on two lines.)
+            let (size, up) = if two { (32.0, 11.0) } else { (36.0, 8.0) };
+            let rect = Rect::from_center_size(pos2(c.x, c.y - up * s), EVec2::splat(size * s));
             pic.paint(p, rect, Color32::WHITE.gamma_multiply(a));
             p.add(crate::hud::pic_frame(rect, false));
         }
         if !h.name.is_empty() {
-            let chord = 2.0 * (r * r - (24.0 * s).powi(2)).max(1.0).sqrt() - 4.0;
-            let name = fitted_name(p, h.name, sp.text(9.5), chord.max(30.0), fade(pal().button_text, a));
-            let at = pos2(c.x - name.size().x / 2.0, c.y + 14.0 * s);
-            outlined(p, at.round(), name, fade(pal().button_text, a), a, true);
+            outlined(p, pos2(c.x, c.y + top), name, ink, a, true);
         }
     }
     // The pages of a ring too long for one: a dot to each, the one it is on lit.
@@ -634,15 +758,14 @@ pub fn hub_face(p: &Painter, sp: &Space, h: &Hub, face_alpha: f32) {
     }
 }
 
-/// A name in the hub: as large as fits on a line, else two.
-fn fitted_name(p: &Painter, text: &str, size: f32, room: f32, color: Color32) -> Arc<Galley> {
-    for k in [1.0, 0.9, 0.8] {
-        let galley = p.layout_no_wrap(text.to_string(), strong(size * k), color);
-        if galley.size().x <= room {
-            return galley;
-        }
-    }
-    p.layout(text.to_string(), strong(size * 0.8), color, room)
+/// A name under the middle of the hub, in a well of radius `room`: laid out, and how far under the
+/// middle its top is (`tops`: of one on a line, and on two).
+fn under(p: &Painter, text: &str, size: f32, ink: Color32, room: f32, tops: (f32, f32)) -> (Arc<Galley>, f32) {
+    let top = |tall: f32| if tall > 1.6 * size { tops.1 } else { tops.0 };
+    // (Its letters stand a little inside their lines, at the foot most of all.)
+    let name = worded(p, text, size, ink, &|lines| (lines.x / 2.0).hypot(top(lines.y) + lines.y - 0.2 * size) <= room);
+    let top = top(name.size().y);
+    (name, top)
 }
 
 // ---- The line of words ---------------------------------------------------------------------
@@ -652,8 +775,9 @@ fn fitted_name(p: &Painter, text: &str, size: f32, room: f32, color: Color32) ->
 /// come) the new words slide up into the plate as the old slide out, and the plate takes the size
 /// of the new on the way; with no words before (or none after) the plate itself comes (or goes).
 /// The words slide `slide` points (at the smallest size) as they change: none with reduced motion,
-/// when they only cross over.
-pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32, slide: f32) {
+/// when they only cross over. With no room under the ring the plate stands `over` it.
+#[allow(clippy::too_many_arguments)]
+pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32, slide: f32, over: bool) {
     let m = mix.clamp(0.0, 1.0);
     let e = m * m * (3.0 - 2.0 * m);
     let prev = if m < 1.0 { prev } else { "" };
@@ -678,7 +802,7 @@ pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32
     if a <= 0.01 {
         return;
     }
-    let top = sp.centre.y + sp.r1 + sp.pt(31.0);
+    let top = if over { sp.centre.y - sp.r1 - sp.pt(31.0) - size.y } else { sp.centre.y + sp.r1 + sp.pt(31.0) };
     let rect = Rect::from_min_size(pos2(sp.centre.x - size.x / 2.0, top), size).expand2(vec2(11.0, 5.5));
     p.rect_filled(rect.translate(vec2(1.0, 2.0)), 4.0, Color32::from_black_alpha((90.0 * a) as u8));
     p.add(metal::vgrad(rect, Color32::from_rgba_unmultiplied(34, 33, 29, (232.0 * a) as u8), Color32::from_rgba_unmultiplied(16, 15, 13, (238.0 * a) as u8)));
@@ -774,7 +898,7 @@ mod tests {
     #[test]
     fn the_line_under_the_ring_changes_from_one_set_of_words_to_the_next() {
         let sp = Space { centre: pos2(640.0, 360.0), scale: 1.0, r0: radial::INNER, r1: radial::OUTER, alpha: 1.0, calm: false };
-        let shapes = |cur: &str, prev: &str, mix: f32| painted(|p, _| plate(p, &sp, cur, prev, mix, 330.0, 5.0));
+        let shapes = |cur: &str, prev: &str, mix: f32| painted(|p, _| plate(p, &sp, cur, prev, mix, 330.0, 5.0, false));
         let bounds = |cur: &str, prev: &str, mix: f32| shapes(cur, prev, mix).iter().fold(Rect::NOTHING, |a, b| a.union(*b));
         assert!(shapes("", "", 0.5).is_empty(), "no words, no plate");
         assert!(!shapes("Hold fire", "", 1.0).is_empty());
@@ -802,7 +926,7 @@ mod tests {
                     let ctx = Context::default();
                     crate::theme::install_compact(&ctx);
                     let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
-                    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| plate(ui.painter(), &sp, "Fight: move there", "Attack: shell it", mix, 330.0, slide));
+                    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| plate(ui.painter(), &sp, "Fight: move there", "Attack: shell it", mix, 330.0, slide, false));
                     let shapes = std::mem::take(&mut out.shapes);
                     out.drop_without_applying_deltas();
                     shapes.iter().filter_map(|s| if let Shape::Text(t) = &s.shape { Some(t.pos.y) } else { None }).collect()
@@ -864,7 +988,7 @@ mod tests {
                         }
                     }
                     hub(p, &sp, &Hub { picture: None, name: "Stumpy", health: Some(0.8), back: None, page: None, page_from: None, page_mix: 1.0, hot: 0.0 }, 1.0);
-                    plate(p, &sp, "Attack (A): click an enemy to destroy it", "", 1.0, 330.0, 5.0);
+                    plate(p, &sp, "Attack (A): click an enemy to destroy it", "", 1.0, 330.0, 5.0, false);
                 });
                 let built = t0.elapsed();
                 let t1 = Instant::now();
@@ -946,18 +1070,79 @@ mod tests {
         assert!(lum(tube(up_left, 1.0, body)) < lum(tube(up_left, 0.0, body)), "the edge is dark");
     }
 
+    /// Whatever a ring offers says it on its own plate in every language, wherever the plate stands and
+    /// however many there are, on three lines at the most: an order in capitals (the few words broken for it
+    /// are listed), and a building's name whole, over its cost.
+    #[test]
+    fn the_words_lie_on_their_plates() {
+        crate::hud::languages::each("hud::radial::paint::tests::the_words_lie_on_their_plates", &crate::hud::languages::ALL, |code| {
+            let words = every_word();
+            painted(|p, _| {
+                for scale in [1.0f32, 1.5] {
+                    let sp = Space { centre: pos2(640.0, 360.0), scale, r0: radial::INNER * scale, r1: radial::OUTER * scale, alpha: 1.0, calm: false };
+                    for count in [4usize, 6, 8, 9] {
+                        for i in 0..count {
+                            let rest = plate_at(&sp, i, count);
+                            for word in &words {
+                                let e = entry(word, Glyph::Move);
+                                let lines = words_on(p, &sp, &rest, &e, Color32::WHITE);
+                                let on = word_box(&sp, &rest, &e, lines.size());
+                                assert!(on.is_some() && lines.rows.len() <= 3, "{code}, plate {i} of {count} at {scale}: {:?} takes {:?}", lines.text(), lines.size());
+                                // (And the arrowhead of one that opens a ring stands clear of them.)
+                                let tip = polar(rest.centre, (rest.a0 + rest.a1) / 2.0 + arrow_turn(&sp, &rest, on), rest.r1 - sp.pt(4.2));
+                                assert!(!on.is_some_and(|on| on.contains(tip)), "{code}, plate {i} of {count} at {scale}: the arrowhead on {:?}", lines.text());
+                                if lines.text().contains("-\n") && !word.contains('-') {
+                                    println!("{code}, plate {i} of {count} at {scale}: {:?}", lines.text());
+                                }
+                            }
+                            for name in ["Advanced Construction Aircraft", "Moho Metal Extractor", "Underwater Metal Extractor", "Advanced Radar Tower", "Peewee", "Light Laser Tower", "Construction Kbot"] {
+                                let e = Entry { id: Id::Place(0), picture: Some(0), cost: Some((1234.0, 12_345.0)), ..entry(ta_ui::i18n::td(name).as_ref(), Glyph::Build) };
+                                let lines = words_on(p, &sp, &rest, &e, Color32::WHITE);
+                                let fits = word_box(&sp, &rest, &e, lines.size()).is_some();
+                                assert!(fits && !lines.text().contains("-\n"), "{code}, plate {i} of {count} at {scale}: {:?} takes {:?}", lines.text(), lines.size());
+                            }
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    /// What the ring's plates of orders, settings and menus say, in the language in use.
+    fn every_word() -> Vec<String> {
+        use crate::game::CommandMode;
+        use crate::orders::{CLOAK, FIRE, MOVEMENT};
+        let t = ta_ui::i18n::t;
+        let modes = [CommandMode::Move, CommandMode::Fight, CommandMode::Attack, CommandMode::Patrol, CommandMode::Guard, CommandMode::Repair, CommandMode::Reclaim, CommandMode::Capture, CommandMode::Resurrect, CommandMode::Load, CommandMode::Unload, CommandMode::DGun, CommandMode::AreaMex, CommandMode::RemoteView, CommandMode::Teleport];
+        let mut words: Vec<String> = modes.iter().map(|mode| t(mode.label()).to_string()).collect();
+        words.extend(["Stop", "Perspective", "Upgrade", "Repeat", "FOLLOW", "MORE", "BUILD", "QUEUE", "INFO", "CANCEL", "SELF-DESTRUCT", "DUTY", "DUTIES"].map(|word| t(word).to_string()));
+        words.extend(FIRE.iter().chain(&MOVEMENT).chain(&CLOAK).map(|setting| t(setting.1).to_string()));
+        words.extend(crate::hud::Purpose::ALL.iter().map(|p| t(p.short()).to_string()));
+        words.extend([None].into_iter().chain(ta_ai::Duty::ALL.into_iter().map(Some)).map(|duty| t(crate::game::duty::choice_label(duty)).to_string()));
+        words
+    }
+
+    fn plate_at(sp: &Space, i: usize, count: usize) -> Sector {
+        let (a, width) = (radial::angle(i, count), std::f32::consts::TAU / count as f32);
+        Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: a - width / 2.0, a1: a + width / 2.0, gap: sp.pt(3.2), corner: 0.0 }
+    }
+
     /// A long word takes a smaller size before a second line, and a short one keeps its size.
     #[test]
     fn a_long_word_takes_a_smaller_size_and_then_a_second_line() {
         let mut found = Vec::new();
         painted(|p, _| {
-            for room in [200.0, 80.0, 40.0] {
-                found.push(fitted(p, "SELF-DESTRUCT", 10.5, room, Color32::WHITE));
+            for room in [200.0, 80.0, 50.0] {
+                found.push(worded(p, "SELF-DESTRUCT", 10.5, Color32::WHITE, &|size| size.x <= room));
             }
+            found.push(worded(p, "MANEUVER", 10.5, Color32::WHITE, &|size| size.x <= 20.0));
         });
+        let said = |galley: &Galley| galley.text().to_string();
         assert_eq!(found[0].rows.len(), 1);
         assert_eq!(found[1].rows.len(), 1, "smaller, on one line");
         assert!(found[1].size().x <= 80.0 && found[1].size().y < found[0].size().y + 0.1);
-        assert!(found[2].rows.len() > 1, "two lines where it cannot fit");
+        assert_eq!(said(&found[2]), "SELF-\nDESTRUCT", "two lines, broken after its hyphen, where it cannot fit on one");
+        assert!(found[2].size().x <= 50.0);
+        assert_eq!(said(&found[3]), "MA-\nNEU-\nVER", "a word too long for its place is broken between its syllables, with hyphens");
     }
 }

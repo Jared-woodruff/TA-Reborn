@@ -1007,7 +1007,7 @@ pub fn previous_version(mods_dir: &Path, id: &str) -> Option<(PathBuf, String)> 
 
 /// Puts the version of the mod `id` an update set aside ([`previous_version`]) back in place of
 /// the one installed now, which goes: moved out of the way at once, as a folder of no mod's that
-/// the caller deletes (the next start sweeps it away where it does not: [`recover`]). The mod's
+/// the caller takes away (the next start sweeps away one left there: [`recover`]). The mod's
 /// folder, and that one.
 pub fn roll_back(mods_dir: &Path, id: &str) -> Result<(PathBuf, PathBuf), PackageError> {
     let id = id.to_lowercase();
@@ -1418,8 +1418,9 @@ fn open_lock(path: PathBuf) -> Result<(PathBuf, std::fs::File), PackageError> {
 /// a copy staged and never published (`.<id>.installing`) is removed; the previous version moved
 /// aside for the swap (`.<id>.old`) goes back when it is the only copy left (stopped between the
 /// swap's two steps: the scan hides it, so the mod was gone), else it is removed. A version an
-/// update kept to roll back to (`.<id>.previous`) stays while the mod is installed, and goes once
-/// it is not. What was done, for the log.
+/// update kept to roll back to (`.<id>.previous`) stays while the mod is installed, or may be (a
+/// manifest there does not read: whose it is cannot be told), and goes once it is not. What was
+/// done, for the log.
 pub fn recover(mods_dir: &Path) -> Vec<String> {
     let mut done = Vec::new();
     let Ok(entries) = std::fs::read_dir(mods_dir) else { return done };
@@ -1486,7 +1487,10 @@ pub fn recover(mods_dir: &Path) -> Vec<String> {
         let Some(id) = name.strip_prefix('.').and_then(|name| name.strip_suffix(".previous")).filter(|id| safe_component(id)) else { continue };
         if !entry.file_type().is_ok_and(|t| t.is_dir()) { continue; }
         let Some(_lock) = try_lock_install(mods_dir, id) else { continue };
-        if crate::mods::scan(mods_dir).0.iter().any(|m| m.manifest.id == id) { continue; }
+        // (A typing error in the mod's mod.toml, or the file held by another program just now, is
+        // no removal: it would take the way back with it for good.)
+        let (installed, unread) = crate::mods::scan(mods_dir);
+        if !unread.is_empty() || installed.iter().any(|m| m.manifest.id == id) { continue; }
         match discard(mods_dir, &entry.path()) {
             Ok(()) => done.push(format!("removed the version {id} had before its update: {id} is no longer installed")),
             Err(e) => done.push(format!("could not remove the version {id} had before its update: {e}")),
@@ -2278,11 +2282,19 @@ banner = \"docs/banner.png\"
         forget_previous(&mods, "keep").unwrap();
         assert_eq!(previous_version(&mods, "keep"), None, "the mod removed: nothing to go back to");
         // A version kept of a mod since removed by hand goes at the next start; one of a mod still
-        // installed stays.
+        // installed stays, with its manifest unreadable too (the player's typing error).
         keep(b"seven", "7");
         assert!(previous_version(&mods, "keep").is_some());
         recover(&mods);
         assert!(previous_version(&mods, "keep").is_some(), "the mod is installed: kept");
+        let written = std::fs::read(live.join("mod.toml")).unwrap();
+        std::fs::write(live.join("mod.toml"), "id = \"keep\"\nname = ").unwrap();
+        assert!(crate::mods::scan(&mods).0.is_empty());
+        let done = recover(&mods);
+        assert!(previous_version(&mods, "keep").is_some(), "its manifest does not read: kept ({done:?})");
+        std::fs::write(live.join("mod.toml"), written).unwrap();
+        recover(&mods);
+        assert!(previous_version(&mods, "keep").is_some(), "put right: there to roll back to");
         std::fs::remove_dir_all(&live).unwrap();
         let done = recover(&mods);
         assert_eq!(previous_version(&mods, "keep"), None, "{done:?}");

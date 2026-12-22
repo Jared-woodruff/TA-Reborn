@@ -131,6 +131,17 @@ pub struct CareerView {
     pub(super) short: bool,
 }
 
+/// From how wide a dialog has the commander's file beside its tabs rather than over them, how wide
+/// the file is, and how wide such a dialog gets.
+const FILE_BESIDE: f32 = 880.0;
+const FILE: f32 = 262.0;
+const WIDEST: f32 = 1160.0;
+
+/// How wide the dossier's dialog is in a window with `room` for it.
+fn dialog_width(room: f32) -> f32 {
+    if room >= FILE_BESIDE { room.min(WIDEST) } else { room.clamp(180.0, 760.0) }
+}
+
 /// The game's dossier controller. The launcher supplies its own loading controller
 /// because it also discovers installed campaigns; neither host blocks a frame on IO.
 #[derive(Default)]
@@ -173,7 +184,7 @@ impl CareerWindow {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        let panel = crate::panel::Panel::new("COMMANDER DOSSIER").width((ctx.content_rect().width() - 76.0).clamp(180.0, 760.0))
+        let panel = crate::panel::Panel::new("COMMANDER DOSSIER").width(dialog_width(ctx.content_rect().width() - 76.0))
             .max_height((ctx.content_rect().height() - 30.0).clamp(120.0, 760.0)).exit(crate::panel::Exit::Close);
         let mut action = None;
         let response = crate::panel::modal(ctx, "game_commander_dossier", panel, true, |ui| {
@@ -196,17 +207,54 @@ impl CareerView {
     pub fn campaign_progress(&mut self) { self.tab = CareerTab::Campaign; }
     pub fn match_history(&mut self) { self.tab = CareerTab::History; }
 
-    /// The whole record in a dialog: its head, its tabs and the tab chosen.
+    /// The whole record in a dialog: its head, its tabs and the tab chosen. In a wide one the
+    /// commander's file stands down its left, and the tabs have all the height beside it.
     pub fn show(&mut self, ui: &mut Ui, profile: &Profile, data: &CareerData) -> Option<CareerAction> {
-        self.short = ui.available_height() < 480.0;
+        let (room, tall) = (ui.available_width(), ui.available_height());
+        if room >= FILE_BESIDE && !self.natural {
+            const GAP: f32 = 20.0;
+            self.short = tall < 400.0;
+            let side = room - FILE - GAP;
+            let column = |ui: &mut Ui, wide: f32, add: &mut dyn FnMut(&mut Ui)| {
+                ui.allocate_ui_with_layout(egui::vec2(wide, tall), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(wide);
+                    ui.set_min_height(tall);
+                    add(ui);
+                });
+            };
+            let mut action = None;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                column(ui, FILE, &mut |ui| {
+                    if let Some(id) = super::hero::file(ui, profile, data, tall) { self.achievement(id); }
+                });
+                column(ui, side, &mut |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, if self.short { 6.0 } else { 10.0 });
+                    self.tabs(ui);
+                    action = self.body(ui, profile, data);
+                });
+            });
+            return action;
+        }
+        self.short = tall < 480.0;
         ui.spacing_mut().item_spacing.y = if self.short { 6.0 } else { 10.0 };
         // Reserve the panel body before laying out a tab. Empty records and filtered
         // lists occupy the same window as a full service record; only its contents scroll.
         ui.set_min_height(ui.available_height());
         if let Some(id) = super::hero::hero(ui, profile, data, super::HeroSize::for_dialog(ui.available_height())) { self.achievement(id); }
-        widgets::segmented_fill(ui, &mut self.tab, &[(CareerTab::Overview, "OVERVIEW"), (CareerTab::Achievements, "ACHIEVEMENTS"),
-            (CareerTab::Campaign, "CAMPAIGN"), (CareerTab::History, "MATCH HISTORY")]);
+        self.tabs(ui);
         self.body(ui, profile, data)
+    }
+
+    fn tabs(&mut self, ui: &mut Ui) {
+        const TABS: [(CareerTab, &str); 4] =
+            [(CareerTab::Overview, n("OVERVIEW")), (CareerTab::Achievements, n("ACHIEVEMENTS")), (CareerTab::Campaign, n("CAMPAIGN")), (CareerTab::History, n("MATCH HISTORY"))];
+        let tabs = widgets::segmented_fill(ui, &mut self.tab, &TABS);
+        // (With a gamepad the record opens on the tab it shows.)
+        let chosen = TABS.iter().position(|(tab, _)| *tab == self.tab).and_then(|k| ui.ctx().read_response(tabs.id.with(k)));
+        if let Some(chosen) = chosen {
+            crate::pad::main_control(&chosen);
+        }
     }
 
     /// The tab chosen, in the room left: its contents scroll, the rest stays in sight.
@@ -517,7 +565,7 @@ mod tests {
 
     #[test]
     fn dossier_modal_keeps_its_bounds_across_tabs_filters_and_loading() {
-        for viewport in [egui::vec2(1280.0, 900.0), egui::vec2(720.0, 540.0), egui::vec2(427.0, 360.0)] {
+        for viewport in [egui::vec2(1280.0, 900.0), egui::vec2(1024.0, 576.0), egui::vec2(720.0, 540.0), egui::vec2(427.0, 360.0)] {
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
             crate::motion::set_reduced(&ctx, true);
@@ -535,7 +583,7 @@ mod tests {
                 for _ in 0..4 {
                     ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, viewport)), ..Default::default() }, |_| {
                         let panel = crate::panel::Panel::new("COMMANDER DOSSIER")
-                            .width((viewport.x - 76.0).clamp(180.0, 760.0))
+                            .width(dialog_width(viewport.x - 76.0))
                             .max_height((viewport.y - 30.0).clamp(120.0, 760.0)).exit(crate::panel::Exit::Close);
                         rect = crate::panel::modal(&ctx, "stable_dossier_test", panel, true, |ui| {
                             ui.set_min_height(ui.available_height());

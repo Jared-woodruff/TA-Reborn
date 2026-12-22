@@ -52,7 +52,11 @@ impl LauncherApp {
         if let Some((message, error)) = self.maps.take_notice() && self.page != Page::Maps {
             self.notify(message, if error { RED } else { GREEN });
         }
-        if self.page != Page::Maps { return; }
+        if self.page != Page::Maps {
+            // (Gone to another page before its map was chosen: the options do not open later.)
+            self.maps.open_quick_battle = false;
+            return;
+        }
         self.maps.want_details();
         self.maps.load_history(self.profiles.store.clone(), self.profiles.active.as_ref().map(|profile| profile.id.clone()));
         // (Not while an install may be replacing a mod's archives: read once it is done.)
@@ -68,7 +72,7 @@ impl LauncherApp {
                 mods: self.mods.mods.iter().map(|entry| entry.info.clone()).collect(), enabled: self.config.mods.enabled.clone(),
                 user_mods: Some(self.store.dir().join("mods")) });
         }
-        // (A map just imported, or one a capture names, chosen once the maps are looked through.)
+        // (A map just imported, or one named, chosen once the maps are looked through.)
         self.maps.choose_wanted(&self.config.maps);
     }
 

@@ -13,6 +13,10 @@ toml.workspace = true
 log.workspace = true
 image.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The language macOS is set to, for the first start's menus (`hardware::system_language`).
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSLocale", "NSString"] }
+
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 # The first start's look at the computer (`hardware`): the graphics cards, memory, screen,

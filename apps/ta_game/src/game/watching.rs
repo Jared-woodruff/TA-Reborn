@@ -158,8 +158,9 @@ impl Game {
     /// Watching: `player`'s units came under attack at `at` (`unit` the one hit), `now` seconds
     /// in. Told to the history, the player named (a long fight once, not every few seconds; their
     /// Commander's apart), and kept for the alert key and LOOK. Not put up under the battle's top
-    /// bar: a spectator's battle window stays as it was, clear for a broadcast.
-    pub(super) fn watched_attack(&mut self, player: u8, at: Vec3, unit: UnitId, now: f32) {
+    /// bar: a spectator's battle window stays as it was, clear for a broadcast. (`quietly`: in a part
+    /// of the battle run through fast, `Game::tell_event`.)
+    pub(super) fn watched_attack(&mut self, player: u8, at: Vec3, unit: UnitId, now: f32, quietly: bool) {
         if !self.told_of(player) {
             return;
         }
@@ -170,12 +171,12 @@ impl Game {
         let who = self.watched_name(player);
         let text = if commander { ta_ui::i18n::tf("{player}: Commander under attack", &[("player", &who)]) } else { ta_ui::i18n::tf("{player}: under attack", &[("player", &who)]) };
         let tone = if commander { Tone::Trouble } else { Tone::Note };
-        self.tell_watching(text, tone, at, now);
+        self.tell_watching(text, tone, at, now, quietly);
     }
 
     /// Watching: a notable kill (`note`, the cast's: a Commander, a costly unit or building) at
     /// `pos`. Told to the history (whose it was and what), and kept for the companion's kill feed.
-    pub(super) fn watched_kill(&mut self, note: KillNote, killer: Option<UnitId>, pos: ta_sim::FxVec3, now: f32) {
+    pub(super) fn watched_kill(&mut self, note: KillNote, killer: Option<UnitId>, pos: ta_sim::FxVec3, now: f32, quietly: bool) {
         // (A beaten player watching their team: the team's losses, and the others' only where the
         // team saw them fall: a unit the team's guns destroyed out of its sight, a radar contact,
         // is no more told than the battle tells the team.)
@@ -201,15 +202,19 @@ impl Game {
             ta_ui::i18n::tf("{player}: {unit} destroyed", &[("player", &who), ("unit", &crate::chat::unit_label(&self.sim, note.victim))])
         };
         let tone = if commander { Tone::Trouble } else { Tone::Note };
-        self.tell_watching(text, tone, at, now);
+        self.tell_watching(text, tone, at, now, quietly);
     }
 
     /// A line told to the battle's history for someone watching, about `at` (LOOK goes there, and
     /// the alert key): the fighting's, or in trouble's tone (a Commander's) an alarm, which the
     /// companion screen puts across its top.
-    fn tell_watching(&mut self, text: String, tone: Tone, at: Vec3, now: f32) {
+    fn tell_watching(&mut self, text: String, tone: Tone, at: Vec3, now: f32, quietly: bool) {
         let topic = if tone == Tone::Trouble { Topic::Alarm } else { Topic::Combat };
-        self.event_history.record(self.sim.tick, &text, tone, Some(Link::Place(at)), topic);
+        if quietly {
+            self.event_history.record_past(self.sim.tick, &text, tone, Some(Link::Place(at)), topic);
+        } else {
+            self.event_history.record(self.sim.tick, &text, tone, Some(Link::Place(at)), topic);
+        }
         self.push_alert(at, now);
     }
 }

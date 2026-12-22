@@ -11,7 +11,7 @@ use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::profiles::{CareerAction, CareerData, CareerTab, HeroSize};
 
 use super::LauncherApp;
-use super::profiles::{CareerFile, Details, DetailsFailed, ProfileTab};
+use super::profiles::{CareerFile, Details, DetailsFailed, DetailsRead, ProfileTab};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
@@ -59,7 +59,7 @@ impl LauncherApp {
             return;
         };
         self.load_profile_details(ui.ctx());
-        self.poll_profile_details();
+        self.profiles.poll_details();
         // (In a page that scrolls whole, a short window or a large interface, the tabs are laid out
         // at their own height, without scrolls of their own; where it is shortest, the head is at
         // its most compact.)
@@ -96,12 +96,7 @@ impl LauncherApp {
                         retry = ui.add(ActionButton::secondary("TRY AGAIN")).clicked();
                     });
                 }
-                (None, None) => {
-                    widgets::card(ui, |ui| {
-                        ui.label(RichText::new(t("Loading service record…")).color(STEEL));
-                        ta_ui::panel::busy_bar(ui);
-                    });
-                }
+                (None, None) => record_loading(ui),
             }
         }
         if retry { self.profiles.details_error = None; }
@@ -128,6 +123,11 @@ impl LauncherApp {
         // (Its cards lie on the page's backdrop: cut at the scroll's edges as a page's are.)
         self.profiles.view.backdrop = Some(BG);
         let Some(details) = &self.profiles.details else { return };
+        // (The campaigns come after the rest of it.)
+        if tab == ProfileTab::Campaign && !details.campaigns_read() {
+            record_loading(ui);
+            return;
+        }
         match self.profiles.view.body(ui, &profile, &details.record) {
             Some(CareerAction::Showcase(list)) => self.set_showcase(&list),
             Some(CareerAction::Watch(path)) => self.watch_replay(&path),
@@ -144,9 +144,7 @@ impl LauncherApp {
             None => {
                 let gone = !path.is_file();
                 self.notify(if gone { t("That replay is no longer there: it was moved or deleted.") } else { t("That replay could not be read.") }, AMBER);
-                if gone {
-                    self.profiles.details = None;
-                }
+                if gone { self.profiles.stale_details(); }
             }
         }
     }
@@ -264,9 +262,11 @@ impl LauncherApp {
         }
     }
 
-    /// Reads the record and the careers of this device's commanders on a worker, once.
+    /// Reads the record and the careers of this device's commanders on a worker: once, and again
+    /// when they may have changed ([`super::profiles::Profiles::stale_details`]), one read at a time.
     fn load_profile_details(&mut self, ctx: &egui::Context) {
-        if self.profiles.details.is_some() || self.profiles.details_error.is_some() || self.profiles.details_pending.is_some() { return; }
+        let due = self.profiles.details.is_none() || self.profiles.details_stale;
+        if !due || self.profiles.details_error.is_some() || self.profiles.details_pending.is_some() { return; }
         let Some(store) = self.profiles.store.clone() else {
             self.profiles.details_error = Some(t("Choose a profile first.").to_string());
             return;
@@ -276,24 +276,21 @@ impl LauncherApp {
         let install = self.detection.install().map(|i| i.root.clone());
         let enabled = self.config.mods.enabled.clone();
         let available: Vec<_> = self.mods.mods.iter().map(|m| m.info.clone()).collect();
+        self.profiles.details_stale = false;
         let (send, receive) = std::sync::mpsc::channel();
         let context = ctx.clone();
         std::thread::spawn(move || {
-            let result = (|| -> Result<Details, DetailsFailed> {
+            // (Whether it is still waited for: not once another commander has taken over.)
+            let tell = |read: DetailsRead| {
+                let heard = send.send(read).is_ok();
+                context.request_repaint();
+                heard
+            };
+            let record = (|| -> Result<Details, DetailsFailed> {
                 // (The career first, read once: it is the commander's too, and one that cannot be
                 // read is told apart from their other files.)
                 let (career, history) = store.career_with_history(&id).map_err(|e| DetailsFailed { career: true, error: e.to_string() })?;
-                let mut record = CareerData::around(&store, &id, career, history).map_err(|e| DetailsFailed { career: false, error: e.to_string() })?;
-                if let Some(install) = install {
-                    let game = ta_vfs::mods::mount_enabled(Some(&install), ta_vfs::builtin_dir().as_deref(), &enabled, &available);
-                    let vfs = game.vfs;
-                    let mounted = game.install.map_err(|e| e.to_string()).and_then(|()| game.mods.map(|_| ()).map_err(|e| e.to_string()));
-                    match mounted {
-                        Ok(()) => record.campaigns = ta_data::mission::campaigns(&vfs).into_iter().map(|c|
-                            ta_ui::profiles::CampaignSummary { id: c.id, title: c.title, missions: c.missions.into_iter().map(|m| m.name).collect() }).collect(),
-                        Err(error) => record.warning = Some(error),
-                    }
-                }
+                let record = CareerData::around(&store, &id, career, history).map_err(|e| DetailsFailed { career: false, error: e.to_string() })?;
                 // (The other commanders' ranks; the active one's career is the record's.)
                 let mut careers = std::collections::BTreeMap::new();
                 let mut unreadable = std::collections::BTreeSet::new();
@@ -304,30 +301,25 @@ impl LauncherApp {
                     }
                 }
                 careers.insert(id.clone(), record.career.clone());
-                Ok(Details { record, careers, unreadable })
+                Ok(Details::new(record, careers, unreadable))
             })();
-            let _ = send.send(result);
-            context.request_repaint();
+            let heard = match record {
+                Ok(details) => tell(DetailsRead::Record(Box::new(details))),
+                Err(failed) => { tell(DetailsRead::Failed(failed)); false }
+            };
+            if !heard { return; }
+            // (The campaigns after it: the game is mounted with its mods for them, which takes
+            // longer than all the rest.)
+            let campaigns = install.map_or(Ok(Vec::new()), |install| {
+                let game = ta_vfs::mods::mount_enabled(Some(&install), ta_vfs::builtin_dir().as_deref(), &enabled, &available);
+                game.install.map_err(|e| e.to_string())?;
+                game.mods.map_err(|e| e.to_string())?;
+                Ok(ta_data::mission::campaigns(&game.vfs).into_iter().map(|c|
+                    ta_ui::profiles::CampaignSummary { id: c.id, title: c.title, missions: c.missions.into_iter().map(|m| m.name).collect() }).collect())
+            });
+            tell(DetailsRead::Campaigns(campaigns));
         });
         self.profiles.details_pending = Some(receive);
-    }
-
-    fn poll_profile_details(&mut self) {
-        let Some(receiver) = &self.profiles.details_pending else { return };
-        match receiver.try_recv() {
-            Ok(Ok(details)) => {
-                self.profiles.career_from_record(Ok(&details.record.career));
-                self.profiles.details = Some(details);
-                self.profiles.details_pending = None;
-            }
-            Ok(Err(failed)) => {
-                if failed.career { self.profiles.career_from_record(Err(&failed.error)); }
-                self.profiles.details_error = Some(failed.error);
-                self.profiles.details_pending = None;
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.profiles.details_error = Some(t("Could not load profile.").to_string()); self.profiles.details_pending = None; }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-        }
     }
 
     /// The achievements the active profile shows, as they are now to be.
@@ -484,6 +476,14 @@ impl LauncherApp {
         }
         self.profiles.refresh();
     }
+}
+
+/// The record, or its campaigns, on their way.
+fn record_loading(ui: &mut Ui) {
+    widgets::card(ui, |ui| {
+        ui.label(RichText::new(t("Loading service record…")).color(STEEL));
+        ta_ui::panel::busy_bar(ui);
+    });
 }
 
 /// One commander of this device: their picture, name, motto and rank; their insignia, and

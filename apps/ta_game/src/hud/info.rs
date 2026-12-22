@@ -4,7 +4,7 @@
 
 use egui::{Align2, Color32, RichText, Vec2 as EVec2};
 use ta_sim::{Fx, Locomotion, UnitType, WeaponType};
-use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_vfs::Vfs;
 
@@ -12,10 +12,42 @@ use super::{Clearance, Hud, duration};
 use crate::game::Game;
 use crate::theme::*;
 
+/// A column of the page, and the gap between two; the least one of two is wide, narrower to stand
+/// beside the minimap.
 const WIDTH: f32 = 420.0;
+const BETWEEN: f32 = 28.0;
+const NARROW: f32 = 330.0;
 pub(crate) const PICTURE: f32 = 96.0;
 /// Space kept over the page (under the interface's top bar) and under it.
-const MARGIN: f32 = 20.0;
+const MARGIN: f32 = 14.0;
+
+/// A part of the page (its head, its weapons...), drawn down a column.
+type Part<'a> = &'a dyn Fn(&mut egui::Ui);
+
+/// How tall each of `parts` comes out in a column of the page `width` wide (nothing for one with
+/// nothing to say): laid out off the screen, unseen.
+fn heights(ui: &mut egui::Ui, parts: &[Part], width: f32) -> Vec<f32> {
+    let away = egui::Rect::from_min_size(egui::pos2(-20_000.0, -20_000.0), EVec2::new(width, 10_000.0));
+    let mut measure = |i: usize, part: Part| {
+        let mut unseen = ui.new_child(egui::UiBuilder::new().id_salt(("measured", i, width as u32)).max_rect(away).layout(egui::Layout::top_down(egui::Align::Min)).invisible());
+        part(&mut unseen);
+        unseen.min_rect().height()
+    };
+    parts.iter().enumerate().map(|(i, &part)| measure(i, part)).collect()
+}
+
+/// How tall parts of these `heights` stand one under another, `gap` between two.
+fn stacked(heights: &[f32], gap: f32) -> f32 {
+    let shown = heights.iter().filter(|h| **h > 0.0).count();
+    heights.iter().sum::<f32>() + gap * shown.saturating_sub(1) as f32
+}
+
+/// Where the second of two columns begins among parts of these `heights`, read down one column and
+/// then the other, for the taller of the two to be as short as it can.
+fn second_column(heights: &[f32], gap: f32) -> usize {
+    let taller = |k: usize| stacked(&heights[..k], gap).max(stacked(&heights[k..], gap));
+    (1..=heights.len()).min_by(|&a, &b| taller(a).total_cmp(&taller(b))).unwrap_or(heights.len())
+}
 
 impl Hud {
     pub(super) fn unit_info_panel(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, clear: Clearance) {
@@ -27,15 +59,15 @@ impl Hud {
         // The unit itself while it lives and is in sight; its kind after that.
         let unit = info.unit.and_then(|id| game.sim.unit(id)).filter(|u| u.type_id == info.type_id && game.seen(u) == ta_sim::Seen::Visible);
         let ty = game.sim.types.get(info.type_id);
-        let title = td(&ty.def.display_name).to_uppercase();
+        let title = upper(td(&ty.def.display_name));
         // (Escape closes it too.)
         let key = game.keys.text_or("help", "Esc");
         let subtitle = match unit.and_then(|u| game.sim.players.get(u.owner as usize).map(|p| (u, p))) {
             Some((u, _)) if u.owner == game.local_player && !game.spectator => tf("YOURS · {key} CLOSES", &[("key", &key)]),
             Some((u, p)) => {
-                let who = game.player_label(u.owner).to_uppercase();
+                let who = upper(&game.player_label(u.owner));
                 let ally = !game.spectator && game.sim.allied(u.owner, game.local_player);
-                let side = td(&p.side).to_uppercase();
+                let side = upper(td(&p.side));
                 if ally { tf("ALLY {player} · {side} · {key} CLOSES", &[("player", &who), ("side", &side), ("key", &key)]) } else { tf("{player} · {side} · {key} CLOSES", &[("player", &who), ("side", &side), ("key", &key)]) }
             }
             None => tf("{key} CLOSES", &[("key", &key)]),
@@ -43,29 +75,77 @@ impl Hud {
         // (In its owner's colours; a kind of unit in the player's.)
         let owner = unit.map_or(game.hud_player(), |u| u.owner);
         let pic = self.unit_pic_of(ctx, vfs, game, info.type_id, PICTURE, owner);
-        // As tall as the room between the interface's bars allows, as much under the page as over
-        // it: the page's frame and header round its list as laid out last frame (a guess before).
+        // As tall as what it says, in one column or, where that does not fit between the interface's
+        // bars, in two; only a page too long for those runs on over the deck, and one too long for
+        // the screen scrolls. (Its frame and header round its list as laid out last frame, a guess
+        // before.)
+        let screen = ctx.content_rect();
         let chrome_id = egui::Id::new("unit_info_chrome");
-        let chrome = ctx.data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(130.0);
-        let max_height = (ctx.content_rect().height() - clear.top - clear.bottom - 2.0 * MARGIN - chrome).max(220.0);
+        let chrome = ctx.data(|d| d.get_temp::<EVec2>(chrome_id)).unwrap_or(EVec2::new(56.0, 130.0));
+        let top = clear.top + MARGIN;
+        let between = screen.height() - top - clear.bottom - MARGIN - chrome.y;
+        let most = screen.height() - top - MARGIN - chrome.y;
+        // (Two columns beside the minimap where they have room there, a little narrower if need be.)
+        let free = self.minimap_rect.filter(|_| !self.classic).map_or(screen.right(), |m| m.left()) - screen.left() - clear.left;
+        let half = ((free - 2.0 * MARGIN - chrome.x - BETWEEN) / 2.0).floor();
+        let column = if half >= NARROW { half.min(WIDTH) } else { WIDTH };
+        let wide = 2.0 * column + BETWEEN;
+        let (facing, whole) = (&*game, screen.width() - clear.left - 2.0 * MARGIN >= wide + chrome.x);
+        let parts: [Part; 6] = [
+            &|ui| head(ui, facing, ty, unit, pic),
+            &|ui| weapons(ui, facing, ty, unit),
+            &|ui| economy(ui, ty),
+            &|ui| abilities(ui, facing, ty, unit),
+            &|ui| adjacency(ui, facing, ty, unit),
+            &|ui| enhancements(ui, facing, ty, unit),
+        ];
+        // (How many columns it stood in last frame: what it is laid out in is known once it is drawn.)
+        let columns_id = egui::Id::new("unit_info_columns");
+        let columns = ctx.data(|d| d.get_temp::<usize>(columns_id)).unwrap_or(1);
+        // Beside the minimap where the two columns fit there, else in the middle.
+        let across = if columns == 2 { wide } else { WIDTH } + chrome.x;
+        let left = if columns == 2 && across + 2.0 * MARGIN <= free { clear.left + (free - across) / 2.0 } else { clear.left + ((screen.width() - clear.left - across) / 2.0).max(0.0) };
         let mut close = false;
-        egui::Area::new(egui::Id::new("unit_info")).anchor(Align2::CENTER_TOP, [clear.left / 2.0, clear.top + MARGIN]).order(egui::Order::Foreground).show(ctx, |ui| {
-            let page = Panel::new(&title).subtitle(&subtitle).width(WIDTH).exit(Exit::Close);
+        egui::Area::new(egui::Id::new("unit_info")).anchor(Align2::LEFT_TOP, [left.round(), top]).order(egui::Order::Foreground).show(ctx, |ui| {
+            let page = Panel::new(&title).subtitle(&subtitle).width(if columns == 2 { wide } else { WIDTH }).exit(Exit::Close);
             let mut list = egui::Rect::NOTHING;
             let response = page.show(ui, |ui| {
+                let gap = ui.spacing().item_spacing.y + ta_ui::theme::space::L;
+                let one = stacked(&heights(ui, &parts, WIDTH), gap);
+                let heights = heights(ui, &parts, column);
+                let split = second_column(&heights, gap);
+                let two = stacked(&heights[..split], gap).max(stacked(&heights[split..], gap));
+                let fits = if one <= between || !whole { 1 } else { 2 };
+                if fits != columns {
+                    ui.ctx().data_mut(|d| d.insert_temp(columns_id, fits));
+                    ui.ctx().request_discard("the unit's page in another number of columns");
+                }
+                let takes = if columns == 2 { two } else { one } + 4.0;
+                let height = takes.min(if takes <= between { between } else { most }).max(120.0);
                 // (An area offers only the room it took last frame: ask for the height outright.)
-                let area = egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(max_height).auto_shrink([false, true]);
+                let area = egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink([false, true]);
                 list = ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
                     ui.set_width(ui.available_width());
-                    head(ui, game, ty, unit, pic);
-                    facts(ui, game, ty, unit);
-                    adjacency(ui, game, ty, unit);
-                    enhancements(ui, game, ty, unit);
+                    // (Clear of the view's edge, which cut the top line off the picture's frame.)
+                    ui.add_space(3.0);
+                    if columns == 1 {
+                        parts.iter().for_each(|part| part(ui));
+                        return;
+                    }
+                    let gap = ui.spacing().item_spacing.x;
+                    ui.spacing_mut().item_spacing.x = BETWEEN;
+                    ui.columns(2, |sides| {
+                        for (side, parts) in sides.iter_mut().zip([&parts[..split], &parts[split..]]) {
+                            side.spacing_mut().item_spacing.x = gap;
+                            parts.iter().for_each(|part| part(side));
+                        }
+                    });
+                    ui.spacing_mut().item_spacing.x = gap;
                 })
                 .inner_rect;
             });
             if list.is_positive() {
-                ctx.data_mut(|d| d.insert_temp(chrome_id, response.rect.height() - list.height()));
+                ctx.data_mut(|d| d.insert_temp(chrome_id, response.rect.size() - list.size()));
             }
             close = response.exit;
         });
@@ -211,12 +291,13 @@ fn moves(ty: &UnitType) -> String {
     }
 }
 
-/// A figure of the head's table: its caption, its value in its colour, and what hovering over
-/// it says.
+/// A figure of the head's table: its caption, its value in its colour (and a second one beside it in
+/// its own: a cost's metal and energy), and what hovering over it says.
 pub(crate) struct KeyFigure {
     caption: &'static str,
     value: String,
     color: Color32,
+    also: Option<(String, Color32)>,
     hover: Option<String>,
 }
 
@@ -225,10 +306,10 @@ pub(crate) struct KeyFigure {
 /// in play, as its enhancements have it).
 fn key_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>, health: bool) -> Vec<KeyFigure> {
     let d = &ty.def;
-    let plain = |caption: &'static str, value: String| KeyFigure { caption, value, color: pal().text_bright, hover: None };
+    let plain = |caption: &'static str, value: String| KeyFigure { caption, value, color: pal().text_bright, also: None, hover: None };
     let mut out = vec![
-        KeyFigure { caption: n("METAL"), value: figure(ty.cost_metal.to_f32()), color: pal().metal_bar, hover: None },
-        KeyFigure { caption: n("ENERGY"), value: figure(ty.cost_energy.to_f32()), color: pal().energy_bar, hover: None },
+        KeyFigure { color: pal().metal_bar, ..plain(n("METAL"), figure(ty.cost_metal.to_f32())) },
+        KeyFigure { color: pal().energy_bar, ..plain(n("ENERGY"), figure(ty.cost_energy.to_f32())) },
     ];
     if let Some(builder) = usual_builder(&game.sim, ty) {
         let time = duration((ty.build_work as f64 / builder.work_rate.max(1) as f64 / 30.0) as f32);
@@ -253,10 +334,10 @@ fn key_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>, health: 
 }
 
 /// The command deck's figures for a kind of unit at a glance: what it fights with (the damage
-/// a second of its ordinary weapons together, their longest range), how fast it goes, how hard
-/// it builds; then what it costs and sees, as the head of the information page has them.
+/// a second of its ordinary weapons together, their longest range), how fast it goes, how far it
+/// sees, how hard it builds; then what it costs, in one figure, and how long it takes to build.
 pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) -> Vec<KeyFigure> {
-    let plain = |caption: &'static str, value: String| KeyFigure { caption, value, color: pal().text_bright, hover: None };
+    let plain = |caption: &'static str, value: String| KeyFigure { caption, value, color: pal().text_bright, also: None, hover: None };
     let mut out = Vec::new();
     let (mut dps, mut range) = (0.0f32, 0.0f32);
     for w in unit.map_or(&ty.weapons, |u| u.weapon_slots(ty)).iter().flatten().map(|&w| game.sim.weapon_types.get(w)) {
@@ -268,7 +349,7 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
         range = range.max(w.range.to_f32());
     }
     if dps > 0.0 {
-        out.push(KeyFigure { caption: n("DAMAGE"), value: tf("{rate}/s", &[("rate", &figure(dps))]), color: Color32::from_rgb(236, 128, 96), hover: None });
+        out.push(KeyFigure { color: Color32::from_rgb(236, 128, 96), ..plain(n("DAMAGE"), tf("{rate}/s", &[("rate", &figure(dps))])) });
         out.push(plain(n("RANGE"), figure(range)));
     }
     if ty.locomotion != Locomotion::Static {
@@ -278,13 +359,23 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
         let power = unit.map_or(ty.def.worker_time, |u| u.work_rate(ty) as f64 / 65536.0);
         out.push(plain(n("BUILD POWER"), figure(power as f32)));
     }
-    out.extend(key_figures(game, ty, unit, false));
+    // (Its cost and its build time, which the head begins with, after what it can do.)
+    let mut rest = key_figures(game, ty, unit, false);
+    let known = rest.iter().position(|f| f.caption == "SIGHT").unwrap_or(rest.len());
+    let does = rest.split_off(known);
+    let place = out.iter().position(|f| f.caption == "BUILD POWER").unwrap_or(out.len());
+    out.splice(place..place, does);
+    let mut costs = rest.into_iter();
+    if let (Some(metal), Some(energy)) = (costs.next(), costs.next()) {
+        out.push(KeyFigure { caption: n("COST"), also: Some((energy.value, energy.color)), ..metal });
+    }
+    out.extend(costs);
     out
 }
 
 fn figure_caption(painter: &egui::Painter, caption: &str) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
-        ta_ui::i18n::upper(t(caption)),
+        upper(t(caption)),
         egui::TextFormat { font_id: strong(10.5), color: pal().steel_dim, extra_letter_spacing: ta_ui::i18n::tracking(1.1), ..Default::default() },
     );
     job.wrap.max_rows = 1;
@@ -292,26 +383,29 @@ fn figure_caption(painter: &egui::Painter, caption: &str) -> std::sync::Arc<egui
 }
 
 fn figure_value(painter: &egui::Painter, f: &KeyFigure) -> std::sync::Arc<egui::Galley> {
-    painter.layout_no_wrap(f.value.clone(), strong(13.5), f.color)
+    let format = |color: Color32| egui::TextFormat::simple(strong(13.5), color);
+    let mut job = egui::text::LayoutJob::single_section(f.value.clone(), format(f.color));
+    if let Some((value, color)) = &f.also {
+        job.append(value, 12.0, format(*color));
+    }
+    painter.layout_job(job)
 }
 
 /// The figures (by index) in rows `width` across: two to a row, a figure whose caption and
-/// value are too wide for half a row on one of its own.
+/// value are too wide for half a row on one of its own, and the next that is not beside the one
+/// before it.
 pub(crate) fn figure_rows(painter: &egui::Painter, figures: &[KeyFigure], width: f32) -> Vec<Vec<usize>> {
     let half = (width - FIGURE_GAP) / 2.0;
     let mut rows: Vec<Vec<usize>> = Vec::new();
-    let mut open = false;
+    let mut open: Option<usize> = None;
     for (i, f) in figures.iter().enumerate() {
-        let wide = figure_caption(painter, f.caption).size().x + CAPTION_GAP + figure_value(painter, f).size().x > half;
-        if wide {
-            rows.push(vec![i]);
-            open = false;
-        } else if open {
-            rows.last_mut().expect("an open row").push(i);
-            open = false;
-        } else {
-            rows.push(vec![i]);
-            open = true;
+        let wide = f.also.is_some() || figure_caption(painter, f.caption).size().x + CAPTION_GAP + figure_value(painter, f).size().x > half;
+        match open.take() {
+            Some(row) if !wide => rows[row].push(i),
+            was => {
+                open = if wide { was } else { Some(rows.len()) };
+                rows.push(vec![i]);
+            }
         }
     }
     rows
@@ -333,7 +427,7 @@ pub(crate) fn paint_figures(ui: &egui::Ui, top_left: egui::Pos2, width: f32, fig
             let caption = figure_caption(painter, f.caption);
             let value = figure_value(painter, f);
             // (A figure alone in its row keeps to the left half where it fits there.)
-            let wide = row.len() == 1 && caption.size().x + CAPTION_GAP + value.size().x > half;
+            let wide = row.len() == 1 && (f.also.is_some() || caption.size().x + CAPTION_GAP + value.size().x > half);
             let cell = egui::Rect::from_min_size(egui::pos2(x, y), EVec2::new(if wide { width } else { half }, FIGURE_ROW));
             // (Both lines of lettering centred on their capitals, in the middle of the row.)
             let middle = cell.center().y + 0.5;
@@ -351,9 +445,12 @@ pub(crate) fn paint_figures(ui: &egui::Ui, top_left: egui::Pos2, width: f32, fig
 /// Its weapons, what it makes and what else it can do (`unit`: one in play, as its
 /// enhancements have it).
 pub(crate) fn facts(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) {
-    let whole = |v: f64| format!("{v:.0}");
-    let d = &ty.def;
+    weapons(ui, game, ty, unit);
+    economy(ui, ty);
+    abilities(ui, game, ty, unit);
+}
 
+fn weapons(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) {
     // (Weapons that read the same, in several of its slots, once, with how many it carries.)
     let mut weapons: Vec<(WeaponBlock, usize)> = Vec::new();
     for &id in unit.map_or(&ty.weapons, |u| u.weapon_slots(ty)).iter().flatten() {
@@ -377,7 +474,9 @@ pub(crate) fn facts(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<
             block.show(ui, count);
         }
     }
+}
 
+fn economy(ui: &mut egui::Ui, ty: &UnitType) {
     let economy = economy_lines(ty);
     if !economy.is_empty() {
         panel::section(ui, n("ECONOMY"));
@@ -385,7 +484,12 @@ pub(crate) fn facts(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<
             line(ui, &e);
         }
     }
+}
 
+/// What else it can do.
+fn abilities(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) {
+    let whole = |v: f64| format!("{v:.0}");
+    let d = &ty.def;
     let mut can = Vec::new();
     let power = unit.map_or(d.worker_time, |u| u.work_rate(ty) as f64 / 65536.0);
     if ty.worker_rate > Fx::ZERO && (ty.is_builder || ty.is_factory) {

@@ -112,7 +112,7 @@ fn map_strip(ui: &mut egui::Ui, strip: Rect, game: &mut Game, minimap: &mut Mini
         }
         let armed = matches!(def.kind, Kind::Mode(m) if game.command_mode == Some(m));
         let lamp = crate::hud_icons::Lamp::of(armed, false);
-        if crate::hud_icons::state_icon_button(&mut row, def.glyph, size, lamp, false, None).on_hover_text(def.tip(game)).clicked() {
+        if crate::hud_icons::stance_button(&mut row, def.glyph, size, lamp, false, None, "", 0.0).on_hover_text(def.tip(game)).clicked() {
             chosen = Some(def.kind);
         }
     }

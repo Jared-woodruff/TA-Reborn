@@ -57,7 +57,8 @@ struct Ways {
     /// A skirmish of the player's own (a rematch).
     skirmish: bool,
     scenario: bool,
-    conquest: bool,
+    /// A conquest's battle: what its way on says.
+    conquest: Option<&'static str>,
     mission: Option<(String, usize)>,
     /// Others fight on after a defeat.
     watch: bool,
@@ -230,7 +231,8 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
         skirmish,
         home: way_home(skirmish, back, screen.width() >= ROOM_FOR_A_NAME),
         scenario: game.scenario.is_some(),
-        conquest: game.setup.conquest.is_some(),
+        // (With its conquest over there is none to continue: the page offers a new one.)
+        conquest: game.setup.conquest.as_ref().map(|_| if game.conquest_standing == crate::conquest::Standing::Gone { n("CONQUEST") } else { n("CONTINUE CONQUEST") }),
         mission: mission.as_ref().map(|m| (m.campaign.clone(), m.index)),
         // (In multiplayer, while the battle goes on for others.)
         // (Sides, not players: two computer players of one team are no battle left to watch.)
@@ -244,6 +246,7 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
     };
     let mut choice = None;
     let shown = egui::Area::new(Id::new("result")).order(Order::Foreground).anchor(Align2::CENTER_TOP, [0.0, top]).show(ctx, |ui| {
+        ta_ui::pad::page_on(ctx, ui.layer_id());
         ui.set_width(width);
         ui.vertical_centered(|ui| {
             banner(ui, game, title, colour, mission.is_some(), compact, won, t, now as f32);
@@ -280,7 +283,8 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
 /// The battle dimmed behind the result, more for a defeat, and the input held off it.
 fn scrim(ctx: &egui::Context, screen: Rect, won: bool, a: f32) {
     egui::Area::new(Id::new("result_scrim")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-        let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+        // (No stop for the keyboard's focus: a gamepad's went there first, and on to nothing.)
+        let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::CLICK | Sense::DRAG);
         let p = ui.painter();
         let dim = |alpha: f32| Color32::from_black_alpha((alpha * a) as u8);
         p.rect_filled(rect, 0.0, dim(if won { 70.0 } else { 110.0 }));
@@ -413,7 +417,12 @@ fn captions(game: &Game) -> Vec<(String, Color32)> {
                 (false, true) => tf("{name} TAKEN · BATTLE TIME {clock}", args),
                 (false, false) => tf("{name} HOLDS · BATTLE TIME {clock}", args),
             };
-            vec![(caption, if won { AMBER_BRIGHT } else { TEXT }), (t("Continue the conquest for the battle's report.").to_string(), STEEL)]
+            // (One that was decided before, played on from an older save: no report comes of it.)
+            let report = match game.conquest_standing.after() {
+                Some(past) => (t(past).to_string(), AMBER),
+                None => (t("Continue the conquest for the battle's report.").to_string(), STEEL),
+            };
+            vec![(caption, if won { AMBER_BRIGHT } else { TEXT }), report]
         }
         None if game.setup.mission.is_some() => vec![(tf("BATTLE TIME {clock}", &[("clock", &time)]), STEEL)],
         None => vec![(tf("{title} · BATTLE TIME {clock}", &[("title", &upper(&game.map_title)), ("clock", &time)]), STEEL)],
@@ -531,7 +540,9 @@ fn debrief(ui: &mut egui::Ui, game: &mut Game, best_pic: Option<UnitPic>, t: f32
             crate::stats::series_picker(ui, &mut series);
             game.stats_series = series;
             ui.add_space(6.0);
-            crate::stats::chart(ui, game, &summary.players, Some(&summary.finals), series, if compact { 170.0 } else { 260.0 });
+            // (The summary's key moments along its foot.)
+            let marks: Vec<crate::stats::Mark> = summary.moments.iter().map(|m| crate::stats::Mark { tick: m.tick, text: m.text.clone(), colour: m.colour, weight: 1 }).collect();
+            crate::stats::graph(ui, game, &summary.players, Some(&summary.finals), series, if compact { 170.0 } else { 260.0 }, Some(&marks));
         }
     }
     game.debrief.summary = Some(summary);
@@ -546,21 +557,29 @@ fn summary_page(ui: &mut egui::Ui, game: &Game, s: &Summary, best_pic: Option<Un
     let width = ui.available_width();
     if width >= 620.0 {
         let left = (width * 0.38).floor();
+        // (The two as high as the higher of them came out the last time.)
+        let kept = Id::new("result_cards");
+        let least = ui.data(|d| d.get_temp::<f32>(kept)).unwrap_or(0.0);
+        let mut tall = 0.0f32;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             ui.allocate_ui_with_layout(vec2(left, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(left);
-                best_card(ui, game, s.best, best_pic, compact);
+                tall = tall.max(best_card(ui, game, s.best, best_pic, compact, least));
             });
             ui.allocate_ui_with_layout(vec2(width - left - gap, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(width - left - gap);
-                moments_card(ui, &s.moments, compact);
+                tall = tall.max(moments_card(ui, &s.moments, compact, least));
             });
         });
+        if (tall - least).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(kept, tall));
+            ui.ctx().request_discard("the result's cards are one height");
+        }
     } else {
-        best_card(ui, game, s.best, best_pic, compact);
+        best_card(ui, game, s.best, best_pic, compact, 0.0);
         ui.add_space(gap);
-        moments_card(ui, &s.moments, compact);
+        moments_card(ui, &s.moments, compact, 0.0);
     }
     // What the battle did for the commander's career (in a line on a short screen).
     if let Some(record) = &game.career_record {
@@ -575,8 +594,9 @@ fn summary_page(ui: &mut egui::Ui, game: &Game, s: &Summary, best_pic: Option<Un
     }
 }
 
-/// A card's plate: a sunken panel with its caption.
-fn card<R>(ui: &mut egui::Ui, caption: &str, compact: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// A card's plate: a sunken panel with its caption, its content at least `least` high; how high
+/// that is of itself.
+fn card(ui: &mut egui::Ui, caption: &str, compact: bool, least: f32, add: impl FnOnce(&mut egui::Ui)) -> f32 {
     egui::Frame::new()
         .fill(INSET)
         .stroke(Stroke::new(1.0, LINE))
@@ -584,9 +604,12 @@ fn card<R>(ui: &mut egui::Ui, caption: &str, compact: bool, add: impl FnOnce(&mu
         .inner_margin(if compact { egui::Margin::symmetric(10, 6) } else { egui::Margin::symmetric(12, 10) })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.set_min_height(least);
+            let top = ui.cursor().top();
             ui.label(w::caption(caption));
             ui.add_space(if compact { 3.0 } else { 6.0 });
-            add(ui)
+            add(ui);
+            ui.cursor().top() - top - ui.spacing().item_spacing.y
         })
         .inner
 }
@@ -609,12 +632,10 @@ fn figures(ui: &mut egui::Ui, figures: &[Figure], k: f32, compact: bool) {
                 let (rect, response) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
                 let p = ui.painter();
                 p.rect(rect, CornerRadius::same(3), INSET, Stroke::new(1.0, LINE), StrokeKind::Inside);
-                // (One line, cut short where a translation runs over, whole on hover: a table's
-                // caption may break in two.)
+                // (One line, smaller where a translation runs over, and cut short where it still
+                // does, whole on hover: a table's caption may break in two.)
                 let words = t(f.caption).replace('\n', " ");
-                let mut job = egui::text::LayoutJob::single_section(words.clone(), egui::TextFormat { font_id: strong(11.5), color: STEEL, extra_letter_spacing: ta_ui::i18n::tracking(1.2), ..Default::default() });
-                job.wrap = egui::text::TextWrapping::truncate_at_width(w - 20.0);
-                let caption = ui.painter().layout_job(job);
+                let caption = w::fitted_galley(ui, |size| RichText::new(&words).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2 * size / 11.5)).color(STEEL), 11.5, w - 20.0, 0.78);
                 let cut = caption.elided;
                 p.galley(rect.min + vec2(10.0, if compact { 5.0 } else { 8.0 }), caption, STEEL);
                 let response = if cut { response.on_hover_text(words) } else { response };
@@ -635,8 +656,8 @@ fn figures(ui: &mut egui::Ui, figures: &[Figure], k: f32, compact: bool) {
 
 /// The player's best unit: its picture, its name, how many it destroyed and whether it
 /// survived; or that none of theirs destroyed anything.
-fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<UnitPic>, compact: bool) {
-    card(ui, n("BEST UNIT"), compact, |ui| {
+fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<UnitPic>, compact: bool, least: f32) -> f32 {
+    card(ui, n("BEST UNIT"), compact, least, |ui| {
         let Some(best) = best else {
             ui.add(egui::Label::new(RichText::new(t("None of your units destroyed an enemy")).color(STEEL)).wrap());
             return;
@@ -662,12 +683,12 @@ fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<Uni
                 ui.label(RichText::new(fate).font(body(12.5)).color(if best.alive { GREEN } else { STEEL }));
             });
         });
-    });
+    })
 }
 
 /// The battle's key moments: each its time and what happened, in the colour of whose it was.
-fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool) {
-    card(ui, n("KEY MOMENTS"), compact, |ui| {
+fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool, least: f32) -> f32 {
+    card(ui, n("KEY MOMENTS"), compact, least, |ui| {
         ui.spacing_mut().item_spacing.y = if compact { 2.0 } else { 4.0 };
         for m in moments {
             ui.horizontal(|ui| {
@@ -678,7 +699,7 @@ fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool) {
                 ui.add(egui::Label::new(RichText::new(&m.text).font(body(13.5)).color(TEXT_BRIGHT)).wrap());
             });
         }
-    });
+    })
 }
 
 /// What next: the battle's highlights on the left; the way home, and the next step in brass,
@@ -714,8 +735,8 @@ fn footer(ui: &mut egui::Ui, ways: &Ways, outcome: Outcome) -> Option<Choice> {
                         choice = Some(Choice::Scenarios);
                     }
                 }
-                _ if ways.conquest => {
-                    if primary(ui, "CONTINUE CONQUEST") {
+                _ if let Some(label) = ways.conquest => {
+                    if primary(ui, label) {
                         choice = Some(Choice::Conquest);
                     }
                 }

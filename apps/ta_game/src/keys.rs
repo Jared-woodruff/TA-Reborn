@@ -510,6 +510,11 @@ pub fn letter_key(c: char) -> Option<KeyCode> {
     key_code(c.to_ascii_uppercase().encode_utf8(&mut [0; 4]))
 }
 
+/// The letter (small) on a physical key of a US keyboard, none on its others: [`letter_key`]'s way back.
+pub fn letter_at(code: KeyCode) -> Option<char> {
+    ('a'..='z').find(|&c| letter_key(c) == Some(code))
+}
+
 /// The physical keys of [`Chord::KEYS`]' names (US layout).
 fn key_code(name: &str) -> Option<KeyCode> {
     use KeyCode::*;
@@ -925,6 +930,7 @@ mod tests {
         assert_eq!(fill("Unfinished {attack", &keys, ta_config::OrderButton::Right), "Unfinished {attack");
         assert_eq!(letter_key('z'), Some(KeyCode::KeyZ));
         assert_eq!(letter_key('é'), None);
+        assert_eq!((letter_at(KeyCode::KeyZ), letter_at(KeyCode::Digit1), letter_at(KeyCode::Escape)), (Some('z'), None, None));
     }
 
     #[test]
