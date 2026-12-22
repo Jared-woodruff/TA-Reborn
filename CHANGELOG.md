@@ -16,6 +16,9 @@
   language.
 - In the launcher's Settings, GRAPHICS, and on the Benchmark page, the settings that APPLY changes
   stand level with their values.
+- A unit you drove in first person no longer turns round and goes back once you leave it: driven
+  off, it drops the order it had and stays where you left it. One you only looked round from,
+  without moving, goes on with what it was doing (a constructor with its building).
 
 ## 1.1.6 — 2026-12-23
 

@@ -26,7 +26,7 @@ where you look:
 | <kbd>S</kbd> | Back away, still facing what you look at |
 | Mouse | Aims its guns, which come round to the sight at their own speed; a click fires them |
 | Right button | Its other weapon: a destroyer's depth charges, a Krogoth's Annihilator. In a Commander, hold it to charge the D-gun and let go to fire |
-| <kbd>E</kbd> | Hands the unit back to its orders |
+| <kbd>E</kbd> | Lets the unit go. Driven off, it stays where you leave it; if you only looked round, it goes on with its orders |
 
 ## Eight cockpits
 

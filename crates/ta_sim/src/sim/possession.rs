@@ -1,6 +1,6 @@
 //! Driving a unit: its owner takes it over from the first-person view (`Command::DirectControl`,
 //! sent by `ta_game`'s perspective while the player has taken control) and steers, aims and fires
-//! it by hand, its orders waiting until it is let go.
+//! it by hand, its orders waiting until it is let go, or given up once it is driven off.
 
 use super::*;
 use crate::defs::WeaponType;
@@ -11,7 +11,8 @@ impl Sim {
     /// `player`'s input for their unit `id`, or (`None`) the unit let go. Taken over, a unit stops
     /// where it stands ([`Sim::take_over`]); its orders wait (`order_unit` gives it no new ones,
     /// `update_orders` leaves them be). Let go, it stops again and takes up its orders where they
-    /// were ([`Sim::let_go`]). Only the owner's own finished ground, hover or naval unit, standing
+    /// were ([`Sim::let_go`]), if it was not driven off from where it stood: moved by hand, it
+    /// gives them up and stays where it was left ([`Sim::direct_step`]). Only the owner's own finished ground, hover or naval unit, standing
     /// free (not carried), is driven, and only with input within its bounds (a throttle of a
     /// hundred hundredths either way at the most, a turn of -1, 0 or 1, a course, an aim's heading
     /// and pitch on the circle); its owner lets it go in whatever state it is (one being taken
@@ -131,10 +132,11 @@ impl Sim {
     }
 
     /// A driven unit let go (by its player, its input lapsed, or no longer theirs to drive): it
-    /// stops and takes up its orders where they were. Going astern it comes to a stop (its orders
-    /// only move it ahead: from astern it gathered way at its acceleration, counted itself stuck
-    /// meanwhile and planned its way again). Its weapons let go of what the sight was on, turrets
-    /// and arms going back to rest as when a target is lost (`TargetCleared`).
+    /// stops and takes up its orders where they were (none, driven off: `direct_step`). Going astern
+    /// it comes to a stop (its orders only move it ahead: from astern it gathered way at its
+    /// acceleration, counted itself stuck meanwhile and planned its way again). Its weapons let go of
+    /// what the sight was on, turrets and arms going back to rest as when a target is lost
+    /// (`TargetCleared`).
     pub(super) fn let_go(&mut self, id: UnitId) {
         let rest = self.unit(id).is_some_and(|unit| !unit.dead && self.types.get(unit.type_id).callins.target_cleared);
         let mut held = [false; MAX_WEAPONS];
@@ -165,7 +167,7 @@ impl Sim {
     /// than round in an arc. Held still by its script (`IMMOBILE`: a weapon unpacked) it stays where it stands, told it is wanted on
     /// the move (`StartMoving`) so that its script packs up and lets it go, as `ground_step` tells
     /// one with somewhere to go; a course alone (a walker facing where its driver looks) does not
-    /// pack it up.
+    /// pack it up. The first step it is driven gives up its orders and the place it would go back to.
     pub(super) fn direct_step(unit: &mut Unit, ty: &UnitType, spec: MoveSpec, world: &World, input: DirectInput) {
         if unit.immobile {
             unit.speed = Fx::ZERO;
@@ -218,6 +220,16 @@ impl Sim {
         {
             unit.pos.x = position.x;
             unit.pos.z = position.z;
+            // (Driven off, it is where its player wants it: what it was doing before, and the place
+            // it would go back to, are done with, or let go it went straight back there. Not one
+            // only coming to a stop from the way it had on as it was taken over. A transport's
+            // loading or unloading too: still at it, it did its next one from where it lay.)
+            if input.throttle != 0 {
+                unit.orders.clear();
+                unit.auto_work = false;
+                unit.idle_anchor = None;
+                unit.transport_job = None;
+            }
         } else {
             unit.speed = Fx::ZERO;
         }

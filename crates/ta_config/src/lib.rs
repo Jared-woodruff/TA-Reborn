@@ -390,7 +390,8 @@ pub const RECORD_VERSION: u32 = 50;
 /// seen, a mission's scripted attacks for what is out of sight too; the front of a queue left alone
 /// by a change behind it; aircraft fire once up; the ceasefire's gaps closed; a D-gun charge refused
 /// where the gun would not fire; computer players' economy.
-pub const SIMULATION_VERSION: u32 = 153;
+/// 154: a unit driven off from where it stood gives up its orders, and stays where it is let go.
+pub const SIMULATION_VERSION: u32 = 154;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
