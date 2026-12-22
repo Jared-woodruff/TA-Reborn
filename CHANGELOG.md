@@ -35,7 +35,8 @@
   they did, without them.)
 - Units you are given for free (your Commander, the forces a mission or scenario starts you with) no
   longer count as units you built in your profile: not towards FAVOURITE UNITS, nor the achievements
-  for kinds of unit, buildings, aircraft and ships built. What was counted before stays.
+  for kinds of unit, buildings, aircraft and ships built. Nor do those raised from wrecks, which a
+  battle's BUILT total never counted either. What was counted before stays.
 
 ## 1.1.6 — 2026-12-23
 

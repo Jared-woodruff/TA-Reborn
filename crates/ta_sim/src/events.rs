@@ -8,7 +8,7 @@ use crate::unit::UnitId;
 pub enum SimEvent {
     UnitCreated { id: UnitId, type_id: usize },
     /// Finished: built (`built`), or put on the map whole (a Commander at the start, a mission's or a
-    /// scenario's forces, an upgrade's new unit: `UnitUpgraded` follows it).
+    /// scenario's forces, one raised from its wreck, an upgrade's new unit: `UnitUpgraded` follows it).
     UnitCompleted { id: UnitId, type_id: usize, built: bool },
     /// (`killer`: the unit whose shot or blast finished it, if any; `removed`: taken off the map
     /// rather than killed: reclaimed, its construction given up, a scenario's set-up; `complete`:
