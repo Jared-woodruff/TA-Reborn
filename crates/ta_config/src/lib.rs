@@ -395,7 +395,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// 155: an enemy's shot hits a building where its model's faces are, as its script holds them, not
 /// within its collision sphere (`combat::building_entry`); one fired by hand hits its own
 /// side too.
-pub const SIMULATION_VERSION: u32 = 155;
+/// 156: reclaiming and capturing take TA's times, as Core Prime's guide gives them
+/// (`sim/work_times.rs`), and a captured unit its captor's fire order.
+pub const SIMULATION_VERSION: u32 = 156;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

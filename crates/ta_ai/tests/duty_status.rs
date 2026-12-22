@@ -77,8 +77,13 @@ fn a_reclaimer_says_whether_nothing_is_left_to_take_or_the_stores_are_full() {
     assert_eq!(idle(&scene, builder), Some(IdleReason::StoresFull));
     // Room in the stores again: it goes for the wreck.
     scene.sim.players[0].economy.metal = Fx::ZERO;
-    scene.play(6);
-    assert_eq!(scene.officer.status(builder), Some(DutyStatus::Working));
+    // (Looked at each second: a wreck this small is gone in two.)
+    let mut worked = false;
+    for _ in 0..6 {
+        scene.play(1);
+        worked |= scene.officer.status(builder) == Some(DutyStatus::Working);
+    }
+    assert!(worked);
     assert!(scene.sim.features[wreck].reclaimed > Fx::ZERO, "and takes it apart");
 }
 

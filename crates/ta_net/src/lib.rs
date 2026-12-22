@@ -177,7 +177,8 @@ pub use transport::{Client, Host, HostEvent};
 /// economy.
 /// 166: simulation 154, a unit driven off gives up its orders.
 /// 167: simulation 155, shots hit a building where its model is.
-pub const PROTOCOL: u32 = 167;
+/// 168: simulation 156, reclaiming and capturing at TA's pace.
+pub const PROTOCOL: u32 = 168;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

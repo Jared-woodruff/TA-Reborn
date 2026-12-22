@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+- Reclaiming and capturing take TA's times, as Core Prime's guide to TA gives them. A tree, a rock or
+  a wreck takes a sixtieth of a second for each metal and energy in it and half a second besides,
+  whoever reclaims it (a tree of 250 energy: 4.7 seconds). Large wrecks go far faster than before:
+  four times as fast with a Commander, fifteen times with a Construction Kbot. A unit comes apart by
+  its metal, a Commander taking about 28 a second, nearly twice as fast as before, and a builder with
+  five kills twice as fast again. Capturing takes five seconds and more by the unit's cost, up to a
+  minute, whoever does it (a Peewee 5.7 seconds, a Bulldog 9.8): less for a damaged unit, more for one
+  with kills. A campaign's Galactic Gate takes half a minute.
+- A unit you capture, and what it carries, takes the fire order of the unit that captured it.
+
 ### Fixed
 - Seen from a unit's own eyes, the ground in the middle distance is calm: streaks of red, green and
   violet ran across it, plainest on deserts and metal worlds.
