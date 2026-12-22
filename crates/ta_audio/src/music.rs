@@ -786,8 +786,8 @@ impl MusicPlayer {
     }
 
     fn start_on_deck(&mut self, path: String, mood: Mood, from: f64, fade_in: f32, avoid_deck: Option<u8>, score: Option<Arc<Arrangement>>) {
-        // Use a deck that is not playing; a deck still fading is taken over (the mixer releases
-        // the old stream when a new one starts on it).
+        // Use a deck that is not playing; a deck still fading is taken over (the mixer lets its
+        // stream go within 10 ms as a new one starts on it).
         let busy: Vec<u8> = self.fading.iter().map(|&(d, _)| d).chain(avoid_deck).collect();
         let deck = (0..crate::mixer::DECKS as u8).find(|d| !busy.contains(d)).unwrap_or_else(|| {
             let d = avoid_deck.map_or(0, |a| (a + 1) % crate::mixer::DECKS as u8);

@@ -1,7 +1,8 @@
 //! VFS-level inspection commands: format validation, image/map/model/script dumps.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 use rayon::prelude::*;
@@ -18,44 +19,18 @@ pub fn palette(vfs: &Vfs) -> Result<Palette> {
     Ok(Palette::parse(&vfs.read("palettes/palette.pal")?)?)
 }
 
-/// Parses every file of each known binary format and reports failures.
-pub fn validate(vfs: &Vfs) -> Result<()> {
+/// Parses every file of each known binary format and reports failures; fails when one of them is
+/// of `mods` (their folders and archives, as mounted over the game: a few of the original game's
+/// own files never read).
+pub fn validate(vfs: &Vfs, mods: &[PathBuf]) -> Result<()> {
     let all = vfs.list("", None, true);
     let by_ext = |ext: &str| -> Vec<&String> { all.iter().filter(|f| f.ends_with(ext)).collect() };
-
-    fn run<T: Send>(
-        label: &str,
-        files: &[&String],
-        vfs: &Vfs,
-        parse: impl Fn(&[u8]) -> std::result::Result<T, String> + Sync,
-    ) -> Vec<(String, T)> {
-        let results: Vec<(String, std::result::Result<T, String>)> = files
-            .par_iter()
-            .map(|f| {
-                let r = vfs.read(f).map_err(|e| e.to_string()).and_then(|d| parse(&d));
-                (f.to_string(), r)
-            })
-            .collect();
-        let mut ok = Vec::new();
-        let mut failed = 0;
-        for (f, r) in results {
-            match r {
-                Ok(v) => ok.push((f, v)),
-                Err(e) => {
-                    failed += 1;
-                    if failed <= 8 {
-                        println!("    FAIL {f}: {e}");
-                    }
-                }
-            }
-        }
-        println!("{label:<6} {:>5} ok  {:>4} failed", ok.len(), failed);
-        ok
-    }
-
+    let of_a_mod = |file: &str| vfs.origin(file).is_some_and(|from| mods.iter().any(|m| from.path.starts_with(m)));
+    let broken = AtomicUsize::new(0);
+    let run = Run { vfs, of_a_mod: &of_a_mod, broken: &broken };
     // (A frame at a time, as the game reads a weapon's explosion: (entries, frames, whether
     // `Gaf::parse` could decode it whole, as the game does any other GAF).)
-    let gafs = run("gaf", &by_ext(".gaf"), vfs, |d| {
+    let gafs = run.each("gaf", &by_ext(".gaf"), |d| {
         let reader = GafReader::open(d).map_err(|e| e.to_string())?;
         let costs = reader.entries.iter().map(|e| e.frames.iter().map(|f| reader.check(f)).collect::<std::result::Result<Vec<u64>, _>>()).collect::<std::result::Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
         Ok((reader.entries.len(), reader.entries.iter().map(|e| e.frames.len()).sum::<usize>(), reader.whole(&costs)))
@@ -67,7 +42,7 @@ pub fn validate(vfs: &Vfs) -> Result<()> {
         println!("         {} too large to decode whole (read a frame at a time, as explosions): {}", big.len(), big.join(", "));
     }
 
-    let models = run("3do", &by_ext(".3do"), vfs, |d| Model3do::parse(d).map_err(|e| e.to_string()));
+    let models = run.each("3do", &by_ext(".3do"), |d| Model3do::parse(d).map_err(|e| e.to_string()));
     let mut prim_sizes: BTreeMap<usize, usize> = BTreeMap::new();
     for (_, m) in &models {
         for p in &m.pieces {
@@ -78,7 +53,7 @@ pub fn validate(vfs: &Vfs) -> Result<()> {
     }
     println!("         primitive vertex counts: {prim_sizes:?}");
 
-    let scripts = run("cob", &by_ext(".cob"), vfs, |d| CobScript::parse(d).map_err(|e| e.to_string()));
+    let scripts = run.each("cob", &by_ext(".cob"), |d| CobScript::parse(d).map_err(|e| e.to_string()));
     let mut unknown: BTreeMap<u32, usize> = BTreeMap::new();
     for (_, s) in &scripts {
         let mut pc = 0;
@@ -94,19 +69,56 @@ pub fn validate(vfs: &Vfs) -> Result<()> {
     }
     println!("         unknown opcodes: {unknown:x?}");
 
-    let maps = run("tnt", &by_ext(".tnt"), vfs, |d| TntMap::parse(d).map_err(|e| e.to_string()));
-    let largest = maps.iter().max_by_key(|(_, m)| m.width * m.height);
-    if let Some((name, m)) = largest {
-        println!("         largest map: {name} ({}x{} px)", m.width_px(), m.height_px());
+    // (Of a map its size alone is kept, and of a picture nothing: all of them decoded at once
+    // would fill gigabytes.)
+    let maps = run.each("tnt", &by_ext(".tnt"), |d| TntMap::parse(d).map(|m| (m.width_px(), m.height_px())).map_err(|e| e.to_string()));
+    if let Some((name, (w, h))) = maps.iter().max_by_key(|(_, (w, h))| w * h) {
+        println!("         largest map: {name} ({w}x{h} px)");
     }
-    run("pcx", &by_ext(".pcx"), vfs, |d| PcxImage::parse(d).map_err(|e| e.to_string()));
+    run.each("pcx", &by_ext(".pcx"), |d| PcxImage::parse(d).map(|_| ()).map_err(|e| e.to_string()));
 
     let text: Vec<&String> =
         all.iter().filter(|f| [".tdf", ".fbi", ".gui", ".ota"].iter().any(|e| f.ends_with(e))).collect();
-    let docs = run("tdf", &text, vfs, |d| Ok::<_, String>(tdf::parse_bytes(d)));
-    let empty: Vec<&String> = docs.iter().filter(|(_, d)| d.sections.is_empty()).map(|(f, _)| f).collect();
+    let docs = run.each("tdf", &text, |d| Ok::<_, String>(tdf::parse_bytes(d).sections.is_empty()));
+    let empty: Vec<&String> = docs.iter().filter(|(_, empty)| *empty).map(|(f, _)| f).collect();
     println!("         {} text files with no sections: {:?}", empty.len(), &empty[..empty.len().min(10)]);
+    let broken = broken.load(Ordering::Relaxed);
+    anyhow::ensure!(broken == 0, "{broken} of the files the --mod brings do not read");
     Ok(())
+}
+
+/// How [`validate`] reads the files of a kind.
+struct Run<'a> {
+    vfs: &'a Vfs,
+    /// Whether a file is one of the mods' that were given.
+    of_a_mod: &'a (dyn Fn(&str) -> bool + Sync),
+    /// How many of those did not read.
+    broken: &'a AtomicUsize,
+}
+
+impl Run<'_> {
+    /// `files` read by `parse`, what it kept of each that did; those that did not are listed, the
+    /// mods' first, and counted.
+    fn each<T: Send>(&self, label: &str, files: &[&String], parse: impl Fn(&[u8]) -> std::result::Result<T, String> + Sync) -> Vec<(String, T)> {
+        let results: Vec<(String, std::result::Result<T, String>)> = files
+            .par_iter()
+            .map(|f| (f.to_string(), self.vfs.read(f).map_err(|e| e.to_string()).and_then(|d| parse(&d))))
+            .collect();
+        let (mut ok, mut failed) = (Vec::new(), Vec::new());
+        for (f, r) in results {
+            match r {
+                Ok(v) => ok.push((f, v)),
+                Err(e) => failed.push((!(self.of_a_mod)(&f), f, e)),
+            }
+        }
+        failed.sort_by_key(|(inherited, ..)| *inherited);
+        for (_, f, e) in failed.iter().take(8) {
+            println!("    FAIL {f}: {e}");
+        }
+        self.broken.fetch_add(failed.iter().filter(|(inherited, ..)| !inherited).count(), Ordering::Relaxed);
+        println!("{label:<6} {:>5} ok  {:>4} failed", ok.len(), failed.len());
+        ok
+    }
 }
 
 /// Every frame of a GAF to a PNG, a frame at a time (a mod's explosions may be too large to
@@ -540,4 +552,36 @@ pub fn export_model_obj(vfs: &Vfs, path: &str, out: &Path) -> Result<()> {
     std::fs::write(out.join(format!("{name}.mtl")), mtl)?;
     println!("{} pieces, {} textures -> {}", model.pieces.len(), textures.len(), out.join(format!("{name}.obj")).display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file that does not read fails `validate` when a mod given with `--mod` brings it, not when
+    /// it is one of the game's under it (the original's have such).
+    #[test]
+    fn only_a_mods_own_broken_file_fails_validate() {
+        let root = std::env::temp_dir().join(format!("ta_tools_validate_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (folder, file) in [("game", "anims/game.gaf"), ("mod", "units/tank.fbi")] {
+            let file = root.join(folder).join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"no gaf, and no matter in a unit's file").unwrap();
+        }
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&root.join("game"), "base").unwrap();
+        vfs.mount_mod_dir(&root.join("mod"), "mod").unwrap();
+        let mods = [root.join("mod")];
+        validate(&vfs, &[]).unwrap();
+        validate(&vfs, &mods).unwrap();
+        std::fs::create_dir_all(root.join("mod/anims")).unwrap();
+        std::fs::write(root.join("mod/anims/mine.gaf"), b"no gaf either").unwrap();
+        let mut vfs = Vfs::new();
+        vfs.mount_mod_dir(&root.join("game"), "base").unwrap();
+        vfs.mount_mod_dir(&root.join("mod"), "mod").unwrap();
+        validate(&vfs, &[]).unwrap();
+        assert_eq!(validate(&vfs, &mods).unwrap_err().to_string(), "1 of the files the --mod brings do not read");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

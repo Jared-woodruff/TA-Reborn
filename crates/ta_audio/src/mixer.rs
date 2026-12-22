@@ -6,8 +6,9 @@
 //! thread. All buffers are allocated up front.
 //!
 //! Signal flow per block: voices (cubic-interpolated, per-voice gain ramps and fades) are summed
-//! into the effects or voice bus; the two music decks (crossfade gains) into the music bus; the
-//! buses are summed with smoothed bus gains, scaled by the master gain and peak-limited.
+//! into the effects or voice bus; the two music decks (crossfade gains), and for 10 ms what a deck
+//! played when another track was put on it, into the music bus; the buses are summed with smoothed
+//! bus gains, scaled by the master gain and peak-limited.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -60,7 +61,8 @@ pub(crate) enum Command {
     /// Target gain for a bus (smoothed over 10 ms).
     SetBusGain { bus: MixBus, gain: f32 },
     SetMasterGain(f32),
-    /// Starts a music stream on a deck, fading in from silence over `fade_in` frames.
+    /// Starts a music stream on a deck, fading in from silence over `fade_in` frames. What the
+    /// deck still plays is let go over 10 ms, as any other sound that is stopped at once is.
     DeckStart { deck: u8, stream: MusicStream, fade_in: u32, crossfade_from: Option<(u8, u64)> },
     /// Ramps a deck's gain towards `target` over `frames`; with `release` the stream is
     /// released once the ramp completes.
@@ -205,6 +207,9 @@ pub(crate) struct Mixer {
     events: rtrb::Producer<Event>,
     voices: Box<[Option<Voice>]>,
     decks: [Deck; DECKS],
+    /// The streams whose deck was given to another while they could be heard, each with that deck,
+    /// on their way out ([`Mixer::clear_deck`]).
+    leaving: [(u8, Deck); DECKS],
     bus_gain: [GainRamp; BUSES],
     master: GainRamp,
     gain_ramp_frames: u32,
@@ -236,6 +241,7 @@ impl Mixer {
             events,
             voices: (0..slots).map(|_| None).collect(),
             decks: [Deck::new(), Deck::new()],
+            leaving: [(0, Deck::new()), (1, Deck::new())],
             bus_gain: std::array::from_fn(|_| GainRamp::new(1.0)),
             master: GainRamp::new(1.0),
             gain_ramp_frames: (sample_rate / 100).max(1),
@@ -349,9 +355,7 @@ impl Mixer {
                 Command::SetMasterGain(gain) => self.master.set(gain.max(0.0), self.gain_ramp_frames),
                 Command::DeckStart { deck, stream, fade_in, crossfade_from } => {
                     let d = deck as usize % DECKS;
-                    if let Some(old) = self.decks[d].stream.take() {
-                        let _ = self.events.push(Event::DeckEnded { deck, stream: old, natural: false });
-                    }
+                    self.clear_deck(d);
                     let deck_state = &mut self.decks[d];
                     deck_state.stream = Some(stream);
                     deck_state.target = 1.0;
@@ -380,6 +384,26 @@ impl Mixer {
             .get_mut(slot as usize)?
             .as_mut()
             .filter(|v| v.generation == generation && !v.finished)
+    }
+
+    /// Deck `d` made free for another stream. What can be heard of the one on it goes on beside the
+    /// decks for the 10 ms it takes to fade (cut from one sample to the next, it would click),
+    /// then goes back to the game thread as any that ends does; one that was never heard goes back
+    /// now.
+    fn clear_deck(&mut self, d: usize) {
+        let mut old = std::mem::replace(&mut self.decks[d], Deck::new());
+        if old.stream.is_none() { return; }
+        let silent = old.pending_end.is_none() && (old.priming || old.gain == 0.0);
+        let room = if silent { None } else { self.leaving.iter().position(|(_, deck)| deck.stream.is_none()) };
+        if let Some(room) = room {
+            old.target = 0.0;
+            old.step = old.gain / self.gain_ramp_frames as f32;
+            old.release_at_target = true;
+            old.crossfade_from = None;
+            self.leaving[room] = (d as u8, old);
+        } else if let Some(stream) = old.stream.take() {
+            let _ = self.events.push(Event::DeckEnded { deck: d as u8, stream, natural: false });
+        }
     }
 
     fn fade_deck(&mut self, deck: u8, stream_id: u64, target: f32, frames: u32, release: bool) {
@@ -446,9 +470,10 @@ impl Mixer {
         }
 
         let music = &mut self.bus_buffers[MixBus::Music as usize * 2 * MAX_BLOCK..][..len];
-        for (index, deck) in self.decks.iter_mut().enumerate() {
+        let decks = self.decks.iter_mut().enumerate().map(|(index, deck)| (index as u8, deck));
+        for (index, deck) in decks.chain(self.leaving.iter_mut().map(|(index, deck)| (*index, deck))) {
             render_deck(
-                index as u8,
+                index,
                 deck,
                 music,
                 &mut self.deck_scratch[..frames],
@@ -881,6 +906,43 @@ pub(crate) mod tests {
         assert!(out[..960].chunks(2).all(|s| (0.2..=0.40001).contains(&s[0])), "crossfade has no silent gap");
         assert!((out[2046] - 0.4).abs() < 1e-6);
         assert!(matches!(h.events.pop(), Ok(Event::DeckEnded { stream, natural: false, .. }) if stream.id == 1));
+    }
+
+    /// NEXT pressed again while two tracks still cross: the third takes the deck the first is
+    /// fading on, and the first goes as every sound does, over 10 ms: nothing in what is heard
+    /// steps further from one sample to the next than the fades do. Its stream comes back once,
+    /// not as one that played to its end; one that was never heard comes back at once.
+    #[test]
+    fn a_track_whose_deck_is_taken_goes_without_a_click() {
+        for blocking in [false, true] {
+            let mut h = harness(48_000, 1);
+            h.mixer.blocking_music = blocking;
+            let streams: Vec<_> = [(1, 0.4), (2, 0.2), (3, 0.3), (4, 0.3)].into_iter().map(|(id, value)| stream(id, value, 16_000)).collect();
+            let (mut streams, _producers): (Vec<_>, Vec<_>) = streams.into_iter().map(|(stream, producer)| (Some(stream), producer)).unzip();
+            let mut start = |h: &mut Harness, id: usize, deck: u8, fade_in: u32, from: Option<(u8, u64)>| {
+                h.send(Command::DeckStart { deck, stream: streams[id - 1].take().unwrap(), fade_in, crossfade_from: from });
+            };
+            start(&mut h, 1, 0, 0, None);
+            let mut heard = h.render(1024);
+            start(&mut h, 2, 1, 4800, Some((0, 1)));
+            heard.extend(h.render(1600));
+            assert!(heard[heard.len() - 1] > 0.3, "the two crossing");
+            // (The third, and in its place at once a fourth: the third was never heard.)
+            start(&mut h, 3, 0, 4800, Some((1, 2)));
+            start(&mut h, 4, 0, 4800, Some((1, 2)));
+            heard.extend(h.render(256));
+            let mut ended: Vec<(u64, bool)> = Vec::new();
+            let mut drain = |h: &mut Harness| while let Ok(Event::DeckEnded { stream, natural, .. }) = h.events.pop() { ended.push((stream.id, natural)); };
+            drain(&mut h);
+            heard.extend(h.render(1024));
+            drain(&mut h);
+            assert_eq!(ended, [(3, false), (1, false)], "blocking {blocking}");
+            let left: Vec<f32> = heard.chunks(2).map(|f| f[0]).collect();
+            let steepest = left.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            // (What is let go, over 480 frames, and the two that cross, over 4800, together.)
+            assert!(steepest <= 0.4 / 480.0 + (0.2 + 0.3) / 4800.0 + 1e-6, "a step of {steepest}, blocking {blocking}");
+            assert!(h.mixer.leaving.iter().all(|(_, deck)| deck.stream.is_none()));
+        }
     }
 
     #[test]

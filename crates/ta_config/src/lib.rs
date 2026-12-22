@@ -1115,7 +1115,10 @@ impl Graphics {
 
     /// The level the options match, or Custom. A render scale below the level's own still
     /// matches it: the level fitted to a screen of more pixels than its graphics draw
-    /// ([`Graphics::fit_render_scale`]), or lowered for speed alone.
+    /// ([`Graphics::fit_render_scale`]), or lowered for speed alone. So does a lower
+    /// antialiasing: the benchmark recommends a level with no more of it than was tested
+    /// ([`benchmark::Recommendation`]), and a player who lowers it by hand keeps the level's name.
+    /// (The levels differ by their shadows and effects too, so neither takes one for another.)
     pub fn matching_preset(&self) -> Preset {
         Preset::LEVELS
             .into_iter()
@@ -1123,6 +1126,7 @@ impl Graphics {
                 let mut g = self.clone();
                 p.apply(&mut g);
                 g.render_scale = self.render_scale.min(g.render_scale);
+                g.msaa = self.msaa.min(g.msaa);
                 g == *self
             })
             .unwrap_or(Preset::Custom)
@@ -2289,6 +2293,21 @@ mod preset_tests {
         Preset::High.apply(&mut g);
         g.bloom = false;
         assert_eq!(g.matching_preset(), Preset::Custom);
+    }
+
+    /// A level with less antialiasing than its own is that level still, as one drawn at a lower
+    /// render scale is; with more of it, it is the player's own mix.
+    #[test]
+    fn a_level_with_less_antialiasing_keeps_its_name() {
+        for p in Preset::LEVELS {
+            let mut g = Graphics::default();
+            p.apply(&mut g);
+            let own = g.msaa;
+            for msaa in [1, 2, 4, 8] {
+                g.msaa = msaa;
+                assert_eq!(g.matching_preset(), if msaa <= own { p } else { Preset::Custom }, "{p:?} with {msaa}x");
+            }
+        }
     }
 
     /// On integrated graphics a level draws the battlefield at no more pixels than its budget

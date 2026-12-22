@@ -194,7 +194,7 @@ fn main() {
     let config_path = args.config.clone().unwrap_or_else(ta_config::config_path);
     let config_path = std::path::absolute(&config_path).unwrap_or(config_path);
     let log_dir = config_path.parent().map(|d| d.join("logs")).unwrap_or_else(|| PathBuf::from("logs"));
-    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,symphonia=error"));
     if let Ok(file) = std::fs::create_dir_all(&log_dir).and_then(|_| std::fs::File::create(log_dir.join("launcher.log"))) {
         logger.target(env_logger::Target::Pipe(Box::new(Tee(file))));
     }

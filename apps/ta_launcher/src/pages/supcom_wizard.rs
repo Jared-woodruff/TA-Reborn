@@ -566,8 +566,13 @@ impl LauncherApp {
                         Choice::Cannot(t("No skirmish maps were found in this copy of the game.").to_string())
                     };
                 }
+                // (Some made already, by an import that stopped half way: how many of the game's are
+                // left, not as if they were all it has.)
+                let all = found.maps.iter().filter(|e| !e.players_own).count();
                 let detail = if update {
                     tf("The {n} maps an older TA Reborn made, made again", &[("n", &entries.len())])
+                } else if entries.len() < all {
+                    tf("{n} of the game's {all} skirmish maps, those still to be made (your own maps are on the MAPS tab)", &[("n", &entries.len()), ("all", &all)])
                 } else {
                     tf("The game's {n} skirmish maps (your own maps are on the MAPS tab)", &[("n", &entries.len())])
                 };
@@ -2154,7 +2159,7 @@ version = \"2\"
         assert!(app.supcom.open && app.supcom.wizard.shown && app.supcom.wizard.offered.contains(&Tab::Maps), "the maps' part offered again: {:?}", app.supcom.wizard.offered);
         assert!(app.supcom.wizard.is_ticked(Tab::Maps) && !app.supcom.wizard.is_ticked(Tab::Music));
         let texts = settled(&ctx, &mut app, size);
-        assert!(has(&texts, "The game's 4 skirmish maps (your own maps are on the MAPS tab)"), "those left, less the one made: {:?}", self::words(&texts));
+        assert!(has(&texts, "4 of the game's 5 skirmish maps, those still to be made (your own maps are on the MAPS tab)"), "those left, less the one made: {:?}", self::words(&texts));
         assert!(app.supcom.pending.is_empty() && supcom::load_pending_maps(&root).is_empty(), "taken up: forgotten");
         drop(app);
         // The MAPS tab after a start with maps left waiting: those not made, chosen.

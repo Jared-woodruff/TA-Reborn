@@ -1347,7 +1347,7 @@ pub fn resolve_load_order<'a>(enabled: &[String], available: &'a [ModInfo]) -> R
 /// The digest saved games and replays keep of a mod they were made with (`ta_config`'s
 /// `RecordMod`): of the files the game reads from it as installed (a folder's archives at its top,
 /// and its files in TA's folders, or in folders its manifest renames to them, at any depth, but
-/// links and what the system leaves there, `Thumbs.db`, `desktop.ini`, `.DS_Store`; an archive
+/// links and what file managers leave there, [`crate::is_leftover`]; an archive
 /// mod's archive), by path (in lower case, `/` between folders), size and content, of the folders
 /// its manifest renames, and of the original game's archives it replaces, when it replaces any
 /// (its archives of their names, those it says it replaces: [`replaced_claims`]). An update or an
@@ -1432,14 +1432,14 @@ pub fn content_digests(m: &ModInfo) -> std::io::Result<([u8; 16], [u8; 16])> {
 
 /// Whether the game reads a file of a mod's folder (its path there, normalised: `units/tank.fbi`):
 /// an archive at its top, or a file in one of TA's folders or in one its manifest renames to
-/// one of them; never what the system leaves beside them (see [`content_digest`]). TA Reborn's own
+/// one of them; never what file managers leave beside them ([`crate::is_leftover`]). TA Reborn's own
 /// folders ([`crate::package::REBORN_FOLDERS`]: a menu theme's `menus/`, a mod's particle
 /// `effects/`, its translations' `lang/`, its `scenarios/` and mutator presets' `mutators/`) are
 /// left out: they play no part in a battle's outcome beyond what its record carries, and the
 /// records made before a mod had them keep its digest.
 fn read_by_game(relative: &str, renames: &BTreeMap<String, String>) -> bool {
     let name = relative.rsplit('/').next().unwrap_or(relative);
-    if ["thumbs.db", "desktop.ini", ".ds_store"].contains(&name) { return false; }
+    if crate::is_leftover(name) { return false; }
     match relative.split_once('/') {
         None => relative.rsplit_once('.').is_some_and(|(_, extension)| ARCHIVE_EXTENSIONS.contains(&extension)),
         // (A renamed folder may be one in another, `Roster/Army/`: its whole path, to a folder's end.)
@@ -1575,7 +1575,7 @@ fn gives_battle_more_than(m: &ModInfo, besides: &[&str]) -> bool {
 }
 
 /// Whether a folder holds a file the game would read in one of TA's folders, at any depth (not
-/// links, nor what the system leaves there: [`read_by_game`]'s rule).
+/// links, nor what file managers leave there: [`read_by_game`]'s rule).
 fn holds_a_file(dir: &Path, depth: usize) -> std::io::Result<bool> {
     if depth > 64 { return Err(std::io::Error::other("mod content nesting exceeds 64 levels")); }
     for entry in std::fs::read_dir(dir)? {
@@ -1584,9 +1584,8 @@ fn holds_a_file(dir: &Path, depth: usize) -> std::io::Result<bool> {
         if crate::is_link(&meta) { continue; }
         if meta.is_dir() {
             if holds_a_file(&path, depth + 1)? { return Ok(true); }
-        } else if meta.is_file() {
-            let name = crate::normalize(&path.file_name().unwrap_or_default().to_string_lossy());
-            if !["thumbs.db", "desktop.ini", ".ds_store"].contains(&name.as_str()) { return Ok(true); }
+        } else if meta.is_file() && !crate::is_leftover(&path.file_name().unwrap_or_default().to_string_lossy()) {
+            return Ok(true);
         }
     }
     Ok(false)

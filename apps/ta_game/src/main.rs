@@ -531,7 +531,7 @@ fn main() {
     // (The logs of the settings the game plays with: the launcher's folder, `TA_PROFILE_ROOT`,
     // where it looks for the crash report, else the usual one.)
     let log_dir = ta_config::running::profile_root().join("logs");
-    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn"));
+    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn,symphonia=error"));
     // The launcher captures our output into logs\game.log itself; started any other way,
     // we write it.
     if std::env::var_os("TA_LOG_REDIRECTED").is_none() {

@@ -96,10 +96,16 @@ impl Hardware {
         level
     }
 
-    /// A line for the launcher: "NVIDIA GeForce RTX 3050 (8 GB) · 8 threads · 32 GB" ("Steam
+    /// A line for the log: "NVIDIA GeForce RTX 3050 (8 GB) · 8 threads · 32 GB" ("Steam
     /// Deck · 8 threads · 15 GB" on one).
     pub fn summary(&self) -> String {
-        let gb = |mb: u64| format!("{:.0} GB", mb as f64 / 1024.0);
+        self.summary_in(|threads| format!("{threads} threads"), |gb| format!("{gb} GB"))
+    }
+
+    /// [`Self::summary`] for the player, its counts said by the caller in the menus' language:
+    /// the processor's threads, and gigabytes of memory.
+    pub fn summary_in(&self, threads: impl Fn(usize) -> String, gigabytes: impl Fn(&str) -> String) -> String {
+        let gb = |mb: u64| gigabytes(&format!("{:.0}", mb as f64 / 1024.0));
         let mut parts = Vec::new();
         if let Some(handheld) = self.handheld {
             parts.push(handheld.name().to_string());
@@ -108,7 +114,7 @@ impl Hardware {
             parts.push(if self.vram_mb >= 1024 { format!("{} ({})", self.gpu, gb(self.vram_mb)) } else { self.gpu.clone() });
         }
         if self.threads > 0 {
-            parts.push(format!("{} threads", self.threads));
+            parts.push(threads(self.threads));
         }
         if self.ram_mb > 0 {
             parts.push(gb(self.ram_mb));
@@ -346,8 +352,8 @@ pub fn gamescope_with(env: impl Fn(&str) -> Option<String>) -> bool {
 }
 
 /// The language of the computer's own interface, as a tag ("de-DE", "zh-CN", "pt-BR"): the
-/// first start shows the game in it when there is a translation. Windows' display
-/// language; elsewhere the locale's variables.
+/// first start shows the game in it when there is a translation. Windows' display language; the
+/// first of the languages macOS is set to; elsewhere the locale's variables.
 pub fn system_language() -> Option<String> {
     #[cfg(windows)]
     {
@@ -361,6 +367,12 @@ pub fn system_language() -> Option<String> {
     }
     #[cfg(not(windows))]
     {
+        // (A program opened from the Finder or the Dock is given none of the variables: macOS is
+        // asked, and answers the same for one started in a terminal.)
+        #[cfg(target_os = "macos")]
+        if let Some(first) = objc2_foundation::NSLocale::preferredLanguages().firstObject() {
+            return Some(first.to_string());
+        }
         ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty() && s != "C" && s != "POSIX"))
     }
 }
@@ -702,6 +714,9 @@ mod tests {
         assert!(room(1.25, limits::GAME_POINTS) && room(1.25, limits::LAUNCHER_POINTS));
         assert!(!room(1.30, limits::GAME_POINTS));
         assert!(hw.summary().starts_with("Steam Deck · 8 threads"), "{}", hw.summary());
+        // (The launcher's words for it: its counts said in the menus' language.)
+        let said = hw.summary_in(|n| format!("потоков: {n}"), |gb| format!("{gb} ГБ"));
+        assert!(said.starts_with("Steam Deck · потоков: 8") && !said.contains("threads") && !said.contains("GB"), "{said}");
         // The game, on the Deck's graphics (Vulkan's name for them): Medium, at 100% of its pixels.
         let radv = "AMD Custom GPU 0405 (RADV VANGOGH)";
         let level = Preset::for_gpu(GpuKind::Integrated, radv);

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::SystemTime;
 
+use crate::hero::{Backdrop, Picture};
+
 /// A saved game or a replay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
@@ -43,11 +45,9 @@ pub struct Battles {
     pub saves_dir: PathBuf,
     pub replays_dir: PathBuf,
     pub pictures_dir: PathBuf,
-    picture: Option<Receiver<Option<(PathBuf, egui::ColorImage)>>>,
-    /// The newest picture, and its texture.
-    pub backdrop: Option<(PathBuf, egui::TextureHandle)>,
-    /// How bright that picture is where the banner's words go over it ([`light`]).
-    pub backdrop_light: f32,
+    picture: Option<Receiver<Option<(PathBuf, Picture)>>>,
+    /// The newest picture, as the banner draws it.
+    pub backdrop: Option<(PathBuf, Backdrop)>,
     /// The folders being looked at again ([`Battles::refresh`]).
     refreshing: Option<Receiver<Refreshed>>,
     /// The skirmish last set up, to play again (REMATCH).
@@ -86,7 +86,7 @@ pub struct NextMission {
 struct Refreshed {
     saves: (Option<Record>, Vec<Record>),
     replays: (Option<Record>, Vec<Record>),
-    picture: Option<Option<(PathBuf, egui::ColorImage)>>,
+    picture: Option<Option<(PathBuf, Picture)>>,
     rematch: Option<Rematch>,
 }
 
@@ -106,7 +106,7 @@ impl Battles {
         let picture = (!pictures_newest_first.is_empty()).then(|| {
             let (tx, rx) = channel();
             let _ = std::thread::Builder::new().name("launcher picture".into()).spawn(move || {
-                let picture = pictures_newest_first.into_iter().find_map(|path| load_picture(&path).map(|image| (path, image)));
+                let picture = pictures_newest_first.into_iter().find_map(|path| load_picture(&path).map(|picture| (path, picture)));
                 let _ = tx.send(picture);
             });
             rx
@@ -123,7 +123,6 @@ impl Battles {
             pictures_dir: pictures,
             picture,
             backdrop: None,
-            backdrop_light: 0.0,
             refreshing: None,
             rematch: read_rematch(settings_dir),
             next_mission: None,
@@ -167,8 +166,8 @@ impl Battles {
         match rx.try_recv() {
             Ok(picture) => {
                 self.picture = None;
-                if let Some((path, image)) = picture {
-                    self.show_picture(ctx, path, image);
+                if let Some((path, picture)) = picture {
+                    self.show_picture(ctx, path, picture);
                 }
                 true
             }
@@ -185,10 +184,9 @@ impl Battles {
         }
     }
 
-    /// `image` (the picture at `path`) behind the banner from now on, and how bright it is.
-    fn show_picture(&mut self, ctx: &egui::Context, path: PathBuf, image: egui::ColorImage) {
-        self.backdrop_light = light(&image);
-        self.backdrop = Some((path, ctx.load_texture("launcher-backdrop", image, egui::TextureOptions::LINEAR)));
+    /// `picture` (the one at `path`) behind the banner from now on.
+    fn show_picture(&mut self, ctx: &egui::Context, path: PathBuf, picture: Picture) {
+        self.backdrop = Some((path, picture.load(ctx, "launcher-backdrop")));
     }
 
     /// What [`Battles::refresh`] found, taken in once it is there; true when it was.
@@ -201,7 +199,7 @@ impl Battles {
                 (self.replay, self.older_replays) = found.replays;
                 self.rematch = found.rematch;
                 match found.picture {
-                    Some(Some((path, image))) => self.show_picture(ctx, path, image),
+                    Some(Some((path, picture))) => self.show_picture(ctx, path, picture),
                     Some(None) => self.backdrop = None,
                     None => {}
                 }
@@ -310,13 +308,13 @@ fn last_campaign(history: &[ta_config::profiles::MatchRecord]) -> Option<String>
 
 /// Of the pictures `newest_first`, the newest that reads, unless it is the one `shown` (`None`:
 /// it stays); `Some(None)` when none reads, the one shown gone too.
-fn newest_picture(newest_first: Vec<PathBuf>, shown: Option<&Path>) -> Option<Option<(PathBuf, egui::ColorImage)>> {
+fn newest_picture(newest_first: Vec<PathBuf>, shown: Option<&Path>) -> Option<Option<(PathBuf, Picture)>> {
     for path in newest_first {
         if Some(path.as_path()) == shown {
             return None;
         }
-        if let Some(image) = load_picture(&path) {
-            return Some(Some((path, image)));
+        if let Some(picture) = load_picture(&path) {
+            return Some(Some((path, picture)));
         }
     }
     Some(None)
@@ -460,7 +458,7 @@ pub fn asks(check: &ta_config::records::mods::ModCheck) -> bool {
     !check.matches()
 }
 
-fn load_picture(path: &Path) -> Option<egui::ColorImage> {
+fn load_picture(path: &Path) -> Option<Picture> {
     // Thumbnails come from user-writable folders. Bound source dimensions and decoded
     // memory before allocating; resizing after an unrestricted decode is too late.
     if std::fs::metadata(path).ok()?.len() > 128 * 1024 * 1024 { return None; }
@@ -473,27 +471,7 @@ fn load_picture(path: &Path) -> Option<egui::ColorImage> {
     let image = reader.decode().map_err(|e| log::info!("{}: {e}", path.display())).ok()?;
     let image = if image.width().max(image.height()) > PICTURE_SIDE { image.thumbnail(PICTURE_SIDE, PICTURE_SIDE) } else { image };
     let rgba = image.to_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
-}
-
-/// How bright a picture is where the Play banner's words go over it (its left three fifths,
-/// across the middle half of its height: the banner shows a wide band of it), from 0 (black) to 1
-/// (white): the mean of its lightness there, a texel in every few looked at.
-pub fn light(image: &egui::ColorImage) -> f32 {
-    let [w, h] = image.size;
-    if w == 0 || h == 0 {
-        return 0.0;
-    }
-    let step = (w.max(h) / 400).max(1);
-    let (mut sum, mut count) = (0.0f64, 0u32);
-    for y in (h / 4..(h * 3 / 4).max(h / 4 + 1)).step_by(step) {
-        for x in (0..(w * 3 / 5).max(1)).step_by(step) {
-            let c = image.pixels[y * w + x];
-            sum += 0.2126 * c.r() as f64 + 0.7152 * c.g() as f64 + 0.0722 * c.b() as f64;
-            count += 1;
-        }
-    }
-    (sum / count.max(1) as f64 / 255.0) as f32
+    Some(Picture::new(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()), crate::hero::photo_light))
 }
 
 /// How long ago, in words ("just now", "5 min ago", "3 h ago", "2 days ago"), translated.
@@ -518,23 +496,6 @@ pub fn length(secs: u64) -> String {
 mod tests {
     use super::*;
 
-    /// A picture's brightness is read where the banner's words go: its left three fifths, the
-    /// middle of its height.
-    #[test]
-    fn a_pictures_light_is_read_where_the_words_go() {
-        let filled = |w: usize, h: usize, colour: &dyn Fn(usize, usize) -> egui::Color32| {
-            egui::ColorImage::new([w, h], (0..w * h).map(|i| colour(i % w, i / w)).collect())
-        };
-        assert!(light(&filled(64, 36, &|_, _| egui::Color32::BLACK)) < 0.001);
-        assert!(light(&filled(64, 36, &|_, _| egui::Color32::WHITE)) > 0.999);
-        let grey = light(&filled(64, 36, &|_, _| egui::Color32::from_gray(128)));
-        assert!((grey - 128.0 / 255.0).abs() < 0.01, "{grey}");
-        // (Bright only where the Play button stands, or along the top and the foot: dark.)
-        assert!(light(&filled(2000, 1000, &|x, _| if x >= 1250 { egui::Color32::WHITE } else { egui::Color32::BLACK })) < 0.001);
-        assert!(light(&filled(400, 200, &|_, y| if !(50..150).contains(&y) { egui::Color32::WHITE } else { egui::Color32::BLACK })) < 0.001);
-        assert_eq!(light(&egui::ColorImage::new([0, 0], Vec::new())), 0.0);
-    }
-
     #[test]
     fn pending_photo_load_repaints_without_animation_and_stops_after_completion() {
         let ctx = egui::Context::default();
@@ -548,7 +509,7 @@ mod tests {
         };
         for _ in 0..4 { frame(&mut battles); }
         assert!(frame(&mut battles) <= std::time::Duration::from_millis(250), "a decode finishing after idle must still become visible");
-        send.send(Some((PathBuf::from("photo.png"), egui::ColorImage::filled([1, 1], egui::Color32::BLUE)))).unwrap();
+        send.send(Some((PathBuf::from("photo.png"), Picture::new(egui::ColorImage::filled([1, 1], egui::Color32::BLUE), crate::hero::photo_light)))).unwrap();
         frame(&mut battles);
         assert!(!battles.loading());
         assert!(battles.backdrop.is_some());
@@ -790,9 +751,10 @@ mod tests {
             battles.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let (path, texture) = battles.backdrop.expect("loaded");
+        let (path, picture) = battles.backdrop.expect("loaded");
         assert_eq!(path, pictures.join("Coast To Coast 001.png"));
-        assert_eq!(texture.size(), [1920, 960]);
+        assert_eq!(picture.sharp.size(), [1920, 960]);
+        assert_eq!(picture.light, egui::Color32::WHITE, "a dark picture as it was taken");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -882,9 +844,9 @@ mod tests {
             battles.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let (path, texture) = battles.backdrop.expect("previous valid photo remains available");
+        let (path, picture) = battles.backdrop.expect("previous valid photo remains available");
         assert_eq!(path, valid);
-        assert_eq!(texture.size(), [8, 4]);
+        assert_eq!(picture.sharp.size(), [8, 4]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

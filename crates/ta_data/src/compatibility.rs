@@ -56,6 +56,38 @@ mod tests {
         assert_eq!(battle, original.for_match("battle", Some("mission.ota")));
     }
 
+    /// What a file manager leaves in a mod's folder that was opened to look at (Finder's
+    /// `.DS_Store`, Explorer's `Thumbs.db` and `desktop.ini`) is nothing the game knows of: its
+    /// player still plays with the others who have the mod, a computer player is told of the same
+    /// files, and the battles saved before open as they did. (Any other file there does count.)
+    #[test]
+    fn what_file_managers_leave_in_a_mods_folder_is_no_part_of_it() {
+        let root = std::env::temp_dir().join(format!("ta_match_leftovers_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"contents").unwrap();
+        };
+        let load = || {
+            let mut vfs = Vfs::new();
+            vfs.mount_mod_dir(&root, "test").unwrap();
+            let digests = Compatibility::load(&vfs);
+            (vfs.list("", None, true), [digests.global(), digests.network(), digests.for_match("battle", None)], digests.map_digests())
+        };
+        for path in ["units/armcom.fbi", "ai/default.txt", "maps/battle.tnt", "maps/battle.ota"] {
+            write(path);
+        }
+        let as_made = load();
+        for path in ["units/.DS_Store", "units/desktop.ini", "maps/Thumbs.db", "ai/.DS_Store", "scripts/.DS_Store", "units/more/THUMBS.DB", ".DS_Store"] {
+            write(path);
+        }
+        assert_eq!(load(), as_made);
+        write("units/desktop.txt");
+        assert_ne!(load().1, as_made.1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A mod that counts only where a battle seats one of its computer players, left out, leaves
     /// every digest as it is without the mod: what peers and records compare, and the layers that
     /// give the game data.

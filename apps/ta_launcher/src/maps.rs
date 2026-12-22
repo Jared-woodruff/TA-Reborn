@@ -208,7 +208,8 @@ pub struct Library {
     pub details: Pictures,
     /// On a narrow page, the selected map's details are open in place of the library.
     pub details_open: bool,
-    /// QUICK BATTLE's ▾ to open as the details are next drawn (a capture's `--show quick-battle`).
+    /// QUICK BATTLE's ▾ to open as the details are next drawn, once the map asked for with it is
+    /// chosen (the Play page's map of the day; a capture's `--show quick-battle`).
     pub open_quick_battle: bool,
     /// The map whose card had the keys last frame: the selection follows the keys as they move.
     pub focused: Option<String>,
@@ -233,7 +234,7 @@ pub struct Library {
 }
 
 /// A map the library is to choose once it has it: the first of an import (its pack and its
-/// stem), or one named (a capture's `--show map:<name>`).
+/// stem), or one named (the Play page's map of the day, a capture's `--show map:<name>`).
 #[derive(Clone, Debug, PartialEq)]
 enum Wanted {
     Imported { layer: String, stem: String },
@@ -632,18 +633,34 @@ impl Library {
     /// The map named `name` (its file's name or its title), to choose once the library has it.
     pub fn want(&mut self, name: &str) { self.wanted = Some(Wanted::Named(name.trim().to_string())); }
 
-    /// Chooses the map waited for (the first of an import, one named), once the maps have been
-    /// looked through again, bringing it into view.
+    /// [`Library::want`], with QUICK BATTLE's options open on it (its details in place of the
+    /// library, on a narrow page).
+    pub fn want_battle(&mut self, name: &str) {
+        self.want(name);
+        self.details_open = true;
+        self.open_quick_battle = true;
+    }
+
+    /// Whether QUICK BATTLE's options are to open on the map now chosen: told once, and not while
+    /// the map asked for is still to be.
+    pub fn take_quick_battle(&mut self) -> bool { self.wanted.is_none() && std::mem::take(&mut self.open_quick_battle) }
+
+    /// Chooses the map waited for (the first of an import, one named: the copy the game plays,
+    /// where a mod's or a pack's has the same name), once the maps have been looked through
+    /// again, bringing it into view.
     pub fn choose_wanted(&mut self, preferences: &ta_config::maps::Maps) {
-        if self.wanted.is_none() || self.loaded_for.is_none() || self.needs_scan || self.busy() { return; }
-        let found = self.catalogue.entries.iter().find(|entry| match self.wanted.as_ref() {
-            Some(Wanted::Imported { layer, stem }) => entry.layer == *layer && entry.stem.eq_ignore_ascii_case(stem),
-            Some(Wanted::Named(name)) => entry.stem.eq_ignore_ascii_case(name) || entry.title.eq_ignore_ascii_case(name) || entry.key == *name,
-            None => false,
-        }).map(|entry| entry.key.clone());
-        self.wanted = None;
-        if let Some(key) = found {
-            self.choose(key, preferences);
+        if self.loaded_for.is_none() || self.needs_scan || self.busy() { return; }
+        let Some(wanted) = self.wanted.take() else { return };
+        let is_it = |entry: &&Entry| match &wanted {
+            Wanted::Imported { layer, stem } => entry.layer == *layer && entry.stem.eq_ignore_ascii_case(stem),
+            Wanted::Named(name) => entry.stem.eq_ignore_ascii_case(name) || entry.title.eq_ignore_ascii_case(name) || entry.key == *name,
+        };
+        let entries = &self.catalogue.entries;
+        let found = entries.iter().filter(is_it).find(|entry| entry.active && !entry.shadowed).or_else(|| entries.iter().find(is_it));
+        match found.map(|entry| entry.key.clone()) {
+            Some(key) => self.choose(key, preferences),
+            // (Not there: no battle is offered on another in its place.)
+            None => self.open_quick_battle = false,
         }
     }
 

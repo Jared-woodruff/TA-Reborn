@@ -89,9 +89,11 @@ for every mod, since the game cannot start without them.
 
 - **Data checks passed:** the completed checks found nothing that counts against the mod.
   Gameplay, multiplayer, balance and visual quality still need testing.
-- **Issues found:** warnings count against it: things the game works round, or that show.
-- **Errors found:** content the game cannot use, in the mod or caused by it. A card of a mod
-  with errors carries a red lamp, and a check that finds errors in a mod that is on says so.
+- **Issues found:** warnings count against it: things the game works round, or that show (a
+  weapon that is missing from a unit with another).
+- **Errors found:** content the game cannot use, in the mod or caused by it (a unit without its
+  model, one that fights left without a weapon). A card of a mod with errors carries a red lamp,
+  and a check that finds errors in a mod that is on says so.
 - **Nothing to check:** the mod holds nothing the data checks read (music without a soundtrack
   list, documents, pictures; WAV tracks in `music/` are checked as the WAVs they are), or is its `mod.toml` alone,
   one that themes the interface, presents the mod or blanks archives (`validation.manifest_only`;
@@ -211,7 +213,9 @@ original game's).
   maps converted from Supreme Commander carry them; docs/SUPCOM_MAPS.md). A file naming the same missing thing several times is told it once, with all that
   name it, and a model's missing textures are one finding. A unit's faction missing from the
   side data, and a menu list whose builder is missing, are notes: the game never acts on a
-  unit's side, and skips such a list.
+  unit's side, and skips such a list. A weapon that is missing is an error where it leaves a
+  unit that fights, or a commander, with none at all; the game plays a unit with another weapon,
+  or one that builds, without it: a warning.
 - **Duplicates:** a name defined twice in one content (the game keeps the later, in path
   order); a mod's definition the original game's comes after, so it is never used. Maps' own
   features are the exception: each map carries those it names, so many define one alike (the

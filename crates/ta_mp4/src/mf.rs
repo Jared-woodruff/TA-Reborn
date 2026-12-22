@@ -51,8 +51,10 @@ pub(crate) fn run(path: &Path, pictures: Pictures, sound: Option<Sound>, from: m
 }
 
 fn write(path: &Path, pictures: Pictures, sound: Option<Sound>, from: &mpsc::Receiver<Packet>, ready: &mpsc::Sender<Result<(), Mp4Error>>) -> Result<(), Mp4Error> {
-    // The graphics card's encoder where Windows has one, else its own.
-    let opened = Writer::open(path, pictures, sound, true).or_else(|e| {
+    // The graphics card's encoder where Windows has one, else its own. (`TA_MP4_SOFTWARE=1`: its
+    // own whatever the card has, to try what a computer without one does.)
+    let hardware = std::env::var_os("TA_MP4_SOFTWARE").is_none();
+    let opened = Writer::open(path, pictures, sound, hardware).or_else(|e| {
         log::info!("film: no hardware encoder for {} x {} ({e}); using Windows' own", pictures.width, pictures.height);
         let _ = std::fs::remove_file(path);
         Writer::open(path, pictures, sound, false)
@@ -114,10 +116,11 @@ impl Writer {
         // it; every pointer passed lives through the call.
         unsafe {
             let mut attributes: Option<IMFAttributes> = None;
-            MFCreateAttributes(&mut attributes, 3).map_err(at("preparing the writer"))?;
+            MFCreateAttributes(&mut attributes, 2).map_err(at("preparing the writer"))?;
             let attributes = attributes.ok_or(Mp4Error::Stopped("no attributes".into()))?;
+            // (Its throttling left on, as it is by default: `WriteSample` holds this thread while the
+            // encoder is behind, the film's brake: see `Mp4Writer`.)
             attributes.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware as u32).map_err(at("preparing the writer"))?;
-            attributes.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1).map_err(at("preparing the writer"))?;
             attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4).map_err(at("preparing the writer"))?;
             let sink = MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None::<&IMFByteStream>, &attributes).map_err(at("creating the film's file"))?;
 

@@ -4865,10 +4865,13 @@ where the units go (`hud/domain.rs`, below).
   is opened again without hardware transforms when the first will not take the pictures).
   H.264 High at the film's size, rate and bits; NV12 in, converted from RGBA on that thread
   (BT.709, studio range, a band of rows a core; `rgba_to_nv12`), the stream tagged BT.709;
-  AAC-LC 48 kHz stereo at 192 kbit/s from 16-bit PCM. Pictures queue three deep; each
+  AAC-LC 48 kHz stereo at 192 kbit/s from 16-bit PCM. Pictures queue three deep, and the sink
+  writer holds the thread while the encoder is behind (its throttling, left on), so a game that
+  draws faster than the film is encoded waits instead of filling the memory; each
   sample's time is counted in whole pictures and sound frames, so the sound never drifts
   from the pictures. `cargo run --release -p ta_mp4 --example film -- out.mp4 1920 1080 60 5`
-  writes colour bars and a tone to try a size. `Mp4Writer::create_fast_start` (clips) moves the
+  writes colour bars and a tone to try a size (`TA_MP4_SOFTWARE=1`, here and in the game: with
+  Windows' own encoder whatever the card has). `Mp4Writer::create_fast_start` (clips) moves the
   finished file's index (`moov`) before its pictures (`faststart.rs`), so it plays as it downloads.
 
 ## Campaigns
@@ -5452,7 +5455,8 @@ deployment on PLAY (`paint_launch`, 1.8 s, while the game starts).
   to the Maps page's import, anything else is installed as a mod. An update the launcher installs
   keeps the version it replaced (`ta_vfs::package::install_keeping_previous`, `.<id>.previous`,
   hidden from discovery) until the mod's next update or its removal, for ROLL BACK
-  (`package::roll_back`); `package::recover` lets go of one whose mod is no longer installed.
+  (`package::roll_back`; the version left goes to the Recycle Bin, named as a mod's folder);
+  `package::recover` lets go of one whose mod is no longer installed.
 * **Context menus** (`library/menu.rs`): a right-click on a card or a list's row of the Mods,
   Maps or Skins library (or the load order's rows) chooses it and opens a plate of what the
   page offers for it, built afresh each frame from what it is now: a vector mark, the action

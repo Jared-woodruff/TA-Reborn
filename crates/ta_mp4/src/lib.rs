@@ -60,6 +60,12 @@ enum Packet {
 }
 
 /// An MP4 film being written (see the module documentation).
+///
+/// The brake on whoever draws faster than the film is encoded (Windows' own encoder, a 4K film) is
+/// here: Media Foundation's sink writer keeps the writer's thread waiting while the encoder is
+/// behind, [`QUEUE`] pictures wait for that thread, and then [`Mp4Writer::picture`] waits. So the
+/// pictures in memory stay as many however long the film. The sink writer also keeps the pictures
+/// and the sound level with each other: hand each picture's sound over with it.
 pub struct Mp4Writer {
     /// The film's name, and its private file until it is whole.
     path: std::path::PathBuf,

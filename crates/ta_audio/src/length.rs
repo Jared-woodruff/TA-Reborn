@@ -228,13 +228,16 @@ fn mp4(b: &[u8]) -> Option<f64> {
                 0 => (8, end - at),
                 s => (8, s),
             };
-            if size < head || at + size > end {
+            // (A damaged file's box may say any size, up to 64 bits of it: one that ends past the
+            // file, or past every number, ends the walk.)
+            let next = at.checked_add(size).filter(|&next| next <= end)?;
+            if size < head {
                 return None;
             }
             if &b[at + 4..at + 8] == want {
-                return Some((at + head, at + size));
+                return Some((at + head, next));
             }
-            at += size;
+            at = next;
         }
         None
     }
@@ -300,6 +303,28 @@ mod tests {
         let source = LargeWav { length: bytes as u64 + header.len() as u64, header, at: 0, read: read.clone() };
         assert_eq!(source_seconds(Box::new(source), "wav"), Some(3600.0));
         assert!(read.load(Ordering::Relaxed) < 256 * 1024, "duration lookup read the payload");
+    }
+
+    /// An M4A's movie header is found past a box whose size is given in 64 bits; and where such a
+    /// size, added to the box's place, comes out at the file's start again (2^64 - 24 bytes, after
+    /// a 24-byte `ftyp`), the walk ends there and does not go round for ever.
+    #[test]
+    fn a_box_as_large_as_a_number_can_say_ends_the_walk() {
+        let m4a = |free: u64| {
+            let mut m4a = [&24u32.to_be_bytes()[..], b"ftypM4A \0\0\0\0M4A isom"].concat();
+            assert_eq!(m4a.len(), 24);
+            m4a.extend([&1u32.to_be_bytes()[..], b"free", &free.to_be_bytes(), &[0; 8]].concat());
+            m4a.extend([&36u32.to_be_bytes()[..], b"moov", &28u32.to_be_bytes(), b"mvhd", &[0; 12], &600u32.to_be_bytes(), &54_000u32.to_be_bytes()].concat());
+            m4a
+        };
+        assert_eq!(seconds(&m4a(24)), Some(90.0));
+        for size in [u64::MAX - 23, u64::MAX, u64::MAX - 47, 25, 1 << 40] {
+            // (Asked on a thread of its own: a walk that went round would never answer.)
+            let (tell, told) = std::sync::mpsc::channel();
+            let file = m4a(size);
+            std::thread::spawn(move || tell.send(seconds(&file)));
+            assert_eq!(told.recv_timeout(std::time::Duration::from_secs(20)), Ok(None), "{size}");
+        }
     }
 
     /// `n` MPEG-1 layer III frames at 128 kbit/s, 44.1 kHz (417 bytes each, unpadded).

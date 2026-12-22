@@ -13,6 +13,7 @@ use ta_ui::tooltip::TooltipExt as _;
 use super::{Action, LauncherApp, Page};
 use crate::battles::Battles;
 use crate::getmods::Stage;
+use crate::pages::version_shown;
 use crate::update::Step;
 
 /// What a downloaded update waits for before Setup runs ([`LauncherApp::update_waits_for`]).
@@ -512,6 +513,7 @@ impl LauncherApp {
         let needing: Vec<String> = needing.into_iter().filter(|other| !going.contains(other)).collect();
         // (A catalogue mod downloaded by hand has no GET button to install it again.)
         let catalogued = crate::catalogue::get(&id).is_some_and(|entry| entry.file.is_some_and(|file| file.can_download()));
+        let before = self.mods.previous.get(&id).map(|version| version_shown(version));
         let title = tf("REMOVE {name}?", &[("name", &name.to_uppercase())]);
         let mut remove = false;
         let response = ta_ui::panel::modal(ctx, "launcher_uninstall", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(RED), true, |ui| {
@@ -522,6 +524,10 @@ impl LauncherApp {
                 t("It goes to the Recycle Bin and out of the load order: put it back from there if you change your mind.")
             };
             ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
+            // (The version its last update replaced, kept to roll back to, goes there too.)
+            if let Some(before) = &before {
+                ui.add(egui::Label::new(RichText::new(tf("The version kept from before its last update ({version}) goes with it.", &[("version", before)])).color(TEXT)).wrap());
+            }
             // (The mods that need it: those on go off with it; the others cannot come on without it.)
             if !going.is_empty() {
                 ui.add(egui::Label::new(RichText::new(tf("What needs it goes off with it: {mods}.", &[("mods", &crate::pages::listed(&going))])).color(AMBER)).wrap());
@@ -549,21 +555,21 @@ impl LauncherApp {
     }
 
     /// The question before a mod goes back to the version its last update replaced: the version
-    /// installed now goes (an update brings it again).
+    /// installed now goes to the Recycle Bin (no update brings it again where the player installed
+    /// it from a file of their own).
     pub(super) fn roll_back_dialog(&mut self, ctx: &egui::Context) {
         let Some(id) = self.confirm_roll_back.clone() else { return };
         let (Some(entry), Some(before)) = (self.mods.get(&id), self.mods.previous.get(&id)) else {
             self.confirm_roll_back = None;
             return;
         };
-        let shown = |version: &str| if version.trim().is_empty() || version == "unverified" { t("Unknown").to_string() } else { version.to_string() };
-        let (name, now, before) = (crate::supcom::mod_name(&entry.info.manifest).to_string(), shown(&entry.info.manifest.version), shown(before));
+        let (name, now, before) = (crate::supcom::mod_name(&entry.info.manifest).to_string(), version_shown(&entry.info.manifest.version), version_shown(before));
         let title = tf("ROLL BACK {name}?", &[("name", &name.to_uppercase())]);
         let (mut go, mut keep) = (false, false);
         let blocked = self.removal_blocked_for(&id);
         let response = ta_ui::panel::modal(ctx, "launcher_roll_back", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            let text = tf("{name} goes back to the version its last update replaced ({before}). The version installed now ({now}) is deleted: an update brings it again.", &[("name", &name), ("before", &before), ("now", &now)]);
+            let text = tf("{name} goes back to the version its last update replaced ({before}). The version installed now ({now}) goes to the Recycle Bin.", &[("name", &name), ("before", &before), ("now", &now)]);
             ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -593,8 +599,7 @@ impl LauncherApp {
             self.installer.start(source);
             return;
         };
-        let (name, version, path) = (entry.info.manifest.name.clone(), entry.info.manifest.version.clone(), entry.info.path.clone());
-        let version = if version.trim().is_empty() || version == "unverified" { t("Unknown").to_string() } else { version };
+        let (name, version, path) = (entry.info.manifest.name.clone(), version_shown(&entry.info.manifest.version), entry.info.path.clone());
         let file = match &source {
             crate::getmods::Source::Package { path, .. } | crate::getmods::Source::Classic { path, .. } => path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()),
             _ => String::new(),
@@ -603,7 +608,14 @@ impl LauncherApp {
         let mut replace = false;
         let response = ta_ui::panel::modal(ctx, "launcher_replace", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            let text = tf("{file} would take the place of the {name} installed now (version {version}): its files would be removed.", &[("file", &file), ("name", &name), ("version", &version)]);
+            // (A package is installed as an update is, the version it replaces set aside; an archive
+            // of TA's takes the other's place.)
+            let args: [(&str, &dyn std::fmt::Display); 3] = [("file", &file), ("name", &name), ("version", &version)];
+            let text = if matches!(source, crate::getmods::Source::Package { .. }) {
+                tf("{file} would take the place of the {name} installed now (version {version}), which is kept to roll back to.", &args)
+            } else {
+                tf("{file} would take the place of the {name} installed now (version {version}): its files would be removed.", &args)
+            };
             ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
             ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
             ui.add_space(6.0);
@@ -632,8 +644,7 @@ impl LauncherApp {
     /// where it is installed (on or off as it is), else as its install; or, where the file only
     /// looked like one of the mod's, as a mod of its own.
     fn release_dialog(&mut self, ctx: &egui::Context, entry: &'static crate::catalogue::Entry, path: PathBuf) {
-        let installed = self.mods.get(entry.id).map(|m| m.info.manifest.version.clone())
-            .map(|version| if version.trim().is_empty() || version == "unverified" { t("Unknown").to_string() } else { version });
+        let installed = self.mods.get(entry.id).map(|m| version_shown(&m.info.manifest.version));
         let file = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let name = entry.name;
         let title = if installed.is_some() { tf("UPDATE {name}?", &[("name", &name.to_uppercase())]) } else { tf("INSTALL {name}?", &[("name", &name.to_uppercase())]) };

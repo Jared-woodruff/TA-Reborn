@@ -175,6 +175,8 @@ enum Cmd {
         out: Option<PathBuf>,
     },
     /// Decode every GAF, 3DO, COB, TNT, PCX and TDF file the game reads, and report failures
+    ///
+    /// Exits 1 when a file a `--mod` brings does not read (a few of the original game's never did).
     Validate,
     /// Disassemble a unit script (COB)
     Cob { path: String },
@@ -199,6 +201,8 @@ enum Cmd {
         filter: Option<String>,
     },
     /// Decompress every file of every archive in a folder, reporting failures
+    ///
+    /// Exits 1 when an archive does not open, or a file in one does not read.
     Verify { dir: PathBuf },
     /// Show the files that more than one archive of a game folder holds
     Overlaps { dir: PathBuf },
@@ -918,66 +922,8 @@ fn main() -> Result<()> {
             }
             eprintln!("extracted {n} files");
         }
-        Cmd::Verify { dir } => {
-            use rayon::prelude::*;
-            for path in archives_in(&dir)? {
-                let a = HpiArchive::open(&path)?;
-                let failures: Vec<String> = a
-                    .files()
-                    .par_iter()
-                    .filter_map(|f| a.read(f).err().map(|e| format!("  {}: {e}", f.path)))
-                    .collect();
-                let total: u64 = a.files().iter().map(|f| f.size as u64).sum();
-                println!(
-                    "{:<16} {:>6} files {:>10} KiB  enc={:<5} failures={}",
-                    path.file_name().unwrap().to_string_lossy(),
-                    a.files().len(),
-                    total / 1024,
-                    a.is_encrypted(),
-                    failures.len()
-                );
-                for f in failures.iter().take(10) {
-                    println!("{f}");
-                }
-            }
-        }
-        Cmd::Overlaps { dir } => {
-            // file -> [(archive name, content hash)]
-            let mut owners: BTreeMap<String, Vec<(String, u64)>> = BTreeMap::new();
-            for path in archives_in(&dir)? {
-                let a = HpiArchive::open(&path)?;
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
-                for f in a.files() {
-                    let hash = fnv1a(&a.read(f)?);
-                    owners.entry(f.path.to_ascii_lowercase()).or_default().push((name.clone(), hash));
-                }
-            }
-            let mut by_combo: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
-            for (file, versions) in owners.iter().filter(|(_, v)| v.len() > 1) {
-                let names: Vec<&str> = versions.iter().map(|(n, _)| n.as_str()).collect();
-                let entry = by_combo.entry(names.join(" + ")).or_default();
-                if versions.iter().all(|(_, h)| *h == versions[0].1) {
-                    entry.0 += 1;
-                } else {
-                    // Group archives by identical content, e.g. "totala1.hpi=ccdata.ccx | rev31.gp3".
-                    let mut groups: Vec<(u64, Vec<&str>)> = Vec::new();
-                    for (n, h) in versions {
-                        match groups.iter_mut().find(|(gh, _)| gh == h) {
-                            Some((_, g)) => g.push(n),
-                            None => groups.push((*h, vec![n])),
-                        }
-                    }
-                    let desc: Vec<String> = groups.iter().map(|(_, g)| g.join("=")).collect();
-                    entry.1.push(format!("{file}  [{}]", desc.join(" | ")));
-                }
-            }
-            for (combo, (identical, differing)) in by_combo {
-                println!("{combo}: {identical} identical, {} differ", differing.len());
-                for f in differing.iter().take(6) {
-                    println!("    {f}");
-                }
-            }
-        }
+        Cmd::Verify { dir } => verify(&dir)?,
+        Cmd::Overlaps { dir } => overlaps(&dir)?,
         Cmd::Info => {
             let (install, vfs) = open_vfs()?;
             println!("install: {} (via {})", install.root.display(), install.source);
@@ -1001,7 +947,7 @@ fn main() -> Result<()> {
                 println!("{f}  <- {}", origin.unwrap_or_default());
             }
         }
-        Cmd::Validate => inspect::validate(&open_vfs()?.1)?,
+        Cmd::Validate => inspect::validate(&open_vfs()?.1, &given_mods()?.into_iter().map(|m| m.path).collect::<Vec<_>>())?,
         Cmd::ValidateMod { path, json, fail_on, inherited } => {
             if validate_mod(&path, json, &fail_on, inherited)? { std::process::exit(1); }
         }
@@ -1230,6 +1176,101 @@ mod extraction_tests {
     }
 }
 
+/// `ta-tools verify`: every file of every archive in `dir` unpacked, and what does not read listed.
+/// An archive that does not open is named, and the rest are read all the same; fails when anything
+/// did.
+fn verify(dir: &Path) -> Result<()> {
+    use rayon::prelude::*;
+    let archives = archives_in(dir)?;
+    let mut damaged = 0;
+    for path in &archives {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let a = match HpiArchive::open(path) {
+            Ok(a) => a,
+            Err(e) => {
+                damaged += 1;
+                println!("{name:<16} does not open: {e}");
+                continue;
+            }
+        };
+        let failures: Vec<String> = a
+            .files()
+            .par_iter()
+            .filter_map(|f| a.read(f).err().map(|e| format!("  {}: {e}", f.path)))
+            .collect();
+        let total: u64 = a.files().iter().map(|f| f.size as u64).sum();
+        println!(
+            "{name:<16} {:>6} files {:>10} KiB  enc={:<5} failures={}",
+            a.files().len(),
+            total / 1024,
+            a.is_encrypted(),
+            failures.len()
+        );
+        for f in failures.iter().take(10) {
+            println!("{f}");
+        }
+        damaged += usize::from(!failures.is_empty());
+    }
+    anyhow::ensure!(damaged == 0, "{damaged} of {} archives do not read whole", archives.len());
+    Ok(())
+}
+
+/// `ta-tools overlaps`: the files more than one archive in `dir` holds, by the archives, and which
+/// of them hold the same. What does not read is named and left out, and fails the command once the
+/// rest is listed.
+fn overlaps(dir: &Path) -> Result<()> {
+    // file -> [(archive name, content hash)]
+    let mut owners: BTreeMap<String, Vec<(String, u64)>> = BTreeMap::new();
+    let mut unread = 0;
+    for path in archives_in(dir)? {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let a = match HpiArchive::open(&path) {
+            Ok(a) => a,
+            Err(e) => {
+                unread += 1;
+                eprintln!("{name}: does not open: {e}");
+                continue;
+            }
+        };
+        for f in a.files() {
+            match a.read(f) {
+                Ok(data) => owners.entry(f.path.to_ascii_lowercase()).or_default().push((name.clone(), fnv1a(&data))),
+                Err(e) => {
+                    unread += 1;
+                    eprintln!("{name}: {}: {e}", f.path);
+                }
+            }
+        }
+    }
+    let mut by_combo: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
+    for (file, versions) in owners.iter().filter(|(_, v)| v.len() > 1) {
+        let names: Vec<&str> = versions.iter().map(|(n, _)| n.as_str()).collect();
+        let entry = by_combo.entry(names.join(" + ")).or_default();
+        if versions.iter().all(|(_, h)| *h == versions[0].1) {
+            entry.0 += 1;
+        } else {
+            // Group archives by identical content, e.g. "totala1.hpi=ccdata.ccx | rev31.gp3".
+            let mut groups: Vec<(u64, Vec<&str>)> = Vec::new();
+            for (n, h) in versions {
+                match groups.iter_mut().find(|(gh, _)| gh == h) {
+                    Some((_, g)) => g.push(n),
+                    None => groups.push((*h, vec![n])),
+                }
+            }
+            let desc: Vec<String> = groups.iter().map(|(_, g)| g.join("=")).collect();
+            entry.1.push(format!("{file}  [{}]", desc.join(" | ")));
+        }
+    }
+    for (combo, (identical, differing)) in by_combo {
+        println!("{combo}: {identical} identical, {} differ", differing.len());
+        for f in differing.iter().take(6) {
+            println!("    {f}");
+        }
+    }
+    anyhow::ensure!(unread == 0, "{unread} of the archives and their files do not read: left out of the list");
+    Ok(())
+}
+
 fn archives_in(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -1250,5 +1291,23 @@ mod command_tests {
     #[test]
     fn the_command_line_is_sound() {
         super::command().debug_assert();
+    }
+
+    /// A damaged archive in a folder fails `verify` and `overlaps`, by their exit codes, and keeps
+    /// neither from the archives after it; whole ones pass.
+    #[test]
+    fn a_damaged_archive_fails_the_command_and_hides_no_other() {
+        let dir = std::env::temp_dir().join(format!("ta_tools_verify_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.hpi", "c.ufo"] {
+            ta_vfs::test_archive::write(&dir.join(name), &[("units/tank.fbi", b"[UNITINFO]{}")]);
+        }
+        super::verify(&dir).unwrap();
+        super::overlaps(&dir).unwrap();
+        std::fs::write(dir.join("b.hpi"), b"HAPI, and nothing more").unwrap();
+        assert_eq!(super::verify(&dir).unwrap_err().to_string(), "1 of 3 archives do not read whole");
+        assert!(super::overlaps(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

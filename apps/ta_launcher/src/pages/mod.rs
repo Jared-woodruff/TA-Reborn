@@ -40,6 +40,12 @@ pub(crate) fn listed<S: AsRef<str>>(names: &[S]) -> String {
     Words { text: "{names}".into(), fills: vec![("names".into(), names)], raw: true }.render(&|text| t(text).to_string())
 }
 
+/// A mod's version as it is told: "Unknown" where its manifest gives none (a package that was not
+/// checked against the catalogue says so there).
+pub(crate) fn version_shown(version: &str) -> String {
+    if version.trim().is_empty() || version == "unverified" { t("Unknown").to_string() } else { version.to_string() }
+}
+
 /// Large page title, lettered as TA's are, with a one-line description underneath.
 fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     ta_ui::metal::embossed_label(ui, RichText::new(t(title)).font(display(32.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.8)), TEXT_BRIGHT);

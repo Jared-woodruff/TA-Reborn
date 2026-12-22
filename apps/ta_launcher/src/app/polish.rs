@@ -92,7 +92,8 @@ impl LauncherApp {
         if let Some(reason) = &reason {
             job.append(reason, 0.0, egui::TextFormat::simple(font.clone(), AMBER));
         }
-        if let Some(hint) = &hint {
+        // (Its first line: a tooltip may go on with a list.)
+        if let Some(hint) = hint.as_deref().and_then(|hint| hint.lines().next()) {
             job.append(hint, if reason.is_some() { 12.0 } else { 0.0 }, egui::TextFormat::simple(font, TEXT));
         }
         ui.allocate_ui(vec2(room, 20.0), |ui| ui.add(egui::Label::new(job).truncate()));
@@ -251,7 +252,9 @@ impl LauncherApp {
                 items.push(Activity { mods_tab: None, page, dialog: Some(tab), text: t(text).to_string(), progress: progress.lock().unwrap().fraction(), color: AMBER, update: false, work: true });
             }
         }
-        if self.mod_validation.busy() && !self.game_running() && !self.installer.busy() && !self.maps.busy() && !self.supcom.any_importing() {
+        // (Only while there is something to check: at most starts the kept checks are compared with
+        // the mods as they are, in seconds, and hold.)
+        if self.mod_validation.checking() && !self.game_running() && !self.installer.busy() && !self.maps.busy() && !self.supcom.any_importing() {
             items.push(Activity { mods_tab: Some(ModsTab::Library), page: Page::Mods, dialog: None,
                 text: t("VALIDATING MODS…").to_string(), progress: self.mod_validation.fraction(), color: SKY, update: false, work: true });
         }

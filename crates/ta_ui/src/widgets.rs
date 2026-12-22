@@ -1650,7 +1650,9 @@ pub fn nav_marker(ui: &Ui, id: &str, at: Rect) {
     ui.painter().add(metal::vgrad(marker, AMBER_BRIGHT, AMBER_DIM));
 }
 
-fn paint_nav_icon(painter: &Painter, icon: NavIcon, r: Rect, color: Color32) {
+/// The rail's `icon` in the middle of `r` (16 points across), in `color`: for what leads to its
+/// page from elsewhere as well.
+pub fn paint_nav_icon(painter: &Painter, icon: NavIcon, r: Rect, color: Color32) {
     let c = r.center();
     let stroke = Stroke::new(1.6, color);
     match icon {

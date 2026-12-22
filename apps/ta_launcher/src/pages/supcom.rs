@@ -864,7 +864,7 @@ impl LauncherApp {
     /// not make): REPLACE AND IMPORT, or KEEP.
     pub(crate) fn supcom_replace_dialog(&mut self, ctx: &egui::Context) {
         let Some((_, copy)) = self.supcom.confirm_replace.clone() else { return };
-        let version = if copy.version.trim().is_empty() || copy.version == "unverified" { t("Unknown").to_string() } else { copy.version.clone() };
+        let version = super::version_shown(&copy.version);
         let mut replace = false;
         let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 560.0);
         let response = ta_ui::panel::modal(ctx, "launcher_supcom_replace", Panel::new("REPLACE THIS MOD?").exit(Exit::Close).width(width).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
