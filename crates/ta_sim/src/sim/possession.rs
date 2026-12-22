@@ -132,10 +132,11 @@ impl Sim {
     }
 
     /// A driven unit let go (by its player, its input lapsed, or no longer theirs to drive): it
-    /// stops and takes up its orders where they were (none, driven off: `direct_step`). Going astern it comes to a stop (its orders
-    /// only move it ahead: from astern it gathered way at its acceleration, counted itself stuck
-    /// meanwhile and planned its way again). Its weapons let go of what the sight was on, turrets
-    /// and arms going back to rest as when a target is lost (`TargetCleared`).
+    /// stops and takes up its orders where they were (none, driven off: `direct_step`). Going astern
+    /// it comes to a stop (its orders only move it ahead: from astern it gathered way at its
+    /// acceleration, counted itself stuck meanwhile and planned its way again). Its weapons let go of
+    /// what the sight was on, turrets and arms going back to rest as when a target is lost
+    /// (`TargetCleared`).
     pub(super) fn let_go(&mut self, id: UnitId) {
         let rest = self.unit(id).is_some_and(|unit| !unit.dead && self.types.get(unit.type_id).callins.target_cleared);
         let mut held = [false; MAX_WEAPONS];
@@ -221,11 +222,13 @@ impl Sim {
             unit.pos.z = position.z;
             // (Driven off, it is where its player wants it: what it was doing before, and the place
             // it would go back to, are done with, or let go it went straight back there. Not one
-            // only coming to a stop from the way it had on as it was taken over.)
+            // only coming to a stop from the way it had on as it was taken over. A transport's
+            // loading or unloading too: still at it, it did its next one from where it lay.)
             if input.throttle != 0 {
                 unit.orders.clear();
                 unit.auto_work = false;
                 unit.idle_anchor = None;
+                unit.transport_job = None;
             }
         } else {
             unit.speed = Fx::ZERO;

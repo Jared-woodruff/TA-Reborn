@@ -236,6 +236,42 @@ fn a_unit_driven_off_stays_where_it_is_let_go() {
     assert!(u.pos.within_xz(left, Fx::ONE) && u.orders.is_empty(), "left at {left:?}, now at {:?}, {:?}", u.pos, u.orders);
 }
 
+/// Driven off in the middle of setting its cargo down, a transport is done with that too: told
+/// next to unload somewhere else, in turn after its orders (it has none), it goes there first. (It
+/// took itself to be unloading still, and put its cargo down there from where it lay.)
+#[test]
+fn a_transport_driven_off_while_unloading_goes_to_where_it_is_to_unload_next() {
+    use crate::cob::CobProgram;
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let mut sim = sim_of(data_of(&[
+        unit("BOAT", "CanMove=1; CanHover=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4096; TransportCapacity=2; TransportSize=2; BuildDistance=60; FootprintX=1; FootprintZ=1;"),
+        unit("PASSENGER", "CanMove=1; MaxVelocity=1; FootprintX=1; FootprintZ=1;"),
+    ]), 1);
+    let kind = sim.types.id("BOAT").unwrap();
+    // (Its boom swings out for half a second.)
+    Arc::get_mut(&mut sim.types).unwrap().types[kind].script = Some(Arc::new(CobProgram::new(CobScript {
+        functions: vec![CobFunction { name: "TransportDrop".into(), offset: 0 }],
+        code: vec![op::PUSH_CONSTANT, 500, op::SLEEP, op::PUSH_CONSTANT, 0, op::RETURN],
+        ..Default::default()
+    }, &[])));
+    let (boat, passenger) = (put(&mut sim, "BOAT", 0, 200, 300), put(&mut sim, "PASSENGER", 0, 240, 300));
+    sim.attach(boat, passenger, None);
+    sim.give_orders(boat, [Order::Unload(FxVec3::from_ints(220, 60, 300))]);
+    for _ in 0..3 { sim.step(&[]); }
+    assert!(sim.unit(boat).unwrap().transport_job.is_some(), "its boom at work");
+    drive(&mut sim, boat, DirectInput { throttle: 100, ..STILL }, 30);
+    let_go(&mut sim, boat);
+    assert_eq!(sim.unit(passenger).unwrap().carried_by, Some(boat), "driven off with it aboard");
+    let far = FxVec3::from_ints(800, 60, 300);
+    sim.step(&[Command::Order { player: 0, units: vec![boat], order: Order::Unload(far), queue: true }]);
+    for _ in 0..30 { sim.step(&[]); }
+    assert_eq!(sim.unit(passenger).unwrap().carried_by, Some(boat), "on its way there, not set down from afar");
+    for _ in 0..30 * 20 { sim.step(&[]); }
+    let (boat, passenger) = (sim.unit(boat).unwrap(), sim.unit(passenger).unwrap());
+    assert!(passenger.carried_by.is_none() && passenger.pos.within_xz(far, Fx::from_int(40)), "set down there: {:?}", passenger.pos);
+    assert!(boat.pos.within_xz(far, Fx::from_int(120)), "the boat beside it: {:?}", boat.pos);
+}
+
 /// Taken over, a unit leaves the formation it was in: the rest do not wait for it to form up.
 #[test]
 fn a_unit_taken_over_leaves_its_formation() {

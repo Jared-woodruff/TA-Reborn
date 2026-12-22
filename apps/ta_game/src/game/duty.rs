@@ -70,7 +70,7 @@ pub fn blurb(duty: Duty) -> &'static str {
 /// The units a command of the player's gives orders to (those that leave their duty for it): the
 /// orders, the formations and the edits of a constructor's queue; not the standing orders (hold
 /// fire, on and off), which leave a unit's work as it is, nor taking a unit over from the
-/// first-person view (`DirectControl`): its duty waits, as its orders do, until it is let go (the
+/// first-person view (`DirectControl`): its duty waits until it is let go, driven off or not (the
 /// officer gives a driven unit no orders: `ta_ai`'s `can_command`).
 fn commanded(c: &Command) -> &[UnitId] {
     match c {
