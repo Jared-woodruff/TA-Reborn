@@ -31,8 +31,9 @@ fn a_bomber_strike_does_not_bring_itself_down() {
         eprintln!("TA install not found; skipping");
         return;
     };
-    // This tests strike physics with full intelligence, independently of scouting.
-    sim.los_enabled = false;
+    // (In the fog: sent at what a scout found, out of their own sight as they set out and again
+    // each time they are past it.)
+    sim.los_enabled = true;
     // Ten Thunders in a tight group against an unarmed building (nothing shoots back).
     let (bomber, solar) = (sim.types.id("ARMTHUND").unwrap(), sim.types.id("CORSOLAR").unwrap());
     let target = sim.spawn_unit(solar, 1, FxVec3::from_ints(3000, 0, 1500), 0, true).unwrap();
@@ -65,8 +66,8 @@ fn advanced_bombers_drop_bombs_on_attack_orders() {
         eprintln!("TA install not found; skipping");
         return;
     };
-    // This tests weapon-slot selection with full intelligence, independently of scouting.
-    sim.los_enabled = false;
+    // (In the fog, as above.)
+    sim.los_enabled = true;
     let (bomber, solar) = (sim.types.id("ARMPNIX").unwrap(), sim.types.id("CORSOLAR").unwrap());
     let target = sim.spawn_unit(solar, 1, FxVec3::from_ints(3000, 0, 1500), 0, true).unwrap();
     let planes: Vec<_> = (0..2).map(|k| sim.spawn_unit(bomber, 0, FxVec3::from_ints(900, 0, 1400 + k * 60), 0, true).unwrap()).collect();

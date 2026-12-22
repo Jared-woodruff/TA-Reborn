@@ -258,9 +258,11 @@ impl Game {
     /// The officer's orders for the tick about to be played, given the way the player's are: in
     /// single player they join the tick's commands, in multiplayer they go through the session (and
     /// come back in the host's bundle). Only in a live battle of the player's own, and not while a
-    /// client is catching up on the others' ticks.
+    /// client is catching up on the others' ticks, nor while orders it gave are still on their way
+    /// there and back (a fast battle, a host far away): a builder yet to have its order looks idle,
+    /// and the officer took its site for refused and sent it to another, then turned it round.
     pub(super) fn duty_orders(&mut self, commands: &mut Vec<Command>) {
-        if self.spectator || self.playback.is_some() || self.outcome.is_some() || self.net.as_ref().is_some_and(|net| net.backlog() > 3) {
+        if super::still_out(&mut self.duty_in_flight, commands, self.sim.tick) || self.spectator || self.playback.is_some() || self.outcome.is_some() || self.net.as_ref().is_some_and(|net| net.backlog() > 3) {
             return;
         }
         let Some(officer) = self.duty.as_mut().filter(|o| !o.is_empty()) else { return };
@@ -291,7 +293,10 @@ impl Game {
             return;
         }
         match &mut self.net {
-            Some(net) => orders.into_iter().for_each(|c| net.submit(c)),
+            Some(net) => {
+                self.duty_in_flight.extend(orders.iter().map(|c| (c.clone(), self.sim.tick)));
+                orders.into_iter().for_each(|c| net.submit(c));
+            }
             None => commands.extend(orders),
         }
     }

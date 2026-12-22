@@ -26,6 +26,7 @@
 //! `TA_TEST_DUMP=<minute>` lists every unit (position, order, progress) at that minute and
 //! `TA_TEST_LOG=1` prints the AI's debug log (jobs, waves, raid responses).
 //! `TA_TEST_UNTIL_DECIDED=1` stops once one team is left (else the winner plays on to the end).
+//! `TA_TEST_COMMANDER=1`: losing the Commander loses the battle, as a skirmish has it by default.
 //!
 //! It reports, beside the economy, each player's tech tree as used (`audit_kind`): strategic and
 //! tactical launches and missiles shot down, the experimentals finished, every five minutes the
@@ -111,6 +112,7 @@ fn setup() -> Setup {
         give_way: std::env::var("TA_TEST_GIVE_WAY").is_ok_and(|v| v == "1"),
         mutators: std::env::var("TA_TEST_MUTATORS").ok(),
         until_decided: std::env::var("TA_TEST_UNTIL_DECIDED").is_ok_and(|v| v == "1"),
+        commander: std::env::var("TA_TEST_COMMANDER").is_ok_and(|v| v == "1"),
         trace: std::env::var("TA_TEST_TRACE").is_ok(),
         dump_at: std::env::var("TA_TEST_DUMP").ok().and_then(|v| v.parse().ok()),
         fire_rate: std::env::var("TA_TEST_FIRE_RATE").is_ok_and(|v| v == "1"),

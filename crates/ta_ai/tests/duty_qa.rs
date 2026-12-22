@@ -31,6 +31,7 @@ fn a_constructor_that_cannot_get_home_is_not_sent_every_beat() {
     for duty in Duty::ALL {
         let Some(mut scene) = Scene::on("sherwood", ["ARM", "CORE"], true) else { return };
         let Some(at) = cut_off_spot(&scene, "ARMCK") else { return };
+        base_below(&mut scene, at);
         let id = scene.spawn_at("ARMCK", 0, at);
         scene.officer.set(id, Some(duty));
         let a = audit(&mut scene, 3 * 60, &[]);
@@ -197,6 +198,59 @@ fn the_commander_is_handed_back_when_armed_enemies_come_close() {
     let b = audit(&mut scene, 10, &[]);
     assert!(a.ordered.iter().chain(b.ordered.iter()).all(|(_, c)| !matches!(c, Command::Order { units, .. } if units.contains(&com))) || a.ordered.len() <= 1, "no more orders for it: {:?}", b.ordered);
     assert!(b.ordered.is_empty(), "{:?}", b.ordered);
+}
+
+/// A constructor put on the economy duty at an outpost across the map works there: it drove to the
+/// deposits round its player's start, past the free ones beside it.
+#[test]
+fn a_constructor_put_on_duty_at_an_outpost_works_there() {
+    let Some(mut scene) = Scene::on("sherwood", ["ARM", "CORE"], true) else { return };
+    // The metal farthest from both starts, and what lies round it.
+    let all = deposits_near(&scene, 100_000);
+    let middle = *all.iter().max_by_key(|&&d| px(d, scene.start).min(px(d, scene.foe))).unwrap();
+    assert!(px(middle, scene.start) > 2500, "an outpost {} px from home", px(middle, scene.start));
+    let mut round: Vec<FxVec3> = all.iter().copied().filter(|&d| px(d, middle) < 1300).collect();
+    round.sort_by_key(|&d| px(d, middle));
+    let (taken, free) = round.split_at(round.len().min(5) - 2);
+    println!("the outpost {} px from home, {} extractors, {} free deposits round it", px(middle, scene.start), taken.len(), free.len());
+    for &d in taken {
+        scene.spawn_at("ARMMEX", 0, d);
+    }
+    for k in 0..3 {
+        scene.spawn_at("ARMSOLAR", 0, middle + FxVec3::from_ints(120 + 60 * k, 0, 160));
+    }
+    let id = scene.spawn_at("ARMCK", 0, middle + FxVec3::from_ints(60, 0, 80));
+    scene.officer.set(id, Some(Duty::Economy));
+    let mut farthest = 0;
+    let ordered = scene.play_watched(3 * 60, &[], |sim, _| farthest = farthest.max(sim.unit(id).map_or(0, |u| px(u.pos, middle))));
+    let builds: Vec<i64> = ordered.iter().filter_map(|(_, c)| if let Command::Order { order: Order::Build { pos, .. }, .. } = c { Some(px(*pos, middle)) } else { None }).collect();
+    println!("built {builds:?} px from the outpost; went {farthest} px from it at most");
+    assert!(!builds.is_empty() && builds.iter().all(|&d| d < 1600), "work at the outpost: {builds:?}");
+    assert!(farthest < 1700, "went {farthest} px from the outpost");
+}
+
+/// Extractors lost while no one was on duty are put up again by the constructor put on the economy duty
+/// beside them: the officer, asleep meanwhile, took them for lost that moment and kept clear of their
+/// deposits.
+#[test]
+fn what_was_lost_with_no_one_on_duty_is_put_up_again() {
+    let Some(mut scene) = Scene::on("sherwood", ["ARM", "CORE"], true) else { return };
+    let near: Vec<FxVec3> = deposits_near(&scene, 1500).into_iter().take(2).collect();
+    let extractors: Vec<UnitId> = near.iter().map(|&d| scene.spawn_at("ARMMEX", 0, d)).collect();
+    let first = serve(&mut scene, "ARMCK", Duty::Repair, 0);
+    scene.play(5);
+    // The player takes it back; a raid a while later takes the extractors.
+    scene.officer.set(first, None);
+    scene.play(5);
+    for e in extractors {
+        scene.sim.remove_unit(e);
+    }
+    scene.play(50);
+    scene.officer.set(first, Some(Duty::Economy));
+    let ordered = scene.play(90);
+    let builds: Vec<FxVec3> = ordered.iter().filter_map(|(_, c)| if let Command::Order { order: Order::Build { pos, type_id }, .. } = c { (scene.sim.types.get(*type_id).extracts_metal > Fx::ZERO).then_some(*pos) } else { None }).collect();
+    println!("extractors ordered at {:?}, lost at {:?}", builds.iter().map(|p| (p.x.to_int(), p.z.to_int())).collect::<Vec<_>>(), near.iter().map(|p| (p.x.to_int(), p.z.to_int())).collect::<Vec<_>>());
+    assert!(builds.len() >= 2 && builds[..2].iter().all(|b| near.iter().any(|d| px(*b, *d) <= 48)), "the lost ones first");
 }
 
 // ---- Working together ------------------------------------------------------------------------------

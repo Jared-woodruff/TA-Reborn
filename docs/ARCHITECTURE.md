@@ -365,7 +365,19 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   TA's bombers, beyond their 350 px sight), the nearest first. It keeps the target for its runs
   (not cleared after a drop; a building through the turn out of its sight as well,
   `Sim::held_building`) and flies on along its way once the target is gone; a plain move
-  bombs nothing. An attack order closes to the reach of the weapons it fires. Shells pick targets
+  bombs nothing. An attack order closes to the reach of the weapons it fires.
+  Out of sight and off radar, an attack order keeps an enemy building all the same
+  (`Sim::attack_keeps`: it stands where it was found; not a cloaked one; a unit that cannot move
+  keeps one within its reach). What can move is lost
+  (`Sim::lose_contact`): a unit that can move goes on by attack-move to where its side last saw it
+  (`Unit::quarry`, the place noted each tick the target is known, never where it is by now), takes
+  the attack up again if it is found on the way, and goes on with the orders queued behind; a plane
+  makes one run at the place, its bombs let go there (`Sim::seek_quarry`). A unit that cannot move
+  ends the order, and so does one whose turn comes with the target hidden: it has no last place to
+  give away. (Planes halted over the enemy's base as their run carried them out of sight of a target,
+  and landed there, issue 283.) A mission's script knows what it names, seen or not (docs/FORMATS.md).
+  An aircraft fires nothing until it is up (`Sim::clear_of_ground`: a third of its cruise altitude,
+  30 px at most, over the ground or water). Shells pick targets
   they carry to (v² / g on level ground, with the height between: `Sim::weapon_reach`).
   Direct-fire shots pass through friendly units; shells, bombs, blasts and the D-gun still cause
   friendly fire. A weapon that says `collidefriendly=0` (`WeaponDef::passes_friends`: Supreme
@@ -896,8 +908,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `FeatureGrid`, 64-cell squares: blasts, fires, patrols' reclaim and the client's view and
   pointer ask it, `Sim::features_near`; the answers in index order, as a look at every
   feature gives them).
-* **Alerts and statistics**: enemy fire on a player's units raises `UnderAttack` (at most
-  every 10 s per player). The client keeps the places that happened at (`Game::alerts`, the last
+* **Alerts and statistics**: enemy fire on a player's units, or an enemy taking one apart, raises
+  `UnderAttack` (at most every 10 s per player: `Sim::alert`). The client keeps the places that happened at (`Game::alerts`, the last
   24, for the alert key: F3 or Backspace looks at the newest, and pressed again within eight
   seconds at the one before, a fight being one stop: `nth_alert`) and puts up a notice that goes
   there when clicked (`Link`); a long fight is told once, not every ten seconds
@@ -2098,7 +2110,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   a unit is, its health), where radar shows something (`Seen::Radar`: a contact of a kind not
   known, a threat of an armed unit's worth: `Survey::contacts`), and what it remembers. An enemy
   building seen is remembered (as last seen, finished or not: `enemy_frames`) until its place is in
-  sight without it, whatever happened to it out of sight; an army seen, three minutes; the
+  sight without it, whatever happened to it out of sight; a tower last seen unfinished counts for
+  nothing where their guns are summed up (`opposition`, `defence_at`, `towers_over`, `aa_sites`,
+  `dome_guard`), and one not seen for two minutes since (`FRAME_TICKS`) is taken for finished; an
+  army seen, three minutes; the
   Commander, until its place is seen without it. Deposits are the enemy's where an extractor of
   theirs was seen (one never looked at is taken as free); missiles go at buildings seen, through
   anti-missile defences seen (each taken as stocked). A player out of the game (as every player is
@@ -2201,13 +2216,33 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   extractor apart, then puts the better one up, only where the better one can stand: a land
   extractor on dry land, one built under water under it; the old one, being taken apart, is no
   unfinished building for the others to finish); factories balance constructors and army.
-  Starved of metal with power to spare, builders put up makers and reclaim wrecks first,
-  then help the factories rather than start projects that would share the metal.
+  Starved of metal with power to spare (`metal_starved`), builders put up makers and reclaim wrecks
+  before anything else, then help the factories rather than start projects that would share the
+  metal; a project begun keeps two hands meanwhile (`STARVED_HANDS`).
+  With the power out and metal in store extractors are switched off, but for those that half the
+  income pays for (`run_extractors`: their upkeep is paid before any builder draws, and after a raid
+  on the power plants it was all that was made), and after `DARK_TICKS` of it, the metal store over
+  half full, a builder leaves what it is at for a power plant. A big or a geothermal plant that the
+  income would be more than `BIG_PLANT_ENERGY_MINUTES` paying for (`dear_plant`) is no help then: none
+  is begun, and one begun is left for a small one. (The power is out when the store is empty and less
+  comes in than is asked for, `Survey::e_wanted`: with nothing in store what is paid is what comes in.
+  While the metal is being spent the work goes on, as in an opening.) With power short and the metal
+  store over half full, constructors of the first tier put up power before another extractor. An
+  upgrade in place, and a unit that costs more than `UNIT_ENERGY` seconds of the energy income (Supreme
+  Commander's third tier), waits until the income and the store can pay for it (`UPGRADES_ENERGY`);
+  the power for it is put up first (`upgrade_power`). A builder killed on its way to a deposit marks
+  it as one that a building was lost at (`at_sites`): the next is not sent after it.
   `army.rs`: raid defence, attack waves on the weakest reachable target (sized against
   the enemy army seen in the last three minutes, `opposition` counting each enemy once),
   reinforcements that join a push in a body, the air wing, the Commander and silos. An
   army far stronger than anything seen (`dominant`) goes for what ends the game:
   factories, the Commander, mined deposits, any building, marking places it found empty.
+  With nothing more known of the enemy (`found_empty`: its start looked at and bare) the fastest
+  of the idle attackers go out in up to four parties of six (`search_parties`, every two minutes),
+  each on a round of eight places at most (`search_rounds`: the deposits out of sight, then the
+  middles of a 6×6 grid, the nearest first, none searched in the last eight minutes), and fight
+  what they meet; the army goes for what they find. (In a battle that goes on without Commanders
+  it used to stand in the loser's empty start to the end.)
   Orders only go where the unit can reach (movement regions).
   The air wing strikes from home in groups (`strike_group`, three against a target with
   no anti-aircraft cover seen: units in sight, and the anti-aircraft buildings seen, where they
@@ -2218,7 +2253,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   when planes lose more than twice what they destroy, none are built for five minutes.
   Hunting (`hunting`: far stronger and nothing seen of the enemy but a few buildings):
   planes strike in ones and twos, and with nothing known one plane or idle air transport
-  sweeps the parts of the map out of sight; mopping up (`mopping_up`: of the many enemy
+  goes on such a round; mopping up (`mopping_up`: of the many enemy
   buildings once seen, a quarter or fewer left) also has air plants build bombers before
   more transports. The Commander out of the base (500 px) goes home, its job there left three
   minutes (the wreck, the site), when an armed building of the enemy's in sight reaches it or it is
@@ -2307,7 +2342,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   minute Hard against Normal ends on the same checksum). A duty is a chain of the economy's task
   functions: **Economy** power when it is short and none is going up, free metal (the Commander
   within 650 px of home, others 2,200), makers and storage, wrecks and rocks when metal is short,
-  better extractors for advanced constructors that can reclaim; **Repair** the most damaged
+  better extractors for advanced constructors that can reclaim (before free metal that lies
+  `UPGRADE_AT_HAND`, 800 px, farther off than the extractor); **Repair** the most damaged
   building or standing unit near the base (movers are not chased, nor are those under fire);
   **Reclaim** wrecks (richest first) then rocks, trees and other features near the base (metal
   four times energy, nothing of a kind the store is full of); **Defence** anti-aircraft once
@@ -2318,12 +2354,22 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `Guard` among its orders; the simulation puts the repair of the product in front of it) is
   looked at again every `HELPER_LOOK` beats and at once when it is given a duty, so work of its
   duty's own (a hurt building, a power shortage) takes it off the factory; a unit on its way to a
-  job, or at it, finishes that first (a duty starts when the unit is free). The officer keeps no
+  job, or at it, finishes that first (a duty starts when the unit is free). Each works round its own
+  home, not the base at the player's start: the middle of the player's economy buildings within
+  1,400 px of the place its duty began at (`Post`: where it stood once through with the orders it
+  had, or where a transport set it down), or that place itself with fewer than four of them there.
+  `run_duties` puts the home in `SkirmishAi::base`'s place for the unit's turn, so all that is
+  measured from the base (free metal, sites, the way home, what is near enough to mend) is measured
+  from it. The officer keeps no
   duty of a unit lost, given away or not finished (`DutyOfficer::think`); its state is the
   player's machine's alone, its output ordinary `Command::Order`s, so replays and multiplayer
-  need nothing; a saved game keeps who was on which duty (`DutyOfficer::export`, a few bytes:
-  the unit, which of the four duties; `import` checks every unit is still ours, finished and
-  able to serve, and starts it fresh, as a new duty). What a player can trust a unit on duty to do (the helper's rules in
+  need nothing (but that in multiplayer it is not asked again before its orders are back from the
+  host and played, `Game::duty_in_flight`: a builder still waiting for its order looks idle, and its
+  site refused); a saved game keeps who was on which duty (`DutyOfficer::export`, a few bytes:
+  the unit, which of the four duties, the place it works round; `import` checks every unit is still
+  ours, finished and able to serve, and starts it fresh, as a new duty). With no one on duty it looks
+  at nothing, so what was lost meanwhile is forgotten as the first is put on one (`set`): its places
+  are free to build on again. What a player can trust a unit on duty to do (the helper's rules in
   `duty.rs`, `economy.rs` and `lib.rs`, all behind `helper` so a computer player plays as ever):
   it never works two to a hurt unit or a wreck (`Plan::claims`, filled from every builder's
   orders, the player's own too, and as the think hands jobs out); it keeps to ground nearer home than the
@@ -2354,7 +2400,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   approach to the enemy), `tests/duty_explore.rs` (ignored: the by-hand runs that found them) and
   the asset-free ones in `tests.rs`.
 * Soak test: `cargo test --release -p ta_ai --test skirmish -- --nocapture` (see the file
-  for `TA_TEST_*` options: map, length, difficulty, players, teams, logs, `TA_TEST_UNTIL_DECIDED`).
+  for `TA_TEST_*` options: map, length, difficulty, players, teams, logs, `TA_TEST_UNTIL_DECIDED`, `TA_TEST_COMMANDER`).
   It reports each player's tech tree as used: what it finished of each kind, strategic and tactical
   launches and missiles shot down, the experimentals finished, every five minutes the projects
   under way (how far along, how many at them, the strategic silos' missiles), every ten the army by
@@ -4101,7 +4147,7 @@ where the units go (`hud/domain.rs`, below).
   (the Commander too) go on one of four duties or back under the player's command (what each
   does: `ta_ai::Duty`; the economy duty keeps to extractors, power plants and metal makers, and
   finishing those, `SkirmishAi::economy_duty`; an advanced constructor that can reclaim also puts
-  better extractors in place of ours once the free metal in its reach is taken and the metal
+  better extractors in place of ours once the free metal at hand is taken and the metal
   income is `UPGRADE_INCOME`, two at a time, each old one reclaimed, never blown up, and only where
   the better one will stand once it is gone (`Sim::placement_error_without`), the player told of
   each, `DutyEvent::Upgrade`). In single
@@ -4234,7 +4280,8 @@ where the units go (`hud/domain.rs`, below).
   Supreme Commander: Forged Alliance's lobby offered: income in quarters of TA's (applied per
   unit in the economy's tick), build power so many times (`mutator_work_rate`), damage divided
   by toughness in quarters (`mutator_damage`, after the cheats and perks), a ceasefire (no
-  rush, `ceasefire_left`): enemies' weapons do no harm (`ceasefire_spares`, paralysis too) and
+  rush, `ceasefire_left`): enemies' weapons do no harm (`ceasefire_spares`, paralysis too), enemy
+  units are neither taken apart nor picked up by a transport, and
   nobody may order a building within two fifths of the way to an enemy's start, 1,000 at most
   (`ceasefire_bars`, the start kept in `Player::start`; an `OrderFailed` says why); and kinds
   of unit left out through `Sim::allowed` (aircraft, ships, missile silos with the

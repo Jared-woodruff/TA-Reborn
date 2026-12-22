@@ -386,7 +386,11 @@ pub const RECORD_VERSION: u32 = 50;
 /// 151: computer players count the radar towers they have ordered with those standing, and put a
 /// second one apart from the first.
 /// 152: computer players defend their bases only with units that can hit the raiders.
-pub const SIMULATION_VERSION: u32 = 152;
+/// 153: attack orders keep enemy buildings out of sight and go on to where anything else was last
+/// seen, a mission's scripted attacks for what is out of sight too; the front of a queue left alone
+/// by a change behind it; aircraft fire once up; the ceasefire's gaps closed; a D-gun charge refused
+/// where the gun would not fire; computer players' economy.
+pub const SIMULATION_VERSION: u32 = 153;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

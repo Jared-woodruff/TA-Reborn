@@ -16,7 +16,7 @@ use crate::events::SimEvent;
 use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, sin, wrap_angle};
 use crate::host::script_angle;
 use crate::sim::{Feature, Sim};
-use crate::unit::{AltFire, CHARGE_TICKS, COOLDOWN_TICKS, DirectInput, Order, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
+use crate::unit::{AltFire, CHARGE_TICKS, COOLDOWN_TICKS, DirectInput, Order, Quarry, Target, Unit, UnitId, piece_world_position, piece_world_turn, player_bit};
 use crate::world::{CELL, Occupant, World};
 
 mod projectiles;
@@ -337,7 +337,7 @@ impl Sim {
     /// movement does not make a weapon capable of firing underwater. A weapon fired from the
     /// water alone (`firesfromland=0`: Supreme Commander's amphibious units' torpedoes) waits
     /// for its unit to be in it ([`Sim::in_water`]).
-    fn weapon_can_fire_from(&self, u: &Unit, w: &WeaponType) -> bool {
+    pub(crate) fn weapon_can_fire_from(&self, u: &Unit, w: &WeaponType) -> bool {
         (w.def.fire_submersed || !self.submerged(u)) && (!w.def.water_launch_only || self.in_water(u))
     }
 
@@ -399,6 +399,34 @@ impl Sim {
             Target::Unit(id) => self.unit(id).is_some_and(|u| !u.dead && u.carried_by.is_none() && self.seen_by(u, player) != crate::vision::Seen::Hidden),
             Target::Ground(_) | Target::Projectile(_) => true,
         }
+    }
+
+    /// Whether an attack order of unit `id`, `owner`'s, goes on against `target`: known to its side
+    /// ([`Sim::target_known`]), or kept all the same ([`Sim::attack_keeps`]).
+    pub(crate) fn attack_follows(&self, id: UnitId, target: Target, owner: u8) -> bool {
+        self.target_known(target, owner) || self.attack_keeps(id, target, owner)
+    }
+
+    /// Whether an attack order of unit `id`, `owner`'s, keeps a target its side neither sees nor has
+    /// on radar. An enemy's building ([`Sim::held_building`]): where it was found it still is, though
+    /// the scout that found it be gone, or the plane be past it on its run (a unit that cannot move
+    /// keeps one within its reach: a silo's until its missile is made; any other would only hold its
+    /// guns for it). And what a mission's script names, seen or not, for the unit carrying it out: TA's
+    /// raids (`a ARMCOM`, `a <group>`) set out for it across the map. Not for a unit of the player's
+    /// the mission has let go of, which would show them where their enemy is, nor for one that cannot
+    /// move.
+    fn attack_keeps(&self, id: UnitId, target: Target, owner: u8) -> bool {
+        let Target::Unit(tid) = target else { return true };
+        let Some(u) = self.unit(id) else { return false };
+        let t = self.types.get(u.type_id);
+        let moves = t.locomotion != Locomotion::Static;
+        if self.held_building(target, owner) {
+            return moves || u.weapon_slots(t).iter().flatten().map(|&w| self.weapon_types.get(w)).any(|w| !w.def.interceptor && self.within_reach(id, w, target));
+        }
+        moves
+            && self.mission.as_ref().is_some_and(|m| owner != m.human || self.held_by_mission(id))
+            && self.runs_mission_script(id)
+            && self.unit(tid).is_some_and(|tu| !tu.dead && tu.carried_by.is_none())
     }
 
     /// Target point of a target (unit centre or ground point).
@@ -575,7 +603,14 @@ impl Sim {
         let fire_state = u.fire_state;
         let owner = u.owner;
         // Cloaking can happen after this unit's order phase but before its weapon phase.
-        let forced = forced.filter(|&target| self.target_known(target, owner));
+        let forced = forced.filter(|&target| self.attack_follows(id, target, owner));
+        // A plane whose target was lost, coming round for a run at where it was last seen
+        // (`Sim::seek_quarry`): its bombs go there as they went for the target.
+        let last_seen = match u.orders.front() {
+            front @ Some(Order::Fight(_)) if t.is_plane() => u.quarry.filter(|q| q.is_of(front)).map(|q| Target::Ground(q.at)),
+            _ => None,
+        };
+        let forced = forced.or(last_seen);
         // Nothing in its sights, no attack order and not its tick to look round: only the
         // reload and burst timers run down (as below, for most units on most ticks).
         let looking = fire_state >= 2 && (self.tick + id.slot as u64).is_multiple_of(RETARGET_TICKS);
@@ -659,7 +694,9 @@ impl Sim {
             // takes it whatever its own bad targets: `Sim::takes_manual_fire`.)
             // (Nor one out of the weapon's arc, `Sim::arc_allows`: the Fatboy's guns on the far side
             // from it choose their own.)
-            let forced = forced.filter(|&tg| (if dgun[slot] { self.takes_manual_fire(t, slot, w, tg) } else { self.takes_order(t, slot, w, tg, owner) }) && self.arc_allows(id, t, slot, w, tg));
+            let forced = forced
+                .filter(|_| last_seen.is_none() || w.trajectory == Trajectory::Dropped)
+                .filter(|&tg| (if dgun[slot] { self.takes_manual_fire(t, slot, w, tg) } else { self.takes_order(t, slot, w, tg, owner) }) && self.arc_allows(id, t, slot, w, tg));
             // Choose a target: forced (attack order) or automatic when allowed.
             let current = self.unit(id).and_then(|u| u.weapons[slot].target);
             // Hold fire: only what an attack order names (a target kept from before is dropped).
@@ -778,9 +815,10 @@ impl Sim {
                 _ => heading.abs() <= if w.tolerance > 0 { w.tolerance } else { 3000 },
             };
             // Nothing fired by a unit its script holds still and packs up to go (an aim answered
-            // before it was told to go answers no more).
-            let packing = self.unit(id).is_some_and(Unit::packing_to_go);
-            if aimed_now && ready && dist <= reach && lined_up && !packing {
+            // before it was told to go answers no more), nor by an aircraft standing on the ground or
+            // a deck, or just leaving it, whatever the weapon.
+            let held = self.unit(id).is_none_or(|u| u.packing_to_go() || aircraft && !self.clear_of_ground(u, t));
+            if aimed_now && ready && dist <= reach && lined_up && !held {
                 // A shot the ground would stop: automatic targeting passes over that target
                 // for a while (another may be in the open); an ordered target is fired at
                 // regardless, as in TA.
@@ -945,12 +983,14 @@ impl Sim {
             wanted[slot] && (!unit.weapons[slot].aimed || unit.weapons[slot].reload <= AIM_AHEAD) && slots[slot].is_some_and(|w| self.weapon_can_fire_from(unit, weapons.get(w)))
         });
         if charges && alt_held {
-            // (Not without the energy for the shot, nor while it cools down.)
+            // (Not without the energy for the shot, nor while it cools down, nor where it cannot be
+            // fired: wholly under the water.)
             let energy = self.players[owner as usize].economy.energy;
             let paid = (0..MAX_WEAPONS).filter(|&slot| alt_slots[slot]).filter_map(|slot| slots[slot]).any(|w| energy >= self.shot_energy(id, weapons.get(w)));
             let cool = (0..MAX_WEAPONS).all(|slot| !alt_slots[slot] || unit.weapons[slot].reload == 0);
+            let fires = self.alt_fires_here(id);
             if let Some(control) = self.unit_mut(id).and_then(|unit| unit.direct_control.as_mut()) {
-                control.charge = if paid && cool { (control.charge + 1).min(CHARGE_TICKS) } else { 0 };
+                control.charge = if paid && cool && fires { (control.charge + 1).min(CHARGE_TICKS) } else { 0 };
             }
         }
         for slot in 0..MAX_WEAPONS {
@@ -1409,9 +1449,10 @@ impl Sim {
         t.sight.max(lead + Fx::from_int(BOMBER_LOOKOUT_PAST_LEAD))
     }
 
-    /// An enemy building, not cloaked: a bomber that found it keeps it as its target when it
-    /// goes out of sight in the turn for the next run (it cannot have moved), as it does what is
-    /// in sight or on radar ([`Sim::target_known`]).
+    /// An enemy building, not cloaked: it cannot have moved, so what was found of it holds when it
+    /// goes out of sight and radar. An attack order on it goes on ([`Sim::attack_keeps`]), and a
+    /// bomber that found it for itself keeps it as its target through the turn for the next run, as it
+    /// does what is in sight ([`Sim::target_known`]).
     pub(crate) fn held_building(&self, target: Target, owner: u8) -> bool {
         matches!(target, Target::Unit(id) if self.unit(id).is_some_and(|tu| {
             !tu.dead && tu.carried_by.is_none() && !tu.cloaked && self.is_enemy(owner, tu.owner) && self.types.get(tu.type_id).locomotion == Locomotion::Static
@@ -2190,9 +2231,8 @@ impl Sim {
             }
         }
         // Tell the owner, now and then, that the enemy is shooting at them.
-        if source_owner.is_none_or(|s| self.is_enemy(s, owner)) && let Some(p) = self.players.get_mut(owner as usize) && p.last_alert.is_none_or(|t| tick >= t + 30 * 10) {
-            p.last_alert = Some(tick);
-            self.events.push(SimEvent::UnderAttack { player: owner, unit: id, pos });
+        if source_owner.is_none_or(|s| self.is_enemy(s, owner)) {
+            self.alert(owner, id, pos);
         }
         self.start_script(id, "HitByWeapon", &[ax, az]);
         // Return fire at an enemy when allowed: only with real, automatic, non-interceptor weapons
@@ -2229,6 +2269,16 @@ impl Sim {
             for s in slots {
                 u.retarget(s, Some(Target::Unit(source)));
             }
+        }
+    }
+
+    /// Tells `player` that their unit `id` at `pos` is under attack, ten seconds at least after
+    /// they were last told so of any.
+    pub(crate) fn alert(&mut self, player: u8, id: UnitId, pos: FxVec3) {
+        let tick = self.tick;
+        if let Some(p) = self.players.get_mut(player as usize) && p.last_alert.is_none_or(|t| tick >= t + 30 * 10) {
+            p.last_alert = Some(tick);
+            self.events.push(SimEvent::UnderAttack { player, unit: id, pos });
         }
     }
 
@@ -2598,6 +2648,11 @@ impl Sim {
 
     /// Attack-move: advance on `dest`, but halt while any weapon has a target in range.
     pub(crate) fn update_fight_order(&mut self, id: UnitId, t: &crate::defs::UnitType, dest: FxVec3) {
+        // To where the target of an attack was last seen, in that order's place: as it may find it.
+        if let Some(q) = self.unit(id).and_then(|u| u.quarry.filter(|q| q.is_of(u.orders.front()))) {
+            self.seek_quarry(id, t, q);
+            return;
+        }
         // In a formation: to its place there first while it forms up (and waits there), and all
         // the way to its place (not a unit's reach short of it, a row off).
         let (goal, forming) = self.formation_goal(id, dest);
@@ -2672,24 +2727,117 @@ impl Sim {
         false
     }
 
+    /// An attack order's target is dead, or gone from its side's sight and radar as no building is
+    /// ([`Sim::attack_keeps`]): the order is over, those queued after it stay. But one that can move
+    /// is not far, as a rule, from where it was last seen ([`Quarry`]), and a unit that can move goes
+    /// on there, on an attack-move in the order's place ([`Sim::seek_quarry`]): a plane, whose own run
+    /// carries it out of sight of what it attacks (TA's see 350 px, and run out 330 to 1,120 past it),
+    /// halted there, over the enemy's base, and landed. Never on to where the target is by then, which
+    /// its side does not know: an order whose turn comes with its target hidden has nowhere to go, and
+    /// ends.
+    fn lose_contact(&mut self, id: UnitId, target: Target) {
+        let Some(u) = self.unit(id) else { return };
+        let t = self.types.get(u.type_id);
+        let manual = matches!(u.orders.front(), Some(Order::ManualFire(_)));
+        let last = u
+            .quarry
+            .filter(|q| target == Target::Unit(q.unit) && t.locomotion != Locomotion::Static && self.unit(q.unit).is_some_and(|tu| !tu.dead))
+            .map(|q| Quarry { lost: true, manual, ..q });
+        // (A plane past it flies its run out, and comes round from there.)
+        if !(last.is_some() && t.is_plane()) {
+            self.halt(id);
+        }
+        let Some(u) = self.unit_mut(id) else { return };
+        for slot in 0..u.weapons.len() {
+            if u.weapons[slot].target == Some(target) {
+                u.retarget(slot, None);
+            }
+        }
+        u.quarry = last;
+        match last {
+            Some(q) => {
+                if let Some(front) = u.orders.front_mut() {
+                    *front = Order::Fight(q.at);
+                }
+            }
+            None => {
+                u.orders.pop_front();
+            }
+        }
+    }
+
+    /// The attack-move to where the target of an attack order was last seen ([`Sim::lose_contact`]).
+    /// Found on the way, in sight or on radar, it is attacked again, by the order as it was. Not
+    /// found, the unit fights what it comes upon, as on any attack-move, and once there takes up its
+    /// next order. A plane makes one more run at the place, its bombs let go on it (`update_weapons`):
+    /// a bomber sees nothing that it could still bomb on that run, its bombs' way ahead longer than
+    /// its sight.
+    fn seek_quarry(&mut self, id: UnitId, t: &crate::defs::UnitType, q: Quarry) {
+        let Some(u) = self.unit(id) else { return };
+        let target = Target::Unit(q.unit);
+        if self.target_known(target, u.owner) {
+            if let Some(u) = self.unit_mut(id)
+                && let Some(front) = u.orders.front_mut()
+            {
+                *front = if q.manual { Order::ManualFire(target) } else { Order::Attack(target) };
+            }
+            self.update_attack_order(id, target);
+            return;
+        }
+        let there = if t.is_plane() {
+            // (What its guns have found themselves on the way it goes for first.)
+            let found = u.weapons.iter().zip(u.weapon_slots(t)).find_map(|(ws, w)| w.and(ws.target).filter(|tg| matches!(tg, Target::Unit(_)) && self.target_known(*tg, u.owner)));
+            match found.and_then(|tg| self.target_point(tg)) {
+                Some(tp) => {
+                    self.air_attack_pass(id, tp);
+                    false
+                }
+                None => {
+                    let was_out = u.air_pass && u.pass_runout;
+                    self.air_attack_pass(id, q.at);
+                    let out = self.unit(id).is_some_and(|u| u.pass_runout);
+                    if !out && let Some(q) = self.unit_mut(id).and_then(|u| u.quarry.as_mut()) {
+                        q.run_in = true;
+                    }
+                    // (Over it on its way in, as the run out after it begins. One it only had behind
+                    // it when it was lost, it first flies out from.)
+                    q.run_in && out && !was_out
+                }
+            }
+        } else {
+            self.advance_engaging(id, t, q.at, None)
+        };
+        if there {
+            self.halt(id);
+            if let Some(u) = self.unit_mut(id) {
+                u.orders.pop_front();
+                u.air_pass = false;
+            }
+        }
+    }
+
     /// Order handling for attack orders: close to weapon range.
     pub(crate) fn update_attack_order(&mut self, id: UnitId, target: Target) {
         let types = self.types.clone();
         let weapons = self.weapon_types.clone();
         let Some(owner) = self.unit(id).map(|u| u.owner) else { return };
-        let Some(tp) = self.target_point(target).filter(|_| self.target_known(target, owner)) else {
-            // Contact lost: end this order and stop the pursuit. Queued orders remain.
-            self.halt(id);
-            if let Some(u) = self.unit_mut(id) {
-                u.orders.pop_front();
-                for slot in 0..u.weapons.len() {
-                    if u.weapons[slot].target == Some(target) {
-                        u.retarget(slot, None);
-                    }
-                }
-            }
+        let known = self.target_known(target, owner);
+        let Some(tp) = self.target_point(target).filter(|_| known || self.attack_keeps(id, target, owner)) else {
+            self.lose_contact(id, target);
             return;
         };
+        // (One that can move: where its side has it now, on the ground or the water under it, for when
+        // it loses it.)
+        let quarry = match target {
+            Target::Unit(tid) if known => self.unit(tid).filter(|tu| types.get(tu.type_id).locomotion != Locomotion::Static).map(|tu| {
+                let at = FxVec3::new(tu.pos.x, self.world.height_at(tu.pos.x, tu.pos.z).max(self.world.sea_level), tu.pos.z);
+                Quarry { unit: tid, at, lost: false, run_in: false, manual: false }
+            }),
+            _ => None,
+        };
+        if let Some(u) = self.unit_mut(id) {
+            u.quarry = quarry;
+        }
         let u = self.unit(id).unwrap();
         let t = types.get(u.type_id);
         // (Its own slots: its enhancements fill and swap them.)

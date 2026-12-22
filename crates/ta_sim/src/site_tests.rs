@@ -294,8 +294,9 @@ fn a_site_that_cannot_be_cleared_is_given_up_once() {
     assert!(sim.unit(builder).unwrap().pos.within_xz(after, Fx::from_int(32)), "on to its next order");
 }
 
-/// A plan taken back while its site is being cleared takes the clearing with it, and one sent to the
-/// front of the orders is begun again.
+/// A plan taken back while its site is being cleared takes the clearing with it; one sent to the
+/// front of the orders is there already; and another sent before it leaves the clearing to its own
+/// turn.
 #[test]
 fn a_plan_taken_back_stops_the_clearing() {
     let trees: Vec<(&str, usize, usize)> = (31..35).flat_map(|x| (31..35).map(move |z| ("TREE", x, z))).collect();
@@ -306,10 +307,15 @@ fn a_plan_taken_back_stops_the_clearing() {
     sim.step(&[order(&[builder], first.clone(), false), order(&[builder], second.clone(), true)]);
     play(&mut sim, |sim| sim.clearing_for(sim.unit(builder).unwrap()).is_some());
     let edit = |to_front| Command::EditQueue { player: 0, unit: builder, index: 1, type_id: hut, pos: Some(at(SITE)), to_front };
+    let queue = |sim: &Sim| sim.unit(builder).unwrap().orders.iter().cloned().collect::<Vec<_>>();
+    let clearing = queue(&sim);
+    assert_eq!(clearing[1..], [first.clone(), second.clone()]);
     let mut again = sim.clone();
-    again.step(&[edit(true)]);
-    let orders = &again.unit(builder).unwrap().orders;
-    assert!(orders.iter().filter(|&o| *o == first).count() == 1 && orders.iter().any(|o| *o == second), "{orders:?}");
+    again.apply(&edit(true));
+    assert_eq!(queue(&again), clearing);
+    again.apply(&Command::EditQueue { player: 0, unit: builder, index: 2, type_id: hut, pos: Some(at((200, 528))), to_front: true });
+    assert_eq!(queue(&again), [second.clone(), first.clone()]);
+    play(&mut again, |sim| huts(sim).iter().filter(|u| u.is_complete()).count() == 2);
     sim.apply(&edit(false));
     assert_eq!(sim.unit(builder).unwrap().orders.iter().cloned().collect::<Vec<_>>(), [second], "the trees are left alone");
     let left = standing(&sim).len();

@@ -643,6 +643,44 @@ fn a_charged_d_gun_without_its_energy_does_not_fire_later() {
     }
 }
 
+/// A driven Commander wholly under the water, where its D-gun cannot fire, does not charge it either
+/// (it charged there, and was let go to nothing); a charge begun ashore is lost as it goes under.
+#[test]
+fn a_d_gun_does_not_charge_under_water() {
+    let mut map = flat_map();
+    map.sea_level = 200;
+    // (Ashore to the west of x = 512, the ground above the sea.)
+    for (i, h) in map.heights.iter_mut().enumerate() {
+        *h = if i % 64 < 32 { 210 } else { 60 };
+    }
+    let data = data_of(&[
+        unit("COM", "Commander=1; CanMove=1; MaxVelocity=1; MaxWaterDepth=255; Weapon3=DGUN; Weapon1=LASER;"),
+        weapon_file("LASER", "turret=1;"),
+        weapon_file("DGUN", "range=250; turret=1; commandfire=1; energypershot=400;"),
+    ]);
+    let mut sim = sim_on_map(data, 1, &map);
+    let id = put(&mut sim, "COM", 0, 300, 300);
+    let whole = crate::CHARGE_TICKS as usize;
+    let (held, released) = (DirectInput { alt: AltTrigger::Held, ..STILL }, DirectInput { alt: AltTrigger::Released, ..STILL });
+    let charge = |sim: &Sim| sim.unit(id).unwrap().direct_control.unwrap().charge as usize;
+    let full = |sim: &mut Sim| sim.players[0].economy.energy = Fx::from_int(1_000);
+    full(&mut sim);
+    assert!(sim.alt_fires_here(id), "ashore");
+    drive(&mut sim, id, held, whole);
+    assert_eq!(charge(&sim), whole);
+    // Under the water.
+    sim.unit_mut(id).unwrap().pos = FxVec3::from_ints(800, 60, 300);
+    assert!(sim.submerged(sim.unit(id).unwrap()) && !sim.alt_fires_here(id));
+    drive(&mut sim, id, held, whole * 2);
+    assert_eq!(charge(&sim), 0);
+    assert!(fired(&mut sim, id, released, 1).is_empty() && fired(&mut sim, id, STILL, 40).is_empty());
+    // Ashore again, it charges and fires.
+    sim.unit_mut(id).unwrap().pos = FxVec3::from_ints(300, 210, 300);
+    full(&mut sim);
+    drive(&mut sim, id, held, whole);
+    assert_eq!([fired(&mut sim, id, released, 1), fired(&mut sim, id, STILL, 40)].concat(), ["DGUN"]);
+}
+
 /// A driven Commander's D-gun fires only charged: held on, it fires nothing until let go; let go
 /// before the charge is whole, nothing. Whatever a player's game sends, the battle charges it.
 #[test]

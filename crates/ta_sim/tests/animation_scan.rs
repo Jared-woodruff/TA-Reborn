@@ -390,10 +390,12 @@ fn snapshot(u: &Unit, t: &UnitType) -> (Pose, Vec<bool>) {
     (pose, visible)
 }
 
-/// The unit's own transform, as `piece_world_position` composes it.
-fn unit_xf(u: &Unit) -> Xf {
+/// The unit's own transform, as `piece_world_position` composes it: from where its model stands, a
+/// submarine's its `WaterLine` under the place the simulation keeps for it.
+fn unit_xf(u: &Unit, t: &UnitType) -> Xf {
     let r = mm(&rot(1, u.heading as f64), &mm(&rot(0, u.pitch as f64), &rot(2, u.roll as f64)));
-    Xf { r, t: [u.pos.x.to_f64(), u.pos.y.to_f64(), u.pos.z.to_f64()] }
+    let at = u.model_pos(t);
+    Xf { r, t: [at.x.to_f64(), at.y.to_f64(), at.z.to_f64()] }
 }
 
 /// A spot on dry, level land and one in open water deep enough for ships.
@@ -851,7 +853,7 @@ fn animation_scan() {
                 let Some(u) = sim.unit(id) else { return };
                 let (pose, _) = snapshot(u, t);
                 let xf = transforms(&geo, &pose, &OURS);
-                let ux = unit_xf(u);
+                let ux = unit_xf(u, t);
                 for (i, x) in xf.iter().enumerate() {
                     let ours = ux.apply(x.t);
                     let sim_pos = ta_sim::piece_world_position(u, t, u.cob.as_ref(), i);

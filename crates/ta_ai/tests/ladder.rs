@@ -7,14 +7,16 @@
 //! maps. A game is won outright when the other side is defeated, else on points: what each
 //! side owns (cost); `TA_LADDER_COMMANDER=1` plays with the Commander rule (the skirmish
 //! default) instead of to the last unit. `TA_LADDER_SEEDS=n` plays every game under n seeds
-//! (odd ones with B as player 0, so an even count is fairest). `TA_TEST_MOD=<folder>` plays
-//! them with a mod (a folder with its mod.toml) mounted over the game, as the soak test does
-//! (its sides still ARM and CORE: TA: Escalation's, say).
+//! (odd ones with B as player 0, so an even count is fairest). `TA_LADDER_BATTLES=n` plays n
+//! games at a time instead of one a core. `TA_TEST_MOD=<folder>` plays them with a mod (a folder
+//! with its mod.toml) mounted over the game, as the soak test does (its sides still ARM and CORE:
+//! TA: Escalation's, say).
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use ta_ai::soak::{unit_worth, worth};
 use ta_ai::{Difficulty, SkirmishAi};
 use ta_data::{GameData, MapInfo};
 use ta_formats::tdf;
@@ -72,15 +74,6 @@ fn level(var: &str, default: Difficulty) -> Difficulty {
         Ok("hard") => Difficulty::Hard,
         _ => default,
     }
-}
-
-/// What a player owns, by cost (metal plus energy / 60), the Commander left out: ARM's
-/// costs 6,300 more than CORE's, which would decide close games on points by side alone.
-fn worth(sim: &Sim, player: u8) -> i64 {
-    sim.units().filter(|u| u.owner == player && !u.dead && !sim.unit_type(u).def.is_commander).map(|u| {
-        let t = sim.unit_type(u);
-        (t.cost_metal + t.cost_energy / 60).to_int()
-    }).sum()
 }
 
 struct Game {
@@ -234,7 +227,7 @@ fn ladder() {
     // Time spent thinking by the AIs, in microseconds.
     let ai_us = AtomicU64::new(0);
     let results = Mutex::new(Vec::new());
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = std::env::var("TA_LADDER_BATTLES").ok().and_then(|v| v.parse().ok()).filter(|&n: &usize| n > 0).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
@@ -317,9 +310,15 @@ fn ladder() {
                                 _ => {}
                             }
                         }
-                        if tick % 300 == 0 && let Some(loser) = (0..2).find(|&p| sim.players[p].defeated) {
-                            decided = Some((1 - loser, tick / 1800));
-                            break;
+                        if tick % 300 == 0 {
+                            let beaten: Vec<usize> = (0..2).filter(|&p| sim.players[p].defeated).collect();
+                            // (Both within the same ten seconds: a draw, left to the points.)
+                            if let [loser] = beaten[..] {
+                                decided = Some((1 - loser, tick / 1800));
+                            }
+                            if !beaten.is_empty() {
+                                break;
+                            }
                         }
                     }
                     ai_us.fetch_add(thinking.as_micros() as u64, Ordering::Relaxed);
@@ -347,7 +346,7 @@ fn ladder() {
                             // The ground domain's worth by type, largest first.
                             let mut types: std::collections::BTreeMap<String, i64> = Default::default();
                             for u in sim.units().filter(|u| u.owner == p && !u.dead && domain(&sim, u.type_id) == 1) {
-                                *types.entry(sim.unit_type(u).name.clone()).or_default() += cost(&sim, u.type_id);
+                                *types.entry(sim.unit_type(u).name.clone()).or_default() += unit_worth(&sim, u);
                             }
                             let mut top: Vec<(String, i64)> = types.into_iter().collect();
                             top.sort_by_key(|t| -t.1);
@@ -385,7 +384,7 @@ fn ladder() {
                         owned: ab(flip, [0u8, 1].map(|p| {
                             let mut o = [0i64; 4];
                             for u in sim.units().filter(|u| u.owner == p && !u.dead && !sim.unit_type(u).def.is_commander) {
-                                o[domain(&sim, u.type_id)] += cost(&sim, u.type_id);
+                                o[domain(&sim, u.type_id)] += unit_worth(&sim, u);
                             }
                             o
                         })),

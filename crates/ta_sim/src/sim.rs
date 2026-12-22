@@ -113,6 +113,9 @@ pub const FACTORY_QUEUE_MAX: usize = 1000;
 /// Queued unit waypoints, including the implicit point closing a patrol loop.
 pub const ORDER_QUEUE_MAX: usize = 256;
 
+/// Why an order to take an enemy's unit, apart or aboard, is refused in a ceasefire.
+const OFF_LIMITS: &str = "enemy units are off limits in the ceasefire";
+
 /// The fire orders a unit starts with: its `StandingFireOrder` (0 hold fire, 1 return fire, 2
 /// fire at will), but hold fire for TA's `NoAutoFire=1` units, whatever that says, as TA set
 /// them on construction: the Big Bertha, the Intimidator, the Vulcan, the Buzzsaw, the Doomsday
@@ -1609,10 +1612,19 @@ impl Sim {
             done(self);
             return;
         }
+        // (No carrying the enemy's units off while the guns are silent: what a transport holds dies
+        // with it, by its own side's hand too.)
+        if self.ceasefire_spares_side(owner, tu.owner) {
+            self.events.push(SimEvent::OrderFailed { unit: id, reason: OFF_LIMITS });
+            done(self);
+            return;
+        }
         let tt = types.get(tu.type_id);
-        // (Full: no slot takes it, or as many aboard as it carries.)
+        // (Full: no slot takes it, or as many aboard as it carries. Nor for the same reason an
+        // enemy's that nothing harms, in god mode or a mission's immune one.)
         let full = !self.room_for(u, tt);
-        if full || tu.carried_by.is_some() || !t.can_carry(tt) {
+        let spared = self.is_enemy(owner, tu.owner) && self.beyond_harm(tu.id, tu.owner);
+        if full || spared || tu.carried_by.is_some() || !t.can_carry(tt) {
             self.events.push(SimEvent::OrderFailed { unit: id, reason: "cannot carry that" });
             done(self);
             return;
@@ -2064,6 +2076,21 @@ impl Sim {
         queue_order(&mut u.orders, order, queue, pos);
     }
 
+    /// The order unit `id` is at is taken out of its queue, or another put before it: what it does
+    /// for it ends, as when an order is finished.
+    fn leave_front_order(&mut self, id: UnitId) {
+        // Do not drop a mobile factory's active onboard production when dropping a move order.
+        if !self.unit(id).and_then(|u| u.build).is_some_and(|job| self.built_on(id, job.target)) {
+            self.finish_build_job(id);
+        }
+        self.stop(id);
+        if let Some(u) = self.unit_mut(id)
+            && !u.stance_is_scripted()
+        {
+            u.in_build_stance = false;
+        }
+    }
+
     /// `command` done now, as the next tick will do it, without the tick: for the interface's
     /// copy of the game that shows the player's orders before they are in it (given while the
     /// battle is paused, or on their way to a multiplayer host), so that what they tell units shows
@@ -2316,23 +2343,27 @@ impl Sim {
                     Some(at) => {
                         let orders = &u.orders;
                         let Some(j) = nearest_index(orders.len(), *index as usize, |j| matches!(orders[j], Order::Build { type_id: t, pos: p } if t == *type_id && p == *at)) else { return };
-                        // (Its site being cleared: that is the plan's, and goes with it.)
-                        let clearing = j == 1 && self.unit(*unit).is_some_and(|u| self.clearing_for(u).is_some());
-                        // The rest given again as the player gave them, from what they are now.
-                        let mut orders: Vec<Order> = self.unit(*unit).map(|u| u.orders.iter().cloned().collect()).unwrap_or_default();
-                        let order = orders.remove(j);
-                        if clearing {
-                            orders.remove(0);
+                        // (A site being cleared: that order is the plan's after it. It goes with that
+                        // plan, and is given again once the turn comes of one put behind this.)
+                        let clearing = self.unit(*unit).is_some_and(|u| self.clearing_for(u).is_some());
+                        let under_way = j == 0 || clearing && j == 1;
+                        if *to_front && under_way {
+                            return;
                         }
-                        if *to_front {
-                            orders.insert(0, order);
+                        // Taken out, or put before the rest, where it stands, the rest kept as they
+                        // are (as `Command::DropOrder` does: given again, a patrol got one more leg,
+                        // and an order refused by now left the plan in and the rest twice).
+                        if *to_front || under_way {
+                            self.leave_front_order(*unit);
                         }
-                        let (player, units) = (*player, vec![*unit]);
-                        if orders.is_empty() {
-                            self.apply(&Command::Order { player, units: units.clone(), order: Order::Stop, queue: false });
-                        }
-                        for (i, order) in orders.into_iter().enumerate() {
-                            self.apply(&Command::Order { player, units: units.clone(), order, queue: i > 0 });
+                        if let Some(u) = self.unit_mut(*unit) {
+                            let order = u.orders.remove(j);
+                            if clearing && (*to_front || under_way) {
+                                u.orders.pop_front();
+                            }
+                            if *to_front && let Some(order) = order {
+                                u.orders.push_front(order);
+                            }
                         }
                     }
                 }
@@ -2367,17 +2398,10 @@ impl Sim {
                 // return leg, added as its first order was given, would be added once more). The one
                 // under way ends as a finished order does, and the next is taken up.
                 if j == 0 {
-                    // Do not drop a mobile factory's active onboard production when dropping a move order.
-                    if !self.unit(*unit).and_then(|u| u.build).is_some_and(|job| self.built_on(*unit, job.target)) {
-                        self.finish_build_job(*unit);
-                    }
-                    self.stop(*unit);
+                    self.leave_front_order(*unit);
                 }
                 if let Some(u) = self.unit_mut(*unit) {
                     u.orders.remove(j);
-                    if j == 0 && !u.stance_is_scripted() {
-                        u.in_build_stance = false;
-                    }
                 }
             }
             Command::Signal { player, kind, at } => {
@@ -2883,6 +2907,13 @@ impl Sim {
             && !matches!((u.orders.front(), w.job), (Some(Order::Enhance { index, remove: false }), crate::unit::SelfJob::Enhance(job)) if *index == job)
         {
             self.cancel_self_work(id, true);
+        }
+        // What an attack order was after goes with that order, however it went.
+        if let Some(u) = self.unit(id)
+            && u.quarry.is_some_and(|q| !q.is_of(u.orders.front()))
+            && let Some(u) = self.unit_mut(id)
+        {
+            u.quarry = None;
         }
         let Some(order) = self.unit(id).and_then(|u| u.orders.front().cloned()) else {
             if Self::repairs_round(t) {
@@ -4609,6 +4640,12 @@ impl Sim {
             done(self);
             return;
         };
+        // (Not the enemy's while the guns are silent: it would have no answer.)
+        if self.ceasefire_spares_side(owner, tu.owner) {
+            self.events.push(SimEvent::OrderFailed { unit: id, reason: OFF_LIMITS });
+            done(self);
+            return;
+        }
         let types = self.types.clone();
         let tt = types.get(tu.type_id);
         let (target_pos, work, saved, enemy) = (tu.pos, tu.build_work, tu.metal_saved, tu.owner != owner);
@@ -4723,7 +4760,8 @@ impl Sim {
     /// work a tick, its hull going as the work would (all of it in the time its metal takes), the
     /// metal of what goes coming to the builder's side as it goes. It is left in the fight
     /// meanwhile, moving and firing as its orders have it, until nothing of it is left: a kill,
-    /// and true. (Nothing is owed on it: what is owed on a unit goes to its own side.)
+    /// and true. Its owner is told it is under attack. (Nothing is owed on it: what is owed on a unit
+    /// goes to its own side.)
     fn reclaim_enemy(&mut self, id: UnitId, target: UnitId, owner: u8, tt: &UnitType, step: u64, total: u64) -> bool {
         let Some(tu) = self.unit(target) else { return true };
         let most = tu.max_health(tt).max(Fx::ONE);
@@ -4732,6 +4770,8 @@ impl Sim {
         // hull is as far along as its building, so a half built one gives back half.)
         let refund = (tt.cost_metal * taken / most).max(Fx::ZERO);
         let gone = tu.health - taken <= Fx::ZERO;
+        let (victim, pos) = (tu.owner, tu.pos);
+        self.alert(victim, target, pos);
         let e = &mut self.players[owner as usize].economy;
         e.metal = (e.metal + refund).min(e.metal_capacity.max(e.metal));
         e.tick_metal_in += refund;
@@ -6902,6 +6942,13 @@ impl Sim {
             if let Some(hold) = u.build_hold {
                 mix(-36);
                 mix(hold as i64);
+            }
+            // (Where an attack order's target was last seen, only where one that can move is attacked.)
+            if let Some(q) = u.quarry {
+                mix(-37);
+                target(&mut mix, Some(Target::Unit(q.unit)));
+                target(&mut mix, Some(Target::Ground(q.at)));
+                mix(q.lost as i64 | (q.manual as i64) << 1 | (q.run_in as i64) << 2);
             }
             mix(u.orders.len() as i64);
             for o in &u.orders { order(&mut mix, o); }

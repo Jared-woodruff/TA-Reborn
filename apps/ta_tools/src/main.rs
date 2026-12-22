@@ -138,6 +138,10 @@ enum Cmd {
         /// Play the battle once, though a mod's computer player plays.
         #[arg(long)]
         once: bool,
+        /// A player that loses its Commander is beaten and the battle ends with one side left, as a
+        /// skirmish does by default (else it plays on, and the report says when a Commander fell).
+        #[arg(long)]
+        commander: bool,
     },
     /// Install a downloaded mod package (zip, rar, 7z) into a mods folder, as the launcher does
     ///
@@ -870,10 +874,10 @@ fn main() -> Result<()> {
             anyhow::ensure!(mods.len() <= 1, "ai build writes into one mod: give --mod once (or not at all, for the project's mod/)");
             ai::build(&folder, mods.first().map(PathBuf::as_path))?
         }
-        Cmd::Soak { map, minutes, sides, difficulty, seed, json, details, ai, against, players, starts, once } => {
+        Cmd::Soak { map, minutes, sides, difficulty, seed, json, details, ai, against, players, starts, once, commander } => {
             let ai = ai.as_deref().map(soak::Asked::parse).transpose()?;
             let against = against.as_deref().map(soak::Against::parse).transpose()?;
-            let options = soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details, ai, against, players, starts, once };
+            let options = soak::Options { map, minutes, sides, difficulty: difficulty.difficulty(), seed, json, details, ai, against, players, starts, once, commander };
             // (On a thread with the stack the game's battles have, 16 MiB: a module's calls nest on
             // it, up to `ta_ai_host::stack::STACK_BYTES`; Windows gives a program's own 1 MiB.)
             let played = std::thread::Builder::new().name("soak".into()).stack_size(16 << 20).spawn(move || soak::run(&options))?.join();

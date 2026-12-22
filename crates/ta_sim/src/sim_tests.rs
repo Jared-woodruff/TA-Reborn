@@ -198,6 +198,8 @@ mod blockers;
 mod adjacency;
 #[path = "bonus_tests.rs"]
 mod bonus;
+#[path = "contact_tests.rs"]
+mod contact;
 
 /// Game data from TDF files (path, text), loaded as a mod's folder is.
 fn data_of(files: &[(String, String)]) -> GameData {
@@ -1394,6 +1396,64 @@ fn a_dropped_order_goes_from_the_queue_as_it_stands() {
     assert_eq!(orders(&sim), patrol, "the patrol as it was, no leg added");
 }
 
+/// A plan taken out of a builder's queue, or put to the front of it, leaves the other orders as they
+/// are: a patrol after it keeps its legs (given again, it was given one more, back to where the
+/// builder stood), and an order that would be refused by now, its unit dead, neither keeps the plan
+/// in nor has the rest given twice.
+#[test]
+fn a_plan_edited_leaves_the_rest_of_the_queue_as_it_is() {
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=1; CanMove=1; MaxVelocity=1; BuildDistance=100; FootprintX=1; FootprintZ=1;"),
+        unit("HUT", "BuildTime=100000; BuildCostMetal=10; FootprintX=2; FootprintZ=2;"),
+        unit("WALKER", "CanMove=1; MaxVelocity=1; FootprintX=1; FootprintZ=1;"),
+    ]);
+    let mut sim = sim_of(with_menu(data, "BUILDER", &["HUT"]), 1);
+    let hut = sim.types.id("HUT").unwrap();
+    let builder = sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, FxVec3::from_ints(200, 60, 200), 0, true).unwrap();
+    let walker = sim.spawn_unit(sim.types.id("WALKER").unwrap(), 0, FxVec3::from_ints(200, 60, 700), 0, true).unwrap();
+    let [a, b] = [(264, 200), (600, 200)].map(|(x, z)| Order::Build { type_id: hut, pos: FxVec3::from_ints(x, 60, z) });
+    let give = |sim: &mut Sim, orders: &[Order]| {
+        let commands: Vec<Command> = orders.iter().enumerate().map(|(i, order)| Command::Order { player: 0, units: vec![builder], order: order.clone(), queue: i > 0 }).collect();
+        sim.step(&commands);
+    };
+    let queue = |sim: &Sim| sim.unit(builder).unwrap().orders.iter().cloned().collect::<Vec<_>>();
+    let edit = |plan: &Order, index: u32, to_front: bool| {
+        let Order::Build { pos, .. } = *plan else { unreachable!() };
+        Command::EditQueue { player: 0, unit: builder, index, type_id: hut, pos: Some(pos), to_front }
+    };
+    // Two plans, then a patrol (its first leg brings the one back with it).
+    give(&mut sim, &[a.clone(), b.clone(), Order::Patrol(FxVec3::from_ints(600, 60, 600))]);
+    let given = queue(&sim);
+    assert_eq!((&given[..2], given.len()), (&[a.clone(), b.clone()][..], 4), "{given:?}");
+    let patrol = given[2..].to_vec();
+    for _ in 0..30 { sim.step(&[]); }
+    let work = sim.unit(builder).unwrap().build;
+    assert!(work.is_some(), "at the first");
+    // The second to the front and back again, and out: the patrol as it was.
+    let mut other = sim.clone();
+    other.apply(&edit(&b, 1, true));
+    assert_eq!(queue(&other), [&[b.clone(), a.clone()][..], &patrol].concat());
+    assert!(other.unit(builder).unwrap().build.is_none(), "the first is left where it was");
+    other.apply(&edit(&a, 1, true));
+    assert_eq!(queue(&other), given);
+    sim.apply(&edit(&a, 0, true));
+    assert_eq!((queue(&sim), sim.unit(builder).unwrap().build), (given.clone(), work), "at the front already: nothing");
+    sim.apply(&edit(&b, 1, false));
+    assert_eq!((queue(&sim), sim.unit(builder).unwrap().build), ([&[a.clone()][..], &patrol].concat(), work), "at the first all the while");
+    sim.apply(&edit(&a, 0, false));
+    assert_eq!(queue(&sim), patrol);
+    assert!(sim.unit(builder).unwrap().build.is_none());
+    // A unit to guard, dead by its turn, between the two: the first out, the second once.
+    give(&mut sim, &[a.clone(), Order::Guard(walker), b.clone()]);
+    sim.unit_mut(walker).unwrap().dead = true;
+    sim.apply(&edit(&a, 0, false));
+    assert_eq!(queue(&sim), [Order::Guard(walker), b.clone()]);
+    // The last out: it stops.
+    give(&mut sim, std::slice::from_ref(&a));
+    sim.apply(&edit(&a, 0, false));
+    assert!(queue(&sim).is_empty() && sim.unit(builder).unwrap().path_goal.is_none());
+}
+
 #[test]
 fn radar_contacts_accept_attacks_and_losing_contact_preserves_queued_orders() {
     let data = data_of(&[
@@ -2409,6 +2469,89 @@ fn a_ceasefire_holds_fire_until_it_ends() {
     sim.tick = 1800 - 10;
     assert!(shots(&mut sim, 120).0 > 0, "as it ends, fire at will");
     assert!(sim.unit(enemy).unwrap().health < full, "and harm");
+}
+
+/// No rush: while the ceasefire lasts an enemy's units are neither taken apart nor lifted off (what
+/// a transport holds dies with it, by its own side's hand, which no ceasefire stays), and the order
+/// says why; one's own and an ally's still are. Once it is over, an enemy's are too, but never one
+/// that nothing harms (in god mode).
+#[test]
+fn a_ceasefire_keeps_enemy_units_from_builders_and_transports() {
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=30; MaxVelocity=1; CanMove=1; BuildDistance=200; CanReclamate=1; FootprintX=1; FootprintZ=1;"),
+        unit("LIFTER", "CanFly=1; CanMove=1; MaxVelocity=4; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=60; TransportCapacity=3; TransportSize=3; FootprintX=1; FootprintZ=1;"),
+        unit("TANK", "CanMove=1; MaxVelocity=1; BuildTime=100; BuildCostMetal=100; FootprintX=1; FootprintZ=1;"),
+    ]);
+    let mut sim = sim_of(data, 3);
+    sim.los_enabled = false;
+    sim.set_mutators(crate::Mutators { no_rush_minutes: 1, ..Default::default() });
+    sim.players[2].team = 0;
+    let put = |sim: &mut Sim, name: &str, owner: u8, x: i64, z: i64| sim.spawn_unit(sim.types.id(name).unwrap(), owner, FxVec3::from_ints(x, 60, z), 0, true).unwrap();
+    let (builder, lifter) = (put(&mut sim, "BUILDER", 0, 300, 300), put(&mut sim, "LIFTER", 0, 300, 400));
+    let (near, prey) = (put(&mut sim, "TANK", 1, 350, 300), put(&mut sim, "TANK", 1, 350, 400));
+    // What an order comes to: refused, with why, or the unit touched.
+    let play = |sim: &mut Sim, unit: UnitId, order: Order, target: UnitId| {
+        sim.take_events();
+        sim.step(&[Command::Order { player: 0, units: vec![unit], order, queue: false }]);
+        for _ in 0..300 {
+            for e in sim.take_events() {
+                if let SimEvent::OrderFailed { unit: u, reason } = e {
+                    assert_eq!(u, unit);
+                    return reason;
+                }
+            }
+            if sim.unit(target).is_none_or(|t| t.dead || t.carried_by == Some(unit) || t.health < sim.unit_type(t).max_health || !t.is_complete()) {
+                return "done";
+            }
+            sim.step(&[]);
+        }
+        "nothing"
+    };
+    const REFUSED: &str = "enemy units are off limits in the ceasefire";
+    assert_eq!(play(&mut sim, builder, Order::ReclaimUnit(near), near), REFUSED);
+    assert_eq!(play(&mut sim, lifter, Order::Load(prey), prey), REFUSED);
+    let (own, ally) = (put(&mut sim, "TANK", 0, 250, 300), put(&mut sim, "TANK", 2, 250, 400));
+    assert_eq!(play(&mut sim, builder, Order::ReclaimUnit(own), own), "done", "one's own are one's own");
+    assert_eq!(play(&mut sim, lifter, Order::Load(ally), ally), "done", "an ally's taken along");
+    // Weapons free.
+    sim.tick = 1800;
+    assert_eq!(sim.ceasefire_left(), None);
+    assert_eq!(play(&mut sim, builder, Order::ReclaimUnit(near), near), "done");
+    let empty = put(&mut sim, "LIFTER", 0, 300, 450);
+    sim.players[1].cheats.invulnerable = true;
+    assert_eq!(play(&mut sim, empty, Order::Load(prey), prey), "cannot carry that", "nothing harms it: nor does a lift that would");
+    sim.players[1].cheats.invulnerable = false;
+    assert_eq!(play(&mut sim, empty, Order::Load(prey), prey), "done");
+}
+
+/// An enemy builder taking a unit apart is an attack on it: its owner is told they are under
+/// attack, now and then, as of weapons' fire. One's own builders at one's own are not.
+#[test]
+fn a_unit_the_enemy_takes_apart_is_under_attack() {
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=30; MaxVelocity=1; CanMove=1; BuildDistance=200; CanReclamate=1; FootprintX=1; FootprintZ=1;"),
+        unit("HUT", "BuildTime=3000; BuildCostMetal=100; FootprintX=2; FootprintZ=2;"),
+    ]);
+    let mut sim = sim_of(data, 2);
+    sim.los_enabled = false;
+    let put = |sim: &mut Sim, name: &str, owner: u8, x: i64| sim.spawn_unit(sim.types.id(name).unwrap(), owner, FxVec3::from_ints(x, 60, 300), 0, true).unwrap();
+    let (builder, theirs, ours) = (put(&mut sim, "BUILDER", 0, 300), put(&mut sim, "HUT", 1, 400), put(&mut sim, "HUT", 0, 200));
+    let alerts = |sim: &mut Sim, target: UnitId| {
+        sim.take_events();
+        sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::ReclaimUnit(target), queue: false }]);
+        let mut told = Vec::new();
+        for _ in 0..30 * 15 {
+            sim.step(&[]);
+            told.extend(sim.take_events().into_iter().filter_map(|e| match e {
+                SimEvent::UnderAttack { player, unit, .. } => Some((player, unit)),
+                _ => None,
+            }));
+        }
+        told
+    };
+    assert_eq!(alerts(&mut sim, theirs), [(1, theirs), (1, theirs)], "its owner, ten seconds apart");
+    assert!(sim.unit(theirs).is_some_and(|u| u.health < sim.unit_type(u).max_health), "still at it");
+    assert_eq!(alerts(&mut sim, ours), []);
 }
 
 /// Kinds of unit left out go from what can be built, with the factories that would make

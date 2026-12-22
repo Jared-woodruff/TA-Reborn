@@ -51,6 +51,9 @@ pub struct Options {
     pub starts: Vec<usize>,
     /// Played once, though a mod's computer player plays (else twice, to prove it plays the same).
     pub once: bool,
+    /// A player that loses its Commander is beaten, and the battle ends with one team left, as a
+    /// skirmish does by default: `--commander`.
+    pub commander: bool,
 }
 
 /// A mod's computer player asked for: `<id>` or `<mod id>/<id>`, with its options after a colon
@@ -426,6 +429,8 @@ pub fn run(options: &Options) -> Result<i32> {
         starts: options.starts.clone(),
         seed: options.seed,
         difficulty: [options.difficulty, own_odd],
+        commander: options.commander,
+        until_decided: options.commander,
         ..Setup::default()
     };
     if !options.json {
@@ -909,7 +914,7 @@ fn result(report: &Report) -> String {
         }
         Outcome::Standing { leader, worth } => {
             let worths: Vec<String> = worth.iter().enumerate().map(|(p, w)| format!("P{p} {}", thousands(*w))).collect();
-            format!("no side was beaten; P{leader} ({}) is ahead on points (what each owns at its cost, Commanders left out): {}.", side(*leader), worths.join(", "))
+            format!("no side was beaten; P{leader} ({}) is ahead on points (what each owns at its cost, unfinished work by the share built, Commanders left out): {}.", side(*leader), worths.join(", "))
         }
         Outcome::Unknown => "not known: the battle did not end.".to_string(),
     }
@@ -921,6 +926,10 @@ fn player(report: &Report, p: &PlayerReport, mod_units: &BTreeSet<String>, with_
     let mut s = String::new();
     let index = p.player as usize;
     let _ = writeln!(s, "\nP{} {} ({}){}:", p.player, p.side, played_by(p), match p.defeated_at { Some(m) => format!(", beaten by minute {}", m + 1), None => String::new() });
+    // (The battle went on, as one set to does: by default it had ended there.)
+    if let Some(m) = p.commander_lost_at.filter(|_| p.defeated_at != p.commander_lost_at) {
+        let _ = writeln!(s, "  Lost its Commander in minute {}, which ends a battle by default (--commander plays by that rule).", m + 1);
+    }
     let incomes: Vec<String> = report.income.iter().filter(|at| [5, 10, 20, 30].contains(&at.minute)).filter_map(|at| Some(format!("{:.1} metal and {:.0} energy a second at minute {}", at.metal.get(index)?, at.energy.get(index)?, at.minute))).collect();
     let made = format!("made {} metal and {} energy in all", thousands(p.metal_made as i64), thousands(p.energy_made as i64));
     let _ = writeln!(s, "  Income: {}{made}.", if incomes.is_empty() { String::new() } else { format!("{}; ", incomes.join("; ")) });
@@ -962,7 +971,8 @@ fn player(report: &Report, p: &PlayerReport, mod_units: &BTreeSet<String>, with_
     }
     match (p.short_of_metal, p.short_of_energy) {
         (Some(metal), Some(energy)) => {
-            let _ = writeln!(s, "  From minute 3, short of metal {:.0}% of the time, of energy {:.0}% (its store all but empty while its builders asked for more than came in).", metal * 100.0, energy * 100.0);
+            let full = p.short_of_energy_metal_full.unwrap_or(0.0);
+            let _ = writeln!(s, "  From minute 3, short of metal {:.0}% of the time, of energy {:.0}% (its store all but empty while its builders asked for more than came in); out of energy with its metal store full {:.0}%.", metal * 100.0, energy * 100.0, full * 100.0);
         }
         _ => {}
     }
@@ -1024,6 +1034,7 @@ mod tests {
             experimentals: Vec::new(),
             short_of_metal: None,
             short_of_energy: None,
+            short_of_energy_metal_full: None,
             computer: None,
         }
     }
@@ -1094,7 +1105,7 @@ mod tests {
     /// the exit code.
     #[test]
     fn the_report_reads_for_a_mods_maker() {
-        let options = Options { map: "Mossvale".into(), minutes: 12, sides: Vec::new(), difficulty: ta_ai::Difficulty::Normal, seed: 7, json: false, details: false, ai: None, against: None, players: 2, starts: Vec::new(), once: false };
+        let options = Options { map: "Mossvale".into(), minutes: 12, sides: Vec::new(), difficulty: ta_ai::Difficulty::Normal, seed: 7, json: false, details: false, ai: None, against: None, players: 2, starts: Vec::new(), once: false, commander: false };
         let mut played = report(12, [1, 0]);
         played.players[0].built.insert("SPRINTER".into(), 4);
         played.players[0].offered = vec!["SPRINTER".into()];
@@ -1102,11 +1113,22 @@ mod tests {
         let units: BTreeSet<String> = ["SPRINTER".to_string(), "LOST".to_string()].into();
         let found = problems(&played, 0);
         let text = told(&options, &mods, &units, Some(&played), &[], None, None, &[], &[], 3, &found, PROBLEMS);
-        for part in ["3 more lines logged, not kept: only the first 200 kinds of line are.", "Mods, in load order: Starter 0.1 (starter); 2 units of theirs.", "P0 (ARM) is ahead on points (what each owns at its cost, Commanders left out): P0 10, P1 5.", "The mods' units built: SPRINTER 4.", "no menu of ARM or CORE offers", ": LOST", "P1 (CORE) never finished a factory", "Exit code 2"] {
+        for part in ["3 more lines logged, not kept: only the first 200 kinds of line are.", "Mods, in load order: Starter 0.1 (starter); 2 units of theirs.", "P0 (ARM) is ahead on points (what each owns at its cost, unfinished work by the share built, Commanders left out): P0 10, P1 5.", "The mods' units built: SPRINTER 4.", "no menu of ARM or CORE offers", ": LOST", "P1 (CORE) never finished a factory", "Exit code 2"] {
             assert!(text.contains(part), "{part:?} in:\n{text}");
         }
         // (Only the side whose menus offer them is told of the mods' units it built.)
         assert_eq!(text.matches("The mods' units built").count(), 1, "{text}");
+        // A Commander that fell in a battle that went on is told of, and power out with the metal
+        // running over; played by the Commander rule, that player is beaten, and that alone is said.
+        assert!(!text.contains("Lost its Commander"), "{text}");
+        (played.players[1].commander_lost_at, played.players[1].short_of_metal, played.players[1].short_of_energy, played.players[1].short_of_energy_metal_full) = (Some(8), Some(0.1), Some(0.25), Some(0.2));
+        let text = told(&options, &mods, &units, Some(&played), &[], None, None, &[], &[], 0, &[], PLAYED);
+        for part in ["Lost its Commander in minute 9, which ends a battle by default", "short of metal 10% of the time, of energy 25% ", "out of energy with its metal store full 20%."] {
+            assert!(text.contains(part), "{part:?} in:\n{text}");
+        }
+        played.players[1].defeated_at = Some(8);
+        let text = told(&options, &mods, &units, Some(&played), &[], None, None, &[], &[], 0, &[], PLAYED);
+        assert!(text.contains(", beaten by minute 9:") && !text.contains("Lost its Commander"), "{text}");
         let crash = Crash { tick: Some(3600), doing: "thinking".into(), player: Some(1), message: "index out of bounds at crates/ta_ai/src/lib.rs:1".into() };
         let text = told(&options, &[], &BTreeSet::new(), None, &[], None, Some(&crash), &[], &[], 0, &[], CRASHED);
         assert!(text.contains("crashed at tick 3600 (2:00), while computer player P1 chose its orders") && text.contains("Exit code 3"), "{text}");

@@ -156,8 +156,9 @@ fn a_waves_units_come_in_apart_with_their_aircraft_flying() {
 /// A wave's bombers bomb. TA's bombs fire on order only (`commandfire`), and an attack-move flew
 /// them over the player's base without a bomb dropped. A wave's unit whose every weapon fires on
 /// order goes for the nearest of the player's units its own side sees and can hit (never an
-/// aircraft in flight with bombs), keeps on it while it stands and is seen, then takes the next;
-/// seeing none, it attack-moves on as the others do.
+/// aircraft in flight with bombs), keeps on it while it stands and is seen (a building, once seen:
+/// its runs carry it out of sight of it and back), then takes the next; seeing none, it attack-moves
+/// on as the others do.
 #[test]
 fn a_waves_bombers_are_sent_at_what_their_side_sees() {
     let data = data_of(&[
@@ -206,9 +207,13 @@ fn a_waves_bombers_are_sent_at_what_their_side_sees() {
     sim.unit_mut(near).unwrap().dead = true;
     look(&mut sim, 240);
     assert_eq!(front(&sim, hunter), Some(Order::Attack(Target::Unit(closer))), "the next once its target falls");
-    // Lost from sight, and nothing else seen: it attack-moves on.
+    // Lost from sight, that one, a building, still is where it was: it keeps on it. Once it falls,
+    // and nothing else is seen, it attack-moves on.
     sim.vision.rebuild(&[]);
     look(&mut sim, 300);
+    assert_eq!(front(&sim, hunter), Some(Order::Attack(Target::Unit(closer))), "a building is kept out of sight");
+    sim.unit_mut(closer).unwrap().dead = true;
+    look(&mut sim, 360);
     assert!(matches!(front(&sim, hunter), Some(Order::Fight(_))), "nothing seen: on as the others go, {:?}", front(&sim, hunter));
 }
 

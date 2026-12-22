@@ -33,6 +33,8 @@ const SAVED_FOR_INCOME: i64 = 30;
 /// three), and those extra hands at most.
 const HAND_PER_BUILD_TIME: i64 = 60_000;
 const EXTRA_HANDS: i64 = 6;
+/// Hands at a project while metal holds it up (`metal_starved`).
+const STARVED_HANDS: usize = 2;
 /// How often (ticks) the long-range guns are looked at, and how long one keeps its target
 /// before it turns to the next (what it shells may be gone unseen).
 const GUNS_LOOK: u64 = 10 * SECOND;
@@ -329,7 +331,8 @@ impl SkirmishAi {
         let free = |p: FxVec3| p.within_xz(seen, fx(reach)) && (least <= 0 || !p.within_xz(seen, fx(least + 64))) && plan.free(p, r) && self.threat.at(p) == 0;
         let reaches = |p: FxVec3| self.builder_reaches(sim, b, p, t);
         let site = self.find_site_for_where(sim, b, t, near, 24, &|_| true, &free, &reaches);
-        if site.is_none() {
+        // (For every builder: noted only by one that gets to the base, not by one cut off from it.)
+        if site.is_none() && self.builder_reaches(sim, b, self.base, t) {
             self.place_failed.push((t, sim.tick + 30 * SECOND));
         }
         site
@@ -391,7 +394,8 @@ impl SkirmishAi {
     /// A hand for a project under way: a constructor near enough helps finish it while fewer than
     /// it wants are at it (alone, one takes many minutes over a silo or an anti-nuclear defence,
     /// the Commander only near home): the level's, and more the longer it takes to build (TA's
-    /// Krogoth, half an hour of its Gantry's work alone). A frame is mended; an experimental in a
+    /// Krogoth, half an hour of its Gantry's work alone); no more than `STARVED_HANDS` while metal
+    /// holds it up, which comes no faster for more of them. A frame is mended; an experimental in a
     /// factory's yard is helped at the factory (a guard, whom the simulation sets to work on what
     /// the factory builds), and one at it already is kept at it.
     pub(crate) fn help_project_task(&self, sim: &Battle, s: &Survey, b: &Unit, plan: &Plan) -> Option<Task> {
@@ -416,6 +420,7 @@ impl SkirmishAi {
             Difficulty::Normal => 3 + extra,
             Difficulty::Hard => 4 + extra,
         } + (self.persona == Persona::Tech) as usize;
+        let wanted = if self.metal_starved(s) { wanted.min(STARVED_HANDS) } else { wanted };
         let here = at_it(b);
         if hands >= wanted && !here || !self.unit_reaches(sim, b, at) {
             return None;

@@ -283,3 +283,89 @@ fn the_factories_added_as_the_economy_grows_are_advanced_once_one_stands() {
     assert_eq!(added(false, false).as_deref(), Some("LAB"), "none yet: a basic one, as before");
     assert_eq!(added(true, true).as_deref(), Some("AIRLAB"), "a kind of factory we have none of first");
 }
+
+/// With the power out and metal to spare a constructor puts up a plant before the next extractor,
+/// free metal at its feet or not; with the power back, or metal short too, the extractor. What
+/// counts is what is asked for: a side with nothing in store pays exactly what comes in, and by
+/// the last digit of that four jobs in ten were another extractor.
+#[test]
+fn power_comes_before_metal_when_the_power_is_out() {
+    let mut sim = game(
+        &[BUILDER, ("POWER", "EnergyMake=20; FootprintX=2; FootprintZ=2;"), ("MINE", "ExtractsMetal=0.004; EnergyUse=2; FootprintX=2; FootprintZ=2;")],
+        &[("BUILDER", &["POWER", "MINE"])],
+    );
+    let width = sim.world.width as usize;
+    for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        sim.world.metal[(20 + dz) * width + 20 + dx] = 200;
+    }
+    let (power, mine) = (id(&sim, "POWER"), id(&sim, "MINE"));
+    let builder = put(&mut sim, "BUILDER", 300, 300);
+    for (store, metal, income, wanted, job) in [(0, 60, 50, 120, power), (0, 60, 50, 50, power), (90, 60, 500, 120, mine), (0, 20, 200, 120, mine)] {
+        let e = &mut sim.players[0].economy;
+        (e.energy, e.energy_income, e.energy_wanted) = (fx(100 * store), fx(income), fx(wanted));
+        // (Paid: what came in, short of it by the last digit.)
+        e.energy_expense = fx(income) - Fx::EPSILON;
+        e.metal = fx(100 * metal);
+        let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+        (ai.energy_avg, ai.metal_avg) = (Fx::from_ratio(store, 100), Fx::from_ratio(metal, 100));
+        let sim = w(&sim);
+        let s = ai.survey(&sim);
+        assert_eq!(ai.power_out(&s), store == 0 && income < wanted, "store {store}, {income} of {wanted}");
+        let mut plan = Plan::default();
+        let task = ai.builder_task(&sim, &s, sim.unit(builder).unwrap(), &mut plan);
+        assert!(matches!(task, Some(Task::Build(t, _)) if t == job), "store {store}, metal {metal}, {income} of {wanted}: {task:?}, not {job}");
+    }
+}
+
+/// The power out for a while, the metal store filling up and nobody at a power plant: a builder leaves what
+/// it is at for a power plant: nothing gets on without one. While the metal is being spent the work goes
+/// on, if slowly, and it stays (the Commander, in an opening with next to nothing coming in yet, left its
+/// third extractor half built for minutes); and so it does at a plant, but for one so dear that what comes
+/// in would be a quarter of an hour and more paying for it.
+#[test]
+fn a_frame_is_left_for_a_power_plant_only_while_metal_piles_up() {
+    for (metal, at, income, leaves) in [(90, "HALL", 20, true), (30, "HALL", 20, false), (90, "POWER", 20, false), (90, "FUSION", 20, true), (30, "FUSION", 20, false), (90, "FUSION", 2000, false)] {
+        let long = "FootprintX=2; FootprintZ=2; BuildTime=1000000; BuildCostEnergy=100000;";
+        let mut sim = game(&[BUILDER, ("POWER", &format!("EnergyMake=20; {long}")), ("HALL", long), ("FUSION", &format!("EnergyMake=1000; {long}"))], &[("BUILDER", &["POWER", "HALL", "FUSION"])]);
+        let (builder, power) = (put(&mut sim, "BUILDER", 300, 300), id(&sim, "POWER"));
+        let build = Order::Build { type_id: id(&sim, at), pos: FxVec3::from_ints(368, 60, 304) };
+        sim.step(&[Command::Order { player: 0, units: vec![builder], order: build, queue: false }]);
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        assert!(sim.unit(builder).unwrap().build.is_some(), "at its frame, the {at}");
+        let e = &mut sim.players[0].economy;
+        (e.energy, e.energy_income, e.energy_wanted) = (Fx::ZERO, fx(income), fx(income + 300));
+        let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+        (ai.energy_avg, ai.metal_avg) = (Fx::ZERO, Fx::from_ratio(metal, 100));
+        let sim = w(&sim);
+        let s = ai.survey(&sim);
+        let mut out = Vec::new();
+        ai.run_builders(&sim, &s, &mut out);
+        let left = sim_cmds(&out).iter().any(|c| matches!(c, Command::Order { units, order: Order::Build { type_id, .. }, queue: false, .. } if units == &[builder] && *type_id == power));
+        assert_eq!(left, leaves, "at the {at} on {income} energy, the metal store {metal}% full: {out:?}");
+    }
+}
+
+/// With the power out no geothermal plant is begun that what comes in would take many minutes to pay for
+/// (TA's, 9,375 energy, on what a raid has left): a small one goes up first. On an income that pays for it
+/// the vent is the best power there is, as with the power on.
+#[test]
+fn no_geothermal_plant_is_begun_in_the_dark_on_next_to_nothing() {
+    for (income, stored, picked) in [(20, 0, "POWER"), (100, 0, "GEO"), (20, 50, "GEO")] {
+        let units = [BUILDER, ("GEO", "EnergyMake=250; YardMap=GG GG; FootprintX=2; FootprintZ=2; BuildCostEnergy=9375;"), ("POWER", "EnergyMake=20; FootprintX=2; FootprintZ=2; BuildCostEnergy=800;")];
+        let mut sim = game(&units, &[("BUILDER", &["GEO", "POWER"])]);
+        sim.world.mark_geo((26, 26), (2, 2));
+        let builder = put(&mut sim, "BUILDER", 300, 300);
+        let e = &mut sim.players[0].economy;
+        (e.energy, e.energy_income, e.energy_wanted) = (e.energy_capacity * stored / 100, fx(income), fx(300));
+        let mut ai = SkirmishAi::new(0, &sim, Difficulty::Hard);
+        ai.vents.push(map::Vent { pos: FxVec3::from_ints(27 * 16, 60, 27 * 16), avoid_until: 0, regions: Vec::new() });
+        ai.energy_avg = Fx::from_ratio(stored, 100);
+        let s = ai.survey(&w(&sim));
+        let (plan, _) = ai.start_builders(&w(&sim), &s, &mut Vec::new());
+        let opts = [id(&sim, "GEO"), id(&sim, "POWER")];
+        let task = ai.energy_task(&w(&sim), &s, w(&sim).unit(builder).unwrap(), &opts, &plan);
+        assert!(matches!(task, Some(Task::Build(t, _)) if t == id(&sim, picked)), "on {income} energy, the store {stored}% full: {task:?}");
+    }
+}

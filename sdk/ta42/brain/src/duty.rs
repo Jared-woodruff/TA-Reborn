@@ -453,7 +453,7 @@ impl SkirmishAi {
         }
         self.retreating.retain(|&(_, until)| s.now < until + MINUTE);
         let me = self.player;
-        let power_out = self.energy_avg < Fx::from_ratio(6, 100) && s.e_inc <= s.e_exp;
+        let power_out = self.power_out(s);
         for (b, duty) in mine {
             // (In a transport, or busy upgrading an extractor, or just told to build the better
             // one: left as it is.)
@@ -604,7 +604,7 @@ impl SkirmishAi {
         }
         let (_, opts) = self.duty_options(sim, b);
         let far = Some(self.economy_far(s, b, plan));
-        self.best_upgrade(sim, &opts).is_some_and(|best| !self.upgrade_candidates(sim, s, best, far).is_empty())
+        self.best_upgrade(sim, &opts).is_some_and(|best| self.upgrade_candidates(sim, s, best, far).into_iter().any(|(i, old)| self.room_for_better(sim, best, i, old)))
     }
 
     /// The next job for a constructor on a duty.

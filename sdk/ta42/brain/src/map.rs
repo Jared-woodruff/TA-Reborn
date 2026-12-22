@@ -116,12 +116,14 @@ pub(crate) fn region_at(world: &World, spec: &MoveSpec, pos: FxVec3) -> Region {
     0
 }
 
-/// Regions touching the cells within `slack` cells of `pos`.
+/// Regions touching the cells within `slack` cells of `pos` (of those on the map: a mod's builder may
+/// reach as far as any number says, and off the map there is none).
 pub(crate) fn regions_near(world: &World, spec: &MoveSpec, pos: FxVec3, slack: i32) -> Vec<Region> {
     let a = World::pos_to_anchor(pos, spec.footprint);
     let mut out: Vec<Region> = Vec::new();
-    for dz in -slack..=slack {
-        for dx in -slack..=slack {
+    let across = |at: i32, cells: u32| (-slack).max(-at)..=slack.min(cells as i32 - 1 - at);
+    for dz in across(a.1, world.height) {
+        for dx in across(a.0, world.width) {
             let c = world.component(spec, (a.0 + dx, a.1 + dz));
             if c != 0 && !out.contains(&c) {
                 out.push(c);
