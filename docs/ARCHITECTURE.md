@@ -323,7 +323,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   has run as far as its first wait (see FORMATS.md: tried on a copy of the script,
   `Sim::trial_script` and `host::TrialHost`, which changes nothing; the function itself runs with
   the unit's other threads, as ever); ballistic launch angles solved
-  analytically; projectiles swept against unit spheres, going off where they meet the first
+  analytically; projectiles swept against unit spheres, and against the faces of an enemy's
+  buildings as their pieces stand (`building_entry`; one fired at the building counts as well where
+  it passes the middle within the sphere, no higher than the roof; each piece's faces lie in a tree
+  of boxes, `PieceShell`, and the few buildings wider than any unit's sphere are listed apart in the
+  grid, `UnitGrid::query_hits`, so that no shot looks far round for the rest), going off where they
+  meet the first
   unit along the tick's flight, or the ground or the sea (`Sim::spent` keeps those that ended,
   and the explosion event says how far through the tick, for the client to draw the last
   stretch and set the blast off as the drawn shot arrives); TA/Spring edge falloff; deaths run

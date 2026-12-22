@@ -2456,7 +2456,7 @@ impl Sim {
             self.change_wind();
         }
         self.economy_begin();
-        self.grid.rebuild(self.units.iter().flatten().filter(|u| u.carried_by.is_none()));
+        self.grid.rebuild(self.units.iter().flatten().filter(|u| u.carried_by.is_none()), &self.types);
         let tv = std::time::Instant::now();
         if (self.tick - 1).is_multiple_of(vision::VISION_INTERVAL) {
             self.rebuild_vision();

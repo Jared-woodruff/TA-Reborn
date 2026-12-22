@@ -196,6 +196,51 @@ fn shots_at_the_middle_of_any_building_hit_it() {
     assert!(tried > 3000, "{tried}");
 }
 
+/// A stray shot fired at a building, passing within its sphere beside its middle, hits it all the
+/// same: TA's mobile artillery scatters its shells about the slender towers it is for. Not one over
+/// its roof, though, nor one fired at something else: that meets the model or flies on.
+#[test]
+fn stray_shots_at_a_building_hit_it_below_its_roof() {
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let laser = data.weapon_id("ARM_LIGHTLASER").unwrap();
+    let mut sim = field(data, types, false);
+    let (mut beside, mut over, mut passed) = (0, 0, Vec::new());
+    for t in types.types.iter().filter(|t| t.locomotion == Locomotion::Static && t.waterline.is_zero() && !t.def.is_feature && !t.model.shells.is_empty()) {
+        let Some(id) = sim.spawn_unit(t.id, 0, FxVec3::from_ints(600, 60, 600), 0, true) else { continue };
+        let u = sim.unit(id).unwrap();
+        let (centre, radius) = crate::combat::hit_sphere(u, &sim);
+        // (Level, `off` its middle, from `k` sixteenths round.)
+        let hits = |k: i32, off: FxVec3, target: Option<Target>| {
+            let turn = |v: FxVec3| crate::fixed::rotate_y(v, k * 4096);
+            let vel = turn(FxVec3::from_ints(0, 0, 20));
+            let pos = centre + turn(off) - vel.scale(Fx::from_int(8));
+            let mut p = crate::Projectile { id: 1, weapon: laser, owner: id, owner_player: 1, pos, prev_pos: pos, vel, target, target_pos: centre, age: 0, ttl: 30, hits: Vec::new(), dead: false, own_way: false, by_hand: false };
+            (0..16).any(|_| {
+                p.prev_pos = p.pos;
+                p.pos += p.vel;
+                crate::combat::building_entry(&p, u, &sim, centre, radius).is_some()
+            })
+        };
+        let side = FxVec3::new(radius * 9 / 10, Fx::ZERO, Fx::ZERO);
+        // (Half way from its roof to the top of its sphere.)
+        let roof = u.model_pos(t).y + t.model.height.max(Fx::from_int(8)) - centre.y;
+        let above = FxVec3::new(Fx::ZERO, (roof + radius) / 2, Fx::ZERO);
+        for k in 0..16 {
+            assert!(hits(k, side, Some(Target::Unit(id))), "{}: beside it, from {k}/16 round", t.name);
+            beside += 1;
+            if !hits(k, side, None) { passed.push(t.name.as_str()); }
+            if roof < radius && above.y > radius / 2 {
+                assert!(!hits(k, above, Some(Target::Unit(id))), "{}: over its roof, from {k}/16 round", t.name);
+                over += 1;
+            }
+        }
+        sim.units[id.slot as usize] = None;
+    }
+    assert!(beside > 1000 && over > 300, "{beside} beside, {over} over");
+    // (The towers' models are far narrower than their spheres.)
+    assert!(["ARMLLT", "CORLLT"].iter().all(|n| passed.contains(n)), "{passed:?}");
+}
+
 #[test]
 fn original_commanders_capture_the_galactic_gate_in_two_minutes() {
     let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };

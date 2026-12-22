@@ -89,15 +89,16 @@ impl Sim {
     fn projectile_impact(&self, p: &Projectile, w: &WeaponType, near: &mut Vec<u32>) -> Option<Impact> {
         let mut first: Option<(Fx, UnitId)> = None;
         if !w.no_explode && !w.def.interceptor {
-            self.grid.query(p.pos, p.vel.length() + self.types.collision_reach, near);
+            self.grid.query_hits(p.pos, p.vel.length(), &self.types, near);
             for &slot in near.iter() {
                 let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };
-                if !self.projectile_hits_unit(p, w, u) { continue; }
+                let t = self.types.get(u.type_id);
+                if passes_by(p.prev_pos, p.pos, u.pos, t.collision_radius().max(t.walls_reach())) || !self.projectile_hits_unit(p, w, u) { continue; }
                 let (centre, radius) = reach_sphere(u, w, self);
                 // (An enemy's building where its model is, and anyone's for a shot fired by hand; else a
                 // friend's by its sphere, which is what its friends' guns look out for:
                 // `Sim::friend_in_the_way`.)
-                let building = self.types.get(u.type_id).locomotion == Locomotion::Static && (p.by_hand || !self.allied(u.owner, p.owner_player));
+                let building = t.locomotion == Locomotion::Static && (p.by_hand || !self.allied(u.owner, p.owner_player));
                 let entry = if building { building_entry(p, u, self, centre, radius) } else { segment_entry(p.prev_pos, p.pos, centre, radius) };
                 if let Some(when) = entry
                     && first.is_none_or(|(before, _)| when < before)
@@ -311,7 +312,7 @@ impl Sim {
                 let area = if flown >= w.aoe_radius { w.aoe_radius } else { Fx::ZERO };
                 // (Not past a shield's dome it comes into: it stops there, `sim/shield.rs`.)
                 let stop = self.bubble_entry(p, w).map_or(p.pos, |(when, _)| p.prev_pos + (p.pos - p.prev_pos).scale(when));
-                self.grid.query(p.pos, p.vel.length() + self.types.collision_reach + area, &mut near);
+                self.grid.query_hits(p.pos, p.vel.length() + area, &self.types, &mut near);
                 for &slot in &near {
                     let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };
                     if !self.projectile_hits_unit(p, w, u) { continue; }

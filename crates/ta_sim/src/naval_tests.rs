@@ -341,7 +341,7 @@ fn a_torpedo_contact_at_the_edge_of_a_large_hull_is_found_and_deals_damage() {
     let mut sim = sea();
     let source = put(&mut sim, "TORPEDOBOAT", 0, 100, 300);
     let victim = put(&mut sim, "LARGESHIP", 1, 384, 300);
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let weapon = sim.weapon_types.by_name("TORPEDO").unwrap().id;
     let pos = FxVec3::from_ints(287, 118, 300);
     sim.projectiles.push(crate::Projectile { id: 500, weapon, owner: source, owner_player: 0, pos, prev_pos: pos, vel: FxVec3::from_ints(4, 0, 0), target: Some(Target::Unit(victim)), target_pos: FxVec3::from_ints(384, 118, 300), age: 5, ttl: 100, hits: vec![], dead: false, own_way: false, by_hand: false });
@@ -365,7 +365,7 @@ fn slow_turning_torpedoes_honor_the_authored_turn_rate() {
     let mut sim = sea();
     let source = put(&mut sim, "TORPEDOBOAT", 0, 100, 300);
     let victim = put(&mut sim, "SHIP", 1, 500, 300);
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let weapon = sim.weapon_types.by_name("SLOWTORPEDO").unwrap().id;
     let turn = sim.weapon_types.get(weapon).turn_rate;
     assert_eq!(turn, 3);

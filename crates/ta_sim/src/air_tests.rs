@@ -150,7 +150,7 @@ fn repair_pads_mend_landed_gunships_and_unarmed_aircraft() {
         sim.unit_mut(aircraft).unwrap().health = Fx::from_int(500);
         sim.unit_mut(aircraft).unwrap().landed = true;
         sim.unit_mut(aircraft).unwrap().air_pad = Some((pad, None));
-        sim.grid.rebuild(sim.units.iter().flatten());
+        sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
         let t = sim.types.by_name("PAD").unwrap().clone();
         sim.tick = 5;
         sim.update_air_base(pad, &t);
@@ -263,7 +263,7 @@ fn newly_loaded_cargo_is_not_damaged_through_a_stale_combat_grid() {
     let transport = put(&mut sim, "TRANSPORT", 0, 300);
     let passenger = put(&mut sim, "TANK", 0, 300);
     let attacker = put(&mut sim, "TANK", 1, 100);
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     sim.attach(transport, passenger, None);
     let pos = sim.unit(passenger).unwrap().pos;
     let weapon = sim.weapon_types.by_name("GUN").unwrap().clone();
@@ -1038,7 +1038,7 @@ fn a_pad_switched_off_is_not_used_and_mends_nothing() {
         u.landed = true;
         u.air_pad = Some((pad, None));
     }
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let t = sim.types.get(kind).clone();
     for _ in 0..5 {
         sim.tick += 1;
@@ -1066,7 +1066,7 @@ fn a_pad_mends_the_aircraft_on_its_deck_not_those_parked_beside_it() {
         u.landed = true;
     }
     sim.unit_mut(on).unwrap().air_pad = Some((pad, None));
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let t = sim.types.by_name("PAD").unwrap().clone();
     for _ in 0..5 {
         sim.tick += 1;
@@ -1130,7 +1130,7 @@ fn a_pad_sprays_the_aircraft_it_mends_from_the_beams_its_script_names() {
         u.landed = true;
         u.air_pad = Some((pad, None));
     }
-    sim.grid.rebuild(sim.units.iter().flatten());
+    sim.grid.rebuild(sim.units.iter().flatten(), &sim.types);
     let t = sim.types.get(kind).clone();
     for _ in 0..5 {
         sim.tick += 1;

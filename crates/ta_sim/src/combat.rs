@@ -11,7 +11,7 @@ use ta_data::RenderType;
 use ta_data::unit::{MAX_WEAPONS, WeaponFunction};
 
 use crate::cob::{TICKS_PER_SECOND, ThreadTag};
-use crate::defs::{Locomotion, Trajectory, WeaponType};
+use crate::defs::{Locomotion, PieceShell, Trajectory, UnitTypes, WALLS_MOVE, WeaponType};
 use crate::events::SimEvent;
 use crate::fixed::{Fx, FxVec3, atan2, cos, heading_of, heading_vector, rotate_x, rotate_y, rotate_z, sin, wrap_angle};
 use crate::host::script_angle;
@@ -27,6 +27,9 @@ mod launch_tests;
 
 #[cfg(test)]
 mod targeting_tests;
+
+#[cfg(test)]
+mod walls_tests;
 
 #[cfg(test)]
 mod water_tests;
@@ -109,6 +112,10 @@ pub struct UnitGrid {
     width: i32,
     height: i32,
     cells: Vec<Vec<u32>>,
+    /// Per cell, those of its units that are buildings whose models reach farther than any unit's
+    /// sphere (`UnitTypes::collision_reach`), and how far the widest of them does (zero: none stands).
+    wide: Vec<Vec<u32>>,
+    widest: Fx,
     /// Per cell, a [`player_bit`] for each player with a unit in it: target searches skip
     /// crowds with no enemy in them without looking at every unit.
     owners: Vec<u64>,
@@ -121,16 +128,20 @@ impl UnitGrid {
     pub fn new(world: &World) -> UnitGrid {
         let width = (world.width as i64 * CELL / GRID_CELL + 1) as i32;
         let height = (world.height as i64 * CELL / GRID_CELL + 1) as i32;
-        UnitGrid { width, height, cells: vec![Vec::new(); (width * height) as usize], owners: vec![0; (width * height) as usize], slot_cells: Vec::new() }
+        UnitGrid { width, height, cells: vec![Vec::new(); (width * height) as usize], wide: vec![Vec::new(); (width * height) as usize], widest: Fx::ZERO, owners: vec![0; (width * height) as usize], slot_cells: Vec::new() }
     }
 
     fn cell_of(&self, p: FxVec3) -> (i32, i32) {
         (((p.x.to_int() / GRID_CELL) as i32).clamp(0, self.width - 1), ((p.z.to_int() / GRID_CELL) as i32).clamp(0, self.height - 1))
     }
 
-    pub fn rebuild<'a>(&mut self, units: impl Iterator<Item = &'a Unit>) {
+    pub fn rebuild<'a>(&mut self, units: impl Iterator<Item = &'a Unit>, types: &UnitTypes) {
         for c in &mut self.cells {
             c.clear();
+        }
+        if !self.widest.is_zero() {
+            self.wide.iter_mut().for_each(Vec::clear);
+            self.widest = Fx::ZERO;
         }
         self.owners.clear();
         self.owners.resize(self.cells.len(), 0);
@@ -142,6 +153,11 @@ impl UnitGrid {
             let (x, z) = self.cell_of(u.pos);
             let i = (z * self.width + x) as usize;
             self.cells[i].push(u.id.slot);
+            let reach = types.get(u.type_id).walls_reach();
+            if reach > types.collision_reach {
+                self.wide[i].push(u.id.slot);
+                self.widest = self.widest.max(reach);
+            }
             self.owners[i] |= player_bit(u.owner);
             let slot = u.id.slot as usize;
             if self.slot_cells.len() <= slot {
@@ -188,6 +204,28 @@ impl UnitGrid {
                 let i = (z * self.width + x) as usize;
                 if self.owners[i] & players != 0 {
                     out.extend_from_slice(&self.cells[i]);
+                }
+            }
+        }
+    }
+
+    /// The slots of the units a shot may meet within `r` of `p`: those [`UnitGrid::query`] finds as
+    /// far out as any unit's collision sphere reaches, and past them the buildings whose models
+    /// reach farther. (Looking as far for every unit, each shot was tried against three times as
+    /// many.)
+    pub fn query_hits(&self, p: FxVec3, r: Fx, types: &UnitTypes, out: &mut Vec<u32>) {
+        let near = r + types.collision_reach;
+        self.query(p, near, out);
+        if self.widest.is_zero() {
+            return;
+        }
+        let square = |r: Fx| (self.cell_of(p - FxVec3::new(r, Fx::ZERO, r)), self.cell_of(p + FxVec3::new(r, Fx::ZERO, r)));
+        let ((x0, z0), (x1, z1)) = square(near);
+        let ((far_x0, far_z0), (far_x1, far_z1)) = square(r + self.widest);
+        for z in far_z0..=far_z1 {
+            for x in far_x0..=far_x1 {
+                if !(x0..=x1).contains(&x) || !(z0..=z1).contains(&z) {
+                    out.extend_from_slice(&self.wide[(z * self.width + x) as usize]);
                 }
             }
         }
@@ -253,6 +291,14 @@ fn segment_distance(a: FxVec3, b: FxVec3, c: FxVec3) -> Fx {
     (a + d.scale(t)).distance(c)
 }
 
+/// Whether a shot's flight `a`..`b` passes `c` by more than `r` to one side of it, as it does nearly
+/// all it comes near: told without a division or a root. (By a pixel more than `r`, so that the
+/// rounding of the exact tests that follow never disagrees.)
+fn passes_by(a: FxVec3, b: FxVec3, c: FxVec3, r: Fx) -> bool {
+    let r = r + Fx::ONE;
+    a.x.max(b.x) + r < c.x || a.x.min(b.x) - r > c.x || a.z.max(b.z) + r < c.z || a.z.min(b.z) - r > c.z
+}
+
 /// How far along the segment `a`..`b` (0 to 1) it first comes within `r` of `c`: 0 if it starts
 /// within, None if it never does.
 pub(crate) fn segment_entry(a: FxVec3, b: FxVec3, c: FxVec3, r: Fx) -> Option<Fx> {
@@ -274,22 +320,38 @@ pub(crate) fn segment_entry(a: FxVec3, b: FxVec3, c: FxVec3, r: Fx) -> Option<Fx
     (Fx::ZERO..=Fx::ONE).contains(&entry).then_some(entry)
 }
 
-/// How far along the segment `a`..`b` (0 to 1) it first comes into the box between the corners `low`
-/// and `high`: 0 if it starts inside, None if it never does.
-fn box_entry(a: FxVec3, b: FxVec3, low: FxVec3, high: FxVec3) -> Option<Fx> {
+/// Whether the segment `a`..`b` comes into the box between the corners `low` and `high`.
+fn meets_box(a: FxVec3, b: FxVec3, low: FxVec3, high: FxVec3) -> bool {
     // (A hair wider: a flat piece's box has no depth of its own.)
-    let hair = FxVec3::new(Fx::from_ratio(1, 16), Fx::from_ratio(1, 16), Fx::from_ratio(1, 16));
-    let (low, high) = (low - hair, high + hair);
-    let (mut enter, mut leave) = (Fx::ZERO, Fx::ONE);
-    for (a, b, low, high) in [(a.x, b.x, low.x, high.x), (a.y, b.y, low.y, high.y), (a.z, b.z, low.z, high.z)] {
-        if a == b {
-            if a < low || a > high { return None; }
-            continue;
-        }
-        let (s, t) = ((low - a) / (b - a), (high - a) / (b - a));
-        (enter, leave) = (enter.max(s.min(t)), leave.min(s.max(t)));
+    let hair = Fx::from_ratio(1, 16);
+    let sides = [(a.x, b.x, low.x - hair, high.x + hair), (a.y, b.y, low.y - hair, high.y + hair), (a.z, b.z, low.z - hair, high.z + hair)];
+    // (Nearly all pass by it altogether, told without a division.)
+    if sides.iter().any(|&(a, b, low, high)| a.max(b) < low || a.min(b) > high) {
+        return false;
     }
-    (enter <= leave).then_some(enter)
+    let (mut enter, mut leave) = (Fx::ZERO, Fx::ONE);
+    for (a, b, low, high) in sides {
+        if a.min(b) < low || a.max(b) > high {
+            let (s, t) = ((low - a) / (b - a), (high - a) / (b - a));
+            (enter, leave) = (enter.max(s.min(t)), leave.min(s.max(t)));
+        }
+    }
+    enter <= leave
+}
+
+/// How far along the segment `a`..`b` (0 to 1) it first meets a face of `shell`, both seen from its
+/// piece.
+fn shell_entry(a: FxVec3, b: FxVec3, shell: &PieceShell) -> Option<Fx> {
+    let (mut first, mut i) = (None, 0);
+    while let Some(held) = shell.boxes.get(i) {
+        if meets_box(a, b, held.low, held.high) {
+            first = shell.faces[held.faces.clone()].iter().filter_map(|f| face_entry(a, b, f)).chain(first).min();
+            i += 1;
+        } else {
+            i = held.next;
+        }
+    }
+    first
 }
 
 /// How far along the segment `a`..`b` (0 to 1) it meets the triangle `face`, from either side.
@@ -304,19 +366,26 @@ fn face_entry(a: FxVec3, b: FxVec3, face: &[FxVec3; 3]) -> Option<Fx> {
     if det == 0 {
         return None;
     }
-    let sign = det.signum();
-    let det = det.abs();
+    let (sign, det) = (det.signum(), det.abs());
+    let u = dot(from, h) * sign;
+    if u < 0 || u > det {
+        return None;
+    }
     let q = cross(from, e1);
-    let (u, v, t) = (dot(from, h) * sign, dot(way, q) * sign, dot(e2, q) * sign);
-    (u >= 0 && v >= 0 && u + v <= det && (0..=det).contains(&t)).then(|| Fx((t * Fx::ONE.0 as i128 / det) as i64))
+    let v = dot(way, q) * sign;
+    if v < 0 || u + v > det {
+        return None;
+    }
+    let t = dot(e2, q) * sign;
+    (0..=det).contains(&t).then(|| Fx((t * Fx::ONE.0 as i128 / det) as i64))
 }
 
 /// How far along the segment `a`..`b` (0 to 1) a shot first meets a building's model: the faces of
 /// its pieces ([`crate::defs::PieceShell`]) as its script holds them, those it hides aside.
 fn walls_entry(u: &Unit, sim: &Sim, a: FxVec3, b: FxVec3) -> Option<Fx> {
     let t = sim.types.get(u.type_id);
-    let at = u.model_pos(t);
-    if t.locomotion != Locomotion::Static || t.model.shells.is_empty() || segment_distance(a, b, at) > t.model.bound + Fx::from_int(WALLS_MOVE) {
+    let (at, reach) = (u.model_pos(t), t.model.bound + Fx::from_int(WALLS_MOVE));
+    if t.locomotion != Locomotion::Static || t.model.shells.is_empty() || segment_distance(a, b, at) > reach {
         return None;
     }
     // (The segment seen from each piece in turn, its parent's first: `piece_world_position`, back.)
@@ -327,28 +396,25 @@ fn walls_entry(u: &Unit, sim: &Sim, a: FxVec3, b: FxVec3) -> Option<Fx> {
     for (i, piece) in t.model.pieces.iter().enumerate() {
         let (off, rot, visible) = u.piece_anim(t, i);
         let origin = piece.offset + FxVec3::new(Fx(-(off[0] as i64)), Fx(off[1] as i64), Fx(off[2] as i64));
-        let local = |v: FxVec3| rotate_z(rotate_x(rotate_y(v - origin, rot[1].wrapping_neg()), rot[0].wrapping_neg()), rot[2]);
+        let turned = rot != [0; 3];
+        let local = |v: FxVec3| if turned { rotate_z(rotate_x(rotate_y(v - origin, rot[1].wrapping_neg()), rot[0].wrapping_neg()), rot[2]) } else { v - origin };
         let (from, to) = piece.parent.and_then(|q| seen.get(q).copied()).unwrap_or_else(|| (own(a), own(b)));
         let (from, to) = (local(from), local(to));
         seen.push((from, to));
-        if let Some(shell) = shells.next_if(|s| s.piece == i)
-            && visible
-            && box_entry(from, to, shell.low, shell.high).is_some()
-        {
-            first = shell.faces.iter().filter_map(|f| face_entry(from, to, f)).chain(first).min();
+        if let Some(shell) = shells.next_if(|s| s.piece == i) && visible {
+            first = shell_entry(from, to, shell).into_iter().chain(first).min();
         }
     }
     first
 }
 
-/// How far (px) a building's script may move its pieces out from where they stand at rest.
-const WALLS_MOVE: i64 = 32;
-
 /// How far along its tick's flight (0 to 1) a shot of `p` meets an enemy's building `u`, whose
 /// collision sphere for it is `centre` and `radius`: where it meets the model. One fired at the
-/// building that goes through a gap in it (an arch, a mast's lattice, a pop-up turret put away) goes
-/// off as it passes the middle, near it, or as its flight ends within its sphere: guns aim at the
-/// middle, and a hollow building would never be hit. (A model without faces: its sphere.)
+/// building that misses the model goes off as it passes the middle, within the sphere and no higher
+/// than the roof (over a low, wide building the sphere is mostly air), or as its flight ends in it:
+/// guns aim at the middle, so a hollow building (an arch, a mast's lattice, a pop-up turret put
+/// away) would never be hit, and the shells of guns that scatter them (TA's mobile artillery's)
+/// would mostly fly past the slender towers they are for. (A model without faces: its sphere.)
 pub(crate) fn building_entry(p: &Projectile, u: &Unit, sim: &Sim, centre: FxVec3, radius: Fx) -> Option<Fx> {
     let (a, b) = (p.prev_pos, p.pos);
     if sim.types.get(u.type_id).model.shells.is_empty() {
@@ -361,8 +427,15 @@ pub(crate) fn building_entry(p: &Projectile, u: &Unit, sim: &Sim, centre: FxVec3
         let way = b - a;
         let len2 = way.dot(way);
         let when = if len2 > Fx::ZERO { (centre - a).dot(way) / len2 } else { Fx::ZERO };
-        if (Fx::ZERO..=Fx::ONE).contains(&when) && (a + way.scale(when)).distance(centre) <= radius / 2 {
-            return Some(when);
+        if (Fx::ZERO..=Fx::ONE).contains(&when) {
+            let nearest = a + way.scale(when);
+            let t = sim.types.get(u.type_id);
+            // (A mine lies flatter than its sphere takes it to be: `hit_sphere`.)
+            let roof = u.model_pos(t).y + t.model.height.max(Fx::from_int(8));
+            let within = if nearest.y <= roof { radius } else { radius / 2 };
+            if nearest.distance(centre) <= within {
+                return Some(when);
+            }
         }
         (p.age >= p.ttl && b.distance(centre) <= radius).then_some(Fx::ONE)
     })
@@ -1262,7 +1335,7 @@ impl Sim {
         let to = ground.unwrap_or(end);
         let Some(owner) = self.unit(id).map(|u| u.owner) else { return ground };
         let mut near = Vec::new();
-        self.grid.query(from + (to - from).scale(Fx::from_ratio(1, 2)), from.distance(to) / 2 + self.types.collision_reach, &mut near);
+        self.grid.query_hits(from + (to - from).scale(Fx::from_ratio(1, 2)), from.distance(to) / 2, &self.types, &mut near);
         let met = near.iter().filter_map(|&slot| self.units.get(slot as usize)?.as_ref()).filter(|u| {
             let t = self.types.get(u.type_id);
             let flying = !u.landed && t.locomotion == Locomotion::Air;
@@ -2220,7 +2293,7 @@ impl Sim {
         // `sim/shield.rs`. None in a game without shields.)
         let cover = self.blast_on_bubbles(w, pos, r, source, source_player, struck);
         let mut near = std::mem::take(&mut self.scratch);
-        self.grid.query(pos, r + self.types.collision_reach, &mut near);
+        self.grid.query_hits(pos, r, &self.types, &mut near);
         let mut victims: Vec<(UnitId, Fx)> = Vec::new();
         for &slot in &near {
             let Some(u) = self.units.get(slot as usize).and_then(|u| u.as_ref()) else { continue };
