@@ -1250,7 +1250,7 @@ impl Sim {
             self.call_script(id, "SetMaxReloadTime", &[(reload * 1000 / TICKS_PER_SECOND) as i32]);
         }
         if complete {
-            self.on_completed_inner(id, make_drones);
+            self.on_completed_inner(id, make_drones, false);
         }
         Some(id)
     }
@@ -1852,10 +1852,10 @@ impl Sim {
     /// taken apart by its own side and built back up is not finished again (it was counted,
     /// switched on and given its fire orders already; `Unit::finished`).
     fn on_completed(&mut self, id: UnitId) {
-        self.on_completed_inner(id, true);
+        self.on_completed_inner(id, true, true);
     }
 
-    fn on_completed_inner(&mut self, id: UnitId, make_drones: bool) {
+    fn on_completed_inner(&mut self, id: UnitId, make_drones: bool, built: bool) {
         let Some(u) = self.unit_mut(id).filter(|u| !u.finished) else { return };
         u.finished = true;
         let type_id = u.type_id;
@@ -1865,7 +1865,7 @@ impl Sim {
         // (TA's `NoAutoFire=1` units are set to hold fire as they are finished, whatever they
         // were set to while they were built, anti-nukes excepted: see `initial_fire_state`.)
         let hold_fire = t.def.no_auto_fire && !t.weapons.iter().flatten().any(|&w| self.weapon_types.get(w).def.interceptor);
-        self.events.push(SimEvent::UnitCompleted { id, type_id });
+        self.events.push(SimEvent::UnitCompleted { id, type_id, built });
         if hold_fire && let Some(u) = self.unit_mut(id) {
             u.fire_state = 0;
         }

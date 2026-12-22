@@ -290,7 +290,7 @@ fn ladder() {
                                         known.insert(id, (u.owner, type_id));
                                     }
                                 }
-                                SimEvent::UnitCompleted { id, type_id } => {
+                                SimEvent::UnitCompleted { id, type_id, .. } => {
                                     if let (Some(u), true) = (sim.unit(id), warplane(&sim, type_id)) {
                                         air.spent[u.owner as usize & 1] += cost(&sim, type_id);
                                     }
