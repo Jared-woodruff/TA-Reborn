@@ -593,7 +593,10 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
         let edge = glass_uv * (1.0 - glass_uv);
         let vignette = clamp(pow(max(edge.x * edge.y * 16.0, 0.0), 0.25), 0.0, 1.0);
         let lit = ink.rgb * PHOSPHOR_GAIN * lamps * scan * mix(0.7, 1.0, vignette);
-        color = vec3<f32>(0.002, 0.007, 0.004) + emit * 0.04 * lamps + lit + u.cabin.rgb * cab.y * 0.08 + (u.sky.rgb * 0.1 + hemi * 0.05) * fres;
+        // (The lamp's reflection a glint on the glass: as wide as the cabin's gloss it lay over a
+        // whole small screen, greying its lettering out.)
+        let glare = point_light(in.eye_pos, n, v, u.lamp.xyz, u.cabin.rgb, 0.55, 1100.0).y;
+        color = vec3<f32>(0.002, 0.007, 0.004) + emit * 0.04 * lamps + lit + u.cabin.rgb * glare * 0.05 + (u.sky.rgb * 0.1 + hemi * 0.05) * fres;
     } else if (role == LAMP) {
         color += emit * lamps * (0.9 + 0.1 * sin(t * 2.3 + in.local.x * 31.0));
     } else if (role == ALARM) {

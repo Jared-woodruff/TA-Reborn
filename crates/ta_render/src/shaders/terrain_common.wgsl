@@ -350,6 +350,25 @@ fn beyond_distance(xz: vec2<f32>) -> f32 {
     return distance(xz, clamp(xz, vec2<f32>(0.0), map_size_px()));
 }
 
+// In a battle, whose map stands in a sea of clouds (`SkySettings::beyond`), the ground and the sea
+// carry on past its edges only as a shelf that sinks into them (`sky::SHELF`): how much of it is
+// left at `xz`, `beyond` units from the map (x, 0 where the clouds have closed over it), and how
+// lit it is (y): darker from the edge itself on, so the battlefield ends where it ends. 1, 1
+// where the land goes on to the horizon.
+fn shelf(xz: vec2<f32>, beyond: f32) -> vec2<f32> {
+    if (!FAR_LAND || frame.liquid.z < 0.5 || beyond <= 0.0) {
+        return vec2<f32>(1.0);
+    }
+    let reach = frame.ground_beyond.x;
+    // Tongues of cloud reach in over it, drifting along with the sea they belong to.
+    let q = xz - frame.drift.xy * 0.6;
+    let wisps = noise(q / 210.0 + vec2<f32>(3.1, 7.7)) * 0.62 + noise(q / 83.0 + vec2<f32>(9.2, -4.4)) * 0.3 + noise(q / 34.0) * 0.12;
+    let far = saturate(beyond / reach + wisps * 0.55 * smoothstep(0.0, 90.0, beyond));
+    let left = 1.0 - smoothstep(0.12, 0.92, far);
+    let lit = mix(0.6, 0.22, smoothstep(0.0, 0.8, far)) + 0.4 * (1.0 - smoothstep(0.0, 14.0, beyond));
+    return vec2<f32>(left * (1.0 - smoothstep(0.9, 1.0, beyond / reach)), lit);
+}
+
 // Distance fog on the extended ground at `world`, `beyond` units from the map: the usual fog,
 // but free of its cap (which keeps the battlefield readable) a few thousand units out, and
 // thickening with distance (the haze along a long, low view is as dense as the air near the
@@ -358,7 +377,8 @@ fn beyond_distance(xz: vec2<f32>) -> f32 {
 // ground's reach, so its far edge never shows.
 fn beyond_fog(world: vec3<f32>, beyond: f32) -> f32 {
     let reach = frame.ground_beyond.x;
-    if (!FAR_LAND || !beyond_on() || beyond <= 0.0) {
+    // (A battle's shelf sinks into the clouds instead: see `shelf`.)
+    if (!FAR_LAND || !beyond_on() || beyond <= 0.0 || frame.liquid.z > 0.5) {
         return fog_factor(world);
     }
     var f = fog_factor(world);
@@ -427,8 +447,9 @@ const FAR_FROM: f32 = 160.0;
 const FAR_FULL: f32 = 700.0;
 
 fn far_mix(xz: vec2<f32>, d: f32) -> f32 {
-    // (The wobble lies between 0.45 and 1.55: nearer or further than that, it makes no odds.)
-    if (d * 1.55 <= FAR_FROM) {
+    // (The wobble lies between 0.45 and 1.55: nearer or further than that, it makes no odds. A
+    // battle's shelf ends in the clouds before there is any far land: see `shelf`.)
+    if (d * 1.55 <= FAR_FROM || frame.liquid.z > 0.5) {
         return 0.0;
     }
     if (d * 0.45 >= FAR_FULL) {

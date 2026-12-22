@@ -92,8 +92,29 @@
   again, where TA's loads in about one, and a beep tells when it is ready, cooled down and with the
   energy for a shot. The same for every player in a battle, and no setting turns it off. A
   Commander ordered to D-gun from the battle's view fires and loads as in TA.
+- `TA_SHADERS=<folder>` reads the renderer's shaders from that folder, for trying a change without
+  building the game again.
 
 ### Changed
+- The battlefield's edge with the modern camera. The ground and the sea carry on a little way past
+  the edge of the map, darkening as they go, and dissolve into the dark clouds round it, where they
+  ended in a cut black cliff. The edge itself still shows, and nothing further out is drawn.
+- A calmer sea: from above, a soft sheen where the sun catches it, in place of a hard white glitter
+  (harshest in the fog of war). And the fog of war keeps the colours of the ground under it, dimmed
+  and half drained, rather than turning it nearly black.
+- Explosions light the units round them in the units' own colours. A dozen shots landing together
+  bleached everything near them white for a moment; now their light is held short of that, and metal
+  glints in the colour of its paint.
+- Strategic icons in a crowd. Where thousands of units stand together their icons shrink, so the
+  ground and the fighting show between them (a Commander's star never does), and they are flat
+  shapes with a light edge rather than shaded balls.
+- Blasts seen from a cockpit, or from a camera low beside them: sparks and embers stay sparks
+  however near they pass, and the earth thrown up is solid, lumpy and lit from where the sun
+  stands. They crossed the glass as glowing balls and flat brown discs the sky showed through.
+- Lightning is a cold flash, twice, with the clouds lit from within and the storm dark behind it.
+  It used to part the clouds for a moment: warm sunlight and blue sky in the middle of a downpour.
+- Rain clouds close over the whole sky: the stars, the moon and the sun no longer shine through a
+  shower.
 - Metal worlds (Core Prime's maps) have no air: under the modern camera there are no clouds and no
   smog over them, only space and stars round the map, as round an asteroid. Their void cells show
   the stars through them.
@@ -231,6 +252,24 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- Three in five of the ice chunks on the ice worlds were drawn as the winter maps' glowing ice
+  stars, ice trees and lanterns, all year round.
+- Ice chunks, pillars, spires and clusters of rock stood in a square dark stain far wider than
+  themselves, plainest on snow. Each now darkens the ground under its own outline.
+- Rain chosen in photo mode on a world that has none left the battle overcast, dim and wet to its
+  end. The clouds now go with it, and the ground dries.
+- A scene's or a scenario's `rain = false` keeps it dry to its end; showers came after two and a
+  half minutes.
+- A black square a third of the screen wide could flash for a frame over a building held for
+  placing (and, on Direct3D 12, over other surfaces that looked straight at the camera).
+- Pausing the battle with a New Year's firework in the air turned it into a ball of light that
+  swelled for as long as the pause lasted, and rockets the view had left behind burst together when
+  it came back.
+- A seaplane shot down left a fire burning in the air, and a ship or an unfinished building lost at
+  sea one on open water, each with a scorch mark. Fires now burn on the ground only.
+- With 3D TREES off (as on the Low graphics level) the winter maps' cottages and strings of lanterns
+  lay flat on the snow, in battle and behind the title menu in December.
+- The instruments in a cockpit greyed over under the cabin's lamp.
 - TA42 AI starts one advanced power plant (a fusion reactor and the like) at a time on every
   difficulty. A second could still be ordered by its ordinary power-plant task while the first
   was going up, though the advanced constructors' fusion task kept to one; a second may follow

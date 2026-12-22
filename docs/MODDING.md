@@ -1962,8 +1962,8 @@ What wins:
   a staged scene's win over both, and photo mode's while it is open. The modern camera only: the
   classic view keeps TA's light.
 - **Weather.** The map's takes its world's place. A scenario's or a staged scene's `rain` wins over
-  it (in showers, as ever: `true` in the middle of one, `false` a couple of minutes before the
-  first). A player's WEATHER off (Options, GRAPHICS) still shows none, and photo mode's choice
+  it (`true`: showers on any world, starting in the middle of one; `false`: no showers at all). A
+  player's WEATHER off (Options, GRAPHICS) still shows none, and photo mode's choice
   holds while it is open.
 
 None of it plays a part in a battle: the simulation never reads it. Saved games and replays read

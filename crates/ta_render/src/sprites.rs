@@ -656,7 +656,7 @@ impl SpriteRenderer {
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: S::FRAGMENT, ty: B::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
-        let shader = crate::util::shader(device, "sprites", include_str!("shaders/sprite.wgsl"));
+        let shader = crate::util::shader(device, "sprites", crate::wgsl!("sprite.wgsl"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprites"),
             bind_group_layouts: &[Some(frame_layout), Some(&layout)],

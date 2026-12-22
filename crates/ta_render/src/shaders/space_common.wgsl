@@ -351,12 +351,12 @@ fn galaxy_at(d: vec3<f32>, g: Galaxy, px: f32) -> vec3<f32> {
     let disc = exp(-r / 0.3) * smoothstep(1.7, 0.8, r);
     let wob = sky_fbm(vec3<f32>(x * 2.0, yd * 2.0, seed), 3.0);
     let phase = th - g.minor.w * log(r + 0.03) + wob * 0.8;
-    let arm = pow(0.5 + 0.5 * cos(g.arm.w * phase), 2.4);
+    let arm = pow(saturate(0.5 + 0.5 * cos(g.arm.w * phase)), 2.4);
     let clump = clamp(0.35 + 0.9 * sky_fbm(vec3<f32>(x * 6.0, yd * 6.0, seed + 3.1), oct), 0.0, 1.6);
     let grain = clamp(0.55 + 0.8 * sky_fbm(vec3<f32>(x * 17.0, yd * 17.0, seed + 5.3), max(oct - 1.0, 1.0)), 0.0, 1.5);
     let arms = disc * (0.1 + 1.7 * arm * clump * grain) * smoothstep(0.03, 0.2, r);
     // Dust lanes along the arms' inner edges.
-    let lane = pow(0.5 + 0.5 * cos(g.arm.w * phase + 0.75), 6.0) * disc * smoothstep(0.05, 0.22, r) * g.knots.w * (0.5 + 0.7 * clump);
+    let lane = pow(saturate(0.5 + 0.5 * cos(g.arm.w * phase + 0.75)), 6.0) * disc * smoothstep(0.05, 0.22, r) * g.knots.w * (0.5 + 0.7 * clump);
     // Knots: young stars' nebulae, pink, strung along the arms.
     let kn = spots(vec2<f32>(x, yd) * 30.0, 0.16, seed) * pow(arm, 1.2) * clump * disc * smoothstep(0.1, 0.3, r) * smoothstep(1.5, 0.4, pr * 30.0);
     // Their glowing gas: great clouds of it about the inner arms, a few big ones (a field of its own,

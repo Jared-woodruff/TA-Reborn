@@ -334,7 +334,7 @@ fn sphere_face(s: Sphere, index: u32, sr: SphereRay, p: vec3<f32>) -> vec3<f32> 
         let ndh = max(dot(n, h), 0.0);
         let dd = ndh * ndh * (a2 - 1.0) + 1.0;
         let distribution = a2 / (PI * dd * dd);
-        let fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+        let fresnel = 0.02 + 0.98 * pow(saturate(1.0 - dot(h, v)), 5.0);
         lit += sun * shade * day * g.shine * PI * distribution * fresnel / (4.0 * max(cos_v, 0.05)) * step(0.0, cos_g);
     }
     // The clouds over it, lit softly round the terminator.

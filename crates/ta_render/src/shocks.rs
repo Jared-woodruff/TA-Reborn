@@ -81,7 +81,7 @@ const ROWS: u32 = 4;
 /// The shader's source: the shared noise ahead of it (the common declarations go on in
 /// `util::shader`).
 pub(crate) fn shader_source() -> String {
-    format!("{}\n{}", include_str!("shaders/noise.wgsl"), include_str!("shaders/shock.wgsl"))
+    format!("{}\n{}", crate::wgsl!("noise.wgsl"), crate::wgsl!("shock.wgsl"))
 }
 
 pub struct ShockRenderer {

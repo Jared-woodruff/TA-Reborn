@@ -556,7 +556,7 @@ fn crystal(in: VOut, body_in: vec3<f32>, stria: f32, n_face: vec3<f32>) -> vec3<
     let n = normalize(n_face + across * (stria - 0.5) * 0.18);
     let ndl = dot(n, l);
     let nv = max(dot(n, v), 1e-3);
-    let fresnel = 0.05 + 0.95 * pow(1.0 - nv, 5.0);
+    let fresnel = 0.05 + 0.95 * pow(saturate(1.0 - nv), 5.0);
     let body = body_in * (1.0 - 0.15 * frame.rain.x);
     let sky = frame.ambient.rgb * mix(vec3<f32>(1.0), frame.daylight.rgb, 0.6);
     let ground = frame.ambient.rgb * vec3<f32>(0.75, 0.62, 0.5);

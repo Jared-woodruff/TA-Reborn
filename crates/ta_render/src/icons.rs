@@ -116,7 +116,7 @@ pub struct IconRenderer {
 impl IconRenderer {
     /// `format`: the final image's (the swapchain view's) format.
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let shader = crate::util::shader_standalone(device, "icons", include_str!("shaders/icon.wgsl"));
+        let shader = crate::util::shader_standalone(device, "icons", crate::wgsl!("icon.wgsl"));
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("icons"),
             entries: &[wgpu::BindGroupLayoutEntry {

@@ -3,7 +3,8 @@
 //! pulls back. The shape says what it is: the Commander a star; buildings squares (factories
 //! hollow, armed ones hexagons); land units circles (constructors hollow); aircraft
 //! triangles; ships and hovercraft diamonds. Bigger, costlier units get bigger icons, and the
-//! selection wears white rings. A mod's unit may choose its own (`IconType`: ta_data's `icon`):
+//! selection wears white rings. Where many stand close together their icons shrink, so that an
+//! army stays an army and not a carpet of icons ([`Crowd`]). A mod's unit may choose its own (`IconType`: ta_data's `icon`):
 //! another shape, or its icon larger or smaller.
 
 use glam::{Vec2, Vec3};
@@ -17,6 +18,12 @@ use crate::game::Game;
 /// gone: a light tank (about 32 units long) is 8 and 16 points long there.
 const ZOOM_FULL: f32 = 0.25;
 const ZOOM_NONE: f32 = 0.5;
+
+/// How far across (screen points) the patches of ground are in which the icons' crowding is
+/// measured; how much of one they may cover at their own size; and past that how small they get.
+const CROWD_CELL: f32 = 36.0;
+const CROWD_COVER: f32 = 0.34;
+const CROWD_LEAST: f32 = 0.5;
 
 /// How far the icons show at `camera`'s zoom (0..1), `ppp` physical pixels per point.
 pub fn amount(camera: &Camera, ppp: f32) -> f32 {
@@ -68,6 +75,53 @@ fn own_icon(t: &UnitType) -> (IconShape, f32) {
     }
 }
 
+/// How crowded the icons stand over the ground on screen: of each patch of it ([`CROWD_CELL`]
+/// across), the share they would cover at their own sizes.
+struct Crowd {
+    /// The corner of the ground measured, and how far across a patch of it is (world units).
+    lo: Vec2,
+    cell: f32,
+    /// A square point of an icon as a share of a patch.
+    share: f32,
+    across: usize,
+    down: usize,
+    cover: Vec<f32>,
+}
+
+impl Crowd {
+    /// Over the ground `lo`..`hi`, seen at `zoom` points a world unit.
+    fn new(lo: Vec2, hi: Vec2, zoom: f32) -> Crowd {
+        let size = (hi - lo).max(Vec2::ONE);
+        // (A view of the ground to the horizon: no more than 256 patches a side.)
+        let cell = (CROWD_CELL / zoom.max(1e-3)).max(size.max_element() / 256.0);
+        let (across, down) = ((size.x / cell).ceil() as usize + 1, (size.y / cell).ceil() as usize + 1);
+        Crowd { lo, cell, share: 1.0 / (cell * zoom).powi(2), across, down, cover: vec![0.0; across * down] }
+    }
+
+    /// An icon of `size` points at `p` on the ground.
+    fn add(&mut self, p: Vec2, size: f32) {
+        let g = ((p - self.lo) / self.cell).max(Vec2::ZERO);
+        let (x, y) = ((g.x as usize).min(self.across - 1), (g.y as usize).min(self.down - 1));
+        self.cover[y * self.across + x] += size * size * self.share;
+    }
+
+    /// How much of its own size an icon at `p` is drawn at: whole with room round it, less as the
+    /// ground there fills with them (read between the patches, so that one on the move changes
+    /// smoothly).
+    fn scale(&self, p: Vec2) -> f32 {
+        let g = (p - self.lo) / self.cell - 0.5;
+        let (f, i) = (g - g.floor(), g.floor());
+        let at = |dx: f32, dy: f32| {
+            let x = ((i.x + dx).max(0.0) as usize).min(self.across - 1);
+            let y = ((i.y + dy).max(0.0) as usize).min(self.down - 1);
+            self.cover[y * self.across + x]
+        };
+        let row = |dy: f32| at(0.0, dy) + (at(1.0, dy) - at(0.0, dy)) * f.x;
+        let cover = row(0.0) + (row(1.0) - row(0.0)) * f.y;
+        if cover <= CROWD_COVER { 1.0 } else { (CROWD_COVER / cover).sqrt().max(CROWD_LEAST) }
+    }
+}
+
 /// Adds this frame's icons to `out`: the units the viewer sees on the ground in `view` (with a
 /// margin), at their interpolated positions (`alpha`); `ppp` physical pixels per point.
 pub fn icons(game: &Game, camera: &Camera, ppp: f32, alpha: f32, view: (Vec2, Vec2), out: &mut Vec<IconInstance>) {
@@ -89,9 +143,8 @@ pub fn icons(game: &Game, camera: &Camera, ppp: f32, alpha: f32, view: (Vec2, Ve
         let c = egui::Rgba::from(crate::palette::team_color(0));
         [c.r(), c.g(), c.b()]
     };
-    // (Drawn in order: buildings under ground units under ships under aircraft, the
-    // Commander and the selection's rings on top.)
-    let mut layers: [Vec<IconInstance>; 6] = Default::default();
+    let mut crowd = Crowd::new(lo, hi, camera.zoom / ppp.max(0.25));
+    let mut seen = Vec::new();
     for u in game.sim.units() {
         if u.dead || u.carried_by.is_some() {
             continue;
@@ -100,8 +153,18 @@ pub fn icons(game: &Game, camera: &Camera, ppp: f32, alpha: f32, view: (Vec2, Ve
         if p.x < lo.x || p.x > hi.x || p.z < lo.y || p.z > hi.y || game.seen(u) != Seen::Visible {
             continue;
         }
+        let (_, size) = icon_of(game.sim.unit_type(u));
+        crowd.add(Vec2::new(p.x, p.z), size);
+        seen.push((u, p));
+    }
+    // (Drawn in order: buildings under ground units under ships under aircraft, the
+    // Commander and the selection's rings on top.)
+    let mut layers: [Vec<IconInstance>; 6] = Default::default();
+    for (u, p) in seen {
         let t = game.sim.unit_type(u);
         let (shape, size) = icon_of(t);
+        // (A Commander's star is never lost in the crowd.)
+        let scale = if t.def.is_commander { 1.0 } else { crowd.scale(Vec2::new(p.x, p.z)) };
         let color = colours.get(u.owner as usize).copied().unwrap_or(fallback);
         // Unfinished buildings are paler.
         let opacity = k * if u.is_complete() { 1.0 } else { 0.55 };
@@ -113,9 +176,9 @@ pub fn icons(game: &Game, camera: &Camera, ppp: f32, alpha: f32, view: (Vec2, Ve
             (_, Locomotion::Naval | Locomotion::Hover) => 2,
             (_, Locomotion::Air) => 3,
         };
-        layers[layer].push(IconInstance::new(at, size * ppp, shape, color, opacity));
+        layers[layer].push(IconInstance::new(at, size * scale * ppp, shape, color, opacity));
         if selected.contains(&u.id) {
-            layers[5].push(IconInstance::new(at, (size + 8.0) * ppp, IconShape::Ring, [1.0, 1.0, 1.0], k));
+            layers[5].push(IconInstance::new(at, (size + 8.0) * scale * ppp, IconShape::Ring, [1.0, 1.0, 1.0], k));
         }
     }
     for layer in layers {
@@ -139,6 +202,29 @@ mod tests {
         // A high-DPI screen: the same size in points.
         camera.zoom = 0.4;
         assert!((amount(&camera, 2.0) - 1.0).abs() < 1e-5);
+    }
+
+    /// Icons with room round them keep their size; packed ones shrink, by how packed they are and
+    /// no further than half, and off the ground measured nothing goes wrong.
+    #[test]
+    fn a_crowd_of_icons_shrinks() {
+        let packed = |spacing: f32| {
+            let mut crowd = Crowd::new(Vec2::ZERO, Vec2::splat(8000.0), 0.25);
+            for x in 0..40 {
+                for z in 0..40 {
+                    crowd.add(Vec2::new(1000.0 + x as f32 * spacing, 1000.0 + z as f32 * spacing), 10.0);
+                }
+            }
+            crowd.scale(Vec2::splat(1000.0 + 20.0 * spacing))
+        };
+        assert_eq!(packed(160.0), 1.0, "forty points apart: room enough");
+        let close = packed(48.0);
+        assert!(close > CROWD_LEAST && close < 0.85, "twelve points apart: {close}");
+        assert_eq!(packed(20.0), CROWD_LEAST, "on top of one another");
+        let mut crowd = Crowd::new(Vec2::ZERO, Vec2::splat(100.0), 0.25);
+        crowd.add(Vec2::splat(-500.0), 10.0);
+        crowd.add(Vec2::splat(9000.0), 10.0);
+        assert!(crowd.scale(Vec2::splat(-500.0)) <= 1.0 && crowd.scale(Vec2::splat(9000.0)) <= 1.0);
     }
 
     /// Every shape a mod may name (ta_data's list, which the mod check reads) is one the icons

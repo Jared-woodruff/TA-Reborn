@@ -3,6 +3,32 @@
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// The WGSL of the shader file `$name` (`src/shaders/`), built into the game; while the shaders are
+/// being written, read from the folder `TA_SHADERS` names instead (see [`source_of`]).
+#[macro_export]
+#[doc(hidden)]
+macro_rules! wgsl {
+    ($name:literal) => {
+        $crate::util::source_of($name, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/shaders/", $name)))
+    };
+}
+
+/// The text of the shader file `name`: `built_in`, or with `TA_SHADERS=<folder>` that folder's file
+/// of the name (`TA_SHADERS=crates/ta_render/src/shaders`: a changed shader seen at the next start,
+/// without a rebuild), the built-in one where it has none. (A text read is kept as long as the
+/// program runs: a few hundred kilobytes, and only then.)
+#[doc(hidden)]
+pub fn source_of(name: &str, built_in: &'static str) -> &'static str {
+    let Some(folder) = std::env::var_os("TA_SHADERS") else { return built_in };
+    match std::fs::read_to_string(std::path::Path::new(&folder).join(name)) {
+        Ok(text) => Box::leak(text.into_boxed_str()),
+        Err(e) => {
+            log::warn!("TA_SHADERS: {name}: {e}; using the built-in one");
+            built_in
+        }
+    }
+}
+
 /// Creates a shader module with the shared declarations prepended.
 pub fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -65,8 +91,8 @@ pub fn with_common(source: &str) -> String {
 /// `source` with the shared frame declarations prepended, reading the ray-traced results or not
 /// (`rt_visibility`, see raytrace.rs).
 pub fn with_common_for(source: &str, ray_traced: bool) -> String {
-    let rt = if ray_traced { include_str!("shaders/rt_on.wgsl") } else { include_str!("shaders/rt_off.wgsl") };
-    format!("{}\n{}\n{}", include_str!("shaders/common.wgsl"), rt, source)
+    let rt = if ray_traced { crate::wgsl!("rt_on.wgsl") } else { crate::wgsl!("rt_off.wgsl") };
+    format!("{}\n{}\n{}", crate::wgsl!("common.wgsl"), rt, source)
 }
 
 /// Creates a shader module without the shared frame declarations.

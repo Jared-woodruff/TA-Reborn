@@ -817,7 +817,7 @@ fn under_construction(lit: vec3<f32>, in: VOut, n: vec3<f32>, v: vec3<f32>, tint
 // hologram, half there.
 fn cloak_share(in: VOut, n: vec3<f32>) -> f32 {
     let v = normalize(frame.camera_pos.xyz - in.world);
-    let edge = pow(1.0 - max(dot(n, v), 0.0), 2.0);
+    let edge = pow(saturate(1.0 - dot(n, v)), 2.0);
     if ((in.flags & 2u) != 0u) {
         return 0.42 + 0.3 * edge;
     }
@@ -876,6 +876,19 @@ fn widened_power(power: f32, widen: f32) -> f32 {
     return max(2.0 / (2.0 / (power + 2.0) + widen) - 2.0, 1.0);
 }
 
+// What the flashes and fires round a unit throw on it all together: as they add up to a knee a
+// single shot or blast stays under, then ever less, to LIGHT_KNEE + LIGHT_ROOM at the most, in
+// their own hue. (Added up freely, a dozen shots at once lit a hull many times over, and it
+// burnt out to white for a frame or two.)
+const LIGHT_KNEE: f32 = 1.2;
+const LIGHT_ROOM: f32 = 1.4;
+
+fn held_light(light: vec3<f32>) -> vec3<f32> {
+    let l = dot(light, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let over = max(l - LIGHT_KNEE, 0.0);
+    return light * (min(l, LIGHT_KNEE) + over / (1.0 + over / LIGHT_ROOM)) / max(l, 1e-4);
+}
+
 // How thin a film of rain water lies on a model's own surface, against TA's models (see
 // `rain_film`).
 const SURFACED_FILM: f32 = 0.35;
@@ -894,7 +907,7 @@ const SURFACED_FILM: f32 = 0.35;
 fn rain_film(face: vec3<f32>, v: vec3<f32>, ground: vec3<f32>) -> vec4<f32> {
     let r = reflect(-v, face);
     let sky_col = select(frame.fog.rgb, mix(frame.fog.rgb, frame.sky_zenith.rgb, saturate(r.y * 1.5)), frame.sky.w > 0.5);
-    let fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(face, v), 0.0), 5.0);
+    let fresnel = 0.03 + 0.97 * pow(saturate(1.0 - dot(face, v)), 5.0);
     return vec4<f32>(mix(ground * 0.8, sky_col, smoothstep(-0.12, 0.08, r.y)), fresnel * SURFACED_FILM);
 }
 
@@ -956,13 +969,13 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
     // Rim light keeps silhouettes readable against busy terrain (a model's own surface by its
     // faces' own normals: `Surface::rim_normal`).
     let surfaced = (in.emissive & 512u) != 0u;
-    let rim = pow(1.0 - max(dot(select(n, normalize(surface.rim_normal), surfaced), v), 0.0), 4.0) * 0.25;
+    let rim = pow(saturate(1.0 - dot(select(n, normalize(surface.rim_normal), surfaced), v)), 4.0) * 0.25;
 
     let sun = frame.sun_color.rgb * frame.sun_dir.w;
     // Dynamic point lights (explosions, muzzle flashes, lasers): diffuse plus a metal glint.
     var pl = point_lights_eval(in.world, n, v, widened_power(32.0, widen));
-    pl.diffuse *= rt.point;
-    pl.specular *= rt.point;
+    pl.diffuse = held_light(pl.diffuse * rt.point);
+    pl.specular = held_light(pl.specular * rt.point);
     // Near the ground, whatever stands there (the model's own footprint included) hides part
     // of the sky: the ambient light fades, direct light a little (perspective camera).
     var ao = rt.ao * surface.occlusion;
@@ -983,7 +996,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
             sky_col = mix(frame.fog.rgb, frame.sky_zenith.rgb, saturate(r.y * 1.5));
         }
         let env = mix(ground * 0.8, sky_col, smoothstep(-0.25, 0.2, r.y));
-        let fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        let fresnel = 0.04 + 0.96 * pow(saturate(1.0 - dot(n, v)), 5.0);
         color += env * spec_mask * fresnel * 0.6 * style * mix(0.5, 1.0, shadow) * ao;
     }
     // HD surfaces: physically based light. What the surface is made of is read from its paint:
@@ -1015,7 +1028,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
         // widens what a pixel cannot show, and what it can show needs no more to read as a
         // glint; brighter, a texel's sparkle bloomed into a blinking halo.)
         let highlight = min(ggx * vis, 30.0) * fres * ndl;
-        let env_f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+        let env_f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(saturate(1.0 - nv), 5.0);
         var env = model_env(reflect(-v, n), sqrt(a), ground);
         // Ray traced: the units and buildings around mirrored in smooth metal and paint (one
         // ray a pixel: on rougher surfaces, which would blur them, it would only sparkle).
@@ -1028,7 +1041,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
         let cd = nh * nh * (ca2 - 1.0) + 1.0;
         let clear = min(ca2 / (PI * cd * cd), 120.0) * 0.25 * (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * ndl * coat;
         var pbr = diffuse * ambient * ao
-            + (sun * (diffuse * ndl * 1.1 + highlight + clear) * shadow + pl.diffuse * diffuse + pl.specular * (0.3 + 0.7 * metal)) * direct
+            + (sun * (diffuse * ndl * 1.1 + highlight + clear) * shadow + pl.diffuse * diffuse + pl.specular * mix(vec3<f32>(0.3), min(albedo * 1.7, vec3<f32>(1.0)), metal)) * direct
             + env * env_f * mix(0.45, 1.0, metal) * ao * mix(0.55, 1.0, shadow)
             + ambient * rim * ao * 0.6;
         color = mix(color, pbr, style);
@@ -1043,7 +1056,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
     if (wet > 0.0) {
         let r = reflect(-v, n);
         var sky_col = select(frame.fog.rgb, mix(frame.fog.rgb, frame.sky_zenith.rgb, saturate(r.y * 1.5)), frame.sky.w > 0.5);
-        var fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        var fresnel = 0.03 + 0.97 * pow(saturate(1.0 - dot(n, v)), 5.0);
         if (surfaced) {
             let film = rain_film(normalize(surface.rim_normal), v, ground);
             sky_col = film.rgb;
@@ -1065,7 +1078,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
         let t = frame.world.x;
         let crawl = sin(in.local.y * 0.9 + in.local.x * 0.6 - t * 7.0) * sin(in.local.z * 0.8 - in.local.y * 0.3 + t * 4.5);
         let k = 0.3 + 0.7 * crawl * crawl;
-        let arc = pow(1.0 - abs(sin(in.local.x * 0.45 + in.local.z * 0.35 + sin(in.local.y * 0.7 + t * 3.0) * 1.5 + t * 9.0)), 28.0);
+        let arc = pow(saturate(1.0 - abs(sin(in.local.x * 0.45 + in.local.z * 0.35 + sin(in.local.y * 0.7 + t * 3.0) * 1.5 + t * 9.0))), 28.0);
         color += vec3<f32>(0.3, 0.62, 1.0) * k * (0.35 + rim * 6.0) + vec3<f32>(0.55, 0.8, 1.0) * arc * 1.6;
     }
     // Lights (lamps, beacons, glows) shine by themselves: their bright texels as bright as their
@@ -1103,7 +1116,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
             color = under_construction(color, in, n, v, tint, scan, fw);
         } else {
             let form = 0.3 + 0.55 * max(dot(n, l), 0.0) + 0.15 * (n.y * 0.5 + 0.5);
-            let outline = pow(1.0 - max(dot(n, v), 0.0), 2.5);
+            let outline = pow(saturate(1.0 - dot(n, v)), 2.5);
             color = tint * (form * 0.75 + outline * 0.9 + scan * 0.45 * saturate(1.0 - width * 4.0)) * 1.3;
         }
     }
@@ -1160,7 +1173,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
     if ((flags & 4u) != 0u) {
         // Cloaked (only its own side sees it), and a building's plan: drawn in part (see
         // `cloak_share`), in a cool shimmer brightest at its edges so the silhouette still reads.
-        let edge = pow(1.0 - max(dot(n, v), 0.0), 2.0);
+        let edge = pow(saturate(1.0 - dot(n, v)), 2.0);
         color = mix(color * 0.5, vec3<f32>(0.55, 0.8, 1.2), 0.35 + 0.4 * edge);
     }
     return vec4<f32>(apply_fog(color, in.world), 1.0);

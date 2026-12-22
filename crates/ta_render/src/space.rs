@@ -643,9 +643,9 @@ pub(crate) fn shader_source(samples: u32) -> String {
     };
     let source = format!(
         "{}\n{}\n{}",
-        file("space_common.wgsl", include_str!("shaders/space_common.wgsl")),
-        file("space_worlds.wgsl", include_str!("shaders/space_worlds.wgsl")),
-        file("space.wgsl", include_str!("shaders/space.wgsl"))
+        file("space_common.wgsl", crate::wgsl!("space_common.wgsl")),
+        file("space_worlds.wgsl", crate::wgsl!("space_worlds.wgsl")),
+        file("space.wgsl", crate::wgsl!("space.wgsl"))
     );
     if samples > 1 { source } else { source.replace("texture_depth_multisampled_2d", "texture_depth_2d") }
 }

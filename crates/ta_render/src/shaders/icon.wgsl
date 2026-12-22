@@ -1,7 +1,7 @@
 // Strategic icons (see icons.rs): each instance is a screen-aligned quad around a projected
 // world position, `size` pixels across (plus a margin for the outline and anti-aliasing),
-// whose fragments evaluate the icon shape's signed distance: a filled shape in the icon's
-// colour, lit a little from above, inside a dark outline.
+// whose fragments evaluate the icon shape's signed distance: a flat shape in the icon's colour
+// with a thin lighter edge, like a counter on a map, inside a dark outline.
 
 struct IconUniform {
     view_proj: mat4x4<f32>,
@@ -33,6 +33,8 @@ struct IconOut {
 const MARGIN: f32 = 2.5;
 // Width of the dark outline (pixels).
 const OUTLINE: f32 = 1.5;
+// Width of the lighter edge inside it (pixels), on icons with room for one.
+const EDGE: f32 = 1.1;
 
 @vertex
 fn vs_icon(@builtin(vertex_index) vi: u32, i: IconIn) -> IconOut {
@@ -171,7 +173,9 @@ fn fs_icon(in: IconOut) -> @location(0) vec4<f32> {
     if (total <= 0.0) {
         discard;
     }
-    let shade = 1.0 + 0.2 * clamp(in.local.y, -1.0, 1.0);
-    let rgb = in.color.rgb * shade * fill + vec3<f32>(0.012) * (total - fill);
+    // (Shaded from top to bottom, a round one was a ball, and an army of them a carpet of balls.)
+    let edge = saturate(0.5 + d + EDGE) * smoothstep(3.0, 5.0, in.half_px);
+    let face = mix(in.color.rgb, in.color.rgb * 1.25 + vec3<f32>(0.1), edge * 0.8);
+    let rgb = face * fill + vec3<f32>(0.012) * (total - fill);
     return vec4<f32>(rgb, total) * in.color.a;
 }

@@ -63,7 +63,7 @@ pub(crate) struct HeatRenderer {
 
 impl HeatRenderer {
     pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, hdr_format: wgpu::TextureFormat, samples: u32) -> Self {
-        let shader = crate::util::shader(device, "heat", include_str!("shaders/heat.wgsl"));
+        let shader = crate::util::shader(device, "heat", crate::wgsl!("heat.wgsl"));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("heat"),
             bind_group_layouts: &[Some(frame_layout)],

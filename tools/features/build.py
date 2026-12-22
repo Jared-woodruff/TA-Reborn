@@ -1016,8 +1016,9 @@ def rock(name, seed, lod, size, planes=14, sharp=1.0, rough=0.08, sink=0.12):
 
 
 def contact(m):
-    """How far from its foot a rock meets the ground (its outline there): the game darkens the
-    ground in a ring round that (the `contact` of its extras)."""
+    """How far from its foot a rock meets the ground (the `contact` of its extras). The game only
+    asks whether it is over 0: then it darkens the ground under the model's own outline (its lower
+    half, `Footprint::of_rock` of ta_render)."""
     pts = np.concatenate([np.concatenate(part.pos) for part in m.parts.values() if part.pos])
     top = max(m.meta.get("height", 1.0), 1.0)
     near = pts[(pts[:, 1] > -1.0) & (pts[:, 1] < max(2.0, top * 0.06))]

@@ -22,6 +22,7 @@ pub struct WeatherState {
     weather: Weather,
     rain_phase: f32,
     steady_rain: bool,
+    dry: bool,
     wetness: Option<f32>,
 }
 
@@ -233,12 +234,18 @@ pub struct Ambient {
     /// Whether it rains the whole battle, heavier as a shower would come (a map's
     /// `rebornweather=rain`), rather than in showers.
     pub(super) steady_rain: bool,
+    /// Whether a world of showers stays dry (a scene's or a scenario's `rain = false`).
+    pub(super) dry: bool,
     /// The next lightning strike (game time), and the bolt on screen: its points and when
     /// it struck.
     pub(super) next_bolt: f32,
     pub(super) bolt: Option<(Vec<Vec3>, f32)>,
+    /// When the last strike was (its light outlasts the bolt).
+    pub(super) struck: Option<f32>,
     /// How overcast the sky is now (the rain's strength; the renderer dims the sun with it).
     pub(super) overcast: f32,
+    /// The light of the last strike over the land now (0..1, see [`strike_light`]).
+    pub(super) strike: f32,
     /// How wet the ground is (0..1): it soaks within seconds of the rain and takes a minute
     /// or so to dry (`None` until the first frame, so a game starting in a shower starts wet).
     pub(super) wetness: Option<f32>,
@@ -251,13 +258,28 @@ pub struct Ambient {
 impl Ambient {
     /// How hard it rains at game time `now` (see [`Effects::rain_strength`]).
     fn rain_strength(&self, now: f32) -> f32 {
-        if self.weather != Weather::Rain {
+        if self.weather != Weather::Rain || self.dry {
             return 0.0;
         }
         let t = (now + self.rain_phase * SHOWER_EVERY).rem_euclid(SHOWER_EVERY);
         let start = SHOWER_EVERY - SHOWER_LENGTH;
         let shower = ((t - start) / SHOWER_RAMP).min((SHOWER_EVERY - t) / SHOWER_RAMP).clamp(0.0, 1.0);
         if self.steady_rain { STEADY_LIGHT + (STEADY_HEAVY - STEADY_LIGHT) * shower } else { shower }
+    }
+
+    /// No rain falls (`dt` seconds of it): the clouds it drew over the land have gone with it, and
+    /// the ground dries as after a shower. (Photo mode's rain left the battle grey, wet and pocked
+    /// with rings to its end on a world without showers of its own.)
+    fn rain_gone(&mut self, dt: f32) {
+        self.overcast = 0.0;
+        self.raining = 0.0;
+        self.strike = 0.0;
+        self.bolt = None;
+        self.struck = None;
+        self.thunder.clear();
+        if let Some(wet) = &mut self.wetness {
+            *wet *= (-dt.max(0.0) / DRYING).exp();
+        }
     }
 
     /// A map's own weather in place of its world's (see [`Effects::map_weather`]).
@@ -292,6 +314,8 @@ impl Ambient {
         self.motes.clear();
         self.next_bolt = 0.0;
         self.bolt = None;
+        self.struck = None;
+        self.strike = 0.0;
         self.thunder.clear();
     }
 }
@@ -344,8 +368,21 @@ const SHOWER_RAMP: f32 = 20.0;
 /// Steady rain's strength between showers, and in one (lightning strikes over 0.6).
 const STEADY_LIGHT: f32 = 0.35;
 const STEADY_HEAVY: f32 = 0.85;
+/// Seconds in which the ground soaks as rain sets in, and dries once it is over (each to about
+/// two thirds of the way).
+const SOAKING: f32 = 10.0;
+const DRYING: f32 = 70.0;
 /// How long a lightning bolt stays on screen.
 const BOLT_TIME: f32 = 0.3;
+
+/// How bright a strike lights the clouds and the land, `since` seconds after it (0..1): at once
+/// and gone, then again, less, as it strikes a second time down its channel (see
+/// `Effects::draw_bolt`), and dying away in half a second.
+fn strike_light(since: f32) -> f32 {
+    let pulse = |at: f32, peak: f32, fall: f32| if since >= at { peak * (-(since - at) / fall).exp() } else { 0.0 };
+    let light = pulse(0.0, 1.0, 0.04) + pulse(0.1, 0.7, 0.09);
+    if (0.0..0.5).contains(&since) { light.min(1.0) } else { 0.0 }
+}
 const TRACKS_MAX: usize = 12_000;
 const TRACK_LIFE: f32 = 45.0;
 /// Tread mark pieces are laid this fraction of their length apart (they fade in and out at
@@ -624,14 +661,16 @@ impl Effects {
         self.ambient.weather = Weather::for_planet(planet);
         self.ambient.dust = dust_for_planet(planet);
         self.ambient.steady_rain = false;
+        self.ambient.dry = false;
         self.lava_world = self.ambient.weather == Weather::Embers;
         let a = (seed % 6283) as f32 / 1000.0;
         self.ambient.wind_dir = Vec2::new(a.cos(), a.sin());
         self.ambient.rain_phase = (seed / 7 % 1000) as f32 / 1000.0;
         // Captures: TA_RAIN starts the game in the middle of a shower (`TA_RAIN=0`: in dry
-        // weather, a couple of minutes before the first).
+        // weather that lasts).
         if let Some(v) = std::env::var_os("TA_RAIN") {
-            self.ambient.rain_phase = if v == "0" { 0.0 } else { 0.7 };
+            self.ambient.dry = v == "0";
+            self.ambient.rain_phase = 0.7;
         }
     }
 
@@ -653,11 +692,11 @@ impl Effects {
 
     /// A scene of the menu's film from game time `now` on (its scenes start at any time in its
     /// battle): with `rain`, in the middle of a shower, on any world; else in the world's own
-    /// weather (its snow, its embers), and on a world of showers between two of them, the next
-    /// minutes off.
+    /// weather (its snow, its embers), and on a world of showers in none of them.
     pub fn scene_weather(&mut self, rain: bool, now: f32) {
         let own = *self.ambient.own_weather.get_or_insert(self.ambient.weather);
         self.ambient.weather = if rain { Weather::Rain } else { own };
+        self.ambient.dry = !rain;
         let at = if rain { SHOWER_EVERY - SHOWER_LENGTH * 0.5 } else { 0.0 };
         self.ambient.rain_phase = ((at - now) / SHOWER_EVERY).rem_euclid(1.0);
     }
@@ -665,13 +704,14 @@ impl Effects {
     /// The weather as it is (its kind, where its showers are, how wet the ground is), to be put
     /// back with [`Effects::set_weather_state`] (photo mode's).
     pub fn weather_state(&self) -> WeatherState {
-        WeatherState { weather: self.ambient.weather, rain_phase: self.ambient.rain_phase, steady_rain: self.ambient.steady_rain, wetness: self.ambient.wetness }
+        WeatherState { weather: self.ambient.weather, rain_phase: self.ambient.rain_phase, steady_rain: self.ambient.steady_rain, dry: self.ambient.dry, wetness: self.ambient.wetness }
     }
 
     pub fn set_weather_state(&mut self, state: WeatherState) {
         self.ambient.weather = state.weather;
         self.ambient.rain_phase = state.rain_phase;
         self.ambient.steady_rain = state.steady_rain;
+        self.ambient.dry = state.dry;
         self.ambient.wetness = state.wetness;
     }
 
@@ -682,6 +722,9 @@ impl Effects {
             self.scene_weather(true, now);
         } else {
             self.ambient.weather = Weather::None;
+            // (At once: the battle may be held still, and its clock with it.)
+            self.ambient.rain_gone(0.0);
+            self.ambient.wetness = Some(0.0);
         }
     }
 
@@ -709,14 +752,15 @@ impl Effects {
     }
 
     /// Staged scenes and scenarios: in the middle of a shower from the start, on any world (`on`),
-    /// or in dry weather, a couple of minutes before the first; in showers either way, whatever
-    /// the map's own weather.
+    /// or in dry weather to the end, whatever the map's own (a world's snow, embers and dust are
+    /// its own, and stay).
     pub fn set_rain(&mut self, on: bool) {
         if on {
             self.ambient.weather = Weather::Rain;
         }
+        self.ambient.dry = !on;
         self.ambient.steady_rain = false;
-        self.ambient.rain_phase = if on { 0.7 } else { 0.0 };
+        self.ambient.rain_phase = 0.7;
     }
 
     /// Measures the hulls of the ships and hovercraft for their wakes (once the scene has their
@@ -899,6 +943,9 @@ impl Effects {
     /// where it is drawn (`land`).
     fn update_weather(&mut self, sim: &Sim, now: f32, dt: f32, lo: Vec2, hi: Vec2, land: Option<&LandBeyond>) {
         let weather = self.ambient.weather;
+        if weather != Weather::Rain {
+            self.ambient.rain_gone(dt);
+        }
         if weather == Weather::None {
             return;
         }
@@ -1009,13 +1056,14 @@ impl Effects {
         self.sounds.extend(due.into_iter().map(EffectSound::from));
         let strength = self.rain_strength(now) * self.detail.weather.min(1.0);
         let wet = self.ambient.wetness.unwrap_or(strength);
-        let rate = if strength > wet { 1.0 / 10.0 } else { 1.0 / 70.0 };
+        let rate = if strength > wet { 1.0 / SOAKING } else { 1.0 / DRYING };
         self.ambient.wetness = Some(wet + (strength - wet) * (1.0 - (-dt.max(0.0) * rate).exp()));
         self.ambient.raining = strength;
-        // A strike lights up the land for an instant: the clouds part, as far as the light goes.
-        let since = self.ambient.bolt.as_ref().map_or(f32::MAX, |(_, t)| now - t);
-        let flash = if self.reduced_flashes { 0.0 } else { (1.0 - since / 0.2).clamp(0.0, 1.0) };
-        self.ambient.overcast = strength * (1.0 - 0.85 * flash);
+        self.ambient.overcast = strength;
+        // A strike lights up the clouds and the land for an instant, cold, the storm as dark as
+        // ever behind it. (The clouds parted for it: a frame of fine weather, warm light, blue
+        // sky and all, in the middle of a downpour.)
+        self.ambient.strike = if self.reduced_flashes { 0.0 } else { strength * self.ambient.struck.map_or(0.0, |t| strike_light(now - t)) };
         if strength <= 0.01 || dt <= 0.0 {
             return;
         }
@@ -1062,6 +1110,7 @@ impl Effects {
             }
             points.push(foot);
             self.ambient.bolt = Some((points, now));
+            self.ambient.struck = Some(now);
             // The crack of the strike, then the rumble rolling in.
             self.sounds.push(("lghthvy1", foot, 0.7).into());
             let rumble = now + 0.6 + self.rand() * 0.9;
@@ -1709,5 +1758,36 @@ mod visual_tests {
         assert_eq!(short.life, [0.2, 0.5], "gone before they fall back as it is");
         let glow = Burst::new(Kind::Glow, [0.0; 3], 1).life(0.2, 0.3);
         assert_eq!(past_the_edge(glow).life, [0.2, 0.3]);
+    }
+
+    /// Told to stay dry, a world of showers never has one, however long the battle; told nothing,
+    /// one comes in every round of them.
+    #[test]
+    fn a_dry_scene_stays_dry_and_rain_leaves_nothing_behind() {
+        let rains = |a: &Ambient| (0..SHOWER_EVERY as u32 * 2).any(|s| a.rain_strength(s as f32) > 0.0);
+        let mut ambient = Ambient { weather: Weather::Rain, ..Default::default() };
+        assert!(rains(&ambient));
+        ambient.dry = true;
+        assert!(!rains(&ambient));
+        // Photo mode's shower over, on a world without any: the clouds go at once, the ground
+        // dries as after any shower.
+        let mut after = Ambient { overcast: 0.9, raining: 1.0, wetness: Some(1.0), bolt: Some((Vec::new(), 1.0)), thunder: vec![(2.0, "thunder", Vec3::ZERO, 1.0)], ..Default::default() };
+        after.rain_gone(DRYING);
+        assert_eq!((after.overcast, after.raining), (0.0, 0.0));
+        assert!(after.bolt.is_none() && after.thunder.is_empty());
+        assert!((after.wetness.unwrap() - (-1.0f32).exp()).abs() < 1e-5);
+    }
+
+    /// A strike lights the land at once and once more, dimmer, then the storm is as dark as before.
+    #[test]
+    fn a_strike_flickers_twice_and_is_gone() {
+        assert_eq!(strike_light(0.0), 1.0);
+        assert!(strike_light(0.09) < 0.15, "dark between the two");
+        assert!((0.6..0.9).contains(&strike_light(0.1)), "the second, less");
+        assert!(strike_light(0.3) < 0.1);
+        assert_eq!((strike_light(-0.1), strike_light(0.5), strike_light(f32::MAX)), (0.0, 0.0, 0.0));
+        // (Two flashes a strike, strikes seconds apart: never three in a second.)
+        let steps: Vec<f32> = (0..500).map(|i| strike_light(i as f32 / 1000.0)).collect();
+        assert_eq!(steps.windows(2).filter(|w| w[1] > w[0] + 0.1).count(), 1);
     }
 }

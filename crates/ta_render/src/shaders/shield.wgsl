@@ -74,8 +74,10 @@ fn ripple(d: f32, age: f32) -> f32 {
     let fade = 1.0 - age / 0.9;
     // (A ring running out from it, a quarter of the way round the dome at the most, thinning.)
     let front = age * 0.9;
-    let ring = exp(-pow((d - front) / 0.06, 2.0)) * fade * fade * 0.8;
-    let glare = exp(-pow(d / 0.12, 2.0)) * max(0.0, 1.0 - age * 2.5);
+    let off = (d - front) / 0.06;
+    let near = d / 0.12;
+    let ring = exp(-off * off) * fade * fade * 0.8;
+    let glare = exp(-near * near) * max(0.0, 1.0 - age * 2.5);
     return ring + glare * 2.0;
 }
 
@@ -93,7 +95,7 @@ fn fs_shield(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
     let v = view_dir(in.world);
     let facing = abs(dot(n, v));
     // Glass: faint face on, brighter where the eye grazes it.
-    let rim = pow(1.0 - facing, 3.0);
+    let rim = pow(saturate(1.0 - facing), 3.0);
     let personal = in.shape.w > 0.5;
     // (The far side seen through the near one, fainter.)
     let side = select(0.55, 1.0, front);

@@ -57,7 +57,7 @@ pub struct BeamRenderer {
 
 impl BeamRenderer {
     pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, hdr: wgpu::TextureFormat, samples: u32) -> Self {
-        let shader = crate::util::shader(device, "beams", include_str!("shaders/beam.wgsl"));
+        let shader = crate::util::shader(device, "beams", crate::wgsl!("beam.wgsl"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("beams"),
             bind_group_layouts: &[Some(frame_layout)],

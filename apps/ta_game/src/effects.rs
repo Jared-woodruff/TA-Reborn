@@ -1582,15 +1582,23 @@ impl Effects {
                 let ground = crate::scene::drawn_ground(&sim.world, p.x, p.z);
                 let sea = sim.world.sea_level.to_f32();
                 self.blast_particles(p, if *big { 90.0 } else { 40.0 }, ground, ground < sea - 2.0 && p.y < sea + 6.0, Blast::Death, Strike::default());
-                // (Its wreck's fire, if `unit_died` lit one already, burns as long as this.)
-                match self.burning.iter_mut().find(|b| b.pos.distance(p) < 8.0 && (now - b.start).abs() < 1.0) {
-                    Some(b) => {
-                        (b.fire, b.smoulder, b.big) = (b.fire.max(FIRE_TIME), b.smoulder.max(SMOULDER_TIME), b.big || *big);
+                // A fire goes on burning, and the ground is scorched, where the unit stood on it: a
+                // seaplane shot down left one hanging in the air, a jammer ship one on open water.
+                // (What falls or sinks from there burns by itself: `unit_died`, `crash`.)
+                if on_the_ground(p.y, ground, sea) {
+                    // (Its wreck's fire, if `unit_died` lit one already, burns as long as this.)
+                    match self.burning.iter_mut().find(|b| b.pos.distance(p) < 8.0 && (now - b.start).abs() < 1.0) {
+                        Some(b) => {
+                            (b.fire, b.smoulder, b.big) = (b.fire.max(FIRE_TIME), b.smoulder.max(SMOULDER_TIME), b.big || *big);
+                        }
+                        None => self.burn(Burning { pos: p, start: now, big: *big, next_puff: now, fire: FIRE_TIME, smoulder: SMOULDER_TIME }),
                     }
-                    None => self.burn(Burning { pos: p, start: now, big: *big, next_puff: now, fire: FIRE_TIME, smoulder: SMOULDER_TIME }),
+                    let rotation = self.rand() * std::f32::consts::TAU;
+                    self.scorches.push(Scorch { pos: Vec3::new(p.x, ground, p.z), size: if *big { 150.0 } else { 70.0 }, rotation, start: now });
+                    if self.scorches.len() > MAX_SCORCHES {
+                        self.scorches.remove(0);
+                    }
                 }
-                let rotation = self.rand() * std::f32::consts::TAU;
-                self.scorches.push(Scorch { pos: p, size: if *big { 150.0 } else { 70.0 }, rotation, start: now });
                 let key = if *big { "fx/explode4" } else { "fx/explode3" };
                 if let Some(&a) = self.generic_blasts.get(key) {
                     self.blast_anim(a, p + Vec3::Y * 8.0, 20.0, if *big { 2.0 } else { 1.2 }, 1.1, now);
@@ -2343,6 +2351,12 @@ fn bolt_start(p: &ta_sim::Projectile) -> Vec3 {
     Vec3::from_array(p.pos.to_f32()) - Vec3::from_array(p.vel.to_f32()) * p.age as f32
 }
 
+/// Whether a unit that blows up at height `y`, over ground at `ground`, does so on it (setting it
+/// alight and scorching it): not in the air, nor on water, whose level is `sea`.
+fn on_the_ground(y: f32, ground: f32, sea: f32) -> bool {
+    ground >= sea - 2.0 && y - ground < 12.0
+}
+
 /// A lightning bolt's crackle: a number in 0..1 for projectile `id`, its stroke (two ticks
 /// long) and a slot, the same every frame of the stroke.
 fn crackle(id: u32, stroke: u32, slot: u32) -> f32 {
@@ -2351,6 +2365,23 @@ fn crackle(id: u32, stroke: u32, slot: u32) -> f32 {
     h = h.wrapping_mul(0x7FEB_352D);
     h ^= h >> 15;
     (h & 0xFFFF) as f32 / 65535.0
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::*;
+
+    /// A unit that dies without a blast of its own sets the ground alight only where it stood on it:
+    /// a seaplane shot down left its fire hanging in the air, a jammer ship one on open water.
+    #[test]
+    fn a_dead_units_fire_burns_only_on_the_ground() {
+        assert!(on_the_ground(80.0, 78.0, 75.0), "a tank on land");
+        assert!(on_the_ground(74.5, 74.0, 75.0), "one wading along the beach");
+        assert!(!on_the_ground(190.0, 80.0, 75.0), "a seaplane over land");
+        assert!(!on_the_ground(75.0, 20.0, 75.0), "a ship");
+        assert!(!on_the_ground(185.0, 20.0, 75.0), "a seaplane over the sea");
+        assert!(on_the_ground(3.0, 0.0, 0.0), "land on a map without water");
+    }
 }
 
 #[cfg(test)]

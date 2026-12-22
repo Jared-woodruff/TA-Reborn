@@ -12,24 +12,30 @@ fn karis(c: vec3<f32>) -> f32 {
     return 1.0 / (1.0 + dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)));
 }
 
+// The picture (or the level before) at `uv`, held to colours that are numbers: one pixel of NaN
+// went down through every level and blackened everything within a third of the screen.
+fn tap(uv: vec2<f32>) -> vec3<f32> {
+    return clamp(textureSampleLevel(src, src_sampler, uv, 0.0).rgb, vec3<f32>(0.0), vec3<f32>(65000.0));
+}
+
 @fragment
 fn fs_bloom_down(in: VsOut) -> @location(0) vec4<f32> {
     let t = bp.texel.xy;
     let uv = in.uv;
     // 13-tap downsample (Call of Duty: AW style), with Karis average on the first pass.
-    let a = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(-2.0, -2.0), 0.0).rgb;
-    let b = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(0.0, -2.0), 0.0).rgb;
-    let c = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(2.0, -2.0), 0.0).rgb;
-    let d = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(-2.0, 0.0), 0.0).rgb;
-    let e = textureSampleLevel(src, src_sampler, uv, 0.0).rgb;
-    let f = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(2.0, 0.0), 0.0).rgb;
-    let g = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(-2.0, 2.0), 0.0).rgb;
-    let h = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(0.0, 2.0), 0.0).rgb;
-    let i = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(2.0, 2.0), 0.0).rgb;
-    let j = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(-1.0, -1.0), 0.0).rgb;
-    let k = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(1.0, -1.0), 0.0).rgb;
-    let l = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(-1.0, 1.0), 0.0).rgb;
-    let m = textureSampleLevel(src, src_sampler, uv + t * vec2<f32>(1.0, 1.0), 0.0).rgb;
+    let a = tap(uv + t * vec2<f32>(-2.0, -2.0));
+    let b = tap(uv + t * vec2<f32>(0.0, -2.0));
+    let c = tap(uv + t * vec2<f32>(2.0, -2.0));
+    let d = tap(uv + t * vec2<f32>(-2.0, 0.0));
+    let e = tap(uv);
+    let f = tap(uv + t * vec2<f32>(2.0, 0.0));
+    let g = tap(uv + t * vec2<f32>(-2.0, 2.0));
+    let h = tap(uv + t * vec2<f32>(0.0, 2.0));
+    let i = tap(uv + t * vec2<f32>(2.0, 2.0));
+    let j = tap(uv + t * vec2<f32>(-1.0, -1.0));
+    let k = tap(uv + t * vec2<f32>(1.0, -1.0));
+    let l = tap(uv + t * vec2<f32>(-1.0, 1.0));
+    let m = tap(uv + t * vec2<f32>(1.0, 1.0));
     var o: vec3<f32>;
     if (bp.texel.z > 0.0) {
         // Bright pass with soft knee, Karis-weighted groups to kill fireflies.

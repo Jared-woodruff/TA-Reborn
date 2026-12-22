@@ -55,7 +55,7 @@ fn filter_levels(width: u32, height: u32) -> u32 {
 
 /// The reflection filter shader (common.wgsl is prepended by [`crate::util::shader`]).
 pub(crate) fn filter_source() -> String {
-    format!("{}\n{}", include_str!("shaders/fullscreen.wgsl"), include_str!("shaders/reflection_filter.wgsl"))
+    format!("{}\n{}", crate::wgsl!("fullscreen.wgsl"), crate::wgsl!("reflection_filter.wgsl"))
 }
 
 /// Planar reflections of the world in the water (perspective camera only; see

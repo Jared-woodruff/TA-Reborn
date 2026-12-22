@@ -388,7 +388,7 @@ impl WorldTextRenderer {
 /// The world text's shader for a scene drawn with `samples` antialiasing samples: the scene's
 /// depth its second pass reads is multisampled, or not (its pipeline sets `SCENE_SAMPLES`).
 pub(crate) fn scene_source(samples: u32) -> String {
-    let source = include_str!("shaders/world_text.wgsl");
+    let source = crate::wgsl!("world_text.wgsl");
     if samples > 1 { source.to_string() } else { source.replace("texture_depth_multisampled_2d", "texture_depth_2d") }
 }
 

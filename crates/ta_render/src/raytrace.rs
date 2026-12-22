@@ -527,9 +527,9 @@ impl RayTracing {
 /// The tracing shader's source: its liveries (`livery.wgsl`, shared with the unit shader) after
 /// its `enable` directive, which must come first.
 pub(crate) fn shader_source() -> String {
-    let source = include_str!("shaders/raytrace.wgsl");
+    let source = crate::wgsl!("raytrace.wgsl");
     let (enable, rest) = source.split_once('\n').expect("raytrace.wgsl opens with its enable directive");
-    format!("{enable}\n{}\n{rest}", include_str!("shaders/livery.wgsl"))
+    format!("{enable}\n{}\n{rest}", crate::wgsl!("livery.wgsl"))
 }
 
 /// Empty scenes and any omitted caster must leave the raster result active for the frame.

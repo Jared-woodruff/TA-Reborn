@@ -251,16 +251,17 @@ fn ggx_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, alpha2: f32) -> f32 {
 // map edges), matching the terrain's fade of the painted image. The bed point is found
 // along the view ray `v`: in the classic projection its art coordinate equals the surface
 // point's own, in perspective it is the bed right below (so the north border keeps water).
-// No fade when the world continues beyond the map.
-fn map_edge_fade(p: vec3<f32>, v: vec3<f32>, depth: f32) -> f32 {
+// Where the world continues beyond the map: none in the films, a battle's shelf in its clouds
+// (`shelf`). x = how much of the surface is left, y = how lit it is.
+fn map_edge_fade(p: vec3<f32>, v: vec3<f32>, depth: f32) -> vec2<f32> {
     if (beyond_on()) {
-        return 1.0;
+        return shelf(p.xz, beyond_distance(p.xz));
     }
     let size = frame.world.zw;
     let d = min(min(p.x, p.z), min(size.x - p.x, size.y - p.z));
     let bed = p.xz - v.xz * (depth / max(v.y, 0.2));
     let bed_h = p.y - depth;
-    return smoothstep(0.0, 40.0, d) * art_edge_fade(vec2<f32>(bed.x, bed.y - bed_h * 0.5));
+    return vec2<f32>(smoothstep(0.0, 40.0, d) * art_edge_fade(vec2<f32>(bed.x, bed.y - bed_h * 0.5)), 1.0);
 }
 
 // Lava worlds: crust, glowing cracks and hot spots over the painted lava, an incandescent
@@ -290,9 +291,9 @@ fn lava_fragment(p: vec3<f32>, depth: f32, dxz: vec2<f32>, dyz: vec2<f32>, t: f3
     let layer = lava_layer(p, shore, melt, rim, shadow, footprint, t);
     var rgb = layer.rgb;
     var a = layer.a;
-    let fade = map_edge_fade(p, view_dir(p), depth);
-    rgb *= fade;
-    a *= fade;
+    let border = map_edge_fade(p, view_dir(p), depth);
+    rgb *= border.x * border.y;
+    a *= border.x;
     rgb = mix(fog_of_war(rgb, p), fog_color_at(p) * a, water_fog(p));
     return vec4<f32>(rgb, a);
 }
@@ -489,7 +490,14 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     let sky = mix(sky_plain, vec3<f32>(dot(sky_plain, vec3<f32>(0.2126, 0.7152, 0.0722))) * hue, 0.45 * acid);
     // Sun glitter: GGX times the sun's irradiance (a factor of π would be exact; 1.8 keeps it
     // sparkling rather than washing out the art), capped before bloom turns it into a sheet.
-    let glitter = sun_rad * min(ggx_specular(n, v, sun_dir, alpha2) * 1.8 * shadow, 6.0);
+    // From high above (the perspective camera's battle view) the sun's image lies among the waves
+    // near the middle of the screen, and at a wave's own smoothness every crest under it was a
+    // hard white squiggle: there it is mostly the soft sheen of rougher water, with only a trace
+    // of the sharp glints left in it.
+    let above = select(0.0, smoothstep(0.45, 0.9, v.y), beyond_on());
+    let glint = min(ggx_specular(n, v, sun_dir, alpha2) * 1.8, 6.0);
+    let sheen = min(ggx_specular(n, v, sun_dir, alpha2 + 0.045 * above) * 1.8, 6.0);
+    let glitter = sun_rad * shadow * mix(glint, sheen * 0.9 + glint * 0.14, above);
     let sparkle = lights.specular * 0.35;
 
     // ---- Surf along the shore ----------------------------------------------------------------
@@ -661,8 +669,9 @@ fn water_fragment(p: vec3<f32>, depth: f32, far: f32, frag: vec3<f32>) -> vec4<f
     a = a + (1.0 - a) * foam;
 
     // Fade out at the map edges like the terrain does.
-    let fade = map_edge_fade(p, v, depth);
-    rgb *= fade;
+    let border = map_edge_fade(p, v, depth);
+    let fade = border.x;
+    rgb *= fade * border.y;
     a *= fade;
 
     // Fog, premultiplied: the colour tends towards alpha * fog colour.
@@ -702,5 +711,5 @@ fn fs_heat_outer(in: VsOut) -> @location(0) vec4<f32> {
     if (far > 0.0) {
         depth = mix(depth, beyond_water_depth(in.world.xz, d), far);
     }
-    return lava_heat(in.world, depth);
+    return lava_heat(in.world, depth) * shelf(in.world.xz, d).x;
 }

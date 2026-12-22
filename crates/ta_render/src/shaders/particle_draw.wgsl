@@ -36,6 +36,15 @@ const MIN_PIXELS: f32 = 1.75;
 // Specks (`FLAG_SPECK`) are never drawn wider than this share of the screen's height (6 pixels
 // at 1440 lines).
 const SPECK_SHARE: f32 = 0.0042;
+// The same for the embers and sparks of fires, wrecks and blasts: larger than the ambient ones,
+// at no more than this do they pass the eye (from a cockpit, or a low camera beside a burning
+// wreck, each was a soft ball across the glass). TA's view never comes this close to one.
+const EMBER_SHARE: f32 = 0.0105;
+// The same of a clod of earth, near enough to be a lump: it still crowds no glass.
+const CLOD_SHARE: f32 = 0.05;
+// How many pixels across a clod is before it is drawn as a lump (solid, hardly blurred along its
+// flight, the sun on one side of it), and by when it wholly is.
+const CLOD_LUMP: vec2<f32> = vec2<f32>(7.0, 16.0);
 // How much light a fireball's soot sends back (its colour as smoke).
 const SOOT: vec3<f32> = vec3<f32>(0.12, 0.11, 0.1);
 
@@ -65,7 +74,8 @@ struct VOut {
     @location(4) @interpolate(flat) look: vec4<f32>,
     // Where the quad's point is (the water's reflection keeps only what is above the water).
     @location(5) world: vec3<f32>,
-    // A fireball's soot as lit where it is (dimmed like `color`).
+    // A fireball's soot as lit where it is (dimmed like `color`); a clod's sun: its direction by
+    // the quad's own axes (across, along, towards the eye), as long as the clod is a lump (0..1).
     @location(6) soot: vec3<f32>,
 };
 
@@ -269,10 +279,13 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
         size = thinnest / max(ppu, 1e-4);
     } else if (kind == KIND_RAIN) {
         size = min(size, RAIN_WIDEST_PIXELS / max(ppu, 1e-4));
-    } else if ((particle_flags(p) & FLAG_SPECK) != 0u) {
+    } else if (kind == KIND_DIRT) {
+        size = min(size, max(CLOD_SHARE * frame.screen.y, thinnest) / max(ppu, 1e-4));
+    } else if ((particle_flags(p) & FLAG_SPECK) != 0u || kind == KIND_EMBER || kind == KIND_SPARK) {
         // Ambient motes passing near the eye stay specks, a little fainter: at their own size
         // the embers over the lava swelled into soft discs across a low camera's view.
-        let widest = max(SPECK_SHARE * frame.screen.y, thinnest);
+        let share = select(EMBER_SHARE, SPECK_SHARE, (particle_flags(p) & FLAG_SPECK) != 0u);
+        let widest = max(share * frame.screen.y, thinnest);
         let k = widest / (size * ppu);
         if (k < 1.0) {
             size = widest / max(ppu, 1e-4);
@@ -290,6 +303,7 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
     // light smeared further).
     var blur = 0.0;
     var longest = 0.0;
+    let lump = select(0.0, smoothstep(CLOD_LUMP.x, CLOD_LUMP.y, size * ppu), kind == KIND_DIRT);
     if (kind == KIND_SPARK) {
         look = LOOK_STREAK;
         blur = STREAK_SECONDS;
@@ -302,7 +316,11 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
     } else if (kind == KIND_DIRT) {
         look = LOOK_CLOD;
         blur = CLOD_SECONDS;
-        longest = size * 2.0;
+        // (Blurred along its flight a near one was a flat brown oval, the sky showing through; and
+        // it crumbles to nothing at its life's end, where a far one fades.)
+        size *= 1.0 - lump * smoothstep(0.75, 1.0, t);
+        half = vec2<f32>(0.5 * size);
+        longest = size * mix(2.0, 0.15, lump);
     } else if (kind == KIND_RAIN) {
         look = LOOK_RAIN;
         blur = DROPLET_SECONDS;
@@ -409,7 +427,9 @@ fn particle_vertex(p: Particle, corner_index: u32) -> VOut {
         } else if (kind == KIND_DIRT) {
             // Clods of one burst in shades of the ground's colour.
             albedo *= mix(0.72, 1.15, particle_random(seed, 3u));
-            a *= 1.0 - smoothstep(0.7, 1.0, t);
+            let sun = frame.sun_dir.xyz;
+            out.soot = normalize(vec3<f32>(dot(sun, across), dot(sun, along), dot(sun, eye)) + vec3<f32>(0.0, 0.0, 1e-4)) * lump;
+            a *= 1.0 - (1.0 - lump) * smoothstep(0.7, 1.0, t);
         } else {
             // Spray catches the light.
             a *= 1.0 - t;
@@ -502,6 +522,19 @@ fn additive_color(in: VOut) -> vec4<f32> {
     return vec4<f32>(in.color.rgb * k, in.color.a * k);
 }
 
+// The sun on a clod near the eye, at this point of its quad: a ball knocked about as its billow
+// shape is (`height` there).
+fn clod_light(in: VOut, height: f32, gx: vec2<f32>, gy: vec2<f32>) -> f32 {
+    let step = 0.09;
+    let beside = textureSampleGrad(billows, billow_sampler, billow_uv((in.uv + vec2<f32>(step, 0.0)) * 0.92, in.look.y), gx * 0.92, gy * 0.92).r;
+    let ahead = textureSampleGrad(billows, billow_sampler, billow_uv((in.uv + vec2<f32>(0.0, step)) * 0.92, in.look.y), gx * 0.92, gy * 0.92).r;
+    let slope = (vec2<f32>(beside, ahead) - height) / step;
+    let ball = in.uv * 0.85;
+    let n = normalize(vec3<f32>(ball - slope * 0.9, sqrt(max(1.0 - dot(ball, ball), 0.12))));
+    let lit = saturate(dot(n, normalize(in.soot)));
+    return 0.42 + 1.05 * lit;
+}
+
 // An alpha-blended particle's colour, premultiplied like the smoke sprites.
 fn alpha_color(in: VOut) -> vec4<f32> {
     let buv = billow_uv(in.uv, in.look.y);
@@ -513,8 +546,15 @@ fn alpha_color(in: VOut) -> vec4<f32> {
         // Dense parts of a billow shade themselves: darker cores, lighter fringes.
         c *= mix(1.15, 0.7, cover.y);
     } else if (look == LOOK_CLOD) {
-        // A lump: its middle catches the light, its rim falls into shade.
-        c *= mix(0.62, 1.18, saturate((cover.y - 0.3) * 2.5));
+        // A lump: its middle catches the light, its rim falls into shade; near by, knobbly and
+        // round, bright on the side the sun is on and dark on the other.
+        let far = mix(0.62, 1.18, saturate((cover.y - 0.3) * 2.5));
+        let lump = length(in.soot);
+        var near = far;
+        if (lump > 0.0) {
+            near = clod_light(in, cover.y, dpdx(buv), dpdy(buv));
+        }
+        c *= mix(far, near, lump);
     }
     return vec4<f32>((c + in.haze) * a, a);
 }

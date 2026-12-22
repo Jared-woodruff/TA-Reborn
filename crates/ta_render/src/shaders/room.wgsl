@@ -203,7 +203,7 @@ fn v_smith(nv: f32, nl: f32, a: f32) -> f32 {
 }
 
 fn f_schlick(f0: vec3<f32>, vh: f32) -> vec3<f32> {
-    return f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    return f0 + (1.0 - f0) * pow(saturate(1.0 - vh), 5.0);
 }
 
 // What a light from `l` reflects towards `v` off a surface (not yet times its light): its
@@ -780,7 +780,7 @@ fn shade(in: VOut, s: Surface, v: vec3<f32>) -> vec3<f32> {
     c += moon.glossy + tube.glossy + lava_glossy(in.world, s.n, v, a, f0);
     // What the room's own dim light reflects in what is glossy.
     let nv = max(dot(s.n, v), 0.0);
-    let fresnel = f0 + (max(vec3<f32>(1.0 - s.rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    let fresnel = f0 + (max(vec3<f32>(1.0 - s.rough), f0) - f0) * pow(saturate(1.0 - nv), 5.0);
     c += fresnel * indirect * in.light.a * (1.0 - s.rough) * 0.6;
     return c;
 }
@@ -842,7 +842,7 @@ fn fs_glass(in: VOut) -> @location(0) vec4<f32> {
     let a = 0.003;
     let turn = surface_turn(in.world);
     let tube = tube_light(in.world, n, v, a, f0, turn);
-    let fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    let fresnel = 0.04 + 0.96 * pow(saturate(1.0 - dot(n, v)), 5.0);
     var rgb = tube.glossy + lava_glossy(in.world, n, v, a, f0) + baked(in) * fresnel;
     var alpha = fresnel * 0.5;
     if (room.season.x > 0.5 && room.season.x < 1.5) {
@@ -982,7 +982,7 @@ fn fs_lava(in: VOut) -> @location(0) vec4<f32> {
     // The glass over it: the tube's reflection and the room's.
     let f0 = vec3<f32>(0.04);
     let tube = tube_light(in.world, n, v, 0.01, f0, surface_turn(in.world));
-    let fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    let fresnel = 0.04 + 0.96 * pow(saturate(1.0 - dot(n, v)), 5.0);
     c += tube.glossy + baked(in) * fresnel * 0.2;
     return vec4<f32>(c, 1.0);
 }
@@ -1094,7 +1094,7 @@ fn fs_screen(in: ScreenOut) -> @location(0) vec4<f32> {
     let f0 = vec3<f32>(0.045);
     let smudge = smoothstep(0.45, 0.75, fbm(vec3<f32>(in.uv * vec2<f32>(9.0, 7.0), 3.7)));
     let a = mix(0.003, 0.08, smudge);
-    let fresnel = 0.045 + 0.955 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    let fresnel = 0.045 + 0.955 * pow(saturate(1.0 - dot(n, v)), 5.0);
     let lava = lava_glossy(in.world, n, v, a, f0);
     let room_glow = (room.quarters[0].rgb + room.quarters[1].rgb + room.quarters[2].rgb + room.quarters[3].rgb) * 0.25;
     let behind = (room_glow * 0.02 + room.moon_color.rgb * room.moon_dir.w * 0.002) * fresnel * (1.0 + smudge);
@@ -1166,7 +1166,7 @@ fn vs_mote(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         p = lo + q;
         size = 0.0005 + 0.0007 * h.z;
         // Specks tumble: they flash as a face catches the light.
-        let flash = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(t * (1.5 + 3.0 * h.x) + h.y * 40.0), 4.0);
+        let flash = 0.35 + 0.65 * pow(saturate(0.5 + 0.5 * sin(t * (1.5 + 3.0 * h.x) + h.y * 40.0)), 4.0);
         out.colour = air_light(p, 2.5) * flash;
         out.speck = 1.0;
     } else {

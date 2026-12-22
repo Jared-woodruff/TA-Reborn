@@ -102,7 +102,7 @@ struct Frame {
     wind: vec4<f32>,
     // Rain (perspective camera): x = how wet the world is (0..1), y = how hard it rains now,
     // z = how much the ground moves in the wind (0..1, see `ground_life` in terrain.wgsl),
-    // w = unused
+    // w = how far rain clouds have closed over the sky (0..1; 0 on a world without air)
     rain: vec4<f32>,
     // Soft shadows (perspective camera): x = penumbra width per unit of caster height (0 = the
     // plain 3x3 filter), y = how far to look for casters (texels), z = world units per unit of
@@ -731,8 +731,8 @@ fn fog_of_war(color: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
         + gust_noise(world_pos.xz / 83.0 + frame.drift.xy * 0.08 + vec2<f32>(11.7, 2.3)) * 0.35 - 0.5;
     let lum = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
     // Out of sight the colours drain towards a cool grey: more of them where never seen.
-    let drained = mix(color, vec3<f32>(lum) * vec3<f32>(0.92, 0.98, 1.1), mix(0.9, 0.72, known));
-    var shrouded = drained * mix(0.27, 0.6, known) * (1.0 + mist * mix(0.34, 0.14, known));
+    let drained = mix(color, vec3<f32>(lum) * vec3<f32>(0.92, 0.98, 1.1), mix(0.88, 0.5, known));
+    var shrouded = drained * mix(0.24, 0.46, known) * (1.0 + mist * mix(0.34, 0.14, known));
     // Radar: the shroud lifts a little, without a tint, a scan climbs it (a line a few units
     // wide every twenty, moving slowly) and a thin pale line marks where its reach ends.
     let sweep = 0.5 + 0.5 * sin(world_pos.z * 0.31 + world_pos.x * 0.06 - frame.world.x * 2.0);

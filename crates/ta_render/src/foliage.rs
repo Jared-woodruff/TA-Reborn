@@ -23,6 +23,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4Swizzles};
 
 use crate::glb::Glb;
+use crate::occlusion::Footprint;
 use crate::terrain::byte_mips;
 
 /// The texture layers, in the order of the array (and of `tools/features/textures.py`); the
@@ -164,9 +165,9 @@ pub struct FoliageModel {
     pub width: f32,
     /// The crown's centre and radius (where a burning tree's fire is).
     pub crown: [f32; 4],
-    /// A rock's: how far from its foot it meets the ground (the ground darkens in a ring round
-    /// that, see `contact_occluder`); 0 for the rest.
-    pub contact: f32,
+    /// A rock's, a vehicle's or a small building's: its outline on the ground, which darkens
+    /// under it (`occlusion::rock_occluder`); none for the rest (trees and bushes).
+    pub(crate) footprint: Option<Footprint>,
     /// A vehicle's length (along x, its front at +x) and breadth (along z); 0 for the rest.
     pub length: f32,
     pub breadth: f32,
@@ -240,9 +241,11 @@ impl FoliageLibrary {
         (leaf, own.bark.map_or_else(|| mean("bark"), |i| self.layer_mean[i]).map(|c| c / BARK_LIGHT))
     }
 
-    /// The models whose names start with `prefix` (a kind's variants).
+    /// The models whose names start with `prefix` (a kind's variants). Not TA Reborn's own
+    /// festive ones, which only the winter maps ask for, by name: an ice world's chunks of ice
+    /// (`ice_`) are no place for its ice star or its lanterns.
     pub fn variants(&self, prefix: &str) -> Vec<FoliageModelId> {
-        let mut v: Vec<FoliageModelId> = self.models.iter().enumerate().filter(|(_, m)| m.name.starts_with(prefix)).map(|(i, _)| i as FoliageModelId).collect();
+        let mut v: Vec<FoliageModelId> = self.models.iter().enumerate().filter(|(_, m)| m.own.is_none() && m.name.starts_with(prefix)).map(|(i, _)| i as FoliageModelId).collect();
         v.sort_by(|&a, &b| self.models[a as usize].name.cmp(&self.models[b as usize].name));
         v
     }
@@ -257,6 +260,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
     let mut indices = Vec::new();
     let mut models: Vec<FoliageModel> = Vec::new();
     let mut index_of: HashMap<String, usize> = HashMap::new();
+    // Those that meet the ground with more than a trunk (their extras' `contact`).
+    let mut grounded = Vec::new();
     for (node, matrix) in glb.walk() {
         let n = glb.node(node);
         let Some((name, lod)) = n["name"].as_str().and_then(|s| s.rsplit_once(".lod")) else { continue };
@@ -264,7 +269,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
         anyhow::ensure!(lod < LODS, "{name}: level {lod}");
         let Some(mesh) = n["mesh"].as_u64() else { continue };
         let k = *index_of.entry(name.to_string()).or_insert_with(|| {
-            models.push(FoliageModel { name: name.to_string(), height: 1.0, width: 1.0, crown: [0.0, 0.5, 0.0, 0.5], contact: 0.0, length: 0.0, breadth: 0.0, points: Vec::new(), own: None, lods: Default::default() });
+            models.push(FoliageModel { name: name.to_string(), height: 1.0, width: 1.0, crown: [0.0, 0.5, 0.0, 0.5], footprint: None, length: 0.0, breadth: 0.0, points: Vec::new(), own: None, lods: Default::default() });
             models.len() - 1
         });
         if lod == 0 {
@@ -276,7 +281,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
             if let Some(c) = e["crown"].as_array().filter(|c| c.len() == 4) {
                 m.crown = [0, 1, 2, 3].map(|i| num(&c[i]).unwrap_or(0.0));
             }
-            m.contact = num(&e["contact"]).unwrap_or(0.0);
+            if num(&e["contact"]).is_some_and(|c| c > 0.0) {
+                grounded.push(k);
+            }
             m.length = num(&e["length"]).unwrap_or(0.0);
             m.breadth = num(&e["breadth"]).unwrap_or(0.0);
             if let Some(own) = e["own"].as_object() {
@@ -338,6 +345,13 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
             r.sort_by(f32::total_cmp);
             m.width = 2.0 * r[r.len() * 95 / 100];
         }
+    }
+    // (The middle level of detail's outline: near enough the finest's, of a third the faces.)
+    for k in grounded {
+        let lod = &models[k].lods[1];
+        let corner = |i: u32| Vec3::from_array(vertices[(lod.base_vertex + i as i32) as usize].pos);
+        let faces: Vec<Vec<Vec3>> = [lod.opaque.clone(), lod.cutout.clone()].into_iter().flat_map(|r| indices[r.start as usize..r.end as usize].as_chunks::<3>().0).map(|t| t.map(corner).to_vec()).collect();
+        models[k].footprint = Some(Footprint::of_rock(&faces));
     }
     Ok((models, vertices, indices))
 }
@@ -545,7 +559,7 @@ impl FoliageRenderer {
                 wgpu::BindGroupEntry { binding: 3, resource: sight.as_entire_binding() },
             ],
         });
-        let shader = crate::util::shader(device, "foliage", include_str!("shaders/foliage.wgsl"));
+        let shader = crate::util::shader(device, "foliage", crate::wgsl!("foliage.wgsl"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("foliage"), bind_group_layouts: &[Some(frame_layout), Some(&layout)], immediate_size: 0 });
         let buffers = [
             Some(wgpu::VertexBufferLayout {
@@ -957,6 +971,16 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
         assert!(vertices.iter().all(|v| (v.layer as usize) < LAYERS.len()));
     }
 
+    /// What stands in for a kind of TA's features is never one of the festive models: on an ice
+    /// world three chunks of ice in five were ice stars, ice firs and piles of lanterns.
+    #[test]
+    fn a_kinds_variants_leave_the_festive_models_out() {
+        let library = FoliageLibrary::load().unwrap();
+        let names = |prefix: &str| library.variants(prefix).into_iter().map(|m| library.get(m).name.clone()).collect::<Vec<_>>();
+        assert_eq!(names("ice_"), ["ice_a", "ice_b"]);
+        assert!(names("").iter().all(|n| library.get(library.by_name[n]).own.is_none()));
+    }
+
     /// The festive models are TA Reborn's own, in their own colours; the shader's light factors are
     /// those the game divides an own model's colours by.
     #[test]
@@ -1014,7 +1038,7 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
 
     #[test]
     fn ta_height_lifts_by_half() {
-        let m = FoliageModel { name: "pole".into(), height: 100.0, width: 1.0, crown: [0.0; 4], contact: 0.0, length: 0.0, breadth: 0.0, points: vec![Vec3::ZERO, Vec3::new(0.0, 100.0, 0.0), Vec3::new(0.0, 0.0, -10.0)], own: None, lods: Default::default() };
+        let m = FoliageModel { name: "pole".into(), height: 100.0, width: 1.0, crown: [0.0; 4], footprint: None, length: 0.0, breadth: 0.0, points: vec![Vec3::ZERO, Vec3::new(0.0, 100.0, 0.0), Vec3::new(0.0, 0.0, -10.0)], own: None, lods: Default::default() };
         assert_eq!(m.ta_height(1.0, 1.0), 50.0);
         // Ground behind it (north, -z) shows above its foot.
         let m = FoliageModel { points: vec![Vec3::new(0.0, 0.0, -60.0)], ..m };

@@ -345,10 +345,10 @@ pub(crate) fn shader_source() -> String {
 pub(crate) fn shader_source_for(far_land: bool) -> String {
     format!(
         "const FAR_LAND: bool = {far_land};\n{}\n{}\n{}\n{}",
-        include_str!("shaders/terrain_common.wgsl"),
-        include_str!("shaders/noise.wgsl"),
-        include_str!("shaders/water_common.wgsl"),
-        include_str!("shaders/terrain.wgsl")
+        crate::wgsl!("terrain_common.wgsl"),
+        crate::wgsl!("noise.wgsl"),
+        crate::wgsl!("water_common.wgsl"),
+        crate::wgsl!("terrain.wgsl")
     )
 }
 
@@ -648,8 +648,10 @@ impl TerrainPipeline {
             attributes: &wgpu::vertex_attr_array![0 => Uint32x2],
         };
         // The scene pass's pipelines, or with `mirrored` those of the reflection pass (`shader`:
-        // the map's or the skirt's).
+        // the map's or the skirt's). The skirt's is blended by its alpha: 1 but where a battle's
+        // shelf dissolves into the clouds (see `shelf` in terrain_common.wgsl).
         let make = |label: &str, shader: &wgpu::ShaderModule, vs: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], mirrored: bool| {
+            let blended = vs == "vs_skirt" && !mirrored;
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
@@ -667,8 +669,8 @@ impl TerrainPipeline {
                     entry_point: Some(if mirrored { "fs_reflection" } else { "fs_main" }),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: hdr_format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
+                        blend: blended.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: if blended { wgpu::ColorWrites::COLOR } else { wgpu::ColorWrites::ALL },
                     })],
                     compilation_options: Default::default(),
                 }),

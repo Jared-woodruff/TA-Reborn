@@ -616,7 +616,7 @@ impl CockpitKit {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, samples: u32) -> CockpitKit {
         // (`TA_COCKPITS=<folder>` with a `cockpit.wgsl` in it: that one, to try it unbuilt.)
         let source = std::env::var_os("TA_COCKPITS").and_then(|dir| std::fs::read_to_string(std::path::Path::new(&dir).join("cockpit.wgsl")).ok());
-        let module = crate::util::shader_standalone(device, "cockpit", source.as_deref().unwrap_or(include_str!("shaders/cockpit.wgsl")));
+        let module = crate::util::shader_standalone(device, "cockpit", source.as_deref().unwrap_or(crate::wgsl!("cockpit.wgsl")));
         let storage = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
