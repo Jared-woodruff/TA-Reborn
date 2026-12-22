@@ -1875,9 +1875,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   which water reflects and distance fog fades into; each world its own sky (`world_sky` from
   the OTA's `planet`: tints of the zenith and haze, smoke, ash or smog in the air, cloud cover,
   haze density; the moon's has no air: a black sky with stars by day, no clouds, little haze,
-  deep shade; a world in space, `terrain_detail::space_world` (TA Reborn's asteroid maps), has
-  no horizon either: the stars all round and below, the galaxy's band, faint nebulae and a
-  banded planet far beneath the map (`space_backdrop`), no ground beyond the map, and its void
+  deep shade; a world in space, `terrain_detail::space_world` (TA Reborn's asteroid maps) or a
+  metal world, has no horizon either: the stars all round and below, the galaxy's band, faint
+  nebulae and, under an asteroid, a banded planet far beneath the map (`space_backdrop`;
+  `WorldSky::planet_below`), no ground beyond the map, and its void
   cells drawn as nothing (`TerrainGpu::set_space`: the cells whose four corners are void
   marked in the heightmap's second channel and collapsed by the terrain's vertex shader, the
   void beside the rock drawn a slab's thickness below it, so each rock ends in a level slab

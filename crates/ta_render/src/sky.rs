@@ -18,7 +18,7 @@
 //!   From a few hundred units out it is a far land of its own (`far_ground`), made after the
 //!   map's ground round the nearest stretch of its edges (`crate::surroundings`): as much of it
 //!   sea, the land as high and as rugged, painted in its colours, but its coasts and hills
-//!   shaped by noise, so the map never sits among copies of itself (a metal world's far land is
+//!   shaped by noise, so the map never sits among copies of itself (an urban world's far land is
 //!   blocks of plating, the moon's craters). It gets a little darker (so the playable area
 //!   stands out) and dissolves into the horizon haze. The skirt uses the terrain's fragment
 //!   shader (built with the far land's code, `FAR_LAND`; the map's own without it), so the
@@ -40,9 +40,9 @@
 //! Per map, the horizon haze and the derived zenith colour are tinted towards the map's mean
 //! painted colour ([`SkySettings::map_tint`]), and each world has a sky of its own
 //! ([`world_sky`] from its OTA's `planet`): a deep blue over deserts, smoke and ash over lava,
-//! smog over metal and urban worlds, a sickly haze over acid, violet over crystal, no air at all
-//! on the moon (a black sky with stars by day, no clouds, little haze, deep shade). Each map's
-//! clouds lie where its own seed puts them.
+//! smog over urban worlds, a sickly haze over acid, violet over crystal, no air at all on the moon
+//! (a black sky with stars by day, no clouds, little haze, deep shade), and nothing but space and
+//! stars round a metal world, below it as above. Each map's clouds lie where its own seed puts them.
 
 use glam::{Vec2, Vec3};
 use crate::gpu::CheckedBufferInit;
