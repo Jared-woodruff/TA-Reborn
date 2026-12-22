@@ -1721,7 +1721,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     if (relit < 1.0) {
         relit = mix(1.0, relit, mix(0.4, 1.0, smoothstep(0.004, 0.035, luminance(albedo))));
     }
-    var sun = relit * mix(shade_fill(), vec3<f32>(1.0), shaded);
+    var sun = relit * mix(shadow_fill(), vec3<f32>(1.0), shaded);
     if (wall_k > 0.0) {
         // (The painted ground's light is relative to TA's flat painted lighting; a wall sees
         // the sun as it falls on it, the half of the sky it faces and the ground below it,
@@ -1729,7 +1729,8 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let fill = shade_fill();
         let sky_view = 0.5 + 0.5 * relief_n.y;
         let ground = frame.ground_bounce.rgb / max(frame.sun_color.rgb * frame.sun_dir.w * max(l.y, 0.0) + frame.ambient.rgb, vec3<f32>(1e-3));
-        let wall_light = (vec3<f32>(1.0) - fill) * min(ndl / flat_ndl, 1.7) * shadow + fill * sky_view + ground * (0.5 - 0.5 * relief_n.y) * frame.ground_bounce.w;
+        let deep = sky_in_shadow(ndl, shadow);
+        let wall_light = (vec3<f32>(1.0) - fill) * min(ndl / flat_ndl, 1.7) * shadow + fill * sky_view * deep + ground * (0.5 - 0.5 * relief_n.y) * frame.ground_bounce.w;
         sun = mix(sun, wall_light, wall_k);
     }
     sun *= frame.sun_dir.w;

@@ -70,6 +70,8 @@ pub(crate) struct TraceView<'a> {
     /// Towards the light (the sun, or the moon at night), its colour (times its strength) and
     /// the sky's.
     pub light: Vec3,
+    /// How much of the light's disc its shadows see (1 all of it, soft; 0 a point, sharp-edged).
+    pub softness: f32,
     pub sun_color: Vec3,
     pub ambient: Vec3,
     /// Near and far planes.
@@ -465,7 +467,7 @@ impl RayTracing {
         let params = Params {
             inv_view_proj: view.view_proj.inverse().to_cols_array_2d(),
             eye: view.eye.extend(view.time).to_array(),
-            light: [light.x, light.y, light.z, LIGHT_SPREAD],
+            light: [light.x, light.y, light.z, LIGHT_SPREAD * view.softness],
             size: [w, h, 0, 0],
             depth: [view.clip.0, view.clip.1, AO_REACH, view.ao],
             grid: view.grid,

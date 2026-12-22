@@ -323,7 +323,7 @@ fn cutout_color(in: VOut, t: vec4<f32>) -> vec4<f32> {
     if (frame.clouds.x > 0.0) {
         shadow *= cloud_light(in.world);
     }
-    var light = mix(shade_fill() * 1.3, vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb + frame.night.rgb + point_lighting_omni(in.world) * 0.8 + lava_light(in.world) * 0.6;
+    var light = mix(shadow_fill() * 1.3, vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb + frame.night.rgb + point_lighting_omni(in.world) * 0.8 + lava_light(in.world) * 0.6;
     // The foot of a tree or rock darkens where it meets the ground (perspective camera).
     if (frame.ao.z > 0.0) {
         light *= near_ground_occlusion(in.world, in.world.y - in.anchor_y, 10.0);
@@ -412,7 +412,7 @@ fn fs_decal(in: VOut) -> @location(0) vec4<f32> {
         if (frame.clouds.x > 0.0) {
             shadow *= cloud_light(in.world);
         }
-        let sun = mix(shade_fill(), vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb;
+        let sun = mix(shadow_fill(), vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb;
         let ao = contact_occlusion(in.world.xz) * rt.ao;
         c = fog_of_war(albedo * ((sun + frame.night.rgb) * ao + point_lighting(in.world, up) * rt.point), in.world);
     } else {
@@ -495,7 +495,7 @@ fn fs_lying(in: VOut) -> @location(0) vec4<f32> {
     if (frame.clouds.x > 0.0) {
         shadow *= cloud_light(in.world);
     }
-    let sun = mix(shade_fill(), vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb;
+    let sun = mix(shadow_fill(), vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb;
     let point = point_lighting(in.world, up) * rt.point;
     let ao = contact_occlusion(in.world.xz) * rt.ao;
     // (In the world's colour grade, as the ground it lies on, see `world_graded`.)

@@ -94,7 +94,8 @@ struct Frame {
     // with the sky: a black sky with stars by day, deep shade; see sky::WorldSky)
     celestial: vec4<f32>,
     // The relief's shadows (perspective camera, see terrain_shadow.rs): x = strength (0 = off),
-    // yz = 1 / the world extent of the clearance map, w = unused
+    // yz = 1 / the world extent of the clearance map; w = how deep every shadow is (0..1, see
+    // `Lighting::shadow_depth` and `shade_deepened`)
     terrain_shadow: vec4<f32>,
     // The wind: xy = world xz, its length 0 (calm) to about 1.5 (a gale); z = how much trees
     // sway in it (0 = not at all: the classic view), w = unused
@@ -417,6 +418,24 @@ fn shade_fill() -> vec3<f32> {
     return fill * mix(vec3<f32>(1.0), clamp(sky / l, vec3<f32>(0.55), vec3<f32>(1.7)), 0.4);
 }
 
+// How much of the sky's fill a shadow keeps (`Lighting::shadow_depth`; both cameras): 1 as the sky gives it;
+// at the deepest, a third of it, so a shadow is near black.
+fn shade_deepened() -> f32 {
+    return 1.0 - 0.65 * saturate(frame.terrain_shadow.w);
+}
+
+// The light in full shadow: the sky's fill, as deep as the shadows are set.
+fn shadow_fill() -> vec3<f32> {
+    return shade_fill() * shade_deepened();
+}
+
+// How much of the sky's light a face turned to the sun by `ndl` keeps under `shadow` (1 = lit): where
+// another's shadow falls on it, as deep as the shadows are set (a face turned away keeps it: its
+// own dark side).
+fn sky_in_shadow(ndl: f32, shadow: f32) -> f32 {
+    return mix(1.0, mix(shade_deepened(), 1.0, shadow), smoothstep(0.0, 0.05, ndl));
+}
+
 // Ambient light on a surface facing `n` from the sky above and the painted ground below
 // (perspective camera, `Lighting::sky_light`): the sky's own colours at the brightness of the
 // plain ambient, and the light the map's ground bounces up, its brightness drawn towards that
@@ -596,9 +615,12 @@ fn shadow_factor(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
 
 // How far (shadow map depth, 0..1) a surface stands behind the caster it is compared with before
 // it counts as shadowed: about ten world units, however deep the map reaches this frame
-// (`frame.shadow_soft.z`, its depth in world units; never more than at the least depth).
+// (`frame.shadow_soft.z`, its depth in world units; never more than at the least depth). Deep
+// shadows (`Lighting::shadow_depth`) come in closer, to a texel and a half (at least a unit):
+// ten units is a low vehicle's whole height, and its shadow was lost under it.
 fn shadow_bias() -> f32 {
-    return 9.6 / max(frame.shadow_soft.z, 6400.0);
+    let close = max(1.5 * frame.shadow_soft.w, 1.0);
+    return mix(9.6, min(close, 9.6), saturate(frame.terrain_shadow.w)) / max(frame.shadow_soft.z, 6400.0);
 }
 
 // How much of a shadow is kept at shadow map position `ndc` (-1..1): all of it but over the

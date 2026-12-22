@@ -1023,6 +1023,9 @@ pub struct Graphics {
     /// 1, 2, 4 or 8.
     pub msaa: u32,
     pub shadows: Quality,
+    /// How deep the shadows are (0..1, both cameras): 0 the soft shade of before, 1 dark
+    /// and sharp-edged. Not part of the graphics levels: a matter of taste.
+    pub shadow_depth: f32,
     pub effects: Quality,
     pub bloom: bool,
     /// 0 = original art only; up to 1.5 = strong dynamic relighting of slopes.
@@ -1178,6 +1181,7 @@ impl Default for Graphics {
             effects: Quality::High,
             bloom: true,
             terrain_relight: 0.35,
+            shadow_depth: 0.0,
             camera: CameraStyle::Modern,
             art_style: ArtStyle::Reborn,
             unit_skin: "reborn".to_string(),
@@ -1645,6 +1649,7 @@ pub mod limits {
     pub const MSAA: [u32; 4] = [1, 2, 4, 8];
     pub const RENDER_SCALE: RangeInclusive<f32> = 0.5..=1.0;
     pub const TERRAIN_RELIGHT: RangeInclusive<f32> = 0.0..=1.5;
+    pub const SHADOW_DEPTH: RangeInclusive<f32> = 0.0..=1.0;
     pub const VOLUME: RangeInclusive<f32> = 0.0..=1.0;
     pub const MAX_VOICES: RangeInclusive<u32> = 8..=256;
     pub const UNIT_LIMIT: RangeInclusive<u32> = 50..=20_000;

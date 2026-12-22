@@ -490,6 +490,11 @@ pub struct Lighting {
     /// sun's disc makes it. The spread's slope (penumbra width per unit of distance); 0 = the
     /// plain 3×3 filter. Costs a blocker search and a wider filter per shadowed pixel.
     pub soft_shadows: f32,
+    /// How deep the shadows are (0..1; both cameras): 0 the sky's fill lights them as it
+    /// does, 1 they keep a third of it, near black, and they are sharp-edged, however soft
+    /// [`Lighting::soft_shadows`] and the ray tracing make them ([`Lighting::shadow_softness`]).
+    /// (The game also makes them stronger with it: [`Lighting::shadow_strength`].)
+    pub shadow_depth: f32,
     /// Ray-traced shadows and ambient occlusion of the models, where the device traces rays
     /// (perspective camera; see [`raytrace`] and [`Renderer::ray_tracing_available`]).
     pub ray_tracing: bool,
@@ -561,11 +566,20 @@ impl Default for Lighting {
             wetness: 0.0,
             rain: 0.0,
             soft_shadows: 0.035,
+            shadow_depth: 0.0,
             ray_tracing: true,
             hd_surfaces: 1.0,
             time_of_day: None,
             moon_dir: None,
         }
+    }
+}
+
+impl Lighting {
+    /// How much of their softness the sun's shadows keep (1 all, 0 none: sharp-edged), the
+    /// shadow map's and the ray-traced ones alike: less the deeper they are set.
+    fn shadow_softness(&self) -> f32 {
+        1.0 - self.shadow_depth.clamp(0.0, 1.0)
     }
 }
 
@@ -1830,18 +1844,26 @@ impl Renderer {
     }
 
     /// Sets up this frame's contact occlusion map, cloud shadow map and heat sources
-    /// (perspective camera), and says which of them are drawn.
+    /// (perspective camera; in the classic view, the contact occlusion of the models alone, as
+    /// deep as the shadows are: [`Lighting::shadow_depth`]), and says which of them are drawn.
     fn prepare_effects(&mut self, camera: &Camera) -> FrameEffects {
         let mut fx = FrameEffects::default();
-        if camera.mode != CameraMode::Perspective {
+        let perspective = camera.mode == CameraMode::Perspective;
+        if !perspective {
             self.heat_sources.clear();
-            return fx;
         }
         let l = &self.frame_lighting;
         let ao = &l.ambient_occlusion;
         let focus = Vec2::new(camera.focus.x, camera.focus.z);
-        if ao.enabled && ao.contact > 0.0 {
-            let strength = ao.contact.min(1.0);
+        // (The classic view's trees, rocks and wrecks are TA's paintings, their shade painted in:
+        // only the models are grounded there, a vehicle low under a high sun casting little.)
+        let contact = if perspective {
+            if ao.enabled { ao.contact.min(1.0) } else { 0.0 }
+        } else {
+            ao.contact.min(1.0) * l.shadow_depth.clamp(0.0, 1.0)
+        };
+        if contact > 0.0 {
+            let strength = contact;
             let field = self.terrain.as_ref().map(|t| &t.field);
             let ground = |p: Vec2| field.map_or(0.0, |f| f.sample(p.x, p.y));
             self.occluders.clear();
@@ -1853,9 +1875,14 @@ impl Renderer {
                     }
                 }
             }
-            self.occluders.extend(self.sprite_occluders.iter().chain(&self.foliage_occluders).map(|o| Occluder { shape: [o.shape[0], o.shape[1] * strength], ..*o }));
+            if perspective {
+                self.occluders.extend(self.sprite_occluders.iter().chain(&self.foliage_occluders).map(|o| Occluder { shape: [o.shape[0], o.shape[1] * strength], ..*o }));
+            }
             let region = Region::fit(focus, camera.ground_bounds_with(200.0, false));
             fx.contact = self.occlusion.prepare(&self.gpu.device, &self.gpu.queue, region, &mut self.occluders) > 0;
+        }
+        if !perspective {
+            return fx;
         }
         let sun = l.sun_dir.normalize();
         let cover = self.cloud_cover(camera);
@@ -2110,7 +2137,11 @@ impl Renderer {
                 let s = self.frame_daylight.map_or(sun, |d| d.sun_dir);
                 [s.x, s.y, s.z, if sky_on { self.world_sky.airless } else { 0.0 }]
             },
-            terrain_shadow: self.terrain_shadow.uniform(if perspective && self.terrain.is_some() { l.terrain_shadows.clamp(0.0, 1.0) * shadow_dim } else { 0.0 }),
+            terrain_shadow: {
+                let mut u = self.terrain_shadow.uniform(if perspective && self.terrain.is_some() { l.terrain_shadows.clamp(0.0, 1.0) * shadow_dim } else { 0.0 });
+                u[3] = l.shadow_depth.clamp(0.0, 1.0);
+                u
+            },
             wind: [l.wind.x, l.wind.y, if perspective { l.foliage_sway.clamp(0.0, 2.0) } else { 0.0 }, 0.0],
             rain: if perspective {
                 [l.wetness.clamp(0.0, 1.0), l.rain.clamp(0.0, 1.0), ground_life_strength(l.ground_life, self.post.settings.reduced_motion), 0.0]
@@ -2118,7 +2149,7 @@ impl Renderer {
                 [0.0; 4]
             },
             shadow_soft: [
-                if perspective { l.soft_shadows.clamp(0.0, 0.5) } else { 0.0 },
+                if perspective { l.soft_shadows.clamp(0.0, 0.5) * l.shadow_softness() } else { 0.0 },
                 SHADOW_SEARCH_TEXELS,
                 self.shadow_depth,
                 self.shadow_texel,
@@ -2673,6 +2704,7 @@ impl Renderer {
                 eye: camera.eye(),
                 time: material_time,
                 light: l.sun_dir,
+                softness: l.shadow_softness(),
                 sun_color: l.sun_color * l.sun_intensity * sun_dim,
                 ambient: l.ambient * sun_dim,
                 clip: camera.clip_range(),

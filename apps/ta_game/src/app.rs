@@ -10122,10 +10122,17 @@ fn ground_life_for(g: &ta_config::Graphics) -> f32 {
 }
 
 fn apply_effect_settings(g: &ta_config::Graphics, lighting: &mut ta_render::Lighting, post: &mut ta_render::post::PostSettings) {
-    lighting.shadow_strength = if g.shadows == ta_config::Quality::Low { 0.0 } else { ta_render::Lighting::default().shadow_strength };
-    lighting.terrain_shadows = if g.shadows == ta_config::Quality::Low { 0.0 } else { ta_render::Lighting::default().terrain_shadows };
+    // SHADOW DEPTH: the shadows darker (the sun all kept out, less of the sky's fill let in) and
+    // their edges sharper (the renderer's: `Lighting::shadow_depth`), as far as it is set. Low
+    // turns the shadows off, and their depth with them.
+    let defaults = ta_render::Lighting::default();
+    let on = g.shadows != ta_config::Quality::Low;
+    let depth = if on { g.shadow_depth.clamp(0.0, 1.0) } else { 0.0 };
+    lighting.shadow_strength = if on { defaults.shadow_strength + (1.0 - defaults.shadow_strength) * depth } else { 0.0 };
+    lighting.terrain_shadows = if on { defaults.terrain_shadows } else { 0.0 };
+    lighting.shadow_depth = depth;
     // Soft, contact-hardening shadows from High up.
-    lighting.soft_shadows = if matches!(g.shadows, ta_config::Quality::High | ta_config::Quality::Ultra) { ta_render::Lighting::default().soft_shadows } else { 0.0 };
+    lighting.soft_shadows = if matches!(g.shadows, ta_config::Quality::High | ta_config::Quality::Ultra) { defaults.soft_shadows } else { 0.0 };
     post.bloom = if g.bloom { ta_render::post::PostSettings::default().bloom } else { 0.0 };
     lighting.ambient_occlusion.enabled = g.ambient_occlusion;
     lighting.water_reflections = match g.water_reflections {
@@ -10552,6 +10559,28 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SHADOW DEPTH at 0 leaves the shadows as they were; all the way, they are full strength
+    /// and deep (and sharp-edged, the renderer's doing: they stay the soft kind, which distant
+    /// trees cast too); the Low shadows stay off whatever it is.
+    #[test]
+    fn shadow_depth_darkens_and_sharpens_the_shadows() {
+        let with = |shadows, depth| {
+            let g = ta_config::Graphics { shadows, shadow_depth: depth, ..Default::default() };
+            let mut lighting = ta_render::Lighting::default();
+            apply_effect_settings(&g, &mut lighting, &mut ta_render::post::PostSettings::default());
+            lighting
+        };
+        let defaults = ta_render::Lighting::default();
+        let soft = with(ta_config::Quality::High, 0.0);
+        assert_eq!((soft.shadow_strength, soft.soft_shadows, soft.shadow_depth), (defaults.shadow_strength, defaults.soft_shadows, 0.0));
+        let deep = with(ta_config::Quality::High, 1.0);
+        assert_eq!((deep.shadow_strength, deep.soft_shadows, deep.shadow_depth), (1.0, defaults.soft_shadows, 1.0));
+        let half = with(ta_config::Quality::Ultra, 0.5);
+        assert!(half.shadow_strength > defaults.shadow_strength && half.shadow_strength < 1.0);
+        let off = with(ta_config::Quality::Low, 1.0);
+        assert_eq!((off.shadow_strength, off.terrain_shadows, off.shadow_depth), (0.0, 0.0, 0.0));
+    }
 
     /// A map's own time (`reborntime`) is the battle's at the setting's TA's day, the day it
     /// stands in for; a player's own dawn, dusk, night or day and night wins over it.

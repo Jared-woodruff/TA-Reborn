@@ -970,6 +970,8 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
         ao *= near_ground_occlusion(in.world, in.world.y - ground_height(in.world.xz), 8.0);
     }
     let direct = 0.5 + 0.5 * ao;
+    // (The sky's light alone: as deep as the shadows are set.)
+    ao *= sky_in_shadow(ndl, shadow);
     var color = albedo * (ambient * ao + (sun * ndl * shadow * 1.1 + pl.diffuse) * direct)
         + (sun * spec * shadow + pl.specular * spec_mask * 0.5) * direct + ambient * rim * ao;
     // HD surfaces: bright painted metal mirrors the sky above and the ground below (Fresnel:

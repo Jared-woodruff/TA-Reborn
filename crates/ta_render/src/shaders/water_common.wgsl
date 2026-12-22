@@ -407,7 +407,7 @@ fn foam_color(shadow: f32, point: vec3<f32>, thick: f32) -> vec3<f32> {
     // (Acid froths a dingy yellow-green, not white.)
     let froth = mix(mix(vec3<f32>(0.84, 0.87, 0.89), hue * 0.85, 0.18), vec3<f32>(0.42, 0.46, 0.2), 0.7 * liquid_acid());
     let albedo = froth * mix(0.82, 1.0, thick);
-    let sun = frame.sun_color.rgb * frame.sun_dir.w * saturate(frame.sun_dir.y) * mix(shade_fill(), vec3<f32>(1.0), shadow);
+    let sun = frame.sun_color.rgb * frame.sun_dir.w * saturate(frame.sun_dir.y) * mix(shadow_fill(), vec3<f32>(1.0), shadow);
     return albedo * (frame.ambient.rgb * 0.85 + sun + point);
 }
 

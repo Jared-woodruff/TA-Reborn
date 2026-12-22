@@ -1264,6 +1264,12 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     setting_row(ui, rows, "SHADOWS", "Low turns them off", "shadow quality sun", |ui| {
         widgets::segmented_fill(ui, &mut g.shadows, &QUALITY);
     });
+    // (Without shadows the row is dimmed.)
+    let shadows_on = g.shadows != Quality::Low;
+    setting_row(ui, rows, "SHADOW DEPTH", "0 keeps the shadows as they were; more makes them darker and sharper-edged", "shadow dark hard sharp contrast deep", |ui| {
+        let slider = Slider::new(&mut g.shadow_depth, limits::SHADOW_DEPTH).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+        ui.add_enabled_ui(shadows_on, |ui| widgets::value_slider(ui, slider, value_box));
+    });
     setting_row(ui, rows, "EFFECTS", "Explosions, smoke, debris and particles in big battles, tread marks", "particles explosions debris smoke quality", |ui| {
         widgets::segmented_fill(ui, &mut g.effects, &QUALITY);
     });

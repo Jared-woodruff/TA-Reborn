@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- SHADOW DEPTH in the graphics options, in the classic view and the modern camera alike: 0 keeps
+  the shadows as they were; more makes them darker, the sky's light kept out of them, and (modern
+  camera, where they are soft) their edges sharper. On units, buildings, trees, the ground, wrecks
+  and the sea alike, ray traced or not. In the classic view it also grounds the units and buildings
+  in a soft shade where they stand (as the modern camera's ambient occlusion does), so a low
+  vehicle under TA's high sun no longer stands there with next to no shadow. Not part of the
+  graphics levels, and without effect while SHADOWS is on Low, which turns them off.
 - TA42 AI, a second computer player that comes with the game, as a mod (turned on in every
   profile once; turn it off on the launcher's Mods page). Choose it for any computer's seat of a
   skirmish or a multiplayer battle beside Reborn AI. It is Reborn AI taken further, by the design
