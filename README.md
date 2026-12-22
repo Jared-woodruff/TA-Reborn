@@ -185,9 +185,9 @@ And from TA's usual height, the art stays exactly as it was painted.
   contact, ambient occlusion, HD surfaces that wear paint, soot and embers, and the ground's own
   materials (sand, soil, turf, rock, snow, ice, volcanic rock, metal, lunar dust) told from TA's
   painted colours. On cards that trace rays: ray-traced shadows, occlusion and reflections.
-- **Worlds of their own**: smoke over lava, smog over metal and cities, violet over crystal, a
-  black, starry sky on the moon. Beyond the map's edge the world runs on, in land and sea like the
-  map's own, never copies of it.
+- **Worlds of their own**: smoke over lava, smog over cities, violet over crystal, a black, starry
+  sky on the moon and all round the metal worlds. Beyond the map's edge the world runs on, in land
+  and sea like the map's own, never copies of it.
 - **Water**: surf and whitecaps, shallows graded by depth with caustics on the bed, bow waves and
   wakes, hulls and wading legs seen through the water. Lava crusts and glows; acid looks like acid.
 - **Time and weather**: dawn, dusk, a moonlit night (bases light up, aircraft blink their beacons)

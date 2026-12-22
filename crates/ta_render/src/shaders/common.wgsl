@@ -113,7 +113,7 @@ struct Frame {
     rt: vec4<f32>,
     // The liquid below sea level (see water.rs): x = 1 for acid (0 for water), y = 1 in space
     // (perspective camera with the sky: the map's void cells drawn as nothing, the sky all
-    // round; see sky::WorldSky::space), z = 1 in a battle (perspective camera with the sky, not
+    // round; see sky::WorldSky::space), 2 in space with no planet below (a metal world's), z = 1 in a battle (perspective camera with the sky, not
     // in space: nothing beyond the map, the sky pass's sea of dark clouds under it; see
     // sky::Beyond::Clouds), w = 1 where the land goes on beyond the map (the films; see
     // Renderer::land_beyond)
