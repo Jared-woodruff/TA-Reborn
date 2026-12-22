@@ -321,3 +321,48 @@ fn its_zone_groups_ford_rivers_on_their_way() {
         assert!(away.is_empty(), "no fight ordered away from the extractor's zone while it stood: {away:?} (second, units, x, z)");
     });
 }
+
+/// One advanced power plant at a time, on every difficulty: three advanced constructors with no
+/// power in store never have two reactors ordered or going up at once, and one gets finished. (Each
+/// ordered its own through the ordinary power-plant task, though the fusion task kept to one: pull
+/// request 299.)
+#[test]
+fn it_puts_up_one_advanced_power_plant_at_a_time() {
+    common::with_stack(|| {
+        for difficulty in ["easy", "normal", "hard"] {
+            let mut sim = common::synthetic_advanced(2, 5);
+            let (engineer, reactor) = (sim.types.id("ENGINEER").unwrap(), sim.types.id("REACTOR").unwrap());
+            for k in 0..3 {
+                sim.spawn_unit(engineer, 0, FxVec3::from_ints((24 + 4 * k) * 16, 0, 26 * 16), 0, true).unwrap();
+            }
+            sim.players[0].economy.energy = Fx::ZERO;
+            let mut ai = ModuleAi::new(Engine::shared(), SHIPPED, 0, &options(&[("difficulty", difficulty)]), &AiFiles::none(), &sim).unwrap();
+            // The reactors under way (ordered, or going up, each by its place), the most of them at
+            // once and when.
+            let mut most = (0, 0);
+            while sim.tick < 30 * 180 {
+                let commands = ai.think(&sim).unwrap();
+                sim.step(&commands);
+                let mut sites: Vec<FxVec3> = Vec::new();
+                for u in sim.units().filter(|u| u.owner == 0 && !u.dead) {
+                    let frame = (u.type_id == reactor && !u.is_complete()).then_some(u.pos);
+                    let ordered = u.orders.iter().filter_map(|o| match o {
+                        Order::Build { type_id, pos } if *type_id == reactor => Some(*pos),
+                        _ => None,
+                    });
+                    for at in frame.into_iter().chain(ordered) {
+                        if !sites.iter().any(|s| s.within_xz(at, Fx::from_int(32))) {
+                            sites.push(at);
+                        }
+                    }
+                }
+                if sites.len() > most.0 {
+                    most = (sites.len(), sim.tick / 30);
+                }
+            }
+            let finished = sim.units().filter(|u| u.owner == 0 && u.type_id == reactor && u.is_complete()).count();
+            assert_eq!(most.0, 1, "{difficulty}: {} reactors under way at once, {} s in; {finished} finished", most.0, most.1);
+            assert!(finished >= 1, "{difficulty}: a reactor finished in three minutes");
+        }
+    });
+}

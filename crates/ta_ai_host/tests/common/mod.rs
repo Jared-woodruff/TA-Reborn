@@ -49,6 +49,20 @@ const UNITS: &[(&str, &str)] = &[
     ),
 ];
 
+/// An advanced constructor and the big power plant it builds, which none of the others makes: only
+/// in the battle of [`synthetic_advanced`] (the others' unit list stays as it is, and with it the
+/// checksum the parity test knows).
+const ADVANCED: &[(&str, &str)] = &[
+    (
+        "ENGINEER",
+        "Builder=1; WorkerTime=200; BuildDistance=100; CanMove=1; CanGuard=1; CanPatrol=1; CanStop=1; CanReclamate=1; MaxVelocity=1.4; Acceleration=0.1; BrakeRate=0.2; TurnRate=600; MaxSlope=16; MaxWaterDepth=20; FootprintX=2; FootprintZ=2; MaxDamage=900; SightDistance=250; BuildCostMetal=400; BuildCostEnergy=5000; BuildTime=9000; Corpse=WRECK; TEDClass=CNSTR; Category=LEVEL2 CONSTR NOTAIR;",
+    ),
+    (
+        "REACTOR",
+        "EnergyMake=1000; EnergyStorage=1000; FootprintX=5; FootprintZ=5; MaxSlope=20; MaxDamage=4000; SightDistance=200; BuildCostMetal=600; BuildCostEnergy=1000; BuildTime=12000; TEDClass=ENERGY; Category=LEVEL2 ENERGY NOTAIR;",
+    ),
+];
+
 const WEAPONS: &str = "
 [LASER] { range=220; reloadtime=0.8; weaponvelocity=800; lineofsight=1; beamweapon=1; [DAMAGE] { default=40; } }
 [CANNON] { range=330; reloadtime=1.6; weaponvelocity=300; ballistic=1; areaofeffect=32; [DAMAGE] { default=110; } }
@@ -62,16 +76,17 @@ const FEATURES: &str = "
 [WRECK] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=60; energy=0; damage=600; height=10; }
 ";
 
-/// The made-up battle's data and unit types, made once.
-fn data() -> &'static (Arc<GameData>, Arc<UnitTypes>) {
-    static DATA: OnceLock<(Arc<GameData>, Arc<UnitTypes>)> = OnceLock::new();
-    DATA.get_or_init(|| {
+/// The made-up battle's data and unit types, made once; with the [`ADVANCED`] units too, when
+/// `advanced`.
+fn data(advanced: bool) -> &'static (Arc<GameData>, Arc<UnitTypes>) {
+    static DATA: [OnceLock<(Arc<GameData>, Arc<UnitTypes>)>; 2] = [const { OnceLock::new() }; 2];
+    DATA[usize::from(advanced)].get_or_init(|| {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!("ta-ai-host-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         for sub in ["units", "weapons", "features/all worlds"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        for (name, keys) in UNITS {
+        for (name, keys) in UNITS.iter().chain(if advanced { ADVANCED } else { &[] }) {
             std::fs::write(dir.join(format!("units/{name}.fbi")), format!("[UNITINFO] {{ UnitName={name}; Name={name}; Objectname={name}; Side=ARM; {keys} }}")).unwrap();
         }
         std::fs::write(dir.join("weapons/test.tdf"), WEAPONS).unwrap();
@@ -84,8 +99,9 @@ fn data() -> &'static (Arc<GameData>, Arc<UnitTypes>) {
             ("COMMANDER", &["EXTRACTOR", "POWER", "FACTORY", "TOWER"]),
             ("BUILDER", &["EXTRACTOR", "POWER", "FACTORY", "TOWER"]),
             ("FACTORY", &["BUILDER", "TANK", "RAIDER"]),
+            ("ENGINEER", &["REACTOR", "POWER"]),
         ];
-        for (name, builds) in options {
+        for (name, builds) in options.iter().filter(|(name, _)| advanced || *name != "ENGINEER") {
             let id = data.unit_id(name).unwrap();
             data.units[id].build_options = builds.iter().map(|s| s.to_string()).collect();
         }
@@ -128,7 +144,16 @@ pub fn synthetic_on(players: u8, seed: u64, info: &MapInfo) -> Sim {
 /// The same, `shape` changing the map before the battle is made on it (its heights, its sea, its
 /// features).
 pub fn synthetic_with(players: u8, seed: u64, info: &MapInfo, shape: impl FnOnce(&mut TntMap)) -> Sim {
-    let (data, types) = data().clone();
+    made_up(data(false), players, seed, info, shape)
+}
+
+/// The battle of [`synthetic`], the [`ADVANCED`] units to be had in it too.
+pub fn synthetic_advanced(players: u8, seed: u64) -> Sim {
+    made_up(data(true), players, seed, &MapInfo::default(), |_| {})
+}
+
+fn made_up(data: &(Arc<GameData>, Arc<UnitTypes>), players: u8, seed: u64, info: &MapInfo, shape: impl FnOnce(&mut TntMap)) -> Sim {
+    let (data, types) = data.clone();
     let n = (CELLS * CELLS) as usize;
     let mut heights = vec![0u8; n];
     let mut features = vec![FEATURE_NONE; n];
