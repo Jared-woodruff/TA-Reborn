@@ -143,13 +143,17 @@ pub fn changes_heading(ui: &mut Ui, title: &str) {
 /// where there is room for them, the names in a column of their own where there is room, else
 /// above their values.
 pub fn changes_list(ui: &mut Ui, changes: &[Change]) {
+    /// A row's height (points): its name and its values each stand in the middle of it. (The values
+    /// stood in the middle of a button's height, a few points below their names.)
+    const ROW: f32 = 18.0;
     let width = ui.available_width();
     let widest = changes.iter().map(|c| widgets::galley(ui, caption(c.setting)).size().x + 14.0).fold(0.0, f32::max);
     let rows = |ui: &mut Ui, changes: &[Change]| {
         let width = ui.available_width();
         let column = widest.min(width * 0.5);
         let beside = width >= 300.0;
-        ui.spacing_mut().item_spacing.y = 3.0;
+        let lead = ((ROW - ui.fonts_mut(|f| f.row_height(&strong(11.5)))) / 2.0).max(0.0);
+        (ui.spacing_mut().item_spacing.y, ui.spacing_mut().interact_size.y) = (5.0, ROW);
         for change in changes {
             let value = |ui: &mut Ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -161,9 +165,9 @@ pub fn changes_list(ui: &mut Ui, changes: &[Change]) {
             };
             if beside {
                 ui.horizontal_top(|ui| {
-                    ui.allocate_ui_with_layout(vec2(column, 18.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.allocate_ui_with_layout(vec2(column, ROW), egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.set_width(column);
-                        ui.add_space(2.0);
+                        ui.add_space(lead);
                         ui.add(egui::Label::new(caption(change.setting)).wrap());
                     });
                     ui.vertical(value);
@@ -340,5 +344,29 @@ mod tests {
         assert!(listed.iter().any(|c| c.setting == "UNIT LIMIT" && c.from == "20,000 a player" && c.to == "5,000 a player"), "{listed:?}");
         // Once applied, nothing is left to change.
         assert!(changes((&after, limit), (&after, limit)).is_empty());
+    }
+
+    /// Each setting's name stands level with its values, in one column of the list and in two.
+    #[test]
+    fn the_names_stand_level_with_their_values() {
+        let mut g = Graphics::default();
+        Preset::High.apply(&mut g);
+        let (after, limit) = applied(&medium(), &g, 20_000);
+        let listed = changes((&g, 20_000), (&after, limit));
+        assert!(listed.len() > 3, "{listed:?}");
+        let ctx = egui::Context::default();
+        install(&ctx);
+        for width in [1_000.0, 420.0] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| changes_list(ui, &listed));
+            output.textures_delta.clear();
+            let words: Vec<(&str, egui::Rect)> = output.shapes.iter().filter_map(|s| if let egui::Shape::Text(text) = &s.shape { Some((text.galley.text(), text.galley.rect.translate(text.pos.to_vec2()))) } else { None }).collect();
+            for change in &listed {
+                let at = words.iter().position(|word| word.0 == change.setting).unwrap_or_else(|| panic!("{} is listed: {words:?}", change.setting));
+                assert_eq!((words[at + 1].0, words[at + 3].0), (change.from.as_str(), change.to.as_str()));
+                let (name, value) = (words[at].1, words[at + 3].1);
+                assert!((name.center().y - value.center().y).abs() < 1.0, "{} at {name:?}, {} at {value:?}, {width} wide", change.setting, change.to);
+            }
+        }
     }
 }

@@ -470,6 +470,20 @@ fn art_soft(px: vec2<f32>, lod: u32) -> vec3<f32> {
     return c;
 }
 
+// The paint `c` without its dither's rainbow: its colours from `wide`, the art averaged round it,
+// its brightness, the painted grain and pebbles, kept in part (less of it where the view grazes
+// the ground, see `ground_color`).
+fn calmed_paint(c: vec3<f32>, wide: vec3<f32>, grazing: f32, reborn: f32) -> vec3<f32> {
+    let calm = wide * clamp(luminance(c) / max(luminance(wide), 1e-3), 0.4, 2.0);
+    return mix(calm, wide, mix(0.12, 0.42, reborn) + 0.5 * grazing);
+}
+
+// The paint `c` in the weather and by night: `weather`.x of its light left, .y of its colour (above
+// 1, deepened).
+fn weathered(c: vec3<f32>, weather: vec2<f32>) -> vec3<f32> {
+    return max(mix(vec3<f32>(luminance(c)), c, weather.y), vec3<f32>(0.0)) * weather.x;
+}
+
 // Micro detail finer than the art pixels at art pixel `a`: octaves of gradient noise, each
 // fading in only once its features span a few screen pixels (`rho` = art pixels per screen
 // pixel), so it never shimmers. x = brightness variation (about ±1), yz = its slope. (The
@@ -1257,6 +1271,29 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         water_depth = beyond_ground_depth(in.world.xz, in.world.y, beyond, shown);
     }
     var albedo = ground_albedo(art_px, lod, sharp, in.world.xz, beyond, in.world.y, shown, water_depth);
+    // How much of the HD surfaces up close shows (`hd`: see `hd_ground`, and where they are drawn
+    // below), and how much their colour comes from the art averaged over a few pixels (`calmed`):
+    // very close (a unit's own eyes, the closest zoom) the dither, magnified tenfold and more, is
+    // blots of colour; grazing (level ground seen from a unit's eyes) the art is squeezed along the
+    // view, and its dither would stretch into stripes of colour that shimmer as the eye moves; and
+    // by the map's edges, see `seam_calm`. (`least`: the art's pixels to one of the screen's across
+    // the view, the way it is squeezed least.)
+    let least = art.rho / max(art.aniso, 1.0);
+    let detail_here = finish * detail_k * (1.0 - murk);
+    let hd = detail_here * (1.0 - smoothstep(0.3, 1.2, art.rho));
+    let close = smoothstep(0.5, 0.12, art.rho);
+    let grazing = smoothstep(1.3, 2.8, art.aniso);
+    let edge_calm = select(0.0, seam_calm(in.world.xz, beyond), beyond_on());
+    let calmed = max(max(close, grazing), edge_calm);
+    // Grazing ground past the HD surfaces' reach, still magnified across the view: the paint itself
+    // calmed as they are, or its dither lies over the middle distance as a band of red, green and
+    // violet streaks. (Averaged over two art pixels, not their four: a metal world's plates keep
+    // the seams painted between them. Further out the filter averages it by itself.)
+    let streaks = detail_here * grazing * smoothstep(0.3, 1.2, art.rho)
+        * (1.0 - smoothstep(0.6, 1.1, least)) * (1.0 - smoothstep(2.0, 3.0, lod));
+    if (streaks > 0.0) {
+        albedo = mix(albedo, calmed_paint(albedo, shown_color(art_soft(shown.px, 1u), shown), grazing, reborn), streaks);
+    }
     // The far land's own surface (see `far_surface`), on its dry ground: its shade here, its
     // relief with the walls' below.
     var far_surf = FarSurface(1.0, vec2<f32>(0.0));
@@ -1276,10 +1313,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         dry_melt = lava_melt(in.art_px, depth, footprint);
     }
     let painted_albedo = albedo;
-    // By moonlight colours fade (see daylight.rs).
-    if (frame.night.a > 0.0) {
-        albedo = mix(albedo, vec3<f32>(luminance(albedo)), 0.5 * frame.night.a);
-    }
+    // What the night and the rain leave of the paint's light and of its colour (`weathered`): the
+    // surfaces drawn close up below, with colours of their own from the art, take the same. (By
+    // moonlight colours fade, see daylight.rs.)
+    var weather = vec2<f32>(1.0, 1.0 - 0.5 * frame.night.a);
     // Rain (perspective camera): the ground darkens as it soaks, its colours deepening (a film
     // of water scatters less white light off it), and water stands in its low, flat places
     // (puddles: blotches of noise, more of them in hollows and the longer it rains). (Not the
@@ -1303,9 +1340,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         puddle = smoothstep(0.6, 0.68, pool) * gate;
         // (Round each, a band of soaked ground.)
         let margin = smoothstep(0.5, 0.6, pool) * gate * (1.0 - puddle);
-        albedo *= mix(1.0, 0.68, wet) * mix(1.0, 0.55, puddle) * mix(1.0, 0.8, margin);
-        albedo = max(mix(vec3<f32>(luminance(albedo)), albedo, 1.0 + 0.3 * wet * (1.0 - puddle)), vec3<f32>(0.0));
+        weather.x = mix(1.0, 0.68, wet) * mix(1.0, 0.55, puddle) * mix(1.0, 0.8, margin);
+        weather.y *= 1.0 + 0.3 * wet * (1.0 - puddle);
     }
+    albedo = weathered(albedo, weather);
     // Walls (perspective camera, see `wall_surface`): faces TA's art cannot paint, edge-on to or
     // hidden from its oblique camera (`painted`: n . (0, 2, 1) / 2, 1 on level ground, 0 edge-on),
     // and faces steep whatever their facing. From the bilinear heightmap's slope, so a step a
@@ -1344,7 +1382,6 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // the art is across the view (seen grazing, as from a unit's own eyes, the ground is near
     // enough to show it, and the anisotropic filter keeps it steady), none past the filter's
     // reach.
-    let least = art.rho / max(art.aniso, 1.0);
     // (On the far land too, judged on its own colours: it has no art of its own.)
     var mat_k = finish * (1.0 - smoothstep(mix(0.35, 0.55, reborn), mix(1.0, 2.25, reborn), least))
         * (1.0 - smoothstep(6.0, 8.0, art.aniso)) * max(detail_k, shown.far) * (1.0 - wall) * (1.0 - murk) * (1.0 - dry_melt);
@@ -1424,28 +1461,16 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // the materials' read it alike, at the same place; looked up once, by whichever asks first.
     // Never negative once looked up.)
     var soft2 = vec3<f32>(-1.0);
-    let hd = finish * (1.0 - smoothstep(0.3, 1.2, art.rho)) * detail_k * (1.0 - murk);
     if (hd > 0.0) {
         let g = hd_ground(shown.px);
-        // Very close (a unit's own eyes, the closest zoom): the dither, magnified tenfold and
-        // more, is blots of colour; the colour comes from the art averaged over a few pixels
-        // instead, and the texture from the grain, turned up.
-        // (The painted speckle's brightness stays, as grain and pebbles; its colours, the
-        // dither's rainbow, come from the art averaged over four pixels.)
-        // Grazing (level ground seen from a unit's eyes): the art squeezed along the view, its
-        // dither would stretch into stripes of colour that shimmer as the eye moves; the same
-        // calm, and less of the grain.
-        let close = smoothstep(0.5, 0.12, art.rho);
-        let grazing = smoothstep(1.3, 2.8, art.aniso);
-        let seam = select(0.0, seam_calm(in.world.xz, beyond), beyond_on());
-        let calmed = max(max(close, grazing), seam);
+        // (Where the colour is calmed, the texture comes from the grain below instead: turned up
+        // very close, down where the view grazes.)
         var color = shown_color(g.color, shown);
         if (calmed > 0.0) {
             soft2 = art_soft(shown.px, 2u);
-            let wide = shown_color(soft2, shown);
-            let calm = wide * clamp(luminance(g.color) / max(luminance(wide), 1e-3), 0.4, 2.0);
-            color = mix(color, mix(calm, wide, mix(0.12, 0.42, reborn) + 0.5 * grazing), calmed);
+            color = mix(color, calmed_paint(g.color, shown_color(soft2, shown), grazing, reborn), calmed);
         }
+        color = weathered(color, weather);
         // Grain as strong as the painted speckle there (smooth painted ground stays smooth);
         // little of it where a material's own shows.
         let micro = micro_detail(art_px, art.rho) * g.energy * (1.0 + close * 1.3) * (1.0 - 0.6 * grazing)
@@ -1461,7 +1486,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let relief = mix(0.75, 1.5, reborn) * linework * hd * clamp(frame.sun_color.a / 0.35, 0.0, 2.0) * (1.0 - 0.5 * mat_k) * (1.0 - wall);
         // (The art's own gradient turned round where the art shown runs backwards, and as
         // subdued as its contrast on the unpainted strip.)
-        let slope = g.grad * shown.flip * shown.keep * (1.0 - seam) + micro.yz * 0.15;
+        let slope = g.grad * shown.flip * shown.keep * (1.0 - edge_calm) + micro.yz * 0.15;
         relief_n = normalize(n + vec3<f32>(-slope.x, 0.0, -slope.y) * relief);
     }
     if (mat_k > 0.0) {
@@ -1476,6 +1501,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
             }
             calm = mix(shown_color(soft2, shown), painted_albedo, shown.far);
         }
+        calm = weathered(calm, weather);
         let calm_l = max(luminance(calm), 1e-3);
         let l = mix(luminance(albedo), calm_l, mat_k * mat_smooth * mix(0.15, 1.0, reborn));
         albedo = mix(albedo, calm / calm_l * l, mat_k * mix(0.12, 0.85, reborn));
