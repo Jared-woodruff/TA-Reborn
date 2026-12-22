@@ -2011,6 +2011,12 @@ offers, whatever its `Builder` flag says: the mods' buildings that build their o
 `Builder=0`. A unit without `WorkerTime` builds nothing, whatever its pages and lists name (the
 mods' missile silos list buttons for their computer players).
 
+**What build power does not hurry.** `WorkerTime` is how fast a builder builds, repairs, raises
+wrecks and takes units apart. A tree, a rock or a wreck takes a sixtieth of a second for each metal
+and energy in it and half a second besides, whoever reclaims it (an aircraft half a second more),
+and capturing a unit takes five seconds and more by the unit's cost, up to a minute, whoever does
+it: a mod's own reclaimer is no faster for a larger `WorkerTime`.
+
 **`[CANBUILD]` is the computer players' list, never a menu.** The 3.1 patch's `[CANBUILD]` in
 `gamedata/sidedata.tdf` (a section per builder, `canbuild1=UNIT;`…) lists what TA's computer
 players build. TA Reborn's computer players build from a builder's menu and this list; a player is

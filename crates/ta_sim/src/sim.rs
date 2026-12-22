@@ -3047,6 +3047,7 @@ impl Sim {
             return;
         }
         let target_pos = tu.pos;
+        let time = |tu: &Unit| work_times::capture_ticks(tt.cost_metal, tt.cost_energy, tt.fieldable, tu.health, tu.max_health(tt), tu.kills);
         let u = self.unit(id).unwrap();
         if !self.in_build_range(u, target_pos, tt.footprint) {
             if u.path_goal.is_none() && u.move_request == Some(target_pos) || t.locomotion == Locomotion::Static {
@@ -3079,7 +3080,7 @@ impl Sim {
             }
             self.start_script(id, "StartBuilding", &[script_angle(heading), script_angle(pitch)]);
             if let Some(tu) = self.unit_mut(target) {
-                tu.capture_total = work_times::capture_ticks(tt.cost_metal, tt.cost_energy, tu.health, tu.max_health(tt), tu.kills);
+                tu.capture_total = time(tu);
             }
             self.events.push(SimEvent::NanoSpray { builder: id, target });
             return;
@@ -3089,8 +3090,11 @@ impl Sim {
         }
         let finished = {
             let Some(tu) = self.unit_mut(target) else { return };
-            // (Whoever does it: `work_times::capture_ticks`, worked out as the capture began.)
-            let total = tu.capture_total.max(1);
+            // (Worked out as the capture began; anew once another side has captured it meanwhile.)
+            if tu.capture_total == 0 {
+                tu.capture_total = time(tu);
+            }
+            let total = tu.capture_total;
             tu.capture_work = tu.capture_work.saturating_add(1).min(total);
             tu.capture_progress = Fx::fraction(tu.capture_work, total);
             tu.capture_work >= total
@@ -3107,22 +3111,15 @@ impl Sim {
         }
     }
 
-    /// A unit just captured, and what it carries, fires as its captor `by` is told to: as its old side
-    /// had left it, one told to hold its fire stood by among its new friends. (What fires only when
-    /// told to, a Big Bertha and its like (`noautofire`), holds its fire as a new one does.)
+    /// A unit just captured, and all that came over with it, fires as its captor `by` is told to: as
+    /// its old side had left it, one told to hold its fire stood by among its new friends. (What fires
+    /// only when told to, a Big Bertha and its like (`noautofire`), keeps the order it had.)
     fn take_fire_order(&mut self, captured: UnitId, by: UnitId) {
         let Some(fire) = self.unit(by).map(|u| u.fire_state) else { return };
         let types = self.types.clone();
-        let mut pending = vec![captured];
-        let mut seen = 0;
-        while let Some(u) = pending.get(seen).and_then(|&id| self.unit_mut(id)) {
-            seen += 1;
-            let t = types.get(u.type_id);
-            if !t.def.no_auto_fire {
+        for id in self.side_group(captured) {
+            if let Some(u) = self.unit_mut(id) && !types.get(u.type_id).def.no_auto_fire {
                 u.fire_state = fire;
-            }
-            for &c in &u.cargo {
-                if !pending.contains(&c) { pending.push(c); }
             }
         }
     }
@@ -3230,8 +3227,6 @@ impl Sim {
         }
     }
 
-    /// The units changing sides together, including cargo and a factory's current product.
-    /// Check the entire group before a gift so it cannot put the recipient past its limit.
     /// Whether a Commander rides in `id` (or in what it carries).
     fn carries_commander(&self, id: UnitId) -> bool {
         let mut pending = vec![id];
@@ -3254,11 +3249,20 @@ impl Sim {
         false
     }
 
+    /// How many units change sides with `id`, itself among them: the entire group is counted before
+    /// a gift or a capture, so that it cannot put its new side past its limit.
     fn transfer_size(&self, id: UnitId) -> u32 {
-        let Some(u) = self.unit(id).filter(|u| !u.dead) else { return 0 };
-        // (Its drones go with it too: `sim/drones.rs`.)
+        self.side_group(id).len() as u32
+    }
+
+    /// The units that change sides together with `id` (the first): what it carries, the unit in its
+    /// yard, its drones (`sim/drones.rs`), and theirs.
+    fn side_group(&self, id: UnitId) -> Vec<UnitId> {
+        let Some(u) = self.unit(id).filter(|u| !u.dead) else { return Vec::new() };
+        let mut group = Vec::new();
         if u.cargo.is_empty() && u.build.is_none() && u.drones.is_empty() {
-            return 1;
+            group.push(id);
+            return group;
         }
         let owner = u.owner;
         let mut pending = vec![id];
@@ -3268,13 +3272,14 @@ impl Sim {
             if !seen.insert(id) {
                 continue;
             }
+            group.push(id);
             pending.extend(u.cargo.iter().copied().filter(|&c| self.unit(c).is_some_and(|c| c.carried_by == Some(id))));
             if let Some(job) = u.build && self.unit(job.target).is_some_and(|b| b.factory == Some(id)) {
                 pending.push(job.target);
             }
             pending.extend(self.drones_following(id, owner));
         }
-        seen.len() as u32
+        group
     }
 
     /// Patrol: advance like a fight order; on arrival the point moves to the back of the
@@ -4605,7 +4610,7 @@ impl Sim {
         // it if left unfinished, and several builders share it: each does its own share a tick of the
         // time it would take alone, aircraft taking a little longer.)
         let (ground, air) = (work_times::feature_ticks(metal, energy, false), work_times::feature_ticks(metal, energy, true));
-        let total = ground * air;
+        let total = ground.saturating_mul(air);
         let share = if t.locomotion == Locomotion::Air { ground } else { air };
         let f = &mut self.features[index];
         f.reclaim_work = f.reclaim_work.saturating_add(share).min(total);

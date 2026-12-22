@@ -6,7 +6,7 @@
 //!
 //! (Both read on 2026-12-22. The rules below are the guide's; its own tables of times are what the
 //! tests check them against.) TA Reborn departs from it in three places, each on purpose: the
-//! campaigns' Galactic Gate ([`UNBUILDABLE_CAPTURE_TICKS`]); work left unfinished stays on a feature or
+//! campaigns' Galactic Gate ([`UNBUILT_CAPTURE_TICKS`]); work left unfinished stays on a feature or
 //! a unit, and builders share it, where in TA it is lost and each works alone; and a unit is worn down
 //! every tick rather than every sixteenth, at the same pace.
 
@@ -19,10 +19,12 @@ pub(crate) const PULSE_TICKS: u64 = 16;
 const LEAST_METAL: i64 = 10;
 /// The most a capture takes, before the target's health and kills.
 const CAPTURE_TICKS_MOST: i64 = 60 * TICKS_PER_SECOND;
-/// The same for what costs more than [`UNBUILDABLE_METAL`]: TA's Galactic Gate (197,485 metal), a
-/// campaign building never meant to be built. TA Reborn's own: by the guide it takes the full minute.
-const UNBUILDABLE_CAPTURE_TICKS: i64 = 30 * TICKS_PER_SECOND;
-const UNBUILDABLE_METAL: i64 = 100_000;
+/// The same for what costs more than [`UNBUILT_METAL`] and no player can field
+/// (`UnitType::fieldable`): TA's Galactic Gate (197,485 metal), a campaign building never meant to be
+/// built. TA Reborn's own: by the guide it takes the full minute, as the largest of the mods' units
+/// do, which cost as much and are built.
+const UNBUILT_CAPTURE_TICKS: i64 = 30 * TICKS_PER_SECOND;
+const UNBUILT_METAL: i64 = 100_000;
 
 /// The ticks a feature of `metal` and `energy` takes to reclaim: "half of its metal plus energy,
 /// plus 15", whatever the builder's power; "construction aircraft take half a second longer".
@@ -44,10 +46,11 @@ pub(crate) fn reclaim_pulse(power: u64, max_health: Fx, metal: Fx, kills: u64) -
 }
 
 /// The ticks capturing a unit takes, whoever does it: its energy / 2000 + its metal / 140 + 5
-/// seconds, a minute at the most; times (its health + its most) / (2 x its most), as it is when the
-/// capture starts; and a tenth more for every five kills it has.
-pub(crate) fn capture_ticks(metal: Fx, energy: Fx, health: Fx, max_health: Fx, kills: u64) -> u64 {
-    let most = if metal > Fx::from_int(UNBUILDABLE_METAL) { UNBUILDABLE_CAPTURE_TICKS } else { CAPTURE_TICKS_MOST };
+/// seconds, a minute at the most ([`UNBUILT_CAPTURE_TICKS`] aside); times (its health + its most) /
+/// (2 x its most), as it is when the capture starts; and a tenth more for every five kills it has.
+pub(crate) fn capture_ticks(metal: Fx, energy: Fx, fieldable: bool, health: Fx, max_health: Fx, kills: u64) -> u64 {
+    let unbuilt = !fieldable && metal > Fx::from_int(UNBUILT_METAL);
+    let most = if unbuilt { UNBUILT_CAPTURE_TICKS } else { CAPTURE_TICKS_MOST };
     let seconds = energy.max(Fx::ZERO) / 2000 + metal.max(Fx::ZERO) / 140 + Fx::from_int(5);
     let ticks = (seconds * TICKS_PER_SECOND).min(Fx::from_int(most)).0 as u128;
     let full = max_health.max(Fx::ONE).0 as u128;
@@ -83,14 +86,18 @@ mod tests {
             ("Peewee", 697, 53, 5.7, 4.3), ("Bulldog", 2994, 467, 9.8, 7.3), ("Fusion Reactor", 36_058, 5130, 59.7, 44.7),
             ("Big Bertha", 64_680, 4184, 60.0, 45.0), ("Krogoth", 116_664, 29_489, 60.0, 45.0),
         ] {
-            let time = |health, kills| seconds(capture_ticks(Fx::from_int(metal), Fx::from_int(energy), Fx::from_int(health), Fx::from_int(100), kills));
+            let time = |health, kills| seconds(capture_ticks(Fx::from_int(metal), Fx::from_int(energy), true, Fx::from_int(health), Fx::from_int(100), kills));
             assert!((time(100, 0) - whole).abs() <= 0.07, "{name}: {:.2} s, {whole} in the guide", time(100, 0));
             assert!((time(50, 0) - half).abs() <= 0.07, "{name} at half health: {:.2} s, {half} in the guide", time(50, 0));
             assert!((time(100, 25) / time(100, 0) - 1.5).abs() < 0.01, "{name} with 25 kills: half as long again");
             assert_eq!(time(100, 4), time(100, 0));
         }
-        // TA Reborn's own: the campaigns' Galactic Gate in half a minute.
-        assert_eq!(capture_ticks(Fx::from_int(197_485), Fx::from_int(1_982_431), Fx::ONE, Fx::ONE, 0), 30 * 30);
+        // TA Reborn's own: the campaigns' Galactic Gate in half a minute. Not a unit of a mod's that
+        // costs as much and is built, nor what else only a campaign has (an Implosion Device).
+        let time = |metal, energy, fieldable| capture_ticks(Fx::from_int(metal), Fx::from_int(energy), fieldable, Fx::ONE, Fx::ONE, 0);
+        assert_eq!(time(197_485, 1_982_431, false), 30 * 30);
+        assert_eq!(time(197_485, 1_982_431, true), 60 * 30);
+        assert_eq!(time(8545, 132_500, false), 60 * 30);
     }
 
     /// The guide's rule for units: "about 10.7 x its metal cost / build power seconds", twice as fast

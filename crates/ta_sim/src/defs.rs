@@ -274,6 +274,9 @@ pub struct UnitType {
     /// 3.1 patch's `[CANBUILD]`, `UnitDef::ai_build_options`: mods' units for their AI alone).
     /// What a build order may name, and what the computer players build.
     pub ai_build_options: Vec<usize>,
+    /// Whether a player can field it: it is a side's Commander, or something that leads to builds it
+    /// (`fieldable`). Not so a campaign's own: the Galactic Gates.
+    pub fieldable: bool,
     /// Per footprint cell, whether the building blocks movement with its yard closed.
     pub blocking_cells: Vec<bool>,
     /// Blocking cells while the script has opened its yard (c/i cells swap).
@@ -998,6 +1001,8 @@ impl UnitTypes {
                 tidal_generator: Fx::from_f64(u.tidal_generator),
                 build_options,
                 ai_build_options,
+                // (Known once they all are: below.)
+                fieldable: true,
                 blocking_cells,
                 open_yard_cells,
                 is_builder,
@@ -1057,6 +1062,9 @@ impl UnitTypes {
                 abilities: Abilities::of(u, data),
                 def: u.clone(),
             });
+        }
+        for (i, can) in fieldable(&types, data).into_iter().enumerate() {
+            types[i].fieldable = can;
         }
         lift_bad_targets_of_everything(&mut types, data);
         let by_name = types.iter().map(|t| (t.name.clone(), t.id)).collect();
@@ -1341,14 +1349,6 @@ fn reach(w: &ta_data::WeaponDef) -> (bool, bool) {
     )
 }
 
-/// A weapon's bad targets that cover every unit of the game data it could hit (in flight or
-/// landed, for an aircraft) would leave it never firing of its own accord, which no unit of TA's
-/// is made to do: TA's own data has no such weapon. Mods with tags of their own have them: Total
-/// Mayhem's flak towers list `ALL`, which every one of its units carries, Escalation's anti-air
-/// missiles a tag all of its aircraft carry (`NLND`, not a land unit), TA: Enhanced's Nightflower
-/// `NOTSUB` on rockets that hit only aircraft. Until bad targets were held to (SIMULATION_VERSION
-/// 72) those weapons took aircraft on, as their makers meant them to. Such a weapon's bad targets
-/// are lifted: every target it can take on is one of them alike, so it takes on what it can.
 /// The unit types a player can field: each side's Commander, what it builds, what those build,
 /// and so on. Every type, when no side names a Commander the data has.
 fn fieldable(types: &[UnitType], data: &GameData) -> Vec<bool> {
@@ -1370,11 +1370,18 @@ fn fieldable(types: &[UnitType], data: &GameData) -> Vec<bool> {
     seen
 }
 
+/// A weapon's bad targets that cover every unit of the game data it could hit (in flight or
+/// landed, for an aircraft) would leave it never firing of its own accord, which no unit of TA's
+/// is made to do: TA's own data has no such weapon. Mods with tags of their own have them: Total
+/// Mayhem's flak towers list `ALL`, which every one of its units carries, Escalation's anti-air
+/// missiles a tag all of its aircraft carry (`NLND`, not a land unit), TA: Enhanced's Nightflower
+/// `NOTSUB` on rockets that hit only aircraft. Until bad targets were held to (SIMULATION_VERSION
+/// 72) those weapons took aircraft on, as their makers meant them to. Such a weapon's bad targets
+/// are lifted: every target it can take on is one of them alike, so it takes on what it can.
 fn lift_bad_targets_of_everything(types: &mut [UnitType], data: &GameData) {
     // (Only units a player can field count: Escalation's joke unit and mission-only units,
     // which nobody builds, lack the `ALL` its weapons list, and kept the Raptor's Starburst
     // Missiles, the Victory's rockets and others from ever firing of their own accord.)
-    let fieldable = fieldable(types, data);
     let lifted: Vec<(usize, usize)> = types
         .iter()
         .enumerate()
@@ -1388,7 +1395,7 @@ fn lift_bad_targets_of_everything(types: &mut [UnitType], data: &GameData) {
             }
             let left = types.iter().any(|u| {
                 let hit = if u.locomotion == Locomotion::Air { air || ground } else { ground };
-                fieldable[u.id] && hit && !u.category_mask.intersects(&t.weapon_bad_masks[k])
+                u.fieldable && hit && !u.category_mask.intersects(&t.weapon_bad_masks[k])
             });
             (!left).then_some((i, k))
         })

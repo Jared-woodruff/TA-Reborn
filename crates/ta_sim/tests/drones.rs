@@ -44,6 +44,7 @@ fn field() -> Sim {
         // A kennel keeping two kinds of drone: a pod, made again in three seconds, and a scout, in six.
         unit("KENNEL", "FootprintX=2; FootprintZ=2; [DRONES] { [Pod] { Unit=DRONE; Count=1; RebuildTime=3; Leash=300; } [Scout] { Unit=SCOUT; Count=1; RebuildTime=6; Leash=300; } }"),
         unit("SCOUT", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=60; FootprintX=1; FootprintZ=1;"),
+        unit("CAPTOR", "CanMove=1; BMcode=1; MaxVelocity=2; Acceleration=0.5; BrakeRate=1; TurnRate=2000; FootprintX=1; FootprintZ=1; Builder=1; WorkerTime=100; BuildDistance=200; CanCapture=1;"),
     ]));
     let types = Arc::new(UnitTypes::compile(&data, &|_| None));
     let cells = 128;
@@ -171,6 +172,26 @@ fn drones_die_and_change_sides_with_their_unit() {
     sim.step(&[Command::Cheat { player: 1, cheat: Cheat::Destroy(vec![station]) }]);
     run(&mut sim, 3);
     assert!(made.iter().all(|&d| sim.unit(d).is_none_or(|u| u.dead)), "they died with it");
+}
+
+#[test]
+fn a_captured_units_drones_come_with_it_and_fire_as_its_captor_does() {
+    let mut sim = field();
+    let station = put(&mut sim, "STATION", 1, 800, 800);
+    let captor = put(&mut sim, "CAPTOR", 0, 900, 800);
+    let mut taken = drones(&sim, station);
+    taken.push(station);
+    sim.step(&[
+        Command::SetStates { player: 1, units: taken.clone(), fire: Some(0), movement: None },
+        Command::SetStates { player: 0, units: vec![captor], fire: Some(1), movement: None },
+        Command::Order { player: 0, units: vec![captor], order: Order::Capture(station), queue: false },
+    ]);
+    run(&mut sim, 300);
+    assert_eq!(taken.len(), 3);
+    for id in taken {
+        let u = sim.unit(id).unwrap();
+        assert_eq!((u.owner, u.fire_state), (0, 1), "{}", sim.types.get(u.type_id).name);
+    }
 }
 
 #[test]

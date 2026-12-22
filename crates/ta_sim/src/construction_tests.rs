@@ -269,10 +269,11 @@ fn capturing_takes_the_guides_time_whoever_does_it() {
         unit("GATE", "BuildCostMetal=200000; BuildCostEnergy=2000000; FootprintX=2; FootprintZ=2;"),
     ]);
     // The scout: 600 / 2000 + 100 / 140 + 5 seconds, 180 ticks; three quarters of it at half health,
-    // a fifth more with ten kills. The gate: half a minute (`sim/work_times.rs`).
+    // a fifth more with ten kills. What costs as much as a Galactic Gate: a minute, the most
+    // (`sim/work_times.rs`; TA's own Gate, half: `land_original_tests.rs`).
     for (name, by, health, kills, ticks) in [
         ("SCOUT", "BUILDER", 100, 0, 180), ("SCOUT", "SLOW", 100, 0, 180), ("SCOUT", "BUILDER", 50, 0, 135),
-        ("SCOUT", "BUILDER", 100, 12, 217), ("GATE", "BUILDER", 100, 0, 30 * 30),
+        ("SCOUT", "BUILDER", 100, 12, 217), ("GATE", "BUILDER", 100, 0, 60 * 30),
     ] {
         let mut sim = sim_of(data.clone(), 2);
         for player in &mut sim.players { player.endless = true; }
@@ -297,25 +298,85 @@ fn capturing_takes_the_guides_time_whoever_does_it() {
     }
 }
 
-/// A captured unit fires as its captor is told to, whatever its old side had told it; one that fires
-/// only when told to (`noautofire`) holds its fire.
+/// Two sides capturing one unit: when one has it, the other starts over, in the whole time again.
+/// (The time was the first one's, and gone with it: the unit was the other's a tick later.)
+#[test]
+fn a_unit_just_captured_takes_its_next_captor_the_whole_time() {
+    let mut sim = sim_of(
+        data_of(&[
+            unit("BUILDER", "Builder=1; WorkerTime=300; CanMove=1; MaxVelocity=1; BuildDistance=128; CanCapture=1; FootprintX=1; FootprintZ=1;"),
+            unit("SCOUT", "BuildCostMetal=100; BuildCostEnergy=600; FootprintX=1; FootprintZ=1;"),
+        ]),
+        3,
+    );
+    let captors = [put(&mut sim, "BUILDER", 0, 200, true), put(&mut sim, "BUILDER", 1, 360, true)];
+    let target = put(&mut sim, "SCOUT", 2, 280, true);
+    let orders: Vec<Command> = (0..2).map(|k| Command::Order { player: k as u8, units: vec![captors[k]], order: Order::Capture(target), queue: false }).collect();
+    sim.step(&orders);
+    let mut changes = Vec::new();
+    let mut owner = 2;
+    for tick in 0..600 {
+        sim.step(&[]);
+        let now = sim.unit(target).unwrap().owner;
+        if now != owner {
+            changes.push(tick);
+            owner = now;
+        }
+    }
+    assert_eq!(changes.len(), 2, "taken by one, then by the other: {changes:?}");
+    // (600 / 2000 + 100 / 140 + 5 seconds: `sim/work_times.rs`.)
+    assert!(changes[1] - changes[0] >= 180, "the second capture in its whole time: {changes:?}");
+}
+
+/// A captured unit fires as its captor is told to, whatever its old side had told it, and so do what
+/// it carries and the unit in its yard; one that fires only when told to (`noautofire`) keeps the
+/// order it had.
 #[test]
 fn a_captured_unit_takes_its_captors_fire_order() {
     let data = data_of(&[
         unit("BUILDER", "Builder=1; WorkerTime=300; CanMove=1; MaxVelocity=1; BuildDistance=128; CanCapture=1; FootprintX=1; FootprintZ=1;"),
         unit("SCOUT", "StandingFireOrder=2; BuildCostMetal=10; FootprintX=1; FootprintZ=1;"),
         unit("BERTHA", "NoAutoFire=1; StandingFireOrder=2; BuildCostMetal=10; FootprintX=1; FootprintZ=1;"),
+        unit("CARRIER", "CanMove=1; TransportCapacity=4; TransportSize=4; BuildCostMetal=10; FootprintX=1; FootprintZ=1;"),
+        unit("FACTORY", "Builder=1; WorkerTime=30; BuildDistance=200; BuildCostMetal=10; FootprintX=2; FootprintZ=2;"),
+        unit("TANK", "CanMove=1; MaxVelocity=1; BuildTime=100000; BuildCostMetal=10;"),
     ]);
-    for (name, captor, had, then) in [("SCOUT", 2, 0, 2), ("SCOUT", 1, 0, 1), ("SCOUT", 0, 2, 0), ("BERTHA", 2, 0, 0)] {
+    for (name, captor, had, then) in [("SCOUT", 2, 0, 2), ("SCOUT", 1, 0, 1), ("SCOUT", 0, 2, 0), ("BERTHA", 2, 0, 0), ("BERTHA", 0, 2, 2), ("CARRIER", 2, 0, 2)] {
         let mut sim = sim_of(data.clone(), 2);
         let builder = put(&mut sim, "BUILDER", 0, 200, true);
         let target = put(&mut sim, name, 1, 280, true);
+        let mut taken = vec![target];
+        if name == "CARRIER" {
+            for x in [320, 360] {
+                let passenger = put(&mut sim, "SCOUT", 1, x, true);
+                sim.attach(target, passenger, None);
+                taken.push(passenger);
+            }
+        }
         sim.unit_mut(builder).unwrap().fire_state = captor;
-        sim.unit_mut(target).unwrap().fire_state = had;
+        for &id in &taken { sim.unit_mut(id).unwrap().fire_state = had; }
         sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Capture(target), queue: false }]);
         for _ in 0..600 { sim.step(&[]); }
-        let u = sim.unit(target).unwrap();
-        assert_eq!((u.owner, u.fire_state), (0, then), "{name}, told {had}, by one told {captor}");
+        for id in taken {
+            let u = sim.unit(id).unwrap();
+            assert_eq!((u.owner, u.fire_state), (0, then), "{name}, told {had}, by one told {captor}");
+        }
+    }
+    let mut sim = sim_of(with_menu(data, "FACTORY", &["TANK"]), 2);
+    for player in &mut sim.players { player.endless = true; }
+    let builder = put(&mut sim, "BUILDER", 0, 200, true);
+    let factory = put(&mut sim, "FACTORY", 1, 300, true);
+    sim.unit_mut(factory).unwrap().in_build_stance = true;
+    let tank = sim.types.id("TANK").unwrap();
+    sim.step(&[Command::Produce { player: 1, factory, type_id: tank, count: 1 }]);
+    sim.step(&[]);
+    let frame = sim.unit(factory).unwrap().build.unwrap().target;
+    for (id, fire) in [(builder, 1), (factory, 0), (frame, 0)] { sim.unit_mut(id).unwrap().fire_state = fire; }
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Capture(factory), queue: false }]);
+    for _ in 0..600 { sim.step(&[]); }
+    for id in [factory, frame] {
+        let u = sim.unit(id).unwrap();
+        assert_eq!((u.owner, u.fire_state), (0, 1), "{}", sim.types.get(u.type_id).name);
     }
 }
 
@@ -832,6 +893,23 @@ fn reclaiming_a_unit_takes_as_long_as_its_metal_says() {
     let solar_ticks = ticks(&mut sim, solar);
     let expected = 100 * 320 / 300;
     assert!(solar_ticks.abs_diff(expected) <= 6, "100 metal: {solar_ticks} ticks, {expected} expected");
+}
+
+/// A mod's rock of any worth takes its time: twenty thousand million metal, more ticks times ticks
+/// than the work counts up to, is not gone in a moment.
+#[test]
+fn a_rock_beyond_counting_is_not_reclaimed_at_once() {
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=300; CanMove=1; MaxVelocity=1; BuildDistance=128; CanReclamate=1; FootprintX=1; FootprintZ=1;"),
+        ("features/all/rock.tdf".into(), "[ROCK] { footprintx=1; footprintz=1; blocking=1; reclaimable=1; metal=20000000000; damage=1000; }".into()),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let builder = put(&mut sim, "BUILDER", 0, 200, true);
+    let rock = sim.place_feature("ROCK", FxVec3::from_ints(250, 60, 300), 0).unwrap();
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Reclaim(rock), queue: false }]);
+    for _ in 0..600 { sim.step(&[]); }
+    let f = &sim.features[rock];
+    assert!(f.alive && f.reclaim_work > 0 && f.reclaimed < Fx::HALF, "alive {}, {:?} of it", f.alive, f.reclaimed);
 }
 
 #[test]

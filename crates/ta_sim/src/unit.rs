@@ -528,12 +528,12 @@ pub struct Unit {
     pub drift: Option<Drift>,
     /// A gunship firing on what it holds over: its strafe round it (`sim/strafe.rs`).
     pub strafe: Option<Strafe>,
-    /// Capture progress 0..=1 accumulated by enemy capturers, and the work behind it (out of
-    /// the cost a capture takes, see `Sim::update_capture_order`).
+    /// Capture progress 0..=1 accumulated by enemy capturers, and the ticks of work behind it
+    /// (`Sim::update_capture_order`), out of those capturing it takes: worked out as the last
+    /// capture of it began (`sim::work_times::capture_ticks`), 0 before any, and once it has
+    /// changed sides.
     pub capture_progress: Fx,
     pub capture_work: u64,
-    /// The ticks of work capturing it takes, worked out as the last capture of it began
-    /// (`sim::work_times::capture_ticks`).
     pub capture_total: u64,
     /// Cloaking: wanted by the player, active this tick (paid for, not just fired),
     /// shimmering visible after firing until this tick, and the players whose units are

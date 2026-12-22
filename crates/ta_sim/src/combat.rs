@@ -2399,7 +2399,7 @@ impl Sim {
         }
         let (owner, pos) = (u.owner, u.pos);
         let t = types.get(u.type_id);
-        // ...veterans shrug off up to a third of it.
+        // (Its armour and its veterancy spare it a part.)
         let dmg = u.spared(t, damage);
         // (A personal shield up takes it first, but for the unit's own blast: `sim/shield.rs`.)
         let (dmg, shielded) = if source == id { (dmg, None) } else { crate::sim::shield::absorb(u, t, dmg, tick) };
