@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.1.6 — 2026-12-23
+
+The game has a new look from the title menu to the battle screen: every map stands as a lit relief
+on a command table, and every page works with the keyboard or a gamepad alone. TA42 AI, a second
+computer player after nl-saw's design, joins the game's own, now called Reborn AI, and mods can
+bring computer players too. The enemy's scripted attacks in the campaigns now reach the player, so
+many missions are harder. Transports pick up enemy units as in TA, a group can move freely instead
+of in formation, and the right mouse button fires a driven unit's other weapon. The edge of the map
+sinks into the clouds, and metal worlds hang in space. The game opens three times faster, large
+battles run more smoothly, and loading no longer freezes now and then on a busy computer. Games
+saved with 1.1.5 can't be resumed, and 1.1.5 and 1.1.6 can't play together; replays recorded with
+1.1.5 still play, but may turn out differently.
 
 ### Added
 - The sand table. On the skirmish page, in SCENARIOS, on the CAMPAIGN page, in the multiplayer

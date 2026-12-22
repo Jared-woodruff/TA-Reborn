@@ -360,6 +360,23 @@ class ReleaseTests(unittest.TestCase):
         (self.root / 'Cargo.toml').write_text('[package]\nversion="0.1.0"\n[workspace.package]\nversion = "2.1.0-rc.1"\n')
         self.assertEqual(release.version(self.root), '2.1.0-rc.1')
 
+    def test_every_lock_file_must_name_the_version_being_released(self):
+        for folder, name in (('crates/ta_fixed', 'ta_fixed'), ('apps/ta_game', 'ta_game')):
+            (self.root / folder).mkdir(parents=True)
+            (self.root / folder / 'Cargo.toml').write_text(f'[package]\nname = "{name}"\nversion.workspace = true\n')
+        (self.root / 'sdk').mkdir()
+
+        def lock(path, *packages):
+            (self.root / path).write_text('version = 4\n\n' + '\n'.join(f'[[package]]\nname = "{n}"\nversion = "{v}"\n' for n, v in packages))
+
+        # (The patched naga and the kit's own crates have versions of their own.)
+        lock('Cargo.lock', ('naga', '30.0.1'), ('ta_fixed', '2.1.0'), ('ta_game', '2.1.0'))
+        lock('sdk/Cargo.lock', ('simple', '1.2.0'), ('ta_fixed', '2.1.0'))
+        release.validate_locks('2.1.0', self.root)
+        lock('sdk/Cargo.lock', ('simple', '1.2.0'), ('ta_fixed', '2.0.9'))
+        with self.assertRaisesRegex(ValueError, 'sdk/Cargo.lock has ta_fixed 2.0.9'):
+            release.validate_locks('2.1.0', self.root)
+
 
 if __name__ == '__main__':
     unittest.main()
