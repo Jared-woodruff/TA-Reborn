@@ -438,11 +438,15 @@ fn native_a_saved_battle_loaded_has_its_history() {
     let history = told(&played);
     println!("{} notices in {minutes} minutes: {history:?}", history.len());
     assert!(fought(&played), "a battle with fighting in it");
+    // (Two of its units in a control group, one of them in another too.)
+    let ours: Vec<UnitId> = played.sim.units().filter(|u| u.owner == played.local_player && !u.dead).map(|u| u.id).take(2).collect();
+    (played.groups[1], played.groups[3]) = (ours.clone(), ours[..1].to_vec());
 
     let mut loaded = Game::new(&assets, &mut renderer, &setup).unwrap();
-    loaded.playback = Some(Playback { ticks: played.record.snapshot().expect("its orders").into(), end_tick: played.sim.tick, full_commands: true, resume: true, source: None, seek_to: None, duties: Vec::new() });
+    loaded.playback = Some(Playback { ticks: played.record.snapshot().expect("its orders").into(), end_tick: played.sim.tick, full_commands: true, resume: true, source: None, seek_to: None, duties: Vec::new(), groups: Some(played.groups_saved()) });
     while !loaded.catch_up(std::time::Duration::from_secs(1)) {}
     assert_eq!(loaded.sim.checksum(), played.sim.checksum(), "the same battle");
+    assert_eq!((ours.len(), &loaded.groups), (2, &played.groups), "the same control groups");
     assert!(told(&loaded) == history, "the same history: {:?} against {history:?}", told(&loaded));
     assert!(loaded.messages.is_empty() && loaded.ui_sounds.is_empty() && loaded.attacks.is_empty(), "nothing of it is told again: {:?}", loaded.messages);
     assert!(loaded.event_history.latest().is_none());
