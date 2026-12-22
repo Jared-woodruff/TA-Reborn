@@ -149,6 +149,12 @@ fn wide_layout(screen: Rect, time: f32) -> (Rect, galaxy::View) {
     (panel, galaxy::View { area: bounds.shrink2(vec2(60.0 * k, 42.0 * k)), bounds, k, time })
 }
 
+/// The least width of the compact map, scrolled sideways in less: room for its systems' names, the
+/// more of them the wider.
+fn least_map_width(systems: usize) -> f32 {
+    if systems > 18 { 840.0 } else { 740.0 }
+}
+
 /// The compact map's room within its scrolled canvas: the map, and what it may paint in.
 fn compact_map_rects(canvas: Rect) -> (Rect, Rect) {
     let bounds = canvas.shrink(8.0);
@@ -569,7 +575,7 @@ impl ConquestPage {
                 });
             }
             ui.add_space(6.0);
-            let map_width = ui.available_width().max(840.0);
+            let map_width = ui.available_width().max(least_map_width(c.systems.len()));
             let map_height = (ui.available_height() - 40.0).max(520.0);
             let scroll = egui::ScrollArea::both().id_salt("conquest_map").auto_shrink([false, false]).max_height(ui.available_height() - 40.0);
             ta_ui::scroll::show(ui, scroll, ta_ui::scroll::Behind::Picture, |ui| {
@@ -588,7 +594,10 @@ impl ConquestPage {
         // The details, over the map's foot (the map's head still in sight above them).
         if self.sheet || self.selected.is_some() {
             let width = (screen.width() - 24.0).min(620.0);
-            let height = (screen.height() - 110.0).min(560.0).max(screen.height() * 0.62).max(260.0);
+            // (In a low window all of it but a margin: with the map's head kept in sight, what the
+            // system holds was read through a slot.)
+            let head = if screen.height() < 560.0 { 24.0 } else { 110.0 };
+            let height = (screen.height() - head).min(560.0).max(screen.height() * 0.62).max(260.0);
             egui::Area::new(egui::Id::new("conquest_sheet")).anchor(Align2::CENTER_BOTTOM, [0.0, -10.0]).order(egui::Order::Foreground).show(&ctx, |ui| {
                 ui.set_width(width);
                 self.details(ui, assets, portraits, c, width - panel_chrome(), Some(height - self.bar_height(c)));

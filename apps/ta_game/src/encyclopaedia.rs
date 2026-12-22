@@ -134,6 +134,9 @@ const LOW: f32 = 480.0;
 /// A row of the list this wide has a second line: what the unit is.
 const TWO_LINES: f32 = 240.0;
 
+/// RESET VIEW as its arrow alone, where the strip over the stage has no room for its words.
+const SMALL_RESET: egui::Vec2 = vec2(34.0, 28.0);
+
 /// How high the list's rows are, `wide` across: with two lines of words to them, or a name alone
 /// (`low`: in a window with little room).
 fn row_height(wide: f32, low: bool) -> f32 {
@@ -624,6 +627,7 @@ impl Encyclopaedia {
             let low = layout.stage.height() < LOW;
             let page = Panel::new("UNITS").width(layout.list_width).exit(Exit::Back);
             let page = if low { page } else { page.subtitle(&subtitle) };
+            ta_ui::pad::page_on(ctx, ui.layer_id());
             let response = page.show(ui, |ui| {
                 ui.set_width(layout.list_width);
                 let hint = if low { tf("Search {n} units…", &[("n", &units.len())]) } else { t("Search units…").to_string() };
@@ -695,6 +699,9 @@ impl Encyclopaedia {
                             let seen = ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), tall)));
                             let pic = if seen { self.unit_pic(ctx, assets, portraits, ty, ROW_PICTURE) } else { None };
                             let row = unit_row(ui, ty, pic, on, tall);
+                            if on {
+                                ta_ui::pad::main_control(&row);
+                            }
                             if on && let Some((align, _)) = self.scroll_to {
                                 if ui.is_visible() && !ui.is_sizing_pass() && ui.clip_rect().contains_rect(row.rect) {
                                     scrolled = true;
@@ -884,7 +891,7 @@ impl Encyclopaedia {
         // Between the panels, and the corners' buttons where the panels open on request.
         let left = if layout.list_inline { between.0.max(layout.stage.min.x) } else { screen.min.x + layout.margin + 110.0 };
         let right = if layout.info_inline { between.1.min(layout.stage.max.x) } else { screen.max.x - layout.margin - 120.0 };
-        let slot = Rect::from_min_max(pos2(left, screen.min.y + layout.margin), pos2(right.max(left + 120.0), layout.stage.min.y + 60.0));
+        let slot = Rect::from_min_max(pos2(left, screen.min.y + layout.margin), pos2(right.max(left + 120.0), layout.stage.min.y + 84.0));
         panel::strip_in(ctx, "enc_stage_bar", slot, (left + right) / 2.0, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
@@ -893,10 +900,26 @@ impl Encyclopaedia {
                     w::segmented(ui, &mut self.act, &acts).on_hover_text(t("What the unit does on show"));
                     ui.add_space(6.0);
                 }
-                w::toggle(ui, &mut self.turning).on_hover_text(t("The camera turns round the unit on its own"));
-                ui.label(RichText::new(t("Turn")).font(strong(12.5)).color(if self.turning { TEXT_BRIGHT } else { STEEL }));
+                // (All in one row: where the words are too long for that, the button shows its arrow
+                // alone, and where they still are, the switch goes without its word. Pointed at,
+                // both say what they do.)
+                let reset = ActionButton::secondary("RESET VIEW").height(28.0);
+                let word = RichText::new(t("Turn")).font(strong(12.5)).color(if self.turning { TEXT_BRIGHT } else { STEEL });
+                let (room, switch) = (ui.available_size_before_wrap().x, 48.0 + 8.0 + w::galley(ui, word.clone()).size().x + 6.0 + 8.0);
+                let short = switch + reset.width_in(ui) > room;
+                w::toggle_named(ui, &mut self.turning, "Turn").on_hover_text(t("The camera turns round the unit on its own"));
+                if !short || switch + SMALL_RESET.x <= room {
+                    ui.label(word);
+                }
                 ui.add_space(6.0);
-                if ui.add(ActionButton::secondary("RESET VIEW").height(28.0)).on_hover_text(t("Back to the view from in front of the unit")).clicked() {
+                let again = if short {
+                    let again = w::glyph_button(ui, w::Glyph::Undo, SMALL_RESET, w::Tone::Secondary, true);
+                    again.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("RESET VIEW")));
+                    again
+                } else {
+                    ui.add(reset)
+                };
+                if again.on_hover_text(t("Back to the view from in front of the unit")).clicked() {
                     self.reset = true;
                 }
             });
@@ -1173,7 +1196,7 @@ fn choice(ui: &mut egui::Ui, on: bool, label: &str, colour: Option<Color32>, cou
     let painter = ui.painter();
     if on {
         painter.rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(196, 160, 72, 40));
-    } else if response.hovered() {
+    } else if response.hovered() || response.has_focus() {
         painter.rect_filled(rect, 2.0, Color32::from_white_alpha(12));
     }
     let mut x = rect.min.x + 8.0;
@@ -1184,6 +1207,7 @@ fn choice(ui: &mut egui::Ui, on: bool, label: &str, colour: Option<Color32>, cou
     painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, strong(12.5), if on { AMBER_BRIGHT } else { TEXT_BRIGHT });
     painter.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, count.to_string(), body(12.0), if count == 0 { STEEL_DIM } else { STEEL });
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, label));
+    w::focus_ring(ui, &response, rect.shrink(5.0));
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -1266,7 +1290,7 @@ fn one_line(painter: &egui::Painter, text: String, font: egui::FontId, colour: C
 fn unit_row(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, on: bool, tall: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::click());
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    panel::row_state(&painter, rect, on, response.hovered());
+    panel::row_state(&painter, rect, on, response.hovered() || response.has_focus());
     let side = tall - (ROW - ROW_PICTURE);
     let pic_rect = egui::Rect::from_min_size(rect.min + vec2(7.0, (tall - side) / 2.0), vec2(side, side));
     match pic {
@@ -1294,6 +1318,7 @@ fn unit_row(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, on: bool, ta
         painter.galley(egui::pos2(x, y + 18.0), line, STEEL);
     }
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, shown));
+    w::focus_ring(ui, &response, rect.shrink(6.0));
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     match (about, cut) {
         (Some(about), true) => response.on_hover_text(format!("{shown}\n{about}")),
@@ -1308,7 +1333,7 @@ fn unit_row(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, on: bool, ta
 fn unit_chip(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, width: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width.min(ui.available_width().max(60.0)), LINK_PICTURE + 6.0), Sense::click());
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let hot = response.hovered();
+    let hot = response.hovered() || response.has_focus();
     painter.rect(rect, 3.0, if hot { Color32::from_white_alpha(16) } else { Color32::from_black_alpha(70) }, Stroke::new(1.0, if hot { AMBER_DIM } else { LINE }), StrokeKind::Inside);
     let pic_rect = Rect::from_min_size(rect.min + vec2(3.0, 3.0), vec2(LINK_PICTURE, LINK_PICTURE));
     match pic {
@@ -1319,6 +1344,7 @@ fn unit_chip(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, width: f32)
     let text = one_line(&painter, td(&ty.def.display_name).to_string(), strong(12.0), if hot { AMBER_BRIGHT } else { TEXT_BRIGHT }, rect.max.x - x - 6.0, 0.0);
     painter.galley(pos2(x, rect.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, td(&ty.def.display_name)));
+    w::focus_ring(ui, &response, rect.shrink(4.0));
     let tip = unit_tip(ty);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
 }
@@ -1332,9 +1358,10 @@ fn unit_tile(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>) -> egui::Re
         Some(p) => p.paint(&painter, rect, Color32::WHITE),
         None => no_picture(&painter, rect, td(&ty.def.display_name)),
     }
-    let hot = response.hovered();
+    let hot = response.hovered() || response.has_focus();
     painter.rect_stroke(rect, 0.0, Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { AMBER } else { LINE }), StrokeKind::Inside);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, td(&ty.def.display_name)));
+    w::focus_ring(ui, &response, rect.shrink(4.0));
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(unit_tip(ty))
 }
 

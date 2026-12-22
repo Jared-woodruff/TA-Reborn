@@ -112,7 +112,11 @@ impl Hud {
                     }
                 });
                 ctx.data_mut(|d| d.insert_temp(height_id, card.response.rect.height()));
-                let response = card.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if attacked.is_some() { t("Look where they are under attack") } else { t("Look at their Commander") });
+                // (The click has a place of its own over the card: asked of the card itself, which takes no
+                // clicks as it is laid out, it lost the keyboard's focus every frame.)
+                let response = ui.interact(card.response.rect, ui.id().with(("ally_card", a)), egui::Sense::click());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, game.player_label(a)));
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if attacked.is_some() { t("Look where they are under attack") } else { t("Look at their Commander") });
                 if response.clicked() {
                     look = attacked.or(commander[a as usize].map(|c| c.1));
                 }
@@ -247,7 +251,8 @@ pub(crate) fn share_menu(ui: &mut egui::Ui, game: &Game) -> Option<Gift> {
     gift
 }
 
-/// An ally to pick: their colour, their name and their side, pressed in while they are the one.
+/// An ally to pick: their colour, their name and, where there is room for it whole, their side (else in
+/// its tip), pressed in while they are the one.
 fn ally_button(ui: &mut egui::Ui, name: &str, side: &str, colour: Color32, chosen: bool, size: EVec2) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, chosen, name));
@@ -256,12 +261,16 @@ fn ally_button(ui: &mut egui::Ui, name: &str, side: &str, colour: Color32, chose
     painter.add(ta_ui::metal::slab(ui.ctx(), rect, if chosen { ta_ui::metal::Slab::Steel } else { ta_ui::metal::Slab::Slot }, if hot { 1.0 } else { 0.0 }, chosen));
     painter.rect_filled(Rect::from_min_size(rect.min + EVec2::new(3.0, 4.0), EVec2::new(4.0, rect.height() - 8.0)), 1.0, colour);
     let ink = if chosen { pal().text_bright } else { pal().text };
-    let mut job = egui::text::LayoutJob::single_section(name.to_string(), egui::TextFormat::simple(crate::theme::strong(12.5), ink));
-    job.append(side, 7.0, egui::TextFormat::simple(crate::theme::strong(10.5), pal().steel));
-    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 20.0);
-    let words = painter.layout_job(job);
+    let room = rect.width() - 20.0;
+    let named = || egui::text::LayoutJob::single_section(name.to_string(), egui::TextFormat::simple(crate::theme::strong(12.5), ink));
+    let mut both = named();
+    both.append(side, 7.0, egui::TextFormat::simple(crate::theme::strong(10.5), if chosen { pal().text } else { pal().steel }));
+    let words = painter.layout_job(both);
+    let whole = words.size().x <= room;
+    let words = if whole { words } else { painter.layout_job(egui::text::LayoutJob { wrap: egui::text::TextWrapping::truncate_at_width(room), ..named() }) };
     painter.galley(egui::pos2(rect.left() + 13.0, rect.center().y - words.size().y / 2.0), words, ink);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if whole { response } else { response.on_hover_text(format!("{name} · {side}")) }
 }
 
 #[cfg(test)]

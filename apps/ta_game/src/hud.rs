@@ -151,8 +151,10 @@ pub struct Hud {
     /// The unit under the pointer and since when (interface clock): its card waits for the
     /// pointer to rest, and says more the longer it does.
     hover_since: Option<(UnitId, f32)>,
-    /// The replay bar's row of controls, as wide as it was last frame (the timeline spans it).
-    replay_width: f32,
+    /// The replay's controls in each of their forms, on two rows and on three, as last drawn (0: not
+    /// yet), points: the row of controls the timeline spans, and the whole strip.
+    replay_rows: [f32; 2],
+    replay_wide: [f32; 2],
     /// The top bar's lower edge, as laid out last frame (the minimap and the economy's panel hang
     /// under it).
     top_bar_bottom: f32,
@@ -181,6 +183,10 @@ pub struct Hud {
     /// The forces' groups as the deck last drew them, and for which player and tick (see
     /// `Hud::forces_now`).
     forces_cache: Option<((u8, u64, u64), Vec<deck::Force>)>,
+    /// A name of theirs was cut short as they were drawn last; and one was in the deck's plate since
+    /// the battle began (which takes its full width for it, `deck::Shown::long_names`).
+    name_cut: bool,
+    long_names: bool,
     /// The deck's sums over the selection, as of a frame (see `deck::SelectionSummary`), of which
     /// units, and which selection that is, counting: with another the card's figures start afresh,
     /// with the same they count to their new values ([`counted`]).
@@ -194,9 +200,11 @@ pub struct Hud {
     finished: deck::Finished,
     /// How tall the forces' plate is, as the deck last drew it (with every kind of group it rises
     /// over the rest): the groups' bar and the chat over the left wing keep above it. And where
-    /// the command plate begins (none: there is none), whose tabs the groups' bar keeps clear of.
+    /// the command plate begins (none: there is none), whose tabs the groups' bar keeps clear of;
+    /// and how far right the left wing's plates reach (none: there are none).
     forces_height: f32,
     command_left: Option<f32>,
+    wing_right: Option<f32>,
     /// The battle is only watched: no tabs stand over the deck.
     watching: bool,
     /// The column of messages under the top bar, as laid out last frame (none when empty): the
@@ -350,6 +358,28 @@ const GROUP_GAP: f32 = 6.0;
 const IDLE_ALERT: f32 = 6.0;
 const IDLE_ALERT_END: f32 = 20.0;
 
+/// The ring round a unit at `pos` on the ground (an aircraft's under it, a ship's on the water), in
+/// health's green: `grow` of its own size, so opaque, its line and that line's dark edge so wide (pixels).
+fn ground_ring(game: &Game, u: &ta_sim::Unit, pos: Vec3, grow: f32, opacity: f32, line: f32, edge: f32) -> ta_render::RingInstance {
+    let t = game.sim.unit_type(u);
+    let sea = game.sim.world.sea_level.to_f32();
+    let lowest = if t.locomotion == ta_sim::Locomotion::Air { sea } else { (pos.y - 2.0).max(sea) };
+    // ((120, 255, 140) in linear light.)
+    ta_render::RingInstance::new([pos.x, pos.z], (t.radius.to_f32() + 3.0) * grow, lowest, [0.19, 1.0, 0.26], opacity, line, edge)
+}
+
+/// Which of its `forms` (how wide each is, points, the one it is to have first) a strip takes along the
+/// foot of `screen`, and where its middle stands there, beside plates that reach to `wing` from the left
+/// (none: there are none): in the middle of the screen, or as far to the right of it as clears them. Where
+/// none of them fits beside those, the first the screen has the width for, and no place at the foot.
+fn beside_wing(screen: Rect, wing: Option<f32>, forms: &[f32]) -> (usize, Option<f32>) {
+    let (left, right) = (wing.unwrap_or(screen.left()) + deck::GAP, screen.right() - deck::GAP);
+    match forms.iter().position(|wide| left + wide <= right) {
+        Some(form) => (form, Some(screen.center().x.clamp(left + forms[form] / 2.0, right - forms[form] / 2.0))),
+        None => (forms.iter().position(|wide| wide + 2.0 * deck::GAP <= screen.width()).unwrap_or(forms.len() - 1), None),
+    }
+}
+
 /// How far overlays keep from the screen's edges to stay clear of the panels, and where
 /// hover cards must stay.
 #[derive(Clone, Copy)]
@@ -408,10 +438,11 @@ impl Hud {
     }
 
     /// The transmissions waiting and shown go (a new battle, a replay sought back), and what the
-    /// deck kept of the battle before: the forces' groups, the economy's panel.
+    /// deck kept of the battle before: the forces' groups and their plate's width, the economy's panel.
     pub fn clear_transmissions(&mut self) {
         self.comms = Default::default();
         self.forces_cache = None;
+        self.long_names = false;
         self.economy_open = false;
     }
 
@@ -711,97 +742,105 @@ impl Hud {
         }
     }
 
-    /// Replays: the transport (back, play or pause, ahead), the timeline (a click or a drag
-    /// jumps there), the speed, and whose eyes to watch through.
+    /// Replays: the timeline (a click or a drag jumps there) over the transport (back, play or pause,
+    /// ahead), the speed, and whose eyes to watch through; on two rows, or on three beside a card that
+    /// leaves less room than those take.
     fn replay_bar(&mut self, ctx: &egui::Context, game: &mut Game, clear: Clearance) {
-        use ta_ui::i18n::t;
         let Some(end) = game.playback.as_ref().filter(|p| !p.resume).map(|p| p.end_tick.max(1)) else { return };
         let clock = |t: u64| format!("{:02}:{:02}", t / 30 / 60, t / 30 % 60);
         let shown = self.controls_shown(ctx, game, "replay_bar");
         if shown <= 0.0 {
             return;
         }
-        ta_ui::panel::strip_shown(ctx, "replay_bar", egui::Align2::CENTER_BOTTOM, EVec2::new(clear.left / 2.0, -clear.bottom - 14.0), shown, |ui| {
-            // Two rows: the timeline over the controls, as wide as they are.
-            let controls = ui.vertical(|ui| {
+        let (form, at) = self.controls_at(ctx, "replay_bar", clear, &self.replay_wide);
+        let (narrow, wide) = (form == 1, self.replay_rows[form]);
+        let row = ta_ui::panel::strip_shown(ctx, "replay_bar", egui::Align2::CENTER_BOTTOM, at, shown, |ui| {
+            ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = EVec2::new(6.0, 8.0);
-                let top = ui.horizontal(|ui| {
+                // The timeline, as wide as the controls under it leave it.
+                ui.horizontal(|ui| {
+                    let left = ui.cursor().left();
                     ui.label(ta_ui::widgets::caption("REPLAY").color(pal().accent));
-                    let width = (self.replay_width - 160.0 - self.film_button - self.clip_button - 14.0).max(240.0);
+                    let time = ui.painter().layout_no_wrap(format!("{} / {}", clock(game.sim.tick), clock(end)), crate::theme::strong(12.5), pal().text_bright);
+                    let exports = if narrow { 0.0 } else { 4.0 + 2.0 * 6.0 + self.exports_width() };
+                    let width = (wide - (ui.cursor().left() - left) - 6.0 - time.size().x - exports).max(240.0);
                     let scan = game.replay_scan.as_ref().and_then(|s| s.state().lock().ok().map(|s| s.clone()));
                     if let Some(to) = timeline(ui, game.sim.tick, end, width, scan.as_ref()) {
                         game.seek_replay(to);
                     }
-                    ui.label(egui::RichText::new(format!("{} / {}", clock(game.sim.tick), clock(end))).font(crate::theme::strong(12.5)).color(pal().text_bright));
-                    ui.add_space(4.0);
-                    let clip = ui.add(ta_ui::widgets::ActionButton::secondary(ta_ui::i18n::n("EXPORT CLIP")).height(26.0)).on_hover_text(t("A 30 or 60 second clip for social media, vertical or horizontal, its best moment chosen for you"));
-                    if clip.clicked() {
-                        self.clip_dialog = Some(crate::clip_dialog::ClipDialog::new(self.clip_choices));
-                    }
-                    if (clip.rect.width() - self.clip_button).abs() > 0.5 {
-                        self.clip_button = clip.rect.width();
-                        ctx.request_repaint();
-                    }
-                    let film = ui.add(ta_ui::widgets::ActionButton::secondary(ta_ui::i18n::n("EXPORT VIDEO")).height(26.0)).on_hover_text(t("Make the replay into a video to share: all of it, a stretch or its big moments"));
-                    if film.clicked() {
-                        let replay = crate::film::replay_id(game);
-                        self.film_dialog = Some(crate::film::FilmDialog::open(&self.film_settings, self.film_replay, replay));
-                        self.film_replay = replay;
-                    }
-                    if (film.rect.width() - self.film_button).abs() > 0.5 {
-                        self.film_button = film.rect.width();
-                        ctx.request_repaint();
+                    ui.label(time);
+                    if !narrow {
+                        ui.add_space(4.0);
+                        self.replay_exports(ui, game);
                     }
                 });
-                let _ = top;
                 if game.replay_approximate {
-                    ui.label(egui::RichText::new(t("Compatibility playback")).font(crate::theme::strong(12.0)).color(pal().accent))
-                        .on_hover_text(t("Recorded with different game data or an older engine. AI, physics and outcomes may differ."));
+                    ui.label(egui::RichText::new(ta_ui::i18n::t("Compatibility playback")).font(crate::theme::strong(12.0)).color(pal().accent))
+                        .on_hover_text(ta_ui::i18n::t("Recorded with different game data or an older engine. AI, physics and outcomes may differ."));
                 }
-                let row = ui.horizontal(|ui| {
-                    if transport(ui, Transport::Back, t("-2 min").to_string()).on_hover_text(t("Back two minutes")).clicked() {
-                        game.seek_replay(game.sim.tick.saturating_sub(30 * 120));
-                    }
-                    if transport(ui, Transport::Back, t("-30 s").to_string()).on_hover_text(t("Back half a minute")).clicked() {
-                        game.seek_replay(game.sim.tick.saturating_sub(30 * 30));
-                    }
-                    let pause = game.keys.tip(n("Pause ({key})"), "pause");
-                    if transport(ui, if game.paused { Transport::Play } else { Transport::Pause }, String::new()).on_hover_text(pause).clicked() {
-                        game.paused = !game.paused;
-                    }
-                    if transport(ui, Transport::Ahead, t("+30 s").to_string()).on_hover_text(t("Ahead half a minute")).clicked() {
-                        game.skip_replay(30 * 30);
-                    }
-                    if transport(ui, Transport::Ahead, t("+2 min").to_string()).on_hover_text(t("Ahead two minutes")).clicked() {
-                        game.skip_replay(30 * 120);
-                    }
+                let controls = ui.horizontal(|ui| {
+                    replay_transport(ui, game);
                     ui.add_space(10.0);
-                    let options: [(f32, &str); 5] = [(0.5, "½×"), (1.0, "1×"), (2.0, "2×"), (4.0, "4×"), (8.0, "8×")];
-                    // Lit only at one of these speeds: at another (set with the keys) none is, so a
-                    // click on any of them takes.
-                    let mut speed = options.iter().map(|o| o.0).find(|s| (s - game.speed).abs() < 0.01).unwrap_or(game.speed);
-                    // (Tight: the segments as wide as their lettering.)
-                    let changed = ui.allocate_ui(EVec2::new(200.0, 30.0), |ui| ta_ui::widgets::segmented(ui, &mut speed, &options).changed()).inner;
-                    if changed {
-                        game.speed = speed;
-                    }
+                    replay_speeds(ui, game);
                     ui.add_space(10.0);
+                    if !narrow {
+                        vision_picker(ui, game);
+                        ui.add_space(4.0);
+                    }
+                    follow_switch(ui, game);
+                    if !narrow {
+                        ui.add_space(4.0);
+                        cast_switch(ui, game);
+                    }
+                });
+                let controls = controls.response.rect.width();
+                if !narrow {
+                    return controls;
+                }
+                let watching = ui.horizontal(|ui| {
+                    let left = ui.cursor().left();
                     vision_picker(ui, game);
                     ui.add_space(4.0);
-                    ta_ui::widgets::check_box(ui, &mut game.action_camera);
-                    ui.label(egui::RichText::new(t("Follow the action")).font(crate::theme::body(13.0)).color(pal().text))
-                        .on_hover_text(t("The camera goes where the fighting is; scrolling takes back control"));
-                    ui.add_space(4.0);
                     cast_switch(ui, game);
+                    let (used, exports) = (ui.cursor().left() - left, self.exports_width());
+                    ui.add_space((wide - used - exports).max(10.0));
+                    self.replay_exports(ui, game);
+                    used + 10.0 + exports
                 });
-                row.response.rect.width()
-            });
-            let width = controls.inner;
-            if (width - self.replay_width).abs() > 0.5 {
-                self.replay_width = width;
-                ctx.request_repaint();
-            }
+                controls.max(watching.inner)
+            })
+            .inner
         });
+        // (Its rows are as wide as their words come: measured as they are drawn, and drawn again once.)
+        let strip = ctx.memory(|m| m.area_rect(egui::Id::new("replay_bar"))).map_or(0.0, |r| r.width());
+        if (row - self.replay_rows[form]).abs() > 0.5 || (strip - self.replay_wide[form]).abs() > 0.5 {
+            (self.replay_rows[form], self.replay_wide[form]) = (row, strip);
+            ctx.request_discard("the replay's controls take the room they need");
+        }
+    }
+
+    /// The replay's buttons to make a clip or a film of it.
+    fn replay_exports(&mut self, ui: &mut egui::Ui, game: &Game) {
+        use ta_ui::i18n::{n, t};
+        let clip = ui.add(ta_ui::widgets::ActionButton::secondary(n("EXPORT CLIP")).height(26.0)).on_hover_text(t("A 30 or 60 second clip for social media, vertical or horizontal, its best moment chosen for you"));
+        if clip.clicked() {
+            self.clip_dialog = Some(crate::clip_dialog::ClipDialog::new(self.clip_choices));
+        }
+        let film = ui.add(ta_ui::widgets::ActionButton::secondary(n("EXPORT VIDEO")).height(26.0)).on_hover_text(t("Make the replay into a video to share: all of it, a stretch or its big moments"));
+        if film.clicked() {
+            let replay = crate::film::replay_id(game);
+            self.film_dialog = Some(crate::film::FilmDialog::open(&self.film_settings, self.film_replay, replay));
+            self.film_replay = replay;
+        }
+        if (clip.rect.width() - self.clip_button).abs() > 0.5 || (film.rect.width() - self.film_button).abs() > 0.5 {
+            (self.clip_button, self.film_button) = (clip.rect.width(), film.rect.width());
+            ui.ctx().request_discard("the replay's buttons are as wide as their words");
+        }
+    }
+
+    /// How wide [`Hud::replay_exports`]'s buttons are together, as last drawn.
+    fn exports_width(&self) -> f32 {
+        self.clip_button + 6.0 + self.film_button
     }
 
     /// How far down the screen the cast's scoreboard reaches, as a share of its height (none
@@ -846,6 +885,23 @@ impl Hud {
             ctx.request_repaint();
         }
         shown
+    }
+
+    /// Which of its `forms` (how wide each is, points; 0: not drawn yet) a replay's or a spectator's
+    /// controls (the strip `id`) take, and where they stand, from the middle of the screen's foot: at the
+    /// foot, where a battle of one's own has the command plate, in the middle or as far to the right of it
+    /// as the forces and the card send them, and over the deck where those leave them no room; gliding
+    /// there. (In TA's own interface, over its bar in the middle of its view.)
+    fn controls_at(&self, ctx: &egui::Context, id: &str, clear: Clearance, forms: &[f32]) -> (usize, EVec2) {
+        let (screen, over) = (ctx.content_rect(), -clear.bottom - 14.0);
+        if self.classic {
+            let view = Rect::from_min_max(Pos2::new(screen.left() + clear.left, screen.top()), screen.max);
+            return (beside_wing(view, None, forms).0, EVec2::new(clear.left / 2.0, over));
+        }
+        let (form, x) = beside_wing(screen, self.wing_right, forms);
+        let (x, up) = x.map_or((0.0, over), |x| (x - screen.center().x, -deck::GAP));
+        let glide = |axis: &str, to: f32| ta_ui::motion::glide(ctx, egui::Id::new(id).with(axis), to, ta_ui::motion::Pace::FULL.glide);
+        (form, EVec2::new(glide("x", x), glide("up", up)))
     }
 
     /// The replay's EXPORT VIDEO dialog, while open: EXPORT VIDEO asks the app for the film.
@@ -926,11 +982,16 @@ impl Hud {
         if shown <= 0.0 {
             return;
         }
-        ta_ui::panel::strip_shown(ctx, "spectator_bar", egui::Align2::CENTER_BOTTOM, EVec2::new(clear.left / 2.0, -clear.bottom - 14.0), shown, |ui| {
+        // (As wide as they were last frame; in their first, unseen, as wide as they come.)
+        let wide = ctx.memory(|m| m.area_rect(egui::Id::new("spectator_bar"))).map_or(0.0, |r| r.width());
+        let (_, at) = self.controls_at(ctx, "spectator_bar", clear, &[wide]);
+        ta_ui::panel::strip_shown(ctx, "spectator_bar", egui::Align2::CENTER_BOTTOM, at, shown, |ui| {
             ui.horizontal(|ui| {
                 ui.label(ta_ui::widgets::caption("SPECTATING").color(pal().accent));
                 vision_picker(ui, game);
-                ui.checkbox(&mut game.action_camera, ta_ui::i18n::t("Follow the action")).on_hover_text(ta_ui::i18n::t("The camera goes where the fighting is; scrolling takes back control"));
+                ui.add_space(4.0);
+                follow_switch(ui, game);
+                ui.add_space(4.0);
                 cast_switch(ui, game);
             });
         });
@@ -1423,11 +1484,7 @@ impl Hud {
                 // is picked; an aircraft's on the ground under it, a ship's on the water.
                 let picked = self.picked_at.get(&u.id).map_or(1.0, |t| (clock - *t) / 0.25);
                 let grow = if picked < 1.0 { 1.0 + 0.35 * (1.0 - picked).powi(2) } else { 1.0 };
-                let r = (t.radius.to_f32() + 3.0) * grow;
-                let sea = game.sim.world.sea_level.to_f32();
-                let lowest = if t.locomotion == ta_sim::Locomotion::Air { sea } else { (pos.y - 2.0).max(sea) };
-                // ((120, 255, 140) in linear light.)
-                self.rings.push(ta_render::RingInstance::new([pos.x, pos.z], r, lowest, [0.19, 1.0, 0.26], 1.0, 1.6 * ppp, 3.0 * ppp));
+                self.rings.push(ground_ring(game, u, pos, grow, 1.0, 1.6 * ppp, 3.0 * ppp));
                 if picked < 1.0 {
                     ctx.request_repaint();
                 }
@@ -1756,7 +1813,17 @@ impl Hud {
         if let Some((lo, hi)) = game.drag_rect {
             let r = Rect::from_min_max(Pos2::new(lo.x / ppp, lo.y / ppp), Pos2::new(hi.x / ppp, hi.y / ppp));
             painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(120, 255, 120, 20));
+            // (Its line edged dark, to read on snow and sand.)
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_black_alpha(120)), egui::StrokeKind::Outside);
             painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgb(120, 255, 120)), egui::StrokeKind::Inside);
+            // What it would take as it stands wears its ring already, thinner and paler than the
+            // selected units' (whose own they keep); far out the strategic icons do (`strategic`).
+            if !strategic {
+                for u in game.boxed(camera, lo, hi).into_iter().filter(|id| !selection.contains(id)).filter_map(|id| game.sim.unit(id)) {
+                    let Some(pos) = game.scene.unit_position(u.id, alpha) else { continue };
+                    self.rings.push(ground_ring(game, u, pos, 1.0, 0.62, 1.1 * ppp, 2.4 * ppp));
+                }
+            }
         }
     }
 
@@ -1973,7 +2040,7 @@ impl Hud {
                     if chosen {
                         p.rect_stroke(rect.shrink(1.0), CornerRadius::same(2), Stroke::new(1.5, pal().accent_bright), egui::StrokeKind::Inside);
                     }
-                    let tip = tf("Group {g}: {n} units. Click to select it (Shift adds it), double-click to look at it; Ctrl+click makes it the selection", &[("g", g), ("n", &units.len())]);
+                    let tip = tf("{group}. Click to select it (Shift adds it), double-click to look at it; Ctrl+click sets it to the units selected now", &[("group", &crate::chat::group_words(*g, units.len()))]);
                     let resp = resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
                     if resp.clicked() {
                         let m = ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary);
@@ -2897,6 +2964,48 @@ fn transport(ui: &mut egui::Ui, kind: Transport, label: String) -> egui::Respons
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A replay's transport: back, play or pause, ahead.
+fn replay_transport(ui: &mut egui::Ui, game: &mut Game) {
+    use ta_ui::i18n::t;
+    if transport(ui, Transport::Back, t("-2 min").to_string()).on_hover_text(t("Back two minutes")).clicked() {
+        game.seek_replay(game.sim.tick.saturating_sub(30 * 120));
+    }
+    if transport(ui, Transport::Back, t("-30 s").to_string()).on_hover_text(t("Back half a minute")).clicked() {
+        game.seek_replay(game.sim.tick.saturating_sub(30 * 30));
+    }
+    let pause = game.keys.tip(n("Pause ({key})"), "pause");
+    if transport(ui, if game.paused { Transport::Play } else { Transport::Pause }, String::new()).on_hover_text(pause).clicked() {
+        game.paused = !game.paused;
+    }
+    if transport(ui, Transport::Ahead, t("+30 s").to_string()).on_hover_text(t("Ahead half a minute")).clicked() {
+        game.skip_replay(30 * 30);
+    }
+    if transport(ui, Transport::Ahead, t("+2 min").to_string()).on_hover_text(t("Ahead two minutes")).clicked() {
+        game.skip_replay(30 * 120);
+    }
+}
+
+/// A replay's speeds.
+fn replay_speeds(ui: &mut egui::Ui, game: &mut Game) {
+    let options: [(f32, &str); 5] = [(0.5, "½×"), (1.0, "1×"), (2.0, "2×"), (4.0, "4×"), (8.0, "8×")];
+    // Lit only at one of these speeds: at another (set with the keys) none is, so a
+    // click on any of them takes.
+    let mut speed = options.iter().map(|o| o.0).find(|s| (s - game.speed).abs() < 0.01).unwrap_or(game.speed);
+    // (Tight: the segments as wide as their lettering.)
+    let changed = ui.allocate_ui(EVec2::new(200.0, 30.0), |ui| ta_ui::widgets::segmented(ui, &mut speed, &options).changed()).inner;
+    if changed {
+        game.speed = speed;
+    }
+}
+
+/// The switch of the camera that goes where the fighting is.
+fn follow_switch(ui: &mut egui::Ui, game: &mut Game) {
+    use ta_ui::i18n::t;
+    ta_ui::widgets::check_box(ui, &mut game.action_camera);
+    ui.label(egui::RichText::new(t("Follow the action")).font(crate::theme::body(13.0)).color(pal().text))
+        .on_hover_text(t("The camera goes where the fighting is; scrolling takes back control"));
+}
+
 /// The replay's timeline, `width` wide: a recessed track filled in brass as far as the battle
 /// has played, a mark every minute (every five on a long battle), and a handle. A click or a
 /// drag returns the tick to go to (a drag when it is let go: going back replays from the start).
@@ -3228,6 +3337,25 @@ pub(crate) mod languages {
 mod tests {
     use super::*;
     use ta_sim::flows::UnitFlows;
+
+    /// A replay's controls stand in the middle of the foot while the forces and the card leave them that,
+    /// to the right of those where they reach into it, on three rows where two are too wide for the room
+    /// left, and nowhere at the foot where those do not fit either.
+    #[test]
+    fn a_replays_controls_stand_beside_the_deck() {
+        let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(1280.0, 720.0));
+        let forms = [930.0, 630.0];
+        assert_eq!(beside_wing(screen, None, &forms), (0, Some(640.0)), "nothing at the foot");
+        assert_eq!(beside_wing(screen, Some(160.0), &forms), (0, Some(640.0)), "the forces alone");
+        let (form, pushed) = beside_wing(screen, Some(300.0), &forms);
+        assert_eq!((form, pushed.map(|x| x - 465.0)), (0, Some(300.0 + deck::GAP)), "pushed to the right of wider ones");
+        let (form, pushed) = beside_wing(screen, Some(600.0), &forms);
+        assert_eq!((form, pushed.map(|x| x - 315.0)), (1, Some(600.0 + deck::GAP)), "on three rows beside a card");
+        assert_eq!(beside_wing(screen, Some(700.0), &forms), (0, None), "over the deck where neither fits beside it");
+        let small = Rect::from_min_size(Pos2::ZERO, EVec2::new(900.0, 560.0));
+        assert_eq!(beside_wing(small, Some(500.0), &forms), (1, None), "and on three rows where the screen is no wider");
+        assert_eq!(beside_wing(small, None, &forms), (1, Some(450.0)));
+    }
 
     /// A silo's line says how far its next missile is; at the most it holds, that it is full
     /// (it builds no more: "next 0%" and an empty bar read as one just begun).

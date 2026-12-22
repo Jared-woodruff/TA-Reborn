@@ -69,7 +69,7 @@ pub(super) enum OpenPanel {
 impl OpenPanel {
     const ALL: [OpenPanel; 4] = [OpenPanel::Jukebox, OpenPanel::UnitInfo, OpenPanel::Cheats, OpenPanel::Share];
 
-    /// The area it is drawn in (`jukebox.rs`, `hud/info.rs`, `hud/cheats.rs`, `hud.rs`).
+    /// The area it is drawn in (`jukebox.rs`, `hud/info.rs`, `hud/cheats.rs`, `hud/allies.rs`).
     fn area(self) -> &'static str {
         match self {
             OpenPanel::Jukebox => "jukebox",
@@ -192,7 +192,7 @@ mod tests {
         frame(&[Jukebox], true);
         assert_eq!(top_panel(&ctx, all), Some(Jukebox));
         // The names are those the panels are drawn under.
-        for (panel, source) in [(Jukebox, include_str!("../jukebox.rs")), (UnitInfo, include_str!("../hud/info.rs")), (Cheats, include_str!("../hud/cheats.rs")), (Share, include_str!("../hud.rs"))] {
+        for (panel, source) in [(Jukebox, include_str!("../jukebox.rs")), (UnitInfo, include_str!("../hud/info.rs")), (Cheats, include_str!("../hud/cheats.rs")), (Share, include_str!("../hud/allies.rs"))] {
             assert!(source.contains(&format!("Area::new(egui::Id::new(\"{}\"))", panel.area())), "{panel:?} is drawn under another name");
         }
     }

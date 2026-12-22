@@ -3,6 +3,52 @@
 ## Unreleased
 
 ### Added
+- The sand table. On the skirmish page, in SCENARIOS, on the CAMPAIGN page, in the multiplayer
+  lobby, in a mission's briefing and in Conquest the map is a lit relief on a command table rather
+  than a flat picture: its hills and cliffs raised, sea and lava at their level, the sides cut like
+  a slab of ground. It sways slowly (still with reduced motion). Drag bare ground to turn and tilt
+  it, double-click to set it straight. The starts stand on it on pins, clicked and dragged as
+  before. Where the graphics card cannot draw it, the flat picture stays.
+- The title menu's first entry is the way back into the war: a card with the map's ground for the
+  newest saved game, else the campaign's next mission, Conquest's next battle, a rematch of the last
+  skirmish, or the tutorial's next lesson. One click starts it.
+- MULTIPLAYER leads with the games on your network: each with its map's picture, its players, your
+  ping and whether it has a password, a radar sweeping while it searches. Hosting and joining by
+  address are a card each, and your address on the network stands there to copy for friends, with
+  what to look for over the internet.
+- The multiplayer lobby, laid out anew for windows of every size. At the left the battlefield,
+  everyone's picture pinned on their start and allies' starts joined; at the right a plate for each
+  player with their picture (a computer player's is its Commander in its colour) and a lamp that
+  turns green once they are ready, two teams facing each other across a VS. The host picks the map
+  in a dialog of its own (the others are told once it is chosen), sets who sits in a seat and how a
+  computer player plays on one card, and deals the teams at a click: FREE FOR ALL, TWO TEAMS or
+  PEOPLE VS COMPUTERS. The chat and START BATTLE or READY are always in sight. Whoever takes an open
+  seat is on that seat's team.
+- SCENARIOS show each battle's map in the list and a medal for every difficulty won.
+- BATTLE STATISTICS begins with four instruments (army value, metal and energy income, units: the
+  figure now, how it changed in the last minute, its line). A click puts one on the graph, which
+  marks what happened and when. The result's GRAPHS mark the key moments the same way.
+- The command deck answers you: an order's button lights for a moment as the order goes out, by a
+  click, a key or a click on the battlefield; a standing order that changes says what it is set to
+  (HOLD FIRE); a build picture fills as its unit is made and a light crosses it when it is done;
+  stores, incomes and the selection's figures count to their new values instead of jumping (not with
+  REDUCED MOTION).
+- The ring round what a tower being placed can hit says so (WEAPON 300).
+- A standing order shows its setting at a glance: HOLD FIRE is a round struck through, RETURN FIRE
+  one going out and one coming in, FIRE AT WILL three abreast, and a selection of different settings
+  lights each it has. An army's stand in rows with their words (FIRE AT WILL, HOLD POSITION,
+  FORMATION), and a click on any setting sets it at once.
+- A selection box marks what it would take while it is dragged, the strategic icons too, and can be
+  dragged down between the deck's plates to the foot of the window.
+- MAP OF THE DAY: a button under the launcher's PLAY that opens QUICK BATTLE on that map, another
+  each day.
+- Battles between computer players are told by their personas: the cast's scoreboard, the companion
+  screen, the statistics, the event history and a film's title card say "Marshal Hale" against
+  "Overseer Kaan", with what each is ("Reborn AI (Hard)") beside or under the name. The names come
+  from the battle itself, so everyone who opens a replay reads the same ones. A battle with a person
+  in it names its computer players as before.
+- LOADING SAVED GAME has a CANCEL, and a replay's FAST-FORWARDING a WATCH FROM HERE, for a long
+  battle that takes a while to play again; Escape, or a gamepad's B or Start, does the same.
 - SHADOW DEPTH in the graphics options, in the classic view and the modern camera alike: 0 keeps
   the shadows as they were; more makes them darker, the sky's light kept out of them, and (modern
   camera, where they are soft) their edges sharper. On units, buildings, trees, the ground, wrecks
@@ -24,9 +70,9 @@
   the largest maps: in an eight-player battle on Supreme Commander's The Great Void, imported, its
   heaviest turns take under a fifth of its allowances. Its source is the example of a whole computer player for
   modders: `sdk/ta42`, built with `ta-tools ai build sdk/ta42 --mod assets/mods/ta42`.
-- A FORMATION / FREE MOVEMENT switch in the stance column (under modern movement): units set to
+- A FORMATION / FREE MOVEMENT switch among the standing orders (under modern movement): units set to
   free movement still go to their place in a group's shape, but at their own speed, not held to
-  the group's pace. A selection of both shows as mixed, both its lamps lit.
+  the group's pace. A selection of both shows as mixed, both settings lit.
 - The up and down arrow keys move through the lists of the menus: the skirmish maps, the
   campaign's missions, the scenarios and the multiplayer lobby's maps (for the host).
 - Computer players from mods. A mod can bring computer players of its own, and the skirmish page
@@ -96,6 +142,72 @@
   building the game again.
 
 ### Changed
+- The command deck is slimmer and laid out anew: the forces' plate only as tall as its rows, the
+  selected unit's picture as tall as the deck, a picture for each kind of a mixed selection, the
+  orders in one grid, each always in the same place, the standing orders under them, and larger
+  build pictures with their tabs on the plate's top edge. A tower's or a building's orders take a
+  lower plate.
+- The top bar holds still as its figures change: the store's size and its warnings stand in its
+  gauge, idle builders and factories are counted beside their glyphs, and MAP, MENU and SHARE are
+  buttons. A full store says how much it holds beside FULL, and a rate that only trembles stands
+  still.
+- The radial menu's words are whole in every language, its arrowheads at the rim, and over a mixed
+  selection it says how many units take the order (37 units). It keeps under the top bar.
+- A replay's and a spectator's controls stand at the foot of the screen, beside a selected unit's
+  card, no longer over the middle of the battlefield. The cast's kill feed has plates as wide as
+  their words, and a cross for a loss nobody made.
+- The companion screen: a mixed selection has a picture of every kind, with COMBAT, BUILDERS,
+  DAMAGED and IDLE under them; the events stand under a wide map; a list says beside its heading how
+  many more it holds, off its rows; the groups of units always show whole.
+- PAUSED shows your forces on the battlefield, the battle in a line of figures, RESUME large, and
+  its other entries in three groups with icons and keys. It, STATISTICS and CONTROLS use the whole
+  screen's size.
+- CONTROLS has its sections side by side and its keys drawn as keycaps, with nothing shrunk at
+  1280x720. The F1 page is as tall as what it says, in two columns where one would not fit, and
+  keeps off the minimap.
+- The commander's page is a dossier: the commander's file at the left, the tabs beside it, the
+  achievements' filters in fewer rows (in the launcher too).
+- The jukebox is a turntable, its arm crossing the record as the track plays, clear of the
+  commander's card, the track's name never cut.
+- The menus and a battle's result are larger in windows more than 1080 points tall, laid out as at
+  1080p: a third larger at 1440p, twice at 4K (Windows at 100%). They were small in the middle of
+  such screens. An INTERFACE SCALE larger than that still counts.
+- The menus with the keyboard or a gamepad alone: every control can be reached and is ringed when it
+  has the focus, a page opened with a gamepad starts on its main button (BEGIN MISSION on a
+  briefing), and closing a dialog or a list goes back to what opened it. The left stick works as the
+  d-pad does, and holding either goes on. Up and down find what is further to the side, and scroll a
+  long text. In the jukebox left and right go through the track, up and down set the volume.
+- Saved games and replays show their battlefield in the list, and the campaign's briefing marks the
+  places its orders speak of on a larger map.
+- Range rings and the SIGHT overlay are lighter: a clean line with its colour gathered inside it,
+  and the land in view. With SIGHT on, the edges of radar and sonar cover are outlined.
+- SHARE: pick the ally once, then what to give. The allies' cards keep above the deck, those under
+  attack first. CHEATS has two tabs, the battle's rules and its units, and stands whole on a small
+  screen.
+- The units page shows more units in small windows; the scenarios and the campaign fill their page;
+  a lesson's length stands on its title's line; the title menu's shade ends without an edge.
+- Photo mode with its panel hidden: the line telling how to get it back fades after three seconds
+  and returns when the mouse moves.
+- LEAVE THE BATTLE? and QUIT THE GAME? say that the replay so far is kept, and no longer that a
+  battle not saved is lost: it cannot be gone on with later.
+- WATCH HIGHLIGHTS loads behind the loading screen, as every battle does. Where the graphics card
+  has no room for it, the game goes back to the menu and says why; it closed.
+- The launcher's Play page. Your last photo, the last battle's map or the map of the day fills the
+  banner across its whole width, softened and toned down only behind the words, and drifts very
+  slowly while the launcher is in use (not with REDUCED MOTION). After an update, UPDATED TO is a
+  slim strip under the banner with the news in two lines, so that every way into the game is on the
+  first screen. The mods that are on are a short line ("4 mods on: Ship Hulls, Naval Additions and 2
+  more") with the whole order in its tooltip: pressing it opens the load order, and pressing the
+  settings line opens the settings.
+- The mod check: a weapon that is missing is an error only where it leaves a unit that fights, or a
+  commander, with none; a unit with another weapon, or one that builds, plays without it (a
+  warning). TA: Escalation and Total Mayhem no longer show as broken. A small texture kept whole to
+  its last mip level (a far model's paint) is no longer noted.
+- ROLL BACK puts the version it replaces in the Recycle Bin instead of deleting it, and the
+  questions before ROLL BACK, REPLACE and REMOVE say what becomes of each version.
+- For modders: `ta-tools verify` and `overlaps` name an archive that does not open and go on with
+  the rest; `verify`, `overlaps` and `validate` exit with 1 when something did not read (`validate`:
+  a file that a `--mod` brings). `validate` takes a quarter of the memory.
 - The battlefield's edge with the modern camera. The ground and the sea carry on a little way past
   the edge of the map, darkening as they go, and dissolve into the dark clouds round it, where they
   ended in a cut black cliff. The edge itself still shows, and nothing further out is drawn.
@@ -132,7 +244,7 @@
 - `ta-tools ai build` keeps no path of the computer it ran on in the module it builds: a panic's
   place names the crate's own files, and a module comes out the same wherever it is built.
 - The skirmish page, laid out anew to set a battle up at a glance.
-  - **Starts:** the battlefield is a large picture of the map with every player's start marked in
+  - **Starts:** the battlefield is large, on the sand table, with every player's start marked in
     their colour. Click a start to begin there, or drag any player's start onto another to move
     them there (swapping with whoever starts there); the starts chosen are kept with the
     skirmish. Right-click one to let the game deal it again. Allies' starts are joined by a line.
@@ -252,6 +364,93 @@
   way that fade as a blast's do. Over water, or flying above the ground, it burns nothing.
 
 ### Fixed
+- The battle no longer stands still for a moment every thirty seconds. Saving the career took longer
+  with every battle in it (about 70 ms after 120, 180 ms after 400), between two frames, in
+  multiplayer too; it is written on a thread of its own now.
+- INTERFACE SCALE can be set with the mouse: a nudge sent it to 190%, the page jumping about under
+  the pointer. The new scale is taken as the slider is let go, in the game and in the launcher. A
+  window's width and height are taken once typed whole: the first digit shrank the window to 640.
+  "150" typed as a percentage is 150%.
+- Settings changed in Options are kept when the game is closed, or photo mode opened, with Options
+  still up. RESTORE DEFAULTS resets DRIVING, LOOK SENSITIVITY, INVERT LOOK and MENU THEME too.
+- Escape, or a gamepad's B or Start, closes the jukebox, a unit's page (F1), CHEATS and SHARE in a
+  battle, and the jukebox over the menus. The arrow keys no longer change the map behind an open
+  dialog.
+- Enter, or a gamepad's A, on BACK, REPLAY, SKIP or MANAGE VETERANS of a briefing, or on the X of a
+  page, does what the button says; it started the battle, or saved the wallpaper.
+- F10 and the window's X open the battle's menu from photo mode, the options, the event history and
+  the statistics, and go to the end of the highlights; nothing was seen to happen, and the menu came
+  up later. LEAVE THE BATTLE? closed with Escape no longer comes back by itself, and no page comes
+  up after a saved game has loaded for a key struck while it did.
+- Conquest: a victory with more than 36 ranked units still standing is recorded; the planet stayed
+  the enemy's. Win that battle again (from its save, or fought anew) and it counts. A battle taken
+  up from a save older than its conquest says before it is played, and on its result, that it
+  changes nothing there. GALAXY CONQUERED asks before NEW CONQUEST clears the finished campaign, and
+  Escape and a gamepad's B leave the Conquest pages.
+- A saved game loaded has its event history, and the companion screen its events; so has a replay
+  for the part skipped over. A game just loaded no longer says that it has not been saved, and its
+  enemies do not greet you twice.
+- A battle started from the launcher shows its career record on the result page.
+- The menu's second try at its own world can no longer replace a battle, the editor or a lobby on a
+  card short of memory.
+- Multiplayer: a host who closes the game while the battle loads, or whose battle fails to load,
+  tells the others that they have left. START BATTLE works at the first click after typing the
+  battle's name.
+- Replays start at 1x whatever GAME SPEED is set to.
+- A film's title card has room for everyone who fought: the names of six players or more ran off
+  both sides. The scoreboard comes as the card goes. A replay's picture keeps its shape when the
+  window is resized while a film is made.
+- First-person view: a line on the glass goes after its time, and KILLS counts the unit's whole
+  life.
+- The map editor: a copy of a misty slate map, or of Red Planet, keeps ground nothing can cross
+  impassable; Ctrl+Z, Y, S, N, O and H, G are the letters of your keyboard's layout; OPEN A MAP
+  lists maps saved since; the features' groups show what the map's world has, snow pines and rocks
+  and the asteroid maps' moon rock among them.
+- Turkish capitals keep their dots. EXPORT CLIP writes its folder as the system does.
+- For staged scenes (`--demo stage`): a build paced by the scene no longer finishes everything else
+  of its player's, and `seconds` longer than a factory's own time keeps it at work.
+- SKIRMISH no longer starts a battle without you in it after a smaller map was chosen.
+- A page wider than usual (German, Russian) keeps its way out in the corner, and a lesson's PLAY
+  AGAIN fits its button in German. Conquest's REPORT button sits level in its row and the legend no
+  longer wraps.
+- IDLE BUILDERS ran under MAP and MENU in the top bar (in Russian at 1280x720 MENU was gone). A
+  screen reader names the idle builders' and factories' buttons, the settings' sliders, CHEATS'
+  switches, an ally's card and a mod's check in the load order; the last two lost the keyboard's
+  focus as soon as they had it.
+- Right-clicking a unit in a factory's QUEUE took out another of its kind.
+- The radial menu opened up to 300 points from the pointer. It opens round it wherever the screen
+  has room, over the deck too, and stays round it where the system will not move the pointer
+  (Wayland).
+- With five or more allies SHARE ran off the screen and their cards went behind the deck. An ally's
+  side shows whole, or on the pointer.
+- Units reclaimed, given up or upgraded in place no longer show as kills in the cast's feed. The
+  scoreboard's pictures keep off its figures in the longer languages.
+- A control group of one unit says "1 unit".
+- The unit picture's frame was cut at the top, and ENERGY's figures went on to the next line at
+  1280x720.
+- A stray `.DS_Store`, `Thumbs.db` or `desktop.ini` in a mod's folder (Finder and Explorer leave
+  them in folders they show) no longer keeps its player out of battles with others who have the same
+  mod, nor their saved games from opening as they were.
+- Exporting a film no longer fills the memory where the encoder is slower than the game draws
+  (Windows' own encoder, a weak card, 4K): the game waits for it.
+- A damaged M4A music file in a mod no longer keeps a processor core busy until the game or the
+  launcher is closed, nor keeps the jukebox from showing the other tracks' lengths and titles. NEXT
+  pressed again while two tracks cross-fade no longer cuts the first off with a click. The music
+  reader's notes about junk in damaged MP3s no longer fill the logs.
+- The launcher no longer reads every mod whole again at each start after short visits, and shows
+  VALIDATING MODS only while a mod is really being checked.
+- OPTIMISE FOR THIS PC shows the level it recommends, not Custom; a graphics level keeps its name
+  with less antialiasing, as with a lower RENDER SCALE.
+- The Profile page keeps the service record on show while it is read again.
+- The Supreme Commander wizard counts the maps still to be made as some of the game's, not as all it
+  has.
+- The first start: a Mac's language is found when the launcher is opened from Finder or the Dock,
+  Linux and Mac players are no longer told their menus are "as Windows is", and the processor's
+  threads are named in the player's language.
+- A mod whose update was cut off half way is in the launcher's list again at the next start, and the
+  version kept to roll back to is no longer deleted while the mod's `mod.toml` does not read. A
+  failed update no longer marks a working mod INSTALL FAILED with a red lamp: it says UPDATE FAILED,
+  the lamp stays, and the reason can be put away.
 - Three in five of the ice chunks on the ice worlds were drawn as the winter maps' glowing ice
   stars, ice trees and lanterns, all year round.
 - Ice chunks, pillars, spires and clusters of rock stood in a square dark stain far wider than
@@ -293,9 +492,8 @@
 - Dragging on the minimap past a unit near the map's edge no longer slides the battle out from
   under the health bars and the duty cards floating over the units (they snapped back when the
   button was let go), nor takes the classic view past the map's edge while the button is held.
-- A selection whose units have different fire or move orders shows them as mixed in the stance
-  column (a neutral icon, MIXED FIRE or MIXED MOVE, and a lamp lit for each order among them), as
-  TA's panel does; it showed only the first unit's.
+- A selection whose units have different fire or move orders shows them as mixed (MIXED FIRE or
+  MIXED MOVE, each order among them lit), as TA's panel does; it showed only the first unit's.
 - On lava worlds, units no longer walk, hover or sail into the lava, and nothing can be built in
   it. As in TA, the lava is impassable however shallow: kbots waded into it as into water, and
   hovercraft crossed it.

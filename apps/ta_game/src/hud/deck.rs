@@ -28,6 +28,7 @@ use ta_vfs::Vfs;
 
 use super::domain::{self, Domain};
 use super::enhance::EnhanceClick;
+use super::order_block::{Orders, short};
 use super::{Hud, card, count, duration, pic_button, pic_button_on, pic_frame, unit_facts};
 use crate::game::{Game, SelectionFilter};
 use crate::hud_classic_art::SharedPlace;
@@ -53,12 +54,12 @@ const ORDER_SHARE: f32 = 0.0315;
 pub(crate) const ORDER_LEAST: f32 = 36.0;
 const ORDER_MOST: f32 = 44.0;
 const ORDER_CROWDED: f32 = 30.0;
-/// The forces' plate's width: as it wants to be, on a narrow screen, and where even that leaves the
-/// selection's card too little, its groups' names on the pointer alone; and a group's row at the
-/// most and the least.
+/// The forces' plate's width: as it wants to be, on a narrow screen (but for a language whose names are
+/// too long for that), and where even that leaves the selection's card too little, its groups' names
+/// on the pointer alone; and a group's row at the most and the least.
 const FORCES: [f32; 3] = [184.0, 152.0, 82.0];
 const FORCES_NARROW: f32 = 1200.0;
-const FORCE_ROW: (f32, f32) = (30.0, 22.0);
+pub(super) const FORCE_ROW: (f32, f32) = (30.0, 20.0);
 /// Rows narrower than this have a group's picture and figures alone.
 const BARE_ROW: f32 = 100.0;
 /// Ticks the groups of the forces' plate are kept (their counts, health and idle marks).
@@ -529,17 +530,17 @@ impl Hud {
         let ctx = root.ctx().clone();
         let selection = self.selection_now(&ctx, game);
         let commanding = selection.many > 0 && !game.spectator;
-        let offered = if commanding { crate::orders::available(game) } else { Vec::new() };
         let mut menu = if commanding && selection.kinds.len() == 1 { self.build_menu(vfs, game) } else { None };
+        let orders = commanding.then(|| Orders::of(game, menu.is_some()));
         // The forces (in the cast, the scoreboard has those).
         let forces_key = (game.hud_player(), game.sim.tick / FORCES_EVERY, game.shown_version);
         let forces = if game.cast { None } else { Some(self.forces_now(game, forces_key)) };
-        let shown = Shown { kinds: selection.kinds.len(), orders: commanding.then(|| crate::orders::places(&offered).0), build: menu.as_ref().map(|m| m.fullest) };
+        let shown = Shown { kinds: selection.kinds.len(), orders: orders.as_ref().map(|o| o.columns), short: orders.as_ref().is_some_and(Orders::short), build: menu.as_ref().map(|m| m.fullest), long_names: self.long_names };
         let layout = deck_layout(ctx.content_rect(), forces.as_ref().map(Vec::len), shown);
         self.minimap_plate(&ctx, game, camera, minimap);
         // (The right wing first and the forces last: a click on a kind of unit or on a group changes
         // the selection, which the rest of this frame still shows as it was.)
-        if let Some(command) = layout.command {
+        if let (Some(command), Some(orders)) = (layout.command, &orders) {
             let tabs = match (&mut menu, layout.tabs) {
                 (Some(menu), Some(row)) => self.build_tabs(&ctx, game, menu, row),
                 _ => Vec::new(),
@@ -553,7 +554,7 @@ impl Hud {
                 if let (Some(menu), Some(tray)) = (&menu, layout.build) {
                     hud.build_pictures(ui, tray, &ctx, vfs, game, menu);
                 }
-                hud.order_block(ui, layout.orders, game, &offered);
+                hud.order_block(ui, layout.orders, game, orders);
             });
         }
         if let Some(card) = layout.card {
@@ -561,6 +562,7 @@ impl Hud {
         }
         self.forces_height = layout.forces.map_or(0.0, |plate| plate.height());
         self.command_left = layout.command.map(|plate| plate.left());
+        self.wing_right = layout.card.or(layout.forces).map(|plate| plate.right());
         if let (Some(plate), Some(forces)) = (layout.forces, forces.as_deref()) {
             self.plate(&ctx, "deck_forces", plate, true, FRAME, |hud, ui| hud.forces_plate(ui, &ctx, vfs, game, forces));
         }
@@ -657,6 +659,46 @@ pub(super) fn force_list(game: &Game) -> Vec<Force> {
     forces
 }
 
+/// The trays of `count` groups in `columns`, the first `head` of them across all of those, their
+/// rows as tall as `room` lets them be ([`Hud::force_grid`]): the room they take together, and each
+/// tray in it with how many rows it holds, the groups in order.
+pub(super) fn force_trays(room: EVec2, count: usize, head: usize, columns: usize, least: f32) -> (EVec2, Vec<(Rect, usize)>) {
+    const BETWEEN: f32 = 6.0;
+    let rest = count - head;
+    let per_column = rest.div_ceil(columns);
+    // (The head's tray and the gap under it, beside the rows'.)
+    let over = if head > 0 && rest > 0 { 2.0 * TRAY - 1.0 + BETWEEN } else { 0.0 };
+    let rows = (head + per_column).max(1) as f32;
+    let tall = ((room.y - over - 2.0 * TRAY + 1.0) / rows - 1.0).floor().clamp(least, 42.0);
+    let height = |rows: usize| 2.0 * TRAY + rows as f32 * (tall + 1.0) - 1.0;
+    let width = ((room.x - BETWEEN * (columns - 1) as f32) / columns as f32).floor();
+    let mut trays = Vec::new();
+    let mut top = 0.0;
+    if head > 0 {
+        trays.push((Rect::from_min_size(Pos2::ZERO, EVec2::new(room.x, height(head))), head));
+        top = height(head) + if rest > 0 { BETWEEN } else { 0.0 };
+    }
+    for (c, rows) in (0..rest).step_by(per_column.max(1)).map(|from| per_column.min(rest - from)).enumerate() {
+        trays.push((Rect::from_min_size(Pos2::new(c as f32 * (width + BETWEEN), top), EVec2::new(width, height(rows))), rows));
+    }
+    let foot = trays.iter().map(|(tray, _)| tray.bottom()).fold(0.0, f32::max);
+    (EVec2::new(room.x, foot), trays)
+}
+
+/// How large a group's picture is in a row so `tall`.
+fn force_side(tall: f32) -> f32 {
+    (tall - 4.0).min(34.0)
+}
+
+/// Whether a row `size` large of a group with idle units has room for the word of its idle mark ("2
+/// idle") beside the group's name whole ([`Hud::force_row`]).
+fn room_for_idle(painter: &egui::Painter, size: EVec2, f: &Force) -> bool {
+    let wide = |text: String, font: egui::FontId| painter.layout_no_wrap(text, font, Color32::WHITE).size().x;
+    let name = 5.0 + force_side(size.y) + 7.0 + wide(t(f.group.label()).to_string(), strong(11.0));
+    let mark = wide(tf("{n} idle", &[("n", &f.idle)]), strong(10.5)) + 27.0;
+    name + mark + wide(f.ids.len().to_string(), display(16.0)) + 6.0 <= size.x
+}
+
 /// How many units of each group the selection holds (a pass over the selection alone, so that
 /// the groups can be kept for a few ticks and the lit one still follow the selection).
 fn mark_selected(forces: &mut [Force], game: &Game) {
@@ -697,29 +739,36 @@ impl Hud {
             ui.painter().text(room.center(), Align2::CENTER_CENTER, t("No units left."), body(12.0), pal().steel_dim);
             return;
         }
-        if let Some((i, click)) = self.force_column(ui, room, ctx, vfs, game, forces) {
+        self.name_cut = false;
+        let clicked = self.force_column(ui, room, ctx, vfs, game, forces);
+        // (A name cut short in a narrow screen's plate: it is as wide as any for the rest of the battle,
+        // where the card leaves it that.)
+        if self.name_cut && !self.long_names {
+            self.long_names = true;
+            ctx.request_discard("the forces' plate takes the width its names need");
+        }
+        if let Some((i, click)) = clicked {
             act_on_force(game, &forces[i], click);
         }
     }
 
     /// The groups in `columns` of rows between `least` and 42 points tall, as the room lets them
-    /// be; a click on one acts on it. (The companion screen's: the deck has them in one column.)
+    /// be; a click on one acts on it. In two columns the Commander has a row across both: the name
+    /// is long beside the health, and it is the one to find first. (The companion screen's: the deck
+    /// has them in one column.)
     #[allow(clippy::too_many_arguments)]
     pub(super) fn force_grid(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, forces: &[Force], columns: usize, least: f32) {
-        const BETWEEN: f32 = 6.0;
         let columns = columns.clamp(1, forces.len().max(1));
-        let width = ((ui.available_width() - BETWEEN * (columns - 1) as f32) / columns as f32).floor();
-        // (Taller with a few, into the room there is.)
-        let per_column = forces.len().div_ceil(columns);
-        let tall = ((ui.available_height() - 2.0 * TRAY + 1.0) / per_column as f32 - 1.0).floor().clamp(least, 42.0);
-        let height = |rows: usize| 2.0 * TRAY + rows as f32 * (tall + 1.0) - 1.0;
-        let (room, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), height(per_column)), egui::Sense::hover());
+        let head = usize::from(columns > 1 && forces.first().is_some_and(|f| f.group == Group::Commander));
         let mut clicked = None;
-        for (c, chunk) in forces.chunks(per_column).enumerate() {
-            let column = Rect::from_min_size(room.min + EVec2::new(c as f32 * (width + BETWEEN), 0.0), EVec2::new(width, height(chunk.len())));
-            if let Some((i, click)) = self.force_column(ui, column, ctx, vfs, game, chunk) {
-                clicked = Some((c * per_column + i, click));
+        let (room, trays) = force_trays(ui.available_size(), forces.len(), head, columns, least);
+        let (room, _) = ui.allocate_exact_size(room, egui::Sense::hover());
+        let mut first = 0;
+        for (tray, rows) in trays {
+            if let Some((i, click)) = self.force_column(ui, tray.translate(room.min.to_vec2()), ctx, vfs, game, &forces[first..first + rows]) {
+                clicked = Some((first + i, click));
             }
+            first += rows;
         }
         if let Some((i, click)) = clicked {
             act_on_force(game, &forces[i], click);
@@ -733,6 +782,8 @@ impl Hud {
         let inside = room.shrink(TRAY);
         // (On whole points, however the room divides.)
         let step = (inside.height() + 1.0) / forces.len() as f32;
+        // (Their idle marks have their word, in every row or in none.)
+        let said = forces.iter().filter(|f| f.idle > 0).all(|f| room_for_idle(ui.painter(), EVec2::new(inside.width(), step - 1.0), f));
         let mut clicked = None;
         for (i, f) in forces.iter().enumerate() {
             let (from, to) = ((step * i as f32).round(), (step * (i + 1) as f32).round() - 1.0);
@@ -740,7 +791,7 @@ impl Hud {
             if i > 0 {
                 ui.painter().hline(row.x_range().shrink(2.0), row.top() - 0.5, Stroke::new(1.0, Color32::from_white_alpha(15)));
             }
-            if let Some(click) = self.force_row(ui, row, ctx, vfs, game, f) {
+            if let Some(click) = self.force_row(ui, row, ctx, vfs, game, f, said) {
                 clicked = Some((i, click));
             }
         }
@@ -790,10 +841,12 @@ impl Hud {
     }
 
     /// A group's row in the forces' tray, over `rect`: its commonest unit's picture, its name and
-    /// its size (the Commander's: its health), how many are idle (a click on that picks the next of
-    /// them), and once any of it is worn its health along the foot. A narrow row has the picture
-    /// and the figures alone, its name on the pointer.
-    fn force_row(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, f: &Force) -> Option<ForceClick> {
+    /// its size (the Commander's: its health), how many are idle (in words where `said`, else by a lamp
+    /// and their number; a click on that picks the next of them), and once any of it is worn its
+    /// health along the foot. A narrow row has the picture and the figures alone, its name on the
+    /// pointer.
+    #[allow(clippy::too_many_arguments)]
+    fn force_row(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, f: &Force, said: bool) -> Option<ForceClick> {
         let active = !game.spectator;
         let resp = ui.interact(rect, ui.id().with(("force", f.group as u8)), if active { egui::Sense::click() } else { egui::Sense::hover() });
         if !ui.is_rect_visible(rect) {
@@ -812,7 +865,7 @@ impl Hud {
         if f.selected > 0 {
             ui.painter().rect_filled(Rect::from_min_size(rect.min, EVec2::new(2.5, rect.height())), 0.0, if all { pal().accent_bright } else { pal().accent_dim });
         }
-        let side = (rect.height() - 4.0).min(34.0);
+        let side = force_side(rect.height());
         let pic = Rect::from_center_size(Pos2::new(rect.left() + 5.0 + side / 2.0, rect.center().y), EVec2::splat(side));
         match f.picture().and_then(|ty| self.unit_pic(ctx, vfs, game, ty, pic.width())) {
             Some(p) => p.paint(ui.painter(), pic, Color32::WHITE),
@@ -843,10 +896,8 @@ impl Hud {
         let idle_words = tf("{n} idle", &[("n", &f.idle)]);
         let mut idle = None;
         if f.idle > 0 {
-            // (The mark's word goes where the name would not fit beside it: its lamp and number; a
-            // narrow row's number too.)
-            let galley = painter.layout_no_wrap(idle_words.clone(), strong(10.5), pal().accent_bright);
-            let galley = if size.left() - 27.0 - galley.size().x - x >= name_width { galley } else { painter.layout_no_wrap(f.idle.to_string(), strong(10.5), pal().accent_bright) };
+            // (A narrow row's is its lamp alone.)
+            let galley = painter.layout_no_wrap(if said { idle_words.clone() } else { f.idle.to_string() }, strong(10.5), pal().accent_bright);
             let wide = if bare { 0.0 } else { galley.size().x };
             let text = Align2::RIGHT_CENTER.anchor_size(Pos2::new(size.left() - if bare { 1.0 } else { 9.0 }, mid), EVec2::new(wide, galley.size().y));
             let lamp = Pos2::new(text.left() - if bare { 3.5 } else { 6.0 }, text.center().y);
@@ -865,6 +916,7 @@ impl Hud {
             // then cut short with an ellipsis.
             let room = (idle.map_or(size.left(), |a| a.left()) - 6.0 - x).max(1.0);
             let points = if name_width <= room { 11.0 } else { (11.0 * room / name_width).max(9.0) };
+            self.name_cut |= name_width * points / 11.0 > room + 0.5;
             let mut job = egui::text::LayoutJob::simple(name.clone(), strong(points), name_color, room);
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;
@@ -1406,16 +1458,31 @@ pub(super) fn filling(ui: &egui::Ui, rect: Rect, id: egui::Id, of: u64, done: f3
     painter.hline(inside.x_range(), level.max(inside.top() + 0.75), Stroke::new(1.5, glow));
 }
 
-/// The light over a picture whose unit has just been finished, `shine` bright: a wash of white in a
-/// green rim (the rim alone with reduced flashes).
+/// The light over a picture whose unit has just been finished, `shine` of it still to go: a bar of light
+/// that crosses it, as over polished steel, in a green rim that fades (the rim alone with reduced
+/// motion or flashes).
 fn glint(ui: &egui::Ui, rect: Rect, shine: f32) {
     if shine <= 0.0 {
         return;
     }
-    if !ta_ui::motion::reduced_flashes(ui.ctx()) {
-        ui.painter().rect_filled(rect.shrink(1.0), 0.0, Color32::from_white_alpha((120.0 * shine * shine) as u8));
+    let inside = rect.shrink(1.0);
+    if !ta_ui::motion::reduced(ui.ctx()) && !ta_ui::motion::reduced_flashes(ui.ctx()) {
+        // (Across at an even pace in two thirds of the time, leaning.)
+        let across = ((1.0 - shine) * 1.5).min(1.0);
+        let (half, lean) = (inside.width() * 0.34, inside.height() * 0.3);
+        let x = egui::lerp(inside.left() - half - lean..=inside.right() + half + lean, across);
+        let mut light = egui::Mesh::default();
+        for (from, alpha) in [(-half, 0), (0.0, 150), (half, 0)] {
+            light.colored_vertex(Pos2::new(x + from + lean, inside.top()), Color32::from_white_alpha(alpha));
+            light.colored_vertex(Pos2::new(x + from - lean, inside.bottom()), Color32::from_white_alpha(alpha));
+        }
+        for k in [0, 2] {
+            light.add_triangle(k, k + 1, k + 2);
+            light.add_triangle(k + 1, k + 2, k + 3);
+        }
+        ui.painter().with_clip_rect(inside.intersect(ui.clip_rect())).add(egui::Shape::mesh(light));
     }
-    ui.painter().rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().good.gamma_multiply(shine)), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(inside, CornerRadius::same(1), Stroke::new(2.0, pal().good.gamma_multiply(shine)), egui::StrokeKind::Inside);
     ui.ctx().request_repaint();
 }
 
@@ -1430,10 +1497,14 @@ pub(super) fn socket(painter: &egui::Painter, rect: Rect) {
 pub(super) struct Shown {
     /// How many kinds of unit are selected (0: nothing is).
     pub kinds: usize,
-    /// How many columns its orders stand in (none: it takes none, a spectator's).
+    /// How many columns its orders stand in (none: it takes none, a spectator's), and whether on two
+    /// lines, not three (`order_block::Orders`).
     pub orders: Option<usize>,
+    pub short: bool,
     /// How many pictures the fullest tab of its build menu holds (none: it builds nothing).
     pub build: Option<usize>,
+    /// The groups' names are too long for a narrow screen's forces' plate ([`Hud::forces_plate`]).
+    pub long_names: bool,
 }
 
 /// Where the deck's plates stand this frame: the forces' and the selection's card from the left, the
@@ -1451,8 +1522,8 @@ pub(super) struct DeckLayout {
 
 /// The deck on `screen`, its plates along the foot in two wings: at the left the plate of `forces`
 /// groups (none: no plate), as tall as its rows, and beside it, while something is selected, its
-/// card; at the right the command plate, its orders always at the same place, before them the
-/// build menu as wide as its pictures.
+/// card; at the right the command plate, its orders always at its right end (on two lines, lower by
+/// the third), before them the build menu as wide as its pictures.
 ///
 /// Where the room is short the card is as wide as it is let ([`card::width`]), then the forces'
 /// plate narrows ([`FORCES`]) until the card has [`card::WANTED`], and at the last the build menu
@@ -1470,7 +1541,7 @@ pub(super) fn deck_layout(screen: Rect, forces: Option<usize>, shown: Shown) -> 
         let command = if shown.orders.is_some() { command_width(build) + GAP } else { 0.0 };
         (right - left - forces - command).floor()
     };
-    let widths = &FORCES[usize::from(screen.width() < FORCES_NARROW)..];
+    let widths = &FORCES[usize::from(screen.width() < FORCES_NARROW && !shown.long_names)..];
     let forces_wide = widths.iter().copied().find(|&wide| shown.kinds == 0 || rest(wide, build) >= card::WANTED).unwrap_or(FORCES[2]);
     if build > 0.0 && shown.kinds > 0 {
         let least = 2.0 * TRAY + COLUMNS as f32 * (TILE_MIN + CELL) + PAGER;
@@ -1481,7 +1552,7 @@ pub(super) fn deck_layout(screen: Rect, forces: Option<usize>, shown: Shown) -> 
         let x = forces.map_or(left, |p| p.right() + GAP);
         plate(x, card::width(shown.kinds, deck).min(rest(forces_wide, build)), deck)
     });
-    let command = shown.orders.map(|_| plate(right - command_width(build), command_width(build), deck));
+    let command = shown.orders.map(|_| plate(right - command_width(build), command_width(build), if shown.short { short(deck) } else { deck }));
     let inside = command.map_or(Rect::NOTHING, |c| c.shrink(FRAME));
     DeckLayout {
         forces,
@@ -1710,32 +1781,30 @@ pub(super) fn key_button(ui: &mut egui::Ui, key: &str) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A caption in the panel, in brass, with a seam running on to the panel's edge.
-pub(super) fn section(ui: &mut egui::Ui, title: &str) {
-    section_with(ui, title, |_| {});
-}
-
-/// [`section`] with something at the end of its row.
-fn section_with(ui: &mut egui::Ui, title: &str, right: impl FnOnce(&mut egui::Ui)) {
+/// A caption in the panel, in brass, with a seam running on to the panel's edge: the seam's place,
+/// at whose end something may stand.
+pub(super) fn section(ui: &mut egui::Ui, title: &str) -> Rect {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.label(ta_ui::widgets::caption(title).color(pal().accent));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            right(ui);
-            let (rect, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 10.0), egui::Sense::hover());
-            ui.painter().add(metal::seam(rect.x_range(), rect.center().y.round()));
-        });
-    });
+        let (rect, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 10.0), egui::Sense::hover());
+        ui.painter().add(metal::seam(rect.x_range(), rect.center().y.round()));
+        rect
+    })
+    .inner
 }
 
-/// A caption in `rect`, in brass at its left (see [`section`]), a seam running on from it to the end.
-pub(super) fn section_seam(ui: &egui::Ui, rect: Rect, title: &str) {
+/// A caption in `rect`, in brass at its left (see [`section`]), a seam running on from it to the end:
+/// the seam's place.
+pub(super) fn section_seam(ui: &egui::Ui, rect: Rect, title: &str) -> Rect {
     let words = ta_ui::widgets::galley(ui, ta_ui::widgets::caption(title).color(pal().accent));
     let (size, middle) = (words.size(), rect.center().y);
     ui.painter().galley(Pos2::new(rect.left(), middle - size.y / 2.0), words, pal().accent);
-    if rect.left() + size.x + 14.0 < rect.right() {
-        ui.painter().add(metal::seam(egui::Rangef::new(rect.left() + size.x + 7.0, rect.right()), middle.round()));
+    let seam = rect.with_min_x((rect.left() + size.x + 7.0).min(rect.right()));
+    if seam.width() > 7.0 {
+        ui.painter().add(metal::seam(seam.x_range(), middle.round()));
     }
+    seam
 }
 
 /// A five-pointed star (a rank).
@@ -1970,7 +2039,7 @@ mod tests {
                     for build in [None, Some(1), Some(5), Some(10), Some(14), Some(30)] {
                         for orders in [None, Some(6), Some(9)] {
                             let build = build.filter(|_| kinds == 1 && orders.is_some());
-                            let d = deck_layout(screen, forces, Shown { kinds, orders, build });
+                            let d = deck_layout(screen, forces, Shown { kinds, orders, build, ..Default::default() });
                             let what = format!("{w}x{h}, forces {forces:?}, {kinds} kinds, build {build:?}, orders {orders:?}: {d:?}");
                             let plates: Vec<Rect> = [d.forces, d.card, d.command].into_iter().flatten().collect();
                             assert!(plates.iter().all(|p| screen.contains_rect(*p) && p.bottom() == h - GAP), "{what}");
@@ -1982,7 +2051,7 @@ mod tests {
                             let Some(command) = d.command else { continue };
                             assert_eq!(command.height(), deck, "{what}");
                             // The orders at the right end, at one place whatever else is there.
-                            let alone = deck_layout(screen, forces, Shown { kinds, orders, build: None });
+                            let alone = deck_layout(screen, forces, Shown { kinds, orders, ..Default::default() });
                             assert_eq!(d.orders, alone.orders, "{what}");
                             assert!(command.shrink(FRAME - 0.01).contains_rect(d.orders), "{what}");
                             let (Some(tray), Some(tabs)) = (d.build, d.tabs) else { continue };
@@ -1998,12 +2067,62 @@ mod tests {
         }
         // On a full HD screen a Commander's ten buildings stand at their full size, and the forces have
         // their names and the card more than its least beside them.
-        let d = deck_layout(screen(1297.0, 730.0), Some(4), Shown { kinds: 1, orders: Some(6), build: Some(10) });
+        let d = deck_layout(screen(1297.0, 730.0), Some(4), Shown { kinds: 1, orders: Some(6), build: Some(10), ..Default::default() });
         assert_eq!(d.forces.map(|f| f.width()), Some(FORCES[0]));
         assert!(d.card.unwrap().width() >= 380.0, "{d:?}");
         // The orders are no further from the corner for a mixed army's nine columns.
-        let d = deck_layout(screen(1067.0, 600.0), Some(4), Shown { kinds: 1, orders: Some(6), build: Some(10) });
+        let d = deck_layout(screen(1067.0, 600.0), Some(4), Shown { kinds: 1, orders: Some(6), build: Some(10), ..Default::default() });
         assert_eq!(d.forces.map(|f| f.width()), Some(FORCES[1]), "a small window's forces keep their names beside a Commander: {d:?}");
+        // A language's long names have the full width in a small window where the card leaves it, a
+        // Commander's build menu beside it as before.
+        let small = |long_names: bool, build: Option<usize>| deck_layout(screen(1024.0, 576.0), Some(6), Shown { kinds: 1, orders: Some(6), build, long_names, ..Default::default() });
+        assert_eq!([false, true].map(|long| small(long, None).forces.unwrap().width()), [FORCES[1], FORCES[0]]);
+        assert_eq!(small(true, Some(11)), small(false, Some(11)));
+    }
+
+    /// What has its orders on two lines (a tower, a solar plant) has a lower command plate: at the
+    /// same right end and foot, as wide, lower by the row it leaves out, and nothing else moves.
+    #[test]
+    fn orders_on_two_lines_take_a_lower_plate() {
+        for (w, h) in SCREENS {
+            let screen = screen(w, h);
+            let deck = deck_height(screen);
+            let of = |short: bool| deck_layout(screen, Some(4), Shown { kinds: 1, orders: Some(6), short, ..Default::default() });
+            let (tall, low) = (of(false), of(true));
+            let (a, b) = (tall.command.unwrap(), low.command.unwrap());
+            assert_eq!((a.right_bottom(), a.width()), (b.right_bottom(), b.width()), "{w}x{h}");
+            assert_eq!((b.height(), low.orders.left(), low.orders.width()), (short(deck), tall.orders.left(), tall.orders.width()));
+            assert!(b.height() < deck - ORDER_LEAST && b.height() > 0.6 * deck, "{w}x{h}: {} of {deck}", b.height());
+            assert_eq!((tall.forces, tall.card), (low.forces, low.card), "{w}x{h}");
+        }
+    }
+
+    /// The companion screen's groups in one column or two: every one in a tray, in order, the trays
+    /// apart and inside the room they take; in two columns the Commander's row across both, the rows
+    /// under it as many in each to within one, every row as tall as the rest.
+    #[test]
+    fn the_forces_stand_in_trays() {
+        for count in 1..=7usize {
+            for (columns, head) in [(1, 0), (2, 0), (2, 1)] {
+                for room in [EVec2::new(230.0, 60.0), EVec2::new(300.0, 150.0), EVec2::new(460.0, 400.0)] {
+                    let (taken, trays) = force_trays(room, count, head, columns.min(count), 24.0);
+                    let what = format!("{count} in {columns}, {head} over them, in {room:?}: {trays:?}");
+                    assert_eq!(trays.iter().map(|t| t.1).sum::<usize>(), count, "{what}");
+                    let all = Rect::from_min_size(Pos2::ZERO, taken);
+                    assert!(taken.x == room.x && trays.iter().all(|(t, rows)| all.expand(0.01).contains_rect(*t) && *rows > 0), "{what}");
+                    for (i, (a, _)) in trays.iter().enumerate() {
+                        assert!(trays[i + 1..].iter().all(|(b, _)| !a.expand(2.0).intersects(*b)), "{what}");
+                    }
+                    let row = |(tray, rows): &(Rect, usize)| (tray.height() - 2.0 * TRAY + 1.0) / *rows as f32 - 1.0;
+                    assert!(trays.iter().all(|t| (row(t) - row(&trays[0])).abs() < 0.01 && (24.0..=42.0).contains(&row(t))), "{what}");
+                    if head > 0 {
+                        assert_eq!((trays[0].1, trays[0].0.width()), (1, room.x), "{what}");
+                    }
+                    let columns: Vec<usize> = trays[head..].iter().map(|t| t.1).collect();
+                    assert!(columns.iter().max().zip(columns.iter().min()).is_none_or(|(most, least)| most - least <= 1), "{what}");
+                }
+            }
+        }
     }
 
     /// The deck takes a fifth of the screen, within bounds.
@@ -2017,7 +2136,8 @@ mod tests {
     }
 
     /// The forces' plate is as tall as its rows: a line for the Commander alone, level with the card
-    /// when its groups come near that, over it with all seven, whose rows are still tall enough.
+    /// when its groups come near that (six of them on every screen), over it with all seven, whose
+    /// rows are still tall enough.
     #[test]
     fn the_forces_plate_is_as_tall_as_its_rows() {
         for (w, h) in SCREENS {
@@ -2025,6 +2145,7 @@ mod tests {
             let tall: Vec<f32> = (0..=7).map(|n| forces_height(n, deck)).collect();
             assert_eq!(tall[0], tall[1], "a line that says there are none left");
             assert_eq!(tall[1], 2.0 * (FRAME + TRAY) + FORCE_ROW.0);
+            assert_eq!(tall[6], deck, "six groups");
             assert!(tall.windows(2).all(|t| t[0] <= t[1]), "{tall:?}");
             for n in 1..=7 {
                 let row = (tall[n] - 2.0 * (FRAME + TRAY) + 1.0) / n as f32 - 1.0;

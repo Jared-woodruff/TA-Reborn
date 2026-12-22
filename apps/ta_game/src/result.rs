@@ -57,7 +57,8 @@ struct Ways {
     /// A skirmish of the player's own (a rematch).
     skirmish: bool,
     scenario: bool,
-    conquest: bool,
+    /// A conquest's battle: what its way on says.
+    conquest: Option<&'static str>,
     mission: Option<(String, usize)>,
     /// Others fight on after a defeat.
     watch: bool,
@@ -230,7 +231,8 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
         skirmish,
         home: way_home(skirmish, back, screen.width() >= ROOM_FOR_A_NAME),
         scenario: game.scenario.is_some(),
-        conquest: game.setup.conquest.is_some(),
+        // (With its conquest over there is none to continue: the page offers a new one.)
+        conquest: game.setup.conquest.as_ref().map(|_| if game.conquest_standing == crate::conquest::Standing::Gone { n("CONQUEST") } else { n("CONTINUE CONQUEST") }),
         mission: mission.as_ref().map(|m| (m.campaign.clone(), m.index)),
         // (In multiplayer, while the battle goes on for others.)
         // (Sides, not players: two computer players of one team are no battle left to watch.)
@@ -244,6 +246,7 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
     };
     let mut choice = None;
     let shown = egui::Area::new(Id::new("result")).order(Order::Foreground).anchor(Align2::CENTER_TOP, [0.0, top]).show(ctx, |ui| {
+        ta_ui::pad::page_on(ctx, ui.layer_id());
         ui.set_width(width);
         ui.vertical_centered(|ui| {
             banner(ui, game, title, colour, mission.is_some(), compact, won, t, now as f32);
@@ -280,7 +283,8 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
 /// The battle dimmed behind the result, more for a defeat, and the input held off it.
 fn scrim(ctx: &egui::Context, screen: Rect, won: bool, a: f32) {
     egui::Area::new(Id::new("result_scrim")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-        let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+        // (No stop for the keyboard's focus: a gamepad's went there first, and on to nothing.)
+        let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::CLICK | Sense::DRAG);
         let p = ui.painter();
         let dim = |alpha: f32| Color32::from_black_alpha((alpha * a) as u8);
         p.rect_filled(rect, 0.0, dim(if won { 70.0 } else { 110.0 }));
@@ -628,12 +632,10 @@ fn figures(ui: &mut egui::Ui, figures: &[Figure], k: f32, compact: bool) {
                 let (rect, response) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
                 let p = ui.painter();
                 p.rect(rect, CornerRadius::same(3), INSET, Stroke::new(1.0, LINE), StrokeKind::Inside);
-                // (One line, cut short where a translation runs over, whole on hover: a table's
-                // caption may break in two.)
+                // (One line, smaller where a translation runs over, and cut short where it still
+                // does, whole on hover: a table's caption may break in two.)
                 let words = t(f.caption).replace('\n', " ");
-                let mut job = egui::text::LayoutJob::single_section(words.clone(), egui::TextFormat { font_id: strong(11.5), color: STEEL, extra_letter_spacing: ta_ui::i18n::tracking(1.2), ..Default::default() });
-                job.wrap = egui::text::TextWrapping::truncate_at_width(w - 20.0);
-                let caption = ui.painter().layout_job(job);
+                let caption = w::fitted_galley(ui, |size| RichText::new(&words).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2 * size / 11.5)).color(STEEL), 11.5, w - 20.0, 0.78);
                 let cut = caption.elided;
                 p.galley(rect.min + vec2(10.0, if compact { 5.0 } else { 8.0 }), caption, STEEL);
                 let response = if cut { response.on_hover_text(words) } else { response };
@@ -733,8 +735,8 @@ fn footer(ui: &mut egui::Ui, ways: &Ways, outcome: Outcome) -> Option<Choice> {
                         choice = Some(Choice::Scenarios);
                     }
                 }
-                _ if ways.conquest => {
-                    if primary(ui, "CONTINUE CONQUEST") {
+                _ if let Some(label) = ways.conquest => {
+                    if primary(ui, label) {
                         choice = Some(Choice::Conquest);
                     }
                 }

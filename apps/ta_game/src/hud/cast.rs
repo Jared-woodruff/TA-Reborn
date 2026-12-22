@@ -12,6 +12,7 @@ use egui::{Align2, Color32, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 use ta_ui::i18n::{n, t};
 use ta_vfs::Vfs;
 
+use super::deck::GAP;
 use super::{Clearance, Hud, UnitPic};
 use crate::game::{Game, KillNote};
 use crate::theme::*;
@@ -222,8 +223,9 @@ impl Hud {
         self.board_share = Some(((board.response.rect.bottom() - screen.top()) / screen.height().max(1.0)).clamp(0.0, 1.0));
     }
 
-    /// The notable kills, newest first, down the right under the bar (under the scoreboard,
-    /// where the window is too narrow for both side by side).
+    /// The notable kills, newest first, down the right under the minimap (under the scoreboard,
+    /// where the window is too narrow for both side by side): each on a plate as wide as what it
+    /// says, at the right edge.
     fn kill_feed(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, clear: Clearance, now: f64) {
         if self.feed.lines.is_empty() {
             return;
@@ -243,17 +245,21 @@ impl Hud {
         let width = 240.0f32.min(screen.width() * 0.3);
         let board = ctx.memory(|m| m.area_rect(egui::Id::new("cast_scoreboard")));
         let top = match board {
-            Some(b) if screen.right() - 16.0 - width < b.right() + 8.0 => b.bottom() - screen.top() + 10.0,
+            Some(b) if screen.right() - GAP - width < b.right() + 8.0 => b.bottom() - screen.top() + 10.0,
             _ => clear.top + clear.right_top + 12.0,
         };
-        egui::Area::new(egui::Id::new("cast_feed")).order(egui::Order::Middle).anchor(Align2::RIGHT_TOP, [-16.0, top]).fade_in(false).interactable(false).show(ctx, |ui| {
+        egui::Area::new(egui::Id::new("cast_feed")).order(egui::Order::Middle).anchor(Align2::RIGHT_TOP, [-GAP, top]).fade_in(false).interactable(false).show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for (k, at) in lines {
                 let age = now - at;
                 let fade = (age / 0.25).min(1.0).min((FEED_SECONDS - age) / 0.6) as f32;
-                let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::hover());
+                let (row, _) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::hover());
                 let p = ui.painter();
                 let commander = game.sim.types.get(k.victim).def.is_commander;
+                // (The killed one's picture and name after `before`: the killer and a mark, or a mark.)
+                let before = if k.killer.is_some() { 50.0 } else { 23.0 };
+                let name = p.layout(crate::chat::unit_label(&game.sim, k.victim), strong(if commander { 13.5 } else { 12.5 }), colour(k.victim_owner).gamma_multiply(fade), width - before - 45.0);
+                let rect = Rect::from_min_max(pos2(row.right() - before - 45.0 - name.size().x, row.top()), row.max);
                 p.rect_filled(rect, 3.0, Color32::from_black_alpha((170.0 * fade) as u8));
                 if commander {
                     p.rect_stroke(rect, 3.0, Stroke::new(1.5, pal().accent_bright.gamma_multiply(fade)), StrokeKind::Inside);
@@ -268,17 +274,21 @@ impl Hud {
                     let edge = key.map_or(pal().steel_dim, |(_, owner)| colour(owner));
                     p.rect_stroke(r, 2.0, Stroke::new(1.5, edge.gamma_multiply(fade)), StrokeKind::Outside);
                 };
-                // Killer, a mark, killed; the killed one's name in its colour.
-                let left = Rect::from_min_size(rect.min + vec2(4.0, 3.0), vec2(26.0, 26.0));
-                tile(p, left, k.killer);
-                let mark = pos2(left.right() + 10.0, rect.center().y);
-                p.add(Shape::convex_polygon(vec![mark + vec2(-4.0, -5.0), mark + vec2(4.0, 0.0), mark + vec2(-4.0, 5.0)], pal().steel.gamma_multiply(fade), Stroke::NONE));
-                let right = Rect::from_min_size(pos2(mark.x + 10.0, left.top()), vec2(26.0, 26.0));
-                tile(p, right, Some((k.victim, k.victim_owner)));
-                let name = crate::chat::unit_label(&game.sim, k.victim);
-                let room = rect.right() - right.right() - 16.0;
-                let galley = p.layout(name, strong(if commander { 13.5 } else { 12.5 }), colour(k.victim_owner).gamma_multiply(fade), room);
-                p.galley(pos2(right.right() + 9.0, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+                // Killer, a mark, killed; the killed one's name in its colour. (Lost with nobody to
+                // name: a cross before it, the mark of a wreck on the map.)
+                let steel = pal().steel.gamma_multiply(fade);
+                let mark = pos2(rect.left() + before - 10.0, rect.center().y);
+                if k.killer.is_some() {
+                    tile(p, Rect::from_min_size(rect.min + vec2(4.0, 3.0), vec2(26.0, 26.0)), k.killer);
+                    p.add(Shape::convex_polygon(vec![mark + vec2(-4.0, -5.0), mark + vec2(4.0, 0.0), mark + vec2(-4.0, 5.0)], steel, Stroke::NONE));
+                } else {
+                    for arm in [vec2(4.0, 4.0), vec2(4.0, -4.0)] {
+                        p.line_segment([mark - arm, mark + arm], Stroke::new(2.0, steel));
+                    }
+                }
+                let killed = Rect::from_min_size(rect.min + vec2(before, 3.0), vec2(26.0, 26.0));
+                tile(p, killed, Some((k.victim, k.victim_owner)));
+                p.galley(pos2(killed.right() + 9.0, rect.center().y - name.size().y / 2.0), name, Color32::WHITE);
             }
         });
     }
@@ -347,9 +357,11 @@ fn head_to_head(ui: &mut egui::Ui, width: f32, a: &Standing, b: &Standing, clock
             p.galley(pos2(gx, stats_row - g.size().y / 2.0), g, colour);
             x = if left { x + w + 12.0 } else { x - w - 12.0 };
         }
-        // What its factories build, toward the middle.
+        // What its factories build, from the middle: as many of three as the figures leave room for.
+        let room = if left { rect.center().x - 14.0 - x } else { x - rect.center().x - 14.0 };
+        let fit = ((room + 4.0) / 26.0).clamp(0.0, 3.0) as usize;
         let mut px = if left { rect.center().x - 14.0 - 22.0 } else { rect.center().x + 14.0 };
-        for &(kind, done) in s.making.iter().take(3) {
+        for &(kind, done) in s.making.iter().take(fit) {
             let r = Rect::from_min_size(pos2(px, stats_row - 11.0), vec2(22.0, 22.0));
             match pic(kind, s.player) {
                 Some(pic) => pic.paint(p, r, Color32::WHITE),

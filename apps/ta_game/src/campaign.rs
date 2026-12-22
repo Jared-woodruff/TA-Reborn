@@ -271,37 +271,7 @@ impl CampaignPage {
             ui.painter().add(ta_ui::metal::well(frame.shrink(5.0), INSET));
             return;
         };
-        let painter = ui.painter_at(placed.rect);
-        let time = (!ta_ui::motion::still(ui.ctx())).then(|| ui.input(|i| i.time));
-        let mut pointed = false;
-        for (i, goal) in mission.victory.iter().enumerate() {
-            if let Goal::MoveUnitToRadius { x, z, radius, .. } = goal {
-                placed.mark_ground(&painter, (*x, *z), *radius, AMBER_BRIGHT, time.map(|t| (t * 0.45).fract() as f32));
-                let across = 2.0 * (*radius * placed.scale_at(*x, *z)).max(12.0);
-                let mark = Rect::from_center_size(placed.at(*x, *z), vec2(across, across)).intersect(placed.rect);
-                pointed |= ui.interact(mark, egui::Id::new(("mission_mark", i)), Sense::hover()).on_hover_text(describe(goal, assets)).hovered();
-            }
-        }
-        // The player's forces: each unit a dot of their colour lying on the ground, a pin where
-        // most of them stand.
-        let forces = crate::briefing::forces(mission, self.difficulty());
-        let ours = crate::palette::team_color(0);
-        for &(x, z) in &forces {
-            painter.circle(placed.at(x, z), 2.6, ours.lerp_to_gamma(Color32::WHITE, 0.25), Stroke::new(1.0, Color32::from_black_alpha(200)));
-        }
-        if let Some((x, z)) = crate::briefing::most_of(&forces) {
-            const MARKER: f32 = 11.0;
-            let c = placed.marker_at(x, z, MARKER);
-            placed.pin(&painter, x, z, MARKER, ours);
-            painter.circle(c, MARKER - 1.5, ours, Stroke::new(1.5, Color32::from_black_alpha(220)));
-            let text = w::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::t("YOU")).font(strong(size)), 8.5, 2.0 * MARKER - 6.0, 0.7);
-            painter.galley_with_override_text_color((c - text.size() / 2.0).round(), text, Color32::WHITE);
-            let mark = Rect::from_center_size(c, vec2(2.0 * MARKER + 4.0, 2.0 * MARKER + 4.0));
-            pointed |= ui.interact(mark, egui::Id::new("mission_mark_forces"), Sense::hover()).on_hover_text(ta_ui::i18n::t("Your forces")).hovered();
-        }
-        if !pointed {
-            placed.hint(ui, "mission_map_picture", "");
-        }
+        mark_mission(ui, assets, &placed, &mission.victory, &mission.defeat, &crate::briefing::forces(mission, self.difficulty()));
     }
 
     /// TA's picture of the mission, what it asks, its difficulty and the way in; true when it is to
@@ -354,6 +324,64 @@ impl CampaignPage {
         fit.measured(&ctx, "the card's foot", 126.0, ui.min_rect().bottom() - from);
         start.clicked() || std::mem::take(&mut self.auto_brief) && why_not.is_none()
     }
+}
+
+/// What a mission marks on its map: the ground its goals name in amber and the lines its units are
+/// to cross (one the enemy's must not, in red), what each asks under the pointer; the player's
+/// `forces`, each unit a dot of their colour lying on the ground, and a pin where most of them stand.
+pub(crate) fn mark_mission(ui: &egui::Ui, assets: &Assets, placed: &crate::map_preview::Placed, victory: &[Goal], defeat: &[Goal], forces: &[(f32, f32)]) {
+    use ta_data::mission::Toward;
+    let painter = ui.painter_at(placed.rect);
+    let time = (!ta_ui::motion::still(ui.ctx())).then(|| ui.input(|i| i.time));
+    let mut pointed = false;
+    for (i, goal) in victory.iter().chain(defeat).enumerate() {
+        let mark = match goal {
+            Goal::MoveUnitToRadius { x, z, radius, .. } => {
+                placed.mark_ground(&painter, (*x, *z), *radius, AMBER_BRIGHT, time.map(|t| (t * 0.45).fract() as f32));
+                let across = 2.0 * (*radius * placed.scale_at(*x, *z)).max(12.0);
+                Rect::from_center_size(placed.at(*x, *z), vec2(across, across))
+            }
+            Goal::UnitTypePasses { line, .. } | Goal::AnyUnitPasses(line) => {
+                let (w, h) = placed.area();
+                let on = |v: f32, side: f32| v.clamp(0.0, side);
+                // (The line, its middle, and a place well beyond it on the way that counts.)
+                let (a, b, middle, beyond) = match line.toward {
+                    Toward::East => ((on(line.at, w), 0.0), (on(line.at, w), h), (on(line.at, w), h * 0.5), (w * 4.0, h * 0.5)),
+                    Toward::West => ((on(line.at, w), 0.0), (on(line.at, w), h), (on(line.at, w), h * 0.5), (-w * 4.0, h * 0.5)),
+                    Toward::South => ((0.0, on(line.at, h)), (w, on(line.at, h)), (w * 0.5, on(line.at, h)), (w * 0.5, h * 4.0)),
+                    Toward::North => ((0.0, on(line.at, h)), (w, on(line.at, h)), (w * 0.5, on(line.at, h)), (w * 0.5, -h * 4.0)),
+                };
+                let colour = if goal.is_victory() { AMBER_BRIGHT } else { RED };
+                placed.mark_line(&painter, a, b, colour);
+                placed.advance(&painter, middle, beyond, colour, time);
+                Rect::from_center_size(placed.at(middle.0, middle.1), vec2(44.0, 44.0))
+            }
+            _ => continue,
+        };
+        pointed |= ui.interact(mark.intersect(placed.rect), ui.id().with(("mission_mark", i)), Sense::hover()).on_hover_text(describe(goal, assets)).hovered();
+    }
+    let ours = crate::palette::team_color(0);
+    for &(x, z) in forces {
+        painter.circle(placed.at(x, z), 2.6, ours.lerp_to_gamma(Color32::WHITE, 0.25), Stroke::new(1.0, Color32::from_black_alpha(200)));
+    }
+    if let Some((x, z)) = crate::briefing::most_of(forces) {
+        const MARKER: f32 = 11.0;
+        let c = placed.marker_at(x, z, MARKER);
+        placed.pin(&painter, x, z, MARKER, ours);
+        painter.circle(c, MARKER - 1.5, ours, Stroke::new(1.5, Color32::from_black_alpha(220)));
+        let text = w::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::t("YOU")).font(strong(size)), 8.5, 2.0 * MARKER - 6.0, 0.7);
+        painter.galley_with_override_text_color((c - text.size() / 2.0).round(), text, Color32::WHITE);
+        let mark = Rect::from_center_size(c, vec2(2.0 * MARKER + 4.0, 2.0 * MARKER + 4.0));
+        pointed |= ui.interact(mark, ui.id().with("mission_mark_forces"), Sense::hover()).on_hover_text(ta_ui::i18n::t("Your forces")).hovered();
+    }
+    if !pointed {
+        placed.hint(ui, "mission_map_picture", "");
+    }
+}
+
+/// Whether one of a mission's goals names a place on its map ([`mark_mission`] marks it).
+pub(crate) fn marks_a_place(goals: &[Goal]) -> bool {
+    goals.iter().any(|g| matches!(g, Goal::MoveUnitToRadius { .. } | Goal::UnitTypePasses { .. } | Goal::AnyUnitPasses(_)))
 }
 
 /// The page's columns: the list's width, the card's, the gap between two, and how tall they stand

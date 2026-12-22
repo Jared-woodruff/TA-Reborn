@@ -319,8 +319,9 @@ pub fn enter_goes_ahead(ctx: &Context, layer: egui::LayerId) -> bool {
     })
 }
 
-/// A dialog was open last frame over what is on `layer`, other than itself: the keys are its.
-fn dialog_over(ctx: &Context, layer: egui::LayerId) -> bool {
+/// A dialog was open last frame over what is on `layer`, other than itself: the keys are its (and
+/// what moves by itself under it may as well hold still).
+pub fn dialog_over(ctx: &Context, layer: egui::LayerId) -> bool {
     ctx.memory(|m| m.top_modal_layer()).is_some_and(|top| top != layer)
 }
 
@@ -460,8 +461,10 @@ pub fn stagger<R>(ui: &mut Ui, since: f64, index: usize, stagger: f32, from: Vec
     let now = ui.input(|i| i.time);
     let t = if crate::motion::reduced(ui.ctx()) { 1.0 } else { crate::motion::progress(now - index as f64 * stagger as f64, since, PAGE_TIME) };
     if t >= 1.0 {
-        // (In its place: drawn as it is, not in a scope of its own.)
-        return add(ui);
+        // (In its place: drawn as it is, in the same two scopes, so that what is in it goes by the
+        // same names as while it came in: a button pressed, or given the focus, on its way there
+        // would lose its click and the focus as it arrived.)
+        return ui.scope(|ui| ui.scope(add).inner).inner;
     }
     ui.ctx().request_repaint();
     let t = crate::motion::out_cubic(t);
@@ -494,6 +497,8 @@ struct Picture {
     time: f64,
     shapes: std::sync::Arc<Vec<egui::epaint::ClippedShape>>,
     to_global: TSTransform,
+    /// The interface's scale it was drawn at.
+    zoom: f32,
     kind: Leaves,
 }
 
@@ -544,6 +549,7 @@ fn remember(ctx: &Context, layer: egui::LayerId, kind: Leaves) {
         time: ctx.input(|i| i.time),
         shapes: std::sync::Arc::new(shapes),
         to_global: ctx.layer_transform_to_global(layer).unwrap_or(TSTransform::IDENTITY),
+        zoom: ctx.zoom_factor(),
         kind,
     };
     ctx.data_mut(|d| {
@@ -647,7 +653,10 @@ fn paint_going(ctx: &Context, going: &Going, moved: TSTransform, alpha: f32) {
     let ghost = egui::LayerId::new(layer.order, id);
     // (An area of its own, so that it is drawn in the order of the others; it takes no input.)
     Area::new(id).order(layer.order).interactable(false).fade_in(false).fixed_pos(Pos2::ZERO).show(ctx, |_| {});
-    ctx.set_transform_layer(ghost, going.picture.to_global * moved);
+    // (As large as it was, where what comes in its place is drawn at another scale: the game's
+    // menus and its options.)
+    let rescaled = TSTransform::from_scaling(going.picture.zoom / ctx.zoom_factor());
+    ctx.set_transform_layer(ghost, rescaled * going.picture.to_global * moved);
     let mut painter = egui::Painter::new(ctx.clone(), ghost, Rect::EVERYTHING);
     painter.set_opacity(alpha);
     for shape in going.picture.shapes.iter() {
@@ -690,6 +699,7 @@ fn page_shown<R>(ctx: &egui::Context, id: Id, panel: Panel<'_>, add_contents: im
             if let Some(to_global) = ctx.layer_transform_to_global(ui.layer_id()) {
                 ui.set_clip_rect(to_global.inverse() * ctx.content_rect());
             }
+            crate::pad::page_on(ctx, ui.layer_id());
             ui.multiply_opacity(t);
             ui.with_visual_transform(TSTransform::from_translation(vec2(slide * (1.0 - t), 0.0)), |ui| panel.show(ui, add_contents)).inner
         });
@@ -782,6 +792,7 @@ fn modal_in<R>(ctx: &egui::Context, id: Id, dismissable: bool, room: Rect, show:
             let screen = ctx.layer_transform_to_global(ui.layer_id()).map_or(ctx.content_rect(), |to_global| to_global.inverse() * ctx.content_rect());
             ui.set_clip_rect(screen);
             ui.painter().rect_filled(screen, 0.0, backdrop);
+            crate::pad::page_on(ctx, ui.layer_id());
             ui.multiply_opacity(t);
             ui.with_visual_transform(rise, show).inner
         });
@@ -897,6 +908,7 @@ pub fn hero_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Respo
     let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
     reveal_focus(ui, &response);
+    crate::pad::main_control(&response);
     if response.clicked() {
         sound::play(ui.ctx(), UiSound::BigButton);
     }
@@ -921,8 +933,10 @@ pub fn hero_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Respo
             painter.add(metal::bolt(c, (size.y * 0.065).clamp(2.6, 3.6)));
         }
     }
-    let text = painter.layout_no_wrap(label.to_owned(), display((size.y * 0.5).round()), color);
     let (tri_w, tri_h, gap) = (size.y * 0.24, size.y * 0.3, size.y * 0.2);
+    // (Words too long for it, a translation's, set smaller: clear of its bolts.)
+    let room = (size.x - tri_w - gap - 2.0 * (size.y * 0.42).min(24.0)).max(20.0);
+    let text = crate::widgets::fitted_galley(ui, |size| RichText::new(label).font(display(size.round())).color(color), (size.y * 0.5).round(), room, 0.55);
     let left = rect.center().x - (tri_w + gap + text.size().x) / 2.0;
     let cy = rect.center().y + if down { 1.0 } else { 0.0 };
     let triangle = |dx: f32, dy: f32| vec![pos2(left + dx, cy - tri_h / 2.0 + dy), pos2(left + tri_w + dx, cy + dy), pos2(left + dx, cy + tri_h / 2.0 + dy)];
@@ -1137,8 +1151,12 @@ fn row(ui: &mut Ui, selected: bool, enabled: bool, number: Option<(usize, usize)
     let right_width = right.as_ref().map_or(0.0, |g| g.size().x + 12.0);
     let tag_width = tag.as_ref().map_or(0.0, |(_, _, width)| width + 8.0);
     let room = rect.width() - 24.0 - lead - right_width - tag_width;
-    let label = egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-    painter.galley(pos2(rect.min.x + 12.0 + lead, rect.center().y - label.size().y / 2.0), label, color);
+    // (A long name a little smaller before it is cut short.)
+    let mut words = galley(ui, label.clone());
+    if words.size().x > room {
+        words = crate::widgets::fitted_galley(ui, |size| label.clone().size(size), egui::TextStyle::Body.resolve(ui.style()).size, room, 0.84);
+    }
+    painter.galley(pos2(rect.min.x + 12.0 + lead, rect.center().y - words.size().y / 2.0), words, color);
     if let Some((text, tint, width)) = tag {
         // (Its right end 8 before the detail, or at the row's margin.)
         let end = rect.max.x - 10.0 - right.as_ref().map_or(0.0, |g| g.size().x + 8.0);
@@ -1263,7 +1281,7 @@ pub fn switch_row(ui: &mut Ui, label: &str, hint: &str, value: &mut bool) -> boo
             let (state, color) = if *value { (word("ON"), GREEN) } else { (word("OFF"), STEEL) };
             let (slot, _) = ui.allocate_exact_size(vec2(room, state.size().y), Sense::hover());
             ui.painter().galley(slot.min, state, color);
-            changed = crate::widgets::toggle(ui, value).changed();
+            changed = crate::widgets::toggle_named(ui, value, label).changed();
         });
     });
     crate::scroll::keep_together(ui, row.response.rect);
@@ -1524,6 +1542,30 @@ mod tests {
         assert_eq!(step_through::<i32>(&[], 1, 1), None);
     }
 
+    /// An entry of a list is the same control on its way in and in its place: pressed on the way, it has
+    /// its click as it is let go of there.
+    #[test]
+    fn a_button_pressed_on_its_way_in_has_its_click() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let frame = |time: f64, events: Vec<egui::Event>| {
+            let mut entry = None;
+            ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(time), events, ..Default::default() }, |ui| {
+                entry = Some(stagger(ui, 1.0, 0, 0.0, vec2(60.0, 0.0), |ui| ui.button("an entry")));
+            })
+            .drop_without_applying_deltas();
+            entry.unwrap()
+        };
+        let there = 1.0 + PAGE_TIME as f64;
+        frame(1.0, Vec::new());
+        let coming = frame(there - 0.08, Vec::new());
+        let pos = coming.rect.center();
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        assert!(frame(there - 0.06, vec![egui::Event::PointerMoved(pos), button(true)]).is_pointer_button_down_on());
+        let arrived = frame(there + 0.06, vec![button(false)]);
+        assert!(arrived.clicked() && arrived.id == coming.id && arrived.rect == coming.rect);
+    }
+
     /// A frame of a page with a BACK, a button in it and a list, and over it a dialog with a button of
     /// its own if `dialog`: what the page's keys did (went back, went ahead, the list's step), and the
     /// page's button.
@@ -1657,6 +1699,24 @@ mod tests {
             frame_with_page(&ctx, 1.05, true, dialog);
             assert!(frame_with_page(&ctx, 1.1, false, dialog).is_some());
             assert_eq!(frame_with_page(&ctx, 1.15, true, dialog), None, "back again: no ghost of it ({dialog})");
+        }
+    }
+
+    /// What comes in its place drawn at another scale (the game's menus, its options), a page goes
+    /// out as large as it was.
+    #[test]
+    fn a_page_going_out_keeps_its_size_at_another_scale() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        for k in 0..4 {
+            frame_with_page(&ctx, k as f64 * 0.05, true, false);
+        }
+        let ghost = egui::LayerId::new(Order::Middle, Id::new("test_page").with("ta_ui::panel::going"));
+        for (zoom, scaling) in [(2.0, 0.5), (0.8, 1.25)] {
+            ctx.set_zoom_factor(zoom);
+            assert!(frame_with_page(&ctx, 0.2, false, false).is_some(), "it goes out");
+            let to_global = ctx.layer_transform_to_global(ghost).unwrap();
+            assert!((to_global.scaling - scaling).abs() < 0.001, "{to_global:?} at {zoom}");
         }
     }
 

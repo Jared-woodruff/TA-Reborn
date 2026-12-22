@@ -1112,13 +1112,13 @@ impl LauncherApp {
         self.instance = Some(instance);
     }
 
-    /// Films the launcher (`--film`): the mods' pictures are fetched from the start, so they are
-    /// in before the first frame.
     /// Paces the window's frames ([`MAX_FPS`]): its own, not a test's.
     pub fn pace_frames(&mut self) {
         self.paced = Some(Instant::now());
     }
 
+    /// Films the launcher (`--film`): the mods' pictures are fetched from the start, so they are
+    /// in before the first frame.
     pub fn film(&mut self, film: crate::film::Film) {
         self.media.start(self.store.dir().join("cache").join("moddb"), self.offline);
         self.film = Some(film);
@@ -1381,9 +1381,10 @@ impl LauncherApp {
     }
 
     pub(crate) fn apply(&mut self, action: Action, frame: &eframe::Frame) {
-        // A film launches, opens and asks for nothing.
+        // A film launches, opens and asks for nothing. (A map pressed on the Play page turns to
+        // the launcher's own Maps page.)
         if self.film.is_some() && !matches!(action, Action::Rescan | Action::RescanMods | Action::RescanSkins | Action::UseAutoDetect | Action::ClearExtraModsDir
-            | Action::EnableMod(_) | Action::DisableMod(_) | Action::HideMod(..) | Action::UnhideAllMods) {
+            | Action::EnableMod(_) | Action::DisableMod(_) | Action::HideMod(..) | Action::UnhideAllMods | Action::ShowMap(_) | Action::QuickBattle(_)) {
             return;
         }
         match action {
@@ -6383,6 +6384,28 @@ name = \"{}\"
         app.skins.shutdown();
         assert!(app.first_run.is_none());
         assert!(app.config.first_start() && app.config.graphics == Config::default().graphics, "the graphics as the film has them");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A film shows what stays in the launcher: a map pressed on the Play page opens the Maps page.
+    /// What would open anything else it leaves out.
+    #[test]
+    fn a_film_turns_the_launchers_own_pages() {
+        let dir = temp_dir("film_pages");
+        let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        let script = dir.join("film.toml");
+        std::fs::write(&script, "fps = 10\nseconds = 1.0\npixels = [800,600]\npoints = [800.0,600.0]\npointer = [50.0,60.0]\n").unwrap();
+        app.film = Some(crate::film::Film::open(&script).unwrap());
+        let folder = dir.join("opened");
+        app.apply(Action::OpenFolder(folder.clone()), &eframe::Frame::_new_kittest());
+        assert!(!folder.exists());
+        for action in [Action::ShowMap("Moon Base".into()), Action::QuickBattle("Moon Base".into())] {
+            app.page = Page::Play;
+            app.apply(action, &eframe::Frame::_new_kittest());
+            assert_eq!(app.page, Page::Maps);
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

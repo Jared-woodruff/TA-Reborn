@@ -283,7 +283,9 @@ fn cards(ui: &mut egui::Ui, d: &mut ClipDialog, end: u64, scan: Option<&crate::r
                 d.chosen = index;
             }
             let picture = d.picture(c.climax, shape).map(|t| t.id());
-            card(ui, rect, picture_h, c, picture, index == 0, index == d.chosen, response.hovered());
+            card(ui, rect, picture_h, c, picture, index == 0, index == d.chosen, response.hovered() || response.has_focus());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, index == d.chosen, format!("{} {}", c.span_text(), t(c.title))));
+            ta_ui::widgets::focus_ring(ui, &response, rect.shrink(2.0));
             response.on_hover_cursor(egui::CursorIcon::PointingHand);
         }
         ui.add_space(GAP);

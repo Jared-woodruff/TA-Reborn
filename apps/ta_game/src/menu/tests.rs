@@ -478,6 +478,27 @@ fn a_map_joining_the_list_leaves_the_skirmish_on_its_map() {
     assert_eq!(menu.skirmish_map(&assets).as_deref(), Some("Second map"));
 }
 
+/// A tall window shows the menus larger, as one of 1080 points does (so its title, film and pages
+/// stand in the same places); a scale of the player's own counts over 100% as it is, once it is the
+/// larger, and under it by as much; and a narrow window keeps the room its pages need.
+#[test]
+fn the_menus_are_composed_for_a_window_1080_tall() {
+    let scale = |w: f32, h: f32, player: f32| menus_scale(vec2(w, h), player);
+    for (w, h) in [(853.0, 480.0), (1280.0, 720.0), (1920.0, 1080.0), (1080.0, 1920.0), (1440.0, 2560.0)] {
+        assert_eq!(scale(w, h, 1.0), 1.0, "{w}x{h}");
+        assert_eq!(scale(w, h, 1.6), 1.6, "{w}x{h}");
+        assert_eq!(scale(w, h, 0.75), 0.75, "{w}x{h}");
+    }
+    for (w, h) in [(2560.0, 1440.0), (3440.0, 1440.0), (3840.0, 2160.0), (2880.0, 1620.0)] {
+        let tall = scale(w, h, 1.0);
+        assert!((h / tall - 1080.0).abs() < 0.1, "{w}x{h}: {tall}");
+        assert_eq!(scale(w, h, 1.1), tall, "{w}x{h}");
+        assert_eq!(scale(w, h, 2.0), 2.0, "{w}x{h}");
+        assert_eq!(scale(w, h, 0.75), 0.75 * tall, "{w}x{h}");
+    }
+    assert_eq!(scale(7680.0, 4320.0, 1.0), 2.0, "twice at most");
+}
+
 /// The game's autosave is tagged AUTOSAVE in the list of saved games, its title the battle's
 /// alone (as the game writes it now; an older autosave's English "Autosave · " is left out).
 #[test]

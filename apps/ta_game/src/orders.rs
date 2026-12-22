@@ -85,8 +85,29 @@ impl Def {
     }
 }
 
-/// UPGRADE's words: into what, its cost and how long it takes on the unit's own build power,
-/// what it does meanwhile, and how many of the selection upgrade.
+/// A setting of a standing order: its glyph, its name, and what it does (none: the button's own words
+/// say it).
+pub type Setting = (Glyph, &'static str, &'static str);
+
+/// The fire orders and the move orders, by the number the simulation keeps them as; the two ways a
+/// unit goes with a group; a cloak off and on; and a switch.
+pub const FIRE: [Setting; 3] = [
+    (Glyph::HoldFire, n("HOLD FIRE"), n("Hold fire: never shoots")),
+    (Glyph::ReturnFire, n("RETURN FIRE"), n("Return fire: shoots back when shot at")),
+    (Glyph::FireAtWill, n("FIRE AT WILL"), n("Fire at will: shoots whatever comes in range")),
+];
+pub const MOVEMENT: [Setting; 3] = [
+    (Glyph::HoldPosition, n("HOLD POSITION"), n("Hold position: stays where it is")),
+    (Glyph::Maneuver, n("MANEUVER"), n("Maneuver: moves to answer fire nearby")),
+    (Glyph::Roam, n("ROAM"), n("Roam: chases the enemy anywhere")),
+];
+pub const FORMATION: [Setting; 2] = [
+    (Glyph::Formation, n("FORMATION"), n("Formation: keeps pace and shape with the group it is sent with. Click to move freely")),
+    (Glyph::FreeMovement, n("FREE MOVEMENT"), n("Free movement: goes at its own speed when sent with a group. Click to keep formation")),
+];
+pub const CLOAK: [Setting; 2] = [(Glyph::Visible, n("VISIBLE"), ""), (Glyph::Cloaked, n("CLOAKED"), "")];
+pub const SWITCH: [Setting; 2] = [(Glyph::SwitchOff, n("OFF"), ""), (Glyph::SwitchOn, n("ON"), "")];
+
 /// What a unit of type `from` upgrades into, by name: the new type's, with its tech level where
 /// the two share a name (Supreme Commander's factories are all "Land Factory": "Land Factory T2"),
 /// or, where they share that too, its step along the upgrades (the Cybran's Hives are all an
@@ -129,6 +150,8 @@ fn upgrade_step(sim: &ta_sim::Sim, type_id: usize) -> Option<&'static str> {
     before.checked_sub(1).and_then(|i| STEPS.get(i).copied())
 }
 
+/// UPGRADE's words: into what, its cost and how long it takes on the unit's own build power,
+/// what it does meanwhile, and how many of the selection upgrade.
 pub fn upgrade_tip(game: &Game) -> String {
     let Some((to, count)) = game.upgrade_offer() else { return game.keys.with_key(t("Upgrade"), "upgrade") };
     let sim = &game.sim;

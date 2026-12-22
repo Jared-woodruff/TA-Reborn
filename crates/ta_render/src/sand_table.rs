@@ -490,6 +490,17 @@ const AWAY: f32 = 5.6;
 const RAIL: f32 = 0.024;
 const RAIL_HIGH: f32 = 0.052;
 
+/// How tall a picture is for its width (both without the room kept clear round the slab) in which a
+/// map `aspect` wide for its height stands, at rest, as large as that width lets it: a lower one
+/// shows it smaller, a taller one leaves room over and under it.
+pub fn tall_for(aspect: f32) -> f32 {
+    let half = half((aspect.max(0.01), 1.0));
+    let ((s, c), (up, level)) = (sway(TIP).sin_cos(), TIP.sin_cos());
+    // (The slab swayed as far as it goes, its earth and a hill's height under and over its ground.)
+    let (across, along) = (half.x * c + half.y * s, half.x * s + half.y * c);
+    (along * up + (EARTH + 0.10) * 0.5 * level) / across
+}
+
 /// How the table stands for a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
@@ -1148,6 +1159,33 @@ mod tests {
             let (nw, se) = (sight.at(0.0, 0.0), sight.at(ground.shape.area.0, ground.shape.area.1));
             assert!((nw.0 - 10.0).abs() < 0.2 && (nw.1 - (200.0 - high / 2.0)).abs() < 0.2, "{nw:?}");
             assert!((se.0 - 390.0).abs() < 0.2 && (se.1 - (200.0 + high / 2.0)).abs() < 0.2, "{se:?}");
+        }
+    }
+
+    /// A picture as tall as the table needs for its width shows it as large as that width lets it,
+    /// whatever the map's shape: a taller one shows it no larger, a lower one smaller.
+    #[test]
+    fn a_picture_is_as_tall_as_its_table_needs() {
+        for (w, h) in [(128, 128), (256, 128), (128, 256), (384, 128)] {
+            let ground = Arc::new(Ground::read(&map(w, h, 40, hill, |_, _| 3), &palette(), |f| f, &[]));
+            let area = ground.shape.area;
+            // How much of a picture's width the table takes, swaying, in one `tall` times as high.
+            let across = |tall: f32| {
+                let (mut least, mut most) = (f32::MAX, f32::MIN);
+                for turn in [-sway(TIP), 0.0, sway(TIP)] {
+                    let sight = Sight::of(&ground, Pose { turn, framed: 0.0, tip: TIP, rise: 1.0, near: None }, (1000.0, 1000.0 * tall), 0.0);
+                    for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                        let x = sight.at(u * area.0, v * area.1).0;
+                        (least, most) = (least.min(x), most.max(x));
+                    }
+                }
+                (most - least) / 1000.0
+            };
+            let tall = tall_for(area.0 / area.1);
+            let (fits, taller, lower) = (across(tall), across(tall * 1.4), across(tall * 0.75));
+            println!("{w}x{h}: {tall:.3} tall, {fits:.3} of the width; taller {taller:.3}, lower {lower:.3}");
+            assert!(fits > taller * 0.97, "{w}x{h}: {fits} of the width, {taller} in a taller picture");
+            assert!(lower < fits * 0.9, "{w}x{h}: no taller than it need be, {lower} against {fits}");
         }
     }
 

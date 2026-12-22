@@ -115,18 +115,12 @@ pub fn level_words(m: &ModComputer, bonus: ta_sim::AiBonus) -> String {
 }
 
 /// The drop-downs choosing a mod's computer player's options, each after its name (what the
-/// option means and what each choice does under the pointer), wrapping where they do not fit;
-/// true when a choice changed. (The lobby's seats, where TA Reborn's own have their difficulty
-/// and persona; the skirmish's lay out [`options_row`] with the bonus after it.) `options` is
-/// made whole first ([`ComputerPlayer::settle`]).
-pub fn options_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, player: &ComputerPlayer, options: &mut Vec<(String, String)>) -> bool {
-    ui.horizontal_wrapped(|ui| options_row(ui, id, player, options)).inner
-}
-
-/// [`options_choice`]'s names and drop-downs, laid out in a wrapping row of the caller's: each
-/// name and its drop-down go on to the next line together where what is left of this one does
-/// not hold them, the name never broken (cut short where even a line of its own would not hold
-/// it); true when a choice changed.
+/// option means under the pointer), in a wrapping row of the caller's: each name and its drop-down
+/// go on to the next line together where what is left of this one does not hold them, the name
+/// never broken (cut short where even a line of its own would not hold it); true when a choice
+/// changed. (The skirmish's seats, where TA Reborn's own have their difficulty and persona; the
+/// lobby's have a card, `lobby/seats.rs`.) `options` is made whole first
+/// ([`ComputerPlayer::settle`]).
 pub fn options_row(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, player: &ComputerPlayer, options: &mut Vec<(String, String)>) -> bool {
     let settled = player.settle(options);
     let mut changed = settled != *options;

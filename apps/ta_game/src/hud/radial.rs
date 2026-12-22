@@ -128,11 +128,12 @@ impl Hud {
             self.radial_let_go(view, ctx, now, &tm, calm, leaving.chosen, radial.from_pad);
             return;
         }
-        // Round the pointer, all of it on the screen (over the deck too: while it is up every click is
-        // its own): near an edge, where it has to move, the pointer goes with it (the app carries
-        // the cursor, where the system lets it).
+        // Round the pointer, all of it on the screen under the top bar, whose figures it leaves to be
+        // read (over the deck: while it is up every click is its own): near an edge, where it has to
+        // move, the pointer goes with it (the app carries the cursor, where the system lets it).
         let at = pos2(radial.centre.x / ppp, radial.centre.y / ppp);
-        let centre = if radial.stays { at } else { ring_centre(screen, at, scale) };
+        let room = egui::Rect::from_min_max(pos2(screen.left(), screen.top().max(self.top_bar_bottom)), screen.max);
+        let centre = if radial.stays { at } else { ring_centre(room, at, scale) };
         if first && centre != at {
             radial.centre = glam::Vec2::new(centre.x, centre.y) * ppp;
             radial.warp = Some(radial.centre);
@@ -411,11 +412,11 @@ fn ring_reach(scale: f32) -> f32 {
     (radial::OUTER + radial::MARGIN) * scale
 }
 
-/// Where the middle of a ring opened at `at` stands: there, or, near an edge of the `screen`, as near
-/// to it as leaves the whole ring on the screen.
-fn ring_centre(screen: egui::Rect, at: Pos2, scale: f32) -> Pos2 {
+/// Where the middle of a ring opened at `at` stands: there, or, near an edge of its `room` on the
+/// screen, as near to it as leaves the whole ring inside that.
+fn ring_centre(room: egui::Rect, at: Pos2, scale: f32) -> Pos2 {
     let reach = ring_reach(scale);
-    let (low, high) = (screen.min + vec2(reach, reach), screen.max - vec2(reach, reach));
+    let (low, high) = (room.min + vec2(reach, reach), room.max - vec2(reach, reach));
     pos2(at.x.clamp(low.x, high.x.max(low.x)), at.y.clamp(low.y, high.y.max(low.y)))
 }
 

@@ -48,7 +48,9 @@ fn work(store: &mut Option<ProfileStore>, root: &Path, job: Job) -> Done {
     };
     match job {
         Job::Checkpoint { profile, checkpoint } => {
+            let started = Instant::now();
             let result = open().and_then(|store| checkpoint.write(&store, &profile));
+            log::debug!("the checkpoint of tick {} written in {:.0} ms", checkpoint.tick, started.elapsed().as_secs_f64() * 1000.0);
             Done::Saved { profile, checkpoint, result }
         }
         Job::Void { profile, match_id } => {
@@ -193,9 +195,13 @@ impl State {
         }
         if self.career_writer.busy() || !self.game.profile_progress.due(self.game.sim.tick, finished, now || self.unlock_due) { return; }
         self.unlock_due = false;
+        let started = Instant::now();
         let counters = self.game.profile_progress.counters(&self.game);
         let checkpoint = self.game.profile_progress.checkpoint(self.game.sim.tick, counters, crate::profile_progress::context(&self.game));
+        let gathered = started.elapsed().as_secs_f64() * 1000.0;
         self.career_writer.send(Job::Checkpoint { profile, checkpoint });
+        // (`RUST_LOG=ta_reborn::app::career=debug`: what a checkpoint costs, on the battle's frame and off it.)
+        log::debug!("a checkpoint at tick {}: gathered in {gathered:.2} ms, handed over in {:.2} ms", self.game.sim.tick, started.elapsed().as_secs_f64() * 1000.0 - gathered);
         self.take_in_career(now);
     }
 

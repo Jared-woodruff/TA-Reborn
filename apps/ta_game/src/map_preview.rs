@@ -289,6 +289,15 @@ impl Placed {
         }
     }
 
+    /// A line across the map lying on the ground's own rise and fall, from world `a` to `b`: one to
+    /// get across, or to hold.
+    pub fn mark_line(&self, painter: &egui::Painter, a: (f32, f32), b: (f32, f32), colour: Color32) {
+        const STEPS: usize = 48;
+        let line: Vec<Pos2> = (0..=STEPS).map(|k| k as f32 / STEPS as f32).map(|t| self.at(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)).collect();
+        painter.add(egui::Shape::line(line.clone(), Stroke::new(4.0, Color32::from_black_alpha(140))));
+        painter.extend(egui::Shape::dashed_line(&line, Stroke::new(1.8, colour), 7.0, 5.0));
+    }
+
     /// A circle of `radius` world pixels on the ground round world (`x`, `z`), as the picture shows
     /// it: a closed line's points, no further out than the map goes.
     fn ring(&self, x: f32, z: f32, radius: f32) -> Vec<Pos2> {
@@ -313,6 +322,27 @@ impl Placed {
             None => self.rect.width() / self.area.0.max(1.0),
         }
     }
+}
+
+/// Under a map, whose its colours are: a dot of each and its word (already translated, in
+/// capitals), and after them the map's own `tag` (its size).
+pub fn legend(ui: &mut egui::Ui, colours: &[(Color32, &str)], tag: Option<&str>) {
+    use crate::theme::*;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+        for (i, (fill, word)) in colours.iter().enumerate() {
+            let words = ui.painter().layout_no_wrap(word.to_string(), strong(10.5), STEEL);
+            // (A colour and its word whole on a line.)
+            let size = vec2(17.0 + words.size().x + if i + 1 < colours.len() || tag.is_some() { 8.0 } else { 0.0 }, words.size().y.max(18.0));
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, *word));
+            ui.painter().circle(pos2(rect.left() + 6.0, rect.center().y), 4.5, *fill, Stroke::new(1.0, Color32::from_black_alpha(200)));
+            ui.painter().galley(pos2(rect.left() + 17.0, rect.center().y - words.size().y / 2.0), words, STEEL);
+        }
+        if let Some(tag) = tag {
+            ta_ui::widgets::tag(ui, tag, STEEL);
+        }
+    });
 }
 
 /// A start position's marker: a disc of the player's colour (grey for nobody), outlined dark

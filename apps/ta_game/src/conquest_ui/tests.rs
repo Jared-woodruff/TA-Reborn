@@ -140,6 +140,13 @@ fn pages_keep_their_text_size_and_stay_on_screen() {
         run(&mut page, &mut portraits);
         let (scale, rect) = on_screen("conquest_perks");
         assert!(scale >= 0.5 && screen.expand(1.0).contains_rect(rect), "{size:?}: the promotion's choice ran off the screen: {rect:?} at {scale}");
+        // (All of it in sight: the keys stop at the three cards' buttons and LATER, not at a view that
+        // has nothing to scroll.)
+        if size.y >= 540.0 {
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("conquest_perks"));
+            let stops: Vec<Rect> = ctx.viewport(|v| v.prev_pass.widgets.get_layer(layer).filter(|w| w.enabled && w.sense.is_focusable()).map(|w| w.rect).collect());
+            assert_eq!(stops.len(), 4, "{size:?}: {rect:?}, {stops:?}");
+        }
         page.perk_later = true;
         for tab in [EmpireTab::Progress, EmpireTab::Veterans, EmpireTab::Journal] {
             page.empire_tab = tab;
@@ -164,10 +171,12 @@ fn compact_maps_keep_positive_scrollable_geometry() {
     assert!(!compact_galaxy(vec2(1280.0, 720.0)));
     for screen in [vec2(480.0, 360.0), vec2(640.0, 480.0), vec2(960.0, 540.0), vec2(1280.0, 600.0)] {
         assert!(compact_galaxy(screen));
-        let canvas = Rect::from_min_size(pos2(-350.0, -200.0), vec2((screen.x - 32.0).max(840.0), 520.0));
-        let (area, bounds) = compact_map_rects(canvas);
-        assert!(canvas.contains_rect(bounds) && bounds.contains_rect(area));
-        assert!(area.width() >= 740.0 && area.height() >= 440.0, "scrolling retains room for large galaxy labels");
+        for (systems, least) in [(Size::Medium.systems(), 640.0), (Size::Large.systems(), 740.0)] {
+            let canvas = Rect::from_min_size(pos2(-350.0, -200.0), vec2((screen.x - 32.0).max(least_map_width(systems)), 520.0));
+            let (area, bounds) = compact_map_rects(canvas);
+            assert!(canvas.contains_rect(bounds) && bounds.contains_rect(area));
+            assert!(area.width() >= least && area.height() >= 440.0, "scrolling retains room for the galaxy's labels");
+        }
         assert!(page_width(screen.x, 760.0) + panel_chrome() <= screen.x - 20.0);
     }
 }
@@ -177,8 +186,23 @@ type Layout = (Vec<(Pos2, f32, f32)>, Vec<Vec2>, Vec<(Pos2, Pos2)>, Rect, f32);
 
 /// Galaxies laid out as the page does at `screen`, names as long as TA's longest.
 fn layouts(size: Size, screen: Vec2) -> Vec<Layout> {
+    let maps = named_maps();
+    let (_, view) = wide_layout(Rect::from_min_size(Pos2::ZERO, screen), 0.0);
+    (0..100u64)
+        .filter_map(|seed| Conquest::new(&maps, "ARM", Level::Standard, size, seed))
+        .map(|c| {
+            let planets = (0..c.systems.len()).map(|i| (view.at(&c, i), view.radius(&c, i), if i == c.capital { 6.0 * view.k } else { 0.0 })).collect();
+            let sizes = c.systems.iter().map(|s| vec2(s.name.len() as f32 * 6.2 * view.k.sqrt(), 14.0 * view.k.sqrt())).collect();
+            let lanes = c.lanes.iter().map(|&(a, b)| (view.at(&c, a), view.at(&c, b))).collect();
+            (planets, sizes, lanes, view.bounds, view.k)
+        })
+        .collect()
+}
+
+/// Forty maps with names as long and as short as the game's.
+fn named_maps() -> Vec<MapEntry> {
     let titles = ["Core Prime Industrial Area", "Sail Away", "Checker Ponds", "King of the Hill", "The Desert Triad", "Icy Bergs", "Plains and Passes", "Pillopeens"];
-    let maps: Vec<MapEntry> = (0..40)
+    (0..40)
         .map(|i| MapEntry {
             name: format!("map{i}"),
             title: titles[i % titles.len()].into(),
@@ -189,16 +213,6 @@ fn layouts(size: Size, screen: Vec2) -> Vec<Layout> {
             origin: Default::default(),
             info: Default::default(),
             favourite: false,
-        })
-        .collect();
-    let (_, view) = wide_layout(Rect::from_min_size(Pos2::ZERO, screen), 0.0);
-    (0..100u64)
-        .filter_map(|seed| Conquest::new(&maps, "ARM", Level::Standard, size, seed))
-        .map(|c| {
-            let planets = (0..c.systems.len()).map(|i| (view.at(&c, i), view.radius(&c, i), if i == c.capital { 6.0 * view.k } else { 0.0 })).collect();
-            let sizes = c.systems.iter().map(|s| vec2(s.name.len() as f32 * 6.2 * view.k.sqrt(), 14.0 * view.k.sqrt())).collect();
-            let lanes = c.lanes.iter().map(|&(a, b)| (view.at(&c, a), view.at(&c, b))).collect();
-            (planets, sizes, lanes, view.bounds, view.k)
         })
         .collect()
 }
@@ -275,6 +289,45 @@ fn names_keep_clear_of_each_other_and_of_the_rings() {
             assert!(astray <= 3 + crowded * 5, "{size:?}: {astray} names nearer another planet than their own");
         }
     }
+}
+
+/// In the picture of the galaxy a new conquest offers, small in a small window, every name that is
+/// shown has a place of its own, and none stands over or under a home whose own name is not shown (it
+/// would read as home's); with room none is left out.
+#[test]
+fn a_small_picture_of_a_galaxy_names_what_it_has_room_for() {
+    let maps = named_maps();
+    let shown = |well: Vec2| {
+        let bounds = Rect::from_min_size(Pos2::ZERO, well).shrink(6.0);
+        let k = galaxy::scale_for(bounds.shrink2(vec2(60.0, 40.0)));
+        let view = galaxy::View { area: bounds.shrink2(vec2(56.0 * k, 38.0 * k)), bounds, k, time: 0.0 };
+        let (mut out, mut homes, mut others, mut of) = (0, 0, 0, 0);
+        for c in (0..100).filter_map(|seed| Conquest::new(&maps, "ARM", Level::Standard, Size::Medium, seed)) {
+            let charted = c.charted();
+            let planets: Vec<(Pos2, f32, f32)> = (0..c.systems.len()).map(|i| (view.at(&c, i), view.radius(&c, i), if i == c.capital { 6.0 * k } else { 0.0 })).collect();
+            let lanes: Vec<(Pos2, Pos2)> = c.lanes.iter().map(|&(a, b)| (planets[a].0, planets[b].0)).collect();
+            let mut sizes: Vec<Vec2> = (0..planets.len()).map(|i| vec2(if charted[i] || i == c.capital { c.systems[i].name.len() as f32 * 6.2 * k.sqrt() } else { 0.0 }, 14.0 * k.sqrt())).collect();
+            let named = |sizes: &[Vec2]| (0..sizes.len()).filter(|&i| sizes[i].x > 0.0).collect::<Vec<_>>();
+            let all = named(&sizes).len();
+            let labels = galaxy::place_what_fits(&planets, &mut sizes, &lanes, bounds, k, [c.capital, c.home]);
+            let left = named(&sizes);
+            for &i in &left {
+                assert!(bounds.contains_rect(labels[i]) && planets.iter().all(|&(p, r, _)| labels[i].distance_to_pos(p) >= r), "{i} in {well:?}");
+                assert!(left.iter().all(|&j| j == i || !labels[j].intersects(labels[i])), "{i} in {well:?}");
+                let (home, r, _) = planets[c.home];
+                assert!(left.contains(&c.home) || !labels[i].x_range().contains(home.x) || labels[i].distance_to_pos(home) > r + 14.0 * k.sqrt(), "{i} reads as home's in {well:?}");
+            }
+            out += all - left.len();
+            homes += usize::from(left.contains(&c.home));
+            others += all - 1;
+            of += 1;
+        }
+        println!("{well:?}: {out} names left out of {of} galaxies; home's shown in {homes}, of {others} others {}", others + of - homes - out);
+        (out, homes)
+    };
+    let (out, homes) = shown(vec2(430.0, 236.0));
+    assert!(out > 0 && homes > 25, "{out} left out, home's shown in {homes}");
+    assert_eq!(shown(vec2(860.0, 500.0)).0, 0, "room for them all");
 }
 
 #[test]

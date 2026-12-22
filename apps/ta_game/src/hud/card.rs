@@ -5,7 +5,8 @@
 //!   carries; then a factory's or a constructor's queue, or what the kind is good for in figures.
 //! * Several kinds: how many units, their health together, a picture of each kind with its count
 //!   (a click keeps only that kind, Shift+click drops it), as large as they fit, and beside them
-//!   the switches that narrow the selection down, each with how many it would keep.
+//!   (under them on the companion screen's, narrow and tall) the switches that narrow the selection
+//!   down, each with how many it would keep.
 //!
 //! Nothing on it scrolls: what does not fit is left out whole, the least needed first
 //! ([`keep`]); the information page (its key at the card's corner) has everything.
@@ -41,10 +42,17 @@ const BEZEL: f32 = 2.0;
 const QUEUED: f32 = 34.0;
 const KIND: (f32, f32) = (92.0, 26.0);
 const PIC_GAP: f32 = 3.0;
-/// The line under a mixed selection's pictures that says what they are, where they stand in one row.
+/// The line under a mixed selection's pictures that says what they are, where they stand in one row
+/// at least so large.
 const NAME: f32 = 17.0;
+const NAMED: f32 = 44.0;
+/// How large those pictures are on the companion screen, where there is the room, and what the
+/// switches take under them there: two rows of two.
+const EASY: f32 = 38.0;
+const UNDER: f32 = 2.0 * CHIP_LEAST + 3.0 * CHIP_GAP;
 /// The switches that narrow the selection down: how high one is in a row, how low they go in a column
-/// beside a mixed selection's pictures and how wide that is, and the gap between two.
+/// beside a mixed selection's pictures or under them and how wide that column is, and the gap
+/// between two.
 const CHIP: f32 = 22.0;
 const CHIP_LEAST: f32 = 17.0;
 const CHIPS: f32 = 104.0;
@@ -59,23 +67,39 @@ pub(super) fn width(kinds: usize, deck: f32) -> f32 {
     }
     // (As wide as its pictures come out with the most room there is for them.)
     let beside = 2.0 * FRAME + CHIPS + 2.0 * CHIP_GAP;
-    let (side, across) = pictures(kinds, EVec2::new(MIXED.1 - beside, deck - 2.0 * FRAME - TITLE));
+    let (side, across, _) = pictures(kinds, EVec2::new(MIXED.1 - beside, deck - 2.0 * FRAME - TITLE));
     (across as f32 * (side + PIC_GAP) - PIC_GAP + beside).ceil().clamp(MIXED.0, MIXED.1)
 }
 
-/// How large `count` pictures can be in `room`, [`KIND`]'s least to most, and how many stand side by
-/// side: in the number of rows that makes them largest (one row with their names under them).
-fn pictures(count: usize, room: EVec2) -> (f32, usize) {
-    let mut best = (0.0, count.max(1));
+/// How tall the card of `kinds` kinds of unit wants to be on the companion screen, `width` wide: its
+/// pictures in one row or two, as large as [`EASY`], over its switches.
+pub(super) fn height(kinds: usize, width: f32) -> f32 {
+    let rows = if kinds as f32 * (EASY + PIC_GAP) - PIC_GAP <= width { 1 } else { 2 };
+    let side = ((width + PIC_GAP) / kinds.div_ceil(rows) as f32 - PIC_GAP).clamp(KIND.1, EASY).floor();
+    TITLE + rows as f32 * (side + PIC_GAP) - PIC_GAP + UNDER
+}
+
+/// How many pictures at their least stand side by side in `width`.
+fn least_across(width: f32) -> usize {
+    (((width + PIC_GAP) / (KIND.1 + PIC_GAP)).floor() as usize).max(1)
+}
+
+/// How large `count` pictures can be in `room`, [`KIND`]'s least to most, how many stand side by
+/// side, and whether their names stand under them: in the number of rows that makes them largest
+/// (one row with their names, where they are large enough to be named).
+fn pictures(count: usize, room: EVec2) -> (f32, usize, bool) {
+    let mut best = (0.0, 1, false);
     for rows in 1..=count.max(1) {
         let across = count.div_ceil(rows).max(1);
-        let tall = room.y - if rows == 1 { NAME } else { 0.0 };
-        let side = ((room.x + PIC_GAP) / across as f32 - PIC_GAP).min((tall + PIC_GAP) / rows as f32 - PIC_GAP).min(KIND.0).floor();
+        let side = |tall: f32| ((room.x + PIC_GAP) / across as f32 - PIC_GAP).min((tall + PIC_GAP) / rows as f32 - PIC_GAP).min(KIND.0).floor();
+        let under = side(room.y - NAME);
+        let (side, named) = if rows == 1 && under >= NAMED { (under, true) } else { (side(room.y), false) };
         if side > best.0 {
-            best = (side, across);
+            best = (side, across, named);
         }
     }
-    (best.0.max(KIND.1), best.1)
+    // (More of them than have room at their least: as many side by side as fit.)
+    if best.0 < KIND.1 { (KIND.1, least_across(room.x), false) } else { best }
 }
 
 /// Which of the rows, each so needed (0 the most) and so tall, stand in `room`: the least needed
@@ -125,8 +149,8 @@ struct Row {
 
 impl Hud {
     /// The selection's card in `ui`'s room, inside its plate's steel; with the information page's key
-    /// at its corner when `keyed` (the companion screen's card has none: the page opens over the
-    /// battle).
+    /// at its corner when `keyed` (the companion screen's card, narrow and tall, has none: the page
+    /// opens over the battle).
     pub(super) fn selection_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, keyed: bool) {
         let summary = self.selection_now(ctx, game);
         match summary.kinds.len() {
@@ -201,12 +225,14 @@ impl Hud {
             rows.push(Row { piece: Piece::Cargo, height: QUEUED + 4.0, need: 1 });
         }
         rows.extend(self.flow_row(ui, game, first, of, beside.width()));
-        // (Of several, the damaged and the idle a click away, along the foot.)
-        let foot = if many > 1 { CHIP + 5.0 } else { 0.0 };
+        // (Of several, the damaged and the idle a click away, along the foot: side by side, or where a
+        // long language's words have no room for that, one over the other.)
+        let (across, tall) = if chips_fit(ui.painter(), &narrowing(of), beside.width(), 2) { (2, CHIP) } else { (1, 2.0 * CHIP_LEAST + CHIP_GAP) };
+        let foot = if many > 1 { tall + 5.0 } else { 0.0 };
         let words = Rect::from_min_max(beside.min, Pos2::new(beside.right(), beside.bottom() - foot));
         let below = self.rows(ui, ctx, vfs, game, words, rows, &queue, &cargo, first, owner);
         if many > 1 {
-            self.narrow_chips(ui, game, of, Rect::from_min_max(Pos2::new(beside.left(), beside.bottom() - CHIP), beside.max), false);
+            self.narrow_chips(ui, game, of, beside.with_min_y(beside.bottom() - tall), across);
         }
         if queue.is_none() && cargo.is_empty() {
             figures(ui, game, ty, (many == 1).then_some(first), Rect::from_min_max(Pos2::new(words.left(), below), words.max));
@@ -499,26 +525,30 @@ impl Hud {
         health_gauge(ui, Rect::from_min_max(Pos2::new(left, middle - 8.0), Pos2::new(right, middle + 8.0)), of, self.card_of.1);
         about.insert(0, tf("{n} kinds of unit", &[("n", &of.kinds.len())]));
         ui.interact(Rect::from_min_max(room.min, Pos2::new(right, room.top() + TITLE - 4.0)), ui.id().with("card flows"), egui::Sense::hover()).on_hover_text(about.join("\n"));
-        // The switches beside the pictures (a low card has them along its foot).
+        // The switches beside the pictures; on the companion screen's card under them, two over two,
+        // while every picture still has its room.
         let rest = Rect::from_min_max(Pos2::new(room.left(), room.top() + TITLE), room.max);
-        let column = rest.height() >= 4.0 * CHIP_LEAST + 3.0 * CHIP_GAP && rest.width() >= CHIPS * 2.0;
-        let (kinds, chips) = if column {
+        let (kinds, chips) = if keyed {
             let split = rest.right() - CHIPS;
-            (Rect::from_min_max(rest.min, Pos2::new(split - 2.0 * CHIP_GAP, rest.bottom())), Rect::from_min_max(Pos2::new(split, rest.top()), rest.max))
+            (rest.with_max_x(split - 2.0 * CHIP_GAP), Some((rest.with_min_x(split), 1)))
         } else {
-            let split = rest.bottom() - CHIP;
-            (Rect::from_min_max(rest.min, Pos2::new(rest.right(), split - 5.0)), Rect::from_min_max(Pos2::new(rest.left(), split), rest.max))
+            let over = rest.with_max_y(rest.bottom() - UNDER);
+            let rows = ((over.height() + PIC_GAP) / (KIND.1 + PIC_GAP)).floor().max(0.0) as usize;
+            let holds = rows * least_across(over.width()) >= of.kinds.len();
+            if holds { (over, Some((rest.with_min_y(over.bottom() + 2.0 * CHIP_GAP), 2))) } else { (rest, None) }
         };
         // A picture of each kind with its count, its health along the foot once it is worn: a click
-        // keeps only that kind, Shift+click drops it. (A row of them alone stands in the middle, each
-        // with its name.)
-        let shown = of.kinds.len().min(40);
-        let (side, across) = pictures(shown, kinds.size());
-        let kinds = if across >= shown { kinds.with_min_y(kinds.top() + ((kinds.height() - side - NAME) / 2.0).clamp(0.0, 12.0).floor()) } else { kinds };
+        // keeps only that kind, Shift+click drops it. (A row of them alone stands in the middle, with
+        // their names if there is the room; kinds past the foot are counted in the last place.)
+        let (side, across, named) = pictures(of.kinds.len(), kinds.size());
+        let tall = side + if named { NAME } else { 0.0 };
+        let kinds = if across >= of.kinds.len() { kinds.with_min_y(kinds.top() + ((kinds.height() - tall) / 2.0).clamp(0.0, 12.0).floor()) } else { kinds };
+        let places = across * (((kinds.height() + PIC_GAP + 1.0) / (side + PIC_GAP)).floor() as usize).max(1);
         let mut keep: Option<(usize, bool)> = None;
-        for (i, &(kind, k)) in of.kinds.iter().take(shown).enumerate() {
+        for (i, &(kind, k)) in of.kinds.iter().take(places).enumerate() {
             let slot = Rect::from_min_size(kinds.min + EVec2::new((i % across) as f32, (i / across) as f32) * (side + PIC_GAP), EVec2::splat(side));
-            if slot.bottom() > kinds.bottom() + 1.0 {
+            if i + 1 == places && of.kinds.len() > places {
+                ui.painter().text(slot.center(), Align2::CENTER_CENTER, format!("+{}", of.kinds.len() - i), strong(12.0), pal().text);
                 break;
             }
             let label = crate::chat::unit_label(&game.sim, kind);
@@ -532,7 +562,7 @@ impl Hud {
                 ui.painter().rect_filled(foot.with_max_x(foot.left() + foot.width() * whole), 0.0, hud_skin::health_color(whole));
             }
             count(ui, slot.right_bottom() - EVec2::new(4.0, if worn { 5.0 } else { 2.0 }), Align2::RIGHT_BOTTOM, k, if side < 34.0 { 12.0 } else if side < 60.0 { 16.0 } else { 20.0 });
-            if across >= shown {
+            if named {
                 let mut job = egui::text::LayoutJob::simple(label.clone(), strong(11.0), if resp.hovered() { pal().accent_bright } else { pal().steel }, side);
                 (job.wrap.max_rows, job.wrap.break_anywhere) = (1, true);
                 let name = ui.painter().layout_job(job);
@@ -542,39 +572,27 @@ impl Hud {
                 keep = Some((kind, ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift));
             }
         }
-        self.narrow_chips(ui, game, of, chips, column);
+        if let Some((room, across)) = chips {
+            self.narrow_chips(ui, game, of, room, across);
+        }
         if let Some((kind, drop)) = keep {
             let sim = &game.sim;
             game.selection.retain(|&id| sim.unit(id).is_some_and(|o| (o.type_id == kind) != drop));
         }
     }
 
-    /// The switches that narrow a selection down in `room`, along it or, in a `column`, down it: each
-    /// with how many units it would keep, one that would keep none or all of them dimmed. For one kind
-    /// of unit, only those that part it: the damaged and the idle.
-    fn narrow_chips(&mut self, ui: &mut egui::Ui, game: &mut Game, of: &SelectionSummary, room: Rect, column: bool) {
-        use SelectionFilter as F;
-        let all = [
-            (F::Combat, n("COMBAT"), n("Keep only the armed units")),
-            (F::Builders, n("BUILDERS"), n("Keep only the constructors")),
-            (F::Damaged, n("DAMAGED"), n("Keep only the damaged units")),
-            (F::Idle, n("IDLE"), n("Keep only the units with nothing to do")),
-        ];
-        let filters: Vec<_> = all.into_iter().filter(|(f, _, _)| of.kinds.len() > 1 || matches!(f, F::Damaged | F::Idle)).map(|(f, label, tip)| (f, label, tip, of.narrowed[f as usize])).collect();
-        let many = filters.len() as f32;
-        let size = if column {
-            EVec2::new(room.width(), ((room.height() - CHIP_GAP * (many - 1.0)) / many).min(CHIP + 5.0).floor())
-        } else {
-            EVec2::new(((room.width() - CHIP_GAP * (many - 1.0)) / many).floor(), room.height())
-        };
-        let step = if column { EVec2::new(0.0, size.y + CHIP_GAP) } else { EVec2::new(size.x + CHIP_GAP, 0.0) };
+    /// The switches that narrow a selection down ([`narrowing`]) in `room`, `across` of them side by
+    /// side: each with how many units it would keep, one that would keep none or all of them dimmed.
+    fn narrow_chips(&mut self, ui: &mut egui::Ui, game: &mut Game, of: &SelectionSummary, room: Rect, across: usize) {
+        let filters = narrowing(of);
+        let part = |all: f32, many: usize| ((all - CHIP_GAP * (many - 1) as f32) / many as f32).floor();
+        let size = EVec2::new(part(room.width(), across), part(room.height(), filters.len().div_ceil(across)).min(CHIP + 5.0));
+        let column = across == 1;
         // (Lettered in one size: the largest at which every one's words and count fit.)
-        let painter = ui.painter().clone();
-        let figure = |many: usize| painter.layout_no_wrap(many.to_string(), display(14.0), Color32::WHITE).size().x;
-        let lettering = crate::hud_icons::family_size(&painter, filters.iter().map(|&(_, label, _, many)| (t(label), size.x - if column { 22.0 } else { 15.0 } - figure(many))));
+        let lettering = crate::hud_icons::family_size(ui.painter(), chip_words(ui.painter(), &filters, size.x, column));
         let mut chosen = None;
         for (i, (f, label, tip, many)) in filters.into_iter().enumerate() {
-            let rect = Rect::from_min_size(room.min + step * i as f32, size);
+            let rect = Rect::from_min_size(room.min + EVec2::new((i % across) as f32, (i / across) as f32) * (size + EVec2::splat(CHIP_GAP)), size);
             if chip(ui, rect, t(label), many, lettering, many > 0 && many < of.many, column).on_hover_text(t(tip)).clicked() {
                 chosen = Some(f);
             }
@@ -740,6 +758,37 @@ fn gauge_words(ui: &egui::Ui, rect: Rect, words: &str, size: f32) {
     metal::slab_text(ui.painter(), rect.center(), text, true, pal().text_bright, false);
 }
 
+/// A switch that narrows a selection down: what it keeps, its words, what it says on the pointer, and
+/// how many units it would keep.
+type Narrowing = (SelectionFilter, &'static str, &'static str, usize);
+
+/// The switches that narrow a selection down. For one kind of unit, only those that part it: the
+/// damaged and the idle.
+fn narrowing(of: &SelectionSummary) -> Vec<Narrowing> {
+    use SelectionFilter as F;
+    let all = [
+        (F::Combat, n("COMBAT"), n("Keep only the armed units")),
+        (F::Builders, n("BUILDERS"), n("Keep only the constructors")),
+        (F::Damaged, n("DAMAGED"), n("Keep only the damaged units")),
+        (F::Idle, n("IDLE"), n("Keep only the units with nothing to do")),
+    ];
+    all.into_iter().filter(|(f, _, _)| of.kinds.len() > 1 || matches!(f, F::Damaged | F::Idle)).map(|(f, label, tip)| (f, label, tip, of.narrowed[f as usize])).collect()
+}
+
+/// The words of `filters`' switches, each `wide`, and the room each count leaves them.
+fn chip_words(painter: &egui::Painter, filters: &[Narrowing], wide: f32, column: bool) -> Vec<(&'static str, f32)> {
+    let figure = |many: usize| painter.layout_no_wrap(many.to_string(), display(14.0), Color32::WHITE).size().x;
+    filters.iter().map(|&(_, label, _, many)| (t(label), wide - if column { 22.0 } else { 15.0 } - figure(many))).collect()
+}
+
+/// Whether `filters`' switches have room for their words on one line, `across` of them side by side
+/// in `width`.
+fn chips_fit(painter: &egui::Painter, filters: &[Narrowing], width: f32, across: usize) -> bool {
+    let words = chip_words(painter, filters, ((width - CHIP_GAP * (across - 1) as f32) / across as f32).floor(), across == 1);
+    let size = crate::hud_icons::family_size(painter, words.clone());
+    words.iter().all(|&(text, room)| painter.layout_no_wrap(text.to_string(), strong(size), Color32::WHITE).size().x <= room)
+}
+
 /// One of the switches that narrow a selection down, at `rect`, lettered `size` points high, with
 /// how many units it would keep (at its right end in a `column` of them); dimmed and not to be clicked
 /// unless `live`.
@@ -848,7 +897,7 @@ mod tests {
             assert!(deck - 2.0 * FRAME - TITLE >= 4.0 * CHIP_LEAST + 3.0 * CHIP_GAP, "the switches stand beside them");
             for count in 2..=24 {
                 let room = room(count, deck);
-                let (side, across) = pictures(count, room);
+                let (side, across, _) = pictures(count, room);
                 let rows = count.div_ceil(across);
                 assert!((KIND.1..=KIND.0).contains(&side), "{count} in {room:?}: {side}");
                 assert!(across as f32 * (side + PIC_GAP) - PIC_GAP <= room.x + 0.01, "{count} in {room:?}: {across} of {side}");
@@ -857,8 +906,31 @@ mod tests {
             }
         }
         // A few are large; the usual army's ten kinds stand five over five, half as large again as they were.
-        let (side, across) = pictures(10, room(10, 155.0));
-        assert!(across == 5 && side >= 50.0, "{across} across at {side}");
-        assert!(pictures(3, room(3, 155.0)).0 >= 80.0);
+        let (side, across, named) = pictures(10, room(10, 155.0));
+        assert!(across == 5 && side >= 50.0 && !named, "{across} across at {side}");
+        let (side, across, named) = pictures(3, room(3, 155.0));
+        assert!(across == 3 && side >= 80.0 && named, "a few have their names under them");
+        // More kinds than there is room for stay at their least, inside the card's width.
+        let small = EVec2::new(392.0, 99.0);
+        let (side, across, _) = pictures(60, small);
+        assert!(side == KIND.1 && across as f32 * (side + PIC_GAP) - PIC_GAP <= small.x, "{across} of {side}");
+    }
+
+    /// The companion screen's card, narrow, has room for every kind of the usual army and the
+    /// switches under them, at the height it asks for; its pictures keep their names to themselves
+    /// where only a few letters of one would fit.
+    #[test]
+    fn a_narrow_card_holds_the_pictures_and_the_switches() {
+        for width in [210.0, 218.0, 260.0, 330.0] {
+            for kinds in 2..=2 * least_across(width) {
+                let over = height(kinds, width) - TITLE - UNDER;
+                let (side, across, named) = pictures(kinds, EVec2::new(width, over));
+                let rows = kinds.div_ceil(across) as f32;
+                assert!(rows * (side + PIC_GAP) - PIC_GAP <= over + 0.01 && across as f32 * (side + PIC_GAP) - PIC_GAP <= width + 0.01, "{kinds} kinds in {width}: {across} across at {side}");
+                assert!(!named || side >= NAMED);
+            }
+        }
+        // (The usual army's ten kinds, five over five at their largest there.)
+        assert_eq!(pictures(10, EVec2::new(218.0, height(10, 218.0) - TITLE - UNDER)), (EASY, 5, false));
     }
 }

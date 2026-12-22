@@ -133,7 +133,10 @@ pub fn file(ui: &mut Ui, profile: &Profile, data: &CareerData, tall: f32) -> Opt
     if !profile.motto.is_empty() {
         ui.add(egui::Label::new(RichText::new(format!("\u{201c}{}\u{201d}", profile.motto)).font(body(13.0)).italics().color(CREAM)).wrap());
     }
-    ui.add(egui::Label::new(RichText::new(super::rank_text(career)).font(strong(15.0)).color(AMBER)).wrap());
+    // (In one line, a little smaller where the rank's name is long.)
+    let line = |size: f32| RichText::new(super::rank_text(career)).font(strong(size)).color(AMBER);
+    let fitted = widgets::fitted_galley(ui, line, 15.0, wide, 0.85);
+    ui.add(if fitted.elided { egui::Label::new(line(15.0)).wrap() } else { egui::Label::new(fitted) });
     let gap = if tight { 1.0 } else { 7.0 };
     ui.add_space(gap);
     let value = super::progress_text(&rank);

@@ -3,8 +3,8 @@
 //! like the mouse's left and right buttons, the triggers zoom, the bumpers hold Shift and
 //! Ctrl, and the other buttons stand in for the keys used most. Everything becomes the same
 //! input the mouse and keyboard give (the game's `Input`, egui's events), so every page and
-//! dialog works with a pad too; on the menus and a battle's dialogs the d-pad also moves the
-//! keyboard focus, A works what has it, and B and Start go back ([`Nav`]).
+//! dialog works with a pad too; on the menus and a battle's dialogs the d-pad and the left stick
+//! move the keyboard focus, A works what has it, and B and Start go back ([`Nav`]).
 
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use glam::Vec2;
@@ -33,8 +33,10 @@ pub struct PadFrame {
     /// Rebindable actions struck this frame, by name.
     pub actions: Vec<&'static str>,
     /// The interface's moves struck this frame (the app keeps them on the menus and a battle's
-    /// dialogs only).
+    /// dialogs only, where it adds those of a direction held and of the left stick).
     pub nav: Vec<Nav>,
+    /// The direction the d-pad is held.
+    pub dpad: Option<Nav>,
     pub shift: bool,
     pub ctrl: bool,
 }
@@ -175,6 +177,7 @@ impl Gamepad {
         f.zoom = (analog(Button::RightTrigger2) - analog(Button::LeftTrigger2)) * 5.0 * dt;
         f.shift = held(Button::LeftTrigger);
         f.ctrl = held(Button::RightTrigger);
+        f.dpad = [Button::DPadUp, Button::DPadDown, Button::DPadLeft, Button::DPadRight].into_iter().find(|&b| held(b)).and_then(nav_of);
 
         // The cursor: faster the further the stick is pushed (a curve keeps small
         // movements precise), scaled to the window.

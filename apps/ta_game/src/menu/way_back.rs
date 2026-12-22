@@ -147,9 +147,9 @@ impl Menu {
     }
 }
 
-/// How high the card stands in the title menu, at `s` times its size.
-fn height(compact: bool, dense: bool, s: f32) -> f32 {
-    s * match (compact, dense) {
+/// How high the card stands in the title menu.
+fn height(compact: bool, dense: bool) -> f32 {
+    match (compact, dense) {
         (true, false) => 122.0,
         (false, false) => 150.0,
         (_, true) => 62.0,
@@ -160,10 +160,10 @@ fn height(compact: bool, dense: bool, s: f32) -> f32 {
 /// what it does over what it leads to, and a brass key to press at its corner. Lit when it is
 /// pointed at or has the keyboard's focus, its ground coming closer. Without a `card` its dark
 /// well, while it is not known yet what it leads to.
-pub(super) fn card(ui: &mut Ui, assets: &Assets, card: Option<&WayBack>, compact: bool, dense: bool, s: f32) -> Response {
+pub(super) fn card(ui: &mut Ui, assets: &Assets, card: Option<&WayBack>, compact: bool, dense: bool) -> Response {
     let sense = if card.is_some() { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height(compact, dense, s).round()), sense);
-    let slot = rect.shrink((3.0 * s).round());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height(compact, dense)), sense);
+    let slot = rect.shrink(3.0);
     let Some(card) = card else {
         ui.painter().add(ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Steel, 0.0, false));
         ui.painter().add(ta_ui::metal::well(slot, INSET));
@@ -195,21 +195,21 @@ pub(super) fn card(ui: &mut Ui, assets: &Assets, card: Option<&WayBack>, compact
     painter.rect_stroke(slot, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_black_alpha(190)), StrokeKind::Inside);
     // Its rim edged in brass, breathing: the place to start.
     let pulse = if still { 1.0 } else { 0.55 + 0.45 * (ui.input(|i| i.time) * 2.2).sin() as f32 };
-    painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(2), Stroke::new(1.5 * s, AMBER.lerp_to_gamma(AMBER_BRIGHT, hover).gamma_multiply(0.55 + 0.45 * pulse.max(hover))), StrokeKind::Inside);
+    painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(2), Stroke::new(1.5, AMBER.lerp_to_gamma(AMBER_BRIGHT, hover).gamma_multiply(0.55 + 0.45 * pulse.max(hover))), StrokeKind::Inside);
 
     // The key: a brass plate with a play mark, pressed with the card.
     let sink = if down { 1.0 } else { 0.0 };
-    let side = s * if dense { 30.0 } else { 34.0 };
-    let key = Rect::from_center_size(if dense { pos2(slot.max.x - 12.0 * s - side / 2.0, slot.center().y) } else { slot.max - vec2(12.0 * s + side / 2.0, 12.0 * s + side / 2.0) }, vec2(side, side));
+    let side = if dense { 30.0 } else { 34.0 };
+    let key = Rect::from_center_size(if dense { pos2(slot.max.x - 12.0 - side / 2.0, slot.center().y) } else { slot.max - vec2(12.0 + side / 2.0, 12.0 + side / 2.0) }, vec2(side, side));
     painter.add(ta_ui::metal::slab(ui.ctx(), key, ta_ui::metal::Slab::Brass, hover, down));
-    let c = key.center() + vec2(1.0 * s, sink);
-    painter.add(Shape::convex_polygon(vec![c + vec2(-5.5, -7.5) * s, c + vec2(7.0, 0.0) * s, c + vec2(-5.5, 7.5) * s], ta_ui::metal::Slab::Brass.text(hover), Stroke::NONE));
+    let c = key.center() + vec2(1.0, sink);
+    painter.add(Shape::convex_polygon(vec![c + vec2(-5.5, -7.5), c + vec2(7.0, 0.0), c + vec2(-5.5, 7.5)], ta_ui::metal::Slab::Brass.text(hover), Stroke::NONE));
 
     // What it does, as the entries under it are lettered; what it leads to; a line about it.
-    let x = slot.min.x + 32.0 * s;
-    let label = w::fitted_galley(ui, |size| RichText::new(t(card.label)).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(2.0 * s)), s * if compact { 21.0 } else { 25.0 }, key.min.x - 14.0 * s - x, 0.7);
-    let line = w::fitted_galley(ui, |size| RichText::new(&card.line).font(body(size)), s * if compact { 11.5 } else { 12.5 }, key.min.x - 12.0 * s - slot.min.x - 14.0 * s, 0.8);
-    let lamp = |y: f32| painter.add(ta_ui::metal::lamp(pos2(slot.min.x + 15.0 * s, y), s * if compact { 3.5 } else { 4.0 }, AMBER, pulse.max(hover)));
+    let x = slot.min.x + 32.0;
+    let label = w::fitted_galley(ui, |size| RichText::new(t(card.label)).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(2.0)), if compact { 21.0 } else { 25.0 }, key.min.x - 14.0 - x, 0.7);
+    let line = w::fitted_galley(ui, |size| RichText::new(&card.line).font(body(size)), if compact { 11.5 } else { 12.5 }, key.min.x - 12.0 - slot.min.x - 14.0, 0.8);
+    let lamp = |y: f32| painter.add(ta_ui::metal::lamp(pos2(slot.min.x + 15.0, y), if compact { 3.5 } else { 4.0 }, AMBER, pulse.max(hover)));
     let light = TEXT_BRIGHT.lerp_to_gamma(Color32::from_rgb(255, 246, 206), hover);
     if dense {
         let top = slot.center().y - (label.size().y + line.size().y) / 2.0;
@@ -217,13 +217,13 @@ pub(super) fn card(ui: &mut Ui, assets: &Assets, card: Option<&WayBack>, compact
         ta_ui::metal::outlined(painter, pos2(x, top + label.size().y + sink).round(), line, AMBER_BRIGHT);
         ta_ui::metal::embossed(painter, pos2(x, top + sink).round(), label, light);
     } else {
-        let left = slot.min.x + 14.0 * s;
-        let title = w::fitted_galley(ui, |size| RichText::new(&card.title).font(strong(size)), s * if compact { 15.5 } else { 18.0 }, key.min.x - 12.0 * s - left, 0.75);
-        let foot = slot.max.y - 11.0 * s;
+        let left = slot.min.x + 14.0;
+        let title = w::fitted_galley(ui, |size| RichText::new(&card.title).font(strong(size)), if compact { 15.5 } else { 18.0 }, key.min.x - 12.0 - left, 0.75);
+        let foot = slot.max.y - 11.0;
         let line_at = foot - line.size().y;
-        lamp(slot.min.y + 9.0 * s + label.size().y / 2.0);
-        ta_ui::metal::embossed(painter, pos2(x, slot.min.y + 9.0 * s + sink).round(), label, light);
-        ta_ui::metal::outlined(painter, pos2(left, line_at - title.size().y - 1.0 * s + sink).round(), title, TEXT_BRIGHT);
+        lamp(slot.min.y + 9.0 + label.size().y / 2.0);
+        ta_ui::metal::embossed(painter, pos2(x, slot.min.y + 9.0 + sink).round(), label, light);
+        ta_ui::metal::outlined(painter, pos2(left, line_at - title.size().y - 1.0 + sink).round(), title, TEXT_BRIGHT);
         ta_ui::metal::outlined(painter, pos2(left, line_at + sink).round(), line, AMBER_BRIGHT);
     }
     if !still {
@@ -292,7 +292,7 @@ mod tests {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))), events, focused: true, ..Default::default() };
             ctx.run_ui(raw, |ui| {
                 ui.set_width(320.0);
-                let r = card(ui, &assets, back, true, dense, 1.0);
+                let r = card(ui, &assets, back, true, dense);
                 out = (r.clicked(), r.rect);
             })
             .drop_without_applying_deltas();

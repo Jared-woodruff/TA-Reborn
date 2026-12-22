@@ -33,19 +33,23 @@ impl ConquestPage {
         let width = page_width(room.width(), 900.0);
         let setup = c.setup(i, &assets.maps);
         let ready = setup.is_some() && self.pending_deployment.is_none();
-        let page = Panel::new(&title).subtitle(&subtitle).width(width).max_height(room.height() - 40.0).exit(Exit::Close).accent(AMBER);
-        let response = panel::modal_with_footer(ctx, "conquest_briefing", page, true, 54.0, |ui| {
-            // The picture beside the orders where they fit, as tall as the room leaves (a short
-            // window shows a smaller picture rather than one to scroll past).
+        // (A short window leaves its height to the briefing: less round it, a lower button.)
+        let short = room.height() < 560.0;
+        let tall = if short { 46.0 } else { 54.0 };
+        let page = Panel::new(&title).subtitle(&subtitle).width(width).max_height(room.height() - if short { 16.0 } else { 40.0 }).exit(Exit::Close).accent(AMBER);
+        let response = panel::modal_with_footer(ctx, "conquest_briefing", page, true, tall, |ui| {
+            // The map beside the orders where they fit, no taller than its heading and its legend
+            // leave of the room: it stands whole however low the window is, the orders going by it.
             let wide = ui.available_width() >= 520.0;
-            let tall = (ui.available_height() - 64.0).max(180.0);
-            let picture_side = if wide { (ui.available_width() * 0.46).min(400.0).min(tall) } else { ui.available_width().min(tall) };
+            let body = ui.available_height();
+            let room = (body - 74.0).max(if wide { 110.0 } else { 180.0 });
+            let picture_side = if wide { (ui.available_width() * 0.47).min(420.0) } else { ui.available_width() };
             let battlefield = |ui: &mut egui::Ui| {
                 w::card_title(ui, "THE BATTLEFIELD");
                 match crate::map_preview::picture(ui.ctx(), assets, &s.map, picture_side) {
                     Some(picture) => {
-                        let tall = ((picture_side - 10.0) / picture.aspect()).max(picture_side * 0.72);
-                        let (frame, _) = ui.allocate_exact_size(vec2(picture_side, tall.min(picture_side) + 10.0), Sense::hover());
+                        let tall = crate::sand_table::height_for(picture_side, picture.aspect()).min(room);
+                        let (frame, _) = ui.allocate_exact_size(vec2(picture_side, tall), Sense::hover());
                         let Some(placed) = crate::sand_table::show(ui, assets, "conquest_briefing", &s.map, frame) else { return };
                         placed.hint(ui, "conquest_briefing_picture", "");
                         // Our landing zone and the enemy's bases, as the battle places them.
@@ -61,18 +65,8 @@ impl ConquestPage {
                         ui.painter().add(ta_ui::metal::well(frame, INSET));
                     }
                 }
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let legend = if defence { [(team_color(0), t("YOUR BASE")), (team_color(1), t("THE ATTACKERS"))] } else { [(team_color(0), t("YOUR LANDING ZONE")), (team_color(1), t("THE ENEMY'S BASES"))] };
-                    for (fill, label) in legend {
-                        let (dot, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 5.0, fill);
-                        ui.label(RichText::new(label).font(strong(10.5)).color(STEEL));
-                    }
-                    if let Some(m) = assets.maps.iter().find(|m| m.name == s.map) {
-                        w::tag(ui, &m.size, STEEL);
-                    }
-                });
+                let colours = if defence { [(team_color(0), t("YOUR BASE")), (team_color(1), t("THE ATTACKERS"))] } else { [(team_color(0), t("YOUR LANDING ZONE")), (team_color(1), t("THE ENEMY'S BASES"))] };
+                crate::map_preview::legend(ui, &colours, assets.maps.iter().find(|m| m.name == s.map).map(|m| m.size.as_str()));
             };
             let orders = |page: &mut ConquestPage, ui: &mut egui::Ui, portraits: &mut crate::encyclopaedia::Portraits| {
                 panel::section(ui, "OBJECTIVE");
@@ -120,7 +114,8 @@ impl ConquestPage {
                     ui.allocate_ui_with_layout(vec2(picture_side, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| battlefield(ui));
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
-                        orders(self, ui, portraits);
+                        let area = egui::ScrollArea::vertical().id_salt("conquest_orders").max_height(body).min_scrolled_height(body).auto_shrink([false, true]);
+                        ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| orders(self, ui, portraits));
                     });
                 });
             } else {
@@ -140,14 +135,10 @@ impl ConquestPage {
             ui.horizontal(|ui| {
                 let back = (ui.available_width() * 0.26).clamp(110.0, 140.0);
                 let launch_width = (ui.available_width() - back - ui.spacing().item_spacing.x).max(180.0);
-                let button = panel::hero_button(ui, "LAUNCH BATTLE", vec2(launch_width, 54.0), ready);
-                if ready {
-                    ta_ui::pad::focus_as_it_opens(ui.ctx(), "conquest_briefing", &button);
-                }
-                if button.clicked() {
+                if panel::hero_button(ui, "LAUNCH BATTLE", vec2(launch_width, tall), ready).clicked() {
                     launch = Some(true);
                 }
-                if ui.add(ActionButton::secondary("BACK").size(back, 54.0)).clicked() {
+                if ui.add(ActionButton::secondary("BACK").size(back, tall)).clicked() {
                     launch = Some(false);
                 }
             });

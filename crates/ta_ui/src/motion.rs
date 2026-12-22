@@ -97,16 +97,18 @@ impl Pace {
     }
 }
 
+/// A [`glide`] under way, or over.
+#[derive(Clone, Copy)]
+struct Glide {
+    from: f32,
+    to: f32,
+    since: f64,
+}
+
 /// A value gliding to `target` over `len` seconds (on [`in_out_cubic`]) from wherever it was when
 /// the target last changed; at the target at once the first time it is asked for, and with
 /// reduced motion. Asks for frames while it moves.
 pub fn glide(ctx: &Context, id: Id, target: f32, len: f32) -> f32 {
-    #[derive(Clone, Copy)]
-    struct Glide {
-        from: f32,
-        to: f32,
-        since: f64,
-    }
     let now = ctx.input(|i| i.time);
     let len = if reduced(ctx) { 0.0 } else { len };
     let key = id.with("ta_ui::motion::glide");
@@ -127,6 +129,13 @@ pub fn glide(ctx: &Context, id: Id, target: f32, len: f32) -> f32 {
         ctx.request_repaint();
     }
     value
+}
+
+/// Puts a [`glide`] at `target` at once, whatever it was doing: what it glides along has been laid
+/// out anew, and its place there is another without anything having been chosen.
+pub fn glide_at(ctx: &Context, id: Id, target: f32) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(id.with("ta_ui::motion::glide"), Glide { from: target, to: target, since: now }));
 }
 
 fn id() -> Id {

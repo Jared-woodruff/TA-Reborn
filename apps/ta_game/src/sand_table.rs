@@ -9,6 +9,9 @@
 //! picture on the page is of the very frame it is shown in. Where nobody calls it (the companion's
 //! window, a film's), or the graphics card refuses, `show` shows the flat picture.
 //!
+//! Under a dialog a page's table holds still, as it stood: with a map of its own in the dialog there
+//! are two, and only the one looked at is drawn.
+//!
 //! A map lies flat on the table while its ground is read (a tenth of a second, on a worker), then
 //! rises out of its picture. With reduced motion it stands there at once, and still. Nothing is
 //! kept, on the card or off it, once no page has shown a table for a second.
@@ -213,6 +216,15 @@ fn lock(tables: &Mutex<Tables>) -> MutexGuard<'_, Tables> {
     tables.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How tall a frame `across` points wide is for the table to stand in it as large as its width lets
+/// it, with a map `aspect` wide for its height on it: never taller than wide, nor so low that the
+/// table has no room to be turned in.
+pub fn height_for(across: f32, aspect: f32) -> f32 {
+    // (The bezel and the room for markers round the slab.)
+    let clear = 2.0 * (5.0 + MARGIN);
+    ((across - clear).max(0.0) * table::tall_for(aspect) + clear).clamp(across * 0.6, across).floor()
+}
+
 /// Shows map `name` in `frame` on the sand table a page knows as `id`, in a riveted steel bezel:
 /// where its places are, for what the page puts on it (drawn after, so over it). On its flat
 /// picture where there is no table; none for a map that cannot be read.
@@ -264,7 +276,8 @@ pub fn show(ui: &mut egui::Ui, assets: &Assets, id: &str, name: &str, frame: Rec
     let slot = tables.slots.get_mut(&id)?;
 
     // What the pointer does to it. (Once a frame, however often the frame is laid out.)
-    let still = motion::still(&ctx);
+    let under = ta_ui::panel::dialog_over(&ctx, ui.layer_id());
+    let still = motion::still(&ctx) || under;
     if ctx.current_pass_index() == 0 {
         let dt = (now - slot.seen).clamp(0.0, 0.1) as f32;
         let over = ui.rect_contains_pointer(rect);
@@ -297,7 +310,7 @@ pub fn show(ui: &mut egui::Ui, assets: &Assets, id: &str, name: &str, frame: Rec
     let coming = slot.texture.as_ref().is_none_or(|t| motion::progress(now, t.2, FADE) < 1.0) || slot.ground.is_none();
     if coming || tipped < 1.0 || rise < 1.0 || slot.stance.moves() {
         ctx.request_repaint();
-    } else {
+    } else if !under {
         motion::next_frame(&ctx, std::time::Duration::ZERO);
     }
 
@@ -358,6 +371,7 @@ pub fn window(ui: &egui::Ui, assets: &Assets, id: &str, name: &str, rect: Rect, 
     let ctx = ui.ctx().clone();
     let picture = map_preview::picture_soon(&ctx, assets, name, rect.width() / across.max(0.1))?;
     let now = ctx.input(|i| i.time);
+    let under = ta_ui::panel::dialog_over(&ctx, ui.layer_id());
     let still = motion::still(&ctx);
     let place = at.map_or([0.5, 0.5], |(x, z)| [x / picture.area.0, z / picture.area.1]);
     let shared = tables(&ctx);
@@ -384,7 +398,7 @@ pub fn window(ui: &egui::Ui, assets: &Assets, id: &str, name: &str, rect: Rect, 
         }
         if let Some(slot) = tables.slots.get_mut(&id) {
             if ctx.current_pass_index() == 0 {
-                slot.stance.step((now - slot.seen).clamp(0.0, 0.1) as f32, Touch::default(), still);
+                slot.stance.step((now - slot.seen).clamp(0.0, 0.1) as f32, Touch::default(), still || under);
                 slot.seen = now;
             }
             if let Some((ground, _)) = &slot.ground {
@@ -400,7 +414,9 @@ pub fn window(ui: &egui::Ui, assets: &Assets, id: &str, name: &str, rect: Rect, 
             }
             slot.flat = picture.clone();
             texture = slot.texture.as_ref().map(|t| (t.0, if motion::reduced(&ctx) { 1.0 } else { motion::progress(now, t.2, WINDOW_FADE) }));
-            motion::next_frame(&ctx, std::time::Duration::ZERO);
+            if !under || texture.is_none_or(|t| t.1 < 1.0) {
+                motion::next_frame(&ctx, std::time::Duration::ZERO);
+            }
         }
     }
     drop(tables);
@@ -681,6 +697,16 @@ mod tests {
             s.step(DT, Touch::default(), false);
         }
         assert_eq!((s.turn, s.tip, s.moves()), (0.0, table::TIP, false));
+    }
+
+    /// A frame is as tall as its map asks, but never taller than wide nor too low to turn it in.
+    #[test]
+    fn a_frame_is_as_tall_as_its_map_asks() {
+        let tall = [4.0, 2.0, 1.0, 0.5, 0.2].map(|aspect| height_for(320.0, aspect));
+        assert!(tall.windows(2).all(|t| t[0] <= t[1]), "{tall:?}");
+        assert!(tall[0] == 192.0 && tall[2] > 220.0 && tall[2] < 320.0 && tall[4] == 320.0, "{tall:?}");
+        // (No room to speak of, as on a page's first frame: still a frame.)
+        assert!(height_for(0.0, 1.0) >= 0.0 && height_for(12.0, 1.0) <= 12.0);
     }
 
     /// It sways by itself, comes to a stop under the pointer, and never moves by itself with

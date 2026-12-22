@@ -12,11 +12,15 @@ const MAX_SLOTS: usize = 10;
 mod chat;
 mod connect;
 mod data;
+mod field;
+mod maps;
 mod page;
 mod portraits;
 mod radar;
 mod reconnect;
+mod seats;
 pub(crate) mod signal;
+mod staged;
 
 pub use connect::{ConnectAction, ConnectForm, Keep};
 
@@ -104,8 +108,9 @@ pub struct NetLobby {
     address: Option<String>,
     /// The lobby as last seen, for the chat's notices of what changed.
     seen: Lobby,
-    /// The countdown's second last heard.
+    /// The countdown's second last heard, and when (the interface's time).
     spoken: Option<u8>,
+    spoken_at: f64,
     /// The address we joined (for the games joined lately), and the battle's name once the
     /// lobby tells it, for the settings to keep (the app takes it).
     joined: Option<String>,
@@ -119,6 +124,9 @@ pub struct NetLobby {
     told_connected: bool,
     /// Host: the way out asked about (it sends everyone else in the lobby away).
     closing: bool,
+    /// The dialog of the rules is open; the host's of the maps, and the one pointed out in it.
+    rules_open: bool,
+    choosing: Option<maps::Choosing>,
     /// Host: our maps' digests by file stem, to tell who has the battle's map, and their names
     /// (told with the lobby, for those without a copy).
     own_maps: BTreeMap<String, u64>,
@@ -292,12 +300,15 @@ impl NetLobby {
             address: None,
             seen: Lobby::default(),
             spoken: None,
+            spoken_at: 0.0,
             joined: None,
             learned: None,
             server: None,
             sides: Vec::new(),
             told_connected: false,
             closing: false,
+            rules_open: false,
+            choosing: None,
             own_maps: BTreeMap::new(),
             titles: BTreeMap::new(),
             seats: BTreeMap::new(),
@@ -322,17 +333,28 @@ impl NetLobby {
     }
 
     /// Hosts a lobby directly (command line; `TA_LOBBY_PASSWORD` locks it, `TA_LOBBY_MAP=<map
-    /// file stem>` chooses its battlefield, for captures).
+    /// file stem>` chooses its battlefield, for captures; those also fill it, or show it as one of
+    /// its guests sees it: `staged.rs`).
     pub fn host_now(port: u16, name: &str, assets: &Assets) -> std::io::Result<NetLobby> {
+        if staged::as_a_guest() {
+            return staged::joined_as_a_guest(port, name, assets);
+        }
+        let lobby = NetLobby::hosted_now(port, name, assets)?;
+        staged::people_join(port, assets);
+        Ok(lobby)
+    }
+
+    fn hosted_now(port: u16, name: &str, assets: &Assets) -> std::io::Result<NetLobby> {
         let mut host = bind_host(port, assets)?;
         host.set_password(std::env::var("TA_LOBBY_PASSWORD").ok().as_deref());
         let mut lobby = NetLobby::hosting(host, name, assets, &ta_ui::i18n::tf("{name}'s battle", &[("name", &name)]));
-        if let Ok(wanted) = std::env::var("TA_LOBBY_MAP")
-            && let Some(map) = assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case(wanted.trim()) || m.title.eq_ignore_ascii_case(wanted.trim()))
+        if let Some(wanted) = staged::wanted_map()
+            && let Some(map) = assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case(&wanted) || m.title.eq_ignore_ascii_case(&wanted))
         {
             lobby.state.map = map.name.clone();
             lobby.seen.map = map.name.clone();
         }
+        staged::set_up(&mut lobby, assets);
         Ok(lobby)
     }
 
@@ -760,11 +782,16 @@ fn start_positions(assets: &Assets, map: &str) -> usize {
     assets.maps.iter().find(|m| m.name == map).map_or(2, |m| m.start_positions.clamp(2, MAX_SLOTS))
 }
 
-/// Seats a person: the first open slot, a new one while the map has room, else the
-/// spectators' bench.
+/// Seats a person: the first open slot (its side and its team theirs: the teams the host set up
+/// fill as people come), a new one while the map has room, else the spectators' bench.
 fn place_player(state: &mut Lobby, slot: LobbySlot, max: usize) {
     match state.slots.iter().take(max).position(|s| s.kind == SlotKind::Open) {
-        Some(i) => state.slots[i] = LobbySlot { side: state.slots[i].side.clone(), ..slot },
+        Some(i) => {
+            // (Not where nobody is on another team, nor will be: they would have no one to fight.)
+            let team = state.slots[i].team;
+            let foes = state.slots.iter().take(max).any(|s| s.kind != SlotKind::Closed && s.team != team);
+            state.slots[i] = LobbySlot { side: state.slots[i].side.clone(), team: if foes { team } else { slot.team }, ..slot };
+        }
         None if state.slots.len() < max => state.slots.push(slot),
         None => {
             if let SlotKind::Human { peer, name } = slot.kind {
@@ -875,6 +902,17 @@ fn first_free_team(state: &Lobby) -> u8 {
     (0..10u8).find(|t| !state.slots.iter().any(|s| s.kind.plays() && s.team == *t)).unwrap_or(0)
 }
 
+/// The team another seat goes to: the smaller where two teams stand against each other, one of them
+/// of two at least; else one nobody is on, nor any open seat.
+fn joining_team(state: &Lobby) -> u8 {
+    let mut teams = BTreeMap::<u8, usize>::new();
+    state.slots.iter().filter(|s| s.kind != SlotKind::Closed).for_each(|s| *teams.entry(s.team).or_default() += 1);
+    if teams.len() == 2 && teams.values().any(|&n| n > 1) {
+        return teams.into_iter().min_by_key(|&(team, n)| (n, team)).map_or(0, |(team, _)| team);
+    }
+    (0..10u8).find(|team| !teams.contains_key(team)).unwrap_or(0)
+}
+
 fn first_free_color(l: &Lobby) -> u8 {
     (0..10u8).find(|c| !l.slots.iter().any(|s| s.kind.plays() && s.color == *c)).unwrap_or(0)
 }
@@ -931,7 +969,7 @@ fn setup_from(info: &StartInfo, local: Option<u8>, available: usize, spots: &[(f
 mod tests {
     use super::*;
 
-    fn empty_assets() -> Assets {
+    pub(super) fn empty_assets() -> Assets {
         let vfs = std::sync::Arc::new(ta_vfs::Vfs::new());
         let data = std::sync::Arc::new(ta_data::GameData::load(&vfs));
         let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
@@ -1242,6 +1280,34 @@ mod tests {
         place_player(&mut lobby, human(3, "Nova"), 5);
         assert_eq!(lobby.slots[1].kind, SlotKind::Closed);
         assert_eq!(lobby.spectators, [(3, "Nova".into())], "no open seat left: Nova watches");
+    }
+
+    /// The teams the host sets up fill as people come: whoever takes an open seat is on its team; not
+    /// where nobody is on another, nor will be. Another seat goes to the smaller of two teams, or
+    /// to one of its own.
+    #[test]
+    fn a_person_joins_the_team_their_seat_is_on() {
+        let on = |mut slot: LobbySlot, team: u8| {
+            slot.team = team;
+            slot
+        };
+        let teams = |l: &Lobby| l.slots.iter().map(|s| s.team).collect::<Vec<_>>();
+        let mut lobby = Lobby { slots: vec![on(human(0, "Host"), 0), on(slot(SlotKind::Open), 0), on(slot(SlotKind::Open), 1), on(slot(SlotKind::Open), 1)], ..Default::default() };
+        for peer in 1..4 {
+            let team = first_free_team(&lobby);
+            place_player(&mut lobby, on(human(peer, "Guest"), team), 8);
+        }
+        assert_eq!(teams(&lobby), [0, 0, 1, 1], "two against two, as set up");
+        assert_eq!(joining_team(&lobby), 0);
+        lobby.slots.push(on(slot(SlotKind::Open), joining_team(&lobby)));
+        assert_eq!(joining_team(&lobby), 1, "the smaller team's");
+        // A seat on the host's own team, and no other: a team of their own to fight on.
+        let mut lobby = Lobby { slots: vec![on(human(0, "Host"), 0), on(slot(SlotKind::Open), 0)], ..Default::default() };
+        place_player(&mut lobby, on(human(1, "Guest"), 1), 8);
+        assert_eq!(teams(&lobby), [0, 1]);
+        // Everyone for themselves: another team each, the open seats' counted.
+        lobby.slots.push(on(slot(SlotKind::Open), 2));
+        assert_eq!(joining_team(&lobby), 3);
     }
 
     /// An open seat keeps the colour it was added with, which is nobody's: a player may take it

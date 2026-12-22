@@ -19,6 +19,8 @@ const READING: f32 = 30.0;
 /// margins, with room to spare), and the columns' tallest.
 const RESERVED: f32 = 330.0;
 const MAX_COLUMN: f32 = 560.0;
+/// What the map's column takes over and under its table: its heading, its legend.
+const THEATRE: f32 = 58.0;
 /// Seconds before the words start (the transmission's beep).
 const LEAD: f32 = 0.7;
 
@@ -124,9 +126,10 @@ impl Briefing {
         let command = if self.side.starts_with("COR") { t("CORE COMMAND") } else { t("ARM COMMAND") };
         let subtitle = tf("{command} · MISSION {n} OF {count}", &[("command", &command), ("n", &self.number), ("count", &self.count)]);
         // Short screens get a smaller page and pictures; the columns are as tall as the screen
-        // leaves (so the page is shown at its size, not shrunk to fit).
+        // leaves (so the page is shown at its size, not shrunk to fit). The map's column is the
+        // wider of the two beside the words: its table stands as tall as they do.
         let short = ctx.content_rect().height() < 1000.0;
-        let side = if short { 300.0 } else { 360.0 };
+        let (side, ground) = if short { (300.0, 372.0) } else { (360.0, 440.0) };
         let budget = (ctx.content_rect().height() - RESERVED).clamp(260.0, MAX_COLUMN);
         let page = Panel::new("INCOMING TRANSMISSION").subtitle(&subtitle).width(if short { 1180.0 } else { panel::fit_width(&ctx, 1400.0) }).exit(Exit::Back);
         let response = panel::page(&ctx, "briefing", page, |ui| {
@@ -146,8 +149,7 @@ impl Briefing {
             let map = crate::map_preview::picture(&ctx, assets, &self.setup.map, MAX_COLUMN);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 22.0;
-                let columns = if map.is_some() { 3.0 } else { 2.0 };
-                let words_width = ui.available_width() - side * (columns - 1.0) - 22.0 * (columns - 1.0);
+                let words_width = ui.available_width() - side - 22.0 - if map.is_some() { ground + 22.0 } else { 0.0 };
                 let left = ui.vertical(|ui| {
                     ui.set_width(side);
                     let mut picture = 0.0;
@@ -169,10 +171,10 @@ impl Briefing {
                         crate::campaign::objectives(ui, &self.victory, &self.defeat, assets);
                     });
                 });
-                // As tall as the left column, or as the map at the side's width needs (to the
-                // screen's room).
-                let map_need = map.as_ref().map_or(0.0, |p| 24.0 + side / p.aspect() + 22.0);
-                let height = left.response.rect.height().max(map_need.min(budget));
+                // As tall as the left column, or as the map's table and its heading and legend need
+                // (to the screen's room).
+                let table = map.as_ref().map(|p| crate::sand_table::height_for(ground, p.aspect()));
+                let height = left.response.rect.height().max(table.map_or(0.0, |tall| tall + THEATRE).min(budget));
                 ui.vertical(|ui| {
                     ui.set_width(words_width);
                     panel::well(ui, |ui| {
@@ -189,30 +191,20 @@ impl Briefing {
                         });
                     });
                 });
-                if let Some(picture) = &map {
+                if let Some(tall) = table {
                     ui.vertical(|ui| {
-                        ui.set_width(side);
+                        ui.set_width(ground);
                         panel::section(ui, "THEATRE OF OPERATIONS");
-                        // (Its bezel 5 points round it; a wide map's table no lower than it needs to
-                        // be turned on.)
-                        let tall = ((side - 10.0) / picture.aspect()).max(side * 0.72).min(height - 56.0) + 10.0;
-                        let (cell, _) = ui.allocate_exact_size(vec2(side, tall), Sense::hover());
+                        // The map with what the mission marks on it, as on the campaign's page, as tall
+                        // as the words beside it leave over its legend.
+                        let (cell, _) = ui.allocate_exact_size(vec2(ground, tall.min(height - THEATRE).max(180.0)), Sense::hover());
                         let Some(placed) = crate::sand_table::show(ui, assets, "theatre", &self.setup.map, cell) else { return };
-                        placed.hint(ui, "theatre_picture", "");
-                        let painter = ui.painter();
-                        let rect = placed.rect;
-                        // Your forces: each unit a dot of our colour, a ring pulsing round each
-                        // group of them.
-                        let ours = crate::palette::team_color(0);
-                        let pulse = (secs * 2.2).fract();
-                        let points: Vec<egui::Pos2> = self.forces.iter().map(|&(x, z)| placed.at(x, z)).filter(|p| rect.contains(*p)).collect();
-                        for (centre, reach) in groups(&points, 16.0) {
-                            painter.circle_stroke(centre, reach + 6.0 + pulse * 12.0, Stroke::new(1.5, ours.gamma_multiply(1.0 - pulse)));
+                        crate::campaign::mark_mission(ui, assets, &placed, &self.victory, &self.defeat, &self.forces);
+                        let mut colours = vec![(crate::palette::team_color(0), t("YOUR FORCES"))];
+                        if crate::campaign::marks_a_place(&self.victory) {
+                            colours.push((AMBER_BRIGHT, t("OBJECTIVE")));
                         }
-                        for &p in &points {
-                            painter.circle(p, 3.2, ours, Stroke::new(1.0, Color32::from_black_alpha(220)));
-                        }
-                        ui.label(RichText::new(t("Your forces")).font(body(11.5)).color(ours.lerp_to_gamma(Color32::WHITE, 0.35)));
+                        crate::map_preview::legend(ui, &colours, None);
                     });
                 }
             });
@@ -234,7 +226,6 @@ impl Briefing {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let begin = panel::hero_button(ui, "BEGIN MISSION", vec2(300.0, 56.0), true);
-                    ta_ui::pad::focus_as_it_opens(ui.ctx(), "briefing", &begin);
                     if begin.clicked() {
                         action = BriefingAction::Begin;
                     }

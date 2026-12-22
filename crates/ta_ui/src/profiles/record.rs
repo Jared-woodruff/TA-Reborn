@@ -89,6 +89,8 @@ pub fn battle_record(ui: &mut Ui, record: &BattleRecord) {
         let total = record.battle_xp + record.achievement_xp;
         ui.label(RichText::new(tf("+{xp} XP", &[("xp", &grouped((total as f64 * ease) as u64))])).font(strong(26.0)).color(AMBER_BRIGHT));
         ui.horizontal_wrapped(|ui| {
+            // (A battle's five sources on one line beside the rank, in English.)
+            ui.spacing_mut().item_spacing.x = 6.0;
             for (label, xp) in record.sources() {
                 widgets::tag(ui, &tf("{source} +{xp}", &[("source", &t(label)), ("xp", &grouped(xp))]), if label == "Achievements" { AMBER } else { STEEL });
             }

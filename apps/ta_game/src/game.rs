@@ -2138,8 +2138,8 @@ impl Game {
             // Watching (a replay, spectating): the notable kills for the cast's feed, and told
             // to the history (not those taken off the map: reclaimed, given up).
             SimEvent::UnitDestroyed { type_id, owner, killer, pos, removed, .. } if self.playback.is_some() || self.spectator => {
-                if let Some(note) = self.note_kill(*type_id, *owner, *killer)
-                    && !*removed
+                if !*removed
+                    && let Some(note) = self.note_kill(*type_id, *owner, *killer)
                     && self.spectator
                 {
                     self.watched_kill(note, *killer, *pos, now, quietly);
@@ -2456,6 +2456,23 @@ impl Game {
         }
         let ndc = c.xy() / c.w;
         Some(Vec2::new((ndc.x + 1.0) * 0.5 * camera.viewport.x, (1.0 - ndc.y) * 0.5 * camera.viewport.y))
+    }
+
+    /// The units a box dragged from `lo` to `hi` (window pixels) takes: one's own that stand in it,
+    /// finished and not carried; watching, any that may be picked.
+    pub(crate) fn boxed(&self, camera: &Camera, lo: Vec2, hi: Vec2) -> Vec<UnitId> {
+        let alpha = self.alpha();
+        self.sim
+            .units()
+            .filter(|u| (self.spectator || u.owner == self.local_player) && u.is_complete() && u.carried_by.is_none())
+            .filter(|u| {
+                let p = self.scene.unit_position(u.id, alpha).unwrap_or(Vec3::from_array(u.pos.to_f32()));
+                Self::screen_of(camera, p).is_some_and(|s| s.cmpge(lo).all() && s.cmple(hi).all())
+            })
+            // (A beaten player watching their team picks what the team sees.)
+            .filter(|u| !self.spectator || self.may_pick_watching(u))
+            .map(|u| u.id)
+            .collect()
     }
 
     /// Losing focus cancels unfinished pointer gestures, rather than treating the cleared
@@ -2901,19 +2918,7 @@ impl Game {
                     self.command_mode = None;
                 }
             } else if let Some((lo, hi)) = self.drag_rect.take() {
-                let alpha = self.alpha();
-                let picked: Vec<UnitId> = self
-                    .sim
-                    .units()
-                    .filter(|u| (self.spectator || u.owner == self.local_player) && u.is_complete() && u.carried_by.is_none())
-                    .filter(|u| {
-                        let p = self.scene.unit_position(u.id, alpha).unwrap_or(Vec3::from_array(u.pos.to_f32()));
-                        Self::screen_of(camera, p).is_some_and(|s| s.cmpge(lo).all() && s.cmple(hi).all())
-                    })
-                    // (A beaten player watching their team picks what the team sees.)
-                    .filter(|u| !self.spectator || self.may_pick_watching(u))
-                    .map(|u| u.id)
-                    .collect();
+                let picked = self.boxed(camera, lo, hi);
                 if !shift {
                     self.selection.clear();
                 }
@@ -3537,8 +3542,13 @@ impl Game {
     /// (some each way: all one way, the first's other, as the on and off switch goes).
     pub fn toggle_formation(&mut self) {
         let Some(now) = self.selection_formation() else { return };
+        self.set_free_movement(!now.pressed());
+    }
+
+    /// Sets the selection to move free of formations, or (`free` off) in them.
+    pub fn set_free_movement(&mut self, free: bool) {
         self.ui_sounds.push("IMMEDIATEORDERS");
-        self.issue(Command::SetFormation { player: self.local_player, units: self.selection.clone(), free: !now.pressed() });
+        self.issue(Command::SetFormation { player: self.local_player, units: self.selection.clone(), free });
     }
 
     pub fn mode_available(&self, mode: CommandMode) -> bool {
@@ -3994,8 +4004,6 @@ impl Game {
         C::Normal
     }
 
-    /// Where the fighting is thickest: the middle of the busiest 512-pixel patch (with its
-    /// neighbours) of units shooting at something the viewer can see.
     /// A kill worth the cast's feed: a Commander, a costly unit (200 metal and up), a costly
     /// building (400 and up); not a feature. Kept for the feed to take up (the last 40); the note
     /// kept, if it was.
@@ -4063,7 +4071,7 @@ impl Game {
             self.ui_sounds.push("CREATESQUAD");
         }
         self.groups[g] = self.selection.clone();
-        self.message(ta_ui::i18n::tf("Group {g}: {n} units", &[("g", &g), ("n", &self.selection.len())]));
+        self.message(crate::chat::group_words(g, self.selection.len()));
     }
 
     /// Selects control group `g` (a digit): `add` adds it to the selection (Shift); a second
@@ -4238,12 +4246,21 @@ impl Game {
 
     /// Cloaks the selected units that can (or decloaks them if they all are).
     pub fn toggle_cloak(&mut self) {
-        let can: Vec<UnitId> = self.selection.iter().copied().filter(|&id| self.sim.unit(id).is_some_and(|u| self.sim.unit_type(u).def.cloak_cost > 0.0)).collect();
-        if can.is_empty() {
-            return;
+        let all_on = self.cloakable().iter().all(|&id| self.sim.unit(id).is_some_and(|u| u.cloak_on));
+        self.set_cloak(!all_on);
+    }
+
+    /// Cloaks the selected units that can, or (`on` off) shows them.
+    pub fn set_cloak(&mut self, on: bool) {
+        let can = self.cloakable();
+        if !can.is_empty() {
+            self.issue(Command::SetCloak { player: self.local_player, units: can, on });
         }
-        let all_on = can.iter().all(|&id| self.sim.unit(id).is_some_and(|u| u.cloak_on));
-        self.issue(Command::SetCloak { player: self.local_player, units: can, on: !all_on });
+    }
+
+    /// The selected units that can cloak.
+    fn cloakable(&self) -> Vec<UnitId> {
+        self.selection.iter().copied().filter(|&id| self.sim.unit(id).is_some_and(|u| self.sim.unit_type(u).def.cloak_cost > 0.0)).collect()
     }
 
     /// Stops every selected unit.

@@ -247,8 +247,14 @@ impl CareerView {
     }
 
     fn tabs(&mut self, ui: &mut Ui) {
-        widgets::segmented_fill(ui, &mut self.tab, &[(CareerTab::Overview, "OVERVIEW"), (CareerTab::Achievements, "ACHIEVEMENTS"),
-            (CareerTab::Campaign, "CAMPAIGN"), (CareerTab::History, "MATCH HISTORY")]);
+        const TABS: [(CareerTab, &str); 4] =
+            [(CareerTab::Overview, n("OVERVIEW")), (CareerTab::Achievements, n("ACHIEVEMENTS")), (CareerTab::Campaign, n("CAMPAIGN")), (CareerTab::History, n("MATCH HISTORY"))];
+        let tabs = widgets::segmented_fill(ui, &mut self.tab, &TABS);
+        // (With a gamepad the record opens on the tab it shows.)
+        let chosen = TABS.iter().position(|(tab, _)| *tab == self.tab).and_then(|k| ui.ctx().read_response(tabs.id.with(k)));
+        if let Some(chosen) = chosen {
+            crate::pad::main_control(&chosen);
+        }
     }
 
     /// The tab chosen, in the room left: its contents scroll, the rest stays in sight.

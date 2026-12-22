@@ -394,6 +394,7 @@ impl SettingsView {
                 let item = widgets::nav_item_sized(ui, category.icon(), category.label(), None, selected, item);
                 if selected {
                     chosen = Some(item.rect);
+                    crate::pad::main_control(&item);
                 }
                 if item.clicked() && !selected {
                     self.open(category);
@@ -880,24 +881,31 @@ fn row_with(ui: &mut Ui, label: RichText, hint: &str, pad: i8, add: impl FnOnce(
     let width = ui.available_width();
     let inside = width - 24.0;
     let control = control_width(inside);
+    // (Its label names its slider, for a screen reader.)
+    let add = |ui: &mut Ui, label: Id| {
+        ui.data_mut(|d| d.insert_temp(widgets::row_label(), label));
+        add(ui);
+        ui.data_mut(|d| d.remove::<Id>(widgets::row_label()));
+    };
     let describe = |ui: &mut Ui, label: RichText| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(label);
+        let label = ui.label(label).id;
         if !hint.is_empty() {
             widgets::pretty_label(ui, RichText::new(t(hint)).font(body(12.5)).color(STEEL_DIM));
         }
+        label
     };
     let inner = Frame::new().inner_margin(Margin::symmetric(12, pad)).show(ui, |ui| {
         ui.set_width(inside);
         if inside < SIDE_BY_SIDE {
             ui.vertical(|ui| {
-                describe(ui, label);
+                let label = describe(ui, label);
                 ui.add_space(space::S);
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let control = inside.min(330.0);
                 ui.scope(|ui| {
                     ui.set_max_width(control);
-                    add(ui);
+                    add(ui, label);
                 });
             });
             return;
@@ -914,13 +922,14 @@ fn row_with(ui: &mut Ui, label: RichText, hint: &str, pad: i8, add: impl FnOnce(
             let gap = ui.spacing().item_spacing.x;
             ui.spacing_mut().item_spacing.x = 0.0;
             let text = (ui.available_width() - control - space::L).max(120.0);
-            ui.vertical(|ui| {
+            let label = ui.vertical(|ui| {
                 ui.set_width(text);
                 let pad = ((tall - text_height) / 2.0).floor();
                 ui.add_space(pad);
                 let top = ui.cursor().min.y;
-                describe(ui, label);
+                let label = describe(ui, label);
                 measured.0 = ui.min_rect().max.y - top;
+                label
             });
             ui.add_space(space::L);
             ui.vertical(|ui| {
@@ -929,7 +938,7 @@ fn row_with(ui: &mut Ui, label: RichText, hint: &str, pad: i8, add: impl FnOnce(
                 let pad = ((tall - control_height) / 2.0).floor();
                 ui.add_space(pad);
                 let top = ui.cursor().min.y;
-                add(ui);
+                add(ui, label.inner);
                 measured.1 = ui.min_rect().max.y - top;
             });
         });
@@ -2263,12 +2272,14 @@ mod tests {
         time: f64,
     }
 
-    /// A control with a number as last drawn: what it is, its number and its place in the window's pixels.
+    /// A control with a number as last drawn: what it is, its number and its place in the window's pixels,
+    /// and whether a label in words names it.
     #[derive(Clone, Copy, Debug)]
     struct Numbered {
         role: egui::accesskit::Role,
         value: f64,
         rect: egui::Rect,
+        named: bool,
     }
 
     impl Window {
@@ -2309,7 +2320,9 @@ mod tests {
                 .filter_map(|(_, node)| {
                     let at = node.bounds()?;
                     let rect = egui::Rect::from_min_max(egui::pos2(at.x0 as f32, at.y0 as f32), egui::pos2(at.x1 as f32, at.y1 as f32)) * zoom;
-                    Some(Numbered { role: node.role(), value: node.numeric_value()?, rect })
+                    let words = |id| nodes.iter().find(|(other, _)| other == id).and_then(|(_, label)| label.value().or(label.label()));
+                    let named = node.labelled_by().iter().any(|id| words(id).is_some_and(|words| !words.is_empty()));
+                    Some(Numbered { role: node.role(), value: node.numeric_value()?, rect, named })
                 })
                 .collect();
             found.sort_by(|a, b| (a.rect.min.y, a.rect.min.x).partial_cmp(&(b.rect.min.y, b.rect.min.x)).unwrap());
@@ -2342,6 +2355,22 @@ mod tests {
     }
 
     use egui::accesskit::Role;
+
+    /// Every slider says which setting it is, by its row's label, beside it and under it: a screen reader
+    /// had a percentage to read out, and nothing more.
+    #[test]
+    fn every_slider_is_named_by_its_row() {
+        let mut sliders = 0;
+        for category in Category::shown(true) {
+            for width in [1200.0, 420.0] {
+                for slider in Window::new(category, vec2(width, 6000.0)).settle().iter().filter(|c| c.role == Role::Slider) {
+                    assert!(slider.named, "{} at {width}: {slider:?}", category.label());
+                    sliders += 1;
+                }
+            }
+        }
+        assert!(sliders > 20, "{sliders} sliders");
+    }
 
     /// INTERFACE SCALE under the mouse: its number goes with the pointer while it is held and the page
     /// stays as it is; let go, the page takes the scale the pointer was at, and keeps it. (A nudge of

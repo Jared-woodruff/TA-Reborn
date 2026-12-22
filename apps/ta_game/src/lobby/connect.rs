@@ -213,6 +213,18 @@ fn field(text: &mut String, width: f32) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).desired_width(width).margin(Margin::symmetric(10, 6)).min_size(vec2(0.0, w::CONTROL_HEIGHT)).vertical_align(egui::Align::Center)
 }
 
+/// The field `width` wide with a `hint` of what goes in it: a little smaller where it is long for the
+/// field, and left to the pointer where it would be cut short even so (the caption beside the field
+/// says what it is for).
+fn hinted(ui: &mut Ui, edit: egui::TextEdit<'_>, width: f32, hint: &str) -> egui::Response {
+    let full = egui::TextStyle::Body.resolve(ui.style()).size;
+    let fits = [full, full - 1.0, full - 2.0].into_iter().find(|&size| w::galley(ui, RichText::new(hint).size(size)).size().x <= width - 24.0);
+    match fits {
+        Some(size) => ui.add(edit.hint_text(RichText::new(hint).size(size).color(STEEL_DIM))),
+        None => ui.add(edit).on_hover_text(hint),
+    }
+}
+
 /// The width of the captions' column, for hosting and joining alike: the two forms stand one
 /// over the other, so their fields start at one place.
 fn caption_column(ui: &egui::Ui) -> f32 {
@@ -247,15 +259,14 @@ fn card_heading(ui: &mut Ui, mark: Mark, title: &str, line: &str) {
     ui.add_space(space::S);
 }
 
-/// COPY for the address to give to friends, saying so for a moment once it is copied.
+/// Copies the address to give to friends, with a tick for a moment once it is copied. (A mark: COPY
+/// is the map editor's tool, a noun in most languages.)
 pub(super) fn copy_button(ui: &mut Ui, address: Option<&str>, height: f32) {
     let id = ui.id().with("mp_copied");
     let now = ui.input(|i| i.time);
     let copied = ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|at| now - at < 1.6);
-    // (As wide with either word on it.)
-    let width = ["COPY", "COPIED"].map(|word| ActionButton::secondary(word).width_in(ui)).into_iter().fold(0.0, f32::max);
-    let button = ActionButton::secondary(if copied { "COPIED" } else { "COPY" }).height(height).min_width(width);
-    if ui.add_enabled(address.is_some(), button).on_hover_text(t("Copy the address to give to players")).clicked()
+    let (glyph, tip) = if copied { (w::Glyph::Tick, ta_ui::i18n::n("COPIED")) } else { (w::Glyph::Copy, ta_ui::i18n::n("Copy the address to give to players")) };
+    if w::glyph_button(ui, glyph, vec2((height * 1.3).round(), height), w::Tone::Secondary, address.is_some()).on_hover_text(t(tip)).clicked()
         && let Some(address) = address
     {
         ui.ctx().copy_text(address.to_string());
@@ -639,6 +650,7 @@ impl ConnectForm {
             // Its password, then in.
             let clicked = right.add(ActionButton::primary("JOIN").size(96.0, 34.0)).clicked();
             let edit = right.add(field(&mut self.password, 130.0).char_limit(64).password(true).hint_text(RichText::new(t("Password")).color(STEEL_DIM)));
+            w::name_field(&edit, "Password");
             if std::mem::take(&mut self.ask_password) {
                 edit.request_focus();
             }
@@ -754,7 +766,8 @@ impl ConnectForm {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 ui.label(w::caption("YOUR NAME"));
                 let width = ui.available_width();
-                ui.add(field(&mut self.name, width).char_limit(24)).on_hover_text(t("Your name in the lobby and the battle"));
+                let name = ui.add(field(&mut self.name, width).char_limit(24)).on_hover_text(t("Your name in the lobby and the battle"));
+                w::name_field(&name, "Your name in the lobby and the battle");
             });
         });
     }
@@ -762,7 +775,7 @@ impl ConnectForm {
     /// Hosting: the battle's name, a password (none: anybody may join), and the address and port
     /// to give to friends.
     fn hosting(&mut self, ui: &mut Ui, host: &mut bool) {
-        card_heading(ui, Mark::Mast, "HOST A GAME", "Players on your network see your game listed.");
+        card_heading(ui, Mark::Mast, ta_ui::i18n::n("HOST A GAME"), ta_ui::i18n::n("Players on your network see your game listed."));
         let caption = caption_column(ui);
         let rest = (ui.available_width() - caption - 8.0).max(120.0);
         let mut enter = false;
@@ -770,12 +783,14 @@ impl ConnectForm {
             captioned(ui, caption, ta_ui::i18n::n("BATTLE NAME"));
             let hint = tf("{name}'s battle", &[("name", &self.name)]);
             let edit = ui.add(field(&mut self.host_title, rest).char_limit(48).hint_text(RichText::new(hint).color(STEEL_DIM)));
+            w::name_field(&edit, "BATTLE NAME");
             enter |= entered(ui, &edit);
         });
         ui.add_space(space::XS);
         ui.horizontal(|ui| {
             captioned(ui, caption, ta_ui::i18n::n("PASSWORD"));
-            let edit = ui.add(field(&mut self.host_password, rest).char_limit(64).password(true).hint_text(RichText::new(t("None: anybody may join")).color(STEEL_DIM)));
+            let edit = hinted(ui, field(&mut self.host_password, rest).char_limit(64).password(true), rest, t("None: anybody may join"));
+            w::name_field(&edit, "PASSWORD");
             enter |= entered(ui, &edit);
         });
         ui.add_space(space::XS);
@@ -791,6 +806,7 @@ impl ConnectForm {
             ui.label(RichText::new(text).font(strong(15.0)).color(colour)).on_hover_text(t("This computer's address on your network: the one to give to friends there"));
             ui.add_space(if ip.is_some() { 4.0 } else { 10.0 });
             let edit = ui.add(field(&mut self.port, 58.0).char_limit(5)).on_hover_text(tf("The port the battle is hosted on ({port} is the game's own)", &[("port", &ta_net::DEFAULT_PORT)]));
+            w::name_field(&edit, &tf("The port the battle is hosted on ({port} is the game's own)", &[("port", &ta_net::DEFAULT_PORT)]));
             enter |= entered(ui, &edit);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let address = ip.map(|ip| format!("{ip}:{}", self.port.trim()));
@@ -807,13 +823,14 @@ impl ConnectForm {
 
     /// Joining by address (and the password, if the host set one).
     fn by_address(&mut self, ui: &mut Ui, join: &mut Option<(String, String, Place)>) {
-        card_heading(ui, Mark::Link, "JOIN BY ADDRESS", "A game over the internet: its host tells you where.");
+        card_heading(ui, Mark::Link, ta_ui::i18n::n("JOIN BY ADDRESS"), ta_ui::i18n::n("A game over the internet: its host tells you where."));
         let caption = caption_column(ui);
         let rest = (ui.available_width() - caption - 8.0).max(120.0);
         let mut enter = false;
         ui.horizontal(|ui| {
             captioned(ui, caption, ta_ui::i18n::n("ADDRESS"));
-            let edit = ui.add(field(&mut self.address, rest).hint_text(RichText::new(t("host or host:port")).color(STEEL_DIM)));
+            let edit = hinted(ui, field(&mut self.address, rest), rest, t("host or host:port"));
+            w::name_field(&edit, "ADDRESS");
             enter |= entered(ui, &edit);
         });
         ui.add_space(space::XS);
@@ -822,7 +839,9 @@ impl ConnectForm {
             captioned(ui, caption, ta_ui::i18n::n("PASSWORD"));
             let button = ActionButton::primary("JOIN").height(w::CONTROL_HEIGHT).min_width(96.0);
             let wide = ActionButton::primary("JOIN").width_in(ui).max(96.0);
-            let edit = ui.add(field(&mut self.password, rest - wide - ui.spacing().item_spacing.x).char_limit(64).password(true).hint_text(RichText::new(t("If the host set one")).color(STEEL_DIM)));
+            let room = rest - wide - ui.spacing().item_spacing.x;
+            let edit = hinted(ui, field(&mut self.password, room).char_limit(64).password(true), room, t("If the host set one"));
+            w::name_field(&edit, "PASSWORD");
             if self.unlocking.is_none() && std::mem::take(&mut self.ask_password) {
                 edit.request_focus();
             }

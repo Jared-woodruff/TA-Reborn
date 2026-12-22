@@ -346,12 +346,11 @@ fn scenario_row(ui: &mut egui::Ui, assets: &Assets, e: &Entry, selected: bool, w
     let (colour, under) = if e.problem.is_some() { (STEEL_DIM, STEEL_DIM) } else if selected { (AMBER_BRIGHT, AMBER) } else if hot { (TEXT_BRIGHT, STEEL) } else { (TEXT, STEEL_DIM) };
     let left = frame.max.x + 11.0;
     let room = rect.max.x - 10.0 - medals - 8.0 - left;
-    let line = |words: RichText, y: f32, colour: Color32| {
-        let galley = egui::WidgetText::from(words).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-        painter.galley(pos2(left, y - galley.size().y / 2.0), galley, colour);
-    };
-    line(RichText::new(title), rect.center().y - 8.5, colour);
-    line(RichText::new(kind).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)), rect.center().y + 9.5, under);
+    // (A long title a little smaller before it is cut short.)
+    let title = w::fitted_galley(ui, |size| RichText::new(title).size(size), egui::TextStyle::Body.resolve(ui.style()).size, room, 0.8);
+    painter.galley(pos2(left, rect.center().y - 8.5 - title.size().y / 2.0), title, colour);
+    let kind = w::fitted_galley(ui, |size| RichText::new(kind).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)), 10.5, room, 0.9);
+    painter.galley(pos2(left, rect.center().y + 9.5 - kind.size().y / 2.0), kind, under);
     w::focus_ring(ui, &response, rect.shrink(4.0));
     response
 }

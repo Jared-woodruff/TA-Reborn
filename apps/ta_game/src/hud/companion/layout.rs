@@ -21,8 +21,9 @@ pub(in crate::hud) const COLUMN_LEAST: f32 = 230.0;
 /// The least the plates under a map across the top have, and their least share of the page.
 const BELOW_LEAST: f32 = 300.0;
 const BELOW_SHARE: f32 = 0.3;
-/// The least room under a map beside the plates (or beside one across the top) worth a plate.
-const UNDER_LEAST: f32 = 120.0;
+/// The least room under a map beside the plates (or beside one across the top) worth a plate: the
+/// events' heading and three of them.
+const UNDER_LEAST: f32 = 96.0;
 /// The plates' least share of a wide page (on a large screen the map does not take it all).
 const PLATES_SHARE: f32 = 0.3;
 /// The smallest map worth drawing beside the plates.
@@ -332,7 +333,8 @@ mod tests {
     /// Maps' shapes: Shore to Shore, Biggie Biggs, Coast To Coast, Metal Heck, Red River, Rock
     /// Alley, Ice Scream.
     const SHAPES: [f32; 7] = [5.0 / 30.0, 16.0 / 36.0, 4.0 / 7.0, 1.0, 30.0 / 21.0, 21.0 / 10.0, 39.0 / 15.0];
-    const CHROME: egui::Vec2 = egui::Vec2::new(20.0, 44.0);
+    /// What the map's plate has round the map, as the page lays it out.
+    const CHROME: egui::Vec2 = egui::Vec2::new(2.0 * PAD, 2.0 * PAD + crate::hud::companion_map::LEGEND + 6.0);
 
     fn page(w: f32, h: f32) -> Rect {
         Rect::from_min_max(pos2(10.0, 60.0), pos2(w - 10.0, h - 10.0))

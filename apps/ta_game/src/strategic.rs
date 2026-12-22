@@ -131,6 +131,8 @@ pub fn icons(game: &Game, camera: &Camera, ppp: f32, alpha: f32, view: (Vec2, Ve
     }
     let (lo, hi) = (view.0 - Vec2::splat(200.0), view.1 + Vec2::splat(200.0));
     let selected: rustc_hash::FxHashSet<ta_sim::UnitId> = game.selection.iter().copied().collect();
+    // (What a box being dragged would take wears its ring already, paler.)
+    let boxed: rustc_hash::FxHashSet<ta_sim::UnitId> = game.drag_rect.map_or_else(Default::default, |(from, to)| game.boxed(camera, from, to).into_iter().collect());
     // Each player's colour, once (not once a unit).
     let colours: Vec<[f32; 3]> = game
         .sim
@@ -177,8 +179,9 @@ pub fn icons(game: &Game, camera: &Camera, ppp: f32, alpha: f32, view: (Vec2, Ve
             (_, Locomotion::Air) => 3,
         };
         layers[layer].push(IconInstance::new(at, size * scale * ppp, shape, color, opacity));
-        if selected.contains(&u.id) {
-            layers[5].push(IconInstance::new(at, (size + 8.0) * scale * ppp, IconShape::Ring, [1.0, 1.0, 1.0], k));
+        let ring = if selected.contains(&u.id) { 1.0 } else if boxed.contains(&u.id) { 0.5 } else { 0.0 };
+        if ring > 0.0 {
+            layers[5].push(IconInstance::new(at, (size + 8.0) * scale * ppp, IconShape::Ring, [1.0, 1.0, 1.0], k * ring));
         }
     }
     for layer in layers {

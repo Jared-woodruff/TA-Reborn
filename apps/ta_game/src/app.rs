@@ -402,8 +402,9 @@ struct State {
     /// The pad's d-pad moved the keyboard focus since its pointer or the mouse last moved: its A
     /// works what has the focus, not what is under the pointer.
     pad_focus: bool,
-    /// Scrolls the control the pad's d-pad moved the focus to into view.
+    /// Scrolls the control the pad's d-pad moved the focus to into view; the direction held on it.
     pad_follow: ta_ui::pad::FocusFollow,
+    pad_held: ta_ui::pad::Held,
     /// A script's pad buttons for the next reading of the pads (`TA_UI_PAD`), and whether it
     /// has pressed any (a pad in use, as far as the menus are told).
     demo_pad: Vec<crate::gamepad::Nav>,
@@ -2815,6 +2816,7 @@ impl State {
             pad: Default::default(),
             pad_focus: false,
             pad_follow: Default::default(),
+            pad_held: Default::default(),
             demo_pad: Vec::new(),
             demo_pad_used: false,
             keyboard_pointer: Default::default(),
@@ -3748,6 +3750,9 @@ impl State {
     /// rest, as far as it leaves them 800 x 480 points (at 2.0 in a 1280 x 720 window, Options
     /// had room for its search and little else, and START CONQUEST covered the sides). The
     /// battlefield and remaining menus still need 1024 x 600 points and keep their fit limit.
+    /// In a tall window the menus are drawn larger, in proportion (`menu::menus_scale`), and a
+    /// battle's result with them, which takes the screen as a page of theirs does, the battle's own
+    /// interface gone; not the options, where INTERFACE SCALE shows what it makes of that.
     fn ui_zoom(&self) -> f32 {
         let size = self.window.inner_size();
         // (The companion screen's page over the battle: laid out as a companion screen of the
@@ -3755,8 +3760,19 @@ impl State {
         if self.screen == Screen::Playing && self.companion_overlay_open() {
             return crate::hud::companion_zoom(size.width as f32, size.height as f32, self.window.scale_factor() as f32);
         }
-        let reflowing = self.options_open || self.screen == Screen::Menu && self.menu.page == crate::menu::Page::Conquest;
-        ui_zoom_for(self.settings.gameplay.ui_scale, (size.width, size.height), self.window.scale_factor() as f32, reflowing)
+        let result = self.game.outcome.is_some() && !self.game.history_open && self.photo.is_none() && self.perspective.is_none() && self.reel.is_none();
+        if (self.screen == Screen::Menu || self.screen == Screen::Playing && result) && !self.options_open {
+            return self.menus_zoom();
+        }
+        ui_zoom_for(self.settings.gameplay.ui_scale, (size.width, size.height), self.window.scale_factor() as f32, self.options_open)
+    }
+
+    /// The menus' scale in this window ([`State::ui_zoom`]).
+    fn menus_zoom(&self) -> f32 {
+        let (size, display) = (self.window.inner_size(), self.window.scale_factor() as f32);
+        let points = egui::vec2(size.width as f32, size.height as f32) / display.max(0.5);
+        let scale = crate::menu::menus_scale(points, self.settings.gameplay.ui_scale);
+        ui_zoom_for(scale, (size.width, size.height), display, self.screen == Screen::Menu && self.menu.page == crate::menu::Page::Conquest)
     }
 
     /// In battle, Tab is the game's (held, the players panel): egui would otherwise move the
@@ -3895,6 +3911,8 @@ impl State {
             || self.hud.export_dialog_open()
             // (The companion's page over the battle: it takes the pointer, Escape puts it away.)
             || self.companion_overlay_open()
+            // (LOADING SAVED GAME, FAST-FORWARDING: a gamepad's B gives them up as Escape does.)
+            || self.game.catch_up_progress().is_some()
     }
 
     /// The companion screen's page is shown over the battle (one display: `companion::Overlay`).
@@ -4799,9 +4817,10 @@ impl State {
         if self.screen == Screen::Intro || self.showroom.is_some() {
             return None;
         }
+        // (The menus' scale whatever page is up: the film stays where it is behind the options.)
+        let ppp = self.menus_zoom() * self.window.scale_factor() as f32;
         let film = self.menu_film.as_mut()?;
         let viewport = self.camera.viewport;
-        let ppp = self.egui.ctx.pixels_per_point();
         // The title menu's room on the left: the picture's middle halfway along what it leaves.
         let shift = crate::menu::title_column_right(viewport.y / ppp) * ppp * 0.5;
         let focused = self.window.has_focus() || self.exit_after_screenshot;
@@ -6084,9 +6103,10 @@ impl State {
 
         // F1: TA's information on the selected unit (or the one under the pointer) in a battle,
         // the controls reference otherwise; Ctrl+F1: the developer panel. (Not where neither is
-        // drawn, photo mode, the highlights and the battle's result: it came up on leaving them.)
+        // drawn, photo mode, the highlights, the battle's result and a battle catching up: it came
+        // up on leaving them.)
         if self.game.keys.pressed(&self.input, "help") {
-            let drawn = self.photo.is_none() && self.reel.is_none() && self.game.outcome.is_none();
+            let drawn = self.photo.is_none() && self.reel.is_none() && self.game.outcome.is_none() && self.game.catch_up_progress().is_none();
             if self.game.unit_info.take().is_none() && (self.screen != Screen::Playing || drawn) {
                 match (self.screen == Screen::Playing && !self.controls_open).then(|| self.game.info_target()).flatten() {
                     Some(info) => self.game.unit_info = Some(info),
@@ -6378,15 +6398,18 @@ impl State {
                 let menu_key = self.game.keys.pressed(&self.input, "game_menu") && !self.egui.ctx.egui_wants_keyboard_input()
                     && !self.options_open && !self.controls_open && !self.game.history_open && (self.in_game_menu || !self.battle_overlay_open());
                 // Escape opens the menu once nothing else wants it (a placement, the selection...),
-                // and closes it whatever is selected. (With LEAVE THE BATTLE? over it, Escape is that
-                // question's: STAY.)
-                let escape = self.input.pressed(KeyCode::Escape)
+                // and closes it whatever is selected, as a gamepad's B does. (With LEAVE THE BATTLE?
+                // over it, Escape is that question's: STAY.)
+                let escape = (self.input.pressed(KeyCode::Escape) || self.in_game_menu && self.pad.nav.contains(&crate::gamepad::Nav::Back))
                     && !(self.in_game_menu && self.game.leave_asked.is_some())
                     && !self.game.history_open
                     && !self.options_open
                     && !self.controls_open
                     && (self.in_game_menu || (!self.battle_overlay_open() && self.game.placement.is_none() && self.game.spawn_tool.is_none() && self.game.selection.is_empty()));
-                if !left_photo && (escape || menu_key) {
+                if escape && self.in_game_menu && self.game.stats_open {
+                    // (The statistics go back to the menu they were opened from.)
+                    self.game.stats_open = false;
+                } else if !left_photo && (escape || menu_key) {
                     self.in_game_menu = !self.in_game_menu;
                 }
                 // (Tutorial enemies are players without a computer: count connections.)
@@ -6537,8 +6560,9 @@ impl State {
                 }
             }
         }
-        // Quick save (single player), one rolling file; the main menu's Continue loads it.
-        if self.screen == Screen::Playing && self.game.keys.pressed(&self.input, "quick_save") {
+        // Quick save (single player), one rolling file; the main menu's Continue loads it. (Not while a
+        // battle catches up, a saved game's: it was told that only single-player games can be saved.)
+        if self.screen == Screen::Playing && self.game.catch_up_progress().is_none() && self.game.keys.pressed(&self.input, "quick_save") {
             let g = &self.game;
             if g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && let Some(ticks) = g.record.snapshot() {
                 let title = ta_ui::i18n::tf("Quick save · {game}", &[("game", &record_title(g, &self.assets))]);
@@ -7047,7 +7071,9 @@ impl State {
                             });
                             ta_ui::profiles::xp_progress(ui, career);
                         });
-                        let response = card.response.interact(egui::Sense::click()).on_hover_text(ta_ui::i18n::t("VIEW PROFILE")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        // (A control of its own: the frame's, which senses nothing by itself, let go of the
+                        // keyboard's focus each time the frame was laid out.)
+                        let response = ui.interact(card.response.rect, card.response.id.with("open"), egui::Sense::click()).on_hover_text(ta_ui::i18n::t("VIEW PROFILE")).on_hover_cursor(egui::CursorIcon::PointingHand);
                         let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), 0.12);
                         let rect = card.response.rect;
                         ui.painter().set(slot, egui::Shape::Vec(vec![
@@ -7253,6 +7279,7 @@ impl State {
         // (The menus' theme's art for this pass alone; whether its pictures stood behind them.)
         ta_ui::panel::set_art(None);
         self.menu_pictures_shown = menu_pictures_shown;
+        crate::ui_walk::frame(&self.egui.ctx, &output, self.frames);
         // Multiplayer: what the interface ordered goes out now, with the frame's other orders,
         // rather than with the next frame's.
         if let Some(net) = self.game.net.as_mut() {
@@ -7957,7 +7984,9 @@ fn in_game_overlays(
         if let Some(who) = game.setup.bonus_words() {
             subtitle = format!("{subtitle} · {}", ta_ui::i18n::tf("COMPUTER BONUS · {who}", &[("who", &ta_ui::i18n::upper(&who))]));
         }
-        let fit = crate::page_fit::PageFit::of(ctx, "stats", fit_room(1040.0), (150.0, 400.0));
+        // (Its graph larger in a larger window.)
+        let across = fit_room((room.width() * 0.58).clamp(1040.0, 1480.0));
+        let fit = crate::page_fit::PageFit::of(ctx, "stats", across, (150.0, (across * 0.42).max(400.0)));
         let page = Panel::new("BATTLE STATISTICS").subtitle(&subtitle).width(fit.width).exit(Exit::Close);
         let response = panel::modal_within(ctx, "stats", page, false, room, |ui| {
             let mut series = game.stats_series;
@@ -8233,8 +8262,6 @@ fn record_title(game: &Game, assets: &Assets) -> String {
 }
 
 impl State {
-    /// Reads the gamepads into the input: the cursor (the system's follows where it can),
-    /// clicks unless over the interface, keys, actions and bumpers.
     /// Saves a screenshot: a scripted capture's failure ends the run, a player's is reported.
     fn save_screenshot(&mut self, path: &std::path::Path, shot: &ta_render::Screenshot) -> Result<()> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -8258,6 +8285,8 @@ impl State {
         }
     }
 
+    /// Reads the gamepads into the input: the cursor (the system's follows where it can),
+    /// clicks unless over the interface, keys, actions and bumpers.
     fn poll_gamepad(&mut self) {
         if self.benchmark.is_some() {
             self.pad = Default::default();
@@ -8281,7 +8310,7 @@ impl State {
             self.pad.nav.append(&mut self.demo_pad);
             self.demo_pad_used = true;
         }
-        self.pad_on_interface();
+        self.pad_on_interface(dt);
         let available = self.keyboard_pointer_available();
         if available && self.game.keys.pressed(&self.input, "keyboard_pointer") {
             self.settings.gameplay.keyboard_pointer = !self.settings.gameplay.keyboard_pointer;
@@ -8322,37 +8351,46 @@ impl State {
     }
 
     /// On the menus and over a battle's dialogs the pad works the interface as keys do
-    /// (`ta_ui::pad::nav_events`): its d-pad no control group there (they did nothing but that,
+    /// (`ta_ui::pad::nav_events`; `dt` seconds since the last frame): its left stick a second d-pad
+    /// there, either held on and on; its d-pad no control group (they did nothing but that,
     /// and nothing went back but the pointer taken to BACK), nor its B a right-click; its A, once
-    /// the d-pad has moved the focus, no click wherever the pointer happens to be. Elsewhere its
-    /// moves are dropped. (The menu shows how, while a pad is in use.)
-    fn pad_on_interface(&mut self) {
+    /// the d-pad has moved the focus or a page has opened with it, no click wherever the pointer
+    /// happens to be. Elsewhere its moves are dropped. (The menu shows how, while a pad is in use.)
+    fn pad_on_interface(&mut self, dt: f32) {
         use crate::gamepad::Nav;
         self.menu.pad = self.gamepad.active || self.demo_pad_used;
         ta_ui::pad::set_in_use(&self.egui.ctx, self.menu.pad);
+        let radial = self.screen == Screen::Playing && self.game.radial.is_some();
+        let interface = !radial && (self.screen == Screen::Menu || self.screen == Screen::Playing && self.battle_overlay_open());
+        let more = self.pad_held.moves(interface, self.pad.dpad, egui::vec2(self.pad.pan.x, self.pad.pan.y), dt);
         // A unit's radial menu has the d-pad while it is up (and the pointer's clicks, which are
         // A and B).
-        if self.screen == Screen::Playing && self.game.radial.is_some() {
+        if radial {
             let nav = std::mem::take(&mut self.pad.nav);
             self.game.radial_nav(&nav);
             self.pad.actions.retain(|action| !action.contains("group_"));
             self.pad_focus = false;
             return;
         }
-        if !(self.screen == Screen::Menu || self.screen == Screen::Playing && self.battle_overlay_open()) {
+        if !interface {
             self.pad.nav.clear();
             self.pad_focus = false;
             return;
         }
-        if self.screen == Screen::Playing {
-            // (Start stays the battle's Escape: the game menu.)
+        self.pad.nav.extend(more);
+        self.pad.pan = Vec2::ZERO;
+        if self.screen == Screen::Playing && self.game.catch_up_progress().is_none() {
+            // (Start stays the battle's Escape: the game menu, which does not come up while the
+            // battle catches up. The dialog there takes it.)
             self.pad.nav.retain(|&n| n != Nav::Menu);
         }
         self.pad.actions.retain(|action| !action.contains("group_"));
         if self.pad.cursor.is_some() || self.input.mouse_delta.length_squared() > 4.0 {
             self.pad_focus = false;
         }
-        if self.pad.nav.iter().any(|n| matches!(n, Nav::Up | Nav::Down | Nav::Left | Nav::Right)) {
+        // (A page that opened with the focus on its main button counts as the d-pad there: A does what
+        // the ring is on, PAUSED's RESUME, not what the battle's pointer came to rest over.)
+        if ta_ui::pad::opened_on_main(&self.egui.ctx) || self.pad.nav.iter().any(|n| matches!(n, Nav::Up | Nav::Down | Nav::Left | Nav::Right)) {
             self.pad_focus = true;
         }
         let focused = self.egui.ctx.memory(|m| m.focused()).is_some();
@@ -8366,10 +8404,6 @@ impl State {
         }
     }
 
-    /// Keeps a replay of the game being left (real games of 20 s or more; not the attract
-    /// mode, tutorials or replays themselves).
-    /// The player's own music, as the settings have it, into the music's playlists (and the
-    /// jukebox's list read again).
     /// The jukebox changed the music's settings: to the music now, and kept (`keep`).
     fn apply_jukebox_settings(&mut self, keep: bool) {
         self.audio.apply_config(&self.settings.audio);
@@ -8378,6 +8412,8 @@ impl State {
         }
     }
 
+    /// The player's own music, as the settings have it, into the music's playlists (and the
+    /// jukebox's list read again).
     fn apply_user_music(&mut self) {
         let files = self.jukebox.rescan(&self.settings.audio);
         log::info!("music: {} tracks of the player's own ({:?})", files.len(), self.settings.audio.user_music);
@@ -9305,7 +9341,8 @@ impl State {
     /// from wherever the battle is on the screen. What stands in its place there goes: photo mode,
     /// the options (kept), the history, the statistics, the reference of the keys. (A unit ridden in
     /// is left as the menu comes up, see `frame`.) The highlights go to their end, where their ways
-    /// out are; the result has its own on it.
+    /// out are; the result has its own on it, and so has the dialog of a battle catching up (the menu
+    /// would come up unasked once it had).
     fn open_battle_menu(&mut self) {
         if let Some(reel) = self.reel.as_mut() {
             reel.skip_to_end(&mut self.game);
@@ -9316,7 +9353,7 @@ impl State {
         }
         self.close_options();
         (self.controls_open, self.game.history_open, self.game.stats_open) = (false, false, false);
-        self.in_game_menu = self.game.outcome.is_none();
+        self.in_game_menu = self.game.outcome.is_none() && self.game.catch_up_progress().is_none();
     }
 
     /// The window's X (or Alt+F4) where closing would lose a battle: asked about, over its menu, or
@@ -9418,6 +9455,8 @@ impl State {
         self.pending = Some(Transition::ResumeEditor);
     }
 
+    /// Keeps a replay of the game being left (real games of 20 s or more; not the attract
+    /// mode, tutorials or replays themselves).
     fn archive_replay(&mut self) {
         self.checkpoint_profile(true);
         self.flush_progress(true);

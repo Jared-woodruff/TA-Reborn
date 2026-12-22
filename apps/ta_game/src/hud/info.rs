@@ -12,9 +12,11 @@ use super::{Clearance, Hud, duration};
 use crate::game::Game;
 use crate::theme::*;
 
-/// A column of the page, and the gap between two.
+/// A column of the page, and the gap between two; the least one of two is wide, narrower to stand
+/// beside the minimap.
 const WIDTH: f32 = 420.0;
 const BETWEEN: f32 = 28.0;
+const NARROW: f32 = 330.0;
 pub(crate) const PICTURE: f32 = 96.0;
 /// Space kept over the page (under the interface's top bar) and under it.
 const MARGIN: f32 = 14.0;
@@ -22,12 +24,12 @@ const MARGIN: f32 = 14.0;
 /// A part of the page (its head, its weapons...), drawn down a column.
 type Part<'a> = &'a dyn Fn(&mut egui::Ui);
 
-/// How tall each of `parts` comes out in a column of the page (nothing for one with nothing to
-/// say): laid out off the screen, unseen.
-fn heights(ui: &mut egui::Ui, parts: &[Part]) -> Vec<f32> {
-    let away = egui::Rect::from_min_size(egui::pos2(-20_000.0, -20_000.0), EVec2::new(WIDTH, 10_000.0));
+/// How tall each of `parts` comes out in a column of the page `width` wide (nothing for one with
+/// nothing to say): laid out off the screen, unseen.
+fn heights(ui: &mut egui::Ui, parts: &[Part], width: f32) -> Vec<f32> {
+    let away = egui::Rect::from_min_size(egui::pos2(-20_000.0, -20_000.0), EVec2::new(width, 10_000.0));
     let mut measure = |i: usize, part: Part| {
-        let mut unseen = ui.new_child(egui::UiBuilder::new().id_salt(("measured", i)).max_rect(away).layout(egui::Layout::top_down(egui::Align::Min)).invisible());
+        let mut unseen = ui.new_child(egui::UiBuilder::new().id_salt(("measured", i, width as u32)).max_rect(away).layout(egui::Layout::top_down(egui::Align::Min)).invisible());
         part(&mut unseen);
         unseen.min_rect().height()
     };
@@ -83,7 +85,11 @@ impl Hud {
         let top = clear.top + MARGIN;
         let between = screen.height() - top - clear.bottom - MARGIN - chrome.y;
         let most = screen.height() - top - MARGIN - chrome.y;
-        let wide = 2.0 * WIDTH + BETWEEN;
+        // (Two columns beside the minimap where they have room there, a little narrower if need be.)
+        let free = self.minimap_rect.filter(|_| !self.classic).map_or(screen.right(), |m| m.left()) - screen.left() - clear.left;
+        let half = ((free - 2.0 * MARGIN - chrome.x - BETWEEN) / 2.0).floor();
+        let column = if half >= NARROW { half.min(WIDTH) } else { WIDTH };
+        let wide = 2.0 * column + BETWEEN;
         let (facing, whole) = (&*game, screen.width() - clear.left - 2.0 * MARGIN >= wide + chrome.x);
         let parts: [Part; 6] = [
             &|ui| head(ui, facing, ty, unit, pic),
@@ -98,7 +104,6 @@ impl Hud {
         let columns = ctx.data(|d| d.get_temp::<usize>(columns_id)).unwrap_or(1);
         // Beside the minimap where the two columns fit there, else in the middle.
         let across = if columns == 2 { wide } else { WIDTH } + chrome.x;
-        let free = self.minimap_rect.filter(|_| !self.classic).map_or(screen.right(), |m| m.left()) - screen.left() - clear.left;
         let left = if columns == 2 && across + 2.0 * MARGIN <= free { clear.left + (free - across) / 2.0 } else { clear.left + ((screen.width() - clear.left - across) / 2.0).max(0.0) };
         let mut close = false;
         egui::Area::new(egui::Id::new("unit_info")).anchor(Align2::LEFT_TOP, [left.round(), top]).order(egui::Order::Foreground).show(ctx, |ui| {
@@ -106,9 +111,9 @@ impl Hud {
             let mut list = egui::Rect::NOTHING;
             let response = page.show(ui, |ui| {
                 let gap = ui.spacing().item_spacing.y + ta_ui::theme::space::L;
-                let heights = heights(ui, &parts);
+                let one = stacked(&heights(ui, &parts, WIDTH), gap);
+                let heights = heights(ui, &parts, column);
                 let split = second_column(&heights, gap);
-                let one = stacked(&heights, gap);
                 let two = stacked(&heights[..split], gap).max(stacked(&heights[split..], gap));
                 let fits = if one <= between || !whole { 1 } else { 2 };
                 if fits != columns {

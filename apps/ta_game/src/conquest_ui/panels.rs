@@ -85,8 +85,8 @@ impl ConquestPage {
             Some(picture) => {
                 // (On the sand table where there is the width for one to be told from its picture.)
                 let table = across >= 200.0;
-                let tall = room.min(((across - 10.0) / picture.aspect()).max(if table { across * 0.6 } else { 0.0 }));
-                let (frame, _) = ui.allocate_exact_size(vec2(across, tall + 10.0), Sense::hover());
+                let tall = if table { crate::sand_table::height_for(across, picture.aspect()) } else { (across - 10.0) / picture.aspect() + 10.0 };
+                let (frame, _) = ui.allocate_exact_size(vec2(across, tall.min(room + 10.0)), Sense::hover());
                 if !table {
                     crate::map_preview::show(ui.painter(), &picture, frame);
                 } else if let Some(placed) = crate::sand_table::show(ui, assets, "conquest_system", &s.map, frame) {

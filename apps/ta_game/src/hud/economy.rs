@@ -83,13 +83,22 @@ fn readout(ui: &egui::Ui, place: Rect, name: &'static str, s: &Store, color: Col
         StoreState::Draining(secs) if secs < 20 => Some((tf("EMPTY IN {secs} S", &[("secs", &secs)]), pal().bad)),
         _ => None,
     };
+    // (In smaller letters where a language's do not fit the least gauges: a full store's beside its
+    // amount, which is what counts then, and not at all where that leaves it no room, for the gauge is
+    // seen to be full.)
+    let warning = warning.and_then(|(words, ink)| {
+        let full = s.state == StoreState::Full;
+        let most = if full { gauge.right() - 15.0 - amount_end } else { gauge.width() - 14.0 };
+        let whole = ta_ui::widgets::galley(ui, warning_text(&words));
+        if whole.size().x <= most {
+            return Some((whole, ink));
+        }
+        let size = 10.5 * most / whole.size().x;
+        (size >= 7.0 || !full).then(|| (ta_ui::widgets::galley(ui, RichText::new(words).font(strong(size.max(7.0)))), ink))
+    });
     let mut room = gauge.right() - 5.0;
     match warning {
         Some((words, ink)) => {
-            // (In smaller letters where a language's do not fit the least gauges.)
-            let whole = ta_ui::widgets::galley(ui, warning_text(&words)).size().x;
-            let most = gauge.width() - 5.0 - 9.0;
-            let words = if whole > most { ta_ui::widgets::galley(ui, RichText::new(words).font(strong((10.5 * most / whole).max(7.0)))) } else { ta_ui::widgets::galley(ui, warning_text(&words)) };
             let sign = Rect::from_min_max(Pos2::new((gauge.right() - 3.0 - words.size().x - 9.0).max(gauge.left() + 3.0), gauge.top() + 2.0), Pos2::new(gauge.right() - 2.0, gauge.bottom() - 2.0));
             let ground = if ink == pal().bad { Color32::from_rgb(66, 14, 10) } else { Color32::from_rgb(24, 23, 20) };
             painter.rect_filled(sign, 1.0, ground);
@@ -137,6 +146,21 @@ fn readout(ui: &egui::Ui, place: Rect, name: &'static str, s: &Store, color: Col
 /// A store's income and its spending as written.
 fn figures(s: &Store) -> [String; 2] {
     [format!("+{:.1}", s.income), if s.wanted > 0.05 { format!("-{:.1}", s.wanted) } else { "0.0".to_string() }]
+}
+
+/// The rate a readout shows for `rate`, the figure `id` of `of`'s: the one it has while that only
+/// trembles about it, and `rate` itself once it is further off, has stood still for half a second, or
+/// is nothing. (What a lab takes differs by a hair from tick to tick: at a rounding's edge its
+/// spending flicked between "-3.6" and "-3.7" all the while.)
+fn settled(ctx: &egui::Context, id: egui::Id, of: u64, rate: f32) -> f32 {
+    const TREMBLE: f32 = 0.08;
+    let now = ctx.input(|i| i.time);
+    // (Whose it is, the rate shown, the last one read and since when it has been that.)
+    let was = ctx.data(|d| d.get_temp::<(u64, f32, f32, f64)>(id)).filter(|(whose, ..)| *whose == of);
+    let since = was.filter(|(_, _, last, _)| *last == rate).map_or(now, |(.., since)| since);
+    let shown = was.map(|(_, shown, ..)| shown).filter(|shown| rate != 0.0 && (rate - shown).abs() < TREMBLE && now - since < 0.5).unwrap_or(rate);
+    ctx.data_mut(|d| d.insert_temp(id, (of, shown, rate, since)));
+    shown
 }
 
 /// The places of a store's income and spending: as wide as a figure of hundreds to begin with, and
@@ -210,7 +234,8 @@ impl Hud {
         // (Its figures count to where they are rather than jump: a wreck reclaimed, a plant finished.)
         let counted = |id: &str, s: &Store| {
             let figure = |part: &str, value: f32, near: f32| super::chase(ui.ctx(), egui::Id::new(("economy_figure", id, part)), u64::from(player), value, near);
-            Store { amount: figure("amount", s.amount, 0.5), income: figure("income", s.income, 0.05), wanted: figure("wanted", s.wanted, 0.05), ..*s }
+            let rate = |part: &str, value: f32| figure(part, settled(ui.ctx(), egui::Id::new(("economy_rate", id, part)), u64::from(player), value), 0.05);
+            Store { amount: figure("amount", s.amount, 0.5), income: rate("income", s.income), wanted: rate("wanted", s.wanted), ..*s }
         };
         for (k, (id, name, color)) in [("metal", n("METAL"), pal().metal_bar), ("energy", n("ENERGY"), pal().energy_bar)].into_iter().enumerate() {
             let spark = (tier == Tier::Wide).then_some(Spark { readings: &readings, span, index: 2 * k });
@@ -315,6 +340,60 @@ mod tests {
         let wider = width(StoreState::Steady, 12_345.6, 0.0);
         assert!(wider > steady);
         assert_eq!(width(StoreState::Steady, 1.0, 0.0), wider);
+    }
+
+    /// A rate that trembles about a rounding's edge reads the same all the while, one that changes is
+    /// followed at once, and one that has crept to its place reads what it is.
+    #[test]
+    fn a_trembling_rate_stands_still() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut read = |of: u64, rate: f32| {
+            time += 1.0 / 60.0;
+            let mut shown = 0.0;
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            ctx.run_ui(input, |ui| shown = settled(ui.ctx(), egui::Id::new("rate"), of, rate)).drop_without_applying_deltas();
+            format!("{shown:.1}")
+        };
+        let seen: std::collections::BTreeSet<String> = (0..60).map(|i| read(0, if i % 4 < 2 { 3.6501 } else { 3.6499 })).collect();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert_eq!(read(0, 12.5), "12.5");
+        assert_eq!(read(0, 0.0), "0.0", "nothing at all");
+        assert_eq!(read(0, 0.04), "0.0");
+        assert_eq!(read(1, 0.06), "0.1", "another player's");
+        for i in 0..=40 {
+            read(1, 19.0 + 0.025 * i as f32);
+        }
+        assert_eq!((0..40).map(|_| read(1, 20.0)).last().as_deref(), Some("20.0"));
+    }
+
+    /// A full store says how much it holds in every language, in the least gauges too: its word goes
+    /// before its amount does.
+    #[test]
+    fn a_full_store_says_how_much_it_holds() {
+        crate::hud::languages::each("hud::economy::tests::a_full_store_says_how_much_it_holds", &crate::hud::languages::ALL, |code| {
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            for tier in Tier::ALL {
+                for amount in [1000.0, 12_500.0] {
+                    let store = Store { amount, capacity: amount, income: 25.0, wanted: 0.0, state: StoreState::Full };
+                    let mut widths = [0.0; 2];
+                    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        figure_places(ui, &store, &mut widths);
+                        let place = Rect::from_min_size(Pos2::new(20.0, 10.0), EVec2::new(readout_width(ui, "METAL", &widths, tier), 22.0));
+                        readout(ui, place, "METAL", &store, pal().accent, None, tier, 0.0, &widths);
+                    });
+                    let said: Vec<(String, Rect)> = std::mem::take(&mut out.shapes).iter().filter_map(|s| if let egui::Shape::Text(text) = &s.shape { Some((text.galley.text().to_string(), text.visual_bounding_rect())) } else { None }).collect();
+                    out.drop_without_applying_deltas();
+                    let figure = said.iter().find(|(words, _)| *words == format!("{amount:.0}"));
+                    let word = said.iter().find(|(words, _)| words == t("FULL"));
+                    assert!(figure.is_some(), "{code} {tier:?}: {said:?}");
+                    if let (Some((_, figure)), Some((_, word))) = (figure, word) {
+                        assert!(word.left() >= figure.right(), "{code} {tier:?}: {word:?} over {figure:?}");
+                    }
+                }
+            }
+        });
     }
 
     /// A store in trouble says so on its gauge beside the amount, in every tier whose gauges have

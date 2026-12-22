@@ -234,7 +234,9 @@ fn notice(ui: &mut egui::Ui, entry: &Entry, shaded: bool) -> bool {
             });
             if entry.link.is_some() {
                 let (rect, response) = ui.allocate_exact_size(chip, egui::Sense::click());
-                crate::hint::paint_chip(ui.painter(), rect, response.hovered(), 1.0);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("Look there")));
+                crate::hint::paint_chip(ui.painter(), rect, response.hovered() || response.has_focus(), 1.0);
+                ta_ui::widgets::focus_ring(ui, &response, rect);
                 look = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("Look there")).clicked();
             }
         });

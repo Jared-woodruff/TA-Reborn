@@ -51,9 +51,10 @@ pub(super) fn menu(ctx: &egui::Context, game: &mut Game, assets: &Assets, opens:
     let time = tf("BATTLE TIME {clock}", &[("clock", &crate::stats::clock(game.sim.tick))]);
     let (title, subtitle) = if goes_on { (n("BATTLE MENU"), format!("{} · {time}", t("THE BATTLE GOES ON"))) } else { (n("PAUSED"), time) };
     let briefed = game.mission.is_some() || game.scenario.is_some();
+    let entries = entries(&Standing::of(game, back_to));
     // The columns as wide as the longest of the entries (translated) needs.
-    let column = entries(game, back_to).iter().map(|e| e.width(ctx)).fold(COLUMN.0, f32::max).min(COLUMN.1).ceil();
-    let width = (if briefed { BRIEF + GAP * 2.0 + column * 2.0 } else { column * 3.0 + GAP * 2.0 }).min(room.width() - 68.0).max(320.0);
+    let each = entries.iter().map(|e| e.width(ctx)).fold(COLUMN.0, f32::max).min(COLUMN.1).ceil();
+    let width = (if briefed { BRIEF + GAP * 2.0 + each * 2.0 } else { each * 3.0 + GAP * 2.0 }).min(room.width() - 68.0).max(320.0);
     let fit = PageFit::of(ctx, if briefed { "pause_briefed" } else { "pause" }, width, GROUND);
     let page = Panel::new(title).subtitle(&subtitle).width(width).exit(Exit::Close);
     let response = panel::modal_within(ctx, "pause", page, false, room, |ui| {
@@ -82,32 +83,9 @@ pub(super) fn menu(ctx: &egui::Context, game: &mut Game, assets: &Assets, opens:
                 });
             }
             let from = ui.cursor().top();
-            let groups = [(n("THE BATTLE"), Group::Battle), (n("THE GAME"), Group::Settings), (n("LEAVE"), Group::Leave)];
-            let mut column = |ui: &mut Ui, of: &[(&str, Group)]| {
-                ui.vertical(|ui| {
-                    ui.set_width(each);
-                    ui.spacing_mut().item_spacing.y = ENTRY_GAP;
-                    for (k, (name, group)) in of.iter().enumerate() {
-                        if k > 0 {
-                            ui.add_space(9.0);
-                        }
-                        heading(ui, name);
-                        for e in entries(game, back_to).into_iter().filter(|e| e.group == *group) {
-                            if entry(ui, &e).clicked() {
-                                done = Some(e.does);
-                            }
-                        }
-                    }
-                    ui.min_rect().bottom()
-                })
-                .inner
-            };
             // (The settings and the ways out one over the other where a briefing has a column.)
-            let foot = if briefed {
-                column(ui, &groups[..1]).max(column(ui, &groups[1..]))
-            } else {
-                groups.each_ref().map(|g| column(ui, std::slice::from_ref(g))).into_iter().fold(0.0, f32::max)
-            };
+            let columns: &[&[Group]] = if briefed { &[&[Group::Battle], &[Group::Settings, Group::Leave]] } else { &[&[Group::Battle], &[Group::Settings], &[Group::Leave]] };
+            let foot = columns.iter().map(|groups| column(ui, &entries, groups, each, &mut done)).fold(0.0, f32::max);
             fit.measured(ctx, "entries", 220.0, foot - from);
         });
         ui.add_space(12.0);
@@ -163,6 +141,16 @@ enum Group {
     Leave,
 }
 
+impl Group {
+    fn name(self) -> &'static str {
+        match self {
+            Group::Battle => n("THE BATTLE"),
+            Group::Settings => n("THE GAME"),
+            Group::Leave => n("LEAVE"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Does {
     Save,
@@ -193,37 +181,77 @@ struct Entry {
     armed: bool,
 }
 
+/// What kind of battle this is and how it stands, as far as the menu goes by it.
+struct Standing<'a> {
+    keys: &'a crate::keys::Bindings,
+    /// It can be saved, and begun again as it was; when it last was saved, in its own time; its
+    /// record is still being kept.
+    saves: bool,
+    saved_at: Option<u64>,
+    recorded: bool,
+    companion_open: bool,
+    cheats: bool,
+    /// The player has an army to give up, allies who would get it, and has clicked RESIGN once.
+    fights: bool,
+    allied: bool,
+    resign_armed: bool,
+    /// It is won or lost.
+    over: bool,
+    from_editor: bool,
+    /// The menu's page it came from.
+    back_to: crate::menu::Page,
+}
+
+impl<'a> Standing<'a> {
+    fn of(game: &'a Game, back_to: crate::menu::Page) -> Standing<'a> {
+        Standing {
+            keys: &game.keys,
+            saves: game.can_save(),
+            saved_at: game.saved_at,
+            recorded: game.record.available(),
+            companion_open: game.companion_open,
+            cheats: game.cheats_available(),
+            fights: game.mission.is_none() && !game.tutorial && !game.spectator && game.playback.is_none(),
+            allied: !game.allies().is_empty(),
+            resign_armed: game.resign_armed,
+            over: game.outcome.is_some(),
+            from_editor: game.from_editor,
+            back_to,
+        }
+    }
+}
+
 /// What this battle offers, in the order it is shown: keeping the battle, its figures, its story,
 /// its pictures; the settings; the ways out.
-fn entries(game: &Game, back_to: crate::menu::Page) -> Vec<Entry> {
+fn entries(battle: &Standing) -> Vec<Entry> {
     let of = |does, group, label| Entry { does, group, label, key: None, note: None, tip: None, enabled: true, armed: false };
-    let key = |action: &str| game.keys.has(action).then(|| game.keys.text(action));
+    let key = |action: &str| battle.keys.has(action).then(|| battle.keys.text(action));
     let mut all = Vec::with_capacity(12);
-    if game.can_save() {
+    if battle.saves {
         // (When it was last saved, in the battle's time: the menu stays open.)
-        let saved = game.saved_at.map(|at| tf("Saved at {time}", &[("time", &crate::stats::clock(at))]));
-        all.push(Entry { note: saved, enabled: game.record.available(), ..of(Does::Save, Group::Battle, n("SAVE GAME")) });
+        let saved = battle.saved_at.map(|at| tf("Saved at {time}", &[("time", &crate::stats::clock(at))]));
+        all.push(Entry { note: saved, enabled: battle.recorded, ..of(Does::Save, Group::Battle, n("SAVE GAME")) });
     }
     all.push(of(Does::Statistics, Group::Battle, n("STATISTICS")));
-    all.push(Entry { key: key("event_history"), tip: Some(game.keys.tip(n("What happened in this battle, and where ({key})"), "event_history")), ..of(Does::History, Group::Battle, n("BATTLE EVENT HISTORY")) });
+    all.push(Entry { key: key("event_history"), tip: Some(battle.keys.tip(n("What happened in this battle, and where ({key})"), "event_history")), ..of(Does::History, Group::Battle, n("BATTLE EVENT HISTORY")) });
     all.push(Entry { key: key("photo_mode"), ..of(Does::Photo, Group::Battle, n("PHOTO MODE")) });
-    let companion = if game.companion_open { n("CLOSE THE COMPANION SCREEN") } else { n("COMPANION SCREEN") };
-    all.push(Entry { key: key("companion"), tip: Some(game.keys.tip(n("The map and intel on a second display, or over the battle with one ({key})"), "companion")), ..of(Does::Companion, Group::Battle, companion) });
+    let companion = if battle.companion_open { n("CLOSE THE COMPANION SCREEN") } else { n("COMPANION SCREEN") };
+    all.push(Entry { key: key("companion"), tip: Some(battle.keys.tip(n("The map and intel on a second display, or over the battle with one ({key})"), "companion")), ..of(Does::Companion, Group::Battle, companion) });
     all.push(of(Does::Options, Group::Settings, n("OPTIONS")));
     all.push(of(Does::Controls, Group::Settings, n("CONTROLS")));
-    if game.cheats_available() {
+    if battle.cheats {
         all.push(of(Does::Cheats, Group::Settings, n("CHEATS")));
     }
     // Resigning (skirmish and multiplayer; in a team game the army goes to the allies).
-    if game.mission.is_none() && !game.tutorial && !game.spectator && game.playback.is_none() {
-        let tip = (!game.allies().is_empty()).then(|| t("Your army goes to your allies; your Commander blows up").to_string());
-        all.push(Entry { tip, armed: game.resign_armed, ..of(Does::Resign, Group::Leave, if game.resign_armed { n("REALLY RESIGN?") } else { n("RESIGN") }) });
+    if battle.fights {
+        let tip = battle.allied.then(|| t("Your army goes to your allies; your Commander blows up").to_string());
+        all.push(Entry { tip, armed: battle.resign_armed, ..of(Does::Resign, Group::Leave, if battle.resign_armed { n("REALLY RESIGN?") } else { n("RESIGN") }) });
     }
-    if game.can_save() && !game.from_editor && game.outcome.is_none() {
+    if battle.saves && !battle.from_editor && !battle.over {
         all.push(Entry { tip: Some(t("The same battle again, from its start").to_string()), ..of(Does::Restart, Group::Leave, n("RESTART")) });
     }
     // (The way back names where it goes: the page the battle came from.)
-    all.push(of(Does::Menu, Group::Leave, if game.from_editor { n("BACK TO THE EDITOR") } else { back_label(back_to) }));
+    all.push(of(Does::Menu, Group::Leave, if battle.from_editor { n("BACK TO THE EDITOR") } else { back_label(battle.back_to) }));
     all.push(of(Does::Quit, Group::Leave, n("QUIT TO DESKTOP")));
     all
 }
@@ -241,6 +269,28 @@ impl Entry {
         let beside = self.key.as_ref().map(|k| wide(k, strong(11.0), 0.0) + 12.0).or_else(|| self.note.as_ref().map(|n| wide(n, body(11.5), 0.0)));
         LEAD + SOCKET + 11.0 + label + beside.map_or(0.0, |b| b + 14.0) + 10.0
     }
+}
+
+/// Those of `entries` in `groups`, in a column `wide` across, each group under its name; the one
+/// clicked goes into `done`. Returns where the column's foot is.
+fn column(ui: &mut Ui, entries: &[Entry], groups: &[Group], wide: f32, done: &mut Option<Does>) -> f32 {
+    ui.vertical(|ui| {
+        ui.set_width(wide);
+        ui.spacing_mut().item_spacing.y = ENTRY_GAP;
+        for (k, group) in groups.iter().enumerate() {
+            if k > 0 {
+                ui.add_space(9.0);
+            }
+            heading(ui, group.name());
+            for e in entries.iter().filter(|e| e.group == *group) {
+                if entry(ui, e).clicked() {
+                    *done = Some(e.does);
+                }
+            }
+        }
+        ui.min_rect().bottom()
+    })
+    .inner
 }
 
 /// A group's name over a seam.
@@ -797,6 +847,90 @@ fn brief(ui: &mut Ui, game: &mut Game, assets: &Assets, tall: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::menu::Page;
+
+    /// A skirmish under way.
+    fn skirmish(keys: &crate::keys::Bindings) -> Standing<'_> {
+        Standing { keys, saves: true, saved_at: None, recorded: true, companion_open: false, cheats: true, fights: true, allied: false, resign_armed: false, over: false, from_editor: false, back_to: Page::Skirmish }
+    }
+
+    /// Every kind of battle offers what it has, in the same order, and names where its way back
+    /// goes; what it has not is left out, not greyed.
+    #[test]
+    fn each_kind_of_battle_offers_what_it_has() {
+        use Does::*;
+        let keys = crate::keys::Bindings::from_config(&Default::default());
+        let does = |battle: &Standing| entries(battle).iter().map(|e| e.does).collect::<Vec<_>>();
+        let find = |battle: &Standing, does: Does| entries(battle).into_iter().find(|e| e.does == does).unwrap();
+        let whole = skirmish(&keys);
+        assert_eq!(does(&whole), [Save, Statistics, History, Photo, Companion, Options, Controls, Cheats, Resign, Restart, Menu, Quit]);
+        assert_eq!(find(&whole, Menu).label, "BACK TO THE SKIRMISH SETUP");
+        // A mission is not resigned, a multiplayer battle neither saved nor begun again (and has its
+        // cheats only as its host allows), a replay is watched, a lesson left, a battle over not
+        // begun again here (its page of results does that).
+        let mission = Standing { fights: false, back_to: Page::Campaign, ..skirmish(&keys) };
+        assert_eq!(does(&mission), [Save, Statistics, History, Photo, Companion, Options, Controls, Cheats, Restart, Menu, Quit]);
+        let networked = Standing { saves: false, cheats: false, allied: true, back_to: Page::Multiplayer, ..skirmish(&keys) };
+        assert_eq!(does(&networked), [Statistics, History, Photo, Companion, Options, Controls, Resign, Menu, Quit]);
+        assert!(find(&networked, Resign).tip.is_some() && find(&whole, Resign).tip.is_none(), "the allies get the army");
+        let watched = Standing { saves: false, fights: false, cheats: false, back_to: Page::Records, ..skirmish(&keys) };
+        assert_eq!(does(&watched), [Statistics, History, Photo, Companion, Options, Controls, Menu, Quit]);
+        assert_eq!(does(&Standing { over: true, ..skirmish(&keys) }).contains(&Restart), false);
+        // The map editor's trial goes back to the editor, and is not begun again from here.
+        let tried = Standing { from_editor: true, ..skirmish(&keys) };
+        assert!(!does(&tried).contains(&Restart));
+        assert_eq!(find(&tried, Menu).label, "BACK TO THE EDITOR");
+        // What it says of how things stand.
+        assert_eq!(find(&Standing { companion_open: true, ..skirmish(&keys) }, Companion).label, "CLOSE THE COMPANION SCREEN");
+        let asked = find(&Standing { resign_armed: true, ..skirmish(&keys) }, Resign);
+        assert!(asked.armed && asked.label == "REALLY RESIGN?");
+        assert_eq!(find(&Standing { saved_at: Some(30 * 61), ..skirmish(&keys) }, Save).note.as_deref(), Some("Saved at 01:01"));
+        let stopped = Standing { recorded: false, ..skirmish(&keys) };
+        assert!(!find(&stopped, Save).enabled && entries(&stopped).iter().filter(|e| !e.enabled).count() == 1, "nothing to save from: said, not hidden");
+        // Each group has something, and the keys that do the same stand by the entries.
+        for battle in [&whole, &mission, &networked, &watched] {
+            for group in [Group::Battle, Group::Settings, Group::Leave] {
+                assert!(entries(battle).iter().any(|e| e.group == group), "{group:?}");
+            }
+        }
+        for (what, action) in [(History, "event_history"), (Photo, "photo_mode"), (Companion, "companion")] {
+            assert_eq!(find(&whole, what).key, Some(keys.text(action)), "{action}");
+        }
+    }
+
+    /// Tab goes over the entries in the order they are shown, down each column, and Enter does the
+    /// one it is on; one that cannot be done is passed over.
+    #[test]
+    fn the_keys_reach_every_entry_and_do_it() {
+        let keys = crate::keys::Bindings::from_config(&Default::default());
+        for (recorded, briefed) in [(true, false), (false, false), (true, true)] {
+            let all = entries(&Standing { recorded, ..skirmish(&keys) });
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            let columns: &[&[Group]] = if briefed { &[&[Group::Battle], &[Group::Settings, Group::Leave]] } else { &[&[Group::Battle], &[Group::Settings], &[Group::Leave]] };
+            let press = |key: Option<egui::Key>| {
+                let events = key.map(|key| [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() })).into_iter().flatten().collect();
+                let mut done = None;
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1053.0, 592.0))), events, ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    ui.horizontal_top(|ui| {
+                        for groups in columns {
+                            column(ui, &all, groups, 300.0, &mut done);
+                        }
+                    });
+                })
+                .drop_without_applying_deltas();
+                done
+            };
+            press(None);
+            let mut did = Vec::new();
+            for _ in 0..all.iter().filter(|e| e.enabled).count() {
+                assert_eq!(press(Some(egui::Key::Tab)), None);
+                did.extend(press(Some(egui::Key::Enter)));
+            }
+            assert_eq!(did, all.iter().filter(|e| e.enabled).map(|e| e.does).collect::<Vec<_>>(), "recorded: {recorded}, briefed: {briefed}");
+        }
+    }
 
     /// The ground shown is the base's, however many extractors stand far round it; as wide as they
     /// are spread, within what the picture takes.

@@ -81,8 +81,10 @@ pub mod translations;
 /// (`engine.computer_players`), their modules no files of TA's own computer players; a mod of
 /// them alone not one with nothing to check; 34: the contract's allowances and files (a module
 /// importing them a computer player the game runs), and a mod's files under `ai/` beside its own
-/// computer players' modules theirs to read (`engine.ai_files`), not TA's own computer players'.
-pub const SCHEMA_VERSION: u32 = 34;
+/// computer players' modules theirs to read (`engine.ai_files`), not TA's own computer players';
+/// 35: a missing weapon an error only where it leaves a unit that fights, or a commander, with none
+/// (else a warning), and a small texture whole to its last mip level not noted.
+pub const SCHEMA_VERSION: u32 = 35;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with

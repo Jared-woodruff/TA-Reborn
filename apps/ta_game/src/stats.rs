@@ -157,6 +157,9 @@ fn instruments(ui: &mut egui::Ui, own: &[StatSample], series: &mut Series) {
         let chosen = *series == which;
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, chosen, t(name)));
         w::reveal_focus(ui, &response);
+        if chosen {
+            ta_ui::pad::main_control(&response);
+        }
         if response.clicked() && !chosen {
             *series = which;
             ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
@@ -294,13 +297,24 @@ pub fn table(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], row: f3
     let width = ui.available_width();
     let first = (width * 0.27).clamp(170.0, 300.0);
     let column = (width - first) / headers.len() as f32;
-    let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    // (The captions stand over two lines in some languages, both set to the right as the figures
+    // are: the row is as tall as they are.)
+    let captions = headers.map(|h| {
+        let fitted = w::fitted_galley(ui, |size| RichText::new(t(h)).font(strong(size)).color(STEEL), 10.5, column - 10.0, 0.75);
+        if fitted.rows.len() < 2 {
+            return fitted;
+        }
+        let mut job = (*fitted.job).clone();
+        job.halign = egui::Align::RIGHT;
+        ui.painter().layout_job(job)
+    });
+    let tall = captions.iter().map(|c| c.size().y + 5.0).fold(20.0, f32::max);
+    let (head, _) = ui.allocate_exact_size(vec2(width, tall), Sense::hover());
     let painter = ui.painter();
     painter.text(Pos2::new(head.left() + 8.0, head.center().y), egui::Align2::LEFT_CENTER, t("PLAYER"), strong(10.5), STEEL);
-    for (k, h) in headers.iter().enumerate() {
+    for (k, caption) in captions.into_iter().enumerate() {
         let right = head.left() + first + column * (k + 1) as f32 - 8.0;
-        let galley = w::fitted_galley(ui, |size| RichText::new(t(h)).font(strong(size)).color(STEEL), 10.5, column - 10.0, 0.75);
-        painter.galley(Pos2::new(right - galley.size().x, head.center().y - galley.size().y / 2.0), galley, STEEL);
+        painter.galley(Pos2::new(right - caption.rect.max.x, head.center().y - caption.size().y / 2.0), caption, STEEL);
     }
     painter.hline(head.x_range(), head.bottom() + 0.5, Stroke::new(1.0, LINE));
     let figure = if row >= 36.0 { 16.0 } else { 14.0 };

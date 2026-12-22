@@ -503,7 +503,10 @@ fn sheet(ctx: &egui::Context, keys: &ta_config::Keys, controls: &ta_config::Game
         let tools = ui.available_width();
         ui.allocate_ui_with_layout(vec2(tools, 30.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            change = ui.add(w::ActionButton::secondary("CHANGE KEYS AND BUTTONS").height(28.0)).clicked();
+            let change_button = ui.add(w::ActionButton::secondary("CHANGE KEYS AND BUTTONS").height(28.0));
+            // (Where the page opens for a gamepad: on its X, A put it away again.)
+            ta_ui::pad::main_control(&change_button);
+            change = change_button.clicked();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if w::search_field(ui, &mut search, ta_ui::i18n::t("Search the controls…"), (tools * 0.18).clamp(170.0, 260.0), None).changed() && !search.trim().is_empty() {
                     // (Found in every section, as the tabs then say.)

@@ -192,11 +192,13 @@ fn stat(ui: &egui::Ui, place: Rect, label: &'static str, value: String, color: C
 
 /// A counter of idle units in its place: how many there are beside the glyph of what they are. With
 /// some it is a button of the deck's steel, its amber lamp breathing as an alert's does, slowly; with
-/// none it lies flat in the bar, its lamp out.
-fn idle_chip(ui: &egui::Ui, place: Rect, glyph: Glyph, count: usize) -> egui::Response {
+/// none it lies flat in the bar, its lamp out. `said`: its name for a screen reader, which sees no
+/// glyph.
+fn idle_chip(ui: &egui::Ui, place: Rect, glyph: Glyph, count: usize, said: impl Fn() -> String) -> egui::Response {
     let rect = Rect::from_center_size(place.center(), vec2(place.width(), BUTTON));
     let on = count > 0;
     let response = ui.interact(rect, ui.id().with(("idle", glyph as u32)), if on { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, said()));
     let painter = ui.painter();
     let hot = if on && response.hovered() { 1.0 } else { 0.0 };
     let down = on && response.is_pointer_button_down_on();
@@ -377,20 +379,20 @@ impl Hud {
                 }
                 Part::Builders => {
                     let idle = game.idle_builders().len();
-                    let tip = || format!("{}\n{}", tf("Idle constructors: {count}", &[("count", &idle)]), game.keys.tip(n("Select the next idle constructor ({key})"), "idle_builder"));
-                    let chip = idle_chip(ui, place, Glyph::Build, idle);
+                    let said = || if idle > 0 { tf("Idle constructors: {count}", &[("count", &idle)]) } else { t("No idle constructors").to_string() };
+                    let chip = idle_chip(ui, place, Glyph::Build, idle, said);
                     self.select_idle |= chip.clicked();
                     chip.on_hover_ui(|ui| {
-                        ui.label(if idle > 0 { tip() } else { t("No idle constructors").to_string() });
+                        ui.label(if idle > 0 { format!("{}\n{}", said(), game.keys.tip(n("Select the next idle constructor ({key})"), "idle_builder")) } else { said() });
                     });
                 }
                 Part::Factories => {
                     let idle = game.idle_factories().len();
-                    let tip = || format!("{}\n{}", tf("Idle factories: {count}", &[("count", &idle)]), game.keys.tip(n("Select the next factory with nothing to build ({key})"), "idle_factory"));
-                    let chip = idle_chip(ui, place, Glyph::Queue, idle);
+                    let said = || if idle > 0 { tf("Idle factories: {count}", &[("count", &idle)]) } else { t("No idle factories").to_string() };
+                    let chip = idle_chip(ui, place, Glyph::Queue, idle, said);
                     self.select_idle_factory |= chip.clicked();
                     chip.on_hover_ui(|ui| {
-                        ui.label(if idle > 0 { tip() } else { t("No idle factories").to_string() });
+                        ui.label(if idle > 0 { format!("{}\n{}", said(), game.keys.tip(n("Select the next factory with nothing to build ({key})"), "idle_factory")) } else { said() });
                     });
                 }
             }
@@ -495,6 +497,27 @@ mod tests {
         assert_eq!(says.left_out(Tier::Medium), None);
         assert!(says.left_out(Tier::Tight).is_some_and(|tip| tip.starts_with("WIND 27")));
         assert!(says.left_out(Tier::Least).is_some_and(|tip| tip.starts_with("TIME 01:05\nWIND 27")));
+    }
+
+    /// The idle units' buttons are a glyph and a figure: a screen reader is told what they count, and
+    /// that one with none idle cannot be pressed.
+    #[test]
+    fn the_idle_buttons_have_names() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        ctx.enable_accesskit();
+        // (The glyphs' sheet is wider than egui takes a card to hold, unless told.)
+        let mut output = ctx.run_ui(egui::RawInput { max_texture_side: Some(8192), ..Default::default() }, |ui| {
+            for (k, (glyph, count, said)) in [(Glyph::Build, 3, "Idle constructors: 3"), (Glyph::Queue, 0, "No idle factories")].into_iter().enumerate() {
+                let place = Rect::from_min_size(pos2(10.0 + 60.0 * k as f32, 10.0), vec2(50.0, BUTTON));
+                idle_chip(ui, place, glyph, count, || said.to_string());
+            }
+        });
+        let tree = output.platform_output.accesskit_update.take().expect("a tree for a screen reader");
+        output.drop_without_applying_deltas();
+        let button = |name: &str| tree.nodes.iter().find(|(_, node)| node.label() == Some(name)).map(|(_, node)| (node.role(), node.is_disabled()));
+        assert_eq!(button("Idle constructors: 3"), Some((egui::accesskit::Role::Button, false)));
+        assert_eq!(button("No idle factories"), Some((egui::accesskit::Role::Button, true)));
     }
 
     /// The bar's left end stops short of its menus at every width the interface is drawn at, in every

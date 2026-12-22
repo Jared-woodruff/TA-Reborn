@@ -124,11 +124,6 @@ fn grouped(v: f32) -> String {
     ta_ui::i18n::grouped(v.max(0.0).round() as u64)
 }
 
-/// "1 unit", "12 units".
-fn units(count: u32) -> String {
-    if count == 1 { t("1 unit").to_string() } else { tf("{count} units", &[("count", &count)]) }
-}
-
 /// "1 kill", "12 kills".
 fn kills(count: u64) -> String {
     if count == 1 { t("1 kill").to_string() } else { tf("{n} kills", &[("n", &count)]) }
@@ -265,7 +260,7 @@ impl Watch {
 /// A card's figures: what they make a second, metal and energy, their units and kills, each
 /// laid out in its colour.
 fn figures(painter: &egui::Painter, s: &Standing) -> Vec<(Arc<Galley>, Color32)> {
-    [(format!("+{:.1}", s.metal), pal().metal_bar), (format!("+{:.0}", s.energy), pal().energy_bar), (units(s.units), pal().text), (kills(s.kills), pal().accent)]
+    [(format!("+{:.1}", s.metal), pal().metal_bar), (format!("+{:.0}", s.energy), pal().energy_bar), (crate::chat::units(s.units as usize), pal().text), (kills(s.kills), pal().accent)]
         .into_iter()
         .map(|(text, colour)| (painter.layout_no_wrap(text, strong(11.0), colour), colour))
         .collect()
@@ -889,8 +884,9 @@ mod tests {
     /// One unit, one kill: never "1 units".
     #[test]
     fn one_unit_and_one_kill_are_said_so() {
-        assert_eq!(units(1), "1 unit");
-        assert_eq!(units(2), "2 units");
+        assert_eq!(crate::chat::units(1), "1 unit");
+        assert_eq!(crate::chat::units(2), "2 units");
+        assert_eq!(crate::chat::group_words(3, 1), "Group 3: 1 unit");
         assert_eq!(kills(1), "1 kill");
         assert_eq!(kills(0), "0 kills");
     }

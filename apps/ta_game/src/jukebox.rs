@@ -12,7 +12,7 @@ use std::f32::consts::TAU;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
-use egui::{Align2, Color32, Painter, Pos2, Rect, RichText, Sense, Slider, Stroke, pos2, vec2};
+use egui::{Align2, Color32, Key, Painter, Pos2, Rect, RichText, Sense, Slider, Stroke, pos2, vec2};
 use ta_config::UserMusic;
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{self, Exit, Panel};
@@ -78,6 +78,8 @@ const FRAME_WIDTH: f32 = 68.0;
 const DECK: (f32, f32) = (108.0, 176.0);
 const PLAYER: f32 = 122.0;
 const SPECTRUM: (f32, f32) = (28.0, 150.0);
+/// How far a press of the arrow keys goes through the track, in seconds.
+const STEP: f64 = 5.0;
 /// The deck beside its record: the arm's room, and the fader's.
 const ARM_ROOM: f32 = 52.0;
 const FADER_ROOM: f32 = 40.0;
@@ -342,16 +344,9 @@ impl Jukebox {
         // How far into the track playing, of how long it is.
         let progress = now.filter(|_| playing).map(|p| (music.position.unwrap_or(0.0), self.length(p)));
         // The arm swings over to where the track is, and back to its rest once it stops.
-        let to = match progress {
-            Some((at, Some(length))) if length > 0.0 => ARM.0 + (ARM.1 - ARM.0) * (at / length).clamp(0.0, 1.0) as f32,
-            Some(_) => ARM.0,
-            None => ARM_AT_REST,
-        };
-        let arm = match self.arm {
-            Some(arm) if !motion::reduced(ctx) => arm + (to - arm) * (1.0 - (-dt * 5.0).exp()),
-            _ => to,
-        };
-        if (arm - to).abs() > 0.002 {
+        let to = arm_at(progress);
+        let arm = arm_swung(self.arm.filter(|_| !motion::reduced(ctx)), to, dt);
+        if arm != to {
             ctx.request_repaint();
         }
         self.arm = Some(arm);
@@ -395,6 +390,7 @@ impl Jukebox {
         let (mut open_folder, mut look_again) = (false, false);
         let mut chosen_mode = None;
         egui::Area::new(egui::Id::new("jukebox")).anchor(Align2::RIGHT_TOP, [-14.0, top]).order(egui::Order::Foreground).show(ctx, |ui| {
+            ta_ui::pad::page_on(ctx, ui.layer_id());
             let page = Panel::new("JUKEBOX").width(width).exit(Exit::Close).max_height(room);
             let footer = |ui: &mut egui::Ui| {
                 ui.add_space(6.0);
@@ -464,7 +460,9 @@ impl Jukebox {
                         out.push(JukeboxRequest::Previous);
                     }
                     let (glyph, tip, request) = if playing { (w::Glyph::Stop, t("Stop"), JukeboxRequest::Stop) } else { (w::Glyph::Play, t("Play"), JukeboxRequest::Start) };
-                    if w::glyph_button(ui, glyph, size, w::Tone::Primary, true).on_hover_text(tip).clicked() {
+                    let play = w::glyph_button(ui, glyph, size, w::Tone::Primary, true).on_hover_text(tip);
+                    ta_ui::pad::main_control(&play);
+                    if play.clicked() {
                         out.push(request);
                     }
                     if w::glyph_button(ui, w::Glyph::Next, size, w::Tone::Secondary, true).on_hover_text(t("Another track")).clicked() {
@@ -689,6 +687,11 @@ fn volume_fader(ui: &mut egui::Ui, rect: Rect, music: f32, out: &mut Vec<Jukebox
     child.spacing_mut().slider_width = run.height();
     let slider = child.add(Slider::new(&mut level, 0.0..=1.0).vertical().show_value(false));
     let slider = slider.on_hover_text(tf("Music volume: {n}%", &[("n", &((level * 100.0).round() as u32))]));
+    w::name_field(&slider, "Volume");
+    // (Up and down are the fader's, not the focus's to go by: `ta_ui::pad::keep_focus`.)
+    if slider.has_focus() {
+        ui.input_mut(|i| [Key::ArrowUp, Key::ArrowDown].map(|key| i.consume_key(egui::Modifiers::NONE, key)));
+    }
     if slider.changed() || slider.drag_stopped() {
         out.push(JukeboxRequest::Volume { level, done: !slider.dragged() });
     }
@@ -755,21 +758,43 @@ fn record(painter: &Painter, centre: Pos2, r: f32, spin: f32, card: &Card) {
     painter.circle(centre, 2.6, metal::STEEL_BODY, Stroke::new(1.0, metal::STEEL_EDGE));
 }
 
-/// The arm, turning about `pivot`: its head `out` of the record's radius from its middle, on the
-/// side nearer the viewer; at rest beside the record on its post.
-fn tone_arm(painter: &Painter, centre: Pos2, r: f32, pivot: Pos2, out: f32) {
+/// Where the arm's head belongs for a track so far in, of so long (`progress`, in seconds): over the
+/// groove that plays ([`ARM`]), the first one while nobody can tell how long the track is; beside the
+/// record with nothing playing.
+fn arm_at(progress: Option<(f64, Option<f64>)>) -> f32 {
+    match progress {
+        Some((at, Some(length))) if length > 0.0 => ARM.0 + (ARM.1 - ARM.0) * (at / length).clamp(0.0, 1.0) as f32,
+        Some(_) => ARM.0,
+        None => ARM_AT_REST,
+    }
+}
+
+/// The arm `dt` seconds on from where it was, on its way to `to`: quickly at first, then settling;
+/// there at once where it has no place yet (the deck just opened, or nothing is to move).
+fn arm_swung(from: Option<f32>, to: f32, dt: f32) -> f32 {
+    let Some(from) = from else { return to };
+    let arm = from + (to - from) * (1.0 - (-dt * 5.0).exp());
+    if (arm - to).abs() > 0.002 { arm } else { to }
+}
+
+/// Which way the arm points from `pivot`, and how long it is, with its head `out` of the record's
+/// radius `r` from its middle, on the side nearer the viewer.
+fn arm_along(centre: Pos2, r: f32, pivot: Pos2, out: f32) -> (egui::Vec2, f32) {
     let (to, away) = (centre - pivot, (centre - pivot).length());
     // (A little shorter than its pivot is far from the spindle: the head comes in towards it.)
     let long = away - 0.10 * r;
-    let towards = |out: f32| {
-        let reach = out * r;
-        let turned = ((away * away + long * long - reach * reach) / (2.0 * away * long)).clamp(-1.0, 1.0).acos();
-        egui::Vec2::angled(to.angle() - turned)
-    };
-    let along = towards(out);
+    let reach = out * r;
+    let turned = ((away * away + long * long - reach * reach) / (2.0 * away * long)).clamp(-1.0, 1.0).acos();
+    (egui::Vec2::angled(to.angle() - turned), long)
+}
+
+/// The arm, turning about `pivot`: its head `out` of the record's radius from its middle; at rest
+/// beside the record on its post.
+fn tone_arm(painter: &Painter, centre: Pos2, r: f32, pivot: Pos2, out: f32) {
+    let (along, long) = arm_along(centre, r, pivot, out);
     let head = pivot + along * long;
     // Its post, the shadow it throws, the weight behind its pivot, the tube, the head.
-    let rest = pivot + towards(ARM_AT_REST) * long * 0.55;
+    let rest = pivot + arm_along(centre, r, pivot, ARM_AT_REST).0 * long * 0.55;
     painter.circle(rest, 3.6, metal::STEEL_SHADE, Stroke::new(1.0, metal::STEEL_EDGE));
     let shade = vec2(3.0, 4.0);
     painter.line_segment([pivot + shade, head + shade], Stroke::new(4.0, Color32::from_black_alpha(90)));
@@ -821,9 +846,12 @@ fn clock(seconds: f64) -> String {
 /// How far into the track playing (`progress`: the time in, and its length where known): the
 /// time, a groove filled that far in brass, the length; an empty groove while silent. Where the
 /// length is known, a click or a drag along it (`scrub`: where to, while dragged) goes elsewhere
-/// in the track: the time to go to, once let go.
+/// in the track, and with the keys left and right do, [`STEP`] seconds a press: the time to go to,
+/// once let go.
 fn progress_bar(ui: &mut egui::Ui, progress: Option<(f64, Option<f64>)>, height: f32, scrub: &mut Option<f32>) -> Option<f64> {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
+    // (Nothing to go through, nothing for the keys to stop at.)
+    let seeks = matches!(progress, Some((_, Some(length))) if length > 0.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), if seeks { Sense::click_and_drag() } else { Sense::hover() });
     let font = strong(12.0);
     let figures = |text: String, color| ui.painter().layout_no_wrap(text, font.clone(), color);
     // (Room for the longest times either side, so the groove keeps its place as they change.)
@@ -852,6 +880,15 @@ fn progress_bar(ui: &mut egui::Ui, progress: Option<(f64, Option<f64>)>, height:
             if response.hovered() || response.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
+            if response.has_focus() {
+                ui.memory_mut(|m| m.set_focus_lock_filter(response.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+                let steps = ui.input(|i| i.num_presses(Key::ArrowRight) as f64 - i.num_presses(Key::ArrowLeft) as f64);
+                if steps != 0.0 {
+                    sought = Some((at.unwrap_or(0.0) + steps * STEP).clamp(0.0, l));
+                }
+            }
+            response.widget_info(|| egui::WidgetInfo::slider(true, at.unwrap_or(0.0), t("Where the track is")));
+            w::focus_ring(ui, &response, rect.shrink(1.0));
         }
         None => *scrub = None,
     }
@@ -876,7 +913,7 @@ fn progress_bar(ui: &mut egui::Ui, progress: Option<(f64, Option<f64>)>, height:
         if fill.width() > 0.5 {
             painter.add(ta_ui::metal::vgrad(fill, AMBER_BRIGHT, AMBER_DIM));
         }
-        let knob = if response.hovered() || scrub.is_some() { 5.5 } else { 4.5 };
+        let knob = if response.hovered() || response.has_focus() || scrub.is_some() { 5.5 } else { 4.5 };
         painter.circle_filled(pos2(x, groove.center().y), knob + 1.0, Color32::from_black_alpha(140));
         painter.circle_filled(pos2(x, groove.center().y), knob, AMBER_BRIGHT);
     }
@@ -912,6 +949,129 @@ mod tests {
             jukebox.ease_spectrum(&bands, false, 1.0 / 30.0);
         }
         assert!(jukebox.bars.iter().chain(jukebox.peaks.iter().map(|p| &p.0)).all(|&b| b == 0.0));
+    }
+
+    /// The arm's head is over the groove that plays: the first as the track begins, the last as it
+    /// ends, never past either; beside the record while nothing plays.
+    #[test]
+    fn the_arm_stands_where_the_track_is() {
+        assert_eq!(arm_at(None), ARM_AT_REST);
+        assert_eq!(arm_at(Some((0.0, Some(200.0)))), ARM.0);
+        assert_eq!(arm_at(Some((100.0, Some(200.0)))), (ARM.0 + ARM.1) / 2.0);
+        assert_eq!((arm_at(Some((200.0, Some(200.0)))), arm_at(Some((260.0, Some(200.0))))), (ARM.1, ARM.1));
+        // (Not known how long, or a broken file's nought: its first groove.)
+        assert_eq!([None, Some(0.0)].map(|length| arm_at(Some((75.0, length)))), [ARM.0; 2]);
+        // As drawn, on decks of every size the jukebox has: the head as far from the spindle, off
+        // the platter at rest, always on the side nearer the viewer, and clear of the fader's room.
+        for tall in [DECK.0, 140.0, DECK.1] {
+            let r = tall / 2.0 - 10.0;
+            let (centre, pivot) = (pos2(13.0 + r, tall / 2.0), pos2(13.0 + 2.0 * r + 29.0, 27.0));
+            for out in [ARM.0, 0.7, ARM.1, ARM_AT_REST] {
+                let (along, long) = arm_along(centre, r, pivot, out);
+                let head = pivot + along * long;
+                assert!(((head - centre).length() - out * r).abs() < 0.1, "{out} of {r}: {head:?}");
+                assert!(head.y > centre.y && head.x < centre.x + r + ARM_ROOM, "{out} of {r}: {head:?}");
+            }
+        }
+    }
+
+    /// The keys go through the track, five seconds a press, never out of it, and the bar keeps its
+    /// arrows; where nobody can tell how long the track is, or nothing plays, they do not stop at it.
+    /// The fader keeps up and down for itself.
+    #[test]
+    fn the_track_and_the_volume_go_by_the_keys() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let press = |key: Option<Key>, progress: Option<(f64, Option<f64>)>| {
+            let events = key.map(|key| [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() })).into_iter().flatten().collect();
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), events, ..Default::default() };
+            let (mut sought, mut volume, mut focus) = (None, Vec::new(), "");
+            ctx.run_ui(input, |ui| {
+                let bar = ui.allocate_ui(vec2(300.0, 30.0), |ui| {
+                    let before = ui.next_auto_id();
+                    sought = progress_bar(ui, progress, 26.0, &mut None);
+                    ui.memory(|m| m.has_focus(before))
+                });
+                let on = ui.button("Play").has_focus();
+                volume_fader(ui, Rect::from_min_size(pos2(320.0, 40.0), vec2(26.0, 140.0)), 0.5, &mut volume);
+                focus = if bar.inner { "bar" } else if on { "play" } else if ui.memory(|m| m.focused()).is_some() { "fader" } else { "" };
+            })
+            .drop_without_applying_deltas();
+            (sought, volume, focus)
+        };
+        let playing = |at: f64| Some((at, Some(100.0)));
+        press(None, playing(50.0));
+        press(Some(Key::Tab), playing(50.0));
+        assert_eq!(press(None, playing(50.0)).2, "bar");
+        press(None, playing(50.0));
+        let seek = |key: Key, at: f64| {
+            let (sought, _, focus) = press(Some(key), playing(at));
+            assert_eq!(focus, "bar", "its own arrows");
+            sought
+        };
+        assert_eq!([seek(Key::ArrowRight, 50.0), seek(Key::ArrowLeft, 50.0), seek(Key::ArrowRight, 98.0), seek(Key::ArrowLeft, 2.0)], [Some(55.0), Some(45.0), Some(100.0), Some(0.0)]);
+        // On to the fader, which is as good a control.
+        press(Some(Key::Tab), playing(50.0));
+        press(Some(Key::Tab), playing(50.0));
+        assert_eq!(press(None, playing(50.0)).2, "fader");
+        press(None, playing(50.0));
+        for (key, louder) in [(Key::ArrowUp, true), (Key::ArrowDown, false)] {
+            let (_, asked, _) = press(Some(key), playing(50.0));
+            assert!(matches!(asked[..], [JukeboxRequest::Volume { level, done: true }] if (level > 0.5) == louder), "{key:?}");
+            assert_eq!(press(None, playing(50.0)).2, "fader", "{key:?} is its own");
+        }
+        // A track nobody knows the length of, and none at all: nothing to stop at.
+        for progress in [Some((75.0, None)), None] {
+            ctx.memory_mut(|m| m.stop_text_input());
+            press(None, progress);
+            press(Some(Key::Tab), progress);
+            assert_eq!(press(None, progress).2, "play");
+        }
+    }
+
+    /// It swings there without going past, in about a second whatever the frame rate, and stays;
+    /// with nothing to move it stands there at once. The deck as it opens has it in its place, and
+    /// it goes home when the music stops.
+    #[test]
+    fn the_arm_swings_over_and_settles() {
+        for fps in [30.0f32, 144.0] {
+            let (mut arm, mut frames) = (ARM_AT_REST, 0);
+            while arm != ARM.0 {
+                let next = arm_swung(Some(arm), ARM.0, 1.0 / fps);
+                assert!(next < arm && next >= ARM.0, "{arm} then {next}");
+                (arm, frames) = (next, frames + 1);
+            }
+            assert!((0.8..1.6).contains(&(frames as f32 / fps)), "{frames} frames at {fps} a second");
+            assert_eq!(arm_swung(Some(arm), ARM.0, 1.0 / fps), ARM.0);
+        }
+        assert_eq!(arm_swung(None, ARM.0, 0.016), ARM.0);
+
+        // The jukebox itself, playing half a track, then stopped.
+        let mut jukebox = Jukebox { open: true, ..Jukebox::default() };
+        jukebox.replace_tracks(&[]);
+        jukebox.lengths.insert("music/2.mp3".into(), Some(100.0));
+        let source: Arc<dyn ta_audio::SoundSource> = Arc::new(ta_audio::MemorySource::default());
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let show = |jukebox: &mut Jukebox, on: bool, frames: usize| {
+            for _ in 0..frames {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))), ..Default::default() };
+                let music = Music { track: Some("music/2.mp3"), on, position: Some(50.0), bands: &[0.0; BANDS] };
+                ctx.run_ui(input, |ui| {
+                    jukebox.draw(ui.ctx(), &["music/2.mp3".to_string()], &[], &music, &source, &Default::default(), (60.0, 60.0), 700.0, None);
+                })
+                .drop_without_applying_deltas();
+            }
+            jukebox.arm.unwrap()
+        };
+        let halfway = (ARM.0 + ARM.1) / 2.0;
+        assert_eq!(show(&mut jukebox, true, 1), halfway, "in its place as the deck opens");
+        let leaving = show(&mut jukebox, false, 6);
+        assert!(leaving > halfway && leaving < ARM_AT_REST, "on its way home: {leaving}");
+        assert_eq!(show(&mut jukebox, false, 200), ARM_AT_REST);
+        assert_eq!(show(&mut jukebox, true, 200), halfway);
+        ta_ui::motion::set_reduced(&ctx, true);
+        assert_eq!(show(&mut jukebox, false, 1), ARM_AT_REST, "at once with reduced motion");
     }
 
     #[test]

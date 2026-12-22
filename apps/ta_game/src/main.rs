@@ -108,6 +108,7 @@ mod theme;
 mod timeline;
 mod tips;
 mod tutorial;
+mod ui_walk;
 mod world_text;
 
 use std::path::PathBuf;
@@ -433,6 +434,7 @@ fn memory_line() -> String {
 
 /// Whether a module (its file's name, lower case) is part of a graphics driver or the graphics
 /// system: what a crash in it most likely means for the player.
+#[cfg(any(windows, test))]
 fn graphics_module(name: &str) -> bool {
     ["amdvlk", "amdxc", "amdxx", "atiumd", "atidxx", "atig6", "nvoglv", "nvwgf2", "nvd3dum", "nvldumd", "nvgpucomp", "igvk", "igd1", "igd12", "igdumd", "igc64", "intelocl", "vulkan-1", "d3d12", "dxgi", "dxcompiler", "d3dcompiler"]
         .iter()
