@@ -2324,7 +2324,10 @@ mod tests {
             frame(&mut app, vec![egui::Event::AccessKitActionRequest(request)]);
             assert!(app.news.is_none());
             assert_eq!(app.config.launcher.seen_version, env!("CARGO_PKG_VERSION"), "told once");
-            assert_eq!(app.whats_new.is_some(), button == 1);
+            // (The dialog where the changelog is found: a test program built for a named target
+            // sits a folder too deep below it.)
+            let found = crate::launch::app_dir().is_some_and(|dir| crate::news::changelog(&dir).is_some());
+            assert_eq!(app.whats_new.is_some(), button == 1 && found);
             let (output, bottom) = frame(&mut app, Vec::new());
             assert!(texts_of(&output).is_empty() && (bottom - banner.bottom()).abs() < 1.0, "{width}: gone");
             drop(app);
