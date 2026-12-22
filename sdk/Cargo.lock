@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "ta_ai"
-version = "1.1.5"
+version = "1.1.6"
 dependencies = [
  "log",
  "rustc-hash",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "ta_ai_api"
-version = "1.1.5"
+version = "1.1.6"
 dependencies = [
  "serde",
  "ta_fixed",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "ta_fixed"
-version = "1.1.5"
+version = "1.1.6"
 dependencies = [
  "serde",
 ]

@@ -34,6 +34,24 @@ def version(root=ROOT):
     return match[1]
 
 
+def validate_locks(ver, root=ROOT):
+    """Every lock file must name the version being released for the workspace's own crates: the
+    modders' kit has one of its own (sdk/Cargo.lock), and its --locked build fails when a new
+    version leaves that one behind."""
+    own = set()
+    for manifest in (*root.glob('crates/*/Cargo.toml'), *root.glob('apps/*/Cargo.toml')):
+        name = re.search(r'(?m)^name\s*=\s*"([^"\r\n]+)"', manifest.read_text(encoding='utf-8'))
+        if name:
+            own.add(name[1])
+    stale = []
+    for lock in ('Cargo.lock', 'sdk/Cargo.lock'):
+        text = (root / lock).read_text(encoding='utf-8')
+        stale += [f'{lock} has {name} {listed}' for name, listed in re.findall(r'(?m)^name = "(.+?)"\r?\nversion = "(.+?)"', text)
+                  if name in own and listed != ver]
+    if stale:
+        raise ValueError(f'Not at version {ver}: {"; ".join(stale)}')
+
+
 def commit():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
 
@@ -339,6 +357,7 @@ def main():
         event_path = os.environ.get('GITHUB_EVENT_PATH')
         event = json.loads(Path(event_path).read_text(encoding='utf-8')) if event_path else {}
         validate_event(ver, os.environ.get('GITHUB_EVENT_NAME', ''), event, os.environ.get('GITHUB_REF', ''))
+        validate_locks(ver)
         print(f'Building TA Reborn {ver} from {commit()}')
     elif args.command == 'record':
         record(args.dir, ver, args.target, commit())
