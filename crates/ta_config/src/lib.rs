@@ -43,9 +43,9 @@ pub const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 /// are read as 0: with the rest, as they came then); 50, a computer player a mod brings (a
 /// controller of its own after the others: the mod's and the computer player's ids, its name, the
 /// choices made for its options and its bonus; 36 to 49 have none, and 49's layout is 50's without
-/// it). Simulation changes no longer imply an unreadable file; update [`SIMULATION_VERSION`] for
+/// it); 51, a saved game's control groups, after the duties (the player's own, in no command). Simulation changes no longer imply an unreadable file; update [`SIMULATION_VERSION`] for
 /// those instead.
-pub const RECORD_VERSION: u32 = 50;
+pub const RECORD_VERSION: u32 = 51;
 /// Deterministic simulation revision, separate from the record's file layout. Saved
 /// games resume only on a matching revision; older replays can be watched with a warning.
 /// Revision 40 includes factory ownership, transport recovery and AI cancelled-job fixes; 41,

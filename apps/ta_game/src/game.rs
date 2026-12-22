@@ -252,12 +252,35 @@ pub struct Playback {
     /// A saved game: the constructors that were on duty (`Record::duties`), put back once it has
     /// caught up.
     pub duties: Vec<u8>,
+    /// A saved game: the player's control groups (`Record::groups`), put back likewise; none where
+    /// it kept none.
+    pub groups: Option<Vec<(u8, UnitId)>>,
 }
 
 impl Playback {
     fn finished(&self, tick: u64) -> bool {
         !self.resume && tick >= self.end_tick
     }
+}
+
+/// The digits of the control groups each unit is in, in the keys' order (1 to 9, then 0).
+pub fn group_digits(groups: &[Vec<UnitId>; 10]) -> rustc_hash::FxHashMap<UnitId, String> {
+    let mut digits: rustc_hash::FxHashMap<UnitId, String> = Default::default();
+    for g in (1..=10).map(|k| k % 10) {
+        for &id in &groups[g] {
+            digits.entry(id).or_default().push((b'0' + g as u8) as char);
+        }
+    }
+    digits
+}
+
+/// The control groups a saved game kept (`Record::groups`).
+fn groups_of(grouped: &[(u8, UnitId)]) -> [Vec<UnitId>; 10] {
+    let mut groups: [Vec<UnitId>; 10] = Default::default();
+    for &(g, id) in grouped {
+        groups[g as usize % 10].push(id);
+    }
+    groups
 }
 
 /// [`Game::keeps_replay`], from what decides it: the battle's seat of ours (`seat`, the setup's
@@ -1856,6 +1879,9 @@ impl Game {
                 let resumed = pb.resume;
                 if resumed {
                     duties = std::mem::take(&mut pb.duties);
+                    if let Some(grouped) = pb.groups.take() {
+                        self.groups = groups_of(&grouped);
+                    }
                     self.playback = None;
                 } else {
                     pb.seek_to = None;
@@ -4087,6 +4113,13 @@ impl Game {
         self.groups[g].iter().copied().filter(|&id| !sim.held_by_mission(id)).collect()
     }
 
+    /// The control groups as a saved game keeps them (`Record::groups`): those of ours still there.
+    pub fn groups_saved(&self) -> Vec<(u8, UnitId)> {
+        let ours = |id: UnitId| self.sim.unit(id).is_some_and(|u| u.owner == self.local_player && !u.dead);
+        let grouped = self.groups.iter().enumerate().flat_map(|(g, ids)| ids.iter().map(move |&id| (g as u8, id)));
+        grouped.filter(|&(_, id)| ours(id)).take(crate::replay::MAX_SAVED_GROUPED).collect()
+    }
+
     /// Control group `g` becomes the selection (Ctrl+digit).
     pub fn assign_group(&mut self, g: usize) {
         if !self.selection.is_empty() {
@@ -6127,7 +6160,7 @@ mod tests {
 
     #[test]
     fn replay_ends_at_its_recorded_tick_even_after_a_silent_tail() {
-        let mut playback = Playback { ticks: Default::default(), end_tick: 50, full_commands: true, resume: false, source: None, seek_to: None, duties: Vec::new() };
+        let mut playback = Playback { ticks: Default::default(), end_tick: 50, full_commands: true, resume: false, source: None, seek_to: None, duties: Vec::new(), groups: None };
         assert!(!playback.finished(0), "an empty command history can still contain a battle");
         assert!(!playback.finished(49), "the last recorded tick must run");
         assert!(playback.finished(50), "the next step in the same fast frame must stop");

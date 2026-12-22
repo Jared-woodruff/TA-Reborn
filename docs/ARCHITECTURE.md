@@ -4161,9 +4161,10 @@ where the units go (`hud/domain.rs`, below).
   `tick_orders`), in multiplayer they go through `Session::submit` like any command of the
   player's (not while a client is catching up), so they are recorded and replayed with the
   battle; the duties themselves are client state, kept beside the commands in a saved game
-  (`Record::duties`, from `RECORD_VERSION` 44, `Record::with_duties` at the three places that
-  save: autosave, quick save, Save game) and put back by `Game::restore_duties` when the save has
-  caught up (`Playback::duties`); replays have none. Any `Command::Order`, `Formation`, `EditQueue` or `DropOrder` that comes through `Game::issue`
+  (`Record::duties`, from `RECORD_VERSION` 44, `Record::with_client_state` at the places
+  that save: autosave, quick save, Save game; the control groups beside them, `Record::groups`, from
+  51) and put back by `Game::restore_duties` when the save has caught up (`Playback::duties`,
+  `Playback::groups`); replays have none. Any `Command::Order`, `Formation`, `EditQueue` or `DropOrder` that comes through `Game::issue`
   takes the units it names off duty (`Game::release_from_duty`: clicks, keys, buttons, the build
   menu, Stop); a Commander on duty that an enemy hits, or that has armed enemies in sight close by
   (`DutyEvent::Danger`, told by `DutyOfficer::take_events`), leaves it at once. Units on duty are left

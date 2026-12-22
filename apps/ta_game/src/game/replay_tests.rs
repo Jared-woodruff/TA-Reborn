@@ -28,7 +28,7 @@ fn fixture() -> (Sim, [UnitId; 2]) {
 }
 
 fn playback(ticks: Vec<(u64, Vec<Command>)>, full_commands: bool) -> Playback {
-    Playback { ticks: ticks.into(), end_tick: 90, full_commands, resume: false, source: None, seek_to: None, duties: Vec::new() }
+    Playback { ticks: ticks.into(), end_tick: 90, full_commands, resume: false, source: None, seek_to: None, duties: Vec::new(), groups: None }
 }
 
 fn move_order(player: u8, unit: UnitId, x: i64, z: i64) -> Command {
@@ -107,4 +107,16 @@ fn legacy_save_catch_up_records_complete_history_before_resuming() {
     }));
     assert_eq!(brain_tick, 4);
     assert_eq!(live.len(), 2, "the next live tick uses new player and AI orders again");
+}
+
+/// A unit put in a second control group is marked with both, in the keys' order; a saved game's
+/// groups come back as they were.
+#[test]
+fn a_unit_in_two_control_groups_wears_both_numbers() {
+    let unit = |slot| UnitId { slot, generation: 1 };
+    let groups = groups_of(&[(0, unit(3)), (1, unit(3)), (1, unit(4)), (2, unit(5)), (2, unit(3))]);
+    assert_eq!((groups[1].as_slice(), groups[2].as_slice()), ([unit(3), unit(4)].as_slice(), [unit(5), unit(3)].as_slice()));
+    let digits = group_digits(&groups);
+    assert_eq!([3, 4, 5].map(|slot| digits[&unit(slot)].as_str()), ["120", "1", "2"]);
+    assert_eq!(digits.len(), 3);
 }

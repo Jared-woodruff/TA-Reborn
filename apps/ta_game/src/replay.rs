@@ -12,7 +12,7 @@ use bincode::Options;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use serde::de::{DeserializeSeed, Deserializer, Error as _, SeqAccess, Visitor};
-use ta_sim::Command;
+use ta_sim::{Command, UnitId};
 
 use crate::setup::GameSetup;
 
@@ -104,7 +104,7 @@ struct RecordSeed(usize);
 impl<'de> DeserializeSeed<'de> for RecordSeed {
     type Value = Record;
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Record, D::Error> {
-        deserializer.deserialize_tuple(9, self)
+        deserializer.deserialize_tuple(10, self)
     }
 }
 impl<'de> Visitor<'de> for RecordSeed {
@@ -144,13 +144,15 @@ impl<'de> Visitor<'de> for RecordSeed {
         setup.validate().map_err(A::Error::custom)?;
         // (From version 44 the constructors' duties, a few bytes the officer reads: bounded before they are.)
         let duties = if version >= 44 { sequence.next_element_seed(DutiesSeed)?.ok_or_else(|| A::Error::custom("missing duties"))? } else { Vec::new() };
+        // (From version 51 the player's control groups, their count bounded likewise.)
+        let groups = if version >= 51 { sequence.next_element_seed(GroupsSeed)?.ok_or_else(|| A::Error::custom("missing control groups"))? } else { Vec::new() };
         let mut budget = DecodeBudget(self.0);
         budget.charge(RECORDING_BASE_MEMORY)?;
         let ticks = sequence.next_element_seed(HistorySeed(&mut budget))?.ok_or_else(|| A::Error::custom("missing replay history"))?;
         let end_tick = field!();
         let saved_at = field!();
         let title = sequence.next_element_seed(TitleSeed)?.ok_or_else(|| A::Error::custom("missing replay title"))?;
-        Ok(Record { version, kind, data_hash, setup, duties, ticks, end_tick, saved_at, title, profile_match: None, metadata: None, mods: None, opened_anyway: false })
+        Ok(Record { version, kind, data_hash, setup, duties, groups, ticks, end_tick, saved_at, title, profile_match: None, metadata: None, mods: None, opened_anyway: false })
     }
 }
 
@@ -173,6 +175,31 @@ impl<'de> Visitor<'de> for DutiesSeed {
             bytes.push(sequence.next_element()?.ok_or_else(|| A::Error::custom("truncated duties"))?);
         }
         Ok(bytes)
+    }
+}
+
+/// The most places in control groups a saved game keeps (a unit in two groups takes two).
+pub const MAX_SAVED_GROUPED: usize = 1 << 16;
+
+/// The control groups of a saved game: a list whose count is checked before any of it is read.
+struct GroupsSeed;
+impl<'de> DeserializeSeed<'de> for GroupsSeed {
+    type Value = Vec<(u8, UnitId)>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+impl<'de> Visitor<'de> for GroupsSeed {
+    type Value = Vec<(u8, UnitId)>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("the units in control groups") }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
+        let count = sequence.size_hint().ok_or_else(|| A::Error::custom("control groups require a known length"))?;
+        if count > MAX_SAVED_GROUPED { return Err(A::Error::custom("control groups exceed size limit")); }
+        let mut grouped = Vec::with_capacity(count.min(4096));
+        for _ in 0..count {
+            grouped.push(sequence.next_element()?.ok_or_else(|| A::Error::custom("truncated control groups"))?);
+        }
+        Ok(grouped)
     }
 }
 
@@ -287,6 +314,9 @@ pub struct Record {
     /// The constructors on duty when a saved game was made, as `ta_ai::DutyOfficer::export` writes them
     /// (version 44 on; empty for none, for replays and for older records). Client state, in no command.
     pub duties: Vec<u8>,
+    /// The player's control groups when a saved game was made: each group's digit with a unit of it,
+    /// in the groups' order (version 51 on; empty for replays and older records). Client state too.
+    pub groups: Vec<(u8, UnitId)>,
     /// Orders by tick; complete modern streams include AI decisions too. Empty ticks are omitted.
     pub ticks: Vec<(u64, Vec<Command>)>,
     /// Last simulated tick.
@@ -317,7 +347,7 @@ fn input_layout(metadata: Option<&ta_config::records::RecordMetadata>) -> ta_sim
 impl Serialize for Record {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut fields = serializer.serialize_struct("Record", if self.version >= 44 { 9 } else { 8 })?;
+        let mut fields = serializer.serialize_struct("Record", if self.version >= 51 { 10 } else if self.version >= 44 { 9 } else { 8 })?;
         fields.serialize_field("version", &self.version)?;
         fields.serialize_field("kind", &self.kind)?;
         fields.serialize_field("data_hash", &self.data_hash)?;
@@ -336,6 +366,9 @@ impl Serialize for Record {
         }
         if self.version >= 44 {
             fields.serialize_field("duties", &self.duties)?;
+        }
+        if self.version >= 51 {
+            fields.serialize_field("groups", &self.groups)?;
         }
         ta_sim::with_input_layout(input_layout(self.metadata.as_ref()), || fields.serialize_field("ticks", &self.ticks))?;
         fields.serialize_field("end_tick", &self.end_tick)?;
@@ -467,6 +500,7 @@ impl Record {
         self.setup.validate()?;
         anyhow::ensure!(self.title.len() <= 4096, "record title exceeds size limit");
         anyhow::ensure!(self.duties.len() <= ta_ai::MAX_SAVED_BYTES && (self.version >= 44 || self.duties.is_empty()), "record duties do not match its format");
+        anyhow::ensure!(self.groups.len() <= MAX_SAVED_GROUPED && self.groups.iter().all(|&(g, _)| g < 10) && (self.version >= 51 || self.groups.is_empty()), "record control groups do not match its format");
         anyhow::ensure!(self.end_tick < ta_config::MAX_RECORD_TICKS, "invalid final replay tick");
         let mut previous = 0;
         let mut memory = RECORDING_BASE_MEMORY;
@@ -488,7 +522,7 @@ impl Record {
             simulation_version: ta_config::SIMULATION_VERSION, match_data_hash: data_hash,
             engine_build: crate::version_label(), full_commands: false,
         });
-        Record { version: VERSION, kind, data_hash, setup, duties: Vec::new(), ticks, end_tick, saved_at, title, profile_match: None, metadata, mods: Some(mods), opened_anyway: false }
+        Record { version: VERSION, kind, data_hash, setup, duties: Vec::new(), groups: Vec::new(), ticks, end_tick, saved_at, title, profile_match: None, metadata, mods: Some(mods), opened_anyway: false }
     }
 
     /// A saved battle retains the same career identity through autosaves, named saves,
@@ -502,12 +536,13 @@ impl Record {
         self
     }
 
-    /// A saved battle keeps the constructors on duty with it: they are the player's machine's own
+    /// A saved battle keeps the constructors on duty and the control groups with it: they are the player's machine's own
     /// (the orders they led to are in the commands, the duties are in none), so a loaded battle would
-    /// otherwise start with every constructor under command. Replays have none.
-    pub fn with_duties(mut self, game: &crate::game::Game) -> Self {
+    /// otherwise start with every constructor under command and no groups. Replays have none.
+    pub fn with_client_state(mut self, game: &crate::game::Game) -> Self {
         if self.kind == RecordKind::Save {
             self.duties = game.duties_saved();
+            self.groups = game.groups_saved();
         }
         self
     }
@@ -929,6 +964,34 @@ mod tests {
         let mut forged = record;
         forged.duties = vec![1];
         assert!(forged.validate(123).is_err());
+    }
+
+    /// From version 51 a saved game keeps the player's control groups, a unit in two of them in both;
+    /// a forged count is refused before any is read, and an older save has none and is written as it was.
+    #[test]
+    fn a_saved_game_keeps_its_control_groups() {
+        let unit = |slot| UnitId { slot, generation: 1 };
+        let mut record = Record::new(RecordKind::Save, 123, Vec::new(), GameSetup::duel("test"), Vec::new(), 90, "grouped".into());
+        record.groups = vec![(1, unit(4)), (1, unit(5)), (2, unit(4)), (0, unit(9))];
+        let read = Record::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!((read.version, read.groups.clone()), (VERSION, record.groups.clone()));
+        assert_eq!((read.end_tick, read.title.as_str()), (90, "grouped"), "the fields after them are where they were");
+        let metadata = ta_config::records::RecordMetadata { simulation_version: ta_config::SIMULATION_VERSION, match_data_hash: 123, engine_build: "fixture".into(), full_commands: false };
+        let sealed = |mut body: Vec<u8>| {
+            ta_config::records::append_mods(&mut body, &[]).unwrap();
+            ta_config::records::append_metadata(&mut body, &metadata).unwrap();
+            body
+        };
+        let mut forged = codec().serialize(&(VERSION, RecordKind::Save, 123u64, &GameSetup::duel("test"), Vec::<u8>::new())).unwrap();
+        forged.extend_from_slice(&(MAX_SAVED_GROUPED as u64 + 1).to_le_bytes());
+        assert!(Record::decode(&sealed(forged)).unwrap_err().to_string().contains("control groups exceed size limit"));
+        let ticks: Vec<(u64, Vec<Command>)> = Vec::new();
+        let body = codec().serialize(&(50u32, RecordKind::Save, 123u64, &GameSetup::duel("ungrouped"), vec![7u8], &ticks, 5u64, 1_761_000_000u64, "an older save")).unwrap();
+        let mut old = Record::decode(&sealed(body.clone())).unwrap();
+        assert!(old.groups.is_empty() && old.duties == [7] && old.end_tick == 5);
+        assert_eq!(bincode::serialize(&old).unwrap(), body, "written again as it was laid out");
+        old.groups = vec![(1, unit(4))];
+        assert!(old.validate(123).is_err(), "nowhere to keep them in that layout");
     }
 
     fn mayhem() -> ta_config::records::RecordMod {
