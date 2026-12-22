@@ -590,6 +590,7 @@ fn face_of(bahnschrift: Option<&'static [u8]>, weight: Weight) -> UiFace {
 pub fn install(ctx: &egui::Context) -> bool {
     let system_font = install_fonts(ctx);
     follow_language(ctx);
+    crate::zoom::settle(ctx);
     // A single, dark identity regardless of the OS theme.
     ctx.set_theme(Theme::Dark);
     as_reborn(|| ctx.style_mut_of(Theme::Dark, apply_style));
@@ -602,6 +603,7 @@ pub fn install(ctx: &egui::Context) -> bool {
 pub fn install_compact(ctx: &egui::Context) -> bool {
     let system_font = install_fonts(ctx);
     follow_language(ctx);
+    crate::zoom::settle(ctx);
     ctx.set_theme(Theme::Dark);
     as_reborn(|| {
         ctx.style_mut_of(Theme::Dark, |style| {

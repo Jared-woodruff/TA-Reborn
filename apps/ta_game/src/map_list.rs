@@ -190,7 +190,7 @@ pub fn heading(ui: &mut Ui, heading: Heading, count: usize) {
     let (name, tint) = match heading {
         Heading::Favourites => (t("YOUR FAVOURITES").to_string(), AMBER_BRIGHT),
         Heading::More => (t("MORE MAPS").to_string(), STEEL),
-        Heading::Origin(origin) => (t(origin.name()).to_uppercase(), color(origin)),
+        Heading::Origin(origin) => (ta_ui::i18n::upper(t(origin.name())), color(origin)),
     };
     heading_row(ui, &name, tint, count);
 }

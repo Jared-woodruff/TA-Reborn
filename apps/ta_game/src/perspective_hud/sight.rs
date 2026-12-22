@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use egui::{Align2, Color32, Mesh, Pos2, Rect, Shape, Vec2, pos2, vec2};
 use glam::{Mat4, Quat, Vec3};
 use ta_sim::{Fx, Seen, Target};
-use ta_ui::i18n::{t, td};
+use ta_ui::i18n::{t, td, upper};
 
 use super::data::{Readouts, Weapon, metres};
 use super::kit::{Pen, clock};
@@ -417,7 +417,7 @@ fn target_bracket(pen: &Pen, view: &View, window: &Window, p: &Perspective, game
     let taken = crate::perspective::ease(((now - since) as f32 / 0.3).clamp(0.0, 1.0));
     // NAME · 0000 M: the name in the side's colour, the range (metres) in amber.
     let size = 16.0;
-    let name = pen.fitted(&td(&ty.def.display_name).to_uppercase(), size, pen.s(220.0));
+    let name = pen.fitted(&upper(td(&ty.def.display_name)), size, pen.s(220.0));
     let figure = format!(" · {:04} {}", metres(range).round().min(9999.0) as i32, t("M"));
     let (nw, fw) = (pen.width(&name, size), pen.width(&figure, size));
     let line_size = vec2(nw + fw, pen.s(size));
@@ -729,9 +729,9 @@ fn lerp(a: Color32, b: Color32, k: f32) -> Color32 {
 /// while the view's keys are shown there, `keys`, high in the window instead), typed out and
 /// fading: no plate.
 pub(super) fn message(pen: &Pen, window: &Window, p: &Perspective, now: f64, avoid: &[Rect], keys: Option<Rect>) {
-    let Some((text, since, urgent)) = p.hud.messages.iter().rev().find(|m| now >= m.1) else { return };
-    let age = (now - since) as f32;
-    let a = 1.0 - ((age - 2.2) / 0.8).clamp(0.0, 1.0);
+    let Some(line) = p.hud.messages.iter().rev().find(|m| now >= m.at) else { return };
+    let (text, age) = (&line.text, (now - line.at) as f32);
+    let a = line.shown(now);
     if a <= 0.0 {
         return;
     }
@@ -749,7 +749,7 @@ pub(super) fn message(pen: &Pen, window: &Window, p: &Perspective, now: f64, avo
     }
     let clear = |r: &Rect| window.holds(*r) && !avoid.iter().any(|a| a.intersects(*r)) && !keys.is_some_and(|k| k.expand(pen.s(6.0)).intersects(*r));
     let place = places.iter().copied().find(clear).unwrap_or_else(|| window.pull_in(Rect::from_center_size(pos2(low.x, window.rect.top() + pen.s(if window.round { 120.0 } else { 46.0 })), size)));
-    pen.name(place.center(), Align2::CENTER_CENTER, shown, 17.0, (if *urgent == 1 { RED } else { AMBER_BRIGHT }).gamma_multiply(a));
+    pen.name(place.center(), Align2::CENTER_CENTER, shown, 17.0, (if line.urgent { RED } else { AMBER_BRIGHT }).gamma_multiply(a));
 }
 
 #[cfg(test)]

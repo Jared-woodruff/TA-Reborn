@@ -35,6 +35,8 @@ pub(super) struct Feed {
 pub(super) struct Standing {
     pub(super) player: u8,
     pub(super) name: String,
+    /// What a player told by their persona is (`Game::player_kind`).
+    pub(super) told_as: Option<String>,
     pub(super) side: String,
     pub(super) colour: Color32,
     pub(super) army: f32,
@@ -69,6 +71,7 @@ pub(super) fn standings(game: &Game) -> Vec<Standing> {
             player: p.index,
             name: names.get(p.index as usize).cloned().unwrap_or_else(|| game.player_label(p.index)),
             side: p.side.to_uppercase(),
+            told_as: game.player_kind(p.index),
             colour: crate::palette::team_color(p.color),
             army: 0.0,
             metal: p.economy.metal_income.to_f32(),
@@ -154,12 +157,13 @@ fn grouped(v: f32) -> String {
 impl Hud {
     /// The cast's scoreboard and kill feed (when the cast is on).
     pub(super) fn cast(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, clear: Clearance) {
-        self.cast_at(ctx, vfs, game, clear, ctx.input(|i| i.time));
+        self.cast_at(ctx, vfs, game, clear, ctx.input(|i| i.time), 1.0);
     }
 
     /// [`Hud::cast`] on a clock of its own (`now`, seconds: a film's, whose pictures are not made
-    /// on the interface's clock).
-    pub(super) fn cast_at(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, clear: Clearance, now: f64) {
+    /// on the interface's clock), its scoreboard so far into view (`board`, 0 to 1: a film's comes
+    /// as its title card goes).
+    pub(super) fn cast_at(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, clear: Clearance, now: f64, board: f32) {
         // The feed takes up the kills that came (the fresh ones), whether or not it shows them.
         let tick = game.sim.tick;
         for kill in game.cast_kills.drain(..) {
@@ -177,7 +181,7 @@ impl Hud {
         }
         let players = standings(game);
         let playing: Vec<&Standing> = players.iter().filter(|s| game.setup.players.get(s.player as usize).is_some()).collect();
-        self.scoreboard(ctx, vfs, game, &playing, clear);
+        self.scoreboard(ctx, vfs, game, &playing, clear, board);
         self.kill_feed(ctx, vfs, game, clear, now);
         ctx.request_repaint();
     }
@@ -196,7 +200,7 @@ impl Hud {
     }
 
     /// The players head to head across the top (two), or a row each (more).
-    fn scoreboard(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, players: &[&Standing], clear: Clearance) {
+    fn scoreboard(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, players: &[&Standing], clear: Clearance, shown: f32) {
         let screen = ctx.content_rect();
         // (Narrower in a small window, to keep clear of the minimap at the top right.)
         let clear_of_map = self.minimap_rect.filter(|_| !self.classic).map_or(f32::MAX, |m| 2.0 * (m.left() - 8.0 - screen.center().x));
@@ -208,6 +212,7 @@ impl Hud {
         // (Not faded in when shown: a film's pictures draw it in a pass of their own between the
         // window's, which egui would take for its being shown anew every time.)
         let board = egui::Area::new(egui::Id::new("cast_scoreboard")).order(egui::Order::Middle).fixed_pos(at).fade_in(false).interactable(false).show(ctx, |ui| {
+            ui.multiply_opacity(shown);
             if players.len() == 2 {
                 head_to_head(ui, width, players[0], players[1], &clock, &pic);
             } else {
@@ -298,6 +303,15 @@ fn head_to_head(ui: &mut egui::Ui, width: f32, a: &Standing, b: &Standing, clock
         let name = p.layout_no_wrap(s.name.clone(), strong(16.0), if s.defeated { pal().steel_dim } else { readable(s.colour) });
         let side = p.layout_no_wrap(s.side.clone(), strong(11.0), pal().steel);
         let (nx, sx) = if left { (rect.left() + pad + 6.0, rect.left() + pad + 12.0 + name.size().x) } else { (rect.right() - pad - 6.0 - name.size().x, rect.right() - pad - 12.0 - name.size().x - side.size().x) };
+        // (What a player told by their persona is, where there is room for it before the clock.)
+        if let Some(kind) = &s.told_as {
+            let kind = p.layout_no_wrap(kind.clone(), body(11.0), pal().steel_dim);
+            let room = width / 2.0 - 44.0 - (pad + 12.0 + name.size().x + side.size().x + 8.0);
+            if kind.size().x <= room {
+                let kx = if left { sx + side.size().x + 8.0 } else { sx - 8.0 - kind.size().x };
+                p.galley(pos2(kx, name_row - kind.size().y / 2.0 + 1.0), kind, Color32::WHITE);
+            }
+        }
         p.galley(pos2(nx, name_row - name.size().y / 2.0), name, Color32::WHITE);
         p.galley(pos2(sx, name_row - side.size().y / 2.0 + 1.0), side, Color32::WHITE);
     }
@@ -378,7 +392,12 @@ fn table(ui: &mut egui::Ui, width: f32, players: &[&Standing], clock: &str, pic:
         let name_room = width * 0.20;
         let name = p.layout_no_wrap(s.name.clone(), strong(14.0), if s.defeated { pal().steel_dim } else { readable(s.colour) });
         let name = if name.size().x > name_room { p.layout(s.name.clone(), strong(12.0), readable(s.colour), name_room) } else { name };
-        p.galley(pos2(rect.left() + 20.0, mid - name.size().y / 2.0), name, Color32::WHITE);
+        // (Under the name of a player told by their persona, what they are.)
+        let name_mid = if s.told_as.is_some() { mid - 5.5 } else { mid };
+        p.galley(pos2(rect.left() + 20.0, name_mid - name.size().y / 2.0), name, Color32::WHITE);
+        if let Some(kind) = &s.told_as {
+            p.text(pos2(rect.left() + 20.0, mid + 7.5), Align2::LEFT_CENTER, kind, body(9.5), pal().steel_dim);
+        }
         p.text(pos2(rect.left() + 20.0 + name_room + 6.0, mid), Align2::LEFT_CENTER, &s.side, strong(10.5), pal().steel);
         // The army against the largest.
         let bar = Rect::from_min_max(pos2(bar_from, mid - 6.0), pos2(bar_to, mid + 6.0));

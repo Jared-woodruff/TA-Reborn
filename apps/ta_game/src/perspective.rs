@@ -337,8 +337,7 @@ pub struct HudState {
     pub health: f32,
     /// Hits taken: when, where the attacker was (none when it is not known) and how hard (0..1).
     pub hits: Vec<(f64, Option<Vec3>, f32)>,
-    /// Kills when the view got in, and when the last one was scored.
-    pub kills_before: u64,
+    /// Its kills at the last frame, and when the last one was scored.
     pub kills: u64,
     pub kill_flash: Option<f64>,
     /// The weapons' reload counters at the last frame (a shot starts a new reload).
@@ -368,9 +367,8 @@ pub struct HudState {
     pub controls_turn: Needle,
     /// The hull's heading at the last frame (radians), to see it turn.
     heading: Option<f32>,
-    /// Messages across the lower part of the view (text, since when, how urgent: 0 note, 1
-    /// warning).
-    pub messages: Vec<(String, f64, u8)>,
+    /// Messages across the lower part of the view.
+    pub messages: Vec<Message>,
     /// The radar's sweep (radians).
     pub sweep: f32,
     /// Cracks in the glass, one for each of [`CRACK_AT`] the hull is under: they come as the unit
@@ -396,6 +394,26 @@ pub struct HudState {
     pub framed: std::cell::Cell<bool>,
 }
 
+/// A line across the lower part of the view ([`HudState::say`]).
+pub struct Message {
+    pub text: String,
+    /// When it comes up (interface seconds), and how long it shows, its fading out at the end of that
+    /// included.
+    pub at: f64,
+    pub seconds: f32,
+    /// A warning, not a note.
+    pub urgent: bool,
+}
+
+impl Message {
+    /// How much of it shows at `now`: whole while it stands (0 before it comes up), fading over its last
+    /// 0.8 seconds, a short one's last third.
+    pub fn shown(&self, now: f64) -> f32 {
+        let (age, fades) = ((now - self.at) as f32, (self.seconds / 3.0).min(0.8));
+        if age < 0.0 { 0.0 } else { ((self.seconds - age) / fades).clamp(0.0, 1.0) }
+    }
+}
+
 impl HudState {
     /// The cracks for a hull at `health` (a share of the whole) on the unit in slot `slot`: as
     /// many as the shares of [`CRACK_AT`] it is under, each where that unit's glass always cracks
@@ -417,10 +435,16 @@ impl HudState {
         }
     }
 
+    /// Says a line across the view for three seconds.
     pub fn say(&mut self, text: impl Into<String>, now: f64, urgent: bool) {
+        self.say_for(text, now, 3.0, urgent);
+    }
+
+    /// Says a line across the view from `at`, for `seconds`.
+    fn say_for(&mut self, text: impl Into<String>, at: f64, seconds: f32, urgent: bool) {
         let text = text.into();
-        self.messages.retain(|m| m.0 != text);
-        self.messages.push((text, now, urgent as u8));
+        self.messages.retain(|m| m.text != text);
+        self.messages.push(Message { text, at, seconds, urgent });
         if self.messages.len() > 3 {
             self.messages.remove(0);
         }
@@ -630,7 +654,7 @@ impl Perspective {
             body: Mat4::IDENTITY,
             pieces: Vec::new(),
             gun_line: None,
-            hud: HudState { entered: now, health, kills_before: kills, kills, reloads, armour: Armour::worn(1.0 - health), ..Default::default() },
+            hud: HudState { entered: now, health, kills, reloads, armour: Armour::worn(1.0 - health), ..Default::default() },
             hours: None,
             attitude: (0.0, 0.0),
             gun_azimuth: None,
@@ -655,7 +679,9 @@ impl Perspective {
         };
         // (Got into a unit already worn, its glass is cracked already.)
         p.hud.crack_to(health, id.slot, now - 1.0);
-        p.hud.say(ta_ui::i18n::t("LINK ESTABLISHED"), now + 0.6, false);
+        // (Gone with the unit's name over it, `perspective_hud`'s `boot_line`: three seconds of it stood
+        // under the reticle with the battle on.)
+        p.hud.say_for(ta_ui::i18n::t("LINK ESTABLISHED"), now + 0.6, 1.2, false);
         // Captures: the view to start in (`TA_PERSPECTIVE_VIEW=chase|zoom|night`).
         match std::env::var("TA_PERSPECTIVE_VIEW").as_deref() {
             Ok("chase") => p.chase = true,
@@ -1440,7 +1466,7 @@ impl Perspective {
         let ground = game.sim.world.height_at(u.pos.x, u.pos.z).max(game.sim.world.sea_level);
         self.hud.altitude.step((u.pos.y - ground).to_f32(), 5.0, 0.8, dt);
         self.hud.sweep = (self.hud.sweep + dt * 2.2) % std::f32::consts::TAU;
-        self.hud.messages.retain(|m| now - m.1 < 3.2);
+        self.hud.messages.retain(|m| now < m.at + m.seconds as f64);
     }
 
     /// The unit's weapons, for the instruments: those that read the same (their name, reach and
@@ -1930,6 +1956,21 @@ fn ready_due(was: Option<bool>, ready: Option<bool>, since: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line across the glass shows for as long as it was said for, its fading out within that; said
+    /// again, it begins again.
+    #[test]
+    fn a_line_on_the_glass_shows_for_its_own_time() {
+        let mut hud = HudState::default();
+        hud.say_for("LINK", 10.6, 1.2, false);
+        let shown = |hud: &HudState, k: usize, now: f64| hud.messages[k].shown(now);
+        assert_eq!((shown(&hud, 0, 10.5), shown(&hud, 0, 10.7), shown(&hud, 0, 11.3)), (0.0, 1.0, 1.0), "up at its time, and whole");
+        assert!((0.3..0.7).contains(&shown(&hud, 0, 11.6)) && shown(&hud, 0, 11.8) < 0.01, "gone 1.2 s after it came up");
+        hud.say("HULL", 20.0, true);
+        assert_eq!((shown(&hud, 1, 22.1), shown(&hud, 1, 23.0)), (1.0, 0.0), "three seconds, the last 0.8 of them fading");
+        hud.say("HULL", 22.0, true);
+        assert_eq!((hud.messages.len(), shown(&hud, 1, 23.0)), (2, 1.0));
+    }
 
     /// Two guns alike are one row, "x2", on one trigger; on two (the Millennium's), a row each.
     #[test]

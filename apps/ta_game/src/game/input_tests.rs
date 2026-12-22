@@ -395,6 +395,57 @@ fn native_queued_orders_keep_patrol_targets_and_finish_repeat_modes() {
     println!("native queued input: delayed Shift release, Patrol drag, minimap waypoints, repeat completion and friendly-ground targeting passed");
 }
 
+/// A saved battle loaded (its orders played again behind the progress bar) has the history it had
+/// when it was saved: the same notices at the same times, on the page and on the companion screen,
+/// none of them put up on the screen again nor heard. A battle run through fast has it too.
+/// Run with `cargo test --release -p ta_game native_a_saved_battle -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs installed Total Annihilation data and a Windows graphics adapter"]
+#[allow(deprecated)]
+fn native_a_saved_battle_loaded_has_its_history() {
+    let install = ta_vfs::install::discover(None).expect("Total Annihilation install");
+    let mut vfs = ta_vfs::Vfs::new();
+    vfs.mount_game_dir(&install.root, "base").unwrap();
+    let event_loop = winit::event_loop::EventLoop::builder().with_any_thread(true).build().unwrap();
+    let window = Arc::new(event_loop.create_window(winit::window::Window::default_attributes()
+        .with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(1024, 768))).unwrap());
+    let mut renderer = Renderer::new(window, 1024, 768).unwrap();
+    let assets = Assets::load(Arc::new(vfs), Default::default(), &mut renderer, None, None, &Default::default()).unwrap();
+    // The player's side in the computer's hands, an ally beside it and two enemies.
+    let mut setup = GameSetup::duel("Gods of War");
+    let ai = Controller::ai(ta_ai::Difficulty::Hard);
+    setup.players[0].controller = ai.clone();
+    setup.players[1].controller = ai.clone();
+    for (i, team) in [(2, 0), (3, 1)] {
+        let mut slot = setup.players[i - 2].clone();
+        (slot.start, slot.color, slot.team, slot.controller) = (i, i as u8, team, ai.clone());
+        setup.players.push(slot);
+    }
+    let minutes = 12;
+    let mut played = Game::new(&assets, &mut renderer, &setup).unwrap();
+    for _ in 0..minutes * 60 * 30 {
+        played.run_tick(Vec::new());
+        played.after_update();
+    }
+    let told = |game: &Game| game.event_history.entries().map(|e| (e.tick, e.text.clone(), e.repeats, e.topic)).collect::<Vec<_>>();
+    let history = told(&played);
+    println!("{} notices in {minutes} minutes: {:?}", history.len(), history.iter().take(4).collect::<Vec<_>>());
+    assert!(history.iter().any(|(_, _, _, topic)| *topic == crate::battle_history::Topic::Combat), "a battle with fighting in it");
+
+    let mut loaded = Game::new(&assets, &mut renderer, &setup).unwrap();
+    loaded.playback = Some(Playback { ticks: played.record.snapshot().expect("its orders").into(), end_tick: played.sim.tick, full_commands: true, resume: true, source: None, seek_to: None, duties: Vec::new() });
+    while !loaded.catch_up(std::time::Duration::from_secs(1)) {}
+    assert_eq!(loaded.sim.checksum(), played.sim.checksum(), "the same battle");
+    assert!(told(&loaded) == history, "the same history: {:?} against {:?}", told(&loaded).len(), history.len());
+    assert!(loaded.messages.is_empty() && loaded.ui_sounds.is_empty() && loaded.attacks.is_empty(), "nothing of it is told again: {:?}", loaded.messages);
+    assert!(loaded.event_history.latest().is_none());
+    assert!(!loaded.alerts.is_empty(), "the alert key goes to the last place worth it");
+
+    let mut fast = Game::new(&assets, &mut renderer, &setup).unwrap();
+    fast.fast_forward(minutes as u32 * 60 * 30);
+    assert!(told(&fast) == history && fast.messages.is_empty());
+}
+
 /// The red "Cannot comply" notice and the unit's voice are for the player's own orders: one of the
 /// duty officer's that the simulation refuses (a site that has been taken, a wreck out of reach) is a job
 /// it will find another for, and no news.

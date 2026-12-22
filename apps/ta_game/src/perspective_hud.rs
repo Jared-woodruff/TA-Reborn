@@ -34,7 +34,7 @@ use egui::{Align2, Color32, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rec
 use glam::{Vec3, Vec4Swizzles};
 use ta_render::Camera;
 use ta_sim::{Fx, Locomotion, Seen};
-use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::i18n::{n, t, td, tf, upper};
 
 use crate::game::Game;
 use crate::perspective::{Cockpit, Perspective, WeaponState, ZOOMS};
@@ -583,7 +583,7 @@ fn glass_status(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
     });
     if weapons.is_empty() {
         // Nothing to fire: what it is doing fills the screen, in the middle.
-        let mut job = egui::text::LayoutJob::simple(doing.to_uppercase(), mono(mm(11.0)), on_screen(colour), g.width());
+        let mut job = egui::text::LayoutJob::simple(upper(&doing), mono(mm(11.0)), on_screen(colour), g.width());
         job.halign = egui::Align::Center;
         let galley = painter.layout_job(job);
         let bar_h = if progress.is_some() { mm(10.0) } else { 0.0 };
@@ -596,7 +596,7 @@ fn glass_status(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         return;
     }
     let head = mm(9.0);
-    painter.text(g.min, Align2::LEFT_TOP, fitted(painter, doing.to_uppercase(), &mono(head), g.width()), mono(head), on_screen(colour));
+    painter.text(g.min, Align2::LEFT_TOP, fitted(painter, upper(&doing), &mono(head), g.width()), mono(head), on_screen(colour));
     let mut top = g.top() + head * 1.45;
     if let Some(done) = progress {
         let bar = Rect::from_min_size(pos2(g.left(), top), vec2(g.width(), mm(4.0)));
@@ -628,7 +628,7 @@ fn glass_status(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         painter.text(pos2(g.right(), mid), Align2::RIGHT_CENTER, state, state_font, colour);
         let name_x = tag.right() + name_px * 0.45;
         // (Narrowed a little to fit before it is cut short.)
-        let (label, size) = shrunk_to(painter, w.name.to_uppercase(), name_px, g.right() - mm(3.0) - state_w - name_x, 0.72);
+        let (label, size) = shrunk_to(painter, upper(&w.name), name_px, g.right() - mm(3.0) - state_w - name_x, 0.72);
         painter.text(pos2(name_x, mid), Align2::LEFT_CENTER, label, mono(size), title);
         // The reload, in segments.
         let bar = Rect::from_min_size(pos2(name_x, y + name_px * 1.3), vec2(g.right() - name_x, (row_h * 0.13).clamp(mm(3.2), mm(8.0))));
@@ -1736,7 +1736,7 @@ fn status_panel(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
     let head_font = if bare { mono(13.0) } else { mono(12.0 * k) };
     if weapons.is_empty() && !bare {
         // Nothing to fire: what it is doing, in the middle (and how far along a build is).
-        let mut job = egui::text::LayoutJob::simple(doing.to_uppercase(), mono(14.0 * k), fade(on_screen(colour), on), glass.width() - 8.0);
+        let mut job = egui::text::LayoutJob::simple(upper(&doing), mono(14.0 * k), fade(on_screen(colour), on), glass.width() - 8.0);
         job.halign = egui::Align::Center;
         let galley = painter.layout_job(job);
         let bar = u.build.and_then(|job| game.sim.unit(job.target)).map(|work| {
@@ -1754,7 +1754,7 @@ fn status_panel(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         }
         return;
     }
-    painter.text(pos2(glass.left() + 2.0, glass.top() + 2.0), Align2::LEFT_TOP, fitted(painter, doing.to_uppercase(), &head_font, glass.width() - 4.0), head_font, fade(on_screen(colour), on));
+    painter.text(pos2(glass.left() + 2.0, glass.top() + 2.0), Align2::LEFT_TOP, fitted(painter, upper(&doing), &head_font, glass.width() - 4.0), head_font, fade(on_screen(colour), on));
     let first = glass.top() + head + if bare { 4.0 * k } else { (glass.height() - head - row * weapons.len() as f32) * 0.5 };
     for (i, w) in weapons.iter().enumerate() {
         let y = first + i as f32 * row;
@@ -1769,7 +1769,7 @@ fn status_panel(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         // Its state in a word; its name in what room is left.
         let state = w.word();
         let state_width = painter.layout_no_wrap(state.to_string(), mono(12.0 * k), colour).size().x;
-        let label = fitted(painter, w.name.to_uppercase(), &mono(15.0 * k), glass.width() - 2.0 - 34.0 * k - state_width);
+        let label = fitted(painter, upper(&w.name), &mono(15.0 * k), glass.width() - 2.0 - 34.0 * k - state_width);
         painter.text(pos2(glass.left() + 24.0 * k, y), Align2::LEFT_TOP, label, mono(15.0 * k), fade(title, on));
         painter.text(pos2(glass.right() - 2.0, y + 2.0 * k), Align2::RIGHT_TOP, state, mono(12.0 * k), fade(colour, on));
         let bar = Rect::from_min_size(pos2(glass.left() + 24.0 * k, y + 24.0 * k), vec2(glass.width() - 30.0 * k, 7.0 * k));
@@ -1925,7 +1925,7 @@ fn boot_line(rect: Rect, p: &Perspective, since: f32, side: &str, game: &Game) -
     if p.leaving || since > 1.8 {
         return None;
     }
-    let name = td(&game.sim.types.get(p.type_id).def.display_name).to_uppercase();
+    let name = upper(td(&game.sim.types.get(p.type_id).def.display_name));
     Some((format!("{} · {}", side.to_uppercase(), name), FontId::new(22.0 * lettering(rect), egui::FontFamily::Name(crate::theme::STRONG_FAMILY.into())), rect.center() - vec2(0.0, rect.height() * 0.12)))
 }
 

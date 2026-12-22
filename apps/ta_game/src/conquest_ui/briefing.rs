@@ -140,14 +140,19 @@ impl ConquestPage {
             ui.horizontal(|ui| {
                 let back = (ui.available_width() * 0.26).clamp(110.0, 140.0);
                 let launch_width = (ui.available_width() - back - ui.spacing().item_spacing.x).max(180.0);
-                if panel::hero_button(ui, "LAUNCH BATTLE", vec2(launch_width, 54.0), ready).clicked() {
+                let button = panel::hero_button(ui, "LAUNCH BATTLE", vec2(launch_width, 54.0), ready);
+                if ready {
+                    ta_ui::pad::focus_as_it_opens(ui.ctx(), "conquest_briefing", &button);
+                }
+                if button.clicked() {
                     launch = Some(true);
                 }
                 if ui.add(ActionButton::secondary("BACK").size(back, 54.0)).clicked() {
                     launch = Some(false);
                 }
             });
-            if ready && panel::enter_for_main(ui.ctx()) {
+            // (Not while BACK, the X or MANAGE VETERANS has the focus: Enter, a gamepad's A, is its click.)
+            if ready && panel::enter_goes_ahead(ui.ctx(), ui.layer_id()) {
                 launch = Some(true);
             }
             launch

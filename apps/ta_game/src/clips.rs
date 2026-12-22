@@ -898,7 +898,7 @@ fn line(painter: &egui::Painter, text: &str, font: FontId, colour: Color32, spac
 }
 
 /// [`line`] made smaller (to `least` of its size at most) to fit `room` across.
-fn fitted(painter: &egui::Painter, text: &str, font: FontId, colour: Color32, spacing: f32, room: f32, least: f32) -> Arc<egui::Galley> {
+pub(crate) fn fitted(painter: &egui::Painter, text: &str, font: FontId, colour: Color32, spacing: f32, room: f32, least: f32) -> Arc<egui::Galley> {
     let g = line(painter, text, font.clone(), colour, spacing);
     if g.size().x <= room {
         return g;

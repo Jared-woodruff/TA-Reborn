@@ -4,7 +4,7 @@
 
 use egui::{Align2, Color32, RichText, Vec2 as EVec2};
 use ta_sim::{Fx, Locomotion, UnitType, WeaponType};
-use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_vfs::Vfs;
 
@@ -57,15 +57,15 @@ impl Hud {
         // The unit itself while it lives and is in sight; its kind after that.
         let unit = info.unit.and_then(|id| game.sim.unit(id)).filter(|u| u.type_id == info.type_id && game.seen(u) == ta_sim::Seen::Visible);
         let ty = game.sim.types.get(info.type_id);
-        let title = ta_ui::i18n::upper(td(&ty.def.display_name));
+        let title = upper(td(&ty.def.display_name));
         // (Escape closes it too.)
         let key = game.keys.text_or("help", "Esc");
         let subtitle = match unit.and_then(|u| game.sim.players.get(u.owner as usize).map(|p| (u, p))) {
             Some((u, _)) if u.owner == game.local_player && !game.spectator => tf("YOURS · {key} CLOSES", &[("key", &key)]),
             Some((u, p)) => {
-                let who = ta_ui::i18n::upper(&game.player_label(u.owner));
+                let who = upper(&game.player_label(u.owner));
                 let ally = !game.spectator && game.sim.allied(u.owner, game.local_player);
-                let side = ta_ui::i18n::upper(td(&p.side));
+                let side = upper(td(&p.side));
                 if ally { tf("ALLY {player} · {side} · {key} CLOSES", &[("player", &who), ("side", &side), ("key", &key)]) } else { tf("{player} · {side} · {key} CLOSES", &[("player", &who), ("side", &side), ("key", &key)]) }
             }
             None => tf("{key} CLOSES", &[("key", &key)]),
@@ -370,7 +370,7 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
 
 fn figure_caption(painter: &egui::Painter, caption: &str) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
-        ta_ui::i18n::upper(t(caption)),
+        upper(t(caption)),
         egui::TextFormat { font_id: strong(10.5), color: pal().steel_dim, extra_letter_spacing: ta_ui::i18n::tracking(1.1), ..Default::default() },
     );
     job.wrap.max_rows = 1;

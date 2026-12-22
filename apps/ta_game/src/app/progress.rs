@@ -42,12 +42,16 @@ impl Update {
 struct Written {
     progress: Option<ta_config::CampaignProgress>,
     conquest_changed: bool,
+    conquest_past: Option<(u64, u32)>,
 }
 
 #[derive(Default)]
 pub(super) struct Flushed {
     pub error: Option<String>,
     pub conquest_changed: bool,
+    /// A Conquest battle (its conquest's seed, its number) whose result the conquest did not take:
+    /// decided already, or its conquest is over.
+    pub conquest_past: Option<(u64, u32)>,
     pub progress: Option<ta_config::CampaignProgress>,
 }
 
@@ -81,10 +85,12 @@ impl PendingWrites {
         if self.pending.is_empty() || !force && self.retry_at.is_some_and(|next| now < next) { return Flushed::default(); }
         let mut first_error = None;
         let mut conquest_changed = false;
+        let mut conquest_past = None;
         let mut progress = None;
         self.pending.retain(|pending| match write(pending) {
             Ok(written) => {
                 conquest_changed |= written.conquest_changed;
+                conquest_past = written.conquest_past.or(conquest_past);
                 if written.progress.is_some() { progress = written.progress; }
                 false
             }
@@ -96,7 +102,7 @@ impl PendingWrites {
         self.retry_at = (!self.pending.is_empty()).then_some(now + RETRY);
         let error = first_error.as_ref().filter(|e| Some(*e) != self.last_error.as_ref()).cloned();
         self.last_error = first_error;
-        Flushed { error, conquest_changed, progress }
+        Flushed { error, conquest_changed, conquest_past, progress }
     }
 }
 
@@ -113,7 +119,7 @@ impl Pending {
                 // Load, validate and publish under one transaction shared with
                 // starting/abandoning a galaxy and other running games.
                 let changed = Conquest::record_at(&self.path, result.clone())?;
-                Ok(Written { conquest_changed: changed, ..Default::default() })
+                Ok(Written { conquest_changed: changed, conquest_past: (!changed).then_some((result.seed, result.battle)), ..Default::default() })
             }
         }
     }
@@ -196,11 +202,13 @@ mod tests {
         pending.conquest_at(path.clone(), result.clone());
         result.survivors.clear(); // continued play cannot change the queued outcome
         assert!(pending.flush_with(Instant::now(), false, |_| Err(std::io::Error::other("disk full"))).error.is_some());
-        assert!(pending.flush(true).conquest_changed);
+        let flushed = pending.flush(true);
+        assert!(flushed.conquest_changed && flushed.conquest_past.is_none());
         let saved: Conquest = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!((saved.battles, saved.wins, saved.roster.len()), (1, 1, 1));
         pending.conquest_at(path.clone(), result.clone());
-        assert!(!pending.flush(true).conquest_changed);
+        let flushed = pending.flush(true);
+        assert!(!flushed.conquest_changed && flushed.conquest_past == Some((initial.seed, 0)), "a battle decided already says so");
         assert_eq!(toml::from_str::<Conquest>(&std::fs::read_to_string(&path).unwrap()).unwrap(), saved);
         pending.conquest_at(path.clone(), result);
         let replacement = Conquest::new(&maps, "CORE", Level::Standard, Size::Small, 456).unwrap();

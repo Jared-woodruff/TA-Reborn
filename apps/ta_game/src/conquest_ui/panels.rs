@@ -482,6 +482,7 @@ impl ConquestPage {
                     for v in &d.returned {
                         self.veteran_portrait(ui, assets, portraits, v, 26.0, false, false);
                     }
+                    and_more(ui, report.returned, d.returned.len());
                     for v in &d.fallen {
                         let r = self.veteran_portrait(ui, assets, portraits, v, 26.0, true, false);
                         fallen_mark(ui.painter(), r.rect);
@@ -489,6 +490,15 @@ impl ConquestPage {
                 });
             }
         });
+    }
+}
+
+/// How many more came home than the report names (a large army's), after the portraits of those it
+/// does.
+pub(super) fn and_more(ui: &mut egui::Ui, home: usize, named: usize) {
+    if home > named {
+        ui.add_space(4.0);
+        ui.label(RichText::new(tf("and {count} more", &[("count", &(home - named))])).color(STEEL));
     }
 }
 

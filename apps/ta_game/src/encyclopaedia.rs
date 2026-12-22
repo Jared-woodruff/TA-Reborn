@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use egui::{Align2, Color32, Key, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, pos2, vec2};
 use ta_formats::pcx::PcxImage;
 use ta_sim::{Locomotion, UnitType};
-use ta_ui::i18n::{n, sort_key, t, td, tf};
+use ta_ui::i18n::{n, sort_key, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::widgets::{self as w, ActionButton};
@@ -819,8 +819,8 @@ impl Encyclopaedia {
     fn draw_info(&mut self, ctx: &egui::Context, layout: &ShowroomLayout, assets: &Assets, game: &Game, ty: &UnitType, portraits: &mut Portraits) -> Rect {
         let mut follow = None;
         let shown = egui::Area::new(egui::Id::new("enc_info")).anchor(Align2::RIGHT_TOP, [-layout.margin, layout.margin + if layout.info_inline { 0.0 } else { 40.0 }]).show(ctx, |ui| {
-            let title = td(&ty.def.display_name).to_uppercase();
-            let subtitle = format!("{} · {}", td(ty.def.side.trim()).to_uppercase(), t(Kind::of(ty).label()));
+            let title = upper(td(&ty.def.display_name));
+            let subtitle = format!("{} · {}", upper(td(ty.def.side.trim())), t(Kind::of(ty).label()));
             Panel::new(&title).subtitle(&subtitle).width(layout.info_width).show(ui, |ui| {
                 // (An area offers only the room it took last frame: the height is asked for
                 // outright, all of it down to the stage's foot when the facts need it.)
@@ -1106,7 +1106,8 @@ impl Encyclopaedia {
         let typing = ctx.text_edit_focused();
         if !typing && !egui::Popup::is_any_open(ctx) {
             close |= ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
-            save |= panel::enter_for_main(ctx);
+            // (Enter with CLOSE or a size focused is that button's click.)
+            save |= panel::enter_goes_ahead(ctx, egui::LayerId::background());
         }
         if save {
             *action = Action::Wallpaper { width, height, words: self.words };

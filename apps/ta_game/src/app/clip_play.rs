@@ -168,7 +168,10 @@ impl State {
         if self.drop_preview_seek() {
             self.game.seek_replay(back.tick);
         }
+        // (The window's shape as it is now: it may have changed while the dialog was open.)
+        let viewport = self.camera.viewport;
         self.camera = back.camera;
+        self.camera.viewport = viewport;
         self.game.set_pace(Some(back.paused), Some(back.speed));
         log::info!("clip pictures: back to {}", crate::clips::clock(back.tick));
     }

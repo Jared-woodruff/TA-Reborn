@@ -96,6 +96,8 @@ pub struct NetLobby {
     portrait_sent: bool,
     /// Host: when the countdown last went down a second.
     countdown_at: Option<std::time::Instant>,
+    /// Host: the battle's name as everyone has it ([`Self::name_battle`]).
+    title_sent: String,
     /// Host: the names of those it took out (said so in the chat).
     removed: Vec<String>,
     /// Host: where players on this network reach the lobby ("192.168.1.20:7890").
@@ -212,7 +214,7 @@ impl NetLobby {
         let titles = assets.maps.iter().map(|m| (m.name.clone(), m.title.clone())).collect();
         let seats = assets.maps.iter().map(|m| (m.name.clone(), start_positions(assets, &m.name))).collect();
         let own_computer_mods = data::our_computer_mods(assets);
-        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
+        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), title_sent: state.title.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
     }
 
     fn joined(client: Client, name: &str, key: reconnect::Key, address: Option<String>) -> NetLobby {
@@ -285,6 +287,7 @@ impl NetLobby {
             textures: portraits::Textures::default(),
             portrait_sent: false,
             countdown_at: None,
+            title_sent: String::new(),
             removed: Vec::new(),
             address: None,
             seen: Lobby::default(),
@@ -405,6 +408,17 @@ impl NetLobby {
             let max = self.seats.get(&self.state.map).copied().unwrap_or(2);
             self.state.computer_mods = computer_mods(h, &self.state, &self.own_computer_mods, max);
             h.broadcast(&Msg::Lobby(self.state.clone()));
+            self.title_sent.clone_from(&self.state.title);
+        }
+    }
+
+    /// The battle's name goes out once typed: as its field is left, when it is another than everyone
+    /// has. On its own, not as a change to the battle ([`Self::changed`]), which calls a countdown
+    /// off: START BATTLE takes the keyboard from the field it is clicked past, and the name just
+    /// typed called off the countdown that very click had begun.
+    fn name_battle(&mut self) {
+        if self.state.title != self.title_sent {
+            self.broadcast_lobby();
         }
     }
 
@@ -956,6 +970,38 @@ mod tests {
         }
         assert_eq!(lobby.state.slots[index], guest, "the host keeps the guest's available colour");
         assert_eq!(lobby.state.countdown, Some(COUNTDOWN), "no real change means no cancellation");
+    }
+
+    /// The battle's name typed, then START BATTLE clicked: the field gives the keyboard up on that
+    /// click, and the name goes out without calling off the countdown the click began.
+    #[test]
+    fn a_name_just_typed_goes_out_and_calls_no_countdown_off() {
+        use std::time::{Duration, Instant};
+        let assets = empty_assets();
+        let host = Host::bind(0, 7).unwrap();
+        let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", 7).unwrap();
+        let mut lobby = NetLobby::hosting(host, "Host", &assets, "Test");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // (The guest's lobby, once it has one whose name is `title`.)
+        let mut told = |lobby: &mut NetLobby, title: &str| loop {
+            lobby.pump(&assets);
+            if client.poll().iter().any(|m| matches!(m, Msg::Lobby(state) if state.title == title)) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{title}");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        told(&mut lobby, "Test");
+        lobby.countdown(true);
+        lobby.state.title = "Friday night".into();
+        lobby.name_battle();
+        assert_eq!(lobby.state.countdown, Some(COUNTDOWN), "the countdown goes on");
+        told(&mut lobby, "Friday night");
+        assert_eq!(lobby.title_sent, "Friday night");
+        // A field left as it was sends nothing (its lobby would be everyone's to read again).
+        lobby.state.map_title = "not sent".into();
+        lobby.name_battle();
+        assert_eq!(lobby.state.map_title, "not sent", "nothing went out");
     }
 
     /// A folder of game data for a test, gone with it.

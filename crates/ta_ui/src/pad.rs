@@ -64,6 +64,37 @@ pub fn tap(key: Key, modifiers: Modifiers) -> [Event; 2] {
     [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers })
 }
 
+fn in_use_id() -> Id {
+    Id::new("ta_ui::pad::in_use")
+}
+
+/// Whether a gamepad is what the player has in hand (each frame, by whoever reads it), for the
+/// pages to know.
+pub fn set_in_use(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(in_use_id(), on));
+}
+
+/// A gamepad is what the player has in hand ([`set_in_use`]).
+pub fn in_use(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(in_use_id())).unwrap_or(false)
+}
+
+/// With a gamepad in hand, the page or dialog `id` opens with the keyboard's focus on `main`, what it
+/// is for, so that A does it at once (B leaves the page): no trip there with the d-pad, which begins
+/// at the page's way out. Called each frame it is shown; the focus is the player's from then on.
+pub fn focus_as_it_opens(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, main: &egui::Response) {
+    let key = Id::new(id).with("ta_ui::pad::opened");
+    let pass = ctx.cumulative_pass_nr();
+    let last = ctx.data_mut(|d| {
+        let last = d.get_temp::<u64>(key);
+        d.insert_temp(key, pass);
+        last
+    });
+    if in_use(ctx) && last.is_none_or(|last| last + 1 < pass) {
+        main.request_focus();
+    }
+}
+
 /// The request that scrolls every scroll area round the control `id` until it is in view, as a
 /// screen reader's does (egui takes it as the control is laid out).
 pub fn scroll_into_view(id: Id) -> Event {
@@ -170,6 +201,45 @@ mod tests {
         assert!(!follow.events(&[], Some(b), false).1);
         // A and B do not move it.
         assert!(!follow.events(&[Nav::Activate, Nav::Back], Some(b), false).1);
+    }
+
+    /// A page opens with the focus on its main button with a gamepad in hand, once each time it
+    /// opens: the d-pad takes it elsewhere, and it is not brought back. With the mouse or the keyboard
+    /// nothing has it.
+    #[test]
+    fn a_page_opens_on_its_main_button_for_a_gamepad() {
+        let ctx = egui::Context::default();
+        let frame = |shown: bool, nav: &[Nav]| {
+            let events = nav_events(nav, ctx.memory(|m| m.focused()).is_some(), false);
+            let (mut main, mut other) = (None, None);
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                if shown {
+                    let first = ui.button("begin");
+                    focus_as_it_opens(ui.ctx(), "a page", &first);
+                    main = Some(first);
+                    other = Some(ui.button("back"));
+                }
+            })
+            .drop_without_applying_deltas();
+            (main, other)
+        };
+        let focused = |r: &Option<egui::Response>| r.as_ref().is_some_and(|r| ctx.memory(|m| m.has_focus(r.id)));
+        frame(true, &[]);
+        assert!(!focused(&frame(true, &[]).0), "no gamepad: nothing has the focus");
+        frame(false, &[]);
+        set_in_use(&ctx, true);
+        frame(false, &[]);
+        assert!(focused(&frame(true, &[]).0), "on BEGIN as it opens");
+        assert!(frame(true, &[Nav::Activate]).0.is_some_and(|r| r.clicked()), "A does it");
+        frame(true, &[Nav::Down]);
+        for _ in 0..3 {
+            let (main, other) = frame(true, &[]);
+            assert!(!focused(&main) && focused(&other), "the d-pad's from then on");
+        }
+        for _ in 0..3 {
+            frame(false, &[]);
+        }
+        assert!(focused(&frame(true, &[]).0), "opened again: on BEGIN again");
     }
 
     /// A frame of a list of 60 buttons in a scroll area 200 points high: how far it is scrolled,

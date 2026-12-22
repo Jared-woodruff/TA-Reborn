@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use egui::emath::TSTransform;
 use egui::{
-    Color32, CornerRadius, DragValue, Frame, Id, Key, Label, Margin, Modifiers, RichText, ScrollArea, Sense, Shape,
-    Slider, Stroke, TextEdit, Ui, vec2,
+    Color32, CornerRadius, DragValue, Frame, Id, Key, Label, Margin, Modifiers, Response, RichText, ScrollArea, Sense, Shape,
+    Slider, Stroke, TextEdit, Ui, UiBuilder, vec2,
 };
 use ta_config::{
     ArtStyle, Audio, CameraStyle, Config, Driving, Gameplay, Graphics, HealthBars, Keys, Launcher, MenuBackdrop, MenuTheme, OnPlay, OrderButton, Preset, Quality, RadialOpens,
@@ -949,10 +949,55 @@ fn row_with(ui: &mut Ui, label: RichText, hint: &str, pad: i8, add: impl FnOnce(
 
 /// A volume or similar: a slider in percent.
 fn percent(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>, value_box: f32) {
-    let slider = Slider::new(value, range)
+    widgets::value_slider(ui, in_percent(Slider::new(value, range)), value_box);
+}
+
+/// A slider whose number is shown in percent, and read so when it is typed ("150" is 150%, not
+/// 15000% held to the most there is).
+fn in_percent(slider: Slider<'_>) -> Slider<'_> {
+    slider
         .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
-        .custom_parser(|text| text.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0));
-    widgets::value_slider(ui, slider, value_box);
+        .custom_parser(|text| text.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0))
+}
+
+/// A control whose value is taken when it is let go, for what it sets moves the control itself:
+/// INTERFACE SCALE lays the whole page out anew, the window's size its width. Taken as they moved,
+/// the slider grew and slid under the held pointer, which was then read against the new rail (a
+/// nudge ran off to 190%), and the first digit of a width made the window 640 wide, the page turned
+/// to its narrow form and the box let go of the rest of the number.
+///
+/// `control` is given a copy to change, which it shows as it goes. It is let go with the mouse's
+/// button, with the arrow key that steps it (a gamepad's d-pad steps it once a press); a number typed
+/// is the control's own to take, on Enter or as its box is left (`update_while_editing(false)`).
+///
+/// It has one id (`name`'s) whatever form the page takes, so the keyboard's focus stays on it as the
+/// page turns narrow or wide, and it is kept in sight where the page's new layout would have moved it
+/// out.
+fn when_let_go<T: Copy + PartialEq + Send + Sync + 'static>(ui: &mut Ui, name: &str, value: &mut T, control: impl FnOnce(&mut Ui, &mut T) -> Response) {
+    let id = Id::new("ta_ui::settings::when_let_go").with(name);
+    let taken = id.with("taken");
+    let frame = ui.ctx().cumulative_frame_nr();
+    // (Last frame's copy, or none: a page closed with the slider held leaves the setting as it was.)
+    let held = ui.data(|d| d.get_temp::<(u64, T)>(id)).filter(|&(then, _)| then + 1 >= frame);
+    let mut shown = held.map_or(*value, |(_, shown)| shown);
+    let response = ui.scope_builder(UiBuilder::new().id(id), |ui| control(ui, &mut shown)).inner;
+    let stepping = response.has_focus() && ui.input(|i| [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].into_iter().any(|key| i.key_down(key)));
+    if response.is_pointer_button_down_on() || response.dragged() || stepping {
+        ui.data_mut(|d| d.insert_temp(id, (frame, shown)));
+        return;
+    }
+    if held.is_some() {
+        ui.data_mut(|d| d.remove::<(u64, T)>(id));
+    }
+    if shown != *value {
+        *value = shown;
+        ui.data_mut(|d| d.insert_temp(taken, frame));
+    }
+    // (The new layout settles over a few frames.)
+    if ui.data(|d| d.get_temp::<u64>(taken)).is_some_and(|then| frame <= then + 4) {
+        ui.scroll_to_rect_animation(response.rect.expand(7.0), None, egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
 }
 
 /// Reads "1.5x" (or "1.5×", or "1.5") as 1.5.
@@ -1176,7 +1221,7 @@ fn launcher(ui: &mut Ui, rows: &mut Rows, launcher: &mut Launcher, a: &mut Audio
 fn accessibility(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay) {
     let value_box = rows.value_box;
     setting_row(ui, rows, "INTERFACE SCALE", "The size of the menus and the battle's panels (for high-resolution screens)", "ui size zoom dpi text big small accessibility", |ui| {
-        widgets::value_slider(ui, Slider::new(&mut p.ui_scale, limits::UI_SCALE).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)), value_box);
+        when_let_go(ui, "INTERFACE SCALE", &mut p.ui_scale, |ui, scale| widgets::value_slider(ui, in_percent(Slider::new(scale, limits::UI_SCALE).step_by(0.05)).update_while_editing(false), value_box));
     });
     toggle_row(ui, rows, "COLOUR-BLIND COLOURS", "Player colours (units included), health bars and map marks in colours that stay apart with colour blindness", "color accessibility deuteranopia protanopia", &mut p.colour_blind);
     toggle_row(ui, rows, "PLAYER MARKERS", "Show player numbers and relation symbols on visible units and the minimap", "accessibility colour color team ally enemy identity", &mut p.team_markers);
@@ -1184,10 +1229,10 @@ fn accessibility(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay) {
     toggle_row(ui, rows, "SCREEN-READER ANNOUNCEMENTS", "Announce selection changes and battle notices when a screen reader is active", "accessibility screen reader speech alerts", &mut p.screen_reader_announcements);
     toggle_row(ui, rows, "SPOKEN TUTORIAL", "The tutorial reads its instructions and hints aloud, at the unit voices' volume", "accessibility tutorial voice speech narration read aloud", &mut p.tutorial_voice);
     setting_row(ui, rows, "CONTROLLER DEAD ZONE", "Ignore small stick movements; lower values need less movement", "accessibility gamepad controller stick deadzone", |ui| {
-        widgets::value_slider(ui, Slider::new(&mut p.gamepad_deadzone, limits::GAMEPAD_DEADZONE).step_by(0.01).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)), value_box);
+        widgets::value_slider(ui, in_percent(Slider::new(&mut p.gamepad_deadzone, limits::GAMEPAD_DEADZONE).step_by(0.01)), value_box);
     });
     setting_row(ui, rows, "CONTROLLER POINTER SPEED", "Adjust how quickly the controller moves the pointer", "accessibility gamepad controller sensitivity speed", |ui| {
-        widgets::value_slider(ui, Slider::new(&mut p.gamepad_sensitivity, limits::GAMEPAD_SENSITIVITY).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)), value_box);
+        widgets::value_slider(ui, in_percent(Slider::new(&mut p.gamepad_sensitivity, limits::GAMEPAD_SENSITIVITY).step_by(0.05)), value_box);
     });
     toggle_row(ui, rows, "REDUCED MOTION", "Reduce menu animation, camera shake and cockpit movement", "accessibility motion shake recoil sway animation", &mut p.reduced_motion);
     // (Reduced motion leaves the shake out whatever this says: the row is dimmed then.)
@@ -1198,7 +1243,7 @@ fn accessibility(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay) {
     toggle_row(ui, rows, "REDUCED FLASHES", "Reduce bright combat effects and pulsing warnings. Some flashes remain.", "accessibility flashes brightness flicker effects", &mut p.reduced_flashes);
     toggle_row(ui, rows, "TA CURSORS", "The original animated cursors in battle (off: the system cursor)", "mouse pointer accessibility", &mut p.ta_cursors);
     setting_row(ui, rows, "CURSOR SIZE", "Enlarge the game and launcher cursors. The system cursor uses your Windows pointer settings.", "accessibility mouse pointer large size", |ui| {
-        widgets::value_slider(ui, Slider::new(&mut p.cursor_scale, limits::CURSOR_SCALE).step_by(0.25).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)), value_box);
+        widgets::value_slider(ui, in_percent(Slider::new(&mut p.cursor_scale, limits::CURSOR_SCALE).step_by(0.25)), value_box);
     });
     toggle_row(ui, rows, "HIGH-CONTRAST CURSOR", "Add a black-and-white marker around the game and launcher cursors", "accessibility mouse pointer visibility contrast", &mut p.high_contrast_cursor);
     setting_row(ui, rows, "MESSAGE DURATION", "Keep battle notices visible for longer. Pausing also pauses their timers.", "accessibility reading time alerts notices", |ui| {
@@ -1259,7 +1304,7 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     });
     let value_box = rows.value_box;
     setting_row(ui, rows, "RENDER SCALE", "The battlefield drawn at a lower resolution and scaled up; menus and panels stay sharp", "resolution performance fps upscale", |ui| {
-        widgets::value_slider(ui, Slider::new(&mut g.render_scale, limits::RENDER_SCALE).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)), value_box);
+        widgets::value_slider(ui, in_percent(Slider::new(&mut g.render_scale, limits::RENDER_SCALE).step_by(0.05)), value_box);
     });
     setting_row(ui, rows, "SHADOWS", "Low turns them off", "shadow quality sun", |ui| {
         widgets::segmented_fill(ui, &mut g.shadows, &QUALITY);
@@ -1267,7 +1312,7 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     // (Without shadows the row is dimmed.)
     let shadows_on = g.shadows != Quality::Low;
     setting_row(ui, rows, "SHADOW DEPTH", "0 keeps the shadows as they were; more makes them darker and sharper-edged", "shadow dark hard sharp contrast deep", |ui| {
-        let slider = Slider::new(&mut g.shadow_depth, limits::SHADOW_DEPTH).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+        let slider = in_percent(Slider::new(&mut g.shadow_depth, limits::SHADOW_DEPTH).step_by(0.05));
         ui.add_enabled_ui(shadows_on, |ui| widgets::value_slider(ui, slider, value_box));
     });
     setting_row(ui, rows, "EFFECTS", "Explosions, smoke, debris and particles in big battles, tread marks", "particles explosions debris smoke quality", |ui| {
@@ -1420,9 +1465,9 @@ fn resolution(ui: &mut Ui, g: &mut Graphics, custom: &mut bool, native: Option<(
             }
         });
         if *custom || !is_preset {
-            ui.add(DragValue::new(&mut g.width).range(limits::WIDTH).speed(4));
+            when_let_go(ui, "WINDOW WIDTH", &mut g.width, |ui, width| ui.add(DragValue::new(width).range(limits::WIDTH).speed(4).update_while_editing(false)));
             ui.label(RichText::new("×").color(STEEL));
-            ui.add(DragValue::new(&mut g.height).range(limits::HEIGHT).speed(4));
+            when_let_go(ui, "WINDOW HEIGHT", &mut g.height, |ui, height| ui.add(DragValue::new(height).range(limits::HEIGHT).speed(4).update_while_editing(false)));
         }
     });
 }
@@ -1481,6 +1526,9 @@ fn restore(category: Category, config: &mut Config) {
             p.scroll_speed = d.gameplay.scroll_speed;
             p.edge_scroll = d.gameplay.edge_scroll;
             p.gamepad = d.gameplay.gamepad;
+            p.driving = d.gameplay.driving;
+            p.look_sensitivity = d.gameplay.look_sensitivity;
+            p.invert_look = d.gameplay.invert_look;
             config.keys = d.keys;
         }
         Category::Interface => {
@@ -1495,6 +1543,7 @@ fn restore(category: Category, config: &mut Config) {
             p.companion = d.gameplay.companion;
             p.companion_display = d.gameplay.companion_display.clone();
             p.menu_backdrop = d.gameplay.menu_backdrop;
+            p.menu_theme = d.gameplay.menu_theme;
             config.launcher.seasonal_effects = d.launcher.seasonal_effects;
             config.launcher.seasonal_theme = d.launcher.seasonal_theme;
         }
@@ -2153,6 +2202,265 @@ mod tests {
         view.open(Category::Graphics);
         let (_, texts) = frame(&mut view, &mut config, &host());
         assert!(!texts.iter().any(|text| text == "This graphics card has no hardware ray tracing"));
+    }
+
+    /// Every setting goes back to its default (RESET ALL SETTINGS, each category's RESTORE DEFAULTS
+    /// after another): each value of the settings file is made another, one at a time, and comes back,
+    /// but for those that are no setting of these pages, which stay as they are. A setting added
+    /// later without a place in `restore` fails here.
+    #[test]
+    fn every_setting_goes_back_to_its_default() {
+        use toml::Value;
+        // The player's name and language, what the last games joined and hosted were called, what the
+        // player has been told; the skins, and what the graphics card found can do; the launcher's
+        // window and its news; where updates are asked for.
+        const KEPT: [(&str, &str); 14] = [
+            ("gameplay", "player_name"), ("gameplay", "language"), ("gameplay", "join_address"), ("gameplay", "host_port"), ("gameplay", "host_title"), ("gameplay", "recent_games"), ("gameplay", "companion_hint_shown"),
+            ("graphics", "gpu"), ("graphics", "gpu_ray_tracing"), ("graphics", "unit_skin"), ("graphics", "enemy_unit_skin"),
+            ("launcher", "maximized"), ("launcher", "seen_version"),
+            ("updates", "url"),
+        ];
+        let file = Value::try_from(Config::default()).unwrap();
+        let with = |section: &str, key: &str, value: Value| -> Result<Config, toml::de::Error> {
+            let mut file = file.clone();
+            file[section][key] = value;
+            file.try_into()
+        };
+        for section in ["gameplay", "graphics", "audio", "launcher", "updates"] {
+            for (key, value) in file[section].as_table().unwrap() {
+                let others: Vec<Value> = match value {
+                    Value::Boolean(on) => vec![Value::Boolean(!on)],
+                    Value::Integer(n) => vec![Value::Integer(n + 1)],
+                    Value::Float(x) => vec![Value::Float(x + 0.25)],
+                    Value::Array(_) => vec![Value::Array(vec![Value::String("another".into())]), Value::Array(vec![Value::Table(Default::default())])],
+                    // (A choice: the ones there are, as reading an unknown one lists them.)
+                    Value::String(_) => match with(section, key, Value::String("another".into())) {
+                        Ok(_) => vec![Value::String("another".into())],
+                        Err(e) => e.to_string().split('`').map(|word| Value::String(word.to_string())).collect(),
+                    },
+                    other => panic!("{section}.{key}: {other:?}"),
+                };
+                let changed = others.into_iter().filter_map(|other| with(section, key, other).ok()).find(|config| *config != Config::default());
+                let Some(changed) = changed else { panic!("{section}.{key}: no other value of {value:?} found") };
+                let mut config = changed.clone();
+                restore_all(&mut config);
+                if KEPT.contains(&(section, key.as_str())) {
+                    assert_eq!(config, changed, "{section}.{key} is no setting of these pages: it stays");
+                } else {
+                    assert_eq!(config, Config::default(), "{section}.{key} goes back to its default");
+                }
+            }
+        }
+    }
+
+    /// The settings in a window `pixels` large, scrolling, as the game and the launcher run them: the
+    /// interface's scale is the next frame's zoom, and the pointer's place comes in that zoom's points.
+    struct Window {
+        ctx: egui::Context,
+        view: SettingsView,
+        config: Config,
+        pixels: egui::Vec2,
+        time: f64,
+    }
+
+    /// A control with a number as last drawn: what it is, its number and its place in the window's pixels.
+    #[derive(Clone, Copy, Debug)]
+    struct Numbered {
+        role: egui::accesskit::Role,
+        value: f64,
+        rect: egui::Rect,
+    }
+
+    impl Window {
+        fn new(category: Category, pixels: egui::Vec2) -> Window {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            crate::motion::set_reduced(&ctx, true);
+            ctx.enable_accesskit();
+            let mut view = SettingsView::default();
+            view.open(category);
+            let mut window = Window { ctx, view, config: Config::default(), pixels, time: 1.0 };
+            window.settle();
+            window
+        }
+
+        /// A frame with `events`: its controls with a number, down the page.
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<Numbered> {
+            self.ctx.set_zoom_factor(self.config.gameplay.ui_scale);
+            self.time += 1.0 / 60.0;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.pixels / self.ctx.zoom_factor())),
+                time: Some(self.time),
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            let mut host = host();
+            host.height = None;
+            let (view, config) = (&mut self.view, &mut self.config);
+            let mut output = self.ctx.run_ui(raw, |ui| {
+                crate::scroll::show(ui, ScrollArea::vertical().auto_shrink([false, false]), crate::scroll::Behind::Plate, |ui| view.show(ui, config, &host));
+            });
+            output.textures_delta.clear();
+            let zoom = self.ctx.zoom_factor();
+            let nodes = output.platform_output.accesskit_update.expect("an accessibility tree").nodes;
+            let mut found: Vec<Numbered> = nodes
+                .iter()
+                .filter_map(|(_, node)| {
+                    let at = node.bounds()?;
+                    let rect = egui::Rect::from_min_max(egui::pos2(at.x0 as f32, at.y0 as f32), egui::pos2(at.x1 as f32, at.y1 as f32)) * zoom;
+                    Some(Numbered { role: node.role(), value: node.numeric_value()?, rect })
+                })
+                .collect();
+            found.sort_by(|a, b| (a.rect.min.y, a.rect.min.x).partial_cmp(&(b.rect.min.y, b.rect.min.x)).unwrap());
+            found
+        }
+
+        fn settle(&mut self) -> Vec<Numbered> {
+            for _ in 0..5 {
+                self.frame(Vec::new());
+            }
+            self.frame(Vec::new())
+        }
+
+        /// The first control of the kind `role` down the page.
+        fn first(&mut self, role: egui::accesskit::Role) -> Numbered {
+            *self.settle().iter().find(|c| c.role == role).expect("the control is there")
+        }
+
+        /// The pointer's events at `at`, in the window's pixels: moved there, and its button as `down` says.
+        fn pointer(&mut self, at: egui::Pos2, down: Option<bool>) -> Vec<Numbered> {
+            let pos = (at.to_vec2() / self.ctx.zoom_factor()).to_pos2();
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            events.extend(down.map(|pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }));
+            self.frame(events)
+        }
+
+        fn key(&mut self, key: Key, pressed: bool) -> Vec<Numbered> {
+            self.frame(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }])
+        }
+    }
+
+    use egui::accesskit::Role;
+
+    /// INTERFACE SCALE under the mouse: its number goes with the pointer while it is held and the page
+    /// stays as it is; let go, the page takes the scale the pointer was at, and keeps it. (A nudge of
+    /// 12 pixels ran off to 190% by itself, the page jumping about.)
+    #[test]
+    fn the_interface_scale_is_taken_as_its_slider_is_let_go() {
+        let mut window = Window::new(Category::Accessibility, vec2(1920.0, 1080.0));
+        let slider = window.first(Role::Slider);
+        assert_eq!(slider.value, 1.0, "the first of ACCESSIBILITY: {slider:?}");
+        // (A fifth of the way along it is 100% of 75 to 200%.)
+        let knob = egui::pos2(slider.rect.min.x + slider.rect.width() * 0.2, slider.rect.center().y);
+        window.pointer(knob, Some(true));
+        let mut shown = Vec::new();
+        for step in 1..=12 {
+            shown.push(window.pointer(knob + vec2(step as f32, 0.0), None).iter().find(|c| c.role == Role::Slider).copied().unwrap());
+        }
+        let at = shown.last().unwrap().value;
+        assert!((1.0..=1.15).contains(&at) && at > 1.0, "12 pixels are a few percent: {shown:?}");
+        for _ in 0..10 {
+            let held = window.frame(Vec::new());
+            assert_eq!(held.iter().find(|c| c.role == Role::Slider).map(|c| (c.value, c.rect)), Some((at, slider.rect)), "held still: still");
+            assert_eq!(window.config.gameplay.ui_scale, 1.0, "not taken while it is held");
+        }
+        window.pointer(knob + vec2(12.0, 0.0), Some(false));
+        assert_eq!(window.config.gameplay.ui_scale, at as f32, "taken as it is let go");
+        let after = window.settle();
+        assert_eq!(window.config.gameplay.ui_scale, at as f32, "and kept");
+        assert!((window.ctx.zoom_factor() as f64 - at).abs() < 0.001);
+        assert!(after.iter().any(|c| c.role == Role::Slider && (c.value - at).abs() < 0.001));
+        // A click on the rail's end goes there and no further.
+        let slider = window.first(Role::Slider);
+        let end = egui::pos2(slider.rect.max.x - 2.0, slider.rect.center().y);
+        window.pointer(end, Some(true));
+        for _ in 0..4 {
+            window.frame(Vec::new());
+        }
+        window.pointer(end, Some(false));
+        window.settle();
+        assert_eq!(window.config.gameplay.ui_scale, 2.0);
+    }
+
+    /// With the arrow keys a step is taken as the key is let go, a held key's steps at once; the slider
+    /// keeps the keyboard's focus, and stays in sight, as the page turns to its narrow form.
+    #[test]
+    fn the_interface_scale_is_stepped_with_the_arrow_keys() {
+        let mut window = Window::new(Category::Accessibility, vec2(1280.0, 720.0));
+        let slider = window.first(Role::Slider);
+        // (The focus as a click on the rail leaves it: none. Given here as Tab would.)
+        let at = (slider.rect.center().to_vec2() / window.ctx.zoom_factor()).to_pos2();
+        let id = window.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, widgets)| widgets.iter()).find(|w| w.sense.senses_drag() && w.rect.center().distance(at) < 1.0).map(|w| w.id)).expect("the slider's own id");
+        window.ctx.memory_mut(|m| m.request_focus(id));
+        window.frame(Vec::new());
+        for step in 1..=20 {
+            let was = window.config.gameplay.ui_scale;
+            window.key(Key::ArrowRight, true);
+            window.frame(Vec::new());
+            assert_eq!(window.config.gameplay.ui_scale, was, "not while the key is down");
+            window.key(Key::ArrowRight, false);
+            let now = window.config.gameplay.ui_scale;
+            assert!((now - (1.0 + step as f32 * 0.05)).abs() < 0.001, "step {step}: {now}");
+            let slider = *window.settle().iter().find(|c| c.role == Role::Slider).unwrap();
+            assert_eq!(window.ctx.memory(|m| m.focused()), Some(id), "the focus stays on it at {now}");
+            assert!(slider.rect.min.y >= 0.0 && slider.rect.max.y <= 720.0, "in sight at {now}: {slider:?}");
+        }
+        assert_eq!(window.config.gameplay.ui_scale, 2.0);
+        // Held: its steps are shown as they come and taken together.
+        window.key(Key::ArrowLeft, true);
+        let repeat = |window: &mut Window| window.key(Key::ArrowLeft, true);
+        repeat(&mut window);
+        let shown = repeat(&mut window);
+        assert!(shown.iter().any(|c| c.role == Role::Slider && (c.value - 1.85).abs() < 0.001), "{shown:?}");
+        assert_eq!(window.config.gameplay.ui_scale, 2.0);
+        window.key(Key::ArrowLeft, false);
+        assert!((window.config.gameplay.ui_scale - 1.85).abs() < 0.001);
+    }
+
+    /// A number typed is taken whole, on Enter: 150 in INTERFACE SCALE's box is 150% (it was read as
+    /// 15000% and held to 200%), and 1920 a window's width (its first digit made the window 640 wide).
+    #[test]
+    fn a_number_typed_is_taken_whole() {
+        let click = |window: &mut Window, at: egui::Pos2| {
+            window.pointer(at, Some(true));
+            window.pointer(at, Some(false));
+            window.frame(Vec::new());
+        };
+        let mut window = Window::new(Category::Accessibility, vec2(1920.0, 1080.0));
+        let number = window.first(Role::SpinButton);
+        click(&mut window, number.rect.center());
+        for digit in ["1", "5", "0"] {
+            window.frame(vec![egui::Event::Text(digit.into())]);
+            assert_eq!(window.config.gameplay.ui_scale, 1.0, "not before it is whole");
+        }
+        window.key(Key::Enter, true);
+        window.key(Key::Enter, false);
+        window.settle();
+        assert_eq!(window.config.gameplay.ui_scale, 1.5);
+
+        let mut window = Window::new(Category::Display, vec2(1920.0, 1080.0));
+        (window.config.graphics.width, window.config.graphics.height) = (1700, 900);
+        let number = window.first(Role::SpinButton);
+        assert_eq!(number.value, 1700.0);
+        click(&mut window, number.rect.center());
+        for digit in ["1", "9", "2", "0"] {
+            window.frame(vec![egui::Event::Text(digit.into())]);
+            assert_eq!(window.config.graphics.width, 1700, "not before it is whole");
+        }
+        window.key(Key::Enter, true);
+        window.key(Key::Enter, false);
+        assert_eq!((window.config.graphics.width, window.config.graphics.height), (1920, 900));
+        // Dragged: as it is let go.
+        let number = window.first(Role::SpinButton);
+        let at = number.rect.center();
+        window.pointer(at, Some(true));
+        for step in 1..=20 {
+            window.pointer(at - vec2(step as f32 * 2.0, 0.0), None);
+            assert_eq!(window.config.graphics.width, 1920, "not while it is dragged");
+        }
+        window.pointer(at - vec2(40.0, 0.0), Some(false));
+        assert!((1700..1900).contains(&window.config.graphics.width), "about four pixels a point: {}", window.config.graphics.width);
     }
 
     #[test]

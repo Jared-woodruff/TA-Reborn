@@ -134,6 +134,13 @@ impl ClipDialog {
     }
 }
 
+/// A folder as the dialog names it: its last three parts, as this system writes a path
+/// ("Videos\TA Reborn\Clips", "Videos/TA Reborn/Clips").
+fn folder_text(dir: &std::path::Path) -> String {
+    let parts: Vec<_> = dir.components().rev().take(3).collect();
+    parts.into_iter().rev().collect::<std::path::PathBuf>().display().to_string()
+}
+
 /// The dialog over a replay `end` ticks long, with its scan (while it looks: how far it has got).
 pub fn dialog(ctx: &egui::Context, d: &mut ClipDialog, end: u64, scan: Option<&crate::replay_scan::ScanState>) -> Answer {
     use ta_ui::widgets::{check_box_named, segmented};
@@ -157,11 +164,7 @@ pub fn dialog(ctx: &egui::Context, d: &mut ClipDialog, end: u64, scan: Option<&c
     let (w, h) = spec.shape.size();
     let chosen = d.found.as_ref().and_then(|(_, found)| found.get(d.chosen)).cloned();
     let sound = (d.choices.sounds || d.choices.music).then_some(192_000);
-    let folder = {
-        let dir = crate::clips::clips_dir();
-        let parts: Vec<String> = dir.components().rev().take(3).map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
-        parts.into_iter().rev().collect::<Vec<_>>().join("\\")
-    };
+    let folder = folder_text(&crate::clips::clips_dir());
     let about = tf("{width} × {height} · about {size} · saved in {folder}", &[("width", &w), ("height", &h), ("size", &crate::film::size_text(spec.bytes(sound))), ("folder", &folder)]);
     let panel = ta_ui::panel::Panel::new(t("Export clip")).width(WIDTH).exit(ta_ui::panel::Exit::Close).max_height((ctx.content_rect().height() - 24.0).max(260.0));
     let mut export = false;
@@ -355,4 +358,18 @@ fn card(ui: &egui::Ui, rect: Rect, picture_h: f32, c: &Candidate, picture: Optio
     }
     let edge = if chosen { Stroke::new(2.0, AMBER_BRIGHT) } else if hovered { Stroke::new(1.0, LINE_HI) } else { Stroke::new(1.0, LINE) };
     p.rect_stroke(rect, 4.0, edge, StrokeKind::Inside);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The folder's last three parts, written as this system writes a path.
+    #[test]
+    fn a_folder_is_named_as_this_system_writes_it() {
+        let made: std::path::PathBuf = ["home", "someone", "Videos", "TA Reborn", "Clips"].iter().collect();
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(folder_text(&made), format!("Videos{sep}TA Reborn{sep}Clips"));
+        assert_eq!(folder_text(std::path::Path::new("Clips")), "Clips");
+    }
 }

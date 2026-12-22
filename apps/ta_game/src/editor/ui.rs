@@ -107,6 +107,11 @@ impl Editor {
             self.requests.look_at = Some(point);
         }
         self.dialogs(&ctx, assets, room);
+        // (Read again as it next opens: a map saved meanwhile shows. Here, whichever way it was closed:
+        // Escape closes it without the dialog's own code being run again.)
+        if self.dialog != Dialog::Open {
+            self.open_maps = None;
+        }
         if self.help {
             self.help_page(&ctx, room, keys);
         }
@@ -423,12 +428,21 @@ impl Editor {
             (FeatureGroup::Wrecks, n("WRECKS")),
             (FeatureGroup::Other, n("OTHER")),
         ];
+        let counts = self.count_features(data);
         let chip_width = ((ui.available_width() - 8.0) / 3.0).floor();
         for row in groups.chunks(3) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for &(group, label) in row {
-                    if chip(ui, label, chip_width, self.feature_group == group).clicked() && self.feature_group != group {
+                    // (Dim where the planet, or the search, has none of them.)
+                    let any = counts[group as usize] > 0;
+                    let response = ui.scope(|ui| {
+                        if !any && self.feature_group != group {
+                            ui.multiply_opacity(0.45);
+                        }
+                        chip(ui, label, chip_width, self.feature_group == group)
+                    });
+                    if response.inner.clicked() && self.feature_group != group {
                         self.feature_group = group;
                         self.feature_choice = self.feature_list(data).first().copied();
                     }
@@ -1064,8 +1078,6 @@ impl Editor {
         }
         if response.exit || cancel || open.is_some() {
             self.dialog = Dialog::None;
-            // (Read again next time: a map saved meanwhile shows.)
-            self.open_maps = None;
         }
         if let Some(name) = open {
             self.requests.switch = Some(Pending::Open(name));

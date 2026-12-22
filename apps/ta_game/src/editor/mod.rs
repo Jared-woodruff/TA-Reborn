@@ -136,6 +136,21 @@ pub enum FeatureGroup {
     Other,
 }
 
+impl FeatureGroup {
+    /// In the order of the panel's chips, and of `as usize`.
+    const ALL: [FeatureGroup; 6] = [Self::Trees, Self::Rocks, Self::Metal, Self::Vents, Self::Wrecks, Self::Other];
+}
+
+/// What the features offered depend on ([`Editor::count_features`]): the map's planet, the search,
+/// ALL WORLDS, and how many features the game's data has.
+#[derive(Clone, PartialEq)]
+struct Offered {
+    planet: String,
+    search: String,
+    all_worlds: bool,
+    features: usize,
+}
+
 /// Dialogs over the editor.
 #[derive(Clone, Debug, PartialEq)]
 enum Dialog {
@@ -291,6 +306,8 @@ pub struct Editor {
     feature_choice: Option<usize>,
     /// Features of every world on offer, not only the map's planet's.
     feature_all_worlds: bool,
+    /// How many each group has, and for what they were counted ([`Self::count_features`]).
+    features_offered: Option<(Offered, [usize; 6])>,
     /// Scatter: features dropped at random in the brush's circle while the button is held, as
     /// thick as `density` (1-10), on land or under water as where the stroke began.
     scatter: bool,
@@ -487,6 +504,7 @@ impl Editor {
             feature_random: false,
             feature_choice: None,
             feature_all_worlds: false,
+            features_offered: None,
             scatter: false,
             density: 5.0,
             ghost: None,
@@ -642,6 +660,35 @@ impl Editor {
         list
     }
 
+    /// How many features each group has to offer ([`FeatureGroup::ALL`]): counted when what that depends
+    /// on changes. On a map of another planet than the last, the panel goes on from a group that has none
+    /// there to the first that has: it opened on TREES, of which TA has none for its lava, ice, metal and
+    /// desert worlds, and an empty list was the first thing seen of the tool.
+    fn count_features(&mut self, data: &ta_data::GameData) -> [usize; 6] {
+        let now = Offered { planet: self.doc.props.planet.clone(), search: self.feature_search.clone(), all_worlds: self.feature_all_worlds, features: data.features.len() };
+        if let Some((then, counts)) = &self.features_offered && *then == now {
+            return *counts;
+        }
+        let another = self.features_offered.as_ref().is_none_or(|(then, _)| then.planet != now.planet);
+        let shown = self.feature_group;
+        let counts = FeatureGroup::ALL.map(|group| {
+            self.feature_group = group;
+            self.feature_list(data).len()
+        });
+        self.feature_group = shown;
+        if another {
+            if counts[shown as usize] == 0 && let Some(first) = counts.iter().position(|&n| n > 0) {
+                self.feature_group = FeatureGroup::ALL[first];
+            }
+            let list = self.feature_list(data);
+            if self.feature_choice.is_none_or(|c| !list.contains(&c)) {
+                self.feature_choice = list.first().copied();
+            }
+        }
+        self.features_offered = Some((now, counts));
+        counts
+    }
+
     /// Once a frame before the UI: shortcuts, the tools under the mouse, the buttons clicked
     /// last frame, map switches; the edits reach the renderer.
     #[allow(clippy::too_many_arguments)]
@@ -692,15 +739,16 @@ impl Editor {
         let ctrl = input.modifiers.control_key();
         let shift = input.modifiers.shift_key();
         let dialog_open = self.dialog != Dialog::None;
-        // Shortcuts (text fields in focus take the keys first: see `Input`).
+        // Shortcuts (text fields in focus take the keys first: see `Input`), those of letters by the
+        // letter the player's keyboard has on the key: undo is Ctrl+Z on every one of them.
         if !dialog_open {
-            if ctrl && input.pressed(KeyCode::KeyZ) {
+            if ctrl && input.letter_pressed('z') {
                 if shift { self.requests.redo = true } else { self.requests.undo = true }
             }
-            if ctrl && input.pressed(KeyCode::KeyY) {
+            if ctrl && input.letter_pressed('y') {
                 self.requests.redo = true;
             }
-            if ctrl && input.pressed(KeyCode::KeyS) {
+            if ctrl && input.letter_pressed('s') {
                 if shift { self.open_save_as() } else { self.requests.save = true }
             }
             if input.pressed(KeyCode::F1) {
@@ -712,10 +760,10 @@ impl Editor {
             if input.pressed(KeyCode::Home) {
                 self.requests.frame_map = true;
             }
-            if ctrl && input.pressed(KeyCode::KeyN) {
+            if ctrl && input.letter_pressed('n') {
                 self.dialog = Dialog::NewMap;
             }
-            if ctrl && input.pressed(KeyCode::KeyO) {
+            if ctrl && input.letter_pressed('o') {
                 self.dialog = Dialog::Open;
             }
             if !ctrl {
@@ -731,10 +779,10 @@ impl Editor {
                 if input.pressed(KeyCode::BracketRight) {
                     self.radius = (self.radius * 1.25).min(1024.0);
                 }
-                if input.pressed(KeyCode::KeyH) {
+                if input.letter_pressed('h') {
                     self.height_map = !self.height_map;
                 }
-                if input.pressed(KeyCode::KeyG) {
+                if input.letter_pressed('g') {
                     self.layers.grid = !self.layers.grid;
                 }
             }
@@ -1552,15 +1600,19 @@ pub fn default_new(assets: &Assets) -> NewMap {
 /// Which group of the feature list a feature belongs to (by its category and properties).
 pub fn feature_group(f: &ta_data::FeatureDef) -> FeatureGroup {
     let c = f.category.to_ascii_lowercase();
+    // (TA Reborn's own winter features are all of one category: their pines, firs and rocks are known by
+    // their names, `SnowPine1`, `IceFir`. Not those that stand on any world, a decorated fir: it was the
+    // only tree of a lava world, and the tool opened on it.)
+    let own = |kinds: &[&str]| c == "festive" && !f.world.to_ascii_lowercase().starts_with("all") && kinds.iter().any(|kind| f.name.trim_end_matches(|n: char| n.is_ascii_digit()).to_ascii_lowercase().ends_with(kind));
     if f.is_metal_deposit() {
         FeatureGroup::Metal
     } else if f.geothermal || c.contains("vent") {
         FeatureGroup::Vents
     } else if c.contains("corpse") || c == "heaps" {
         FeatureGroup::Wrecks
-    } else if ["trees", "foliage", "shrubs", "plants", "gasplants", "kelp", "anemones", "corals", "aquacorals", "weeds"].contains(&c.as_str()) {
+    } else if ["trees", "foliage", "shrubs", "plants", "gasplants", "kelp", "anemones", "corals", "aquacorals", "weeds"].contains(&c.as_str()) || own(&["pine", "fir"]) {
         FeatureGroup::Trees
-    } else if ["rocks", "spires", "nodes", "craters", "ruin", "glyph", "chunks", "dragonteeth"].contains(&c.as_str()) {
+    } else if ["rocks", "spires", "nodes", "craters", "ruin", "glyph", "chunks", "dragonteeth"].contains(&c.as_str()) || own(&["rock"]) {
         FeatureGroup::Rocks
     } else {
         FeatureGroup::Other
@@ -1568,7 +1620,8 @@ pub fn feature_group(f: &ta_data::FeatureDef) -> FeatureGroup {
 }
 
 /// Whether a feature `world` belongs on a map of `planet` (both as the data spells them:
-/// "Green Planet" maps use "greenworld" features, "Red Planet" "mars", "Lunar" "moon").
+/// "Green Planet" maps use "greenworld" features, "Red Planet" "mars", "Lunar" "moon", TA Reborn's
+/// asteroids the moon's too).
 /// Features of every world ("All Worlds") fit anywhere.
 pub fn world_matches(planet: &str, world: &str) -> bool {
     let norm = |s: &str| s.to_ascii_lowercase().replace("planet", "").replace("world", "").replace(' ', "");
@@ -1578,7 +1631,7 @@ pub fn world_matches(planet: &str, world: &str) -> bool {
     }
     let p = match p.as_str() {
         "red" => "mars".to_string(),
-        "lunar" => "moon".to_string(),
+        "lunar" | "asteroidbelt" => "moon".to_string(),
         "" => "green".to_string(),
         // (TA Reborn's real places hold the green, lush, island, desert and ice worlds' features.)
         "earth" => return ["green", "lush", "archipelago", "desert", "ice"].iter().any(|k| world_matches(k, world)),
@@ -1680,6 +1733,59 @@ mod interaction_tests {
         assert_eq!(editor.loading.take(), Some(Pending::Open("missing-map".into())));
         assert!(!editor.may_quit(), "a failed replacement must still protect the retained map");
         assert_eq!(editor.doc.props.description, "Keep me if the next map fails to load");
+    }
+
+    /// The features panel opens on a group that has something for the map's planet (TA has no trees for
+    /// its lava worlds), and says which groups have none.
+    #[test]
+    fn the_features_panel_goes_to_a_group_the_planet_has() {
+        let feature = |name: &str, category: &str, world: &str| ta_data::FeatureDef { name: name.into(), category: category.into(), world: world.into(), filename: "painting".into(), ..Default::default() };
+        let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
+        data.features = vec![feature("Fir", "trees", "greenworld"), feature("Boulder", "rocks", "greenworld"), feature("Basalt", "rocks", "lava"), feature("Geyser", "steamvents", "lava")];
+        let mut editor = editor();
+        editor.doc.props.planet = "Lava".into();
+        assert_eq!(editor.feature_group, FeatureGroup::Trees, "the group it opens on");
+        assert_eq!(editor.count_features(&data), [0, 1, 0, 1, 0, 0]);
+        assert_eq!((editor.feature_group, editor.feature_choice), (FeatureGroup::Rocks, Some(2)));
+        // A group the player picked stays though it has none, and through a search, until the planet is
+        // another.
+        editor.feature_group = FeatureGroup::Trees;
+        editor.feature_search = "gey".into();
+        assert_eq!(editor.count_features(&data), [0, 0, 0, 1, 0, 0]);
+        assert_eq!(editor.feature_group, FeatureGroup::Trees);
+        editor.feature_search.clear();
+        editor.feature_group = FeatureGroup::Vents;
+        editor.doc.props.planet = "Green Planet".into();
+        assert_eq!(editor.count_features(&data), [1, 1, 0, 0, 0, 0]);
+        assert_eq!((editor.feature_group, editor.feature_choice), (FeatureGroup::Trees, Some(0)));
+    }
+
+    /// OPEN A MAP lists the maps again each time it opens, whichever way it was closed: Escape takes it
+    /// down before the dialog's own code is run again, and a map saved since was missing from the list.
+    #[test]
+    fn the_maps_are_listed_again_each_time_they_are_asked_for() {
+        let vfs = Arc::new(ta_vfs::Vfs::new());
+        let data = Arc::new(ta_data::GameData::load(&vfs));
+        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let assets = Assets { vfs, data, types, maps: Vec::new(), selectable_maps: Vec::new(), campaigns: Vec::new(), data_hash: 7, compatibility: Default::default(), mods: Default::default() };
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let camera = Camera::new(glam::Vec2::new(1280.0, 720.0));
+        let keys = ta_config::Keys::default();
+        let mut editor = editor();
+        let frame = |editor: &mut Editor| {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), ..Default::default() };
+            ctx.run_ui(raw, |ui| editor.ui(ui, &assets, &camera, &keys)).drop_without_applying_deltas();
+        };
+        editor.dialog = Dialog::Open;
+        frame(&mut editor);
+        assert!(editor.open_maps.is_some(), "read as it opened");
+        frame(&mut editor);
+        assert!(editor.open_maps.is_some(), "and kept while it is");
+        // (As `update` does with Escape.)
+        editor.dialog = Dialog::None;
+        frame(&mut editor);
+        assert!(editor.open_maps.is_none());
     }
 
     #[test]

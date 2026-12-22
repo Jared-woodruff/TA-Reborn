@@ -282,8 +282,9 @@ impl<'a> Panel<'a> {
         });
         let rect = inner.response.rect;
         ui.painter().set(background, panel_shapes(ui.ctx(), rect));
-        // (Whether a text field is being typed in, for the next frame's Escape.)
-        let typing = ui.ctx().egui_wants_keyboard_input();
+        // (Whether a text field is being typed in, for the next frame's Escape. Not a button with the
+        // keyboard's focus: a gamepad's B went back only at its second press once the d-pad had moved.)
+        let typing = ui.ctx().text_edit_focused();
         ui.ctx().data_mut(|d| d.insert_temp(typing_id(), typing));
         PanelResponse { inner: inner.inner, exit, rect }
     }
@@ -293,12 +294,6 @@ fn typing_id() -> Id {
     Id::new("ta_ui::panel::typing")
 }
 
-/// Enter was pressed for a page's one main button (BEGIN MISSION, LAUNCH BATTLE): only while nothing
-/// has the focus. Where something has, the key presses that (BACK among them), as a gamepad's A does.
-pub fn enter_for_main(ctx: &Context) -> bool {
-    ctx.memory(|m| m.focused().is_none()) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
-}
-
 /// Escape was pressed to go back: not to leave a text field (egui has already let go of its
 /// focus, so this asks about the frame before), to close a drop-down, or to close a dialog over
 /// the page (`layer` the page's: a dialog open over it last frame, other than itself, takes the
@@ -306,8 +301,27 @@ pub fn enter_for_main(ctx: &Context) -> bool {
 /// a [`Panel`]'s [`Exit::Back`] asks it itself.
 pub fn escape_goes_back(ctx: &Context, layer: egui::LayerId) -> bool {
     let typing = ctx.data(|d| d.get_temp::<bool>(typing_id())).unwrap_or(false);
-    let dialog_over = ctx.memory(|m| m.top_modal_layer()).is_some_and(|top| top != layer);
-    !typing && !dialog_over && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    !typing && !dialog_over(ctx, layer) && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+}
+
+/// Enter was pressed for what the page on `layer` is for (its [`hero_button`]'s work: the mission
+/// begins, the battle is launched): with no control having the keyboard's focus, no drop-down open
+/// and no dialog over the page. A control with the focus takes Enter as its click, and egui leaves
+/// the key where it is: BACK, or the X, with the focus started the battle it was to leave. Struck,
+/// not held: an Enter still down from the page before began the mission as its briefing opened.
+pub fn enter_goes_ahead(ctx: &Context, layer: egui::LayerId) -> bool {
+    if ctx.memory(|m| m.focused().is_some()) || dialog_over(ctx, layer) || egui::Popup::is_any_open(ctx) {
+        return false;
+    }
+    ctx.input_mut(|i| {
+        let struck = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()));
+        struck && i.consume_key(Modifiers::NONE, Key::Enter)
+    })
+}
+
+/// A dialog was open last frame over what is on `layer`, other than itself: the keys are its.
+fn dialog_over(ctx: &Context, layer: egui::LayerId) -> bool {
+    ctx.memory(|m| m.top_modal_layer()).is_some_and(|top| top != layer)
 }
 
 // ---- Transitions ---------------------------------------------------------------------------
@@ -1033,9 +1047,10 @@ pub const LIST_ROW: f32 = 28.0;
 
 /// The step the Up and Down arrow keys take through a list this frame (-1 up, 1 down, 0), while
 /// nothing else has the keyboard: no widget focused (a search or a chat being typed in), no
-/// drop-down open.
+/// drop-down open, no dialog over the list (the keys chose another map behind SKIRMISH's rules, and
+/// behind the lobby's question, for everyone in it).
 pub fn list_arrows(ui: &Ui) -> isize {
-    if ui.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ui.ctx()) {
+    if ui.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ui.ctx()) || dialog_over(ui.ctx(), ui.layer_id()) {
         return 0;
     }
     ui.input(|i| i.key_pressed(Key::ArrowDown) as isize - i.key_pressed(Key::ArrowUp) as isize)
@@ -1509,6 +1524,70 @@ mod tests {
         assert_eq!(step_through::<i32>(&[], 1, 1), None);
     }
 
+    /// A frame of a page with a BACK, a button in it and a list, and over it a dialog with a button of
+    /// its own if `dialog`: what the page's keys did (went back, went ahead, the list's step), and the
+    /// page's button.
+    fn keyed_frame(ctx: &Context, keys: &[(Key, bool)], dialog: bool) -> ((bool, bool, isize), Response) {
+        // (Not interface text: kept out of the languages' template.)
+        let title = String::from("A PAGE");
+        let events = keys.iter().map(|&(key, pressed)| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }).collect();
+        let (mut did, mut button) = ((false, false, 0), None);
+        ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() }, |ui| {
+            let page = Panel::new(&title).width(400.0).exit(Exit::Back).show(ui, |ui| {
+                did.2 = list_arrows(ui);
+                button = Some(ui.button("a button"));
+            });
+            did.1 = enter_goes_ahead(ui.ctx(), ui.layer_id());
+            did.0 = page.exit;
+            if dialog {
+                modal(ui.ctx(), "over it", Panel::new(&title).width(200.0), false, |ui| ui.allocate_space(vec2(100.0, 40.0)));
+            }
+        })
+        .drop_without_applying_deltas();
+        (did, button.unwrap())
+    }
+
+    /// Enter goes ahead only while no control has the focus (it is that control's click then), when
+    /// struck, not held from the page before; Escape goes back at its first press from a button, as
+    /// from nothing.
+    #[test]
+    fn enter_goes_ahead_and_escape_back_as_they_are_struck() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        keyed_frame(&ctx, &[], false);
+        assert_eq!(keyed_frame(&ctx, &[(Key::Enter, true)], false).0, (false, true, 0), "struck with nothing focused: ahead");
+        assert_eq!(keyed_frame(&ctx, &[(Key::Enter, true)], false).0, (false, false, 0), "still held, its repeats go nowhere");
+        keyed_frame(&ctx, &[(Key::Enter, false)], false);
+        // The button focused: Enter is its click.
+        let (_, button) = keyed_frame(&ctx, &[], false);
+        ctx.memory_mut(|m| m.request_focus(button.id));
+        keyed_frame(&ctx, &[], false);
+        let (did, button) = keyed_frame(&ctx, &[(Key::Enter, true), (Key::Enter, false)], false);
+        assert!(button.clicked() && did == (false, false, 0), "the button's click and no more: {did:?}");
+        assert!(ctx.memory(|m| m.has_focus(button.id)));
+        assert_eq!(keyed_frame(&ctx, &[(Key::Escape, true), (Key::Escape, false)], false).0, (true, false, 0), "back at the first press");
+    }
+
+    /// The keys are the dialog's while one is over the page: no arrow goes to the page's list, no Enter
+    /// goes ahead, no Escape goes back.
+    #[test]
+    fn a_dialog_keeps_the_keys_from_the_page_under_it() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let tap = |key| [(key, true), (key, false)];
+        keyed_frame(&ctx, &[], false);
+        assert_eq!(keyed_frame(&ctx, &tap(Key::ArrowDown), false).0, (false, false, 1));
+        assert_eq!(keyed_frame(&ctx, &tap(Key::ArrowUp), false).0, (false, false, -1));
+        keyed_frame(&ctx, &[], true);
+        keyed_frame(&ctx, &[], true);
+        for key in [Key::ArrowDown, Key::ArrowUp, Key::Enter, Key::Escape] {
+            assert_eq!(keyed_frame(&ctx, &tap(key), true).0, (false, false, 0), "{key:?}");
+        }
+        // Closed: the page's again, from the frame after.
+        keyed_frame(&ctx, &[], false);
+        assert_eq!(keyed_frame(&ctx, &tap(Key::ArrowDown), false).0, (false, false, 1));
+    }
+
     /// A body taller than the panel scrolls; the footer under it stays inside the panel.
     #[test]
     fn a_footer_stays_in_sight_under_a_tall_body() {
@@ -1740,28 +1819,6 @@ mod tests {
         let (wider, width) = settled(460.0);
         assert_eq!((wider, width), (inset, asked + 160.0), "as far in on a page 160 points wider than asked");
         assert_eq!(settled(300.0), (inset, asked), "and back with it");
-    }
-
-    /// Enter is a page's main button's only while nothing has the focus: what has it is pressed by
-    /// the key, BACK among them.
-    #[test]
-    fn enter_is_the_main_buttons_while_nothing_has_the_focus() {
-        let ctx = Context::default();
-        let frame = |focus: bool| {
-            let mut main = false;
-            for _ in 0..2 {
-                let key = egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
-                ctx.run_ui(egui::RawInput { events: vec![key], ..Default::default() }, |ui| {
-                    let back = ui.button(String::from("a way back"));
-                    if focus { back.request_focus() } else { back.surrender_focus() }
-                    main = enter_for_main(ui.ctx());
-                })
-                .drop_without_applying_deltas();
-            }
-            main
-        };
-        assert!(frame(false), "nothing has the focus: the page's button");
-        assert!(!frame(true), "a button has it: that one");
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::Vec2;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 
 /// How far (window pixels) a held button may move from where it went down and still make a
 /// click, not a drag.
@@ -18,6 +18,8 @@ pub struct Input {
     pressed: HashSet<KeyCode>,
     /// Chords use the modifiers at key-down, even if they change before redraw.
     key_modifiers: HashMap<KeyCode, ModifiersState>,
+    /// The letters of the keys pressed this frame, as the player's layout has them ([`letter_of`]).
+    letters: HashMap<KeyCode, char>,
     pub mouse: Vec2,
     pub mouse_delta: Vec2,
     /// The mouse's own motion (device counts), also while the cursor is held in the window
@@ -117,6 +119,19 @@ pub fn main_key(code: KeyCode) -> KeyCode {
     }
 }
 
+/// The Latin letter (small) on a key: the one the player's layout types with it, `typed` (winit's
+/// logical key, which Ctrl does not change; Shift only makes it a capital). The physical keys are named
+/// by their places on a US keyboard, where a German one has Z and Y the other way round and a French
+/// one its Z on W. A layout that types another script there (Russian, Greek, Hebrew) goes by the place,
+/// as its keyboards' own Latin letters do; one with something else on the key (Dvorak's semicolon in
+/// Z's place) has no letter there.
+fn letter_of(key: KeyCode, typed: &Key) -> Option<char> {
+    match typed {
+        Key::Character(text) if text.is_ascii() => text.chars().next().filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_lowercase()),
+        _ => crate::keys::letter_at(key),
+    }
+}
+
 impl Input {
     /// A benchmark accepts keyboard input only for its cancellation keys. Consume pointer
     /// and text events before egui sees them too: an idle pointer must not hover the scene,
@@ -195,8 +210,7 @@ impl Input {
                     match event.state {
                         ElementState::Pressed if !ui_wants_keyboard => {
                             if self.held.insert(code) {
-                                self.pressed.insert(code);
-                                self.key_modifiers.insert(code, self.modifiers);
+                                self.key_down(code, letter_of(code, &event.logical_key));
                             }
                         }
                         ElementState::Released => {
@@ -273,6 +287,22 @@ impl Input {
         self.pressed.contains(&key) && !self.claimed.contains(&key)
     }
 
+    /// Whether the key of `letter` (small) was pressed this frame, wherever the player's layout has it:
+    /// for what is known by its letter on every keyboard, as Ctrl+Z is.
+    pub fn letter_pressed(&self, letter: char) -> bool {
+        self.pressed.iter().any(|key| !self.claimed.contains(key) && self.letters.get(key) == Some(&letter))
+    }
+
+    /// A key gone down this frame, with the letter on it.
+    fn key_down(&mut self, key: KeyCode, letter: Option<char>) {
+        self.pressed.insert(key);
+        self.key_modifiers.insert(key, self.modifiers);
+        match letter {
+            Some(letter) => self.letters.insert(key, letter),
+            None => self.letters.remove(&key),
+        };
+    }
+
     pub fn key_pressed_modifiers(&self, key: KeyCode) -> ModifiersState {
         self.key_modifiers.get(&key).copied().unwrap_or(self.modifiers)
     }
@@ -285,6 +315,7 @@ impl Input {
         self.held.clear();
         self.pressed.clear();
         self.key_modifiers.clear();
+        self.letters.clear();
         self.kb_modifiers = ModifiersState::empty();
         self.modifiers = self.pad_modifiers;
     }
@@ -312,11 +343,10 @@ impl Input {
         self.pad_buttons.clear();
     }
 
-    /// Presses a key for this frame (scripted checks).
+    /// Presses a key for this frame (scripted checks), as on a US keyboard.
     pub fn press(&mut self, key: KeyCode) {
-        self.pressed.insert(key);
         self.held.insert(key);
-        self.key_modifiers.insert(key, self.modifiers);
+        self.key_down(key, crate::keys::letter_at(key));
     }
 
     /// The keyboard's modifiers held from now on (scripted checks).
@@ -491,6 +521,7 @@ impl Input {
         self.pad_buttons.clear();
         self.pressed.clear();
         self.key_modifiers.clear();
+        self.letters.clear();
         self.buttons_pressed.clear();
         self.buttons_released.clear();
         self.pressed_modifiers.clear();
@@ -537,6 +568,35 @@ mod tests {
         assert!(!input.held(KeyCode::ArrowLeft) && !input.pressed(KeyCode::ArrowLeft));
         assert!(input.modifiers.is_empty());
         assert!(input.button_held(MouseButtonId::Left) && input.button_pressed(MouseButtonId::Left), "the click stays");
+    }
+
+    /// Ctrl+Z is the key marked Z on every keyboard: by the letter the player's layout has on the key,
+    /// by the key's place where the layout has no Latin letters.
+    #[test]
+    fn a_letter_is_the_one_the_players_layout_has_on_the_key() {
+        let typed = |code: KeyCode, text: &str| {
+            let mut input = Input::default();
+            input.on_event(&WindowEvent::ModifiersChanged(ModifiersState::CONTROL.into()), false, false);
+            input.key_down(code, letter_of(code, &Key::Character(text.into())));
+            assert!(input.pressed(code), "the key's place stays what the battle's keys go by");
+            ('a'..='z').filter(|&c| input.letter_pressed(c)).collect::<String>()
+        };
+        assert_eq!(typed(KeyCode::KeyZ, "z"), "z", "a US keyboard");
+        assert_eq!(typed(KeyCode::KeyZ, "Z"), "z", "with Shift");
+        assert_eq!((typed(KeyCode::KeyY, "z"), typed(KeyCode::KeyZ, "y")), ("z".into(), "y".into()), "a German one");
+        assert_eq!((typed(KeyCode::KeyW, "z"), typed(KeyCode::KeyZ, "w")), ("z".into(), "w".into()), "a French one");
+        assert_eq!((typed(KeyCode::Slash, "z"), typed(KeyCode::KeyZ, ";")), ("z".into(), String::new()), "Dvorak's");
+        assert_eq!((typed(KeyCode::KeyZ, "я"), typed(KeyCode::KeyS, "Ы")), ("z".into(), "s".into()), "a Russian one, by its places");
+        assert_eq!(letter_of(KeyCode::KeyZ, &Key::Named(winit::keyboard::NamedKey::Process)), Some('z'), "an input method has the key: by its place");
+        assert_eq!(letter_of(KeyCode::Escape, &Key::Named(winit::keyboard::NamedKey::Escape)), None);
+        // Let go of with the frame, and theirs who claim the key.
+        let mut input = Input::default();
+        input.press(KeyCode::KeyZ);
+        assert!(input.letter_pressed('z'), "a scripted key is a US keyboard's");
+        input.claim_keys(&[KeyCode::KeyZ]);
+        assert!(!input.letter_pressed('z'));
+        input.end_frame();
+        assert!(!input.letter_pressed('z'));
     }
 
     #[test]

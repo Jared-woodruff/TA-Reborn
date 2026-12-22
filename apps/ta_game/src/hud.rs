@@ -821,12 +821,12 @@ impl Hud {
     }
 
     /// A film's interface, drawn over each of its pictures (in a pass of the interface at the
-    /// picture's size, `film.rs`): the cast's scoreboard and kill feed when `cast`, on the film's
-    /// clock (`now`), at the top of a picture with nothing else over it.
-    pub fn film_overlay(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, cast: bool, now: f64) {
+    /// picture's size, `film.rs`): the cast's scoreboard (`board` of the way into view) and kill
+    /// feed when `cast`, on the film's clock (`now`), at the top of a picture with nothing else over it.
+    pub fn film_overlay(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, cast: bool, board: f32, now: f64) {
         let clear = Clearance { left: 0.0, top: 0.0, bottom: 0.0, center: 0.0, view: ctx.content_rect(), right_top: 0.0 };
         let was = std::mem::replace(&mut game.cast, cast);
-        self.cast_at(ctx, vfs, game, clear, now);
+        self.cast_at(ctx, vfs, game, clear, now, board);
         game.cast = was;
     }
 

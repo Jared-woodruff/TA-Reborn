@@ -67,7 +67,7 @@ fn time_tag(time: &crate::stage::Hours) -> Option<&'static str> {
 /// player's, a mod's (by the mod's name, in the player's language when the mod translates it).
 fn origin_heading(origin: &Origin) -> (String, Color32) {
     match origin {
-        Origin::BuiltIn => (t(ta_data::map::Origin::Reborn.name()).to_uppercase(), crate::map_list::color(ta_data::map::Origin::Reborn)),
+        Origin::BuiltIn => (ta_ui::i18n::upper(t(ta_data::map::Origin::Reborn.name())), crate::map_list::color(ta_data::map::Origin::Reborn)),
         Origin::Own => (t("YOUR OWN").to_string(), SKY),
         Origin::Mod { name, .. } => (ta_ui::i18n::upper(ta_ui::i18n::td(name)), crate::map_list::color(ta_data::map::Origin::Mod)),
     }

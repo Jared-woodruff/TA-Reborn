@@ -6,7 +6,7 @@
 
 use egui::{Align2, Color32, CornerRadius, RichText, Sense, Shape, Stroke, StrokeKind, vec2};
 use ta_net::{LobbySlot, MapStatus, Msg, SlotKind};
-use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -30,7 +30,7 @@ fn map_words(status: MapStatus) -> Option<(&'static str, Color32)> {
 /// with (`name`, the first they lack or have another version of), in its colour (none: they have
 /// them all).
 fn computer_mod_words(status: MapStatus, name: &str) -> Option<(String, Color32)> {
-    let name = td(name).to_uppercase();
+    let name = upper(td(name));
     match status {
         MapStatus::Ready => None,
         MapStatus::Checking => Some((t("CHECKING THE COMPUTER PLAYERS…").to_string(), STEEL)),
@@ -55,7 +55,7 @@ fn computer_mod_tip(person: &str, status: MapStatus, name: &str) -> String {
 fn computer_words(difficulty: u8, persona: u8, bonus: ta_sim::AiBonus) -> String {
     let level = crate::setup::level_words(super::ai_difficulty(difficulty), bonus);
     let persona = t(crate::setup::persona_name(ta_ai::Persona::from_code(persona).unwrap_or_default()));
-    format!("{} · {}", level.to_uppercase(), persona.to_uppercase())
+    format!("{} · {}", upper(&level), upper(persona))
 }
 
 /// A mod's computer player's seat (`SlotKind::ModAi`): `offered`'s, its options at their defaults,
@@ -173,7 +173,7 @@ impl NetLobby {
                     self.battlefield(ui, assets, host, &mut changed);
                     if !wide {
                         ui.add_space(12.0);
-                        self.talk(ui, host, &mut changed, 220.0);
+                        self.talk(ui, host, 220.0);
                     }
                 });
                 ui.vertical(|ui| {
@@ -190,7 +190,7 @@ impl NetLobby {
                 if wide {
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
-                        self.talk(ui, host, &mut changed, 380.0);
+                        self.talk(ui, host, 380.0);
                     });
                 }
             });
@@ -849,14 +849,14 @@ impl NetLobby {
 
     /// The battle's name (the host's to give), where others reach it (the host's to share),
     /// and the chat.
-    fn talk(&mut self, ui: &mut egui::Ui, host: bool, changed: &mut bool, height: f32) {
+    fn talk(&mut self, ui: &mut egui::Ui, host: bool, height: f32) {
         if host {
             panel::section(ui, "BATTLE NAME");
             let counting = self.state.countdown.is_some();
             let field = ui.add_enabled(!counting, egui::TextEdit::singleline(&mut self.state.title).char_limit(48).desired_width(ui.available_width()).margin(egui::Margin::symmetric(8, 6)));
             // (It goes out once typed: when the field is left.)
             if field.lost_focus() {
-                *changed = true;
+                self.name_battle();
             }
             ui.add_space(8.0);
             if let Some(address) = self.address.clone() {

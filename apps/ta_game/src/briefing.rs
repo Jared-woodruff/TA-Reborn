@@ -6,7 +6,7 @@
 
 use egui::{Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use ta_data::mission::{BriefColor, Goal, Mission};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{t, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
@@ -138,7 +138,7 @@ impl Briefing {
                 w::fitted_title(ui, &self.title, 30.0, TEXT_BRIGHT);
             });
             if !self.planet.is_empty() {
-                ui.label(RichText::new(self.planet.to_uppercase()).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+                ui.label(RichText::new(upper(&self.planet)).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
             }
             ui.add_space(6.0);
             // Three columns of one height: the mission's picture over its objectives, the words
@@ -233,7 +233,9 @@ impl Briefing {
                     self.skipped = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if panel::hero_button(ui, "BEGIN MISSION", vec2(300.0, 56.0), true).clicked() {
+                    let begin = panel::hero_button(ui, "BEGIN MISSION", vec2(300.0, 56.0), true);
+                    ta_ui::pad::focus_as_it_opens(ui.ctx(), "briefing", &begin);
+                    if begin.clicked() {
                         action = BriefingAction::Begin;
                     }
                 });
@@ -242,9 +244,9 @@ impl Briefing {
         if response.exit {
             action = BriefingAction::Back;
         }
-        // Enter begins (nothing having the focus: else it presses that); Space shows the words at
-        // once.
-        if panel::enter_for_main(&ctx) {
+        // Enter begins (unless it is the click of a button that has the focus); Space shows the words
+        // at once.
+        if panel::enter_goes_ahead(&ctx, ui.layer_id()) {
             action = BriefingAction::Begin;
         }
         if ui.input(|i| i.key_pressed(egui::Key::Space)) {

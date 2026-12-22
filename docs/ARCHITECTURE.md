@@ -96,6 +96,16 @@ left; the missions and achievements it alone gave, from what `MatchEntry::gave` 
 checkpoints) and refuses further awards, from any copy of its saves; the history leaves it out.
 Nothing in the deterministic simulation depends on profile IDs, wall-clock dates or rank.
 
+The game writes a battle's checkpoints (every thirty seconds, and as something is earned) on a
+worker, one at a time (`apps/ta_game/src/app/career.rs`): reading, checking, writing and flushing
+the ledger of four hundred battles takes a fifth of a second, which the battle stood still for.
+What came of one is taken in at the frame it is back, the career as it was written with it
+(`Award::career`: the file is not read again for it). Only leaving the battle and closing the game
+wait for the one in hand and for the last, and the result's debrief for its record. Each names its
+battle and profile, so none counts for another's. A store keeps the ledger it wrote last beside the
+file's text (`profiles::Kept`): the next checkpoint makes it out of the file again only where
+someone else has written there since.
+
 XP rewards completed units/buildings, kills, captures, produced resources, play time,
 completed matches and wins. Cumulative score division preserves progress between
 checkpoints. Rank thresholds are `250 * (level - 1) * level`, with levels 1 through 100,
@@ -2638,7 +2648,8 @@ the keys' legends laid out as the model's `anchor.keys` says, a battle planned i
 print of Coast To Coast (`ta_render::map_preview` of the install's map, its starts ringed and
 crossed), the computer's case badge with TA Reborn's emblem), and paces it: dark, the camera
 coming in to the seat from a step back as the tube warms up from a line and degausses
-(`ARRIVE`), the movies (the last, the main intro, watched from closer:
+(`ARRIVE`), the movies, on the interface's clock, so that a capture films them at their pace
+(`MoviePlayer::update`; the last, the main intro, watched from closer:
 `IntroRoom::focus_on_tube`), the lean-in until the glass fills the view; the mouse pulls the
 view a little. It drives the room's lamps (`RoomFrame::glows`: the
 computer's, the drive's as the movie streams, the modem's data, the displays), the moon behind
@@ -3056,10 +3067,24 @@ where the units go (`hud/domain.rs`, below).
   as the backdrop darkens (`entrance` restarts whenever something was not drawn the frame
   before). The title menu's entries build up one after another (`stagger`). Escape goes
   back from pages with a BACK button, unless it only left a text field (egui drops the
-  focus first, so the panel remembers whether the last frame was typing) or closed a
-  drop-down; it closes the options and the controls reference, and the pause menu
-  ignores it while one of those is open. The arrow keys focus the title's first entry when
-  nothing has the keyboard, move between entries, and Enter picks one.
+  focus first, so the panel remembers whether the last frame was typing; with a button focused
+  it goes back at the first press) or closed a drop-down; it closes the options and the controls
+  reference, and the pause menu ignores it while one of those is open. A page under a dialog
+  hears nothing of it. The jukebox, a unit's page (F1), CHEATS and SHARE are no dialogs, so they
+  have it from one place before the screens' own keys (`State::close_top_panel`): Escape, a
+  gamepad's B or Start puts away the one on top, and nothing else that frame. The arrow keys
+  focus the title's first entry when nothing has the keyboard, move between entries, and Enter
+  picks one. A page with one way on (a briefing's BEGIN MISSION, Conquest's LAUNCH BATTLE) goes
+  ahead on Enter while nothing has the focus (`enter_goes_ahead`: a button that has it is what
+  Enter clicks), and opens with the focus on that button where a gamepad is in use
+  (`pad::focus_as_it_opens`).
+* **Settings that move their own page** (`ta_ui::settings::when_let_go`): INTERFACE SCALE and the
+  window's size are taken as their control is let go (the mouse's button, an arrow key, Enter on a
+  typed number), the page standing still under the pointer until then: taken as they moved, the
+  slider slid and grew under the pointer, which was then read against the new rail, and the scale
+  ran away. The control keeps its focus and stays in sight as the page turns narrow or wide.
+  `ta_ui::zoom::keep_pointer`, on both programs' raw input, moves the pointer's place into the new
+  scale's points, which egui-winit keeps in the old ones until the mouse next moves.
 * **Interface sounds** (`ta_ui::sound`): widgets ask for a sound when used (one a frame,
   the last asked for wins: a title entry's own over the button's); the game plays TA's
   sound for the event in `gamedata/allsound.tdf` (`ta_audio::UiSounds`): BIGBUTTON for
@@ -4278,7 +4303,9 @@ where the units go (`hud/domain.rs`, below).
   screen (`Screen::Editor`, frames in `State::editor_frame`; the menu's battle waits). Round
   the view (`ui.rs`, `status.rs`): the top bar (the map's state, its problems from
   `checks.rs`, the file's buttons, TEST PLAY), the labelled tool palette, a status bar (the
-  ground under the pointer, the tool's keys, the KEYS & MOUSE page), switches over the view
+  ground under the pointer, the tool's keys, the KEYS & MOUSE page; Ctrl+Z and the other letters
+  are the player's layout's, `Input::letter_pressed`, where the battle's keys go by their places),
+  switches over the view
   (grid, height map, features, start positions, void cells) and `navigator.rs`'s miniature
   of the map. TEST PLAY saves the map and keeps the editor in `State::test_editor` while a
   duel is fought on it; leaving the battle (`Transition::ToMenu`) becomes
@@ -4298,8 +4325,9 @@ where the units go (`hud/domain.rs`, below).
   heights (with its features and void cells, `Clip::paste`'s `PasteWith`; heights relative
   to the ground there laid on it by the copy's edge level); features filtered to the
   planet's world (`world_matches`: "Green Planet" → greenworld, "Red Planet" → mars,
-  "Lunar" → moon; ALL WORLDS lifts it) and to trees, rocks, metal, vents, wrecks and the rest,
-  shown as a grid of pictures, placed (a see-through, tinted ghost under the pointer, its art
+  "Lunar" and "Asteroid Belt" → moon; ALL WORLDS lifts it) and to trees, rocks, metal, vents,
+  wrecks and the rest (`Editor::count_features`: the groups with none are dim, and on another
+  planet's map the panel goes on to one that has some), shown as a grid of pictures, placed (a see-through, tinted ghost under the pointer, its art
   loaded into the view's sprites with `View::load_visual`), scattered (`tools::Scatter`: random
   tries in the brush, kept a density's spacing apart by `MapDoc::feature_near`, on the land or
   the sea as where the stroke began) or erased, and taken from the map with Alt+click
@@ -4558,7 +4586,11 @@ where the units go (`hud/domain.rs`, below).
   them of every player's units under attack (once a fight, half a minute or 700 units apart, the
   Commander's apart) and their notable losses (`Game::note_kill`'s), the player named, each with
   a place for LOOK and the alert key, while the notices under the top bar stay a player's (a
-  spectator's battle window stays clear for a broadcast). A beaten player who keeps watching a
+  spectator's battle window stays clear for a broadcast). A battle between computer players alone
+  is told by their personas' names (`chatter::persona_names`, drawn from the battle's seed and
+  sides, no rivals of the player's among them: everyone who opens the replay reads the same) in the
+  cast, the companion, the statistics, the history and the film's title card, "Reborn AI (Hard)"
+  their second line (`Game::player_label`, `player_kind`). A beaten player who keeps watching a
   team game (`Game::watching_team`, `Game::team_bound`) sees what the team sees while it fights
   on (the team shares one sight, `Sim::vision_slot`), the figures of one of the team (the first
   ally still in, or the one picked), of the enemy only who they are (`Game::may_inspect` keeps
@@ -4574,7 +4606,9 @@ where the units go (`hud/domain.rs`, below).
   and pause state) and fast-forwarding. Construction preserves the recorded local player
   before switching to spectator view: Conquest resources, Commander XP and veterans
   depend on that identity. Seeking clears old effects, restores wreck heat and refreshes
-  the skin perspective. Playback and highlight clips stop at the recorded final tick.
+  the skin perspective. Playback and highlight clips stop at the recorded final tick. The battle's
+  history is told all the way through a battle run through fast (`Game::tell_quietly`: a save
+  loading, a jump in a replay, a capture's), each event at its own time, with no notice or sound.
 * File format (`RECORD_VERSION = 46`) and simulation revision (`SIMULATION_VERSION`) are
   separate. Verified compatible body layouts 36–40 remain readable and have frozen
   fixture coverage; 41 adds bounded compatibility metadata rather than changing commands;
@@ -5186,7 +5220,10 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   unfinished changes nothing. Each report keeps its details (`ReportDetails`: who came home,
   who was newly ranked, who fell, the Commander's experience before and after) for the
   journal's latest 12 battles; older entries keep only their counts, and validation checks
-  the details against the counts.
+  the details against the counts: all are counted, the most experienced named (`LISTED`, as
+  many as may stay on and be sent; an army of sixty home was refused, and its victory lost). A
+  battle taken up from a save older than its conquest (`Standing`: decided there since, or the
+  conquest given up) says so as play begins and on its result: it changes nothing there.
 * Persistence distinguishes a missing save from an unreadable one. `load_at` accepts only
   an ordinary file of at most 1 MiB and validates topology, indices, finite positions,
   ownership/progress consistency and experience before the UI or game uses them. Format 2

@@ -515,6 +515,10 @@ impl MapDoc {
             doc.sections.insert(0, standard_header());
         }
         let Some(header) = doc.sections.iter_mut().find(|s| s.name.eq_ignore_ascii_case("GlobalHeader")) else { return doc };
+        // The planet is still the one the map came with: what its sea does is the map's own (the
+        // mist of TA's slate worlds, and Red Planet's sea, are `lavaworld=1`, which bars the way,
+        // without their planet's name saying so). A new map has no OTA yet: its planet's.
+        let same_planet = self.ota.is_some() && header.get("planet").is_some_and(|was| was.trim().eq_ignore_ascii_case(p.planet.trim()));
         let num = |v: f32| if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v}") };
         header.set("missionname", p.name.trim());
         header.set("missiondescription", p.description.trim());
@@ -527,19 +531,21 @@ impl MapDoc {
         header.set("numplayers", if n >= 2 { (2..=n).map(|k| k.to_string()).collect::<Vec<_>>().join(", ") } else { n.max(1).to_string() });
         let size = |px: f32| ((px / 512.0).round() as u32).max(1);
         header.set("size", format!("{} x {}", size(self.width_px()), size(self.height_px())));
-        let lava = p.planet.to_ascii_lowercase().contains("lava");
-        if lava || header.get("lavaworld").is_some() {
-            header.set("lavaworld", if lava { "1" } else { "0" });
-        }
-        // Acid planets' seas do damage (TA's acid maps: 10 a second), others' don't.
-        let acid = p.planet.to_ascii_lowercase().contains("acid");
-        if acid {
-            header.set("waterdoesdamage", "1");
-            if header.get("waterdamage").is_none_or(|v| v.trim().parse::<f32>().is_ok_and(|d| d <= 0.0)) {
-                header.set("waterdamage", "10");
+        if !same_planet {
+            let lava = p.planet.to_ascii_lowercase().contains("lava");
+            if lava || header.get("lavaworld").is_some() {
+                header.set("lavaworld", if lava { "1" } else { "0" });
             }
-        } else if header.get("waterdoesdamage").is_some() {
-            header.set("waterdoesdamage", "0");
+            // Acid planets' seas do damage (TA's acid maps: 10 a second), others' don't.
+            let acid = p.planet.to_ascii_lowercase().contains("acid");
+            if acid {
+                header.set("waterdoesdamage", "1");
+                if header.get("waterdamage").is_none_or(|v| v.trim().parse::<f32>().is_ok_and(|d| d <= 0.0)) {
+                    header.set("waterdamage", "10");
+                }
+            } else if header.get("waterdoesdamage").is_some() {
+                header.set("waterdoesdamage", "0");
+            }
         }
         // TA Reborn's own keys (TA ignores them), written where they are set, else taken out.
         use ta_data::map::{TIME_KEY, WEATHER_KEY, WORLD_KEY};

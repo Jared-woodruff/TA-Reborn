@@ -70,6 +70,7 @@ impl ConquestPage {
                                 response.on_hover_text(t("Newly ranked in this battle"));
                             }
                         }
+                        panels::and_more(ui, r.returned, d.returned.len());
                     });
                 }
                 if !d.fallen.is_empty() {
@@ -179,7 +180,7 @@ impl ConquestPage {
         }, |ui| {
             // CONTINUE (or Enter), in sight however the report scrolls.
             let continued = ui.vertical_centered(|ui| ui.add(ActionButton::primary("CONTINUE").size(220.0, 44.0)).clicked()).inner;
-            continued || panel::enter_for_main(ui.ctx())
+            continued || panel::enter_goes_ahead(ui.ctx(), ui.layer_id())
         });
         if response.inner.1 || response.exit {
             self.debrief = false;

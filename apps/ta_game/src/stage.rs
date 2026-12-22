@@ -83,8 +83,8 @@
 //!                            #   the nano-lattice drawn that far up (default 1, finished)
 //! builder = "com"            # who goes on building it, from the start (label or labels)
 //! build_seconds = 4          # the rest of it takes this long while being built (default: as
-//!                            #   long as its builders take); it can be no longer than they
-//!                            #   would take for the whole thing
+//!                            #   long as its builders take): shorter or longer than they would
+//!                            #   take by themselves
 //! rise_at = 2.0              # with `build_seconds` and no builder: it rises on its own from
 //!                            #   this second of the scene, a Commander arriving (default 0);
 //!                            #   not in the game at all before (its lattice appears as a
@@ -126,7 +126,8 @@
 //! type = "ARMLLT"            # build, produce: what
 //! count = 4                  # produce: how many (default 1)
 //! seconds = 4                # build, produce: its construction takes this long (as
-//!                            #   `build_seconds`; produce: each one's)
+//!                            #   `build_seconds`; produce: each one's), shorter or longer than
+//!                            #   its own time (400 keeps a factory at work for a whole scene)
 //! label = "tower"            # build, produce: the label the new building (the units made) get
 //! queue = false              # after their other orders rather than instead of them
 //! formation = true           # move, fight, patrol to `at`/`rel` (or `by`): the group goes as one
@@ -235,9 +236,10 @@
 //!
 //! A frame shown part built is a frame in the game (its own progress starts at nothing); the
 //! scene draws it as far built as it says, and while it is being built moves that on at the
-//! scene's pace (`build_seconds`) or its builders'. When the drawing is done the game finishes it
-//! too: its builders' player builds instantly for a tick (TA's cheat), so anything else that
-//! player is building or making in that tick is finished then too.
+//! scene's pace (`build_seconds`) or its builders'. At the scene's pace the game's own work on it
+//! goes along, brought on or held back (its builders pay for the work they do all the same: with
+//! `unlimited = false` a build drawn out costs more than its price). When the drawing is done the
+//! frame is finished in the game too, and its builders and its factory go on to what is next.
 //!
 //! The free camera's eye may go anywhere above the ground: low over the sand looking straight up
 //! at aircraft, close past a tower; its near plane follows it down (things a few px from the lens
@@ -282,9 +284,6 @@ const FREE_DISTANCE: f32 = 600.0;
 const FLY_ON: f32 = 4000.0;
 /// The most players a scene has (its sides 0 to 15).
 const MAX_PLAYERS: usize = 16;
-/// How long a finished frame's player keeps building instantly at most (its builder has it
-/// done the tick after; this is in case it turned away).
-const FINISH_TICKS: u64 = 15;
 
 fn yes() -> bool {
     true
@@ -1447,8 +1446,8 @@ struct Raise {
     tick: u64,
     /// Drawn done at the look before the last and at the last (drawn between them).
     shown: (f32, f32),
-    /// Drawn finished: its builders' players, building instantly to finish it in the game.
-    finishing: Option<Vec<u8>>,
+    /// Drawn finished, and handed to the game to finish.
+    finishing: bool,
     /// Rising on its own (nobody building it): the tick it starts.
     alone: Option<u64>,
 }
@@ -1717,9 +1716,7 @@ pub struct StageRun {
     /// Frames rising on their own later, put down when their time comes.
     due: Vec<Due>,
     watches: Vec<Watch>,
-    /// Players building instantly to finish a frame, and since when.
-    instant: Vec<(u8, u64)>,
-    /// Frames that rose on their own, drawn finished: to be finished in the game.
+    /// Frames drawn finished: to be finished in the game.
     risen: Vec<UnitId>,
     /// The player's selection, as a `select` event made it (for the game to take).
     select: Option<Vec<UnitId>>,
@@ -1780,7 +1777,6 @@ impl StageRun {
             raises: Vec::new(),
             due: Vec::new(),
             watches: Vec::new(),
-            instant: Vec::new(),
             risen: Vec::new(),
             select: None,
             duties: Vec::new(),
@@ -2337,9 +2333,9 @@ impl StageRun {
         }
     }
 
-    /// After the frame's ticks: the explosions due (weapon, place), the frames drawn on (and the
-    /// commands that finish them in the game), the builds ordered looked out for.
-    pub fn after_ticks(&mut self, sim: &Sim) -> (Vec<Command>, Vec<(usize, FxVec3)>) {
+    /// After the frame's ticks: the explosions due (weapon, place), the frames drawn on (those
+    /// drawn finished are [`StageRun::finish_risen`]'s), the builds ordered looked out for.
+    pub fn after_ticks(&mut self, sim: &Sim) -> Vec<(usize, FxVec3)> {
         let now = sim.tick;
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.blasts).into_iter().partition(|(t, _, _)| *t <= now);
         self.blasts = later;
@@ -2355,9 +2351,9 @@ impl StageRun {
                 self.cast.push(Member { id: f, label: w.label.clone(), kind });
                 let per_tick = w.seconds.map(|s| 1.0 / (s * TICKS));
                 self.raises.push(Raise::new(sim, f, 0.0, per_tick));
-                // (A factory's next one is looked out for from now.)
+                // (A factory's next one is looked out for once this one is done.)
                 w.left -= 1;
-                w.until = now + WATCH_TICKS;
+                w.until = now + WATCH_TICKS + w.seconds.map_or(0, |s| (s * TICKS) as u64);
             }
             if w.left > 0 && now <= w.until {
                 self.watches.push(w);
@@ -2365,8 +2361,6 @@ impl StageRun {
         }
         // The frames drawn on: on at the scene's pace or the builders', finished in the game when
         // drawn finished.
-        let mut commands = Vec::new();
-        let mut instant = std::mem::take(&mut self.instant);
         let mut risen = Vec::new();
         let start = self.start;
         self.raises.retain_mut(|r| {
@@ -2391,55 +2385,27 @@ impl StageRun {
                 None => r.from + u.build_progress.to_f32(),
             };
             r.shown = (r.shown.1, drawn.min(1.0));
-            if drawn >= 1.0 && r.alone.is_some() {
-                if r.finishing.is_none() {
-                    risen.push(r.unit);
-                    r.finishing = Some(Vec::new());
-                }
-                return true;
-            }
-            if drawn >= 1.0 && r.finishing.is_none() {
-                let mut owners: Vec<u8> = sim.units().filter(|b| b.build.is_some_and(|j| j.target == r.unit)).map(|b| b.owner).collect();
-                if owners.is_empty() {
-                    owners.push(u.owner);
-                }
-                owners.sort_unstable();
-                owners.dedup();
-                for &p in &owners {
-                    if !instant.iter().any(|(q, _)| *q == p) {
-                        instant.push((p, now));
-                        commands.push(Command::Cheat { player: p, cheat: Cheat::InstantBuild(true) });
-                    }
-                }
-                r.finishing = Some(owners);
+            if drawn >= 1.0 && !std::mem::replace(&mut r.finishing, true) {
+                risen.push(r.unit);
             }
             true
         });
-        // Instant building off once its frames are finished (or given up on).
-        instant.retain(|&(p, since)| {
-            let waiting = self.raises.iter().any(|r| r.finishing.as_ref().is_some_and(|owners| owners.contains(&p)));
-            if waiting && now < since + FINISH_TICKS {
-                return true;
-            }
-            commands.push(Command::Cheat { player: p, cheat: Cheat::InstantBuild(false) });
-            false
-        });
-        self.instant = instant;
         self.risen.extend(risen);
-        (commands, blasts)
+        blasts
     }
 
-    /// The frames that rose on their own and are drawn finished, finished in the game (nobody
-    /// builds them: they are finished as the instant-build cheat finishes one); and those drawn
-    /// at the scene's pace brought on in the game as far as they are drawn (the interface shows
-    /// how far a build has got), short of finished.
+    /// The frames drawn finished, finished in the game (as the instant-build cheat finishes one,
+    /// but that one alone: their factory and their builders let them go on their next tick, as when
+    /// someone else has finished their work); and those drawn at the scene's pace brought on, or held
+    /// back, in the game to as far as they are drawn (the interface shows how far a build has got),
+    /// short of finished.
     pub fn finish_risen(&mut self, sim: &mut Sim) {
         for id in std::mem::take(&mut self.risen) {
             sim.finish_frame(id);
         }
         for r in self.raises.iter_mut().filter(|r| r.per_tick.is_some() && r.shown.1 > 0.0) {
             let Some(total) = sim.unit(r.unit).map(|u| sim.types.get(u.type_id).build_work) else { continue };
-            sim.advance_frame(r.unit, (r.shown.1 as f64 * total as f64) as u64);
+            sim.pace_frame(r.unit, (r.shown.1 as f64 * total as f64) as u64);
             // (Work the scene gave is not the builders': it moves the drawing on no further.)
             r.work = sim.unit(r.unit).map_or(r.work, |u| u.build_work);
         }
@@ -2473,13 +2439,10 @@ impl StageRun {
     }
 
     /// After the frame's ticks: the explosions due go off, the frames are drawn as far built as
-    /// the scene has them, and what finishes them goes in.
+    /// the scene has them, and finished in the game where they are drawn so.
     pub fn after_update(&mut self, game: &mut Game) {
-        let (commands, blasts) = self.after_ticks(&game.sim);
+        let blasts = self.after_ticks(&game.sim);
         self.finish_risen(&mut game.sim_mut());
-        for c in commands {
-            game.direct(c);
-        }
         let now = crate::scene::game_seconds(game.sim.tick, game.alpha()) as f32;
         for (round, reach, seconds) in self.volleys.drain(..) {
             game.effects.firework_volley(round, reach, now + seconds);
@@ -2677,7 +2640,7 @@ impl StageRun {
 impl Raise {
     fn new(sim: &Sim, unit: UnitId, from: f32, per_tick: Option<f32>) -> Raise {
         let work = sim.unit(unit).map_or(0, |u| u.build_work);
-        Raise { unit, from, per_tick, worked: 0, work, tick: sim.tick, shown: (from, from), finishing: None, alone: None }
+        Raise { unit, from, per_tick, worked: 0, work, tick: sim.tick, shown: (from, from), finishing: false, alone: None }
     }
 }
 
@@ -3155,16 +3118,14 @@ altitude = 0",
         sim
     }
 
-    /// Plays `ticks` of a scene as the game does: the commands due before each tick, and those
-    /// that finish its frames after it (given before the next).
+    /// Plays `ticks` of a scene as the game does: the commands due before each tick, its frames
+    /// drawn on and finished after it.
     fn play(sim: &mut Sim, run: &mut StageRun, ticks: u64, mut each: impl FnMut(&Sim)) {
-        let mut carried = Vec::new();
         for _ in 0..ticks {
-            let mut commands = std::mem::take(&mut carried);
-            commands.extend(run.commands(sim));
+            let commands = run.commands(sim);
             sim.step(&commands);
             sim.take_events();
-            carried = run.after_ticks(sim).0;
+            run.after_ticks(sim);
             run.finish_risen(sim);
             each(sim);
         }
@@ -3625,7 +3586,7 @@ units = "lookout"
             let u = sim.unit(k).unwrap();
             assert_eq!((u.fire_state, u.move_state), (0, 0), "held");
         }
-        assert!(sim.players.iter().all(|p| !p.cheats.instant_build), "instant building is off again");
+        assert!(sim.players.iter().all(|p| !p.cheats.instant_build), "finished without the cheat");
         // At 6 s the A.K.s walk on 150 px east, each its own way, and fire at will again.
         play(&mut sim, &mut run, 7 * 30, |_| {});
         for (&k, &(x, z)) in squad.iter().zip(&spots) {
@@ -3637,6 +3598,73 @@ units = "lookout"
         // At 8 s the Peewee died.
         assert!(sim.unit(id("lookout")).is_none_or(|u| u.dead));
         assert_eq!(xz(&sim, id("com")), (2050.0, 480.0));
+    }
+
+    /// A factory's units made at the scene's pace, each longer than its own time: the factory is at
+    /// work on each as long as the scene says, and goes on to the next; another factory of that
+    /// player goes on at its own pace, nothing of its finished for the scene's.
+    #[test]
+    fn a_factory_works_as_long_as_the_scene_says() {
+        let Some(assets) = test_assets() else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let scene = r#"
+map = "The Desert Triad"
+[[clear]]
+at = [2400, 480]
+radius = 700
+[[unit]]
+type = "ARMLAB"
+at = [2200, 400]
+label = "slow"
+[[unit]]
+type = "ARMLAB"
+at = [2700, 400]
+label = "own"
+[[order]]
+t = 0
+units = "slow"
+do = "produce"
+type = "ARMPW"
+count = 2
+seconds = 60
+label = "made"
+[[order]]
+t = 0
+units = "own"
+do = "produce"
+type = "ARMHAM"
+count = 40
+"#;
+        let stage = Stage::parse(scene).unwrap();
+        let mut sim = battle(&assets, &stage);
+        let mut run = StageRun::start(&stage, &mut sim);
+        let lab = |label: &str| run.cast.iter().find(|m| m.label.as_deref() == Some(label)).map(|m| m.id).unwrap();
+        let (slow, own) = (lab("slow"), lab("own"));
+        let id = |name: &str| sim.types.id(name).unwrap();
+        let (peewee, hammer) = (id("ARMPW"), id("ARMHAM"));
+        let own_time = |sim: &Sim, t: usize| sim.types.get(t).def.build_time as f32 / sim.unit_type(sim.unit(own).unwrap()).def.worker_time as f32;
+        println!("a Peewee takes the factory {:.0} s by itself, a Hammer {:.0} s", own_time(&sim, peewee), own_time(&sim, hammer));
+        assert!(own_time(&sim, peewee) < 55.0, "the scene's pace is the slower");
+        let (mut peewees, mut hammers, mut at_work) = (Vec::new(), Vec::new(), 0);
+        play(&mut sim, &mut run, 130 * 30, |sim| {
+            let done = |t: usize| sim.units().filter(|u| u.type_id == t && u.is_complete()).count();
+            for (t, times) in [(peewee, &mut peewees), (hammer, &mut hammers)] {
+                while times.len() < done(t) {
+                    times.push(sim.tick as f32 / TICKS);
+                }
+            }
+            at_work += u32::from(sim.unit(slow).is_some_and(|f| f.build.is_some()));
+            assert!(sim.players.iter().all(|p| !p.cheats.instant_build), "no cheat");
+        });
+        assert_eq!(peewees.len(), 2, "two Peewees: {peewees:?}");
+        assert!((58.0..=64.0).contains(&peewees[0]) && (56.0..=68.0).contains(&(peewees[1] - peewees[0])), "a minute each: {peewees:?}");
+        assert!(at_work > 115 * 30, "the factory busy all the while: {at_work} ticks");
+        // The other factory's come at their own pace, the scene's finished ones no occasion for them.
+        assert!(hammers.len() > 2, "{hammers:?}");
+        let shortest = hammers.windows(2).map(|p| p[1] - p[0]).fold(f32::MAX, f32::min);
+        assert!(shortest > own_time(&sim, hammer) * 0.9, "a Hammer finished in {shortest} s: {hammers:?}");
     }
 
     /// A frame nobody builds, rising on its own on the scene's clock from `rise_at`: not in the
@@ -3915,10 +3943,8 @@ formation = false
         // (Where they stand when the orders go: the squads settle a little after being put.)
         let mut before = Vec::new();
         let mut sent = Vec::new();
-        let mut carried = Vec::new();
         for _ in 0..2 * 30 {
-            let mut commands = std::mem::take(&mut carried);
-            commands.extend(run.commands(&mut sim));
+            let commands = run.commands(&mut sim);
             let orders: Vec<Command> = commands.iter().filter(|c| matches!(c, Command::Order { .. } | Command::Formation { .. })).cloned().collect();
             if before.is_empty() && !orders.is_empty() {
                 before = kept.iter().chain(&loose).map(|&u| (u, at(&sim, u))).collect();
@@ -3926,7 +3952,7 @@ formation = false
             sent.extend(orders);
             sim.step(&commands);
             sim.take_events();
-            carried = run.after_ticks(&mut sim).0;
+            run.after_ticks(&sim);
         }
         let near = |p: FxVec3, (x, z): (f32, f32)| (p.x.to_f32() - x).abs() < 0.5 && (p.z.to_f32() - z).abs() < 0.5;
         let sorted = |mut v: Vec<UnitId>| {

@@ -336,6 +336,14 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
     let ctx = ui.ctx();
     let kept = ctx.data_mut(|d| d.get_temp_mut_or_default::<Kept>(kept_id()).0.pop()).map(|(_, rects)| rects).unwrap_or_default();
     let view = out.inner_rect;
+    // (Contents that fit want no room under them: what was put there while they did not would keep a
+    // bar beside them for as long as the page is open.)
+    let fit = laid.foot - laid.top <= view.height().ceil();
+    if let Some(pad_id) = pad_id.filter(|id| fit && ctx.data(|d| d.get_temp::<f32>(*id)).is_some_and(|pad| pad != 0.0)) {
+        ctx.data_mut(|d| d.insert_temp(pad_id, 0.0f32));
+        ctx.request_repaint();
+        return None;
+    }
     // (Not a page over the backdrop: cards there come into sight as they are, cut or not.)
     if matches!(behind, Behind::Picture | Behind::Backdrop(_)) || out.content_size.y <= view.height().ceil() || view.height() < 1.0 {
         return None;
@@ -392,7 +400,7 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
     // end, worked out while that end is in sight.
     if let Some(pad_id) = pad_id {
         let end = laid.top + (laid.foot - laid.top - view.height()).max(0.0);
-        if view.y_range().contains(end) {
+        if !fit && view.y_range().contains(end) {
             let pad = ease_off(&blocks, end, limit).map_or(0.0, |(_, on)| on.ceil());
             if ctx.data(|d| d.get_temp::<f32>(pad_id)).unwrap_or(0.0) != pad {
                 ctx.data_mut(|d| d.insert_temp(pad_id, pad));

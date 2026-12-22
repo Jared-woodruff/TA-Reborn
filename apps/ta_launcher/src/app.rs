@@ -3733,6 +3733,8 @@ impl eframe::App for LauncherApp {
             film.input(raw_input);
             return;
         }
+        // (INTERFACE SCALE let go of with the mouse still: the pointer is where it was in the window.)
+        ta_ui::zoom::keep_pointer(ctx, raw_input);
         // The Menu key reaches egui as no key at all: it is read here, and given as Shift+F10
         // (which opens a library's context menu on the card or row with the keys).
         if crate::library::menu::menu_key(&mut self.menu_key, raw_input.focused) {

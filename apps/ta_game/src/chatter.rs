@@ -123,6 +123,62 @@ const NAMES_PROUD: &[&str] = &["Marshal Hale", "Colonel Voss", "Major Arden", "C
 const NAMES_COLD: &[&str] = &["Overseer Kaan", "Directive Nine", "Prime Malgrim", "Cortex Theta", "Arbiter Vex", "Unit Zero", "Subroutine Aleph", "Warden Hex"];
 const NAMES_BRASH: &[&str] = &["Rook", "Blitz", "Crusher Mags", "Sparks", "Duke", "Tinker", "Scrapjaw", "Boom Lacy"];
 
+/// A persona for a computer player of `side`: its temper goes by its side (two of a kind: the
+/// second is the loud one, and so on in turn), its name is one of that temper's drawn by `rng`,
+/// which nobody of `taken` has. One the player has met before (`rivals`) comes back one time in
+/// two, for a rematch.
+fn draw(side: &str, taken: &[(Temper, &'static str)], rivals: &Rivals, rng: &mut u64) -> (Temper, &'static str) {
+    let own = match side.to_ascii_uppercase().as_str() {
+        "CORE" => Temper::Cold,
+        "ARM" => Temper::Proud,
+        _ => Temper::Brash,
+    };
+    let other = if own == Temper::Brash { Temper::Proud } else { Temper::Brash };
+    let count = |temper: Temper| taken.iter().filter(|(t, _)| *t == temper).count();
+    let temper = if count(own) > count(other) { other } else { own };
+    let names = match temper {
+        Temper::Proud => NAMES_PROUD,
+        Temper::Cold => NAMES_COLD,
+        Temper::Brash => NAMES_BRASH,
+    };
+    let start = (next(rng) % names.len() as u64) as usize;
+    let free = |nm: &&'static str| !taken.iter().any(|(_, name)| name == nm);
+    let met = |nm: &&'static str| rivals.get(nm).is_some();
+    let known: Vec<&'static str> = names.iter().copied().filter(met).filter(free).collect();
+    let rematch = (!known.is_empty() && next(rng).is_multiple_of(2)).then(|| known[(next(rng) % known.len() as u64) as usize]);
+    let name = rematch
+        .or_else(|| (0..names.len()).map(|k| names[(start + k) % names.len()]).find(free))
+        // (A temper's names all taken, in the largest battles: another's.)
+        .or_else(|| NAMES_PROUD.iter().chain(NAMES_COLD).chain(NAMES_BRASH).copied().find(free))
+        .unwrap_or(names[0]);
+    (temper, name)
+}
+
+/// What a battle's draw of its personas starts from: its seed.
+fn draw_seed(seed: u64) -> u64 {
+    seed ^ 0x5DEE_CE66_D1CE_4E5B
+}
+
+/// Who fights a battle between computer players, for those who watch it: a persona's name for each
+/// of `seats` (its side; none for a seat with a name of its own, a mod's computer player), all
+/// different. Drawn from the battle's `seed` alone, as a player's enemies are ([`Chatter::new`])
+/// but with no rivals of theirs among them, so that everybody who opens its replay knows them by
+/// the same names.
+pub fn persona_names(seats: &[Option<&str>], seed: u64) -> Vec<Option<&'static str>> {
+    let mut rng = draw_seed(seed);
+    let mut taken: Vec<(Temper, &'static str)> = Vec::new();
+    seats
+        .iter()
+        .map(|side| {
+            side.map(|side| {
+                let drawn = draw(side, &taken, &Rivals::default(), &mut rng);
+                taken.push(drawn);
+                drawn.1
+            })
+        })
+        .collect()
+}
+
 /// Every persona as a rival the player beat last time (`won`) or lost to: captures'
 /// (`TA_RIVALS=won|lost`) rematches.
 pub fn every_rival(won: bool) -> Rivals {
@@ -337,7 +393,7 @@ struct Pending {
 
 struct Voice {
     player: u8,
-    name: String,
+    name: &'static str,
     temper: Temper,
     /// The player's record against this persona from battles before, if they have met.
     rival: Option<Rival>,
@@ -401,34 +457,15 @@ impl Chatter {
     /// battle is decided if `keep`, and they have said something. They start `muted` with the
     /// ENEMY TRANSMISSIONS setting off. `None` when there are none.
     pub fn new(sim: &Sim, human: u8, ai_players: &[u8], seed: u64, rivals: Rivals, keep: bool, muted: bool) -> Option<Chatter> {
-        let mut rng = seed ^ 0x5DEE_CE66_D1CE_4E5B;
+        let mut rng = draw_seed(seed);
         let mut voices: Vec<Voice> = Vec::new();
         for &p in ai_players.iter().filter(|&&p| sim.is_enemy(human, p)) {
-            let side = sim.players.get(p as usize).map_or("", |q| q.side.as_str()).to_ascii_uppercase();
-            let mut temper = match side.as_str() {
-                "CORE" => Temper::Cold,
-                "ARM" => Temper::Proud,
-                _ => Temper::Brash,
-            };
-            // Two of a kind: the second is the loud one.
-            if voices.iter().any(|v| v.temper == temper) {
-                temper = if temper == Temper::Brash { Temper::Proud } else { Temper::Brash };
-            }
-            let names = match temper {
-                Temper::Proud => NAMES_PROUD,
-                Temper::Cold => NAMES_COLD,
-                Temper::Brash => NAMES_BRASH,
-            };
-            let start = (next(&mut rng) % names.len() as u64) as usize;
-            let free = |nm: &&str| !voices.iter().any(|v| v.name == *nm);
-            // A persona met before comes back one time in two, for a rematch.
-            let met = |nm: &&str| rivals.get(nm).is_some();
-            let known: Vec<&str> = names.iter().copied().filter(met).filter(free).collect();
-            let rematch = (!known.is_empty() && next(&mut rng).is_multiple_of(2)).then(|| known[(next(&mut rng) % known.len() as u64) as usize]);
-            let name = rematch.or_else(|| (0..names.len()).map(|k| names[(start + k) % names.len()]).find(free)).unwrap_or(names[0]);
+            let side = sim.players.get(p as usize).map_or("", |q| q.side.as_str());
+            let taken: Vec<(Temper, &'static str)> = voices.iter().map(|v| (v.temper, v.name)).collect();
+            let (temper, name) = draw(side, &taken, &rivals, &mut rng);
             voices.push(Voice {
                 player: p,
-                name: name.to_string(),
+                name,
                 temper,
                 rival: rivals.get(name),
                 had_factory: false,
@@ -469,10 +506,16 @@ impl Chatter {
         for p in self.pending.iter().filter(|p| now >= p.begun + 0.3 && now < p.due) {
             let v = &self.voices[p.voice];
             if !out.iter().any(|t| t.player == v.player) {
-                out.push(Typing { name: v.name.clone(), title: v.temper.title(), player: v.player });
+                out.push(Typing { name: v.name.to_string(), title: v.temper.title(), player: v.player });
             }
         }
         out
+    }
+
+    /// The battle is one taken up again from a saved game: they have greeted the player already, and
+    /// do not start over (one saved in its first half minute was greeted twice).
+    pub fn taken_up(&mut self) {
+        self.greeted = true;
     }
 
     /// Mutes them (the ENEMY TRANSMISSIONS setting turned off), the lines being "typed"
@@ -493,7 +536,7 @@ impl Chatter {
         if !self.keep || !self.heard {
             return;
         }
-        let names: Vec<String> = self.voices.iter().map(|v| v.name.clone()).collect();
+        let names: Vec<String> = self.voices.iter().map(|v| v.name.to_string()).collect();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         self.rivals.record(&names, won, now);
         if let Err(e) = self.rivals.save() {
@@ -594,7 +637,7 @@ impl Chatter {
             moment = Moment::AskHowLosing;
         }
         let units = sim.units().filter(|u| u.owner == p && !u.dead).count();
-        self.speak_with(v, moment, now, delay, vec![("name", self.voices[v].name.clone()), ("units", units.to_string())]);
+        self.speak_with(v, moment, now, delay, vec![("name", self.voices[v].name.to_string()), ("units", units.to_string())]);
     }
 
     /// The player cheated (called out once a minute at most).
@@ -743,7 +786,7 @@ impl Chatter {
     pub fn update(&mut self, sim: &Sim, now: f32) -> Vec<ChatLine> {
         if !self.greeted && now >= 6.0 {
             self.greeted = true;
-            // (Not in a saved game taken up again.)
+            // (Not come too late, the battle's first minutes having been run through fast.)
             if let Some(v) = self.pick(sim, Some(0)).filter(|_| now < 30.0) {
                 self.speak(v, self.greeting(v), now, 0.0);
                 // Now and then a second one chimes in.
@@ -765,7 +808,7 @@ impl Chatter {
                 let voice = &mut self.voices[p.voice];
                 voice.said.push(p.line);
                 let args: Vec<(&str, &dyn std::fmt::Display)> = p.args.iter().map(|(k, v)| (*k, v as &dyn std::fmt::Display)).collect();
-                out.push(ChatLine::persona(voice.name.clone(), voice.temper.title(), tf(p.line, &args), voice.player));
+                out.push(ChatLine::persona(voice.name.to_string(), voice.temper.title(), tf(p.line, &args), voice.player));
                 self.heard = true;
             } else {
                 i += 1;
@@ -945,16 +988,58 @@ mod tests {
         assert_eq!(classify("how's it going"), Moment::AskHowWinning);
     }
 
+    /// A battle with nothing in it: the player (an Arm Commander's seat) and a computer player.
+    fn empty_battle() -> Sim {
+        let data = std::sync::Arc::new(ta_data::GameData::load(&ta_vfs::Vfs::new()));
+        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![0; 64 * 64], features: vec![ta_formats::tnt::FEATURE_NONE; 64 * 64], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let players: Vec<_> = ["ARM", "CORE"].iter().zip(0u8..).map(|(side, i)| ta_sim::PlayerSetup { side: side.to_string(), color: i, start: ta_sim::FxVec3::ZERO, metal: ta_sim::Fx::ZERO, energy: ta_sim::Fx::ZERO, ai: i == 1 }).collect();
+        Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &players, 7)
+    }
+
+    /// A battle between computer players is told by the same names wherever its replay is opened,
+    /// all different however many fight, a seat with a name of its own left out; and by those its
+    /// enemies would give a player who has met none of them.
+    #[test]
+    fn a_battle_between_computers_is_told_by_the_same_personas_everywhere() {
+        let arm_and_core: Vec<Option<&str>> = (0..10).map(|i| Some(if i % 2 == 0 { "ARM" } else { "CORE" })).collect();
+        for (seats, seed) in [(arm_and_core.clone(), 7), (vec![Some("ARM"); 10], 99), (vec![Some("TLL"); 16], 3)] {
+            let names = persona_names(&seats, seed);
+            assert_eq!(names, persona_names(&seats, seed));
+            let mut told: Vec<&str> = names.iter().map(|n| n.expect("every one has a name")).collect();
+            told.sort_unstable();
+            told.dedup();
+            assert_eq!(told.len(), seats.len(), "all different: {names:?}");
+        }
+        assert!((0..20).any(|seed| persona_names(&arm_and_core, seed) != persona_names(&arm_and_core, 7)), "another battle's are others");
+        let mixed = persona_names(&[Some("ARM"), None, Some("CORE")], 7);
+        assert!(mixed[1].is_none() && mixed[0].is_some_and(|n| NAMES_PROUD.contains(&n)) && mixed[2].is_some_and(|n| NAMES_COLD.contains(&n)), "{mixed:?}");
+        let sim = empty_battle();
+        let enemies = Chatter::new(&sim, 0, &[1], 7, Rivals::default(), false, false).expect("an enemy to talk");
+        assert_eq!(persona_names(&[None, Some("CORE")], 7)[1], Some(enemies.voices[0].name));
+    }
+
+    /// A new battle's enemy greets the player in its first seconds; one taken up from a save made
+    /// as early does not greet them again, and answers as ever.
+    #[test]
+    fn a_saved_battle_taken_up_again_is_not_greeted_twice() {
+        let sim = empty_battle();
+        let said = |chatter: &mut Chatter| (0..40).flat_map(|second| chatter.update(&sim, second as f32)).count();
+        let new = || Chatter::new(&sim, 0, &[1], 7, Rivals::default(), false, false).expect("an enemy to talk");
+        assert_eq!(said(&mut new()), 1);
+        let mut again = new();
+        again.taken_up();
+        assert_eq!(said(&mut again), 0);
+        again.heard(&sim, "who are you?", 40.0);
+        assert_eq!((40..60).flat_map(|second| again.update(&sim, second as f32)).count(), 1);
+    }
+
     /// Muted (ENEMY TRANSMISSIONS off), they say nothing (greeting, answers, cries of foul) and
     /// nothing waits to be said; let talk again mid-battle, they answer from then on, with no
     /// greeting come too late; muted while a line is being typed, it is dropped.
     #[test]
     fn muted_they_say_nothing_and_let_talk_they_answer_from_then_on() {
-        let data = std::sync::Arc::new(ta_data::GameData::load(&ta_vfs::Vfs::new()));
-        let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
-        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![0; 64 * 64], features: vec![ta_formats::tnt::FEATURE_NONE; 64 * 64], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
-        let players: Vec<_> = ["ARM", "CORE"].iter().zip(0u8..).map(|(side, i)| ta_sim::PlayerSetup { side: side.to_string(), color: i, start: ta_sim::FxVec3::ZERO, metal: ta_sim::Fx::ZERO, energy: ta_sim::Fx::ZERO, ai: i == 1 }).collect();
-        let sim = Sim::new(types, data, &map, &ta_data::MapInfo::default(), 0, &players, 7);
+        let sim = empty_battle();
         let mut chatter = Chatter::new(&sim, 0, &[1], 7, Rivals::default(), false, true).expect("an enemy to talk");
         chatter.heard(&sim, "hello", 2.0);
         chatter.cheated(3.0);

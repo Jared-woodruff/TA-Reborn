@@ -554,6 +554,14 @@ fn player_card(ui: &mut egui::Ui, game: &mut Game, names: &[String], s: &Standin
     let name_galley = one_line(p, name(game, names, s.player), strong(13.5), name_colour, name_room);
     let name_width = name_galley.size().x;
     p.galley(pos2(left, top - name_galley.size().y / 2.0), name_galley, name_colour);
+    // (What a player told by their persona is, where there is room for it.)
+    if let Some(kind) = &s.told_as {
+        let kind = p.layout_no_wrap(kind.clone(), body(10.5), pal().steel_dim);
+        let x = left + name_width + 6.0 + side.size().x + 8.0;
+        if x + kind.size().x <= right - army_width - out_width - 10.0 {
+            p.galley(pos2(x, top - kind.size().y / 2.0 + 1.0), kind, pal().steel_dim);
+        }
+    }
     p.galley(pos2(left + name_width + 6.0, top - side.size().y / 2.0 + 1.0), side, pal().steel);
     if let Some((value, word)) = army {
         let vx = right - value.size().x;

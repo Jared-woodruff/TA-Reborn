@@ -413,7 +413,12 @@ fn captions(game: &Game) -> Vec<(String, Color32)> {
                 (false, true) => tf("{name} TAKEN · BATTLE TIME {clock}", args),
                 (false, false) => tf("{name} HOLDS · BATTLE TIME {clock}", args),
             };
-            vec![(caption, if won { AMBER_BRIGHT } else { TEXT }), (t("Continue the conquest for the battle's report.").to_string(), STEEL)]
+            // (One that was decided before, played on from an older save: no report comes of it.)
+            let report = match game.conquest_standing.after() {
+                Some(past) => (t(past).to_string(), AMBER),
+                None => (t("Continue the conquest for the battle's report.").to_string(), STEEL),
+            };
+            vec![(caption, if won { AMBER_BRIGHT } else { TEXT }), report]
         }
         None if game.setup.mission.is_some() => vec![(tf("BATTLE TIME {clock}", &[("clock", &time)]), STEEL)],
         None => vec![(tf("{title} · BATTLE TIME {clock}", &[("title", &upper(&game.map_title)), ("clock", &time)]), STEEL)],

@@ -43,11 +43,13 @@ const LEAD: u64 = 3 * 30;
 const TAIL: u64 = 4 * 30;
 const JOIN: u64 = 2 * 30;
 /// Seconds: the fade in from black at the start, the dip to black between stretches, the fade
-/// out at the end; how long the battle's card and a moment's name stay up.
+/// out at the end; how long the battle's card (and its going, the last of it) and a moment's name
+/// stay up.
 const FADE_IN: f32 = 1.0;
 const DIP: f32 = 0.5;
 const FADE_OUT: f32 = 1.5;
 const CARD: f32 = 5.5;
+const CARD_GOES: f32 = 0.8;
 const CAPTION: f32 = 4.5;
 /// How often the window's picture of the film is renewed, and how wide it is drawn (pixels);
 /// how often the window is drawn while pictures are made.
@@ -329,10 +331,20 @@ pub fn film_path(dir: &Path, stem: &str) -> PathBuf {
     (1..1000).map(|n| dir.join(format!("{stem} {n:03}.mp4"))).find(|p| !p.exists()).unwrap_or_else(|| dir.join(format!("{stem}.mp4")))
 }
 
-/// The battle's card: the map and who fought (name, side, colour).
+/// The battle's card: the map and who fought.
 pub struct Card {
     pub map: String,
-    pub players: Vec<(String, String, Color32)>,
+    pub players: Vec<Fighter>,
+}
+
+/// One of those who fought, as the battle's card has them: their name, side, team and colour, and
+/// what they are where the name does not say it (a computer player told by its persona).
+pub struct Fighter {
+    pub name: String,
+    pub side: String,
+    pub kind: Option<String>,
+    pub team: u8,
+    pub colour: Color32,
 }
 
 /// How the replay was before the film, to go back to (paused where the film ended).
@@ -725,6 +737,13 @@ impl Film {
         }
     }
 
+    /// How far the scoreboard is into view: not while the battle's card is up, which says who fights
+    /// (its lower rows showed through the card in a battle of many); it comes as the card goes.
+    pub fn board_shown(&self) -> f32 {
+        let card = self.clip.is_none() && self.settings.titles && self.stretch == 0;
+        if card { ((self.seconds() - (CARD - CARD_GOES)) / CARD_GOES).clamp(0.0, 1.0) } else { 1.0 }
+    }
+
     /// The window while the film is made, drawn into the whole of `ui` (not in a window of its
     /// own: the film's own interface pass comes between the window's, and egui would take a
     /// window there as newly shown every time). `seeking`: how far the replay has got to the
@@ -862,14 +881,70 @@ impl Film {
     }
 }
 
-/// The battle's card over the film's first seconds: the game's name, the map, who fought.
+/// The rows a card's names stand in, no wider than `room` (`widths`: each one's; `gap` between
+/// two): as few as hold them, and as even as can be (four and four, not five and three).
+fn rows(widths: &[f32], gap: f32, room: f32) -> Vec<std::ops::Range<usize>> {
+    let n = widths.len();
+    let split = |rows: usize| {
+        let mut from = 0;
+        (0..rows).map(|row| {
+            let to = from + n / rows + usize::from(row < n % rows);
+            std::mem::replace(&mut from, to)..to
+        }).collect::<Vec<_>>()
+    };
+    let fits = |row: &std::ops::Range<usize>| widths[row.clone()].iter().sum::<f32>() + gap * row.len().saturating_sub(1) as f32 <= room;
+    (1..=n).map(split).find(|rows| rows.iter().all(fits)).unwrap_or_else(|| split(n))
+}
+
+/// The sides of the battle, by the players' numbers in the card's list: its teams, where any two
+/// fight together; else none but everybody for themselves.
+fn sides(players: &[Fighter]) -> Vec<Vec<usize>> {
+    let mut teams: Vec<(u8, Vec<usize>)> = Vec::new();
+    for (i, p) in players.iter().enumerate() {
+        match teams.iter_mut().find(|(team, _)| *team == p.team) {
+            Some((_, members)) => members.push(i),
+            None => teams.push((p.team, vec![i])),
+        }
+    }
+    if teams.len() < 2 || teams.len() == players.len() { vec![(0..players.len()).collect()] } else { teams.into_iter().map(|(_, members)| members).collect() }
+}
+
+/// The battle's card over the film's first seconds: the game's name, the map, who fought (as many
+/// rows as their names take: "A VS B"; everybody for themselves; one team against another, each
+/// with rows of its own).
 fn card(painter: &egui::Painter, screen: Rect, card: &Card, seconds: f32) {
-    let shown = ((seconds - 0.5) / 0.7).min((CARD - seconds) / 0.8).clamp(0.0, 1.0);
+    let shown = ((seconds - 0.5) / 0.7).min((CARD - seconds) / CARD_GOES).clamp(0.0, 1.0);
     if shown <= 0.0 {
         return;
     }
-    let mid = screen.center().y;
-    let band = Rect::from_x_y_ranges(screen.x_range(), (mid - 84.0)..=(mid + 70.0));
+    let room = screen.width() * 0.88;
+    // Everyone's name in their colour with their side, and under it what they are where the name
+    // does not say it.
+    const GAP: f32 = 34.0;
+    let names: Vec<_> = card
+        .players
+        .iter()
+        .map(|p| {
+            let side = painter.layout_no_wrap(p.side.clone(), strong(12.0), STEEL.gamma_multiply(shown));
+            let name = crate::clips::fitted(painter, &p.name, strong(18.0), p.colour.lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(shown), 0.0, room - side.size().x - 6.0, 0.4);
+            let kind = p.kind.as_ref().map(|kind| painter.layout_no_wrap(kind.clone(), body(11.5), STEEL.gamma_multiply(shown)));
+            let line = name.size().x + 6.0 + side.size().x;
+            let width = kind.as_ref().map_or(line, |kind| kind.size().x.max(line));
+            (name, side, kind, line, width)
+        })
+        .collect();
+    let row_height = if card.players.iter().any(|p| p.kind.is_some()) { 42.0 } else { 27.0 };
+    const VERSUS: f32 = 24.0;
+    let sides: Vec<Vec<Vec<usize>>> = sides(&card.players)
+        .into_iter()
+        .map(|members| {
+            let widths: Vec<f32> = members.iter().map(|&i| names[i].4).collect();
+            rows(&widths, GAP, room).into_iter().map(|row| members[row].to_vec()).collect()
+        })
+        .collect();
+    let height = 127.0 + sides.iter().map(|rows| rows.len()).sum::<usize>() as f32 * row_height + sides.len().saturating_sub(1) as f32 * VERSUS;
+    let top = screen.center().y - 7.0 - height / 2.0;
+    let band = Rect::from_x_y_ranges(screen.x_range(), top..=(top + height));
     let dark = Color32::from_black_alpha((205.0 * shown) as u8);
     painter.add(ta_ui::metal::vgrad(Rect::from_x_y_ranges(band.x_range(), (band.top() - 40.0)..=band.top()), Color32::TRANSPARENT, dark));
     painter.rect_filled(band, 0.0, dark);
@@ -880,32 +955,37 @@ fn card(painter: &egui::Painter, screen: Rect, card: &Card, seconds: f32) {
         painter.hline((screen.center().x - reach)..=(screen.center().x + reach), y, Stroke::new(1.0, AMBER.gamma_multiply(0.7 * shown)));
     }
     let rise = (1.0 - shown) * 10.0;
-    painter.text(pos2(screen.center().x, mid - 52.0 + rise), Align2::CENTER_CENTER, t("TOTAL ANNIHILATION REBORN"), strong(13.0), AMBER.gamma_multiply(shown));
-    painter.text(pos2(screen.center().x, mid - 12.0 + rise), Align2::CENTER_CENTER, &card.map, display(44.0), TEXT_BRIGHT.gamma_multiply(shown));
-    // Who fought, in their colours: "A vs B", or a list.
+    painter.text(pos2(screen.center().x, top + 32.0 + rise), Align2::CENTER_CENTER, t("TOTAL ANNIHILATION REBORN"), strong(13.0), AMBER.gamma_multiply(shown));
+    let map = crate::clips::fitted(painter, &card.map, display(44.0), TEXT_BRIGHT.gamma_multiply(shown), 0.0, room, 0.4);
+    painter.galley(pos2(screen.center().x - map.size().x / 2.0, top + 72.0 + rise - map.size().y / 2.0), map, Color32::WHITE);
+    // Who fought: a row at a time, each in the middle, "VS" between two players or two teams.
+    let versus = |at: egui::Pos2, word: &str| painter.text(at, Align2::CENTER_CENTER, word, strong(14.0), STEEL.gamma_multiply(shown));
     let between = if card.players.len() == 2 { t("VS") } else { "·" };
-    let pieces: Vec<(String, egui::FontId, Color32)> = card
-        .players
-        .iter()
-        .enumerate()
-        .flat_map(|(i, (name, side, colour))| {
-            let mut v = Vec::new();
-            if i > 0 {
-                v.push((format!("  {between}  "), strong(14.0), STEEL));
+    let mut y = top + 107.0 + rise;
+    for (k, side_rows) in sides.iter().enumerate() {
+        if k > 0 {
+            versus(pos2(screen.center().x, y + VERSUS / 2.0 - 2.0), t("VS"));
+            y += VERSUS;
+        }
+        for row in side_rows {
+            let total = row.iter().map(|&i| names[i].4).sum::<f32>() + GAP * row.len().saturating_sub(1) as f32;
+            let mut x = screen.center().x - total / 2.0;
+            let line_y = y + 13.0;
+            for (n, &i) in row.iter().enumerate() {
+                let (name, side, kind, line, width) = &names[i];
+                if n > 0 {
+                    versus(pos2(x - GAP / 2.0, line_y), between);
+                }
+                let name_x = x + (width - line) / 2.0;
+                painter.galley(pos2(name_x, line_y - name.size().y / 2.0), name.clone(), Color32::WHITE);
+                painter.galley(pos2(name_x + name.size().x + 6.0, line_y - side.size().y / 2.0), side.clone(), Color32::WHITE);
+                if let Some(kind) = kind {
+                    painter.galley(pos2(x + (width - kind.size().x) / 2.0, line_y + 18.0 - kind.size().y / 2.0), kind.clone(), Color32::WHITE);
+                }
+                x += width + GAP;
             }
-            v.push((name.clone(), strong(18.0), colour.lerp_to_gamma(Color32::WHITE, 0.35)));
-            v.push((format!(" {side}"), strong(12.0), STEEL));
-            v
-        })
-        .collect();
-    let galleys: Vec<_> = pieces.into_iter().map(|(text, font, colour)| painter.layout_no_wrap(text, font, colour.gamma_multiply(shown))).collect();
-    let total: f32 = galleys.iter().map(|g| g.size().x).sum();
-    let mut x = screen.center().x - total / 2.0;
-    let y = mid + 36.0 + rise;
-    for g in galleys {
-        let size = g.size();
-        painter.galley(pos2(x, y - size.y / 2.0), g, Color32::WHITE);
-        x += size.x;
+            y += row_height;
+        }
     }
 }
 
@@ -1216,6 +1296,56 @@ mod tests {
             egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| text_center(shape, label)),
             _ => None,
         }
+    }
+
+    /// The names of a battle's card, however many fought in it, stand inside the picture and
+    /// inside the card's band, none over another; and the scoreboard waits for the card to go.
+    #[test]
+    fn a_cards_names_stay_on_the_picture_however_many_fought() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        // (What a 16:9 film's picture has: 600 points high.)
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1066.0, 600.0));
+        let fighter = |i: usize, teams: usize, personas: bool| Fighter {
+            name: if personas { format!("Commodore Lind {i}") } else { format!("Reborn AI (Hard, Turtle) {i}") },
+            side: if i.is_multiple_of(2) { "ARM".into() } else { "CORE".into() },
+            kind: personas.then(|| "Reborn AI (Hard, Turtle)".to_string()),
+            team: (i % teams) as u8,
+            colour: Color32::from_rgb(40, 90, 220),
+        };
+        for (count, teams, personas) in [(2, 2, false), (2, 2, true), (6, 6, false), (8, 8, false), (8, 2, true), (10, 10, true), (10, 2, false)] {
+            let mut film = page_film(Phase::Rolling);
+            film.card = Card { map: "The Great Void of the Outer Rim, 32 x 32".into(), players: (0..count).map(|i| fighter(i, teams, personas)).collect() };
+            film.frames = (film.settings.fps as f32 * 2.5) as u64;
+            assert_eq!(film.board_shown(), 0.0, "the card says who fights");
+            let mut texts: Vec<(String, Rect)> = Vec::new();
+            for _ in 0..2 {
+                let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| film.overlay(ui.ctx(), 1.0, 0, &[]));
+                texts = output.shapes.iter().filter_map(|s| if let Shape::Text(text) = &s.shape { Some((text.galley.text().to_string(), Rect::from_min_size(text.pos, text.galley.size()))) } else { None }).collect();
+                output.drop_without_applying_deltas();
+            }
+            let names: Vec<&(String, Rect)> = texts.iter().filter(|(text, _)| text.starts_with("Commodore") || text.starts_with("Reborn AI")).collect();
+            assert_eq!(names.len(), if personas { 2 * count } else { count }, "everybody is on the card: {texts:?}");
+            for (text, rect) in &texts {
+                assert!(screen.shrink2(vec2(screen.width() * 0.059, 0.0)).contains_rect(*rect), "{count} players: {text} at {rect:?} runs off the picture");
+            }
+            for (i, (a, rect)) in names.iter().enumerate() {
+                for (b, other) in &names[i + 1..] {
+                    assert!(!rect.shrink(1.0).intersects(other.shrink(1.0)), "{count} players: {a} over {b}");
+                }
+            }
+            film.frames = (film.settings.fps as f32 * CARD) as u64;
+            assert_eq!(film.board_shown(), 1.0, "the card gone, the scoreboard is there");
+        }
+        // Eight in two rows of four; a team's in rows of its own.
+        assert_eq!(rows(&[200.0; 8], 34.0, 938.0), [0..4, 4..8]);
+        assert_eq!(rows(&[200.0; 7], 34.0, 938.0), [0..4, 4..7]);
+        assert_eq!(rows(&[1200.0; 2], 34.0, 938.0), [0..1, 1..2], "wider than the picture, a row each");
+        assert!(rows(&[], 34.0, 938.0).is_empty());
+        let four: Vec<Fighter> = (0..4).map(|i| fighter(i, 2, false)).collect();
+        assert_eq!(sides(&four), [vec![0, 2], vec![1, 3]]);
+        let alone: Vec<Fighter> = (0..4).map(|i| fighter(i, 4, false)).collect();
+        assert_eq!(sides(&alone), [vec![0, 1, 2, 3]]);
     }
 
     #[test]
