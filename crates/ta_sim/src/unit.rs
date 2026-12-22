@@ -415,7 +415,8 @@ impl Quarry {
 
 #[derive(Clone)]
 pub struct Unit {
-    /// Driven by its owner from the first-person view: their input, its orders waiting meanwhile.
+    /// Driven by its owner from the first-person view: their input, its orders waiting meanwhile
+    /// (given up once it is driven off).
     pub direct_control: Option<DirectControl>,
     pub id: UnitId,
     pub type_id: usize,

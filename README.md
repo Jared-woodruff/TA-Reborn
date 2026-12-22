@@ -283,7 +283,8 @@ unit back to its orders.
 - **Driving**: a unit taken over gathers speed at its own acceleration and slips round a tree, a
   post or a corner met square on; walkers turn to face where you look, as a person does. It fires
   where the sight is, with the weapons that would fire there if ordered to, the guns lifting for an
-  enemy's range. Its orders wait meanwhile, and a unit in a formation leaves it. Options, Controls has the look's
+  enemy's range. Its orders wait while you only look round; driven off, it gives them up and stays where
+  you leave it. A unit in a formation leaves it. Options, Controls has the look's
   sensitivity, an inverted look and tank controls. On a controller the right stick looks and aims,
   the left drives as gently as it is pushed, Y takes control and lets it go, RB or A fires,
   and B is the right click.

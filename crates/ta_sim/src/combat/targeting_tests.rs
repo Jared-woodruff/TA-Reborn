@@ -27,11 +27,11 @@ fn possession_turns_in_place_even_when_normal_steering_requires_movement() {
 }
 
 #[test]
-fn possession_preserves_orders_limits_motion_and_resumes_them() {
+fn possession_limits_motion_and_gives_up_orders_once_driven_off() {
     let mut sim = game_of(&[("DRIVER", "CanMove=1; MaxVelocity=2; Acceleration=0.5; BrakeRate=0.5; TurnRate=1000; SteeringMode=2;")]);
     let unit = spawn(&mut sim, "DRIVER", 0, 300, 300);
     let order = Order::Move(FxVec3::from_ints(800, 0, 300));
-    sim.step(&[crate::Command::Order { player: 0, units: vec![unit], order: order.clone(), queue: false }]);
+    sim.step(&[crate::Command::Order { player: 0, units: vec![unit], order, queue: false }]);
     let before = sim.unit(unit).unwrap().pos;
     let input = crate::DirectInput { throttle: 100, turn: 1, course: None, heading: 0, pitch: 0, fire: false, alt: crate::AltTrigger::Off, eye: None };
     let command = crate::Command::DirectControl { player: 0, unit, input: Some(input) };
@@ -42,14 +42,12 @@ fn possession_preserves_orders_limits_motion_and_resumes_them() {
         let ty = sim.unit_type(u);
         assert!(crate::fixed::wrap_angle(u.heading - heading).abs() <= ty.turn_rate);
         assert!(u.speed.abs() <= ty.max_speed);
-        assert_eq!(u.orders.front(), Some(&order));
     }
     assert_ne!(sim.unit(unit).unwrap().pos, before);
     sim.step(&[crate::Command::DirectControl { player: 0, unit, input: None }]);
     let u = sim.unit(unit).unwrap();
     assert!(u.direct_control.is_none());
-    assert_eq!(u.orders.front(), Some(&order));
-    assert!(u.path_goal.is_some());
+    assert!(u.orders.is_empty() && u.path_goal.is_none(), "it stays where it was driven");
 }
 
 #[test]
