@@ -35,7 +35,8 @@
 //! reveal = true              # no fog of war: everything is seen, by everyone (default true)
 //! hud = false                # the battle's interface, as player 0's (default false)
 //! icons = false              # strategic icons when far out (default false)
-//! style = "reborn"           # the units' art: "reborn" or "classic" (default: the settings')
+//! style = "reborn"           # the art, units and world alike: "reborn" or "classic" (default: the
+//!                            #   settings', each its own)
 //! ai = false                 # computer players play every side (true) or these ([1, 2])
 //! unlimited = true           # every side's stores stay full: builds and weapons never stall
 //! metal = 600                # what every side starts with (10,000 by default: more than a store
@@ -426,7 +427,7 @@ pub enum Missing {
     Skip,
 }
 
-/// The units' art.
+/// The art of units and world alike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Style {

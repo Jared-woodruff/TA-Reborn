@@ -80,10 +80,10 @@ impl UnitStudio {
 
     /// What stands there, seen so, under each light, and all of it together.
     fn lit(&mut self, standing: &[DrawnAs], seen: Mat4, eye: Vec3, lights: &[Light], size: [u32; 2]) -> Result<Vec<u8>> {
-        let settings = StudioSettings { samples: 1, art_reborn: true, colour_blind: false, hd: 1.0, exposure: 1.0, frame_scale: 1.0 };
+        let settings = StudioSettings { samples: 1, art_reborn: self.reborn, colour_blind: false, hd: 1.0, exposure: 1.0, frame_scale: 1.0 };
         let mut sum: Option<Vec<u8>> = None;
         for light in lights {
-            let mut u = studio_uniform(seen, eye, light.towards.normalize_or(Vec3::Y), 2, true, false, settings.hd);
+            let mut u = studio_uniform(seen, eye, light.towards.normalize_or(Vec3::Y), 2, self.reborn, false, settings.hd);
             u.screen = [size[0] as f32 * 2.0, size[1] as f32 * 2.0, 1.0, 0.0];
             u.sun_dir[3] = light.strength;
             let [r, g, b] = light.colour;

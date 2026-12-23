@@ -876,15 +876,25 @@ pub enum CameraStyle {
     Classic,
 }
 
-/// The visual direction for units, buildings and worlds, independent of camera and quality.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// How units and buildings are drawn, or worlds, each on its own; independent of camera and quality.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtStyle {
     /// Original TA designs with richer source-faithful geometry and materials.
-    #[default]
     Reborn,
     /// Richer detail following the original silhouettes and colours.
     Classic,
+}
+
+impl ArtStyle {
+    /// How units and buildings come: in TA's own paint, until Reborn's are painted anew.
+    pub const UNITS: ArtStyle = ArtStyle::Classic;
+    /// How worlds come.
+    pub const WORLDS: ArtStyle = ArtStyle::Reborn;
+
+    fn as_units_come(&self) -> bool { *self == Self::UNITS }
+
+    fn as_worlds_come(&self) -> bool { *self == Self::WORLDS }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1057,8 +1067,19 @@ pub struct Graphics {
     /// 0 = original art only; up to 1.5 = strong dynamic relighting of slopes.
     pub terrain_relight: f32,
     pub camera: CameraStyle,
-    /// Art direction, kept when performance presets or camera mode change.
-    pub art_style: ArtStyle,
+    /// How units and buildings are drawn; kept when performance presets or camera mode change. (Written
+    /// down only when it is not how the game comes: a version that comes with the other one then brings
+    /// it to every player who never chose.)
+    #[serde(skip_serializing_if = "ArtStyle::as_units_come")]
+    pub unit_style: ArtStyle,
+    /// How worlds are: their ground, what grows and lies on it, the colour of it all. (Kept and written
+    /// down as `unit_style` is.)
+    #[serde(skip_serializing_if = "ArtStyle::as_worlds_come")]
+    pub world_style: ArtStyle,
+    /// The one style up to 1.1.6, of units and worlds alike: read once ([`Graphics::part_styles`]).
+    #[doc(hidden)]
+    #[serde(rename = "art_style", skip_serializing_if = "Option::is_none")]
+    pub old_art_style: Option<ArtStyle>,
     /// Local cosmetic pack for your units and allies. Loaded on launch; presets keep it.
     pub unit_skin: String,
     /// Enemy pack; empty follows `unit_skin`, preserving older global skin preferences.
@@ -1127,6 +1148,14 @@ fn custom_preset() -> Preset {
 }
 
 impl Graphics {
+    /// Older settings' one style taken for what it was: Enhanced Classic, the player's own choice, holds
+    /// for units and worlds; Reborn, which is how the game came, gives way to how it comes now.
+    fn part_styles(&mut self) {
+        if self.old_art_style.take() == Some(ArtStyle::Classic) {
+            (self.unit_style, self.world_style) = (ArtStyle::Classic, ArtStyle::Classic);
+        }
+    }
+
     pub fn enemy_skin(&self) -> &str {
         if self.enemy_unit_skin.is_empty() { &self.unit_skin } else { &self.enemy_unit_skin }
     }
@@ -1242,7 +1271,9 @@ impl Default for Graphics {
             terrain_relight: 0.35,
             shadow_depth: 0.0,
             camera: CameraStyle::Modern,
-            art_style: ArtStyle::Reborn,
+            unit_style: ArtStyle::UNITS,
+            world_style: ArtStyle::WORLDS,
+            old_art_style: None,
             unit_skin: "reborn".to_string(),
             enemy_unit_skin: String::new(),
             fps_limit: 0,
@@ -2001,8 +2032,10 @@ impl Config {
     pub fn try_load_from(path: &Path) -> Result<Config, LoadError> {
         match read_settings(path) {
             Ok(text) => {
-                let config: Config = toml::from_str(&text).map_err(|e| LoadError::Invalid(e.to_string()))?;
+                let mut config: Config = toml::from_str(&text).map_err(|e| LoadError::Invalid(e.to_string()))?;
                 *config.save_baseline.0.lock().unwrap_or_else(|e| e.into_inner()) = toml::Value::try_from(&config).ok().map(std::sync::Arc::new);
+                // (After the baseline: the next save writes down what this finds, and leaves the old key out.)
+                config.graphics.part_styles();
                 Ok(config)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(LoadError::Missing),
@@ -2537,21 +2570,21 @@ mod preset_tests {
     }
 
     #[test]
-    fn art_style_is_independent_of_camera_and_quality_presets() {
-        for art_style in [ArtStyle::Reborn, ArtStyle::Classic] {
+    fn art_styles_are_independent_of_camera_and_quality_presets() {
+        use ArtStyle::{Classic, Reborn};
+        for (unit_style, world_style) in [(Reborn, Reborn), (Reborn, Classic), (Classic, Reborn), (Classic, Classic)] {
             for camera in [CameraStyle::Modern, CameraStyle::Classic] {
                 for preset in Preset::LEVELS {
-                    let mut graphics = Graphics { art_style, camera, ..Default::default() };
+                    let mut graphics = Graphics { unit_style, world_style, camera, ..Default::default() };
                     preset.apply(&mut graphics);
-                    assert_eq!(graphics.art_style, art_style);
+                    assert_eq!((graphics.unit_style, graphics.world_style), (unit_style, world_style));
                     assert_eq!(graphics.camera, camera);
                     assert_eq!(graphics.matching_preset(), preset);
-                    let mut other_art = graphics.clone();
-                    other_art.art_style = if art_style == ArtStyle::Reborn { ArtStyle::Classic } else { ArtStyle::Reborn };
+                    let other_art = Graphics { unit_style: world_style, world_style: unit_style, ..graphics.clone() };
                     assert!(!graphics.level_options_differ(&other_art));
-                    assert_eq!(other_art.matching_preset(), preset, "art style never turns a quality level into Custom");
+                    assert_eq!(other_art.matching_preset(), preset, "a style never turns a quality level into Custom");
                     graphics.hd_surfaces = !graphics.hd_surfaces;
-                    assert_eq!(graphics.art_style, art_style);
+                    assert_eq!((graphics.unit_style, graphics.world_style), (unit_style, world_style));
                 }
             }
         }
@@ -2781,27 +2814,61 @@ mod tests {
     }
 
     #[test]
-    fn art_style_defaults_to_reborn_in_new_and_older_settings() {
-        assert_eq!(Config::default().graphics.art_style, ArtStyle::Reborn);
+    fn units_come_in_tas_paint_on_reborns_worlds() {
         for text in ["", "[graphics]\n", "[graphics]\ncamera = \"Classic\"\nhd_surfaces = false\npreset = \"Low\"\n"] {
             let config: Config = toml::from_str(text).unwrap();
-            assert_eq!(config.graphics.art_style, ArtStyle::Reborn);
+            assert_eq!((config.graphics.unit_style, config.graphics.world_style), (ArtStyle::Classic, ArtStyle::Reborn));
         }
     }
 
+    /// A style is written down when the player chose another than the game comes with, and only then.
     #[test]
-    fn art_style_saves_and_loads_with_stable_names() {
+    fn art_styles_are_saved_when_chosen() {
+        use ArtStyle::{Classic, Reborn};
         let dir = std::env::temp_dir().join(format!("ta_art_style_{}", std::process::id()));
         let path = dir.join(CONFIG_FILE);
-        for (art_style, name) in [(ArtStyle::Reborn, "reborn"), (ArtStyle::Classic, "classic")] {
+        for (unit_style, world_style, written) in [(Classic, Reborn, [None, None]), (Reborn, Reborn, [Some("reborn"), None]), (Classic, Classic, [None, Some("classic")]), (Reborn, Classic, [Some("reborn"), Some("classic")])] {
             let config = Config {
-                graphics: Graphics { art_style, camera: CameraStyle::Classic, hd_surfaces: false, ..Default::default() },
+                graphics: Graphics { unit_style, world_style, camera: CameraStyle::Classic, hd_surfaces: false, ..Default::default() },
                 ..Default::default()
             };
             config.save_to(&path).unwrap();
-            let text = std::fs::read_to_string(&path).unwrap();
-            assert!(text.contains(&format!("art_style = \"{name}\"")));
+            let file: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(["unit_style", "world_style"].map(|key| file["graphics"].get(key).and_then(|v| v.as_str())), written);
             assert_eq!(Config::try_load_from(&path).unwrap(), config);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The one style of the versions before: Enhanced Classic, which was the player's choice, stays theirs
+    /// for units and worlds; Reborn was how the game came, and what it comes with now takes its place. The
+    /// first save leaves the old key out, and what is chosen after it holds.
+    #[test]
+    fn the_one_style_of_older_settings_is_taken_apart_once() {
+        use ArtStyle::{Classic, Reborn};
+        let dir = std::env::temp_dir().join(format!("ta_old_art_style_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(CONFIG_FILE);
+        for (old, world) in [("reborn", Reborn), ("classic", Classic)] {
+            let text = format!("[graphics]\nart_style = \"{old}\"\nmsaa = 8\nsomething_newer = 3\n");
+            std::fs::write(&path, &text).unwrap();
+            let mut config = Config::try_load_from(&path).unwrap();
+            assert_eq!((config.graphics.unit_style, config.graphics.world_style, config.graphics.old_art_style), (Classic, world, None), "{old}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "reading it writes nothing");
+            config.save_keeping_launcher(&path).unwrap();
+            let file: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert!(file["graphics"].get("art_style").is_none(), "{file:?}");
+            assert_eq!(file["graphics"]["something_newer"].as_integer(), Some(3), "what this version does not know stays");
+            assert_eq!(Config::try_load_from(&path).unwrap().graphics.world_style, world, "{old}");
+            // Chosen anew, both ways, in the game and in the launcher.
+            for launcher in [false, true] {
+                for (unit_style, world_style) in [(Reborn, Classic), (Classic, Reborn)] {
+                    (config.graphics.unit_style, config.graphics.world_style) = (unit_style, world_style);
+                    if launcher { config.save_to(&path).unwrap() } else { config.save_keeping_launcher(&path).unwrap() }
+                    let read = Config::try_load_from(&path).unwrap().graphics;
+                    assert_eq!((read.unit_style, read.world_style), (unit_style, world_style));
+                }
+            }
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

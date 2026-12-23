@@ -1821,8 +1821,12 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     setting_row(ui, rows, "CAMERA", camera, "view perspective classic 3d oblique top down original 1997", |ui| {
         widgets::segmented_fill(ui, &mut g.camera, &[(CameraStyle::Modern, n("MODERN 3D")), (CameraStyle::Classic, n("CLASSIC TOP-DOWN"))]);
     });
-    setting_row(ui, rows, "ART STYLE", "Reborn rebuilds TA's units with armour plates, bolts, road wheels and repainted metal, rounded edges catching the light; Enhanced Classic keeps TA's own models and paint, smoothed and with finer edges", "reborn enhanced classic art style models textures units buildings worlds palette", |ui| {
-        widgets::segmented_fill(ui, &mut g.art_style, &[(ArtStyle::Reborn, n("REBORN")), (ArtStyle::Classic, n("ENHANCED CLASSIC"))]);
+    const STYLES: [(ArtStyle, &str); 2] = [(ArtStyle::Classic, n("ENHANCED CLASSIC")), (ArtStyle::Reborn, n("REBORN"))];
+    setting_row(ui, rows, "UNIT STYLE", "Enhanced Classic keeps TA's own models and paint, smoothed and with finer edges; Reborn rebuilds them with armour plates, bolts, road wheels and repainted metal", "reborn enhanced classic art style models textures units buildings paint", |ui| {
+        widgets::segmented_fill(ui, &mut g.unit_style, &STYLES);
+    });
+    setting_row(ui, rows, "WORLD STYLE", "Enhanced Classic shows the maps as TA painted them; Reborn lays grass, rock, sand and snow in fine detail over that paint and gives each world colours of its own", "reborn enhanced classic art style worlds maps ground terrain trees palette grade", |ui| {
+        widgets::segmented_fill(ui, &mut g.world_style, &STYLES);
     });
     // Auto until the game has picked one for the graphics card, then the level the options
     // match (Custom when none does).
@@ -2549,19 +2553,25 @@ mod tests {
     }
 
     #[test]
-    fn art_style_is_available_in_game_and_launcher_settings() {
+    fn the_art_styles_are_in_the_games_and_the_launchers_settings() {
         for in_game in [false, true] {
             let mut host = host();
             host.in_game = in_game;
             let mut config = Config::default();
-            config.graphics.art_style = ArtStyle::Classic;
+            (config.graphics.unit_style, config.graphics.world_style) = (ArtStyle::Reborn, ArtStyle::Classic);
             let before = config.clone();
             let mut view = SettingsView { search: "art style".into(), ..Default::default() };
             let (changes, texts) = frame(&mut view, &mut config, &host);
             assert_eq!(changes, Changes::default());
             assert_eq!(config, before);
-            assert!(texts.iter().any(|t| t == "ART STYLE"), "{texts:?}");
-            assert!(texts.iter().any(|t| t == "ENHANCED CLASSIC"), "{texts:?}");
+            let at = |words: &str| texts.iter().position(|t| t == words).unwrap_or_else(|| panic!("no {words}: {texts:?}"));
+            let (units, worlds) = (at("UNIT STYLE"), at("WORLD STYLE"));
+            assert!(units < worlds, "the units' first: {texts:?}");
+            // (Each with both choices, the default first.)
+            for row in [&texts[units..worlds], &texts[worlds..]] {
+                let choice = |words: &str| row.iter().position(|t| t == words).unwrap_or_else(|| panic!("no {words}: {row:?}"));
+                assert!(choice("ENHANCED CLASSIC") < choice("REBORN"), "{row:?}");
+            }
         }
     }
 

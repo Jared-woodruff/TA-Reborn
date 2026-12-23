@@ -43,6 +43,8 @@ pub struct UnitStudio {
     portrait: PortraitStudio,
     models: Option<ModelRenderer>,
     subjects: Vec<(ModelId, Vec<Mat4>, bool)>,
+    /// Whether the units are Reborn's ([`UnitStudio::set_art_style`]).
+    reborn: bool,
     readback: Option<(u64, wgpu::Buffer)>,
     /// The paint shop, once a picture of it was asked for, and what its pictures are read back through.
     shop: Option<Shop>,
@@ -137,7 +139,7 @@ impl UnitStudio {
             light_buffer: &lights, light_grid_buffer: &grid, los_view: &dummy.view, los_sampler: &sampler,
             occlusion_view: &dummy.view, cloud_view: &dummy.view, ground_view: &dummy.view, rt_views: None,
         });
-        Ok(Self { device, queue, frame_layout, frame, portrait, models: None, subjects: Vec::new(), readback: None, shop: None, shop_readback: None })
+        Ok(Self { device, queue, frame_layout, frame, portrait, models: None, subjects: Vec::new(), reborn: true, readback: None, shop: None, shop_readback: None })
     }
 
     /// Replaces the bounded scene. The caller keeps its source data for a later skin change.
@@ -191,6 +193,9 @@ impl UnitStudio {
         Ok(())
     }
 
+    /// Draws the units in Reborn's style from here on, or in Enhanced Classic (`false`).
+    pub fn set_art_style(&mut self, reborn: bool) { self.reborn = reborn; }
+
     /// Explicit requests only: no internal animation loop or GPU work while the page is idle.
     pub fn render(&mut self, yaw: f32, size: u32) -> Result<Vec<PreviewImage>> {
         let size = size.clamp(128, 384).div_ceil(64) * 64;
@@ -201,7 +206,7 @@ impl UnitStudio {
             let pieces: Vec<_> = rest.iter().map(|m| rotation * *m).collect();
             let picture = self.portrait.render_model(&self.device, &self.queue, models, &self.frame,
                 &PortraitRequest { model: *model, pieces: &pieces, team: if i == 0 { 0 } else { 1 }, size, ground: *ground },
-                StudioSettings { samples: 1, art_reborn: true, colour_blind: false, hd: 1.0, exposure: 1.0, frame_scale: 0.80 })
+                StudioSettings { samples: 1, art_reborn: self.reborn, colour_blind: false, hd: 1.0, exposure: 1.0, frame_scale: 0.80 })
                 .context("the model has no visible surfaces")?;
             images.push(PreviewImage { size, rgba: read_back(&self.device, &self.queue, &mut self.readback, &picture, [size, size])? });
         }
@@ -224,7 +229,7 @@ impl UnitStudio {
         }
         let shop = self.shop.as_mut().expect("made above");
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("paint shop") });
-        let picture = shop.draw(&self.device, &self.queue, &mut encoder, models, &exhibits, shot, size, fine);
+        let picture = shop.draw(&self.device, &self.queue, &mut encoder, models, self.reborn, &exhibits, shot, size, fine);
         let (width, height) = (picture.width(), picture.height());
         let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let bytes = u64::from(row) * u64::from(height);

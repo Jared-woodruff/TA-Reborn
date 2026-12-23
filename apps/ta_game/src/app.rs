@@ -2206,7 +2206,12 @@ impl State {
         Ok((window, gpu, settings))
     }
 
-    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress) -> Result<PreparedStartup> {
+    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, mut settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress) -> Result<PreparedStartup> {
+        // (A benchmark draws units and worlds as the game comes, whatever the player likes better: every
+        // score is for the same picture.)
+        if args.benchmark.is_some() {
+            (settings.graphics.unit_style, settings.graphics.world_style) = (ta_config::ArtStyle::UNITS, ta_config::ArtStyle::WORLDS);
+        }
         let size = PhysicalSize::new(gpu.config.width, gpu.config.height);
         let g = &settings.graphics;
         progress(&status, ta_ui::i18n::n("Preparing graphics"), "");
@@ -2221,8 +2226,10 @@ impl State {
         renderer.gpu.wait_for_surface();
         steps::reached(Step::Graphics);
         renderer.set_render_scale(g.render_scale);
-        renderer.set_art_style(art_style_reborn(g));
-        log::info!("art style: {}", if art_style_reborn(g) { "reborn" } else { "classic" });
+        let (units, world) = art_styles(g);
+        renderer.set_art_style(units, world);
+        let style = |reborn: bool| if reborn { "reborn" } else { "classic" };
+        log::info!("art style: units {}, world {}", style(units), style(world));
         renderer.lighting.terrain_relight = g.terrain_relight;
         apply_effect_settings(g, &mut renderer.lighting, &mut renderer.post.settings);
         progress(&status, ta_ui::i18n::n("Loading units and textures"), "");
@@ -5019,7 +5026,8 @@ impl State {
         }
         g.msaa = saved.msaa;
         // (The ground in the wind is a matter of taste, outside the levels: every pass has it, so
-        // that a player who turned it off scores as everyone does.)
+        // that a player who turned it off scores as everyone does. The art's styles likewise, from the
+        // start: `prepare`.)
         g.ground_life = true;
         { let renderer = &mut *self.renderer; apply_effect_settings(&g, &mut renderer.lighting, &mut renderer.post.settings); }
         // (Ray tracing is the renderer's own: off for its pass of the effects test, and for the
@@ -7019,7 +7027,8 @@ impl State {
         self.game.keys.sync(&self.settings.keys);
         crate::theme::set_zoom(&self.egui.ctx, self.ui_zoom());
         self.renderer.set_render_scale(self.settings.graphics.render_scale);
-        self.renderer.set_art_style(art_style_reborn(&self.settings.graphics));
+        let (units, world) = art_styles(&self.settings.graphics);
+        self.renderer.set_art_style(units, world);
         crate::palette::set_colour_blind(self.settings.gameplay.colour_blind);
         self.renderer.set_colour_blind(self.settings.gameplay.colour_blind);
         ta_ui::motion::set_reduced(&self.egui.ctx, self.settings.gameplay.reduced_motion);
@@ -10373,16 +10382,22 @@ fn classic_look(p: &ta_config::Gameplay) -> crate::hud_classic_scale::Look {
     if pixels { crate::hud_classic_scale::Look::Pixels } else { crate::hud_classic_scale::Look::Smooth }
 }
 
-/// Persisted art direction, with a developer override for repeatable capture comparisons (and a
-/// staged scene's `style`).
-fn art_style_reborn(g: &ta_config::Graphics) -> bool {
-    match std::env::var("TA_ART_STYLE").as_deref() {
-        Ok("reborn") => true,
-        Ok("classic") => false,
-        _ => match crate::stage::current().and_then(|s| s.style) {
-            Some(style) => style == crate::stage::Style::Reborn,
-            None => g.art_style == ta_config::ArtStyle::Reborn,
-        },
+/// Whether the units are drawn as Reborn draws them, and whether the world is: the settings, or a
+/// staged scene's `style`, or `TA_ART_STYLE=<both>` or `<units>,<world>` (each reborn or classic) for
+/// repeatable captures.
+fn art_styles(g: &ta_config::Graphics) -> (bool, bool) {
+    let reborn = |style: ta_config::ArtStyle| style == ta_config::ArtStyle::Reborn;
+    let staged = crate::stage::current().and_then(|s| s.style).map(|style| style == crate::stage::Style::Reborn);
+    let set = staged.map_or((reborn(g.unit_style), reborn(g.world_style)), |both| (both, both));
+    std::env::var("TA_ART_STYLE").map_or(set, |wanted| styles_wanted(&wanted, set))
+}
+
+/// `TA_ART_STYLE`'s words: one style for units and world, or one for each; what is not said stays `set`.
+fn styles_wanted(wanted: &str, set: (bool, bool)) -> (bool, bool) {
+    let said = |word: &str| match word.trim() { "reborn" => Some(true), "classic" => Some(false), _ => None };
+    match wanted.split_once(',') {
+        Some((units, world)) => (said(units).unwrap_or(set.0), said(world).unwrap_or(set.1)),
+        None => said(wanted).map_or(set, |both| (both, both)),
     }
 }
 
@@ -10572,7 +10587,8 @@ impl State {
             self.audio.hear(volume);
         }
         if changes.graphics {
-            self.renderer.set_art_style(art_style_reborn(g));
+            let (units, world) = art_styles(g);
+            self.renderer.set_art_style(units, world);
             { let renderer = &mut *self.renderer; apply_effect_settings(g, &mut renderer.lighting, &mut renderer.post.settings); }
             self.renderer.lighting.terrain_relight = g.terrain_relight;
         }
@@ -10841,6 +10857,26 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `TA_ART_STYLE` sets the units' style and the world's together or each on its own; what it does not name, or
+    /// names wrongly, stays as set.
+    #[test]
+    fn the_art_styles_asked_for_are_the_units_and_the_worlds() {
+        let set = (false, true);
+        for (wanted, styles) in [
+            ("reborn", (true, true)),
+            ("classic", (false, false)),
+            ("reborn,classic", (true, false)),
+            ("classic, reborn", (false, true)),
+            ("reborn,", (true, true)),
+            (",classic", (false, false)),
+            ("", set),
+            ("remastered", set),
+            ("modern,classic", (false, false)),
+        ] {
+            assert_eq!(styles_wanted(wanted, set), styles, "{wanted:?}");
+        }
+    }
 
     /// The game closing ends without the libraries' exit handlers, in which NVIDIA's driver crashed
     /// (this test run again on its own as the closing game, with a handler that says it was run), and

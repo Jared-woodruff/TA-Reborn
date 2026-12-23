@@ -4558,7 +4558,8 @@ impl eframe::App for LauncherApp {
         self.mods.refresh(&self.config.mods.enabled);
         self.note_mods();
         // (The mods' faces: what the page asks for of them is handed over once it is drawn, below.)
-        self.mod_faces.get_mut().begin(self.detection.install().map(|install| install.root.as_path()), &self.mods);
+        let reborn = self.units_reborn();
+        self.mod_faces.get_mut().begin(self.detection.install().map(|install| install.root.as_path()), &self.mods, reborn);
         if self.page == Page::Mods { self.hangar.poll(&ctx); }
         if compact_layout(ctx.content_rect().size()) {
             self.compact_header(ui);

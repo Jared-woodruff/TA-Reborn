@@ -150,15 +150,18 @@ impl Faces {
         Faces { paint, latch, cache, ground: None, look: 0, faces: HashMap::new(), wanted: Vec::new(), worker: None, frame: 0, refused: false }
     }
 
-    /// A page that shows faces begins a frame: of the game at `game` and these `mods`.
-    pub fn begin(&mut self, game: Option<&Path>, mods: &ModList) {
+    /// A page that shows faces begins a frame: of the game at `game` and these `mods`, the units in Reborn's
+    /// style or TA's own.
+    pub fn begin(&mut self, game: Option<&Path>, mods: &ModList, reborn: bool) {
         self.frame += 1;
         self.wanted.clear();
-        if self.look == mods.look && self.ground.as_ref().map(|ground| ground.game.as_path()) == game {
+        // (Another style is another look through them: every face is another then.)
+        let look = mods.look * 2 + u64::from(reborn);
+        if self.look == look && self.ground.as_ref().map(|ground| ground.game.as_path()) == game {
             return;
         }
-        self.look = mods.look;
-        self.ground = game.map(|game| Arc::new(Ground { game: game.to_path_buf(), builtin: ta_vfs::builtin_dir(), mods: mods.mods.iter().map(|entry| entry.info.clone()).collect(), cache: self.cache.clone(), look: mods.look }));
+        self.look = look;
+        self.ground = game.map(|game| Arc::new(Ground { game: game.to_path_buf(), builtin: ta_vfs::builtin_dir(), mods: mods.mods.iter().map(|entry| entry.info.clone()).collect(), cache: self.cache.clone(), look, reborn }));
     }
 
     /// What stands for the mod `id`, for a card or `large`: asked for if it is not known, or may have
@@ -319,6 +322,8 @@ struct Ground {
     mods: Vec<ModInfo>,
     cache: PathBuf,
     look: u64,
+    /// The units in Reborn's style.
+    reborn: bool,
 }
 
 /// What passes between the page and the worker.
@@ -546,9 +551,10 @@ fn halved(image: &ColorImage) -> ColorImage {
 }
 
 impl Ground {
-    /// What the face of the mod `id` is made of: it and the mods it needs, as their files are now.
+    /// What the face of the mod `id` is made of: it and the mods it needs, as their files are now, and the
+    /// units' style.
     fn key(&self, id: &str) -> Option<String> {
-        let mut key = format!("face v{FACES}|{}", self.game.display());
+        let mut key = format!("face v{FACES}|{}|{}", if self.reborn { "reborn" } else { "classic" }, self.game.display());
         for id in with_needed(id, &self.mods) {
             // (One that is not installed is said so in its place: installed later, it is another face.)
             let info = self.mods.iter().find(|info| info.manifest.id == id);
@@ -607,7 +613,10 @@ fn paint(bench: &mut Bench, ground: &Ground, id: &str) -> Result<Option<Painted>
         Subject::Army(army) => {
             let colours = ground.mods.iter().find(|info| info.manifest.id == id).map_or_else(|| Colours::of(id, ""), Colours::of_mod);
             let (stage, way) = (Stage::lit(colours.hue), colours.way);
-            let picture = bench.on_card(|studio| pictured(&army, studio, &stage, way))?;
+            let picture = bench.on_card(|studio| {
+                studio.set_art_style(ground.reborn);
+                pictured(&army, studio, &stage, way)
+            })?;
             Some(Painted::Cut { size: picture.size, rgba: straight(finished(&picture, &army, &stage, way)) })
         }
     };
@@ -1209,14 +1218,14 @@ mod tests {
         };
         let looked = mods(&installed);
         let mut faces = start(&looked, 4);
-        faces.begin(Some(Path::new("game")), &looked);
+        faces.begin(Some(Path::new("game")), &looked, false);
         let Stands::There(face) = faces.stands("army", false) else { panic!("no army") };
         assert!(face.cut && face.picture.size() == [4, 2]);
         assert_eq!(face.held, Rect::from_min_max(pos2(0.25, 0.25), pos2(0.75, 0.5)));
         assert!(matches!(faces.stands("islands", false), Stands::There(face) if !face.cut) && matches!(faces.stands("songs", false), Stands::Nobody) && matches!(faces.stands("broken", false), Stands::Nobody));
         // (The large one: the small one stands for it until it is there.)
         assert!(matches!(faces.stands("army", true), Stands::There(face) if face.picture.size() == [4, 2]));
-        until(|| { faces.hand_over(&ctx); faces.begin(Some(Path::new("game")), &looked); matches!(faces.stands("army", true), Stands::There(face) if face.picture.size() == [8, 4]) });
+        until(|| { faces.hand_over(&ctx); faces.begin(Some(Path::new("game")), &looked, false); matches!(faces.stands("army", true), Stands::There(face) if face.picture.size() == [8, 4]) });
         assert_eq!(PAINTED.swap(0, Ordering::Relaxed), 0, "from the disk");
         // Looked through again: nothing has changed. Then one has.
         let again = mods(&installed);
@@ -1225,10 +1234,23 @@ mod tests {
         std::fs::create_dir_all(installed.join("army").join("units")).unwrap();
         std::fs::write(installed.join("army").join("units").join("NEW.fbi"), b"[UNITINFO] { }").unwrap();
         let changed = mods(&installed);
-        faces.begin(Some(Path::new("game")), &changed);
+        faces.begin(Some(Path::new("game")), &changed, false);
         assert!(matches!(faces.stands("army", false), Stands::There(_)), "what it was, until it is known");
         see(&ctx, &mut faces, &changed, &["army"]);
         assert_eq!(PAINTED.swap(0, Ordering::Relaxed), 1);
+        // The units in the other style: the last one's pictures until the new ones are there. Back again,
+        // from the disk.
+        faces.begin(Some(Path::new("game")), &changed, true);
+        assert!(matches!(faces.stands("army", false), Stands::There(_)));
+        for (reborn, painted) in [(true, 1), (false, 0)] {
+            until(|| {
+                faces.begin(Some(Path::new("game")), &changed, reborn);
+                let known = matches!(faces.stands("army", false), Stands::There(_)) && faces.wanted.is_empty();
+                faces.hand_over(&ctx);
+                known && faces.idle()
+            });
+            assert_eq!(PAINTED.swap(0, Ordering::Relaxed), painted, "in Reborn's style: {reborn}");
+        }
         drop(faces);
         // Another start: only what is not on the disk.
         drop(start(&changed, 1));
@@ -1256,13 +1278,13 @@ mod tests {
         see(&ctx, &mut faces, &looked, &ids);
         let there = |faces: &Faces| faces.faces.values().filter(|known| matches!(known.stands, Stands::There(_))).count();
         for _ in 0..5 {
-            faces.begin(Some(Path::new("game")), &looked);
+            faces.begin(Some(Path::new("game")), &looked, false);
             assert!(ids.iter().all(|id| matches!(faces.stands(id, false), Stands::There(_))) && faces.wanted.is_empty(), "they are there, and nothing is asked for");
             faces.hand_over(&ctx);
         }
         assert_eq!(there(&faces), ids.len());
         for _ in 0..3 {
-            faces.begin(Some(Path::new("game")), &looked);
+            faces.begin(Some(Path::new("game")), &looked, false);
             assert!(ids[..5].iter().all(|id| matches!(faces.stands(id, false), Stands::There(_))));
             faces.hand_over(&ctx);
         }
@@ -1274,10 +1296,10 @@ mod tests {
     /// Asks for the faces of `ids` until none is on its way.
     fn see(ctx: &Context, faces: &mut Faces, mods: &ModList, ids: &[&str]) {
         until(|| {
-            faces.begin(Some(Path::new("game")), mods);
+            faces.begin(Some(Path::new("game")), mods, false);
             let coming = ids.iter().filter(|id| matches!(faces.stands(id, false), Stands::Coming)).count();
             faces.hand_over(ctx);
-            coming == 0 && faces.idle() && faces.faces.values().all(|known| known.look == mods.look || known.seen < faces.frame)
+            coming == 0 && faces.idle() && faces.faces.values().all(|known| known.look == faces.look || known.seen < faces.frame)
         });
     }
 

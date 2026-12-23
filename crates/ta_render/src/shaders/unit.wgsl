@@ -648,7 +648,7 @@ fn model_surface(in: VOut, front: bool) -> Surface {
     // shows the paint as TA drew it there too.
     let painted = (in.emissive & 128u) != 0u;
     let bank = liveries.banks[select(0u, 1u, (in.emissive & 256u) != 0u)];
-    let reborn_paint = frame.ao.w > 0.5 && !(painted && livery_original(bank));
+    let reborn_paint = frame.ao_map.w > 0.5 && !(painted && livery_original(bank));
     if ((in.emissive & 512u) != 0u) {
         // A model's own surface: its material's colour, the player's colour where its specular
         // map's alpha says, its gloss and mirroring (green and red), its lights (blue), and its
@@ -915,7 +915,7 @@ fn rain_film(face: vec3<f32>, v: vec3<f32>, ground: vec3<f32>) -> vec4<f32> {
 fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
     // (Derivatives for the build effect, taken while every pixel runs alike.)
     let fw = vec4<f32>(fwidth(in.local), fwidth(in.world.y));
-    let style = select(0.30, 1.0, frame.ao.w > 0.5);
+    let style = select(0.30, 1.0, frame.ao_map.w > 0.5);
     // Wet from the rain: darker, and shinier (below).
     let wet = frame.rain.x;
     let albedo = surface.albedo * (1.0 - 0.18 * wet);
@@ -1008,7 +1008,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
         let lum = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
         let hi_c = max(max(albedo.r, albedo.g), albedo.b);
         let chroma = (hi_c - min(min(albedo.r, albedo.g), albedo.b)) / max(hi_c, 1e-3);
-        let physical = (in.emissive & 16u) != 0u || (frame.ao.w > 0.5 && (in.layer & 0xFFFFu) != 0xFFFFu);
+        let physical = (in.emissive & 16u) != 0u || (frame.ao_map.w > 0.5 && (in.layer & 0xFFFFu) != 0xFFFFu);
         let metal = select(saturate(smoothstep(0.2, 0.48, lum) * (1.0 - smoothstep(0.08, 0.3, chroma)) + max(surface.wear, 0.0) * 0.9), saturate(surface.material.y + max(surface.wear, 0.0) * 0.35), physical);
         let dark = 1.0 - smoothstep(0.02, 0.1, lum);
         let rough = clamp(select(mix(mix(0.5, 0.27, metal), 0.85, dark), surface.material.x, physical) * (1.0 - 0.45 * wet), 0.08, 1.0);

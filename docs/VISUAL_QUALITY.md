@@ -1,9 +1,11 @@
 # Visual quality: the units
 
 TA Reborn draws TA's own unit and building designs from the player's install; nothing of TA's
-art is copied into the repository. Two art styles (Options → Graphics → ART STYLE, saved as
-`graphics.art_style = "reborn"` or `"classic"`, `TA_ART_STYLE=reborn|classic` for captures)
-work with either camera, independently of the quality presets.
+art is copied into the repository. They come in Enhanced Classic; Options → Graphics → UNIT
+STYLE has Reborn's (saved as `graphics.unit_style = "reborn"`; `TA_ART_STYLE=reborn|classic` for
+captures, the world's style after a comma: `classic,reborn`). Either works with both cameras,
+independently of the quality presets, and of the world's own style (WORLD STYLE:
+`graphics.world_style`, Reborn's ground and colours unless `"classic"`).
 
 ## Enhanced Classic
 

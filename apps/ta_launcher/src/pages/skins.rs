@@ -331,14 +331,18 @@ impl LauncherApp {
         }).collect()
     }
 
-    /// What the preview and the thumbnails are made from: the game and its mods.
+    /// What the preview and the thumbnails are made from: the game and its mods, and the units' style.
     pub(crate) fn skin_reference(&self) -> crate::skins::Reference {
         crate::skins::Reference {
             game_dir: self.detection.install().map(|install| install.root.clone()),
             enabled: self.config.mods.enabled.clone(),
             available: self.mods.mods.iter().map(|m| m.info.clone()).collect(),
+            reborn: self.units_reborn(),
         }
     }
+
+    /// Whether the game draws the units in Reborn's style: so do the launcher's pictures of them.
+    pub(crate) fn units_reborn(&self) -> bool { self.config.graphics.unit_style == ta_config::ArtStyle::Reborn }
 
     /// The skins on show, as cards or as the rows of a list.
     fn skin_library(&mut self, ui: &mut Ui, visible: &[usize], height: f32) {
