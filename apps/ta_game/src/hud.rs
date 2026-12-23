@@ -127,12 +127,8 @@ pub struct Hud {
     /// When the pointer, a key or a click last touched the game (the interface's clock): the
     /// cast's controls leave the picture a few seconds after.
     controls_touched: f64,
-    /// The build menu's tab last shown, per kind of constructor, while its builders stay selected
-    /// ([`deck::Builders`]).
-    build_tab: HashMap<usize, deck::Purpose>,
-    menu_builders: deck::Builders,
-    /// The kinds of unit whose build menu shows their enhancements (the ENHANCE tab).
-    enhancing: std::collections::HashSet<usize>,
+    /// The tab each builder's build menu was left at.
+    menu_tabs: deck::MenuTabs,
     /// Enhancements' pictures (`unitpics/<name>.pcx`), by name.
     enhancement_pics: HashMap<String, Option<TextureHandle>>,
     /// The building being placed whose tab the build menu last turned to: it turns there once,
@@ -449,12 +445,14 @@ impl Hud {
     }
 
     /// The transmissions waiting and shown go (a new battle, a replay sought back), and what the
-    /// deck kept of the battle before: the forces' groups and their plate's width, the economy's panel.
+    /// deck kept of the battle before: the forces' groups and their plate's width, the economy's panel,
+    /// where each builder's menu was left.
     pub fn clear_transmissions(&mut self) {
         self.comms = Default::default();
         self.forces_cache = None;
         self.long_names = false;
         self.economy_open = false;
+        self.menu_tabs.clear();
     }
 
     /// The top bar's MENU, or the classic interface's OPTIONS, was clicked (the app opens the

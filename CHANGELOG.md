@@ -69,8 +69,8 @@
   launcher. INTERFACE SCALE in the settings sets the size of the interface, as before.
 - A unit is said to use energy only where it does. The campaigns' Galactic Gate said "Uses 3000 energy
   a second" and takes none; most tanks, Kbots and ships named a small use that is never taken either.
-- A constructor's build menu opens at ECONOMY each time you select one. It opened at the tab you had
-  last looked at with any constructor of its kind. While it stays selected, so does its tab.
+- A constructor's build menu opens at ECONOMY the first time you select it, and after that at the tab
+  you left it at. It opened at the tab last looked at with any constructor of its kind.
 
 ## 1.1.6 — 2026-12-23
 

@@ -2912,8 +2912,8 @@ acknowledgements of orders (`Game::order_marks`, pushed by
 `Game::mark_order` where orders are given by clicks) and the minimap (fog overlay, alert
 pings). The top bar's economy (`hud/economy.rs`) reads each store as a `Store` with its
 `StoreState` (stalling from the economy's `build_factor`); `hud/deck.rs` shows a constructor's
-build menu by `Purpose` on tabs (`Hud::build_tab`; builders newly selected open it at the economy,
-`deck::Builders`), each tab, and a factory's list, ordered by
+build menu by `Purpose` on tabs (`deck::MenuTabs`: each builder's opens at the
+economy the first time, then where it was left), each tab, and a factory's list, ordered by
 where the units go (`hud/domain.rs`, below).
 
 * **Version, logs and crashes**: both programs show the version with the commit they were

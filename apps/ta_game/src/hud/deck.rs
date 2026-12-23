@@ -390,24 +390,25 @@ impl Purpose {
     }
 }
 
-/// The builders whose menu is up, to tell others newly selected: their menu opens at its first tab, a
-/// constructor's economy, wherever it was left the last time.
+/// Where each builder's build menu was left: the tab it was last turned to, and whether that was its
+/// enhancements'. One never turned opens at its first tab, a constructor's economy.
 #[derive(Default)]
-pub(super) struct Builders(Vec<UnitId>);
+pub(super) struct MenuTabs(HashMap<UnitId, (Option<Purpose>, bool)>);
 
-impl Builders {
-    /// Whether `selection`, whose menu shows now, has none of those it showed for the frame before (one
-    /// added to them, or lost, leaves the menu as it is).
-    fn newly_selected(&mut self, selection: &[UnitId]) -> bool {
-        let new = !selection.iter().any(|id| self.0.contains(id));
-        if self.0 != selection {
-            self.0 = selection.to_vec();
-        }
-        new
+impl MenuTabs {
+    /// The tab `builder`'s menu, of `tabs`, opens at, and whether it shows its enhancements.
+    fn of(&self, builder: UnitId, tabs: &[Purpose]) -> (Option<Purpose>, bool) {
+        let (shown, enhancing) = self.0.get(&builder).copied().unwrap_or_default();
+        (shown.filter(|p| tabs.contains(p)).or_else(|| tabs.first().copied()), enhancing)
     }
 
-    /// No build menu shows: the same builders selected again are newly so.
-    fn left(&mut self) {
+    /// The menu of `builders`, selected together, was turned.
+    fn turned(&mut self, builders: &[UnitId], shown: Option<Purpose>, enhancing: bool) {
+        self.0.extend(builders.iter().map(|&id| (id, (shown, enhancing))));
+    }
+
+    /// Another battle: other units.
+    pub(super) fn clear(&mut self) {
         self.0.clear();
     }
 }
@@ -553,9 +554,6 @@ impl Hud {
         let selection = self.selection_now(&ctx, game);
         let commanding = selection.many > 0 && !game.spectator;
         let mut menu = if commanding && selection.kinds.len() == 1 { self.build_menu(vfs, game) } else { None };
-        if menu.is_none() {
-            self.menu_builders.left();
-        }
         let orders = commanding.then(|| Orders::of(game, menu.is_some()));
         // The forces (in the cast, the scoreboard has those).
         let forces_key = (game.hud_player(), game.sim.tick / FORCES_EVERY, game.shown_version);
@@ -1027,8 +1025,8 @@ impl Hud {
     /// The build menu of the selection, all of one type (none: they build nothing). A factory's units
     /// are one list, a constructor's buildings go by purpose, each list land first, then what goes
     /// on both, then the sea's, then aircraft, otherwise in TA's order (`domain::menu_order`). The
-    /// purpose shown is the first, the economy, for builders newly selected, then the one looked at
-    /// while they stay so, or the one that holds what is being placed, once as that starts.
+    /// purpose shown is the one that builder's menu was left at (the economy, never opened before:
+    /// [`MenuTabs`]), or the one that holds what is being placed, once as that starts.
     fn build_menu(&mut self, vfs: &Vfs, game: &Game) -> Option<BuildMenu> {
         let u = game.selection.iter().find_map(|&id| game.sim.unit(id))?;
         let types = &game.sim.types;
@@ -1056,20 +1054,16 @@ impl Hud {
             Purpose::ALL.iter().map(|&p| (Some(p), options.iter().copied().filter(|&o| Purpose::of(types, types.get(o)) == p).collect())).collect()
         };
         groups.retain(|(_, list)| !list.is_empty());
-        if self.menu_builders.newly_selected(&game.selection) {
-            self.build_tab.remove(&builder.id);
-            self.enhancing.remove(&builder.id);
-            self.build_page.1 = 0;
-        }
         let tabs: Vec<Purpose> = groups.iter().filter_map(|(p, _)| *p).collect();
-        let mut shown = self.build_tab.get(&builder.id).copied().filter(|p| tabs.contains(p)).or_else(|| tabs.first().copied());
-        let mut enhancing = enhancements > 0 && (self.enhancing.contains(&builder.id) || groups.is_empty());
+        let (mut shown, enhancing) = self.menu_tabs.of(u.id, &tabs);
+        let mut enhancing = enhancements > 0 && (enhancing || groups.is_empty());
         // Placing something picked elsewhere (a key, the radial menu): its tab, once.
         let placing = game.placement.as_ref().map(|p| p.type_id);
         if placing != self.build_tab_placing {
             self.build_tab_placing = placing;
             if let Some(p) = placing.map(|o| Purpose::of(types, types.get(o))).filter(|p| tabs.contains(p)) {
                 (shown, enhancing) = (Some(p), false);
+                self.menu_tabs.turned(&game.selection, shown, enhancing);
             }
         }
         // A factory that upgrades in place offers its next step first among its pictures, as Forged
@@ -1155,14 +1149,7 @@ impl Hud {
                 Turn::Enhance => menu.enhancing = true,
                 Turn::Repeat => game.set_repeat(!menu.repeat),
             }
-        }
-        if menu.enhancing {
-            self.enhancing.insert(menu.builder);
-        } else {
-            self.enhancing.remove(&menu.builder);
-        }
-        if let Some(p) = menu.shown.filter(|_| !menu.enhancing) {
-            self.build_tab.insert(menu.builder, p);
+            self.menu_tabs.turned(&game.selection, menu.shown, menu.enhancing);
         }
         tabs
     }
@@ -2017,20 +2004,21 @@ mod tests {
         Rect::from_min_size(Pos2::ZERO, EVec2::new(w, h))
     }
 
-    /// A build menu stays on its tab while its builders are selected, some joining or leaving them; let
-    /// go of and selected again, or others selected, it opens at its first.
+    /// Each builder's menu opens at the economy the first time, and where it was left after that; a tab
+    /// turned to with several selected is all of theirs.
     #[test]
-    fn builders_newly_selected_are_told_from_those_that_stay() {
+    fn a_builders_menu_opens_at_the_economy_then_where_it_was_left() {
         let id = |slot| UnitId { slot, generation: 0 };
-        let mut builders = Builders::default();
-        assert!(builders.newly_selected(&[id(1)]));
-        assert!(!builders.newly_selected(&[id(1)]), "still selected");
-        assert!(!builders.newly_selected(&[id(2), id(1)]), "another with it");
-        assert!(!builders.newly_selected(&[id(2)]), "the first lost");
-        assert!(builders.newly_selected(&[id(3)]), "another");
-        builders.left();
-        assert!(builders.newly_selected(&[id(3)]), "the same again");
-        assert_eq!(Purpose::ALL[0], Purpose::Economy, "the first tab");
+        let mut left = MenuTabs::default();
+        let tabs = [Purpose::Economy, Purpose::Factories, Purpose::Defence];
+        assert_eq!(left.of(id(1), &tabs), (Some(Purpose::Economy), false), "never opened");
+        left.turned(&[id(1)], Some(Purpose::Factories), false);
+        assert_eq!(left.of(id(1), &tabs), (Some(Purpose::Factories), false), "as it was left");
+        assert_eq!(left.of(id(2), &tabs), (Some(Purpose::Economy), false), "another has not been opened");
+        left.turned(&[id(1), id(2)], Some(Purpose::Defence), true);
+        assert_eq!(left.of(id(2), &tabs), (Some(Purpose::Defence), true), "both had it turned");
+        assert_eq!(left.of(id(2), &tabs[..2]), (Some(Purpose::Economy), true), "a tab no longer there");
+        assert_eq!(left.of(UnitId { slot: 1, generation: 1 }, &tabs).0, Some(Purpose::Economy), "a new unit in a lost one's place");
     }
 
     /// The build menu is as wide as its fullest tab needs, in two rows as tall as the deck, and laid
