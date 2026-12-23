@@ -2250,6 +2250,37 @@ fn blocked_surface_unloading_reports_failure_and_continues_the_queue() {
 }
 
 
+/// A factory destroyed (shot, or blowing itself up) takes the unit it was building with it, lost by its
+/// player and a kill of nobody's; one it had finished, still leaving its yard, lives.
+#[test]
+fn a_destroyed_factory_takes_the_unit_it_was_building_with_it() {
+    for finished in [false, true] {
+        let mut sim = sim_of(construction_data(), 2);
+        sim.players[0].endless = true;
+        let (factory, tank) = (sim.types.id("FACTORY").unwrap(), sim.types.id("TANK").unwrap());
+        let f = sim.spawn_unit(factory, 0, FxVec3::from_ints(320, 60, 320), 0, true).unwrap();
+        let shooter = sim.spawn_unit(tank, 1, FxVec3::from_ints(900, 60, 900), 0, true).unwrap();
+        sim.unit_mut(f).unwrap().in_build_stance = true;
+        sim.step(&[Command::Produce { player: 0, factory: f, type_id: tank, count: 1 }]);
+        sim.step(&[]);
+        let frame = sim.unit(f).unwrap().build.unwrap().target;
+        assert!(!sim.unit(frame).unwrap().is_complete());
+        for _ in 0..3000 {
+            if !finished || sim.unit(frame).unwrap().is_complete() { break; }
+            sim.step(&[]);
+        }
+        assert_eq!((sim.unit(frame).unwrap().is_complete(), sim.unit(frame).unwrap().factory), (finished, Some(f)));
+        sim.take_events();
+        sim.damage_unit(f, Fx::from_int(1_000_000), shooter, FxVec3::ZERO, None);
+        sim.step(&[]);
+        assert!(sim.unit(f).is_none());
+        let burst = sim.take_events().iter().any(|e| matches!(e, SimEvent::UnitExploded { id, .. } if *id == frame) || matches!(e, SimEvent::Explosion { death_of: Some(t), .. } if *t == tank));
+        assert_eq!((sim.unit(frame).is_some(), burst), (finished, !finished), "finished={finished}");
+        assert_eq!(sim.players[0].stats.lost, 1 + !finished as u64);
+        assert_eq!(sim.players[1].stats.kills, 1, "the factory alone");
+    }
+}
+
 #[test]
 fn reclaiming_a_factory_releases_its_unfinished_product_for_repair() {
     let mut data = construction_data();

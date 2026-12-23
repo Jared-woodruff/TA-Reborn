@@ -65,6 +65,9 @@
 - FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
   ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
   each.
+- A factory that is destroyed takes the unit it was building with it. The unfinished unit stood there
+  among the wreckage, slowly coming apart. A unit already finished and on its way out lives, and
+  reclaiming a factory still leaves its unfinished unit for a constructor to complete.
 
 ## 1.1.6 — 2026-12-23
 
