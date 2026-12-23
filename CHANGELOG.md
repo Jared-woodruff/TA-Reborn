@@ -65,6 +65,11 @@
 - FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
   ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
   each.
+- With constructors selected, or REPAIR chosen, a click on the unit a factory is building goes to that
+  unit, with Shift and with orders on either button too: it often went to the factory. Click the
+  factory beside the unit to help with all it builds.
+- With orders on the left button and constructors selected, Shift and a click on a building of yours
+  queues its repair, and the cursor over it says so. It added the building to the selection.
 
 ## 1.1.6 — 2026-12-23
 
