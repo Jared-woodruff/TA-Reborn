@@ -566,23 +566,35 @@ fn may_be_archive(extension: &str) -> bool {
     !NEVER_ARCHIVES.contains(&extension) && !DOCUMENT_EXTENSIONS.contains(&extension) && !crate::mods::MEDIA_EXTENSIONS.contains(&extension)
 }
 
+/// How many files of a package are looked at at once ([`look_at_each`]).
+const LOOKED_AT_ONCE: usize = 16;
+
 /// What the files of a package that could be TA archives prove to be ([`ta_archive`]), in their
-/// order: several looked at at once, as each opening may wait for the virus guard. `looked` is
-/// told how many are done, of how many; stopped as soon as `cancelled` says so.
+/// order; see [`look_at_each`].
 #[allow(clippy::type_complexity)]
 fn look_at_archives(paths: &[PathBuf], cancelled: &dyn Fn() -> bool, looked: &dyn Fn(usize, usize)) -> Result<Vec<Result<(), Option<String>>>, PackageError> {
+    look_at_each(paths, &|path| ta_archive(path).map(|_| ()), cancelled, looked)
+}
+
+/// What `look` finds each of these files to be, in their order: several looked at at once, as
+/// each opening may wait for the virus guard. `looked` is told how many are done, of how many;
+/// stopped as soon as `cancelled` says so, none looked at when it says so from the start.
+#[allow(clippy::type_complexity)]
+fn look_at_each(
+    paths: &[PathBuf], look: &(dyn Fn(&Path) -> Result<(), Option<String>> + Sync), cancelled: &dyn Fn() -> bool, looked: &dyn Fn(usize, usize),
+) -> Result<Vec<Result<(), Option<String>>>, PackageError> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    const AT_ONCE: usize = 16;
+    if cancelled() { return Err(PackageError::Cancelled); }
     let (next, done, stop) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
     let found: Vec<std::sync::OnceLock<Result<(), Option<String>>>> = paths.iter().map(|_| std::sync::OnceLock::new()).collect();
     let work = || while !stop.load(Ordering::Relaxed) {
         let at = next.fetch_add(1, Ordering::Relaxed);
         let Some(path) = paths.get(at) else { break };
-        let _ = found[at].set(ta_archive(path).map(|_| ()));
+        let _ = found[at].set(look(path));
         done.fetch_add(1, Ordering::Release);
     };
     std::thread::scope(|scope| {
-        let helpers: Vec<_> = (0..AT_ONCE.min(paths.len())).map(|_| scope.spawn(work)).collect();
+        let helpers: Vec<_> = (0..LOOKED_AT_ONCE.min(paths.len())).map(|_| scope.spawn(work)).collect();
         while !helpers.iter().all(|helper| helper.is_finished()) {
             if cancelled() { stop.store(true, Ordering::Relaxed); }
             looked(done.load(Ordering::Acquire), paths.len());
@@ -2881,17 +2893,40 @@ banner = \"docs/banner.png\"
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    /// A cancel is heard while a package is looked through, not only after its last file.
+    /// Cancelled before a package is looked through: not one of its files is opened.
     #[test]
-    fn a_look_through_a_package_stops_when_cancelled() {
+    fn a_cancelled_package_is_not_looked_through() {
         let base = fresh("look_cancelled");
         let package = base.join("package");
         write(package.join("units/one.fbi"), b"[UNITINFO]{}");
-        for n in 0..600 { write(package.join(format!("data/{n}.bin")), b"unknown"); }
+        for n in 0..40 { write(package.join(format!("data/{n}.bin")), b"unknown"); }
         assert!(matches!(plan_cancellable(&package, &|| true, &|_, _| {}), Err(PackageError::Cancelled)));
         let opened = OPENED.lock().unwrap().iter().filter(|path| path.starts_with(&package)).count();
-        assert!(opened < 600, "stopped on the way: {opened} opened");
+        assert_eq!(opened, 0);
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A cancel is heard while a package is looked through, not only after its last file: the
+    /// files being read then are read to their end, and no other is begun. (Each look here lasts
+    /// until the cancel has been heard, however the threads take turns: `looked` is told right
+    /// after.)
+    #[test]
+    fn a_look_through_a_package_stops_when_cancelled() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let paths: Vec<PathBuf> = (0..600).map(|n| PathBuf::from(format!("{n}.bin"))).collect();
+        let (heard, begun, asked) = (AtomicBool::new(false), AtomicUsize::new(0), std::cell::Cell::new(0));
+        let look = |_: &Path| {
+            begun.fetch_add(1, Ordering::Relaxed);
+            while !heard.load(Ordering::Acquire) { std::thread::sleep(std::time::Duration::from_millis(1)); }
+            Err(None)
+        };
+        // (Asked once before the first file, where it is not cancelled yet.)
+        let cancelled = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 1
+        };
+        assert!(matches!(look_at_each(&paths, &look, &cancelled, &|_, _| heard.store(true, Ordering::Release)), Err(PackageError::Cancelled)));
+        assert!(begun.into_inner() <= LOOKED_AT_ONCE, "stopped on the way");
     }
 
     /// Less than half of what a package holds is not all of it; a package that is mostly its own
