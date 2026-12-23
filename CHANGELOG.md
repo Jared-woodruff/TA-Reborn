@@ -49,7 +49,8 @@
   for kinds of unit, buildings, aircraft and ships built. Nor do those raised from wrecks, which a
   battle's BUILT total never counted either. What was counted before stays.
 - FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
-  ARM's and CORE's Metal Extractors, solar collectors and Kbot labs took a line each.
+  ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
+  each.
 
 ## 1.1.6 — 2026-12-23
 

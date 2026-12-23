@@ -569,14 +569,16 @@ impl Career {
         self.units_by_name().into_iter().next()
     }
     /// The units built, as a record shows them: by name, the most built first, those of one name
-    /// counted together (each faction has its own Metal Extractor, Solar Collector and Kbot Lab). The
-    /// counts kept stay each type's own, which the achievements go by.
+    /// counted together (each faction has its own Metal Extractor, Solar Collector and Kbot Lab),
+    /// whatever its capitals (TA has ARM's Construction KBot and CORE's Construction Kbot). The counts
+    /// kept stay each type's own, which the achievements go by.
     pub fn units_by_name(&self) -> Vec<(&str, u64)> {
-        let mut named: BTreeMap<&str, u64> = BTreeMap::new();
+        let mut named: BTreeMap<String, (&str, u64)> = BTreeMap::new();
         for (id, count) in self.unit_usage.iter().filter(|(_, n)| **n > 0) {
-            plus(named.entry(self.unit_names.get(id).map_or(id, String::as_str)).or_default(), *count);
+            let name = self.unit_names.get(id).map_or(id.as_str(), String::as_str);
+            plus(&mut named.entry(name.to_lowercase()).or_insert((name, 0)).1, *count);
         }
-        let mut units: Vec<_> = named.into_iter().collect();
+        let mut units: Vec<_> = named.into_values().collect();
         units.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         units
     }
@@ -2508,12 +2510,12 @@ mod tests {
     #[test]
     fn favourite_units_of_one_name_are_counted_together() {
         let mut career = Career::default();
-        for (id, name, count) in [("ARMMEX", "Metal Extractor", 7), ("CORMEX", "Metal Extractor", 6), ("ARMPW", "Peewee", 10), ("CORAK", "A.K.", 10), ("CORRAID", "Raider", 0)] {
+        for (id, name, count) in [("ARMMEX", "Metal Extractor", 7), ("CORMEX", "Metal Extractor", 6), ("ARMPW", "Peewee", 10), ("CORAK", "A.K.", 10), ("CORRAID", "Raider", 0), ("ARMCK", "Construction KBot", 3), ("CORCK", "Construction Kbot", 4)] {
             career.unit_usage.insert(id.into(), count);
             career.unit_names.insert(id.into(), name.into());
         }
         career.unit_usage.insert("MODUNIT".into(), 2);
-        assert_eq!(career.units_by_name(), [("Metal Extractor", 13), ("A.K.", 10), ("Peewee", 10), ("MODUNIT", 2)]);
+        assert_eq!(career.units_by_name(), [("Metal Extractor", 13), ("A.K.", 10), ("Peewee", 10), ("Construction KBot", 7), ("MODUNIT", 2)]);
         assert_eq!(career.favourite_unit(), Some(("Metal Extractor", 13)));
         assert_eq!((career.unit_usage["ARMMEX"], career.unit_usage["CORMEX"]), (7, 6));
     }
