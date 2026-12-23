@@ -2366,8 +2366,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   four times energy, nothing of a kind the store is full of); **Defence** anti-aircraft once
   planes (or a plant of them) were seen, by the parts of the economy least covered (`air.rs`),
   towers on the approach (2 + minutes / 3, at most 10, only what the economy
-  can pay for within a minute) and guard towers at outlying extractors; each ends by finishing
-  unfinished buildings, helping a busy factory and heading home. A helper at a factory (a
+  can pay for within a minute) and guard towers at outlying extractors. Repair ends by finishing
+  unfinished buildings and heading home, and like the economy leaves a factory it was helping;
+  defence helps a busy factory too before it heads home. A helper at a factory (a
   `Guard` among its orders; the simulation puts the repair of the product in front of it) is
   looked at again every `HELPER_LOOK` beats and at once when it is given a duty, so work of its
   duty's own (a hurt building, a power shortage) takes it off the factory; a unit on its way to a
