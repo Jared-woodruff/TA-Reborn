@@ -138,7 +138,7 @@ impl NetLobby {
                         ta_ui::pad::main_control(&row);
                     }
                     if reveal && on {
-                        row.scroll_to_me(Some(Align::Center));
+                        scroll::centre_row(ui, &row);
                     }
                     if !lacking.is_empty() {
                         row = row.on_hover_text(format!("{}\n{}", t("Not everyone in the lobby has this map:"), lacking.join("\n")));

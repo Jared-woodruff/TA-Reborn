@@ -58,7 +58,7 @@ pub(super) fn draw(ui: &mut egui::Ui, open: &mut usize, telling: &mut Option<f64
                     for (i, d) in DOCUMENTS.iter().enumerate() {
                         let response = row(ui, d, i == *open);
                         if i == *open && step != 0 {
-                            response.scroll_to_me(None);
+                            ta_ui::scroll::reveal_row(ui, &response);
                         }
                         if response.clicked() && i != *open {
                             *open = i;

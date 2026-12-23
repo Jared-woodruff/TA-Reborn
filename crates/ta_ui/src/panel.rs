@@ -444,6 +444,24 @@ fn settle(ctx: &Context, id: Id, rect: Rect) {
     });
 }
 
+/// How far from where egui would centre it the page or dialog `id` goes, to stand in the middle as it
+/// was last shown. egui goes by how it came out in the last pass, also one laid out again in the same
+/// frame, never shown: with a map's words a line longer, the picture over them yet to make room for
+/// it, the whole page hopped up and back as the keys went through the maps.
+fn as_shown(ctx: &Context, id: Id) -> Vec2 {
+    let key = id.with("ta_ui::panel::as_shown");
+    let now = egui::AreaState::load(ctx, id).and_then(|area| area.size);
+    let first = ctx.current_pass_index() == 0;
+    let shown = ctx.data_mut(|d| {
+        if first {
+            d.insert_temp(key, now);
+        }
+        d.get_temp::<Option<Vec2>>(key).flatten()
+    });
+    let at = |size| Align2::CENTER_CENTER.align_size_within_rect(size, ctx.content_rect()).min;
+    now.zip(shown).map_or(Vec2::ZERO, |(now, shown)| at(shown) - at(now))
+}
+
 fn since_id() -> Id {
     Id::new("ta_ui::panel::since")
 }
@@ -690,7 +708,7 @@ fn page_shown<R>(ctx: &egui::Context, id: Id, panel: Panel<'_>, add_contents: im
     let (t, direction) = entrance_held(ctx, id, PAGE_TIME, exits_run(ctx) && !settled(ctx, id));
     let slide = if direction == Direction::Back { -PAGE_SLIDE } else { PAGE_SLIDE };
     let shown = Area::new(id)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .anchor(Align2::CENTER_CENTER, as_shown(ctx, id))
         .constrain(false)
         .fade_in(false)
         .show(ctx, |ui| {
@@ -783,7 +801,7 @@ fn modal_in<R>(ctx: &egui::Context, id: Id, dismissable: bool, room: Rect, show:
     let rise = TSTransform::from_translation(centre + vec2(0.0, DIALOG_RISE * (1.0 - t))) * TSTransform::from_scaling(scale) * TSTransform::from_translation(-centre);
     let backdrop = Color32::from_rgba_premultiplied(2, 4, 6, modal_dim(ctx)).gamma_multiply(t);
     let response = egui::Modal::new(id)
-        .area(egui::Modal::default_area(id).fade_in(false).anchor(Align2::CENTER_CENTER, room.center() - ctx.content_rect().center()))
+        .area(egui::Modal::default_area(id).fade_in(false).anchor(Align2::CENTER_CENTER, room.center() - ctx.content_rect().center() + as_shown(ctx, id)))
         .frame(Frame::NONE)
         // Painted below over the whole screen, which egui's own would not cover once the
         // dialog is shown smaller to fit (see `fit_to_screen`).
@@ -1826,6 +1844,40 @@ mod tests {
         let seen: Vec<bool> = (0..8).map(|k| frame(Some(100.0 + k as f32 * 10.0))).collect();
         let first = seen.iter().position(|&s| s).expect("in sight in the end");
         assert!(first as u32 <= SETTLE_FRAMES + 1 && seen[first..].iter().all(|&s| s), "{seen:?}");
+    }
+
+    /// A page or dialog stands still while one of its parts takes another line and another makes room for
+    /// it, as the map's picture does for its words.
+    #[test]
+    fn a_page_stands_still_while_its_parts_share_out_its_room() {
+        let title = String::from("A PAGE");
+        for dialog in [false, true] {
+            let ctx = Context::default();
+            crate::theme::install(&ctx);
+            let mut tops = Vec::new();
+            for frame in 0..24 {
+                let words = if (8..16).contains(&frame) { 62.0 } else { 40.0 };
+                let parts = |ui: &mut Ui| {
+                    let room = ui.data(|d| d.get_temp::<f32>(Id::new("room"))).unwrap_or(40.0);
+                    ui.allocate_space(vec2(200.0, 300.0 - room));
+                    ui.allocate_space(vec2(200.0, words));
+                    if room != words {
+                        ui.data_mut(|d| d.insert_temp(Id::new("room"), words));
+                        ui.ctx().request_discard("the picture makes room for the words");
+                    }
+                };
+                let mut top = 0.0;
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(frame as f64 / 60.0), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    let panel = Panel::new(&title).width(300.0);
+                    let shown = if dialog { modal(ui.ctx(), "it", panel, false, parts) } else { page(ui.ctx(), "it", panel, parts) };
+                    top = shown.rect.top();
+                })
+                .drop_without_applying_deltas();
+                tops.push(top);
+            }
+            assert!(tops[4..].iter().all(|top| *top == tops[4]), "a dialog: {dialog}, its top frame by frame: {tops:?}");
+        }
     }
 
     /// Where nothing runs [`exits`] (the launcher's windows) a page is never held: it comes in
