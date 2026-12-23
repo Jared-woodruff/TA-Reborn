@@ -10478,7 +10478,8 @@ mod tests {
     use super::*;
 
     /// The game closing ends without the libraries' exit handlers, in which NVIDIA's driver crashed
-    /// (this test run again on its own as the closing game, with a handler that says it was run).
+    /// (this test run again on its own as the closing game, with a handler that says it was run), and
+    /// with everything it had to say said.
     #[cfg(unix)]
     #[test]
     fn a_closing_game_runs_no_exit_handlers() {
@@ -10489,15 +10490,19 @@ mod tests {
         if std::env::var_os("TA_TEST_CLOSING").is_some() {
             // SAFETY: a plain function, there for as long as the process.
             assert_eq!(unsafe { libc::atexit(handler) }, 0);
+            // (Kept back until a line ends, or it is flushed.)
+            std::io::Write::write_all(&mut std::io::stdout(), b"closing").unwrap();
             end_process();
         }
         let closing = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "app::tests::a_closing_game_runs_no_exit_handlers"])
             .env("TA_TEST_CLOSING", "1")
-            .stdout(std::process::Stdio::null())
-            .status()
+            .output()
             .unwrap();
-        assert_eq!(closing.code(), Some(0), "the exit handlers ran");
+        assert_eq!(closing.status.code(), Some(0), "the exit handlers ran");
+        // (Nor does it end well for want of a test of this name.)
+        let said = String::from_utf8_lossy(&closing.stdout);
+        assert!(said.ends_with("closing"), "it never closed, or its last words were lost: {said}");
     }
 
     /// SHADOW DEPTH at 0 leaves the shadows as they were; all the way, they are full strength
