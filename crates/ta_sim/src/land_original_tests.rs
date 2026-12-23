@@ -39,13 +39,13 @@ fn original_dguns_run_along_the_ground_past_their_aim_and_spare_the_commanders_s
     for name in ["ARMCOM", "CORCOM"] {
         let mut sim = field(data, types, false);
         let commander = sim.spawn_unit(types.id(name).unwrap(), 0, FxVec3::from_ints(400, 60, 600), 16384, true).unwrap();
-        // Aimed at the ground 240 px east, a shot that kept its way down went under everything
-        // past there; a builder beside the Commander, on the side of its gun, is out of the way.
-        let line: Vec<_> = [150, 300, 450, 600, 700].into_iter().map(|dx| sim.spawn_unit(thud, 0, FxVec3::from_ints(400 + dx, 60, 600), 0, true).unwrap()).collect();
+        // Aimed at the ground 120 px east, a shot that kept its way down went under everything past
+        // there; it runs on to the end of its range, 240 px, and no farther. A builder beside the Commander, on the side of its gun, is out of the way.
+        let line: Vec<_> = [100, 150, 200, 240, 330].into_iter().map(|dx| sim.spawn_unit(thud, 0, FxVec3::from_ints(400 + dx, 60, 600), 0, true).unwrap()).collect();
         let builder = sim.spawn_unit(thud, 0, FxVec3::from_ints(400, 60, 636), 0, true).unwrap();
         for id in [commander, builder].into_iter().chain(line.iter().copied()) { sim.unit_mut(id).unwrap().fire_state = 0; }
         let weapon = types.get(types.id(name).unwrap()).weapons.iter().flatten().copied().find(|&w| sim.weapon_types.get(w).command_fire).unwrap();
-        sim.give_orders(commander, [Order::ManualFire(Target::Ground(FxVec3::from_ints(640, 60, 600)))]);
+        sim.give_orders(commander, [Order::ManualFire(Target::Ground(FxVec3::from_ints(520, 60, 600)))]);
         let mut shots = 0;
         for _ in 0..200 {
             sim.step(&[]);
@@ -55,7 +55,7 @@ fn original_dguns_run_along_the_ground_past_their_aim_and_spare_the_commanders_s
         }
         let alive: Vec<_> = line.iter().map(|&id| sim.unit(id).is_some_and(|u| !u.dead)).collect();
         assert_eq!(shots, 1);
-        assert!(alive.iter().all(|&a| !a), "{name}: the shot runs on along the ground, alive={alive:?}");
+        assert_eq!(alive, [false, false, false, false, true], "{name}: the shot runs on along the ground to its range");
         assert!(sim.unit(builder).is_some_and(|u| !u.dead), "{name}: the builder beside the Commander");
     }
 }

@@ -397,7 +397,8 @@ pub const RECORD_VERSION: u32 = 51;
 /// side too.
 /// 156: reclaiming and capturing take TA's times, as Core Prime's guide gives them
 /// (`sim/work_times.rs`), and a captured unit its captor's fire order.
-pub const SIMULATION_VERSION: u32 = 156;
+/// 157: the D-gun's ball ends at its range (`WeaponType::ends_at_range`).
+pub const SIMULATION_VERSION: u32 = 157;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

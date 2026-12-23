@@ -871,6 +871,45 @@ fn dgun_sweeps_hit_trees_and_rocks_as_its_blast_would_without_stopping_the_shot(
     }
 }
 
+/// A shot of `keys` ordered at the ground `aim` px east: how far it went across the map, and how far
+/// a unit 420 px out was hurt.
+fn piercing_flight(keys: &str, aim: i64) -> (f32, bool) {
+    let data = data_of(&[
+        unit("SHOOTER", "CanDgun=1; CanMove=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=4000; SteeringMode=2; Weapon3=SHOT;"),
+        unit("TARGET", "FootprintX=2; FootprintZ=2;"),
+        // (TA's D-gun: 240 px at 200 a second, its timer 4 s.)
+        ("weapons/shot.tdf".into(), format!("[SHOT] {{ range=240; reloadtime=0.1; weaponvelocity=200; weapontimer=4; lineofsight=1; turret=1; areaofeffect=48; {keys} [DAMAGE] {{ default=1; }} }}")),
+    ]);
+    let mut sim = sim_of(data, 2);
+    let from = FxVec3::from_ints(100, 60, 255);
+    let shooter = sim.spawn_unit(sim.types.id("SHOOTER").unwrap(), 0, from, 16384, true).unwrap();
+    let far = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(520, 60, 255), 0, true).unwrap();
+    sim.step(&[]);
+    let full = sim.unit(far).unwrap().health;
+    sim.step(&[Command::Order { player: 0, units: vec![shooter], order: Order::ManualFire(Target::Ground(FxVec3::from_ints(100 + aim, 60, 255))), queue: false }]);
+    let (mut start, mut gone) = (None, Fx::ZERO);
+    for _ in 0..200 {
+        sim.step(&[]);
+        for p in &sim.projectiles {
+            let start = *start.get_or_insert(p.prev_pos);
+            gone = gone.max((p.pos - start).length_xz());
+        }
+    }
+    assert!(start.is_some(), "it fired");
+    (gone.to_f32(), sim.unit(far).unwrap().health < full)
+}
+
+#[test]
+fn the_dguns_ball_ends_at_its_range() {
+    // (Aimed at the Commander's feet it is slower across the ground, and goes as far.)
+    for aim in [50, 120, 230] {
+        let (gone, hurt) = piercing_flight("noexplode=1; commandfire=1;", aim);
+        assert!((225.0..250.0).contains(&gone) && !hurt, "aimed {aim} px off it went {gone}");
+    }
+    let (gone, hurt) = piercing_flight("noexplode=1; commandfire=1; noautorange=1;", 120);
+    assert!(gone > 380.0 && hurt, "with TA's `noautorange` it runs on for its timer: {gone}");
+}
+
 #[test]
 fn piercing_shots_run_along_the_ground_or_the_water_they_meet() {
     let mut data = data_of(&[
