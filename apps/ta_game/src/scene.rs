@@ -403,8 +403,8 @@ struct Motion {
     depth: f32,
     /// How far aircraft bank (the unit's BankScale).
     bank: f32,
-    /// How steeply it banks turning its hardest, one that hovers ([`VTOL_BANK`], [`CONSTRUCTOR_BANK`]).
-    hover_bank: f32,
+    /// It hovers, but flies where it points (a construction aircraft): it banks by [`CONSTRUCTOR_BANK`].
+    nose_first: bool,
     /// How fast it turns at most (radians a tick), and its top speed (px a tick).
     turns: f32,
     top: f32,
@@ -435,7 +435,7 @@ impl Motion {
                 _ => 0.0,
             },
             bank: t.def.bank_scale.clamp(0.0, 2.0) as f32,
-            hover_bank: if t.is_air_constructor() { CONSTRUCTOR_BANK } else { VTOL_BANK },
+            nose_first: t.is_air_constructor(),
             turns: t.flight_turn_rate() as f32 * ANGLE_TO_RAD,
             top: t.max_speed.to_f32(),
             flying: false,
@@ -499,8 +499,9 @@ impl Motion {
                 let climb = vel.y.atan2(Vec2::new(vel.x, vel.z).length().max(1.0));
                 (-(climb * 0.8).clamp(-0.35, 0.35), -((turn * 0.75).abs().max((hard * PLANE_BANK).abs()).copysign(yaw) * self.bank).clamp(-0.9, 0.9), 5.0, 0.9)
             }
-            // Tips towards where it is going and how it is speeding up, and banks into its turns.
-            Body::Vtol if self.flying => ((v_f * 0.018 + a_f * 1.0).clamp(-0.25, 0.25), -((v_l * 0.018 + a_l * 1.0) * self.bank).clamp(-0.25, 0.25) - hard * self.hover_bank * self.bank.min(1.0), 4.5, 0.55),
+            // Tips towards where it is going and how it is speeding up, and banks into its turns. (Flying
+            // where it points, what pulls it sideways is its turn: banked for once, not leant into again.)
+            Body::Vtol if self.flying => ((v_f * 0.018 + a_f * 1.0).clamp(-0.25, 0.25), -((v_l * 0.018 + if self.nose_first { 0.0 } else { a_l }) * self.bank).clamp(-0.25, 0.25) - hard * if self.nose_first { CONSTRUCTOR_BANK } else { VTOL_BANK } * self.bank.min(1.0), 4.5, 0.55),
             Body::Vtol => (ground(cur.pitch), ground(cur.roll), 6.0, 0.8),
         };
         if self.fresh {
