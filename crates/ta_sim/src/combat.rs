@@ -2566,7 +2566,8 @@ impl Sim {
                 }
                 // Builders working on this unit stop; factories release it.
                 self.stop_builders_of(id, &jobs);
-                // A factory's units still leaving its yard are on their own now.
+                // A factory's units still leaving its yard are on their own now. The one it was
+                // building goes with it, no kill of anyone's: next round, in pieces.
                 let yard = self.unit_mut(id).map(|u| std::mem::take(&mut u.yard)).unwrap_or_default();
                 for y in yard {
                     if let Some(yu) = self.unit_mut(y)
@@ -2574,6 +2575,11 @@ impl Sim {
                     {
                         yu.factory = None;
                         yu.roll_off = None;
+                        if !yu.is_complete() && !yu.dead {
+                            yu.dead = true;
+                            yu.killer = None;
+                            yu.last_damage = types.get(yu.type_id).max_health;
+                        }
                     }
                 }
             }
