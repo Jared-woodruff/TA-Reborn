@@ -47,6 +47,8 @@ pub enum Behind {
     Well,
     /// A panel's or a card's grimy plate.
     Plate,
+    /// The same, its rows going on under its foot: cut there and faded, none left out for a blank strip.
+    Sheet,
     /// A screen's backdrop of tiled plates ([`metal::backdrop`]) on this colour.
     Backdrop(Color32),
     /// A flat colour.
@@ -97,6 +99,18 @@ fn lane_style() -> ScrollStyle {
 /// Shows `area` with `add` in it, a thumb in a lane beside it when the contents run past it,
 /// and the contents fading into what is `behind` them at an edge with more beyond.
 pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
+    show_as(ui, area, behind, false, add)
+}
+
+/// [`show`] for a long list that draws only what is in sight of it, as [`show_rows`] does, but lays
+/// that out itself (cards side by side, or under headings). What it leaves out is more of the list,
+/// not a text to scroll through first: the arrow keys go in among its cards.
+pub fn show_list<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
+    show_as(ui, area, behind, true, add)
+}
+
+/// [`show`], of a list `rows` or of what its contents show it to be ([`inside`]).
+fn show_as<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, rows: bool, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
     let own = ui.spacing().scroll;
     ui.spacing_mut().scroll = lane_style();
     // (The room kept under the contents for their top edge to settle between two rows at
@@ -113,11 +127,12 @@ pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&
     let mut width = 0.0;
     let mut laid = begin(ui);
     // (The contents get the scroll style back, for scroll areas of their own.)
-    let out = area.show(ui, |ui| {
+    let out = area.show_viewport(ui, |ui, seen| {
         ui.spacing_mut().scroll = own;
         width = ui.available_width();
+        let view = seen.translate(ui.max_rect().min.to_vec2());
         let inner = add(ui);
-        reveal_focused_child(ui);
+        reveal_focused_child(ui, view);
         laid.ends(ui);
         laid.top = ui.max_rect().top();
         laid.foot = ui.min_rect().bottom();
@@ -129,10 +144,10 @@ pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&
     ui.spacing_mut().scroll = own;
     lane.settle(out.id, width, out.content_size.y);
     ui.ctx().data_mut(|d| d.insert_temp(lane_id, lane));
-    let controls = laid.controls.clone();
+    let (controls, plate) = (laid.controls.clone(), laid.plate);
     let foot = whole(ui, &out, behind, laid, Some(pad_id));
-    paint(ui, &out, behind, foot);
-    keyboard_scroll(ui, &out, controls, false);
+    paint(ui, &out, behind, foot, plate);
+    keyboard_scroll(ui, &out, controls, rows);
     out
 }
 
@@ -186,39 +201,74 @@ pub fn show_rows<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, row_height: f
     let out = area.show_rows(ui, row_height, rows, |ui, range| {
         ui.spacing_mut().scroll = own;
         let inner = add(ui, range);
-        reveal_focused_child(ui);
+        reveal_focused_child(ui, ui.clip_rect());
         laid.ends(ui);
         inner
     });
     ui.spacing_mut().scroll = own;
     laid.top = out.inner_rect.min.y - out.state.offset.y;
     laid.foot = laid.top + out.content_size.y;
-    let controls = laid.controls.clone();
+    let (controls, plate) = (laid.controls.clone(), laid.plate);
     let foot = whole(ui, &out, behind, laid, None);
-    paint(ui, &out, behind, foot);
+    paint(ui, &out, behind, foot, plate);
     keyboard_scroll(ui, &out, controls, true);
     out
 }
 
 /// Native egui text fields, sliders and combo boxes need the same reveal behaviour as our
 /// custom buttons. In particular Ctrl+F can focus a search box above a scrolled page.
-fn reveal_focused_child(ui: &Ui) {
-    if let Some(focused) = ui.memory(|m| m.focused())
-        && let Some(response) = ui.ctx().read_response(focused)
-        && response.layer_id == ui.layer_id()
-        && ui.min_rect().contains(response.rect.center())
-    {
-        crate::widgets::reveal_focus(ui, &response);
-    }
+/// (`view`: the area's, on the screen, all of it, though one around it leaves some of it out.)
+fn reveal_focused_child(ui: &Ui, view: Rect) {
+    let focused = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id));
+    let Some(response) = focused.filter(|r| r.layer_id == ui.layer_id()) else { return };
+    let here = ui.min_rect().contains(response.rect.center());
+    let ring = response.rect.expand(crate::widgets::RING_REACH);
+    // All of the row it is in, where that is kept together: with its foot past the area's, the row would
+    // be left out, and what has the keys with it. In an area among these contents, as that one tells: it
+    // has yet to go there.
+    let mut row = None;
+    kept_in(ui, |kept| {
+        row = kept.focused.filter(|row| row.height() <= view.height());
+        row = row.or_else(|| row_of(response.rect, &kept.rows, view.height()).filter(|_| here).map(|row| row.union(ring)));
+        kept.focused = row.or(here.then_some(ring));
+    });
+    let Some(row) = row.filter(|_| response.gained_focus() || crate::pad::arrived(&response)) else {
+        if here {
+            crate::widgets::reveal_focus(ui, &response);
+        }
+        return;
+    };
+    // (By all of the view, where egui goes by the part of it in sight: the area around this one, if it
+    // cuts it short, goes on too.)
+    let (row, gap) = (row.expand(2.0), ui.spacing().item_spacing);
+    let start = |row: Rangef, view: Rangef, gap: f32| {
+        if row.min < view.min && row.max < view.max {
+            row.min - gap
+        } else if row.max > view.max && row.min > view.min {
+            row.max + gap - view.span()
+        } else {
+            view.min
+        }
+    };
+    // (In the middle of a view with room for little else.)
+    let low = row.height() + 2.0 * gap.y > view.height();
+    let top = if low { row.center().y - view.height() / 2.0 } else { start(row.y_range(), view.y_range(), gap.y) };
+    let from = pos2(start(row.x_range(), view.x_range(), gap.x), top);
+    ui.scroll_to_rect_animation(Rect::from_min_size(from, ui.clip_rect().size()), Some(egui::Align::Center), egui::style::ScrollAnimation::none());
+}
+
+/// The row of `rows`, those kept together, that `control` is in (none taller than `tallest`).
+fn row_of(control: Rect, rows: &[Rect], tallest: f32) -> Option<Rect> {
+    rows.iter().copied().filter(|row| row.height() <= tallest && row.expand(0.5).contains_rect(control)).reduce(|a, b| a.union(b))
 }
 
 /// The longest stretch of a list without a control in it, of its view's height ([`inside`]): with the
 /// next one scrolled into view, all of the stretch is in sight.
 const STRETCH: f32 = 0.6;
 
-/// Of a scroll area's `controls` those in sight, from the top down; and whether it is a list (always one
-/// of `rows`, all of a kind): the keys see all of it on their way along its controls, as down a page of
-/// settings. A text with a picture to press at its head is none.
+/// A scroll area's `controls`, from the top down; and whether it is a list (always one of `rows`, all of a
+/// kind): the keys see all of it on their way along its controls, as down a page of settings. A text with a
+/// picture to press at its head is none.
 fn inside<R>(ui: &Ui, out: &ScrollAreaOutput<R>, controls: Range<usize>, rows: bool) -> (Vec<(Id, Rect)>, bool) {
     let mut all: Vec<(Id, Rect)> = ui.ctx().viewport(|v| {
         let its = v.this_pass.widgets.get_layer(ui.layer_id()).skip(controls.start).take(controls.len());
@@ -234,7 +284,6 @@ fn inside<R>(ui: &Ui, out: &ScrollAreaOutput<R>, controls: Range<usize>, rows: b
         seen = seen.max(rect.bottom());
     }
     let list = !all.is_empty() && (rows || stretch.max(foot - seen) <= STRETCH * view.height());
-    all.retain(|(_, rect)| view.contains(rect.center()));
     (all, list)
 }
 
@@ -264,9 +313,11 @@ fn keyboard_scroll<R>(ui: &mut Ui, out: &ScrollAreaOutput<R>, controls: Range<us
     if ui.memory(|m| m.focused()).is_none() {
         return;
     }
-    let (within, list) = inside(ui, out, controls, rows);
+    let (all, list) = inside(ui, out, controls, rows);
+    // (Of them those in sight.)
+    let within: Vec<(Id, Rect)> = all.iter().filter(|(_, rect)| out.inner_rect.contains(rect.center())).copied().collect();
     if list && !within.is_empty() {
-        crate::pad::list_of(ui.ctx(), response.id);
+        crate::pad::list_of(ui.ctx(), response.id, &all);
     }
     if !response.has_focus() {
         return;
@@ -296,7 +347,8 @@ fn keyboard_scroll<R>(ui: &mut Ui, out: &ScrollAreaOutput<R>, controls: Range<us
     if let Some(key) = key {
         state.offset = to(key);
         state.store(ui.ctx(), out.id);
-        ui.ctx().data_mut(|d| d.remove::<Rest>(out.id.with("ta_ui::scroll::rest")));
+        let keyed = Some((out.state.offset.y, state.offset.y)).filter(|(from, to)| from != to);
+        ui.ctx().data_mut(|d| d.insert_temp(out.id.with("ta_ui::scroll::rest"), Rest { offset: f32::NAN, target: None, keyed }));
         ui.ctx().request_repaint();
         return;
     }
@@ -356,6 +408,12 @@ pub fn text_well<R>(ui: &mut Ui, area: ScrollArea, margin: Margin, add: impl FnO
 /// of several parts, or a heading reaching into what follows it (so that it never ends a list).
 pub fn keep_together(ui: &Ui, rect: Rect) {
     kept_in(ui, |kept| kept.rows.push(rect));
+}
+
+/// A plate of the contents' own stands over them along the foot of what is in sight: they go by under it, and
+/// neither they nor the plate fade there.
+pub fn plate_at_foot(ui: &Ui) {
+    kept_in(ui, |kept| kept.plate = true);
 }
 
 /// Keeps the focus's ring (`rect`, all it takes round its control) whole as well, where the contents
@@ -433,6 +491,11 @@ struct KeptIn {
     layer: Option<LayerId>,
     rows: Vec<Rect>,
     ring: Option<(Rect, Range<usize>)>,
+    /// What has the focus, with its ring and all of its row; in a scroll area among these contents, where
+    /// that one has it in view, once it has gone there.
+    focused: Option<Rect>,
+    /// [`plate_at_foot`].
+    plate: bool,
 }
 
 fn kept_id() -> Id {
@@ -440,18 +503,21 @@ fn kept_id() -> Id {
 }
 
 /// What a scroll area's contents laid out: the shapes they painted in its layer and the controls they
-/// put there, and where they begin and end down the screen (without the room added under them).
+/// put there, and where they begin and end down the screen (without the room added under them); whether a
+/// plate of theirs stands along the foot of what is in sight.
 struct Laid {
     shapes: Range<usize>,
     controls: Range<usize>,
     top: f32,
     foot: f32,
+    plate: bool,
 }
 
 impl Laid {
     /// The contents end here.
     fn ends(&mut self, ui: &Ui) {
         (self.shapes.end, self.controls.end) = (painted(ui), laid_out(ui));
+        kept_in(ui, |kept| self.plate = kept.plate);
     }
 }
 
@@ -459,7 +525,7 @@ impl Laid {
 fn begin(ui: &Ui) -> Laid {
     ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Kept>(kept_id()).0.push(KeptIn { layer: Some(ui.layer_id()), ..KeptIn::default() }));
     let (first, control) = (painted(ui), laid_out(ui));
-    Laid { shapes: first..first, controls: control..control, top: 0.0, foot: 0.0 }
+    Laid { shapes: first..first, controls: control..control, top: 0.0, foot: 0.0, plate: false }
 }
 
 /// How many shapes `ui`'s layer holds so far.
@@ -472,11 +538,13 @@ fn laid_out(ui: &Ui) -> usize {
     ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(ui.layer_id()).count())
 }
 
-/// Where a scroll area's contents stood last frame, and where they are easing to.
+/// Where a scroll area's contents stood last frame, where they are easing to, and where a key took them
+/// from and to ([`keyboard_scroll`]).
 #[derive(Clone, Copy, Debug, Default)]
 struct Rest {
     offset: f32,
     target: Option<f32>,
+    keyed: Option<(f32, f32)>,
 }
 
 /// Keeps rows whole at a scroll area's edges, its contents laid out as `laid`: they end above
@@ -487,6 +555,14 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
     let ctx = ui.ctx();
     let kept = ctx.data_mut(|d| d.get_temp_mut_or_default::<Kept>(kept_id()).0.pop()).unwrap_or_default();
     let view = out.inner_rect;
+    // (The area this one is in, if any, brings all of this one into sight with it, or with less room the
+    // row where this one has it, or is about to.)
+    if let Some(row) = kept.focused {
+        let on = if row.bottom() > view.bottom() { view.bottom() - row.bottom() } else { (view.top() - row.top()).max(0.0) };
+        let row = row.translate(egui::vec2(0.0, on)).intersect(Rect::from_x_y_ranges(Rangef::EVERYTHING, view.y_range()));
+        let room = ui.clip_rect().height();
+        kept_in(ui, |around| around.focused = Some(if view.height() <= room { view } else { row }));
+    }
     // (Contents that fit want no room under them: what was put there while they did not would keep a
     // bar beside them for as long as the page is open.)
     let fit = laid.foot - laid.top <= view.height().ceil();
@@ -496,7 +572,7 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
         return None;
     }
     // (Not a page over the backdrop: cards there come into sight as they are, cut or not.)
-    if matches!(behind, Behind::Picture | Behind::Backdrop(_)) || out.content_size.y <= view.height().ceil() || view.height() < 1.0 {
+    if matches!(behind, Behind::Picture | Behind::Backdrop(_) | Behind::Sheet) || out.content_size.y <= view.height().ceil() || view.height() < 1.0 {
         return None;
     }
     let layer = ui.layer_id();
@@ -574,18 +650,21 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
     let offset = out.state.offset.y;
     let max = (out.content_size.y - view.height()).max(0.0);
     let last = ctx.data(|d| d.get_temp::<Rest>(rest_id));
-    // (Never so that what has the keyboard's focus, in sight with its ring, goes out of it: the row
-    // the keys were on would be the one left out at the foot.)
-    let held = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).filter(|r| r.layer_id == layer && view.contains(r.rect.center()));
-    let held = held.map(|r| r.rect.expand(crate::widgets::RING_REACH).y_range()).filter(|h| h.min >= view.min.y - 1.0 && h.max <= view.max.y + 1.0);
+    // (Never so that what has the keyboard's focus, in sight with its ring and all of its row, goes out
+    // of it: the row the keys were on would be the one left out at the foot.)
+    let held = kept.focused.map(|row| row.y_range()).filter(|h| h.min >= view.min.y - 1.0 && h.max <= view.max.y + 1.0);
     let keeps = |to: &f32| held.is_none_or(|h| h.min + offset - to >= view.min.y - 1.0 && h.max + offset - to <= view.max.y + 1.0);
+    // (Nor, where a key took it, back to where it was: an arrow goes less than half a tall row, and each
+    // press of it came to nothing.)
+    let keyed = last.and_then(|l| l.keyed).filter(|(_, at)| (at - offset).abs() < 0.01);
+    let onward = |to: &f32| keyed.is_none_or(|(from, at)| if at > from { *to > from + 1.0 } else { *to < from - 1.0 });
     let still = last.is_some_and(|l| (l.offset - offset).abs() < 0.01) && out.state.velocity().y == 0.0 && !ctx.input(|i| i.pointer.any_down());
     let target = match last.and_then(|l| l.target) {
         Some(target) if still => Some(target),
         _ if still => ease_off(&blocks, view.min.y, limit).and_then(|(up, on)| {
             let room = if laid.foot > view.max.y + 0.5 { f32::INFINITY } else { view.max.y - laid.foot };
-            let up = (up <= room).then_some(offset - up).map(|o| o.max(0.0)).filter(keeps);
-            let on = (offset + on <= max + 0.5).then_some((offset + on).min(max)).filter(keeps);
+            let up = (up <= room).then_some(offset - up).map(|o| o.max(0.0)).filter(keeps).filter(onward);
+            let on = (offset + on <= max + 0.5).then_some((offset + on).min(max)).filter(keeps).filter(onward);
             match (up, on) {
                 (Some(u), Some(o)) => Some(if offset - u <= o - offset { u } else { o }),
                 (u, o) => u.or(o),
@@ -603,9 +682,9 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
             state.offset.y = next;
             state.store(ctx, out.id);
             ctx.request_repaint();
-            Rest { offset: next, target: (next != target).then_some(target) }
+            Rest { offset: next, target: (next != target).then_some(target), keyed: None }
         }
-        None => Rest { offset, target: None },
+        None => Rest { offset, target: None, keyed },
     };
     ctx.data_mut(|d| d.insert_temp(rest_id, rest));
     foot
@@ -725,8 +804,8 @@ fn thumb(track: Rangef, view: f32, content: f32, offset: f32) -> Rangef {
 }
 
 /// The bar of each way the contents run past their area, and their fades (the foot's where
-/// they end, `foot`, above a row the area's foot would cut).
-fn paint<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, foot: Option<f32>) {
+/// they end, `foot`, above a row the area's foot would cut; none where a `plate` stands there).
+fn paint<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, foot: Option<f32>, plate: bool) {
     let ctx = ui.ctx();
     // (Past their area this frame: egui shows the bar now, its response the lane it takes.)
     let bars: Vec<(usize, egui::Response)> =
@@ -748,7 +827,7 @@ fn paint<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, foot: Option<f32
     let painter = ui.painter();
     if bars.iter().any(|(d, _)| *d == 1) {
         let above = out.state.offset.y;
-        let below = out.content_size.y - view.height() - above;
+        let below = if plate { 0.0 } else { out.content_size.y - view.height() - above };
         let shown = Rect::from_min_max(view.min, pos2(view.max.x, foot.map_or(view.max.y, |f| f.min(view.max.y))));
         paint_fades(ctx, painter, shown, above, below, behind);
     }
@@ -822,7 +901,7 @@ fn paint_fades(ctx: &egui::Context, painter: &Painter, view: Rect, above: f32, b
                 painter.add(metal::vgrad(band, color.gamma_multiply(upper), color.gamma_multiply(lower)));
             }
             // (A theme's panel art: its middle's colour, without TA Reborn's grime.)
-            Behind::Plate => match crate::panel::art_middle() {
+            Behind::Plate | Behind::Sheet => match crate::panel::art_middle() {
                 Some(middle) => {
                     painter.add(metal::vgrad(band, middle.gamma_multiply(upper), middle.gamma_multiply(lower)));
                 }
@@ -1013,6 +1092,48 @@ mod tests {
         assert_eq!((run(&ctx, None, 2, 340.0).3, run(&ctx, Some(Key::ArrowUp), 2, 340.0).0), (0.0, Some(0)));
     }
 
+    /// A long list that draws only the rows in sight, laid out by itself, is a list to the arrows: from
+    /// what stands over it they go to its first row in sight, and from the list as a whole (Tab goes
+    /// there too). It was taken for a text, for all the rows it left out, and a press of Down scrolled
+    /// it by less than a row, back to where it settled.
+    #[test]
+    fn the_arrows_go_in_among_the_rows_a_list_draws() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::pad::keep_focus(&ctx);
+        let (over, row) = (Id::new("over the list"), |k: usize| Id::new(("a row", k)));
+        // What has the focus after `key`, and the list as a whole.
+        let run = |key: Option<Key>| {
+            let mut whole = Id::NULL;
+            for frame in 0..4 {
+                let events = key.filter(|_| frame == 0).map(|key| crate::pad::tap(key, Modifiers::NONE).to_vec()).unwrap_or_default();
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 300.0))), events, ..Default::default() };
+                ctx.run_ui(raw, |ui| {
+                    ui.interact(Rect::from_min_size(pos2(40.0, 4.0), egui::vec2(60.0, 24.0)), over, Sense::click());
+                    ui.add_space(40.0);
+                    let out = show_list(ui, ScrollArea::vertical().max_height(200.0), Behind::Well, |ui| {
+                        let (top, clip) = (ui.max_rect().top(), ui.clip_rect());
+                        ui.set_height(60.0 * 80.0);
+                        for k in (0..60).filter(|k| (clip.top() - 80.0..clip.bottom() + 80.0).contains(&(top + *k as f32 * 80.0))) {
+                            ui.interact(Rect::from_min_size(pos2(8.0, top + k as f32 * 80.0), egui::vec2(120.0, 76.0)), row(k), Sense::click());
+                        }
+                    });
+                    whole = out.id.with("keyboard");
+                })
+                .drop_without_applying_deltas();
+            }
+            (ctx.memory(|m| m.focused()), whole)
+        };
+        run(None);
+        ctx.memory_mut(|m| m.request_focus(over));
+        assert_eq!(run(None).0, Some(over));
+        let (first, whole) = run(Some(Key::ArrowDown));
+        assert_eq!(first, Some(row(0)), "from over it, to its first row");
+        ctx.memory_mut(|m| m.request_focus(whole));
+        run(None);
+        assert_eq!(run(Some(Key::ArrowDown)).0, Some(row(0)), "from the list as a whole too");
+    }
+
     #[test]
     fn focusing_an_offscreen_native_text_field_reveals_it() {
         let ctx = egui::Context::default();
@@ -1046,6 +1167,42 @@ mod tests {
         }
         assert!(offset < 1.0, "newly focused search must return into view: {offset}");
     }
+
+    /// The arrows bring what they go to into view, down a list and up it again, as Tab does: the list no
+    /// further than it takes. (The focus went on out of sight.)
+    #[test]
+    fn an_arrow_brings_what_it_goes_to_into_view() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::pad::keep_focus(&ctx);
+        let mut offset = 0.0;
+        // Which of twenty buttons has the focus after `key`, and whether all of it is in sight.
+        let mut go = |key: Key| {
+            let mut now = None;
+            for frame in 0..4 {
+                let events = if frame == 0 { crate::pad::tap(key, Modifiers::NONE).to_vec() } else { Vec::new() };
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 300.0))), events, ..Default::default() };
+                ctx.run_ui(raw, |ui| {
+                    let out = show(ui, ScrollArea::vertical().id_salt("arrows").max_height(200.0), Behind::Well, |ui| {
+                        // (Every other one egui's own.)
+                        let label = "ROW";
+                        (0..20).map(|k| if k % 2 == 0 { ui.add(crate::widgets::ActionButton::secondary(label).size(120.0, 30.0)) } else { ui.add_sized([120.0, 30.0], egui::Button::new("row")) }).collect::<Vec<_>>()
+                    });
+                    now = out.inner.iter().position(|b| b.has_focus()).map(|k| (k, out.inner_rect.contains_rect(out.inner[k].rect), out.state.offset.y - offset));
+                    offset = out.state.offset.y;
+                })
+                .drop_without_applying_deltas();
+            }
+            now
+        };
+        assert!(matches!(go(Key::Tab), Some((0, true, _))));
+        for (key, row) in (1..20).map(|row| (Key::ArrowDown, row)).chain((0..19).rev().map(|row| (Key::ArrowUp, row))) {
+            let (at, whole, by) = go(key).expect("a button has the focus");
+            assert_eq!((at, whole), (row, true), "{key:?}");
+            assert!(by.abs() < 80.0, "{key:?} to {row}: {by} further");
+        }
+    }
+
     /// The room put under a long list, for its last rows to stand whole at its end, goes once what the
     /// area shows next fits it (a search with few finds, another tab): it kept a bar beside contents that
     /// had nothing more to show.
@@ -1125,6 +1282,171 @@ mod tests {
             let shown = (0..40).map(|_| frame(None)).last().unwrap();
             let (ring, clip) = shown.unwrap_or_else(|| panic!("card {k}: no ring"));
             assert!(clip.expand(1.0).contains_rect(ring), "card {k}: its ring {ring:?} is cut off at {clip:?}");
+        }
+    }
+
+    /// Nor a card with the focus on a box in it, far smaller: the list goes on by the card, not by the
+    /// box alone, wherever it stood, and the card is there to be ticked. (It has a plate only then, and
+    /// the list, cutting it by a few points at its foot, left it out as it was ticked.) In a view with
+    /// room for four, and for one.
+    #[test]
+    fn a_card_is_in_sight_with_the_focus_on_a_box_in_it() {
+        for view in [331.0, 88.0] {
+            a_card_is_in_sight_in(view);
+        }
+    }
+
+    fn a_card_is_in_sight_in(view: f32) {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut time = 0.0;
+        let mut id = None;
+        let mut frame = |focus: Option<usize>, scrolled: Option<f32>, ticked: Option<usize>| {
+            time += 1.0 / 60.0;
+            if let (Some(offset), Some(id)) = (scrolled, id) {
+                let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
+                state.offset.y = offset;
+                state.store(&ctx, id);
+            }
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 400.0))), time: Some(time), ..Default::default() };
+            let output = ctx.run_ui(raw, |ui| {
+                let out = show(ui, ScrollArea::vertical().id_salt("boxes").max_height(view), Behind::Plate, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    for k in 0..24 {
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(300.0, 78.0), Sense::hover());
+                        keep_together(ui, rect);
+                        let boxed = ui.interact(Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), egui::vec2(18.0, 18.0)), Id::new(("box", k)), Sense::click());
+                        if focus == Some(k) {
+                            boxed.request_focus();
+                        }
+                        if ticked == Some(k) {
+                            ui.painter().rect_filled(rect, 0.0, Color32::GREEN);
+                        }
+                    }
+                });
+                id = Some(out.id);
+            });
+            let plate = output.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::GREEN => Some((r.rect, c.clip_rect)),
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            plate
+        };
+        frame(None, None, None);
+        for (k, from) in (0..24).map(|k| (k, None)).chain((0..23).rev().map(|k| (k, None))).chain((0..40).map(|n| (9, Some(400.0 + 11.0 * n as f32)))) {
+            ctx.memory_mut(|m| if let Some(on) = m.focused() { m.surrender_focus(on) });
+            frame(None, from, None);
+            frame(Some(k), None, None);
+            for _ in 0..40 {
+                frame(None, None, None);
+            }
+            let (card, clip) = (0..40).map(|_| frame(None, None, Some(k))).last().flatten().unwrap();
+            assert!(clip.expand(1.0).contains_rect(card), "a view of {view}: card {k} from {from:?}: {card:?} is cut off at {clip:?}");
+        }
+    }
+
+    /// Nor in a list in an area that scrolls too (a dialog's tab in a low window): that one goes where the
+    /// card is seen, with words after the list or none. (It left the card out at its foot, or stayed where
+    /// it was: until the list had gone on, the card was past the end of all there is.)
+    #[test]
+    fn a_card_is_in_sight_in_a_list_within_another_area() {
+        for (list, after) in [(84.0, 0), (84.0, 6), (168.0, 0), (168.0, 6)] {
+            for view in (0..6).map(|n| 160.0 + 19.0 * n as f32).filter(|view| *view >= list) {
+                let ctx = egui::Context::default();
+                crate::theme::install(&ctx);
+                let mut time = 0.0;
+                let mut frame = |focus: Option<usize>, ticked: Option<usize>| {
+                    time += 1.0 / 60.0;
+                    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 400.0))), time: Some(time), ..Default::default() };
+                    let output = ctx.run_ui(raw, |ui| {
+                        let area = |salt: &str, height: f32| ScrollArea::vertical().id_salt(salt).max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
+                        show(ui, area("tab", view), Behind::Plate, |ui| {
+                            for n in 0..6 {
+                                ui.label(format!("over it {n}"));
+                            }
+                            show_list(ui, area("list", list), Behind::Plate, |ui| {
+                                ui.spacing_mut().item_spacing.y = 6.0;
+                                for k in 0..10 {
+                                    let (rect, _) = ui.allocate_exact_size(egui::vec2(300.0, 78.0), Sense::hover());
+                                    keep_together(ui, rect);
+                                    let boxed = ui.interact(Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), egui::vec2(18.0, 18.0)), Id::new(("box", k)), Sense::click());
+                                    if focus == Some(k) {
+                                        boxed.request_focus();
+                                    }
+                                    if ticked == Some(k) {
+                                        ui.painter().rect_filled(rect, 0.0, Color32::GREEN);
+                                    }
+                                }
+                            });
+                            for n in 0..after {
+                                ui.label(format!("after it {n}"));
+                            }
+                        });
+                    });
+                    let plate = output.shapes.iter().find_map(|c| match &c.shape {
+                        Shape::Rect(r) if r.fill == Color32::GREEN => Some((r.rect, c.clip_rect)),
+                        _ => None,
+                    });
+                    output.drop_without_applying_deltas();
+                    plate
+                };
+                frame(None, None);
+                for k in (0..10).chain((0..9).rev()) {
+                    frame(Some(k), None);
+                    for _ in 0..30 {
+                        frame(None, None);
+                    }
+                    let (card, clip) = (0..4).map(|_| frame(None, Some(k))).last().flatten().unwrap();
+                    assert!(clip.expand(1.0).contains_rect(card), "a list {list} high in {view}, {after} lines after it: card {k}, {card:?}, is cut off at {clip:?}");
+                }
+            }
+        }
+    }
+
+    /// The arrows bring all of the card into view that the box they go to is in, down the list and up it again:
+    /// with the box alone in sight the list, settling, left the card out that its foot cut, and the player's
+    /// place with it.
+    #[test]
+    fn an_arrow_brings_the_card_it_goes_to_whole() {
+        for view in [331.0, 88.0] {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            crate::pad::keep_focus(&ctx);
+            let mut time = 0.0;
+            // The box that has the focus once the list has settled, its card and the view.
+            let mut go = |key: Option<Key>| {
+                let mut now = None;
+                for frame in 0..40 {
+                    time += 1.0 / 60.0;
+                    let events = key.filter(|_| frame == 0).map(|key| crate::pad::tap(key, Modifiers::NONE).to_vec()).unwrap_or_default();
+                    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 400.0))), time: Some(time), events, ..Default::default() };
+                    ctx.run_ui(raw, |ui| {
+                        let out = show(ui, ScrollArea::vertical().id_salt("boxes").max_height(view), Behind::Plate, |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            let mut on = None;
+                            for k in 0..24 {
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(300.0, 78.0), Sense::hover());
+                                keep_together(ui, rect);
+                                let boxed = ui.interact(Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), egui::vec2(18.0, 18.0)), Id::new(("box", k)), Sense::click());
+                                if boxed.has_focus() { on = Some((k, rect)); }
+                            }
+                            on
+                        });
+                        now = out.inner.map(|(k, card)| (k, card, out.inner_rect));
+                    })
+                    .drop_without_applying_deltas();
+                }
+                now
+            };
+            go(None);
+            ctx.memory_mut(|m| m.request_focus(Id::new(("box", 0))));
+            go(None);
+            for (key, k) in (1..24).map(|k| (Key::ArrowDown, k)).chain((0..23).rev().map(|k| (Key::ArrowUp, k))) {
+                let (at, card, seen) = go(Some(key)).expect("a box has the focus");
+                assert_eq!(at, k, "a view of {view}: {key:?}");
+                assert!(seen.expand(1.0).contains_rect(card), "a view of {view}: {key:?} to card {k}: {card:?} is cut off at {seen:?}");
+            }
         }
     }
 
@@ -1274,6 +1596,49 @@ mod tests {
         }
     }
 
+    /// An arrow takes a list of rows without controls on by one of them and back by one, tall or low, and
+    /// Page Down never comes back: an arrow is less than half a tall row, and the list settled on the row
+    /// it came from (COMMANDERS).
+    #[test]
+    fn an_arrow_takes_a_list_on_by_a_row_however_tall() {
+        for (row, gap) in [(74.0, 0.0), (70.0, 4.0), (110.0, 6.0), (28.0, 0.0)] {
+            let ctx = egui::Context::default();
+            let mut time = 0.0;
+            let mut settled = |key: Option<Key>| {
+                let mut offset = 0.0;
+                for frame in 0..60 {
+                    time += 1.0 / 60.0;
+                    let pressed = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+                    let events = key.filter(|_| frame == 0).map(pressed).into_iter().collect();
+                    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 600.0))), time: Some(time), events, ..Default::default() };
+                    ctx.run_ui(raw, |ui| {
+                        let area = ScrollArea::vertical().id_salt("tall").max_height(300.0).auto_shrink([false, false]);
+                        let out = show(ui, area, Behind::Well, |ui| {
+                            ui.spacing_mut().item_spacing.y = gap;
+                            for _ in 0..30 {
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row), Sense::hover());
+                                ui.painter().rect_filled(rect, 0.0, PANEL);
+                            }
+                        });
+                        offset = out.state.offset.y;
+                    })
+                    .drop_without_applying_deltas();
+                }
+                offset
+            };
+            settled(None);
+            assert_eq!(settled(Some(Key::Tab)), 0.0);
+            // (Its edge rests in the middle of the gap over a row.)
+            let at = |rows: f32| if rows == 0.0 { 0.0 } else { rows * (row + gap) - gap / 2.0 };
+            for (key, rows) in [(Key::ArrowDown, 1.0), (Key::ArrowDown, 2.0), (Key::ArrowDown, 3.0), (Key::ArrowUp, 2.0), (Key::ArrowUp, 1.0), (Key::ArrowUp, 0.0)] {
+                let offset = settled(Some(key));
+                assert!((offset - at(rows)).abs() < 1.0, "rows {row} high, {gap} apart, {key:?} to row {rows}: {offset}, not {}", at(rows));
+            }
+            let paged = settled(Some(Key::PageDown));
+            assert!(paged > at(1.0) && settled(None) == paged, "{paged}");
+        }
+    }
+
     #[test]
     fn whole_rows_end_between_two_rows() {
         // Rows 28 high, 1 apart: 15 of them take 15 * 29 - 1.
@@ -1414,6 +1779,31 @@ mod tests {
         // whole width, no lane kept for a bar they never need.
         let widths = run(egui::vec2(500.0, 900.0), 200.0);
         assert_eq!(widths.last(), Some(&500.0), "{widths:?}");
+    }
+
+    /// A plate that stands over the foot of what is in sight is no darker there: the contents' fade was drawn
+    /// over it as over them. (The achievements' words, in a small window.) Without one they fade.
+    #[test]
+    fn a_plate_at_the_foot_is_not_faded_over() {
+        let faded = |plate: bool| {
+            let ctx = egui::Context::default();
+            let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(300.0, 200.0));
+            let mut fades = 0;
+            for _ in 0..3 {
+                let out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                    show(ui, ScrollArea::vertical().auto_shrink([false, false]), Behind::Fill(Color32::BLACK), |ui| {
+                        ui.allocate_exact_size(egui::vec2(100.0, 600.0), Sense::hover());
+                        if plate {
+                            plate_at_foot(ui);
+                        }
+                    });
+                });
+                fades = out.shapes.iter().filter(|s| matches!(s.shape, Shape::Mesh(_)) && s.shape.visual_bounding_rect() == Rect::from_min_max(pos2(0.0, 200.0 - FADE), pos2(300.0 - LANE, 200.0))).count();
+                out.drop_without_applying_deltas();
+            }
+            fades
+        };
+        assert_eq!((faded(false), faded(true)), (1, 0));
     }
 
     /// Contents a line taller than before, in a page placed by its height as last drawn: they are past

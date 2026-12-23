@@ -139,6 +139,11 @@ const HALLOWEEN_NOTES: &[&str] = &[
     n("The scariest sound in the dark is your energy running out."),
 ];
 
+/// Whether it is a season the game dresses up for, as the last [`begin`] had it.
+pub fn celebrating(ctx: &Context) -> bool {
+    frame(ctx).celebration.is_some()
+}
+
 fn frame(ctx: &Context) -> Frame {
     ctx.data(|d| d.get_temp(frame_id())).unwrap_or_default()
 }

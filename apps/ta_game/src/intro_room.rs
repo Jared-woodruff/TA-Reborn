@@ -17,6 +17,8 @@ use ta_render::room::{FestiveLight, GLOWS, LAYER_SIZE, RoomFrame, RoomModel, Roo
 
 use crate::intro_room_art as art;
 
+/// Seconds the room takes to come up out of the dark it is built in.
+const COMES_UP: f32 = 0.7;
 /// Seconds the room is dark before the monitor comes on, and the tube takes to warm up.
 const DARK: f32 = 0.7;
 const WARM_UP: f32 = 1.1;
@@ -189,9 +191,10 @@ impl IntroRoom {
         !self.ready || self.closing.is_some_and(|t| self.time - t >= LEAN_IN)
     }
 
-    /// How dark the view is going at the end (0..1), for a fade over it.
+    /// How dark the view is as it comes up, and going at the end (0..1), for a fade over it.
     pub fn fade(&self) -> f32 {
-        self.closing.map_or(0.0, |t| smooth(((self.time - t) / LEAN_IN - 0.55) / 0.45))
+        let coming = 1.0 - smooth(self.time / COMES_UP);
+        self.closing.map_or(coming, |t| smooth(((self.time - t) / LEAN_IN - 0.55) / 0.45).max(coming))
     }
 
     /// A movie frame: onto the tube, and its colours into the room (eased in, `frame`).

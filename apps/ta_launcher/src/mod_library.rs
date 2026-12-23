@@ -8,12 +8,14 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
-use ta_ui::i18n::t;
+use ta_ui::i18n::{grouped, n, t, tf};
 use ta_vfs::Vfs;
 use ta_vfs::mods::{ModInfo, ModKind};
 
 use crate::catalogue::{self, Entry, Fit};
 use crate::modlist::{ModEntry, ModList};
+use crate::shares::Shares;
+use crate::sliding::Sliding;
 use crate::validation::ValidationStatus;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
@@ -85,6 +87,11 @@ impl Item {
         Some(Item { id: id.to_string(), name, catalogue, installed: installed.is_some(), order: 0 })
     }
 
+    /// One that is still coming in, known by its `name` alone (a package of the player's own).
+    pub fn coming(id: &str, name: &str) -> Item {
+        Item { id: id.to_string(), name: name.to_string(), catalogue: None, installed: false, order: 0 }
+    }
+
     pub fn kind(&self, mods: &ModList) -> Kind {
         if let Some(entry) = self.catalogue {
             return match entry.kind {
@@ -129,11 +136,13 @@ pub fn update(entry: &Entry, installed: Option<&str>) -> Option<&'static str> {
 /// newer release), over a copy whose version is known. A copy of unknown version (one added from
 /// Total Annihilation's folder) waits for nothing: it may be that release or a later one, and the
 /// mod's details still offer UPDATE over it. A release the launcher cannot download is the mod's
-/// website's to give (the details say a newer one is out): nothing UPDATE ALL could clear.
-pub fn waiting_update(entry: &Entry, installed: Option<&str>) -> Option<&'static str> {
+/// website's to give (the details say a newer one is out): nothing UPDATE ALL could clear. Nor does
+/// the release the player went back from (`left`, `ta_config::Mods::rolled_back`) wait: it would come
+/// back with the next UPDATE ALL; one after it does.
+pub fn waiting_update(entry: &Entry, installed: Option<&str>, left: Option<&String>) -> Option<&'static str> {
     entry.file.filter(|file| file.can_download())?;
     installed.filter(|version| !version.trim().is_empty())?;
-    update(entry, installed)
+    update(entry, installed).filter(|version| left.is_none_or(|left| left.trim().trim_start_matches(['v', 'V']) != *version))
 }
 
 /// Search treats dotted and dotless I alike, so translated Turkish tags and English names
@@ -171,6 +180,12 @@ pub fn installed_matches(entry: &ModEntry, query: &str) -> bool {
         .into_iter().chain(manifest.authors.iter().map(String::as_str)).chain(manifest.tags.iter().map(String::as_str)).chain(computers.iter().map(String::as_str)))
 }
 
+/// Units and maps, counted: "3 units", "1 map". Nothing of what there is none.
+pub fn counted(units: u64, maps: u64) -> Vec<String> {
+    let of = |many: u64, one: &str, more: &str| match many { 0 => None, 1 => Some(t(one).to_string()), _ => Some(tf(more, &[("n", &grouped(many))])) };
+    [of(units, n("1 unit"), n("{n} units")), of(maps, n("1 map"), n("{n} maps"))].into_iter().flatten().collect()
+}
+
 /// What a mod's computer players are called on its card, its tag and the toolbar's switch: one, or
 /// more.
 pub fn computer_players_word(count: usize) -> &'static str {
@@ -195,6 +210,8 @@ pub struct Facts<'a> {
     pub status: &'a dyn Fn(&str) -> ValidationStatus,
     /// The mods the player hid from the library (`ta_config::Mods::hidden`).
     pub hidden: &'a [String],
+    /// The versions the player went back from, by the mods' ids (`ta_config::Mods::rolled_back`).
+    pub rolled_back: &'a BTreeMap<String, String>,
 }
 
 impl Facts<'_> {
@@ -227,7 +244,7 @@ pub fn accepts(item: &Item, query: &str, filter: Filter, computers: bool, hidden
         Filter::Enabled => facts.enabled.contains(&item.id),
         // (The Supreme Commander imports' mods made by an older converter too: made again in
         // their dialog.)
-        Filter::Updates => item.catalogue.is_some_and(|entry| waiting_update(entry, facts.updatable_version(&item.id)).is_some())
+        Filter::Updates => item.catalogue.is_some_and(|entry| waiting_update(entry, facts.updatable_version(&item.id), facts.rolled_back.get(&item.id)).is_some())
             || crate::supcom::update_tab(facts.mods, &item.id).is_some(),
         Filter::PlaysWell => item.catalogue.is_some_and(|entry| plays_well(entry, item.installed, &(facts.status)(&item.id))),
     };
@@ -274,14 +291,6 @@ pub struct Changes {
     pub overrides: Vec<(String, usize)>,
     /// The mods after it that replace files of its own, with how many.
     pub loses_to: Vec<(String, usize)>,
-    /// The mods before it holding files it has, by id, with how many: those it goes over. Each is
-    /// counted whether or not its copy is the one loaded under it: of three mods on holding one
-    /// file, the last goes over the first's copy as well as the middle one's. The load order's
-    /// rows.
-    pub over: Vec<(String, usize)>,
-    /// The mods after it holding files it has, by id, with how many: those going over it, each
-    /// counted as [`Changes::over`] counts them.
-    pub under: Vec<(String, usize)>,
     /// The original game's archives it takes the place of, as the install names them: with it
     /// on, they are not read at all (`ta_vfs::mods::replaced_archives`).
     pub replaces: Vec<String>,
@@ -321,17 +330,21 @@ fn mount(vfs: &mut Vfs, info: &ModInfo) -> ta_vfs::Result<()> {
     }
 }
 
+/// The game's files in a mod, by their paths: those in folders (a read-me beside them is no game
+/// data, nor are the launcher's pictures of it).
+pub fn files_of(info: &ModInfo) -> Result<Vec<String>, String> {
+    let mut alone = Vfs::new();
+    mount(&mut alone, info).map_err(|error| error.to_string())?;
+    let media = format!("{}/", ta_vfs::mods::MEDIA_FOLDER);
+    Ok(alone.list("", None, true).into_iter().filter(|path| path.contains('/') && !path.starts_with("docs/") && !path.starts_with(&media)).collect())
+}
+
 /// Works out what `request.target` changes: each of its files is looked up in the game as it
 /// would load without it, and counted against the source that has it (before it: replaced by
 /// it; after it: replacing it). A mod that is off counts as loaded last.
 pub fn changes(request: &ChangesRequest) -> Result<Changes, String> {
     let target = request.mods.iter().find(|info| info.manifest.id == request.target).ok_or_else(|| t("The mod is no longer installed.").to_string())?;
-    let mut alone = Vfs::new();
-    mount(&mut alone, target).map_err(|error| error.to_string())?;
-    // (The game reads what is in folders: a read-me beside them is no game data, nor are the
-    // launcher's pictures of it.)
-    let media = format!("{}/", ta_vfs::mods::MEDIA_FOLDER);
-    let files: Vec<String> = alone.list("", None, true).into_iter().filter(|path| path.contains('/') && !path.starts_with("docs/") && !path.starts_with(&media)).collect();
+    let files = files_of(target)?;
     // The sources before it (the game, Reborn's own, the mods loaded earlier) and those after
     // it, each stack mounted by itself: a file of its own may replace one before it and be
     // replaced by one after it.
@@ -368,25 +381,13 @@ pub fn changes(request: &ChangesRequest) -> Result<Changes, String> {
             }
         }
     }
-    // Each mod on that holds files of its own, before it and after it, each mounted alone: the
-    // stacks above see only the copy loaded, and with three mods on holding one file, the first
-    // and the last share it all the same.
-    let sharing = |mods: &[&ModInfo]| -> BTreeMap<String, usize> {
-        mods.iter().filter_map(|info| {
-            let mut alone = Vfs::new();
-            mount(&mut alone, info).ok()?;
-            let shared = files.iter().filter(|file| alone.exists(file)).count();
-            (shared > 0).then(|| (info.manifest.id.clone(), shared))
-        }).collect()
-    };
-    let (over, under) = (sharing(&earlier), sharing(&later));
     let ranked = |counts: BTreeMap<String, usize>| {
         let mut counts: Vec<_> = counts.into_iter().collect();
         counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         counts
     };
     let replaces = request.game_dir.as_deref().map(|dir| ta_vfs::mods::replaced_archives(dir, &[target])).unwrap_or_default();
-    Ok(Changes { files: files.len(), overrides: ranked(overrides), loses_to: ranked(loses_to), over: ranked(over), under: ranked(under), replaces, docs: docs(target) })
+    Ok(Changes { files: files.len(), overrides: ranked(overrides), loses_to: ranked(loses_to), replaces, docs: docs(target) })
 }
 
 /// A mod folder's documents: its read-me files and those in its `docs` folder (a few).
@@ -407,12 +408,32 @@ fn docs(target: &ModInfo) -> Vec<PathBuf> {
 
 type Answer = (String, Result<Changes, String>);
 
+/// What the changes of a mod (`target`) depend on, as the page has it: which look through the folders the
+/// mods are from ([`crate::modlist::ModList::look`]), the order those on load in, and the game.
+#[derive(Clone, Copy)]
+pub struct Question<'a> {
+    pub target: &'a str,
+    pub look: u64,
+    pub order: &'a [String],
+    pub game: Option<&'a std::path::Path>,
+}
+
+/// The last [`Question`], and the key it came to.
+struct Asked {
+    target: String,
+    look: u64,
+    order: Vec<String>,
+    game: Option<PathBuf>,
+    key: String,
+}
+
 /// The changes of the mods asked about, worked out one at a time on a worker (the newest ask
 /// next), and kept for those asked about again.
 #[derive(Default)]
 pub struct ChangesWork {
     known: BTreeMap<String, Result<Changes, String>>,
     order: VecDeque<String>,
+    asked: Option<Asked>,
     running: Option<(String, mpsc::Receiver<Answer>, JoinHandle<()>)>,
     waiting: Option<ChangesRequest>,
     generation: u64,
@@ -420,8 +441,14 @@ pub struct ChangesWork {
 }
 
 impl ChangesWork {
-    /// What `request` came to, if it is worked out; asks for it otherwise.
-    pub fn get(&mut self, request: impl FnOnce() -> ChangesRequest, key: &str) -> Option<&Result<Changes, String>> {
+    /// What `question` came to, if it is worked out; asks for it otherwise. `request` is made only when the
+    /// question is another one than before (a page asks every frame, and it names every mod there is).
+    pub fn get(&mut self, question: Question<'_>, request: impl Fn() -> ChangesRequest) -> Option<&Result<Changes, String>> {
+        let Question { target, look, order, game } = question;
+        if self.asked.as_ref().is_none_or(|asked| asked.target != target || asked.look != look || asked.order != order || asked.game.as_deref() != game) {
+            self.asked = Some(Asked { target: target.to_string(), look, order: order.to_vec(), game: game.map(std::path::Path::to_path_buf), key: request().key() });
+        }
+        let key = self.asked.as_ref()?.key.as_str();
         if !self.known.contains_key(key) && (self.running_generation != self.generation || self.running.as_ref().is_none_or(|(running, ..)| running != key))
             && self.waiting.as_ref().is_none_or(|waiting| waiting.key() != key) {
             self.waiting = Some(request());
@@ -489,6 +516,17 @@ pub struct SetDialog {
     pub mods: Vec<String>,
     /// The keys go to its name as it opens.
     pub focus: bool,
+    /// The sets there were as it opened, and the names of those forgotten since: each keeps its
+    /// row, to put it back.
+    pub sets: Vec<ta_config::ModSet>,
+    pub forgotten: Vec<String>,
+}
+
+impl SetDialog {
+    /// The sets forgotten in it, each with where it was among them.
+    pub fn gone(&self) -> Vec<(usize, ta_config::ModSet)> {
+        self.sets.iter().enumerate().filter(|(_, set)| self.forgotten.contains(&set.name)).map(|(at, set)| (at, set.clone())).collect()
+    }
 }
 
 /// How long after a mod is brought into view the page may still move its grid (the Supreme
@@ -508,6 +546,63 @@ struct Settling { id: String, grid: [u32; 4], until: f64, follow: bool }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reveal { pub at: usize, pub follow: bool }
 
+/// A step of a mod in the load order, as its buttons and the keys move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step { Top, Up, Down, Bottom }
+
+impl Step {
+    /// Where it takes the mod at `index` of `count`.
+    pub fn to(self, index: usize, count: usize) -> usize {
+        match self {
+            Step::Top => 0,
+            Step::Up => index.saturating_sub(1),
+            Step::Down => (index + 1).min(count.saturating_sub(1)),
+            Step::Bottom => count.saturating_sub(1),
+        }
+    }
+}
+
+/// A mod's button just pressed in the load order: which mod's and what it does, where, and until
+/// when a press in the same place goes on with it (the mod may have moved from under the pointer,
+/// and another be there now).
+#[derive(Clone, Debug)]
+pub struct Pressed { pub id: String, pub step: Step, pub at: egui::Pos2, pub until: f64 }
+
+/// The load order as it would be, were the mod in hand let go now: the mods on, and as the game would load
+/// them.
+pub struct Would {
+    pub on: Vec<String>,
+    pub loads: Vec<String>,
+}
+
+/// The load order's view, from one frame to the next.
+#[derive(Default)]
+pub struct OrderView {
+    /// How its rows go to their places, and the one in hand.
+    pub rows: Sliding,
+    pub pressed: Option<Pressed>,
+    /// The last touch was a finger's: its swipes scroll the list, and a mod is taken by its grip.
+    pub finger: bool,
+    /// The widget with the keys, where it is a row or a control of one, and the mod it is of.
+    pub focus: Option<(egui::Id, String)>,
+    /// A mod just moved, to bring into view.
+    pub reveal: Option<String>,
+    /// When the mod in hand last ticked, passing another.
+    pub ticked: f64,
+    /// With a mod in hand: the order as it would be.
+    pub would: Option<Would>,
+    /// A mod turned on from its tile under the order: where that was (its top, on the screen), for it to go
+    /// up into the order from there; and until when it is waited for.
+    pub coming: Option<(String, f32, f64)>,
+    /// As it was before each change made to it while it has been on show, and what was taken back since; how
+    /// it was last seen, and in which pass.
+    pub undo: Vec<Vec<String>>,
+    pub redo: Vec<Vec<String>>,
+    pub seen: (u64, Vec<String>),
+    /// The least height the page can do with, this view on it (measured as it is drawn).
+    pub least: f32,
+}
+
 /// The page's state: what is looked for and how it is shown, the chosen mod.
 #[derive(Default)]
 pub struct Library {
@@ -515,14 +610,26 @@ pub struct Library {
     pub filter: Filter,
     /// The toolbar's COMPUTER PLAYERS: only the mods that bring computer players (with the filter).
     pub computers: bool,
+    /// The filters under the page's head unfolded or folded by the player; `None` till they are.
+    pub filters_open: Option<bool>,
     pub sort: Sort,
     pub view: View,
     /// The chosen mod's id.
     pub selected: String,
     /// On a narrow page, the chosen mod's details are open in place of the library.
     pub details_open: bool,
+    /// The chosen mod's details were on the page as the library was last drawn (beside it, or in
+    /// its place).
+    pub details_shown: bool,
     /// The mod whose card had the keys last frame.
     pub focused: Option<String>,
+    /// The first card (or row) in sight, by its place in the list, as the library was last drawn.
+    pub first_shown: std::cell::Cell<usize>,
+    /// The mods that were on as the library was opened: the first of the player's own in it ("Spotlight
+    /// first"). One turned on or off stays where it is until it is opened again.
+    pub on_first: Vec<String>,
+    /// The frame it was last drawn in ([`Library::opened`]).
+    drawn_in: Option<u64>,
     /// The library shows the mods the player hid (the toolbar's HIDDEN), and the one chosen
     /// before it did (chosen again when it no longer does).
     pub hidden_view: bool,
@@ -533,14 +640,9 @@ pub struct Library {
     /// ([`Library::reveal_in`]).
     settling: Option<Settling>,
     pub changes: ChangesWork,
-    /// The mod being dragged in the load order: its id (the order may change under the drag, an
-    /// install finishing), and where it was taken from.
-    pub dragging: Option<(String, usize)>,
-    /// A mod just moved in the load order, to bring into view.
-    pub order_reveal: Option<String>,
-    /// Where the mods turned off this session stood in the load order: turned on again, each
-    /// goes back there.
-    pub places: crate::modlist::Places,
+    /// Which mods on hold the same files, for the load order's rows.
+    pub shares: Shares,
+    pub order: OrderView,
 }
 
 impl Library {
@@ -548,7 +650,21 @@ impl Library {
     pub fn visible(&self, facts: &Facts<'_>) -> Vec<Item> {
         let mut shown: Vec<Item> = items(facts.mods).into_iter().filter(|item| accepts(item, &self.query, self.filter, self.computers, self.hidden_view, facts)).collect();
         sort(&mut shown, self.sort);
+        // (The player's own first, then those to get; in the spotlight first of those what plays now, and
+        // of these what the launcher can get.)
+        let spotlight = self.sort == Sort::Spotlight;
+        shown.sort_by_key(|item| {
+            let later = if item.installed { !self.on_first.contains(&item.id) } else { !item.catalogue.and_then(|entry| entry.file).is_some_and(|file| file.can_download()) };
+            (!item.installed, spotlight && later)
+        });
         shown
+    }
+
+    /// The library is drawn in `frame`: opened anew, where the frame before did not draw it, the mods that
+    /// are on (`enabled`) come first in it.
+    pub fn opened(&mut self, frame: u64, enabled: &[String]) {
+        if self.drawn_in.is_none_or(|last| last + 1 < frame) { self.on_first = enabled.to_vec(); }
+        self.drawn_in = Some(frame);
     }
 
     /// Shows the mods the player hid, or the library again (its choice then as it was before).
@@ -724,23 +840,15 @@ mod tests {
         let changes_of_second = changes(&request(&["first", "second", "third"], "second")).unwrap();
         assert_eq!(changes_of_second.overrides, [("Mod first".to_string(), 1)], "it replaces what the mod before it has");
         assert_eq!(changes_of_second.loses_to, [("Mod third".to_string(), 1)], "and loses what the mod after it has");
-        // (The mods alone, by id: the load order's rows.)
-        assert_eq!(changes_of_second.over, [("first".to_string(), 1)]);
-        assert_eq!(changes_of_second.under, [("third".to_string(), 1)]);
         let changes_of_first = changes(&request(&["first", "second"], "first")).unwrap();
         assert_eq!(changes_of_first.overrides, [("TA Reborn".to_string(), 1)]);
-        assert!(changes_of_first.over.is_empty(), "the game's files are no mod's");
         assert_eq!(changes_of_first.loses_to, [("Mod second".to_string(), 1)]);
-        assert_eq!(changes_of_first.under, [("second".to_string(), 1)]);
         assert_eq!(changes_of_first.docs.len(), 1, "its read-me is found");
-        // (Three mods on holding one file: the first and the last share it too, the middle
-        // one's copy between theirs.)
+        // (Three mods on holding one file: the copy loaded is the one counted.)
         let changes_of_first = changes(&request(&["first", "second", "third"], "first")).unwrap();
         assert_eq!(changes_of_first.loses_to, [("Mod third".to_string(), 1)], "the copy loaded");
-        assert_eq!(changes_of_first.under, [("second".to_string(), 1), ("third".to_string(), 1)]);
         let changes_of_third = changes(&request(&["first", "second", "third"], "third")).unwrap();
         assert_eq!(changes_of_third.overrides, [("Mod second".to_string(), 1)]);
-        assert_eq!(changes_of_third.over, [("first".to_string(), 1), ("second".to_string(), 1)]);
         let off = changes(&request(&["first"], "third")).unwrap();
         assert_eq!(off.overrides, [("Mod first".to_string(), 1)], "a mod that is off counts as loaded last");
         assert!(off.loses_to.is_empty());
@@ -762,7 +870,8 @@ mod tests {
         assert_eq!(all.len(), catalogue::MODS.len() + 2, "the catalogue's, then the player's map pack and mod");
         let enabled = vec!["navy".to_string()];
         let status = |_: &str| ValidationStatus::Unknown;
-        let facts = Facts { mods: &list, enabled: &enabled, status: &status, hidden: &[] };
+        let left = BTreeMap::new();
+        let facts = Facts { mods: &list, enabled: &enabled, status: &status, hidden: &[], rolled_back: &left };
         let shown = |filter: Filter, query: &str| {
             let library = Library { filter, query: query.into(), sort: Sort::Name, ..Default::default() };
             library.visible(&facts).into_iter().map(|item| item.id).collect::<Vec<_>>()
@@ -779,6 +888,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// The player's own mods come before those to get, and in the spotlight those that were on as the
+    /// library was opened before the others: turned on or off, a mod stays where it is till the library
+    /// is opened again. Of those to get, the ones the launcher can download come first.
+    #[test]
+    fn what_plays_now_comes_first_from_when_the_library_is_opened() {
+        let root = std::env::temp_dir().join(format!("ta-mod-library-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for id in ["anvil", "navy", "zulu"] { folder(&root, id, &["units/ship.fbi"]); }
+        let list = ModList::scan(vec![crate::modlist::ModFolder { label: "User folder", path: root.clone(), exists: true }], &[]);
+        let status = |_: &str| ValidationStatus::Unknown;
+        let left = BTreeMap::new();
+        let shown = |library: &Library, enabled: &[String]| {
+            let facts = Facts { mods: &list, enabled, status: &status, hidden: &[], rolled_back: &left };
+            library.visible(&facts)
+        };
+        let ids = |items: &[Item]| items.iter().filter(|item| item.installed).map(|item| item.id.clone()).collect::<Vec<_>>();
+        let on = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let mut library = Library::default();
+        library.opened(7, &on(&["zulu"]));
+        assert_eq!(ids(&shown(&library, &on(&["zulu"]))), ["zulu", "anvil", "navy"], "the one that is on first");
+        library.opened(8, &on(&["navy"]));
+        assert_eq!(ids(&shown(&library, &on(&["navy"]))), ["zulu", "anvil", "navy"], "as it was while it is looked at");
+        library.opened(20, &on(&["navy"]));
+        assert_eq!(ids(&shown(&library, &on(&["navy"]))), ["navy", "anvil", "zulu"], "opened again");
+        library.sort = Sort::Name;
+        assert_eq!(ids(&shown(&library, &on(&["navy"]))), ["anvil", "navy", "zulu"], "by name when that is asked for");
+        library.sort = Sort::Spotlight;
+        let all = shown(&library, &[]);
+        assert!(all[..3].iter().all(|item| item.installed) && !all[3..].iter().any(|item| item.installed), "the player's own first");
+        let can: Vec<bool> = all[3..].iter().map(|item| item.catalogue.and_then(|entry| entry.file).is_some_and(|file| file.can_download())).collect();
+        assert!(can[0] && can.windows(2).all(|pair| pair[0] || !pair[1]), "first those a click gets: {can:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// Hidden mods leave the library and its counts, whatever they are (an offer of the
     /// catalogue's, or a mod installed and on); the hidden view lists only them, searched and
     /// filtered as the library is; and leaving it chooses again what was chosen before.
@@ -791,7 +934,8 @@ mod tests {
         let enabled = vec!["navy".to_string()];
         let hidden = vec!["navy".to_string(), "totalmayhem".to_string(), "gone-mod".to_string()];
         let status = |_: &str| ValidationStatus::Unknown;
-        let facts = Facts { mods: &list, enabled: &enabled, status: &status, hidden: &hidden };
+        let left = BTreeMap::new();
+        let facts = Facts { mods: &list, enabled: &enabled, status: &status, hidden: &hidden, rolled_back: &left };
         let all = items(&list).len();
         assert_eq!(counts(&list, &hidden), (all - 2, 2), "a hidden id no longer installed counts for nothing");
         assert_eq!(counts(&list, &[]), (all, 0));
@@ -892,11 +1036,17 @@ description = "Naval maps"
         assert_eq!(update(entry, None), None, "nothing to update when it is not installed");
         // What waits, as the badge and UPDATE ALL count it: a downloadable release over a copy of
         // a known version (one added from TA's folder has none: it waits for nothing).
-        assert_eq!(waiting_update(entry, Some("11.2.0")), Some("11.3.0"));
-        assert_eq!(waiting_update(entry, Some("")), None);
+        assert_eq!(waiting_update(entry, Some("11.2.0"), None), Some("11.3.0"));
+        assert_eq!(waiting_update(entry, Some(""), None), None);
         assert_eq!(update(entry, Some("")), Some("11.3.0"), "the details still offer it");
         let manual = catalogue::MODS.iter().find(|e| e.file.is_some_and(|f| !f.can_download())).expect("a release downloaded by hand");
-        assert_eq!(waiting_update(manual, Some("0.1")), None, "UPDATE ALL could never clear it");
+        assert_eq!(waiting_update(manual, Some("0.1"), None), None, "UPDATE ALL could never clear it");
+        // The release the player went back from does not wait to come back; the details still offer
+        // it, and a later one waits as any does.
+        assert_eq!(waiting_update(entry, Some("11.2.0"), Some(&"11.3.0".into())), None);
+        assert_eq!(waiting_update(entry, Some("11.2.0"), Some(&"v11.3.0".into())), None);
+        assert_eq!(update(entry, Some("11.2.0")), Some("11.3.0"));
+        assert_eq!(waiting_update(entry, Some("11.1.0"), Some(&"11.2.0".into())), Some("11.3.0"), "another release is out");
     }
 
     #[test]

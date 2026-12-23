@@ -13,10 +13,11 @@ mod overview;
 mod pictures;
 mod record;
 mod toast;
-pub use achievements::{AchievementsView, Sort as AchievementSort, Status as AchievementStatus};
-pub use career::{CampaignSummary, CareerAction, CareerData, CareerTab, CareerView, CareerWindow};
+pub use achievements::{AchievementsView, Sort as AchievementSort, Status as AchievementStatus, moment_text as achievement_moment, progress_text as achievement_progress, shown_text as achievement_words};
+pub use career::{CampaignSummary, CareerAction, CareerData, CareerTab, CareerView, CareerWindow, Finished, campaign_side, duration, match_of, mode_label, replay_of, utc_date};
 pub use hero::{HeroSize, hero};
-pub use overview::xp_shares;
+pub use overview::{overview_tables, xp_shares};
+pub use pictures::{Picture, known as picture_known, texture as picture};
 pub use record::{BattleRecord, battle_record, battle_record_line};
 pub use toast::CareerNotices;
 

@@ -5,19 +5,21 @@
 //! their commanders' pictures, its soundtrack's tracks by their parts, or its interface's colours,
 //! pictures, art, sounds and menu music, and the import under way (or how the last went). The dialog is as tall
 //! on every tab: the tabs stay at its top and each tab's contents scroll under them where they run
-//! past the room. The maps' list ends between two rows and draws only the
-//! rows in sight, and one past either edge for the keys to reach (each map's picture uploaded
-//! once); the buttons stay in sight under the body however small the window, and why one cannot
-//! be pressed is written beside it. With nothing imported yet the dialog shows its wizard instead
-//! (`pages/supcom_wizard.rs`), which makes every part in one go.
+//! past the room. The maps are a wall of their pictures, searched by name; it ends between two rows and
+//! draws only the rows in sight, and one past either edge for the keys to reach (each map's picture uploaded
+//! once); while maps are made, the one in hand and all of the import's stand in its place
+//! (`pages/supcom_made.rs`). The buttons stay in sight under the body however small the window, and why one
+//! cannot be pressed, or what the maps chosen take, is written beside it. With nothing imported yet the
+//! dialog shows its wizard instead (`pages/supcom_wizard.rs`), which makes every part in one go.
 
-use egui::{Color32, CornerRadius, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, vec2};
+use egui::{Color32, CornerRadius, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
 use ta_ui::tooltip::TooltipExt as _;
 
-use super::path_label;
+use super::supcom_made::cover;
 use crate::app::{Action, LauncherApp};
+use crate::library;
 use crate::supcom::{self, Phase, State, Tab};
 use crate::supcom_factions;
 use crate::supcom_menus;
@@ -25,16 +27,21 @@ use crate::supcom_music;
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
-/// A map's picture in the list (points).
-const THUMB: f32 = 56.0;
-/// A map's card, and so a row of the list, this tall; a little shorter or taller, between these,
-/// where the rows share the list's room ([`list_size`]).
-const ROW: f32 = THUMB + 8.0;
-const ROW_SHORTEST: f32 = 46.0;
-const ROW_TALLEST: f32 = 84.0;
-/// The narrowest a map's card is; as many as fit stand in a row.
-const CARD: f32 = 250.0;
+/// A map in the list is its picture, and a row of them this tall; shorter or taller, between these, where the
+/// rows share the list's room ([`list_size`]).
+const ROW: f32 = 118.0;
+const ROW_SHORTEST: f32 = 78.0;
+/// Two rows of them where each may be so tall, rather than one with room to spare.
+const ROW_TWO: f32 = 92.0;
+const ROW_TALLEST: f32 = 156.0;
+/// The narrowest a map's picture is; as many as fit stand in a row.
+const CARD: f32 = 142.0;
 const GAP: f32 = 8.0;
+/// The least room a tab scrolls in, under the dialog's tabs.
+const LEAST_ROOM: f32 = 128.0;
+/// In a window under this height (in points: a small one, or a large interface) the dialog and its wizard keep to
+/// what is chosen in them: a lower heading, no introductions, where the game is behind a mark.
+const LOW: f32 = 520.0;
 /// The footer's height until it has been laid out (its row of buttons).
 const FOOTER: f32 = 44.0;
 /// The tallest the footer's list of what could not be made grows (it scrolls beyond).
@@ -68,6 +75,8 @@ struct Footer {
     /// There are maps (factions) to choose from: the game found, they listed.
     listed: bool,
     chosen: usize,
+    /// How many maps are chosen, and what they take (the maps' tab, with any chosen).
+    takes: Option<String>,
     blocked: Option<&'static str>,
     /// What is chosen is installed already, made by this TA Reborn: IMPORT would make it again
     /// for nothing (the factions' and the music's tabs).
@@ -226,7 +235,7 @@ impl LauncherApp {
         let footer_height = ctx.data(|d| d.get_temp::<f32>(footer_id)).unwrap_or(FOOTER);
         let mut actions = Vec::new();
         let mut asked = Asked::default();
-        let panel = Panel::new("SUPREME COMMANDER").exit(Exit::Close).width(width).max_height(height);
+        let panel = Panel::new("SUPREME COMMANDER").exit(Exit::Close).width(width).max_height(height).low(low(ctx));
         let response = ta_ui::panel::modal_with_footer(ctx, "launcher_supcom", panel, true, footer_height, |ui| self.supcom_body(ui, &mut actions), |ui| {
             let laid = ui.scope(|ui| supcom_footer(ui, &footer, &mut asked)).response.rect.height();
             if (laid - footer_height).abs() > 0.5 {
@@ -253,6 +262,8 @@ impl LauncherApp {
         match self.supcom.tab {
             Tab::Maps => {
                 let found = self.supcom.found();
+                let chosen: Vec<&supcom::Entry> = found.iter().flat_map(|found| found.maps.iter()).filter(|e| self.supcom.is_chosen(&e.folder)).collect();
+                let total = found.as_ref().map_or(0, |found| found.maps.len());
                 Footer {
                     tab: Tab::Maps,
                     off: self.supcom_mod_off(crate::supcom::PACK_ID, crate::supcom::PACK_NAME),
@@ -262,7 +273,8 @@ impl LauncherApp {
                     progress: self.supcom.progress.lock().unwrap().clone(),
                     outcome: self.supcom.outcome.as_ref().map(|o| (o.summary(), o.went().colour(), o.failed.clone())),
                     listed: found.as_ref().is_some_and(|found| found.install.is_some() && !found.maps.is_empty()),
-                    chosen: found.as_ref().map_or(0, |found| found.maps.iter().filter(|e| self.supcom.is_chosen(&e.folder)).count()),
+                    chosen: chosen.len(),
+                    takes: (!chosen.is_empty()).then(|| tf("{n} of {total} maps chosen: about {size} on the disk, and {time} to make", &[("n", &chosen.len()), ("total", &total), ("size", &supcom::size_text(supcom::size_estimate(&chosen))), ("time", &supcom::time_text(supcom::time_estimate(&chosen)))])),
                     blocked: self.supcom_blocked(),
                     current: false,
                 }
@@ -280,6 +292,7 @@ impl LauncherApp {
                     outcome: factions.outcome.as_ref().map(|o| (o.summary(), o.went().colour(), o.skipped.clone())),
                     listed: found.as_ref().is_some_and(|found| found.install.is_some() && !found.factions.is_empty()),
                     chosen: factions.chosen_entries().len(),
+                    takes: None,
                     blocked: self.factions_blocked(),
                     // (Each chosen made by this converter, and the mod holds no other.)
                     current: found.as_ref().is_some_and(|found| !found.factions.is_empty()
@@ -301,6 +314,7 @@ impl LauncherApp {
                     listed: found.as_ref().is_some_and(|found| found.install.is_some() && !found.tracks.is_empty()),
                     // (The soundtrack is made whole: nothing to choose.)
                     chosen: found.as_ref().map_or(0, |found| found.tracks.len()),
+                    takes: None,
                     blocked: self.music_blocked(),
                     current: found.as_ref().is_some_and(|found| found.state == State::Imported),
                 }
@@ -319,6 +333,7 @@ impl LauncherApp {
                     listed: found.as_ref().is_some_and(|found| found.install.is_some() && found.contents.is_some()),
                     // (The look is made whole: nothing to choose.)
                     chosen: usize::from(found.as_ref().is_some_and(|found| found.contents.is_some())),
+                    takes: None,
                     blocked: self.menus_blocked(),
                     current: found.as_ref().is_some_and(|found| found.state == State::Imported),
                 }
@@ -336,11 +351,15 @@ impl LauncherApp {
         }
         ui.add_space(space::XS);
         // (All the room left: the dialog as tall on every tab, the tabs where they are.)
-        let room = (ui.available_height() - 1.0).max(2.0 * ROW);
+        let room = (ui.available_height() - 1.0).max(LEAST_ROOM);
         let area = ScrollArea::vertical().id_salt(("supcom_tab", self.supcom.tab.label())).max_height(room).min_scrolled_height(room).auto_shrink([false, false]);
         ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            self.wizard_offers(ui, actions);
+            // (With little height the maps' tab is for the maps alone; the Mods page makes the same offers.)
+            let maps = self.supcom.tab == Tab::Maps;
+            if !(maps && (low(ui.ctx()) || self.supcom.importing())) {
+                self.wizard_offers(ui, actions);
+            }
             self.other_tab_news(ui);
             match self.supcom.tab {
                 Tab::Maps => self.maps_body(ui, actions),
@@ -394,59 +413,139 @@ impl LauncherApp {
         }
     }
 
-    /// The maps' tab: what it does, where the game is, and its maps to choose from.
+    /// The maps' tab: what it is for and where the game is (with little height, neither: a folder's mark after the
+    /// tools opens the latter), a search and what chooses many at once, and the maps; while maps are made, those
+    /// (`pages/supcom_made.rs`).
     fn maps_body(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let importing = self.supcom.importing();
-        ui.add(egui::Label::new(RichText::new(t("Supreme Commander: Forged Alliance's maps, made into TA Reborn maps from your own copy of the game to play in skirmish: their land and ground, forests and rocks, metal deposits and starting places come with them.")).color(TEXT)).wrap());
-        ui.add(egui::Label::new(RichText::new(t("Once made, the pack is turned on. Online, a battle on one of its maps needs that map on every computer.")).color(STEEL)).wrap());
-        ui.add_space(space::S);
-        self.supcom_source(ui, actions);
+        if self.supcom.importing() {
+            self.maps_being_made(ui);
+            return;
+        }
+        let low = low(ui.ctx());
+        if !low {
+            let mut long = [
+                t("Supreme Commander: Forged Alliance's maps, made into TA Reborn maps from your own copy of the game to play in skirmish: their land and ground, forests and rocks, metal deposits and starting places."),
+                t("Once made, the pack is turned on. Online, a battle on one of its maps needs that map on every computer."),
+            ].join("\n\n");
+            // (Most players have no maps of their own: where they would be found.)
+            if let Some(hint) = self.supcom.look.found.as_ref().filter(|found| found.own_folders.is_empty()).and_then(|found| found.own_hint.as_ref()) {
+                long = [long.as_str(), &tf("Downloaded maps, and Forged Alliance Forever's, are listed from {folder} once it has some.", &[("folder", &hint.display())])].join("\n\n");
+            }
+            intro(ui, t("Its skirmish maps, made from your own copy of the game."), &long);
+        }
+        if !self.source_folded(ui.ctx()) {
+            self.supcom_source(ui, actions);
+        }
         let Some(found) = self.supcom.found() else { return };
         if found.install.is_none() {
             return;
         }
-        ui.add_space(space::S);
         if found.maps.is_empty() {
             ui.add(egui::Label::new(RichText::new(t("No skirmish maps were found in this copy of the game.")).color(AMBER)).wrap());
             return;
         }
-        // How many are chosen, and what they take.
-        let chosen: Vec<&supcom::Entry> = found.maps.iter().filter(|e| self.supcom.is_chosen(&e.folder)).collect();
-        let total = found.maps.len();
-        let summary = if chosen.is_empty() {
-            tf("{total} maps to choose from", &[("total", &total)])
-        } else {
-            tf("{n} of {total} maps chosen: about {size} on the disk, and {time} to make", &[("n", &chosen.len()), ("total", &total), ("size", &supcom::size_text(supcom::size_estimate(&chosen))), ("time", &supcom::time_text(supcom::time_estimate(&chosen)))])
-        };
-        let held = importing.then(|| t("Held until the import ends"));
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            for (label, on) in [(n("SELECT ALL"), true), (n("SELECT NONE"), false)] {
-                let button = ui.add_enabled(!importing, egui::Button::new(RichText::new(t(label)).font(strong(11.5))));
-                if button.disabled_tip(held.unwrap_or_default()).clicked() {
-                    self.supcom.choose_all(on);
-                }
-            }
-            ui.label(RichText::new(summary).color(STEEL));
-            if let Some(held) = held {
-                ui.label(RichText::new(held).color(AMBER));
-            }
-        });
+        ui.add_space(space::XS);
+        let listed = self.maps_tools(ui, &found);
         // (An older TA Reborn's import, said in words, not only by its UPDATE mark.)
-        if found.maps.iter().any(|e| e.state == State::Outdated) {
+        if !low && found.maps.iter().any(|e| e.state == State::Outdated) {
             ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(AMBER)).wrap());
         }
         ui.add_space(space::XS);
+        if listed.is_empty() {
+            ui.add(egui::Label::new(RichText::new(t("No map matches. Try another word, or clear the search.")).color(STEEL)).wrap());
+            return;
+        }
         // The list in the room left, its rows sharing it (one at least: a short window's tab
         // scrolls, the buttons under it in sight).
         let (height, row) = list_size(ui.available_height());
-        self.supcom_list(ui, &found, held, height, row);
+        self.supcom_list(ui, &found, &listed, height, row);
+    }
+
+    /// Over the maps: their search, and what chooses many at once, of those it leaves (what those chosen take is
+    /// said beside the button that makes them). Enter in the search ticks the map it means, and the next name can
+    /// be typed. The maps listed, by their place among those found.
+    fn maps_tools(&mut self, ui: &mut Ui, found: &supcom::Found) -> Vec<usize> {
+        let total = found.maps.len();
+        // (Some in the pack, some not: what it lacks, or has from an older converter, chosen at
+        // once. With them all, those made before would be made again.)
+        let made = found.maps.iter().filter(|e| e.state == State::Imported).count();
+        // (Each with a shorter name, for where the whole ones do not fit beside the search.)
+        type Choice = (&'static str, String, fn(&supcom::Entry) -> bool);
+        let choices: [Choice; 3] = [
+            (n("SELECT ALL"), t("ALL").to_string(), |_| true),
+            (n("SELECT NOT IMPORTED"), t("NOT IMPORTED").to_string(), |e| e.state != State::Imported),
+            (n("SELECT NONE"), ta_ui::i18n::upper(t("None")), |_| false),
+        ];
+        let lettered = |label: &str| RichText::new(label).font(strong(11.5));
+        let low = low(ui.ctx());
+        let mut listed = self.supcom.listed();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let choices: Vec<_> = choices.into_iter().enumerate().filter(|(at, _)| *at != 1 || (made > 0 && made < total)).collect();
+            let padding = 2.0 * ui.spacing().button_padding.x + 8.0;
+            let long: f32 = choices.iter().map(|(_, (label, _, _))| widgets::galley(ui, lettered(t(label))).size().x + padding).sum();
+            let brief: f32 = choices.iter().map(|(_, (_, label, _))| widgets::galley(ui, lettered(label)).size().x + padding).sum();
+            // (After them: how many of how many are listed, and the folder's mark.)
+            let room = ui.available_width() - 56.0 - if low { 34.0 } else { 0.0 };
+            let short = room - long < 150.0;
+            let id = egui::Id::new("supcom_search");
+            let field = library::search(ui, &mut self.supcom.query, id, t("Search maps…"), (room - if short { brief } else { long }).clamp(130.0, 280.0), true);
+            if field.changed() {
+                listed = self.supcom.listed();
+            }
+            if field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                if let Some(entry) = listed.first().and_then(|&at| found.maps.get(at)).filter(|_| !self.supcom.query.trim().is_empty()) {
+                    let on = !self.supcom.is_chosen(&entry.folder);
+                    self.supcom.choose(&entry.folder, on);
+                    ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
+                }
+                // (All of it selected: the next name takes its place.)
+                field.request_focus();
+                let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(self.supcom.query.chars().count()))));
+                state.store(ui.ctx(), id);
+            }
+            for (at, (label, brief, which)) in choices {
+                let button = ui.add(egui::Button::new(lettered(if short { &brief } else { t(label) })).min_size(vec2(0.0, field.rect.height())));
+                button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t(label)));
+                let button = if at == 1 { button.hover_tip(t("Every map the pack does not hold yet, and those an older TA Reborn made")) } else if short { button.hover_tip(t(label)) } else { button };
+                if button.clicked() {
+                    self.supcom.choose_shown(&listed, which);
+                }
+            }
+            if low {
+                self.source_mark(ui);
+            }
+            if listed.len() < total {
+                ui.label(RichText::new(format!("{} / {total}", listed.len())).font(strong(12.5)).color(STEEL));
+            }
+        });
+        listed
+    }
+
+    /// Whether where the game is goes without saying: with little height, a copy found and nothing the matter with
+    /// it, until its mark is pressed ([`LauncherApp::source_mark`]).
+    pub(super) fn source_folded(&self, ctx: &egui::Context) -> bool {
+        low(ctx) && self.supcom.checking().is_none() && self.supcom.folder_error.is_none()
+            && self.supcom.found().is_some_and(|found| found.install.is_some() && found.picked_gone.is_none() && found.error.is_none())
+            && !ctx.data(|d| d.get_temp(source_shown())).unwrap_or(false)
+    }
+
+    /// The folder's mark that shows where the game is, and which copy of it is used, where there is no height to
+    /// say so all the time; and puts it away again.
+    pub(super) fn source_mark(&mut self, ui: &mut Ui) {
+        let Some(game) = self.supcom.found().and_then(|found| found.install.clone()) else { return };
+        let about = [game.root.display().to_string().as_str(), t("Choose the folder Supreme Commander: Forged Alliance is installed in.")].join("\n\n");
+        if widgets::mark_button_about(ui, widgets::Glyph::Folder, 26.0, t("CHANGE FOLDER…"), &about).clicked() {
+            let shown: bool = ui.data(|d| d.get_temp(source_shown())).unwrap_or(false);
+            ui.data_mut(|d| d.insert_temp(source_shown(), !shown));
+        }
     }
 
     /// The factions' tab: what it does, where the game is, and its four factions to choose from.
     fn factions_body(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let importing = self.supcom.factions.importing();
-        ui.add(egui::Label::new(RichText::new(t("Supreme Commander: Forged Alliance's four factions, made into TA Reborn units from your own copy of the game to play in skirmish, against each other and TA's own: every unit and building with the game's own model, paint and numbers, in its faction's build menus.")).color(TEXT)).wrap());
+        intro(ui, t("Its four factions, each a side to play, made from your own copy of the game."), t("Supreme Commander: Forged Alliance's four factions, made into TA Reborn units from your own copy of the game to play in skirmish, against each other and TA's own: every unit and building with the game's own model, paint and numbers, in its faction's build menus."));
         ui.add_space(space::S);
         self.supcom_source(ui, actions);
         let Some(found) = self.supcom.factions.found() else { return };
@@ -513,20 +612,16 @@ impl LauncherApp {
         let picture = self.supcom.factions.texture(ui.ctx(), side);
         let lines = [(units.as_str(), TEXT), (kinds.as_str(), STEEL)];
         let pick = Pick { id: egui::Id::new(("supcom_faction", side)), width, height: FACTION_ROW, picture, crop: false, glyph: None, picture_side: PORTRAIT, title: side, title_size: 15.0, lines: &lines, wrap: false, mark, spoken: &spoken, held, hover: None };
-        let (toggled, gained) = pick_card(ui, &pick, &mut chosen);
+        let (toggled, _) = pick_card(ui, &pick, &mut chosen);
         if toggled {
             self.supcom.factions.choose(side, chosen);
-        }
-        // (Its whole card brought into sight with the keys, not its box alone.)
-        if gained {
-            ui.scroll_to_rect(Rect::from_min_size(ui.min_rect().max - vec2(width, FACTION_ROW), vec2(width, FACTION_ROW)), None);
         }
     }
 
     /// The music's tab: what it does, where the game is, and its soundtrack's tracks by their
     /// parts (it is made whole: nothing to choose).
     fn music_body(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        ui.add(egui::Label::new(RichText::new(t("Supreme Commander: Forged Alliance's soundtrack, made into TA Reborn's music from your own copy of the game: its menu theme, building and battle themes, briefings and films, each track a lossless file.")).color(TEXT)).wrap());
+        intro(ui, t("Its soundtrack, made from your own copy of the game."), t("Supreme Commander: Forged Alliance's soundtrack, made into TA Reborn's music from your own copy of the game: its menu theme, building and battle themes, briefings and films, each track a lossless file."));
         ui.add_space(space::S);
         self.supcom_source(ui, actions);
         let Some(found) = self.supcom.music.found() else { return };
@@ -579,7 +674,7 @@ impl LauncherApp {
     /// pictures (the first few), its colours as swatches, its sounds and its menu music (it is
     /// made whole: nothing to choose).
     fn menus_body(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        ui.add(egui::Label::new(RichText::new(t("Supreme Commander: Forged Alliance's look for the menus in the game (this launcher keeps its own), made from your own copy of the game: its colours, its pictures behind the menus, its panels' border art, its interface sounds and its menu music. The menus keep their layout.")).color(TEXT)).wrap());
+        intro(ui, t("Its look for TA Reborn's menus, made from your own copy of the game."), t("Supreme Commander: Forged Alliance's look for the menus in the game (this launcher keeps its own), made from your own copy of the game: its colours, its pictures behind the menus, its panels' border art, its interface sounds and its menu music. The menus keep their layout."));
         ui.add_space(space::S);
         self.supcom_source(ui, actions);
         let Some(found) = self.supcom.menus.found() else { return };
@@ -611,16 +706,7 @@ impl LauncherApp {
                     let (rect, _) = ui.allocate_exact_size(vec2(side, side * 0.75), Sense::hover());
                     match self.supcom.menus.texture(ui.ctx(), name) {
                         Some(texture) => {
-                            // (Cut to the frame's shape, not squeezed into it.)
-                            let (have, want) = (texture.aspect_ratio(), rect.aspect_ratio());
-                            let uv = if have > want {
-                                let w = want / have;
-                                Rect::from_min_max(egui::pos2((1.0 - w) / 2.0, 0.0), egui::pos2((1.0 + w) / 2.0, 1.0))
-                            } else {
-                                let h = have / want;
-                                Rect::from_min_max(egui::pos2(0.0, (1.0 - h) / 2.0), egui::pos2(1.0, (1.0 + h) / 2.0))
-                            };
-                            ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+                            ui.painter().image(texture.id(), rect, cover(&texture, rect), Color32::WHITE);
                         }
                         None => {
                             ui.painter().rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(120));
@@ -697,6 +783,7 @@ impl LauncherApp {
         let held = self.supcom.any_importing().then(|| t("Held until the import ends"));
         let checking = self.supcom.checking().map(|dir| dir.to_path_buf());
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             ui.label(widgets::caption("FORGED ALLIANCE"));
             if found.copies.len() > 1 {
                 // (More than one copy found: each a switch, the one in use lit. Their maps make
@@ -713,7 +800,12 @@ impl LauncherApp {
                 widgets::tag(ui, store, GREEN);
             }
             let label = if found.install.is_some() { n("CHANGE FOLDER…") } else { n("CHOOSE FOLDER…") };
-            let button = ui.add_enabled(held.is_none() && checking.is_none(), ActionButton::secondary(label).height(26.0));
+            let button = ActionButton::secondary(label).height(24.0);
+            if let Some(game) = &found.install {
+                let room = ui.available_size_before_wrap().x - button.width_in(ui) - 8.0;
+                folder_line(ui, &game.root, if room < 90.0 { ui.max_rect().width() } else { room });
+            }
+            let button = ui.add_enabled(held.is_none() && checking.is_none(), button);
             let button = match held { Some(why) => button.disabled_tip(why), None => button.hover_tip(t("Choose the folder Supreme Commander: Forged Alliance is installed in.")) };
             if button.clicked() {
                 actions.push(Action::SupcomBrowse);
@@ -723,9 +815,7 @@ impl LauncherApp {
             widgets::busy_line(ui, &tf("Looking through {folder}…", &[("folder", &dir.display())]));
         }
         match &found.install {
-            Some(game) => {
-                path_label(ui, &game.root, TEXT);
-            }
+            Some(_) => {}
             None if failed => {
                 ui.horizontal_wrapped(|ui| {
                     ui.add(egui::Label::new(RichText::new(t("Looking for the game failed.")).color(AMBER)).wrap());
@@ -751,21 +841,12 @@ impl LauncherApp {
         }
         let found = self.supcom.found().unwrap_or_default();
         if found.install.is_some() {
-            ui.add_space(space::XS);
-            if found.own_folders.is_empty() {
-                // (Most players have none: a line, the folder they would be in on hover.)
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(widgets::caption("YOUR OWN MAPS"));
-                    let none = ui.add(egui::Label::new(RichText::new(t("None found yet")).color(STEEL)).sense(Sense::hover()));
-                    if let Some(hint) = &found.own_hint {
-                        none.hover_tip(tf("Downloaded maps, and Forged Alliance Forever's, are listed from {folder} once it has some.", &[("folder", &hint.display())]));
-                    }
-                });
-            } else {
-                ui.label(widgets::caption("YOUR OWN MAPS"));
-            }
             for folder in &found.own_folders {
-                path_label(ui, folder, TEXT);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.label(widgets::caption("YOUR OWN MAPS"));
+                    folder_line(ui, folder, ui.available_width());
+                });
             }
             // (What could not be read is said, each with why: it is not listed.)
             if !found.skipped.is_empty() {
@@ -781,21 +862,33 @@ impl LauncherApp {
         }
     }
 
-    /// The maps to choose from, cards in rows `row` tall, the list `height` tall: only the rows in
-    /// sight are drawn, and one past either edge, for the keys (and a pad) to reach and bring into
-    /// sight.
-    fn supcom_list(&mut self, ui: &mut Ui, found: &supcom::Found, held: Option<&'static str>, height: f32, row_height: f32) {
-        // (As many cards in a row as fit beside the scroll lane.)
+    /// The maps to choose from (those `listed`, by their place among those `found`), their pictures in rows
+    /// `row_height` tall, the list `height` tall: only the rows in sight are drawn, and one past either edge, for
+    /// the keys (and a pad) to reach and bring into sight.
+    fn supcom_list(&mut self, ui: &mut Ui, found: &supcom::Found, listed: &[usize], height: f32, row_height: f32) {
+        // (As many in a row as fit beside the scroll lane.)
         let width = (ui.available_width() - ta_ui::scroll::LANE).max(1.0);
         let columns = (((width + GAP) / (CARD + GAP)).floor() as usize).max(1);
-        let rows = found.maps.len().div_ceil(columns);
+        let rows = listed.len().div_ceil(columns);
         let pitch = row_height + GAP;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-            let area = ScrollArea::vertical().id_salt("supcom_maps").max_height(height).min_scrolled_height(height).auto_shrink([false, true]);
-            // (The row whose box has just taken the keys.)
-            let mut revealed = None;
-            let out = ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
+            let mut area = ScrollArea::vertical().id_salt("supcom_maps").max_height(height).min_scrolled_height(height).auto_shrink([false, true]);
+            // (Its rows a little taller or lower than they were, as its room is, the list stands at the row
+            // it stood at: by its points alone it went on a row in ten. Searched afresh, it starts at its top.)
+            let kept = egui::Id::new("supcom_maps_pitch");
+            let last: Option<(f32, egui::Id, String)> = ui.data(|d| d.get_temp(kept));
+            if let Some((was, list, query)) = last {
+                if query != self.supcom.query {
+                    area = area.vertical_scroll_offset(0.0);
+                } else if was != pitch && let Some(state) = egui::scroll_area::State::load(ui.ctx(), list) {
+                    area = area.vertical_scroll_offset(state.offset.y * pitch / was);
+                }
+            }
+            // (The boxes drawn, for the arrows. A row one of them takes the keys in comes into sight whole,
+            // with the gap after it, so that the list still ends between two.)
+            let mut drawn: Vec<library::Drawn> = Vec::new();
+            let shown = ta_ui::scroll::show_list(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                 let top = ui.max_rect().top();
                 let view = ui.clip_rect();
@@ -807,57 +900,83 @@ impl LauncherApp {
                     let card = ((ui.available_width() - GAP * (columns - 1) as f32) / columns as f32).max(1.0);
                     for row in first..last {
                         ui.horizontal(|ui| {
-                            for entry in found.maps.iter().skip(row * columns).take(columns) {
-                                if self.supcom_row(ui, entry, held, card, row_height) {
-                                    revealed = Some(row);
-                                }
+                            for (at, entry) in listed.iter().enumerate().skip(row * columns).take(columns).filter_map(|(at, &of)| Some((at, found.maps.get(of)?))) {
+                                let boxed = self.supcom_map(ui, entry, vec2(card, row_height));
+                                drawn.push((at, boxed.id, boxed.rect));
                             }
                         });
                     }
+                    library::arrows(ui, &drawn, || (0..rows).map(|row| (row * columns, (listed.len() - row * columns).min(columns))).collect());
                 });
             });
-            // Its whole row brought into sight, the list still ending between two rows (a row cut
-            // at its foot is left out of sight), whatever the box's own reveal asked for.
-            if let Some(row) = revealed {
-                let (top, view) = (row as f32 * pitch, out.inner_rect.height());
-                let mut state = out.state;
-                if top < state.offset.y {
-                    state.offset.y = top;
-                } else if top + row_height > state.offset.y + view {
-                    state.offset.y = top + row_height - view;
-                }
-                state.offset.y = state.offset.y.max(0.0);
-                state.store(ui.ctx(), out.id);
-                ui.ctx().request_repaint();
-            }
+            ui.data_mut(|d| d.insert_temp(kept, (pitch, shown.id, self.supcom.query.clone())));
         });
     }
 
-    /// A map of the list: its box, the game's picture of it, its name, size and players, and
-    /// whether it was imported before.
-    fn supcom_row(&mut self, ui: &mut Ui, entry: &supcom::Entry, held: Option<&'static str>, width: f32, height: f32) -> bool {
+    /// A map of the list: the game's picture of it, its name, size and players over its foot, its box in the
+    /// corner (a click anywhere on it ticks it) and whether it was imported before. Its box, which alone takes
+    /// the keys, named with all it says.
+    fn supcom_map(&mut self, ui: &mut Ui, entry: &supcom::Entry, size: egui::Vec2) -> Response {
         let name = entry.scenario.name.as_str();
-        let (size, players) = (supcom::km(&entry.scenario), entry.scenario.armies.len());
-        let detail = if entry.players_own {
-            tf("{size} · {n} players · your own map", &[("size", &size), ("n", &players)])
-        } else {
-            tf("{size} · {n} players", &[("size", &size), ("n", &players)])
-        };
+        let detail = supcom::facts(entry);
         let mark = entry.state.label().map(|label| (t(label), if entry.state == State::Imported { GREEN } else { AMBER }));
         let spoken = match mark {
             Some((mark, _)) => tf("{name}, {detail}, {state}", &[("name", &name), ("detail", &detail), ("state", &mark)]),
             None => tf("{name}, {detail}", &[("name", &name), ("detail", &detail)]),
         };
         let mut chosen = self.supcom.is_chosen(&entry.folder);
-        let picture = self.supcom.texture(ui.ctx(), &entry.folder);
-        let lines = [(detail.as_str(), STEEL)];
-        let description = entry.scenario.description.trim();
-        let pick = Pick { id: egui::Id::new(("supcom_map", &entry.folder)), width, height, picture, crop: false, glyph: None, picture_side: THUMB.min(height - 8.0), title: name, title_size: 14.0, lines: &lines, wrap: false, mark, spoken: &spoken, held, hover: (!description.is_empty()).then_some(description) };
-        let (toggled, gained) = pick_card(ui, &pick, &mut chosen);
-        if toggled {
+        let texture = self.supcom.texture(ui.ctx(), &entry.folder);
+        let (_, rect) = ui.allocate_space(size);
+        // (All it takes, or nothing: cut at the list's foot it is left out, and it comes into sight whole as its
+        // box takes the keys.)
+        ta_ui::scroll::keep_together(ui, rect);
+        let id = egui::Id::new(("supcom_map", &entry.folder));
+        let response = ui.interact(rect, id, Sense::CLICK).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            chosen = !chosen;
+            self.supcom.choose(&entry.folder, chosen);
+            ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
+        }
+        let hot = response.hovered();
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(150));
+        if let Some(texture) = &texture {
+            painter.image(texture.id(), rect, cover(texture, rect), Color32::from_gray(if hot || chosen { 255 } else { 222 }));
+        }
+        // Its words over the foot of the picture, dark enough behind them for any picture.
+        let room = (rect.width() - 16.0).max(1.0);
+        let facts = widgets::fitted_galley(ui, |size| RichText::new(&detail).font(body(size)).color(TEXT), 11.5, room, 0.8);
+        let title = widgets::fitted_galley(ui, |size| RichText::new(name).font(strong(size)).color(TEXT_BRIGHT), 13.5, room, 0.8);
+        let foot = rect.bottom() - 6.0;
+        let top = foot - facts.size().y - title.size().y;
+        let shade = Rect::from_min_max(egui::pos2(rect.left(), top - 5.0), rect.max);
+        widgets::gradient_v(&painter, Rect::from_min_max(egui::pos2(rect.left(), shade.top() - 20.0), shade.right_top()), Color32::TRANSPARENT, Color32::from_black_alpha(184));
+        widgets::gradient_v(&painter, shade, Color32::from_black_alpha(184), Color32::from_black_alpha(214));
+        painter.galley(egui::pos2(rect.left() + 8.0, foot - facts.size().y), facts, TEXT);
+        painter.galley(egui::pos2(rect.left() + 8.0, top), title, TEXT_BRIGHT);
+        if let Some((mark, colour)) = mark {
+            let mark = widgets::fitted_galley(ui, |size| RichText::new(mark).font(strong(size)).color(colour), 9.5, (rect.width() - 52.0).max(1.0), 0.75);
+            let at = egui::pos2(rect.right() - mark.size().x - 9.0, rect.top() + 8.0);
+            painter.rect_filled(Rect::from_min_size(at, mark.size()).expand2(vec2(5.0, 3.0)), CornerRadius::same(2), Color32::from_black_alpha(190));
+            painter.galley(at, mark, colour);
+        }
+        let (width, rim) = if chosen { (2.0, AMBER) } else if hot { (1.0, TEXT) } else { (1.0, STEEL.gamma_multiply(0.5)) };
+        painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(width, rim), StrokeKind::Inside);
+        // The box, on a dark plate of its own.
+        let at = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(20.0, 20.0));
+        painter.rect_filled(at.expand(3.0), CornerRadius::same(3), Color32::from_black_alpha(150));
+        let mut child = ui.new_child(UiBuilder::new().id(id.with("box")).max_rect(at));
+        let boxed = widgets::check_box_named(&mut child, &mut chosen, &spoken);
+        if boxed.changed() {
             self.supcom.choose(&entry.folder, chosen);
         }
-        gained
+        // (The keys at its box are at all of it.)
+        widgets::focus_ring(ui, &boxed, rect.shrink(4.0));
+        let description = entry.scenario.description.trim();
+        if !description.is_empty() {
+            response.on_hover_text(description);
+        }
+        boxed
     }
 
     /// The question before an import takes the place of another mod of its id (one an import did
@@ -891,8 +1010,8 @@ impl LauncherApp {
 
 /// A card to choose a map, a faction or a part of the wizard by: a click anywhere on it ticks its
 /// box; only the box takes the keys, named with all the card says. Whether it was ticked or
-/// unticked, and whether its box has just taken the keys.
-pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (bool, bool) {
+/// unticked, and its box.
+pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (bool, Response) {
     // Its words first: its mark at the top right, its title in the room the mark leaves beside
     // it, its lines under them (wrapped, they make the card as tall as they need).
     let text_left = 38.0 + pick.picture_side + 12.0;
@@ -910,6 +1029,10 @@ pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (boo
     let tall = title.size().y + 4.0 + lines.iter().map(|(line, _)| line.size().y).sum::<f32>();
     let height = if pick.wrap { pick.height.max(tall + 12.0) } else { pick.height };
     let (_, rect) = ui.allocate_space(vec2(pick.width, height));
+    // (All it takes, its plate painted or not: cut at a list's foot, a card is left out, and one that
+    // showed only its picture and words was as the pointer came to it. And it comes into sight whole as
+    // its box takes the keys.)
+    ta_ui::scroll::keep_together(ui, rect);
     let response = ui.interact(rect, pick.id, Sense::CLICK);
     let free = pick.held.is_none();
     let painter = ui.painter_at(rect);
@@ -920,10 +1043,10 @@ pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (boo
     let mut child = ui.new_child(UiBuilder::new().id(pick.id.with("box")).max_rect(Rect::from_min_size(rect.min + vec2(8.0, (rect.height() - 20.0) / 2.0), vec2(20.0, 20.0))));
     let boxed = child.add_enabled_ui(free, |ui| widgets::check_box_named(ui, chosen, pick.spoken)).inner;
     let toggled = boxed.changed();
-    let gained = boxed.gained_focus();
-    if let Some(why) = pick.held {
-        boxed.disabled_tip(why);
-    }
+    let boxed = match pick.held {
+        Some(why) => boxed.disabled_tip(why),
+        None => boxed,
+    };
     // The picture, or its glyph.
     let picture = Rect::from_min_size(rect.min + vec2(38.0, (rect.height() - pick.picture_side) / 2.0), vec2(pick.picture_side, pick.picture_side));
     match &pick.picture {
@@ -959,24 +1082,39 @@ pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (boo
     };
     if response.clicked() && free {
         *chosen = !*chosen;
-        return (true, gained);
+        return (true, boxed);
     }
-    (toggled, gained)
+    (toggled, boxed)
+}
+
+/// Whether the window leaves the dialog little height ([`LOW`]).
+pub(super) fn low(ctx: &egui::Context) -> bool {
+    ctx.content_rect().height() < LOW
+}
+
+fn source_shown() -> egui::Id {
+    egui::Id::new("supcom_source_shown")
 }
 
 /// The maps' list's height for `room`, and its rows': as many rows as fit near a card's own
 /// height, sharing the room between them (each a little shorter or taller, within bounds), so the
-/// list ends on a row's edge with no band of empty room under it.
+/// list ends on a row's edge with no band of empty room under it. Each with the gap after it: come to
+/// rest in the gap over a row, the list ends in the gap under another.
 fn list_size(room: f32) -> (f32, f32) {
-    let rows = ((room + GAP) / (ROW + GAP)).round().max(1.0);
-    let row = ((room + GAP) / rows - GAP).clamp(ROW_SHORTEST, ROW_TALLEST);
-    (rows * (row + GAP) - GAP, row)
+    let rows = (room / (ROW + GAP)).round().max(if room >= 2.0 * (ROW_TWO + GAP) { 2.0 } else { 1.0 });
+    let row = (room / rows - GAP).clamp(ROW_SHORTEST, ROW_TALLEST);
+    (rows * (row + GAP), row)
 }
 
 /// What an import under way is doing, as said under its rail.
 pub(super) fn progress_words(tab: Tab, p: &supcom::Progress, stopping: bool) -> String {
     match (tab, p.phase) {
         (Tab::Maps, Phase::Reading) => t("Reading Total Annihilation's and the game's files…").to_string(),
+        (_, Phase::Making) if p.current.is_empty() && !stopping && tab != Tab::Menus => {
+            let mut reading = p.clone();
+            reading.phase = Phase::Reading;
+            progress_words(tab, &reading, stopping)
+        }
         (Tab::Maps, Phase::Making) if stopping => tf("Stopping once {map} is made ({i} of {n})…", &[("map", &p.current), ("i", &p.number()), ("n", &p.total)]),
         (Tab::Maps, Phase::Making) => tf("Making {map} ({i} of {n})…", &[("map", &p.current), ("i", &p.number()), ("n", &p.total)]),
         (Tab::Maps, Phase::Installing) => t("Installing the maps made…").to_string(),
@@ -1057,7 +1195,11 @@ fn supcom_footer(ui: &mut Ui, footer: &Footer, asked: &mut Asked) {
         });
         return;
     }
-    if let Some((summary, colour, failed)) = &footer.outcome {
+    // What the last import came to: beside the buttons, in the place of what is said there while there is nothing to
+    // do; over them where there is more to say (what could not be made, why it cannot be made now).
+    let idle = footer.listed && footer.blocked.is_none() && !footer.off && (footer.chosen == 0 || footer.current);
+    let outcome = footer.outcome.as_ref().filter(|(_, _, failed)| failed.is_empty() && idle);
+    if let Some((summary, colour, failed)) = footer.outcome.as_ref().filter(|_| outcome.is_none()) {
         ui.add(egui::Label::new(RichText::new(summary).color(*colour)).wrap());
         failed_list(ui, footer.tab, failed, "supcom_failed");
     }
@@ -1095,21 +1237,60 @@ fn supcom_footer(ui: &mut Ui, footer: &Footer, asked: &mut Asked) {
                     Tab::Menus => Action::SupcomMenusImport,
                 });
             }
-            if ui.add(ActionButton::secondary("CLOSE")).clicked() {
+            let close = ui.add(ActionButton::secondary("CLOSE"));
+            if close.clicked() {
                 asked.close = true;
             }
             // (Why IMPORT cannot be pressed, in words: a greyed button takes no keys to say it.)
-            if footer.off && !footer.importing {
+            let off = footer.off && !footer.importing;
+            if off {
                 ui.add(egui::Label::new(RichText::new(t("Imported, but turned off on the Mods page.")).color(AMBER)).wrap());
+            }
+            if let Some((summary, colour, _)) = outcome {
+                beside_in(ui, summary, *colour, close.rect.height());
             } else if let Some(why) = why {
                 ui.add(egui::Label::new(RichText::new(why).color(if footer.blocked.is_some() { AMBER } else { STEEL })).wrap());
-            } else if footer.current {
+            } else if footer.current && !off {
                 ui.add(egui::Label::new(RichText::new(t("Imported and up to date.")).color(GREEN)).wrap());
+            } else if let Some(takes) = &footer.takes {
+                beside(ui, takes, close.rect.height());
             }
         } else if ui.add(ActionButton::secondary("CLOSE")).clicked() {
             asked.close = true;
         }
     });
+}
+
+/// What is chosen takes, beside a row of buttons `tall`: on two lines where one is too short, no taller than they
+/// are, so that what stands over them keeps its room.
+pub(super) fn beside(ui: &mut Ui, takes: &str, tall: f32) {
+    beside_in(ui, takes, STEEL, tall);
+}
+
+fn beside_in(ui: &mut Ui, takes: &str, colour: Color32, tall: f32) {
+    let room = ui.available_size_before_wrap().x;
+    let words = egui::Label::new(RichText::new(takes).color(colour).line_height(Some(tall / 2.0))).wrap();
+    if room < 200.0 {
+        ui.add(words);
+    } else {
+        ui.allocate_ui_with_layout(vec2(room, tall), egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(words));
+    }
+}
+
+/// What a tab is for, in a line; all there is to say of it (`long`) under the pointer.
+fn intro(ui: &mut Ui, short: &str, long: &str) {
+    ui.add(egui::Label::new(RichText::new(short).color(TEXT)).wrap().sense(Sense::hover())).hover_tip(long);
+}
+
+/// A folder in a line `room` wide, cut short where it is longer: all of it under the pointer, and for a screen
+/// reader.
+fn folder_line(ui: &mut Ui, folder: &std::path::Path, room: f32) {
+    let path = folder.display().to_string();
+    let words = egui::WidgetText::from(RichText::new(&path).font(mono(12.0)).color(TEXT)).into_galley(ui, Some(egui::TextWrapMode::Truncate), room.max(1.0), egui::TextStyle::Body);
+    let (rect, response) = ui.allocate_exact_size(words.size(), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &path));
+    ui.painter().galley(rect.min, words, TEXT);
+    response.hover_tip(path);
 }
 
 /// What an import of the tab `tab` could not make (each thing's name, and why), folded under a
@@ -1252,6 +1433,12 @@ mod tests {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
         let mut output = ctx.run_ui(input, |ui| app.supcom_dialog(ui.ctx()));
         output.textures_delta.clear();
+        let texts = texts_in(&output);
+        (output, texts)
+    }
+
+    /// The words drawn in `output`, where, and what they are clipped to.
+    fn texts_in(output: &egui::FullOutput) -> Vec<(String, Rect, Rect)> {
         let mut texts = Vec::new();
         fn walk(shape: &egui::Shape, clip: Rect, into: &mut Vec<(String, Rect, Rect)>) {
             match shape {
@@ -1261,7 +1448,7 @@ mod tests {
             }
         }
         for shape in &output.shapes { walk(&shape.shape, shape.clip_rect, &mut texts); }
-        (output, texts)
+        texts
     }
 
     /// Without the game (most players): the dialog says what is needed, and that nothing of it is
@@ -1303,7 +1490,7 @@ mod tests {
         for room in [70.0, 100.0, 136.0, 180.0, 270.0, 400.0, 900.0] {
             let (height, row) = list_size(room);
             assert!((ROW_SHORTEST..=ROW_TALLEST).contains(&row), "{room}: rows {row} tall");
-            let rows = (height + GAP) / (row + GAP);
+            let rows = height / (row + GAP);
             assert!((rows - rows.round()).abs() < 0.01, "{room}: whole rows");
             assert!(height <= room + 0.01 || row == ROW_SHORTEST, "{room}: within the room ({height})");
             assert!(room - height < ROW_TALLEST - ROW + 0.01 || height + GAP + ROW_SHORTEST > room, "{room}: no band of a row's room left ({height})");
@@ -1428,8 +1615,8 @@ mod tests {
         for _ in 0..3 { frame(&ctx, &mut app, size, Vec::new()); }
         let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
         let (_, title, _) = texts.iter().find(|(text, _, _)| text == "A Very Long Name For A Map Of The Game").expect("the long name").clone();
-        let (_, mark, _) = texts.iter().filter(|(text, _, _)| text == "IMPORTED").min_by(|a, b| (a.1.top() - title.top()).abs().total_cmp(&(b.1.top() - title.top()).abs())).expect("its mark").clone();
-        assert!(title.right() <= mark.left(), "the name ({title:?}) stops short of its mark ({mark:?})");
+        let (_, mark, _) = texts.iter().filter(|(text, _, _)| text == "IMPORTED").min_by(|a, b| a.1.center().distance(title.center()).total_cmp(&b.1.center().distance(title.center()))).expect("its mark").clone();
+        assert!(!title.expand(1.0).intersects(mark), "the name ({title:?}) keeps clear of its mark ({mark:?})");
         let key = |key: egui::Key, modifiers: egui::Modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
         let mut boxes = Vec::new();
         for _ in 0..30 {
@@ -1472,6 +1659,343 @@ mod tests {
             if let Some(label) = focused_label(&output) { back = label; }
         }
         assert!(back.starts_with("Map 0") && back.as_str() < furthest.as_str(), "Shift+Tab goes back up the list rather than out of it: from {furthest} to {back}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The arrows go from map to map, down past the list's foot and back up to its top, each brought
+    /// into sight, and out of the list only where it ends.
+    #[test]
+    fn the_arrows_go_from_map_to_map_down_the_list_and_back() {
+        let (root, ctx, mut app) = launcher("arrows");
+        app.supcom.open = true;
+        let (sixty, previews) = found(60);
+        let ids: Vec<egui::Id> = sixty.maps.iter().map(|e| egui::Id::new(("supcom_map", &e.folder))).collect();
+        app.supcom.pretend_found(sixty, previews);
+        let size = egui::vec2(900.0, 560.0);
+        for _ in 0..4 { frame(&ctx, &mut app, size, Vec::new()); }
+        let key = |key: egui::Key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        // (The map whose card the keys are on, by its box within it: not the list as a whole, whose
+        // middle is in a card too. In the frame just drawn.)
+        let drawn = |ctx: &egui::Context, id: egui::Id| ctx.viewport(|v| v.prev_pass.widgets.get(id).map(|widget| widget.rect));
+        let on = |ctx: &egui::Context| {
+            let boxed = ctx.memory(|memory| memory.focused()).and_then(|id| drawn(ctx, id)).filter(|boxed| boxed.width() < 40.0)?.center();
+            ids.iter().position(|id| drawn(ctx, *id).is_some_and(|card| card.contains(boxed)))
+        };
+        let top = |at: usize| drawn(&ctx, ids[at]).map(|card| card.top());
+        let across = (0..60).take_while(|at| top(*at) == top(0)).count();
+        assert!((4..=6).contains(&across), "{across} in a row");
+        while on(&ctx) != Some(0) {
+            frame(&ctx, &mut app, size, vec![key(egui::Key::Tab)]);
+        }
+        let last = (60 - 1) / across;
+        for row in (1..=last).chain((0..last).rev()) {
+            let down = on(&ctx).unwrap() < row * across;
+            frame(&ctx, &mut app, size, vec![key(if down { egui::Key::ArrowDown } else { egui::Key::ArrowUp })]);
+            for _ in 0..2 { frame(&ctx, &mut app, size, Vec::new()); }
+            assert_eq!(on(&ctx), Some(row * across), "{} to the row {row}", if down { "down" } else { "up" });
+        }
+        // (Out of the list, and into it again: to a map, not to the list as a whole.)
+        for (to, inside) in [(egui::Key::ArrowUp, false), (egui::Key::ArrowDown, true)] {
+            frame(&ctx, &mut app, size, vec![key(to)]);
+            for _ in 0..2 { frame(&ctx, &mut app, size, Vec::new()); }
+            assert_eq!(on(&ctx), inside.then_some(0), "{to:?}");
+        }
+        frame(&ctx, &mut app, size, vec![key(egui::Key::ArrowRight)]);
+        frame(&ctx, &mut app, size, Vec::new());
+        assert_eq!(on(&ctx), Some(1));
+        // From the dialog's way out too, in its corner, the maps' boxes all off to the side of it: Down
+        // went to the list as a whole, right under it, and on into nothing.
+        let corner = |w: &egui::WidgetRect| w.rect.top() - w.rect.right();
+        let out = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, of)| of.iter().copied()).filter(|w| w.enabled && w.sense.is_focusable()).min_by(|a, b| corner(a).total_cmp(&corner(b)))).unwrap();
+        assert!(out.rect.width() < 40.0 && out.rect.right() > 800.0, "the way out: {:?}", out.rect);
+        ctx.memory_mut(|memory| memory.request_focus(out.id));
+        frame(&ctx, &mut app, size, Vec::new());
+        for _ in 0..6 {
+            if on(&ctx).is_some() { break; }
+            frame(&ctx, &mut app, size, vec![key(egui::Key::ArrowDown)]);
+            for _ in 0..2 { frame(&ctx, &mut app, size, Vec::new()); }
+        }
+        assert!(on(&ctx).is_some(), "{:?}", ctx.memory(|memory| memory.focused()).and_then(|id| ctx.read_response(id)).map(|on| on.rect));
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Of `texts`, the names starting with one of `names` that are in sight.
+    fn in_sight(texts: &[(String, Rect, Rect)], names: &[&str]) -> Vec<(String, Rect)> {
+        texts.iter().filter(|(text, rect, clip)| names.iter().any(|name| text.starts_with(name)) && clip.contains(rect.center())).map(|(text, rect, _)| (text.clone(), *rect)).collect()
+    }
+
+    /// Wherever the wheel leaves the list, the lowest map in sight stays there with the pointer on it,
+    /// and is ticked by a click. (Its card has a plate then, all it takes; without one the list went by
+    /// its picture and words. Cut by a few points at the list's foot, the whole row went from under the
+    /// pointer, came back and went again, and took no click.)
+    #[test]
+    fn the_lowest_map_in_sight_stays_there_pointed_at_and_ticked() {
+        let (root, ctx, mut app) = launcher("lowest");
+        app.supcom.open = true;
+        let (sixty, previews) = found(60);
+        app.supcom.pretend_found(sixty, previews);
+        let size = egui::vec2(1120.0, 720.0);
+        for _ in 0..4 { frame(&ctx, &mut app, size, Vec::new()); }
+        let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
+        let middle = in_sight(&texts, &["Map "])[0].1.center();
+        for step in 0..16 {
+            // (Each turn of it by another share of a row.)
+            let turn = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -41.0 - 7.0 * step as f32), phase: egui::TouchPhase::Move, modifiers: Default::default() };
+            frame(&ctx, &mut app, size, vec![egui::Event::PointerMoved(middle), turn]);
+            for _ in 0..40 { frame(&ctx, &mut app, size, vec![egui::Event::PointerGone]); }
+            let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
+            let seen = in_sight(&texts, &["Map "]);
+            let (name, at) = seen.iter().max_by(|a, b| a.1.top().total_cmp(&b.1.top())).unwrap().clone();
+            app.supcom.choose_every(|_| false);
+            let press = |pressed: bool| egui::Event::PointerButton { pos: at.center(), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for events in [vec![egui::Event::PointerMoved(at.center())], Vec::new(), Vec::new(), Vec::new(), vec![press(true)], vec![press(false)], Vec::new(), Vec::new()] {
+                let (_, texts) = frame(&ctx, &mut app, size, events);
+                assert_eq!(in_sight(&texts, &["Map "]), seen, "step {step}: {name} pointed at");
+            }
+            let folder = format!("C:/Game/maps/SCMP_{}", name.trim_start_matches("Map "));
+            assert!(app.supcom.is_chosen(std::path::Path::new(&folder)), "step {step}: {name} ticked");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A card its area cuts at the foot, a point of its margin or half of it, is the same with the
+    /// pointer on it as without: there, or left out.
+    #[test]
+    fn pointing_at_a_card_does_not_take_it_away() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        const TALL: f32 = PORTRAIT + 8.0;
+        for cut in 0..40 {
+            let height = 4.0 * (TALL + 6.0) - 6.0 - cut as f32;
+            let names = |at: Option<Pos2>| {
+                let mut seen = Vec::new();
+                // (The pointer there for some frames: it came and went by turns.)
+                for _ in 0..4 {
+                    let events = vec![at.map_or(egui::Event::PointerGone, egui::Event::PointerMoved)];
+                    let output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 500.0))), events, ..Default::default() }, |ui| {
+                        let area = ScrollArea::vertical().id_salt(("cards", cut)).max_height(height).auto_shrink([false, false]);
+                        ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            for name in ["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6"] {
+                                let lines = [("What it makes", TEXT), ("What it takes", STEEL)];
+                                let pick = Pick { id: egui::Id::new(name), width: 340.0, height: TALL, picture: None, crop: true, glyph: Some(widgets::Glyph::Speaker), picture_side: PORTRAIT, title: name, title_size: 15.0, lines: &lines, wrap: true, mark: None, spoken: name, held: None, hover: None };
+                                pick_card(ui, &pick, &mut false);
+                            }
+                        });
+                    });
+                    seen.push(in_sight(&texts_in(&output), &["Part "]));
+                    output.drop_without_applying_deltas();
+                }
+                seen
+            };
+            let without = names(None).pop().unwrap();
+            let (lowest, at) = without.last().unwrap();
+            for seen in names(Some(at.center())) { assert_eq!(seen, without, "cut by {cut}, the pointer on {lowest}"); }
+        }
+    }
+
+    /// What the keys come to is in sight, all of its card, and stays where it is as it is ticked, with all
+    /// round it: a map past the list's foot, in a window with room for one row of them too or for none
+    /// until the tab has gone on, and a faction in a window too short for the four.
+    #[test]
+    fn a_card_with_the_keys_is_in_sight_and_stays_there_ticked() {
+        let key = |key: egui::Key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        // (The card of a box with the keys, by its name beside it; a map's picture, by its name under it.)
+        let on = |ctx: &egui::Context, texts: &[(String, Rect, Rect)], names: &[&str], maps: bool| {
+            let boxed = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).filter(|boxed| boxed.rect.width() < 40.0)?.rect;
+            texts.iter().filter(|(text, _, _)| names.iter().any(|name| text.starts_with(name)))
+                .filter(|(_, rect, _)| if maps { rect.top() > boxed.bottom() && (rect.left() - boxed.left()).abs() < 2.0 } else { rect.left() > boxed.right() && (rect.center().y - boxed.center().y).abs() < 24.0 })
+                .min_by(|a, b| if maps { a.1.top().total_cmp(&b.1.top()) } else { a.1.left().total_cmp(&b.1.left()) }).map(|(text, _, _)| text.clone())
+        };
+        for (tab, names, size, steps) in [
+            (Tab::Maps, &["Map ", "A Very"][..], egui::vec2(1120.0, 720.0), 14),
+            (Tab::Maps, &["Map ", "A Very"][..], egui::vec2(900.0, 560.0), 14),
+            (Tab::Maps, &["Map ", "A Very"][..], egui::vec2(900.0, 500.0), 14),
+            (Tab::Maps, &["Map ", "A Very"][..], egui::vec2(723.0, 461.0), 14),
+            (Tab::Factions, &["UEF", "Cybran", "Aeon", "Seraphim"][..], egui::vec2(820.0, 430.0), 12),
+            (Tab::Factions, &["UEF", "Cybran", "Aeon", "Seraphim"][..], egui::vec2(620.0, 500.0), 12),
+        ] {
+            let (root, ctx, mut app) = launcher("card_keys");
+            app.supcom.open = true;
+            app.supcom.tab = tab;
+            let (sixty, previews) = found(60);
+            app.supcom.pretend_found(sixty, previews);
+            app.supcom.factions.pretend_found(factions_found([State::New; 4]), Default::default());
+            for _ in 0..6 { frame(&ctx, &mut app, size, Vec::new()); }
+            let mut came = Vec::new();
+            for step in 0..60 {
+                if came.len() >= steps { break; }
+                let way = if tab == Tab::Maps && !came.is_empty() { egui::Key::ArrowDown } else { egui::Key::Tab };
+                frame(&ctx, &mut app, size, vec![key(way)]);
+                for _ in 0..16 { frame(&ctx, &mut app, size, Vec::new()); }
+                let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
+                let Some(name) = on(&ctx, &texts, names, tab == Tab::Maps) else { continue };
+                let seen = in_sight(&texts, names);
+                assert!(seen.iter().any(|(of, _)| *of == name), "{} at {size:?}, step {step}: {name} is in sight", tab.label());
+                came.push(name.clone());
+                for events in [vec![key(egui::Key::Space)], Vec::new(), Vec::new(), Vec::new(), Vec::new()] {
+                    let (_, texts) = frame(&ctx, &mut app, size, events);
+                    assert_eq!(in_sight(&texts, names), seen, "{} at {size:?}, step {step}: {name} ticked", tab.label());
+                }
+            }
+            assert!(came.len() >= 4, "{}: {came:?}", tab.label());
+            drop(app);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// Gone on down the list, it stands at the same maps as its room changes a little, and its rows' height
+    /// with it (a line more or less over it or under it, a window a little taller): they moved on by a
+    /// point or two each, and those in sight were others.
+    #[test]
+    fn the_list_stands_at_its_maps_with_a_little_more_room_or_less() {
+        let (root, ctx, mut app) = launcher("list_room");
+        app.supcom.open = true;
+        let (many, previews) = found(120);
+        app.supcom.pretend_found(many, previews);
+        let shown = |app: &mut LauncherApp, height: f32, events: Vec<egui::Event>| {
+            frame(&ctx, app, egui::vec2(1120.0, height), events);
+            for _ in 0..40 { frame(&ctx, app, egui::vec2(1120.0, height), Vec::new()); }
+            let (_, texts) = frame(&ctx, app, egui::vec2(1120.0, height), Vec::new());
+            in_sight(&texts, &["Map "])
+        };
+        let list = shown(&mut app, 760.0, Vec::new());
+        let over = list[list.len() / 2].1.center();
+        let down = shown(&mut app, 760.0, vec![egui::Event::PointerMoved(over), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -1200.0), phase: egui::TouchPhase::Move, modifiers: Default::default() }]);
+        let first = &down.iter().min_by(|a, b| (a.1.top(), a.1.left()).partial_cmp(&(b.1.top(), b.1.left())).unwrap()).unwrap().0;
+        assert!(first.as_str() > "Map 030", "gone on: {first}");
+        let mut heights = std::collections::BTreeSet::new();
+        for height in (0..14).map(|n| 760.0 - 3.0 * n as f32).chain([770.0, 760.0]) {
+            let now = shown(&mut app, height, Vec::new());
+            let top = now.iter().min_by(|a, b| (a.1.top(), a.1.left()).partial_cmp(&(b.1.top(), b.1.left())).unwrap()).unwrap();
+            assert_eq!(&top.0, first, "in a window {height} high");
+            let next = now.iter().map(|(_, rect)| rect.top()).filter(|at| *at > top.1.top() + 20.0).fold(f32::INFINITY, f32::min);
+            heights.insert(((next - top.1.top()) * 10.0).round() as i32);
+        }
+        assert!(heights.len() > 3, "its rows' height changed: {heights:?}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// With some of the maps in the pack, those it lacks (and those an older converter made) are
+    /// chosen at one press, none made again that need not be; with none in it, or every one, there is
+    /// nothing to tell apart.
+    #[test]
+    fn the_maps_not_imported_are_chosen_at_one_press() {
+        let (root, ctx, mut app) = launcher("not_imported");
+        app.supcom.open = true;
+        let size = egui::vec2(820.0, 900.0);
+        let show = |app: &mut LauncherApp, state: &dyn Fn(usize) -> State| {
+            let (mut six, previews) = found(6);
+            for (at, map) in six.maps.iter_mut().enumerate() { map.state = state(at); }
+            app.supcom.pretend_found(six, previews);
+            for _ in 0..3 { frame(&ctx, app, size, Vec::new()); }
+            let (_, texts) = frame(&ctx, app, size, Vec::new());
+            assert!(texts.iter().any(|(text, _, _)| text == "SELECT ALL"), "{:?}", texts_of(&texts));
+            texts.iter().find(|(text, _, _)| text == "SELECT NOT IMPORTED").map(|(_, rect, _)| rect.center())
+        };
+        assert_eq!(show(&mut app, &|_| State::New), None);
+        assert_eq!(show(&mut app, &|_| State::Imported), None);
+        let at = show(&mut app, &|at| [State::Imported, State::New, State::Outdated][at % 3]).expect("its button");
+        app.supcom.choose_every(|_| false);
+        for pressed in [true, false] {
+            frame(&ctx, &mut app, size, vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
+        }
+        let chosen: Vec<usize> = (0..6).filter(|at| app.supcom.is_chosen(std::path::Path::new(&format!("C:/Game/maps/SCMP_{at:03}")))).collect();
+        assert_eq!(chosen, [1, 2, 4, 5]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The search leaves the maps it finds, the one it means first; Enter ticks that one, and its words are then
+    /// all selected: the next name takes their place. SELECT ALL and SELECT NONE keep to what is listed.
+    #[test]
+    fn a_name_and_enter_tick_a_map_and_the_next_name_takes_its_place() {
+        let (root, ctx, mut app) = launcher("search");
+        app.supcom.open = true;
+        let (mut maps, previews) = found(40);
+        for (at, name) in [(4, "Open Palms"), (9, "Seton's Clutch"), (17, "The Clutches"), (30, "Clutch")] { maps.maps[at].scenario.name = name.into(); }
+        app.supcom.pretend_found(maps, previews);
+        let size = egui::vec2(1120.0, 720.0);
+        for _ in 0..4 { frame(&ctx, &mut app, size, Vec::new()); }
+        let key = |key: egui::Key, modifiers: egui::Modifiers, pressed: bool| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+        // (Ctrl+F comes to the search, as on the pages.)
+        frame(&ctx, &mut app, size, vec![key(egui::Key::F, egui::Modifiers::COMMAND, true), key(egui::Key::F, egui::Modifiers::COMMAND, false)]);
+        let typed = |app: &mut LauncherApp, words: &str| {
+            frame(&ctx, app, size, vec![egui::Event::Text(words.into())]);
+            for _ in 0..2 { frame(&ctx, app, size, Vec::new()); }
+            let texts = frame(&ctx, app, size, Vec::new()).1;
+            let listed: Vec<String> = app.supcom.listed().into_iter().map(|at| app.supcom.found().unwrap().maps[at].scenario.name.clone()).collect();
+            assert!(listed.iter().all(|name| texts.iter().any(|(text, _, _)| text == name)), "{listed:?}: {:?}", texts_of(&texts));
+            listed
+        };
+        assert_eq!(typed(&mut app, "clutch"), ["Clutch", "Seton's Clutch", "The Clutches"]);
+        for pressed in [true, false] { frame(&ctx, &mut app, size, vec![key(egui::Key::Enter, egui::Modifiers::NONE, pressed)]); }
+        for _ in 0..2 { frame(&ctx, &mut app, size, Vec::new()); }
+        let chosen = |app: &LauncherApp| (0..40).filter(|at| app.supcom.is_chosen(std::path::Path::new(&format!("C:/Game/maps/SCMP_{at:03}")))).collect::<Vec<usize>>();
+        assert_eq!(chosen(&app), [30], "the very name, before those it is only in");
+        assert_eq!(typed(&mut app, "palms"), ["Open Palms"], "typed in place of the words before");
+        for pressed in [true, false] { frame(&ctx, &mut app, size, vec![key(egui::Key::Enter, egui::Modifiers::NONE, pressed)]); }
+        assert_eq!(chosen(&app), [4, 30]);
+        // Of what is listed alone.
+        let listed = app.supcom.listed();
+        app.supcom.choose_shown(&listed, |_| false);
+        assert_eq!(chosen(&app), [30], "the maps not listed as they were");
+        // Nothing found: said, and Enter ticks nothing.
+        for _ in 0..2 { frame(&ctx, &mut app, size, Vec::new()); }
+        assert!(typed(&mut app, "krogoth").is_empty());
+        let texts = frame(&ctx, &mut app, size, vec![key(egui::Key::Enter, egui::Modifiers::NONE, true)]).1;
+        assert!(texts.iter().any(|(text, _, _)| text == "No map matches. Try another word, or clear the search."), "{:?}", texts_of(&texts));
+        assert_eq!(chosen(&app), [30]);
+        // Escape clears it, and only then closes the dialog.
+        frame(&ctx, &mut app, size, vec![key(egui::Key::Enter, egui::Modifiers::NONE, false), key(egui::Key::Escape, egui::Modifiers::NONE, true), key(egui::Key::Escape, egui::Modifiers::NONE, false)]);
+        assert!(app.supcom.open && app.supcom.query.is_empty() && app.supcom.listed().len() == 40);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// However little height, or large the lettering, the maps are what the tab shows: a row of them at least is
+    /// in sight, whole, before anything is scrolled, in English and in German's longer words.
+    #[test]
+    fn the_maps_are_in_sight_with_little_height_and_large_lettering() {
+        let (root, ctx, mut app) = launcher("list_seen");
+        app.supcom.open = true;
+        let (many, previews) = found(54);
+        app.supcom.pretend_found(many, previews);
+        // (940 x 600 and 1120 x 720, at INTERFACE SCALE 1, 1.5 and 2.)
+        for (size, rows) in [(vec2(940.0, 600.0), 2), (vec2(627.0, 400.0), 1), (vec2(1120.0, 720.0), 3), (vec2(747.0, 480.0), 1), (vec2(560.0, 360.0), 1)] {
+            for _ in 0..6 { frame(&ctx, &mut app, size, Vec::new()); }
+            let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
+            let dialog = dialog_rect(&ctx);
+            let seen: Vec<_> = texts.iter().filter(|(text, rect, clip)| text.starts_with("Map ") && clip.contains_rect(*rect) && dialog.contains_rect(*rect)).collect();
+            let tops: std::collections::BTreeSet<i32> = seen.iter().map(|(_, rect, _)| rect.top().round() as i32).collect();
+            assert!(tops.len() >= rows, "{size:?}: {} rows of maps in sight: {:?}", tops.len(), texts_of(&texts));
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The pack turned off on the Mods page: the dialog says so, and why IMPORT cannot be pressed as
+    /// well (it was only in the greyed button's tip, which the keys and a pad cannot come to).
+    #[test]
+    fn with_the_pack_off_the_dialog_still_says_why_import_waits() {
+        let (root, ctx, mut app) = launcher("off");
+        let pack = root.join("mods").join(supcom::PACK_ID);
+        std::fs::create_dir_all(pack.join("maps")).unwrap();
+        std::fs::write(pack.join("mod.toml"), format!("id = \"{}\"\nname = \"Supreme Commander maps\"\n", supcom::PACK_ID)).unwrap();
+        app.refresh_mods();
+        app.supcom.open = true;
+        let (three, previews) = found(3);
+        app.supcom.pretend_found(three, previews);
+        let size = egui::vec2(900.0, 900.0);
+        for _ in 0..3 { frame(&ctx, &mut app, size, Vec::new()); }
+        let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
+        for words in ["TURN ON", "Imported, but turned off on the Mods page.", "Find your Total Annihilation install on the Play page first."] {
+            assert!(texts.iter().any(|(text, _, _)| text == words), "{words}: {:?}", texts_of(&texts));
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1630,13 +2154,16 @@ mod tests {
 
     /// During an import: its phase in words (reading, making, stopping once asked, installing),
     /// STOP greyed once pressed and while installing (said why in words), a CLOSE that says the
-    /// import goes on, and the choices held, said so; the other tab says it is under way.
+    /// import goes on, and in the list's place the map in hand, which of how many it is, and all of them; the
+    /// other tab says it is under way.
     #[test]
     fn an_import_under_way_says_what_it_does_and_that_it_goes_on_closed() {
         let (root, ctx, mut app) = launcher("during");
         app.supcom.open = true;
         let (found, previews) = found(12);
         app.supcom.pretend_found(found, previews);
+        app.supcom.poll(&ctx);
+        app.supcom.choose_every(|_| true);
         app.supcom.pretend_importing(&["scmp_001"]);
         {
             let mut p = app.supcom.progress.lock().unwrap();
@@ -1649,9 +2176,12 @@ mod tests {
         };
         let has = |texts: &[(String, Rect, Rect)], words: &str| texts.iter().any(|(text, _, _)| text == words);
         let texts = painted(&mut app);
-        for words in ["Making Seton's Clutch (3 of 12)…", "STOP AFTER THIS MAP", "CLOSE", "Held until the import ends", "The import goes on with this closed: the launcher's footer shows how far it has got."] {
+        for words in ["Making Seton's Clutch (3 of 12)…", "STOP AFTER THIS MAP", "CLOSE", "Map 002", "3 of 12", "TIME LEFT", "The import goes on with this closed: the launcher's footer shows how far it has got."] {
             assert!(has(&texts, words), "{words}: {:?}", texts_of(&texts));
         }
+        assert!(!has(&texts, "SELECT ALL") && !has(&texts, "Map 003"), "nothing to choose meanwhile: {:?}", texts_of(&texts));
+        let (_, textures) = app.supcom.pictures_held();
+        assert_eq!(textures, 12, "a picture of each map of the import");
         app.supcom.stop();
         // (Stopped as asked: the pretend import ends at once; a real one makes the map in hand.)
         assert!(app.supcom.stopping());

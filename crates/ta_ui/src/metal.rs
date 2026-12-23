@@ -503,6 +503,25 @@ pub fn bezel(rect: Rect, width: f32, rivets: bool) -> Shape {
     Shape::Vec(shapes)
 }
 
+/// The pin that holds a marker over its place on a map standing in relief: stuck in the ground at `foot`,
+/// its `head` under the marker, in the marker's `colour`; its shade on the ground, away from the lamp, and
+/// the hole it stands in. `level`: how much of what stands upright shows (nothing from straight above, all
+/// of it from the level); `risen`: how far the ground has come up under it (each 0..1). Drawn before the
+/// marker.
+pub fn pin(painter: &egui::Painter, foot: Pos2, head: Pos2, level: f32, risen: f32, colour: Color32) {
+    if risen <= 0.05 {
+        return;
+    }
+    let flat = (1.0 - level * level).max(0.0).sqrt();
+    let mark = |r: f32, fill: Color32| Shape::Ellipse(egui::epaint::EllipseShape { center: foot, radius: vec2(r, (r * flat).max(1.0)), fill, stroke: Stroke::NONE, angle: 0.0 });
+    let shade = |alpha: f32| Color32::from_black_alpha((alpha * risen) as u8);
+    painter.line_segment([foot, foot + vec2(9.0, 5.0 * flat)], Stroke::new(3.0, shade(70.0)));
+    painter.add(mark(5.0, shade(120.0)));
+    painter.line_segment([foot, head], Stroke::new(4.0, shade(190.0)));
+    painter.line_segment([foot, head], Stroke::new(1.8, colour.lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(risen)));
+    painter.add(mark(2.4, colour.lerp_to_gamma(Color32::WHITE, 0.55).gamma_multiply(risen)));
+}
+
 /// A bolt head: a steel disc with a shine, a slot and a shadow.
 pub fn bolt(center: Pos2, radius: f32) -> Shape {
     let slot = vec2(radius * 0.62, -radius * 0.24);
@@ -708,6 +727,12 @@ pub fn embossed(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color3
 /// [`embossed`] text as a label (a heading's, a card's title: a screen reader reads its words).
 pub fn embossed_label(ui: &mut Ui, text: RichText, color: Color32) -> Response {
     let galley = crate::widgets::galley(ui, text);
+    embossed_galley(ui, galley, color)
+}
+
+/// [`embossed_label`], its words laid out already (cut short, or on more lines than one: read whole
+/// all the same).
+pub fn embossed_galley(ui: &mut Ui, galley: Arc<Galley>, color: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(2.0, 2.0), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text()));
     embossed(ui.painter(), rect.min + vec2(1.0, 0.0), galley, color);
@@ -736,6 +761,11 @@ pub fn outlined(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color3
 /// bright horizon across the middle of the capitals, dark just below it, lighter at the foot;
 /// outlined and shadowed.
 pub fn chrome(painter: &Painter, pos: Pos2, galley: Arc<Galley>) {
+    chrome_tilted(painter, pos, galley, 0.0);
+}
+
+/// [`chrome`], turned a little up or down (-1 to 1): the horizon it mirrors goes up or down it.
+pub fn chrome_tilted(painter: &Painter, pos: Pos2, galley: Arc<Galley>, tilt: f32) {
     let rect = Rect::from_min_size(pos, galley.size());
     painter.galley_with_override_text_color(pos + vec2(2.0, 3.5), galley.clone(), Color32::from_black_alpha(170));
     for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)] {
@@ -753,14 +783,17 @@ pub fn chrome(painter: &Painter, pos: Pos2, galley: Arc<Galley>) {
         };
         v as u8
     };
+    // (Turned, the sky and the ground are drawn out and drawn together, the horizon between them.)
+    let horizon = 0.45 + 0.17 * tilt.clamp(-1.0, 1.0);
+    let seen = |t: f32| if t < 0.45 { t / 0.45 * horizon } else if t < 0.5 { horizon + t - 0.45 } else { horizon + 0.05 + (t - 0.5) / 0.5 * (0.95 - horizon) };
     let (top, base) = cap_band(&galley);
     let c = base - top;
     const STEPS: usize = 24;
     for k in 0..STEPS {
         let (t0, t1) = (k as f32 / STEPS as f32, (k + 1) as f32 / STEPS as f32);
         // (The first and last bands reach past the capitals, for the letters that do.)
-        let y0 = if k == 0 { rect.min.y - 4.0 } else { pos.y + top + t0 * c };
-        let y1 = if k + 1 == STEPS { rect.max.y + 4.0 } else { pos.y + top + t1 * c };
+        let y0 = if k == 0 { rect.min.y - 4.0 } else { pos.y + top + seen(t0) * c };
+        let y1 = if k + 1 == STEPS { rect.max.y + 4.0 } else { pos.y + top + seen(t1) * c };
         let v = shade((t0 + t1) / 2.0);
         let band = painter.with_clip_rect(Rect::from_min_max(pos2(rect.min.x - 4.0, y0), pos2(rect.max.x + 4.0, y1)));
         band.galley_with_override_text_color(pos, galley.clone(), Color32::from_rgb(v, v, v.saturating_sub(4)));

@@ -630,7 +630,7 @@ words: no space before it (制作需{time}).
 | English | 简体中文 |
 |---|---|
 | the wizard's steps THE GAME / WHAT TO MAKE / IMPORTING / DONE | 游戏 / 制作内容 / 导入 / 完成 |
-| UPDATE ALL / IMPORT IN ONE GO… / NOT NOW (the offer put away for good) | 全部更新 / 一次性导入… / 暂不导入 |
+| UPDATE ALL / IMPORT IN ONE GO… / NOT NOW (the offer put away for good) | 全部更新 / 一次性导入… / 暂不 (over mods found in the game's folder too, where nothing is imported) |
 | CHOOSE IN DETAIL… (the dialog's tabs instead) / PLAY A SKIRMISH | 逐项选择… / 开始遭遇战 |
 | the maps / the factions / the music / the menus' look (in {parts}) | 地图 / 阵营 / 音乐 / 菜单外观 |
 | the dialog's tabs / the MAPS tab | 对话框的各个标签页 / “地图”标签页 |
@@ -738,7 +738,7 @@ a player would type, space-separated, not the English list word for word (the En
 | SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN / starts the game once | 安全画质 / 尝试 Direct3D 12 / 尝试 Vulkan / 仅启动游戏一次 |
 | NEXT MISSION / ALL SAVES AND REPLAYS | 下一个任务 / 全部存档和回放 |
 | THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | 加载顺序有问题 / 模组需要处理 / 前往修复 / 检查加载顺序 |
-| OPPONENTS / SURPRISE ME (QUICK BATTLE ▾) | 对手 / 随机来一局 |
+| OPPONENTS / SURPRISE ME (QUICK BATTLE ▾, and a skin drawn by lot) | 对手 / 随机来一个 |
 | OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | 针对本机优化 / 将应用的更改 / 已应用的更改 / 基准测试报告 |
 | ELSEWHERE IN THE LAUNCHER / PAGE, SKIN (a search result's kind) | 启动器中的其他位置 / 页面、皮肤 |
 | OVERHAUL (a mod's kind, beside NEW RACE 新种族, TOTAL CONVERSION 全面改造) | 大修 (the modders' word for an overhaul mod) |
@@ -860,3 +860,16 @@ Reborn AI and the mods that come with TA Reborn (2026-12: `setup.rs`, `game.rs`,
 | seat another computer player (the host) | 换用其他电脑玩家 |
 | NO {name} / OTHER VERSION OF {name} (under a guest's name) | 没有 {name} / {name} 版本不同 (as 没有地图 / 地图版本不同) |
 | Your copy (of a mod) | 你的副本 |
+
+## The launcher's libraries, tray, finder and dice (2026-12: `library/head.rs`, `pages/mod_order.rs`, `pages/tray.rs`, `pages/finder.rs`, `pages/skins.rs`, `settings.rs`)
+
+| English | 简体中文 |
+|---|---|
+| FILTERS / ALL SETS / wins over, gives way to {name} (the load order) | 筛选 / 全部组合 / 优先于、让位于 {name} |
+| on in place of {others} (a mod turned on, those it replaces off) | 已启用，{others} 已随之停用 |
+| out of reach, cannot be reached (mods of an extra folder that is not there) / not offered again | 无法访问 / 不会再次提示 |
+| UNDER WAY / ALL IN / it goes in when the game closes (the tray) | 进行中 / 全部完成 / 游戏关闭后安装 |
+| what to do (the finder's commands) | 想做的事 (not 操作, which is CONTROLS) |
+| SURPRISE, drawn by lot / ANOTHER / Put it away (a livery by the die; a number follows its name) | 随机抽取 / 再抽一次 / 不保留 |
+| back to how it came (settings) / the game as it came (no mods) | 恢复为初始状态 / 原版游戏 |
+| THE RUN (a benchmark's) / SHOW IT OFF / NEW HERE? | 本次测试 / 晒成绩 / 初来乍到？ |

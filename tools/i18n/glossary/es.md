@@ -657,7 +657,7 @@ la pasa por alto), como «La entrada {key} de mod.toml». `{found}` y `{expected
 | need each other in a circle / nest more than 64 deep | se necesitan unos a otros en círculo / se anidan a más de 64 niveles |
 | plates (the HUD's, a theme's picture behind them) / the side's own metal plates | placas / las placas metálicas propias del bando |
 | line spacing / one frame in {stride} (a preview played with fewer frames) / choppier | interlineado / uno de cada {stride} / más entrecortada |
-| TURN OFF {name} (un mod, junto a ENABLE {name}) / STOP PREVIEW (junto a PLAY PREVIEW) | DESACTIVAR {name} / PARAR VISTA PREVIA (como STOP: PARAR) |
+| TURN OFF {name} (un mod, junto a TURN ON {name}) / STOP PREVIEW (junto a PLAY PREVIEW) | DESACTIVAR {name} / PARAR VISTA PREVIA (como STOP: PARAR) |
 
 ## Hoja de servicio dañada, perfiles ilegibles y teclas del lanzador (`app/profile_page.rs`, `app/profiles.rs`, `pages/play.rs`, `app/polish.rs`)
 
@@ -984,3 +984,21 @@ como el mod; el rótulo de su carpeta, igual).
 | the mod a computer player here comes with / the mods these computer players come with | el mod de un jugador IA de esta sala / los mods de estos jugadores IA |
 | NO {name} / OTHER VERSION OF {name} (a mod, under a person in the lobby) | SIN {name} / OTRA VERSIÓN DE {name} (como SIN EL MAPA / OTRA VERSIÓN DEL MAPA) |
 | seat another computer player (the host) | elegir otro jugador IA |
+
+## El lanzador rediseñado y la pantalla de carga (2026-12: `library/head.rs`, `pages/loadouts.rs`, `pages/mod_order.rs`, `pages/score.rs`, `pages/skins.rs`, `skin_surprise.rs`, `pages/start.rs`, `pages/tray.rs`, `loading/battle.rs`, `ta_ui/src/settings.rs`)
+
+En las frases la tecla es Shift («con Ctrl, Alt o Shift»); Mayús es solo el rótulo de la tecla dibujada.
+
+| English | Español |
+|---|---|
+| HIDDEN, under FILTERS | OCULTOS, dentro de FILTROS |
+| {n} out of reach (mods de la carpeta adicional) / CANNOT BE REACHED (la carpeta) / {n} not installed | {n} sin acceso / INACCESIBLE / {n} sin instalar |
+| wins over {name} / gives way to {name} (orden de carga) | gana a {name} / cede ante {name} |
+| UNDER WAY / ALL IN / Up next / it goes in (descargas e instalaciones) | EN CURSO / TODO LISTO / A continuación / se instala |
+| Made (un mapa o una parte de la importación: una sola clave) / Not made / Being made | Hecho (invariable) / Sin crear / En curso |
+| card (una puntuación como imagen) / SHOW IT OFF / BEST YET / {n} to go | ficha (no tarjeta: la gráfica) / PRESUME DE ELLO / RÉCORD / Faltan: {n} |
+| drawn by lot / SURPRISE / ANOTHER / Put it away (un aspecto) | al azar / SORPRESA / OTRO / Descartarlo |
+| los aspectos sorpresa, por sus colores: Paddock / Gunmetal / Bracken / Dazzle | Verde inglés / Plomo / Hojarasca / Disruptivo |
+| WELCOME, {name} / WELCOME BACK, {name} / WELCOME, COMMANDER | A TUS ÓRDENES, {name} / DE VUELTA AL MANDO, {name} (sin género) / BIENVENIDO, COMANDANTE (como el tutorial) |
+| how it came (un ajuste) / CHANGED / {count} changed | como venía de serie / CAMBIADOS / Cambiados: {count} |
+| what to do (la búsqueda) / DEPLOYING (el botón JUGAR) / A LONGER START | una acción / DESPLEGANDO / UN INICIO MÁS LARGO |

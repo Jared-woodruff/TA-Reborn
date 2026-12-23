@@ -24,7 +24,7 @@ use crate::i18n::t;
 use crate::metal::{self, Slab};
 use crate::sound::{self, UiSound};
 use crate::theme::*;
-use crate::widgets::{Glyph, focus_ring, galley, icon_button, reveal_focus};
+use crate::widgets::{Glyph, focus_ring, galley, icon_button, reveal_focus, wrapped_galley};
 
 // ---- Panels --------------------------------------------------------------------------------
 
@@ -121,18 +121,22 @@ pub struct Panel<'a> {
     exit: Exit,
     accent: Color32,
     max_height: Option<f32>,
+    low: bool,
 }
 
 pub struct PanelResponse<R> {
     pub inner: R,
     /// The back or close button was clicked.
     pub exit: bool,
+    /// It was a click beside it that left it (a [`modal`]), which may have been meant for nothing: a
+    /// dialog with work in it that is not kept yet may stay.
+    pub beside: bool,
     pub rect: Rect,
 }
 
 impl<'a> Panel<'a> {
     pub fn new(title: &'a str) -> Self {
-        Panel { title, subtitle: None, width: 480.0, exit: Exit::None, accent: AMBER, max_height: None }
+        Panel { title, subtitle: None, width: 480.0, exit: Exit::None, accent: AMBER, max_height: None, low: false }
     }
 
     /// A line under the title (letter-spaced caps look best).
@@ -166,9 +170,16 @@ impl<'a> Panel<'a> {
         self
     }
 
+    /// Where there is little height (a small window, a large interface) and the body has need of it: a
+    /// smaller title close to the top, the header's pipe close under it, less room round the footer.
+    pub fn low(mut self, low: bool) -> Self {
+        self.low = low;
+        self
+    }
+
     pub fn show<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> PanelResponse<R> {
         let response = self.show_with_footer(ui, 0.0, add_contents, |_| ());
-        PanelResponse { inner: response.inner.0, exit: response.exit, rect: response.rect }
+        PanelResponse { inner: response.inner.0, exit: response.exit, beside: response.beside, rect: response.rect }
     }
 
     /// [`Panel::show`] with a footer under the body (a dialog's buttons), `footer_height` tall:
@@ -186,7 +197,8 @@ impl<'a> Panel<'a> {
         let mut exit = false;
         // Inside the pipes, a gap as wide as the cards' (the title a little closer to the top).
         let side = (metal::pipe_inset(PANEL_PIPE) + space::L).round() as i8;
-        let margin = Margin { left: side, right: side, top: side - 4, bottom: side };
+        let low = self.low;
+        let margin = Margin { left: side, right: side, top: side - if low { 11 } else { 4 }, bottom: side - if low { 7 } else { 0 } };
         let inner = Frame::new().inner_margin(margin).show(ui, |ui| {
             crate::theme::roomy(ui.style_mut());
             // (As wide as the body came out the pass before, where its words needed more room than
@@ -211,16 +223,21 @@ impl<'a> Panel<'a> {
                     ui.vertical(|ui| {
                         ui.set_max_width(room.max(40.0));
                         if !self.title.is_empty() {
-                            const SIZE: f32 = 31.0;
+                            let most: f32 = if low { 21.0 } else { 31.0 };
                             let rich = |size: f32| RichText::new(t(self.title)).font(display(size)).extra_letter_spacing(crate::i18n::tracking(1.8));
-                            let full = galley(ui, rich(SIZE)).size();
-                            let size = if full.x + 2.0 > room { (SIZE * room / (full.x + 2.0) - 0.25).max(SIZE * 0.6) } else { SIZE };
-                            let slack = (full.y - galley(ui, rich(size)).size().y) / 2.0;
+                            let full = galley(ui, rich(most)).size();
+                            let size = if full.x + 2.0 > room { (most * room / (full.x + 2.0) - 0.25).max(most * 0.6) } else { most };
+                            // (One longer still, a skin's name of eighty letters in a question: on as many
+                            // lines as it takes. It went under the way out, its end with the question mark.)
+                            let one = galley(ui, rich(size));
+                            let words = if size > most * 0.6 || one.size().x + 2.0 <= room { one } else { wrapped_galley(ui, rich(size), room - 2.0) };
+                            let line = words.rows.first().map_or(words.size().y, |row| row.height());
+                            let slack = (full.y - line) / 2.0;
                             ui.add_space(slack);
-                            let title = metal::embossed_label(ui, rich(size), TEXT_BRIGHT);
+                            let title = metal::embossed_galley(ui, words, TEXT_BRIGHT);
                             ui.add_space(slack);
-                            // (The middle of its capitals: the label's foot holds their shadow.)
-                            title_mid = Some(title.rect.min.y + (title.rect.height() - 2.0) / 2.0);
+                            // (The middle of its capitals, its first line's: under them is their shadow.)
+                            title_mid = Some(title.rect.min.y + line / 2.0);
                         }
                         if let Some(subtitle) = self.subtitle {
                             ui.add(egui::Label::new(RichText::new(t(subtitle)).font(strong(12.0)).color(STEEL).extra_letter_spacing(crate::i18n::tracking(1.4))).wrap());
@@ -246,14 +263,15 @@ impl<'a> Panel<'a> {
                     });
                 });
                 // The header rule: a pipe capped at both ends by joints in the accent.
-                ui.add_space(space::S);
+                ui.add_space(if low { 0.0 } else { space::S });
                 let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
                 ui.painter().add(metal::pipe_rule(rule.x_range(), rule.center().y, 4.0, Some(self.accent)));
-                ui.add_space(space::M);
+                ui.add_space(if low { 2.0 } else { space::M });
             }
+            let apart = if low { space::XS } else { space::M };
             // (The footer's room under the body, and the gap above it: the space after the body
             // and a little more.)
-            let footer = if footer_height > 0.0 { footer_height + ui.spacing().item_spacing.y + space::M } else { 0.0 };
+            let footer = if footer_height > 0.0 { footer_height + ui.spacing().item_spacing.y + apart } else { 0.0 };
             // Down to the plate's foot, less its margin and the footer's room. (An area offers only
             // the room it took last frame: the height is asked for outright.)
             let room = self.max_height.map(|height| (ui.min_rect().min.y - margin.top as f32 + height - margin.bottom as f32 - ui.cursor().min.y - footer).max(48.0));
@@ -276,7 +294,7 @@ impl<'a> Panel<'a> {
             }
             let body = body.inner;
             if footer > 0.0 {
-                ui.add_space(space::M);
+                ui.add_space(apart);
             }
             (body, add_footer(ui))
         });
@@ -286,7 +304,7 @@ impl<'a> Panel<'a> {
         // keyboard's focus: a gamepad's B went back only at its second press once the d-pad had moved.)
         let typing = ui.ctx().text_edit_focused();
         ui.ctx().data_mut(|d| d.insert_temp(typing_id(), typing));
-        PanelResponse { inner: inner.inner, exit, rect }
+        PanelResponse { inner: inner.inner, exit, beside: false, rect }
     }
 }
 
@@ -750,7 +768,8 @@ fn fit_to_screen(ctx: &egui::Context, layer: egui::LayerId, rect: Rect, room: Re
 }
 
 /// A dialog: the screen behind dims and ignores the pointer while it is open. `exit` is also
-/// set by Escape and by a click outside the panel when `dismissable`.
+/// set by Escape and by a click outside the panel when `dismissable` (not in its first moments: the
+/// second click of a double click on what opened it closed it again).
 pub fn modal<R>(ctx: &egui::Context, id: impl Hash + std::fmt::Debug, panel: Panel<'_>, dismissable: bool, add_contents: impl FnOnce(&mut Ui) -> R) -> PanelResponse<R> {
     modal_within(ctx, id, panel, dismissable, ctx.content_rect(), add_contents)
 }
@@ -800,7 +819,8 @@ fn modal_in<R>(ctx: &egui::Context, id: Id, dismissable: bool, room: Rect, show:
     let scale = 0.96 + 0.04 * t;
     let rise = TSTransform::from_translation(centre + vec2(0.0, DIALOG_RISE * (1.0 - t))) * TSTransform::from_scaling(scale) * TSTransform::from_translation(-centre);
     let backdrop = Color32::from_rgba_premultiplied(2, 4, 6, modal_dim(ctx)).gamma_multiply(t);
-    let response = egui::Modal::new(id)
+    let fresh = crate::fresh::just_up(ctx, id);
+    let mut response = egui::Modal::new(id)
         .area(egui::Modal::default_area(id).fade_in(false).anchor(Align2::CENTER_CENTER, room.center() - ctx.content_rect().center() + as_shown(ctx, id)))
         .frame(Frame::NONE)
         // Painted below over the whole screen, which egui's own would not cover once the
@@ -817,8 +837,13 @@ fn modal_in<R>(ctx: &egui::Context, id: Id, dismissable: bool, room: Rect, show:
     fit_to_screen(ctx, response.response.layer_id, response.inner.rect, room);
     settle(ctx, id, response.inner.rect);
     remember(ctx, response.response.layer_id, Leaves::Dialog { centre: room.center() });
+    response.backdrop_response = crate::fresh::answer(response.backdrop_response, fresh);
+    // (Escape held down closes nothing: the press that had a question asked went on to answer it.)
+    ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { key: Key::Escape, repeat: true, .. })));
+    let beside = dismissable && response.backdrop_response.clicked();
     let dismissed = dismissable && response.should_close();
     let mut inner = response.inner;
+    inner.beside = beside && !inner.exit;
     inner.exit |= dismissed;
     inner
 }
@@ -915,7 +940,7 @@ fn back_lettering(ui: &Ui, label: &str) -> std::sync::Arc<egui::Galley> {
 }
 
 /// How wide a [`back_button`] lettered `label` is.
-fn back_button_width(ui: &Ui, label: &str) -> f32 {
+pub fn back_button_width(ui: &Ui, label: &str) -> f32 {
     back_lettering(ui, t(label)).size().x + 44.0
 }
 
@@ -1582,6 +1607,39 @@ mod tests {
         assert!(frame(there - 0.06, vec![egui::Event::PointerMoved(pos), button(true)]).is_pointer_button_down_on());
         let arrived = frame(there + 0.06, vec![button(false)]);
         assert!(arrived.clicked() && arrived.id == coming.id && arrived.rect == coming.rect);
+    }
+
+    /// A title too long for its panel even at its smallest goes on over more lines, all of it inside the
+    /// panel and clear of the way out (a skin's name of eighty letters in the question before it is
+    /// removed went under the ×, its question mark off the panel); a shorter one keeps to one line.
+    #[test]
+    fn a_long_title_goes_on_over_more_lines_inside_its_panel() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        // The title's lines, its letters' rectangle and the panel's.
+        let show = |title: &str| {
+            let mut shown = None;
+            for _ in 0..2 {
+                let mut panel = Rect::NOTHING;
+                let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() }, |ui| {
+                    panel = Panel::new(title).width(420.0).exit(Exit::Close).show(ui, |ui| ui.allocate_space(vec2(100.0, 40.0))).rect;
+                });
+                output.textures_delta.clear();
+                shown = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    Shape::Text(text) if text.galley.text() == title => Some((text.galley.rows.len(), text.galley.rect.translate(text.pos.to_vec2()), panel)),
+                    _ => None,
+                });
+            }
+            shown.expect("the title")
+        };
+        let (lines, _, one) = show("Remove Desert?");
+        assert_eq!(lines, 1);
+        for title in [format!("Remove {}?", "WWWWWWWW ".repeat(9)), format!("Remove {}?", "W".repeat(80))] {
+            let (lines, words, panel) = show(&title);
+            assert!(lines > 1 && words.height() > 30.0, "{lines} lines, {words:?}");
+            assert_eq!(panel.width(), one.width(), "the panel as wide as ever");
+            assert!(words.left() > panel.left() && words.right() <= panel.right() - 26.0 - space::S, "{words:?} in {panel:?}");
+        }
     }
 
     /// A frame of a page with a BACK, a button in it and a list, and over it a dialog with a button of

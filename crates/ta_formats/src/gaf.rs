@@ -239,6 +239,29 @@ pub fn entry_names(data: &[u8]) -> Result<Vec<String>> {
         .collect()
 }
 
+/// The first frame of a GAF's sequence `name` (in any case), None where it has no such sequence or that one
+/// no frames. The rest of the file is not decoded: a file of trees holds hundreds of frames.
+pub fn first_frame(data: &[u8], name: &str) -> Result<Option<GafFrame>> {
+    if u32_at(data, 0)? != GAF_VERSION {
+        return Err(FormatError::invalid("GAF", "bad version"));
+    }
+    let count = u32_at(data, 4)? as usize;
+    table(data, 12, count, 4)?;
+    for i in 0..count {
+        let ptr = u32_at(data, 12 + i * 4)? as usize;
+        if !fixed_str(data, ptr + 8, 32)?.eq_ignore_ascii_case(name) {
+            continue;
+        }
+        if u16_at(data, ptr)? == 0 {
+            return Ok(None);
+        }
+        let mut frame = parse_frame(data, u32_at(data, ptr + 40)? as usize, 0, &mut Budget(WHOLE_BUDGET))?;
+        frame.duration = u32_at(data, ptr + 44)?;
+        return Ok(Some(frame));
+    }
+    Ok(None)
+}
+
 fn parse_entry(data: &[u8], ptr: usize, budget: &mut Budget) -> Result<GafEntry> {
     let frame_count = u16_at(data, ptr)? as usize;
     let name = fixed_str(data, ptr + 8, 32)?;
@@ -454,6 +477,14 @@ mod tests {
         let once = Gaf { entries: vec![GafEntry { name: "garland".into(), frames: vec![wide, small] }] }.write().unwrap();
         assert!(bytes.len() < once.len() + 100, "{} against {}", bytes.len(), once.len());
         assert_eq!(entry_names(&bytes).unwrap(), ["garland", "garlandshad"]);
+        // A sequence's first frame alone, as the whole file's reading has it; none where there is none.
+        for entry in &back.entries {
+            let first = first_frame(&bytes, &entry.name.to_uppercase()).unwrap().unwrap();
+            assert_eq!(first.image, entry.frames[0].image);
+            assert_eq!((first.origin_x, first.origin_y, first.duration), (entry.frames[0].origin_x, entry.frames[0].origin_y, entry.frames[0].duration));
+        }
+        assert!(first_frame(&bytes, "garlands").unwrap().is_none());
+        assert!(first_frame(&bytes[..40], "garland").is_err());
     }
 
     #[test]

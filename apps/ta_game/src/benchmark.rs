@@ -73,8 +73,9 @@ const CAPTION_IN: f32 = 0.4;
 const CAPTION_FOR: f32 = 4.5;
 /// The telemetry's graph: this many seconds of frames.
 const GRAPH_SECONDS: f32 = 6.0;
-/// A scene's picture: this wide (px), as a JPEG of this quality.
-const PICTURE_WIDTH: u32 = 640;
+/// A scene's picture: this wide (px; no wider than it was drawn), as a JPEG of this quality. The launcher shows
+/// it large on its Benchmark page, and on the card a score is shared as.
+const PICTURE_WIDTH: u32 = 1280;
 const PICTURE_QUALITY: u8 = 85;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -366,7 +367,7 @@ impl Benchmark {
         let path = dir.join(&name);
         self.pictures[self.step] = Some(name);
         // (QA's whole.)
-        let width = if qa_shots() { shot.width } else { PICTURE_WIDTH };
+        let width = if qa_shots() { shot.width } else { PICTURE_WIDTH.min(shot.width) };
         std::thread::spawn(move || {
             let Some(image) = image::RgbaImage::from_raw(shot.width, shot.height, shot.rgba) else { return };
             let height = (width as f32 * shot.height as f32 / shot.width.max(1) as f32).round().max(1.0) as u32;

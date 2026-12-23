@@ -3,16 +3,19 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::JoinHandle;
 
 use image::RgbaImage;
 use ta_skins::{Catalog, Entry, Manifest, Pack};
 
-use crate::skin_editor::Editor;
+use crate::skin_editor::{Editor, SharedPack};
 
 #[path = "skin_preview.rs"]
 pub mod preview;
+#[path = "skin_surprise.rs"]
+pub mod surprise;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Filter { #[default] All, Builtin, Custom }
@@ -50,6 +53,34 @@ impl Subjects {
         };
         [arm.to_string(), core.to_string()]
     }
+
+    /// The units a preview is asked for: the usual ones by no name, so that a skin with units of its own shows
+    /// those.
+    pub fn asked(self) -> [String; 2] { if self == Self::default() { Default::default() } else { self.units() } }
+}
+
+/// What is done with a surprise: another drawn, the one there kept among the skins, or taken to the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surprising { Throw, Keep, Change }
+
+/// A livery drawn by lot ([`surprise::Die`]), on the turntables until it is kept, thrown again, or left for a
+/// skin of the library.
+pub struct Draft {
+    /// As it is painted, changed and kept.
+    pub pack: Arc<SharedPack>,
+    /// Another for each throw, so that it goes over the last as a coat of paint.
+    pub serial: u64,
+    /// The skin that was looked at as it was thrown.
+    over: String,
+}
+
+impl Draft {
+    /// It as the library's entries are, for what tells of one.
+    pub fn entry(&self) -> Entry {
+        let manifest = &self.pack.manifest;
+        Entry { id: manifest.id.clone(), name: manifest.name.clone(), author: String::new(), description: String::new(), builtin: false, path: None,
+            livery: manifest.livery.clone(), texture_count: 0, unit_count: 0, version: 0 }
+    }
 }
 
 #[derive(Default)]
@@ -61,13 +92,29 @@ pub struct Browser {
     pub inspecting: String,
     /// On a narrow page the details stand in the library's place.
     pub details_open: bool,
+    /// Its place in the library, for the one that has it once it is removed.
+    pub place: usize,
     /// The card with the keyboard's focus (egui moves it between frames).
     pub focused: Option<String>,
     /// A card to bring into view.
     pub reveal: Option<String>,
+    /// The keys go to what dresses your units in the chosen skin, once: a name and Enter, in the search.
+    pub to_use: bool,
     pub preview: preview::Preview,
     /// The units the details' preview shows.
     pub subjects: Subjects,
+    /// A surprise, shown in the chosen skin's place.
+    pub draft: Option<Draft>,
+    /// What surprises are drawn with: it knows what it fell on lately.
+    die: surprise::Die,
+}
+
+impl Browser {
+    /// Turns to the skin `id`: a surprise there was gives way to it.
+    pub fn look_at(&mut self, id: String) {
+        self.inspecting = id;
+        self.draft = None;
+    }
 }
 
 /// Search metadata only; the virtualized list clones no textures or offscreen rows.
@@ -141,6 +188,7 @@ enum Completed {
 
 struct Job {
     label: &'static str,
+    scanning: bool,
     selecting: bool,
     editing: bool,
     /// A share file imported: its outcome is told with the others of its batch.
@@ -157,12 +205,14 @@ pub struct Feedback {
     pub path: Option<PathBuf>,
     /// The skin just imported or saved (by id): the armies can be dressed in it from here.
     pub skin: Option<String>,
+    /// It is of an army dressed in a skin, which the library's page shows by itself.
+    pub worn: bool,
 }
 
 impl Feedback {
     /// Words alone (an error's, or what was done), nothing to open or use.
     pub fn said(message: String, error: bool) -> Feedback {
-        Feedback { message, error, warning: None, path: None, skin: None }
+        Feedback { message, error, warning: None, path: None, skin: None, worn: false }
     }
 }
 
@@ -207,6 +257,9 @@ pub struct Library {
     pub leaving: bool,
     /// SAVE AS's name field has been given the keys once (it opens with them, and gives them up).
     pub save_as_focused: bool,
+    /// What was asked for while the skin in the editor had changes, and would have lost them: it goes on
+    /// once they are saved, or let go of.
+    pub then: Option<crate::app::Action>,
     selected: Option<(Side, String)>,
     job: Option<Job>,
     /// Share files waiting to be imported (several dropped at once), each in turn: not while a
@@ -216,6 +269,8 @@ pub struct Library {
     /// them together.
     imported: Vec<String>,
     import_errors: Vec<String>,
+    /// What is said of those put in place of a skin that was installed.
+    replaced: Vec<String>,
 }
 
 impl Library {
@@ -231,11 +286,13 @@ impl Library {
             slot_pictures: Default::default(),
             leaving: false,
             save_as_focused: false,
+            then: None,
             selected: None,
             job: None,
             imports: VecDeque::new(),
             imported: Vec::new(),
             import_errors: Vec::new(),
+            replaced: Vec::new(),
         };
         library.start(root, Operation::Scan(selected));
         library
@@ -255,18 +312,48 @@ impl Library {
         self.job.is_some()
     }
 
+    /// Busy with more than a look through the library, which writes nothing and is begun again for the
+    /// next commander. (Share files that wait for it to end are imported then.)
+    pub fn working(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| !job.scanning || !self.imports.is_empty())
+    }
+
     /// The library busy for a test, with a job that ends only as the sender returned is dropped.
     #[cfg(test)]
     pub fn pretend_busy(&mut self) -> Box<dyn std::any::Any> {
         let (send, receive) = mpsc::channel::<Result<Completed, String>>();
-        self.job = Some(Job { label: "test", selecting: false, editing: false, importing: false, receive, worker: std::thread::spawn(|| {}) });
+        self.job = Some(Job { label: "test", scanning: false, selecting: false, editing: false, importing: false, receive, worker: std::thread::spawn(|| {}) });
         Box::new(send)
+    }
+
+    /// The same, with a look through the library.
+    #[cfg(test)]
+    pub fn pretend_scanning(&mut self) -> Box<dyn std::any::Any> {
+        self.shutdown();
+        let look = self.pretend_busy();
+        if let Some(job) = &mut self.job { job.scanning = true; }
+        look
     }
 
     /// Launching before an assignment is validated would silently use the old skin.
     /// Scans, imports and exports do not change assignments and need not delay Play.
     pub fn selection_pending(&self) -> bool {
         self.selected.is_some() || self.job.as_ref().is_some_and(|job| job.selecting)
+    }
+
+    /// A surprise on the turntables, drawn from `seed` as `author`'s: like none of the last ones, and under a name
+    /// none of the skins has.
+    pub fn throw(&mut self, seed: u64, author: String) {
+        let entries = &self.catalog.entries;
+        let drawn = self.browser.die.throw(seed, |name| entries.iter().any(|entry| entry.name == name));
+        let manifest = Manifest { format: ta_skins::FORMAT, id: "surprise".into(), name: drawn.name, author, description: String::new(),
+            livery: Some(drawn.livery), textures: Default::default(), units: Default::default() };
+        self.browser.draft = Some(Draft { pack: Arc::new(SharedPack { manifest, images: Default::default() }), serial: crate::skin_editor::next_serial(), over: self.browser.inspecting.clone() });
+    }
+
+    /// The surprise there is, unless another skin has been turned to since.
+    pub fn drop_left_draft(&mut self) {
+        if self.browser.draft.as_ref().is_some_and(|draft| draft.over != self.browser.inspecting) { self.browser.draft = None; }
     }
 
     /// Operations whose completion belongs to the current editor. A passive
@@ -285,12 +372,13 @@ impl Library {
             return;
         }
         let label = operation.label();
+        let scanning = matches!(&operation, Operation::Scan(_));
         let selecting = matches!(&operation, Operation::Select(_) | Operation::SelectEnemy(_));
         let editing = matches!(&operation, Operation::Open(_) | Operation::Add { .. } | Operation::Update { .. } | Operation::ReadImage { .. });
         let importing = matches!(&operation, Operation::Import(_) | Operation::ImportReplacing(_) | Operation::ImportKeepingBoth(_));
         // (An import of a batch keeps what the batch has told so far.)
         let quiet = matches!(&operation, Operation::Scan(_) | Operation::ReadImage { .. } | Operation::Open(_))
-            || importing && !(self.imported.is_empty() && self.import_errors.is_empty());
+            || importing && !self.batch_words().is_empty();
         // (A save in place takes away the pictures this editor wrote that the skin no longer maps.)
         let stale = match (&operation, &self.editor) {
             (Operation::Update { manifest, .. }, Some(editor)) => editor.stale(manifest),
@@ -303,7 +391,7 @@ impl Library {
         }) {
             Ok(worker) => {
                 if !quiet { self.feedback = None; }
-                self.job = Some(Job { label, selecting, editing, importing, receive, worker });
+                self.job = Some(Job { label, scanning, selecting, editing, importing, receive, worker });
             }
             Err(error) => self.feedback = Some(Feedback::said(tf("Could not start skin operation: {error}", &[("error", &error)]), true)),
         }
@@ -316,9 +404,23 @@ impl Library {
             // (A batch of its own: what came of the last is not told with it.)
             self.imported.clear();
             self.import_errors.clear();
+            self.replaced.clear();
         }
         self.imports.push_back((root, file));
         self.next_import();
+    }
+
+    /// A share file is being imported, or waits its turn.
+    pub fn importing(&self) -> bool {
+        !self.imports.is_empty() || self.job.as_ref().is_some_and(|job| job.importing)
+    }
+
+    /// What the imports under way have come to so far, together: what went wrong first, not hidden by
+    /// what went well after it.
+    fn batch_words(&self) -> String {
+        let mut lines: Vec<String> = self.import_errors.iter().chain(&self.replaced).cloned().collect();
+        if !self.imported.is_empty() { lines.push(imported_message(&self.imported)); }
+        lines.join("\n")
     }
 
     /// The next share file waiting, once nothing else is under way or asked.
@@ -364,21 +466,17 @@ impl Library {
                     Side::Enemy => tf("Enemy units wear {name} from the next game or benchmark.", &[("name", &name)]),
                 };
                 self.selected = Some((side, id));
-                Some(Feedback::said(message, false))
+                Some(Feedback { worn: true, ..Feedback::said(message, false) })
             }
             Ok(Completed::Imported { entry, catalog, aside }) => {
                 self.browser.inspecting = entry.id.clone();
                 self.browser.reveal = Some(entry.id.clone());
                 self.catalog = catalog;
-                self.imported.push(entry.name.clone());
                 // (Several dropped at once: named together, what went wrong with some above them;
                 // the armies dressed in one alone.)
-                let message = imported_message(&self.imported);
-                let mut feedback = Feedback { message, error: false, warning: None, path: None, skin: (self.imported.len() == 1).then(|| entry.id.clone()) };
-                if !self.import_errors.is_empty() {
-                    feedback.message = format!("{}\n{}", self.import_errors.join("\n"), feedback.message);
-                    feedback.error = true;
-                }
+                let alone = self.imported.is_empty() && self.replaced.is_empty();
+                // (A skin that could not be removed is still told of with those after it.)
+                let (mut warning, mut path) = self.feedback.take().filter(|_| !alone).map_or((None, None), |told| (told.warning, told.path));
                 if let Some(aside) = aside {
                     // The skin replaced goes to the Recycle Bin: its folder may hold its maker's own files.
                     let recycled = if cfg!(test) {
@@ -386,20 +484,24 @@ impl Library {
                         std::fs::remove_dir_all(&aside).map(|()| ta_ui::recycle::Outcome::Deleted).map_err(|e| e.to_string())
                     } else { ta_ui::recycle::recycle(&aside) };
                     match recycled {
-                        Ok(ta_ui::recycle::Outcome::Recycled) => feedback.message = tf("{name} is imported in place of the skin it replaces, which is in the Recycle Bin.", &[("name", &entry.name)]),
-                        Ok(ta_ui::recycle::Outcome::Deleted) => feedback.message = tf("{name} is imported in place of the skin it replaces, which is deleted (it could not go to the Recycle Bin).", &[("name", &entry.name)]),
+                        Ok(ta_ui::recycle::Outcome::Recycled) => self.replaced.push(tf("{name} is imported in place of the skin it replaces, which is in the Recycle Bin.", &[("name", &entry.name)])),
+                        Ok(ta_ui::recycle::Outcome::Deleted) => self.replaced.push(tf("{name} is imported in place of the skin it replaces, which is deleted (it could not go to the Recycle Bin).", &[("name", &entry.name)])),
                         outcome => {
                             log::warn!("the skin replaced by {} is left in {}: {outcome:?}", entry.id, aside.display());
-                            feedback.warning = Some(tf("The skin it replaces could not be removed: it is in the hidden folder {folder} in your skins folder.", &[("folder", &ta_skins::shown(&aside))]));
-                            feedback.path = aside.parent().map(std::path::Path::to_path_buf);
+                            self.imported.push(entry.name.clone());
+                            warning = Some(tf("The skin it replaces could not be removed: it is in the hidden folder {folder} in your skins folder.", &[("folder", &ta_skins::shown(&aside))]));
+                            path = aside.parent().map(std::path::Path::to_path_buf);
                         }
                     }
+                } else {
+                    self.imported.push(entry.name.clone());
                 }
-                Some(feedback)
+                Some(Feedback { message: self.batch_words(), error: !self.import_errors.is_empty(), warning, path, skin: alone.then(|| entry.id.clone()), worn: false })
             }
             Ok(Completed::Conflict { file, id, name }) => {
+                // (What was said of the batch's others stays while it is asked, and after CANCEL.)
                 self.ask = Some(Ask::Replace { file, id, name });
-                None
+                return;
             }
             Ok(Completed::Exported(path)) => Some(Feedback { path: Some(path), ..Feedback::said(t("Skin exported. Share the .taskin file with other players.").into(), false) }),
             Ok(Completed::Opened(pack, files)) => {
@@ -413,12 +515,15 @@ impl Library {
                 self.browser.inspecting = entry.id.clone();
                 self.browser.reveal = Some(entry.id.clone());
                 self.catalog = catalog;
+                let kept = self.browser.draft.take().is_some() && self.editor.is_none();
                 if let Some(editor) = &mut self.editor { editor.saved(&entry.id, &manifest, &renamed, &removed); }
+                // (A surprise kept stands before the player as it did, now with what dresses the armies in it.)
+                if kept && warning.is_none() { return; }
                 // Saved on the way out of the editor: out it goes, back to the library.
                 if std::mem::take(&mut self.leaving) && self.editor.as_ref().is_some_and(|editor| !editor.changed()) {
                     self.editor = None;
                 }
-                Some(Feedback { message: tf("{name} is saved.", &[("name", &entry.name)]), error: false, warning, path: None, skin: Some(entry.id.clone()) })
+                Some(Feedback { message: tf("{name} is saved.", &[("name", &entry.name)]), error: false, warning, path: None, skin: Some(entry.id.clone()), worn: false })
             }
             Ok(Completed::Image { scope, texture, image, fitted }) => {
                 let Some(editor) = &mut self.editor else { return };
@@ -429,9 +534,7 @@ impl Library {
             Err(error) if importing => {
                 // (Told with the batch's others: one that failed is not hidden by those after it.)
                 self.import_errors.push(error);
-                let mut message = self.import_errors.join("\n");
-                if !self.imported.is_empty() { message = format!("{message}\n{}", imported_message(&self.imported)); }
-                Some(Feedback::said(message, true))
+                Some(Feedback::said(self.batch_words(), true))
             }
             Err(error) => {
                 // (A save that failed keeps the editor open, its error shown there.)
@@ -841,6 +944,67 @@ mod tests {
         assert!(!root.join("camo/working.psd").exists());
         let hidden: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
         assert!(hidden.is_empty(), "the skin replaced is gone from the folder: {hidden:?}");
+        drop(library);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What went wrong with one of several skins dropped at once stays said while another asks
+    /// whether it is to replace the one installed, after CANCEL, and beside what is said of it once it
+    /// has: with the others brought in named too.
+    #[test]
+    fn a_failure_among_several_imports_stays_said_through_a_question() {
+        let dir = sandbox("told_through");
+        let (root, elsewhere) = (dir.join("skins"), dir.join("elsewhere"));
+        let share = |id: &str, name: &str, livery: &str| {
+            let mut pack = ta_skins::load(livery, &elsewhere).unwrap();
+            (pack.manifest.id, pack.manifest.name) = (id.to_string(), name.to_string());
+            ta_skins::add(&pack, &elsewhere).unwrap();
+            let file = dir.join(format!("{id}.taskin"));
+            ta_skins::export(id, &elsewhere, &file).unwrap();
+            (pack, file)
+        };
+        let ((_, dune), (camo, again), (_, harbour)) = (share("dune", "Dune", "builtin:desert"), share("camo", "Camo", "builtin:tiger"), share("harbour", "Harbour", "builtin:navy"));
+        ta_skins::add(&camo, &root).unwrap();
+        let mut library = Library::new(root.clone(), ["reborn".into(), "reborn".into()]);
+        finish(&mut library);
+        // The files dropped, the one that is installed asking: what is said meanwhile.
+        let drop_all = |library: &mut Library| {
+            for file in [dir.join("missing.taskin"), dune.clone(), again.clone(), harbour.clone()] { library.import(root.clone(), file); }
+            finish(library);
+            assert!(matches!(&library.ask, Some(Ask::Replace { id, .. }) if id == "camo"), "{:?}", library.ask);
+            assert!(library.importing(), "one waits: said of when the launcher is closed");
+            let told = library.feedback.as_ref().expect("said while it asks");
+            assert!(told.error && told.message.contains("missing.taskin") && told.message.ends_with("Dune is imported."), "{}", told.message);
+        };
+        drop_all(&mut library);
+        // CANCEL: the last goes on.
+        library.ask = None;
+        library.poll();
+        finish(&mut library);
+        let told = library.feedback.as_ref().unwrap();
+        assert!(told.error && told.message.contains("missing.taskin") && told.message.ends_with("Dune and Harbour are imported."), "{}", told.message);
+        assert!(!library.importing());
+        // REPLACE.
+        for id in ["dune", "harbour"] { std::fs::remove_dir_all(root.join(id)).unwrap(); }
+        drop_all(&mut library);
+        library.ask = None;
+        library.start(root.clone(), Operation::ImportReplacing(again.clone()));
+        finish(&mut library);
+        let told = library.feedback.as_ref().unwrap();
+        for words in ["missing.taskin", "Camo is imported in place of the skin it replaces", "Dune and Harbour are imported."] {
+            assert!(told.error && told.message.contains(words), "{words}: {}", told.message);
+        }
+        assert_eq!(told.skin, None, "several: no one of them is offered to the armies");
+        // One alone that replaces one is told so, and offered to the armies.
+        library.import(root.clone(), again.clone());
+        finish(&mut library);
+        assert!(library.feedback.is_none() && library.ask.is_some(), "asked, not refused; what came of the last batch is not told with it");
+        library.ask = None;
+        library.start(root.clone(), Operation::ImportReplacing(again));
+        finish(&mut library);
+        let told = library.feedback.as_ref().unwrap();
+        assert!(!told.error && told.message.starts_with("Camo is imported in place of") && !told.message.contains('\n'), "{}", told.message);
+        assert_eq!(told.skin.as_deref(), Some("camo"));
         drop(library);
         std::fs::remove_dir_all(dir).unwrap();
     }

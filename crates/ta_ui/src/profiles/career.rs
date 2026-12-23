@@ -12,6 +12,8 @@ pub struct CampaignSummary {
     pub id: String,
     pub title: String,
     pub missions: Vec<String>,
+    /// Their maps' names, as far as whoever shows them asks for pictures of them.
+    pub maps: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -73,10 +75,38 @@ impl CareerData {
     }
 }
 
-/// The replays in `dir` by the match they recorded, as their profile trailer names it
-/// ([`ta_config::profiles::record_metadata`], its last bytes alone read): the newest of a match's.
-fn replays_by_match(dir: &std::path::Path) -> std::collections::BTreeMap<String, std::path::PathBuf> {
+/// The match a saved game or a replay recorded, as its profile trailer names it
+/// ([`ta_config::profiles::record_metadata`]: its last bytes alone are read).
+pub fn match_of(record: &std::path::Path) -> Option<String> {
     use std::io::{Seek, SeekFrom};
+    let mut file = std::fs::File::open(record).ok()?;
+    let length = ta_config::profiles::RECORD_PROFILE_TRAILER_LEN as u64;
+    file.seek(SeekFrom::End(-(length.min(file.metadata().ok()?.len()) as i64))).ok()?;
+    let mut tail = Vec::with_capacity(length as usize);
+    file.take(length).read_to_end(&mut tail).ok()?;
+    ta_config::profiles::record_metadata(&tail).map(|(id, _)| id.to_owned())
+}
+
+/// The battles a commander has fought to their end, by their match: whether each was won.
+#[derive(Clone, Debug, Default)]
+pub struct Finished(std::collections::BTreeMap<String, bool>);
+
+impl Finished {
+    pub fn of(history: &[MatchRecord]) -> Finished {
+        Finished(history.iter().filter(|battle| battle.counters.finished).map(|battle| (battle.id.clone(), battle.counters.won)).collect())
+    }
+
+    /// Whether there is nothing left to go on with in a saved game: its battle has since been won, or it is
+    /// what the game saved by itself of one since lost. (What the player saved of a lost one is a place to
+    /// try again from.)
+    pub fn over(&self, save: &std::path::Path) -> bool {
+        let by_itself = save.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case("autosave"));
+        !self.0.is_empty() && match_of(save).and_then(|id| self.0.get(&id).copied()).is_some_and(|won| won || by_itself)
+    }
+}
+
+/// The replays in `dir`, newest first, each with the match it recorded.
+fn matches_recorded(dir: &std::path::Path) -> impl Iterator<Item = (String, std::path::PathBuf)> {
     let mut replays: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.path())
@@ -84,21 +114,21 @@ fn replays_by_match(dir: &std::path::Path) -> std::collections::BTreeMap<String,
         .filter_map(|path| Some((std::fs::metadata(&path).ok()?.modified().ok()?, path)))
         .collect();
     replays.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    replays.into_iter().take(REPLAYS_LOOKED_AT).filter_map(|(_, path)| Some((match_of(&path)?, path)))
+}
+
+/// The replays in `dir` by the match they recorded: the newest of a match's.
+fn replays_by_match(dir: &std::path::Path) -> std::collections::BTreeMap<String, std::path::PathBuf> {
     let mut found = std::collections::BTreeMap::new();
-    for (_, path) in replays.into_iter().take(REPLAYS_LOOKED_AT) {
-        let tail = (|| -> io::Result<Vec<u8>> {
-            let mut file = std::fs::File::open(&path)?;
-            let length = ta_config::profiles::RECORD_PROFILE_TRAILER_LEN as u64;
-            file.seek(SeekFrom::End(-(length.min(file.metadata()?.len()) as i64)))?;
-            let mut tail = Vec::with_capacity(length as usize);
-            file.take(length).read_to_end(&mut tail)?;
-            Ok(tail)
-        })();
-        if let Some((id, _)) = tail.as_deref().ok().and_then(ta_config::profiles::record_metadata) {
-            found.entry(id.to_owned()).or_insert(path);
-        }
+    for (id, path) in matches_recorded(dir) {
+        found.entry(id).or_insert(path);
     }
     found
+}
+
+/// The newest replay in `dir` of the match `id`.
+pub fn replay_of(dir: &std::path::Path, id: &str) -> Option<std::path::PathBuf> {
+    matches_recorded(dir).find(|(recorded, _)| recorded == id).map(|(_, path)| path)
 }
 
 /// The parts of a service record.
@@ -204,6 +234,8 @@ impl CareerView {
     pub fn achievements(&mut self) { self.tab = CareerTab::Achievements; }
     /// Opens the page of one achievement.
     pub fn achievement(&mut self, id: &'static str) { self.tab = CareerTab::Achievements; self.achievements.selected = Some(id); }
+    /// The achievement to be opened, taken over by whoever shows them in their own way.
+    pub fn take_achievement(&mut self) -> Option<&'static str> { self.achievements.selected.take() }
     pub fn campaign_progress(&mut self) { self.tab = CareerTab::Campaign; }
     pub fn match_history(&mut self) { self.tab = CareerTab::History; }
 
@@ -295,7 +327,7 @@ impl CareerView {
         let mut campaigns = data.campaigns.clone();
         for id in data.progress.completed.keys().chain(data.career.campaign_completed.keys()) {
             if !campaigns.iter().any(|c| &c.id == id) {
-                campaigns.push(CampaignSummary { id: id.clone(), title: id.clone(), missions: Vec::new() });
+                campaigns.push(CampaignSummary { id: id.clone(), title: id.clone(), ..Default::default() });
             }
         }
         if campaigns.is_empty() {
@@ -432,7 +464,7 @@ fn content_scroll(ui: &Ui, id: impl egui::AsIdSalt) -> egui::ScrollArea {
 
 /// The side a campaign is fought for, where it is one of TA's own ("arm campaign", "core
 /// campaign", the first word saying which): its seal goes by its name.
-fn campaign_side(id: &str) -> Option<ta_config::profiles::Allegiance> {
+pub fn campaign_side(id: &str) -> Option<ta_config::profiles::Allegiance> {
     match id.split_whitespace().next().map(str::to_ascii_lowercase).as_deref() {
         Some("arm") => Some(ta_config::profiles::Allegiance::Arm),
         Some("core") => Some(ta_config::profiles::Allegiance::Core),
@@ -440,7 +472,8 @@ fn campaign_side(id: &str) -> Option<ta_config::profiles::Allegiance> {
     }
 }
 
-pub(super) fn mode_label(mode: MatchMode) -> &'static str {
+/// What a battle of this kind is called (translated where it is shown).
+pub fn mode_label(mode: MatchMode) -> &'static str {
     match mode {
         MatchMode::Unknown => n("Legacy match"), MatchMode::Campaign => n("Campaign"), MatchMode::Skirmish => n("Skirmish"),
         MatchMode::Multiplayer => n("Multiplayer"), MatchMode::Scenario => n("Scenario"), MatchMode::Conquest => n("Conquest"),
@@ -455,13 +488,13 @@ fn empty(ui: &mut Ui, title: &str, detail: &str) {
     });
 }
 
-pub(super) fn duration(seconds: u64) -> String {
+pub fn duration(seconds: u64) -> String {
     tf("{hours}h {minutes}m", &[("hours", &(seconds / 3600)), ("minutes", &(seconds / 60 % 60))])
 }
 
 /// Civil UTC date without platform APIs or a timezone-dependent ordering. A label
 /// names UTC so that a late-night match isn't presented as a local calendar date.
-pub(super) fn utc_date(timestamp: u64) -> String {
+pub fn utc_date(timestamp: u64) -> String {
     let days = (timestamp.min(253402300799) / 86400) as i64 + 719468;
     let era = days / 146097;
     let doe = days - era * 146097;
@@ -634,7 +667,7 @@ mod tests {
         crate::motion::set_reduced(&ctx, true);
         let profile = Profile { id: "test".into(), name: "A commander with a name".into(), allegiance: ta_config::profiles::Allegiance::Arm, has_avatar: false, created_at: 0, ..Default::default() };
         let mut data = CareerData::default();
-        data.campaigns.push(CampaignSummary { id: "arm campaign".into(), title: "Arm Campaign — Core Contingency".into(), missions: vec!["A Long First Mission Name".into(); 25] });
+        data.campaigns.push(CampaignSummary { id: "arm campaign".into(), title: "Arm Campaign — Core Contingency".into(), missions: vec!["A Long First Mission Name".into(); 25], ..Default::default() });
         data.history.push(MatchRecord { id: "game".into(), context: ta_config::profiles::MatchContext { mode: MatchMode::Skirmish, map: "A Battlefield With A Long Map Name".into(), faction: "ARM".into(), difficulty: "hard".into(), ..Default::default() },
             counters: ta_config::profiles::MatchCounters { won: true, finished: true, ..Default::default() }, earned_xp: 400, started_at: 1709164800, updated_at: 1709164800 });
         for width in [240.0, 330.0, 520.0, 760.0] {

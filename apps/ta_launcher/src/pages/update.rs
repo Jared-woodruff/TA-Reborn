@@ -19,7 +19,7 @@ impl LauncherApp {
     /// word of it is.
     pub(super) fn update_card(&mut self, ui: &mut Ui) {
         let UpdateState::Available(release) = &self.update else { return };
-        let coming = self.download.as_ref().is_some_and(|d| !matches!(d.step, Step::Failed(_)));
+        let coming = self.update_coming();
         if self.update_hidden && !coming {
             return;
         }
@@ -96,6 +96,10 @@ impl LauncherApp {
         // (Its rails run across the card, a cross beside them level with the rail, and keep their
         // length whether the cross shows or not.)
         match &step {
+            // (Tried again after a failure: the source is asked first.)
+            None if self.update_coming() => {
+                progress(ui, rail_width(ui), None, t("Checking for updates…"));
+            }
             None | Some(Step::Failed(_)) => {
                 ui.horizontal_wrapped(|ui| {
                     if self.can_install(release) {

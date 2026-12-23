@@ -583,7 +583,7 @@ follows a colon, so its items stay nominative noun phrases: "ayrıca şunlar kul
 | in a circle (dependencies) | bir döngü içinde |
 | plates (the HUD's, panel_texture tiled behind them) / the side's own metal plates | plakalar ("plakaların {path} resmi") / tarafın kendi metal plakaları |
 | line spacing / line height (a font's) | satır aralığı / satır yüksekliği |
-| TURN OFF {name} / STOP PREVIEW (beside ÖNİZLEMEYİ OYNAT) | KAPAT: {name} (as ETKİNLEŞTİR: {name}) / ÖNİZLEMEYİ DURDUR |
+| TURN OFF {name} / STOP PREVIEW (beside ÖNİZLEMEYİ OYNAT) | KAPAT: {name} (as AÇ: {name}) / ÖNİZLEMEYİ DURDUR |
 
 ## The launcher's QA fixes: a damaged service record, unreadable profiles, errors (`profile_page.rs`, `profiles.rs`, `play.rs`, `http.rs`, `maps.rs`, `skins.rs`, `supcom.rs`, `widgets.rs`)
 
@@ -882,3 +882,16 @@ Reborn AI and the mods that come with the game (2026-12: `setup.rs`, `lobby/page
 | NO {name} / OTHER VERSION OF {name} (under a person's name in the lobby) | {name} YOK / FARKLI {name} SÜRÜMÜ (as HARİTA YOK / FARKLI HARİTA SÜRÜMÜ) |
 | seat (a computer player: the host puts one in a seat) | seçmek ("başka bir bilgisayar oyuncusu seçene kadar", as "başka bir harita seç") |
 | comes with TA Reborn (a mod installed with the game; also its folder's label) / COMES WITH TA REBORN | TA Reborn ile gelir / TA REBORN İLE GELİR ("onunla birlikte güncellenir"; turn it off instead: kaldırmak yerine kapat) |
+
+Launcher (2026-12: the Ctrl+K box, the filters, the tray of downloads and installs, surprise liveries, the loading screen).
+
+| English | Türkçe |
+|---|---|
+| what to do (in the Ctrl+K box, beside a map, a mod, a setting) | işlem |
+| how it came (a setting) / CHANGED (the settings that are not as they came) | ilk hâli / DEĞİŞENLER |
+| out of reach / CANNOT BE REACHED (a mod whose folder is not there now) | erişim dışı / ULAŞILAMIYOR |
+| wins over {name} / gives way to {name} (two mods that change the same file) | {name} modunu yener / {name} moduna yenilir (as "alttaki kazanır") |
+| UNDER WAY / {n} UNDER WAY / Up next / ALL IN (the tray) | SÜREN İŞLEMLER / {n} İŞLEM SÜRÜYOR / Sıradaki / HEPSİ TAMAM |
+| drawn by lot / SURPRISE / ANOTHER / Put it away (a surprise livery, not kept) | rastgele / SÜRPRİZ / BİR DAHA / Vazgeç |
+| the surprise liveries' names | by the look they have, not word for word (Regent: Saltanat, Old guard: Emektar, Duck egg: Su yeşili, Dazzle: Göz boyama) |
+| a start (of the program; a map's start is başlangıç noktası) | açılış |

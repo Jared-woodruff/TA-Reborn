@@ -119,6 +119,7 @@ use clap::Parser;
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "ta-reborn", about = "Total Annihilation Reborn")]
+#[command(group(clap::ArgGroup::new("sided").args(["map", "skin_in_battle"]).multiple(true)))]
 pub struct Args {
     /// Local player profile ID (normally selected in the launcher).
     #[arg(long)]
@@ -131,8 +132,9 @@ pub struct Args {
     #[arg(long)]
     pub map: Option<String>,
     /// With --map: the player's side (ARM, CORE, or another of the game data's), as the
-    /// launcher's QUICK BATTLE gives the commander's allegiance; ARM when left out.
-    #[arg(long, requires = "map", value_name = "SIDE")]
+    /// launcher's QUICK BATTLE gives the commander's allegiance; ARM when left out. With
+    /// --skin-in-battle: whose units wear the skin.
+    #[arg(long, requires = "sided", value_name = "SIDE")]
     pub side: Option<String>,
     /// With --map: how many computer players the player faces, allied against them (one when
     /// left out; at most the map's start positions less the player's).
@@ -188,6 +190,11 @@ pub struct Args {
     /// run only: the settings are not changed (the launcher's SAFE GRAPHICS, after a crash).
     #[arg(long)]
     pub safe_graphics: bool,
+    /// See a unit skin (its id) in battle: an army in it against one in the enemy's skin, over and over,
+    /// until a click or Escape closes the game. For this run only: the settings are not changed (the
+    /// launcher's SEE IT IN BATTLE).
+    #[arg(long, value_name = "SKIN", conflicts_with = "map")]
+    pub skin_in_battle: Option<String>,
     /// Start a scenario directly, by its id ("last-stand"); `TA_SCENARIO_DIFFICULTY`
     /// easy|normal|hard.
     #[arg(long)]
@@ -374,7 +381,7 @@ fn describe_mod_problem(e: &ta_vfs::mods::ModError, available: &[ta_vfs::mods::M
     let name = |id: &str| available.iter().find(|m| m.manifest.id == id).map_or(id.to_string(), |m| m.manifest.name.clone());
     match e {
         ModError::Missing(id) => match ta_vfs::mods::broken_manifest(id, problems) {
-            Some(ModError::Manifest { path, message }) => tf("{name} is on, but its manifest {file} does not read: {error}", &[("name", &name(id)), ("file", &ta_vfs::mods::shown_path(path)), ("error", &message.trim())]),
+            Some(ModError::Manifest { path, message }) => tf("{name} is on, but its manifest {file} does not read: {error}", &[("name", &name(id)), ("file", &ta_vfs::mods::shown_path(path)), ("error", &ta_vfs::mods::error_line(message))]),
             _ => tf("{name} is on, but it is not installed", &[("name", &name(id))]),
         },
         ModError::MissingDependency { module, dependency } => tf("{name} needs {other}, which is not on", &[("name", &name(module)), ("other", &name(dependency))]),
@@ -394,6 +401,16 @@ fn safe_graphics(g: &mut ta_config::Graphics) {
     g.preset = ta_config::Preset::Low;
     g.ray_tracing = false;
     g.vsync = true;
+}
+
+/// The settings a skin is seen in battle with (`--skin-in-battle`): it on the player's units, the enemy's
+/// as they are (in Reborn where that is the same skin, for the two to be told apart), and the menus in TA
+/// Reborn's own look: the other's pictures would stand before the scene.
+fn wear(c: &mut ta_config::Config, skin: &str) {
+    let enemy = c.graphics.enemy_skin().to_string();
+    c.graphics.enemy_unit_skin = if enemy == skin { "reborn".to_string() } else { enemy };
+    c.graphics.unit_skin = skin.to_string();
+    c.gameplay.menu_theme = ta_config::MenuTheme::Reborn;
 }
 
 /// The original game's folder (its loose files: the readmes the credits come from).
@@ -608,6 +625,9 @@ fn run() -> Result<()> {
         config.change_for_this_run(|c| safe_graphics(&mut c.graphics));
         log::info!("safe graphics for this run: in a window, the Low level, no ray tracing, vsync");
     }
+    if let Some(skin) = &args.skin_in_battle {
+        config.change_for_this_run(|c| wear(c, skin));
+    }
     // (Computer players made as mods: compiled once, kept for the next battles and runs.)
     ta_ai_host::compiled::keep_in(ta_config::config_dir().join("cache").join("computer-players"));
     // The interface's language (`TA_LANG` overrides it, e.g. for captures).
@@ -769,6 +789,30 @@ mod startup_tests {
         safe_graphics(&mut g);
         assert_eq!((g.window_mode, g.preset, g.ray_tracing, g.vsync), (ta_config::WindowMode::Windowed, ta_config::Preset::Low, false, true));
         assert_eq!(g.matching_preset(), ta_config::Preset::Low, "the Low level's options with it");
+    }
+
+    /// The launcher's SEE IT IN BATTLE: the skin on the player's units and never on both armies, in TA
+    /// Reborn's own menus, with the side whose units wear it.
+    #[test]
+    fn a_skin_seen_in_battle_is_worn_for_the_run() {
+        let args = Args::try_parse_from(["ta-reborn", "--skin-in-battle", "builtin:tiger", "--side", "CORE"]).unwrap();
+        assert_eq!((args.skin_in_battle.as_deref(), args.side.as_deref()), (Some("builtin:tiger"), Some("CORE")));
+        assert!(Args::try_parse_from(["ta-reborn", "--skin-in-battle", "builtin:tiger", "--map", "Mossvale"]).is_err());
+        let worn = |own: &str, enemy: &str, skin: &str| {
+            let mut c = ta_config::Config::default();
+            c.gameplay.menu_theme = ta_config::MenuTheme::ForgedAlliance;
+            (c.graphics.unit_skin, c.graphics.enemy_unit_skin) = (own.to_string(), enemy.to_string());
+            wear(&mut c, skin);
+            assert_eq!(c.gameplay.menu_theme, ta_config::MenuTheme::Reborn);
+            (c.graphics.unit_skin.clone(), c.graphics.enemy_skin().to_string())
+        };
+        let both = |own: &str, enemy: &str| (own.to_string(), enemy.to_string());
+        assert_eq!(worn("builtin:navy", "builtin:winter", "builtin:tiger"), both("builtin:tiger", "builtin:winter"));
+        // (An enemy with none of its own wears what the player does: today's, not the one tried.)
+        assert_eq!(worn("builtin:navy", "", "builtin:tiger"), both("builtin:tiger", "builtin:navy"));
+        assert_eq!(worn("builtin:tiger", "", "builtin:tiger"), both("builtin:tiger", "reborn"));
+        assert_eq!(worn("reborn", "builtin:tiger", "builtin:tiger"), both("builtin:tiger", "reborn"));
+        assert_eq!(worn("reborn", "", "reborn"), both("reborn", "reborn"));
     }
 
     #[test]

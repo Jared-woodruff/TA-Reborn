@@ -1,38 +1,93 @@
 //! Benchmark page: the game's benchmark run from here (eight scenes on TA Reborn's own worlds
-//! and two tests, about five minutes, or its quick run, at the player's settings) and its report:
-//! the scores, the settings it recommends (applied with a click), each scene with its picture,
-//! the run in time, where the graphics card's time goes, what each effect costs, the frames'
-//! times, the settings test, this computer, and the runs before.
+//! and two tests, about five minutes, or its quick run, at the player's settings) and its report.
+//! Over it all stands the plate with the score (`pages/score.rs`); under that what there is to do with
+//! it, the settings it recommends, applied with a press; and the rest a tab each: those settings and the
+//! test they come from, the run in time and scene by scene, where the graphics card's time goes and what
+//! each effect costs, this computer, and the runs before.
 
 use std::path::PathBuf;
 
 use ta_ui::tooltip::TooltipExt as _;
-use egui::{Align, Align2, Color32, CornerRadius, Layout, Mesh, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Align2, Color32, CornerRadius, Layout, Mesh, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 use ta_config::Preset;
-use ta_config::benchmark::{Effect, FRAME_BUCKETS, LEVELS, Mode, Note, Recommendation, Report, Sample, Stats, TARGET_FPS, Tier};
-use ta_ui::i18n::{n, t, tf};
+use ta_config::benchmark::{Effect, FRAME_BUCKETS, LEVELS, Mode, Note, Recommendation, Report, Sample, Stats, TARGET_FPS, Tier, pictures_dir};
+use ta_ui::benchmark::{Change, SCENES};
+use ta_ui::i18n::{grouped, n, t, tf};
 use ta_ui::metal;
 
-use super::{caption_width, field_with, page_header, wrapped};
+use super::posters::Framed;
+use super::score::{self, CPU, GPU, RAM, Scoreboard, Seen, Share, Tells, WORLDS, tier_color};
+use super::{caption_width, field_with, page_head_about, wrapped};
 use crate::app::{Action, LauncherApp};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton, Mark, caption};
 
-/// The series' colours: the graphics card's, the processor's, the memory's, the frame rate's.
-const GPU: Color32 = SKY;
-const CPU: Color32 = GREEN;
-const RAM: Color32 = CREAM;
+/// The frame rate's colour, beside the parts' (`score.rs`).
 const FPS: Color32 = AMBER;
-/// Thickness of the hero's pipe frame.
-const HERO_PIPE: f32 = 4.0;
-/// The scenes' cards: the narrowest a card is, the widest one is drawn where fewer scenes than a
-/// row holds spread across it, and the gap between two.
-const SCENE_LEAST: f32 = 248.0;
-const SCENE_MOST: f32 = 440.0;
-const SCENE_GAP: f32 = 12.0;
 /// Prose keeps its own measure in a wide page (about 75 letters a line, as a book's): a paragraph
 /// wraps here rather than across a card 1600 points wide.
 const PROSE: f32 = 760.0;
+/// Between the page's parts; and how high its tabs are.
+const APART: f32 = 10.0;
+const TABS: f32 = 28.0;
+/// From how wide a page two cards stand side by side.
+const TWO: f32 = 1000.0;
+
+/// What is told of a run under its plate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Settings,
+    Run,
+    Card,
+    Computer,
+    Runs,
+}
+
+/// What the page keeps from one frame to the next.
+#[derive(Default)]
+pub(crate) struct Bench {
+    board: Scoreboard,
+    /// The tab chosen. (Until one is: the settings while there is something to be done with them, else the run.)
+    tab: Option<Tab>,
+    /// Every run is listed, not only the latest.
+    all: bool,
+    /// The run on the plate is to be shown around: once it is there; and its card.
+    to_share: bool,
+    pub(super) share: Option<Share>,
+}
+
+impl Bench {
+    /// The run on the plate is to be made into a card.
+    pub(crate) fn asks_to_share(&mut self) {
+        self.to_share = true;
+    }
+
+    /// Whether a score's card is on show; and whether something of it is still to come (for captures).
+    pub(crate) fn sharing(&self) -> bool {
+        self.share.is_some()
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.to_share || self.share.as_ref().is_some_and(Share::busy)
+    }
+}
+
+/// What a run recommends, against the player's settings.
+struct Offer {
+    rec: Recommendation,
+    /// Of another computer or version: not for this one.
+    stale: Option<crate::benchmarks::Stale>,
+    /// What APPLY would change; with nothing left to, what it did, while that can be undone.
+    pending: Vec<Change>,
+    applied: Option<Vec<Change>>,
+}
+
+impl Offer {
+    /// Whether there is something to be done with it.
+    fn open(&self) -> bool {
+        self.stale.is_none() && (!self.pending.is_empty() || self.applied.is_some())
+    }
+}
 
 /// A scene's name (the worlds' are names: not translated) and its moment (translated), as the
 /// report's benchmark had them (`first`: the first benchmark's).
@@ -66,29 +121,18 @@ fn pass_style(pass: &str) -> (&'static str, Color32) {
 /// The passes in the order the renderer draws them.
 const PASS_ORDER: [&str; 8] = ["ray tracing", "shadow", "reflection", "scene", "particles", "water and effects", "bloom", "composite"];
 
-fn tier_color(tier: Tier) -> Color32 {
-    match tier {
-        Tier::Peewee => STEEL_DIM,
-        Tier::Hammer => STEEL,
-        Tier::Bulldog => GREEN,
-        Tier::Goliath => SKY,
-        Tier::Commander => AMBER,
-        Tier::Krogoth => RED,
-    }
-}
-
 /// Milliseconds (`text`: the figures) with their unit, as the language writes it.
 fn ms(text: String) -> String {
     tf("{ms} ms", &[("ms", &text)])
 }
 
 /// Megabytes as gigabytes, as the language writes them.
-fn gb(mb: u64) -> String {
+pub(super) fn gb(mb: u64) -> String {
     tf("{gb} GB", &[("gb", &format!("{:.0}", mb as f32 / 1024.0))])
 }
 
 /// What the computer told, or a dash where it told nothing (outside Windows, some of it).
-fn known(text: &str) -> String {
+pub(super) fn known(text: &str) -> String {
     if text.is_empty() { "—".to_string() } else { text.to_string() }
 }
 
@@ -165,366 +209,207 @@ fn work_axis(samples: &[Sample], gpu_timed: bool) -> (f32, f32) {
 }
 
 impl LauncherApp {
-    pub(crate) fn benchmark_page(&mut self, ui: &mut Ui) {
-        let top = ui.cursor().min;
-        // (Its line at prose's measure: a wide page would run it across in one line of 150 letters.)
-        ui.scope(|ui| {
-            ui.set_max_width(ui.available_width().min(PROSE));
-            page_header(ui, "BENCHMARK", "Eight scenes on TA Reborn's own worlds and two tests, measured: scores for this computer, the settings that suit it, and what each effect costs.");
-        });
-        self.benchmark_hero(ui);
-        ui.add_space(14.0);
-        self.benchmark_stopped(ui);
-        let Some(report) = self.benchmarks.report().cloned() else {
-            self.worlds_strip(ui);
-            ui.add_space(14.0);
-            about_cards(ui);
-            return;
-        };
-        self.benchmark_report_actions(ui, &report);
-        ui.add_space(14.0);
-        let scores = report.scores();
-        let s = &report.system;
-        let gpu_name = if s.vram_mb > 0 { format!("{} · {}", s.gpu, gb(s.vram_mb)) } else { s.gpu.clone() };
-        let cpu_name = if s.threads > 0 { tf("{cpu} · {threads} threads", &[("cpu", &known(&short_cpu(&s.cpu))), ("threads", &s.threads)]) } else { known(&short_cpu(&s.cpu)) };
-        let ram_name = if s.ram_mb > 0 { gb(s.ram_mb) } else { known("") };
-        let big = report.largest();
-        let r = &report.reference;
-        let drawn = ((report.width as f32 * report.reference_scale).round(), (report.height as f32 * report.reference_scale).round());
-        let gpu_lines = [
-            if report.gpu_timed {
-                tf("{ms} ms a frame at High, {width} × {height} drawn", &[("ms", &format!("{:.2}", r.gpu_ms)), ("width", &drawn.0), ("height", &drawn.1)])
-            } else {
-                tf("{ms} ms a frame at High (not timed by the card)", &[("ms", &format!("{:.2}", r.frame_ms))])
-            },
-            tf("{fps} frames a second in the scenes", &[("fps", &format!("{:.0}", report.overall().fps))]),
-        ];
-        let cpu_lines = [
-            tf("{ms} ms a simulation tick for {units} units", &[("ms", &format!("{:.2}", big.tick_ms)), ("units", &ta_ui::i18n::grouped(big.units as u64))]),
-            tf("{ms} ms of other work a frame", &[("ms", &format!("{:.2}", r.prep_ms()))]),
-        ];
-        let m = &report.memory;
-        let ram_lines = [
-            tf("Copies at {gbs} GB/s", &[("gbs", &format!("{:.1}", m.bandwidth_gbs))]),
-            tf("Reads at random in {ns} ns", &[("ns", &format!("{:.0}", m.latency_ns))]),
-        ];
-        // (Each figure's line takes the rows the most of the three cards needs for it, as they
-        // were laid out the frame before: side by side, the cards stand the same height.)
-        let rows_id = egui::Id::new("launcher_benchmark_score_rows");
-        let rows: [usize; 2] = ui.ctx().data(|d| d.get_temp(rows_id)).unwrap_or([1, 1]);
-        let mut needed = [1usize; 2];
-        let mut most = |used: [usize; 2]| needed = [needed[0].max(used[0]), needed[1].max(used[1])];
-        if ui.available_width() >= 760.0 {
-            widgets::columns(ui, 3, |columns| {
-                most(score_card(&mut columns[0], n("GRAPHICS CARD"), scores.gpu, GPU, &gpu_name, &gpu_lines, rows));
-                most(score_card(&mut columns[1], n("PROCESSOR"), scores.cpu, CPU, &cpu_name, &cpu_lines, rows));
-                most(score_card(&mut columns[2], n("MEMORY"), scores.ram, RAM, &ram_name, &ram_lines, rows));
-            });
-        } else {
-            for (title, score, color, name, lines) in [
-                (n("GRAPHICS CARD"), scores.gpu, GPU, &gpu_name, &gpu_lines),
-                (n("PROCESSOR"), scores.cpu, CPU, &cpu_name, &cpu_lines),
-                (n("MEMORY"), scores.ram, RAM, &ram_name, &ram_lines),
-            ] {
-                most(score_card(ui, title, score, color, name, lines, [1, 1]));
-                ui.add_space(space::S);
-            }
-        }
-        if needed != rows {
-            ui.ctx().data_mut(|d| d.insert_temp(rows_id, needed));
-            ui.ctx().request_repaint();
-        }
-        ui.add_space(14.0);
-        let rec = crate::benchmarks::recommendation(&report);
-        if let Some(measured) = &rec {
-            self.recommendation_card(ui, &report, measured);
-            ui.add_space(14.0);
-        }
-        if report.first() {
-            widgets::card_accent(ui, Some(AMBER), |ui| {
-                prose(ui, t("A report of the first benchmark (three battles): its scores stand as they were given. Run the benchmark again to see its eight scenes with their pictures, where the graphics card's time goes and what each effect costs."), TEXT);
-            });
-            ui.add_space(14.0);
-        } else {
-            self.scenes_gallery(ui, &report);
-            ui.add_space(14.0);
-        }
-        widgets::card(ui, |ui| {
-            widgets::card_title(ui, "THE RUN IN TIME");
-            timeline(ui, &report);
-        });
-        ui.add_space(14.0);
-        widgets::card(ui, |ui| {
-            widgets::card_title(ui, if report.first() { "EACH BATTLE" } else { "EACH SCENE" });
-            battles_table(ui, &report);
-        });
-        ui.add_space(14.0);
-        if !report.first() {
-            widgets::card(ui, |ui| {
-                widgets::card_title(ui, "WHERE THE GRAPHICS CARD'S TIME GOES");
-                passes_chart(ui, &report);
-            });
-            ui.add_space(14.0);
-            widgets::card(ui, |ui| {
-                widgets::card_title(ui, "WHAT EACH EFFECT COSTS");
-                effects_chart(ui, &report);
-            });
-            ui.add_space(14.0);
-            widgets::card(ui, |ui| {
-                widgets::card_title(ui, "FRAME TIMES");
-                frame_times(ui, &report);
-            });
-            ui.add_space(14.0);
-        }
-        let yours = self.config.graphics.preset;
-        widgets::card(ui, |ui| {
-            widgets::card_title(ui, "SETTINGS TEST");
-            settings_test(ui, &report, rec.as_ref(), yours);
-        });
-        ui.add_space(14.0);
-        let mut pick = None;
-        if ui.available_width() >= 680.0 {
-            widgets::columns(ui, 2, |columns| {
-                system_card(&mut columns[0], &report);
-                pick = self.history_card(&mut columns[1]);
-            });
-        } else {
-            system_card(ui, &report);
-            ui.add_space(14.0);
-            pick = self.history_card(ui);
-        }
-        // (A run picked comes up from the top of the page: its banner, its scores and the rest.)
-        if let Some(i) = pick {
-            self.benchmarks.shown = i;
-            ui.scroll_to_rect(Rect::from_min_size(top, vec2(1.0, 1.0)), Some(Align::Min));
-        }
-    }
-
-    /// The banner: the overall score and its class (or what the benchmark is, or that it is
-    /// running), and the buttons that run it: RUN AGAIN as the run shown was (a quick run's
-    /// quick), the other kind of run beside it, and why they cannot be pressed now, in words;
-    /// STOP while a run is under way.
-    fn benchmark_hero(&mut self, ui: &mut Ui) {
-        // (A run under way: the game the launcher started for it, or one shown so for a capture.)
-        let running = self.benchmarks.running.is_some() && self.game_running();
-        let report = self.benchmarks.report().cloned();
-        let stacked = ui.available_width() < 620.0;
-        let compact = ui.available_width() < 720.0;
-        let installed = self.detection.install().is_some();
-        // (What keeps a run from starting: as PLAY is told it.)
-        let why = if running {
-            None
-        } else if !installed {
+    /// What keeps a benchmark from starting now, in words: as PLAY is told it.
+    fn benchmark_waits_for(&self) -> Option<&'static str> {
+        if self.detection.install().is_none() {
             Some(t("The original game is needed: see the Play page."))
         } else if self.game_running() {
             Some(t("The game is running. Close it to run the benchmark."))
         } else {
             self.start_waits_for().map(t)
-        };
-        // RUN AGAIN as the run shown was; the other kind beside it.
-        let quick_shown = report.as_ref().is_some_and(|r| r.mode == Mode::Quick);
-        let (label, again, tip) = match &report {
-            Some(_) if quick_shown => (n("RUN AGAIN"), Action::QuickBenchmark, n("The quick run again: the scores alone, about a minute and a half; Esc in the game stops it")),
-            Some(_) => (n("RUN AGAIN"), Action::Benchmark, n("Every scene and both tests: about five minutes; Esc in the game stops it")),
-            None => (n("RUN BENCHMARK"), Action::Benchmark, n("Every scene and both tests: about five minutes; Esc in the game stops it")),
-        };
-        let (other_label, other, other_tip) = if quick_shown {
-            (n("FULL RUN"), Action::Benchmark, n("Every scene and both tests: about five minutes; Esc in the game stops it"))
-        } else {
-            (n("QUICK RUN"), Action::QuickBenchmark, n("The scores alone: about a minute and a half"))
-        };
-        // (Alike, and as wide as the longest label needs: a translation never spills out.)
-        let need = |ui: &Ui, text: &str, size: f32| widgets::galley(ui, RichText::new(t(text)).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0;
-        let width = (if compact { 180.0f32 } else { 220.0 }).max(need(ui, label, 15.0)).max(need(ui, other_label, 13.5)).max(need(ui, "STOP", 15.0));
-        // (The banner grows by the words of why, under the buttons.)
-        let why_height = why.map_or(0.0, |why| widgets::wrapped_galley(ui, RichText::new(why).font(body(12.0)), width).size().y + space::XS);
-        let height = why_height + if stacked { if report.is_some() && !running { 332.0 } else { 320.0 } }
-            else if report.is_some() && !running { 196.0 } else { 172.0 };
-        let inset = metal::pipe_inset(HERO_PIPE) + space::XL;
-        // What the banner says before a run, and during one; it grows by those words where they
-        // wrap to more lines than it holds (a narrow window, a long translation), never running
-        // into its frame.
-        let how = if self.benchmarks.running_mode == Mode::Quick {
-            t("The quick run plays automatically in the game's window, about a minute and a half. Press Esc in the game to cancel.")
-        } else {
-            t("The scenes play automatically in the game's window, about five minutes. Press Esc in the game to cancel.")
-        };
-        let intro = t("Eight staged scenes on eight worlds, a test of each graphics level and of each effect, about five minutes at your settings. Close other programs first for a fair score.");
-        let told = match (&report, running) {
-            (_, true) => Some((how, 40.0)),
-            (None, false) => Some((intro, 36.0)),
-            (Some(_), false) => None,
-        };
-        let height = match told {
-            Some((words, title)) => {
-                let column = if stacked { ui.available_width() - 2.0 * inset } else { (ui.available_width() - 2.0 * inset - if compact { 220.0 } else { 280.0 }).max(1.0) }.min(PROSE);
-                let gap = ui.spacing().item_spacing.y;
-                // (The lamp's row, the title, the words.)
-                let left = ui.spacing().interact_size.y.max(16.0) + gap + ui.fonts_mut(|f| f.row_height(&display(title))) + gap + widgets::wrapped_galley(ui, RichText::new(words), column).size().y;
-                let buttons = if running { 52.0 } else { 90.0 + why_height };
-                let least = if stacked { left + space::S + buttons } else { left.max(buttons) } + 2.0 * (inset - space::S) + space::XS;
-                height.max(least.ceil())
-            }
-            None => height,
-        };
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let painter = ui.painter();
-        painter.add(metal::plate(ui.ctx(), rect, PANEL));
-        painter.add(metal::pipe_frame(rect, HERO_PIPE));
-        let mut content = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(inset, inset - space::S))).layout(if stacked { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) }));
-        let ui = &mut content;
-        ui.vertical(|ui| {
-            ui.set_max_width(if stacked { ui.available_width() } else { (ui.available_width() - if compact { 220.0 } else { 280.0 }).max(1.0) }.min(PROSE));
-            // A lamp and what is going on.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let (lamp, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
-                let pulsing = running && !ta_ui::motion::still(ui.ctx());
-                let on = if pulsing { (ui.input(|i| i.time) * 3.0).sin() as f32 * 0.3 + 0.7 } else { 1.0 };
-                if pulsing {
-                    ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
-                }
-                let (status, color) = match (&report, running) {
-                    (_, true) => {
-                        let what = if self.benchmarks.running_mode == Mode::Quick { t("QUICK RUN") } else { t("BENCHMARK RUNNING") };
-                        (tf("{what} · {time}", &[("what", &what), ("time", &crate::battles::length(self.game.running_for().map_or(0, |d| d.as_secs())))]), AMBER)
-                    }
-                    (Some(r), false) => {
-                        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(r.when);
-                        let run = if r.mode == Mode::Quick { t("QUICK RUN") } else { t("FULL RUN") };
-                        (tf("SCORED {when} · {run} · v{version} · {width} × {height}", &[("when", &ta_ui::i18n::upper(&crate::battles::age(when))), ("run", &run), ("version", &r.version), ("width", &r.width), ("height", &r.height)]), GREEN)
-                    }
-                    (None, false) => (t("NOT RUN YET").to_string(), STEEL),
-                };
-                if running {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-                }
-                ui.painter().add(metal::lamp(lamp.center(), 4.0, color, on));
-                ui.label(RichText::new(status).font(strong(12.5)).color(color).extra_letter_spacing(ta_ui::i18n::tracking(2.2)));
-            });
-            match (&report, running) {
-                (Some(r), false) => {
-                    let overall = r.scores().overall;
-                    let tier = Tier::of(overall);
-                    // (Against the run before it, at the same version and size: a change of
-                    // driver, settings or computer shows.)
-                    let before = self.benchmarks.runs.get(self.benchmarks.shown + 1).map(|(_, b)| b).filter(|b| b.version == r.version && b.content == r.content && (b.width, b.height) == (r.width, r.height));
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 14.0;
-                        let score_size = if ui.available_width() < 300.0 { 42.0 } else { 58.0 };
-                        metal::embossed_label(ui, RichText::new(overall.to_string()).font(display(score_size)), TEXT_BRIGHT).hover_tip(t("The reference computer scores 10,000"));
-                        ui.vertical(|ui| {
-                            ui.add_space(12.0);
-                            ui.label(caption("CLASS"));
-                            metal::embossed_label(ui, RichText::new(tier.name()).font(display(26.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.6)), tier_color(tier));
-                        });
-                        if let Some(b) = before {
-                            ui.vertical(|ui| {
-                                ui.add_space(12.0);
-                                let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(b.when);
-                                ui.label(caption(&ta_ui::i18n::upper(&tf("SINCE THE RUN {when}", &[("when", &crate::battles::age(then))]))));
-                                let change = (overall as f32 / b.scores().overall.max(1) as f32 - 1.0) * 100.0;
-                                let (text, color) = if change.abs() < 1.0 { (t("much the same").to_string(), STEEL) }
-                                    else if change > 0.0 { (format!("▲ {change:.0}%"), GREEN) } else { (format!("▼ {:.0}%", -change), AMBER) };
-                                ui.label(RichText::new(text).font(display(22.0)).color(color)).hover_tip(tf("The run before scored {score}", &[("score", &b.scores().overall)]));
-                            });
-                        }
-                    });
-                    tier_ladder(ui, overall);
-                }
-                (_, true) => {
-                    widgets::fitted_title(ui, t("MEASURING"), 40.0, TEXT_BRIGHT);
-                    prose(ui, how, TEXT);
-                }
-                (None, false) => {
-                    widgets::fitted_title(ui, t("HOW FAST IS THIS COMPUTER?"), 36.0, TEXT_BRIGHT);
-                    prose(ui, intro, TEXT);
-                }
-            }
+        }
+    }
+
+    pub(crate) fn benchmark_page(&mut self, ui: &mut Ui) {
+        let (ctx, top) = (ui.ctx().clone(), ui.cursor().min);
+        // (What there is of the page in sight at first, down to where it fades at its foot.)
+        let view = ui.clip_rect().height() - crate::app::page_margin(crate::app::compact_layout(ctx.content_rect().size())) - super::play::PAGE_FADES;
+        // (A run under way: the game the launcher started for it, or one shown so for a capture.)
+        let running = self.benchmarks.running.clone().filter(|_| self.game_running());
+        let why = if running.is_some() { None } else { self.benchmark_waits_for() };
+        let report = self.benchmarks.report().filter(|_| running.is_none()).cloned();
+        let offer = report.as_ref().and_then(|report| self.offer_of(report));
+        let open = offer.as_ref().is_some_and(Offer::open);
+        self.benchmark_head(ui, report.as_ref(), why, !open);
+        self.benchmark_stopped(ui);
+
+        // The pictures: the run's own, and of the worlds of those scenes it has none of. (A run under way has
+        // the last one's dimmed, until its own come.)
+        let file = self.benchmarks.report_path().map(std::path::Path::to_path_buf);
+        if let (Some(last), Some(file)) = (self.benchmarks.report(), &file) {
+            let taken: Vec<_> = last.scenes().filter_map(|part| Some((part.id.clone(), pictures_dir(file).join(part.picture.as_deref()?)))).collect();
+            self.benchmarks.pictures.want(&ctx, file, u32::MAX, taken);
+        }
+        if let Some(running) = &running {
+            self.benchmarks.coming.look(&ctx, running);
+        }
+        let bare = |id: &str| self.benchmarks.report().and_then(|last| last.part(id)).is_none_or(|part| part.picture.is_none())
+            || (!self.benchmarks.pictures.loading() && self.benchmarks.pictures.picture(id).is_none());
+        let lands: Vec<String> = SCENES.iter().zip(WORLDS).filter(|(scene, _)| bare(scene.id)).map(|(_, world)| world.to_string()).collect();
+        self.want_lands(&ctx, lands);
+        self.take_in_pictures(&ctx);
+        let worlds = std::array::from_fn(|k| {
+            let last = self.benchmarks.pictures.picture(SCENES[k].id).filter(|_| running.is_some()).map(|(picture, since)| (picture, super::posters::come(&ctx, since)));
+            last.or_else(|| super::land_of(&ctx, &self.stills, WORLDS[k])).map(|(picture, come)| (picture.clone(), come))
         });
-        if stacked { ui.add_space(space::S); }
-        ui.with_layout(Layout::top_down(if stacked { Align::Min } else { Align::Max }), |ui| {
-            // (STOP, 52 high; or the two buttons, 52 and 34 high, 4 apart, and why under them.)
-            let buttons = if running { 52.0 } else { 90.0 + why_height };
-            if !stacked {
-                ui.add_space(((ui.available_height() - buttons) * 0.5).max(0.0));
-            }
-            if running {
-                let stop = ui.add(ActionButton::secondary("STOP").size(width, 52.0)).hover_tip(t("Ends the run at once: the game closes, and no report is kept"));
-                if stop.clicked() {
-                    self.push(Action::StopBenchmark);
+
+        if let Some(scored) = self.benchmarks.scored.take() {
+            self.bench.board.arrives(scored);
+        }
+        let tells = match (&running, &report, &file) {
+            (Some(_), ..) => {
+                let quick = self.benchmarks.running_mode == Mode::Quick;
+                let what = if quick { t("QUICK RUN") } else { t("BENCHMARK RUNNING") };
+                Tells::UnderWay {
+                    what: tf("{what} · {time}", &[("what", &what), ("time", &crate::battles::length(self.game.running_for().map_or(0, |d| d.as_secs())))]),
+                    how: if quick {
+                        t("The quick run plays automatically in the game's window, about a minute and a half. Press Esc in the game to cancel.")
+                    } else {
+                        t("The scenes play automatically in the game's window, about five minutes. Press Esc in the game to cancel.")
+                    },
+                    stops: self.launching.is_none(),
                 }
-                return;
             }
-            let ready = why.is_none();
-            let explained = |button: egui::Response, ok: &str| match why {
-                Some(why) => button.disabled_tip(why),
-                None => button.hover_tip(t(ok)),
-            };
-            let main = explained(ui.add_enabled(ready, ActionButton::primary(label).size(width, 52.0)), tip);
-            if main.clicked() {
-                ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::BigButton);
-                self.push(again);
+            (None, Some(report), Some(file)) => {
+                let shown = self.benchmarks.shown;
+                Tells::Run(score::Run { report, file, before: self.benchmarks.before(shown), best: self.benchmarks.best(shown) })
             }
-            ui.add_space(space::XS);
-            let second = explained(ui.add_enabled(ready, ActionButton::secondary(other_label).size(width, 34.0)), other_tip);
-            if second.clicked() {
-                ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::BigButton);
-                self.push(other);
-            }
-            // (Why they cannot be pressed, in words: a greyed button takes no keys to say it.)
-            if let Some(why) = why {
-                ui.add_space(space::XS);
-                ui.allocate_ui_with_layout(vec2(width, why_height), Layout::top_down(Align::Min), |ui| {
-                    ui.add(egui::Label::new(RichText::new(why).font(body(12.0)).color(AMBER)).wrap());
+            _ => Tells::Nothing { what: t("Eight staged scenes on eight worlds, a test of each graphics level and of each effect, about five minutes at your settings. Close other programs first for a fair score."), why },
+        };
+        // (As tall as leaves what is to be done with it, and the tabs, in sight.)
+        let under = if open { 46.0 + APART } else { 0.0 } + APART + TABS;
+        let tall = view - (ui.cursor().min.y - top.y) - under;
+        let seen = Seen { taken: if running.is_some() { &self.benchmarks.coming } else { &self.benchmarks.pictures }, worlds };
+        let asked = self.bench.board.show(ui, &mut self.foundry, &tells, &seen, tall, self.capture.is_some());
+        if std::mem::take(&mut self.bench.to_share) && let (Some(report), Some(file)) = (&report, &file) {
+            // (With the scene that is looked at on it.)
+            self.bench.share = Some(Share::new(&ctx, report.clone(), file.clone(), self.bench.board.looked_at().unwrap_or(0)));
+        }
+        match asked {
+            Some(score::Asked::Full) => self.push(Action::Benchmark),
+            Some(score::Asked::Quick) => self.push(Action::QuickBenchmark),
+            Some(score::Asked::Stop) => self.push(Action::StopBenchmark),
+            Some(score::Asked::Picture(path)) => self.push(Action::OpenPath(path)),
+            None => {}
+        }
+        ui.add_space(APART - ui.spacing().item_spacing.y);
+        let Some(report) = report else {
+            about_cards(ui);
+            return;
+        };
+        if let Some(offer) = offer.as_ref().filter(|offer| offer.open()) {
+            self.benchmark_offer(ui, offer);
+            ui.add_space(APART - ui.spacing().item_spacing.y);
+        }
+        let mut tab = self.bench.tab.unwrap_or(if open { Tab::Settings } else { Tab::Run });
+        let tabs = [(Tab::Settings, n("SETTINGS")), (Tab::Run, n("THE RUN")), (Tab::Card, n("GRAPHICS CARD")), (Tab::Computer, n("THIS COMPUTER")), (Tab::Runs, n("EARLIER RUNS"))];
+        if widgets::segmented_fill(ui, &mut tab, &tabs).changed() {
+            self.bench.tab = Some(tab);
+        }
+        ui.add_space(APART - ui.spacing().item_spacing.y);
+        // (Another tab's words from their top: each scrolls and folds as it was left.)
+        ui.push_id(tab as usize, |ui| match tab {
+            Tab::Settings => {
+                let yours = self.config.graphics.preset;
+                let limit = self.config.gameplay.unit_limit;
+                pair(ui, offer.is_some(), |ui, first| {
+                    if let (true, Some(offer)) = (first, &offer) {
+                        recommended_card(ui, offer, limit);
+                        return;
+                    }
+                    widgets::card(ui, |ui| {
+                        widgets::card_title(ui, "SETTINGS TEST");
+                        settings_test(ui, &report, offer.as_ref().map(|offer| &offer.rec), yours);
+                    });
                 });
+            }
+            Tab::Run => {
+                widgets::card(ui, |ui| {
+                    widgets::card_title(ui, "THE RUN IN TIME");
+                    timeline(ui, &report);
+                });
+                ui.add_space(APART);
+                widgets::card(ui, |ui| {
+                    widgets::card_title(ui, if report.first() { "EACH BATTLE" } else { "EACH SCENE" });
+                    battles_table(ui, &report);
+                });
+                if !report.first() {
+                    ui.add_space(APART);
+                    widgets::card(ui, |ui| {
+                        widgets::card_title(ui, "FRAME TIMES");
+                        frame_times(ui, &report);
+                    });
+                }
+            }
+            Tab::Card if report.first() => {
+                widgets::card_accent(ui, Some(AMBER), |ui| {
+                    prose(ui, t("A report of the first benchmark (three battles): its scores stand as they were given. Run the benchmark again to see its eight scenes with their pictures, where the graphics card's time goes and what each effect costs."), TEXT);
+                });
+            }
+            Tab::Card => pair(ui, true, |ui, first| {
+                widgets::card(ui, |ui| {
+                    if first {
+                        widgets::card_title(ui, "WHERE THE GRAPHICS CARD'S TIME GOES");
+                        passes_chart(ui, &report);
+                    } else {
+                        widgets::card_title(ui, "WHAT EACH EFFECT COSTS");
+                        effects_chart(ui, &report);
+                    }
+                });
+            }),
+            Tab::Computer => pair(ui, true, |ui, first| if first { system_card(ui, &report) } else { scores_card(ui, &report) }),
+            Tab::Runs => {
+                // (A run picked comes up on the plate, at the top of the page.)
+                if let Some(run) = self.runs_list(ui) {
+                    self.benchmarks.shown = run;
+                    ui.scroll_to_rect(Rect::from_min_size(top, vec2(1.0, 1.0)), Some(Align::Min));
+                }
             }
         });
     }
 
-    /// Sharing always uses the selected run, including when an older report is being viewed.
-    /// The run's notes (its skins, its accessibility settings) at the left, what can be done with
-    /// it at the right (on a narrow page, under them).
-    fn benchmark_report_actions(&mut self, ui: &mut Ui, report: &Report) {
-        let path = self.benchmarks.report_path().map(std::path::Path::to_path_buf);
-        let mut open = None;
-        let mut copy = false;
-        let buttons = |ui: &mut Ui, open: &mut Option<std::path::PathBuf>, copy: &mut bool| {
-            if ui.add(ActionButton::secondary("COPY RESULTS")).hover_tip(t("Copy this run's scores, frame rates and computer details to share")).clicked() {
-                *copy = true;
+    /// The page's name, and beside it what there is to do: a run made anew, either way, and shown around.
+    /// (Before the first the plate has the runs; during one, STOP.) `brass`: a full run is what one comes for.
+    fn benchmark_head(&mut self, ui: &mut Ui, report: Option<&Report>, why: Option<&'static str>, brass: bool) {
+        const ABOUT: &str = n("Eight scenes on TA Reborn's own worlds and two tests, measured: scores for this computer, the settings that suit it, and what each effect costs.");
+        const HIGH: f32 = 34.0;
+        let mut asked = None;
+        let ways = [(n("FULL RUN"), score::FULL, Action::Benchmark), (n("QUICK RUN"), score::QUICK, Action::QuickBenchmark)];
+        let button = |k: usize, label: &'static str| if k == 0 && brass { ActionButton::primary(label) } else { ActionButton::secondary(label) }.height(HIGH);
+        let share = ActionButton::secondary("SHARE SCORE").height(HIGH);
+        let mut shares = false;
+        let least = ways.iter().enumerate().map(|(k, way)| button(k, way.0).width_in(ui)).sum::<f32>() + share.width_in(ui) + 2.0 * space::S;
+        page_head_about(ui, "BENCHMARK", Some(ABOUT), if report.is_some() { least } else { 0.0 }, |ui| {
+            if report.is_none() {
+                return;
             }
-            if let Some(path) = &path
-                && ui.add(ActionButton::secondary("OPEN REPORT FILE")).hover_tip(path.display().to_string()).clicked()
-            {
-                *open = Some(path.clone());
-            }
-        };
-        let notes = |ui: &mut Ui| {
-            ui.label(RichText::new(skin_summary(report)).color(STEEL));
-            if report.reduced_motion || report.reduced_flashes {
-                prose(ui, &accessibility_summary(report), AMBER);
-            }
-        };
-        if ui.available_width() >= 760.0 {
-            // (The row as tall as its buttons from the start: a note alone stands on their
-            // centre line, two from their top.)
-            const ROW: f32 = 32.0;
-            let alone = !(report.reduced_motion || report.reduced_flashes);
-            ui.horizontal(|ui| {
-                ui.set_min_height(ROW);
-                let layout = if alone { Layout::left_to_right(Align::Center) } else { Layout::top_down(Align::Min) };
-                ui.allocate_ui_with_layout(vec2(ui.available_width() * 0.55, ROW), layout, notes);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| buttons(ui, &mut open, &mut copy));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
+                for (k, (label, tip, way)) in ways.into_iter().enumerate() {
+                    let response = ui.add_enabled(why.is_none(), button(k, label));
+                    let response = match why {
+                        Some(why) => response.disabled_tip(why),
+                        None => response.hover_tip(t(tip)),
+                    };
+                    score::keeps_the_keys(&response, false);
+                    if response.clicked() {
+                        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::BigButton);
+                        asked = Some(way);
+                    }
+                }
+                shares = ui.add(share).hover_tip(t("This run as a card, with the scene on show: a picture to paste or to keep")).clicked();
             });
-        } else {
-            notes(ui);
-            ui.horizontal_wrapped(|ui| buttons(ui, &mut open, &mut copy));
+        });
+        if shares {
+            self.bench.asks_to_share();
         }
-        if let Some(path) = open {
-            self.push(Action::OpenPath(path));
+        // (Why they cannot be pressed, in words: a greyed button takes no keys to say it.)
+        if let Some(why) = why.filter(|_| report.is_some()) {
+            ui.add(egui::Label::new(RichText::new(why).font(body(12.5)).color(AMBER)).wrap());
+            ui.add_space(space::XS);
         }
-        if copy {
-            self.push(Action::Copy(report_summary(report)));
+        if let Some(asked) = asked {
+            self.push(asked);
         }
     }
 
@@ -544,203 +429,282 @@ impl LauncherApp {
             });
             prose(ui, &why, TEXT);
         });
-        ui.add_space(14.0);
+        ui.add_space(APART);
         if dismiss {
             self.benchmarks.stopped = None;
             self.benchmarks.not_started = false;
         }
     }
 
-    /// The settings the run recommends, against the player's: each setting APPLY changes, before
-    /// and after, and the button that applies them, only for a run of this graphics card and
-    /// version of TA Reborn (another's says so); once applied, what it changed and UNDO, until
-    /// anything changes.
-    fn recommendation_card(&mut self, ui: &mut Ui, report: &Report, rec: &Recommendation) {
-        let g = self.config.graphics.clone();
-        let limit = self.config.gameplay.unit_limit;
-        let stale = crate::benchmarks::stale(report, &g.gpu);
-        let undo = self.benchmarks.undo_offered(&g, limit);
-        let (after, after_limit) = ta_ui::benchmark::applied(rec, &g, limit);
-        let pending = ta_ui::benchmark::changes((&g, limit), (&after, after_limit));
-        let mut asked = None;
-        widgets::card_accent(ui, Some(if stale.is_some() { AMBER } else { GREEN }), |ui| {
-            ui.horizontal(|ui| {
-                widgets::status_mark(ui, Mark::Ok);
-                ui.label(RichText::new(t("RECOMMENDED SETTINGS")).font(strong(13.0)).color(GREEN).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
-            });
+    /// What the run recommends (if it does), against the player's settings: only a run of this graphics card
+    /// and version of TA Reborn is for this computer.
+    fn offer_of(&mut self, report: &Report) -> Option<Offer> {
+        let rec = crate::benchmarks::recommendation(report)?;
+        let (g, limit) = (&self.config.graphics, self.config.gameplay.unit_limit);
+        let (after, after_limit) = ta_ui::benchmark::applied(&rec, g, limit);
+        let pending = ta_ui::benchmark::changes((g, limit), (&after, after_limit));
+        let applied = if pending.is_empty() { self.benchmarks.undo_offered(g, limit).map(|(before, before_limit)| ta_ui::benchmark::changes((&before, before_limit), (g, limit))) } else { None };
+        Some(Offer { stale: crate::benchmarks::stale(report, &g.gpu), rec, pending, applied })
+    }
+
+    /// The settings that suit this computer, in a row under the plate: to be had with a press, or had, with the
+    /// way back until anything changes.
+    fn benchmark_offer(&mut self, ui: &mut Ui, offer: &Offer) {
+        let had = offer.pending.is_empty();
+        let (button, tip) = if had {
+            // (It comes up where APPLY THESE SETTINGS was: the second click of a double click takes nothing back.)
+            let fresh = ta_ui::fresh::just_up(ui.ctx(), egui::Id::new("benchmark_undo"));
+            (ActionButton::secondary("UNDO").answers(fresh), n("Your settings back as they were before APPLY"))
+        } else {
+            (ActionButton::primary("APPLY THESE SETTINGS"), n("The next game starts with them; they stay yours to change in Settings"))
+        };
+        const PAD: f32 = 12.0;
+        const LAMP: f32 = 20.0;
+        let done = had.then(|| widgets::galley(ui, RichText::new(t("✔ APPLIED")).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)).color(GREEN)));
+        let taken = button.width_in(ui) + done.as_ref().map_or(0.0, |done| done.size().x + 14.0);
+        let room = (ui.available_width() - 2.0 * PAD - LAMP - taken - 16.0).max(120.0);
+        let title = widgets::fitted_galley(ui, |size| RichText::new(tf("{level} graphics suit this computer", &[("level", &ta_ui::benchmark::level_name(offer.rec.level))])).font(strong(size)), 15.0, room, 0.8);
+        let words = if had { t("The next game starts with them; they stay yours to change in Settings").to_string() } else { held_words(&offer.rec) };
+        let mut job = egui::text::LayoutJob::simple(words.clone(), body(12.5), STEEL, room);
+        job.wrap.max_rows = 2;
+        let words_there = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), (title.size().y + words_there.size().y + 12.0).max(46.0)), Sense::hover());
+        let painter = ui.painter();
+        painter.add(metal::plate(ui.ctx(), rect, PANEL));
+        painter.add(metal::lamp(pos2(rect.min.x + PAD + 6.0, rect.center().y), 4.0, GREEN, 1.0));
+        let at = pos2(rect.min.x + PAD + LAMP, rect.center().y - (title.size().y + words_there.size().y) / 2.0);
+        metal::outlined(painter, at, title.clone(), TEXT_BRIGHT);
+        let elided = words_there.elided;
+        let said = Rect::from_min_size(at + vec2(0.0, title.size().y), words_there.size());
+        painter.galley(said.min, words_there, STEEL);
+        let said = ui.interact(said, ui.id().with("held"), Sense::hover());
+        if elided {
+            said.hover_tip(words);
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(PAD, 0.0))).layout(Layout::right_to_left(Align::Center)));
+        child.spacing_mut().item_spacing.x = 14.0;
+        let pressed = child.add(button).hover_tip(t(tip)).clicked();
+        if let Some(done) = done {
+            child.add(egui::Label::new(done));
+        }
+        if pressed && had {
+            self.push(Action::UndoRecommendation);
+        } else if pressed && let Some(path) = self.benchmarks.report_path() {
+            self.push(Action::ApplyRecommendation(path.to_path_buf()));
+        }
+    }
+
+    /// The runs there have been, the newest first, each a strip with a scene of its own at its left, when it
+    /// was, what it was, and what it came to: a press brings its report up. The latest ten, and the rest kept
+    /// on asking. The one picked.
+    fn runs_list(&mut self, ui: &mut Ui) -> Option<usize> {
+        const FIRST: usize = 10;
+        const HIGH: f32 = 66.0;
+        const BETWEEN: f32 = 8.0;
+        /// No wider is a scene's picture read for it.
+        const SMALL: u32 = 480;
+        let (ctx, dir) = (ui.ctx().clone(), self.benchmarks.dir.clone());
+        let count = self.benchmarks.runs.len();
+        let listed = if self.bench.all { count } else { count.min(FIRST) };
+        // (The scene is another from run to run; that of a run without pictures, the storm's land.)
+        let scene = |report: &Report| -> Option<(String, String)> {
+            let taken: Vec<_> = report.scenes().filter_map(|part| Some((part.id.clone(), part.picture.clone()?))).collect();
+            taken.get(report.when as usize % taken.len().max(1)).cloned()
+        };
+        let pictures: Vec<(String, PathBuf)> = self.benchmarks.runs.iter().take(listed).filter_map(|(file, report)| Some((file.display().to_string(), pictures_dir(file).join(scene(report)?.1)))).collect();
+        self.benchmarks.glimpses.want(&ctx, &dir, SMALL, pictures);
+        if self.benchmarks.runs.iter().take(listed).any(|(_, report)| scene(report).is_none()) {
+            self.want_lands(&ctx, [WORLDS[2].to_string()]);
+        }
+        let mut pick = None;
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = BETWEEN;
+            // (Room over the first for it to rise into.)
+            ui.add_space(4.0);
+            for (i, (file, report)) in self.benchmarks.runs.iter().enumerate().take(listed) {
+                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), HIGH), Sense::click());
+                widgets::reveal_focus(ui, &response);
+                let shown = i == self.benchmarks.shown;
+                let overall = report.scores().overall;
+                let tier = Tier::of(overall);
+                let age = crate::battles::age(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(report.when));
+                let run = if report.first() { t("first benchmark") } else if report.mode == Mode::Quick { t("quick run") } else { t("full run") };
+                let detail = format!("{run} · {} × {} · v{}", report.width, report.height, report.version);
+                // (Named for a screen reader as it reads: when, the run, its score and class; the
+                // one shown, chosen.)
+                response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, shown, format!("{age}, {detail}: {overall}, {}", tier.name())));
+                if response.clicked() {
+                    ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
+                    pick = Some(i);
+                }
+                if !ui.is_rect_visible(rect) {
+                    continue;
+                }
+                let framed = Framed::stand(ui, rect, &response, false);
+                let (inside, painter) = (framed.inside, ui.painter());
+                painter.add(metal::plate(ui.ctx(), inside, PANEL.lerp_to_gamma(PANEL_HI, if shown { 1.0 } else { framed.hot * 0.7 })));
+                let land = Rect::from_min_size(inside.min, vec2((inside.width() * 0.30).min(360.0).floor(), inside.height()));
+                let picture = self.benchmarks.glimpses.picture(&file.display().to_string()).map(|(picture, since)| (picture, super::posters::come(ui.ctx(), since)))
+                    .or_else(|| super::land_of(ui.ctx(), &self.stills, WORLDS[2]).filter(|_| scene(report).is_none()));
+                if let Some((picture, come)) = picture {
+                    framed.show_in(ui, &response, picture, land, 0.34, framed.light(come, 0.9));
+                }
+                let middle = inside.center().y;
+                // From the right: its score, its class, and what had come of it since the one before.
+                let right = inside.max.x - 14.0;
+                let score = widgets::galley(ui, RichText::new(grouped(u64::from(overall))).font(display(26.0)));
+                let (top, foot) = metal::cap_band(&score);
+                let class = widgets::galley(ui, RichText::new(tier.name()).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)).color(tier_color(tier)));
+                let y = middle - (foot - top + 5.0 + class.size().y) / 2.0;
+                metal::embossed(painter, pos2(right - score.size().x, y - top), score.clone(), TEXT_BRIGHT);
+                metal::outlined(painter, pos2(right - class.size().x, y + foot - top + 4.0), class.clone(), tier_color(tier));
+                let mut room = right - score.size().x.max(class.size().x) - 16.0;
+                if let Some(before) = self.benchmarks.before(i) {
+                    let change = (overall as f32 / before.scores().overall.max(1) as f32 - 1.0) * 100.0;
+                    if change.abs() >= 1.0 && inside.width() >= 560.0 {
+                        let (text, colour) = if change > 0.0 { (format!("▲ {change:.0}%"), GREEN) } else { (format!("▼ {:.0}%", -change), AMBER) };
+                        let change = widgets::galley(ui, RichText::new(text).font(strong(13.5)).color(colour));
+                        painter.galley(pos2(room - change.size().x, middle - change.size().y / 2.0), change.clone(), colour);
+                        room -= change.size().x + 16.0;
+                    }
+                }
+                let left = land.min.x + land.width() * 0.90;
+                let line = |words: &str, font: egui::FontId, y: f32, colour: Color32| {
+                    let mut job = egui::text::LayoutJob::simple(words.to_string(), font, colour, (room - left).max(1.0));
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    metal::outlined(painter, pos2(left, y), painter.layout_job(job), colour);
+                };
+                line(&age, strong(16.0), middle - 20.0, CREAM.lerp_to_gamma(TEXT_BRIGHT, framed.hot));
+                line(&detail, body(12.5), middle + 2.0, STEEL);
+                framed.frame(ui, &response, shown);
+                widgets::focus_ring(ui, &response, framed.at);
+                response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
+        });
+        ui.add_space(space::S);
+        let link = |ui: &mut Ui, label: &str| ui.link(RichText::new(label).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 24.0;
+            // (The runs past the first ten, a click away.)
+            if count > FIRST {
+                let label = if self.bench.all { t("SHOW THE LATEST TEN").to_string() } else { tf("SHOW {count} MORE", &[("count", &(count - FIRST))]) };
+                if link(ui, &label).clicked() {
+                    self.bench.all = !self.bench.all;
+                }
+            }
+            if link(ui, t("OPEN THE REPORTS' FOLDER")).hover_tip(dir.display().to_string()).clicked() {
+                self.push(Action::OpenFolder(dir));
+            }
+        });
+        pick
+    }
+}
+
+/// Two cards side by side where the page is wide enough, else one under the other; or one alone. (`add` is
+/// told whether it is the first.)
+fn pair(ui: &mut Ui, two: bool, mut add: impl FnMut(&mut Ui, bool)) {
+    if two && ui.available_width() >= TWO {
+        widgets::columns(ui, 2, |columns| {
+            add(&mut columns[0], true);
+            add(&mut columns[1], false);
+        });
+        return;
+    }
+    if two {
+        add(ui, true);
+        ui.add_space(APART);
+    }
+    add(ui, false);
+}
+
+/// The settings the run recommends, against the player's: each setting APPLY changes, before and after, or
+/// changed; for a run of another graphics card or version what it recommends, and why it is not to be applied.
+fn recommended_card(ui: &mut Ui, offer: &Offer, limit: u32) {
+    let rec = &offer.rec;
+    widgets::card_accent(ui, Some(if offer.stale.is_some() { AMBER } else { GREEN }), |ui| {
+        ui.horizontal(|ui| {
+            widgets::status_mark(ui, Mark::Ok);
+            ui.label(RichText::new(t("RECOMMENDED SETTINGS")).font(strong(13.0)).color(GREEN).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+        });
+        // (On offer, the strip over the tabs has said which.)
+        if !offer.open() {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 metal::embossed_label(ui, RichText::new(t(rec.level.label())).font(display(30.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)), TEXT_BRIGHT);
                 ui.label(RichText::new(held_words(rec)).color(TEXT));
             });
-            ui.add_space(space::S);
-            match (&stale, pending.is_empty(), &undo) {
-                // (Another computer's, or another version's: what it recommends, not to apply.)
-                (Some(stale), _, _) => {
-                    recommended_rows(ui, rec, limit);
-                    let why = match stale {
-                        crate::benchmarks::Stale::Card(gpu) => tf("This run was on another graphics card, the {gpu}: run the benchmark on this one for its settings.", &[("gpu", gpu)]),
-                        crate::benchmarks::Stale::Version(version) => tf("This run was in TA Reborn {version}: run the benchmark again for this version's settings.", &[("version", version)]),
-                    };
-                    prose(ui, &why, AMBER);
-                }
-                (None, false, _) => {
-                    ta_ui::benchmark::changes_heading(ui, n("WHAT APPLY CHANGES"));
-                    ta_ui::benchmark::changes_list(ui, &pending);
-                }
-                (None, true, Some((before, before_limit))) => {
-                    ta_ui::benchmark::changes_heading(ui, n("WHAT APPLY CHANGED"));
-                    ta_ui::benchmark::changes_list(ui, &ta_ui::benchmark::changes((before, *before_limit), (&g, limit)));
-                }
-                (None, true, None) => recommended_rows(ui, rec, limit),
-            }
-            ui.add_space(space::XS);
-            prose(ui, &tf("The processor keeps up with battles of {n} units a player (two players at it).", &[("n", &ta_ui::i18n::grouped(rec.unit_limit as u64))]), STEEL);
-            for note in &rec.notes {
-                let text = match note {
-                    Note::GpuBound => n("The graphics card sets the pace: a lower level gains the most frames."),
-                    Note::CpuBound => n("The processor sets the pace in the largest battles: a lower unit limit keeps them smooth."),
-                    Note::Balanced => n("The graphics card and the processor keep pace with each other."),
-                    Note::BelowTarget => n("Even Low falls short of 60 frames a second here: the picture is drawn at a lower resolution."),
-                    Note::Memory => n("Memory is short: close other programs while you play."),
-                    Note::Vsync => n("The game runs faster than the screen refreshes: vertical sync keeps the picture steady at no cost."),
-                    Note::Untimed => n("This graphics card does not time its own work: its score is read from the frames' times."),
-                    Note::LeftOut => n("Units of an expansion not installed were left out of the battles: the scores do not compare with other computers'."),
-                };
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let (dot, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
-                    ui.painter().add(metal::lamp(dot.center(), 2.6, if matches!(note, Note::BelowTarget | Note::Memory | Note::LeftOut) { AMBER } else { GREEN }, 1.0));
-                    prose(ui, t(text), TEXT);
-                });
-            }
-            if stale.is_some() {
-                return;
-            }
-            ui.add_space(space::S);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                if !pending.is_empty() {
-                    let apply = ui.add(ActionButton::primary("APPLY THESE SETTINGS")).hover_tip(t("The next game starts with them; they stay yours to change in Settings"));
-                    if apply.clicked() {
-                        asked = Some(ta_ui::benchmark::Optimised::Apply);
-                    }
-                } else {
-                    ui.add_enabled(false, ActionButton::primary("✔ APPLIED"));
-                    if undo.is_some() && ui.add(ActionButton::secondary("UNDO")).hover_tip(t("Your settings back as they were before APPLY")).clicked() {
-                        asked = Some(ta_ui::benchmark::Optimised::Undo);
-                    }
-                }
-            });
-        });
-        match asked {
-            Some(ta_ui::benchmark::Optimised::Apply) => {
-                if let Some(path) = self.benchmarks.report_path() {
-                    self.push(Action::ApplyRecommendation(path.to_path_buf()));
-                }
-            }
-            Some(ta_ui::benchmark::Optimised::Undo) => self.push(Action::UndoRecommendation),
-            _ => {}
         }
-    }
-
-    /// Each scene of the run shown: its picture, its world and moment, its frame rate and
-    /// slowest frames, what it shows off; the rest of its figures a hover away.
-    fn scenes_gallery(&mut self, ui: &mut Ui, report: &Report) {
-        let scenes: Vec<ta_config::benchmark::Part> = report.scenes().cloned().collect();
-        let pictures: Vec<Option<egui::TextureHandle>> = scenes.iter().map(|p| p.picture.as_deref().and_then(|name| self.benchmarks.picture(ui.ctx(), name))).collect();
-        widgets::card(ui, |ui| {
-            widgets::card_title(ui, "THE SCENES");
-            if report.mode == Mode::Quick {
-                prose(ui, t("A quick run plays the storm's first seconds and the twenty thousand: a full run plays all eight scenes."), STEEL_DIM);
-                ui.add_space(space::S);
+        ui.add_space(space::S);
+        match (&offer.stale, offer.pending.is_empty(), &offer.applied) {
+            // (Another computer's, or another version's: what it recommends, not to apply.)
+            (Some(stale), ..) => {
+                recommended_rows(ui, rec, limit);
+                let why = match stale {
+                    crate::benchmarks::Stale::Card(gpu) => tf("This run was on another graphics card, the {gpu}: run the benchmark on this one for its settings.", &[("gpu", gpu)]),
+                    crate::benchmarks::Stale::Version(version) => tf("This run was in TA Reborn {version}: run the benchmark again for this version's settings.", &[("version", version)]),
+                };
+                prose(ui, &why, AMBER);
             }
-            let gap = SCENE_GAP;
-            let columns = scene_columns(ui.available_width(), scenes.len());
-            let width = (ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32;
-            for (row, chunk) in scenes.chunks(columns).enumerate() {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for (k, part) in chunk.iter().enumerate() {
-                        let picture = pictures[row * columns + k].as_ref();
-                        ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
-                            ui.set_width(width);
-                            scene_card(ui, report, part, picture);
-                        });
+            (None, false, _) => {
+                ta_ui::benchmark::changes_heading(ui, n("WHAT APPLY CHANGES"));
+                ta_ui::benchmark::changes_list(ui, &offer.pending);
+            }
+            (None, true, Some(applied)) => {
+                ta_ui::benchmark::changes_heading(ui, n("WHAT APPLY CHANGED"));
+                ta_ui::benchmark::changes_list(ui, applied);
+            }
+            (None, true, None) => recommended_rows(ui, rec, limit),
+        }
+        ui.add_space(space::XS);
+        prose(ui, &tf("The processor keeps up with battles of {n} units a player (two players at it).", &[("n", &grouped(rec.unit_limit as u64))]), STEEL);
+        for note in &rec.notes {
+            let text = match note {
+                Note::GpuBound => n("The graphics card sets the pace: a lower level gains the most frames."),
+                Note::CpuBound => n("The processor sets the pace in the largest battles: a lower unit limit keeps them smooth."),
+                Note::Balanced => n("The graphics card and the processor keep pace with each other."),
+                Note::BelowTarget => n("Even Low falls short of 60 frames a second here: the picture is drawn at a lower resolution."),
+                Note::Memory => n("Memory is short: close other programs while you play."),
+                Note::Vsync => n("The game runs faster than the screen refreshes: vertical sync keeps the picture steady at no cost."),
+                Note::Untimed => n("This graphics card does not time its own work: its score is read from the frames' times."),
+                Note::LeftOut => n("Units of an expansion not installed were left out of the battles: the scores do not compare with other computers'."),
+            };
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
+                ui.painter().add(metal::lamp(dot.center(), 2.6, if matches!(note, Note::BelowTarget | Note::Memory | Note::LeftOut) { AMBER } else { GREEN }, 1.0));
+                prose(ui, t(text), TEXT);
+            });
+        }
+    });
+}
+
+/// What the scores were made of, and what they compare with.
+fn scores_card(ui: &mut Ui, report: &Report) {
+    let scores = report.scores();
+    widgets::card(ui, |ui| {
+        widgets::card_title(ui, "THE SCORES");
+        let parts = [("gpu", n("GRAPHICS CARD"), scores.gpu, GPU), ("cpu", n("PROCESSOR"), scores.cpu, CPU), ("ram", n("MEMORY"), scores.ram, RAM)];
+        let width = caption_width(ui, &parts.map(|part| part.1));
+        for (part, title, score, colour) in parts {
+            field_with(ui, title, width, |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.label(RichText::new(grouped(u64::from(score))).font(strong(17.0)).color(colour));
+                    // (Its name is in the computer's card.)
+                    for line in score::lines_of(report, part).iter().skip(1) {
+                        ui.add(egui::Label::new(RichText::new(line).color(TEXT)).wrap());
                     }
                 });
-                ui.add_space(gap);
-            }
-        });
-    }
-
-    /// The runs before (newest first): each a click away (by the keys too), the report it shows
-    /// coming up at the top of the page. The latest ten, and the rest kept on asking.
-    fn history_card(&mut self, ui: &mut Ui) -> Option<usize> {
-        const FIRST: usize = 10;
-        let mut pick = None;
-        let dir = self.benchmarks.dir.clone();
-        let all_id = egui::Id::new("launcher_benchmark_all_runs");
-        let mut all = ui.ctx().data(|d| d.get_temp::<bool>(all_id)).unwrap_or(false);
-        widgets::card(ui, |ui| {
-            widgets::card_title(ui, "EARLIER RUNS");
-            let count = self.benchmarks.runs.len();
-            for (i, (_, r)) in self.benchmarks.runs.iter().enumerate().take(if all { count } else { FIRST }) {
-                let shown = i == self.benchmarks.shown;
-                let overall = r.scores().overall;
-                let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(r.when);
-                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
-                widgets::reveal_focus(ui, &response);
-                let hot = response.hovered() || response.has_focus();
-                let painter = ui.painter();
-                if shown || hot {
-                    painter.rect_filled(rect, CornerRadius::same(2), if shown { PANEL_HI } else { Color32::from_white_alpha(8) });
-                }
-                if shown {
-                    painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::ZERO, AMBER);
-                }
-                // Two lines leave the age and resolution readable in the narrow half-page
-                // card. Ellipsize the left text before the measured score/class on the right.
-                let (top, bottom) = (rect.min.y + 13.0, rect.min.y + 33.0);
-                let tier = Tier::of(overall);
-                let score_rect = painter.text(pos2(rect.max.x - 10.0, top), Align2::RIGHT_CENTER, overall.to_string(), strong(15.0), TEXT_BRIGHT);
-                let class_rect = painter.text(pos2(rect.max.x - 10.0, bottom), Align2::RIGHT_CENTER, tier.name(), strong(11.0), tier_color(tier));
-                let left_text = |text: String, y, font, color, right: f32| {
-                    let x = rect.min.x + 12.0;
-                    let mut job = egui::text::LayoutJob::simple(text, font, color, (right - x - 12.0).max(0.0));
-                    job.wrap.max_rows = 1;
-                    job.wrap.break_anywhere = true;
-                    let galley = painter.layout_job(job);
-                    painter.galley(pos2(x, y - galley.size().y / 2.0), galley, color);
-                };
-                let age = crate::battles::age(when);
-                left_text(age.clone(), top, body(13.0), if shown { TEXT_BRIGHT } else { TEXT }, score_rect.min.x);
-                let run = if r.first() { t("first benchmark") } else if r.mode == Mode::Quick { t("quick run") } else { t("full run") };
-                let detail = format!("{run} · {} × {} · v{}", r.width, r.height, r.version);
-                left_text(detail.clone(), bottom, body(12.0), STEEL, class_rect.min.x);
-                // (Named for a screen reader as it reads: when, the run, its score and class; the
-                // one shown, chosen.)
-                response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, shown, format!("{age}, {detail}: {overall}, {}", tier.name())));
-                widgets::focus_ring(ui, &response, rect);
-                if response.hover_tip(detail).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    pick = Some(i);
-                }
-            }
-            // (The runs past the first ten, a click away.)
-            if count > FIRST {
-                let label = if all { t("SHOW THE LATEST TEN").to_string() } else { tf("SHOW {count} MORE", &[("count", &(count - FIRST))]) };
-                if ui.link(RichText::new(label).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).clicked() {
-                    all = !all;
-                }
-            }
-            ui.add_space(space::S);
-            if ui.link(RichText::new(t("OPEN THE REPORTS' FOLDER")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).hover_tip(dir.display().to_string()).clicked() {
-                self.push(Action::OpenFolder(dir.clone()));
-            }
-        });
-        ui.ctx().data_mut(|d| d.insert_temp(all_id, all));
-        pick
-    }
+            });
+        }
+        ui.add_space(space::XS);
+        prose(ui, t("The graphics card, the processor and the memory against the reference computer (an RTX 4080 with a Ryzen 9 5950X), which scores 10,000 in each. A quick run measures them alone, in a minute and a half."), STEEL);
+        prose(ui, &skin_summary(report), STEEL);
+        if report.reduced_motion || report.reduced_flashes {
+            prose(ui, &accessibility_summary(report), AMBER);
+        }
+    });
 }
 
 /// OPTIMISE FOR THIS PC as the settings' card shows it (`ta_ui::benchmark::optimise_card`):
@@ -843,21 +807,16 @@ impl LauncherApp {
     }
 }
 
-/// The first start's card's buttons: SETTINGS, and OPTIMISE FOR THIS PC beside it (Settings,
-/// GRAPHICS, where the benchmark's settings for this computer are). Which was pressed.
-pub(super) fn first_run_buttons(ui: &mut Ui) -> (bool, bool) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let settings = ui.add(ActionButton::secondary("SETTINGS")).clicked();
-        let optimise = ui.add(ActionButton::secondary("OPTIMISE FOR THIS PC")).hover_tip(t("The settings the benchmark recommends for this computer, each change shown, applied with a click (Settings, Graphics)")).clicked();
-        (settings, optimise)
-    })
-    .inner
-}
+/// The first start's strip's buttons, and what they do: SETTINGS, and OPTIMISE FOR THIS PC beside it
+/// (Settings, GRAPHICS, where the benchmark's settings for this computer are).
+pub(super) const FIRST_RUN: [(&str, &str); 2] = [
+    (n("SETTINGS"), n("What the game starts with: press to change it in Settings")),
+    (n("OPTIMISE FOR THIS PC"), n("The settings the benchmark recommends for this computer, each change shown, applied with a click (Settings, Graphics)")),
+];
 
 /// A compact, readable report for pasting into a message. Use the selected report's settings
 /// and hardware, never today's launcher configuration, so earlier runs remain comparable.
-fn report_summary(report: &Report) -> String {
+pub(super) fn report_summary(report: &Report) -> String {
     let scores = report.scores();
     let overall = report.overall();
     let antialiasing = if report.tested_msaa <= 1 { t("Off").to_string() } else { format!("{}×", report.tested_msaa) };
@@ -913,53 +872,6 @@ fn accessibility_summary(report: &Report) -> String {
     format!("{settings}. {}", t("Accessibility effects change rendering work. Compare scores with the same accessibility settings."))
 }
 
-impl LauncherApp {
-    /// Before the first run: the eight worlds its scenes are staged on, each drawn from the
-    /// install's own art (TA Reborn's maps, in its palette), with its name and its moment; eight
-    /// across, or four in a narrow window. Nothing without an install.
-    fn worlds_strip(&mut self, ui: &mut Ui) {
-        let root = self.detection.install().map(|install| install.root.clone());
-        let Some(root) = root else { return };
-        let maps = ta_ui::benchmark::SCENES.map(|scene| scene.title);
-        self.worlds.want(Some(&root), &maps, crate::library::cache_dir(&self.store.dir(), "banner"));
-        let width = ui.available_width();
-        let (columns, gap) = (if width >= 880.0 { 8 } else { 4 }, 10.0);
-        let w = ((width - gap * (columns - 1) as f32) / columns as f32).floor();
-        let well = (w * 0.62).round();
-        for row in ta_ui::benchmark::SCENES.chunks(columns) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for scene in row {
-                    let (rect, _) = ui.allocate_exact_size(vec2(w, well + 46.0), Sense::hover());
-                    if !ui.is_rect_visible(rect) { continue; }
-                    ui.painter().add(metal::plate(ui.ctx(), rect, PANEL));
-                    let frame = Rect::from_min_size(rect.min + vec2(5.0, 5.0), vec2(w - 10.0, well));
-                    let texture = self.worlds.pictures.iter().find(|(map, _)| map.eq_ignore_ascii_case(scene.title)).map(|(_, texture)| texture.clone());
-                    crate::library::picture(ui, frame, texture.as_ref(), !self.worlds.loading() && texture.is_none());
-                    // (Smaller rather than cut short, where a name is long for its tile.)
-                    let room = (w - 12.0).max(1.0);
-                    let title = widgets::fitted_galley(ui, |size| RichText::new(scene.title).font(strong(size)).color(CREAM).extra_letter_spacing(ta_ui::i18n::tracking(0.5)), 11.5, room, 0.78);
-                    let moment = widgets::fitted_galley(ui, |size| RichText::new(t(scene.subtitle)).font(body(size)).color(STEEL), 11.5, room, 0.8);
-                    let top = frame.bottom() + 6.0;
-                    ui.painter().galley(pos2(rect.left() + 7.0, top), title.clone(), CREAM);
-                    ui.painter().galley(pos2(rect.left() + 7.0, top + title.size().y + 1.0), moment, STEEL);
-                }
-            });
-            ui.add_space(gap - ui.spacing().item_spacing.y);
-        }
-    }
-}
-
-/// How many scenes' cards a row of `width` holds, for `scenes` scenes: as many as fit, up to four,
-/// or fewer where that leaves no place empty at the end of a single row (a quick run's two
-/// scenes sharing it), as long as the cards are no wider than [`SCENE_MOST`]: their pictures are
-/// 640 pixels across, soft when stretched further.
-fn scene_columns(width: f32, scenes: usize) -> usize {
-    let fits = ((width + SCENE_GAP) / (SCENE_LEAST + SCENE_GAP)).floor().clamp(1.0, 4.0) as usize;
-    let fewest = ((width + SCENE_GAP) / (SCENE_MOST + SCENE_GAP)).ceil().max(1.0) as usize;
-    fits.min(scenes.max(fewest))
-}
-
 /// A paragraph: [`wrapped`] at most [`PROSE`] wide.
 fn prose(ui: &mut Ui, text: &str, color: Color32) -> egui::Response {
     ui.scope(|ui| {
@@ -992,41 +904,10 @@ fn about_cards(ui: &mut Ui) {
     }
 }
 
-/// The classes in a row, the score's lit, a needle where it falls in it.
-fn tier_ladder(ui: &mut Ui, overall: u32) {
-    const TIERS: [Tier; 6] = [Tier::Peewee, Tier::Hammer, Tier::Bulldog, Tier::Goliath, Tier::Commander, Tier::Krogoth];
-    let width = ui.available_width().min(520.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
-    let painter = ui.painter();
-    let here = Tier::of(overall);
-    let each = rect.width() / TIERS.len() as f32;
-    for (i, tier) in TIERS.iter().enumerate() {
-        let from = match i {
-            0 => 0,
-            _ => TIERS[i - 1].next_at().unwrap_or(0),
-        };
-        let to = tier.next_at().unwrap_or(15_000);
-        let seg = Rect::from_min_size(pos2(rect.min.x + i as f32 * each, rect.min.y), vec2(each - 3.0, 8.0));
-        let lit = *tier <= here;
-        painter.rect_filled(seg, CornerRadius::same(1), if lit { tier_color(*tier).gamma_multiply(if *tier == here { 1.0 } else { 0.45 }) } else { INSET });
-        // The six names need more room than the bars at enlarged UI scales.
-        if each >= 65.0 || *tier == here {
-            let label = painter.layout_no_wrap(tier.name().into(), strong(9.5), if *tier == here { tier_color(*tier) } else { STEEL_DIM });
-            let x = seg.min.x.min(rect.max.x - label.size().x).max(rect.min.x);
-            painter.galley(pos2(x, seg.max.y + 4.0), label, STEEL_DIM);
-        }
-        if *tier == here {
-            let f = ((overall.saturating_sub(from)) as f32 / (to - from).max(1) as f32).clamp(0.0, 1.0);
-            let x = seg.min.x + f * seg.width();
-            painter.add(Shape::convex_polygon(vec![pos2(x, seg.min.y - 1.0), pos2(x - 5.0, seg.min.y - 8.0), pos2(x + 5.0, seg.min.y - 8.0)], TEXT_BRIGHT, Stroke::NONE));
-        }
-    }
-}
-
 /// A processor's name as its maker gives it, less what says nothing (`(R)`, `(TM)`, `CPU`,
 /// `Processor`, its count of cores and its clock): "AMD Ryzen 9 5950X 16-Core Processor" is an
 /// "AMD Ryzen 9 5950X". (The whole name is in the computer's card.)
-fn short_cpu(name: &str) -> String {
+pub(super) fn short_cpu(name: &str) -> String {
     let name = name.replace("(R)", "").replace("(r)", "").replace("(TM)", "").replace("(tm)", "");
     let name = name.split(" @ ").next().unwrap_or(&name).to_string();
     name.split_whitespace()
@@ -1034,61 +915,6 @@ fn short_cpu(name: &str) -> String {
         .filter(|w| !(w.to_ascii_lowercase().ends_with("-core") && w[..w.len() - 5].chars().all(|c| c.is_ascii_digit())))
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// A sub-score: its dial, the part measured and what was measured of it. Each line keeps to its
-/// room, all of it a hover away where cut: the name two rows, each figure the rows it needs up to
-/// two, and no fewer than `rows` (the most the cards beside it need: they stand the same height).
-/// The rows each figure needs here.
-fn score_card(ui: &mut Ui, title: &str, score: u32, color: Color32, name: &str, lines: &[String; 2], rows: [usize; 2]) -> [usize; 2] {
-    widgets::card(ui, |ui| {
-        widgets::card_title(ui, title);
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 92.0), Sense::hover());
-        let painter = ui.painter();
-        let c = pos2(rect.center().x, rect.max.y - 10.0);
-        let radius = 72.0f32.min(rect.width() / 2.0 - 6.0);
-        // The dial: a half circle from 500 to 30,000 (as it scales: 10,000 near three quarters
-        // round), the score's arc lit.
-        let at = |v: f32| ((v.max(1.0) / 500.0).ln() / 60f32.ln()).clamp(0.0, 1.0);
-        let arc = |from: f32, to: f32| -> Vec<egui::Pos2> {
-            let steps = 40;
-            (0..=steps).map(|k| {
-                let f = from + (to - from) * k as f32 / steps as f32;
-                let a = std::f32::consts::PI * (1.0 + f);
-                c + vec2(a.cos(), a.sin()) * radius
-            })
-            .collect()
-        };
-        painter.add(Shape::line(arc(0.0, 1.0), Stroke::new(9.0, INSET)));
-        painter.add(Shape::line(arc(0.0, at(score as f32)), Stroke::new(9.0, color.gamma_multiply(0.85))));
-        // The reference's mark.
-        let r = std::f32::consts::PI * (1.0 + at(10_000.0));
-        let dir = vec2(r.cos(), r.sin());
-        painter.line_segment([c + dir * (radius - 9.0), c + dir * (radius + 9.0)], Stroke::new(2.0, TEXT_BRIGHT));
-        painter.text(c + vec2(0.0, -6.0), Align2::CENTER_BOTTOM, score.to_string(), display(30.0), TEXT_BRIGHT);
-        ui.add_space(space::XS);
-        // (`most` rows at most, `least` taken at least: the rows it needs.)
-        let kept = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32, most: usize, least: usize| {
-            let width = ui.available_width().max(1.0);
-            let mut job = egui::text::LayoutJob::simple(text.to_string(), font.clone(), color, width);
-            job.wrap.max_rows = most;
-            job.wrap.break_anywhere = false;
-            let galley = ui.fonts_mut(|f| f.layout_job(job));
-            let needed = galley.rows.len().clamp(1, most);
-            let height = ui.fonts_mut(|f| f.row_height(&font)) * needed.max(least).min(most) as f32;
-            let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-            let elided = galley.elided;
-            ui.painter().galley(rect.min, galley, color);
-            if elided {
-                response.on_hover_text(text);
-            }
-            needed
-        };
-        kept(ui, name, strong(13.0), TEXT_BRIGHT, 2, 2);
-        // (A figure's unit never alone on a row: "131 ns", "20,000 units", "1600 × 900 drawn".)
-        [kept(ui, &widgets::no_widow(&lines[0]), body(12.5), STEEL, 2, rows[0]), kept(ui, &widgets::no_widow(&lines[1]), body(12.5), STEEL, 2, rows[1])]
-    })
-    .inner
 }
 
 /// The run in time: the frame rate (its slowest frame's band below it, the target's line) over
@@ -1238,10 +1064,11 @@ fn battles_table(ui: &mut Ui, r: &Report) {
         .chain(std::iter::once((all.to_string(), String::new(), r.overall())))
         .collect();
     let width = ui.available_width();
-    // (Narrow: the work on a frame left out.)
+    // (Narrow: the work on a frame left out; less narrow, closer together.)
     let wide = width >= 760.0;
+    let (apart, named) = if width >= 920.0 { (18.0, 150.0) } else { (9.0, 126.0) };
     egui::ScrollArea::horizontal().id_salt("bench_battles").show(ui, |ui| {
-        egui::Grid::new("bench_battles").striped(true).spacing(vec2(18.0, 8.0)).min_col_width(40.0).show(ui, |ui| {
+        egui::Grid::new("bench_battles").striped(true).spacing(vec2(apart, 8.0)).min_col_width(30.0).show(ui, |ui| {
             let first = if r.first() { n("BATTLE") } else { n("SCENE") };
             let heads: Vec<&str> = if wide {
                 vec![first, n("FPS"), n("1% LOW"), n("0.1% LOW"), n("FRAME"), n("STUTTERS"), n("PROCESSOR"), n("GRAPHICS CARD"), n("SIMULATION"), n("UNITS")]
@@ -1254,7 +1081,7 @@ fn battles_table(ui: &mut Ui, r: &Report) {
             ui.end_row();
             for (name, what, s) in &rows {
                 ui.vertical(|ui| {
-                    ui.set_min_width(150.0);
+                    ui.set_min_width(named);
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.add(egui::Label::new(RichText::new(name).font(strong(13.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).extend());
                     if !what.is_empty() {
@@ -1360,64 +1187,6 @@ fn settings_test(ui: &mut Ui, r: &Report, rec: Option<&Recommendation>, yours: P
     prose(ui, &tf("{what}, with {samples} throughout (it changes only as the game starts). The white mark is the slowest 1% of frames.", &[("what", &what), ("samples", &samples)]), STEEL_DIM);
 }
 
-/// A scene's card: its picture (or its name where it has none), its world and moment, its frame
-/// rate, slowest frames and stutters, what it shows off; the rest a hover away.
-fn scene_card(ui: &mut Ui, r: &Report, part: &ta_config::benchmark::Part, picture: Option<&egui::TextureHandle>) {
-    let width = ui.available_width();
-    let (frame, response) = ui.allocate_exact_size(vec2(width, width * 9.0 / 16.0), Sense::hover());
-    let painter = ui.painter();
-    painter.add(metal::well(frame, INSET));
-    let inner = frame.shrink(2.0);
-    match picture {
-        Some(texture) => {
-            painter.image(texture.id(), inner, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        }
-        None => {
-            painter.text(inner.center(), Align2::CENTER_CENTER, t("No picture"), body(12.0), STEEL_DIM);
-        }
-    }
-    let info = ta_ui::benchmark::scene(&part.id, r.first());
-    let s = part.stats;
-    // The frame rate over the picture's foot, on a shade.
-    let shade = Rect::from_min_max(pos2(inner.min.x, inner.max.y - 34.0), inner.max);
-    painter.rect_filled(shade, CornerRadius::ZERO, Color32::from_black_alpha(150));
-    let fps = painter.text(pos2(shade.min.x + 10.0, shade.center().y), Align2::LEFT_CENTER, format!("{:.0}", s.fps), display(22.0), TEXT_BRIGHT);
-    painter.text(pos2(fps.max.x + 5.0, shade.center().y + 3.0), Align2::LEFT_CENTER, t("FPS"), strong(10.5), AMBER_BRIGHT);
-    let low = tf("1% low {low}", &[("low", &format!("{:.0}", s.low1))]);
-    painter.text(pos2(shade.max.x - 10.0, shade.center().y), Align2::RIGHT_CENTER, low, strong(12.0), if s.low1 < TARGET_FPS * 0.9 { RED } else { TEXT });
-    ui.add_space(space::XS);
-    let (title, subtitle) = part_name(&part.id, r.first());
-    ui.label(RichText::new(title).font(strong(14.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
-    ui.label(RichText::new(subtitle).font(body(12.5)).color(STEEL));
-    if let Some(info) = info {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
-            for feature in info.features {
-                chip(ui, t(feature));
-            }
-        });
-    }
-    response.hover_tip_ui(|ui| {
-        ui.label(RichText::new(format!("{title} · {subtitle}")).font(strong(12.0)).color(TEXT_BRIGHT));
-        ui.label(RichText::new(tf("{fps} frames a second · 1% low {low1} · 0.1% low {low01}", &[("fps", &format!("{:.0}", s.fps)), ("low1", &format!("{:.0}", s.low1)), ("low01", &format!("{:.0}", s.low01))])).color(FPS));
-        ui.label(RichText::new(tf("Processor {cpu} ms · graphics card {gpu} ms a frame", &[("cpu", &format!("{:.1}", s.cpu_ms)), ("gpu", &format!("{:.1}", s.gpu_ms))])).color(TEXT));
-        ui.label(RichText::new(tf("Simulation {ms} ms a tick · {units} units at most", &[("ms", &format!("{:.2}", s.tick_ms)), ("units", &ta_ui::i18n::grouped(s.units as u64))])).color(STEEL));
-        if s.hitches > 0 {
-            ui.label(RichText::new(tf("{n} stutters", &[("n", &s.hitches)])).color(AMBER));
-        }
-    });
-}
-
-/// What a scene shows off, as a chip: allocated whole, so that a row with no room for it puts it
-/// on the next.
-fn chip(ui: &mut Ui, text: &str) {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), strong(10.5), AMBER_BRIGHT);
-    let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(12.0, 5.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect(rect, CornerRadius::same(2), Color32::from_black_alpha(90), Stroke::new(1.0, AMBER.gamma_multiply(0.45)), egui::StrokeKind::Inside);
-    painter.galley(rect.center() - galley.size() / 2.0, galley, AMBER_BRIGHT);
-}
-
 /// A scene's row of the passes' chart: its id, its passes' times (the time between them
 /// unnamed), its frame.
 type PassRow<'a> = (&'a str, Vec<(String, f32)>, f32);
@@ -1482,7 +1251,7 @@ fn passes_chart(ui: &mut Ui, r: &Report) {
             ui.label(RichText::new(part_title(id)).font(strong(12.0)).color(TEXT_BRIGHT));
             for (name, ms) in passes {
                 let (label, color) = pass_style(name);
-                ui.label(RichText::new(format!("{} · {:.2} ms", t(label), ms)).color(color));
+                ui.label(RichText::new(format!("{} · {}", t(label), self::ms(format!("{ms:.2}")))).color(color));
             }
         });
     }
@@ -1652,62 +1421,20 @@ mod tests {
         assert_eq!(short_cpu("Apple M2"), "Apple M2");
     }
 
-    /// A quick run's two scenes share a row rather than leave places empty at its end, unless
-    /// their pictures would be drawn far larger than they were taken; a full run's eight fill as
-    /// many places as fit.
+    /// THIS COMPUTER says what the run was drawn with: its skins, and the player's own effects switched off, that
+    /// a score is compared with others by.
     #[test]
-    fn the_scenes_share_their_row_while_their_pictures_keep_their_size() {
-        assert_eq!(scene_columns(650.0, 2), 2, "a small window: two to a row, as fit");
-        assert_eq!(scene_columns(842.0, 2), 2, "three would fit; two fill the row");
-        assert_eq!(scene_columns(1250.0, 2), 3, "two would be too wide: one place left empty");
-        assert_eq!(scene_columns(1552.0, 2), 4, "a wide page: as many as fit");
-        assert_eq!(scene_columns(842.0, 8), 3, "a full run: as many as fit");
-        assert_eq!(scene_columns(1552.0, 8), 4, "never more than four");
-        assert_eq!(scene_columns(200.0, 2), 1, "one under another where one hardly fits");
-        for width in [300.0, 650.0, 842.0, 1100.0, 1352.0, 1552.0, 2400.0] {
-            let columns = scene_columns(width, 2) as f32;
-            let card = (width - SCENE_GAP * (columns - 1.0)) / columns;
-            assert!(card <= SCENE_MOST || columns == 4.0, "{width}: a card {card} wide");
-        }
-    }
-
-    /// The run's note stands on its buttons' centre line (it stood below it, first placed at
-    /// the middle of a row not yet as tall as they are); with its accessibility note, the two
-    /// stand from their top.
-    #[test]
-    fn the_runs_note_stands_level_with_its_buttons() {
-        use clap::Parser;
-        let root = std::env::temp_dir().join(format!("ta_launcher_bench_note_{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let config = root.join("config.toml");
-        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]);
-        let ctx = egui::Context::default();
-        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
-        app.skins.shutdown();
-        fn texts(shape: &Shape, out: &mut Vec<(String, Rect)>) {
-            match shape {
-                Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, out)),
-                Shape::Text(text) => out.push((text.galley.text().to_string(), Rect::from_min_size(text.pos, text.galley.size()))),
-                _ => {}
-            }
-        }
+    fn the_computers_tab_says_what_the_run_was_drawn_with() {
+        let (root, ctx, mut app) = launcher("drawn_with");
+        app.benchmarks.runs.push((root.join("run.json"), run(Mode::Full, "Test GPU")));
+        app.bench.tab = Some(Tab::Computer);
         for reduced in [false, true] {
-            let report = Report { reduced_motion: reduced, ..Default::default() };
-            let mut shown = Vec::new();
-            for _ in 0..3 {
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 400.0))), ..Default::default() };
-                let output = ctx.run_ui(input, |ui| app.benchmark_report_actions(ui, &report));
-                shown.clear();
-                output.shapes.iter().for_each(|c| texts(&c.shape, &mut shown));
-                output.drop_without_applying_deltas();
-            }
-            let note = shown.iter().find(|(text, _)| text.starts_with("Unit skin")).expect("the note drawn").1;
-            let button = shown.iter().find(|(text, _)| text == "COPY RESULTS").expect("the button drawn").1;
-            if reduced {
-                assert!(note.min.y < button.min.y, "two notes from the row's top: {note:?} {button:?}");
-            } else {
-                assert!((note.center().y - button.center().y).abs() <= 1.0, "the note on the buttons' line: {note:?} {button:?}");
-            }
+            app.benchmarks.runs[0].1.reduced_motion = reduced;
+            page(&ctx, &mut app, Vec::new());
+            let texts = page(&ctx, &mut app, Vec::new());
+            assert!(texts.iter().any(|(text, _)| text.starts_with("Unit skin")), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+            assert_eq!(texts.iter().any(|(text, _)| text.contains("REDUCED MOTION")), reduced);
+            assert!(texts.iter().any(|(text, _)| text.contains("Test GPU")));
         }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
@@ -1747,13 +1474,13 @@ mod tests {
                 assert!(bounds.max.x <= width + 1.0, "the worlds exceeded {width}: {bounds:?}");
             }
         }
-        // (The pictures were asked for, from that install.)
+        // (Their pictures were asked for, from that install.)
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.worlds.loading() && std::time::Instant::now() < until {
-            app.worlds.poll(&ctx);
+        while app.stills.loading() && std::time::Instant::now() < until {
+            ctx.run_ui(egui::RawInput::default(), |ui| app.benchmark_page(ui)).drop_without_applying_deltas();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(!app.worlds.loading(), "an install whose archives are empty draws nothing, at once");
+        assert!(!app.stills.loading(), "an install whose archives are empty draws nothing, at once");
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1774,12 +1501,13 @@ mod tests {
                 format: 1, when: 1_790_000_000, parts: vec![Part { id: "sapphire".into(), stats, ..Default::default() }],
                 levels: LEVELS.iter().map(|&level| LevelRun { level, stats }).collect(), ..Default::default()
             })); }
-            for width in [320.0, 400.0, 470.0, 680.0, 1120.0] {
+            for (tab, width) in [Tab::Settings, Tab::Run, Tab::Card, Tab::Computer, Tab::Runs].into_iter().flat_map(|tab| [320.0, 400.0, 470.0, 680.0, 1120.0].map(|width| (tab, width))) {
+                app.bench.tab = Some(tab);
                 for _ in 0..3 {
                     let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 5000.0))), ..Default::default() };
                     let mut bounds = Rect::NOTHING;
                     ctx.run_ui(input, |ui| { app.benchmark_page(ui); bounds = ui.min_rect(); }).drop_without_applying_deltas();
-                    assert!(bounds.max.x <= width + 1.0, "benchmark measured={measured} exceeded width {width}: {bounds:?}");
+                    assert!(bounds.max.x <= width + 1.0, "benchmark measured={measured}, {tab:?} exceeded width {width}: {bounds:?}");
                 }
             }
         }
@@ -1809,6 +1537,7 @@ mod tests {
                 levels: LEVELS.iter().map(|&level| LevelRun { level, stats }).collect(), ..Default::default()
             }));
         }
+        app.bench.tab = Some(Tab::Runs);
         ctx.enable_accesskit();
         let mut time = 0.0;
         // A frame of the page in a scroll of its own, as the launcher's: the runs named, and how
@@ -2034,6 +1763,7 @@ mod tests {
         app.config.graphics.preset = app.config.graphics.matching_preset();
         app.config.gameplay.unit_limit = 20_000;
         let mine = (app.config.graphics.clone(), app.config.gameplay.unit_limit);
+        app.bench.tab = Some(Tab::Settings);
         for _ in 0..3 {
             page(&ctx, &mut app, Vec::new());
         }
@@ -2048,6 +1778,11 @@ mod tests {
         let texts = page(&ctx, &mut app, Vec::new());
         for words in ["WHAT APPLY CHANGED", "✔ APPLIED", "UNDO"] {
             assert!(has(&texts, words), "{words}");
+        }
+        // (It stands where APPLY was: the second click of a double click on that is not for it.)
+        assert!(click(&ctx, &mut app, "UNDO").is_empty(), "taken a moment later");
+        for _ in 0..36 {
+            page(&ctx, &mut app, Vec::new());
         }
         assert!(matches!(click(&ctx, &mut app, "UNDO").as_slice(), [Action::UndoRecommendation]));
         app.undo_recommendation();
@@ -2078,11 +1813,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// RUN AGAIN runs again as the run shown ran (a quick run's quick, the full run beside it);
-    /// what keeps a run from starting is said under the buttons, and a run asked for anyway stays
-    /// on the page saying why it did not start; a run under way has STOP.
+    /// A full run and a quick one are a press each; what keeps a run from starting is said under them, and a run
+    /// asked for anyway stays on the page saying why it did not start; a run under way has STOP.
     #[test]
-    fn run_again_runs_as_the_run_shown_ran_a_refused_run_says_why_and_a_run_stops() {
+    fn a_run_is_a_press_away_a_refused_run_says_why_and_a_run_stops() {
         let (root, ctx, mut app) = launcher("runs");
         fake_ta(&mut app, &root);
         app.benchmarks.runs.push((root.join("quick.json"), run(Mode::Quick, "")));
@@ -2090,11 +1824,8 @@ mod tests {
             page(&ctx, &mut app, Vec::new());
         }
         let texts = page(&ctx, &mut app, Vec::new());
-        assert!(has(&texts, "RUN AGAIN") && has(&texts, "FULL RUN"), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
-        assert!(matches!(click(&ctx, &mut app, "RUN AGAIN").as_slice(), [Action::QuickBenchmark]), "a quick run again");
+        assert!(has(&texts, "SHARE SCORE"), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
         assert!(matches!(click(&ctx, &mut app, "FULL RUN").as_slice(), [Action::Benchmark]));
-        app.benchmarks.runs[0].1.mode = Mode::Full;
-        assert!(matches!(click(&ctx, &mut app, "RUN AGAIN").as_slice(), [Action::Benchmark]), "a full run again");
         assert!(matches!(click(&ctx, &mut app, "QUICK RUN").as_slice(), [Action::QuickBenchmark]));
         // The Supreme Commander import's next part about to start: why, in words; no run starts.
         app.supcom.wizard.open(crate::supcom_wizard::Kind::First, &[crate::supcom::Tab::Music]);
@@ -2102,7 +1833,7 @@ mod tests {
         let why = "Wait for the Supreme Commander imports being made, then start the game.";
         let texts = page(&ctx, &mut app, Vec::new());
         assert!(has(&texts, why), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
-        assert!(click(&ctx, &mut app, "RUN AGAIN").is_empty(), "held");
+        assert!(click(&ctx, &mut app, "FULL RUN").is_empty() && click(&ctx, &mut app, "QUICK RUN").is_empty(), "held");
         app.page = crate::app::Page::Benchmark;
         app.apply(Action::Benchmark, &eframe::Frame::_new_kittest());
         assert_eq!(app.page, crate::app::Page::Benchmark, "a run refused stays on its page");
@@ -2113,8 +1844,93 @@ mod tests {
         app.supcom.wizard = Default::default();
         app.show("benchmark-running");
         let texts = page(&ctx, &mut app, Vec::new());
-        assert!(has(&texts, "STOP") && !has(&texts, "RUN AGAIN"), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+        assert!(has(&texts, "STOP") && !has(&texts, "FULL RUN") && !has(&texts, "SHARE SCORE"), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
         assert!(matches!(click(&ctx, &mut app, "STOP").as_slice(), [Action::StopBenchmark]));
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// FULL RUN double clicked starts a run and leaves it running: STOP comes up in its place, and takes no
+    /// click while the start is on show; nor does a key held down since press it. With the keys the focus is
+    /// on it from the start.
+    #[test]
+    fn the_second_click_on_run_does_not_stop_it() {
+        let (root, ctx, mut app) = launcher("double_run");
+        fake_ta(&mut app, &root);
+        for _ in 0..3 {
+            page(&ctx, &mut app, Vec::new());
+        }
+        assert!(matches!(click(&ctx, &mut app, "FULL RUN").as_slice(), [Action::Benchmark]));
+        app.show("benchmark-running");
+        app.launching = Some(0.0);
+        assert!(click(&ctx, &mut app, "STOP").is_empty(), "the second click");
+        app.launching = None;
+        assert!(matches!(click(&ctx, &mut app, "STOP").as_slice(), [Action::StopBenchmark]));
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+
+        let (root, ctx, mut app) = launcher("keys_run");
+        ta_ui::tooltip::follow_focus(&ctx, true);
+        fake_ta(&mut app, &root);
+        for _ in 0..3 {
+            page(&ctx, &mut app, Vec::new());
+        }
+        let at = page(&ctx, &mut app, Vec::new()).iter().find(|(text, _)| text == "FULL RUN").unwrap().1.center();
+        let run = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, widgets)| widgets.iter()).filter(|w| w.sense.senses_click() && w.rect.contains(at)).last().map(|w| w.id)).unwrap();
+        ctx.memory_mut(|m| m.request_focus(run));
+        let enter = |pressed| vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() }];
+        page(&ctx, &mut app, enter(true));
+        assert!(matches!(app.actions.as_slice(), [Action::Benchmark]));
+        app.actions.clear();
+        app.show("benchmark-running");
+        for launching in [Some(0.0), None] {
+            app.launching = launching;
+            for _ in 0..20 {
+                page(&ctx, &mut app, enter(true));
+                assert!(app.actions.is_empty(), "Enter held down since");
+            }
+            assert!(ctx.memory(|m| m.focused()).is_some());
+        }
+        page(&ctx, &mut app, enter(false));
+        page(&ctx, &mut app, enter(true));
+        assert!(matches!(app.actions.as_slice(), [Action::StopBenchmark]), "pressed anew");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What was run, when and at what size is said on the plate however narrow that is, as much of it as there is
+    /// room for, clear of every other word there (at 200% it ran over its card's frame, in German off the page).
+    #[test]
+    fn the_runs_line_keeps_to_the_plate() {
+        let (root, ctx, mut app) = launcher("runs_line");
+        fake_ta(&mut app, &root);
+        app.benchmarks.runs.push((root.join("run.json"), Report { width: 3840, height: 2160, ..run(Mode::Quick, "") }));
+        let inset = metal::pipe_inset(4.0);
+        for width in [320.0, 400.0, 470.0, 560.0, 700.0, 940.0, 1280.0] {
+            let mut shown = Vec::new();
+            let mut card = Rect::NOTHING;
+            for _ in 0..4 {
+                fn walk(shape: &Shape, into: &mut Vec<(String, Rect)>) {
+                    match shape {
+                        Shape::Text(text) => into.push((text.galley.text().to_string(), text.galley.rect.translate(text.pos.to_vec2()))),
+                        Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, into)),
+                        _ => {}
+                    }
+                }
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 5000.0))), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    card = ui.max_rect();
+                    app.benchmark_page(ui);
+                });
+                output.textures_delta.clear();
+                shown.clear();
+                output.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut shown));
+            }
+            let scored = shown.iter().find(|(text, _)| text.starts_with("QUICK RUN  ·  ") || (width < 400.0 && text.starts_with("QUICK RUN"))).unwrap_or_else(|| panic!("{width}: {shown:?}")).1;
+            assert!(scored.min.x >= card.min.x + inset && scored.max.x <= card.max.x - inset, "{width}: {scored:?} in {card:?}");
+            let words: Vec<_> = shown.iter().filter(|(text, rect)| !text.starts_with("QUICK RUN") && rect.intersects(scored.shrink(1.0))).collect();
+            assert!(words.is_empty(), "{width}: over {words:?}");
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }

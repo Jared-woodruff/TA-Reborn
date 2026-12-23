@@ -2,6 +2,7 @@
 
 use egui::{Align2, Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
+use ta_ui::lockup::{self, Lockup};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::sound::{self, UiSound};
@@ -262,7 +263,7 @@ pub enum MenuAction {
 
 /// The title menu's margin on the left, and its column's width (narrower in a window under 1000
 /// points tall, which gets the compact lockup and menu).
-const TITLE_LEFT: f32 = 64.0;
+const TITLE_LEFT: f32 = lockup::LEFT;
 fn title_width(compact: bool) -> f32 {
     if compact { 320.0 } else { 360.0 }
 }
@@ -288,16 +289,48 @@ pub fn title_column_right(height: f32) -> f32 {
 /// edge and its foot, in points, as the title screen draws it in `screen`. What stands beside
 /// the title menu keeps clear of it.
 pub fn title_lockup_corner(ctx: &egui::Context, screen: egui::Rect) -> egui::Pos2 {
-    let compact = screen.height() < 1000.0;
-    let big = if compact { 60.0 } else { 84.0 };
-    let name = ctx.fonts_mut(|f| f.layout_no_wrap(ta_ui::i18n::t("TOTAL ANNIHILATION").to_owned(), display(big), Color32::WHITE));
-    let (name_top, name_foot) = ta_ui::metal::cap_band(&name);
-    let top = screen.min.y + if compact { 39.0 } else { 57.0 } - name_top;
-    pos2(screen.min.x + TITLE_LEFT + name.size().x + 3.0, top + name_foot + 9.0)
+    let lockup = Lockup::new(ctx, screen);
+    let name = lockup.name();
+    lockup.corner(screen) + vec2(lockup.reach(ctx), ta_ui::metal::cap_band(name).1 + 9.0)
 }
 
+/// The name taken from the sky of the loading screen the game started under, on its way to its place
+/// on the title screen ([`Lockup::fly`]), and the menu coming in after it.
+struct Landing {
+    sky: ta_ui::loading::opening::Sky,
+    /// How long it has been on its way (seconds), as of which frame.
+    since: f32,
+    frame: Option<u64>,
+}
+
+impl Landing {
+    /// How long the title screen takes to be all there (seconds); its entries begin to build up so long
+    /// before the name is in its place.
+    const WHOLE: f32 = 0.9;
+    const ENTRIES: f32 = lockup::FLIGHT * 0.7;
+
+    /// On to the frame `ctx` is at. (A slow one, the first after a load above all, is not all counted:
+    /// the name does not jump.)
+    fn step(&mut self, ctx: &egui::Context) {
+        let frame = ctx.cumulative_frame_nr();
+        if self.frame.is_some_and(|f| f != frame) {
+            self.since += ctx.input(|i| i.unstable_dt).clamp(0.0, 0.05);
+        }
+        self.frame = Some(frame);
+        ctx.request_repaint();
+    }
+
+    /// How much of the title's shade and its footer is there (0..1).
+    fn settled(&self) -> f32 {
+        ta_ui::motion::smooth(self.since / Self::WHOLE)
+    }
+}
+
+/// How long each of the title menu's entries comes in after the one above it (seconds).
+const ENTRY_STAGGER: f32 = 0.035;
+
 /// The title menu's entries as they are laid out: each fades and slides in a moment after
-/// the one above it.
+/// the one above it, and answers once it is half there ([`Self::entry`]).
 struct MenuItems {
     since: f64,
     /// Where each entry slides in from.
@@ -311,6 +344,29 @@ struct MenuItems {
 }
 
 impl MenuItems {
+    /// The next entry, `add`ed as it comes in. Until it is half there it takes no click and no key: what
+    /// was clicked was the bare sky it comes up over, on the way out of a loading screen, and it quit the
+    /// game or began a battle.
+    fn entry(&mut self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+        let ctx = ui.ctx().clone();
+        let (since, count) = (self.since, self.count);
+        self.count += 1;
+        let gone_by = ctx.input(|i| i.time) - f64::from(count as f32 * ENTRY_STAGGER);
+        let there = ta_ui::motion::reduced(&ctx) || ta_ui::motion::out_cubic(ta_ui::motion::progress(gone_by, since, panel::PAGE_TIME)) >= 0.5;
+        if there {
+            return panel::stagger(ui, since, count, ENTRY_STAGGER, self.from, add);
+        }
+        // (Nor is anything heard of it.)
+        let heard = sound::take(&ctx);
+        let response = panel::stagger(ui, since, count, ENTRY_STAGGER, self.from, add);
+        sound::take(&ctx);
+        if let Some(heard) = heard {
+            sound::play(&ctx, heard);
+        }
+        ui.interact(response.rect, ui.id().with(("not there yet", count)), Sense::CLICK);
+        ta_ui::fresh::answer(response, true)
+    }
+
     fn menu_item(&mut self, ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool) -> Response {
         let detail = detail.filter(|_| !self.dense);
         self.menu_item_beacon(ui, label, detail, enabled, false)
@@ -320,8 +376,7 @@ impl MenuItems {
     /// start when `beacon`.
     fn menu_item_beacon(&mut self, ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool, beacon: bool) -> Response {
         let compact = self.compact;
-        let response = panel::stagger(ui, self.since, self.count, 0.035, self.from, |ui| title_entry(ui, label, detail, enabled, compact, beacon));
-        self.count += 1;
+        let response = self.entry(ui, |ui| title_entry(ui, label, detail, enabled, compact, beacon));
         if enabled && self.first.is_none() {
             self.first = Some(response.clone());
         }
@@ -332,8 +387,7 @@ impl MenuItems {
     /// while it is not known what it leads to).
     fn way_back(&mut self, ui: &mut Ui, assets: &Assets, back: Option<&way_back::WayBack>) -> Response {
         let (compact, dense) = (self.compact, self.dense);
-        let response = panel::stagger(ui, self.since, self.count, 0.035, self.from, |ui| way_back::card(ui, assets, back, compact, dense));
-        self.count += 1;
+        let response = self.entry(ui, |ui| way_back::card(ui, assets, back, compact, dense));
         if back.is_some() && self.first.is_none() {
             self.first = Some(response.clone());
         }
@@ -343,16 +397,14 @@ impl MenuItems {
     /// A group's last entry, back to the main ones.
     fn back(&mut self, ui: &mut Ui) -> Response {
         let compact = self.compact;
-        let response = panel::stagger(ui, self.since, self.count, 0.035, self.from, |ui| title_back_entry(ui, n("BACK"), compact));
-        self.count += 1;
-        response
+        self.entry(ui, |ui| title_back_entry(ui, n("BACK"), compact))
     }
 
     /// A group's name over its entries, in brass, with a chevron before it pointing back: a
     /// click on it goes back too.
     fn group_heading(&mut self, ui: &mut Ui, label: &str) -> Response {
         let compact = self.compact;
-        let response = panel::stagger(ui, self.since, self.count, 0.035, self.from, |ui| {
+        self.entry(ui, |ui| {
             let name = w::galley(ui, RichText::new(t(label)).font(display(if compact { 18.0 } else { 21.0 })).extra_letter_spacing(ta_ui::i18n::tracking(5.0)));
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), name.size().y + if compact { 4.0 } else { 8.0 }), Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("BACK")));
@@ -369,9 +421,7 @@ impl MenuItems {
             ta_ui::metal::embossed(painter, pos2(rect.min.x + 22.0, rect.center().y - name.size().y / 2.0), name, AMBER.lerp_to_gamma(AMBER_BRIGHT, hover));
             w::focus_ring(ui, &response, rect);
             response.on_hover_cursor(egui::CursorIcon::PointingHand)
-        });
-        self.count += 1;
-        response
+        })
     }
 }
 
@@ -534,9 +584,9 @@ pub struct Menu {
     shown: Page,
     /// A page has just come into view: its list scrolls to the entry chosen (once).
     reveal: bool,
-    /// The title menu: the frame it was last drawn, and when it came into view (its entries
-    /// build up from then).
-    title_pass: u64,
+    /// The title menu: the frame it was last drawn (none: its entries are to build up afresh), and
+    /// when it came into view (they build up from then).
+    title_pass: Option<u64>,
     title_since: f64,
     /// The title menu's height last frame, and when last shown in full (whether every entry
     /// keeps the line under its name).
@@ -574,6 +624,8 @@ pub struct Menu {
     /// How far the title screen is in (0..1): back from a page, its lockup, menu and footer come
     /// in as the page goes.
     title_fade: f32,
+    /// The name coming in from the loading screen's sky.
+    landing: Option<Landing>,
 }
 
 /// The black bars the film plays between on its own (2.39:1, none in a window as wide), coming in
@@ -601,7 +653,7 @@ fn film_caption(ui: &Ui, screen: Rect, world: &str, moment: &str, alpha: f32, wa
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(alpha.clamp(0.0, 1.0));
     let name = w::galley(ui, RichText::new(world.to_uppercase()).font(display(15.0)).extra_letter_spacing(ta_ui::i18n::tracking(4.0)));
-    let line = w::galley(ui, RichText::new(t(moment)).font(body(13.5)));
+    let line = w::galley(ui, RichText::new(moment).font(body(13.5)));
     let right = screen.max.x - 26.0;
     let rise = if still { 0.0 } else { (1.0 - alpha) * 6.0 };
     let foot = screen.max.y - egui::lerp(52.0..=30.0, watch.clamp(0.0, 1.0)) + rise;
@@ -615,10 +667,11 @@ fn film_caption(ui: &Ui, screen: Rect, world: &str, moment: &str, alpha: f32, wa
     ta_ui::metal::outlined(&painter, line_at, line, TEXT);
 }
 
-/// While the film plays on its own, at first: how to bring the menu back, in the bar over the
-/// picture's foot, on the left.
-fn film_hint(ui: &Ui, screen: Rect, alpha: f32) {
-    film_hint_with(ui, screen, t("Any key, click or move brings the menu back"), alpha);
+/// While the film plays on its own, at first: how to bring the menu back (or, with none under it, how to
+/// leave: `leaves`), in the bar over the picture's foot, on the left.
+fn film_hint(ui: &Ui, screen: Rect, leaves: bool, alpha: f32) {
+    let words = if leaves { t("Esc or a click goes back to the launcher") } else { t("Any key, click or move brings the menu back") };
+    film_hint_with(ui, screen, words, alpha);
 }
 
 /// A hint in the bar over the picture's foot, on the left.
@@ -791,7 +844,7 @@ impl Menu {
             delete_armed: None,
             shown: Page::Title,
             reveal: false,
-            title_pass: 0,
+            title_pass: None,
             title_since: 0.0,
             title_menu_height: 0.0,
             title_full_height: 0.0,
@@ -811,6 +864,7 @@ impl Menu {
             timeline: Default::default(),
             film: None,
             title_fade: 1.0,
+            landing: None,
         }
     }
 
@@ -1010,7 +1064,9 @@ impl Menu {
                                         if ui.add(ActionButton::danger("DELETE")).on_hover_text(t("To the Recycle Bin, if this drive has one")).clicked() {
                                             delete = Some(path.clone());
                                         }
-                                        if ui.add(ActionButton::secondary("KEEP")).clicked() {
+                                        // (Nor does the bin's double click take back what its first asked.)
+                                        let fresh = ta_ui::fresh::just_up(ui.ctx(), egui::Id::new(("record_delete_asked", path)));
+                                        if ui.add(ActionButton::secondary("KEEP").answers(fresh)).clicked() {
                                             arm = Some(None);
                                         }
                                     } else {
@@ -1260,9 +1316,26 @@ impl Menu {
             self.title_from = if menu == TitleMenu::Main { -28.0 } else { 28.0 };
             self.title_menu = menu;
             // (The build-up starts over at the next frame.)
-            self.title_pass = 0;
+            self.title_pass = None;
         }
         self.page = Page::Title;
+    }
+
+    /// The title screen is up, its menu on it.
+    pub fn at_title(&self) -> bool {
+        self.page == Page::Title && self.film.as_ref().is_none_or(|f| f.watch <= 0.0)
+    }
+
+    /// The title screen takes the name from the `sky` it stands in on the loading screen, to bring it to
+    /// its place (none: it is there).
+    pub fn take_name(&mut self, sky: Option<ta_ui::loading::opening::Sky>) {
+        self.landing = sky.map(|sky| Landing { sky, since: 0.0, frame: None });
+        self.title_pass = None;
+    }
+
+    /// How much of what stands round the title menu is there (0..1): it comes in with the name.
+    pub fn settled(&self) -> f32 {
+        self.landing.as_ref().map_or(1.0, Landing::settled)
     }
 
     /// The unit encyclopaedia, from the Archives.
@@ -1337,8 +1410,13 @@ impl Menu {
         let behind_page = !matches!(self.page, Page::Title | Page::Units | Page::Credits | Page::Conquest);
         let dim = ctx.animate_bool_with_time_and_easing(egui::Id::new("menu_page_dim"), behind_page, panel::PAGE_TIME, ease);
         let watch = self.film.as_ref().map_or(0.0, |f| f.watch);
-        if title * (1.0 - watch) > 0.0 {
-            panel::vignette(ui.painter(), screen, title * (1.0 - watch));
+        if let Some(landing) = &mut self.landing {
+            landing.step(&ctx);
+        }
+        self.landing.take_if(|l| self.page != Page::Title || l.since >= Landing::WHOLE);
+        let settled = self.settled();
+        if title * (1.0 - watch) * settled > 0.0 {
+            panel::vignette(ui.painter(), screen, title * (1.0 - watch) * settled);
         }
         if dim > 0.0 {
             panel::page_backdrop(ui.painter(), screen, dim);
@@ -1468,7 +1546,7 @@ impl Menu {
                     chapter_card(ui, screen, chapter);
                 }
                 if let Some((world, moment, alpha)) = &s.caption {
-                    film_caption(ui, screen, world, moment, *alpha, 0.0);
+                    film_caption(ui, screen, world, t(moment), *alpha, 0.0);
                 }
                 if s.disclaimer > 0.0 {
                     credits_disclaimer(ui, screen, self.credits_disclaimer.as_deref(), s.disclaimer);
@@ -1518,72 +1596,56 @@ impl Menu {
         }
         // Short windows get a smaller lockup and menu (so they never meet).
         let compact = screen.height() < 1000.0;
-        if let Some((world, moment, alpha)) = film.as_ref().and_then(|f| f.caption) {
-            film_caption(ui, screen, world, moment, alpha, watch);
+        if let Some((world, moment, alpha)) = film.as_ref().and_then(|f| f.caption.as_ref()) {
+            film_caption(ui, screen, world, moment, *alpha, watch);
         }
-        if let Some(hint) = film.as_ref().map(|f| f.hint).filter(|&h| h > 0.0) {
-            film_hint(ui, screen, hint);
+        if let Some(film) = film.as_ref().filter(|f| f.hint > 0.0) {
+            film_hint(ui, screen, film.leaves, film.hint);
         }
         if shown < 0.02 {
             // (Nothing of the menu to click while it is away: the first key or click brings it
             // back.)
-            self.title_pass = 0;
+            self.title_pass = None;
             return action;
         }
         // (Back from a page, the lockup and the menu come in as the page goes, with the shade
         // behind them.)
         let fade = self.title_fade;
-        // Title lockup, top left over the live battle.
-        let left = screen.min.x + TITLE_LEFT;
-        let (big, small) = if compact { (60.0, 20.0) } else { (84.0, 27.0) };
-        // The name in polished steel, as TA's logo is; "REBORN" in brass under it.
+        // Title lockup, top left over the live battle: the name in polished steel, as TA's logo is;
+        // "REBORN" in brass under it. From the loading screen's sky it comes there by itself first.
         let mut faded = ui.painter().clone();
         faded.multiply_opacity(shown * fade);
         let painter = &faded;
-        let name = painter.layout_no_wrap(ta_ui::i18n::t("TOTAL ANNIHILATION").to_owned(), display(big), Color32::WHITE);
-        // (Placed by their capitals: the name's a margin under the screen's top, REBORN's a
-        // gap under the name's.)
-        let (name_top, name_foot) = ta_ui::metal::cap_band(&name);
-        let at = pos2(left, (screen.min.y + if compact { 39.0 } else { 57.0 } - name_top).round());
-        for (dx, dy, a) in [(0.0, 5.0, 90), (3.0, 9.0, 45)] {
-            painter.galley_with_override_text_color(at + vec2(dx, dy), name.clone(), Color32::from_black_alpha(a));
+        let lockup = Lockup::new(ui.ctx(), screen);
+        let at = lockup.corner(screen);
+        let landing = self.landing.as_ref();
+        if !landing.is_some_and(|l| Lockup::fly(ui.ctx(), screen, l.since, l.sky.light(screen), shown)) {
+            lockup.paint(painter, at);
         }
-        ta_ui::metal::chrome(painter, at, name.clone());
         // Now and then a soft band of light sweeps across the steel, as light catches polished
         // metal turned a little (none with reduced motion).
         if !ta_ui::motion::still(ui.ctx()) {
             let since = (ui.input(|i| i.time) - self.title_since) as f32 - SHINE_FIRST;
             if since >= 0.0 && since.rem_euclid(SHINE_EVERY) < SHINE_LENGTH {
-                shine(painter, at, &name, egui::emath::easing::cubic_in_out(since.rem_euclid(SHINE_EVERY) / SHINE_LENGTH));
+                shine(painter, at, lockup.name(), egui::emath::easing::cubic_in_out(since.rem_euclid(SHINE_EVERY) / SHINE_LENGTH));
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
-        let reborn = w::galley(ui, RichText::new("REBORN").font(display(small)).extra_letter_spacing(if compact { 7.0 } else { 9.0 }));
-        let reborn_height = reborn.size().y;
-        let y = (at.y + name_foot + if compact { 28.0 } else { 38.0 } - ta_ui::metal::cap_band(&reborn).0).round();
-        let bar = Rect::from_min_size(pos2(left + 3.0, (y + reborn.size().y / 2.0 - 2.0).round()), vec2(44.0, 4.0));
-        // (REBORN and its rule on a soft dark halo of their own shapes: brass reads over a lava
-        // world's bright melt as over the night, with no pool's edge to show on bright fog.)
-        let reborn_at = pos2((left + 60.0).round(), y);
-        let radius = if compact { 6.0 } else { 8.0 };
-        ta_ui::metal::halo(painter, radius, 2.2, |d, c| egui::Shape::galley_with_override_text_color(reborn_at + d, reborn.clone(), c));
-        ta_ui::metal::halo(painter, radius, 2.2, |d, c| egui::Shape::rect_filled(bar.expand(1.0).translate(d), CornerRadius::same(1), c));
-        painter.rect_filled(bar.expand(1.0), CornerRadius::same(1), ta_ui::metal::STEEL_EDGE);
-        painter.add(ta_ui::metal::vgrad(bar, AMBER_BRIGHT, AMBER_DIM));
-        ta_ui::metal::embossed(painter, reborn_at, reborn, AMBER);
 
         // The entries build up one after another whenever the menu comes into view, or shows
         // another of its lists.
         let pass = ui.ctx().cumulative_pass_nr();
-        if self.title_pass + 1 < pass {
-            self.title_since = ui.input(|i| i.time);
+        if self.title_pass.is_none_or(|last| last + 1 < pass) {
+            // (After the name, when that is on its way here.)
+            self.title_since = ui.input(|i| i.time) + landing.map_or(0.0, |_| Landing::ENTRIES as f64);
         }
-        self.title_pass = pass;
+        let settled = landing.map_or(1.0, Landing::settled);
+        self.title_pass = Some(pass);
         // The menu stands a little below the title, its first entry in the same place whatever
         // it lists; when every entry's line under its name would reach too low, only the
         // essential ones keep theirs.
         let foot = screen.max.y - if compact { 44.0 } else { 64.0 };
-        let top = y + reborn_height + if compact { 24.0 } else { 44.0 };
+        let top = lockup.foot(at) + if compact { 24.0 } else { 44.0 };
         let dense = self.title_full_height > foot - top;
         let mut items = MenuItems { since: self.title_since, from: vec2(self.title_from, 0.0), compact, dense, count: 0, first: None };
         let gap = if dense { 4.0 } else { 12.0 };
@@ -1630,18 +1692,19 @@ impl Menu {
         // shade darkens, the words rimmed in black, so they read over whatever passes behind.
         let pad = self.pad;
         egui::Area::new(egui::Id::new("title_footer")).anchor(Align2::RIGHT_BOTTOM, [-24.0, -18.0]).show(ui.ctx(), |ui| {
-            ui.multiply_opacity(shown * fade);
+            ui.multiply_opacity(shown * fade * settled);
+            let there = settled >= 0.5;
             ui.horizontal(|ui| {
                 if pad {
                     // (A gamepad in use: how it works the menus.)
                     ui.label(RichText::new(t("D-pad: move · A: choose · B: back")).font(strong(12.0)).color(STEEL));
                     ui.add_space(10.0);
                 }
-                if film.is_some() && w::footer_link_with(ui, ta_ui::i18n::n("Watch"), w::FooterGlyph::Play).on_hover_text(ta_ui::i18n::t("The menu steps aside and the film plays on its own; any key, click or move brings the menu back")).clicked() {
+                if film.is_some() && w::footer_link_with(ui, ta_ui::i18n::n("Watch"), w::FooterGlyph::Play).on_hover_text(ta_ui::i18n::t("The menu steps aside and the film plays on its own; any key, click or move brings the menu back")).clicked() && there {
                     action = MenuAction::Watch;
                 }
                 ui.add_space(6.0);
-                if w::footer_link(ui, ta_ui::i18n::n("Jukebox")).on_hover_text(ta_ui::i18n::t("Jukebox: TA's music and your own")).clicked() {
+                if w::footer_link(ui, ta_ui::i18n::n("Jukebox")).on_hover_text(ta_ui::i18n::t("Jukebox: TA's music and your own")).clicked() && there {
                     action = MenuAction::Jukebox;
                 }
                 ui.add_space(6.0);
@@ -1971,13 +2034,18 @@ pub fn persona_width(ui: &egui::Ui) -> f32 {
 /// A computer player's difficulty, its three levels side by side, and its persona in a
 /// drop-down after them (`persona_width` wide), each saying what it means under the pointer;
 /// true when either changed. (The skirmish's seats; the lobby's have a card, `lobby/seats.rs`.)
-pub fn ai_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, difficulty: &mut ta_ai::Difficulty, persona: &mut ta_ai::Persona, persona_width: f32) -> bool {
+pub fn ai_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, difficulty: &mut ta_ai::Difficulty, persona: &mut ta_ai::Persona, persona_width: f32) -> bool {
     use ta_ai::{Difficulty, Persona};
     use crate::setup::{persona_hint, persona_name};
     // (The levels as wide as their lettering needs where the persona would not fit after them.)
     let room = (ui.available_width() - persona_width - ui.spacing().item_spacing.x).max(0.0);
-    let levels = ui.allocate_ui_with_layout(vec2(room, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        w::segmented(ui, difficulty, &[(Difficulty::Easy, "EASY"), (Difficulty::Normal, "NORMAL"), (Difficulty::Hard, "HARD")])
+    // (Known by its row: in a narrow window they are a drop-down list, and every row's was the same one
+    // to the interface, so that only the first opened.)
+    let levels = ui.push_id((id, "level"), |ui| {
+        ui.allocate_ui_with_layout(vec2(room, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            w::segmented(ui, difficulty, &[(Difficulty::Easy, "EASY"), (Difficulty::Normal, "NORMAL"), (Difficulty::Hard, "HARD")])
+        })
+        .inner
     });
     let mut changed = levels.inner.on_hover_text(t(crate::setup::DIFFICULTY_HINT)).changed();
     let chosen = *persona;

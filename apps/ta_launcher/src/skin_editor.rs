@@ -40,6 +40,8 @@ pub struct Editor {
     last: Option<(&'static str, f64)>,
     /// A livery switched off, to switch back on.
     parked: Option<Livery>,
+    /// The colour of a trim taken off, to put back on.
+    parked_trim: Option<Colour>,
     /// Bumped whenever the mappings or the images change: the preview's models are made again.
     pub textures: u64,
     /// The preview's units, Arm's and Core's (empty: the usual examples).
@@ -50,7 +52,12 @@ pub struct Editor {
     /// Which opening of the editor this is (pictures made of its images are its own: another
     /// skin's may have the same names).
     pub serial: u64,
+    /// What surprises are drawn with: it knows what it fell on lately.
+    die: crate::skins::surprise::Die,
 }
+
+/// A trim's first colour: gold.
+const FIRST_TRIM: u32 = 0xc9a44c;
 
 /// A new skin's first livery: plain olive drab, as Reborn wears it.
 pub fn starting_livery() -> Livery {
@@ -103,6 +110,12 @@ pub struct SharedPack {
     pub images: BTreeMap<String, Arc<RgbaImage>>,
 }
 
+/// A number for a skin the preview paints that no file is: another for each opened in the editor or drawn by lot.
+pub fn next_serial() -> u64 {
+    static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl SharedPack {
     /// A pack of its own (its images copied).
     pub fn to_pack(&self) -> Pack {
@@ -113,7 +126,6 @@ impl SharedPack {
 impl Editor {
     /// Edits `pack`: the installed skin `id`, or (none) a new one to be saved as new.
     pub fn open(pack: Pack, id: Option<String>) -> Self {
-        static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let on_disk = if id.is_some() { pack.images.keys().cloned().collect() } else { BTreeSet::new() };
         Self {
             id,
@@ -127,11 +139,13 @@ impl Editor {
             redo: Vec::new(),
             last: None,
             parked: None,
+            parked_trim: None,
             textures: 0,
             units: [String::new(), String::new()],
             scope: None,
             preview: None,
-            serial: OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            serial: next_serial(),
+            die: Default::default(),
         }
     }
 
@@ -198,6 +212,15 @@ impl Editor {
         self.last = None;
     }
 
+    /// Another livery altogether, drawn by lot from `seed`: each a step to undo, however soon after the last. (On
+    /// the shapes and the paint it lies on now.)
+    pub fn surprise(&mut self, seed: u64, now: f64) {
+        let livery = self.die.throw(seed, |_| false).livery;
+        self.last = None;
+        self.livery("surprise", now, |old| *old = Livery { original: old.original, ..livery });
+        self.last = None;
+    }
+
     /// Paints a livery, or not (the one switched off kept, to come back).
     pub fn set_livery_on(&mut self, on: bool, now: f64) {
         if on == self.manifest.livery.is_some() { return; }
@@ -207,6 +230,15 @@ impl Editor {
             if on { manifest.livery = Some(parked.unwrap_or_else(starting_livery)); } else { taken = manifest.livery.take(); }
         });
         self.parked = taken;
+    }
+
+    /// A trim along the edges, or none (the colour of the one taken off kept, to come back).
+    pub fn set_trim_on(&mut self, on: bool, now: f64) {
+        let trim = self.manifest.livery.as_ref().and_then(|livery| livery.trim);
+        if on == trim.is_some() { return; }
+        let colour = self.parked_trim.unwrap_or(Colour::rgb(FIRST_TRIM));
+        self.livery("trim", now, |livery| livery.trim = on.then_some(colour));
+        self.parked_trim = trim.or(self.parked_trim);
     }
 
     /// The image path a slot maps for `scope` (one unit's, or every unit's), exactly there.
@@ -336,14 +368,17 @@ impl Editor {
         }
         self.id = Some(id.to_string());
         self.manifest.id = id.to_string();
-        self.manifest.name = manifest.name.clone();
+        let called = std::mem::replace(&mut self.manifest.name, manifest.name.clone());
         // The worker saved its snapshot, not edits or undo actions made while it
         // was running. Those changes must remain dirty and available to save.
         self.saved = manifest.clone();
         self.saved.id = id.to_string();
-        // (The steps to undo stay, under the id it has now.)
+        // (The steps to undo stay, under the id it has now, and where they have the name it had until
+        // now, under the one it was saved with: an undo takes back a change to the skin, not the name
+        // it has in the library. One from before the player named it otherwise keeps its own.)
         for step in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             step.id = id.to_string();
+            if step.name == called { step.name = manifest.name.clone(); }
         }
     }
 
@@ -383,6 +418,43 @@ mod tests {
         editor.revert(1.0);
         assert_eq!(editor.manifest, written);
         assert!(!editor.dirty());
+    }
+
+    /// An undo after SAVE AS takes back the change before it, not the name the skin was saved under:
+    /// the next save called it by the old one again in the library. A name of before an earlier change
+    /// of it comes back as ever.
+    #[test]
+    fn an_undo_keeps_the_name_a_skin_was_saved_under() {
+        let mut editor = editor();
+        editor.change("name", 0.0, |manifest| manifest.name = "Dunes".into());
+        editor.livery("wear", 5.0, |livery| livery.wear = 0.9);
+        let mut copy = editor.manifest.clone();
+        (copy.id, copy.name) = ("dunes-copy".into(), "Dunes copy".into());
+        editor.saved("dunes-copy", &copy, &BTreeMap::new(), &BTreeSet::new());
+        assert!(!editor.dirty());
+        editor.undo();
+        assert_eq!((editor.manifest.livery.as_ref().unwrap().wear, editor.manifest.name.as_str()), (0.6, "Dunes copy"));
+        editor.redo();
+        assert_eq!((editor.manifest.livery.as_ref().unwrap().wear, editor.manifest.name.as_str()), (0.9, "Dunes copy"));
+        assert!(!editor.dirty(), "as it was saved");
+        editor.undo();
+        editor.undo();
+        assert_eq!((editor.manifest.name.as_str(), editor.manifest.id.as_str()), ("Desert", "dunes-copy"), "the player's own change of it");
+    }
+
+    /// A trim taken off comes back in its colour, as the livery does; the first is gold.
+    #[test]
+    fn a_trim_taken_off_comes_back_in_its_colour() {
+        let mut editor = editor();
+        let trim = |editor: &Editor| editor.manifest.livery.as_ref().unwrap().trim;
+        editor.livery("trim colour", 0.0, |livery| livery.trim = None);
+        editor.set_trim_on(true, 5.0);
+        assert_eq!(trim(&editor), Some(Colour::rgb(FIRST_TRIM)));
+        editor.livery("trim colour", 10.0, |livery| livery.trim = Some(Colour::rgb(0x336699)));
+        editor.set_trim_on(false, 15.0);
+        assert_eq!(trim(&editor), None);
+        editor.set_trim_on(true, 20.0);
+        assert_eq!(trim(&editor), Some(Colour::rgb(0x336699)));
     }
 
     #[test]

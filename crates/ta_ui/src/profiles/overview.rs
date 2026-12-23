@@ -68,13 +68,31 @@ pub fn overview(ui: &mut Ui, data: &CareerData, short: bool) {
     if xp_by_source(ui, c, short) {
         ui.add_space(gap);
     }
-    pair(ui, "modes", gap, &|ui: &mut Ui| by_mode(ui, c), &|ui: &mut Ui| best_battles(ui, c));
-    ui.add_space(gap);
-    pair(ui, "favourites", gap, &|ui: &mut Ui| favourite_units(ui, c), &|ui: &mut Ui| factions(ui, c));
+    pairs(ui, c, gap);
     if !data.history.is_empty() {
         ui.add_space(gap);
         recent(ui, &data.history);
     }
+    note(ui, gap);
+}
+
+/// A career's tables alone, on cards: the ways it was fought, its best battles, its favourites and where
+/// its XP came from; for a page that shows the rest of it in its own way.
+pub fn overview_tables(ui: &mut Ui, career: &Career) {
+    let gap = (space::L - ui.spacing().item_spacing.y).max(0.0);
+    pairs(ui, career, gap);
+    ui.add_space(gap);
+    xp_by_source(ui, career, false);
+    note(ui, gap);
+}
+
+fn pairs(ui: &mut Ui, c: &Career, gap: f32) {
+    pair(ui, "modes", gap, &|ui: &mut Ui| by_mode(ui, c), &|ui: &mut Ui| best_battles(ui, c));
+    ui.add_space(gap);
+    pair(ui, "favourites", gap, &|ui: &mut Ui| favourite_units(ui, c), &|ui: &mut Ui| factions(ui, c));
+}
+
+fn note(ui: &mut Ui, gap: f32) {
     ui.add_space(gap);
     ui.add(egui::Label::new(RichText::new(t("Favourites reflect time played and units constructed. Older matches keep their earned XP; detailed statistics begin when recorded by this version."))
         .font(body(12.0)).color(STEEL)).wrap());

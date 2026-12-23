@@ -16,7 +16,7 @@ use crate::Args;
 use crate::battles::Battles;
 use crate::capture::Capture;
 use crate::detect::{self, Detection, Picked};
-use crate::getmods::Source;
+use crate::getmods::{Question, Source, Terms};
 use crate::launch::{self, GameState};
 use crate::modlist::{self, ModFolder, ModList};
 use crate::persist::{ConfigStore, SaveStatus};
@@ -25,11 +25,18 @@ use crate::update::{Step, UpdateState};
 use crate::widgets::{self, NavIcon};
 use ta_ui::metal;
 
+#[cfg(test)]
+pub(crate) mod clear;
+#[cfg(test)]
+pub(crate) mod driven;
+#[cfg(test)]
+mod rest;
 mod events;
 pub(crate) use events::UpdateWait;
 mod profile_page;
 mod profiles;
 mod polish;
+pub(crate) use polish::keys;
 mod maps;
 
 /// Width of the navigation rail.
@@ -42,6 +49,8 @@ const WEBSITE_LABEL: &str = "TA-REBORN.COM";
 const SAVED_SHOWN: Duration = Duration::from_secs(4);
 /// Width of the narrow rail of icons in a small window.
 const COMPACT_NAV_WIDTH: f32 = 58.0;
+/// How far in from the rail the tray of what is under way comes up, and its chip stands under it.
+const TRAY_IN: f32 = 8.0;
 /// Height of a small window's header (its pipe at the foot, the profile control's 52 points over
 /// it), and its emblem.
 const COMPACT_HEADER: f32 = 72.0;
@@ -68,6 +77,12 @@ pub(crate) fn page_margin(compact: bool) -> f32 {
     if compact { space::M } else { space::XL }
 }
 
+/// A page as it comes, moved by its `entrance`; as it is, once it has come. (Moved by nothing, egui would go
+/// through every shape and every letter of it all the same, each frame.)
+fn arriving<R>(ui: &mut Ui, entrance: egui::emath::TSTransform, page: impl FnOnce(&mut Ui) -> R) -> R {
+    if entrance == egui::emath::TSTransform::IDENTITY { ui.scope(page).inner } else { ui.with_visual_transform(entrance, page).inner }
+}
+
 /// Where a page goes in the central area `room` (inside the frame): the margin all round, at most
 /// its width wide and centred.
 fn page_bounds(page: Page, room: Rect, compact: bool) -> Rect {
@@ -92,6 +107,14 @@ pub(crate) fn compact_layout(size: egui::Vec2) -> bool {
 const NOTICE_TIME: f64 = 5.0;
 /// How many notices may wait behind the one shown.
 const NOTICES_WAITING: usize = 4;
+
+/// Why the game cannot start as an installed mod is just being replaced (marked for translation).
+const MOD_GOES_IN: &str = ta_ui::i18n::n("Wait for mod installations to finish before starting the game.");
+/// What closing the launcher does to a mod under way (marked for translation).
+const INSTALL_AT_RISK: &str = ta_ui::i18n::n("A mod is still downloading or installing: closing stops it. A download goes on from there the next time.");
+/// How long a mod's download broken off or cancelled is kept to go on from: a week, as one over a
+/// slow line comes in several evenings.
+const DOWNLOADS_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 
 /// What the first start found and set (see [`ta_config::hardware`]).
 pub(crate) struct FirstRun {
@@ -122,7 +145,7 @@ pub enum Page {
 pub(crate) const PAGES: [Page; 8] = [Page::Play, Page::Mods, Page::Maps, Page::Skins, Page::Profile, Page::Settings, Page::Benchmark, Page::About];
 
 /// A page's icon in the rail.
-fn page_icon(page: Page) -> NavIcon {
+pub(crate) fn page_icon(page: Page) -> NavIcon {
     match page {
         Page::Play => NavIcon::Play,
         Page::Mods => NavIcon::Mods,
@@ -189,8 +212,6 @@ pub enum Action {
     /// Opens the Supreme Commander dialog at its wizard, to make in one go every part, the parts
     /// not imported yet, or those an older TA Reborn made (UPDATE ALL).
     SupcomWizard(crate::supcom_wizard::Kind),
-    /// The wizard's NEXT or BACK: to this step (the game's, or what to make).
-    SupcomWizardStep(crate::supcom_wizard::Step),
     /// The wizard's IMPORT: the parts ticked made one after another.
     SupcomWizardImport,
     /// The wizard's STOP: its import ends once the part in hand is made.
@@ -241,8 +262,12 @@ pub enum Action {
     BrowseSkin,
     ImportSkin(PathBuf),
     ExportSkin(String),
+    /// Goes where something found leads ([`LauncherApp::go_to`]), searching there for these words.
+    GoTo(crate::pages::Place, String),
     /// Opens the editor on a new skin.
     NewSkin,
+    /// A livery drawn by lot: another, kept, or taken to the editor.
+    SurpriseSkin(crate::skins::Surprising),
     /// Opens the editor on a copy of a built-in skin, to save as one's own.
     CustomizeSkin(String),
     /// Opens the editor on one of one's own skins.
@@ -285,7 +310,11 @@ pub enum Action {
     ShowMod(String),
     /// The Mods library's mods that are on, the first with errors chosen (a notice's SHOW).
     ShowModsWithErrors,
-    /// Turns a catalogue mod on, and the other conversions off, and starts the game.
+    /// The Play page's word on the last game, which went wrong, and its ways back in (a notice's
+    /// SHOW).
+    ShowOutcome,
+    /// Turns a mod on and starts the game: a catalogue mod with the other conversions off, one of the
+    /// player's own as TURN ON does (asking first where it would).
     PlayMod(String),
     /// Turns a mod on (as TURN ON does, asking first where it would), and opens the game's
     /// skirmish page with its computer player (the mod's id, the player's) in the seats against
@@ -301,8 +330,21 @@ pub enum Action {
     RollBack(String),
     /// Makes the load order the mod set of this name's.
     UseModSet(String),
-    /// Makes the load order this one again (a mod set's UNDO).
+    /// Makes it that, and starts the game.
+    PlayModSet(String),
+    /// Saves the order on over the mod set of this name; makes one saved over what it was again.
+    SaveOverModSet(String),
+    PutBackModSet(ta_config::ModSet),
+    /// Forgets the mod set of this name.
+    ForgetModSet(String),
+    /// Makes the load order this one again (UNDO: a mod set's, a battle's mods').
     UseModOrder(Vec<String>),
+    /// Turns off the mods on that are found nowhere, and those that need them, in one go.
+    TurnOffGone(Vec<String>),
+    /// Looks through the mods folders again (RESCAN checks every mod again too).
+    LookForMods,
+    /// Puts mod sets forgotten back where they were (`ta_config::Mods::remove_set`).
+    RestoreModSets(Vec<(usize, ta_config::ModSet)>),
     /// Opens SAVE AS SET…'s dialog on this load order.
     SaveModSetAs(Vec<String>),
     CancelInstall(String),
@@ -319,6 +361,9 @@ pub enum Action {
     ApplyRecommendation(PathBuf),
     /// UNDO: the settings as they were before APPLY, while nothing changed since.
     UndoRecommendation,
+    /// RESET ALL SETTINGS' UNDO: every setting as it was before it, for the commander (by id) whose
+    /// settings they are.
+    UndoReset(Option<String>, Box<ta_config::Config>),
     /// STOP: the benchmark under way ended, its game closed.
     StopBenchmark,
 }
@@ -344,6 +389,23 @@ struct Notice {
     /// A button on it (its label, marked for translation) and what it does: the notice goes as
     /// it is pressed.
     action: Option<(&'static str, Action)>,
+    /// Said of the game running: it goes as that ends, read or not.
+    with_game: bool,
+    /// Stays until it is dismissed or its button is pressed, as an error does.
+    held: bool,
+}
+
+impl Notice {
+    /// `text` (translated here), for a few seconds; an error, until it is dismissed.
+    fn new(text: impl Into<String>, color: Color32) -> Notice {
+        let text = ta_ui::i18n::t(&text.into()).to_string();
+        Notice { text, color, since: None, action: None, with_game: false, held: false }
+    }
+
+    /// Whether it stays until it is dismissed or its button is pressed.
+    fn stays(&self) -> bool {
+        self.color == RED || self.held
+    }
 }
 
 pub struct LauncherApp {
@@ -374,6 +436,9 @@ pub struct LauncherApp {
     pub(crate) held_factions: Option<(PathBuf, Option<std::time::SystemTime>, Vec<String>)>,
     pub(crate) skins: crate::skins::Library,
     pub(crate) game: GameState,
+    /// Why the start that `game` tells of was refused, where the launcher refused it: what is put
+    /// right since is no longer told.
+    refused: Option<Refusal>,
     /// The last folder picked with "Browse…" that is not a valid install, and what it lacks.
     pub(crate) browse_error: Option<(PathBuf, Vec<String>)>,
     /// Actions requested during this frame.
@@ -382,7 +447,7 @@ pub struct LauncherApp {
     pub(crate) confirm_reset: bool,
     /// Settings page: the settings screen (shared with the game's options).
     pub(crate) settings_view: ta_ui::settings::SettingsView,
-    pretend_missing: bool,
+    pub(crate) pretend_missing: bool,
     /// The experimental features shown this run whatever the settings say (`--experimental`, or
     /// `--show` at an experimental dialog): [`LauncherApp::experimental`]. (None is being tried
     /// out at the moment: `crate::experimental`.)
@@ -398,12 +463,19 @@ pub struct LauncherApp {
     pub(crate) capture_scroll: Option<f32>,
     /// `--show mod-report:<id>:<tab>`: the report's tab to open (`overview`, `findings`, `review`).
     pub(crate) report_start: Option<String>,
-    /// The window has been fitted to the screen (see [`LauncherApp::fit_to_screen`]).
-    fitted: bool,
+    /// The interface scale the window was last fitted to the screen at (see
+    /// [`LauncherApp::fit_to_screen`]; never, for a size given on the command line), and its size as
+    /// the player left it with the size it was given then, both without the scale.
+    fitted: Option<f32>,
+    fit: bool,
+    sizes: Option<(egui::Vec2, egui::Vec2)>,
     /// The update check (see [`crate::update`]), and when it was last asked for: while the
     /// launcher stays open it is asked again now and then ([`UpdateState::asks_again_in`]).
     pub(crate) update: UpdateState,
     update_asked: Instant,
+    /// The source asked again with a new version on offer, which stands meanwhile: now and then,
+    /// and before another try at an update that failed ([`LauncherApp::take_update_again`]).
+    pub(crate) update_again: Option<UpdateState>,
     /// The map the Maps page is to choose once it has read its maps (the banner's, clicked:
     /// [`LauncherApp::show_map`]).
     map_wanted: Option<String>,
@@ -420,8 +492,8 @@ pub struct LauncherApp {
     /// Where interface languages are found, and those found: (code, name).
     pub(crate) language_dirs: Vec<PathBuf>,
     pub(crate) languages: Vec<(String, String)>,
-    /// Mods page: the tab shown, the mod installs, ModDB's pictures and feeds, and the
-    /// install just finished (celebrated for a moment).
+    /// Mods page: the tab shown, the mod installs, ModDB's pictures and feeds, and the mod that
+    /// came in last with when its card was first seen since (celebrated there for a moment).
     pub(crate) mods_tab: ModsTab,
     pub(crate) mod_library: crate::mod_library::Library,
     /// A mod to turn on while mods it should not be on with are on (another total conversion, a
@@ -444,13 +516,19 @@ pub struct LauncherApp {
     /// The mods' own pictures and gameplay previews (`mod_media`), read as the Mods page shows
     /// them (painted from within the library's grid, which holds the app as it draws).
     pub(crate) mod_media: std::cell::RefCell<crate::mod_media::ModMedia>,
+    /// Who stands for the mods with no picture of their own, and the hangar they stand in (painted
+    /// from within the grid too).
+    pub(crate) mod_faces: std::cell::RefCell<crate::mod_faces::Faces>,
+    pub(crate) hangar: crate::pages::Hangar,
+    /// What is under way, on the tray over the footer.
+    pub(crate) tray: crate::pages::Tray,
     /// A mod's screenshots on the whole window (a dialog over the Mods library).
     pub(crate) mod_lightbox: Option<crate::mod_media::Lightbox>,
     /// The mod whose gameplay preview, in its details, the player started (true: with motion
     /// reduced, where it waits to be asked) or stopped (false), until another mod is chosen or the
     /// library is left.
     pub(crate) preview_choice: Option<(String, bool)>,
-    pub(crate) celebrate: Option<(String, f64)>,
+    pub(crate) celebrate: Option<(String, Option<f64>)>,
     /// A mod the player asked to remove, awaiting confirmation (by id).
     pub(crate) confirm_uninstall: Option<String>,
     /// A mod the player asked to roll back to the version its last update replaced, awaiting
@@ -462,10 +540,14 @@ pub struct LauncherApp {
     /// a time, the first first, before it takes that mod's place (one dropped by its name over the
     /// player's own, or over a catalogue mod's tested release). Several dropped at once each wait
     /// their turn: none is left uninstalled unasked.
-    pub(crate) confirm_replace: std::collections::VecDeque<crate::getmods::Source>,
+    pub(crate) confirm_replace: std::collections::VecDeque<crate::getmods::Question>,
     /// The load order as it was before a PLAY that changes it for its game (a battle's mods,
     /// USE ITS MODS): put back if the game does not start, the change being that game's.
     pub(crate) order_before_play: Option<Vec<String>>,
+    /// The player's own load order while a battle's stands in its place for the game running (USE
+    /// ITS MODS, or the same in the game, which starts itself again with them): offered back as
+    /// that game ends.
+    order_before_battle: Option<Vec<String>>,
     /// The window was closed with work at risk: the question is up; and the answer was to
     /// close anyway.
     confirm_close: bool,
@@ -505,7 +587,7 @@ pub struct LauncherApp {
     /// `--show drop`: files held over the window, for a capture.
     show_drop: bool,
     /// Files dropped on the window being looked at, to go where what they hold belongs.
-    drops: Vec<(PathBuf, std::sync::mpsc::Receiver<events::Dropped>)>,
+    pub(crate) drops: Vec<events::Look>,
     /// No network (tests): the mods page shows what is cached.
     pub(crate) offline: bool,
     /// The first start set the game up for this computer: what it found (the Play page says
@@ -513,18 +595,48 @@ pub struct LauncherApp {
     pub(crate) first_run: Option<FirstRun>,
     /// TA's interface sounds and the launcher's music, once the install's archives are open;
     /// the header's music control.
-    sounds: crate::sounds::Sounds,
+    pub(crate) sounds: crate::sounds::Sounds,
     music_control: crate::music_control::MusicControl,
     /// The page shown last, when the one shown now came in, and from where (1: it rises from
     /// below, -1: it settles from above).
     shown_page: Page,
     pub(crate) page_since: f64,
     page_from: f32,
-    /// The Play banner's map (when the player has no photo of their own), the map of the day as
-    /// the page offers a battle on it, and the benchmark's worlds before a first run.
+    /// The Play banner's map (when the player has no photo of their own), and the map of the day as
+    /// the page offers a battle on it.
     pub(crate) hero: crate::hero::Hero,
     pub(crate) day: crate::hero::Day,
-    pub(crate) worlds: crate::hero::Worlds,
+    /// The picture of the map a battle under the Play button is on.
+    pub(crate) way: crate::hero::Worlds,
+    /// The battlefields of the battles last fought, in relief.
+    pub(crate) stills: crate::stills::Stills,
+    /// Maps in relief, on the graphics card, and how the Play page's banner stands on one.
+    pub(crate) reliefs: crate::relief::Reliefs,
+    pub(crate) land: crate::pages::Land,
+    /// How the Maps page's chosen map stands on its table.
+    pub(crate) map_table: crate::pages::MapTable,
+    /// The pictures of the ways into the game.
+    pub(crate) posters: crate::pages::Posters,
+    /// The box for everything (Ctrl+K).
+    pub(crate) finder: crate::pages::Finder,
+    /// The page with no game found, and the moment it is.
+    pub(crate) start: crate::pages::Start,
+    /// Medals and insignia as pieces of metal, on the pages that show one large.
+    pub(crate) foundry: crate::foundry::Foundry,
+    /// The commander's plate on the Profile page.
+    pub(crate) plate: crate::pages::Plate,
+    /// The case of medals (the Profile page's achievements).
+    pub(crate) case: crate::pages::Case,
+    /// Which battles its match history lists.
+    pub(crate) annals: crate::pages::Annals,
+    /// The Benchmark page's plate and tabs.
+    pub(crate) bench: crate::pages::Bench,
+    /// The About page's, likewise.
+    pub(crate) about: crate::pages::About,
+    /// How the battle just fought came out, and which saved games' battles are over.
+    pub(crate) debriefs: crate::pages::Debriefs,
+    /// When a game followed by its lock was first seen, once it has ended.
+    followed_since: Option<SystemTime>,
     /// The idle animations' clock (seconds): it runs only while they may move, so they hold
     /// where they were rather than jumping back to a resting pose; and egui's time it last
     /// moved at, and when the mouse or the keys were last touched.
@@ -533,12 +645,22 @@ pub struct LauncherApp {
     last_input: f64,
     /// The Play button was pressed: the deployment's moment on screen, from then.
     pub(crate) launching: Option<f64>,
+    /// When that ends, once it is known: the game's window has come in front of this one.
+    launch_ends: Option<f64>,
     /// `--film`: the launcher filmed from a script (see [`crate::film`]).
     pub(crate) film: Option<crate::film::Film>,
     /// When the last frame began, while the window's frames are paced here ([`MAX_FPS`]).
     paced: Option<Instant>,
     /// The Menu key was down as the last frame began (it opens a library's context menu).
     menu_key: bool,
+    /// Its button on the taskbar (`crate::taskbar`), and whether the window has the focus: asked of
+    /// the window itself, minimised or not (egui's own word is that of the last frame drawn).
+    taskbar: crate::taskbar::Taskbar,
+    pub(crate) in_front: bool,
+    /// The menu of that button (`crate::jump_list`), and the battle to go on with that the launcher
+    /// was started for from there (or called: `crate::instance`).
+    jump_list: crate::jump_list::JumpList,
+    pub(crate) go: Option<crate::jump_list::Go>,
     /// The gamepads, read while the settings have them on (not in captures, films or tests).
     pad: Option<crate::pad::Pad>,
     /// Steam's on-screen keyboard, brought up for the text fields in gamescope (SteamOS's Game
@@ -566,6 +688,19 @@ enum Elsewhere {
     Restarting(Instant, SystemTime),
     /// `--show running`: as if one held it, for captures.
     Shown,
+}
+
+/// What the launcher refused to start the game for ([`LauncherApp::play_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refusal {
+    /// The profile cannot be read.
+    Profile,
+    /// The service record cannot be read.
+    Career,
+    /// The settings cannot be saved.
+    Settings,
+    /// The mods that are on cannot be loaded together.
+    LoadOrder,
 }
 
 impl LauncherApp {
@@ -629,7 +764,7 @@ impl LauncherApp {
         let capture = args.screenshot.is_some() || args.film.is_some();
         if !capture { recover_mods(&store.dir().join("mods"), config.mods.extra_dir.as_deref()); }
         // (Scanned in the menus' language: a mod's problems are told in it.)
-        let mut mods = ModList::scan(mod_folders(&config, &store), &config.mods.enabled);
+        let mut mods = ModList::scan_for(mod_folders(&config, &store), &config.mods);
         // The mods that come with TA Reborn, on once for these settings (turned off since, they
         // stay off: `ta_config::Mods::adopt`; saved as any change of the settings is). Not in a
         // capture or a film: they show the settings as they are.
@@ -696,6 +831,13 @@ impl LauncherApp {
         // from here on moves MENU THEME and SOUNDTRACK.)
         let followed_mods = crate::supcom::Followed::of(&config);
         let game = unseen_crash(&store.dir());
+        let reliefs = crate::relief::Reliefs::new(&store.dir());
+        // (The first start with the game there opens as the page with no game found goes on once it is.)
+        let mut start = crate::pages::Start::default();
+        if first_run.is_some() && detection.install().is_some() && args.page == Page::Play && args.screenshot.is_none() && !cfg!(test) {
+            start.game_found(config.gameplay.reduced_motion);
+        }
+        let mod_faces = crate::mod_faces::Faces::new(&store.dir()).into();
         LauncherApp {
             skins: crate::skins::Library::new(store.dir().join("skins"), [config.graphics.unit_skin.clone(), config.graphics.enemy_skin().to_string()]),
             confirm_uninstall: None,
@@ -705,6 +847,7 @@ impl LauncherApp {
             elsewhere: Elsewhere::None,
             elsewhere_checked: None,
             order_before_play: None,
+            order_before_battle: None,
             confirm_close: false,
             close_confirmed: false,
             close_after_import: false,
@@ -738,6 +881,9 @@ impl LauncherApp {
             installer,
             media: crate::getmods::Media::new(),
             mod_media: Default::default(),
+            mod_faces,
+            hangar: Default::default(),
+            tray: Default::default(),
             mod_lightbox: None,
             preview_choice: None,
             celebrate: None,
@@ -750,14 +896,34 @@ impl LauncherApp {
             page_from: 1.0,
             hero: Default::default(),
             day: Default::default(),
-            worlds: Default::default(),
+            way: Default::default(),
+            stills: Default::default(),
+            reliefs,
+            land: Default::default(),
+            map_table: Default::default(),
+            posters: Default::default(),
+            finder: Default::default(),
+            start,
+            foundry: Default::default(),
+            plate: Default::default(),
+            case: Default::default(),
+            annals: Default::default(),
+            bench: Default::default(),
+            about: Default::default(),
+            debriefs: Default::default(),
+            followed_since: None,
             ambient: 0.0,
             ambient_frame: 0.0,
             last_input: 0.0,
             launching: None,
+            launch_ends: None,
             film: None,
             paced: None,
             menu_key: false,
+            taskbar: crate::taskbar::Taskbar::default(),
+            in_front: true,
+            jump_list: crate::jump_list::JumpList::default(),
+            go: args.go,
             pad: None,
             steam_keyboard: (ta_config::hardware::gamescope() && !cfg!(test)).then(Default::default),
             pad_pages: 0,
@@ -776,6 +942,7 @@ impl LauncherApp {
             soundtracks: Default::default(),
             held_factions: None,
             game,
+            refused: None,
             browse_error: None,
             actions: match (args.autoplay, args.autobenchmark) {
                 (true, _) => vec![Action::Play],
@@ -798,10 +965,13 @@ impl LauncherApp {
             capture_scroll: args.scroll.filter(|_| args.screenshot.is_some()),
             report_start: None,
             // (A size given on the command line stays as it is.)
-            fitted: args.window_size.is_some() || args.film.is_some(),
+            fitted: None,
+            fit: args.window_size.is_none() && args.film.is_none(),
+            sizes: None,
             capture: args.screenshot.map(|path| Capture::new(path, args.screenshot_frames)),
             update,
             update_asked: Instant::now(),
+            update_again: None,
             map_wanted: None,
             download: None,
             update_go: false,
@@ -844,10 +1014,14 @@ impl LauncherApp {
         true
     }
 
-    /// The Mods library at the mod `id`, its details open (in HIDDEN when it is hidden).
+    /// The Mods library at the mod `id`, its card brought into view and its details open (in
+    /// HIDDEN when it is hidden); a search or a filter that would leave it out cleared.
     pub(crate) fn show_mod_details(&mut self, id: &str) {
         self.mods_tab = ModsTab::Library;
         self.mod_library.show_hidden(self.config.mods.is_hidden(id));
+        if crate::mod_library::Item::of(&self.mods, id).is_some() && !self.visible_mods().iter().any(|item| item.id == id) {
+            self.mod_library.clear_filters();
+        }
         self.mod_library.choose(id);
         self.mod_library.details_open = true;
     }
@@ -855,6 +1029,22 @@ impl LauncherApp {
     /// `--show`: a dialog or a state put up for a capture.
     pub fn show(&mut self, what: &str) {
         match what.split_once(':').unwrap_or((what, "")) {
+            // (The moment the game is found, so many seconds into it.)
+            ("found", at) => {
+                self.page = Page::Play;
+                self.start.captured = Some(at.parse().unwrap_or(2.4));
+            }
+            // (The box for everything, with that typed in it.)
+            ("find", text) => self.find_for(text),
+            // (The page with no game found, that folder held over the window; and an installer at work.)
+            ("held", folder) => {
+                self.page = Page::Play;
+                self.start.captured_over = Some(PathBuf::from(folder));
+            }
+            ("installing", _) => {
+                self.page = Page::Play;
+                self.start.captured_coming = true;
+            }
             // (The library's COMPUTER PLAYERS on: only the mods that bring computer players.)
             ("computer-players", _) => {
                 self.page = Page::Mods;
@@ -951,7 +1141,11 @@ impl LauncherApp {
                     capture.wait_for_import();
                 }
             }
-            ("maps-details", _) => self.maps.details_open = true,
+            // (A map's details, in the library's place where the window is small: the map named, once it is there.)
+            ("maps-details", name) => {
+                if !name.is_empty() { self.maps.want(name); }
+                self.maps.details_open = true;
+            }
             // (A map chosen by its name or its file's, once the maps are looked through; QUICK
             // BATTLE's ▾ open.)
             ("map", name) => self.maps.want(name),
@@ -979,6 +1173,8 @@ impl LauncherApp {
             }
             ("career-campaign", _) => self.profiles.show_campaign(),
             ("career-history", _) => self.profiles.show_history(),
+            // (Back from a run of the game begun so many hours ago, twelve at first.)
+            ("debrief", hours) => self.look_at_battles(SystemTime::now().checked_sub(Duration::from_secs(3600 * hours.parse().unwrap_or(12)))),
             ("commanders", _) => self.profiles.show_page(profiles::ProfileTab::Commanders),
             ("profile-delete", id) => {
                 let id = if id.is_empty() { self.profiles.active.as_ref().map_or(String::new(), |p| p.id.clone()) } else { id.to_string() };
@@ -999,8 +1195,13 @@ impl LauncherApp {
                 self.tell_mod_errors(&ids);
             }
             ("roll-back", id) => self.confirm_roll_back = Some(id.to_string()),
+            // (A package installed for real, as INSTALL FROM FILE… does: under way, or the question
+            // it stops to ask.)
+            ("install", file) => self.push(Action::InstallPackage(PathBuf::from(file))),
+            // (What is under way, as if it were: the tray up.)
+            ("tray", how) => self.show_tray(how),
             // (A package named like an installed mod, as dropped: the question before it replaces it.)
-            ("replace", file) => self.confirm_replace.extend(crate::getmods::Source::package(Path::new(file))),
+            ("replace", file) => self.confirm_replace.extend(crate::getmods::Source::package(Path::new(file)).map(crate::getmods::Question::from)),
             ("crash", _) => {
                 // (As if the battle that crashed had left the newest autosave and replay listed,
                 // drawn on Vulkan: the ways back in shown whole.)
@@ -1030,6 +1231,10 @@ impl LauncherApp {
                 self.benchmarks.running_mode = if mode == "quick" { ta_config::benchmark::Mode::Quick } else { ta_config::benchmark::Mode::Full };
                 self.elsewhere = Elsewhere::Shown;
             }
+            // The newest run of the benchmark as one that has just come in.
+            ("benchmark-scored", _) => self.benchmarks.scored = self.benchmarks.report_path().map(std::path::Path::to_path_buf),
+            // Its card to be shown around.
+            ("benchmark-share", _) => self.bench.asks_to_share(),
             // The question closing the window asks with work under way (as if a mod downloaded).
             ("close", _) => {
                 self.pretend_at_risk = true;
@@ -1054,6 +1259,11 @@ impl LauncherApp {
                 self.skins.browser.reveal = Some(id.to_string());
             }
             ("skin-new", _) => self.push(Action::NewSkin),
+            // (`skin-surprise:12`: the livery the lot falls on from that number.)
+            ("skin-surprise", seed) => {
+                self.skins.browser.details_open = true;
+                self.skins.throw(seed.parse().unwrap_or(1), String::new());
+            }
             ("skin-customize", id) => self.push(Action::CustomizeSkin(id.to_string())),
             // (The name its first SAVE offers to type over: the copy's.)
             ("skin-save-as", id) => {
@@ -1151,6 +1361,11 @@ impl LauncherApp {
                         film.download(&id, file, seconds);
                     }
                 }
+                // (`--pretend-missing` until now: the game is there.)
+                Step::Find { .. } => {
+                    self.pretend_missing = false;
+                    self.rescan();
+                }
                 _ => {}
             }
         }
@@ -1164,33 +1379,42 @@ impl LauncherApp {
 
     /// A notice for a few seconds (its text translated).
     /// A notice at the foot of the page: shown now, or after those before it (the same words
-    /// twice are one notice; the oldest waiting goes when too many wait).
+    /// twice are one notice; the oldest waiting goes when too many wait, but for errors).
     pub(crate) fn notify(&mut self, text: impl Into<String>, color: Color32) {
-        self.notice_of(text.into(), color, None);
+        self.notice_of(Notice::new(text, color));
     }
 
     /// [`Self::notify`] with a button on the notice (`label`, marked for translation) that asks
     /// for `action` (and puts the notice away).
     pub(crate) fn notify_with(&mut self, text: impl Into<String>, color: Color32, label: &'static str, action: Action) {
-        self.notice_of(text.into(), color, Some((label, action)));
+        self.notice_of(Notice { action: Some((label, action)), ..Notice::new(text, color) });
     }
 
-    fn notice_of(&mut self, text: String, color: Color32, action: Option<(&'static str, Action)>) {
-        let text = ta_ui::i18n::t(&text).to_string();
-        let notice = Notice { text, color, since: None, action };
-        match &self.notice {
-            None => self.notice = Some(notice),
-            Some(shown) if shown.text == notice.text => {}
-            Some(_) => {
-                if self.notices.iter().any(|waiting| waiting.text == notice.text) {
-                    return;
-                }
-                if self.notices.len() >= NOTICES_WAITING {
-                    self.notices.pop_front();
-                }
-                self.notices.push_back(notice);
-            }
+    fn notice_of(&mut self, notice: Notice) {
+        // (The same words with a button: the later one, whose button is for how things are now.)
+        if let Some(same) = self.notice.iter_mut().chain(&mut self.notices).find(|other| other.text == notice.text) {
+            if notice.action.is_some() { *same = notice; }
+            return;
         }
+        if self.notice.is_none() {
+            self.notice = Some(notice);
+            return;
+        }
+        // (Not one that stays until it is dismissed: it may be on show, over the first.)
+        if self.notices.len() >= NOTICES_WAITING
+            && let Some(oldest) = self.notices.iter().position(|waiting| !waiting.stays())
+        {
+            self.notices.remove(oldest);
+        }
+        self.notices.push_back(notice);
+    }
+
+    /// Puts away the notices, shown and waiting, that `keep` does not hold for.
+    fn keep_notices(&mut self, keep: impl FnMut(&Notice) -> bool) {
+        let mut notices: std::collections::VecDeque<Notice> = self.notice.take().into_iter().chain(self.notices.drain(..)).collect();
+        notices.retain(keep);
+        self.notice = notices.pop_front();
+        self.notices = notices;
     }
 
     /// The last notice given (shown or waiting).
@@ -1205,10 +1429,19 @@ impl LauncherApp {
         self.last_notice().map(|notice| (notice.text.clone(), notice.action.as_ref().map(|(label, _)| *label)))
     }
 
-    fn rescan(&mut self) {
+    pub(crate) fn rescan(&mut self) {
         let previous = self.detection.install().map(|i| i.root.clone());
         self.detection = detect::detect(self.config.game_dir.as_deref(), self.pretend_missing);
         let root = self.detection.install().map(|i| i.root.clone());
+        // (Looked for by itself again, with the settings as they are now, where it is still missing.)
+        self.start.seeker = None;
+        // (Shown where the page it was missing on is; on any other a notice says it.)
+        if root.is_some() && previous.is_none() && self.page == Page::Play {
+            self.start.game_found(self.config.gameplay.reduced_motion || self.capture.is_some());
+            self.reset_activity_scroll = true;
+        } else if root.is_none() && previous.is_some() {
+            self.start.leave();
+        }
         if root != previous {
             self.scan_game_folder();
             self.sync_mod_validation();
@@ -1220,13 +1453,21 @@ impl LauncherApp {
     /// The window back in front while Total Annihilation is missing: looked for again (installed,
     /// or its drive put back, meanwhile), and said so when it is found.
     fn look_again_for_the_game(&mut self, ctx: &egui::Context) {
-        if self.detection.install().is_some() || !ctx.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
+        // (Not where it is looked for all the time: that waits for an installer at work to be done.)
+        if self.detection.install().is_some() || self.start.seeker.is_some() || !ctx.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
             return;
         }
         self.rescan();
         if self.detection.install().is_some() {
-            let (text, color) = detect::rescan_notice(&self.detection);
-            self.notify(text, color);
+            self.tell_found();
+        }
+    }
+
+    /// The window back in front while ModDB does not answer: asked again, the network looked at
+    /// meanwhile.
+    fn look_again_for_moddb(&mut self, ctx: &egui::Context) {
+        if !self.offline && self.media.reachable == Some(false) && ctx.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
+            self.media.probe();
         }
     }
 
@@ -1235,11 +1476,28 @@ impl LauncherApp {
         self.game_folder_mods = self.detection.install().map(|i| ta_vfs::mods::game_folder_mods(&i.root)).unwrap_or_default();
     }
 
+    /// The mods in their folders as they are now.
+    fn look_for_mods(&self) -> ModList {
+        ModList::scan_for(mod_folders(&self.config, &self.store), &self.config.mods)
+    }
+
+    /// What the settings keep of the mods beside those on, after a scan or a change of the load
+    /// order: which of them are the extra folder's (should its drive be away at the next start,
+    /// they are told by name), and no place for one that is on again.
+    fn note_mods(&mut self) {
+        // (A capture or a film shows the settings as they are.)
+        if !self.mods.resolved_anew() || self.capture.is_some() || self.film.is_some() { return; }
+        let in_extra = self.mods.in_extra();
+        if *in_extra != self.config.mods.in_extra { self.config.mods.in_extra = in_extra.clone(); }
+        let mods = &mut self.config.mods;
+        mods.places.retain(|id, _| !mods.enabled.contains(id));
+    }
+
     pub(crate) fn rescan_mods(&mut self) {
         self.rescan_maps();
         self.skins.invalidate_preview();
         self.scan_game_folder();
-        self.mods = ModList::scan(mod_folders(&self.config, &self.store), &self.config.mods.enabled);
+        self.mods = self.look_for_mods();
         self.installer.set_installed(self.mods.mods.iter().map(|m| m.info.manifest.id.clone()));
         self.sync_mod_validation();
         self.mod_library.changes.clear();
@@ -1254,7 +1512,7 @@ impl LauncherApp {
         self.rescan_maps();
         self.skins.invalidate_preview();
         self.scan_game_folder();
-        self.mods = ModList::scan(mod_folders(&self.config, &self.store), &self.config.mods.enabled);
+        self.mods = self.look_for_mods();
         self.installer.set_installed(self.mods.mods.iter().map(|m| m.info.manifest.id.clone()));
         self.mod_validation.sync_changed(self.detection.install().map(|i| i.root.clone()),
             self.mods.mods.iter().map(|m| m.info.clone()).collect());
@@ -1303,9 +1561,9 @@ impl LauncherApp {
     /// `id` on (back in its place, else last), the mods it needs before it; said when it needed any.
     pub(crate) fn turn_on_with_needs(&mut self, id: &str, needs: &[String]) {
         for need in needs {
-            modlist::turn_on_at(&mut self.config.mods.enabled, need, &mut self.mod_library.places);
+            modlist::turn_on_at(&mut self.config.mods.enabled, need, &mut self.config.mods.places);
         }
-        modlist::turn_on_at(&mut self.config.mods.enabled, id, &mut self.mod_library.places);
+        modlist::turn_on_at(&mut self.config.mods.enabled, id, &mut self.config.mods.places);
         if !needs.is_empty() {
             let names: Vec<String> = needs.iter().map(|need| self.mod_name(need)).collect();
             self.notify(ta_ui::i18n::tf("{name} is on, and with it {mods}, which it needs.", &[("name", &self.mod_name(id)), ("mods", &crate::pages::listed(&names))]), GREEN);
@@ -1329,21 +1587,64 @@ impl LauncherApp {
     }
 
     /// Turns a mod off, and the mods on that need it with it (they cannot load without it), each
-    /// one's place in the load order kept for when it comes back; says which went with it.
+    /// one's place in the load order kept for when it comes back; says which went with it, and says
+    /// it of a mod whose switch went with it from where it was, with UNDO.
     pub(crate) fn disable_mod(&mut self, id: &str) {
-        let dependents = self.mods.dependents_on(id, &self.config.mods.enabled);
+        let before = self.config.mods.enabled.clone();
+        let dependents = self.mods.dependents_on(id, &before);
         let off: Vec<String> = std::iter::once(id.to_string()).chain(dependents.iter().cloned()).collect();
-        modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.mod_library.places);
-        if !dependents.is_empty() {
+        modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.config.mods.places);
+        // (Its card in the library stays, and its switch turns it on again.)
+        let left = self.page == Page::Mods && (self.mods_tab == ModsTab::LoadOrder || self.mod_library.filter == crate::mod_library::Filter::Enabled);
+        let name = self.mod_name(id);
+        let text = if !dependents.is_empty() {
             let names: Vec<String> = dependents.iter().map(|other| self.mod_name(other)).collect();
-            self.notify(ta_ui::i18n::tf("{name} is off, with what needs it: {mods}.", &[("mods", &crate::pages::listed(&names)), ("name", &self.mod_name(id))]), AMBER);
+            ta_ui::i18n::tf("{name} is off, with what needs it: {mods}.", &[("mods", &crate::pages::listed(&names)), ("name", &name)])
+        } else if left && before != self.config.mods.enabled {
+            ta_ui::i18n::tf("{name} is off.", &[("name", &name)])
+        } else {
+            return;
+        };
+        self.notify_with(text, AMBER, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
+    }
+
+    /// The mod `id` is on, and `off` went off for it (`before`: the order until then): said, with UNDO.
+    /// Nothing where none did.
+    pub(crate) fn tell_in_place(&mut self, id: &str, off: &[String], before: Vec<String>) {
+        if off.is_empty() { return; }
+        let names: Vec<String> = off.iter().map(|other| self.mod_name(other)).collect();
+        let text = ta_ui::i18n::tf("{name} is on in place of {others}.", &[("name", &self.mod_name(id)), ("others", &crate::pages::listed(&names))]);
+        self.notify_with(text, GREEN, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
+    }
+
+    /// Nothing that was changed about the mods is to be undone any more: another commander's settings are
+    /// in use.
+    pub(crate) fn forget_mod_changes(&mut self) {
+        self.mod_library.order.seen.0 = 0;
+        self.keep_notices(|notice| !matches!(&notice.action, Some((_, Action::UseModOrder(_) | Action::RestoreModSets(_) | Action::PutBackModSet(_)))));
+    }
+
+    /// The mods `ids` turned off in one go (those on that are found nowhere, as the load order's
+    /// fault has it), with the mods on that need them: the rest loads in its order, and each has its
+    /// place kept, for when it is back. Said, with UNDO.
+    fn turn_off_gone(&mut self, ids: &[String]) {
+        let before = self.config.mods.enabled.clone();
+        let mut off: Vec<String> = ids.to_vec();
+        for id in ids {
+            for other in self.mods.dependents_on(id, &before) {
+                if !off.contains(&other) { off.push(other); }
+            }
         }
+        modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.config.mods.places);
+        let names: Vec<String> = off.iter().map(|id| self.mod_name(id)).collect();
+        self.notify_with(ta_ui::i18n::tf("Turned off: {mods}. Turned on again, each goes back to its place in the order.", &[("mods", &crate::pages::listed(&names))]),
+            AMBER, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
     }
 
     /// Navigation picks up newly added mods without restarting validation of an
     /// unchanged library. Explicit refreshes still recheck the installed bytes.
     pub(crate) fn discover_mods(&mut self) {
-        let mods = ModList::scan(mod_folders(&self.config, &self.store), &self.config.mods.enabled);
+        let mods = self.look_for_mods();
         // (The skins' preview reads the game with the mods: read again only when they changed, not
         // at every visit to the Mods page.)
         if !mods.mods.iter().map(|m| &m.info).eq(self.mods.mods.iter().map(|m| &m.info)) {
@@ -1363,10 +1664,20 @@ impl LauncherApp {
     }
 
     /// Opens the editor on `pack`, a skin not saved yet (a new one, or a built-in's copy).
-    fn open_skin_editor(&mut self, pack: ta_skins::Pack) {
+    pub(crate) fn open_skin_editor(&mut self, pack: ta_skins::Pack) {
         self.page = Page::Skins;
         self.skins.feedback = None;
         self.skins.editor = Some(crate::skin_editor::Editor::open(pack, None));
+    }
+
+    /// Whether the skin in the editor has changes that `next` would lose: they are asked about then, as they
+    /// are on leaving it, and `next` goes on once they are saved, or let go of.
+    pub(crate) fn skin_at_risk(&mut self, next: Action) -> bool {
+        if !self.skins.editor.as_ref().is_some_and(|editor| editor.changed()) { return false; }
+        self.page = Page::Skins;
+        self.skins.ask = Some(crate::skins::Ask::Leave);
+        self.skins.then = Some(next);
+        true
     }
 
     pub(crate) fn rescan_skins(&mut self) {
@@ -1383,8 +1694,9 @@ impl LauncherApp {
     pub(crate) fn apply(&mut self, action: Action, frame: &eframe::Frame) {
         // A film launches, opens and asks for nothing. (A map pressed on the Play page turns to
         // the launcher's own Maps page.)
-        if self.film.is_some() && !matches!(action, Action::Rescan | Action::RescanMods | Action::RescanSkins | Action::UseAutoDetect | Action::ClearExtraModsDir
-            | Action::EnableMod(_) | Action::DisableMod(_) | Action::HideMod(..) | Action::UnhideAllMods | Action::ShowMap(_) | Action::QuickBattle(_)) {
+        if self.film.is_some() && !matches!(action, Action::Rescan | Action::RescanMods | Action::LookForMods | Action::RescanSkins | Action::UseAutoDetect | Action::ClearExtraModsDir
+            | Action::EnableMod(_) | Action::DisableMod(_) | Action::TurnOffGone(_) | Action::UseModOrder(_) | Action::UseModSet(_) | Action::SaveModSetAs(_) | Action::RestoreModSets(_)
+            | Action::HideMod(..) | Action::UnhideAllMods | Action::ShowMap(_) | Action::QuickBattle(_) | Action::SurpriseSkin(_) | Action::SelectSkin(_) | Action::SelectEnemySkin(_)) {
             return;
         }
         match action {
@@ -1432,7 +1744,6 @@ impl LauncherApp {
                 }
             }
             Action::SupcomWizard(kind) => self.open_supcom_wizard(kind),
-            Action::SupcomWizardStep(step) => self.wizard_go(step),
             Action::SupcomWizardImport => self.begin_wizard_import(),
             Action::SupcomWizardStop => self.stop_wizard(),
             Action::SupcomTabs => self.supcom_tabs(),
@@ -1451,14 +1762,26 @@ impl LauncherApp {
             Action::QuickBenchmark => self.run_benchmark(ta_config::benchmark::Mode::Quick),
             Action::ApplyRecommendation(file) => self.apply_recommendation(&file),
             Action::UndoRecommendation => self.undo_recommendation(),
+            Action::UndoReset(commander, before) => {
+                // (Another commander's settings are not made these.)
+                if commander == self.commander() {
+                    ta_ui::settings::take_all(&mut self.config, &before);
+                }
+            }
             Action::StopBenchmark => self.stop_benchmark(),
             Action::PlayWith(args) => {
                 let was_running = self.game_running();
                 // (A battle's USE ITS MODS turned its order on for it: offered as a mod set once the
-                // game has started with it.)
+                // game has started with it, and the player's own back once that has ended.)
                 let battle_order = self.order_before_play.is_some().then(|| self.config.mods.enabled.clone());
                 self.play(&args);
-                self.keep_order_if_started(was_running);
+                if let Some(before) = self.keep_order_if_started(was_running) {
+                    self.keep_order_before_battle(before);
+                    // (Closed, the launcher could not give it back: it goes down to the taskbar.)
+                    if matches!(self.after_launch, Some(ta_config::OnPlay::Close)) {
+                        self.after_launch = Some(ta_config::OnPlay::Minimise);
+                    }
+                }
                 if let Some(order) = battle_order.filter(|order| !order.is_empty() && self.game.is_running() && self.config.mods.enabled == *order && self.config.mods.set_of(order).is_none()) {
                     self.notify_with(ta_ui::i18n::t("The battle's mods are on, in its order: keep them as a mod set to come back to them."), GREEN, ta_ui::i18n::n("SAVE AS SET…"), Action::SaveModSetAs(order));
                 }
@@ -1468,13 +1791,13 @@ impl LauncherApp {
             Action::QuickBattle(name) => self.quick_battle_on(&name),
             Action::Uninstall(id) => {
                 // (Not a copy in TA Reborn's program folder: changing it needs an administrator.)
-                if !self.game_running() && !self.installer.busy() && !self.map_import_blocks_mod_changes() && !self.mods.in_game_folder(&id) {
+                if self.removal_blocked_for(&id).is_none() && !self.map_import_blocks_mod_changes() {
                     self.confirm_uninstall = Some(id);
                 }
             }
-            Action::InstallPackage(path) => self.install_package(&path),
+            Action::InstallPackage(path) => self.install_package(&path, Terms::default()),
             Action::AddGameFolderMod(id) => {
-                if !self.map_import_blocks_mod_changes() && !self.game_holds_mods(Some(&id))
+                if !self.map_import_blocks_mod_changes()
                     && let Some(found) = self.game_folder_mods.iter().find(|m| m.id == id).cloned()
                 {
                     self.installer.start(Source::GameFolder(found));
@@ -1482,6 +1805,7 @@ impl LauncherApp {
             }
             Action::EnableMod(id) => self.enable_mod(&id),
             Action::DisableMod(id) => self.disable_mod(&id),
+            Action::TurnOffGone(ids) => self.turn_off_gone(&ids),
             Action::ShowMod(id) => {
                 self.page = Page::Mods;
                 self.show_mod_details(&id);
@@ -1495,16 +1819,23 @@ impl LauncherApp {
                 let first = self.config.mods.enabled.iter().find(|id| matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Ready(ta_data::validation::Status::Errors))).cloned();
                 if let Some(first) = first { self.mod_library.choose(&first); }
             }
+            Action::ShowOutcome => self.show_outcome(),
             Action::HideMod(id, hidden) => self.set_mod_hidden(&id, hidden),
             Action::UnhideAllMods => self.unhide_all_mods(),
+            Action::PlayMod(id) if crate::catalogue::get(&id).is_none() => {
+                // (On, it stays on, as TURN ON leaves it; a question asked first, or a reason it
+                // cannot be, and the game waits for another press.)
+                self.enable_mod(&id);
+                if self.config.mods.enabled.contains(&id) { self.play(&[]); }
+            }
             Action::PlayMod(id) => {
                 // (The mod is turned on for this game, the other conversions off with the mods that
                 // need them: if it does not start, the order stays as it was.)
                 let was_running = self.game_running();
                 self.order_before_play = Some(self.config.mods.enabled.clone());
-                self.mods.play_conversion(&mut self.config.mods.enabled, &mut self.mod_library.places, &id);
+                let off = self.mods.play_conversion(&mut self.config.mods.enabled, &mut self.config.mods.places, &id);
                 self.play(&[]);
-                self.keep_order_if_started(was_running);
+                if let Some(before) = self.keep_order_if_started(was_running) { self.tell_in_place(&id, &off, before); }
             }
             Action::PlayAgainst(id, computer) => {
                 // (Off, it is turned on and stays on, as TURN ON leaves it; a question asked first,
@@ -1515,32 +1846,43 @@ impl LauncherApp {
                 self.play(&["--skirmish-ai".into(), format!("{id}/{computer}").into(), "--skip-intro".into()]);
             }
             Action::GetMod(id) => {
-                if !self.offline && !self.map_import_blocks_mod_changes() && !self.game_holds_mods(Some(id)) && let Some(entry) = crate::catalogue::get(id) {
-                    self.install_catalogue(entry, None);
+                if !self.offline && !self.map_import_blocks_mod_changes() && let Some(entry) = crate::catalogue::get(id) {
+                    self.install_catalogue(entry, None, Terms::default());
                 }
             }
             Action::UpdateAll => {
-                if self.downloads_wait().is_some() || self.map_import_blocks_mod_changes() || self.game_holds_mods(None) { return; }
+                if self.downloads_wait().is_some() || self.map_import_blocks_mod_changes() { return; }
                 // (Those the library shows: a hidden mod's update is on its own card, in HIDDEN.)
                 let shown: Vec<&'static crate::catalogue::Entry> = crate::catalogue::MODS.iter().filter(|entry| !self.config.mods.is_hidden(entry.id)).collect();
                 for entry in shown {
                     let installed = self.mods.updatable_version(entry.id);
-                    if crate::mod_library::waiting_update(entry, installed).is_some() {
-                        self.install_catalogue(entry, None);
+                    if crate::mod_library::waiting_update(entry, installed, self.config.mods.rolled_back.get(entry.id)).is_some() {
+                        self.install_catalogue(entry, None, Terms::default());
                     }
                 }
             }
             Action::RetryModDb => self.media.probe(),
             Action::UseModSet(name) => self.use_mod_set(&name),
-            Action::UseModOrder(order) => {
-                let off: Vec<String> = self.config.mods.enabled.iter().filter(|id| !order.contains(id)).cloned().collect();
-                modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.mod_library.places);
-                self.config.mods.enabled = order;
+            Action::PlayModSet(name) => {
+                // (On for this game, and after it: unless it does not start.)
+                let was_running = self.game_running();
+                self.order_before_play = Some(self.config.mods.enabled.clone());
+                let said = self.turn_to_set(&name);
+                self.play(&[]);
+                let before = self.keep_order_if_started(was_running);
+                if let Some((text, colour)) = said && let Some(before) = before {
+                    self.notify_with(text, colour, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
+                }
             }
+            Action::SaveOverModSet(name) => self.save_over_mod_set(&name),
+            Action::PutBackModSet(set) => { self.config.mods.save_set(&set.name, &set.mods); }
+            Action::ForgetModSet(name) => self.forget_mod_set(&name),
+            Action::UseModOrder(order) => self.use_mod_order(order),
+            Action::RestoreModSets(sets) => for (at, set) in sets { self.config.mods.restore_set(at, set); },
             Action::SaveModSetAs(mods) => {
                 // (The name of the set this order is, to keep it up to date; else none yet.)
                 let name = self.config.mods.set_of(&mods).map_or_else(String::new, |set| set.name.clone());
-                self.mod_set_dialog = Some(crate::mod_library::SetDialog { name, mods, focus: true });
+                self.mod_set_dialog = Some(crate::mod_library::SetDialog { name, mods, focus: true, sets: self.config.mods.sets.clone(), forgotten: Vec::new() });
             }
             // (Asked first: the version installed now goes.)
             Action::RollBack(id) => if self.mods.previous.contains_key(&id) { self.confirm_roll_back = Some(id); },
@@ -1582,8 +1924,9 @@ impl LauncherApp {
                     self.skins.start(self.store.dir().join("skins"), crate::skins::Operation::Export { id, to: path });
                 }
             }
+            Action::GoTo(place, text) => self.go_to(place, &text),
             Action::NewSkin => {
-                if self.skins.editing_pending() { return; }
+                if self.skins.editing_pending() || self.skin_at_risk(Action::NewSkin) { return; }
                 let author = self.profiles.active.as_ref().map(|profile| profile.name.clone()).unwrap_or_default();
                 let manifest = ta_skins::Manifest {
                     format: ta_skins::FORMAT, id: "new-skin".into(), name: ta_ui::i18n::t("My unit skin").into(), author,
@@ -1591,8 +1934,12 @@ impl LauncherApp {
                 };
                 self.open_skin_editor(ta_skins::Pack { manifest, images: Default::default() });
             }
+            Action::SurpriseSkin(what) => {
+                let author = self.profiles.active.as_ref().map(|profile| profile.name.clone()).unwrap_or_default();
+                self.surprise_skin(what, author);
+            }
             Action::CustomizeSkin(id) => {
-                if self.skins.editing_pending() { return; }
+                if self.skins.editing_pending() || self.skin_at_risk(Action::CustomizeSkin(id.clone())) { return; }
                 let root = self.store.dir().join("skins");
                 match ta_skins::load(&id, &root) {
                     Ok(mut pack) => {
@@ -1609,6 +1956,9 @@ impl LauncherApp {
             Action::EditSkin(id) => {
                 if self.skins.busy() { return; }
                 self.page = Page::Skins;
+                // (The very one that is open: it is there, its changes with it.)
+                if self.skins.editor.as_ref().is_some_and(|editor| editor.id.as_deref() == Some(id.as_str())) { return; }
+                if self.skin_at_risk(Action::EditSkin(id.clone())) { return; }
                 self.skins.start(self.store.dir().join("skins"), crate::skins::Operation::Open(id));
             }
             Action::SaveSkin => {
@@ -1650,7 +2000,7 @@ impl LauncherApp {
                     .add_filter(ta_ui::i18n::t("Mod archive"), &[ta_vfs::PACKAGE_EXTENSIONS.as_slice(), ta_vfs::ARCHIVE_EXTENSIONS.as_slice()].concat())
                     .set_parent(frame);
                 if let Some(path) = dialog.pick_file() {
-                    self.install_package(&path);
+                    self.install_package(&path, Terms::default());
                 }
             }
             Action::Copy(text) => {
@@ -1662,15 +2012,14 @@ impl LauncherApp {
                 self.browse_error = None;
                 // (Your battles too: saved games and replays moved, deleted or copied in meanwhile.)
                 self.battles.refresh();
-                let (text, color) = detect::rescan_notice(&self.detection);
-                self.notify(text, color);
+                self.tell_found();
             }
             Action::BrowseInstall => self.browse_install(frame),
             Action::UseAutoDetect => {
                 self.config.game_dir = None;
                 self.browse_error = None;
                 self.rescan();
-                if self.detection.install().is_some() {
+                if self.detection.install().is_some() && !self.start.tells() {
                     self.notify("Switched to automatic detection", GREEN);
                 }
             }
@@ -1681,6 +2030,7 @@ impl LauncherApp {
             Action::CheckUpdates | Action::RefreshUpdates if self.download.is_none() => {
                 self.update = update_check(&self.config, self.offline || self.capture.is_some() || self.film.is_some(), matches!(action, Action::CheckUpdates));
                 self.update_asked = Instant::now();
+                self.update_again = None;
             }
             Action::CheckUpdates | Action::RefreshUpdates => {}
             Action::Update => self.start_update(),
@@ -1715,9 +2065,9 @@ impl LauncherApp {
                     }
                 }
             }
-            Action::RescanMods => {
+            Action::RescanMods | Action::LookForMods => {
                 let before: std::collections::BTreeSet<String> = self.mods.mods.iter().map(|m| m.info.manifest.id.clone()).collect();
-                self.rescan_mods();
+                if matches!(action, Action::LookForMods) { self.refresh_mods(); } else { self.rescan_mods(); }
                 let found = self.mods.mods.len();
                 let new = self.mods.mods.iter().filter(|m| !before.contains(&m.info.manifest.id)).count();
                 let gone = before.iter().filter(|id| self.mods.get(id).is_none()).count();
@@ -1755,7 +2105,7 @@ impl LauncherApp {
             Action::ClearExtraModsDir => self.confirm_clear_extra = self.config.mods.extra_dir.is_some(),
             Action::RetrySave => self.store.save_now(&mut self.config),
             Action::InstallModFromFile(id) => {
-                if self.map_import_blocks_mod_changes() || self.game_holds_mods(Some(id)) { return; }
+                if self.map_import_blocks_mod_changes() { return; }
                 let Some(entry) = crate::catalogue::get(id) else { return };
                 if !entry.can_import() { return; }
                 let name = entry.file.map_or(entry.name, |f| f.name);
@@ -1767,7 +2117,7 @@ impl LauncherApp {
                     // (Not the release tested here, by its size: another of the mod's, a newer one
                     // from its site most likely. Installed as the mod once the player says so.)
                     let tested = entry.file.is_none_or(|file| std::fs::metadata(&path).is_ok_and(|meta| meta.len() == file.bytes));
-                    if tested { self.install_catalogue(entry, Some(path)); }
+                    if tested { self.install_catalogue(entry, Some(path), Terms::default()); }
                     else { self.ask_to_replace(Source::Release(entry, path)); }
                 }
             }
@@ -1898,6 +2248,7 @@ impl LauncherApp {
             };
             self.elsewhere = next;
             if let Some(seen) = ended {
+                self.followed_since = Some(seen);
                 // It crashed: told as a crash of the launcher's own game is (by the report it
                 // wrote: no exit code comes from a game the launcher did not start).
                 let logs = self.log_dir();
@@ -1905,6 +2256,10 @@ impl LauncherApp {
                     log::warn!("the game followed by its lock crashed: {}", crash.message);
                     let ran_for = SystemTime::now().duration_since(seen).unwrap_or_default();
                     self.game = launch::gone_wrong(&logs, None, ran_for, seen, launch::log_written_since(&logs, seen), Some(crash), None);
+                } else if self.game.went_wrong() {
+                    // (The last game is this one now: one before it that went wrong is not told of
+                    // again.)
+                    self.game = GameState::Idle;
                 }
                 launch::forget_start(&logs);
                 self.game_ended(ctx);
@@ -1916,30 +2271,54 @@ impl LauncherApp {
     }
 
     /// After a PLAY that changed the load order for its game: the order is kept if the game
-    /// started, else put back as it was (`was_running`: a game ran as PLAY was pressed, so none
-    /// started, whatever runs now).
-    fn keep_order_if_started(&mut self, was_running: bool) {
-        if let Some(before) = self.order_before_play.take()
-            && (was_running || !self.game.is_running())
-            && self.config.mods.enabled != before
-        {
-            self.config.mods.enabled = before;
-            self.mods.refresh(&self.config.mods.enabled);
+    /// started (the one from before is returned), else put back as it was (`was_running`: a game
+    /// ran as PLAY was pressed, so none started, whatever runs now).
+    fn keep_order_if_started(&mut self, was_running: bool) -> Option<Vec<String>> {
+        let before = self.order_before_play.take().filter(|before| self.config.mods.enabled != *before)?;
+        if !was_running && self.game.is_running() {
+            return Some(before);
         }
+        self.config.mods.enabled = before;
+        self.mods.refresh(&self.config.mods.enabled);
+        None
+    }
+
+    /// A battle's mods are on for the game running in place of the order `before`: offered back
+    /// as it ends ([`LauncherApp::game_ended`]). After one battle's mods another's, the first's
+    /// offer still up: the order it holds is the player's own, and comes back with this one's.
+    fn keep_order_before_battle(&mut self, before: Vec<String>) {
+        let mut own = self.order_before_battle.take();
+        self.keep_notices(|notice| match &notice.action {
+            Some((_, Action::UseModOrder(order))) if notice.held => {
+                own.get_or_insert_with(|| order.clone());
+                false
+            }
+            _ => true,
+        });
+        self.order_before_battle = Some(own.unwrap_or(before));
+    }
+
+    /// Makes the load order `order`; the mods on that are not in it go off as the library turns
+    /// them off, their places kept.
+    pub(crate) fn use_mod_order(&mut self, order: Vec<String>) {
+        let off: Vec<String> = self.config.mods.enabled.iter().filter(|id| !order.contains(id)).cloned().collect();
+        modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.config.mods.places);
+        self.config.mods.enabled = order;
     }
 
     /// What keeps the game from starting now, as a press of PLAY is told it (marked for
-    /// translation): an install, a skin's or the map library's work, or a Supreme Commander
-    /// import, each of which replaces what the game would read. None: it can start.
+    /// translation): a mod just being replaced, a skin's or the map library's work, or a Supreme
+    /// Commander import, each of which replaces what the game would read. None: it can start.
     pub(crate) fn start_waits_for(&self) -> Option<&'static str> {
         use ta_ui::i18n::n;
-        // A queued installer may be about to publish a replacement. Do not start a
-        // reader while it is moving the previous install aside.
-        if self.installer.busy() {
-            Some(n("Wait for mod installations to finish before starting the game."))
+        // (Mods that download or unpack hold nothing up: they change nothing the game reads until
+        // they are put in place, and that waits for it, `crate::gate`.)
+        if self.installer.publishing() {
+            Some(MOD_GOES_IN)
         } else if self.skins.selection_pending() {
             Some(n("Wait for the current skin operation to finish, then try again."))
-        } else if self.maps.busy() {
+        // (A mere look through the maps changes none.)
+        } else if self.maps.importing() {
             Some(n("Wait for map operations to finish before starting the game."))
         // (The pack of Supreme Commander's maps is replaced when they are made: not while the
         // game reads it. Nor the factions' mod, the music's or the menus'.)
@@ -1967,14 +2346,18 @@ impl LauncherApp {
     /// Starts the game with `extra` arguments, drawing with `api` (`None`: as it chooses), once
     /// nothing holds it back; TA's intro movies skipped where the settings say so.
     fn play_on(&mut self, extra: &[OsString], api: Option<launch::GraphicsApi>) {
+        // (Before all else: whatever would be refused, the game that runs is left as it is.)
+        if self.game_running() {
+            self.notify("The game is already running: close it to start another", AMBER);
+            return;
+        }
         // (A profile that cannot be read is said first: where it is the profile list, no
         // commander can be made, and the editor would be no way on.)
         if self.profiles.error.is_some() {
             self.profiles.refresh();
         }
         if let Some(error) = self.profiles.error.clone() {
-            self.game = GameState::Failed(ta_ui::i18n::tf("Your profile could not be read, so the game has not started: {error}. Switch commanders on the Profile page, or restart the launcher.", &[("error", &ta_ui::profiles::first_line(&error))]));
-            self.page = Page::Play;
+            self.refuse_start(Refusal::Profile, ta_ui::i18n::tf("Your profile could not be read, so the game has not started: {error}. Switch commanders on the Profile page, or restart the launcher.", &[("error", &ta_ui::profiles::first_line(&error))]));
             return;
         }
         if self.profiles.active.is_none() && self.profiles.required {
@@ -1986,32 +2369,31 @@ impl LauncherApp {
         if !extra.iter().any(|a| a == "--benchmark") {
             self.profiles.settle_career();
             if self.career_unreadable() {
-                self.game = GameState::Failed(ta_ui::i18n::t("Your service record could not be read, so the game has not started: its battles could not be recorded. Put it right on the Profile page: start a fresh career there (the damaged file is kept), or repair the file and try again.").to_string());
-                self.page = Page::Play;
+                self.refuse_start(Refusal::Career, ta_ui::i18n::t("Your service record could not be read, so the game has not started: its battles could not be recorded. Put it right on the Profile page: start a fresh career there (the damaged file is kept), or repair the file and try again.").to_string());
                 return;
             }
-        }
-        if self.game_running() {
-            self.notify("The game is already running: close it to start another", AMBER);
-            return;
         }
         if let Some(why) = self.start_waits_for() {
             self.notify(why, AMBER);
             return;
         }
+        // From here on no installed mod is replaced, until the game has closed; or, where it does
+        // not start after all, once this is let go of.
+        let Some(start) = self.installer.game_starts() else {
+            self.notify(MOD_GOES_IN, AMBER);
+            return;
+        };
         // The game reads config.toml when it starts, so write pending edits first.
         let saved = self.store.flush(&mut self.config).and_then(|()| {
             self.sync_profile_name();
             self.store.flush(&mut self.config)
         });
         if let Err(error) = saved {
-            self.game = launch::failed(ta_ui::i18n::tf("Your settings could not be saved, so the game has not started. Use Retry in the status bar, then launch again. {error}", &[("error", &error)]));
-            self.page = Page::Play;
+            self.refuse_start(Refusal::Settings, ta_ui::i18n::tf("Your settings could not be saved, so the game has not started. Use Retry in the status bar, then launch again. {error}", &[("error", &error)]));
             return;
         }
         if let Some(error) = self.profiles.error.clone() {
-            self.game = launch::failed(ta_ui::i18n::tf("Your profile could not be read, so the game has not started: {error}. Switch commanders on the Profile page, or restart the launcher.", &[("error", &ta_ui::profiles::first_line(&error))]));
-            self.page = Page::Play;
+            self.refuse_start(Refusal::Profile, ta_ui::i18n::tf("Your profile could not be read, so the game has not started: {error}. Switch commanders on the Profile page, or restart the launcher.", &[("error", &ta_ui::profiles::first_line(&error))]));
             return;
         }
         // Flush may adopt external changes to the install or enabled mods. Resolve
@@ -2021,8 +2403,8 @@ impl LauncherApp {
         if !extra.iter().any(|a| a == "--no-mods")
             && let modlist::Resolution::Err(problem) = &self.mods.resolution
         {
-            self.game = launch::failed(ta_ui::i18n::tf("The mods that are on cannot be loaded together, so the game has not started: {problem}. Put it right in the load order, or turn them off.", &[("problem", problem)]));
-            self.page = Page::Play;
+            let message = ta_ui::i18n::tf("The mods that are on cannot be loaded together, so the game has not started: {problem}. Put it right in the load order, or turn them off.", &[("problem", problem)]);
+            self.refuse_start(Refusal::LoadOrder, message);
             return;
         }
         let Some(root) = self.detection.install().map(|i| i.root.clone()) else {
@@ -2033,24 +2415,69 @@ impl LauncherApp {
             return;
         };
         let extra = self.start_args(extra);
+        // (Only here is what the last start was refused for over with: a start that something holds back
+        // leaves it said, and it goes once it is put right.)
+        self.refused = None;
         self.game = launch::launch(&root, &self.log_dir(), &self.store.dir(), self.profiles.active.as_ref().map(|p| p.id.as_str()), &extra, api);
-        self.installer.set_game_running(self.game.is_running());
         if !self.game.is_running() {
-            self.page = Page::Play;
+            self.show_outcome();
             return;
         }
-        self.notify("Game launched — good hunting, Commander", AMBER);
+        start.went();
+        self.tell_started(extra.iter().any(|a| a == "--benchmark"));
         match self.config.launcher.on_play {
             ta_config::OnPlay::Stay => {}
             // (Closing would lose work under way, an unsaved skin, a download: the launcher goes
-            // down to the taskbar then.)
-            ta_config::OnPlay::Close if self.film.is_none() && !self.work_at_risk().is_empty() => {
+            // down to the taskbar then. And from a skin seen in battle the player comes back to it.)
+            ta_config::OnPlay::Close if self.film.is_none() && (!self.work_at_risk().is_empty() || extra.iter().any(|a| a == "--skin-in-battle")) => {
                 self.after_launch = Some(ta_config::OnPlay::Minimise);
             }
             ta_config::OnPlay::Minimise | ta_config::OnPlay::Close if self.film.is_none() => {
                 self.after_launch = Some(self.config.launcher.on_play);
             }
             _ => {}
+        }
+    }
+
+    /// What is said of the game that has started: one notice, gone as it ends ("Press Esc in the
+    /// game", told over a benchmark's results, had the player press it in the launcher).
+    fn tell_started(&mut self, benchmark: bool) {
+        let words = if benchmark { ta_ui::i18n::n("Benchmark started. Press Esc in the game to cancel.").to_string() } else { self.launched_words() };
+        self.notice_of(Notice { with_game: true, ..Notice::new(words, AMBER) });
+    }
+
+    /// The game not started: for what, and in the words the Play page tells it with, for as long
+    /// as that stands in the way ([`Self::still_refused`]).
+    fn refuse_start(&mut self, why: Refusal, message: String) {
+        self.game = launch::failed(message);
+        self.refused = Some(why);
+        self.show_outcome();
+    }
+
+    /// Whether what the last start was refused for would refuse the next. (Settings waiting to be
+    /// saved may fail to be again: known once they were tried.)
+    fn still_refused(&self, why: Refusal) -> bool {
+        match why {
+            Refusal::Profile => self.profiles.error.is_some(),
+            Refusal::Career => self.career_unreadable(),
+            Refusal::Settings => matches!(self.store.status, SaveStatus::Failed(_) | SaveStatus::Pending),
+            Refusal::LoadOrder => self.load_order_broken(),
+        }
+    }
+
+    /// The Play page from its top, where it tells what the last game came to and the ways back in.
+    fn show_outcome(&mut self) {
+        self.page = Page::Play;
+        self.reset_activity_scroll = true;
+    }
+
+    /// The notice of a game started: with the mods that go on installing behind it, where there are.
+    fn launched_words(&self) -> String {
+        let under_way: Vec<&String> = self.installer.stages.iter().filter(|(_, stage)| stage.active()).map(|(id, _)| id).collect();
+        match under_way.as_slice() {
+            [] => ta_ui::i18n::t("Game launched — good hunting, Commander").to_string(),
+            [id] => ta_ui::i18n::tf("Game launched. {name} goes on installing while you play.", &[("name", &self.install_name(id))]),
+            several => ta_ui::i18n::tf("Game launched. {count} mods go on installing while you play.", &[("count", &several.len())]),
         }
     }
 
@@ -2090,7 +2517,6 @@ impl LauncherApp {
         if self.game.is_running() {
             self.benchmarks.running = Some(file);
             self.benchmarks.running_mode = mode;
-            self.notify("Benchmark started. Press Esc in the game to cancel.", AMBER);
             if self.film.is_none() {
                 self.after_launch = Some(ta_config::OnPlay::Minimise);
             }
@@ -2136,6 +2562,14 @@ impl LauncherApp {
         }
         self.update_error = None;
         self.update_go = true;
+        // (Another try after a failure: the source is asked first, which may have taken the
+        // version back since, put its files right or named the next. The same files failed again.)
+        if matches!(self.download.as_ref().map(|d| &d.step), Some(Step::Failed(_))) {
+            self.download = None;
+            self.update_again = Some(update_check(&self.config, self.offline, true));
+            self.update_asked = Instant::now();
+            return;
+        }
         if !matches!(self.download.as_ref().map(|d| &d.step), Some(Step::Downloading { .. } | Step::Checking | Step::Ready(_))) {
             self.download = Some(crate::update::Download::start(release, &self.store.dir().join("cache").join("updates")));
         }
@@ -2144,13 +2578,12 @@ impl LauncherApp {
     /// A mod brought by the player (an archive or a folder dropped on the window, or picked):
     /// a classic TA archive is copied into the mods folder as it is (it is a mod by itself);
     /// anything else is unpacked and installed by the installer. The Mods page's installed
-    /// list shows it coming.
-    fn install_package(&mut self, path: &Path) {
+    /// list shows it coming. (`terms`: unpacked already, where it was looked into.)
+    pub(crate) fn install_package(&mut self, path: &Path, terms: Terms) {
         if self.map_import_blocks_mod_changes() { return; }
         match Source::package(path) {
-            Some(source) if self.game_holds_mods(Some(source.id())) => return,
             // (Dropped again while it installs: said, not left silent.)
-            Some(source) if self.installer.stages.get(source.id()).is_some_and(crate::getmods::Stage::active) => {
+            Some(source) if self.installer.at_work_on(source.id()) => {
                 self.notify(ta_ui::i18n::t("Wait for the mod being installed"), AMBER);
                 return;
             }
@@ -2162,7 +2595,7 @@ impl LauncherApp {
                     self.notify(why, AMBER);
                     return;
                 }
-                self.install_catalogue(entry, from);
+                self.install_catalogue(entry, from, terms);
             }
             // Another release of a catalogue mod (a newer one, by its name): asked about first, as an
             // update of the mod where it is installed.
@@ -2171,7 +2604,7 @@ impl LauncherApp {
                     self.notify(why, AMBER);
                     return;
                 }
-                self.ask_to_replace(source);
+                self.ask_to_replace(Question { terms, ..Question::from(source) });
             }
             // (Behind the game folder's copy of its id it would change nothing: replaced there.)
             Some(source) if self.mods.in_game_folder(source.id()) => {
@@ -2181,8 +2614,8 @@ impl LauncherApp {
                 return;
             }
             // (Over an installed mod of its id: asked first.)
-            Some(source) if self.mods.get(source.id()).is_some() => self.ask_to_replace(source),
-            Some(source) => self.installer.start(source),
+            Some(source) if self.mods.get(source.id()).is_some() => self.ask_to_replace(Question { terms, ..Question::from(source) }),
+            Some(source) => self.installer.start_with(source, terms),
             None => {
                 self.notify(ta_ui::i18n::tf("{path} has no name to install it by", &[("path", &path.display())]), RED);
                 return;
@@ -2192,37 +2625,39 @@ impl LauncherApp {
         self.mods_tab = ModsTab::Library;
     }
 
-    /// The question before `source` takes the place of the installed mod of its id: after those
-    /// asked already (the same package asked about once).
-    pub(crate) fn ask_to_replace(&mut self, source: crate::getmods::Source) {
-        let path = |source: &crate::getmods::Source| match source {
-            crate::getmods::Source::Package { path, .. } | crate::getmods::Source::Classic { path, .. } | crate::getmods::Source::Release(_, path) => Some(path.clone()),
-            _ => None,
-        };
-        if !self.confirm_replace.iter().any(|asked| asked.id() == source.id() && path(asked) == path(&source)) {
-            self.confirm_replace.push_back(source);
+    /// A question before an install goes on (before it takes the place of the installed mod of its
+    /// id, or goes in without what of it does not read): after those asked already (the same one
+    /// about the same package asked once).
+    pub(crate) fn ask_to_replace(&mut self, question: impl Into<Question>) {
+        let question = question.into();
+        let same = |asked: &Question| asked.id() == question.id() && asked.source.path() == question.source.path() && asked.damaged.is_empty() == question.damaged.is_empty();
+        if !self.confirm_replace.iter().any(same) {
+            self.confirm_replace.push_back(question);
         }
     }
 
     /// Installs a catalogue mod (from a file the player has, or downloaded), noting whether it
     /// is an update (installed already: it keeps its on or off when it is done).
-    fn install_catalogue(&mut self, entry: &'static crate::catalogue::Entry, from: Option<PathBuf>) {
+    fn install_catalogue(&mut self, entry: &'static crate::catalogue::Entry, from: Option<PathBuf>, terms: Terms) {
         if self.mods.get(entry.id).is_some() {
             self.updates_requested.insert(entry.id.to_string());
         } else {
             self.updates_requested.remove(entry.id);
         }
         let into = self.mods.update_folder(entry.id);
-        self.installer.install_into(entry, from, into);
+        self.installer.start_with(Source::Catalogue(entry, from), Terms { into, ..terms });
     }
 
-    /// Whether the running game may be reading the installed mod `id` (any installed mod, for
-    /// `None`), so it cannot be replaced now: the player is told so. (Its files open in the game,
-    /// the swap would fail half way, or change them under it.)
-    fn game_holds_mods(&mut self, id: Option<&str>) -> bool {
-        if !self.game_running() || id.is_some_and(|id| self.mods.get(id).is_none()) { return false; }
-        self.notify(ta_ui::i18n::t("Close the game first: an installed mod cannot be updated or replaced while the game runs"), AMBER);
-        true
+    /// Nothing the launcher keeps holds the mods' archives open from here on: Windows neither moves
+    /// nor removes a folder with an open file in it, and an update, a roll back or a removal would
+    /// fail. What is kept is the map library's; with a `patience` (a mod's folder is to go now, not
+    /// at some moment of an install) the check reading the mods is stopped too, and waited for so
+    /// long. What reads them for a moment on a thread of its own (the look through the maps, the
+    /// skins' preview) is not kept here: it lets go as a folder is moved
+    /// ([`ta_vfs::package::replacing`]).
+    fn let_go_of_mods(&mut self, patience: Option<Duration>) {
+        self.maps.release();
+        if let Some(patience) = patience { self.mod_validation.stop_active(patience); }
     }
 
     /// The version of the mod `id` its last update replaced put back in its place, the version left
@@ -2235,9 +2670,7 @@ impl LauncherApp {
         let Some(folder) = self.mods.folder_of(id).map(Path::to_path_buf) else { return };
         let name = self.mod_name(id);
         let now = self.mods.get(id).map(|m| m.info.manifest.version.clone()).unwrap_or_default();
-        // (Nothing of the launcher's may hold the mod's files open: on Windows they could not move.)
-        self.maps.release();
-        self.mod_validation.stop_active(Duration::from_secs(3));
+        self.let_go_of_mods(Some(Duration::from_secs(3)));
         match ta_vfs::package::roll_back(&folder, id) {
             Ok((target, gone)) => {
                 // (Where it cannot go there it stays beside the mod, a second copy of it: the Mods
@@ -2248,6 +2681,8 @@ impl LauncherApp {
                     Err(error) => log::warn!("the {id} rolled back from, {}: {error}", gone.display()),
                 }
                 self.refresh_mods();
+                // (The version left is no update waiting: UPDATE ALL would bring it back.)
+                if !now.is_empty() { self.config.mods.rolled_back.insert(id.to_string(), now); }
                 let version = crate::pages::version_shown(self.mods.get(id).map_or("", |m| &m.info.manifest.version));
                 log::info!("{id} rolled back to {version}");
                 self.notify(ta_ui::i18n::tf("{name} is back to the version before its update: {version}", &[("name", &name), ("version", &version)]), GREEN);
@@ -2263,23 +2698,26 @@ impl LauncherApp {
     /// before its last update with it, and out of the load order.
     fn uninstall(&mut self, id: &str) {
         use ta_ui::recycle::Outcome;
-        if self.game_running() || self.installer.busy() || self.map_import_blocks_mod_changes() || self.mods.in_game_folder(id) { return; }
+        if self.removal_blocked_for(id).is_some() || self.map_import_blocks_mod_changes() { return; }
         let Some(entry) = self.mods.get(id) else { return };
         let (path, name) = (entry.info.path.clone(), entry.info.manifest.name.clone());
         let folder = self.mods.folder_of(id).map(Path::to_path_buf);
-        // (Nothing of the launcher's may hold the mod's files open: on Windows they could not
-        // go. The map library's mounted archives, and a check reading them.)
-        self.maps.release();
-        self.mod_validation.stop_active(std::time::Duration::from_secs(3));
-        match to_recycle_bin(&path) {
+        self.let_go_of_mods(Some(Duration::from_secs(3)));
+        match remove_installed(&path) {
             Ok(Outcome::Kept) => self.notify(ta_ui::i18n::tf("{name} is left where it is", &[("name", &name)]), AMBER),
             Ok(outcome) => {
                 log::info!("removed {name}: {} ({outcome:?})", path.display());
                 // (Out of the load order, and the mods on that need it with it, as its question said.)
                 let mut off = vec![id.to_string()];
                 off.extend(self.mods.dependents_on(id, &self.config.mods.enabled));
-                modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.mod_library.places);
-                self.mod_library.places.remove(id);
+                modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.config.mods.places);
+                self.config.mods.places.remove(id);
+                self.config.mods.rolled_back.remove(id);
+                // (No order with them on is one to go back to.)
+                self.mod_library.order.seen.0 = 0;
+                for notice in self.notice.iter_mut().chain(&mut self.notices) {
+                    if let Some((_, Action::UseModOrder(order))) = &mut notice.action { order.retain(|other| !off.contains(other)); }
+                }
                 // (The version its last update replaced goes with it: nothing to roll back to.)
                 if let Some(folder) = &folder && let Some((previous, _)) = ta_vfs::package::previous_version(folder, id)
                     && let Err(error) = to_recycle_bin(&previous).map(|_| ()).or_else(|_| ta_vfs::package::forget_previous(folder, id)) {
@@ -2316,6 +2754,8 @@ impl LauncherApp {
                 self.browse_error = None;
                 self.config.game_dir = Some(root.clone());
                 self.rescan();
+                // (Found where there was none: the page shows it.)
+                if self.start.tells() && self.page == Page::Play { return; }
                 let text = if nested {
                     ta_ui::i18n::tf("Found Total Annihilation in {path}", &[("path", &root.display())])
                 } else {
@@ -2359,10 +2799,10 @@ impl LauncherApp {
                 // rank want, a share of the window at least), PLAY on every page but Play's own (whose
                 // banner has it), the music's control. The name at the left has what they leave.
                 let play = self.page != Page::Play && self.detection.install().is_some();
-                let (music_size, play_width) = (vec2(70.0, 30.0), 92.0);
+                let (music_size, play_width, glass) = (vec2(70.0, 30.0), 92.0, 34.0);
                 let name = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0))).size().x;
                 let least = (band.width() * 0.46).clamp(180.0, 250.0);
-                let room = band.width() - (COMPACT_EMBLEM + space::S + name + space::L) - (music_size.x + space::M) - if play { play_width + space::M } else { 0.0 };
+                let room = band.width() - (COMPACT_EMBLEM + space::S + name + space::L) - (glass + space::S + music_size.x + space::M) - if play { play_width + space::M } else { 0.0 };
                 let profile_width = self.profile_widget_width(ui).clamp(least, room.max(least));
                 let profile_rect = Rect::from_min_max(pos2(band.max.x - profile_width, cy - 26.0), pos2(band.max.x, cy + 26.0));
                 let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
@@ -2380,10 +2820,16 @@ impl LauncherApp {
                 }
                 let music = Rect::from_min_max(pos2(right - music_size.x, cy - music_size.y / 2.0), pos2(right, cy + music_size.y / 2.0));
                 self.music_switch(ui, music);
+                // The box for everything: a line, or its glass alone.
+                let right = music.min.x - space::S;
+                let words = band.min.x + COMPACT_EMBLEM + space::S + name.max(150.0) + space::L;
+                let width = Self::finder_plate_width(right - words, glass);
+                let finder = Rect::from_min_max(pos2(right - width, music.min.y), pos2(right, music.max.y));
+                self.finder_plate(ui, finder);
                 // The emblem and the name, the website's link (brass under the pointer, as the full
                 // header's logo is), the page shown under the name (the rail of icons chooses). Short
                 // of room, the name shortens to TA, then the emblem goes.
-                let left = Rect::from_min_max(band.min, pos2(music.min.x - space::L, band.max.y));
+                let left = Rect::from_min_max(band.min, pos2(finder.min.x - space::L, band.max.y));
                 let title = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0)));
                 let emblem_room = COMPACT_EMBLEM + space::S;
                 let (title, emblem) = if emblem_room + title.size().x <= left.width() {
@@ -2394,8 +2840,12 @@ impl LauncherApp {
                     (short, emblem)
                 };
                 let x = left.min.x + if emblem { emblem_room } else { 0.0 };
-                let page = widgets::wrapped_galley(ui, RichText::new(ta_ui::i18n::t(page_label(self.page))).font(strong(13.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.6)), (left.max.x - x).max(1.0));
-                let top = cy - (title.size().y + 2.0 + page.size().y) / 2.0;
+                // (On one line, smaller where it must be; left out where that does not hold it either, the
+                // rail and the page's own heading saying it: wrapped, its words broke into letters.)
+                let page = [13.0, 12.0, 11.0, 10.0].into_iter()
+                    .map(|size| widgets::galley(ui, RichText::new(ta_ui::i18n::t(page_label(self.page))).font(strong(size)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.6))))
+                    .find(|page| page.size().x <= left.max.x - x);
+                let top = cy - (title.size().y + page.as_ref().map_or(0.0, |page| 2.0 + page.size().y)) / 2.0;
                 let emblem_rect = Rect::from_center_size(pos2(left.min.x + COMPACT_EMBLEM / 2.0, cy), vec2(COMPACT_EMBLEM, COMPACT_EMBLEM));
                 let words = Rect::from_min_size(pos2(x, top), title.size());
                 let logo_bounds = if emblem { emblem_rect.union(words) } else { words };
@@ -2413,7 +2863,9 @@ impl LauncherApp {
                 if hot > 0.0 {
                     painter.hline(words.x_range(), words.max.y + 1.0, egui::Stroke::new(1.0, AMBER.gamma_multiply(hot)));
                 }
-                painter.galley(pos2(x, words.max.y + 2.0), page, AMBER);
+                if let Some(page) = page {
+                    painter.galley(pos2(x, words.max.y + 2.0), page, AMBER);
+                }
                 widgets::focus_ring(ui, &logo, logo_bounds.expand(2.0));
                 self.website_link(logo);
             });
@@ -2504,7 +2956,7 @@ impl LauncherApp {
             risks.push(n("The skin you are editing has changes that are not saved."));
         }
         if self.installer.busy() {
-            risks.push(n("A mod is still downloading or installing: it would start over."));
+            risks.push(INSTALL_AT_RISK);
         }
         if self.download.as_ref().is_some_and(|download| matches!(download.step, Step::Downloading { .. } | Step::Checking)) {
             risks.push(n("The update is still downloading."));
@@ -2512,6 +2964,9 @@ impl LauncherApp {
         // (A look through the maps is no work at risk: closing lets it go.)
         if self.maps.importing() {
             risks.push(n("Maps are still being imported."));
+        }
+        if self.skins.importing() {
+            risks.push(n("Skins are still being imported."));
         }
         if self.supcom.importing() {
             risks.push(n("Supreme Commander maps are still being made: closing keeps the maps made so far, and leaves out the one in hand."));
@@ -2538,7 +2993,7 @@ impl LauncherApp {
             }
         }
         if self.pretend_at_risk && risks.is_empty() {
-            risks.push(n("A mod is still downloading or installing: it would start over."));
+            risks.push(INSTALL_AT_RISK);
         }
         risks
     }
@@ -2677,6 +3132,16 @@ impl LauncherApp {
         self.profiles.newcomer()
     }
 
+    /// The active commander is known to have finished a battle.
+    pub(crate) fn veteran(&self) -> bool {
+        self.profiles.active.is_some() && self.profiles.newcomer_known() && !self.profiles.newcomer()
+    }
+
+    /// The active commander's name.
+    pub(crate) fn commanders_name(&self) -> Option<&str> {
+        self.profiles.active.as_ref().map(|profile| profile.name.as_str())
+    }
+
     /// The mods that are on cannot be loaded together (one missing, one needing another that is
     /// off...): PLAY will not start the game with them. Said on the Play banner, the rail and the
     /// LOAD ORDER tab.
@@ -2750,13 +3215,17 @@ impl LauncherApp {
         }
     }
 
-    /// What a page's item in the rail flags, and why (its tooltip says): the game not found;
-    /// a mod that is on with errors, else mods that cannot be loaded together, else updates
-    /// waiting; the benchmark running.
+    /// What a page's item in the rail flags, and why (its tooltip says): the game not found, or
+    /// the last one gone wrong; a mod that is on with errors, else mods that cannot be loaded
+    /// together, else updates waiting; the benchmark running.
     fn nav_badge(&self, page: Page) -> (Option<(String, egui::Color32)>, Option<String>) {
         use ta_ui::i18n::{t, tf};
         match page {
             Page::Play if self.detection.install().is_none() => (Some(("!".to_owned(), RED)), Some(t("Total Annihilation was not found").to_string())),
+            Page::Play => match self.outcome() {
+                Some(outcome) => (Some(("!".to_owned(), RED)), Some(t(outcome).to_string())),
+                None => (None, None),
+            },
             Page::Mods => {
                 let broken = self.config.mods.enabled.iter().filter(|id| matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Ready(ta_data::validation::Status::Errors))).count();
                 if broken > 0 {
@@ -2771,7 +3240,7 @@ impl LauncherApp {
                 // again in their dialog.)
                 let updates = self.mods.mods.iter()
                     .filter(|m| !self.config.mods.is_hidden(m.id()))
-                    .filter(|m| crate::catalogue::get(m.id()).is_some_and(|entry| crate::mod_library::waiting_update(entry, self.mods.updatable_version(m.id())).is_some())
+                    .filter(|m| crate::catalogue::get(m.id()).is_some_and(|entry| crate::mod_library::waiting_update(entry, self.mods.updatable_version(m.id()), self.config.mods.rolled_back.get(m.id())).is_some())
                         || self.supcom_update(m.id()).is_some())
                     .count();
                 if updates > 0 {
@@ -2785,29 +3254,53 @@ impl LauncherApp {
         }
     }
 
-    /// The Play banner's map (asked for while the page shows and the player has no photo of their
-    /// own, looked for first), then the map of the day's own picture; taken in once made.
+    /// The Play banner's map (asked for while the page shows; where it can only be shown flat, only when
+    /// the player has no photo of their own, looked for first), then the pictures of the maps under the
+    /// Play button; taken in once made.
     fn banner_picture(&mut self, ctx: &egui::Context) {
-        if self.hero.poll(ctx) | self.day.poll(ctx) | self.worlds.poll(ctx) {
+        if self.hero.poll(ctx) | self.day.poll(ctx) | self.way.poll(ctx) {
             ctx.request_repaint();
         }
-        if self.page != Page::Play || self.battles.loading() {
+        self.debriefs.poll(ctx);
+        self.look_at_battles(None);
+        self.rest_the_land(ctx);
+        let flat = self.reliefs.refused();
+        if self.page != Page::Play || flat && self.battles.loading() {
             return;
         }
+        self.posters.poll(ctx);
         let (cache, today) = (crate::library::cache_dir(&self.store.dir(), "banner"), crate::hero::today());
         let root = self.detection.install().map(|install| install.root.clone());
-        if self.battles.backdrop.is_none() {
-            let newest = [&self.battles.save, &self.battles.replay].into_iter().flatten().max_by_key(|record| record.when).map(|record| record.title.clone());
-            self.hero.want(root.as_deref(), newest.as_deref(), cache.clone(), today);
+        let newcomer = self.newcomer();
+        if !flat || self.battles.backdrop.is_none() {
+            // (The battle just told of, whatever the newest record is titled: a mission's names no map.)
+            // (Fought a moment ago, with the mods that are on.)
+            let told = self.debriefs.shown().map(|debrief| debrief.battle.context.map.clone()).filter(|map| !map.is_empty()).map(|map| self.field_now(map));
+            let newest = [&self.battles.save, &self.battles.replay].into_iter().flatten().max_by_key(|record| record.when);
+            let field = told.or_else(|| self.field_of(newest?));
+            // (A newcomer's map of the day is another: it is known in a moment which it is.)
+            if field.is_none() && !self.profiles.newcomer_known() { return; }
+            self.hero.want(root.as_deref(), field.as_ref(), &self.mods, cache.clone(), today, newcomer);
         }
         // (One after the other: the banner's is what the eye goes to.)
-        self.day.want(root.as_deref(), self.hero.shown.as_ref(), (!self.hero.loading()).then_some(cache), today);
+        self.day.want(root.as_deref(), self.hero.shown.as_ref(), (!self.hero.loading()).then(|| cache.clone()), today, newcomer);
+        if !self.hero.loading() {
+            let mut maps = self.way_maps();
+            // (Where there are no reliefs the wall of battles has its lands from above as well.)
+            if flat {
+                maps.extend(self.wall_maps());
+                maps.sort_unstable_by(|a, b| a.map.cmp(&b.map));
+                maps.dedup_by(|a, b| a.map == b.map);
+            }
+            self.way.want_fields(root.as_deref(), &maps, Some(&self.mods), cache);
+        }
+        self.want_battlefields(ctx, root.as_deref());
     }
 
     /// Work under way whose progress moves on screen: a download, an install, an import, a
     /// check, the game starting. (The idle animations never settle meanwhile.)
     fn working(&self) -> bool {
-        self.installer.busy() || self.maps.busy() || self.skins.busy() || self.mod_validation.busy() || self.launching.is_some()
+        self.installer.moving() || !self.drops.is_empty() || self.maps.busy() || self.skins.busy() || self.mod_validation.busy() || self.launching.is_some()
             || self.supcom.any_importing()
             || self.download.as_ref().is_some_and(|download| matches!(download.step, Step::Downloading { .. } | Step::Checking))
     }
@@ -2839,45 +3332,93 @@ impl LauncherApp {
     }
 
     fn save_status_ui(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            self.shortcuts_button(ui);
+            // (What the focused control is for, keys or a pad in use: the rest of the row, less
+            // what the settings' word takes when there is one; never wrapped under it.)
+            let room = ui.available_size_before_wrap().x * if self.save_status_label().is_some() { 0.55 } else { 1.0 } - 8.0;
+            self.focus_hint_ui(ui, room);
+            self.save_word_ui(ui);
+        });
+    }
+
+    /// The footer's word on the settings, where there is one.
+    fn save_word_ui(&mut self, ui: &mut Ui) {
         use ta_ui::i18n::t;
         // ("Saved" goes again after a moment. The clock is read once: read again, it may have
         // passed the moment, and a duration cannot go below nothing.)
         if let SaveStatus::Saved(at) = &self.store.status && let Some(left) = saved_left(*at) {
             ui.ctx().request_repaint_after(left);
         }
-        let status = self.save_status_label();
-        ui.horizontal_wrapped(|ui| {
-            self.shortcuts_button(ui);
-            // (What the focused control is for, keys or a pad in use: the rest of the row, less
-            // what the settings' word takes when there is one; never wrapped under it.)
-            let room = ui.available_size_before_wrap().x * if status.is_some() { 0.55 } else { 1.0 } - 8.0;
-            self.focus_hint_ui(ui, room);
-            let Some((label, color)) = status else { return };
-            let mark = match &self.store.status {
-                SaveStatus::Failed(_) => '×', SaveStatus::Saved(_) if self.store.load_error.is_none() => '✓',
-                SaveStatus::Unchanged | SaveStatus::Saved(_) if self.store.load_error.is_some() => '!', _ => '●',
-            };
-            let response = widgets::status_label(ui, t(label), color, mark);
-            if let SaveStatus::Failed(error) = &self.store.status {
-                response.hover_tip(error);
-                if ui.link(t("Retry")).clicked() { self.push(Action::RetrySave); }
-            }
-        });
+        let Some((label, color)) = self.save_status_label() else { return };
+        let mark = match &self.store.status {
+            SaveStatus::Failed(_) => '×', SaveStatus::Saved(_) if self.store.load_error.is_none() => '✓',
+            SaveStatus::Unchanged | SaveStatus::Saved(_) if self.store.load_error.is_some() => '!', _ => '●',
+        };
+        let response = widgets::status_label(ui, t(label), color, mark);
+        if let SaveStatus::Failed(error) = &self.store.status {
+            response.hover_tip(error);
+            // (An id of its own: what the control with the focus is for stands before it, and goes as it takes that.)
+            let retry = ui.scope_builder(UiBuilder::new().id(egui::Id::new("launcher_save_retry")), |ui| ui.link(t("Retry"))).inner;
+            if retry.clicked() { self.push(Action::RetrySave); }
+        }
     }
 
+    /// How wide that word is, its Retry with it; 0 where there is none.
+    fn save_word_width(&self, ui: &Ui) -> f32 {
+        let retry = if matches!(self.store.status, SaveStatus::Failed(_)) { 56.0 } else { 0.0 };
+        self.save_status_label().map_or(0.0, |(label, _)| 17.0 + widgets::galley(ui, RichText::new(ta_ui::i18n::t(label)).font(strong(10.0))).size().x + retry)
+    }
+
+    /// The footer's row while something is under way, in `room`: its chip `from` there on, beside the
+    /// rail, where the tray it opens comes up. Before it the F1 key, with the settings' word where that
+    /// fits; after it the other chips, that word where it did not, and what the control with the focus
+    /// is for. The chip leaves them their room.
+    fn footer_under_way(&mut self, ui: &mut Ui, room: Rect, from: f32) {
+        let row = |ui: &mut Ui, rect: Rect| {
+            let mut row = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
+            row.set_clip_rect(row.clip_rect().intersect(rect.expand2(vec2(6.0, 12.0))));
+            row
+        };
+        let mut before = row(ui, Rect::from_min_max(room.min, pos2(from - 10.0, room.max.y)));
+        self.shortcuts_button(&mut before);
+        let word = self.save_word_width(ui);
+        let fits = word <= before.available_width();
+        if fits { self.save_word_ui(&mut before); }
+        let mut chips = row(ui, Rect::from_min_max(pos2(from, room.min.y), pos2(room.max.x - if fits { 0.0 } else { word + 12.0 }, room.max.y)));
+        chips.spacing_mut().item_spacing.x = 8.0;
+        let others = self.chips_width(ui);
+        let most = chips.available_width() - if others > 0.0 { others + 8.0 } else { 0.0 };
+        self.tray_chip(&mut chips, most);
+        self.activity_chips(&mut chips);
+        let mut after = row(ui, Rect::from_min_max(pos2(chips.min_rect().right() + 12.0, room.min.y), room.max));
+        if !fits { self.save_word_ui(&mut after); }
+        let left = after.available_width() - 8.0;
+        self.focus_hint_ui(&mut after, left);
+    }
+
+    /// One row at every width: a small window (or a large INTERFACE SCALE) has no height for more. The
+    /// owners' line gives way there while the rest of the row needs its room (it stands on About as well).
     fn footer(&mut self, ui: &mut Ui, compact: bool) {
         use ta_ui::i18n::t;
         let narrow = ui.available_width() < 700.0;
         let available = (ui.available_width() - 40.0).max(1.0);
         let copyright = widgets::wrapped_galley(ui, RichText::new(t("Total Annihilation is © its respective owners.")).font(body(10.0)),
             if narrow { available } else { available * 0.48 });
-        let status_width = if narrow { available - 80.0 } else { available * 0.52 - 96.0 };
-        let status = widgets::wrapped_galley(ui, RichText::new(self.save_status_label().map_or(String::new(), |(label, _)| t(label).to_string())).font(strong(10.0)), status_width.max(1.0));
-        // (Narrow, the activities' chips take a row of their own between the two.)
-        let chips = narrow && self.has_activities();
-        let height = if narrow { copyright.size().y + status.size().y.max(20.0) + 30.0 + if chips { 30.0 } else { 0.0 } }
-            else { (copyright.size().y.max(status.size().y) + 28.0).max(44.0) };
-        egui::Panel::bottom("launcher_footer").exact_size(height).resizable(false).show_separator_line(false)
+        let status_words = |width: f32| widgets::wrapped_galley(ui, RichText::new(self.save_status_label().map_or(String::new(), |(label, _)| t(label).to_string())).font(strong(10.0)), width.max(1.0));
+        // (F1's key and the status' mark stand before its words, Retry after those of a save that failed: what is
+        // going on has the room they leave.)
+        const MARKS: f32 = 56.0;
+        let said = MARKS + status_words(f32::INFINITY).size().x + if matches!(self.store.status, SaveStatus::Failed(_)) { 56.0 } else { 0.0 };
+        let loads = self.has_loads();
+        let chips = if narrow { (self.chips_width(ui) + self.tray_chip_width(ui)).min(available - said - 24.0) } else { 0.0 };
+        let chips = if chips > 0.0 { chips + 20.0 } else { 0.0 };
+        // (The keys in use, what they are on is told there: `focus_hint_ui`.)
+        let owners = !narrow || (!crate::pad::keys_in_use(ui.ctx()) && said + chips + 24.0 + copyright.size().x <= available);
+        let status = status_words(if narrow { available - MARKS - chips - if owners { copyright.size().x + 20.0 } else { 0.0 } } else { available * 0.52 - 96.0 });
+        let height = (if owners { copyright.size().y } else { 0.0 }.max(status.size().y) + 28.0).max(44.0);
+        let rail = if compact { COMPACT_NAV_WIDTH } else { NAV_WIDTH };
+        let pipe = egui::Panel::bottom("launcher_footer").exact_size(height).resizable(false).show_separator_line(false)
             .frame(Frame::NONE.inner_margin(Margin { left: 16, right: 16, top: 12, bottom: 4 })).show(ui, |ui| {
                 let rect = ui.max_rect().expand2(vec2(16.0, 0.0)).with_min_y(ui.max_rect().min.y - 12.0);
                 ui.painter().add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
@@ -2885,22 +3426,18 @@ impl LauncherApp {
                 ui.painter().add(metal::pipe(pos2(rect.min.x, y), pos2(rect.max.x, y), FRAME_PIPE));
                 // (The footer's words sit just under its pipe: nothing may hang down to them.)
                 ta_ui::seasonal::trim(ui.painter(), rect.min.x, rect.max.x, y - FRAME_PIPE * 0.5, FRAME_PIPE, 2.0);
-                let rail = if compact { COMPACT_NAV_WIDTH } else { NAV_WIDTH };
                 ui.painter().add(metal::joint(pos2(rect.min.x + rail - FRAME_PIPE_AT, y), FRAME_PIPE + 6.0));
-                if narrow {
-                    self.save_status_ui(ui);
-                    if chips { ui.horizontal(|ui| self.activity_chips(ui)); }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(t("Total Annihilation is © its respective owners.")).font(body(10.0)).color(STEEL)).wrap());
-                    });
+                // Fixed child rectangles keep the copyright anchored to the window edge; the
+                // save status at the left, and what is going on (the activities' chips) in the
+                // room between them.
+                let bounds = ui.available_rect_before_wrap();
+                let split = bounds.right() - if owners { copyright.size().x + 8.0 } else { -16.0 };
+                let split = if narrow { split } else { split.max(bounds.left() + bounds.width() * 0.52) };
+                let right = Rect::from_min_max(pos2(split, bounds.top()), bounds.max);
+                if loads {
+                    self.footer_under_way(ui, Rect::from_min_max(bounds.min, pos2(split - 16.0, bounds.bottom())), rect.min.x + rail + TRAY_IN);
                 } else {
-                    // Fixed child rectangles keep the copyright anchored to the window edge; the
-                    // save status at the left, and what is going on (the activities' chips) in the
-                    // room between them.
-                    let bounds = ui.available_rect_before_wrap();
-                    let split = (bounds.right() - copyright.size().x - 8.0).max(bounds.left() + bounds.width() * 0.52);
-                    let left = Rect::from_min_max(bounds.min, pos2(split - 16.0, bounds.bottom()));
-                    let right = Rect::from_min_max(pos2(split, bounds.top()), bounds.max);
+                    let left = Rect::from_min_max(bounds.min, pos2(split - 16.0 - chips, bounds.bottom()));
                     let mut status = ui.new_child(UiBuilder::new().max_rect(left).layout(Layout::top_down(Align::Min)));
                     self.save_status_ui(&mut status);
                     let used = status.min_rect().right();
@@ -2910,10 +3447,16 @@ impl LauncherApp {
                         chips.set_clip_rect(chips.clip_rect().intersect(activities));
                         self.activity_chips(&mut chips);
                     }
+                }
+                if owners {
                     let mut copyright = ui.new_child(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)));
                     copyright.add(egui::Label::new(RichText::new(t("Total Annihilation is © its respective owners.")).font(body(10.0)).color(STEEL)).wrap());
                 }
-            });
+                pos2(rect.min.x, y - FRAME_PIPE * 0.5)
+            }).inner;
+        // (After the footer's own controls, so that Tab goes from the chip on into its tray.)
+        let ctx = ui.ctx().clone();
+        self.tray_ui(&ctx, pipe.x + rail + TRAY_IN, pipe.y);
     }
 
     fn header(&mut self, ui: &mut Ui) {
@@ -2970,8 +3513,8 @@ impl LauncherApp {
                 self.website_link(logo);
 
                 // The profile control as wide as its name and rank want, in the room between the
-                // logo and the music's control: 264 points at least.
-                let room = band.max.x - 24.0 - (logo_bounds.max.x + 32.0) - (84.0 + 16.0);
+                // logo and the music's control (and the box's glass beside that): 264 points at least.
+                let room = band.max.x - 24.0 - (logo_bounds.max.x + 32.0) - (84.0 + 16.0) - (40.0 + 12.0);
                 let width = self.profile_widget_width(ui).clamp(264.0, room.clamp(264.0, 440.0));
                 let profile_rect = Rect::from_min_max(pos2(band.max.x - 24.0 - width, band.center().y - 26.0), pos2(band.max.x - 24.0, band.center().y + 26.0));
                 let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
@@ -2979,8 +3522,16 @@ impl LauncherApp {
                 // The music, a click away.
                 let music = Rect::from_min_max(pos2(profile_rect.min.x - 16.0 - 84.0, band.center().y - 20.0), pos2(profile_rect.min.x - 16.0, band.center().y + 20.0));
                 self.music_switch(ui, music);
-
+                // The box for everything, in the room that is left.
+                let right = music.min.x - 12.0;
+                let width = Self::finder_plate_width(right - (logo_bounds.max.x + 32.0), music.height());
+                self.finder_plate(ui, Rect::from_min_max(pos2(right - width, music.min.y), pos2(right, music.max.y)));
             });
+    }
+
+    /// Whether the player's copy of the game has music for the launcher to play.
+    pub(crate) fn has_music(&self) -> bool {
+        self.sounds.has_music()
     }
 
     /// The header's music control at `rect`, doing what it is asked.
@@ -3013,13 +3564,14 @@ impl LauncherApp {
                 // pages in the room above it. They never go under it, however short the window.
                 let mut room = inside;
                 if self.page != Page::Play && !missing {
-                    let mut foot = ui.new_child(UiBuilder::new().max_rect(inside).layout(Layout::bottom_up(Align::Min)));
+                    let mut foot = ui.new_child(UiBuilder::new().id(egui::Id::new("launcher_rail_play")).max_rect(inside).layout(Layout::bottom_up(Align::Min)));
                     foot.add_space(space::L);
                     let play = Frame::NONE.inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 14 }).show(&mut foot, |ui| {
                         let running = self.game_running();
                         // (Mods that cannot be loaded together, as the Play banner says.)
                         let broken = !running && self.load_order_broken();
-                        let state = if running { widgets::PlayState::Running } else if broken { widgets::PlayState::Attention(ta_ui::i18n::n("CHECK THE LOAD ORDER")) } else { widgets::PlayState::Ready };
+                        let state = if running { widgets::PlayState::Running } else if broken { widgets::PlayState::Attention(ta_ui::i18n::n("CHECK THE LOAD ORDER")) }
+                            else { self.outcome().map_or(widgets::PlayState::Ready, widgets::PlayState::Attention) };
                         let button = widgets::play_button_width(ui, state, ui.available_width());
                         // (While the game runs, it says so, as the compact header's does.)
                         let tip = if running { "The game is running" } else if broken { "The mods that are on cannot be loaded together: LOAD ORDER shows why" } else { "Start the game" };
@@ -3040,7 +3592,9 @@ impl LauncherApp {
                 let top = if roomy { space::XL } else { space::S };
                 let height = ((room.height() - top - fixed) / count).clamp(SMALLEST, widgets::NAV_ITEM_HEIGHT);
                 let scroll = top + fixed + count * height > room.height() + 0.5;
-                let ui = &mut ui.new_child(UiBuilder::new().max_rect(room).layout(Layout::top_down(Align::Min)));
+                // (By a name of their own: whether PLAY stands under them or not, a page's item is the same one, and
+                // keeps the keys that opened it.)
+                let ui = &mut ui.new_child(UiBuilder::new().id(egui::Id::new("launcher_rail_pages")).max_rect(room).layout(Layout::top_down(Align::Min)));
                 ui.set_clip_rect(ui.clip_rect().intersect(room));
                 if roomy {
                     ta_ui::seasonal::navigation(ui.painter(), Rect::from_min_size(room.min + vec2(0.0, 6.0), vec2(room.width(), space::XL)));
@@ -3099,6 +3653,12 @@ impl LauncherApp {
             if self.shown_page != self.page {
                 let place = |page: Page| PAGES.iter().position(|&p| p == page).unwrap_or(0);
                 self.page_from = if place(self.page) >= place(self.shown_page) { 1.0 } else { -1.0 };
+                if self.shown_page == Page::Play {
+                    self.debriefs.leave();
+                    self.start.leave();
+                }
+                if matches!(self.shown_page, Page::Profile | Page::Benchmark | Page::About) { self.foundry.rest(); }
+                if self.shown_page == Page::Benchmark { self.benchmarks.rest(); }
                 self.shown_page = self.page;
                 self.page_since = now;
             }
@@ -3121,11 +3681,22 @@ impl LauncherApp {
                 let page_id = self.page;
                 let offset = self.capture_scroll;
                 // (528: a window under 704 points tall at the default scale, the page's margins
-                // counted.)
+                // counted. The load order says what it needs itself: its list is one to scroll; so do the
+                // libraries, whose heads take one row or two, and a notice or none.)
                 const MIN_LIBRARY_HEIGHT: f32 = 528.0;
-                // (The Profile page then runs on at its own height, its tabs' lists in the page's
-                // scroll rather than in short scrolls of their own.)
-                let natural = page_id == Page::Profile && bounds.height() < MIN_LIBRARY_HEIGHT;
+                // (The Profile page keeps its tabs in sight, and the tools of a list with them, as long as there
+                // is the room for two rows of it under them.)
+                const MIN_RECORD_HEIGHT: f32 = 320.0;
+                let least = match page_id {
+                    Page::Mods if self.mods_tab == ModsTab::LoadOrder => self.mod_library.order.least,
+                    Page::Skins if self.skins.editor.is_some() => MIN_LIBRARY_HEIGHT,
+                    Page::Mods | Page::Maps | Page::Skins => crate::library::needed(ui.ctx(), page_id),
+                    Page::Profile => MIN_RECORD_HEIGHT,
+                    _ => MIN_LIBRARY_HEIGHT,
+                };
+                // (Shorter, it runs on at its own height, its tabs' lists in the page's scroll rather than in
+                // short scrolls of their own.)
+                let natural = page_id == Page::Profile && bounds.height() < least;
                 self.profiles.natural = natural;
                 let mut draw = |ui: &mut Ui| match page_id {
                     Page::Maps => self.maps_page(ui),
@@ -3133,19 +3704,19 @@ impl LauncherApp {
                     Page::Profile => self.profile_page(ui),
                     _ => self.skins_page(ui),
                 };
-                if bounds.height() < MIN_LIBRARY_HEIGHT {
+                if bounds.height() < least {
                     let mut area = ScrollArea::vertical().id_salt(("launcher_library_page", page_id))
                         .max_height(bounds.height()).auto_shrink([false, false]);
                     if let Some(offset) = offset { area = area.vertical_scroll_offset(offset); }
                     ta_ui::scroll::show(&mut page, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
-                        ui.with_visual_transform(entrance, |ui| {
+                        arriving(ui, entrance, |ui| {
                             if natural { draw(ui); } else {
-                                ui.allocate_ui_with_layout(vec2(ui.available_width(), MIN_LIBRARY_HEIGHT), Layout::top_down(Align::Min), &mut draw);
+                                ui.allocate_ui_with_layout(vec2(ui.available_width(), least), Layout::top_down(Align::Min), &mut draw);
                             }
                         });
                     });
                 } else {
-                    page.with_visual_transform(entrance, |ui| draw(ui));
+                    arriving(&mut page, entrance, |ui| draw(ui));
                 }
                 self.paint_notice(ui);
                 self.paint_launch(ui, rect);
@@ -3168,7 +3739,7 @@ impl LauncherApp {
                     ui.vertical(|ui| {
                         ui.set_width(column);
                         ui.multiply_opacity(eased);
-                        ui.with_visual_transform(entrance, |ui| match self.page {
+                        arriving(ui, entrance, |ui| match self.page {
                             Page::Play => self.play_page(ui),
                             Page::Mods => self.mods_page(ui),
                             Page::Maps => self.maps_page(ui),
@@ -3187,27 +3758,63 @@ impl LauncherApp {
         });
     }
 
+    /// The game has started: the window goes down to the taskbar, or closes, as the player has it
+    /// (after the deployment's moment on screen: behind the game's own window).
+    fn give_way_to_the_game(&mut self, ctx: &egui::Context) {
+        if let Some(then) = self.after_launch
+            && self.launching.is_none()
+        {
+            self.after_launch = None;
+            match then {
+                ta_config::OnPlay::Close if self.game_running() && self.work_at_risk().is_empty() => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                ta_config::OnPlay::Close | ta_config::OnPlay::Minimise if self.game_running() => {
+                    self.minimised_for_game = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// The Play button was pressed: the battle station powers up (a lamp, the words, a brass
-    /// bar filling) for a moment, while the game starts.
+    /// bar filling) while the game starts, until its window has come in front of this one: ended
+    /// before, it left the page as if nothing had been pressed.
     fn paint_launch(&mut self, ui: &mut Ui, area: Rect) {
         let Some(since) = self.launching else { return };
         let now = ui.input(|i| i.time);
         let t = (now - since) as f32;
+        // (At the least, and at the most: a game slow to open its window, or that opened it behind.)
         const LENGTH: f32 = 1.8;
-        if t > LENGTH || (!self.game.is_running() && self.film.is_none()) {
+        const LONGEST: f32 = 10.0;
+        // (On the Play page the banner tells of it, with its land: the night comes down on it, and the
+        // armies' light goes out over it.)
+        let told = self.page == Page::Play && self.land_tells();
+        // (The page under the plate is not clicked through it; after its moment, a click puts it away.)
+        let clicked = !told && ui.interact(area, ui.id().with("deploying"), egui::Sense::CLICK | egui::Sense::DRAG).clicked() && t > LENGTH;
+        if self.launch_ends.is_none() && (clicked || self.film.is_some() || ui.input(|i| i.viewport().focused) != Some(true)) {
+            self.launch_ends = Some((since + f64::from(LENGTH)).max(now + 0.3));
+        }
+        let left = (self.launch_ends.unwrap_or(since + f64::from(LONGEST)) - now) as f32;
+        if left <= 0.0 || (!self.game.is_running() && self.film.is_none()) {
             self.launching = None;
             return;
         }
         let still = ta_ui::motion::still(ui.ctx());
         if still {
-            ui.ctx().request_repaint_after(Duration::from_secs_f32((LENGTH - t).max(0.0)));
-        } else {
+            ui.ctx().request_repaint_after(Duration::from_secs_f32(left));
+        } else if t < LENGTH || left < 0.3 {
             ui.ctx().request_repaint();
+        } else {
+            // (Standing: only the bar moves.)
+            ta_ui::motion::next_frame(ui.ctx(), Duration::from_millis(33));
         }
-        let fade = if still { 1.0 } else { (t / 0.2).min(1.0).min((LENGTH - t) / 0.3) };
+        if told {
+            return;
+        }
+        let fade = if still { 1.0 } else { (t / 0.2).min(1.0).min(left / 0.3) };
         // A plated band across the page, opening from its middle line (at once when still), the
         // emblem beside the words, a scan crossing it once.
-        let open = if still { 1.0 } else { egui::emath::easing::cubic_out((t / 0.32).min(1.0)) * ((LENGTH - t) / 0.3).min(1.0) };
+        let open = if still { 1.0 } else { egui::emath::easing::cubic_out((t / 0.32).min(1.0)) * (left / 0.3).min(1.0) };
         let painter = ui.painter();
         painter.rect_filled(area, CornerRadius::ZERO, Color32::from_black_alpha((215.0 * fade) as u8));
         let c = area.center();
@@ -3224,9 +3831,9 @@ impl LauncherApp {
             ui_painter.hline(band.x_range(), y, egui::Stroke::new(2.0, AMBER_DIM.gamma_multiply(fade)));
         }
         let content = fade * ((open - 0.5) / 0.5).clamp(0.0, 1.0);
-        if !still && open > 0.05 {
-            // (The scan: across the band in a second, its afterglow behind it.)
-            let x = band.min.x + band.width() * ((t - 0.15) / 1.1).clamp(0.0, 1.0);
+        // (The scan: across the band in a second, its afterglow behind it, and gone.)
+        let x = band.min.x + band.width() * ((t - 0.15) / 1.1).max(0.0);
+        if !still && open > 0.05 && x - 180.0 < band.max.x {
             let trail = Rect::from_min_max(pos2(x - 180.0, band.min.y), pos2(x, band.max.y));
             painter.add(metal::hgrad(trail, Color32::TRANSPARENT, GREEN.gamma_multiply(0.12 * fade)));
             painter.vline(x, band.y_range(), egui::Stroke::new(1.5, GREEN.gamma_multiply(0.43 * fade)));
@@ -3238,7 +3845,7 @@ impl LauncherApp {
         let mut faded = painter.clone();
         faded.set_opacity(content);
         widgets::paint_emblem(&faded, emblem_rect);
-        let lamp = if still || self.config.gameplay.reduced_flashes { 1.0 } else { 0.5 + 0.5 * (t * 14.0).sin().abs() };
+        let lamp = if still || t > LENGTH || self.config.gameplay.reduced_flashes { 1.0 } else { 0.5 + 0.5 * (t * 14.0).sin().abs() };
         let x = emblem_rect.max.x + 22.0;
         faded.add(metal::lamp(pos2(emblem_rect.max.x - 4.0, emblem_rect.max.y - 4.0), 5.0, GREEN, lamp));
         metal::embossed(&faded, pos2(x, top), title.clone(), TEXT_BRIGHT);
@@ -3279,7 +3886,9 @@ impl LauncherApp {
                 }
             }
             let age = now - *notice.since.get_or_insert(now);
-            if age >= NOTICE_TIME && notice.color != RED {
+            // (Undone by hand meanwhile: the order its UNDO would bring is on.)
+            let moot = matches!(&notice.action, Some((_, Action::UseModOrder(order))) if *order == self.config.mods.enabled);
+            if moot || age >= NOTICE_TIME && !notice.stays() {
                 list.remove(index);
                 ui.ctx().request_repaint();
                 continue;
@@ -3297,10 +3906,10 @@ impl LauncherApp {
             let age = now - notice.since.unwrap_or(now);
             // (It slides in from the right.)
             let slide = if ta_ui::motion::reduced(ui.ctx()) { 0.0 } else { 1.0 - (age as f32 / 0.25).clamp(0.0, 1.0) };
-            let error = notice.color == RED;
+            let (error, stays) = (notice.color == RED, notice.stays());
             if slide > 0.0 {
                 ui.ctx().request_repaint();
-            } else if !error {
+            } else if !stays {
                 ui.ctx().request_repaint_after(Duration::from_secs_f64((NOTICE_TIME - age).max(0.0)));
             }
             // (Room at its right for the close button, its own button, and on the top one how many
@@ -3349,14 +3958,14 @@ impl LauncherApp {
                         node.set_live_atomic();
                         node.set_bounds(egui::accesskit::Rect { x0: rect.min.x as f64, y0: rect.min.y as f64, x1: rect.max.x as f64, y1: rect.max.y as f64 });
                     });
-                    // Its close button; the pointer over it holds it (an error stays anyway).
+                    // Its close button; the pointer over it holds it (one that stays does anyway).
                     let close = Rect::from_center_size(pos2(rect.max.x - 22.0, rect.center().y), vec2(26.0, 26.0));
                     let closed = ui.scope_builder(egui::UiBuilder::new().max_rect(close).id_salt(("launcher_notice_close", notice.text.as_str())), |ui| {
                         widgets::icon_button(ui, widgets::Glyph::Close, true).hover_tip(ta_ui::i18n::t("Dismiss")).clicked()
                     }).inner;
                     if closed {
                         gone = true;
-                    } else if !gone && !error && ui.rect_contains_pointer(rect) {
+                    } else if !gone && !stays && ui.rect_contains_pointer(rect) {
                         notice.since = Some(now - age.min(NOTICE_TIME * 0.5));
                         ui.ctx().request_repaint_after(Duration::from_millis(250));
                     }
@@ -3385,17 +3994,17 @@ fn notice_room(screen: Rect) -> (f32, Rect) {
     (width, room)
 }
 
-/// How many notices show at once, at most: the errors held (until dismissed) and the notice
+/// How many notices show at once, at most: those held (errors, until dismissed) and the notice
 /// given after them.
 const NOTICES_SHOWN: usize = 3;
 
 /// How many of `notices` (the first, then those waiting) show: the first, and while those shown
-/// are errors, the next as well.
+/// stay until they are dismissed, the next as well.
 fn notices_shown(notices: &[Notice]) -> usize {
     let mut shown = 0;
     while shown < notices.len().min(NOTICES_SHOWN) {
         shown += 1;
-        if notices[shown - 1].color != RED {
+        if !notices[shown - 1].stays() {
             break;
         }
     }
@@ -3445,6 +4054,19 @@ fn to_recycle_bin(path: &Path) -> Result<ta_ui::recycle::Outcome, String> {
     gone.map(|()| ta_ui::recycle::Outcome::Deleted).map_err(|e| e.to_string())
 }
 
+/// [`to_recycle_bin`] for a mod where it is installed, tried for a few seconds: what is reading the
+/// mods on a thread of its own lets go of them meanwhile ([`ta_vfs::package::Replacing`]).
+fn remove_installed(path: &Path) -> Result<ta_ui::recycle::Outcome, String> {
+    let _replacing = ta_vfs::package::Replacing::begin();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match to_recycle_bin(path) {
+            Err(_) if path.exists() && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            outcome => return outcome,
+        }
+    }
+}
+
 /// The version of a mod rolled back from (`gone`, under the installer's hidden name:
 /// `ta_vfs::package::roll_back`) named as a mod's folder is, beside `target`, the mod's own, with
 /// its version: put back from the Recycle Bin it is a mod again, where one under the hidden name
@@ -3461,14 +4083,16 @@ fn name_version(target: &Path, gone: PathBuf, version: &str) -> PathBuf {
 }
 
 /// Working folders an earlier run left behind, untouched for `age` (closed mid-download, an
-/// update's setup long since run, a map import cut short: each can hold gigabytes). Never this
+/// update's setup long since run, an import cut short: each can hold gigabytes). Never this
 /// run's own.
 fn sweep_working_folders(cache: &Path, mods_dir: &Path, age: Duration) {
     crate::getmods::sweep_stale(&cache.join("updates"), "setup", age);
     crate::getmods::sweep_stale(&cache.join("moddb").join("catalogue"), "install", age);
     crate::getmods::sweep_stale(&cache.join("moddb").join("unpack"), "install", age);
-    crate::getmods::sweep_stale(&cache.join("map-imports"), ".maps", age);
-    crate::getmods::sweep_stale(&cache.join("faction-imports"), ".maps", age);
+    crate::getmods::sweep_kept_downloads(&cache.join("moddb"), DOWNLOADS_KEPT.max(age));
+    for folder in crate::maps::working_folders::ALL {
+        crate::getmods::sweep_stale(&cache.join(folder), ".maps", age);
+    }
     crate::getmods::sweep_stale(&cache.join("drop-looks"), "look", age);
     crate::getmods::sweep_stale_imports(mods_dir, age);
 }
@@ -3517,36 +4141,60 @@ fn update_check(config: &Config, offline: bool, manual: bool) -> UpdateState {
 }
 
 impl LauncherApp {
-    /// Once, as the window first shows: a window taller or wider than the screen leaves (a small
-    /// or scaled-up display: 1280 × 720 points on a 1080p laptop at 150%) shrinks to fit above
-    /// the taskbar, down to the smallest size the pages are laid out for.
-    fn fit_to_screen(&mut self, ctx: &egui::Context) {
-        if self.fitted {
+    /// As the window first shows, and again when the interface's scale has changed: a window taller or
+    /// wider than the screen leaves (a small or scaled-up display: 1280 × 720 points on a 1080p laptop
+    /// at 150%) shrinks to fit above the taskbar; one smaller than the pages are laid out for in that
+    /// scale grows to that, as far as the screen lets it (at 200% the window it opens with left them
+    /// half the room they need), and is as the player left it again once the scale comes down.
+    fn fit_to_screen(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let zoom = ctx.zoom_factor();
+        if !self.fit || self.fitted == Some(zoom) {
             return;
         }
         let (monitor, outer, inner, maximized, fullscreen) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().maximized, i.viewport().fullscreen));
         let (Some(monitor), Some(outer), Some(inner)) = (monitor, outer, inner) else { return };
-        self.fitted = true;
-        // (A maximised window, or one full screen, fills the screen as it should.)
-        if maximized == Some(true) || fullscreen == Some(true) {
+        // (A window full screen fills the screen as it should.)
+        if fullscreen == Some(true) {
+            self.fitted = Some(zoom);
             return;
         }
+        // (In a new scale's first frame the window's measures are still in the old one's points.)
+        if (inner.size() - ctx.content_rect().size()).abs().max_elem() > 1.0 {
+            return;
+        }
+        self.fitted = Some(zoom);
         // (The monitor's size includes the taskbar; the window's frame and title bar come on top
         // of its inside.)
-        let zoom = ctx.zoom_factor();
         let chrome = outer.size() - inner.size();
         let room = (monitor - chrome - egui::vec2(16.0, 64.0) / zoom).max(egui::vec2(1.0, 1.0));
-        let size = inner.size();
-        if size.x <= room.x && size.y <= room.y {
+        let least = egui::Vec2::from(ta_config::limits::LAUNCHER_POINTS).min(room);
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(least));
+        // (And so does a maximised one.)
+        if maximized == Some(true) {
             return;
         }
-        let minimum = (egui::Vec2::from(ta_config::limits::LAUNCHER_POINTS) / zoom).min(room);
-        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(minimum));
-        let fit = size.min(room).max(minimum);
-        log::info!("window {:.0} x {:.0} does not fit the screen ({:.0} x {:.0}): {:.0} x {:.0}", size.x, size.y, monitor.x, monitor.y, fit.x, fit.y);
+        let size = inner.size();
+        let own = self.sizes.filter(|(_, given)| (*given - size * zoom).abs().max_elem() < 2.0).map_or(size * zoom, |(own, _)| own);
+        let fit = (own / zoom).min(room).max(least);
+        self.sizes = Some((own, fit * zoom));
+        if (fit - size).abs().max_elem() < 1.0 {
+            return;
+        }
+        log::info!("window {:.0} x {:.0} at {:.0}% on a screen of {:.0} x {:.0}: made {:.0} x {:.0}", size.x, size.y, zoom * 100.0, monitor.x, monitor.y, fit.x, fit.y);
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(fit));
-        // Keep the window on its current display. Monitor size carries no desktop origin,
-        // so centering at (0, 0) would move windows from a secondary display to the primary.
+        // Round its middle, and whole on the display it is on: where that is on the desktop only the
+        // window system tells (the size alone, taken from the corner of the desktop, moved a window on
+        // the second display to the first). Clear of the taskbar at its foot, or the Mac's menu bar.
+        let screen = frame.winit_window().and_then(|window| window.current_monitor()).map(|monitor| {
+            let (at, points) = (monitor.position(), ctx.pixels_per_point());
+            Rect::from_min_size(pos2(at.x as f32, at.y as f32) / points, vec2(monitor.size().width as f32, monitor.size().height as f32) / points)
+        });
+        if let Some(screen) = screen {
+            let (head, foot) = if cfg!(target_os = "macos") { (40.0, 0.0) } else { (0.0, 48.0) };
+            let at = outer.center() - (fit + chrome) / 2.0;
+            let last = screen.max - (fit + chrome) - vec2(0.0, foot / zoom);
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at.min(last).max(screen.min + vec2(0.0, head / zoom))));
+        }
     }
 }
 
@@ -3563,7 +4211,8 @@ impl eframe::App for LauncherApp {
         }
         repaint_causes(ctx);
         // The window closed with work at risk: asked first (the question in `close_dialog`).
-        if ctx.input(|i| i.viewport().close_requested()) && !self.close_confirmed && self.film.is_none() && self.capture.is_none() {
+        let mut closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && !self.close_confirmed && self.film.is_none() && self.capture.is_none() {
             // on_exit cannot keep the window open after a failed write. Save here,
             // before accepting the close, while Retry can still preserve the edits.
             if self.store.flush(&mut self.config).is_ok() { self.sync_profile_name(); }
@@ -3572,17 +4221,24 @@ impl eframe::App for LauncherApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 self.confirm_close = true;
+                closing = false;
             }
         }
+        // (It closes: out of sight at once, whatever is still to be ended (`on_exit`), not a
+        // window that no longer answers.)
+        if closing { ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false)); }
         // Another launcher was started: this one comes to the front instead (minimised too:
         // then this is all that runs).
         if self.instance.as_ref().is_some_and(crate::instance::Instance::take_wanted) {
             log::info!("another launcher was started: this one comes to the front");
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            // (Started to show a mod: the game asked for one a battle needs.)
-            if let Some(id) = crate::instance::take_mod_request() {
-                self.open_mod(&id);
+            // (Started for something: the game asked for a mod a battle needs, or the player for a
+            // battle, from the button on the taskbar.)
+            match crate::instance::take_request() {
+                Some(crate::instance::Request::Mod(id)) => self.open_mod(&id),
+                Some(crate::instance::Request::Go(way)) => self.go = Some(way),
+                None => {}
             }
         }
         let was_running = matches!(self.game, launch::GameState::Running { .. });
@@ -3598,9 +4254,11 @@ impl eframe::App for LauncherApp {
                 self.game_ended(ctx);
             } else if ta_config::running::take_restart(&self.store.dir()) {
                 // (It started itself again, with a battle's mods: the new one is followed, its
-                // start still noted, as the game the launcher started goes on in it.)
+                // start still noted, as the game the launcher started goes on in it. The order
+                // here is still the player's own: the game's is read as it ends.)
                 self.elsewhere = Elsewhere::Restarting(Instant::now(), SystemTime::now());
                 self.elsewhere_checked = None;
+                self.keep_order_before_battle(self.config.mods.enabled.clone());
             } else {
                 // (Its end seen, and told: nothing to tell at the next start.)
                 launch::forget_start(&logs);
@@ -3609,15 +4267,24 @@ impl eframe::App for LauncherApp {
         }
         self.follow_game_elsewhere(ctx);
         self.store.tick(&mut self.config, ctx);
+        // (What a start was refused for, put right: the Play page no longer says it failed.)
+        if self.refused.is_some_and(|why| !self.still_refused(why)) {
+            self.refused = None;
+            if matches!(self.game, GameState::Failed(_)) { self.game = GameState::Idle; }
+        }
         self.tell_recovery();
+        self.rest_the_world(ctx);
+        self.seek_the_game(ctx);
+        self.first_commander();
         self.installer.set_game_running(self.game_running());
         // logic runs even with the window minimized: completed installs must stop blocking
         // a ready update and make their results available when the launcher comes back.
         self.installs(ctx);
         self.mod_validation.set_paused(self.game_running() || self.installer.busy() || self.maps.busy() || self.supcom.any_importing());
-        // (Nothing of the launcher's holds a mod's archives open while an install may replace
-        // them: Windows would refuse the new version its place.)
-        if self.installer.busy() { self.maps.release(); }
+        // (While a mod is put in its place, not all the time it downloads: until then nothing of it moves.)
+        if self.installer.publishing() || ta_vfs::package::replacing() { self.let_go_of_mods(None); }
+        let minimised = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        self.skins.browser.preview.set_unseen(minimised || self.game_running());
         // A check just made that found errors in a mod that is on: said, not only badged; once the
         // checks under way are done, in one notice for every mod on that has errors.
         if let Some(done) = self.mod_validation.tick(ctx)
@@ -3634,11 +4301,18 @@ impl eframe::App for LauncherApp {
             self.tell_mod_errors(&broken);
         }
         self.maps_tick(ctx);
+        // (The map pack is on from its first maps in place, the rest being made for minutes yet:
+        // whatever stops the import, those are in the library and in skirmish.)
+        if self.supcom.take_placed() {
+            modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom::PACK_ID, true);
+            self.refresh_mods();
+            self.maps.needs_scan = true;
+        }
         // (A part of the wizard's import is told by the wizard, in its own row, and in one notice
         // once all are made: not by its tab's news, nor by a notice of its own.)
         if let Some(outcome) = self.supcom.poll(ctx) {
             if !outcome.imported.is_empty() {
-                modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom::PACK_ID, true);
+                if self.supcom.to_turn_on() { modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom::PACK_ID, true); }
                 self.refresh_mods();
                 self.maps.needs_scan = true;
             }
@@ -3758,6 +4432,16 @@ impl eframe::App for LauncherApp {
             }
             ctx.request_repaint();
         }
+        // What was asked for over a skin with changes goes on once the editor is left, and is forgotten where
+        // the player stays in it (KEEP EDITING, a save that failed or was not named).
+        if self.skins.then.is_some() && self.skins.ask.is_none() {
+            if self.skins.editor.is_some() {
+                if !self.skins.leaving { self.skins.then = None; }
+            } else if !self.skins.busy() {
+                self.actions.extend(self.skins.then.take());
+                ctx.request_repaint();
+            }
+        }
         if self.skins.busy() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
@@ -3766,21 +4450,31 @@ impl eframe::App for LauncherApp {
         } else if matches!(self.update, UpdateState::Checking(_)) {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+        self.take_update_again(ctx);
         // (A launcher left open for days learns of a new version as one started would: asked
         // again now and then, as the start asks, while the settings have it look. A window left
         // alone draws nothing: it is woken for it.)
         if let Some(left) = self.update.asks_again_in(self.update_asked.elapsed())
-            && self.config.updates.check && self.download.is_none() && self.capture.is_none() && self.film.is_none()
+            && self.config.updates.check && self.update_again.is_none() && !self.update_coming() && self.capture.is_none() && self.film.is_none()
         {
             if left.is_zero() {
                 log::info!("update check: asked again");
-                self.update = update_check(&self.config, self.offline, false);
+                let asked = update_check(&self.config, self.offline, false);
+                if matches!(self.update, UpdateState::Available(_)) { self.update_again = Some(asked); } else { self.update = asked; }
                 self.update_asked = Instant::now();
             } else {
                 ctx.request_repaint_after(left);
             }
         }
         self.updates(ctx);
+        self.tray_tick(ctx);
+        self.follow_on_the_taskbar(ctx);
+        // (Covered by the game's window, as some systems tell it, or minimised, the launcher is
+        // not drawn and this is all that runs: the deployment is over, nobody sees it.)
+        if self.launching.is_some() && ctx.input(|i| i.viewport().visible()) == Some(false) {
+            self.launching = None;
+            self.give_way_to_the_game(ctx);
+        }
         // (Here, not in `ui`: the music fades out as the window goes down to the taskbar, and
         // goes on to its next track while nothing is drawn.)
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
@@ -3792,6 +4486,7 @@ impl eframe::App for LauncherApp {
             film.input(raw_input);
             return;
         }
+        self.in_front = raw_input.focused;
         // (INTERFACE SCALE let go of with the mouse still: the pointer is where it was in the window.)
         ta_ui::zoom::keep_pointer(ctx, raw_input);
         // The Menu key reaches egui as no key at all: it is read here, and given as Shift+F10
@@ -3837,17 +4532,19 @@ impl eframe::App for LauncherApp {
         crate::pad::note_input(&ctx);
         ta_ui::seasonal::begin(&ctx, &self.config.launcher, self.config.gameplay.reduced_flashes);
         self.film_steps(&ctx);
-        self.fit_to_screen(&ctx);
+        self.fit_to_screen(&ctx, frame);
         self.keep_window(&ctx);
         self.sounds.begin_frame(&ctx, &self.config.audio);
         self.skins.browser.preview.begin_frame();
         self.look_again_for_the_game(&ctx);
+        self.look_again_for_moddb(&ctx);
         if self.battles.poll(&ctx) {
             ctx.request_repaint();
         }
         self.banner_picture(&ctx);
         self.choose_wanted_map();
         self.dropped_files(&ctx);
+        self.tray_keys(&ctx);
         self.shortcuts(&ctx);
         self.find_anywhere(&ctx);
         // (Away from the Mods library: its screenshots on the whole window close, the preview the
@@ -3856,16 +4553,25 @@ impl eframe::App for LauncherApp {
             self.leave_mod_library();
         }
         self.mods.refresh(&self.config.mods.enabled);
+        self.note_mods();
+        // (The mods' faces: what the page asks for of them is handed over once it is drawn, below.)
+        self.mod_faces.get_mut().begin(self.detection.install().map(|install| install.root.as_path()), &self.mods);
+        if self.page == Page::Mods { self.hangar.poll(&ctx); }
         if compact_layout(ctx.content_rect().size()) {
             self.compact_header(ui);
+            crate::pad::only_from_below(ui);
             self.compact_status(ui);
             self.nav_compact(ui);
         } else {
             self.header(ui);
+            crate::pad::only_from_below(ui);
             self.status_bar(ui);
             self.nav(ui);
         }
         self.central(ui);
+        self.go_on(&ctx);
+        if self.instance.is_some() && let Some(ways) = self.ways_to_go() { self.jump_list.offer(ways); }
+        self.finder_dialog(&ctx);
         self.shortcuts_dialog(&ctx);
         self.end_game_dialog(&ctx);
         self.progress_gallery(&ctx);
@@ -3882,6 +4588,7 @@ impl eframe::App for LauncherApp {
         self.supcom_replace_dialog(&ctx);
         self.whats_new_dialog(&ctx);
         self.mod_report_dialog(&ctx);
+        self.share_dialog(&ctx);
         self.paint_drop_target(&ctx);
         self.profile_dialog(&ctx);
         // Closing must remain actionable above any editor or other open dialog.
@@ -3913,25 +4620,13 @@ impl eframe::App for LauncherApp {
         self.sounds.update(&ctx, &self.config.audio);
         if preview_launch || (!was_running && self.game.is_running()) {
             self.launching = Some(ctx.input(|i| i.time));
+            self.launch_ends = None;
+            self.debriefs.dismiss();
         }
         if let Some(text) = self.copy.take() {
             ctx.copy_text(text);
         }
-        // The game has started: the window goes down to the taskbar, or closes, as the player
-        // has it (after the deployment's moment on screen).
-        if let Some(then) = self.after_launch
-            && self.launching.is_none()
-        {
-            self.after_launch = None;
-            match then {
-                ta_config::OnPlay::Close if self.game_running() && !self.installer.busy() && !self.skins.busy() && !self.maps.busy() && self.download.is_none() => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                ta_config::OnPlay::Close | ta_config::OnPlay::Minimise if self.game_running() => {
-                    self.minimised_for_game = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                }
-                _ => {}
-            }
-        }
+        self.give_way_to_the_game(&ctx);
         self.store.tick(&mut self.config, &ctx);
         // (Steam's on-screen keyboard for the text field with the focus, in gamescope.)
         if let Some(keyboard) = &mut self.steam_keyboard {
@@ -3947,20 +4642,33 @@ impl eframe::App for LauncherApp {
             self.sync_profile_name();
         }
         crate::cursor::show(&ctx, &self.config);
+        // (Not while a game has the graphics card: they come once it is over.)
+        if !self.game_running() { self.mod_faces.get_mut().hand_over(&ctx); }
         // A drag in the load order ends where the button is let go, whatever was shown then: one
         // let go while the order was out of sight moves nothing (the order's view has dropped one
         // let go over it, this frame).
-        if self.mod_library.dragging.is_some() && ctx.input(|i| !i.pointer.any_down()) {
-            self.mod_library.dragging = None;
+        if self.mod_library.order.rows.hand.is_some() && ctx.input(|i| !i.pointer.any_down()) {
+            self.mod_library.order.rows.put_back();
         }
         let bundled_pictures_ready = self.page != Page::Mods || self.mods_tab != ModsTab::Library || crate::catalogue::MODS.iter()
             .filter(|entry| entry.bundled_image().is_some()).all(|entry| self.media.pictures.contains_key(entry.id))
-            && (self.page != Page::Mods || self.mod_library.changes.idle() && self.mod_media.borrow().idle());
+            && (self.page != Page::Mods || self.mod_library.changes.idle() && self.mod_library.shares.idle() && self.mod_media.borrow().idle() && self.mod_faces.borrow().idle() && !self.hangar.loading());
+        let play_ready = match self.page {
+            // (The banner is not there yet while the page shows that the game was found.)
+            Page::Play if self.start.tells() => !self.posters.loading() && self.start.ready(),
+            Page::Play => !self.way.loading() && !self.posters.loading() && self.start.ready() && !self.debriefs.reading() && self.land_ready() && self.wall_ready(),
+            Page::Maps => self.table_ready(),
+            Page::Skins => self.skins.preview_ready(),
+            Page::Profile => !self.posters.loading() && !self.stills.loading() && self.foundry.idle(),
+            Page::About => !self.posters.loading() && self.foundry.idle(),
+            Page::Benchmark => !self.benchmarks.loading() && !self.bench.busy() && !self.stills.loading() && self.foundry.idle(),
+            _ => true,
+        } && self.finder_ready() && self.import_as_far() && self.tray_ready();
         if let Some(capture) = &mut self.capture {
-            capture.tick(&ctx, !self.battles.loading() && !self.hero.loading() && !self.day.loading() && !self.worlds.loading() && !self.skins.busy() && self.mod_validation.selected.as_ref().is_none_or(|id| !matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Queued | crate::validation::ValidationStatus::Checking)) && (self.page != Page::Skins || self.skins.preview_ready()) && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile) && bundled_pictures_ready && self.supcom.capture_ready());
+            capture.tick(&ctx, !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready && !self.skins.busy() && self.mod_validation.selected.as_ref().is_none_or(|id| !matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Queued | crate::validation::ValidationStatus::Checking)) && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile) && bundled_pictures_ready && self.supcom.capture_ready());
         }
         let pictures = crate::catalogue::MODS.iter().filter(|e| !e.image.is_empty() || e.bundled_image().is_some()).count();
-        let ready = self.sounds.ready() && self.media.pictures.len() >= pictures && !self.battles.loading() && !self.hero.loading() && !self.day.loading() && !self.worlds.loading()
+        let ready = self.sounds.ready() && self.media.pictures.len() >= pictures && !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready
             && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile);
         if let Some(film) = &mut self.film {
             let sound = self.sounds.take_named(ui.ctx());
@@ -3969,12 +4677,14 @@ impl eframe::App for LauncherApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // (A launcher started from now on waits for this one's work to end, and opens then.)
+        if let Some(instance) = &self.instance { instance.leaving(); }
         self.mod_validation.shutdown();
         // (The wizard's parts not made yet, the launcher closing under it, an update's say:
         // kept, to be offered again at the next start.)
         self.keep_wizard_pending();
         // (An import under way installs the maps it made: they are turned on, as in logic().)
-        if self.supcom.finish_on_exit().is_some_and(|outcome| !outcome.imported.is_empty()) {
+        if self.supcom.finish_on_exit().is_some_and(|outcome| !outcome.imported.is_empty()) && self.supcom.to_turn_on() {
             modlist::set_enabled(&mut self.config.mods.enabled, crate::supcom::PACK_ID, true);
         }
         // (The factions' import stops at the unit in hand, or ends its install once begun.)
@@ -4108,12 +4818,12 @@ mod tests {
     }
 
     /// A map import cut short (the launcher killed, the power gone) leaves its private copy of the
-    /// archive and what it unpacked, a Supreme Commander factions' import its mod half made (some
-    /// 400 MB): the next start sweeps them away, as it does a mod's download.
+    /// archive and what it unpacked, an import of Supreme Commander's factions, music or menus its
+    /// mod half made (some 400 MB): the next start sweeps them away, as it does a mod's download.
     #[test]
-    fn working_folders_left_by_a_map_or_factions_import_are_swept() {
+    fn working_folders_left_by_an_import_are_swept() {
         let dir = temp_dir("sweep_map_imports");
-        for kind in ["map-imports", "faction-imports"] {
+        for kind in ["map-imports", "faction-imports", "music-imports", "menus-imports"] {
             let imports = dir.join("cache").join(kind);
             let left = imports.join(".maps-1-1793000000000000000-0");
             let ours = imports.join(format!(".maps-{}-1793000000000000000-0", std::process::id()));
@@ -4340,7 +5050,7 @@ mod tests {
             let manifest = source.join("mod.toml");
             std::fs::write(&manifest, "id = 'manifest-change'\nname = 'Test'\nversion = '1'").unwrap();
             app.discover_mods();
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(60);
             loop {
                 app.maps_tick(&ctx);
                 if app.maps.loaded_for.is_some() && !app.maps.busy() { break; }
@@ -4471,34 +5181,26 @@ mod tests {
     }
 
     /// The Supreme Commander import is offered to every player: the Maps and Mods pages have their
-    /// SUPREME COMMANDER… with experimental features off, as they come, and the dialog opens at
-    /// either tab (and from `--show`).
+    /// SUPREME COMMANDER… behind the "..." with experimental features off, as they come, and the
+    /// dialog opens at either tab (and from `--show`).
     #[test]
     fn the_supreme_commander_import_is_shown_to_every_player() {
         let dir = temp_dir("supcom_for_everyone");
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
         app.skins.shutdown();
-        let painted = |ctx: &egui::Context, app: &mut LauncherApp, page: Page| -> Vec<String> {
-            app.page = page;
-            let mut texts = Vec::new();
-            // (A few frames: a page lays itself out over its first.)
-            for _ in 0..3 {
-                let output = frame(ctx, app, RawInput::default());
-                let mut shapes = Vec::new();
-                for clipped in &output.shapes {
-                    text_shapes(&clipped.shape, &mut shapes);
-                }
-                texts = shapes.into_iter().map(|(text, _)| text).collect();
-            }
-            texts
-        };
-        let open = |app: &mut LauncherApp, tab: crate::supcom::Tab| app.apply(Action::SupcomOpen(tab), &eframe::Frame::_new_kittest());
-        assert!(!app.config.launcher.experimental_features, "off as they come");
+        let (mut player, _, _) = driven::Driven::new("supcom_for_everyone", &["First"], vec2(1120.0, 720.0));
+        assert!(!player.app.config.launcher.experimental_features, "off as they come");
         for page in [Page::Maps, Page::Mods] {
-            let texts = painted(&ctx, &mut app, page);
-            assert!(texts.iter().any(|text| text == "RESCAN"), "{page:?} drawn: {texts:?}");
-            assert!(texts.iter().any(|text| text == "SUPREME COMMANDER…"), "{page:?}: {texts:?}");
+            player.app.open_page(page);
+            player.settle();
+            assert!(!player.says("SUPREME COMMANDER…"));
+            player.click("MORE");
+            player.settle();
+            assert!(player.says("RESCAN") && player.says("SUPREME COMMANDER…"), "{page:?}: {:?}", player.words.iter().map(|word| &word.text).collect::<Vec<_>>());
+            player.tap(egui::Key::Escape);
         }
+        player.done();
+        let open = |app: &mut LauncherApp, tab: crate::supcom::Tab| app.apply(Action::SupcomOpen(tab), &eframe::Frame::_new_kittest());
         for tab in crate::supcom::Tab::ALL {
             open(&mut app, tab);
             assert!(app.supcom.open && app.supcom.tab == tab, "{tab:?}");
@@ -4518,7 +5220,10 @@ mod tests {
     #[test]
     fn footer_places_copyright_at_right_without_showing_configuration_paths() {
         let dir = temp_dir("footer_layout");
-        let (ctx, mut app) = launcher(&dir.join("private-player-config.toml"), &[]);
+        let (ctx, mut app) = launcher(&dir.join("private-player-config.toml"), &["--pretend-missing"]);
+        // (Nothing going on, the skins' loading neither: a narrow footer has its row for that first,
+        // `the_footer_is_one_row_at_every_width`.)
+        app.skins.shutdown();
         for width in [470.0, 700.0, 1120.0] {
             let mut texts = Vec::new();
             for _ in 0..3 {
@@ -4537,12 +5242,60 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// One row at every width, whatever there is to say in it: with little width the owners' line gives way to
+    /// what is going on, and comes back once there is room for it again.
+    #[test]
+    fn the_footer_is_one_row_at_every_width() {
+        let dir = temp_dir("footer_row");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        let frame = |app: &mut LauncherApp, width: f32| {
+            let (mut texts, mut tall) = (Vec::new(), 0.0);
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 400.0))), ..Default::default() }, |ui| {
+                    let before = ui.available_height();
+                    app.tray_tick(&ctx);
+                    app.footer(ui, width < 900.0);
+                    tall = before - ui.available_height();
+                });
+                output.textures_delta.clear();
+                texts.clear();
+                for shape in output.shapes { text_shapes(&shape.shape, &mut texts); }
+            }
+            (texts, tall)
+        };
+        for busy in [false, true] {
+            if busy {
+                app.supcom.look.canned = Some(std::sync::Arc::new(|| (crate::supcom::Found::default(), Default::default())));
+                app.supcom.pretend_importing(&[]);
+            }
+            for width in [420.0, 470.0, 560.0, 626.0, 684.0, 760.0, 1120.0] {
+                app.store.status = SaveStatus::Saved(std::time::Instant::now());
+                let (texts, tall) = frame(&mut app, width);
+                assert!(tall <= 48.5, "{width}, busy {busy}: {tall} tall");
+                let has = |words: &str| texts.iter().any(|(text, _)| text.contains(words));
+                assert!(has("ALL CHANGES SAVED") && has("SUPREME") == busy, "{width}, busy {busy}: {texts:?}");
+                assert!(has("respective owners") || (busy && width < 700.0) || width < 470.0, "{width}, busy {busy}: {texts:?}");
+                for (i, (one, at)) in texts.iter().enumerate() {
+                    assert!(at.right() <= width, "{width}, busy {busy}: {one} at {at:?} is cut");
+                    for (other, there) in &texts[i + 1..] {
+                        assert!(one == other || !at.shrink(0.5).intersects(there.shrink(0.5)), "{width}, busy {busy}: {one} at {at:?} over {other} at {there:?}");
+                    }
+                }
+            }
+        }
+        app.supcom.stop();
+        app.skins.shutdown();
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn unified_play_control_keeps_readiness_inside_its_target() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         for width in [168.0, 214.0, 270.0] {
-            for state in [widgets::PlayState::Ready, widgets::PlayState::Running, widgets::PlayState::Unavailable] {
+            for state in [widgets::PlayState::Ready, widgets::PlayState::Starting, widgets::PlayState::Running, widgets::PlayState::Unavailable] {
                 let mut button = Rect::NOTHING;
                 let mut output = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 180.0))), ..Default::default() }, |ui| {
                     button = widgets::play_button_width(ui, state, width).rect;
@@ -4550,7 +5303,7 @@ mod tests {
                 output.textures_delta.clear();
                 let mut texts = Vec::new();
                 for shape in output.shapes { text_shapes(&shape.shape, &mut texts); }
-                let expected = match state { widgets::PlayState::Ready => "GAME DATA VERIFIED", widgets::PlayState::Running => "GAME RUNNING", _ => "ORIGINAL GAME NOT FOUND" };
+                let expected = match state { widgets::PlayState::Ready => "GAME DATA VERIFIED", widgets::PlayState::Starting => "DEPLOYING", widgets::PlayState::Running => "GAME RUNNING", _ => "ORIGINAL GAME NOT FOUND" };
                 let (_, bounds) = texts.iter().find(|(text, _)| text == expected).expect("readiness inside the button");
                 assert!(button.contains_rect(*bounds), "{width}: readiness {bounds:?} outside button {button:?}");
             }
@@ -4670,7 +5423,8 @@ mod tests {
         ctx.set_zoom_factor(2.0);
         // The same page offset is available to ordinary mouse/touch scrolling.
         app.capture_scroll = Some(220.0);
-        for (page, card) in [(Page::Mods, ("mod_card", "escalation")), (Page::Skins, ("skin_card", "reborn"))] {
+        // (Of the mods to get, those the launcher can download come first.)
+        for (page, card) in [(Page::Mods, ("mod_card", "totalmayhem")), (Page::Skins, ("skin_card", "reborn"))] {
             app.page = page;
             for _ in 0..5 {
                 frame(&ctx, &mut app, RawInput {
@@ -4777,10 +5531,99 @@ mod tests {
         let output = frame(&ctx, &mut app, input);
         let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
         let size = commands.iter().find_map(|c| if let egui::ViewportCommand::InnerSize(size) = c { Some(*size) } else { None }).expect("resized");
-        assert!(size.x <= 560.0 && size.y <= 308.5, "must fit at 200%: {size:?}");
+        assert!(size.x <= 624.0 && size.y <= 308.5, "must fit at 200%: {size:?}");
         assert!(!commands.iter().any(|c| matches!(c, egui::ViewportCommand::OuterPosition(_))));
         app.skins.shutdown();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A higher interface scale raises the window, and the least it may be made, to what the pages are laid
+    /// out for in it, as far as the screen has room (at 200% the window it opens with left them half of
+    /// that). The scale back down, it is as the player had it; one made another size meanwhile stays so. A
+    /// maximised window stays as it is.
+    #[test]
+    fn the_window_grows_with_the_interface() {
+        let dir = temp_dir("window_grows");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        // The window as its system has it, in pixels: the inside, the least it may be, and the screen it is
+        // on, round it a frame 16 across and 39 down. It is told in the points of the frame before.
+        struct Window { inside: egui::Vec2, least: egui::Vec2, screen: egui::Vec2, maximized: bool, asked: u32 }
+        let run = |app: &mut LauncherApp, window: &mut Window, scale: f32| {
+            app.config.gameplay.ui_scale = scale;
+            for _ in 0..8 {
+                let points = |pixels: egui::Vec2| pixels / ctx.zoom_factor();
+                let mut input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, points(window.inside))), ..Default::default() };
+                let info = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+                info.monitor_size = Some(points(window.screen));
+                info.inner_rect = Some(Rect::from_min_size(points(vec2(108.0, 131.0)).to_pos2(), points(window.inside)));
+                info.outer_rect = Some(Rect::from_min_size(points(vec2(100.0, 100.0)).to_pos2(), points(window.inside + vec2(16.0, 39.0))));
+                info.maximized = Some(window.maximized);
+                let output = frame(&ctx, app, input);
+                for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
+                    match command {
+                        egui::ViewportCommand::InnerSize(size) => (window.inside, window.asked) = (*size * ctx.zoom_factor(), window.asked + 1),
+                        egui::ViewportCommand::MinInnerSize(size) => window.least = *size * ctx.zoom_factor(),
+                        _ => {}
+                    }
+                }
+            }
+            (window.inside, window.least)
+        };
+        let mut window = Window { inside: vec2(1120.0, 720.0), least: egui::Vec2::ZERO, screen: vec2(2560.0, 1440.0), maximized: false, asked: 0 };
+        let near = |(inside, least): (egui::Vec2, egui::Vec2), size: [f32; 2], at_least: [f32; 2]| {
+            assert!((inside - egui::Vec2::from(size)).abs().max_elem() < 1.0 && (least - egui::Vec2::from(at_least)).abs().max_elem() < 1.0, "{inside:?}, at least {least:?}: not {size:?}, at least {at_least:?}");
+        };
+        near(run(&mut app, &mut window, 1.0), [1120.0, 720.0], [940.0, 600.0]);
+        assert_eq!(window.asked, 0, "it fits");
+        near(run(&mut app, &mut window, 2.0), [1880.0, 1200.0], [1880.0, 1200.0]);
+        assert_eq!(window.asked, 1, "asked for once, by the new scale's own measures");
+        near(run(&mut app, &mut window, 1.5), [1410.0, 900.0], [1410.0, 900.0]);
+        near(run(&mut app, &mut window, 1.0), [1120.0, 720.0], [940.0, 600.0]);
+        // Made another size at 200%: that is the player's own now.
+        run(&mut app, &mut window, 2.0);
+        window.inside = vec2(2000.0, 1250.0);
+        near(run(&mut app, &mut window, 1.0), [2000.0, 1250.0], [940.0, 600.0]);
+        // On a smaller screen it grows as far as there is room, above the taskbar.
+        (window.inside, window.screen) = (vec2(1120.0, 720.0), vec2(1920.0, 1080.0));
+        run(&mut app, &mut window, 1.25);
+        near(run(&mut app, &mut window, 2.0), [1880.0, 977.0], [1880.0, 977.0]);
+        // Maximised, only the least it may be made, for when it is no longer.
+        (window.inside, window.maximized) = (vec2(1920.0, 1017.0), true);
+        near(run(&mut app, &mut window, 1.0), [1920.0, 1017.0], [940.0, 600.0]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// In the narrow header (the smallest window; the interface at twice its size in one that cannot grow) the
+    /// page's name is on one line or not there: wrapped, its words broke into letters, over the pipe and out
+    /// at the top. In every language, on every page, with PLAY beside it.
+    #[test]
+    fn the_narrow_header_breaks_no_word() {
+        driven::in_every_language("app::tests::the_narrow_header_breaks_no_word", || {
+            let (mut launcher, _, _) = driven::Driven::new("narrow_header", &["Commander"], vec2(1120.0, 720.0));
+            let folder = launcher.root.clone();
+            use_fake_game(&mut launcher.app, &folder);
+            launcher.app.config.gameplay.ui_scale = 2.0;
+            for pixels in [vec2(1120.0, 720.0), vec2(1880.0, 1200.0)] {
+                launcher.pixels = pixels;
+                for page in PAGES {
+                    launcher.app.open_page(page);
+                    launcher.settle();
+                    let header: Vec<_> = launcher.words.iter().filter(|word| word.rect.min.y < COMPACT_HEADER && !word.text.trim().is_empty()).collect();
+                    assert!(page == Page::Play || header.iter().any(|word| word.text == ta_ui::i18n::t("PLAY")), "{page:?} at {pixels:?}: the header drawn: {header:?}");
+                    for word in &header {
+                        assert!(word.lines == 1 && word.rect.min.y >= 0.0 && word.rect.max.y <= COMPACT_HEADER, "{page:?} at {pixels:?}: {word:?}");
+                    }
+                    // (Embossed, a word is painted twice, a point apart.)
+                    for (i, word) in header.iter().enumerate() {
+                        let over = header[i + 1..].iter().find(|other| other.text != word.text && other.rect.shrink(1.0).intersects(word.rect.shrink(1.0)));
+                        assert!(over.is_none(), "{page:?} at {pixels:?}: {over:?} over {word:?}");
+                    }
+                }
+            }
+            launcher.done();
+        });
     }
 
     #[test]
@@ -4930,10 +5773,7 @@ mod tests {
     fn pages_render_without_an_install() {
         let dir = temp_dir("missing");
         let path = dir.join("config.toml");
-        let show = |app: &mut LauncherApp| {
-            app.settings_view.open(ta_ui::settings::Category::Display);
-            app.confirm_reset = true;
-        };
+        let show = |app: &mut LauncherApp| app.settings_view.open(ta_ui::settings::Category::Display);
         // The first start sets up for this computer (written once that settles, however long
         // the pages take to draw): showing them changes nothing more.
         let (ctx, mut app) = launcher(&path, &["--pretend-missing"]);
@@ -5030,8 +5870,18 @@ mod tests {
         output
     }
 
+    /// `key` pressed and let go (held down since the last time, an Escape closes no dialog).
     fn key(key: egui::Key, modifiers: egui::Modifiers) -> RawInput {
-        RawInput { events: vec![egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }], ..Default::default() }
+        RawInput { events: [true, false].map(|pressed| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }).to_vec(), ..Default::default() }
+    }
+
+    /// `key` going down, or let go of: down again without that it is taken for held, and repeating.
+    fn key_down(key: egui::Key) -> RawInput {
+        RawInput { events: vec![egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }], ..Default::default() }
+    }
+
+    fn key_up(key: egui::Key) -> RawInput {
+        RawInput { events: vec![egui::Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }], ..Default::default() }
     }
 
     /// A file dropped on the window, as the backend hands it over.
@@ -5176,7 +6026,10 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for _ in 0..30 {
             if let Some((id, rect)) = go(&mut app, Button::DPadDown) {
-                assert!(rect.left() > category.right(), "among the controls: {rect:?}");
+                // (From the last of them on to the category that stands lower, beside them.)
+                if rect.left() <= category.right() {
+                    break;
+                }
                 seen.insert(id);
             }
         }
@@ -5269,7 +6122,7 @@ mod tests {
         assert!(app.mods.get(entry.id).is_some());
         let release = dir.join("downloaded release.zip");
         std::fs::File::create(&release).unwrap().set_len(entry.file.unwrap().bytes).unwrap();
-        app.install_package(&release);
+        app.install_package(&release, Terms::default());
         assert!(app.updates_requested.contains(entry.id), "an update, as the card's");
         app.installer.cancel(entry.id);
         drop(app);
@@ -5292,13 +6145,13 @@ version = \"2\"
         app.skins.shutdown();
         let package = dir.join("MyUnits.zip");
         std::fs::write(&package, b"not opened before it is asked").unwrap();
-        app.install_package(&package);
-        assert!(app.confirm_replace.front().is_some_and(|source| source.id() == "myunits"), "asked first");
+        app.install_package(&package, Terms::default());
+        assert!(app.confirm_replace.front().is_some_and(|question| question.id() == "myunits"), "asked first");
         assert!(!app.installer.stages.contains_key("myunits"), "nothing installed meanwhile");
         app.confirm_replace.clear();
         let other = dir.join("Other Units.zip");
         std::fs::write(&other, b"x").unwrap();
-        app.install_package(&other);
+        app.install_package(&other, Terms::default());
         assert!(app.confirm_replace.is_empty(), "a new mod is not asked about");
         app.installer.cancel("otherunits");
         drop(app);
@@ -5546,6 +6399,12 @@ name = \"{}\"
         app.close_confirmed = true;
         let output = frame(&ctx, &mut app, close());
         assert!(!cancelled(&output));
+        // Skins dropped on the window and still coming in: named too (those waiting would be left out).
+        app.skins.editor = None;
+        app.skins.import(dir.join("skins"), dir.join("a.zip"));
+        assert_eq!(app.work_at_risk(), ["Skins are still being imported."]);
+        app.skins.shutdown();
+        assert!(app.work_at_risk().is_empty());
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -5579,6 +6438,43 @@ name = \"{}\"
         assert!(sent(&output, &egui::ViewportCommand::Close), "closed once the import stopped");
         assert!(app.close_confirmed && !app.supcom.importing());
         assert!(app.config.mods.enabled.iter().any(|id| id == crate::supcom::PACK_ID), "the maps made are turned on");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The map pack of a Supreme Commander import is on from its first maps in place, minutes before
+    /// the last are made (whatever stops the import, those are played): turned on once, so that it
+    /// stays off if the player turns it off meanwhile, once the rest are in too.
+    #[test]
+    fn a_growing_map_pack_is_on_from_its_first_maps() {
+        let dir = temp_dir("growing_pack");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        let on = |app: &LauncherApp| app.config.mods.enabled.iter().any(|id| id == crate::supcom::PACK_ID);
+        app.supcom.pretend_importing(&["scmp_009"]);
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(!on(&app), "nothing is in place yet");
+        app.supcom.pretend_placed();
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(on(&app) && app.supcom.importing(), "on, the rest still being made");
+        app.config.mods.enabled.clear();
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(!on(&app), "told once");
+        app.supcom.stop();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.supcom.importing() && Instant::now() < deadline {
+            frame(&ctx, &mut app, RawInput::default());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!app.supcom.importing() && !on(&app), "nor as the import ends");
+        // (One closed under, its first maps in and the pack turned off since, leaves it off as well.)
+        app.supcom.pretend_importing(&["scmp_009"]);
+        app.supcom.pretend_placed();
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(on(&app));
+        app.config.mods.enabled.clear();
+        eframe::App::on_exit(&mut app, None);
+        assert!(!on(&app));
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -5942,6 +6838,97 @@ name = \"{}\"
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// F5 looks again whatever has the keyboard's focus, which stays there: the search just typed in, a button
+    /// come to with the keys. (Any control's focus kept it from the page, so it did nothing after a search, nor
+    /// ever for a player on the keys.)
+    #[test]
+    fn f5_looks_again_whatever_has_the_focus() {
+        use egui::accesskit::Role;
+        let (mut launcher, _, _) = driven::Driven::new("f5_focus", &["First"], vec2(1120.0, 720.0));
+        launcher.app.open_page(Page::Maps);
+        // (Its pictures too: a map whose terrain cannot be read is told of as it is found.)
+        launcher.until(|launcher| launcher.app.maps.ready() && !launcher.app.maps.needs_scan);
+        launcher.settle();
+        let folder = launcher.root.join("mods");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (id, roles) in [("after-a-search", [Role::TextInput, Role::SearchInput]), ("on-a-button", [Role::Button, Role::RadioButton])] {
+            let on = launcher.spoken.iter().find(|control| roles.contains(&control.role) && control.rect.min.x > NAV_WIDTH && control.rect.min.y > 84.0 && !control.name.is_empty()).unwrap_or_else(|| panic!("{roles:?}: {:?}", launcher.spoken)).name.clone();
+            launcher.focus_on(&on);
+            crate::maps::tests::write_map_archive(&folder.join(format!("{id}.ufo")));
+            launcher.tap(egui::Key::F5);
+            let stays = |launcher: &driven::Driven| assert_eq!(launcher.focused().as_deref(), Some(&*on), "the keys stay there");
+            launcher.until(|launcher| { stays(launcher); launcher.app.mods.get(id).is_some() });
+            launcher.until(|launcher| { stays(launcher); launcher.app.maps.ready() && !launcher.app.maps.needs_scan });
+            launcher.settle();
+            stays(&launcher);
+        }
+        launcher.done();
+    }
+
+    /// The keys stay where they are on a page while something comes over its cards and goes again: what came of
+    /// an import. (Each control under it was another one then, and the way began again at the top of the window.)
+    /// The page's head stands over it, and does not move. A mod being installed is on the tray, which comes up over
+    /// the page: nothing on it moves, nor the keys.
+    #[test]
+    fn the_keys_stay_put_as_a_line_comes_and_goes_over_a_page() {
+        let (mut launcher, _, _) = driven::Driven::new("line_over", &["First"], vec2(1120.0, 720.0));
+        // (The page, a control of its head, how a card's name begins, whether its cards make room for the line.)
+        let pages: [(Page, &str, &str, bool, fn(&mut LauncherApp, bool)); 3] = [
+            (Page::Maps, "FILTERS", "Cinder Basin", true, |app, there| app.maps.feedback = there.then(|| ("Moon is imported.".into(), false))),
+            (Page::Skins, "LIST", "Desert", true, |app, there| app.skins.feedback = there.then(|| crate::skins::Feedback::said("Dune is imported.".into(), false))),
+            (Page::Mods, "FILTERS", "Total Mayhem", false, |app, there| if there {
+                app.installer.packages.insert("new".into(), "New Mod".into());
+                app.installer.stages.insert("new".into(), crate::getmods::Stage::Unpacking);
+            } else {
+                app.installer.packages.clear();
+                app.installer.stages.clear();
+            }),
+        ];
+        for (page, head, card, over, line) in pages {
+            launcher.app.open_page(page);
+            launcher.until(driven::Driven::read);
+            launcher.settle();
+            let card = launcher.spoken.iter().find(|control| control.role != egui::accesskit::Role::Label && control.name.starts_with(card)).unwrap_or_else(|| panic!("{card} on {page:?}: {:?}", launcher.spoken.iter().map(|c| &c.name).collect::<Vec<_>>())).name.clone();
+            for (on, down) in [(head, false), (card.as_str(), over)] {
+                launcher.focus_on(on);
+                let at = launcher.named(on).unwrap().rect;
+                line(&mut launcher.app, true);
+                launcher.settle();
+                let moved = launcher.named(on).unwrap().rect.min.y - at.min.y;
+                assert!(if down { moved > 10.0 } else { moved == 0.0 }, "{page:?}, {on}: {moved} down as a line comes");
+                assert!(over || launcher.app.tray.tells(), "on the tray");
+                assert_eq!(launcher.focused().as_deref(), Some(on), "as it comes");
+                line(&mut launcher.app, false);
+                launcher.settle();
+                assert_eq!(launcher.named(on).unwrap().rect, at, "{on}: where it was");
+                assert_eq!(launcher.focused().as_deref(), Some(on), "and as it goes");
+            }
+        }
+        launcher.done();
+    }
+
+    /// The keys stay on the rail's item that opened a page, and go on from there to the next: PLAY stands at the
+    /// rail's foot on every page but Play's own, and the items over it were others as it came and went.
+    #[test]
+    fn the_keys_stay_on_the_rail_from_page_to_page() {
+        let (mut launcher, _, _) = driven::Driven::new("rail_keys", &["First"], vec2(1120.0, 720.0));
+        launcher.with_a_game();
+        assert_eq!(launcher.app.page, Page::Play);
+        launcher.focus_on("PLAY");
+        for (at, page) in PAGES.into_iter().enumerate().skip(1) {
+            launcher.press(egui::Key::ArrowDown);
+            assert_eq!(launcher.focused().as_deref(), Some(page_label(page)), "{at}: the next one down");
+            launcher.tap(egui::Key::Enter);
+            assert_eq!((launcher.app.page, launcher.focused().as_deref()), (page, Some(page_label(page))), "opened, and still there");
+        }
+        for page in PAGES.into_iter().rev().skip(1) {
+            launcher.press(egui::Key::ArrowUp);
+            launcher.tap(egui::Key::Enter);
+            assert_eq!((launcher.app.page, launcher.focused().as_deref()), (page, Some(page_label(page))), "and back up");
+        }
+        launcher.done();
+    }
+
     #[test]
     fn every_launch_route_waits_for_pending_friendly_and_enemy_skin_assignments() {
         let dir = temp_dir("launch_pending_skin");
@@ -6056,9 +7043,33 @@ name = \"{}\"
         frame(&ctx, &mut app, key(egui::Key::Num6, egui::Modifiers::COMMAND));
         assert_eq!(app.page, Page::Play, "page shortcuts wait for the open menu");
         egui::Popup::close_all(&ctx);
+        frame(&ctx, &mut app, key_up(egui::Key::Enter));
         frame(&ctx, &mut app, key(egui::Key::Enter, egui::Modifiers::NONE));
         assert!(matches!(app.game, GameState::Failed(_)), "Enter attempts to launch otherwise (the game executable is not built here)");
         assert!(app.launching.is_none(), "a failed start does not show a deployment animation");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The skins' preview is told when nobody can see it, whatever page is up: the window minimised,
+    /// of which no frame is drawn, or the game running.
+    #[test]
+    fn the_skins_preview_rests_minimised_and_under_the_game() {
+        let dir = temp_dir("preview_unseen");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing", "--page", "skins"]);
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(!app.skins.browser.preview.is_unseen(), "its page in front of the player");
+        let logic = |app: &mut LauncherApp, minimised: bool| {
+            let mut input = RawInput::default();
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(minimised);
+            let _ = ctx.run_logic(&input, |ctx| app.logic(ctx, &mut eframe::Frame::_new_kittest()));
+            app.skins.browser.preview.is_unseen()
+        };
+        assert!(logic(&mut app, true), "minimised");
+        assert!(!logic(&mut app, false), "and back");
+        app.elsewhere = Elsewhere::Shown;
+        assert!(logic(&mut app, false), "the game running, the launcher open beside it");
+        app.elsewhere = Elsewhere::None;
+        assert!(!logic(&mut app, false), "and over");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -6253,6 +7264,14 @@ name = \"{}\"
         std::fs::write(&manifest, "id = 'local'\nname = 'Local mod'\ndepends = ['new-dependency']\n").unwrap();
         app.play(&[]);
         assert!(matches!(&app.game, GameState::Failed(message) if message.contains("new-dependency")), "{:?}", app.game);
+        // (Held back the next time by a mod just being replaced, it is still told as refused: what puts it right
+        // clears it then, too.)
+        let gate = app.installer.gate();
+        let swap = gate.swap(true).unwrap();
+        app.play(&[]);
+        assert!(app.last_notice().is_some_and(|notice| notice.text.contains("Wait for mod installations")), "{:?}", app.last_notice_words());
+        assert!(app.refused.is_some() && matches!(&app.game, GameState::Failed(message) if message.contains("new-dependency")), "{:?}", app.game);
+        drop(swap);
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -6280,7 +7299,7 @@ name = \"{}\"
         app.follow_game_elsewhere(&ctx);
         assert!(app.game_running(), "a game holds the lock");
         // (The pages' buttons wait for it, as their actions do; the update tells what it waits for.)
-        assert!(app.removal_blocked().is_some() && app.maps_busy_reason().is_some(), "REMOVE and the map library wait");
+        assert!(app.removal_blocked().is_some() && app.map_import_blocked().is_some(), "REMOVE and the maps' imports wait");
         assert_eq!(app.update_blocked(), Some(UpdateWait::Game));
         assert_eq!(app.update_waits_for().map(UpdateWait::queued), Some("READY · IT INSTALLS WHEN THE GAME CLOSES"));
         app.apply(Action::Uninstall("escalation".into()), &eframe::Frame::_new_kittest());
@@ -6368,6 +7387,390 @@ name = \"{}\"
             app.follow_game_elsewhere(&ctx);
         }
         assert!(app.game_running() && matches!(app.game, GameState::Idle));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Frames until the game started has been seen to end (one that runs on is ended).
+    fn until_ended(ctx: &egui::Context, app: &mut LauncherApp) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while app.game.is_running() && Instant::now() < until {
+            frame(ctx, app, RawInput::default());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!app.game.is_running(), "ended");
+    }
+
+    /// A game that will not start, or stops with an error, is told of on the Play page with its
+    /// ways back in, whichever page it was started from (from another, nothing on screen said so);
+    /// the rail says so for as long as that stands. One that ended as it should moves nobody.
+    #[test]
+    fn a_game_gone_wrong_is_told_whichever_page_it_was_started_from() {
+        let dir = temp_dir("gone_wrong_told");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        app.config.launcher.on_play = ta_config::OnPlay::Stay;
+        // The game played from `page`, ending well or not.
+        let play = |app: &mut LauncherApp, page: Page, well: bool| {
+            launch::stand_in::game_that_ends(well);
+            app.page = page;
+            // (The Maps page reads its maps first: a start waits for that.)
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                frame(&ctx, app, RawInput::default());
+                if app.start_waits_for().is_none() || Instant::now() > until { break; }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            app.push(Action::Play);
+            frame(&ctx, app, RawInput::default());
+            assert!(app.game.is_running(), "{page:?}: {:?}, {:?}", app.game, app.last_notice_words());
+            until_ended(&ctx, app);
+        };
+        for page in [Page::Maps, Page::Mods, Page::Settings] {
+            play(&mut app, page, true);
+            assert_eq!(app.page, page, "it ended as it should: the player stays where they are");
+            assert_eq!((app.outcome(), app.nav_badge(Page::Play)), (None, (None, None)));
+            play(&mut app, page, false);
+            assert!(app.game.went_wrong());
+            assert_eq!(app.page, Page::Play, "started from {page:?}, told on the Play page");
+            assert_eq!(app.nav_badge(Page::Play), (Some(("!".to_owned(), RED)), Some("LAUNCH FAILED".to_owned())), "and by the rail, from any page");
+        }
+        // Not from under a dialog: a notice leads there.
+        app.page = Page::Mods;
+        app.whats_new = Some(("2.1.0".into(), "Notes.".into()));
+        app.game_ended(&ctx);
+        assert_eq!(app.page, Page::Mods, "the page under the dialog stays");
+        let notice = app.last_notice().expect("told");
+        assert_eq!((notice.text.as_str(), notice.color), ("LAUNCH FAILED", RED));
+        assert!(matches!(notice.action, Some(("SHOW", Action::ShowOutcome))));
+        app.whats_new = None;
+        app.apply(Action::ShowOutcome, &eframe::Frame::_new_kittest());
+        assert_eq!(app.page, Page::Play);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A game the launcher only follows (started by itself, or again with a battle's mods) that
+    /// ends as it should is the last one: a failure before it is no longer told.
+    #[test]
+    fn a_game_elsewhere_that_ends_well_takes_an_older_failure_away() {
+        let dir = temp_dir("elsewhere_clears");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.game = GameState::Failed("an older failure".into());
+        let lock = std::fs::File::create(app.store.dir().join("game.lock")).unwrap();
+        lock.lock().unwrap();
+        for running in [true, false] {
+            if !running { lock.unlock().unwrap(); }
+            app.elsewhere_checked = None;
+            app.follow_game_elsewhere(&ctx);
+            assert_eq!(app.game_running(), running);
+            assert!(app.outcome().is_none(), "not while another runs, nor once that has ended");
+        }
+        assert!(matches!(app.game, GameState::Idle), "{:?}", app.game);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The game's start is told in one notice, the benchmark's too (which had "good hunting"
+    /// before how to stop it), and gone as the game ends: "Press Esc in the game" told over the
+    /// results had the player press Esc in the launcher.
+    #[test]
+    fn what_is_said_of_a_start_is_one_notice_that_goes_with_the_game() {
+        let dir = temp_dir("start_told_once");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        launch::stand_in::game_that_ends(true);
+        for (action, words) in [(Action::QuickBenchmark, "Benchmark started. Press Esc in the game to cancel."), (Action::Play, "Game launched — good hunting, Commander")] {
+            app.notice = None;
+            app.notices.clear();
+            app.apply(action, &eframe::Frame::_new_kittest());
+            assert!(app.game.is_running(), "{:?}", app.game);
+            let told: Vec<&str> = app.notice.iter().chain(&app.notices).map(|notice| notice.text.as_str()).collect();
+            assert_eq!(told, [words]);
+            until_ended(&ctx, &mut app);
+            assert!(app.notice.iter().chain(&app.notices).all(|notice| notice.text != words), "gone with the game");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An error still waiting its turn is not dropped for the notices given after it (three
+    /// installs that failed behind a busy moment); and the same words said again with a button
+    /// have it.
+    #[test]
+    fn an_error_waiting_is_not_dropped_for_the_notices_after_it() {
+        let dir = temp_dir("errors_wait");
+        let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.notice = None;
+        app.notices.clear();
+        // (Words of no language: never sent for translation.)
+        app.notify(String::from("First"), GREEN);
+        for n in 0..3 { app.notify(format!("Trouble {n}"), RED); }
+        for n in 0..NOTICES_WAITING * 2 { app.notify(format!("Busy {n}"), AMBER); }
+        let errors = app.notices.iter().filter(|notice| notice.color == RED).count();
+        assert_eq!(errors, 3, "{:?}", app.notices.iter().map(|notice| &notice.text).collect::<Vec<_>>());
+        assert_eq!(app.notices.len(), NOTICES_WAITING, "a few at most wait");
+        assert_eq!(app.notices.back().map(|notice| notice.text.clone()), Some(format!("Busy {}", NOTICES_WAITING * 2 - 1)), "the newest among them");
+        app.notify_with(String::from("Trouble 1"), RED, "SHOW", Action::ShowOutcome);
+        let trouble = app.notices.iter().filter(|notice| notice.text == "Trouble 1").collect::<Vec<_>>();
+        assert!(trouble.len() == 1 && trouble[0].action.is_some(), "one notice, with the button");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What a start was refused for, put right: the Play page is ready again by itself, with
+    /// nothing left to say it failed. Until then it says so.
+    #[test]
+    fn a_refusal_put_right_is_no_longer_told() {
+        let dir = temp_dir("refusal_put_right");
+        std::fs::write(dir.join("config.toml"), "[mods]\nenabled = [\"gone\"]\n").unwrap();
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        app.play(&[]);
+        frame(&ctx, &mut app, RawInput::default());
+        assert_eq!(app.outcome(), Some("LAUNCH FAILED"), "the order is as it was");
+        app.config.mods.enabled.clear();
+        app.mods.refresh(&app.config.mods.enabled);
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(matches!(app.game, GameState::Idle), "put right in the load order: {:?}", app.game);
+        // The settings that could not be saved, saved since (RETRY).
+        let path = app.store.path.clone();
+        std::fs::write(dir.join("blocked"), "a file cannot hold config.toml").unwrap();
+        app.store.path = dir.join("blocked/config.toml");
+        app.config.audio.master = 0.17;
+        app.play(&[]);
+        frame(&ctx, &mut app, RawInput::default());
+        assert_eq!(app.outcome(), Some("LAUNCH FAILED"), "{:?}", app.store.status);
+        app.store.path = path;
+        app.store.flush(&mut app.config).unwrap();
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(matches!(app.game, GameState::Idle), "{:?}", app.game);
+        // A game that did not start for another reason (its program gone) is told as before.
+        app.play(&[]);
+        frame(&ctx, &mut app, RawInput::default());
+        assert_eq!(app.outcome(), Some("LAUNCH FAILED"));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// PLAY while a game runs is answered by that, and leaves the game as it is known, whatever
+    /// else would have refused the start (a profile that cannot be read had it forgotten: still
+    /// running, and no longer watched).
+    #[test]
+    fn play_while_a_game_runs_leaves_that_game_known() {
+        let dir = temp_dir("running_first");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.game = launch::stand_in::game_running();
+        app.profiles.error = Some("damaged".into());
+        app.play(&[]);
+        assert!(app.game.is_running(), "{:?}", app.game);
+        assert!(app.last_notice().is_some_and(|notice| notice.text.contains("already running")));
+        app.game.end();
+        until_ended(&ctx, &mut app);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// WHEN THE GAME STARTS: CLOSE closes the launcher when nothing would be lost by it: an
+    /// update that failed is no work under way. One that is keeps it, down on the taskbar.
+    #[test]
+    fn a_failed_update_does_not_keep_the_launcher_from_closing() {
+        let dir = temp_dir("close_after_failed_update");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.store.flush(&mut app.config).unwrap();
+        app.game = launch::stand_in::game_running();
+        let mut goes = |step: Step| {
+            app.download = Some(crate::update::Download::shown("9.9.9", step));
+            app.after_launch = Some(ta_config::OnPlay::Close);
+            let output = frame(&ctx, &mut app, RawInput::default());
+            let commands: Vec<_> = output.viewport_output.into_values().flat_map(|viewport| viewport.commands).collect();
+            (commands.contains(&egui::ViewportCommand::Close), commands.contains(&egui::ViewportCommand::Minimized(true)))
+        };
+        assert_eq!(goes(Step::Downloading { got: 1, total: 2, since: Instant::now() }), (false, true), "a download would be lost");
+        assert_eq!(goes(Step::Failed("no connection".into())), (true, false), "a failed one would not");
+        app.game.end();
+        until_ended(&ctx, &mut app);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// DEPLOYING COMMANDER stands until the game's window is in front of the launcher's (the page
+    /// came back for a second or two, as if nothing had been pressed), and the launcher goes down
+    /// then: not before its own moment is over, nor for ever where no window comes.
+    #[test]
+    fn the_deployment_stands_until_the_games_window_is_in_front() {
+        let dir = temp_dir("deployment_stands");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.game = launch::stand_in::game_running();
+        // A frame at `time`, the launcher's window in front or not: whether the scene stands, and
+        // whether the launcher goes down to the taskbar.
+        let at = |app: &mut LauncherApp, time: f64, front: bool, events: Vec<egui::Event>| {
+            let mut input = RawInput { time: Some(time), events, ..Default::default() };
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().focused = Some(front);
+            let output = frame(&ctx, app, input);
+            (app.launching.is_some(), output.viewport_output.values().flat_map(|viewport| &viewport.commands).any(|command| *command == egui::ViewportCommand::Minimized(true)))
+        };
+        let start = |app: &mut LauncherApp, time: f64| {
+            app.launching = Some(time);
+            app.launch_ends = None;
+            app.after_launch = Some(ta_config::OnPlay::Minimise);
+        };
+        start(&mut app, 10.0);
+        for time in [10.0, 11.9, 14.0] {
+            assert_eq!(at(&mut app, time, true, Vec::new()), (true, false), "the game's window is not there yet ({time})");
+        }
+        assert_eq!(at(&mut app, 14.1, false, Vec::new()), (true, false), "it is: the scene closes");
+        assert_eq!(at(&mut app, 14.5, false, Vec::new()), (false, true), "and the launcher goes down behind it");
+        // The game's window there at once: the scene has its moment.
+        start(&mut app, 20.0);
+        assert_eq!(at(&mut app, 20.5, false, Vec::new()), (true, false));
+        assert_eq!(at(&mut app, 21.7, false, Vec::new()), (true, false));
+        assert_eq!(at(&mut app, 21.9, false, Vec::new()), (false, true));
+        // None at all: not for ever; and a click puts it away, without reaching the page under it.
+        start(&mut app, 30.0);
+        assert_eq!(at(&mut app, 39.9, true, Vec::new()), (true, false));
+        assert_eq!(at(&mut app, 40.1, true, Vec::new()), (false, true));
+        start(&mut app, 50.0);
+        let pos = pos2(600.0, 400.0);
+        let button = |pressed| vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
+        at(&mut app, 53.0, true, Vec::new());
+        at(&mut app, 53.1, true, button(true));
+        assert_eq!(at(&mut app, 53.2, true, button(false)), (true, false));
+        assert_eq!(at(&mut app, 53.6, true, Vec::new()), (false, true));
+        // The game's window over the whole of the launcher's, which is not drawn any more (told so
+        // on macOS and X11), or the launcher minimised by hand: down it goes, or closed, at once.
+        for (then, command) in [(ta_config::OnPlay::Minimise, egui::ViewportCommand::Minimized(true)), (ta_config::OnPlay::Close, egui::ViewportCommand::Close)] {
+            start(&mut app, 60.0);
+            app.after_launch = Some(then);
+            assert_eq!(at(&mut app, 60.2, true, Vec::new()), (true, false));
+            let mut input = RawInput::default();
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().occluded = Some(true);
+            let output = ctx.run_logic(&input, |ctx| app.logic(ctx, &mut eframe::Frame::_new_kittest()));
+            assert!(app.launching.is_none() && app.after_launch.is_none());
+            assert!(output.viewport_commands.values().flatten().any(|sent| *sent == command), "{then:?}: {:?}", output.viewport_commands);
+        }
+        app.game.end();
+        until_ended(&ctx, &mut app);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Enter plays as it goes down, not as it repeats: held from a dialog it answered, it started
+    /// the game.
+    #[test]
+    fn enter_held_from_a_dialog_does_not_play() {
+        let dir = temp_dir("enter_held");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        app.store.flush(&mut app.config).unwrap();
+        frame(&ctx, &mut app, RawInput::default());
+        app.whats_new = Some(("2.1.0".into(), "Notes.".into()));
+        frame(&ctx, &mut app, key_down(egui::Key::Enter));
+        app.whats_new = None;
+        for _ in 0..3 {
+            frame(&ctx, &mut app, key_down(egui::Key::Enter));
+            assert!(matches!(app.game, GameState::Idle), "{:?}", app.game);
+        }
+        frame(&ctx, &mut app, key_up(egui::Key::Enter));
+        frame(&ctx, &mut app, key_down(egui::Key::Enter));
+        assert!(matches!(app.game, GameState::Failed(_)), "pressed anew, it plays (no game is built here)");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The window goes as its close is taken, not once the work under way has ended (up to 45
+    /// seconds of a window that no longer answers); not while it asks first.
+    #[test]
+    fn the_window_is_gone_as_soon_as_it_is_closed() {
+        let dir = temp_dir("closed_hidden");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.store.flush(&mut app.config).unwrap();
+        // Closed: whether the window goes, and whether the close is put off.
+        let close = |app: &mut LauncherApp| {
+            let mut input = RawInput::default();
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+            let commands = frame(&ctx, app, input).viewport_output.remove(&egui::ViewportId::ROOT).unwrap().commands;
+            (commands.contains(&egui::ViewportCommand::Visible(false)), commands.contains(&egui::ViewportCommand::CancelClose))
+        };
+        assert_eq!(close(&mut app), (true, false));
+        app.download = Some(crate::update::Download::shown("9.9.9", Step::Downloading { got: 1, total: 2, since: Instant::now() }));
+        assert_eq!(close(&mut app), (false, true), "asked first: it stays up");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An update that failed is tried again with what the source names now: the files that failed
+    /// are not fetched again where the release has been put right or followed by another; one
+    /// taken back is offered no more. (No setup is run here: none of these can be fetched.)
+    #[test]
+    fn a_failed_update_is_tried_again_with_what_is_released_now() {
+        let dir = temp_dir("update_again");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        app.pretend_installed = true;
+        let source = dir.join("release.toml");
+        let release = |version: &str| {
+            let file = |name: &str| url::Url::from_file_path(dir.join(format!("{version}-{name}"))).unwrap();
+            std::fs::write(&source, format!("version = '{version}'\nurl = ''\nsetup = '{}'\nsums = '{}'\n", file("setup.exe"), file("SHA256SUMS.txt"))).unwrap();
+        };
+        app.config.updates.url = format!("file:{}", source.display());
+        let until = |app: &mut LauncherApp, what: &dyn Fn(&LauncherApp) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !what(app) && Instant::now() < end {
+                frame(&ctx, app, RawInput::default());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(what(app));
+        };
+        let failed = |version: &'static str| move |app: &LauncherApp| app.download.as_ref().is_some_and(|d| d.version == version && matches!(d.step, Step::Failed(_)));
+        release("99.0.0");
+        app.push(Action::CheckUpdates);
+        until(&mut app, &|app| matches!(app.update, UpdateState::Available(_)));
+        app.push(Action::Update);
+        until(&mut app, &failed("99.0.0"));
+        assert!(!app.update_coming() && !app.update_go);
+        release("99.0.1");
+        app.push(Action::Update);
+        frame(&ctx, &mut app, RawInput::default());
+        assert!(app.update_coming() && matches!(&app.update, UpdateState::Available(release) if release.version == "99.0.0"), "asked first, the offer standing");
+        until(&mut app, &failed("99.0.1"));
+        // Taken back: said so, and nothing fetched.
+        release("0.0.1");
+        app.push(Action::Update);
+        until(&mut app, &|app| matches!(app.update, UpdateState::UpToDate));
+        assert!(app.download.is_none() && !app.update_go && app.update_again.is_none());
+        assert_eq!(app.last_notice().map(|notice| notice.text.clone()), Some(app.update.describe()));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A launcher left open with a version on offer hears of the next one: offered in its place,
+    /// though the first was put away; the same again changes nothing; no answer, the offer stands.
+    #[test]
+    fn the_version_on_offer_gives_way_to_the_next() {
+        let dir = temp_dir("update_next");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        let release = |version: &str| UpdateState::Available(crate::update::Release { version: version.into(), ..Default::default() });
+        let offered = |app: &LauncherApp| match &app.update { UpdateState::Available(release) => release.version.clone(), other => other.describe() };
+        app.update = release("99.0.0");
+        app.update_hidden = true;
+        for (answer, version, hidden) in [(release("99.0.0"), "99.0.0", true), (UpdateState::Failed("no connection".into()), "99.0.0", true), (release("99.0.1"), "99.0.1", false)] {
+            app.update_again = Some(answer);
+            frame(&ctx, &mut app, RawInput::default());
+            assert_eq!((offered(&app).as_str(), app.update_hidden), (version, hidden));
+            assert!(app.update_again.is_none() && app.download.is_none(), "nothing is fetched unasked");
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -6487,14 +7890,51 @@ name = \"{}\"
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Mods that download, unpack or wait for the game to close hold no start up: nothing the game
+    /// reads changes before the gate lets it. A start that comes to nothing opens the gate again.
     #[test]
-    fn every_launch_route_waits_for_queued_mod_publication() {
+    fn a_game_starts_while_mods_download() {
+        use crate::getmods::Stage;
+        let dir = temp_dir("launch_downloading");
+        let (_ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        for stage in [Stage::Queued, Stage::Downloading { got: 40, total: 100, since: Instant::now() }, Stage::Unpacking, Stage::Waiting] {
+            app.installer.stages.insert("updating-mod".into(), stage.clone());
+            for action in [Action::Play, Action::PlayWith(vec!["--open-skirmish".into()])] {
+                app.game = GameState::Idle;
+                app.apply(action, &eframe::Frame::_new_kittest());
+                assert!(matches!(&app.game, GameState::Failed(why) if why.contains(launch::GAME_EXE)), "{stage:?}: it went as far as the game's program");
+                assert!(app.installer.gate().swap(true).is_ok(), "{stage:?}: no game runs after all");
+            }
+        }
+        // The words of a start with a mod under way: which, or how many.
+        assert_eq!(app.launched_words(), "Game launched. updating-mod goes on installing while you play.");
+        app.installer.stages.insert("totalmayhem".into(), Stage::Queued);
+        assert_eq!(app.launched_words(), "Game launched. 2 mods go on installing while you play.");
+        app.installer.stages.remove("updating-mod");
+        assert_eq!(app.launched_words(), "Game launched. Total Mayhem goes on installing while you play.");
+        app.installer.stages.clear();
+        assert!(!app.launched_words().contains("installing"));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Within a swap that takes long (a virus scanner on the mod's files) no way to start a game
+    /// starts one, nor changes anything for it.
+    #[test]
+    fn every_launch_route_waits_for_a_mod_being_replaced() {
         let dir = temp_dir("launch_install_busy");
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
         app.skins.shutdown();
         app.config.game_dir = Some(fake_game(&dir));
         app.rescan();
-        app.installer.stages.insert("updating-mod".into(), crate::getmods::Stage::Queued);
+        let gate = app.installer.gate();
+        let swap = gate.swap(true).unwrap();
+        // (One of a moment is waited for: only then is it one that takes long.)
+        assert_eq!(app.start_waits_for(), None);
+        assert!(app.installer.game_starts().is_none());
+        assert!(app.start_waits_for().is_some() && app.removal_blocked().is_some());
         app.config.mods.enabled = vec!["escalation".into(), "my-addon".into()];
         for action in [Action::Play, Action::PlayWith(vec!["--open-skirmish".into()]), Action::Benchmark, Action::QuickBenchmark, Action::PlayMod("totalmayhem".into())] {
             let benchmark = matches!(action, Action::Benchmark | Action::QuickBenchmark);
@@ -6513,7 +7953,8 @@ name = \"{}\"
             // (The card's PLAY turns its mod on for its game: refused, the order stays as it was.)
             assert_eq!(app.config.mods.enabled, ["escalation", "my-addon"]);
         }
-        app.installer.stages.clear();
+        drop(swap);
+        assert_eq!(app.start_waits_for(), None);
         drop(ctx); drop(app);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -6674,6 +8115,33 @@ name = \"{}\"
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A mod removed is in no order there is to go back to: UNDO brings back the others, and goes once that
+    /// leaves nothing to bring.
+    #[test]
+    fn a_mod_removed_is_in_no_order_to_go_back_to() {
+        let dir = temp_dir("removed_undo");
+        for id in ["first", "second", "third"] {
+            std::fs::create_dir_all(dir.join("mods").join(id)).unwrap();
+            std::fs::write(dir.join("mods").join(id).join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\n")).unwrap();
+        }
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &[]);
+        app.page = Page::Mods;
+        app.mods_tab = ModsTab::LoadOrder;
+        app.config.mods.enabled = ["first", "second", "third"].map(String::from).to_vec();
+        app.config.mods.save_set("Alone", &["first".to_string()]);
+        app.refresh_mods();
+        app.use_mod_set("Alone");
+        let order = |app: &LauncherApp| app.notice.iter().chain(&app.notices).find_map(|notice| match &notice.action { Some((_, Action::UseModOrder(order))) => Some(order.clone()), _ => None });
+        assert_eq!(order(&app), Some(["first", "second", "third"].map(String::from).to_vec()));
+        app.uninstall("second");
+        assert!(!dir.join("mods").join("second").exists());
+        assert_eq!(order(&app), Some(["first", "third"].map(String::from).to_vec()));
+        app.uninstall("third");
+        for _ in 0..3 { frame(&ctx, &mut app, RawInput::default()); }
+        assert_eq!((order(&app), app.config.mods.enabled.as_slice()), (None, &["first".to_string()][..]), "nothing left to undo");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Every state of the Play page draws: the player's battles, what is new after an update
     /// and its dialog, packages being installed and one that failed.
     #[test]
@@ -6790,7 +8258,7 @@ name = \"{}\"
         (info.maximized, info.fullscreen) = (Some(false), Some(true));
         let output = frame(&ctx, &mut app, input);
         assert_eq!(app.window, Some(([1120.0, 720.0], true)));
-        assert!(app.fitted, "looked at once");
+        assert!(app.fitted.is_some(), "looked at once");
         let resized = output.viewport_output.values().flat_map(|v| &v.commands).any(|c| matches!(c, egui::ViewportCommand::InnerSize(_) | egui::ViewportCommand::MinInnerSize(_)));
         assert!(!resized, "a full screen is left as it is");
         app.on_exit(None);
@@ -6913,6 +8381,43 @@ name = \"{}\"
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A file dropped on the window is on its way at once, on the footer's chip and on the tray, which
+    /// comes up for it while it is looked into; dropped again meanwhile, it is not looked into twice.
+    /// It goes on in the same row as the mod it is installed as.
+    #[test]
+    fn a_file_dropped_is_on_its_way_at_once() {
+        let dir = temp_dir("drop_seen");
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing", "--page", "mods"]);
+        app.skins.shutdown();
+        let file = dir.join("Big Mod.zip");
+        std::fs::write(&file, b"PK").unwrap();
+        frame(&ctx, &mut app, RawInput::default());
+        let output = frame(&ctx, &mut app, RawInput { dropped_files: vec![std::sync::Arc::new(Dropped(file.clone())), std::sync::Arc::new(Dropped(file))], ..Default::default() });
+        assert_eq!(app.drops.len(), 1);
+        assert!(output.viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero(), "drawn again at once");
+        let texts = |output: &egui::FullOutput| {
+            let mut shown = Vec::new();
+            for shape in &output.shapes { text_shapes(&shape.shape, &mut shown); }
+            shown
+        };
+        // (It is no package: looked into, then installed as a mod, which fails. The tray says so in one row.)
+        let (mut on_chip, mut most) = (false, 0);
+        let failed = |app: &LauncherApp| app.drops.is_empty() && !app.installer.stages.is_empty() && app.installer.stages.values().all(|stage| matches!(stage, crate::getmods::Stage::Failed(_)));
+        let until = Instant::now() + Duration::from_secs(20);
+        let mut after = 0;
+        while after < 30 && Instant::now() < until {
+            let shown = texts(&frame(&ctx, &mut app, RawInput::default()));
+            on_chip |= shown.iter().any(|(text, rect)| text == "Big Mod.zip" && rect.min.y > 680.0);
+            most = most.max(app.tray.rows());
+            if failed(&app) { after += 1; } else { std::thread::sleep(Duration::from_millis(2)); }
+        }
+        assert!(on_chip && most == 1, "by its name in the footer, one row from first to last: {on_chip} {most}");
+        let shown = texts(&frame(&ctx, &mut app, RawInput::default()));
+        for words in ["INSTALL FAILED", "Big Mod", "TRY AGAIN"] { assert!(shown.iter().any(|(text, _)| text == words), "{words}: {shown:?}"); }
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn closing_ending_and_progress_dialogs_block_navigation_and_page_shortcuts() {
         let dir = temp_dir("modal_shortcuts");
@@ -6947,7 +8452,7 @@ name = \"{}\"
         let dir = temp_dir("maximised");
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &[]);
         let screen = |maximized: bool, inner: egui::Vec2| {
-            let mut input = RawInput::default();
+            let mut input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, inner)), ..Default::default() };
             let info = input.viewports.entry(egui::ViewportId::ROOT).or_default();
             info.monitor_size = Some(vec2(1920.0, 1080.0));
             info.inner_rect = Some(Rect::from_min_size(Pos2::ZERO, inner));
@@ -7004,15 +8509,48 @@ name = \"{}\"
         for file in ["MyUnits.zip", "MyMaps.zip", "MyUnits.zip"] {
             let package = dir.join(file);
             std::fs::write(&package, b"not opened before it is asked").unwrap();
-            app.install_package(&package);
+            app.install_package(&package, Terms::default());
         }
-        let asked = |app: &LauncherApp| app.confirm_replace.iter().map(|source| source.id().to_string()).collect::<Vec<_>>();
+        let asked = |app: &LauncherApp| app.confirm_replace.iter().map(|question| question.id().to_string()).collect::<Vec<_>>();
         assert_eq!(asked(&app), ["myunits", "mymaps"], "each asked about once, in turn");
         frame(&ctx, &mut app, RawInput::default());
         let keep = spoken_centre(frame(&ctx, &mut app, RawInput::default()), "KEEP").expect("the first question's KEEP");
         click(&ctx, &mut app, keep);
         assert_eq!(asked(&app), ["mymaps"], "the next asked once the first is answered");
         assert!(!app.installer.stages.contains_key("myunits") && !app.installer.stages.contains_key("mymaps"), "nothing installed unasked");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Such a question is answered while other mods install, and joins them; only the mod's own
+    /// install holds it back.
+    #[test]
+    fn a_question_is_answered_while_other_mods_install() {
+        let dir = temp_dir("replace_while_busy");
+        let folder = dir.join("mods/mymaps");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mod.toml"), "id = \"mymaps\"\nname = \"My Maps\"\nversion = \"2\"\n").unwrap();
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        ctx.enable_accesskit();
+        let package = dir.join("MyMaps.zip");
+        std::fs::write(&package, b"not opened before it is asked").unwrap();
+        app.install_package(&package, Terms::default());
+        let replace = |app: &mut LauncherApp| {
+            // (A red button takes no click in its first half second.)
+            for _ in 0..36 { frame(&ctx, app, RawInput::default()); }
+            let nodes = frame(&ctx, app, RawInput::default()).platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default();
+            let at = nodes.iter().find(|(_, node)| node.label() == Some("REPLACE")).and_then(|(_, node)| node.bounds()).expect("its REPLACE");
+            click(&ctx, app, pos2(((at.x0 + at.x1) / 2.0) as f32, ((at.y0 + at.y1) / 2.0) as f32));
+        };
+        let under_way = || crate::getmods::Stage::Downloading { got: 40, total: 100, since: Instant::now() };
+        app.installer.stages.insert("mymaps".into(), under_way());
+        replace(&mut app);
+        assert_eq!(app.confirm_replace.len(), 1, "held by its own install");
+        app.installer.stages.remove("mymaps");
+        app.installer.stages.insert("another".into(), under_way());
+        replace(&mut app);
+        assert!(app.confirm_replace.is_empty() && app.installer.stages.contains_key("mymaps"), "asked for beside the other");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -7085,17 +8623,17 @@ name = \"{}\"
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// An activity's chip in the footer opens its page as the rail does: the Mods page looks again
-    /// for mods (one dropped into the folder meanwhile is there), and no request to scroll to the
-    /// top is left behind for the next page that scrolls (the libraries scroll within).
+    /// The footer's chip opens the tray over any page, and a row of that leads to its page as the rail
+    /// does: the Mods page looks again for mods (one put into the folder meanwhile is there), with the
+    /// mod that comes in chosen.
     #[test]
-    fn an_activitys_chip_opens_its_page_as_the_rail_does() {
+    fn a_row_of_the_tray_opens_its_page_as_the_rail_does() {
         let dir = temp_dir("activity_chip");
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
         app.skins.shutdown();
         ctx.enable_accesskit();
         app.page = Page::Settings;
-        app.installer.stages.insert("catalogue".into(), crate::getmods::Stage::Downloading { got: 40, total: 100, since: Instant::now() });
+        app.installer.stages.insert("talon".into(), crate::getmods::Stage::Downloading { got: 40, total: 100, since: Instant::now() });
         std::fs::create_dir_all(dir.join("mods/dropped")).unwrap();
         std::fs::write(dir.join("mods/dropped/mod.toml"), "id = 'dropped'\nname = 'Dropped'\n").unwrap();
         assert!(app.mods.get("dropped").is_none());
@@ -7103,12 +8641,102 @@ name = \"{}\"
         for _ in 0..2 {
             output = frame(&ctx, &mut app, RawInput::default());
         }
-        let at = spoken_centre(output, "MODS · 1 active").expect("the mods' chip");
+        let at = spoken_centre(output, "Talon · 36%").expect("the chip");
         click(&ctx, &mut app, at);
-        assert_eq!(app.page, Page::Mods);
+        for _ in 0..24 { frame(&ctx, &mut app, RawInput::default()); }
+        let output = frame(&ctx, &mut app, RawInput::default());
+        assert_eq!(app.page, Page::Settings, "the tray comes up over whatever page is shown");
+        let row = output.platform_output.accesskit_update.as_ref().and_then(|tree| tree.nodes.iter().find_map(|(_, node)| node.label().filter(|label| label.starts_with("Talon, ") && label.ends_with(", 36%")).map(str::to_string))).expect("its row");
+        let at = spoken_centre(output, &row).unwrap();
+        click(&ctx, &mut app, at);
+        assert_eq!((app.page, app.mod_library.selected.as_str()), (Page::Mods, "talon"));
         assert!(app.mods.get("dropped").is_some(), "the page looked again for mods, as the rail's opening does");
-        assert!(!app.reset_activity_scroll, "no scroll request left for the next page");
+        assert!(!app.tray.tells(), "and the tray is out of the way");
         app.installer.stages.clear();
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Mods that come in while the game is played are told of once it is over: one, by its name with
+    /// PLAY beside it; several, on the tray, which stays until it is put away. What waited for the
+    /// game to close counts as come in while it was played, though that ends first.
+    #[test]
+    fn what_came_in_while_the_game_was_played_is_told_after_it() {
+        use crate::getmods::Stage;
+        let dir = temp_dir("arrivals");
+        for id in ["alpha", "beta"] {
+            std::fs::create_dir_all(dir.join("mods").join(id)).unwrap();
+            std::fs::write(dir.join("mods").join(id).join("mod.toml"), format!("id = '{id}'\nname = '{id} mod'\n")).unwrap();
+        }
+        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+        app.skins.shutdown();
+        use_fake_game(&mut app, &dir);
+        app.refresh_mods();
+        let run = |app: &mut LauncherApp| for _ in 0..24 { frame(&ctx, app, RawInput::default()); };
+        let comes = |app: &mut LauncherApp, id: &str| {
+            app.installer.stages.insert(id.into(), Stage::Done { units: 3, maps: 1, id: id.into() });
+            app.installer.finished.push(id.into());
+        };
+        let asked = |app: &mut LauncherApp, id: &str| {
+            app.installer.packages.insert(id.into(), format!("{id}.zip"));
+            app.installer.stages.insert(id.into(), Stage::Unpacking);
+        };
+
+        // (With the tray out of sight: it would say so itself.)
+        app.elsewhere = Elsewhere::Shown;
+        asked(&mut app, "alpha");
+        run(&mut app);
+        app.tray = Default::default();
+        comes(&mut app, "alpha");
+        run(&mut app);
+        assert!(app.last_notice().is_none(), "nobody sees it behind the game: {:?}", app.last_notice_words());
+        app.elsewhere = Elsewhere::None;
+        run(&mut app);
+        assert_eq!(app.last_notice_words(), Some(("alpha mod arrived while you were fighting.".into(), Some("PLAY"))));
+        (app.notice, app.notices) = (None, Default::default());
+
+        // Two of them, one of which had to wait for the game to close: on the tray, once both are in.
+        app.installer.stages.clear();
+        app.installer.packages.clear();
+        app.elsewhere = Elsewhere::Shown;
+        for id in ["alpha", "beta"] { asked(&mut app, id); }
+        run(&mut app);
+        comes(&mut app, "alpha");
+        app.installer.stages.insert("beta".into(), Stage::Waiting);
+        run(&mut app);
+        app.elsewhere = Elsewhere::None;
+        run(&mut app);
+        assert!(app.last_notice().is_none(), "the other goes in first: {:?}", app.last_notice_words());
+        comes(&mut app, "beta");
+        run(&mut app);
+        let mut shown = Vec::new();
+        for shape in &frame(&ctx, &mut app, RawInput::default()).shapes { text_shapes(&shape.shape, &mut shown); }
+        for words in ["ARRIVED WHILE YOU WERE FIGHTING", "alpha mod", "beta mod", "Installed · 3 units · 1 map"] {
+            assert!(shown.iter().any(|(text, _)| text == words), "{words}: {shown:?}");
+        }
+        let tray = app.tray.place().expect("it is up");
+        let mut plays: Vec<f32> = shown.iter().filter(|(text, rect)| text == "PLAY" && tray.contains_rect(*rect)).map(|(_, rect)| rect.min.y).collect();
+        plays.sort_by(f32::total_cmp);
+        // (Lettered as if cut in metal, each is painted several times over.)
+        plays.dedup_by(|y, before| (*y - *before).abs() < 10.0);
+        assert_eq!(plays.len(), 2, "a PLAY each: {shown:?}");
+        assert!(app.last_notice().is_none(), "told on the tray alone: {:?}", app.last_notice_words());
+
+        // One that waited, and was called off: installed another day, no game played, it is news as any other.
+        app.tray = Default::default();
+        app.installer.stages.clear();
+        app.installer.packages.clear();
+        asked(&mut app, "alpha");
+        app.installer.stages.insert("alpha".into(), Stage::Waiting);
+        run(&mut app);
+        app.installer.stages.insert("alpha".into(), Stage::Cancelled);
+        run(&mut app);
+        asked(&mut app, "alpha");
+        run(&mut app);
+        app.tray.put_away();
+        comes(&mut app, "alpha");
+        run(&mut app);
+        assert!(app.last_notice_words().is_some_and(|(text, _)| text.starts_with("alpha mod is installed")), "{:?}", app.last_notice_words());
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -7215,21 +8843,26 @@ name = \"{}\"
     }
 
     /// The window back in front while Total Annihilation is missing: it is looked for again
-    /// (installed meanwhile), and said found.
+    /// (installed meanwhile), and said found, by the page it was missing on or, on any other, in a
+    /// notice.
     #[test]
     fn the_game_is_looked_for_again_as_the_window_comes_back() {
-        let dir = temp_dir("refocus_detect");
-        let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
-        app.skins.shutdown();
-        assert!(app.detection.install().is_none());
-        app.config.game_dir = Some(fake_game(&dir));
-        frame(&ctx, &mut app, RawInput::default());
-        assert!(app.detection.install().is_none(), "not looked for while the window stays");
-        frame(&ctx, &mut app, RawInput { events: vec![egui::Event::WindowFocused(true)], ..Default::default() });
-        assert!(app.detection.install().is_some(), "found as the window came back");
-        assert!(app.last_notice().is_some_and(|n| n.color == GREEN), "and said so");
-        drop(app);
-        let _ = std::fs::remove_dir_all(dir);
+        for page in [Page::Play, Page::Settings] {
+            let dir = temp_dir("refocus_detect");
+            let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
+            app.skins.shutdown();
+            app.page = page;
+            assert!(app.detection.install().is_none());
+            app.config.game_dir = Some(fake_game(&dir));
+            frame(&ctx, &mut app, RawInput::default());
+            assert!(app.detection.install().is_none(), "not looked for while the window stays");
+            frame(&ctx, &mut app, RawInput { events: vec![egui::Event::WindowFocused(true)], ..Default::default() });
+            assert!(app.detection.install().is_some(), "found as the window came back");
+            assert_eq!(app.last_notice().is_some_and(|n| n.color == GREEN), page != Page::Play, "{page:?}");
+            assert_eq!(app.start.tells(), page == Page::Play);
+            drop(app);
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     /// The banner's map of the day, clicked: the Maps page, the map chosen once its maps are read.

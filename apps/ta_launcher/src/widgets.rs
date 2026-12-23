@@ -34,8 +34,56 @@ pub fn busy_line(ui: &mut egui::Ui, text: &str) {
     });
 }
 
+/// What comes and goes over the rest of a page: a line on the work under way, what came of it. `add` shows it,
+/// or nothing. (The controls under it are told apart by their place on the page, and each of them lost the
+/// keyboard's focus as it came and as it went: it counts for one either way.)
+pub fn passing(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let mut part = ui.new_child(egui::UiBuilder::new());
+    add(&mut part);
+    if part.min_rect().height() > 0.0 {
+        ui.advance_cursor_after_rect(part.min_rect());
+        // (With the space it ends with.)
+        ui.add_space(part.cursor().top() - ui.cursor().top());
+    } else {
+        ui.skip_ahead_auto_ids(1);
+    }
+}
+
 /// A quiet link in brass capitals (a folder to open, a search to clear), as the Play page's
 /// folder links are; `label` is translated.
 pub fn text_link(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.link(egui::RichText::new(ta_ui::i18n::t(label)).font(crate::theme::strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)))
+    // (At the end of a sentence with no room for it, on the next line whole: its words ran on over both.)
+    let mode = ui.style().wrap_mode;
+    let wraps = ui.layout().main_wrap();
+    if wraps { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); }
+    let link = ui.link(egui::RichText::new(ta_ui::i18n::t(label)).font(crate::theme::strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+    if wraps { ui.style_mut().wrap_mode = mode; }
+    link
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A link after a sentence stands on one line, wherever the sentence ends.
+    #[test]
+    fn a_link_after_a_sentence_stands_on_one_line() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let words = "CHOOSE THEM ONE BY ONE";
+        for width in (220..520).step_by(12) {
+            let (mut sentence, mut link) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(width as f32);
+                ui.horizontal_wrapped(|ui| {
+                    sentence = ui.add(egui::Label::new("Each part ticked is made in turn, into a mod of its own.").wrap()).rect;
+                    link = text_link(ui, words).rect;
+                    assert_eq!(ui.style().wrap_mode, None, "what comes after it wraps as before");
+                });
+            });
+            output.textures_delta.clear();
+            assert!(link.height() < 20.0, "{width} wide: over two lines: {link:?}");
+            assert!(link.max.x <= sentence.min.x + width as f32 + 0.5, "{width} wide: out of the row: {link:?}");
+        }
+    }
 }

@@ -39,8 +39,11 @@ pub fn hold(root: &Path) {
     });
 }
 
-/// Whether a game holds the lock now (none: no game, or the file never made).
+/// Whether a game holds the lock now (none: no game, or the file never made). Asked from any
+/// thread: one look at a time, as two at once would each take the other for a game.
 pub fn held(root: &Path) -> bool {
+    static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _look = LOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Ok(file) = std::fs::OpenOptions::new().write(true).open(root.join(LOCK)) else { return false };
     match file.try_lock() {
         Ok(()) => {
@@ -86,5 +89,19 @@ mod tests {
         mark_restart(&root);
         assert!(take_restart(&root) && !take_restart(&root), "the note is taken once");
         // (The lock stays held, by this process, until it ends: the folder is left.)
+    }
+
+    /// Looks for a game from several threads at once find none where there is none: not each other.
+    #[test]
+    fn looks_at_the_same_time_do_not_take_each_other_for_a_game() {
+        let root = std::env::temp_dir().join(format!("ta_running_looks_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(LOCK), b"").unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| for _ in 0..300 { assert!(!held(&root), "no game runs"); });
+            }
+        });
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

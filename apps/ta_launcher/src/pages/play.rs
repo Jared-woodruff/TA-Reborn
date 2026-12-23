@@ -1,30 +1,33 @@
 //! Play page: the Play button, a battle on the map of the day and install details when the
 //! original game is found, with the player's own battles (the last saved game to continue, the
-//! last replay to watch, their last photo behind the banner); setup help (store links, folder
-//! picker, rescan) when it is not.
+//! last replay to watch, their last photo behind the banner). Where it is not found the page is
+//! another, `super::start`.
 
 use ta_ui::tooltip::TooltipExt as _;
-use std::path::{Path, PathBuf};
 
 use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, Layout, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
+use ta_config::profiles::MatchMode;
 use ta_config::{CameraStyle, WindowMode};
 use ta_ui::i18n::{n, t, tf};
-use ta_vfs::install::{self, Content, InstallError, InstallSource, TaInstall};
+use ta_vfs::install::{Content, InstallSource, TaInstall};
 
-use super::{deck, field, paragraph, path_label, wrapped};
+use super::strip::{LOW, Wrong};
+use super::{deck, field, path_label, posters, wrapped};
 use crate::app::{Action, LauncherApp};
 use crate::battles::{self, Record};
 use crate::detect;
+use crate::fields::Field;
 use crate::hero::Backdrop;
+use crate::jump_list::Go;
 use crate::launch::GameState;
 use crate::modlist::Resolution;
 use crate::theme::*;
-use crate::widgets::{self, ActionButton, Glyph, Mark, PlayState, caption};
+use crate::widgets::{self, ActionButton, Mark, PlayState};
 use ta_ui::metal;
 
 /// Thickness of the hero's pipe frame.
-const HERO_PIPE: f32 = 4.0;
+pub(super) const HERO_PIPE: f32 = 4.0;
 /// Thickness of a card's pipe frame, as `ta_ui`'s cards have it (a card's accent joints sit at
 /// its corners: [`closable_card`]).
 const CARD_PIPE: f32 = 3.0;
@@ -35,6 +38,8 @@ const HELD_AT: f64 = 15.3;
 const NAMEPLATE: f32 = 20.0;
 /// The room a line of the banner that leads to a page has for the page's icon ([`banner_link`]).
 const LINK_ICON: f32 = 24.0;
+/// The space between the Play button and the battles under it, and between those.
+const WAYS_GAP: f32 = 8.0;
 /// How wide the banner's lines under its title run beside its buttons: this share of its width,
 /// between the least and the most. The rest is the picture's.
 const LINES: (f32, f32, f32) = (0.42, 440.0, 620.0);
@@ -43,166 +48,235 @@ const MODS_LINE_TIP: &str = n("The mods that are on, in the order they load: pre
 /// The widest the page's paragraphs run however wide the window: a reading measure (about 75
 /// letters a line of body text, as the launcher's prose keeps everywhere).
 pub(super) const MEASURE: f32 = 760.0;
+/// How far over the foot of the page in sight it begins to fade.
+pub(super) const PAGE_FADES: f32 = 24.0;
+/// A banner narrower than this has its words over the Play button, not beside it; so much of the land is
+/// then clear over them, at the least and at the most.
+const STACKED: f32 = 620.0;
+const LAND: (f32, f32) = (10.0, 56.0);
 /// A game that stops sooner than this did not get going: it failed to launch.
 const FAILED_START: f32 = 10.0;
 
 impl LauncherApp {
     pub(crate) fn play_page(&mut self, ui: &mut Ui) {
-        // (The tiles and the battles come in a moment after the banner, as the page does.)
-        let since = self.page_since;
-        let part = |ui: &mut Ui, index: usize, add: &mut dyn FnMut(&mut Ui)| ta_ui::panel::stagger(ui, since + 0.04, index, 0.05, vec2(0.0, 8.0), add);
+        // (The tiles and the battles come in a moment after the banner, as the page does: once the page
+        // with no game found has come down on it. Each part has a name of its own, so that what is in it
+        // keeps the keyboard's focus whatever comes and goes over it.)
+        let since = self.start.landed().map_or(self.page_since, |landed| landed + 0.2);
+        let named = |index: usize| UiBuilder::new().id(egui::Id::new(("launcher_play_part", index)));
+        let part = |ui: &mut Ui, index: usize, add: &mut dyn FnMut(&mut Ui)| {
+            ui.scope_builder(named(index), |ui| ta_ui::panel::stagger(ui, since + 0.04, index, 0.05, vec2(0.0, 8.0), add));
+        };
         match self.detection.install().cloned() {
+            // (Found just now: seen first.)
+            Some(install) if self.start.tells() => self.start_page(ui, Some(&install)),
             Some(install) => {
-                // (What an update brought is said once, where it is seen: on a strip that hangs
-                // from the banner.)
+                // (What wants saying of the last game, the first start or an update hangs from the banner:
+                // [`super::strip`].)
                 let banner = self.ready_hero(ui);
-                self.news_strip(ui, banner);
+                self.banner_strip(ui, banner);
                 // (The parts of the page spaced as the launcher's pages are, as seen: [`space::XXL`]
-                // after the banner, [`space::XL`] after the strip and between cards.)
+                // after the banner, [`space::XL`] after the strip and between cards; closer on a low page.)
+                let low = ui.clip_rect().height() < LOW;
                 let strip = self.strip_open(ui.ctx());
-                gap(ui, egui::lerp(space::XXL..=space::XL, strip));
-                self.launch_feedback(ui);
-                // (A new version, and how the first start set the game up, once as well.)
+                gap(ui, egui::lerp(if low { space::L..=space::M } else { space::XXL..=space::XL }, strip));
+                // (What is left of the first screen for the ways into the game, down to where the page
+                // fades at its foot. A card over them pushes them down; it does not squeeze them.)
+                let margin = crate::app::page_margin(crate::app::compact_layout(ui.ctx().content_rect().size()));
+                // (A banner coming down to its own height yet leaves them what it will.)
+                let left = ui.clip_rect().height() - margin - PAGE_FADES - (ui.cursor().top() - banner.top()) + self.start.taller;
                 self.update_card(ui);
-                self.first_run_card(ui);
-                part(ui, 0, &mut |ui| self.quick_start(ui));
+                part(ui, 0, &mut |ui| self.quick_start(ui, left));
                 gap(ui, space::XL);
                 part(ui, 1, &mut |ui| self.battles_card(ui));
                 gap(ui, space::XL);
-                if ui.available_width() < 720.0 {
-                    self.install_card(ui, &install, 0.0);
-                    gap(ui, space::XL);
-                    content_card(ui, &install.content, 0.0);
-                } else {
-                    // The two cards line up: each is as tall as the taller one's contents (as
-                    // measured the frame before), the install card's buttons at its foot.
-                    let id = ui.id().with("install_cards");
-                    let natural: [f32; 2] = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
-                    let tallest = natural[0].max(natural[1]);
-                    let measured = widgets::columns(ui, 2, |columns| {
-                        [self.install_card(&mut columns[0], &install, tallest - natural[0]), content_card(&mut columns[1], &install.content, tallest)]
-                    });
-                    if measured.iter().zip(natural).any(|(m, n)| (m - n).abs() > 0.5) {
-                        ui.ctx().data_mut(|d| d.insert_temp(id, measured));
-                        ui.ctx().request_repaint();
-                    }
-                }
+                ui.scope_builder(named(2), |ui| self.install_cards(ui, &install));
             }
             None => {
-                self.setup_page(ui);
-                gap(ui, space::XL);
-                self.update_card(ui);
+                self.start_page(ui, None);
+                self.start_card(ui);
             },
         }
     }
 
     // ---- Found ---------------------------------------------------------------------------
 
-    /// The banner: the player's last photo behind it, else the map of their newest battle (or
-    /// TA Reborn's map of the day) under a radar's scan, else a radar scope between the words
-    /// and the button. Over it the state, what the game will start with (each line the way to
-    /// its page), the Play button, and under that a battle on the map of the day; on the frame,
-    /// where the picture is from. A good third of the page in sight tall, more while no strip of
-    /// news hangs under it ([`Self::news_strip`]), and always as tall as what it holds. Returns
-    /// where it stands.
+    /// The game's folder, and what is in it: side by side where the page is wide enough.
+    fn install_cards(&mut self, ui: &mut Ui, install: &TaInstall) {
+        if ui.available_width() < 720.0 {
+            self.install_card(ui, install, 0.0);
+            gap(ui, space::XL);
+            content_card(ui, &install.content, 0.0);
+            return;
+        }
+        // The two cards line up: each is as tall as the taller one's contents (as
+        // measured the frame before), the install card's buttons at its foot.
+        let id = ui.id().with("install_cards");
+        let natural: [f32; 2] = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+        let tallest = natural[0].max(natural[1]);
+        let measured = widgets::columns(ui, 2, |columns| {
+            [self.install_card(&mut columns[0], install, tallest - natural[0]), content_card(&mut columns[1], &install.content, tallest)]
+        });
+        if measured.iter().zip(natural).any(|(m, n)| (m - n).abs() > 0.5) {
+            ui.ctx().data_mut(|d| d.insert_temp(id, measured));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The banner: the land the player last fought on (or TA Reborn's map of the day) in relief at dusk
+    /// ([`super::land`]), filling its frame. Where there can be no reliefs, the player's last photo, else
+    /// the map from above under a radar's scan, else a radar scope between the words and the button. At
+    /// its foot the state of things and what the game will start with (each line the way to its page),
+    /// and beside them the Play button over a battle to go on with and one on the map of the day, as
+    /// many as there is the height for; on the frame, where the picture is from. Half of the page in
+    /// sight tall, less while a strip hangs under it ([`super::strip`]), and always as tall
+    /// as what it holds. Returns where it stands.
     fn ready_hero(&mut self, ui: &mut Ui) -> Rect {
         let width = ui.available_width();
-        let stacked = width < 620.0;
+        let stacked = width < STACKED;
         let compact = width < 720.0;
-        let inset = metal::pipe_inset(HERO_PIPE) + space::XL;
+        let page = ui.clip_rect().height();
+        let (inset, least) = (banner_inset(page), if page < LOW { (180.0, 180.0) } else { (230.0, 210.0) });
         let play_width = if compact { 214.0 } else { 270.0 };
         // (In a narrow window the Play button is under the words, the battle beside it where there
         // is the room.)
         let beside = stacked && width - 2.0 * inset - play_width - space::M >= 200.0;
-        // (How tall the words and the buttons were the frame before: both stand in the middle of
-        // the banner's height, and it holds them whatever the language.)
+        // (A film shows a launch without a game: it stands as one under way.)
+        let standing = if self.stage() == super::land::Stage::Deploying && self.has_land() { Standing::Running } else { self.standing() };
+        let tall = egui::lerp((page * 0.54).clamp(least.0, 480.0)..=(page * 0.46).clamp(least.1, 420.0), self.strip_open(ui.ctx()));
+        let edges = 2.0 * (inset - space::S);
+        // (How tall the words and the buttons were the frame before: both stand at the banner's
+        // foot, and it holds them whatever the language.)
         let measured = |part: &str| egui::Id::new(("launcher_hero", part, stacked, beside));
-        let [words_height, buttons_height] = ["words", "buttons"].map(|part| ui.ctx().data(|d| d.get_temp::<f32>(measured(part))).unwrap_or(0.0));
-        let page = ui.clip_rect().height();
-        let tall = egui::lerp((page * 0.46).clamp(188.0, 340.0)..=(page * 0.38).clamp(188.0, 300.0), self.strip_open(ui.ctx()));
-        let held = if stacked { words_height + space::M + buttons_height } else { words_height.max(buttons_height) } + 2.0 * (inset - space::S);
-        let (rect, _) = ui.allocate_exact_size(vec2(width, (if stacked { tall + 104.0 } else { tall }).max(held).round()), Sense::hover());
+        let height = |part: egui::Id| ui.ctx().data(|d| d.get_temp::<f32>(part));
+        let buttons_height = height(measured("buttons")).unwrap_or(0.0);
+        // (Whatever the window, PLAY is whole on the first screen: with the words over it, what does not
+        // go there with it is left out.)
+        let margin = crate::app::page_margin(crate::app::compact_layout(ui.ctx().content_rect().size()));
+        let most = page - margin - PAGE_FADES + inset - space::S;
+        let spoken = |says: Says| egui::Id::new(("launcher_hero_words", standing as u8, says as u8, stacked, beside));
+        let over = |says: Says| if says == Says::Nothing { 0.0 } else { height(spoken(says)).map_or(0.0, |words| words + space::M) };
+        let says = if stacked { Says::ALL.into_iter().find(|&says| over(says) + buttons_height + LAND.0 + edges <= most).unwrap_or(Says::Nothing) } else { Says::All };
+        let words_height = if says == Says::Nothing { 0.0 } else { height(spoken(says)).unwrap_or(0.0) };
+        // (A strip of the land is kept clear above both.)
+        let held = if stacked { over(says) + buttons_height + (most - over(says) - buttons_height - edges).clamp(LAND.0, LAND.1) } else { words_height.max(buttons_height) } + edges;
+        // (As many battles under Play as the banner has the height for without them: counted by its height
+        // with them, those of a larger window stayed, and it as tall, as the window was made smaller.)
+        let ways = self.battle_ways();
+        let shown = if stacked { usize::from(beside) } else { ((tall.min(most).max(words_height + edges) - edges - 92.0) / (deck::WAY_TILE + WAYS_GAP)).floor().max(0.0) as usize };
+        let ways = &ways[..ways.len().min(shown)];
+        self.land.ways = ways.to_vec();
+        // (As the page with no game found has just given way to it, it comes down to that from the whole
+        // of the first screen.)
+        let landing = self.start.landing(ui.ctx());
+        let own = tall.min(most).max(held).round();
+        self.start.taller = landing.as_ref().map_or(0.0, |landing| landing.taller(own));
+        let (rect, _) = ui.allocate_exact_size(vec2(width, own + self.start.taller), Sense::hover());
         let painter = ui.painter().clone();
         painter.add(metal::plate(ui.ctx(), rect, PANEL));
         let inside = rect.shrink(HERO_PIPE + 2.0);
         // (The idle animations' clock: it holds while they are held, so nothing jumps; and at one
         // moment in every capture, whether its window has the focus or not.)
-        let (time, scanning) = if self.capture.is_some() { (HELD_AT, !ta_ui::motion::reduced(ui.ctx())) } else { (self.ambient, !ta_ui::motion::still(ui.ctx())) };
-        let scene = self.scene(inside, time);
+        let held = self.capture.is_some();
+        let (time, scanning) = if held { (HELD_AT, !ta_ui::motion::reduced(ui.ctx())) } else { (self.ambient, !ta_ui::motion::still(ui.ctx())) };
+        let land = self.land_scene(ui, inside, time, held);
+        // What the land rises out of, or all there is: the flat picture.
+        let photo = land.is_none() && self.battles.backdrop.is_some();
+        let flat = if land.as_ref().is_none_or(super::land::Scene::thin) { self.scene(inside, time, photo) } else { None };
         // A map just made fades in over the radar scope that stood there while it was drawn.
-        let photo = self.battles.backdrop.is_some();
         let appear = match self.hero.shown.as_ref().filter(|_| !photo) {
-            Some(shown) if !ta_ui::motion::reduced(ui.ctx()) => (((ui.input(|i| i.time) - shown.since) / 0.8) as f32).clamp(0.0, 1.0),
-            _ if scene.is_some() => 1.0,
+            Some(shown) if !ta_ui::motion::reduced(ui.ctx()) => (((ui.input(|i| i.time) - shown.since) / if shown.kept.is_some() { 0.3 } else { 0.8 }) as f32).clamp(0.0, 1.0),
+            _ if flat.is_some() || land.is_some() => 1.0,
             _ => 0.0,
         };
         if appear > 0.0 && appear < 1.0 {
             ui.ctx().request_repaint();
         }
         // The scope goes where the words and the button leave room, so it is painted once they
-        // are laid out, into this slot under the frame; as the picture softened behind the words
-        // is, over the picture and its scan.
+        // are laid out, into this slot under the frame; as what the words stand on is, over the
+        // picture and its scan.
         let scope = painter.add(egui::Shape::Noop);
         let mut backdrop = painter.with_clip_rect(inside);
         backdrop.multiply_opacity(egui::emath::easing::cubic_in_out(appear));
-        if let Some((picture, uv)) = &scene {
+        if let Some((picture, uv)) = &flat {
             backdrop.image(picture.sharp.id(), inside, *uv, picture.light);
             if !photo {
                 deck::paint_scan(&backdrop, inside, time, scanning);
             }
         }
-        let soft = backdrop.add(egui::Shape::Noop);
-        if scene.is_some() {
+        if let Some(land) = &land {
+            land.paint(&backdrop, inside);
+        }
+        if let Some(landing) = &landing {
+            landing.paint(&painter.with_clip_rect(inside), inside);
+        }
+        let ground = backdrop.add(egui::Shape::Noop);
+        if flat.is_some() || land.is_some() {
             backdrop.add(deck::eaves(inside));
         }
         ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
         painter.add(metal::pipe_frame(rect, HERO_PIPE));
-        let behind = if scene.is_some() { crate::hero::brightest_behind_words() } else { PANEL };
+        let behind = match (&land, &flat) {
+            (Some(_), _) => super::land::brightest_behind_words(),
+            (None, Some(_)) => crate::hero::brightest_behind_words(),
+            (None, None) => PANEL,
+        };
 
-        // The words and the buttons, laid out inside the banner without moving our cursor.
-        let content = rect.shrink2(vec2(inset, inset - space::S));
-        let standing = self.standing();
+        // The words and the buttons, laid out at the banner's foot without moving our cursor.
+        let content = rect.shrink2(vec2(inset, inset - space::S)).round_ui();
         let mut column = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
+        let come = landing.as_ref().map_or(1.0, super::start::Landing::words);
+        column.multiply_opacity(come);
         if !stacked {
             column.set_max_width((content.width() - play_width - if compact { 26.0 } else { 30.0 }).max(200.0));
-            column.add_space(((content.height() - words_height) / 2.0).max(0.0));
         }
+        let foot = if stacked { buttons_height + if says == Says::Nothing { 0.0 } else { space::M } } else { 0.0 };
+        column.add_space((content.height() - words_height - foot).max(0.0).round_ui());
         let lines = if stacked { content.width() } else { (width * LINES.0).clamp(LINES.1, LINES.2) };
-        let words = column.vertical(|ui| self.hero_words(ui, standing, tall, lines, behind)).response.rect;
-        let at = if stacked { pos2(content.left(), words.bottom() + space::M) } else { pos2(content.right() - play_width, content.center().y - buttons_height / 2.0) };
+        let words = column.vertical(|ui| if says != Says::Nothing { self.hero_words(ui, standing, says, tall, lines, behind) }).response.rect;
+        let at = pos2(if stacked { content.left() } else { content.right() - play_width }, content.bottom() - buttons_height);
         let mut column = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(at, content.max.max(at))).layout(Layout::top_down(Align::Min)));
-        let buttons = self.hero_buttons(&mut column, standing, compact, play_width, beside);
-        for (part, was, is) in [("words", words_height, words.height()), ("buttons", buttons_height, buttons.height())] {
+        column.multiply_opacity(come);
+        let buttons = self.hero_buttons(&mut column, standing, compact, play_width, beside, ways);
+        for (part, was, is) in [(spoken(says), words_height, words.height()), (measured("buttons"), buttons_height, buttons.height())] {
             if (was - is).abs() > 0.5 {
-                ui.ctx().data_mut(|d| d.insert_temp(measured(part), is));
+                ui.ctx().data_mut(|d| d.insert_temp(part, is));
                 ui.ctx().request_repaint();
             }
         }
-        // The picture softened behind the words, as far as they reach.
-        if let Some((picture, uv)) = &scene {
-            let reach = if stacked { deck::Reach::Down(words.bottom() + space::S) } else { deck::Reach::Across(words.right() + space::S) };
-            backdrop.set(soft, deck::softened(inside, reach, &picture.soft, *uv));
+        // What the words stand on: a shade over the land, the flat picture softened behind them, as
+        // far as they reach.
+        if land.is_some() {
+            let whole = if stacked { Rect::from_min_max(words.min, pos2(inside.right(), inside.bottom())) } else { words };
+            backdrop.set(ground, super::land::shade(inside, whole));
+        } else if let Some((picture, uv)) = &flat {
+            let reach = if stacked { inside.right() } else { words.right() + space::S };
+            backdrop.set(ground, deck::softened(inside, reach, &picture.soft, *uv));
         }
         // The scope, whole and clear of both, when there is room for one worth the name (and no
-        // picture behind the words; fading as one comes).
-        if appear < 1.0 {
+        // picture behind the words; fading as one comes). It waits a moment: a picture kept from the
+        // last start is there before it.
+        let waited = ((ui.input(|i| i.time) - self.page_since - 0.4) / 0.4) as f32;
+        let empty = (1.0 - appear) * if self.hero.loading() { waited.clamp(0.0, 1.0) } else { 1.0 };
+        if empty > 0.0 {
             let room = if stacked { Rect::from_x_y_ranges(buttons.right() + 24.0..=inside.right() - 16.0, buttons.y_range()) }
                 else { Rect::from_x_y_ranges(words.right() + 24.0..=buttons.left() - 24.0, inside.y_range().shrink(10.0)) };
             let r = (room.width().min(room.height()) / 2.0 - 3.0).min(70.0);
             if r >= 34.0 {
                 let mut faded = painter.with_clip_rect(inside);
-                faded.multiply_opacity(1.0 - appear);
+                faded.multiply_opacity(empty);
                 faded.set(scope, radar(room.center(), r, time));
             }
         }
-        self.hero_source(ui, rect, appear);
+        let named = ways.iter().any(|way| matches!(way, BattleWay::Day(_) | BattleWay::First(_)));
+        self.hero_source(ui, rect, appear, photo, named);
         rect
     }
 
-    /// The banner's picture, and the part of it that fills `inside` as it stands now, `time` into
-    /// its drift: the player's photo, else the map; none while there is neither.
-    fn scene(&self, inside: Rect, time: f64) -> Option<(Backdrop, Rect)> {
-        if let Some((_, photo)) = &self.battles.backdrop {
+    /// The banner's flat picture, and the part of it that fills `inside` as it stands now, `time` into
+    /// its drift: the player's `photo`, else the map; none while there is neither.
+    fn scene(&self, inside: Rect, time: f64, photo: bool) -> Option<(Backdrop, Rect)> {
+        if photo && let Some((_, photo)) = &self.battles.backdrop {
             return Some((photo.clone(), deck::photo_window(photo.sharp.size_vec2(), inside, time)));
         }
         let map = &self.hero.shown.as_ref()?.picture;
@@ -211,12 +285,15 @@ impl LauncherApp {
 
     /// The banner's words, over a picture no brighter than `behind` where they stand: the state of
     /// things (with what puts it right), a title (larger in a banner `tall` enough), and what
-    /// the game will start with, in `lines` no longer than that.
-    fn hero_words(&mut self, ui: &mut Ui, standing: Standing, tall: f32, lines: f32, behind: Color32) {
+    /// the game will start with, in `lines` no longer than that; as much of it as there is the room for
+    /// (`says`).
+    fn hero_words(&mut self, ui: &mut Ui, standing: Standing, says: Says, tall: f32, lines: f32, behind: Color32) {
         let running = standing == Standing::Running;
+        // (On the banner's land the start is told here: [`Self::paint_launch`] has the other pages.)
+        let deploying = self.stage() == super::land::Stage::Deploying && self.has_land();
         // A status lamp: green and steady when ready, brass and pulsing while running, brass
         // when something wants seeing to, red when no game can start.
-        ui.horizontal(|ui| {
+        if says != Says::Title { ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let (lamp, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
             let pulsing = running && !ta_ui::motion::still(ui.ctx());
@@ -224,13 +301,17 @@ impl LauncherApp {
             if pulsing {
                 ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
             }
+            let told = self.debriefs.shown().filter(|_| standing == Standing::Debrief).map(|debrief| (debrief.heading(), debrief.outcome()));
             let colour = match standing {
                 Standing::Career => RED,
+                Standing::Debrief => told.as_ref().map_or(GREEN, |(_, (_, colour))| *colour),
                 Standing::Ready => GREEN,
+                Standing::Running if deploying => GREEN,
                 Standing::Running | Standing::WentWrong | Standing::LoadOrder => AMBER,
             };
             ui.painter().add(metal::lamp(lamp.center(), 4.0, colour, on));
             let status = match (standing, self.game.running_for()) {
+                (Standing::Running, _) if deploying => t("TA REBORN IS STARTING").to_string(),
                 (Standing::Running, Some(time)) => tf("OPERATION IN PROGRESS · {time}", &[("time", &battles::length(time.as_secs()))]),
                 (Standing::Running, None) => t("OPERATION IN PROGRESS").to_string(),
                 (Standing::Career, _) => t("SERVICE RECORD UNREADABLE").to_string(),
@@ -238,18 +319,26 @@ impl LauncherApp {
                 (Standing::WentWrong, _) if launch_failed(&self.game) => t("THE GAME DID NOT START · SEE BELOW").to_string(),
                 (Standing::WentWrong, _) => t("THE LAST GAME WENT WRONG · SEE BELOW").to_string(),
                 (Standing::LoadOrder, _) => t("THE LOAD ORDER HAS A PROBLEM").to_string(),
-                (Standing::Ready, _) => t("ALL SYSTEMS GO").to_string(),
+                (Standing::Debrief, _) if told.is_some() => told.map_or(String::new(), |(heading, _)| heading),
+                (Standing::Debrief | Standing::Ready, _) => t("ALL SYSTEMS GO").to_string(),
             };
             if running {
                 // (The time ticks over each second.)
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
             }
-            banner_line(ui, RichText::new(status).font(strong(12.5)).extra_letter_spacing(ta_ui::i18n::tracking(2.2)), legible(colour, behind, 4.5));
+            // (What stands after it has its room first.)
+            let after = match standing {
+                Standing::Running if self.game.is_running() && !deploying => Some("END GAME"),
+                Standing::Career => Some("PUT IT RIGHT"),
+                Standing::LoadOrder => Some("FIX IT"),
+                _ => None,
+            }.map_or(0.0, |label| ActionButton::secondary(label).height(26.0).width_in(ui) + space::M + 2.0 * ui.spacing().item_spacing.x);
+            banner_state(ui, &status, legible(colour, behind, 4.5), after);
             // The way on, a button of its own apart from the words: a game that stopped
             // responding ended from here (asked first), the service record or the load order
             // put right.
             match standing {
-                Standing::Running if self.game.is_running() => {
+                Standing::Running if self.game.is_running() && !deploying => {
                     ui.add_space(space::M);
                     if ui.add(ActionButton::danger("END GAME").height(26.0)).hover_tip(t("Close the game at once, if it has stopped responding")).clicked() {
                         self.push(Action::EndGame);
@@ -269,18 +358,35 @@ impl LauncherApp {
                 }
                 _ => {}
             }
-        });
+        }); }
+        let mut size = 40.0 + 10.0 * ((tall - 230.0) / 130.0).clamp(0.0, 1.0);
+        if standing == Standing::Debrief && let Some((outcome, colour)) = self.debriefs.shown().map(super::debrief::Debrief::outcome) {
+            size *= 1.25;
+            widgets::fitted_title(ui, outcome, size, legible(colour, behind, 3.0));
+            if says != Says::All { return; }
+            ui.add_space(space::XS);
+            ui.scope(|ui| {
+                ui.set_max_width(ui.available_width().min(lines));
+                self.debrief_words(ui, behind);
+            });
+            return;
+        }
+        let welcome = if standing == Standing::Ready && self.newcomer() { self.welcome() } else { String::new() };
         let title = match standing {
+            Standing::Running if deploying => t("DEPLOYING COMMANDER"),
             Standing::Running => t("GAME RUNNING"),
             Standing::Career => t("CAREER NEEDS ATTENTION"),
             Standing::WentWrong => outcome_title(&self.game),
             Standing::LoadOrder => t("MODS NEED ATTENTION"),
-            Standing::Ready => t("READY FOR DEPLOYMENT"),
+            Standing::Ready if !welcome.is_empty() => &welcome,
+            Standing::Debrief | Standing::Ready => t("READY FOR DEPLOYMENT"),
         };
-        widgets::fitted_title(ui, title, 40.0 + 8.0 * ((tall - 210.0) / 90.0).clamp(0.0, 1.0), TEXT_BRIGHT);
+        widgets::fitted_title(ui, title, size, TEXT_BRIGHT);
+        if says != Says::All { return; }
         ui.add_space(space::XS);
         ui.scope(|ui| {
             ui.set_max_width(ui.available_width().min(lines));
+            if standing == Standing::WentWrong { return self.wrong_words(ui, behind); }
             self.banner_settings(ui);
             self.mod_set_chooser(ui, true);
             self.banner_mods(ui);
@@ -328,19 +434,77 @@ impl LauncherApp {
         }
     }
 
-    /// The banner's buttons, in a column `width` across: Play, and a battle on the map of the day
+    /// The newest saved game that still plays and is not over.
+    fn saved_game(&self) -> Option<&Record> {
+        self.battles.save.iter().chain(&self.battles.older_saves).find(|save| save.playable && !self.debriefs.is_over(save))
+    }
+
+    /// The battles a press away under the Play button, the one the player is likeliest to want first: the
+    /// newest saved game that still plays and is not over, to go on with; without one the skirmish last set
+    /// up, again; and a battle on the map of the day. Back from a battle, what comes after it (the
+    /// campaign's next mission, or the same skirmish again) and its replay are before those; after a game
+    /// that went wrong, the battle it was fighting. A newcomer has the lessons, and a first battle.
+    pub(super) fn battle_ways(&self) -> Vec<BattleWay> {
+        let saved = self.saved_game().cloned();
+        let again = self.battles.rematch.clone().map(BattleWay::Rematch);
+        let mut ways: Vec<BattleWay> = self.ways_back_in().into_iter().filter_map(|way| match way {
+            WayBack::Autosave(save) => Some(BattleWay::Continue(save)),
+            WayBack::Replay(replay) => Some(BattleWay::Watch(replay)),
+            _ => None,
+        }).collect();
+        if ways.is_empty() && self.newcomer() {
+            ways.extend(saved.map(BattleWay::Continue));
+            ways.push(BattleWay::Lessons);
+            ways.extend(self.day.map.clone().map(BattleWay::First));
+            return ways;
+        }
+        match self.debriefs.shown().filter(|_| self.standing() == Standing::Debrief) {
+            Some(debrief) => {
+                // (One left in the middle since is what they were at.)
+                ways.extend(saved.filter(|save| save.when > debrief.ended()).map(BattleWay::Continue));
+                ways.extend(match debrief.battle.context.mode {
+                    MatchMode::Campaign if self.battles.looking_for_the_next_mission() => Some(BattleWay::Mission(None)),
+                    MatchMode::Campaign => self.battles.next_mission.clone().map(|next| BattleWay::Mission(Some(next))),
+                    MatchMode::Skirmish => again,
+                    _ => None,
+                });
+                ways.extend(debrief.replay.clone().map(BattleWay::Watch));
+            }
+            None if ways.is_empty() => ways.extend(saved.map(BattleWay::Continue).or(again)),
+            None => {}
+        }
+        ways.extend(self.day.map.clone().map(BattleWay::Day));
+        ways
+    }
+
+    /// The maps of the battles under the Play button, for their pictures (the day's map has its own).
+    pub(crate) fn way_maps(&self) -> Vec<Field> {
+        let mut maps: Vec<Field> = Vec::new();
+        for way in self.battle_ways() {
+            let field = match &way {
+                BattleWay::Continue(record) | BattleWay::Watch(record) => self.field_of(record),
+                BattleWay::Rematch(rematch) => Some(self.field_now(rematch.map.clone())),
+                BattleWay::Mission(_) | BattleWay::Lessons | BattleWay::Day(_) | BattleWay::First(_) => None,
+            };
+            if let Some(field) = field && !maps.iter().any(|known| known.map == field.map) { maps.push(field); }
+        }
+        maps
+    }
+
+    /// The banner's buttons, in a column `width` across: Play, and the battles a press away (`ways`)
     /// under it (`beside` it in a narrow window with the room). Where they stand.
-    fn hero_buttons(&mut self, ui: &mut Ui, standing: Standing, compact: bool, width: f32, beside: bool) -> Rect {
+    fn hero_buttons(&mut self, ui: &mut Ui, standing: Standing, compact: bool, width: f32, beside: bool, ways: &[BattleWay]) -> Rect {
         let running = standing == Standing::Running;
-        ui.spacing_mut().item_spacing = vec2(space::M, 10.0);
+        ui.spacing_mut().item_spacing = vec2(space::M, WAYS_GAP);
         let play = |this: &mut Self, ui: &mut Ui| {
             // (Its well says what wants seeing to: the last game's end, the mods' load order.)
             let state = match standing {
+                Standing::Running if this.stage() == super::land::Stage::Deploying => PlayState::Starting,
                 Standing::Running => PlayState::Running,
                 Standing::WentWrong if this.recovery_offered() => PlayState::Attention(n("WAYS BACK IN BELOW")),
                 Standing::WentWrong => PlayState::Attention(n("SEE BELOW")),
                 Standing::LoadOrder => PlayState::Attention(n("CHECK THE LOAD ORDER")),
-                Standing::Career | Standing::Ready => PlayState::Ready,
+                Standing::Career | Standing::Debrief | Standing::Ready => PlayState::Ready,
             };
             let response = widgets::play_button(ui, state, compact);
             // (Where the gamepad's first move or A puts the focus: PLAY, not a link out.)
@@ -355,38 +519,157 @@ impl LauncherApp {
                 _ => response.hover_tip(t("Start the game (Enter)")),
             };
         };
-        let battle = |this: &mut Self, ui: &mut Ui, width: f32| {
-            let Some(map) = this.day.map.clone() else { return };
-            let response = ui.add_enabled_ui(!running, |ui| deck::day_tile(ui, &map, this.day.picture(), width)).inner;
-            if response.hover_tip(t("A quick battle on this map: choose your opponents, and start. Another map each day."))
-                .disabled_tip(t("The game is running. Close it to launch again.")).clicked() {
-                this.push(Action::QuickBattle(map));
-            }
-        };
         if beside {
             ui.horizontal(|ui| {
                 play(self, ui);
                 let room = ui.available_width().min(width * 1.4);
-                battle(self, ui, room);
+                for way in ways.iter().take(1) { self.battle_way(ui, way, room, running); }
             });
         } else {
             play(self, ui);
-            battle(self, ui, width);
+            for way in ways { self.battle_way(ui, way, width, running); }
         }
         ui.min_rect()
+    }
+
+    /// One of the battles under the Play button, as a tile `width` across.
+    fn battle_way(&mut self, ui: &mut Ui, way: &BattleWay, width: f32, running: bool) {
+        // (Its place is held while it is not known yet: nothing jumps as it comes.)
+        let Some(told) = self.told_of(way).filter(|_| !self.debriefs.reading()) else {
+            ui.allocate_space(vec2(width, deck::WAY_TILE));
+            return;
+        };
+        let drawn = |map: &str| self.way.pictures.iter().find(|(name, _)| name == map).map(|(_, picture)| picture);
+        let face = match way {
+            BattleWay::Day(_) | BattleWay::First(_) => deck::Face::Map(self.day.picture()),
+            _ => match way.map(&self.debriefs).map(|map| (drawn(&map), self.way.loading())) {
+                Some((picture, loading)) if picture.is_some() || loading => deck::Face::Map(picture),
+                _ => deck::Face::Mode(told.mode, self.posters.picture(ui.ctx(), told.mode).map(|(picture, _)| picture)),
+            },
+        };
+        let tile = deck::Way { caption: told.caption, name: &told.name, details: told.details, face, on: told.on };
+        let response = ui.add_enabled_ui(!running, |ui| deck::way_tile(ui, &tile, width)).inner;
+        if response.hover_tip(told.tip).disabled_tip(t("The game is running. Close it to launch again.")).clicked() {
+            self.take_way(way.clone());
+        }
+    }
+
+    /// What is told of a battle a press away, here and in the box for everything; nothing of a mission
+    /// still being looked for.
+    pub(super) fn told_of(&self, way: &BattleWay) -> Option<Told> {
+        use deck::Mode;
+        // (A battle goes by its map as the game titled it; a mission, whose map is but a file's name, by its own.)
+        let named = |record: &Record| crate::hero::map_of_record(&record.title).unwrap_or_else(|| record.title.clone());
+        let crashed = self.outcome().is_some();
+        Some(match way {
+            BattleWay::Mission(None) => return None,
+            BattleWay::Lessons => Told { caption: t("NEW HERE?"), name: t("TUTORIAL").to_string(), details: Vec::new(), mode: Mode::Tutorial, on: true,
+                tip: t("New to Total Annihilation? Start with the tutorial: five short lessons.") },
+            BattleWay::First(map) => Told { caption: t("YOUR FIRST BATTLE"), name: map.clone(), details: Vec::new(), mode: Mode::Skirmish, on: false,
+                tip: t("A small map and one easy opponent: straight into battle") },
+            // (The battle the game was fighting as it went wrong.)
+            BattleWay::Watch(replay) if crashed => Told { caption: t("WATCH TO THE CRASH"), name: named(replay), details: vec![battles::length(replay.length)], mode: Mode::Skirmish, on: true,
+                tip: t("The battle's replay, kept as the game crashed: it plays up to the crash") },
+            BattleWay::Mission(Some(next)) => Told {
+                caption: if self.debriefs.shown().is_some_and(|debrief| debrief.lost_mission(next)) { t("TRY AGAIN") } else { t("NEXT MISSION") },
+                name: next.title.clone(),
+                details: vec![tf("MISSION {n} OF {total}", &[("n", &(next.index + 1)), ("total", &next.missions)]), format!("{} / {}", next.index + 1, next.missions)],
+                mode: Mode::Campaign,
+                on: true,
+                tip: t("The briefing, then the mission"),
+            },
+            BattleWay::Watch(replay) => Told { caption: t("WATCH"), name: named(replay), details: vec![battles::length(replay.length)], mode: Mode::Skirmish, on: true,
+                tip: t("Watch this battle's replay") },
+            BattleWay::Continue(save) => {
+                let (length, age) = (battles::length(save.length), battles::age(save.when));
+                Told { caption: t("CONTINUE"), name: named(save), details: vec![format!("{length} · {age}"), age, length], mode: Mode::Campaign, on: true,
+                    tip: t("Your newest saved game, from where it was left") }
+            }
+            BattleWay::Rematch(rematch) => Told { caption: t("REMATCH"), name: rematch.map.clone(), details: vec![tf("{n} players", &[("n", &rematch.players)])], mode: Mode::Skirmish, on: false,
+                tip: t("The skirmish as you last set it up: straight into battle") },
+            BattleWay::Day(map) => Told { caption: t("MAP OF THE DAY"), name: map.clone(), details: Vec::new(), mode: Mode::Skirmish, on: false,
+                tip: t("A quick battle on this map: choose your opponents, and start. Another map each day.") },
+        })
+    }
+
+    /// Goes on with it, or starts it.
+    pub(super) fn take_way(&mut self, way: BattleWay) {
+        match way {
+            BattleWay::Continue(save) => self.open_battle(save, "--load"),
+            BattleWay::Watch(replay) => self.open_battle(replay, "--replay"),
+            BattleWay::Mission(next) => if let Some(next) = next { self.push(Action::PlayWith(next.briefing())) },
+            BattleWay::Rematch(_) => self.push(Action::PlayWith(["--skip-intro", "--rematch"].map(Into::into).to_vec())),
+            BattleWay::Day(map) => self.push(Action::QuickBattle(map)),
+            BattleWay::Lessons => self.push(Action::PlayWith(["--skip-intro", "--open", "tutorial"].map(Into::into).to_vec())),
+            BattleWay::First(map) => self.push(Action::PlayWith(self.first_battle_args(&map))),
+        }
+    }
+
+    /// The ways into a battle there are for the menu of the launcher's button on the taskbar, once it
+    /// is known which.
+    pub(crate) fn ways_to_go(&self) -> Option<Vec<Go>> {
+        if self.detection.install().is_none() { return Some(Vec::new()); }
+        if self.debriefs.reading() || !self.day.known() { return None; }
+        let there = |way: &Go| match way {
+            Go::Continue => self.saved_game().is_some(),
+            Go::Rematch => self.battles.rematch.is_some(),
+            Go::MapOfTheDay => self.day.map.is_some(),
+        };
+        Some(<Go as clap::ValueEnum>::value_variants().iter().copied().filter(there).collect())
+    }
+
+    /// Goes on with the battle that the launcher was started for from there, or called for. (Where
+    /// something is being asked it only comes to the front: that is what the player has before them
+    /// then.)
+    pub(crate) fn go_on(&mut self, ctx: &egui::Context) {
+        let Some(go) = self.go else { return };
+        if self.question_open() {
+            self.go = None;
+            return;
+        }
+        // (On the Play page, where a start is worth seeing, and where the day's map is looked up. And
+        // not before it is known which saved games are over.)
+        let ready = match go {
+            _ if self.detection.install().is_none() => true,
+            Go::Continue => self.page == crate::app::Page::Play && !self.debriefs.reading(),
+            Go::Rematch => self.page == crate::app::Page::Play,
+            Go::MapOfTheDay => self.day.known(),
+        };
+        if !ready {
+            self.open_page(crate::app::Page::Play);
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            return;
+        }
+        self.go = None;
+        let way = match go {
+            Go::Continue => self.saved_game().cloned().map(BattleWay::Continue),
+            Go::Rematch => self.battles.rematch.clone().map(BattleWay::Rematch),
+            Go::MapOfTheDay => self.day.map.clone().map(BattleWay::Day),
+        };
+        match (self.no_start(), way) {
+            (Some(why), _) => self.notify(why, AMBER),
+            (None, Some(way)) => self.take_way(way),
+            // (Won or deleted since Windows was told of it.)
+            (None, None) => self.notify(t("That battle is no longer there. Choose one here."), AMBER),
+        }
     }
 
     /// Where the banner's picture is from, on a small steel plate bolted over its frame's upper
     /// pipe, a step in from the right corner (`banner` is the frame's): the player's photo (to
     /// their pictures), or the map of their last battle (to it on the Maps page), coming in with
-    /// it (`appear`). The map of the day has no plate: its tile under the Play button names it.
-    fn hero_source(&mut self, ui: &mut Ui, banner: Rect, appear: f32) {
-        let photo = self.battles.backdrop.as_ref().map(|(path, _)| path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string()));
-        let last = self.hero.shown.as_ref().filter(|shown| photo.is_none() && shown.source == crate::hero::Source::LastBattle).map(|shown| shown.map.clone());
-        let (label, tip, action) = match (photo, last) {
+    /// it (`appear`). The map of the day has a plate where no tile under the Play button names it
+    /// (`named`).
+    fn hero_source(&mut self, ui: &mut Ui, banner: Rect, appear: f32, photo: bool, named: bool) {
+        use crate::hero::Source;
+        let photo = self.battles.backdrop.as_ref().filter(|_| photo).map(|(path, _)| path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string()));
+        // (The battle just fought is named beside its land.)
+        if self.standing() == Standing::Debrief { return; }
+        let map = self.hero.shown.as_ref().map(|shown| (shown.source, shown.map.clone()));
+        let (label, tip, action) = match (photo, map) {
             (Some(name), _) => (tf("YOUR PHOTO · {name}", &[("name", &ta_ui::i18n::upper(&name))]), t("Open your pictures"), Action::OpenFolder(self.battles.pictures_dir.clone())),
-            (None, Some(map)) => (tf("LAST BATTLE · {map}", &[("map", &ta_ui::i18n::upper(&map))]), t("Show this map on the Maps page"), Action::ShowMap(map)),
-            (None, None) => return,
+            (None, Some((Source::LastBattle, map))) => (tf("LAST BATTLE · {map}", &[("map", &ta_ui::i18n::upper(&map))]), t("Show this map on the Maps page"), Action::ShowMap(map)),
+            (None, Some((Source::OfTheDay, map))) if !named => (format!("{} · {}", t("MAP OF THE DAY"), ta_ui::i18n::upper(&map)), t("Show this map on the Maps page"), Action::ShowMap(map)),
+            _ => return,
         };
         let (at, room) = nameplate_room(banner);
         const BOLT: f32 = 15.0;
@@ -416,127 +699,39 @@ impl LauncherApp {
         }
     }
 
-    /// How far the strip of news under the banner is down (0 to 1): all of it while there is news
-    /// to tell, drawn up out of the way once it is put away.
-    fn strip_open(&self, ctx: &egui::Context) -> f32 {
-        ta_ui::motion::glide(ctx, egui::Id::new("launcher_news_strip"), if self.news.is_some() { 1.0 } else { 0.0 }, 0.22)
-    }
-
-    /// After an update, until it is put away: what is new, in two lines at the most, on a strip
-    /// that hangs from the `banner`'s frame as one more bay of it, with WHAT'S NEW beside it
-    /// (under it in a narrow window).
-    fn news_strip(&mut self, ui: &mut Ui, banner: Rect) {
-        const TICK: f32 = 18.0;
-        let open = self.strip_open(ui.ctx());
-        if open <= 0.0 {
-            return;
-        }
-        // (The banner's lower pipe is the strip's upper one: the strip starts as far over it as
-        // the frame's pipes stand in from its edge.)
-        let edge = banner.bottom() - metal::pipe_frame_path(banner, HERO_PIPE).bottom();
-        let top = pos2(banner.left(), banner.bottom() - 2.0 * edge);
-        let pad = vec2(metal::pipe_inset(HERO_PIPE) + space::XL, metal::pipe_inset(HERO_PIPE) + 9.0);
-        let under = ui.painter().add(egui::Shape::Noop);
-        let kept = egui::Id::new("launcher_news_strip_height");
-        let (mut done, mut notes) = (false, false);
-        let height = if let Some(release) = self.news.clone() {
-            let room = Rect::from_min_size(top + pad, vec2(banner.width() - 2.0 * pad.x, 1.0));
-            let mut ui = ui.new_child(UiBuilder::new().max_rect(room).layout(Layout::top_down(Align::Min)));
-            let more = ActionButton::secondary("WHAT'S NEW").height(28.0);
-            let away = |ui: &mut Ui| widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Dismiss")).clicked();
-            let buttons = more.width_in(&ui) + space::S + 26.0;
-            if room.width() >= 540.0 {
-                let words = news_words(&ui, &release, true, (room.width() - TICK - 10.0 - space::XL - buttons).min(MEASURE));
-                let row = vec2(room.width(), words.size().y.max(28.0));
-                ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-                    ui.set_min_size(row);
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    widgets::status_mark(ui, Mark::Ok);
-                    ui.add_space(10.0);
-                    ui.add(egui::Label::new(words));
-                    ui.add_space((ui.available_width() - buttons).max(0.0));
-                    notes = ui.add(more).hover_tip(t("Everything this version brings")).clicked();
-                    ui.add_space(space::S);
-                    done = away(ui);
-                });
-            } else {
-                ui.spacing_mut().item_spacing.y = space::S;
-                ui.horizontal(|ui| {
-                    widgets::status_mark(ui, Mark::Ok);
-                    ui.label(news_heading(&release));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| done = away(ui));
-                });
-                ui.add(egui::Label::new(news_words(&ui, &release, false, room.width().min(MEASURE))));
-                notes = ui.add(more).hover_tip(t("Everything this version brings")).clicked();
-            }
-            let height = (ui.min_rect().height() + 2.0 * pad.y).round();
-            ui.ctx().data_mut(|d| d.insert_temp(kept, height));
-            height
-        } else {
-            // (Put away: the empty bay, on its way up behind the banner's pipe.)
-            egui::lerp(2.0 * edge..=ui.ctx().data(|d| d.get_temp(kept)).unwrap_or(2.0 * edge), open)
-        };
-        let frame = Rect::from_min_size(top, vec2(banner.width(), height));
-        let path = metal::pipe_frame_path(frame, HERO_PIPE);
-        let mut bay = vec![metal::plate(ui.ctx(), Rect::from_min_max(pos2(frame.left(), path.top()), frame.max), PANEL), metal::pipe_frame(frame, HERO_PIPE)];
-        bay.extend([path.left_top(), path.right_top()].map(|corner| metal::accent_joint(corner, metal::pipe_frame_joint(HERO_PIPE), SKY)));
-        ui.painter().set(under, egui::Shape::Vec(bay));
-        ui.advance_cursor_after_rect(frame);
-        if notes {
-            self.open_whats_new();
-        }
-        if done || notes {
-            self.news = None;
-            self.config.launcher.seen_version = env!("CARGO_PKG_VERSION").to_string();
-        }
-    }
-
-    /// The ways into the game as tiles (three across, each with a line or three on what it is,
-    /// all as tall as the tallest's words need; two across with their names alone in a narrow
-    /// window), using the same saved settings and launch feedback as Play. A commander yet to
-    /// finish a battle is led to the tutorial first: its tile comes first, in brass.
-    fn quick_start(&mut self, ui: &mut Ui) {
+    /// The ways into the game as posters ([`super::posters`]), all six in a row where there is the width,
+    /// using the same saved settings and launch feedback as Play. A commander yet to finish a battle is
+    /// led to the tutorial first: its poster comes first, framed in brass. `left`: how much there is of
+    /// the first screen for them.
+    fn quick_start(&mut self, ui: &mut Ui, left: f32) {
         use deck::Mode;
+        let top = ui.cursor().top();
         let ready = !self.game_running();
         let newcomer = self.newcomer();
-        widgets::card_title(ui, "QUICK START");
-        if newcomer {
-            ui.label(RichText::new(t("New to Total Annihilation? Start with the tutorial: five short lessons.")).color(TEXT));
-            ui.add_space(space::XS);
-        }
-        let tutorial = (Mode::Tutorial, n("TUTORIAL"), n("Learn the controls and practise commanding your army"), &["--skip-intro", "--open", "tutorial"][..]);
-        let modes: Vec<_> = newcomer.then_some(tutorial).into_iter().chain([
-            (Mode::Skirmish, n("SKIRMISH"), n("Choose a map and opponents for a new battle"), &["--skip-intro", "--open-skirmish"][..]),
-            (Mode::Campaign, n("CAMPAIGN"), n("Choose an Arm or Core campaign mission"), &["--skip-intro", "--open-campaign"][..]),
-            (Mode::Scenarios, n("SCENARIOS"), n("Battles set up in advance, each with a goal of its own"), &["--skip-intro", "--open", "scenarios"][..]),
-            (Mode::Conquest, n("CONQUEST"), n("Take a galaxy, system by system, as your Commander rises"), &["--skip-intro", "--open", "conquest"][..]),
-            (Mode::Multiplayer, n("MULTIPLAYER"), n("Host a battle or join one over the network"), &["--skip-intro", "--open", "multiplayer"][..]),
-        ]).chain((!newcomer).then_some(tutorial)).collect();
-        let width = ui.available_width();
-        let full = width >= 560.0;
-        let (columns, gap) = (if full { 3 } else { 2 }, 12.0);
-        let across = ((width - gap * (columns - 1) as f32) / columns as f32).floor();
-        // (Every tile as tall as the tallest's words need: what a longer translation says is
-        // read whole, not cut short.)
-        let tall = if full { modes.iter().map(|&(_, label, hint, _)| deck::mode_tile_height(ui, label, hint, across, 76.0)).fold(76.0, f32::max) } else { 56.0 };
-        let size = vec2(across, tall);
+        // (Its title goes where that is what it takes to have the posters on the first screen.)
+        let titled = !(posters::LOWEST..posters::LOWEST + 32.0).contains(&left);
+        widgets::passing(ui, |ui| if titled { widgets::card_title(ui, "QUICK START") });
+        let mut modes = MODES;
+        if newcomer { modes.rotate_right(1); }
+        // (No taller than leaves all of them on the first screen.)
+        let (columns, size) = posters::layout(ui.available_width(), modes.len(), left - (ui.cursor().top() - top));
+        let told = posters::tells(size);
         let rows = modes.len().div_ceil(columns);
         for (index, row) in modes.chunks(columns).enumerate() {
-            let words = row.iter().map(|&(_, label, hint, _)| deck::mode_words_height(ui, label, full.then_some(hint), size)).fold(0.0, f32::max);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for &(mode, label, hint, args) in row {
-                    let response = ui.add_enabled_ui(ready, |ui| deck::mode_tile(ui, mode, label, full.then_some(hint), size, words, newcomer && mode == Mode::Tutorial)).inner;
-                    // (Its line is on the tile when there is room; else in its tooltip.)
-                    let response = if full { response } else { response.hover_tip(t(hint)) };
+                ui.spacing_mut().item_spacing.x = posters::GAP;
+                for &ModeIn { mode, label, hint, args } in row {
+                    let response = ui.add_enabled_ui(ready, |ui| posters::poster(ui, &self.posters, mode, label, hint, size, newcomer && mode == Mode::Tutorial)).inner;
+                    // (Its line is on the poster when there is room; else in its tooltip.)
+                    let response = if told { response } else { response.hover_tip(t(hint)) };
                     if response.disabled_tip(t("The game is running. Close it to launch again.")).clicked() {
                         self.push(Action::PlayWith(args.iter().map(Into::into).collect()));
                     }
                 }
             });
-            // (The rows as far apart as the tiles in them; the page spaces what comes after.)
+            // (The rows as far apart as the posters in them; the page spaces what comes after.)
             if index + 1 < rows {
-                ui.add_space(gap - ui.spacing().item_spacing.y);
+                ui.add_space(posters::GAP - ui.spacing().item_spacing.y);
             }
         }
     }
@@ -572,55 +767,10 @@ impl LauncherApp {
         }
     }
 
-    /// The first start: what it found on this computer and how it set the game up.
-    fn first_run_card(&mut self, ui: &mut Ui) {
-        let Some(first) = &self.first_run else { return };
-        let mut dismiss = false;
-        let mut settings = false;
-        let mut optimise = false;
-        closable_card(ui, GREEN, |ui| {
-            ui.horizontal(|ui| {
-                widgets::status_mark(ui, Mark::Ok);
-                ui.label(RichText::new(t("SET UP FOR THIS COMPUTER")).font(strong(13.0)).color(GREEN).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    dismiss = widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Dismiss")).clicked();
-                });
-            });
-            measured(ui, |ui| {
-                let computer = first.computer.summary_in(|threads| tf("{n} threads", &[("n", &threads)]), |gb| tf("{gb} GB", &[("gb", &gb)]));
-                if !computer.is_empty() {
-                    wrapped(ui, &computer, TEXT);
-                }
-                let (w, h) = first.size;
-                // ("HIGH" in a sentence: "High".)
-                let level: String = t(first.level.label()).chars().enumerate().map(|(i, c)| if i == 0 { c } else { c.to_lowercase().next().unwrap_or(c) }).collect();
-                wrapped(ui, &tf("{level} graphics, {width} × {height}, full screen. They are yours to change in Settings.", &[("level", &level), ("width", &w), ("height", &h)]), TEXT);
-                if let Some(language) = &first.language {
-                    let words = if cfg!(windows) { tf("The menus are in {language}, as Windows is.", &[("language", language)]) }
-                        else { tf("The menus are in {language}, this computer's language.", &[("language", language)]) };
-                    wrapped(ui, &words, TEXT);
-                }
-            });
-            ui.add_space(space::XS);
-            (settings, optimise) = super::benchmark::first_run_buttons(ui);
-        });
-        gap(ui, space::XL);
-        if settings {
-            // (The graphics it set, which the card is about.)
-            self.page = crate::app::Page::Settings;
-            self.settings_view.open(ta_ui::settings::Category::Graphics);
-        }
-        if optimise {
-            self.open_optimise();
-        }
-        if dismiss || settings || optimise {
-            self.first_run = None;
-        }
-    }
-
     /// The banner's word on the state of things, what matters most first ([`Standing`]).
     fn standing(&self) -> Standing {
-        if self.game_running() {
+        // (As it ends, what it came to is a moment in coming: it runs till then.)
+        if self.game_running() || self.debriefs.reading_a_run() {
             Standing::Running
         } else if self.career_unreadable() {
             // (Whatever else, no game starts till the service record is put right.)
@@ -629,13 +779,21 @@ impl LauncherApp {
             Standing::WentWrong
         } else if self.load_order_broken() {
             Standing::LoadOrder
+        } else if self.debriefs.shown().is_some() {
+            Standing::Debrief
         } else {
             Standing::Ready
         }
     }
 
+    /// The last game went wrong and that is still told on this page: what it came to, for the
+    /// other pages to say (marked for translation).
+    pub(crate) fn outcome(&self) -> Option<&'static str> {
+        (self.game.went_wrong() && !self.game_running()).then(|| outcome_words(&self.game))
+    }
+
     /// The Mods page's LOAD ORDER, where mods that cannot be loaded together are put right.
-    fn show_load_order(&mut self) {
+    pub(super) fn show_load_order(&mut self) {
         self.open_page(crate::app::Page::Mods);
         self.mods_tab = crate::app::ModsTab::LoadOrder;
     }
@@ -645,7 +803,7 @@ impl LauncherApp {
     /// from the replay it kept; the game again without the mods that are on, with safe graphics
     /// or on the other graphics API, each for that start alone. (A start the launcher refused,
     /// the mods at odds, can go without them.)
-    fn ways_back_in(&self) -> Vec<WayBack> {
+    pub(super) fn ways_back_in(&self) -> Vec<WayBack> {
         let mut ways = Vec::new();
         match &self.game {
             GameState::Exited { success: false, started, crash, api, .. } => {
@@ -673,207 +831,49 @@ impl LauncherApp {
         ways
     }
 
-    /// Whether the card below the banner offers ways back in ([`Self::ways_back_in`]).
+    /// Whether there are ways back in after a game that went wrong ([`Self::ways_back_in`]).
     fn recovery_offered(&self) -> bool {
         !self.ways_back_in().is_empty()
     }
 
-    /// The game failed to start, crashed, or stopped with an error: what happened (the game's own
-    /// last error, when it said one), the ways back in ([`Self::ways_back_in`]), and its crash
-    /// report and log for a report.
-    fn launch_feedback(&mut self, ui: &mut Ui) {
-        let (title, text, log, crash, error) = match &self.game {
-            GameState::Failed(message) => (t("LAUNCH FAILED"), message.clone(), None, None, None),
+    /// Whether this way back in is the battle a tile under the Play button goes on with, or shows.
+    pub(super) fn under_play(&self, way: &WayBack) -> bool {
+        self.land.ways.iter().any(|tile| match (way, tile) {
+            (WayBack::Autosave(record), BattleWay::Continue(shown)) | (WayBack::Replay(record), BattleWay::Watch(shown)) => record == shown,
+            _ => false,
+        })
+    }
+
+    /// How the last game failed to start, crashed, or stopped with an error: what happened (and the
+    /// game's own last error, when it said one), and what goes with a report.
+    pub(super) fn wrong(&self) -> Option<Wrong> {
+        self.outcome()?;
+        match &self.game {
+            GameState::Failed(message) => Some(Wrong { words: message.clone(), said: None, log: None, crash: None }),
             GameState::Exited { success: false, code, ran_for, log, crash, error, .. } => {
                 let secs = ran_for.as_secs_f32();
                 let length = if secs < 60.0 { seconds_in(secs, &ta_ui::i18n::language()) } else { battles::length(ran_for.as_secs()) };
-                let text = match code {
+                let words = match code {
                     Some(c) => tf("The game stopped after {time} with exit code {code}.", &[("time", &length), ("code", c)]),
                     // (A crash of a game the launcher followed but did not start, or that crashed
                     // while no launcher watched: its exit code is not known, only its report.)
                     None if crash.is_some() => t("The game stopped.").to_string(),
                     None => tf("The game stopped after {time}.", &[("time", &length)]),
                 };
-                (outcome_title(&self.game), text, log.clone(), crash.clone(), error.clone())
+                let said = crash.as_ref().map(|crash| crash.message.clone()).or_else(|| error.clone());
+                Some(Wrong { words, said, log: log.clone(), crash: crash.clone() })
             }
-            _ => return,
-        };
-        let ways = self.ways_back_in();
-        let ready = !self.game_running();
-        closable_card(ui, RED, |ui| {
-            ui.horizontal(|ui| {
-                widgets::status_mark(ui, Mark::Error);
-                ui.label(RichText::new(title).font(strong(13.0)).color(RED).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::icon_button(ui, Glyph::Close, true).hover_tip(t("Dismiss")).clicked() {
-                        self.game = GameState::Idle;
-                        ui.ctx().request_repaint();
-                    }
-                });
-            });
-            // What happened; the ways back in; then, apart, what to send with a report.
-            measured(ui, |ui| {
-                wrapped(ui, &text, TEXT);
-                if let Some(crash) = &crash {
-                    ui.add(egui::Label::new(RichText::new(&crash.message).font(mono(12.0)).color(STEEL)).wrap());
-                } else if let Some(error) = &error {
-                    // (What the game itself said of why, from its log.)
-                    ui.add(egui::Label::new(RichText::new(error).font(mono(12.0)).color(STEEL)).wrap());
-                }
-            });
-            if !ways.is_empty() {
-                ui.add_space(space::XS);
-                ui.label(caption("WAYS BACK IN"));
-                let chosen = ui.add_enabled_ui(ready, |ui| ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    let mut chosen = None;
-                    for way in &ways {
-                        let (button, tip) = way.button();
-                        if ui.add(button).hover_tip(tip).disabled_tip(t("The game is running. Close it to launch again.")).clicked() {
-                            chosen = Some(way.clone());
-                        }
-                    }
-                    chosen
-                }).inner).inner;
-                if let Some(way) = chosen {
-                    self.take_way_back(way);
-                }
-                ui.add_space(space::M);
-            } else {
-                ui.add_space(space::XS);
-            }
-            if crash.is_some() {
-                measured(ui, |ui| wrapped(ui, t("Its crash report has what is needed to look into it: please include it if you report the problem."), STEEL));
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                // (Mods that cannot be loaded together: where to put them right.)
-                if crash.is_none() && self.load_order_broken()
-                    && ui.add(ActionButton::secondary("LOAD ORDER")).hover_tip(t("The mods that are on, in the order they load: what is wrong is shown there, with what puts it right")).clicked()
-                {
-                    self.show_load_order();
-                }
-                if let Some(crash) = &crash {
-                    if ui.add(ActionButton::secondary("OPEN CRASH REPORT")).clicked() {
-                        self.push(Action::OpenPath(crash.report.clone()));
-                    }
-                    let log_line = log.as_ref().map_or(String::new(), |log| format!("\n{}", log.display()));
-                    let details = format!("TA Reborn {}\n{}\n{}{log_line}", crate::version_label(), crash.message, crash.report.display());
-                    if ui.add(ActionButton::secondary("COPY DETAILS")).hover_tip(t("The version and the crash, to paste into a report")).clicked() {
-                        self.push(Action::Copy(details));
-                    }
-                }
-                if let Some(log) = log
-                    && ui.add(ActionButton::secondary("OPEN GAME LOG")).clicked()
-                {
-                    self.push(Action::OpenPath(log));
-                }
-                let issues = format!("{}/issues/new", crate::app::PROJECT_URL);
-                if ui.add(ActionButton::secondary("REPORT A PROBLEM ↗")).hover_tip(t("Tell us what happened on the project's page (copy the details first)")).clicked() {
-                    self.push(Action::OpenUrl(issues));
-                }
-            });
-        });
-        gap(ui, space::XL);
-    }
-
-    /// Recent saved games and replays, each a click away; the ways back into what the player was
-    /// fighting; the folders they are in.
-    fn battles_card(&mut self, ui: &mut Ui) {
-        self.want_next_mission();
-        let (save, replay) = (self.battles.save.clone(), self.battles.replay.clone());
-        let (older_saves, older_replays) = (self.battles.older_saves.clone(), self.battles.older_replays.clone());
-        let ready = !self.game_running();
-        let folders = [
-            (t("SAVES"), self.battles.saves_dir.clone()),
-            (t("REPLAYS"), self.battles.replays_dir.clone()),
-            (t("PICTURES"), self.battles.pictures_dir.clone()),
-        ];
-        widgets::card(ui, |ui| {
-            widgets::card_title(ui, "YOUR BATTLES");
-            let mut chosen = None;
-            if save.is_none() && replay.is_none() {
-                measured(ui, |ui| wrapped(ui, t("Your battles come here: single-player battles save themselves every five minutes, and every battle is recorded as a replay. Continue the last one, or watch it again, with one click."), STEEL));
-            } else {
-                let mods = &self.mods;
-                if ui.available_width() < 660.0 {
-                    if let Some(record) = record_slot(ui, t("RECENT SAVES"), save.as_ref(), &older_saves, t("CONTINUE"), "--load", ready, mods, None) { chosen = Some((record, "--load")); }
-                    ui.add_space(space::M);
-                    if let Some(record) = record_slot(ui, t("RECENT REPLAYS"), replay.as_ref(), &older_replays, t("WATCH"), "--replay", ready, mods, None) { chosen = Some((record, "--replay")); }
-                } else {
-                    let row = egui::Id::new("launcher_recent_slots");
-                    widgets::columns(ui, 2, |columns| {
-                        if let Some(record) = record_slot(&mut columns[0], t("RECENT SAVES"), save.as_ref(), &older_saves, t("CONTINUE"), "--load", ready, mods, Some(row)) {
-                            chosen = Some((record, "--load"));
-                        }
-                        if let Some(record) = record_slot(&mut columns[1], t("RECENT REPLAYS"), replay.as_ref(), &older_replays, t("WATCH"), "--replay", ready, mods, Some(row)) {
-                            chosen = Some((record, "--replay"));
-                        }
-                    });
-                    // The taller of the two, for both next frame (once more now if it changed).
-                    let ctx = ui.ctx();
-                    let tallest = ["--load", "--replay"].iter().map(|flag| ctx.data(|d| d.get_temp::<f32>(row.with(flag))).unwrap_or(0.0)).fold(0.0, f32::max);
-                    if ctx.data(|d| d.get_temp::<f32>(row)).is_none_or(|was| (was - tallest).abs() > 0.5) {
-                        ctx.data_mut(|d| d.insert_temp(row, tallest));
-                        ctx.request_repaint();
-                    }
-                }
-            }
-            if let Some((record, flag)) = chosen {
-                self.open_battle(record, flag);
-            }
-            self.jump_back_in(ui, ready);
-            // Their folders, quietly at the foot.
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
-                ui.label(widgets::caption("OPEN"));
-                for (label, dir) in &folders {
-                    if ui.link(RichText::new(*label).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).hover_tip(dir.display().to_string()).clicked() {
-                        self.push(Action::OpenFolder(dir.clone()));
-                    }
-                }
-            });
-        });
-    }
-
-    /// The ways back into what the player was fighting, each where it applies: REMATCH (the
-    /// skirmish last set up, straight into battle), NEXT MISSION (the campaign's, from its
-    /// briefing) and ALL SAVES AND REPLAYS (the game's own list of them, to load, watch or delete).
-    fn jump_back_in(&mut self, ui: &mut Ui, ready: bool) {
-        let (rematch, next) = (self.battles.rematch.clone(), self.battles.next_mission.clone());
-        let records = self.battles.save.is_some() || self.battles.replay.is_some();
-        if rematch.is_none() && next.is_none() && !records {
-            return;
+            _ => None,
         }
-        ui.add_space(space::S);
-        let start = ui.add_enabled_ui(ready, |ui| ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            let mut start: Option<Vec<String>> = None;
-            let busy = t("The game is running. Close it to launch again.");
-            if let Some(rematch) = &rematch {
-                let tip = tf("{map} with {n} players, as you last set it up: straight into battle", &[("map", &rematch.map), ("n", &rematch.players)]);
-                if ui.add(ActionButton::secondary("REMATCH")).hover_tip(tip).disabled_tip(busy).clicked() {
-                    start = Some(["--skip-intro", "--rematch"].map(String::from).to_vec());
-                }
-                ui.label(RichText::new(&rematch.map).color(STEEL));
-                ui.add_space(space::S);
-            }
-            if let Some(next) = &next {
-                let which = tf("{campaign} · mission {n} of {total}", &[("campaign", &next.title), ("n", &(next.index + 1)), ("total", &next.missions)]);
-                if ui.add(ActionButton::secondary("NEXT MISSION")).hover_tip(t("The briefing, then the mission")).disabled_tip(busy).clicked() {
-                    start = Some(vec!["--skip-intro".into(), "--open-campaign".into(), "--mission".into(), format!("{}:{}", next.campaign, next.index)]);
-                }
-                ui.label(RichText::new(which).color(STEEL));
-                ui.add_space(space::S);
-            }
-            if records && ui.add(ActionButton::secondary("ALL SAVES AND REPLAYS")).hover_tip(t("The game's own list of your saved games and replays: load, watch or delete them")).disabled_tip(busy).clicked() {
-                start = Some(["--skip-intro", "--open", "records"].map(String::from).to_vec());
-            }
-            start
-        }).inner).inner;
-        if let Some(args) = start {
-            self.push(Action::PlayWith(args.into_iter().map(Into::into).collect()));
+    }
+
+    /// What happened as the last game went wrong, in the banner's words, over a picture no brighter than
+    /// `behind`: whole in the tooltip where it is cut short.
+    fn wrong_words(&self, ui: &mut Ui, behind: Color32) {
+        let Some(wrong) = self.wrong() else { return };
+        banner_words(ui, RichText::new(&wrong.words), legible(TEXT, behind, 4.5), if wrong.said.is_some() { 2 } else { 4 });
+        if let Some(said) = &wrong.said {
+            banner_words(ui, RichText::new(said).font(mono(12.0)), legible(STEEL, behind, 4.5), 2);
         }
     }
 
@@ -982,7 +982,8 @@ impl LauncherApp {
                 // (The mods kept on, translations and map packs, only with what they depend on.)
                 let order = prompt.check.load_order(|id| self.mods.ties(id));
                 log::info!("{}: its mods turned on ({order:?})", prompt.record.path.display());
-                self.order_before_play = Some(std::mem::replace(&mut self.config.mods.enabled, order));
+                self.order_before_play = Some(self.config.mods.enabled.clone());
+                self.use_mod_order(order);
                 self.mods.refresh(&self.config.mods.enabled);
                 self.push(Action::PlayWith(args(false)));
             }
@@ -1051,147 +1052,6 @@ impl LauncherApp {
         .inner
     }
 
-    // ---- Not found / invalid ---------------------------------------------------------------
-
-    fn setup_page(&mut self, ui: &mut Ui) {
-        let invalid = match &self.detection.result {
-            Err(InstallError::Invalid { path, missing }) => Some((path.clone(), missing.clone())),
-            _ => None,
-        };
-        let suggestion = self.detection.suggestion.as_ref().map(|s| (s.root.clone(), s.source));
-        widgets::card_accent(ui, Some(RED), |ui| {
-            let compact = ui.available_width() < 700.0;
-            let stacked = ui.available_width() < 620.0;
-            ui.with_layout(if stacked { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) }, |ui| {
-                ui.vertical(|ui| {
-                    if !stacked { ui.set_max_width((ui.available_width() - if compact { 240.0 } else { 300.0 }).clamp(280.0, MEASURE)); }
-                    match &invalid {
-                        None => not_found_text(ui),
-                        Some((path, missing)) => invalid_folder_text(ui, path, missing, suggestion.as_ref()),
-                    }
-                });
-                if !stacked {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        widgets::play_button(ui, PlayState::Unavailable, compact).hover_tip(t("Play becomes available once the original game has been found."));
-                    });
-                }
-            });
-            ui.add_space(space::L);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                match (&invalid, &suggestion) {
-                    // The configured folder broke, but another install exists: one click fixes it.
-                    (Some(_), Some(_)) => {
-                        if ui.add(ActionButton::primary("USE DETECTED INSTALL")).clicked() {
-                            self.push(Action::UseAutoDetect);
-                        }
-                        if ui.add(ActionButton::secondary("BROWSE FOR ANOTHER FOLDER…")).clicked() {
-                            self.push(Action::BrowseInstall);
-                        }
-                    }
-                    // The configured folder broke and nothing else was found.
-                    (Some(_), None) => {
-                        if ui.add(ActionButton::primary("BROWSE FOR THE GAME FOLDER…")).clicked() {
-                            self.push(Action::BrowseInstall);
-                        }
-                        self.store_buttons(ui, false);
-                        if ui.add(ActionButton::secondary("FORGET THIS FOLDER")).hover_tip(t("Go back to automatic detection")).clicked() {
-                            self.push(Action::UseAutoDetect);
-                        }
-                    }
-                    // Nothing found: the game from either store, or a folder already installed.
-                    (None, _) => {
-                        self.store_buttons(ui, true);
-                        if ui.add(ActionButton::secondary("BROWSE FOR EXISTING INSTALL…")).clicked() {
-                            self.push(Action::BrowseInstall);
-                        }
-                    }
-                }
-                if ui.add(ActionButton::secondary("RESCAN")).hover_tip(t("Look for the game again (F5)")).clicked() {
-                    self.push(Action::Rescan);
-                }
-            });
-            ui.add_space(space::S);
-            wrapped(ui, t("Or drop the game's folder on this window."), STEEL_DIM);
-            self.browse_error_note(ui);
-        });
-
-        if invalid.is_some() && suggestion.is_some() {
-            return;
-        }
-        gap(ui, space::XXL);
-        let steps = [
-            ("01", n("GET THE GAME"), n("Total Annihilation: Commander Pack, from GOG.com or Steam: the base game plus The Core Contingency and Battle Tactics.")),
-            ("02", n("INSTALL IT"), n("With GOG Galaxy, GOG's offline installer or Steam, into any folder. Already yours? Open it in your store's app:")),
-            ("03", n("RESCAN & PLAY"), n("The launcher finds the install by itself. Nothing is copied or modified — the data is read in place.")),
-        ];
-        // (The second step's own buttons: the game in GOG Galaxy or in Steam's library. Side by
-        // side, the steps are as tall as the tallest was last frame.)
-        let mut open = None;
-        let tallest_id = egui::Id::new("launcher_setup_steps_tallest");
-        let side_by_side = ui.available_width() >= 720.0;
-        let least = if side_by_side { ui.ctx().data(|d| d.get_temp::<f32>(tallest_id)).unwrap_or(108.0) } else { 108.0 };
-        let mut tallest: f32 = 0.0;
-        let mut step = |ui: &mut Ui, (number, title, text): (&str, &str, &str)| {
-            let height = step_card(ui, number, title, text, least, |ui| {
-                if number != "02" {
-                    return;
-                }
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add(ActionButton::secondary("GOG GALAXY")).hover_tip(t("Shows the game in GOG Galaxy, where you can install it if you own it")).clicked() {
-                        open = Some(Action::OpenGalaxy);
-                    }
-                    if ui.add(ActionButton::secondary("STEAM")).hover_tip(t("Shows the game in your Steam library, where you can install it if you own it")).clicked() {
-                        open = Some(Action::OpenSteam);
-                    }
-                });
-            });
-            tallest = tallest.max(height);
-        };
-        if !side_by_side {
-            for s in steps {
-                step(ui, s);
-                ui.add_space(space::M);
-            }
-        } else {
-            widgets::columns(ui, 3, |columns| {
-                for (column, s) in columns.iter_mut().zip(steps) { step(column, s); }
-            });
-        }
-        if side_by_side && (tallest - least).abs() > 0.5 {
-            ui.ctx().data_mut(|d| d.insert_temp(tallest_id, tallest));
-            ui.ctx().request_repaint();
-        }
-        if let Some(action) = open {
-            self.push(action);
-        }
-
-        if let Err(InstallError::NotFound { searched }) = &self.detection.result {
-            gap(ui, space::XL);
-            let searched = searched.clone();
-            widgets::card(ui, |ui| {
-                egui::CollapsingHeader::new(RichText::new(tf("SEARCHED {n} LOCATIONS", &[("n", &searched.len())])).font(strong(11.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.6)))
-                    .id_salt("searched_locations")
-                    .show(ui, |ui| {
-                        for path in &searched {
-                            path_label(ui, path, STEEL);
-                        }
-                    });
-            });
-        }
-    }
-
-    /// The game's pages in both its stores, GOG.com's and Steam's (gold when it is the way on).
-    fn store_buttons(&mut self, ui: &mut Ui, first: bool) {
-        for (label, url) in [(n("GET IT ON GOG"), install::GOG_STORE_URL), (n("GET IT ON STEAM"), install::STEAM_STORE_URL)] {
-            let button = if first { ActionButton::primary(label) } else { ActionButton::secondary(label) };
-            if ui.add(button).hover_tip(url).clicked() {
-                self.push(Action::OpenUrl(url.into()));
-            }
-        }
-    }
-
     /// Explains why the last folder picked (or dropped) is not the game's.
     fn browse_error_note(&mut self, ui: &mut Ui) {
         let Some((path, missing)) = &self.browse_error else { return };
@@ -1201,52 +1061,6 @@ impl LauncherApp {
             wrapped(ui, &tf("{path} is not a Total Annihilation folder (missing {files}).", &[("path", &path.display()), ("files", &missing.join(", "))]), RED);
         });
         wrapped(ui, t(r"Pick the folder that contains totala1.hpi, such as C:\GOG Games\Total Annihilation, or Total Annihilation in Steam's steamapps\common folder."), STEEL);
-    }
-}
-
-fn not_found_text(ui: &mut Ui) {
-    widgets::pill(ui, "ORIGINAL GAME NOT FOUND", RED);
-    ui.add_space(4.0);
-    widgets::fitted_title(ui, t("TOTAL ANNIHILATION REQUIRED"), 38.0, TEXT_BRIGHT);
-    ui.add_space(2.0);
-    paragraph(
-        ui,
-        "TA Reborn is a new engine for Total Annihilation. It ships none of the original game's \
-         content — no units, maps, artwork, sound or music — and plays the data files of your own copy, \
-         read in place from its install folder.",
-    );
-    ui.add_space(2.0);
-    paragraph(ui, "Get Total Annihilation: Commander Pack from GOG or Steam (it includes both expansions), install it, then press Rescan. Already installed elsewhere? Browse for the folder.");
-}
-
-/// Explains that the configured folder is unusable, and shows the detected install if any.
-fn invalid_folder_text(ui: &mut Ui, path: &Path, missing: &[String], suggestion: Option<&(PathBuf, InstallSource)>) {
-    widgets::pill(ui, "GAME FOLDER INVALID", RED);
-    ui.add_space(4.0);
-    widgets::fitted_title(ui, t("GAME FOLDER NOT USABLE"), 38.0, TEXT_BRIGHT);
-    ui.add_space(2.0);
-    paragraph(
-        ui,
-        "The folder in your settings no longer contains Total Annihilation's data files — it may have been \
-         moved or uninstalled.",
-    );
-    ui.add_space(4.0);
-    ui.horizontal_top(|ui| {
-        widgets::status_mark(ui, Mark::Error);
-        ui.vertical(|ui| {
-            path_label(ui, path, TEXT_BRIGHT);
-            ui.label(RichText::new(tf("Missing {files}", &[("files", &missing.join(", "))])).color(RED));
-        });
-    });
-    if let Some((root, source)) = suggestion {
-        ui.add_space(4.0);
-        ui.horizontal_top(|ui| {
-            widgets::status_mark(ui, Mark::Ok);
-            ui.vertical(|ui| {
-                path_label(ui, root, TEXT_BRIGHT);
-                ui.label(RichText::new(tf("Valid install detected · {source}", &[("source", &t(detect::source_label(*source)))])).color(GREEN));
-            });
-        });
     }
 }
 
@@ -1290,19 +1104,34 @@ fn content_card(ui: &mut Ui, content: &Content, height: f32) -> f32 {
 
 /// The banner's word on the state of things, what matters most first: the game running, a
 /// service record that cannot be read (no game starts till it is put right), the last game gone
-/// wrong, mods that cannot be loaded together, or all well.
+/// wrong, mods that cannot be loaded together, how the battle just fought came out, or all well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Standing {
     Running,
     Career,
     WentWrong,
     LoadOrder,
+    Debrief,
     Ready,
+}
+
+/// How much the banner says beside PLAY: all of it; the state of things and its title, without the lines
+/// of facts; the title alone; nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Says {
+    All,
+    State,
+    Title,
+    Nothing,
+}
+
+impl Says {
+    const ALL: [Says; 4] = [Says::All, Says::State, Says::Title, Says::Nothing];
 }
 
 /// A way back in after the game went wrong ([`LauncherApp::ways_back_in`]).
 #[derive(Clone, Debug, PartialEq)]
-enum WayBack {
+pub(super) enum WayBack {
     /// The battle continued from the autosave written in the run that went wrong.
     Autosave(Record),
     /// The battle's replay, kept as the game crashed: watched up to the crash.
@@ -1316,17 +1145,16 @@ enum WayBack {
 }
 
 impl WayBack {
-    /// Its button (the battle's continued from the autosave in brass: the way most wanted), and
-    /// what it does.
-    fn button(&self) -> (ActionButton<'static>, String) {
+    /// Its button's label (marked for translation), and what it does.
+    pub(super) fn button(&self) -> (&'static str, String) {
         use crate::launch::GraphicsApi;
         match self {
-            WayBack::Autosave(record) => (ActionButton::primary("CONTINUE FROM AUTOSAVE"), tf("The battle as it was autosaved, {time} into it", &[("time", &battles::length(record.length))])),
-            WayBack::Replay(_) => (ActionButton::secondary("WATCH TO THE CRASH"), t("The battle's replay, kept as the game crashed: it plays up to the crash").to_string()),
-            WayBack::WithoutMods => (ActionButton::secondary("TRY WITHOUT MODS"), t("Starts the game once without the mods that are on: they stay on for the next start").to_string()),
-            WayBack::SafeGraphics => (ActionButton::secondary("SAFE GRAPHICS"), t("Starts the game once in a window, at the Low graphics level, without ray tracing and with vsync: your settings stay as they are").to_string()),
-            WayBack::Api(GraphicsApi::Direct3d12) => (ActionButton::secondary("TRY DIRECT3D 12"), t("Starts the game once drawing with Direct3D 12 rather than Vulkan: a graphics driver that fails with one may not with the other").to_string()),
-            WayBack::Api(GraphicsApi::Vulkan) => (ActionButton::secondary("TRY VULKAN"), t("Starts the game once drawing with Vulkan rather than Direct3D 12: a graphics driver that fails with one may not with the other").to_string()),
+            WayBack::Autosave(record) => (n("CONTINUE FROM AUTOSAVE"), tf("The battle as it was autosaved, {time} into it", &[("time", &battles::length(record.length))])),
+            WayBack::Replay(_) => (n("WATCH TO THE CRASH"), t("The battle's replay, kept as the game crashed: it plays up to the crash").to_string()),
+            WayBack::WithoutMods => (n("TRY WITHOUT MODS"), t("Starts the game once without the mods that are on: they stay on for the next start").to_string()),
+            WayBack::SafeGraphics => (n("SAFE GRAPHICS"), t("Starts the game once in a window, at the Low graphics level, without ray tracing and with vsync: your settings stay as they are").to_string()),
+            WayBack::Api(GraphicsApi::Direct3d12) => (n("TRY DIRECT3D 12"), t("Starts the game once drawing with Direct3D 12 rather than Vulkan: a graphics driver that fails with one may not with the other").to_string()),
+            WayBack::Api(GraphicsApi::Vulkan) => (n("TRY VULKAN"), t("Starts the game once drawing with Vulkan rather than Direct3D 12: a graphics driver that fails with one may not with the other").to_string()),
         }
     }
 }
@@ -1334,7 +1162,7 @@ impl WayBack {
 impl LauncherApp {
     /// A way back in taken: the battle opened as YOUR BATTLES opens it (its mods asked about), or
     /// the game started again for that start as it says.
-    fn take_way_back(&mut self, way: WayBack) {
+    pub(super) fn take_way_back(&mut self, way: WayBack) {
         match way {
             WayBack::Autosave(record) => self.open_battle(record, "--load"),
             WayBack::Replay(record) => self.open_battle(record, "--replay"),
@@ -1346,13 +1174,17 @@ impl LauncherApp {
 }
 
 /// What the last game came to, as the Play page heads it: crashed, did not get going, or stopped
-/// with an error.
-fn outcome_title(game: &GameState) -> &'static str {
+/// with an error (marked for translation).
+fn outcome_words(game: &GameState) -> &'static str {
     match game {
-        GameState::Exited { crash: Some(_), .. } => t("THE GAME CRASHED"),
-        _ if launch_failed(game) => t("LAUNCH FAILED"),
-        _ => t("THE GAME STOPPED"),
+        GameState::Exited { crash: Some(_), .. } => n("THE GAME CRASHED"),
+        _ if launch_failed(game) => n("LAUNCH FAILED"),
+        _ => n("THE GAME STOPPED"),
     }
+}
+
+fn outcome_title(game: &GameState) -> &'static str {
+    t(outcome_words(game))
 }
 
 /// No game got going: it failed to start, was not let start (the settings unsaved, the mods at
@@ -1365,126 +1197,66 @@ fn launch_failed(game: &GameState) -> bool {
     }
 }
 
-/// A step of getting the game, at least `least` points tall (its contents', returned).
-fn step_card(ui: &mut Ui, number: &str, title: &str, text: &str, least: f32, more: impl FnOnce(&mut Ui)) -> f32 {
-    widgets::card(ui, |ui| {
-        let top = ui.cursor().top();
-        ui.set_min_height(least);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(number).font(display(30.0)).color(AMBER));
-            ui.add_space(4.0);
-            ui.label(RichText::new(t(title)).font(strong(14.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
-        });
-        ui.add(egui::Label::new(RichText::new(t(text)).color(STEEL)).wrap());
-        more(ui);
-        ui.cursor().top() - top
-    })
-    .inner
+/// A way into the game: its name, its line, and what the game is started with for it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ModeIn {
+    pub mode: deck::Mode,
+    pub label: &'static str,
+    pub hint: &'static str,
+    pub args: &'static [&'static str],
 }
 
-/// A saved game or replay in a well. The newest is selected initially; a compact chooser
-/// offers recent alternatives and keeps the deliberate choice until its file disappears.
-/// Side by side in a `row`, the slots are as tall as the tallest of them, their buttons level
-/// at the foot.
-#[allow(clippy::too_many_arguments)]
-fn record_slot(ui: &mut Ui, heading: &str, latest: Option<&Record>, older: &[Record], button: &str, flag: &str, ready: bool, mods: &crate::modlist::ModList, row: Option<egui::Id>) -> Option<Record> {
-    let mut pressed = None;
-    let records: Vec<_> = latest.into_iter().chain(older.iter()).collect();
-    // A profile owns its save/replay folder. Scope the choice to that folder, and keep it
-    // independent of the responsive column layout so resizing never switches the battle.
-    let id = egui::Id::new(("launcher_recent_battle", flag, latest.and_then(|r| r.path.parent())));
-    let chosen = ui.ctx().data(|data| data.get_temp::<PathBuf>(id));
-    let mut selected = selected_record(&records, chosen.as_deref());
-    let frame = egui::Frame::new().fill(INSET).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(egui::CornerRadius::same(3)).inner_margin(egui::Margin::symmetric(14, 12));
-    // How much shorter than the row's tallest this slot was last frame: room left above its button.
-    let spare = row.map_or(0.0, |row| ui.ctx().data(|d| {
-        (d.get_temp::<f32>(row).unwrap_or(0.0) - d.get_temp::<f32>(row.with(flag)).unwrap_or(f32::INFINITY)).max(0.0)
-    }));
-    frame.show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.set_min_height(62.0);
-        ui.spacing_mut().item_spacing.y = 3.0;
-        let top = ui.min_rect().top();
-        let heading = ui.label(caption(heading));
-        if let Some(index) = selected {
-            if records.len() > 1 {
-                let width = ui.available_width();
-                let chooser = egui::ComboBox::from_id_salt(("recent_record", flag)).width(width).truncate()
-                    .height((ui.ctx().content_rect().height() * 0.65).clamp(100.0, 360.0))
-                    .selected_text(RichText::new(&records[index].title).font(strong(15.0)).color(TEXT_BRIGHT))
-                    .show_ui(ui, |ui| {
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                        for (index, record) in records.iter().enumerate() {
-                            let details = record_details(record);
-                            let label = format!("{}\n{}", record.title, details);
-                            if ui.selectable_label(selected == Some(index), label).hover_tip(record.path.display().to_string()).clicked() {
-                                selected = Some(index);
-                                ui.ctx().data_mut(|data| data.insert_temp(id, record.path.clone()));
-                            }
-                        }
-                    }).response;
-                // (Reached with the keys, it comes into sight; a screen reader names it by its
-                // slot's heading.)
-                widgets::reveal_focus(ui, &chooser);
-                chooser.labelled_by(heading.id).hover_tip(t("Choose a recent battle"));
-            } else {
-                ui.add(egui::Label::new(RichText::new(&records[index].title).font(strong(15.0)).color(TEXT_BRIGHT)).truncate())
-                    .hover_tip(records[index].path.display().to_string());
-            }
-            // Resolve after the chooser so Continue/Watch can never launch the previous
-            // selection in the same frame as a keyboard or pointer choice.
-            let record = records[selected.unwrap_or(index)];
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(RichText::new(format!("{}  ·  {}", battles::length(record.length), battles::age(record.when))).color(STEEL));
-                if record.autosave { widgets::tag(ui, "AUTOSAVE", STEEL); }
-                if !record.current {
-                    widgets::tag(ui, "EARLIER VERSION", AMBER);
-                }
-            });
-            if !record.playable {
-                slot_warning(ui, t("Made by an earlier version of the game: it no longer plays"));
-            } else if !record.current {
-                // (A replay of another version is watched as the game says: approximately.)
-                slot_warning(ui, t(OLDER_REPLAY));
-            } else if let Some(line) = battles::mod_check(record, mods).and_then(|check| mods_line(&check)) {
-                // Its mods: which, when they are as they were; else what is not.
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let fine = line.tone == ta_ui::record_mods::Tone::Fine;
-                    if !fine {
-                        let (rect, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
-                        ui.painter().add(metal::lamp(rect.center(), 3.5, line.tone.color(), 1.0));
-                    }
-                    ui.add(egui::Label::new(RichText::new(&line.text).color(if fine { STEEL_DIM } else { line.tone.color() }).size(13.0)).truncate());
-                });
-            }
-            ui.add_space(4.0 + spare);
-            let response = ui.add_enabled(ready && record.playable, ActionButton::secondary(button).min_width(120.0).height(34.0));
-            let response = if !ready {
-                response.disabled_tip(t("The game is running"))
-            } else if !record.playable {
-                response.disabled_tip(t("Made by an earlier version of the game: it no longer plays"))
-            } else if !record.current {
-                response.hover_tip(t(OLDER_REPLAY))
-            } else { response };
-            if response.clicked() { pressed = Some(record.clone()); }
-        } else {
-            ui.label(RichText::new(t("None yet")).color(STEEL_DIM));
-            ui.add_space(spare);
-        }
-        if let Some(row) = row {
-            let natural = ui.min_rect().bottom() - top - spare;
-            ui.ctx().data_mut(|d| d.insert_temp(row.with(flag), natural));
-        }
-    });
-    pressed
+/// All six of them, the tutorial last (a newcomer has it first).
+pub(super) const MODES: [ModeIn; 6] = {
+    use deck::Mode;
+    [
+        ModeIn { mode: Mode::Skirmish, label: n("SKIRMISH"), hint: n("Choose a map and opponents for a new battle"), args: &["--skip-intro", "--open-skirmish"] },
+        ModeIn { mode: Mode::Campaign, label: n("CAMPAIGN"), hint: n("Choose an Arm or Core campaign mission"), args: &["--skip-intro", "--open-campaign"] },
+        ModeIn { mode: Mode::Scenarios, label: n("SCENARIOS"), hint: n("Battles set up in advance, each with a goal of its own"), args: &["--skip-intro", "--open", "scenarios"] },
+        ModeIn { mode: Mode::Conquest, label: n("CONQUEST"), hint: n("Take a galaxy, system by system, as your Commander rises"), args: &["--skip-intro", "--open", "conquest"] },
+        ModeIn { mode: Mode::Multiplayer, label: n("MULTIPLAYER"), hint: n("Host a battle or join one over the network"), args: &["--skip-intro", "--open", "multiplayer"] },
+        ModeIn { mode: Mode::Tutorial, label: n("TUTORIAL"), hint: n("Learn the controls and practise commanding your army"), args: &["--skip-intro", "--open", "tutorial"] },
+    ]
+};
+
+/// What is told of a [`BattleWay`]: what it is (translated), its map's or mission's name, what more there is
+/// to say (the fullest first), the way into the game it is of, whether it goes on with a battle under way,
+/// and what a press does.
+pub(super) struct Told {
+    pub caption: &'static str,
+    pub name: String,
+    pub details: Vec<String>,
+    pub mode: deck::Mode,
+    pub on: bool,
+    pub tip: &'static str,
 }
 
-/// What a slot says of its battle's mods: which, when they are as they were (map packs the
-/// battle was made without aside); else the first that is not, and how many more.
-fn mods_line(check: &ta_config::records::mods::ModCheck) -> Option<ta_ui::record_mods::Line> {
-    ta_ui::record_mods::summary(check)
+/// A battle a press away under the Play button ([`LauncherApp::battle_ways`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum BattleWay {
+    Continue(Record),
+    Rematch(battles::Rematch),
+    /// The campaign's next mission; none while it is being looked for.
+    Mission(Option<battles::NextMission>),
+    /// The battle just fought, watched.
+    Watch(Record),
+    /// On the map of the day.
+    Day(String),
+    /// A newcomer's: the tutorial, and a first battle on a map that suits one.
+    Lessons,
+    First(String),
+}
+
+impl BattleWay {
+    /// Its map; none of a mission's yet to be fought.
+    pub(super) fn map(&self, debriefs: &super::Debriefs) -> Option<String> {
+        match self {
+            BattleWay::Continue(record) | BattleWay::Watch(record) => debriefs.map_of(record),
+            BattleWay::Rematch(rematch) => Some(rematch.map.clone()),
+            BattleWay::Mission(_) | BattleWay::Lessons => None,
+            BattleWay::Day(map) | BattleWay::First(map) => Some(map.clone()),
+        }
+    }
 }
 
 /// What the player chose in [`LauncherApp::battle_dialog`].
@@ -1493,12 +1265,6 @@ enum BattleChoice {
     Get(String),
     Anyway,
     Cancel,
-}
-
-fn selected_record(records: &[&Record], chosen: Option<&Path>) -> Option<usize> {
-    chosen.and_then(|path| records.iter().position(|record| record.path == path))
-        .or_else(|| records.iter().position(|record| record.playable))
-        .or_else(|| (!records.is_empty()).then_some(0))
 }
 
 /// Seconds to a tenth as the language `code` writes them ("" English): "2.5 s", "2,5 s" with
@@ -1510,28 +1276,19 @@ fn seconds_in(secs: f32, code: &str) -> String {
     tf("{seconds} s", &[("seconds", &if comma { tenths.replace('.', ",") } else { tenths })])
 }
 
-fn record_details(record: &Record) -> String {
-    let mut details = format!("{}  ·  {}", battles::length(record.length), battles::age(record.when));
-    if record.autosave { details.push_str(&format!("  ·  {}", t("AUTOSAVE"))); }
-    if !record.current { details.push_str(&format!("  ·  {}", t("EARLIER VERSION"))); }
-    details
-}
-
-/// A warning in a battle's slot, wrapped ragged on the right (the slot's justified layout would
-/// spread a wrapped line's words across it).
-fn slot_warning(ui: &mut Ui, text: &str) {
-    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-        ui.add(egui::Label::new(RichText::new(text).color(AMBER).size(13.0)).wrap());
-    });
-}
-
 /// What the game says of a replay recorded by another version, as it plays it back.
-const OLDER_REPLAY: &str = n("Recorded with different game data or an older engine. AI, physics and outcomes may differ.");
+pub(super) const OLDER_REPLAY: &str = n("Recorded with different game data or an older engine. AI, physics and outcomes may differ.");
 
 /// A gap of `step` after a part of the page, as it is seen: `step` less the spacing egui keeps
 /// between any two widgets anyway.
 pub(super) fn gap(ui: &mut Ui, step: f32) {
     ui.add_space((step - ui.spacing().item_spacing.y).max(0.0));
+}
+
+/// How far inside the banner's frame what it holds stands, and what the strip under it holds: closer on a
+/// low `page`.
+pub(super) fn banner_inset(page: f32) -> f32 {
+    metal::pipe_inset(HERO_PIPE) + if page < LOW { space::L } else { space::XL }
 }
 
 /// Where the plate that says where the banner's picture is from goes: its top right corner (it
@@ -1547,15 +1304,47 @@ fn nameplate_room(banner: Rect) -> (egui::Pos2, f32) {
 /// One of the banner's lines over its picture: outlined in black, as TA letters what stands on
 /// the battlefield, so it reads over any of it; cut short with "…" where its room ends (its words
 /// whole to a screen reader).
-fn banner_line(ui: &mut Ui, text: RichText, colour: Color32) -> egui::Response {
+pub(super) fn banner_line(ui: &mut Ui, text: RichText, colour: Color32) -> egui::Response {
     let words = text.text().to_owned();
     let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), (ui.available_width() - 2.0).max(1.0), egui::TextStyle::Body);
+    lettered(ui, &words, galley, colour)
+}
+
+/// How things stand, over the banner's title: in capitals set wide, which come closer together and then are a
+/// little smaller where there is no room for that (`after` them something as wide as that is still to come).
+pub(super) fn banner_state(ui: &mut Ui, status: &str, colour: Color32, after: f32) -> egui::Response {
+    let galley = widgets::fitted_letters(ui, |size| RichText::new(status).font(strong(size)), 12.5, 2.2, (ui.available_width() - 2.0 - after).max(1.0), 0.86);
+    lettered(ui, status, galley, colour)
+}
+
+/// `galley`, which `words` are laid out in, as [`banner_line`] letters it.
+fn lettered(ui: &mut Ui, words: &str, galley: std::sync::Arc<egui::Galley>, colour: Color32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(2.0, 2.0), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &words));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, words));
     if ui.is_rect_visible(rect) {
         metal::outlined(ui.painter(), rect.min + vec2(1.0, 1.0), galley, colour);
     }
     response
+}
+
+/// The banner's words over as many as `rows` lines, lettered as [`banner_line`] letters them; cut short
+/// with "…" where they are more, whole in their tooltip and to a screen reader.
+fn banner_words(ui: &mut Ui, text: RichText, colour: Color32, rows: usize) -> egui::Response {
+    let words = text.text().to_owned();
+    let mut job = egui::text::LayoutJob::default();
+    // (No word alone on the last line, unless they are cut there.)
+    let room = (ui.available_width() - 2.0).max(1.0);
+    let width = if widgets::wrapped_galley(ui, text.clone(), room).rows.len() <= rows { widgets::pretty_width(ui, &text, room) } else { room };
+    job.wrap = egui::text::TextWrapping { max_rows: rows, break_anywhere: false, ..egui::text::TextWrapping::wrap_at_width(width) };
+    text.append_to(&mut job, ui.style(), egui::FontSelection::Default, Align::Min);
+    let galley = ui.painter().layout_job(job);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(2.0, 2.0), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &words));
+    let elided = galley.elided;
+    if ui.is_rect_visible(rect) {
+        metal::outlined(ui.painter(), rect.min + vec2(1.0, 1.0), galley, colour);
+    }
+    if elided { response.hover_tip(words) } else { response }
 }
 
 /// One of the banner's lines that leads to a page, a link: the page's `icon` as the rail has it,
@@ -1624,30 +1413,6 @@ fn load_order(names: &[&str]) -> String {
     names.iter().enumerate().map(|(at, name)| format!("{}. {name}", at + 1)).collect::<Vec<_>>().join("\n")
 }
 
-/// The strip of news's heading: the version the launcher was updated to.
-fn news_heading(release: &crate::news::Release) -> RichText {
-    RichText::new(tf("UPDATED TO v{version}", &[("version", &release.version)])).font(strong(13.0)).color(SKY).extra_letter_spacing(ta_ui::i18n::tracking(1.4))
-}
-
-/// What the strip of news says of `release`, `width` across, in two lines at the most (after its
-/// `heading`, on the same line, when it is asked for): what of its summary fits them, cut at a
-/// sentence or a clause. The changelog is in English: its words are shown in English, and a word
-/// of the update in other languages.
-fn news_words(ui: &Ui, release: &crate::news::Release, heading: bool, width: f32) -> std::sync::Arc<egui::Galley> {
-    let summary = if ta_ui::i18n::language().is_empty() && !release.summary.is_empty() { release.summary.as_str() } else { t("TA Reborn has been updated. The changelog tells what is new in this version.") };
-    let lay = |words: &str| {
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = width.max(1.0);
-        if heading {
-            news_heading(release).append_to(&mut job, ui.style(), egui::FontSelection::Default, Align::Center);
-        }
-        let body = egui::TextFormat { valign: Align::Center, ..egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), TEXT) };
-        job.append(words, if heading { 12.0 } else { 0.0 }, body);
-        ui.painter().layout_job(job)
-    };
-    lay(&crate::news::cut(summary, |words| lay(words).rows.len() <= 2))
-}
-
 /// A card flagged in `accent` that the player can put away with the cross in its heading: its
 /// top joints plated in the colour as [`widgets::card_accent`] plates them, but no lamp in its
 /// corner, where the cross stands (its heading's own mark or lamp says what it is).
@@ -1713,7 +1478,9 @@ fn radar(c: egui::Pos2, r: f32, time: f64) -> egui::Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::driven::{Driven, in_every_language};
     use clap::Parser;
+    use std::path::PathBuf;
 
     /// The mods kept on as a battle's mods are put back (translations) go off with the mod they
     /// depend on, where the battle's mods leave it off: else the load order would not resolve and
@@ -1762,6 +1529,82 @@ mod tests {
         assert!(matches!(app.mods.resolution, crate::modlist::Resolution::Ok(_)));
         assert_eq!(plays(&mut app), 1);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// USE ITS MODS puts a battle's mods in the place of the player's own, once for all it seemed:
+    /// as its game ends the player's are offered back, in their order, for as long as they do not
+    /// say; after another battle with mods of its own, still the player's.
+    #[test]
+    fn the_players_own_mods_are_offered_back_after_a_battle_with_others() {
+        let (root, ctx, mut app) = app_in("mods_back");
+        ctx.enable_accesskit();
+        for id in ["mine", "other", "theirs", "more"] {
+            // (Units of its own: a mod of maps or words alone stays on whatever the battle's are.)
+            std::fs::create_dir_all(root.join("mods").join(id).join("units")).unwrap();
+            std::fs::write(root.join("mods").join(id).join("units").join(format!("{id}.fbi")), "[UNITINFO]{}").unwrap();
+            std::fs::write(root.join("mods").join(id).join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\n")).unwrap();
+        }
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        for file in ta_vfs::install::REQUIRED_FILES { std::fs::write(game.join(file), b"").unwrap(); }
+        app.config.game_dir = Some(game);
+        app.config.mods.enabled = vec!["other".into(), "mine".into()];
+        app.config.launcher.on_play = ta_config::OnPlay::Stay;
+        app.store.flush(&mut app.config).unwrap();
+        app.refresh_mods();
+        crate::launch::stand_in::game_that_ends(true);
+        let clock = std::cell::Cell::new(0.0);
+        let frame = |app: &mut LauncherApp, seconds: f64, input: egui::RawInput| {
+            clock.set(clock.get() + seconds);
+            let input = egui::RawInput { time: Some(clock.get()), screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1120.0, 720.0))), ..input };
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut output = ctx.run_ui(input, |ui| {
+                eframe::App::logic(app, ui.ctx(), &mut frame);
+                eframe::App::ui(app, ui, &mut frame);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let fight = |app: &mut LauncherApp, id: &str| {
+            let path = root.join("saves").join(format!("{id}.tasav"));
+            std::fs::write(&path, b"").unwrap();
+            let its = ta_config::records::RecordMod { id: id.into(), name: id.into(), version: "1".into(), digest: [1; 16] };
+            app.open_battle(Record { path, title: id.into(), length: 300, when: std::time::SystemTime::now(), autosave: false, playable: true, current: true, mods: Some(vec![its]) }, "--load");
+            app.choose_for_battle(BattleChoice::Switch);
+            frame(app, 0.1, Default::default());
+            assert!(app.game.is_running(), "{:?}", app.game);
+            assert_eq!(app.config.mods.enabled, [id]);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while app.game.is_running() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                frame(app, 0.01, Default::default());
+            }
+            assert!(!app.game.is_running());
+        };
+        // What the player reads and may press, `seconds` later.
+        let shown = |app: &mut LauncherApp, seconds: f64| {
+            let output = frame(app, seconds, Default::default());
+            let texts = texts_of(&output);
+            let says = |words: &str| texts.iter().any(|(text, _)| text == words);
+            (says("Your mods were changed for the battle.") && says("UNDO"), says("SAVE AS SET…"), output)
+        };
+        fight(&mut app, "theirs");
+        let (offered, set, _) = shown(&mut app, 0.5);
+        assert!(offered && set, "beside the offer to keep the battle's as a set");
+        fight(&mut app, "more");
+        for _ in 0..3 { shown(&mut app, 60.0); }
+        let (offered, _, output) = shown(&mut app, 60.0);
+        assert!(offered, "held until the player says, however long they were away");
+        frame(&mut app, 0.1, press(&output, "UNDO"));
+        assert_eq!(app.config.mods.enabled, ["other", "mine"], "the player's own, not the first battle's");
+        assert!(!shown(&mut app, 0.5).0, "once");
+        // Put back by hand: nothing left to offer.
+        fight(&mut app, "theirs");
+        assert!(shown(&mut app, 0.5).0);
+        app.config.mods.enabled = vec!["other".into(), "mine".into()];
+        assert!(!shown(&mut app, 0.5).0);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// A battle made with other mods than those on is asked about before the game starts: its
@@ -1838,7 +1681,7 @@ mod tests {
 
     /// What a screen reader is told on the Play page: whether each part of the install is there,
     /// in words ("Battle Tactics: not found"), not by a mark's colour alone; the cards' titles;
-    /// a slot's chooser of recent battles named by the slot's heading.
+    /// of a battle's picture, what a press does, which battle it is and how things stand there.
     #[test]
     fn the_play_pages_state_is_told_in_words() {
         use egui::accesskit::Role;
@@ -1865,13 +1708,13 @@ mod tests {
             nodes = output.platform_output.accesskit_update.expect("an accessibility tree").nodes;
         }
         let labels: Vec<&str> = nodes.iter().filter(|(_, node)| node.role() == Role::Label).filter_map(|(_, node)| node.value()).collect();
-        for words in ["DETECTED CONTENT", "Base game: found", "Battle Tactics: not found", "Movies: not found", "YOUR BATTLES", "AUTOSAVE"] {
+        for words in ["DETECTED CONTENT", "Base game: found", "Battle Tactics: not found", "Movies: not found", "YOUR BATTLES"] {
             assert!(labels.contains(&words), "{words:?} in {labels:?}");
         }
         assert!(!labels.contains(&"Not present") && !labels.contains(&"OK"), "the rows' marks say nothing their words do not: {labels:?}");
-        let heading = nodes.iter().find(|(_, node)| node.role() == Role::Label && node.value() == Some("RECENT SAVES")).map(|(id, _)| *id).expect("the slot's heading");
-        let chooser = nodes.iter().find(|(_, node)| node.role() == Role::ComboBox).map(|(_, node)| node).expect("the chooser");
-        assert!(chooser.labelled_by().contains(&heading), "named by its heading");
+        let buttons: Vec<&str> = nodes.iter().filter(|(_, node)| node.role() == Role::Button).filter_map(|(_, node)| node.label()).collect();
+        let named = "CONTINUE · Coast To Coast · 2 players · 12:34 · just now · AUTOSAVE";
+        assert_eq!(buttons.iter().filter(|&&label| label == named).count(), 2, "{buttons:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1903,8 +1746,10 @@ mod tests {
     fn the_map_of_the_day_is_pressed_for_a_battle_on_it() {
         let (root, ctx, mut app) = app_in("day_tile");
         ctx.enable_accesskit();
+        app.has_fought();
         let draw = |app: &mut LauncherApp, standing: Standing, input: egui::RawInput| {
-            let mut output = ctx.run_ui(input, |ui| { app.hero_buttons(ui, standing, false, 270.0, false); });
+            let ways = app.battle_ways();
+            let mut output = ctx.run_ui(input, |ui| { app.hero_buttons(ui, standing, false, 270.0, false, &ways); });
             output.textures_delta.clear();
             output
         };
@@ -1928,6 +1773,254 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// What stands under the Play button, in the order the player is likeliest to want it: a saved game to
+    /// go on with (never one whose battle is over), else the last skirmish again, and the day's map. Back
+    /// from a battle, first what comes after it, and its replay.
+    #[test]
+    fn the_battles_under_play_are_what_the_player_wants_next() {
+        use super::super::debrief::tests::battle;
+        let (root, _ctx, mut app) = app_in("ways");
+        let record = |name: &str, at: u64| Record {
+            path: root.join(name), title: "Coast To Coast — ARM".into(), length: 1454, when: std::time::UNIX_EPOCH + std::time::Duration::from_secs(at), autosave: false, playable: true, current: true, mods: None,
+        };
+        let told = |app: &LauncherApp| app.battle_ways().iter().map(|way| match way {
+            BattleWay::Continue(save) => format!("continue {}", save.path.file_stem().unwrap().to_string_lossy()),
+            BattleWay::Rematch(rematch) => format!("rematch {}", rematch.map),
+            BattleWay::Mission(next) => format!("mission {:?}", next.as_ref().map(|next| next.index)),
+            BattleWay::Watch(replay) => format!("watch {}", replay.path.file_stem().unwrap().to_string_lossy()),
+            BattleWay::Day(map) => format!("day {map}"),
+            BattleWay::Lessons => "lessons".into(),
+            BattleWay::First(map) => format!("first {map}"),
+        }).collect::<Vec<_>>();
+        app.has_fought();
+        assert!(told(&app).is_empty());
+        app.day.map = Some("Sapphire Reach".into());
+        app.battles.rematch = Some(battles::Rematch { map: "Metal Heck".into(), players: 4 });
+        assert_eq!(told(&app), ["rematch Metal Heck", "day Sapphire Reach"]);
+        (app.battles.save, app.battles.older_saves) = (Some(record("autosave.tasav", 300)), vec![record("mine.tasav", 200)]);
+        assert_eq!(told(&app), ["continue autosave", "day Sapphire Reach"]);
+        // (The autosave's battle was won since: the one left in the middle is what there is to go on with.)
+        app.debriefs.set_over(&[&root.join("autosave.tasav")]);
+        assert_eq!(told(&app), ["continue mine", "day Sapphire Reach"]);
+        app.battles.older_saves.clear();
+        assert_eq!(told(&app), ["rematch Metal Heck", "day Sapphire Reach"]);
+        // Back from a battle: again, or to watch it; one left in the middle after it comes first.
+        app.battles.older_saves = vec![record("mine.tasav", 200)];
+        app.debriefs.tell(battle("a", MatchMode::Skirmish, 250, true, true), Some(record("fought.tarep", 250)));
+        assert_eq!(told(&app), ["continue autosave", "rematch Metal Heck", "watch fought", "day Sapphire Reach"]);
+        app.battles.save = Some(record("mine.tasav", 200));
+        assert_eq!(told(&app), ["rematch Metal Heck", "watch fought", "day Sapphire Reach"]);
+        assert_eq!(app.way_maps().iter().map(|field| field.map.as_str()).collect::<Vec<_>>(), ["Metal Heck", "Coast To Coast"]);
+        // From a mission: the campaign goes on, its place kept while that is looked for.
+        app.debriefs.tell(battle("b", MatchMode::Campaign, 250, true, true), None);
+        assert_eq!(told(&app), ["mission None", "day Sapphire Reach"]);
+        app.battles.want_next_mission(None, None, &[], Vec::new);
+        assert_eq!(told(&app), ["day Sapphire Reach"], "the campaign is over");
+        app.battles.next_mission = Some(battles::NextMission { campaign: "arm campaign".into(), title: "Arm Campaign".into(), index: 18, missions: 25 });
+        assert_eq!(told(&app), ["mission Some(18)", "day Sapphire Reach"]);
+        // (Another start puts it away.)
+        app.debriefs.dismiss();
+        assert_eq!(told(&app), ["continue mine", "day Sapphire Reach"]);
+        // After a crash, the battle it was: gone on with from its autosave, or watched to the crash.
+        let started = std::time::UNIX_EPOCH + std::time::Duration::from_secs(280);
+        app.battles.save = Some(Record { autosave: true, ..record("autosave.tasav", 300) });
+        app.battles.replay = Some(record("crashed.tarep", 310));
+        let crash = crate::launch::Crash { report: root.join("crash.txt"), message: "boom".into(), replay: Some(root.join("crashed.tarep")) };
+        app.game = GameState::Exited { code: Some(101), success: false, ran_for: std::time::Duration::from_secs(30), started, log: None, crash: Some(crash), error: None, api: None };
+        app.debriefs.set_over(&[]);
+        assert_eq!(told(&app), ["continue autosave", "watch crashed", "day Sapphire Reach"]);
+        // (Neither of them there: what there is without a crash.)
+        (app.battles.save, app.battles.replay) = (None, None);
+        assert_eq!(told(&app), ["continue mine", "day Sapphire Reach"]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Started for a battle from its button on the taskbar, or called for one while it runs, the launcher
+    /// goes on with it from its Play page; not over a question, nor where no battle can start: then it
+    /// says why. The menu there has the ways there are.
+    #[test]
+    fn it_goes_on_with_the_battle_it_was_started_for() {
+        let (mut launcher, ..) = crate::app::driven::Driven::new("go_on", &["Commander"], vec2(1120.0, 720.0));
+        assert_eq!(launcher.app.ways_to_go(), Some(Vec::new()), "no game to play");
+        launcher.with_a_game();
+        launcher.app.has_fought();
+        launcher.until(|d| d.app.day.map.is_some() && !d.app.debriefs.reading());
+        assert_eq!(launcher.app.ways_to_go(), Some(vec![Go::MapOfTheDay]));
+        let path = launcher.root.join("mine.tasav");
+        std::fs::write(&path, b"a saved game").unwrap();
+        launcher.app.battles.save = Some(Record { path: path.clone(), title: "Coast To Coast — ARM".into(), length: 1454, when: std::time::SystemTime::now(), autosave: false, playable: true, current: true, mods: None });
+        launcher.app.battles.rematch = Some(battles::Rematch { map: "Metal Heck".into(), players: 4 });
+        assert_eq!(launcher.app.ways_to_go(), Some(vec![Go::Continue, Go::Rematch, Go::MapOfTheDay]));
+        // (What it would start with, in place of starting it.)
+        let ctx = launcher.ctx.clone();
+        let asked = |app: &mut LauncherApp, go| {
+            app.go = Some(go);
+            app.go_on(&ctx);
+            assert_eq!(app.go, None, "once");
+            std::mem::take(&mut app.actions)
+        };
+        launcher.app.actions.clear();
+        assert!(matches!(&asked(&mut launcher.app, Go::Continue)[..], [Action::PlayWith(args)] if args[0] == "--load" && args[1] == path.as_os_str()));
+        assert!(matches!(&asked(&mut launcher.app, Go::Rematch)[..], [Action::PlayWith(args)] if args.iter().any(|arg| arg == "--rematch")));
+        let day = launcher.app.day.map.clone().unwrap();
+        assert!(matches!(&asked(&mut launcher.app, Go::MapOfTheDay)[..], [Action::QuickBattle(map)] if *map == day));
+        // From another page: its Play page first, a frame before it starts.
+        launcher.app.page = crate::app::Page::About;
+        launcher.app.go = Some(Go::Continue);
+        launcher.app.go_on(&ctx);
+        assert_eq!((launcher.app.go, launcher.app.page, launcher.app.actions.len()), (Some(Go::Continue), crate::app::Page::Play, 0));
+        launcher.app.go_on(&ctx);
+        assert_eq!((launcher.app.go, launcher.app.actions.len()), (None, 1));
+        launcher.app.actions.clear();
+        // The saved game's battle has been fought to its end since: known in a moment, and waited for.
+        launcher.app.look_at_battles(Some(std::time::SystemTime::now()));
+        launcher.app.go = Some(Go::Continue);
+        launcher.app.go_on(&ctx);
+        assert_eq!((launcher.app.go.take(), launcher.app.ways_to_go(), launcher.app.actions.len()), (Some(Go::Continue), None, 0));
+        launcher.until(|d| !d.app.debriefs.reading());
+        launcher.app.debriefs.set_over(&[&path]);
+        assert!(asked(&mut launcher.app, Go::Continue).is_empty());
+        assert_eq!(launcher.app.ways_to_go(), Some(vec![Go::Rematch, Go::MapOfTheDay]));
+        // Asked something, nothing starts under the question, then or later.
+        launcher.app.show_shortcuts = true;
+        assert!(asked(&mut launcher.app, Go::Rematch).is_empty());
+        launcher.app.show_shortcuts = false;
+        // Gone since: said so.
+        launcher.app.battles.rematch = None;
+        assert!(asked(&mut launcher.app, Go::Rematch).is_empty());
+        assert!(launcher.app.last_notice_words().is_some_and(|(words, _)| words.contains("no longer there")));
+        launcher.done();
+    }
+
+    /// A newcomer has the lessons under Play, and a first battle: the day's map, small and on dry land,
+    /// against one easy opponent, straight into it. A game they left in the middle comes first.
+    #[test]
+    fn a_newcomer_is_led_to_the_lessons_and_a_first_battle() {
+        let (root, ctx, mut app) = app_in("newcomer");
+        ctx.enable_accesskit();
+        app.day.map = Some("Mossvale".into());
+        assert_eq!(app.battle_ways(), [BattleWay::Lessons, BattleWay::First("Mossvale".into())]);
+        assert!(app.way_maps().is_empty(), "their pictures are the poster's and the day's own");
+        let draw = |app: &mut LauncherApp, input: egui::RawInput| {
+            let ways = app.battle_ways();
+            let mut output = ctx.run_ui(input, |ui| { app.hero_buttons(ui, Standing::Ready, false, 270.0, false, &ways); });
+            output.textures_delta.clear();
+            output
+        };
+        let pressed = |app: &mut LauncherApp, name: &str| {
+            draw(app, Default::default());
+            let output = draw(app, Default::default());
+            draw(app, press(&output, name));
+            match app.actions.drain(..).collect::<Vec<_>>().as_slice() {
+                [Action::PlayWith(args)] => args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(pressed(&mut app, "NEW HERE? · TUTORIAL"), ["--skip-intro", "--open", "tutorial"]);
+        // (However the quick battles of the Maps page are set.)
+        app.config.maps.quick_battle.difficulty = "hard".into();
+        app.config.maps.quick_battle.opponents = 3;
+        let args = pressed(&mut app, "YOUR FIRST BATTLE · Mossvale");
+        assert_eq!(args[..args.len() - 1], ["--map", "Mossvale", "--side", "ARM", "--opponents", "1", "--difficulty", "easy", "--seed"]);
+        let save = Record { path: root.join("saves/first.tasav"), title: "Mossvale — ARM".into(), length: 90, when: std::time::SystemTime::now(), autosave: true, playable: true, current: true, mods: None };
+        app.battles.save = Some(save.clone());
+        assert_eq!(app.battle_ways(), [BattleWay::Continue(save), BattleWay::Lessons, BattleWay::First("Mossvale".into())]);
+        // (Once they have fought one, the page is as any other commander's.)
+        app.has_fought();
+        app.battles.save = None;
+        assert_eq!(app.battle_ways(), [BattleWay::Day("Mossvale".into())]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The launcher as it stands after a game that crashed, its autosave and its replay there.
+    fn crashed(launcher: &mut Driven) {
+        let root = launcher.root.clone();
+        let started = std::time::SystemTime::now() - std::time::Duration::from_secs(900);
+        let record = |name: &str, autosave| Record { path: root.join(name), title: "Coast To Coast — ARM".into(), length: 600, when: started + std::time::Duration::from_secs(600), autosave, playable: true, current: true, mods: None };
+        launcher.app.battles.save = Some(record("autosave.tasav", true));
+        launcher.app.battles.replay = Some(record("crashed.tarep", false));
+        let crash = crate::launch::Crash { report: root.join("crash.txt"), message: "thread 'main' panicked at the disco: the ball fell off its hook".into(), replay: Some(root.join("crashed.tarep")) };
+        launcher.app.game = GameState::Exited { code: Some(101), success: false, ran_for: std::time::Duration::from_secs(754), started, log: Some(root.join("game.log")), crash: Some(crash), error: None, api: None };
+    }
+
+    /// Whatever the window's size and the interface's scale, PLAY is whole on the first screen, over where the
+    /// page fades at its foot, and none of the banner's words are over others: for a newcomer, for anyone
+    /// else, after a crash, back from a battle, with the mods at odds. In every language. (In the smallest
+    /// window, the interface half as large again, the banner's words pushed it under the fold.)
+    #[test]
+    fn play_is_whole_on_the_first_screen() {
+        use super::super::debrief::tests::battle;
+        in_every_language("pages::play::tests::play_is_whole_on_the_first_screen", || {
+            let (mut launcher, _, _) = Driven::new("play_in_sight", &["Commander"], vec2(940.0, 600.0));
+            launcher.with_a_game();
+            launcher.app.day.map = Some("Sapphire Reach".into());
+            let states: [(&str, fn(&mut Driven)); 5] = [
+                ("a newcomer", |_| {}),
+                ("ready", |launcher| launcher.app.has_fought()),
+                ("back from a battle", |launcher| launcher.app.debriefs.tell(battle("a", MatchMode::Skirmish, 250, true, true), None)),
+                ("the mods at odds", |launcher| {
+                    launcher.app.debriefs.dismiss();
+                    launcher.app.config.mods.enabled = vec!["gone".into()];
+                    launcher.app.mods.refresh(&launcher.app.config.mods.enabled);
+                }),
+                ("a crash", crashed),
+            ];
+            for (state, put) in states {
+                put(&mut launcher);
+                for (pixels, scale) in [(vec2(940.0, 600.0), 1.0), (vec2(940.0, 600.0), 1.5), (vec2(940.0, 600.0), 2.0), (vec2(1120.0, 720.0), 1.5), (vec2(1920.0, 1080.0), 2.0)] {
+                    (launcher.pixels, launcher.app.config.gameplay.ui_scale) = (pixels, scale);
+                    for _ in 0..3 { launcher.settle(); }
+                    let play = launcher.play().unwrap_or_else(|| panic!("PLAY, {state} at {pixels:?} x{scale}")).rect;
+                    let view = launcher.words.iter().find(|word| play.contains_rect(word.rect)).expect("its word").view;
+                    assert!(play.top() >= view.top() && play.bottom() <= view.bottom() - PAGE_FADES + 0.5, "{state} at {pixels:?} x{scale}: PLAY {play:?} in {view:?}");
+                    let over = launcher.collisions();
+                    assert!(over.is_empty(), "{state} at {pixels:?} x{scale}: {over:?}");
+                }
+            }
+            launcher.done();
+        });
+    }
+
+    /// The posters are whole on the first screen, their names with them, whatever hangs from the banner: the
+    /// news, how the game was set up on the first start, what there is to try after a crash. In every
+    /// language, down to a page 414 points high. (On a screen at twice the size the news pushed their names
+    /// under the fold.)
+    #[test]
+    fn the_posters_are_whole_on_the_first_screen_whatever_hangs_from_the_banner() {
+        in_every_language("pages::play::tests::the_posters_are_whole_on_the_first_screen_whatever_hangs_from_the_banner", || {
+            let (mut launcher, _, _) = Driven::new("posters_in_sight", &["Commander"], vec2(1120.0, 720.0));
+            launcher.with_a_game();
+            launcher.app.has_fought();
+            launcher.app.day.map = Some("Sapphire Reach".into());
+            let states: [(&str, fn(&mut Driven)); 4] = [
+                ("nothing", |_| {}),
+                ("the news", |launcher| launcher.app.news = Some(crate::news::Release { version: "9.9.9".into(), date: String::new(), summary: "Far more can be given a key of your own, turning and moving the view among them, and buildings can be planned over trees, rocks and wrecks.".into() })),
+                ("the first start", |launcher| {
+                    let computer = ta_config::hardware::Hardware { gpu: "Test GPU".into(), threads: 8, ..Default::default() };
+                    launcher.app.first_run = Some(crate::app::FirstRun { computer, level: ta_config::Preset::High, size: (1920, 1080), language: Some("Deutsch".into()) });
+                }),
+                ("a crash", crashed),
+            ];
+            for (state, put) in states {
+                put(&mut launcher);
+                for (pixels, scale) in [(vec2(940.0, 600.0), 1.0), (vec2(1120.0, 720.0), 1.0), (vec2(1600.0, 900.0), 1.0), (vec2(1920.0, 1080.0), 2.0), (vec2(2560.0, 1440.0), 1.0)] {
+                    (launcher.pixels, launcher.app.config.gameplay.ui_scale) = (pixels, scale);
+                    for _ in 0..3 { launcher.settle(); }
+                    for name in ["SKIRMISH", "CAMPAIGN", "SCENARIOS", "CONQUEST", "MULTIPLAYER", "TUTORIAL"].map(t) {
+                        let poster = launcher.spoken.iter().find(|control| control.role == egui::accesskit::Role::Button && control.name == name).map(|control| control.rect).unwrap_or_else(|| panic!("{name}, {state} at {pixels:?} x{scale}"));
+                        let word = launcher.words.iter().find(|word| word.text == name && poster.contains_rect(word.rect)).unwrap_or_else(|| panic!("{name} on its poster, {state} at {pixels:?} x{scale}: {poster:?}"));
+                        assert!(poster.bottom() <= word.view.bottom() - PAGE_FADES + 0.5, "{state} at {pixels:?} x{scale}: {name} {poster:?} in {:?}", word.view);
+                    }
+                    let over = launcher.collisions();
+                    assert!(over.is_empty(), "{state} at {pixels:?} x{scale}: {over:?}");
+                }
+            }
+            launcher.done();
+        });
+    }
+
     /// The banner's lines lead where they say: what the game starts with to the settings, the mods
     /// that are on to their load order (with none on, to the library).
     #[test]
@@ -1938,7 +2031,7 @@ mod tests {
         ctx.enable_accesskit();
         let draw = |app: &mut LauncherApp, input: egui::RawInput| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 600.0))), ..input };
-            let mut output = ctx.run_ui(input, |ui| app.hero_words(ui, Standing::Ready, 240.0, 620.0, PANEL));
+            let mut output = ctx.run_ui(input, |ui| app.hero_words(ui, Standing::Ready, Says::All, 240.0, 620.0, PANEL));
             output.textures_delta.clear();
             output
         };
@@ -1968,7 +2061,7 @@ mod tests {
         let (root, ctx, mut app) = app_in("held");
         let picture = crate::hero::Picture::new(egui::ColorImage::filled([260, 100], Color32::GREEN), crate::hero::map_light).load(&ctx, "test");
         let id = picture.sharp.id();
-        app.hero.shown = Some(crate::hero::Shown { map: "Moon Base".into(), source: crate::hero::Source::OfTheDay, picture, since: -10.0 });
+        app.hero.shown = Some(crate::hero::Shown { map: "Moon Base".into(), source: crate::hero::Source::OfTheDay, picture, kept: None, file: None, land: crate::relief::Source::installed(std::path::Path::new(""), None, "Moon Base", Vec::new()), since: -10.0 });
         // (Where the picture's corner is, in the banner's first mesh of it.)
         let corner = |app: &mut LauncherApp, clock: f64| {
             app.ambient = clock;
@@ -2082,10 +2175,19 @@ mod tests {
         let nodes = frame(&mut app, Vec::new());
         assert!(ways.iter().all(|way| button(&nodes, way).is_none()), "nothing to go back to");
         app.battles.rematch = Some(battles::Rematch { map: "Coast To Coast".into(), players: 3 });
-        app.battles.next_mission = Some(battles::NextMission { campaign: "arm campaign".into(), title: "Arm Campaign".into(), index: 18, missions: 25 });
         app.battles.replay = Some(Record { path: root.join("replays/a.tarep"), title: "A".into(), length: 60, when: std::time::SystemTime::now(), autosave: false, playable: true, current: true, mods: None });
-        let mut nodes = frame(&mut app, Vec::new());
-        for _ in 0..2 { nodes = frame(&mut app, Vec::new()); }
+        // (The next mission is looked for after the others are there, and moves none of them as it
+        // comes: a click meant for the saves landed on it.)
+        let places = |app: &mut LauncherApp| {
+            let mut nodes = frame(app, Vec::new());
+            for _ in 0..2 { nodes = frame(app, Vec::new()); }
+            let places: Vec<_> = ["REMATCH", "ALL SAVES AND REPLAYS"].iter().map(|way| nodes.iter().find(|(_, n)| n.label() == Some(way)).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("{way}"))).collect();
+            (places, nodes)
+        };
+        let (before, _) = places(&mut app);
+        app.battles.next_mission = Some(battles::NextMission { campaign: "arm campaign".into(), title: "Arm Campaign".into(), index: 18, missions: 25 });
+        let (after, mut nodes) = places(&mut app);
+        assert_eq!(before, after);
         for (way, args) in ways.iter().zip(["--skip-intro --rematch", "--skip-intro --open-campaign --mission arm campaign:18", "--skip-intro --open records"]) {
             let id = button(&nodes, way).unwrap_or_else(|| panic!("{way}"));
             frame(&mut app, vec![egui::Event::AccessKitActionRequest(ActionRequest { action: Ask::Click, target_tree: TreeId::ROOT, target_node: id, data: None })]);
@@ -2095,6 +2197,37 @@ mod tests {
             }).collect();
             assert_eq!(started, [args], "{way}");
             nodes = frame(&mut app, Vec::new());
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// NEXT MISSION and what it says of the campaign stay beside each other on one line, however
+    /// wide the window and however long the words before them (the last of the row, the words went
+    /// on at the start of the next line in German).
+    #[test]
+    fn the_next_mission_goes_with_its_words() {
+        let (root, ctx, mut app) = app_in("next_mission");
+        let drawn = |app: &mut LauncherApp, width: i32| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width as f32, 1600.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.battles_card(ui));
+            output.textures_delta.clear();
+            texts_of(&output)
+        };
+        // (Asked for by the card's first frame; here told.)
+        drawn(&mut app, 440);
+        app.battles.next_mission = Some(battles::NextMission { campaign: "arm campaign".into(), title: "Arm Campaign".into(), index: 18, missions: 25 });
+        for (map, others) in [("Coast To Coast", true), ("The Pass of a Thousand Sorrows", true), ("", false)] {
+            app.battles.rematch = others.then(|| battles::Rematch { map: map.into(), players: 3 });
+            app.battles.replay = others.then(|| Record { path: root.join("replays/a.tarep"), title: "A".into(), length: 60, when: std::time::SystemTime::now(), autosave: false, playable: true, current: true, mods: None });
+            for width in (440..1240).step_by(20) {
+                drawn(&mut app, width);
+                let texts = drawn(&mut app, width);
+                let at = |words: &str| texts.iter().find(|(text, _)| text == words).unwrap_or_else(|| panic!("{words:?} at {width}: {texts:?}")).1;
+                let (button, words) = (at("NEXT MISSION"), at("Arm Campaign · mission 19 of 25"));
+                // (One line, the button's.)
+                assert!(words.height() < 40.0 && (words.center().y - button.center().y).abs() < 6.0, "{map:?} at {width}: {button:?} {words:?}");
+            }
         }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
@@ -2176,24 +2309,6 @@ mod tests {
         assert!(!launch_failed(&GameState::Idle));
         // (Headed so, on the banner as on its card.)
         assert_eq!([outcome_title(&exited(2, false)), outcome_title(&exited(2, true)), outcome_title(&exited(600, false))], ["LAUNCH FAILED", "THE GAME CRASHED", "THE GAME STOPPED"]);
-    }
-
-    #[test]
-    fn recent_battle_selection_survives_reordering_and_falls_back_for_missing_files() {
-        let make = |name: &str| Record {
-            path: PathBuf::from("profiles/commander/saves").join(name),
-            title: "Same map — 2 players".into(), length: 120, when: std::time::SystemTime::UNIX_EPOCH,
-            autosave: false, playable: true, current: true, mods: None,
-        };
-        let newest = make("newest.tasav");
-        let older = make("older.tasav");
-        let choices = [&newest, &older];
-        assert_eq!(selected_record(&choices, None), Some(0));
-        assert_eq!(selected_record(&choices, Some(&older.path)), Some(1));
-        assert_eq!(selected_record(&[&older, &newest], Some(&older.path)), Some(0));
-        assert_eq!(selected_record(&choices, Some(Path::new("profiles/another/saves/older.tasav"))), Some(0));
-        assert_eq!(selected_record(&choices, Some(Path::new("deleted.tasav"))), Some(0));
-        assert_eq!(selected_record(&[], Some(&older.path)), None);
     }
 
     #[test]
@@ -2291,6 +2406,7 @@ mod tests {
             let (root, ctx, mut app) = app_in(&format!("news_{width}"));
             ctx.enable_accesskit();
             app.config.gameplay.reduced_motion = true;
+            app.first_run = None;
             app.news = Some(crate::news::Release { version: "9.9.9".into(), date: String::new(), summary: summary.into() });
             let banner = Rect::from_min_size(pos2(20.0, 20.0), vec2(width, 240.0));
             let frame = |app: &mut LauncherApp, events: Vec<egui::Event>| {
@@ -2299,7 +2415,7 @@ mod tests {
                 ta_ui::motion::set_reduced(&ctx, true);
                 let mut output = ctx.run_ui(input, |ui| {
                     ui.allocate_rect(banner, Sense::hover());
-                    app.news_strip(ui, banner);
+                    app.banner_strip(ui, banner);
                     bottom = ui.min_rect().bottom();
                 });
                 output.textures_delta.clear();
@@ -2349,13 +2465,15 @@ mod tests {
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
         app.skins.shutdown();
         let summary = "Mods can bring their own scenarios, soundtracks, mutator presets, strategic icons and translations, and a map can set its own time of day and weather. ".repeat(3);
+        app.first_run = None;
         app.news = Some(crate::news::Release { version: "9.9.9".into(), date: String::new(), summary });
         app.battles.save = None;
         app.battles.replay = None;
+        app.browse_error = Some((root.clone(), vec!["totala1.hpi".into()]));
         for ready in [true, false] {
             for _ in 0..3 {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1800.0, 2400.0))), ..Default::default() };
-                let mut output = ctx.run_ui(input, |ui| if ready { app.news_strip(ui, Rect::from_min_size(egui::Pos2::ZERO, vec2(1800.0, 300.0))); app.battles_card(ui); } else { app.setup_page(ui); });
+                let mut output = ctx.run_ui(input, |ui| if ready { app.banner_strip(ui, Rect::from_min_size(egui::Pos2::ZERO, vec2(1800.0, 300.0))); app.battles_card(ui); } else { app.start_page(ui, None); });
                 output.textures_delta.clear();
                 let paragraphs: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
                     egui::Shape::Text(text) if text.galley.rows.len() > 1 => Some(text.galley.clone()),
@@ -2403,7 +2521,7 @@ mod tests {
             for _ in 0..3 {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 1800.0))), ..Default::default() };
                 let mut output = ctx.run_ui(input, |ui| {
-                    if ready { app.ready_hero(ui); app.battles_card(ui); } else { app.setup_page(ui); }
+                    if ready { app.ready_hero(ui); app.battles_card(ui); } else { app.start_page(ui, None); }
                     assert!(ui.min_rect().right() <= 421.0, "page grew beyond the compact viewport (ready={ready}, fallback_fonts={fallback_fonts}): {:?}", ui.min_rect());
                 });
                 output.textures_delta.clear();

@@ -2,9 +2,11 @@
 
 pub use ta_ui::theme::*;
 
-/// Launcher labels describe controls; only actual text fields accept text selection.
+/// Launcher labels describe controls; only actual text fields accept text selection. The keyboard's
+/// focus stays with the player, as in the game's menus.
 pub fn install(ctx: &egui::Context) -> bool {
     let system_font = ta_ui::theme::install(ctx);
+    ta_ui::pad::keep_focus(ctx);
     ctx.all_styles_mut(|style| {
         style.interaction.selectable_labels = false;
         style.interaction.multi_widget_text_select = false;

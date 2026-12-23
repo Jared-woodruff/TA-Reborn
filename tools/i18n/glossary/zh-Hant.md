@@ -607,7 +607,7 @@ words: no space before it (製作需{time}). 一次性 reads as "disposable" in 
 | English | 繁體中文 |
 |---|---|
 | the wizard's steps THE GAME / WHAT TO MAKE / IMPORTING / DONE | 本局遊戲 (the cheats panel's key, shared) / 製作內容 / 匯入 / 完成 |
-| UPDATE ALL / IMPORT IN ONE GO… / NOT NOW (the offer put away for good) | 全部更新 / 一併匯入… / 暫不匯入 |
+| UPDATE ALL / IMPORT IN ONE GO… / NOT NOW (the offer put away for good) | 全部更新 / 一併匯入… / 暫時不要 (over mods found in the game's folder too, where nothing is imported) |
 | CHOOSE IN DETAIL… (the dialog's tabs instead) / PLAY A SKIRMISH | 逐項選擇… / 開始遭遇戰 |
 | the maps / the factions / the music / the menus' look (in {parts}) | 地圖 / 陣營 / 音樂 / 選單外觀 |
 | the dialog's tabs / the MAPS tab | 對話方塊的各個分頁 / 「地圖」分頁 |
@@ -718,7 +718,7 @@ as well); they may add the mainland word players also type (皮膚, 優化).
 | SAFE GRAPHICS / TRY DIRECT3D 12 / TRY VULKAN / starts the game once | 安全畫質 / 嘗試 Direct3D 12 / 嘗試 Vulkan / 僅啟動遊戲一次 |
 | NEXT MISSION / ALL SAVES AND REPLAYS | 下一個任務 / 所有存檔與重播 |
 | THE LOAD ORDER HAS A PROBLEM / MODS NEED ATTENTION / FIX IT / CHECK THE LOAD ORDER | 載入順序有問題 / 模組需要處理 / 前往修正 / 檢查載入順序 |
-| OPPONENTS / SURPRISE ME (QUICK BATTLE ▾) | 對手 / 隨機來一場 |
+| OPPONENTS / SURPRISE ME (QUICK BATTLE ▾, and a skin drawn by lot) | 對手 / 隨機挑選 |
 | OPTIMISE FOR THIS PC / WHAT APPLY CHANGES / WHAT APPLY CHANGED / BENCHMARK REPORT | 針對這台電腦最佳化 / 將套用的變更 / 已套用的變更 / 效能測試報告 |
 | ELSEWHERE IN THE LAUNCHER / PAGE, SKIN (a search result's kind) | 啟動器中的其他位置 / 頁面、造型 |
 | OVERHAUL (a mod's kind, beside NEW RACE 新種族, TOTAL CONVERSION 全面改造) | 大改版 |
@@ -840,3 +840,16 @@ Reborn AI and the mods that come with TA Reborn (2026-12: `setup.rs`, `lobby/pag
 | the mods the computer players come with / the mod a computer player here comes with | 這些電腦玩家所屬的模組 / 大廳中有電腦玩家來自該模組 (as 來自模組 {name} 的電腦玩家) |
 | seat (verb: the host seats another computer player) | 換上（其他電腦玩家） |
 | NO {name} / OTHER VERSION OF {name} (a seat's red line: a mod) | 沒有 {name} / {name} 版本不同 (as 沒有地圖, 地圖版本不同) |
+
+The launcher's libraries, tray, finder and dice (2026-12: `library/head.rs`, `pages/mod_order.rs`, `pages/tray.rs`, `pages/finder.rs`, `pages/score/share.rs`, `pages/skins.rs`, `settings.rs`).
+
+| English | 繁體中文 |
+|---|---|
+| FILTERS / ALL SETS / wins over, gives way to {name} (the load order) | 篩選 / 全部組合 / 優先於、讓位於 {name} |
+| on in place of {others} / out of reach, cannot be reached (an extra folder that is not there) | 已啟用，取代了 {others} / 無法存取 |
+| UNDER WAY / ALL IN / it goes in when the game closes (the tray) | 進行中 / 全部完成 / 待遊戲關閉後安裝 |
+| what to do (the finder's commands) | 操作 (CONTROLS is 操控) |
+| THE RUN / card (a benchmark run as a picture) / SHOW IT OFF / BEST YET | 本次測試 / 卡片 / 秀出成績 / 歷來最佳 |
+| SURPRISE, drawn by lot / ANOTHER / Put it away (a livery by the die; a number follows its name) | 隨機、隨機抽選 / 再抽一次 / 捨棄 |
+| how it came (a setting) / CHANGED / the game as it came (no mods) | 預設值 / 已變更 / 原版 |
+| DEPLOYING (the play button) / the keyboard (drawn on the keys' page) | 部署中 / 鍵盤圖 |

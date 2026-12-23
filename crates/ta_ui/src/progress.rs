@@ -30,9 +30,9 @@ pub fn paint(ui: &Ui, rect: Rect, value: Option<f32>, active: bool) {
 }
 
 /// The nanolathe's green, a little softer than a lamp's.
-const NANO: Color32 = Color32::from_rgb(132, 226, 104);
+pub const NANO: Color32 = Color32::from_rgb(132, 226, 104);
 /// The sparks: white-hot to the weld's orange.
-const SPARK: Color32 = Color32::from_rgb(255, 222, 150);
+pub const SPARK: Color32 = Color32::from_rgb(255, 222, 150);
 
 /// The same rail for full-window loading screens, on their own animation clock.
 pub fn paint_at(painter: &Painter, rect: Rect, value: Option<f32>, active: bool, time: f64) {

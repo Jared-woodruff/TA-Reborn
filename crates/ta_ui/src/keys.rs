@@ -33,6 +33,25 @@ pub fn shown_by(binding: &str, t: impl for<'x> Fn(&'x str) -> &'x str) -> String
     }
 }
 
+/// `key` with `modifiers` held, as this computer's keyboard names them: Ctrl+1 on Windows and
+/// Linux, Cmd+1 on a Mac (or ⌘1 where the fonts the keys are shown in have the Mac's symbols), and
+/// the names in the player's language (Strg+1). `key` is as it is shown (a word, translated).
+pub fn named(ctx: &egui::Context, modifiers: Modifiers, key: &str) -> String {
+    use crate::theme::{body, mono};
+    let mac = ctx.os().is_mac();
+    let names = if mac && ctx.fonts_mut(|fonts| [mono(11.5), body(13.0)].iter().all(|font| fonts.has_glyphs(font, "⌘⇧⌥⌃"))) {
+        egui::ModifierNames::SYMBOLS
+    } else {
+        egui::ModifierNames { is_short: false, alt: t("Alt"), ctrl: t("Ctrl"), shift: t("Shift"), mac_cmd: t("Cmd"), mac_alt: t("Option"), concat: "+" }
+    };
+    let mut text = names.format(&modifiers, mac);
+    if !text.is_empty() {
+        text.push_str(names.concat);
+    }
+    text.push_str(key);
+    text
+}
+
 /// `words` in the player's language, each `{action}` in them the key it has ("Its key (Alt+C)").
 pub fn fill(words: &str, keys: &Keys) -> String {
     let mut out = t(words).to_string();

@@ -569,7 +569,7 @@ The notes follow the presentation notes above (two sentences, 〜してくださ
 | a later TA Reborn / older TA Reborns / a slip of the pen | より新しいTA Reborn / 古いバージョンのTA Reborn / 書き間違い |
 | need each other in a circle / nest more than 64 deep | 循環して互いを必要としている / 64段を超える深さ |
 | plates (the HUD's, panel_texture tiled on them; beside パネル, the panels' colour) / the side's own metal plates | プレート（プレートの画像） / 陣営本来の金属プレート |
-| TURN OFF {name} / STOP PREVIEW (beside ENABLE {name}, PLAY PREVIEW) | {name}を無効化 / プレビューを停止 |
+| TURN OFF {name} / STOP PREVIEW (beside TURN ON {name}, PLAY PREVIEW) | {name}を無効化 / プレビューを停止 |
 
 ## The launcher's QA fixes: a damaged service record, unreadable profiles, skins, errors (`profile_page.rs`, `profiles.rs`, `play.rs`, `skins.rs`, `http.rs`, `widgets.rs`)
 
@@ -859,3 +859,18 @@ in the short labels it stands bare ({name}なし).
 | your copy is not the host's version | あなたのものとホストのものでバージョンが異なります |
 | comes with TA Reborn (a mod bundled with the game) / COMES WITH TA REBORN (tag), Comes with TA Reborn (folder label) | TA Rebornに同梱されています / TA Reborn同梱 |
 | (a mod) is updated with it (with TA Reborn) | TA Rebornのアップデートで更新されます |
+
+The launcher's filters, finder, load order, benchmark, downloads and surprise skins (2026-12: `library/head.rs`, `pages/finder.rs`,
+`pages/mod_order.rs`, `pages/score.rs`, `pages/tray.rs`, `skin_surprise.rs`, `settings.rs`).
+
+| English | Japanese |
+|---|---|
+| FILTERS / HIDDEN, under FILTERS | フィルター / 「フィルター」の「非表示」 |
+| what to do (the finder's commands, beside a map, a mod, a setting) | やりたいこと (not 操作, which is CONTROLS) |
+| wins over {name} / gives way to {name} (two mods that change the same file) | {name}より優先 / {name}が優先 |
+| out of reach / CANNOT BE REACHED (mods of an extra folder that is not there now) | アクセス不可 |
+| THE RUN / BEST YET / card (a run as a picture) / SHOW IT OFF | 計測の詳細 / 過去最高 / カード / 結果を披露 |
+| UNDER WAY / Up next / ALL IN (downloads and installs) | 処理中 / 次に開始 / すべて完了 |
+| how it came (one setting / all of them) / CHANGED | 既定値 / 初期状態 / 変更済み |
+| SURPRISE / ANOTHER / Put it away (a skin drawn by lot) | おまかせ / 引き直す / 残さずに閉じる |
+| the surprise skins' names | by the look, as Japanese calls it (Verdigris 緑青, Blued steel ガンブルー, Rustbucket ポンコツ, Bracken 枯れシダ: the brown of autumn) |

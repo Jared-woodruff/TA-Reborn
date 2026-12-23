@@ -1,13 +1,15 @@
-//! Discoverable shortcuts and background activity shared by every launcher page.
+//! Discoverable shortcuts, and the footer's word on how things stand, shared by every launcher page.
 use ta_ui::tooltip::TooltipExt as _;
 use egui::{Align, Align2, Color32, Modifiers, Rect, RichText, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
-use super::{Action, LauncherApp, Page, ModsTab, page_label};
+use super::{Action, LauncherApp, Page, page_label};
 use crate::getmods::Stage;
+use crate::taskbar::Work;
 use crate::theme::*;
 use crate::widgets;
 use crate::update::Step;
+pub(crate) use ta_ui::keys::named as keys;
 
 /// A page's key: Ctrl (a Mac's Cmd) and its place in the rail.
 pub(super) fn page_shortcut(ctx: &egui::Context, page: Page) -> String {
@@ -15,34 +17,17 @@ pub(super) fn page_shortcut(ctx: &egui::Context, page: Page) -> String {
     keys(ctx, Modifiers::COMMAND, &place.to_string())
 }
 
-/// `key` with `modifiers` held, as this computer's keyboard names them: Ctrl+1 on Windows and
-/// Linux, Cmd+1 on a Mac (or ⌘1 where the fonts the keys are shown in have the Mac's symbols), and
-/// the names in the player's language (Strg+1). `key` is as it is shown (a word, translated).
-pub(crate) fn keys(ctx: &egui::Context, modifiers: Modifiers, key: &str) -> String {
-    let mac = ctx.os().is_mac();
-    let names = if mac && ctx.fonts_mut(|fonts| [mono(11.5), body(13.0)].iter().all(|font| fonts.has_glyphs(font, "⌘⇧⌥⌃"))) {
-        egui::ModifierNames::SYMBOLS
-    } else {
-        egui::ModifierNames { is_short: false, alt: t("Alt"), ctrl: t("Ctrl"), shift: t("Shift"), mac_cmd: t("Cmd"), mac_alt: t("Option"), concat: "+" }
-    };
-    let mut text = names.format(&modifiers, mac);
-    if !text.is_empty() {
-        text.push_str(names.concat);
-    }
-    text.push_str(key);
-    text
-}
-
 /// Two keys' names, one or the other ("Ctrl+Z / Ctrl+Y").
 fn either(one: String, other: String) -> String {
     format!("{one} / {other}")
 }
 
-/// Something going on, for the footer: where it is (`page`, `mods_tab`; a Supreme Commander
-/// import's dialog at its tab, `dialog`), what it is, how far it has got when that is known, its
-/// colour, whether it is the update, and whether it is work under way (a construction rail)
-/// rather than a state (an update waiting, the game running).
-struct Activity { mods_tab: Option<ModsTab>, page: Page, dialog: Option<crate::supcom::Tab>, text: String, progress: Option<f32>, color: Color32, update: bool, work: bool }
+/// How something stands, for the footer (an update waiting, the game running): the page it is told on,
+/// its words and their colour, and whether it is the update. (What is under way has the tray's chip:
+/// `pages/tray.rs`.)
+struct Activity { page: Page, text: String, color: Color32, update: bool }
+
+/// How far something has come, where it is known what all of it is.
 fn fraction(got: u64, total: u64) -> Option<f32> {
     (total > 0).then(|| (got as f64 / total as f64).clamp(0.0, 1.0) as f32)
 }
@@ -53,23 +38,29 @@ impl LauncherApp {
             && ui.ctx().memory(|m| m.is_above_modal_layer(ui.layer_id()))
     }
 
-    /// Ctrl+F (a pad's Y) on a page with no search of its own (Play, Profile, Benchmark, About):
-    /// the Settings page's search, the keys in it, which finds the launcher's pages, mods, maps and
-    /// skins as well as its settings. Not under a dialog.
+    /// Ctrl+K on any page, and Ctrl+F (a pad's Y) on one with no search of its own (Play, Profile,
+    /// Benchmark, About): the box for everything (`crate::pages`' `finder`), the keys in it. Not under
+    /// a dialog, nor while a key is awaited for an action.
     pub(super) fn find_anywhere(&mut self, ctx: &egui::Context) {
-        if !matches!(self.page, Page::Play | Page::Profile | Page::Benchmark | Page::About) || self.modal_open(ctx) || self.film.is_some() {
+        if self.modal_open(ctx) || self.page == Page::Settings && self.settings_view.capturing() {
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, egui::Key::F)) {
-            ta_ui::sound::play(ctx, ta_ui::sound::UiSound::Tab);
-            self.open_page(Page::Settings);
-            ta_ui::settings::SettingsView::focus_search(ctx);
+        // (The case of medals and the match history have searches of their own.)
+        let own = self.page == Page::Profile && matches!(self.profiles.tab, super::profiles::ProfileTab::Achievements | super::profiles::ProfileTab::History);
+        let no_search = !own && matches!(self.page, Page::Play | Page::Profile | Page::Benchmark | Page::About);
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, egui::Key::K) || no_search && i.consume_key(Modifiers::COMMAND, egui::Key::F)) {
+            self.open_finder(ctx);
         }
     }
 
     pub(super) fn shortcuts_button(&mut self, ui: &mut Ui) {
         let ready = !self.modal_open(ui.ctx()) && !self.settings_view.capturing();
-        if ui.add_enabled_ui(ready, |ui| keycap(ui, "F1")).inner.hover_tip(t("KEYBOARD SHORTCUTS")).clicked() { self.show_shortcuts = true; }
+        // (An id of its own: the footer's row is laid out another way while something is under way.)
+        let key = ui.scope_builder(egui::UiBuilder::new().id(egui::Id::new("launcher_shortcuts_key")), |ui| {
+            if !ready { ui.disable(); }
+            keycap(ui, "F1")
+        });
+        if key.inner.hover_tip(t("KEYBOARD SHORTCUTS")).clicked() { self.show_shortcuts = true; }
     }
 
     /// Beside the F1 key, while the keys or a pad work the launcher (the mouse has the hints under
@@ -116,6 +107,7 @@ impl LauncherApp {
                 (None, vec![
                     (t("Enter").to_string(), n("Start the game from the Play page")),
                     ("F5".to_string(), n("Refresh game files, mods, maps or skins on the current page")),
+                    (keys(&ctx, Modifiers::COMMAND, "K"), n("Find anything: a map, a mod, a setting, what to do")),
                     (keys(&ctx, Modifiers::COMMAND, "F"), n("Search mods, maps, skins or settings")),
                     (t("Esc").to_string(), n("Clear the focused search or close a dialog")),
                     (either(t("Tab").to_string(), keys(&ctx, Modifiers::SHIFT, t("Tab"))), n("Move keyboard focus")),
@@ -166,6 +158,7 @@ impl LauncherApp {
             Page::Mods if self.mods_tab == super::ModsTab::LoadOrder => vec![
                 (either(keys(ctx, Modifiers::ALT, "↑"), keys(ctx, Modifiers::ALT, "↓")), n("Move the chosen mod up or down the load order")),
                 (either(keys(ctx, Modifiers::ALT, t("Home")), keys(ctx, Modifiers::ALT, t("End"))), n("Move it to the top or the bottom")),
+                (either(keys(ctx, Modifiers::COMMAND, "Z"), keys(ctx, Modifiers::COMMAND, "Y")), n("Undo, redo")),
                 (menu.clone(), n("Open its menu, as a right-click does (the Menu key too)")),
             ],
             Page::Skins if self.skins.editor.is_some() => vec![
@@ -209,69 +202,88 @@ impl LauncherApp {
         if response.exit { self.show_progress = false; }
     }
 
-    /// Whether anything is going on for the footer's chips.
-    pub(super) fn has_activities(&self) -> bool { !self.activities().is_empty() }
+    /// How wide what is going on is in the footer (its first chip, and how many more there are): 0 with
+    /// nothing going on.
+    pub(super) fn chips_width(&self, ui: &Ui) -> f32 {
+        let items = self.activities();
+        items.first().map_or(0.0, |first| chip_width(ui, first) + if items.len() > 1 { 52.0 } else { 0.0 })
+    }
 
     fn activities(&self) -> Vec<Activity> {
         let mut items = Vec::new();
         if let Some(download) = &self.download {
-            let progress = match download.step { Step::Downloading { got, total, .. } => fraction(got, total), _ => None };
             // (A setup that did not start, Windows' question answered no, waits for INSTALL NOW:
             // nothing is under way. Nor is anything while one checked is put off till later.)
             let waiting = matches!(download.step, Step::Ready(_)) && !self.update_go;
             let failed = matches!(download.step, Step::Failed(_)) || (waiting && self.update_error.is_some());
-            let color = if failed { RED } else { SKY };
-            let text = if failed { t("UPDATE FAILED").to_string() }
-                else if waiting { tf("UPDATE v{version}", &[("version", &download.version)]) }
-                else { tf("UPDATING TO v{version}", &[("version", &download.version)]) };
-            let work = !failed && !waiting;
-            items.push(Activity { mods_tab: None, page: Page::Play, dialog: None, text, progress, color, update: true, work });
-        }
-        if self.download.is_none() && let crate::update::UpdateState::Available(release) = &self.update {
-            items.push(Activity { mods_tab: None, page: Page::Play, dialog: None, text: tf("UPDATE v{version}", &[("version", &release.number())]),
-                progress: None, color: SKY, update: true, work: false });
-        }
-        let active: Vec<_> = self.installer.stages.iter().filter(|(_, stage)| stage.active()).collect();
-        if !active.is_empty() {
-            let (_, stage) = active.iter().copied().find(|(_, stage)| !matches!(stage, Stage::Queued)).unwrap_or(active[0]);
-            let progress = match stage { Stage::Downloading { got, total, .. } | Stage::Copying { got, total } => fraction(*got, *total), _ => None };
-            items.push(Activity { mods_tab: Some(ModsTab::Library), page: Page::Mods, dialog: None, text: tf("MODS · {count} active", &[("count", &active.len())]), progress, color: AMBER, update: false, work: true });
-        }
-        if let Some(status) = self.maps.status() {
-            items.push(Activity { mods_tab: None, page: Page::Maps, dialog: None, text: t(status).to_string(), progress: None, color: AMBER, update: false, work: true });
-        }
-        // A Supreme Commander import, whether its dialog is shown or not: a click opens it at its tab.
-        for (tab, importing, progress, text) in [
-            (crate::supcom::Tab::Maps, self.supcom.importing(), &self.supcom.progress, n("SUPREME COMMANDER MAPS")),
-            (crate::supcom::Tab::Factions, self.supcom.factions.importing(), &self.supcom.factions.progress, n("SUPREME COMMANDER FACTIONS")),
-            (crate::supcom::Tab::Music, self.supcom.music.importing(), &self.supcom.music.progress, n("SUPREME COMMANDER MUSIC")),
-            (crate::supcom::Tab::Menus, self.supcom.menus.importing(), &self.supcom.menus.progress, n("SUPREME COMMANDER MENUS")),
-        ] {
-            if importing {
-                let page = if tab == crate::supcom::Tab::Maps { Page::Maps } else { Page::Mods };
-                items.push(Activity { mods_tab: None, page, dialog: Some(tab), text: t(text).to_string(), progress: progress.lock().unwrap().fraction(), color: AMBER, update: false, work: true });
+            if failed {
+                items.push(Activity { page: Page::Play, text: t("UPDATE FAILED").to_string(), color: RED, update: true });
+            } else if waiting {
+                items.push(Activity { page: Page::Play, text: tf("UPDATE v{version}", &[("version", &download.version)]), color: SKY, update: true });
             }
         }
-        // (Only while there is something to check: at most starts the kept checks are compared with
-        // the mods as they are, in seconds, and hold.)
-        if self.mod_validation.checking() && !self.game_running() && !self.installer.busy() && !self.maps.busy() && !self.supcom.any_importing() {
-            items.push(Activity { mods_tab: Some(ModsTab::Library), page: Page::Mods, dialog: None,
-                text: t("VALIDATING MODS…").to_string(), progress: self.mod_validation.fraction(), color: SKY, update: false, work: true });
-        }
-        if let Some(status) = self.skins.status() {
-            items.push(Activity { mods_tab: None, page: Page::Skins, dialog: None, text: t(status).to_string(), progress: None, color: AMBER, update: false, work: true });
+        if self.download.is_none() && let crate::update::UpdateState::Available(release) = &self.update {
+            items.push(Activity { page: Page::Play, text: tf("UPDATE v{version}", &[("version", &release.number())]), color: SKY, update: true });
         }
         if self.game_running() {
             let benchmark = self.benchmarks.running.is_some();
-            items.push(Activity { mods_tab: None, page: if benchmark { Page::Benchmark } else { Page::Play }, dialog: None,
-                text: t(if benchmark { "BENCHMARK RUNNING" } else { "GAME RUNNING" }).to_string(), progress: None, color: AMBER, update: false, work: false });
+            items.push(Activity { page: if benchmark { Page::Benchmark } else { Page::Play },
+                text: t(if benchmark { "BENCHMARK RUNNING" } else { "GAME RUNNING" }).to_string(), color: AMBER, update: false });
         }
         items
     }
 
+    /// What the player set going and waits for, each with how far it has got: of the activities
+    /// above, neither what goes on unasked nor what waits for the player.
+    fn waited_for(&self) -> Vec<(Work, Option<f32>)> {
+        let mut going = Vec::new();
+        match self.download.as_ref().map(|download| &download.step) {
+            Some(Step::Downloading { got, total, .. }) => going.push((Work::Update, fraction(*got, *total).map(|share| share * 0.95))),
+            Some(Step::Checking) => going.push((Work::Update, Some(0.97))),
+            _ => {}
+        }
+        let installs = self.installer.stages.iter().filter(|(_, stage)| stage.active() && **stage != Stage::Waiting);
+        going.extend(installs.map(|(key, stage)| (Work::Mod(key.clone()), crate::pages::getmods::share(stage, self.installer.own(key)))));
+        if self.maps.importing() { going.push((Work::Maps, None)); }
+        for tab in crate::supcom::Tab::ALL {
+            if self.supcom.importing_at(tab) { going.push((Work::Supcom(tab), self.supcom.progress_at(tab).fraction())); }
+        }
+        going
+    }
+
+    /// Whether `work`, which has just ended, came to nothing.
+    fn came_to_nothing(&self, work: &Work) -> bool {
+        use crate::supcom::{Tab, Went};
+        let badly = |went: Option<Went>| went == Some(Went::Badly);
+        match work {
+            Work::Update => self.update_error.is_some() || self.download.as_ref().is_some_and(|download| matches!(download.step, Step::Failed(_))),
+            Work::Mod(key) => matches!(self.installer.stages.get(key), Some(Stage::Failed(_))),
+            Work::Maps => self.maps.feedback.as_ref().is_some_and(|(_, bad)| *bad),
+            Work::Supcom(Tab::Maps) => badly(self.supcom.outcome.as_ref().map(|outcome| outcome.went())),
+            Work::Supcom(Tab::Factions) => badly(self.supcom.factions.outcome.as_ref().map(|outcome| outcome.went())),
+            Work::Supcom(Tab::Music) => badly(self.supcom.music.outcome.as_ref().map(|outcome| outcome.went())),
+            Work::Supcom(Tab::Menus) => badly(self.supcom.menus.outcome.as_ref().map(|outcome| outcome.went())),
+        }
+    }
+
+    /// The launcher's button on the taskbar follows what the player waits for (`crate::taskbar`),
+    /// the window minimised or not.
+    pub(super) fn follow_on_the_taskbar(&mut self, ctx: &egui::Context) {
+        if self.capture.is_some() || self.film.is_some() { return; }
+        let mut taskbar = std::mem::take(&mut self.taskbar);
+        let told = taskbar.follow(&self.waited_for(), |work| self.came_to_nothing(work), self.in_front, self.game_running(), std::time::Instant::now());
+        taskbar.show(told.bar);
+        self.taskbar = taskbar;
+        if told.call {
+            log::debug!("all is done: the player is called");
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+        }
+        if let Some(again) = told.again { ctx.request_repaint_after(again); }
+    }
+
     /// The activities as chips in the footer (`ui`: the room between the save status and the
-    /// copyright): a lamp, what is going on, and for work its construction rail; a click opens
-    /// its page. Those that do not fit are counted on a last chip.
+    /// copyright): a lamp and what is going on; a click opens its page. Those that do not fit are
+    /// counted on a last chip.
     pub(super) fn activity_chips(&mut self, ui: &mut Ui) {
         let items = self.activities();
         if items.is_empty() { return; }
@@ -289,20 +301,14 @@ impl LauncherApp {
         ui.spacing_mut().item_spacing.x = 8.0;
         let hidden: Vec<String> = items[shown..].iter().map(|item| item.text.clone()).collect();
         for item in items.into_iter().take(shown) {
-            if activity_chip(ui, &item).clicked() {
+            // (Each with an id of its own: they come and go before one another.)
+            let chip = egui::UiBuilder::new().id(egui::Id::new(("launcher_activity", item.page, item.update)));
+            if ui.scope_builder(chip, |ui| activity_chip(ui, &item)).inner.clicked() {
                 if item.update { self.push(Action::ShowUpdate); }
-                // (An import's dialog, over the page it was opened from.)
-                else if let Some(tab) = item.dialog {
-                    self.open_page(item.page);
-                    self.push(Action::SupcomOpen(tab));
-                }
                 else {
-                    // As the rail opens it (a page's scan or refresh with it); a page that scrolls
-                    // as a whole is shown from its top (the libraries scroll within, and would
-                    // leave the request to the next such page).
+                    // As the rail opens it, shown from its top.
                     self.open_page(item.page);
-                    self.reset_activity_scroll = !matches!(item.page, Page::Mods | Page::Maps | Page::Skins | Page::Profile);
-                    if let Some(tab) = item.mods_tab { self.mods_tab = tab; }
+                    self.reset_activity_scroll = true;
                 }
             }
         }
@@ -315,48 +321,32 @@ impl LauncherApp {
     }
 }
 
-/// What a chip needs across: its lamp, its words, its rail and its figure.
+/// What a chip needs across: its lamp and its words.
 fn chip_width(ui: &Ui, item: &Activity) -> f32 {
-    let text = widgets::galley(ui, RichText::new(&item.text).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
-    let rail = if item.work { 12.0 + CHIP_RAIL } else { 0.0 };
-    let figure = if item.progress.is_some() { 40.0 } else { 0.0 };
-    (22.0 + text.size().x + rail + figure + 12.0).ceil()
+    (22.0 + widgets::galley(ui, chip_words(&item.text)).size().x + 12.0).ceil()
 }
 
-/// The width of a chip's construction rail.
-const CHIP_RAIL: f32 = 92.0;
+fn chip_words(words: &str) -> RichText {
+    RichText::new(words).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))
+}
 
-/// An activity's chip: a dark plate, its lamp, its words, its construction rail while it works
-/// and its figure when it counts.
+/// An activity's chip: a dark plate, its lamp and its words.
 fn activity_chip(ui: &mut Ui, item: &Activity) -> egui::Response {
     let width = chip_width(ui, item).min(ui.available_width().max(60.0));
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), egui::Sense::click());
-    let percent = item.progress.map(|value| format!("{:.0}%", value * 100.0));
-    let words = match &percent { Some(p) => format!("{} · {p}", item.text), None => item.text.clone() };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &words));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &item.text));
     if ui.is_rect_visible(rect) {
         let hot = response.hovered() || response.has_focus();
         let painter = ui.painter();
         painter.add(ta_ui::metal::well(rect, if hot { PANEL_HI } else { INSET }));
         painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, item.color.gamma_multiply(if hot { 0.55 } else { 0.3 })), egui::StrokeKind::Inside);
         painter.add(ta_ui::metal::lamp(egui::pos2(rect.left() + 11.0, rect.center().y), 3.2, item.color, 1.0));
-        let room = (rect.width() - 34.0 - if item.work { 12.0 + CHIP_RAIL } else { 0.0 } - if percent.is_some() { 40.0 } else { 0.0 }).max(1.0);
-        let text = egui::WidgetText::from(RichText::new(&item.text).font(strong(10.5)).color(if hot { TEXT_BRIGHT } else { item.color }).extra_letter_spacing(ta_ui::i18n::tracking(0.8)))
-            .into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-        let text_end = rect.left() + 22.0 + text.size().x;
-        ui.painter().galley(egui::pos2(rect.left() + 22.0, rect.center().y - text.size().y / 2.0), text, item.color);
-        let mut x = text_end + 12.0;
-        if item.work {
-            let rail = Rect::from_min_size(egui::pos2(x, rect.center().y - 5.0), vec2(CHIP_RAIL, 10.0));
-            ta_ui::progress::paint(ui, rail, item.progress, true);
-            x = rail.right() + 8.0;
-        }
-        if let Some(p) = &percent {
-            ui.painter().text(egui::pos2(x, rect.center().y), Align2::LEFT_CENTER, p, strong(10.5), TEXT_BRIGHT);
-        }
+        let text = egui::WidgetText::from(chip_words(&item.text).color(if hot { TEXT_BRIGHT } else { item.color }))
+            .into_galley(ui, Some(egui::TextWrapMode::Truncate), (rect.width() - 34.0).max(1.0), egui::TextStyle::Body);
+        painter.galley(egui::pos2(rect.left() + 22.0, rect.center().y - text.size().y / 2.0), text, item.color);
         widgets::focus_ring(ui, &response, rect);
     }
-    response.hover_tip_ui(|ui| { ui.label(&words); ui.label(RichText::new(t("Open activity")).color(STEEL)); })
+    response.hover_tip_ui(|ui| { ui.label(&item.text); ui.label(RichText::new(t("Open activity")).color(STEEL)); })
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -456,23 +446,11 @@ fn shortcut_row(ui: &mut Ui, key: &str, label: &str, column: f32) {
 mod tests {
     use super::*;
     use clap::Parser;
+    /// An update on offer has its chip in the footer, its panel on the Play page put away or not.
     #[test]
-    fn activity_routes_to_the_transfer_being_shown_and_keeps_update_discovery() {
-        let root = std::env::temp_dir().join(format!("ta_activity_route_{}", std::process::id()));
-        let config = root.join("config.toml");
-        let ctx = egui::Context::default();
-        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx),
-            crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]));
-        app.skins.shutdown();
-        app.installer.stages.insert("catalogue".into(), Stage::Downloading { got: 40, total: 100, since: std::time::Instant::now() });
-        app.installer.stages.insert("custom".into(), Stage::Queued);
-        app.installer.packages.insert("custom".into(), "Custom mod".into());
-        let item = app.activities().into_iter().find(|item| item.page == Page::Mods).unwrap();
-        assert_eq!(item.progress, Some(0.4));
-        assert_eq!(item.mods_tab, Some(ModsTab::Library));
-        app.installer.stages.insert("catalogue".into(), Stage::Done { units: 1, maps: 0, id: "catalogue".into() });
-        let item = app.activities().into_iter().find(|item| item.page == Page::Mods).unwrap();
-        assert_eq!(item.mods_tab, Some(ModsTab::Library));
+    fn an_update_on_offer_keeps_its_chip() {
+        let (_, mut app, root) = scratch("offer");
+        assert!(!app.activities().iter().any(|item| item.update));
         app.show("update");
         app.update_hidden = true;
         assert!(app.activities().iter().any(|item| item.update && item.text.contains("2.2.0")));
@@ -480,34 +458,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A Supreme Commander import shows in the footer, its dialog open or not: how far it has got,
-    /// and a click opens the dialog at its tab, over its page.
+    /// The taskbar's button has what the player set going and waits for: neither what waits for the
+    /// game to close nor what came to nothing earlier. Once all of it has ended with another window
+    /// in front, they are called: once, the window minimised or not.
     #[test]
-    fn a_supreme_commander_import_has_its_chip_in_the_footer() {
-        let root = std::env::temp_dir().join(format!("ta_activity_supcom_{}", std::process::id()));
+    fn the_taskbar_has_what_the_player_waits_for() {
+        use crate::supcom::Tab;
+        let root = std::env::temp_dir().join(format!("ta_on_the_taskbar_{}", std::process::id()));
         let config = root.join("config.toml");
         let ctx = egui::Context::default();
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()),
             crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]));
         app.skins.shutdown();
+        assert_eq!(app.waited_for(), []);
+        let mod_ = |key: &str| Work::Mod(key.into());
+        app.installer.stages.insert("later".into(), Stage::Queued);
+        app.installer.stages.insert("now".into(), Stage::Downloading { got: 40, total: 100, since: std::time::Instant::now() });
+        app.installer.stages.insert("old".into(), Stage::Failed("the server did not answer".into()));
+        app.installer.stages.insert("ready".into(), Stage::Waiting);
+        let mut going = app.waited_for();
+        going.sort_by_key(|(work, _)| format!("{work:?}"));
+        assert_eq!(going, [(mod_("later"), Some(0.0)), (mod_("now"), Some(0.366))], "most of the way is the download");
+        assert!(app.came_to_nothing(&mod_("old")) && !app.came_to_nothing(&mod_("ready")) && !app.came_to_nothing(&mod_("gone")));
+        app.installer.stages.clear();
+
+        app.show("updating");
+        assert!(matches!(app.waited_for()[..], [(Work::Update, Some(share))] if share > 0.0 && share < 0.95), "{:?}", app.waited_for());
+        assert!(!app.came_to_nothing(&Work::Update));
+        app.show("update-failed");
+        assert_eq!(app.waited_for(), []);
+        assert!(app.came_to_nothing(&Work::Update));
+        app.download = None;
+
         app.supcom.look.canned = Some(std::sync::Arc::new(|| (crate::supcom::Found::default(), Default::default())));
         app.supcom.pretend_importing(&[]);
-        {
-            let mut p = app.supcom.progress.lock().unwrap();
-            (p.phase, p.done, p.total) = (crate::supcom::Phase::Making, 3, 12);
-        }
-        let item = app.activities().into_iter().find(|item| item.dialog.is_some()).expect("its chip");
-        assert_eq!((item.dialog, item.page, item.text.as_str(), item.progress), (Some(crate::supcom::Tab::Maps), Page::Maps, "SUPREME COMMANDER MAPS", Some(0.25)));
-        assert!(item.work && !app.supcom.open);
-        app.apply(Action::SupcomOpen(crate::supcom::Tab::Factions), &eframe::Frame::_new_kittest());
-        assert!(app.supcom.open && app.supcom.tab == crate::supcom::Tab::Maps, "at the tab whose import is under way");
+        assert!(matches!(app.waited_for()[..], [(Work::Supcom(Tab::Maps), _)]));
         app.supcom.stop();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while app.supcom.importing() && std::time::Instant::now() < until {
             app.supcom.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(app.activities().iter().all(|item| item.dialog.is_none()));
+        assert_eq!(app.waited_for(), []);
+        app.supcom.outcome = Some(crate::supcom::Outcome { error: Some("no room on the disk".into()), ..Default::default() });
+        assert!(app.came_to_nothing(&Work::Supcom(Tab::Maps)) && !app.came_to_nothing(&Work::Supcom(Tab::Music)));
+
+        // The player elsewhere, an install begun and ended.
+        app.in_front = false;
+        let calls = |app: &mut LauncherApp| {
+            let output = ctx.run_logic(&egui::RawInput::default(), |ctx| app.follow_on_the_taskbar(ctx));
+            output.viewport_commands.values().flatten().filter(|command| matches!(command, egui::ViewportCommand::RequestUserAttention(_))).count()
+        };
+        app.installer.stages.insert("now".into(), Stage::Unpacking);
+        let begun = std::time::Instant::now();
+        while begun.elapsed().as_secs_f32() < 0.9 {
+            assert_eq!(calls(&mut app), 0);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.installer.stages.insert("now".into(), Stage::Failed("it is damaged".into()));
+        let ended = std::time::Instant::now();
+        let mut called = 0;
+        while ended.elapsed().as_secs_f32() < 1.2 {
+            called += calls(&mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(called, 1, "called once");
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -569,15 +584,14 @@ mod tests {
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx),
             crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]));
         app.skins.shutdown();
-        let update = |app: &LauncherApp| app.activities().into_iter().find(|item| item.update).unwrap();
+        let update = |app: &LauncherApp| app.activities().into_iter().find(|item| item.update);
         app.download = Some(crate::update::Download::shown("9.9.9", Step::Ready(root.join("setup.exe"))));
         app.update_go = true;
-        let starting = update(&app);
-        assert!(starting.work && starting.text.contains("9.9.9"), "{}", starting.text);
+        assert!(update(&app).is_none(), "it is under way: on the tray");
         app.update_go = false;
         app.update_error = Some("Windows' permission to install was not given".into());
-        let refused = update(&app);
-        assert!(!refused.work && refused.color == RED && !refused.text.contains("9.9.9"), "{}", refused.text);
+        let refused = update(&app).expect("its chip");
+        assert!(refused.color == RED && !refused.text.contains("9.9.9"), "{}", refused.text);
         app.download = None;
         drop(app);
         let _ = std::fs::remove_dir_all(root);
@@ -635,7 +649,7 @@ mod tests {
     }
 
     /// With the keys (or a pad) the footer says, beside F1, what the control with the focus is for,
-    /// and why a disabled one is off: Tab stops on the benchmark's RUN BENCHMARK, off with the game
+    /// and why a disabled one is off: Tab stops on the benchmark's FULL RUN, off with the game
     /// missing, and the footer gives its reason. Once the mouse moves the footer says nothing of
     /// it: the pointer has its hints.
     #[test]
@@ -660,7 +674,7 @@ mod tests {
                     break;
                 }
             }
-            assert!(said, "{size:?}: Tab reaches RUN BENCHMARK, and the footer says beside F1 why it is off");
+            assert!(said, "{size:?}: Tab reaches FULL RUN, and the footer says beside F1 why it is off");
             assert!(ctx.memory(|m| m.focused()).is_some(), "the disabled button has the focus (its stand-in)");
             let texts = painted_at(&ctx, &mut app, size, key(egui::Key::Enter, Modifiers::NONE));
             assert!(app.actions.is_empty() && app.benchmarks.running.is_none(), "Enter on it does nothing");
@@ -729,20 +743,25 @@ mod tests {
         texts.iter().find(|(t, rect)| t == text && (rect.center().y - beside.center().y).abs() < 6.0)
     }
 
-    /// Ctrl+F (a pad's Y) on a page with no search of its own opens the Settings page's search,
-    /// the keys in it; on the libraries it is their own search's.
+    /// Ctrl+F (a pad's Y) on a page with no search of its own opens the box for everything, the
+    /// keys in it; on the libraries it is their own search's, and Ctrl+K opens the box there.
     #[test]
     fn ctrl_f_elsewhere_opens_the_one_search() {
         let (ctx, mut app, root) = scratch("find_anywhere");
         painted(&ctx, &mut app, Vec::new());
         painted(&ctx, &mut app, key(egui::Key::F, Modifiers::COMMAND));
-        assert_eq!(app.page, Page::Settings);
+        assert!(app.finder.open && app.page == Page::Play, "over the page it was asked for on");
         painted(&ctx, &mut app, Vec::new());
         assert!(ctx.text_edit_focused(), "the keys in the search");
+        painted(&ctx, &mut app, key(egui::Key::Escape, Modifiers::NONE));
+        painted(&ctx, &mut app, Vec::new());
+        assert!(!app.finder.open);
         app.open_page(Page::Mods);
         painted(&ctx, &mut app, Vec::new());
         painted(&ctx, &mut app, key(egui::Key::F, Modifiers::COMMAND));
-        assert_eq!(app.page, Page::Mods, "the library's own search");
+        assert!(!app.finder.open && app.page == Page::Mods, "the library's own search");
+        painted(&ctx, &mut app, key(egui::Key::K, Modifiers::COMMAND));
+        assert!(app.finder.open);
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }

@@ -12,6 +12,10 @@
 //! bars, its subject in the middle ([`Film::watching`]); any key, click or move brings the menu
 //! back.
 //!
+//! A unit skin is seen in battle in a scene of its own ([`Plan::skin`]: `--skin-in-battle`, the
+//! launcher's SEE IT IN BATTLE), over and over, with no menu under it: a click, or Escape, closes the
+//! game.
+//!
 //! The worlds take turns from one visit to the next. In a season (the launcher's seasonal
 //! setting: Halloween, Christmas, the New Year) its scenes join their worlds' own, and the first
 //! visit opens on one of them. With a mod that leaves out the units the scenes need, the battle of old plays instead
@@ -22,7 +26,7 @@
 
 use glam::{Vec2, Vec3};
 use ta_sim::{Cheat, Command};
-use ta_ui::i18n::n;
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::seasonal::Celebration;
 
 use crate::game::Game;
@@ -176,13 +180,47 @@ pub const SHOTS: &[Shot] = &[
     },
 ];
 
+/// The scene a unit skin is seen in ([`Plan::skin`]): none of the title menu's.
+pub static IN_A_SKIN: Shot = Shot {
+    world: "Mirage Basin",
+    id: "skin",
+    caption: "",
+    length: 27.5,
+    season: None,
+    opener: false,
+    scene: scene!("skin_in_battle.toml"),
+};
+/// The second of its camera's path whose view is held with reduced motion: past the scene's end, a
+/// place all of the march comes up to.
+const SKIN_HELD: f32 = 90.0;
+/// Who stands in whose place where the sides change over, for a Core commander's skin: units about as
+/// quick on their feet, for the camera's path to be theirs too.
+const CORE_CAST: [(&str, &str); 8] = [
+    ("ARMCOM", "CORCOM"),
+    ("ARMSTUMP", "CORRAID"),
+    ("ARMBULL", "CORREAP"),
+    ("ARMZEUS", "CORPYRO"),
+    ("ARMMERL", "CORVROC"),
+    ("CORRAID", "ARMSTUMP"),
+    ("CORGOL", "ARMBULL"),
+    ("CORTHUD", "ARMHAM"),
+];
+
 /// Seconds of the fade from black that opens a scene, and of the fade to black that ends it.
 const FADE_IN: f32 = 1.4;
 const FADE_OUT: f32 = 1.0;
+/// The film coming up from under the clouds of the world seen from orbit: how long its eye takes to come down
+/// to where the scene has it (seconds), and from how high over there (of the distance to what it looks at).
+const LANDS: f32 = 2.4;
+const LANDS_FROM: f32 = 1.1;
 /// The caption: in from this second of a scene, out by that one, fading over this long.
 const CAPTION_FROM: f32 = 1.6;
 const CAPTION_UNTIL: f32 = 9.5;
 const CAPTION_FADE: f32 = 0.8;
+/// The hint on what a key does while the film plays on its own: in from this second of it, for this
+/// long, the fades included.
+const HINT_FROM: f32 = 0.8;
+const HINT_FOR: f32 = 6.2;
 /// How far the eye leans towards the pointer: this share of the distance to what it looks at,
 /// at most this many world px (and half that up and down).
 const LEAN: f32 = 0.025;
@@ -228,9 +266,30 @@ pub fn lens(focus: f32) -> ta_render::post::DepthOfField {
 /// A world's film, ready to load: its scenes, the first of them first.
 pub struct Plan {
     world: &'static str,
-    /// (an index into [`SHOTS`], its scene as read, with what is not installed left out).
-    scenes: Vec<(usize, Stage)>,
+    /// (The scene, and it as read, with what is not installed left out.)
+    scenes: Vec<(&'static Shot, Stage)>,
     seed: u64,
+    /// The skins it shows ([`Plan::skin`]).
+    skins: Option<Skins>,
+}
+
+/// The skins of a battle that shows one, as its caption names them: the player's units' and the
+/// enemy's.
+#[derive(Clone, Debug)]
+pub struct Skins {
+    pub own: String,
+    pub enemy: String,
+}
+
+impl Skins {
+    /// By their files' names; the game's own by the interface's (the launcher's words for them).
+    pub fn of(own: Option<&ta_skins::Pack>, enemy: Option<&ta_skins::Pack>) -> Skins {
+        let name = |pack: Option<&ta_skins::Pack>| {
+            let Some(manifest) = pack.map(|pack| &pack.manifest) else { return t("Reborn").to_string() };
+            if ta_skins::builtin_ids().any(|id| id == manifest.id) { t(&manifest.name).to_string() } else { manifest.name.clone() }
+        };
+        Skins { own: name(own), enemy: name(enemy) }
+    }
 }
 
 impl Plan {
@@ -252,13 +311,9 @@ impl Plan {
                 log::warn!("menu film: no world {world}");
                 continue;
             }
-            let mut scenes: Vec<(usize, Stage)> = Vec::new();
-            for (i, shot) in SHOTS.iter().enumerate().filter(|(_, s)| s.world == world && shown(s)) {
-                let text = match std::env::var_os("TA_BACKDROP_DIR") {
-                    Some(dir) => std::fs::read_to_string(std::path::Path::new(&dir).join(shot.scene.0)).unwrap_or_else(|_| shot.scene.1.to_string()),
-                    None => shot.scene.1.to_string(),
-                };
-                let mut stage = match Stage::parse(&text) {
+            let mut scenes: Vec<(&'static Shot, Stage)> = Vec::new();
+            for shot in SHOTS.iter().filter(|s| s.world == world && shown(s)) {
+                let mut stage = match shot.read() {
                     Ok(stage) => stage,
                     Err(e) => {
                         log::warn!("menu film: {}/{}: {e:#}", world_key(world), shot.id);
@@ -270,7 +325,7 @@ impl Plan {
                     log::info!("menu film: {}/{} left out (not installed: {})", world_key(world), shot.id, gone.join(", "));
                     continue;
                 }
-                scenes.push((i, stage));
+                scenes.push((shot, stage));
             }
             if scenes.is_empty() {
                 continue;
@@ -278,14 +333,35 @@ impl Plan {
             // The scene asked for first, or the season's, or its opener.
             let first = wanted_scene
                 .as_deref()
-                .and_then(|w| scenes.iter().position(|(i, _)| SHOTS[*i].id.eq_ignore_ascii_case(w)))
-                .or_else(|| scenes.iter().position(|(i, _)| seasonal(&SHOTS[*i])))
-                .or_else(|| scenes.iter().position(|(i, _)| SHOTS[*i].opener))
+                .and_then(|w| scenes.iter().position(|(s, _)| s.id.eq_ignore_ascii_case(w)))
+                .or_else(|| scenes.iter().position(|(s, _)| seasonal(s)))
+                .or_else(|| scenes.iter().position(|(s, _)| s.opener))
                 .unwrap_or(seed as usize % scenes.len());
             scenes.swap(0, first);
-            return Some(Plan { world, scenes, seed });
+            return Some(Plan { world, scenes, seed, skins: None });
         }
         None
+    }
+
+    /// A unit skin in battle (`--skin-in-battle`): its scene and no other, an army of `side`'s (the
+    /// Core's, or else the Arm's) in it against the other's in the enemy's. None where it cannot play
+    /// (its world missing, or its Commander, with a mod): the title menu then, as ever.
+    pub fn skin(assets: &Assets, side: Option<&str>, skins: Skins, seed: u64) -> Option<Plan> {
+        let shot = &IN_A_SKIN;
+        if !assets.maps.iter().any(|m| m.name.eq_ignore_ascii_case(shot.world)) {
+            log::warn!("a skin in battle: no world {}", shot.world);
+            return None;
+        }
+        let mut stage = shot.read().inspect_err(|e| log::warn!("a skin in battle: {e:#}")).ok()?;
+        if side.is_some_and(|side| side.trim().eq_ignore_ascii_case("CORE")) {
+            change_sides(&mut stage);
+        }
+        let gone = stage.prune_missing(|k| assets.types.id(k).is_some());
+        if !stage.units.iter().any(|u| u.label.as_deref() == Some("lead")) {
+            log::info!("a skin in battle: left out (not installed: {})", gone.join(", "));
+            return None;
+        }
+        Some(Plan { world: shot.world, scenes: vec![(shot, stage)], seed, skins: Some(skins) })
     }
 
     /// The world.
@@ -302,6 +378,23 @@ impl Plan {
         setup.local_player = None;
         setup.seed = self.seed;
         Ok(setup)
+    }
+}
+
+impl Shot {
+    /// The scene as its file has it, or `TA_BACKDROP_DIR`'s.
+    fn read(&self) -> anyhow::Result<Stage> {
+        let other = std::env::var_os("TA_BACKDROP_DIR").and_then(|dir| std::fs::read_to_string(std::path::Path::new(&dir).join(self.scene.0)).ok());
+        Stage::parse(other.as_deref().unwrap_or(self.scene.1))
+    }
+}
+
+/// The skin's scene with the Core's units in the Arm's places, and the Arm's in the Core's.
+pub(crate) fn change_sides(stage: &mut Stage) {
+    for unit in &mut stage.units {
+        if let Some((_, other)) = CORE_CAST.iter().find(|(kind, _)| unit.kind.eq_ignore_ascii_case(kind)) {
+            unit.kind = other.to_string();
+        }
     }
 }
 
@@ -339,7 +432,9 @@ fn world_key(world: &str) -> String {
 /// The film playing behind the menu.
 pub struct Film {
     world: &'static str,
-    scenes: Vec<(usize, Stage)>,
+    scenes: Vec<(&'static Shot, Stage)>,
+    /// The skins it shows, no menu under it ([`Plan::skin`]).
+    skins: Option<Skins>,
     /// The scenes still to come this round (indices into `scenes`), the next last.
     queue: Vec<usize>,
     /// The scene playing (an index into `scenes`) and its run.
@@ -349,7 +444,7 @@ pub struct Film {
     /// (wrecks and heaps), taken away at each cut.
     features: usize,
     rng: u64,
-    /// The view held with reduced motion: the scene's first.
+    /// The view held with reduced motion: the scene's first (a skin's, [`SKIN_HELD`]).
     held: Option<FreeView>,
     /// Eased: how far the eye leans towards the pointer (-1..1 each way), how far the picture
     /// stands right of the middle (0..1 of the way the title menu asks), and how far the menu
@@ -363,6 +458,11 @@ pub struct Film {
     /// The film plays on its own, the menu stepped aside; for how long so far (seconds).
     pub watching: bool,
     watched: f32,
+    /// The scene playing comes up from under a picture, not out of the black ([`Self::come_from_a_picture`]):
+    /// for so long now (seconds).
+    landing: Option<f32>,
+    /// The second of that from which the hint on what a key does is in.
+    hinted: f32,
 }
 
 /// What the film shows this frame, for the menu to draw over it.
@@ -370,13 +470,16 @@ pub struct Film {
 pub struct Showing {
     /// How dark the cut through black is (0 none, 1 black).
     pub black: f32,
-    /// The world, the moment, and how far the caption is in (0..1).
-    pub caption: Option<(&'static str, &'static str, f32)>,
+    /// The world and the moment (or a skin and what the enemy wears), in the interface's language, and
+    /// how far the caption is in (0..1).
+    pub caption: Option<(String, String, f32)>,
     /// How far the menu has stepped aside for the film (0 not at all, 1 gone, the bars in).
     pub watch: f32,
     /// How far the hint on bringing the menu back is in (0..1: at first, while the film plays
     /// on its own).
     pub hint: f32,
+    /// There is no menu to bring back: a click or Escape leaves the game ([`Film::shows_a_skin`]).
+    pub leaves: bool,
 }
 
 impl Film {
@@ -389,6 +492,7 @@ impl Film {
         let mut film = Film {
             world: plan.world,
             scenes: plan.scenes,
+            skins: plan.skins,
             queue: Vec::new(),
             current: 0,
             run,
@@ -401,7 +505,10 @@ impl Film {
             look: None,
             watching: std::env::var("TA_BACKDROP_WATCH").is_ok_and(|v| v == "1"),
             watched: 0.0,
+            landing: None,
+            hinted: HINT_FROM,
         };
+        film.watching |= film.shows_a_skin();
         if film.watching {
             film.watch = 1.0;
             film.compose = 0.0;
@@ -410,13 +517,32 @@ impl Film {
         film
     }
 
+    /// The film begins under the last picture of the loading screen, which goes over into its first
+    /// scene: lit from the first, where a scene comes out of the black after the one before it. Nothing is
+    /// seen of it for `covered` seconds: its eye comes down from then on.
+    pub fn come_from_a_picture(&mut self, covered: f32) {
+        self.landing = Some(-covered);
+    }
+
     /// The world playing.
     pub fn world(&self) -> &'static str {
         self.world
     }
 
+    /// Whether it is a skin's scene, the whole of this run: no menu to come back to.
+    pub fn shows_a_skin(&self) -> bool {
+        self.skins.is_some()
+    }
+
+    /// The pointer moved: what a key does is said again, once it is no longer.
+    pub fn remind(&mut self) {
+        if self.watched > self.hinted + HINT_FOR {
+            self.hinted = self.watched;
+        }
+    }
+
     fn shot(&self) -> &'static Shot {
-        &SHOTS[self.scenes[self.current].0]
+        self.scenes[self.current].0
     }
 
     fn stage(&self) -> &Stage {
@@ -475,6 +601,7 @@ impl Film {
         self.run = start_scene(&stage, game, false);
         self.held = None;
         self.look = None;
+        self.landing = None;
         true
     }
 
@@ -484,14 +611,22 @@ impl Film {
     /// cut is stopped by then, not cut off at full strength).
     pub fn sound_level(&self, game: &Game, on_title: bool) -> f32 {
         let level = if on_title { SOUND_LEVEL + (WATCH_SOUND_LEVEL - SOUND_LEVEL) * self.watch } else { PAGE_SOUND_LEVEL };
-        level * (1.0 - self.black(game))
+        let (coming, going) = self.cut(game);
+        level * (1.0 - coming.max(going))
     }
 
     /// How dark the cut through black is this frame (0 none, 1 black).
     fn black(&self, game: &Game) -> f32 {
+        let (coming, going) = self.cut(game);
+        if self.landing.is_some() { going } else { coming.max(going) }
+    }
+
+    /// How much of the cut before the scene is still to come out of, and how much of the one after it
+    /// is done (0..1).
+    fn cut(&self, game: &Game) -> (f32, f32) {
         let t = self.clock(game);
         let length = self.shot().length;
-        (1.0 - smooth(t / FADE_IN)).max(smooth((t - (length - FADE_OUT)) / FADE_OUT))
+        (1.0 - smooth(t / FADE_IN), smooth((t - (length - FADE_OUT)) / FADE_OUT))
     }
 
     /// The time of day the scene has now, if it sets one.
@@ -509,9 +644,13 @@ impl Film {
         let t = self.clock(game);
         let black = self.black(game);
         let caption_in = smooth((t - CAPTION_FROM) / CAPTION_FADE).min(1.0 - smooth((t - CAPTION_UNTIL) / CAPTION_FADE));
-        let caption = (caption_in > 0.0).then(|| (self.world, self.shot().caption, caption_in));
-        let hint = if self.watching { smooth((self.watched - 0.8) / 0.8).min(1.0 - smooth((self.watched - 6.0) / 1.0)) } else { 0.0 };
-        Showing { black, caption, watch: self.watch, hint }
+        let caption = (caption_in > 0.0).then(|| match &self.skins {
+            Some(skins) => (skins.own.clone(), tf("The enemy wears {skin}", &[("skin", &skins.enemy)]), caption_in),
+            None => (self.world.to_string(), ta_ui::i18n::t(self.shot().caption).to_string(), caption_in),
+        });
+        let since = self.watched - self.hinted;
+        let hint = if self.watching { smooth(since / 0.8).min(1.0 - smooth(since - (HINT_FOR - 1.0))) } else { 0.0 };
+        Showing { black, caption, watch: self.watch, hint, leaves: self.shows_a_skin() }
     }
 
     /// Seconds the film has played on its own (none while the menu is up).
@@ -519,12 +658,13 @@ impl Film {
         self.watched
     }
 
-    /// The camera this frame: the scene's free camera at its clock (its first view held, with
+    /// The camera this frame: the scene's free camera at its clock (its first view held, a skin's last, with
     /// `still`), leaning towards the `pointer` (-1..1 across and down the window, or None), the
     /// picture shifted `shift` px right (the title menu's room, or none while watching), its
     /// depth of field focused on what it looks at (the distance, returned).
     pub fn camera(&mut self, game: &Game, camera: &mut ta_render::Camera, pointer: Option<Vec2>, shift: f32, still: bool, dt: f32) -> Option<f32> {
         let k = |rate: f32| 1.0 - (-dt.max(0.0) * rate).exp();
+        let landing = self.landing.as_mut().map(|over| std::mem::replace(over, *over + dt.clamp(0.0, 0.05)));
         self.watched = if self.watching { self.watched + dt.max(0.0) } else { 0.0 };
         let watch_to = if self.watching { 1.0 } else { 0.0 };
         self.watch += (watch_to - self.watch) * k(WATCH_EASE);
@@ -540,7 +680,7 @@ impl Film {
             match self.held {
                 Some(v) => Some(v),
                 None => {
-                    let v = self.run.free_view(game, 0.0);
+                    let v = self.run.free_view(game, if self.shows_a_skin() { SKIN_HELD } else { 0.0 });
                     self.held = v;
                     v
                 }
@@ -565,6 +705,9 @@ impl Film {
         let sea = world.sea_level.to_f32();
         let ground = |x: f32, z: f32| crate::scene::drawn_ground(world, x, z).max(sea);
         lean(&mut v, self.lean, &ground);
+        if let Some(over) = landing.filter(|_| !still) {
+            come_down(&mut v, over);
+        }
         camera.fov_y = v.fov;
         camera.roll = v.roll;
         camera.near = Some(v.near);
@@ -577,6 +720,17 @@ impl Film {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// The eye on its way down to where the scene has it, `over` seconds after the clouds over it began to part
+/// (before that, high over it): the last of the fall from orbit, always on what the scene looks at.
+fn come_down(v: &mut FreeView, over: f32) {
+    let left = 1.0 - (over / LANDS).clamp(0.0, 1.0);
+    if left > 0.0 {
+        let at = looked_at(v);
+        v.eye.y += v.distance * LANDS_FROM * left.powi(3);
+        look_at(v, at);
+    }
 }
 
 /// Turns the view to look at `at` from where its eye is (the distance to it too: where the lens
@@ -674,6 +828,24 @@ mod tests {
         }
     }
 
+    /// A skin's scene: read, on its world, with someone to follow on either side; the sides change over
+    /// whole; its path is over before its end, and the view held with reduced motion long after.
+    #[test]
+    fn a_skins_scene_is_whole_for_either_side() {
+        let arms = Stage::parse(IN_A_SKIN.scene.1).unwrap();
+        assert_eq!((arms.map.as_deref(), arms.missing), (Some(IN_A_SKIN.world), crate::stage::Missing::Skip));
+        let mut cores = arms.clone();
+        change_sides(&mut cores);
+        for (stage, own, enemy) in [(&arms, "ARM", "COR"), (&cores, "COR", "ARM")] {
+            assert!(stage.units.iter().all(|u| u.kind.starts_with(if u.side == 0 { own } else { enemy })), "{own}: {:?}", stage.units.iter().map(|u| (u.side, &u.kind)).collect::<Vec<_>>());
+            assert_eq!(stage.units.iter().find(|u| u.label.as_deref() == Some("lead")).map(|u| u.kind.as_str()), Some(if own == "ARM" { "ARMCOM" } else { "CORCOM" }));
+        }
+        assert!(arms.players.iter().any(|p| p.index == 0 && p.invulnerable), "the skin's army is there to the end");
+        let keys: Vec<f32> = arms.camera.keys.iter().map(|key| key.t).collect();
+        assert!(matches!(keys[..], [.., last, held] if last <= IN_A_SKIN.length && held == SKIN_HELD), "{keys:?}");
+        assert!(!SHOTS.iter().any(|shot| shot.scene.0 == IN_A_SKIN.scene.0), "none of the title menu's");
+    }
+
     #[test]
     fn the_worlds_take_turns_and_a_season_opens_on_its_own() {
         let own: Vec<&str> = worlds_in_turn(None, None, 0, None);
@@ -695,6 +867,22 @@ mod tests {
         // Asked for: that world alone, by its name or its key.
         assert_eq!(worlds_in_turn(None, None, 0, Some("hollyridge")), vec!["Hollyridge"]);
         assert_eq!(worlds_in_turn(None, None, 0, Some("Sapphire Reach")), vec!["Sapphire Reach"]);
+    }
+
+    #[test]
+    fn the_eye_comes_down_on_what_the_scene_looks_at() {
+        let scene = FreeView { eye: Vec3::new(900.0, 60.0, 1400.0), yaw: 0.6, pitch: 0.12, roll: 0.0, fov: 0.7, near: 4.0, distance: 800.0 };
+        let (at, mut last) = (looked_at(&scene), f32::MAX);
+        for over in [0.0, 0.2, 0.6, 1.0, LANDS * 0.8] {
+            let mut v = scene;
+            come_down(&mut v, over);
+            assert!(v.eye.y > scene.eye.y && v.eye.y < last, "always lower, never under the scene's own eye: {over} s");
+            assert!((looked_at(&v) - at).length() < 1.0 && (v.eye.x, v.eye.z) == (scene.eye.x, scene.eye.z));
+            last = v.eye.y;
+        }
+        let mut v = scene;
+        come_down(&mut v, LANDS);
+        assert_eq!((v.eye, v.yaw, v.pitch, v.distance), (scene.eye, scene.yaw, scene.pitch, scene.distance), "the scene's own view from then on");
     }
 
     #[test]

@@ -3,12 +3,13 @@
 //! swatches (a picker, hex, palettes), the pattern's size and edges, its finish and its wear.
 //! Its texture slots: a picture of one's own on the units' armour, for every unit or one.
 
-use egui::{Align, Color32, Layout, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
+use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
 use ta_skins::{Colour, Livery, Pattern};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
 
 use crate::app::{Action, LauncherApp};
+use crate::library::head;
 use crate::skin_editor::{EVERY, PLAIN};
 use crate::skins::Ask;
 use crate::theme::*;
@@ -45,6 +46,14 @@ const PALETTES: [(&str, &[u32]); 20] = [
     (n("Germany"), &[0x1b1b1b, 0xdd0000, 0xffce00]),
 ];
 
+/// The colour + COLOUR adds to a livery of `colours`: the next of the palette they are from, else
+/// olive drab's.
+fn next_colour(colours: &[Colour]) -> Colour {
+    let from = |palette: &&[u32]| palette.len() > colours.len() && palette.iter().zip(colours).all(|(&rgb, colour)| Colour::rgb(rgb) == *colour);
+    let palette = PALETTES.iter().map(|(_, palette)| *palette).find(|palette| from(palette)).unwrap_or(PALETTES[0].1);
+    Colour::rgb(palette.get(colours.len()).copied().unwrap_or(0x808080))
+}
+
 /// Which colour of the livery a swatch edits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Swatch { Colour(usize), Trim }
@@ -53,8 +62,10 @@ impl LauncherApp {
     pub(crate) fn skin_editor_page(&mut self, ui: &mut Ui) {
         self.skin_editor_keys(ui);
         self.skin_editor_bar(ui);
-        if let Some(status) = self.skins.status() { widgets::busy_line(ui, t(status)); }
-        self.skin_editor_feedback(ui);
+        widgets::passing(ui, |ui| {
+            if let Some(status) = self.skins.status() { widgets::busy_line(ui, t(status)); }
+            self.skin_editor_feedback(ui);
+        });
         let width = ui.available_width();
         let height = ui.available_height().max(120.0);
         if width >= SPLIT {
@@ -83,12 +94,15 @@ impl LauncherApp {
         }
     }
 
-    /// Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, Ctrl+S saves: not while typing.
+    /// Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes: not in a text field, which has an undo of its
+    /// own for what is typed in it. Ctrl+S saves, wherever the keys are.
     fn skin_editor_keys(&mut self, ui: &Ui) {
-        if !self.search_shortcuts_allowed(ui) || ui.ctx().egui_wants_keyboard_input() || self.skins.busy() { return; }
-        let (undo, redo, save) = ui.input_mut(|input| (
-            input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
-            input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y) || input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z),
+        if !self.search_shortcuts_allowed(ui) || self.skins.busy() { return; }
+        let typing = ui.ctx().text_edit_focused();
+        // (Ctrl+Shift+Z before Ctrl+Z: egui takes a key with Shift for the same key without.)
+        let (redo, undo, save) = ui.input_mut(|input| (
+            !typing && (input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z) || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)),
+            !typing && input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
             input.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
         ));
         let Some(editor) = self.skins.editor.as_mut() else { return };
@@ -104,20 +118,32 @@ impl LauncherApp {
         let idle = !self.skins.busy();
         let mut back = false;
         let status = if !dirty { t("Saved") } else if saved_once { t("Unsaved changes") } else { t("Not saved yet") };
-        // (The buttons beside the title where they fit, in a row of their own where not.)
-        let labels = ["UNDO", "REDO", "REVERT", "SAVE AS…", "SAVE"];
-        let buttons: f32 = labels.iter().map(|label| widgets::galley(ui, RichText::new(t(label)).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 40.0).sum();
-        let title = 170.0 + widgets::galley(ui, RichText::new(&name).font(display(22.0))).size().x + widgets::galley(ui, RichText::new(status).font(strong(12.0))).size().x + 40.0;
-        let one_row = title + buttons <= ui.available_width();
+        // (The buttons beside the title where they fit, in a row of their own where not: each as wide as its
+        // words in the player's language, the way back too.)
+        // (And by the longest of what the state may say: the first change to a skin moves nothing.)
+        const APART: f32 = 10.0;
+        let said = |words: &str| widgets::galley(ui, RichText::new(words).font(strong(12.0))).size().x;
+        let buttons: f32 = ["UNDO", "REDO", "REVERT", "SAVE AS…", "SAVE"].iter().map(|label| APART + ActionButton::secondary(label).height(30.0).width_in(ui)).sum();
+        let state = APART + [18.0 + APART + said(t("Saved")), said(t("Unsaved changes")), said(t("Not saved yet"))].into_iter().fold(0.0, f32::max);
+        let title = ta_ui::panel::back_button_width(ui, "ALL SKINS") + APART + widgets::galley(ui, RichText::new(&name).font(display(22.0))).size().x + state;
+        let one_row = title + 2.0 * APART + buttons <= ui.available_width();
         let mut save_as = false;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
+            ui.spacing_mut().item_spacing = vec2(APART, 8.0);
             back = ui.add_enabled_ui(idle, |ui| ta_ui::panel::back_button(ui, "ALL SKINS")).inner.clicked();
-            ta_ui::metal::embossed_label(ui, RichText::new(&name).font(display(22.0)), TEXT_BRIGHT);
+            // (A long name in the room the rest leaves it, smaller, then cut short: a row wider than
+            // the page widens all that comes under it, off the window's right-hand edge.)
+            let room = (ui.available_width() - state - 4.0).max(60.0);
+            let words = widgets::fitted_galley(ui, |size| RichText::new(&name).font(display(size)), 22.0, room, 0.8);
+            let cut = words.elided;
+            let label = ta_ui::metal::embossed_galley(ui, words, TEXT_BRIGHT);
+            if cut { label.hover_tip(&name); }
             if !dirty { widgets::status_mark(ui, widgets::Mark::Ok); }
             ui.label(RichText::new(status).color(if dirty { AMBER } else { GREEN }).font(strong(12.0)));
             if one_row {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| save_as = self.skin_editor_buttons(ui, idle, dirty, saved_once, can_undo, can_redo, true));
+                // (By a name of its own: the tick before the state comes and goes, and UNDO keeps the keys.)
+                let row = egui::UiBuilder::new().id(egui::Id::new("skin_editor_buttons")).layout(Layout::right_to_left(Align::Center));
+                ui.scope_builder(row, |ui| save_as = self.skin_editor_buttons(ui, idle, dirty, saved_once, can_undo, can_redo, true));
             }
         });
         if !one_row {
@@ -137,19 +163,21 @@ impl LauncherApp {
     fn skin_editor_buttons(&mut self, ui: &mut Ui, idle: bool, dirty: bool, saved_once: bool, can_undo: bool, can_redo: bool, reversed: bool) -> bool {
         ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
         let now = ui.input(|input| input.time);
+        let ctx = ui.ctx().clone();
+        let key = |letter: &str| crate::app::keys(&ctx, egui::Modifiers::COMMAND, letter);
         let mut save_as = false;
         let mut order = [0, 1, 2, 3, 4];
         if reversed { order.reverse(); }
         for button in order {
             match button {
-                0 => if ui.add_enabled(idle && can_undo, ActionButton::secondary("UNDO").height(30.0)).hover_tip(t("Undo (Ctrl+Z)")).clicked()
+                0 => if ui.add_enabled(idle && can_undo, ActionButton::secondary("UNDO").height(30.0)).hover_tip(tf("Undo ({key})", &[("key", &key("Z"))])).clicked()
                     && let Some(editor) = self.skins.editor.as_mut() { editor.undo(); },
-                1 => if ui.add_enabled(idle && can_redo, ActionButton::secondary("REDO").height(30.0)).hover_tip(t("Redo (Ctrl+Y)")).clicked()
+                1 => if ui.add_enabled(idle && can_redo, ActionButton::secondary("REDO").height(30.0)).hover_tip(tf("Redo ({key})", &[("key", &key("Y"))])).clicked()
                     && let Some(editor) = self.skins.editor.as_mut() { editor.redo(); },
                 2 => if ui.add_enabled(idle && saved_once && dirty, ActionButton::secondary("REVERT").height(30.0)).hover_tip(t("Back to the skin as last saved")).clicked()
                     && let Some(editor) = self.skins.editor.as_mut() { editor.revert(now); },
                 3 => save_as = ui.add_enabled(idle, ActionButton::secondary("SAVE AS…").height(30.0)).hover_tip(t("Save a copy under another name")).clicked(),
-                _ => if ui.add_enabled(idle && dirty, ActionButton::primary("SAVE").height(30.0)).hover_tip(t("Save this skin (Ctrl+S)")).clicked() { self.push(Action::SaveSkin); },
+                _ => if ui.add_enabled(idle && dirty, ActionButton::primary("SAVE").height(30.0)).hover_tip(tf("Save this skin ({key})", &[("key", &key("S"))])).clicked() { self.push(Action::SaveSkin); },
             }
         }
         save_as
@@ -187,13 +215,17 @@ impl LauncherApp {
         let reference = self.skin_reference();
         let root = self.store.dir().join("skins");
         let revision = self.skins.preview_revision;
+        let held = self.capture.is_some();
         let Some(editor) = self.skins.editor.as_mut() else { return };
         let serial = editor.serial;
         let paint = crate::skins::preview::Paint::Editing { pack: editor.preview_pack(), serial, revision: editor.textures, livery: editor.manifest.livery.clone(), name: editor.manifest.name.clone() };
         let units = editor.units.clone();
         widgets::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            self.skins.browser.preview.show(ui, reference, root, paint, revision, &units, (height - 140.0).clamp(160.0, 420.0));
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), (height - 84.0).clamp(160.0, 560.0)), egui::Sense::hover());
+            // (Nothing stands beside the unit's name here, as SEE IT IN BATTLE does on the library's page.)
+            self.skins.browser.preview.aside = 0.0;
+            self.skins.browser.preview.show(ui, rect, reference, root, paint, revision, &units, held);
             ui.add_space(space::XS);
             let choices = self.skins.browser.preview.units().to_vec();
             if choices.is_empty() { return; }
@@ -209,6 +241,8 @@ impl LauncherApp {
                     if crate::library::choice(ui, if arm { "skin_editor_arm" } else { "skin_editor_core" }, width, label, &mut chosen, &options).changed() {
                         editor.units[side] = chosen.checked_sub(1).and_then(|at| names.get(at)).map(|name| name.to_string()).unwrap_or_default();
                         if editor.scope.is_some() { editor.scope = None; }
+                        // (The one just chosen is the one to look at.)
+                        self.skins.browser.preview.bring(side);
                     }
                 }
             });
@@ -276,16 +310,21 @@ impl LauncherApp {
         let ctx = ui.ctx().clone();
         let Some(editor) = self.skins.editor.as_mut() else { return };
         widgets::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                widgets::card_title(ui, "PAINT");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let mut on = editor.manifest.livery.is_some();
-                    if widgets::toggle_named(ui, &mut on, "Paint a livery over the units").hover_tip(t("Paint a livery over the units")).changed() {
-                        editor.set_livery_on(on, now);
-                    }
-                    ui.label(RichText::new(t("Paint a livery over the units")).color(STEEL));
-                });
-            });
+            // (The switch's words beside it where there is room for them; it says them itself, and its tip does.)
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+            let title = widgets::card_title_at(ui, ui.painter(), pos2(row.min.x, row.center().y - 9.0), n("PAINT"));
+            let what = t("Paint a livery over the units");
+            let spot = Rect::from_center_size(pos2(row.max.x - 24.0, row.center().y), vec2(48.0, 22.0));
+            let words = widgets::galley(ui, RichText::new(what).color(STEEL));
+            let words_at = pos2(spot.min.x - space::S - words.size().x, row.center().y - words.size().y / 2.0);
+            if words_at.x >= title.max.x + space::L {
+                ui.painter().galley(words_at, words, STEEL);
+            }
+            let mut on = editor.manifest.livery.is_some();
+            if ui.put(spot, |ui: &mut Ui| widgets::toggle_named(ui, &mut on, "Paint a livery over the units")).hover_tip(what).changed() {
+                editor.set_livery_on(on, now);
+            }
+            ui.add_space(space::XS);
             let Some(livery) = editor.manifest.livery.clone() else {
                 super::wrapped(ui, t("The units keep TA Reborn's own paint. Texture slots below still paint over it."), STEEL);
                 return;
@@ -301,12 +340,13 @@ impl LauncherApp {
                         editor.livery("pattern", now, |livery| livery.pattern = pattern);
                     }
                 }
+                if surprise_tile(ui).clicked() { editor.surprise(crate::maps::random(usize::MAX) as u64, now); }
             });
             // (One colour paints the units flat, whatever the pattern: the tiles show its shapes
             // in shades of it, and this says why the units do not.)
-            if livery.colours.len() == 1 && livery.pattern != Pattern::Solid {
+            widgets::passing(ui, |ui| if livery.colours.len() == 1 && livery.pattern != Pattern::Solid {
                 ui.add(egui::Label::new(RichText::new(t("Add a second colour to see the pattern on the units.")).color(AMBER).size(12.5)).wrap());
-            }
+            });
             ui.add_space(space::XS);
             // The colours: a swatch each (and one to add), the trim.
             ui.label(widgets::caption("COLOURS"));
@@ -319,22 +359,31 @@ impl LauncherApp {
                         editor.livery(if at == 0 { "colour 1" } else if at == 1 { "colour 2" } else { "colour 3" }, now, |livery| livery.colours[at] = colour);
                     }
                 }
-                if livery.colours.len() < ta_skins::MAX_COLOURS && ui.add(ActionButton::secondary("+ COLOUR").height(30.0)).hover_tip(t("Add a colour to the pattern")).clicked() {
-                    let next = PALETTES[0].1.get(livery.colours.len()).copied().unwrap_or(0x808080);
-                    editor.livery("add colour", now, |livery| livery.colours.push(Colour::rgb(next)));
-                }
-                if livery.colours.len() > 1 {
+                // (Each counts for one in the row, there or not: with more colours or fewer what comes after them is
+                // the same control, and keeps the keys. Where one of the two goes, they go on to the other.)
+                let (count, most) = (livery.colours.len(), ta_skins::MAX_COLOURS);
+                ui.skip_ahead_auto_ids(most.saturating_sub(count));
+                let there = |ui: &mut Ui, there: bool, button: &dyn Fn(&mut Ui) -> egui::Response| if there { Some(button(ui)) } else { ui.skip_ahead_auto_ids(1); None };
+                let add = there(ui, count < most, &|ui| ui.add(ActionButton::secondary("+ COLOUR").height(30.0)).hover_tip(t("Add a colour to the pattern")));
+                let remove = there(ui, count > 1, &|ui| {
                     // (Named for what it does: its glyph alone said "Close".)
                     let remove = widgets::icon_button(ui, widgets::Glyph::Close, true);
                     ui.ctx().accesskit_node_builder(remove.id, |node| node.set_label(t("Take the last colour away")));
-                    if remove.hover_tip(t("Take the last colour away")).clicked() {
-                        editor.livery("remove colour", now, |livery| { livery.colours.pop(); });
-                    }
+                    remove.hover_tip(t("Take the last colour away"))
+                });
+                if let Some(add) = add.as_ref().filter(|add| add.clicked()) {
+                    let next = next_colour(&livery.colours);
+                    editor.livery("add colour", now, |livery| livery.colours.push(next));
+                    if let Some(remove) = remove.as_ref().filter(|_| count + 1 == most && add.has_focus()) { remove.request_focus(); }
+                }
+                if let Some(remove) = remove.as_ref().filter(|remove| remove.clicked()) {
+                    editor.livery("remove colour", now, |livery| { livery.colours.pop(); });
+                    if let Some(add) = add.as_ref().filter(|_| count == 2 && remove.has_focus()) { add.request_focus(); }
                 }
                 ui.add_space(space::M);
                 let mut trimmed = livery.trim.is_some();
                 if widgets::check_box_named(ui, &mut trimmed, "Trim").hover_tip(t("A band of colour along the convex edges")).changed() {
-                    editor.livery("trim", now, |livery| livery.trim = trimmed.then_some(Colour::rgb(0xc9a44c)));
+                    editor.set_trim_on(trimmed, now);
                 }
                 ui.label(RichText::new(t("Trim")).color(TEXT));
                 if let Some(trim) = livery.trim {
@@ -349,8 +398,9 @@ impl LauncherApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 for (name, colours) in PALETTES {
+                    // (Whole, as its chip shows it, however many colours the livery has.)
                     if palette_chip(ui, name, colours).clicked() {
-                        let colours: Vec<Colour> = colours.iter().take(livery.colours.len().max(2)).map(|&rgb| Colour::rgb(rgb)).collect();
+                        let colours: Vec<Colour> = colours.iter().take(ta_skins::MAX_COLOURS).map(|&rgb| Colour::rgb(rgb)).collect();
                         editor.livery("palette", now, |livery| livery.colours = colours);
                     }
                 }
@@ -541,7 +591,9 @@ fn pattern_tile(ui: &mut Ui, texture: Option<&TextureHandle>, pattern: Pattern, 
             painter.image(texture.id(), picture.shrink(2.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         let colour = if chosen { AMBER_BRIGHT } else if response.hovered() { TEXT_BRIGHT } else { TEXT };
-        painter.text(pos2(rect.center().x, picture.bottom() + 9.0), egui::Align2::CENTER_CENTER, label, body(11.5), colour);
+        // (No wider than its tile and half the way to the next.)
+        let name = widgets::fitted_galley(ui, |size| RichText::new(label).font(body(size)), 11.5, TILE.x + 6.0, 0.8);
+        painter.galley_with_override_text_color(pos2(rect.center().x, picture.bottom() + 9.0) - name.size() / 2.0, name, colour);
         if chosen {
             painter.rect_stroke(picture, 3.0, Stroke::new(2.0, AMBER), StrokeKind::Outside);
         } else if response.hovered() {
@@ -551,6 +603,27 @@ fn pattern_tile(ui: &mut Ui, texture: Option<&TextureHandle>, pattern: Pattern, 
     }
     if response.clicked() && !chosen { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The tile after the patterns: a die, thrown for the whole livery.
+fn surprise_tile(ui: &mut Ui) -> egui::Response {
+    let die = Id::new("skin_editor_die");
+    let (rect, response) = ui.allocate_exact_size(TILE + vec2(0.0, 18.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("SURPRISE ME")));
+    widgets::reveal_focus(ui, &response);
+    if response.clicked() {
+        head::throw(ui.ctx(), die);
+        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button);
+    }
+    if ui.is_rect_visible(rect) {
+        let picture = Rect::from_min_size(rect.min, TILE);
+        let (hot, down) = (response.hovered() || response.has_focus(), response.is_pointer_button_down_on());
+        ui.painter().add(ta_ui::metal::slab(ui.ctx(), picture, ta_ui::metal::Slab::Steel, if response.hovered() { 1.0 } else { 0.0 }, down));
+        head::thrown_die(ui, die, picture.center() + vec2(0.0, if down { 1.0 } else { 0.0 }), 1.9, if hot { AMBER_BRIGHT } else { TEXT_BRIGHT });
+        ui.painter().text(pos2(rect.center().x, picture.bottom() + 9.0), egui::Align2::CENTER_CENTER, t("Surprise"), body(11.5), if hot { TEXT_BRIGHT } else { TEXT });
+        widgets::focus_ring(ui, &response, rect);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Colours, pattern and finish drawn by lot. UNDO brings back the livery before."))
 }
 
 /// A picture assigned to a slot, as a small texture (made once per image of this opening of
@@ -953,6 +1026,144 @@ mod tests {
         let named = labels(&output);
         for code in ["#6b705c", "#c4a676", "#ffce00"] {
             assert!(named.iter().any(|label| label == code), "{code}: {named:?}");
+        }
+        drop(app);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A launcher in a folder of its own with `livery` (a built-in's) open in the editor.
+    fn editing(name: &str, livery: &str) -> (std::path::PathBuf, egui::Context, LauncherApp) {
+        let folder = std::env::temp_dir().join(format!("ta_skin_editor_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let config = folder.join("config.toml");
+        let ctx = egui::Context::default();
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
+        app.skins.shutdown();
+        app.skins.editor = Some(crate::skin_editor::Editor::open(ta_skins::load(livery, &folder).unwrap(), None));
+        (folder, ctx, app)
+    }
+
+    /// Undo, redo and save by the keys wherever these are but in a text field, which has an undo of its
+    /// own (and saves all the same): on a slider moved with the arrows, Ctrl+Z did nothing. Ctrl+Shift+Z
+    /// redoes: it undid.
+    #[test]
+    fn the_editors_shortcuts_work_wherever_the_keys_are() {
+        let (folder, ctx, mut app) = editing("shortcuts", "builtin:desert");
+        let wear = |app: &LauncherApp| app.skins.editor.as_ref().unwrap().manifest.livery.as_ref().unwrap().wear;
+        let press = |app: &mut LauncherApp, k: egui::Key, modifiers: egui::Modifiers| { render(&ctx, app, 1400.0, 2400.0, vec![key(k, modifiers)]); render(&ctx, app, 1400.0, 2400.0, Vec::new()); };
+        use egui::{Key, Modifiers};
+        app.skins.editor.as_mut().unwrap().livery("wear", 0.0, |livery| livery.wear = 1.0);
+        press(&mut app, Key::Z, Modifiers::COMMAND);
+        assert_eq!(wear(&app), 0.6);
+        press(&mut app, Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert_eq!(wear(&app), 1.0, "Ctrl+Shift+Z redoes");
+        press(&mut app, Key::Tab, Modifiers::NONE);
+        assert!(ctx.memory(|memory| memory.focused()).is_some() && !ctx.text_edit_focused(), "on a button");
+        press(&mut app, Key::Z, Modifiers::COMMAND);
+        assert_eq!(wear(&app), 0.6);
+        press(&mut app, Key::Y, Modifiers::COMMAND);
+        assert_eq!(wear(&app), 1.0);
+        press(&mut app, Key::S, Modifiers::COMMAND);
+        assert!(matches!(std::mem::take(&mut app.actions).as_slice(), [Action::SaveSkin]));
+        // In the skin's name: what is typed there is undone there, and saved.
+        for _ in 0..200 {
+            if ctx.text_edit_focused() { break; }
+            press(&mut app, Key::Tab, Modifiers::NONE);
+        }
+        assert!(ctx.text_edit_focused(), "Tab comes to the name");
+        render(&ctx, &mut app, 1400.0, 2400.0, vec![egui::Event::Text("Dunes".into())]);
+        press(&mut app, Key::Z, Modifiers::COMMAND);
+        assert_eq!(wear(&app), 1.0, "the livery is left as it is");
+        press(&mut app, Key::S, Modifiers::COMMAND);
+        assert!(matches!(app.actions.as_slice(), [Action::SaveSkin]), "{:?}", app.actions);
+        drop(app);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A palette is taken whole, as its chip shows it, however many colours the livery has; + COLOUR
+    /// goes on with the palette the colours are from.
+    #[test]
+    fn a_palette_is_taken_whole_and_a_colour_added_is_its_next() {
+        let (folder, ctx, mut app) = editing("palettes", "builtin:desert");
+        let palette = |name: &str| -> Vec<Colour> { PALETTES.iter().find(|(label, _)| *label == name).unwrap().1.iter().map(|&rgb| Colour::rgb(rgb)).collect() };
+        let colours = |app: &LauncherApp| app.skins.editor.as_ref().unwrap().manifest.livery.as_ref().unwrap().colours.clone();
+        let find = |app: &mut LauncherApp, label: &str| -> egui::Pos2 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 2400.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.skins_page(ui));
+            output.textures_delta.clear();
+            fn at(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Text(t) => (t.galley.text() == label).then(|| t.galley.rect.translate(t.pos.to_vec2()).center()),
+                    egui::Shape::Vec(items) => items.iter().find_map(|item| at(item, label)),
+                    _ => None,
+                }
+            }
+            output.shapes.iter().find_map(|shape| at(&shape.shape, label)).unwrap_or_else(|| panic!("{label} on the page"))
+        };
+        let press = |app: &mut LauncherApp, label: &str| {
+            find(app, label);
+            let at = find(app, label);
+            for pressed in [true, false] {
+                render(&ctx, app, 1400.0, 2400.0, vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
+            }
+        };
+        // A new skin has one colour.
+        app.skins.editor.as_mut().unwrap().livery("palette", 0.0, |livery| livery.colours.truncate(1));
+        press(&mut app, "Germany");
+        assert_eq!(colours(&app), palette("Germany"));
+        press(&mut app, "Tiger");
+        assert_eq!(colours(&app), palette("Tiger"), "two of its own");
+        press(&mut app, "France");
+        assert_eq!(colours(&app), palette("France"), "and three again");
+        app.skins.editor.as_mut().unwrap().livery("palette", 100.0, |livery| livery.colours.truncate(2));
+        press(&mut app, "+ COLOUR");
+        assert_eq!(colours(&app), palette("France"));
+        assert_eq!(next_colour(&[Colour::rgb(0x123456)]), palette("Olive drab")[1], "colours of the player's own: olive drab's");
+        assert_eq!(next_colour(&palette("Tiger")), palette("Olive drab")[2]);
+        drop(app);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The editor's head keeps its name, its state and its buttons apart at every width, in the languages with the
+    /// longest words: where they do not fit beside one another the buttons have a row of their own. (Its way back was
+    /// taken to be as wide as in English: in French the state went under UNDO.)
+    #[test]
+    fn the_editors_head_keeps_its_words_apart() {
+        crate::app::driven::in_languages("pages::skin_editor::tests::the_editors_head_keeps_its_words_apart", &["en", "fr", "de", "uk"], || {
+            let (mut launcher, _, _) = crate::app::driven::Driven::new("editors_head", &["First"], vec2(1120.0, 720.0));
+            launcher.with_a_game();
+            launcher.app.open_page(crate::app::Page::Skins);
+            launcher.settle();
+            launcher.app.show("skin-customize:builtin:desert");
+            launcher.settle();
+            assert!(launcher.app.skins.editor.is_some());
+            let mut wrong = Vec::new();
+            for width in (940..1700).step_by(20) {
+                launcher.pixels = vec2(width as f32, 720.0);
+                launcher.settle();
+                wrong.extend(crate::app::clear::unclear(&launcher).into_iter().map(|what| format!("{width}: {what}")));
+            }
+            assert!(wrong.is_empty(), "{wrong:#?}");
+            launcher.done();
+        });
+    }
+
+    /// A skin's name of eighty letters leaves the page as wide as the window: beside it the page went
+    /// off the window's right-hand edge, the livery's own switch and the scroll bar with it.
+    #[test]
+    fn a_long_name_leaves_the_editor_on_the_page() {
+        let (folder, ctx, mut app) = editing("long_name", "builtin:desert");
+        app.skins.editor.as_mut().unwrap().manifest.name = "WWWWWWWWWW".repeat(8);
+        for width in [652.0, 860.0, 1100.0, 1900.0] {
+            let mut bounds = egui::Rect::NOTHING;
+            for _ in 0..2 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0))), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| { app.skins_page(ui); bounds = ui.min_rect(); });
+                output.textures_delta.clear();
+            }
+            assert!(bounds.right() <= width + 0.5, "{width}: {bounds:?}");
         }
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();

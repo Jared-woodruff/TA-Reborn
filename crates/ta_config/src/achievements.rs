@@ -141,6 +141,12 @@ impl Counter {
 
 pub fn find(id: &str) -> Option<&'static Achievement> { ALL.iter().find(|a| a.id == id) }
 
+/// The achievements a profile's showcase shows of its career, in order: those the career has. (One of a career put
+/// aside for a fresh one is not on show until it is earned again, and takes no place of the others'.)
+pub fn on_show(showcase: &[String], career: &Career) -> Vec<&'static Achievement> {
+    showcase.iter().filter_map(|id| find(id)).filter(|a| a.is_unlocked(career)).collect()
+}
+
 /// Achievements of the previous list that this one dropped: a ledger written before it loses them
 /// (an unknown identifier is otherwise a damaged ledger). Those kept kept their identifiers.
 pub(crate) const RETIRED: &[&str] = &[
@@ -374,6 +380,19 @@ mod tests {
             assert!(a.progress(&Career::default()) < a.target, "fresh profile: {}", a.id);
             assert_eq!(a.progress(&career), a.target, "unattainable: {}", a.id);
         }
+    }
+
+    /// A commander's showcase shows what the career has, in their order: what was earned in one put aside is not on
+    /// it, nor does it take the place of what is.
+    #[test]
+    fn a_showcase_shows_what_the_career_has() {
+        let showcase: Vec<String> = ALL.iter().take(5).map(|a| a.id).chain(["skirmish_wins_10", "no_such_one"]).map(str::to_string).collect();
+        let mut career = Career::default();
+        assert!(on_show(&showcase, &career).is_empty());
+        career.achievements.insert("skirmish_wins_10".into(), 1000);
+        assert_eq!(on_show(&showcase, &career).iter().map(|a| a.id).collect::<Vec<_>>(), ["skirmish_wins_10"]);
+        career.achievements.insert(ALL[3].id.into(), 2000);
+        assert_eq!(on_show(&showcase, &career).iter().map(|a| a.id).collect::<Vec<_>>(), [ALL[3].id, "skirmish_wins_10"]);
     }
 
     #[test]

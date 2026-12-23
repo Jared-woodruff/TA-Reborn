@@ -61,6 +61,8 @@ pub mod lights;
 pub mod map_preview;
 pub mod model;
 pub mod occlusion;
+pub mod orbit;
+pub mod orbit_studio;
 pub mod portrait;
 pub mod preview;
 pub mod post;
@@ -68,6 +70,7 @@ pub mod raytrace;
 pub mod reflection;
 pub mod room;
 pub mod sand_table;
+pub mod table_studio;
 pub mod sky;
 pub mod space;
 pub mod sprites;
@@ -78,6 +81,7 @@ pub mod terrain_shadow;
 mod terrain_strands;
 pub mod terrain_surface;
 pub mod timing;
+pub mod turntable;
 pub mod util;
 pub mod wakes;
 pub mod water;
@@ -1230,6 +1234,14 @@ impl Renderer {
         self.frame_bind_group = frame;
         self.shadow_pass_bind_group = shadow;
         self.reflection_bind_group = reflection;
+    }
+
+    /// Puts the units' models on the graphics card now, those that are not there yet, not in the first frame
+    /// that shows them: while what loads can still be told that the card has no room for them.
+    pub fn hand_over_models(&mut self) {
+        if let Some(models) = &mut self.models {
+            models.library.upload(&self.gpu.device);
+        }
     }
 
     /// Whether this device can trace the loaded model library. Ray-traced shadows and

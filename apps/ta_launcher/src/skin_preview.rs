@@ -1,11 +1,13 @@
-//! The unit preview and the skins' thumbnails, made on a worker with a graphics device of its
-//! own. One replaceable request (the details' preview, or the editor's) comes first, and stale
-//! work never replaces a newer one's pictures; thumbnails queue behind it, each read from the
-//! disk cache when it was made before.
+//! The units a skin is looked at on, turning on their turntables (`turntable`), and the skins' thumbnails, made
+//! on a worker with a graphics device of its own. One replaceable request (the details' preview, or the
+//! editor's) comes first, and stale work never replaces a newer one's picture; thumbnails queue behind it, each
+//! read from the disk cache when it was made before.
 
 use ta_ui::tooltip::TooltipExt as _;
-use std::{collections::{HashMap, HashSet, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, Ordering}}, thread::JoinHandle, time::{Duration, Instant, SystemTime}};
-use egui::{ColorImage, TextureHandle, TextureOptions, Ui};
+use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, Ordering}}, thread::JoinHandle, time::{Duration, Instant, SystemTime}};
+use egui::{ColorImage, Rect, TextureHandle, TextureOptions, Ui, emath::GuiRounding as _, vec2};
+use ta_render::turntable::{Hall, Shot};
+use ta_ui::motion;
 use ta_ui::i18n::{t, tf};
 use crate::skin_editor::SharedPack;
 use crate::theme::*;
@@ -13,7 +15,11 @@ use crate::widgets;
 use super::Reference;
 
 #[path = "preview_pose.rs"]
-mod pose;
+pub(crate) mod pose;
+#[path = "skin_turntable.rs"]
+mod turntable;
+
+use turntable::{Layer, Stance, Touch};
 
 /// A thumbnail's picture (pixels): as a card's well, three by two.
 const THUMB_SIZE: [usize; 2] = [384, 256];
@@ -37,6 +43,17 @@ const THUMB_UNUSED: Duration = Duration::from_secs(30);
 /// pictures the least recently used do.
 const CACHE_DAYS: u64 = 60;
 const CACHE_FILES: usize = 1000;
+/// How long the worker, with nothing to draw, keeps its graphics device and the game's data. A
+/// preview on the page keeps them for longer: paused, or still with reduced motion, it shows its
+/// next angle or colour at once, where opening a device again took one to three seconds.
+const KEPT: Duration = Duration::from_secs(20);
+const KEPT_SHOWN: Duration = Duration::from_secs(300);
+/// How many times the pixels a picture of the turntables has that is as fine as can be. (On a card that does
+/// not keep up they are coarser while they move, and on one too slow for that they move only as the player
+/// moves them: `crate::relief::Pace`.)
+const FINER: f32 = 4.0;
+/// The first picture being this long in coming (seconds), the page says what it waits for.
+const SAID_AFTER: f64 = 0.8;
 
 /// What the preview paints the units with.
 pub enum Paint {
@@ -80,14 +97,25 @@ enum Painting {
     Editing { pack: Arc<SharedPack>, livery: Option<ta_skins::Livery> },
 }
 
-struct Request { key: Key, reference: Reference, yaw: f32, ctx: egui::Context, paint: Painting }
+/// A picture of the turntables to make: `size` pixels across and high, each of `fine` times `fine`.
+struct Request { key: Key, reference: Reference, shot: Shot, size: [usize; 2], fine: u32, paint: Painting,
+    /// Woken once it is there (where the page's next frame does not come by itself soon enough).
+    wake: Option<egui::Context> }
 
 /// A unit's slots as the worker finds them: its name, its display name, its textures' names
 /// and pictures.
 type SlotImages = Vec<(String, String, Vec<(String, ColorImage)>)>;
 
-struct Pictures { images: Vec<ta_render::preview::PreviewImage>, names: Vec<String>, slots: Arc<SlotImages>, units: Arc<Vec<UnitChoice>> }
+struct Pictures { image: ColorImage, shot: Shot, names: Vec<String>, slots: Arc<SlotImages>, units: Arc<Vec<UnitChoice>>,
+    /// How tall the units are (`Shot::tall`).
+    tall: f32,
+    /// How long it took to draw (not a skin's first, for which all is made ready).
+    took: Option<Duration> }
 struct Reply { key: Key, pictures: Result<Pictures, String> }
+
+/// The picture last asked for: with nothing of it changed, no other is.
+#[derive(PartialEq)]
+struct Asked { key: Key, livery: Option<ta_skins::Livery>, shot: Shot, size: [usize; 2], fine: u32 }
 
 struct Thumb { key: String, skin: String, revision: u64, root: PathBuf, reference: Reference, cache: PathBuf }
 
@@ -106,6 +134,8 @@ struct Shared {
     /// The player asked to try again: the worker may open a graphics device again after one
     /// failed (`State::broken`).
     retry: AtomicBool,
+    /// A preview was on the page in the last frame drawn, for somebody to see ([`KEPT_SHOWN`]).
+    shown: AtomicBool,
 }
 
 #[derive(Default)]
@@ -113,42 +143,68 @@ pub struct Preview {
     shared: Option<Arc<Shared>>,
     worker: Option<JoinHandle<()>>,
     key: Option<Key>,
-    textures: Vec<TextureHandle>,
+    /// How the turntables stand, since when, and as the last picture of them has them.
+    stance: Stance,
+    moved: f64,
+    drawn: Option<Shot>,
+    /// When the two were last asked to change places.
+    changed: Option<f64>,
+    /// The player has turned one: it need not be said any more that they can be.
+    known: bool,
+    /// The pictures on the page, the newest on top.
+    layers: Vec<Layer>,
+    asked: Option<Asked>,
+    waiting: bool,
+    pace: crate::relief::Pace,
     names: Vec<String>,
     error: Option<String>,
-    waiting: bool,
-    yaw: f32,
-    previous: Option<f64>,
-    last_request: f64,
-    paused: bool,
-    redraw: bool,
+    /// Since when a first picture is awaited.
+    begun: Option<f64>,
     visible: bool,
-    /// The livery last painted (the editor's): another is a picture to make.
-    livery: Option<ta_skins::Livery>,
+    /// What its page takes of the picture's foot at its end, past the unit's name ([`Self::FOOT`]).
+    pub aside: f32,
+    /// Nobody sees it, whatever page is up ([`Preview::set_unseen`]).
+    unseen: bool,
     slots: Vec<Slot>,
     slots_from: Option<Arc<SlotImages>>,
     units: Arc<Vec<UnitChoice>>,
     /// The thumbnails made, each with when a card last showed it.
     thumbs: HashMap<String, (TextureHandle, Instant)>,
-    asked: HashSet<String>,
+    thumbs_asked: HashSet<String>,
     failed: HashSet<String>,
 }
 
 impl Preview {
+    /// How far over the picture's lower edge the middle of its foot is: of the unit's name, and of what its page
+    /// sets beside it.
+    pub const FOOT: f32 = 25.5;
+
     /// Visibility belongs to this frame. A wide details pane can disappear when
     /// the library reflows, without another call to `show` to clear the flag. The thumbnails no
     /// card has shown for a while are let go (the page left, or scrolled past them).
     pub fn begin_frame(&mut self) {
+        if let Some(shared) = &self.shared { shared.shown.store(self.visible && !self.unseen, Ordering::Relaxed); }
         self.visible = false;
         self.release_unused(Instant::now());
     }
+
+    /// Whether nobody sees the preview whatever page is up: the window minimised, or the game
+    /// running. What the worker holds then goes as soon as off the page. (From `logic`: no frame
+    /// is drawn of a minimised window.)
+    pub fn set_unseen(&mut self, unseen: bool) {
+        self.unseen = unseen;
+        if unseen && let Some(shared) = &self.shared { shared.shown.store(false, Ordering::Relaxed); }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_unseen(&self) -> bool { self.unseen }
 
     /// Lets go of the thumbnails no card has shown since `now` less [`THUMB_UNUSED`].
     fn release_unused(&mut self, now: Instant) {
         let unused: Vec<String> = self.thumbs.iter().filter(|(_, (_, used))| now.saturating_duration_since(*used) >= THUMB_UNUSED).map(|(key, _)| key.clone()).collect();
         for key in unused {
             self.thumbs.remove(&key);
-            self.asked.remove(&key);
+            self.thumbs_asked.remove(&key);
         }
     }
 
@@ -156,14 +212,24 @@ impl Preview {
     /// at again).
     pub fn forget_failures(&mut self) {
         let failed = std::mem::take(&mut self.failed);
-        self.asked.retain(|key| !failed.contains(key));
+        self.thumbs_asked.retain(|key| !failed.contains(key));
     }
 
-    pub fn ready(&self) -> bool { (!self.visible || self.error.is_some() || !self.textures.is_empty()) && self.thumbnails_idle() }
+    /// Whether what is on the page is there: the skin's own picture, as last asked for (or word of why not), and
+    /// every thumbnail.
+    pub fn ready(&self) -> bool {
+        let shown = !self.waiting && self.layers.last().is_some_and(|top| Some(&top.key) == self.key.as_ref());
+        (!self.visible || self.error.is_some() || shown) && self.thumbnails_idle()
+    }
+
+    /// Brings one side's unit forward (0 the Arm's, 1 the Core's), where it is not in front.
+    pub fn bring(&mut self, side: usize) {
+        if self.names.len() > 1 && !self.stance.moves() && self.stance.front() != side.min(1) { self.stance.step(0.0, &Touch { change: true, ..Touch::default() }, false, false); }
+    }
 
     /// Whether every thumbnail asked for is made (or could not be).
     pub fn thumbnails_idle(&self) -> bool {
-        self.asked.iter().all(|key| self.thumbs.contains_key(key) || self.failed.contains(key))
+        self.thumbs_asked.iter().all(|key| self.thumbs.contains_key(key) || self.failed.contains(key))
     }
 
     /// The units the preview can show (known once it has shown one).
@@ -172,142 +238,175 @@ impl Preview {
     /// The shown units' textures a skin may repaint.
     pub fn slots(&self) -> &[Slot] { &self.slots }
 
-    /// The preview of `paint` on two units (`units`: Arm's and Core's, empty for the usual
-    /// examples) turning, with its controls under it.
+    /// `paint` on two units (`units`: Arm's and Core's, empty for the usual examples) on their turntables, in
+    /// `rect`: the one in front turning, and named at its foot. `held`: they stand as they first do (captures).
     #[allow(clippy::too_many_arguments)]
-    pub fn show(&mut self, ui: &mut Ui, reference: Reference, root: PathBuf, paint: Paint, revision: u64, units: &[String; 2], height: f32) {
+    pub fn show(&mut self, ui: &mut Ui, rect: Rect, reference: Reference, root: PathBuf, paint: Paint, revision: u64, units: &[String; 2], held: bool) {
         let source = source_key(&reference);
         let installed = reference.game_dir.is_some();
-        let (skin, painting, textures, version, spoken) = match paint {
-            Paint::Saved { id, name, version } => (id, Painting::Saved, 0, version, name),
-            Paint::Editing { pack, serial, revision: textures, livery, name } => {
-                if self.livery != livery { self.livery = livery.clone(); self.redraw = true; }
-                (format!("<editing:{serial}>"), Painting::Editing { pack, livery }, textures, 0, name)
-            }
+        let (skin, painting, livery, textures, version, spoken) = match paint {
+            Paint::Saved { id, name, version } => (id, Painting::Saved, None, 0, version, name),
+            Paint::Editing { pack, serial, revision: textures, livery, name } => (format!("<editing:{serial}>"), Painting::Editing { pack, livery: livery.clone() }, livery, textures, 0, name),
         };
         let key = Key { source, root, skin, revision, textures, version, units: units.clone() };
+        let ctx = ui.ctx().clone();
+        let now = ctx.input(|i| i.time);
+        let still = held || motion::still(&ctx);
+        let rect = rect.round_ui();
+        let inner = rect.shrink(4.0);
         if self.key.as_ref() != Some(&key) {
-            // (The editor's models made again keep its pictures until the new ones come.)
-            let editing = matches!(painting, Painting::Editing { .. }) && self.key.as_ref().is_some_and(|old| old.skin == key.skin);
+            // (The last picture stays until this one's is there, which shows the units standing just as they do
+            // in that.)
             self.key = Some(key.clone());
-            if !editing { self.textures.clear(); self.names.clear(); }
-            self.error = None; self.waiting = false;
-            self.last_request = f64::NEG_INFINITY;
-            self.redraw = true;
+            (self.error, self.waiting) = (None, false);
+            if let Some(shot) = &self.drawn { self.stance.back_to(shot); }
         }
-        self.poll(ui.ctx());
-        let now = ui.input(|i| i.time);
-        let still = self.paused || ta_ui::motion::still(ui.ctx());
-        let width = ui.available_width().max(1.0);
-        let side = preview_side(width, height);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, side + 34.0), egui::Sense::hover());
-        let visible = ui.is_rect_visible(rect);
-        self.visible = visible;
-        self.yaw = advance_yaw(self.yaw, self.previous, now, still || !visible);
-        self.previous = Some(now);
-        if visible && self.error.is_none() && !self.waiting &&
-            frame_due(!self.textures.is_empty(), self.redraw, still, now - self.last_request) {
-            if reference.game_dir.is_none() {
-                self.error = Some(t("Choose your Total Annihilation installation on PLAY to preview units.").into());
-            } else {
-                self.submit(Request { key, reference, yaw: self.yaw, ctx: ui.ctx().clone(), paint: painting });
-                self.last_request = now;
-                self.redraw = false;
-            }
-        }
-        let painter = ui.painter_at(rect);
-        // Set into the card as the launcher's wells are: shadowed along its top, outlined; a
-        // pool of warm light under each unit, as a showroom's (the thumbnails' too).
-        painter.rect_filled(rect, 2.0, egui::Color32::from_rgb(WELL[0], WELL[1], WELL[2]));
-        let stands = if self.textures.is_empty() { 2 } else { self.textures.len() };
-        for i in 0..stands {
-            let center = egui::pos2(rect.left() + width * (i as f32 + 0.5) / stands as f32, rect.top() + side * 0.47);
-            let lit = egui::Color32::from_rgb(SPOT[0] as u8, SPOT[1] as u8, SPOT[2] as u8);
-            widgets::soft_glow(&painter, center, 0.0, (side * 0.62).min(width / stands as f32 * 0.7), lit.gamma_multiply(0.9));
-        }
-        painter.add(ta_ui::metal::vgrad(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 10.0)), egui::Color32::from_black_alpha(120), egui::Color32::TRANSPARENT));
-        painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, ta_ui::metal::STEEL_EDGE), egui::StrokeKind::Inside);
-        for i in 0..self.textures.len() {
-            let center = egui::pos2(rect.left() + width * (i as f32 + 0.5) / self.textures.len() as f32, rect.top() + side / 2.0);
-            let tile = egui::Rect::from_center_size(center, egui::vec2(side, side));
-            if let Some(texture) = self.textures.get(i) {
-                painter.image(texture.id(), tile, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
-            }
-            if let Some(name) = self.names.get(i) {
-                let mut label = egui::text::LayoutJob::simple(name.clone(), body(12.0), TEXT, side - 8.0);
-                label.wrap.max_rows = 2;
-                label.wrap.break_anywhere = true;
-                let galley = painter.layout_job(label);
-                painter.galley(egui::pos2(tile.center().x - galley.size().x / 2.0, tile.bottom() + 3.0), galley, TEXT);
-            }
-        }
-        if self.textures.is_empty() {
-            let message = self.error.as_deref().unwrap_or_else(|| t("Loading unit preview…"));
-            let galley = painter.layout(message.to_string(), body(14.0), if self.error.is_some() { STEEL } else { CREAM }, (width - 24.0).max(1.0));
-            painter.galley(rect.center() - galley.size() / 2.0, galley, CREAM);
-        }
+        self.poll(&ctx, now, still);
+        let there = !self.layers.is_empty();
+        let pair = there && self.names.len() > 1;
+
+        // Dragged, the unit in front turns with the pointer; a click on the other brings it forward (as Enter and
+        // Space do), a double click sets them as they first stood; the arrow keys turn it.
+        let id = ui.id().with("unit_skin_preview");
+        let response = ui.interact(inner, id, egui::Sense::click_and_drag());
         // Named image (by the skin's name, not its id): decorative rotation never floods the
         // accessibility live region.
         let name = tf("Live unit preview: {skin}", &[("skin", &spoken)]);
-        let response = ui.interact(rect, ui.id().with("unit_skin_preview"), egui::Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, name.clone()));
-        // Dragged across, the units turn with the pointer (and stay where they are left); a
-        // double click brings them back to the front.
-        if response.dragged() {
-            self.yaw = (self.yaw + response.drag_delta().x * 0.012).rem_euclid(std::f32::consts::TAU);
-            self.paused = true;
-            self.redraw = true;
-        }
-        if response.double_clicked() { self.yaw = 0.0; self.redraw = true; }
-        let response = if response.dragged() { response.on_hover_cursor(egui::CursorIcon::Grabbing) } else { response.on_hover_cursor(egui::CursorIcon::Grab) };
-        response.hover_tip(t("Actual unit models and skin materials: drag to turn them"));
-        if !self.textures.is_empty() && let Some(error) = &self.error {
-            ui.add(egui::Label::new(egui::RichText::new(error).small().color(STEEL)).wrap());
-        }
-        // (Without the game there are no units to turn: the controls are there, held back.)
-        ui.scope(|ui| {
-            if !installed { ui.disable(); }
-            // One row of controls: turning on or off, the view angle's slider and its figure, a link
-            // to reset it. In a narrow pane the words "View angle" make way for the slider (it keeps
-            // them as its name and its tip); in a narrower one still, the slider takes a row of its own.
-            ui.add_space(4.0);
-            let figure = widgets::value_box_width(ui, &["360°"]);
-            let reset = widgets::galley(ui, egui::RichText::new(t("Reset view")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).size().x + 8.0;
-            let words = widgets::galley(ui, egui::RichText::new(t("View angle"))).size().x;
-            let room = ui.available_width() - (26.0 + reset + 2.0 * 10.0);
-            let (worded, one_row) = (room - words - 10.0 >= figure + 140.0, room >= figure + 96.0);
-            let mut degrees = self.yaw.to_degrees().rem_euclid(360.0);
-            let mut angle = |ui: &mut Ui, room: f32| ui.allocate_ui(egui::vec2(room.max(1.0), widgets::CONTROL_HEIGHT), |ui| {
-                // (Clamped as edited only: always, egui rounds the value to its whole degrees every
-                // frame and calls that a change, which paused the turning preview on its second.)
-                widgets::value_slider(ui, egui::Slider::new(&mut degrees, 0.0..=360.0).clamping(egui::SliderClamping::Edits).suffix("°").fixed_decimals(0), figure)
-            }).inner;
-            let mut slider = None;
-            let label = ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let (glyph, hint) = if self.paused { (widgets::Glyph::Play, t("Rotate preview")) } else { (widgets::Glyph::Stop, t("Pause preview")) };
-                if widgets::icon_button(ui, glyph, true).hover_tip(hint).clicked() { self.paused = !self.paused; }
-                let label = (worded || !one_row).then(|| ui.label(egui::RichText::new(t("View angle")).color(STEEL)).id);
-                if one_row {
-                    let room = (ui.available_width() - reset - 10.0).min(360.0);
-                    slider = Some(angle(ui, room));
-                }
-                if widgets::text_link(ui, "Reset view").clicked() { self.yaw = 0.0; self.redraw = true; }
-                label
-            }).inner;
-            let slider = match slider { Some(slider) => slider, None => { let room = ui.available_width(); angle(ui, room) } };
-            let slider = match label {
-                Some(label) => slider.labelled_by(label),
-                None => {
-                    ui.ctx().accesskit_node_builder(slider.id, |node| node.set_label(t("View angle")));
-                    slider.hover_tip(t("View angle"))
-                }
+        let stands = pair.then(|| Hall::new(inner.width() / inner.height()));
+        let drawn = self.drawn.unwrap_or_else(|| self.stance.shot());
+        let at_other = |at: egui::Pos2| stands.is_some_and(|hall| {
+            // (Nearer to the one behind than to the one in front, which stands before it.)
+            let off = |which: usize| {
+                let [left, top, right, bottom] = hall.stand_at(&drawn, which);
+                let at = (at - inner.min) / inner.size();
+                vec2((at.x * 2.0 - left - right) / (right - left).max(1e-3), (at.y * 2.0 - top - bottom) / (bottom - top).max(1e-3)).length()
             };
-            if slider.changed() { self.yaw = degrees.to_radians(); self.redraw = true; self.paused = true; }
+            let front = self.stance.front();
+            off(1 - front) < off(front).min(1.0)
         });
-        // (Without the game there is nothing to try again: the message says where to choose it.)
-        if self.error.is_some() && installed && widgets::text_link(ui, "Retry preview").clicked() { self.retry(); }
-        if visible && !still && self.error.is_none() { ta_ui::motion::next_frame(ui.ctx(), Duration::from_millis(67)); }
+        let pointed = !response.dragged() && response.hover_pos().is_some_and(at_other);
+        let lately = self.changed.is_some_and(|at| now - at < 0.6);
+        let mut touch = Touch {
+            drag: (response.dragged() && !response.drag_started()).then(|| response.drag_delta()),
+            let_go: response.drag_stopped().then(|| ctx.input(|i| i.pointer.velocity())),
+            at_other: pointed,
+            change: pair && !lately && if response.clicked_by(egui::PointerButton::Primary) { pointed } else { response.clicked() },
+            turn: 0.0,
+            straighten: response.double_clicked() && !pointed && !lately,
+        };
+        if response.has_focus() {
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+            let presses = ui.input_mut(|i| [egui::Key::ArrowRight, egui::Key::ArrowLeft].map(|key| i.count_and_consume_key(egui::Modifiers::NONE, key) as f32));
+            touch.turn = (presses[0] - presses[1]) * turntable::KEY_TURNS;
+        }
+        if touch.change { self.changed = Some(now); }
+        self.known |= touch.drag.is_some() || touch.turn != 0.0;
+        let visible = ui.is_rect_visible(rect);
+        self.visible = visible;
+        // (Left to themselves they move a picture at a time, as far apart as the card can well do.)
+        let apart = 1.0 / self.pace.rate();
+        let still = still || self.pace.stands();
+        let touched = touch.drag.is_some() || touch.let_go.is_some() || touch.change || touch.straighten || touch.turn != 0.0 || touch.at_other != (self.stance.shot().behind > 0.5);
+        let busy = touched || self.stance.moves();
+        let waits = turntable::coming(&self.layers, now) || self.layers.last().is_none_or(|top| top.key != key);
+        let dt = now - self.moved;
+        if !held && ctx.current_pass_index() == 0 && (busy || dt >= apart - 0.004) {
+            self.stance.step(dt.clamp(0.0, 0.1) as f32, &touch, still, waits);
+            self.moved = now;
+        }
+        let turning = !still && self.stance.turns();
+
+        // The next picture, where it is another than the last.
+        let size = crate::relief::pixels(inner.size(), ctx.pixels_per_point());
+        let fine = if self.pace.coarse() && (busy || turning) { 1 } else { 2 };
+        let asked = Asked { key: key.clone(), livery, shot: self.stance.shot(), size, fine };
+        if visible && self.error.is_none() && !self.waiting && self.asked.as_ref() != Some(&asked) {
+            if !installed {
+                self.error = Some(t("Choose your Total Annihilation installation on PLAY to preview units.").into());
+            } else {
+                let paced = turning && !busy && !waits;
+                self.submit(Request { key, reference, shot: asked.shot, size, fine, wake: (!paced).then(|| ctx.clone()), paint: painting });
+                self.asked = Some(asked);
+            }
+        }
+        if visible && self.error.is_none() {
+            if self.stance.moves() || turntable::coming(&self.layers, now) { ctx.request_repaint(); }
+            else if turning && there { motion::next_frame(&ctx, Duration::from_secs_f64(apart)); }
+        }
+
+        let painter = ui.painter_at(rect);
+        turntable::paint(&ctx, &painter, inner, &self.layers, now);
+        // Under it all the unit in front by its name, and what stops it.
+        if there {
+            let foot = Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - 40.0), inner.max);
+            painter.add(ta_ui::metal::vgrad(foot, egui::Color32::TRANSPARENT, egui::Color32::from_black_alpha(150)));
+        }
+        painter.add(ta_ui::metal::bezel(inner, 4.0, true));
+        if there && let Some(name) = self.names.get(self.stance.front()) {
+            let mut words = egui::text::LayoutJob::simple(name.clone(), strong(13.0), TEXT, (inner.width() - self.aside - 24.0).max(1.0));
+            words.wrap.max_rows = 1;
+            words.wrap.break_anywhere = true;
+            let words = painter.layout_job(words);
+            painter.galley(egui::pos2(inner.left() + 12.0, rect.bottom() - Self::FOOT - words.size().y * 0.5), words, TEXT);
+        }
+        widgets::focus_ring(ui, &response, inner.shrink(5.0));
+        if there && !motion::reduced(&ctx) && !self.pace.stands() {
+            // (In the corner opposite the kinds' rack, level with it.)
+            let mark = Rect::from_center_size(egui::pos2(rect.right() - 23.0, rect.top() + 25.5), vec2(28.0, 28.0));
+            let (glyph, label) = if self.stance.stopped { (widgets::Glyph::Play, t("Rotate preview")) } else { (widgets::Glyph::Stop, t("Pause preview")) };
+            let stop = ui.interact(mark, id.with("stop"), egui::Sense::click());
+            stop.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+            if stop.clicked() { self.stance.stopped = !self.stance.stopped; }
+            let hot = stop.hovered() || stop.has_focus();
+            painter.rect_filled(mark.shrink(3.0), 3.0, egui::Color32::from_black_alpha(if hot { 190 } else { 100 }));
+            widgets::paint_glyph(&painter, glyph, mark.center(), 0.85, if hot { AMBER_BRIGHT } else { STEEL });
+            widgets::focus_ring(ui, &stop, mark.shrink(3.0));
+            stop.hover_tip(label);
+        }
+        if there && self.error.is_none() {
+            if pointed {
+                let other = self.names.get(1 - self.stance.front()).cloned().unwrap_or_default();
+                response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(tf("{unit}: click to bring it forward", &[("unit", &other)]));
+            } else if response.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else {
+                let response = response.on_hover_cursor(egui::CursorIcon::Grab);
+                if !self.known { response.hover_tip(t("Drag to turn the unit; double-click to set it straight.")); }
+            }
+        }
+        // What is wrong, over the last picture where there is one; or, the first long in coming, what is awaited.
+        let begun = if there { None } else { Some(*self.begun.get_or_insert(now)) };
+        self.begun = begun;
+        // (Its link in a part of its own, there or not: what stands under the picture stays where it is, and who it is.)
+        let mut own = ui.new_child(egui::UiBuilder::new().id_salt("failed").max_rect(inner).layout(egui::Layout::top_down(egui::Align::Center)));
+        if let Some(error) = self.error.clone() {
+            if there { painter.rect_filled(inner, 0.0, egui::Color32::from_black_alpha(178)); }
+            // (Without the game there is nothing to try again: the message says where to choose it.)
+            let link = if installed { 30.0 } else { 0.0 };
+            // As much of it as there is the height for between the kinds' rack and the foot; all of it in its tip.
+            const KEPT: f32 = 42.0;
+            let line = ui.fonts_mut(|fonts| fonts.row_height(&body(14.0)));
+            let mut words = egui::text::LayoutJob::simple(error.clone(), body(14.0), CREAM, (inner.width() - 32.0).max(1.0));
+            words.halign = egui::Align::Center;
+            words.wrap.max_rows = ((inner.height() - 2.0 * KEPT - link) / line).floor().max(1.0) as usize;
+            let words = painter.layout_job(words);
+            let (size, top) = (words.size(), inner.center().y - (words.size().y + link) * 0.5);
+            let said = ui.interact(Rect::from_center_size(egui::pos2(inner.center().x, top + size.y * 0.5), size), id.with("failed"), egui::Sense::hover());
+            said.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &error));
+            if words.elided { said.hover_tip(&error); }
+            painter.galley(egui::pos2(inner.center().x, top), words, CREAM);
+            if installed {
+                own.add_space(top + size.y + 6.0 - inner.top());
+                if widgets::text_link(&mut own, "Retry preview").clicked() { self.retry(); }
+            }
+        } else if let Some(begun) = begun {
+            if now - begun >= SAID_AFTER {
+                painter.text(inner.center(), egui::Align2::CENTER_CENTER, t("Loading unit preview…"), body(14.0), STEEL);
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64((SAID_AFTER - (now - begun)).max(0.01)));
+            }
+        }
     }
 
     /// The thumbnail of the skin `id` at its files' `version` (`revision`: the library's game
@@ -322,7 +421,7 @@ impl Preview {
         }
         if self.failed.contains(&key) { return (None, true); }
         if reference.game_dir.is_none() { return (None, true); }
-        if self.asked.insert(key.clone()) {
+        if self.thumbs_asked.insert(key.clone()) {
             if !self.start() { self.failed.insert(key); return (None, true); }
             let shared = self.shared.as_ref().expect("started above");
             *shared.ctx.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
@@ -338,10 +437,10 @@ impl Preview {
     pub fn poll_thumbnails(&mut self, ctx: &egui::Context, revision: u64) {
         self.take_thumbnails(ctx);
         let current = format!("#{revision}");
-        if self.thumbs.keys().chain(&self.failed).chain(&self.asked).any(|key| !key.ends_with(&current)) {
+        if self.thumbs.keys().chain(&self.failed).chain(&self.thumbs_asked).any(|key| !key.ends_with(&current)) {
             self.thumbs.retain(|key, _| key.ends_with(&current));
             self.failed.retain(|key| key.ends_with(&current));
-            self.asked.retain(|key| key.ends_with(&current));
+            self.thumbs_asked.retain(|key| key.ends_with(&current));
             if let Some(shared) = &self.shared {
                 shared.thumbs.lock().unwrap_or_else(|e| e.into_inner()).retain(|thumb| thumb.key.ends_with(&current));
             }
@@ -364,7 +463,7 @@ impl Preview {
         if let Some(shared) = &self.shared { shared.retry.store(true, Ordering::Relaxed); }
         // An old image can remain after a later GPU/readback failure. A paused or reduced-
         // motion preview still needs a fresh request when the player explicitly retries.
-        self.redraw = true;
+        (self.asked, self.waiting) = (None, false);
     }
 
     /// The worker, started when first wanted. False when it could not start.
@@ -386,20 +485,36 @@ impl Preview {
         shared.ready.notify_one();
     }
 
-    fn poll(&mut self, ctx: &egui::Context) {
+    fn poll(&mut self, ctx: &egui::Context, now: f64, still: bool) {
         self.take_thumbnails(ctx);
         let reply = self.shared.as_ref().and_then(|s| s.reply.lock().unwrap_or_else(|e| e.into_inner()).take());
-        let Some(reply) = reply else { return };
-        self.waiting = false;
-        if self.key.as_ref() != Some(&reply.key) { return; }
+        // (Another's than the last asked for: that is still to come.)
+        if let Some(reply) = reply.filter(|reply| self.key.as_ref() == Some(&reply.key)) {
+            self.waiting = false;
+            self.take_in(ctx, reply, now, still);
+        }
+        turntable::tidy(&mut self.layers, now);
+    }
+
+    /// A picture of the skin being shown, in the place of its last or over the one before.
+    fn take_in(&mut self, ctx: &egui::Context, reply: Reply, now: f64, still: bool) {
         match reply.pictures {
             Ok(pictures) => {
+                // (Judged as they are while they move: one at rest is as fine as can be.)
+                if let Some(took) = pictures.took && self.asked.as_ref().is_some_and(|asked| (asked.fine == 1) == self.pace.coarse()) {
+                    self.pace.saw_one_of_two(now, took, FINER);
+                }
+                self.drawn = Some(pictures.shot);
                 self.names = pictures.names;
-                self.textures.truncate(pictures.images.len());
-                for (i, picture) in pictures.images.into_iter().enumerate() {
-                    let image = ColorImage::from_rgba_premultiplied([picture.size as usize; 2], &picture.rgba);
-                    if let Some(texture) = self.textures.get_mut(i) { texture.set(image, TextureOptions::LINEAR); }
-                    else { self.textures.push(ctx.load_texture(format!("unit skin preview {i}"), image, TextureOptions::LINEAR)); }
+                // (The first there is comes out of the dark as it should be.)
+                self.stance.meet(pictures.tall, still || self.layers.is_empty());
+                match self.layers.last_mut().filter(|top| top.key == reply.key) {
+                    Some(top) => top.texture.set(pictures.image, TextureOptions::LINEAR),
+                    None => {
+                        let texture = ctx.load_texture("unit skin preview", pictures.image, TextureOptions::LINEAR);
+                        let layer = Layer::over(&self.layers, reply.key, texture, now, still);
+                        self.layers.push(layer);
+                    }
                 }
                 if self.slots_from.as_ref().is_none_or(|from| !Arc::ptr_eq(from, &pictures.slots)) {
                     self.slots = pictures.slots.iter().map(|(unit, display, textures)| Slot {
@@ -428,26 +543,20 @@ impl Drop for Preview {
     }
 }
 
-fn preview_side(width: f32, height: f32) -> f32 {
-    ((width - 8.0) / 2.0).min(height - 34.0).clamp(64.0, 256.0)
-}
-
-fn advance_yaw(yaw: f32, previous: Option<f64>, now: f64, still: bool) -> f32 {
-    if still { yaw } else { (yaw + previous.map_or(0.0, |before| (now - before).clamp(0.0, 0.1) as f32 * 0.24)).rem_euclid(std::f32::consts::TAU) }
-}
-
-fn frame_due(has_image: bool, redraw: bool, still: bool, since: f64) -> bool {
-    !has_image || redraw || (!still && since >= 1.0 / 15.0)
-}
-
 fn source_key(reference: &Reference) -> String {
     let mods: Vec<_> = reference.available.iter().filter(|m| reference.enabled.contains(&m.manifest.id))
         .map(|m| (&m.path, &m.manifest.id, &m.manifest.version, &m.manifest.rename)).collect();
     format!("{:?}|{:?}|{mods:?}", reference.game_dir, reference.enabled)
 }
 
+/// The units shown where none is asked for: the side, its unit.
+const EXAMPLES: [(&str, &str); 2] = [("ARM", "ARMSTUMP"), ("CORE", "CORRAID")];
+
 struct Source {
-    vfs: ta_vfs::Vfs,
+    /// What it was read from.
+    reference: Reference,
+    /// The models and scripts of the usual examples and of the units shown so far, by path ([`Files`]).
+    files: RefCell<HashMap<String, Option<Arc<Vec<u8>>>>>,
     palette: ta_formats::image::Palette,
     units: Vec<ta_data::UnitDef>,
     gafs: Vec<ta_formats::gaf::Gaf>,
@@ -482,18 +591,40 @@ impl Source {
     }
 }
 
-fn load_source(reference: &Reference, shared: &Shared) -> anyhow::Result<Source> {
+/// The game mounted with the mods that are on, to read from and let go of at once: Windows neither
+/// moves nor removes a folder with an open file in it, and a mount holds every archive of the mods
+/// (held for the page's whole visit, no mod could be updated in the meantime). Once no mod's folder
+/// is being moved.
+fn mount(reference: &Reference, shared: &Shared) -> anyhow::Result<ta_vfs::Vfs> {
     use anyhow::{Context, anyhow, ensure};
     let game_dir = reference.game_dir.as_deref().context(t("Choose your Total Annihilation installation on PLAY to preview units."))?;
+    while ta_vfs::package::replacing() {
+        ensure!(!shared.stop.load(Ordering::Relaxed), "preview closed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let mounted = ta_vfs::mods::mount_enabled(Some(game_dir), ta_vfs::builtin_dir().as_deref(), &reference.enabled, &reference.available);
     mounted.install.map_err(|error| anyhow!(tf("The game's files could not be read: {error}", &[("error", &error)])))?;
     mounted.mods.map_err(|error| anyhow!(tf("The mods that are on could not be read: {error}", &[("error", &error)])))?;
-    let vfs = mounted.vfs;
+    Ok(mounted.vfs)
+}
+
+fn load_source(reference: &Reference, shared: &Shared) -> anyhow::Result<Source> {
+    loop {
+        if let Some(source) = read_source(reference, shared)? { return Ok(source); }
+    }
+}
+
+/// [`load_source`], in one go: `None` where a mod's folder was to be moved meanwhile, for which it
+/// lets go of the mods.
+fn read_source(reference: &Reference, shared: &Shared) -> anyhow::Result<Option<Source>> {
+    use anyhow::{Context, anyhow, ensure};
+    let vfs = mount(reference, shared)?;
     let palette = vfs.read("palettes/palette.pal").map_err(anyhow::Error::from).and_then(|bytes| Ok(ta_formats::image::Palette::parse(&bytes)?))
         .map_err(|error| anyhow!(tf("The game's palette could not be read: {error}", &[("error", &error)])))?;
     let mut units = Vec::new();
     for path in vfs.list("units", Some("fbi"), false) {
         ensure!(!shared.stop.load(Ordering::Relaxed), "preview closed");
+        if ta_vfs::package::replacing() { return Ok(None); }
         if let Some(data) = vfs.read_opt(&path) {
             let doc = ta_formats::tdf::parse_bytes(&data);
             if let Some(unit) = doc.section("UNITINFO").and_then(ta_data::UnitDef::from_tdf) { units.push(unit); }
@@ -503,6 +634,7 @@ fn load_source(reference: &Reference, shared: &Shared) -> anyhow::Result<Source>
     let mut budget = 256usize << 20;
     for path in vfs.list("textures", Some("gaf"), false) {
         ensure!(!shared.stop.load(Ordering::Relaxed), "preview closed");
+        if ta_vfs::package::replacing() { return Ok(None); }
         if let Some(data) = vfs.read_opt(&path) && let Ok(gaf) = ta_formats::gaf::Gaf::parse(&data) {
             let size: usize = gaf.entries.iter().flat_map(|e| &e.frames).map(|f| f.image.pixels.len() * 2).sum();
             budget = budget.checked_sub(size).context(t("The game's textures are too large to preview."))?;
@@ -519,31 +651,53 @@ fn load_source(reference: &Reference, shared: &Shared) -> anyhow::Result<Source>
         .filter(|u| (u.side.eq_ignore_ascii_case("ARM") || u.side.eq_ignore_ascii_case("CORE")) && vfs.exists(&format!("objects3d/{}.3do", u.object)))
         .map(|u| UnitChoice { name: u.name.clone(), display: u.display_name.clone(), arm: u.side.eq_ignore_ascii_case("ARM") }).collect();
     choices.sort_by_key(|choice| (choice.display.to_lowercase(), choice.name.clone()));
-    Ok(Source { vfs, palette, units, gafs, textures, choices: Arc::new(choices) })
+    // (The examples' own files while the game is mounted: the first picture is of them.)
+    let files = units.iter().filter(|u| EXAMPLES.iter().any(|(_, name)| u.name.eq_ignore_ascii_case(name)))
+        .flat_map(|u| std::iter::once(format!("objects3d/{}.3do", u.object)).chain(u.script_paths()))
+        .map(|path| { let bytes = vfs.read_opt(&path).map(Arc::new); (path, bytes) }).collect();
+    Ok(Some(Source { reference: reference.clone(), files: RefCell::new(files), palette, units, gafs, textures, choices: Arc::new(choices) }))
+}
+
+/// The files of the units being made ready: those a [`Source`] has read, and those it has not, for
+/// which the game is mounted until this goes.
+struct Files<'a> { source: &'a Source, shared: &'a Shared, game: Option<ta_vfs::Vfs> }
+
+impl Files<'_> {
+    fn read(&mut self, path: &str) -> anyhow::Result<Option<Arc<Vec<u8>>>> {
+        if let Some(read) = self.source.files.borrow().get(path) { return Ok(read.clone()); }
+        if self.game.is_none() { self.game = Some(mount(&self.source.reference, self.shared)?); }
+        let bytes = self.game.as_ref().and_then(|game| game.read_opt(path)).map(Arc::new);
+        self.source.files.borrow_mut().insert(path.to_string(), bytes.clone());
+        Ok(bytes)
+    }
 }
 
 /// The units a preview shows, one a side: those `wanted` (by name, when there are), else a
 /// pack's own unit overrides first, then the usual examples. With their names and slots.
-fn subjects(source: &Source, pack: &ta_skins::Pack, wanted: &[String; 2]) -> anyhow::Result<(Vec<ta_render::preview::PreviewModel>, Vec<String>, SlotImages)> {
+fn subjects(source: &Source, pack: &ta_skins::Pack, wanted: &[String; 2], shared: &Shared) -> anyhow::Result<(Vec<ta_render::preview::PreviewModel>, Vec<String>, SlotImages)> {
     use anyhow::ensure;
+    let mut files = Files { source, shared, game: None };
     let mut models = Vec::new();
     let mut names = Vec::new();
     let mut slots = Vec::new();
-    for ((side, preferred), wanted) in [("ARM", "ARMSTUMP"), ("CORE", "CORRAID")].into_iter().zip(wanted) {
+    for ((side, preferred), wanted) in EXAMPLES.into_iter().zip(wanted) {
         let mut candidates: Vec<_> = source.units.iter().filter(|u| u.side.eq_ignore_ascii_case(side)).collect();
         // A pack's unit overrides take precedence over the usual examples, so custom paint
         // is visible even when its author paints only one particular bot or vehicle.
         candidates.sort_by_key(|u| (!u.name.eq_ignore_ascii_case(wanted), !pack.manifest.units.contains_key(&u.name.to_ascii_lowercase()), !u.name.eq_ignore_ascii_case(preferred), &u.name));
         for unit in candidates {
             let path = format!("objects3d/{}.3do", unit.object);
-            let Some(bytes) = source.vfs.read_opt(&path) else { continue };
+            let Some(bytes) = files.read(&path)? else { continue };
             let Ok(model) = ta_formats::model3do::Model3do::parse(&bytes) else { continue };
             if model.pieces.iter().all(|p| p.primitives.is_empty()) { continue; }
             names.push(format!("{} · {}", t(side), unit.display_name));
             let textures = ta_render::model::paintable_textures(&model, |name| source.frames(name));
             slots.push((unit.name.clone(), unit.display_name.clone(), textures.into_iter().map(|name| { let picture = source.picture(&name); (name, picture) }).collect()));
             // (Its own script, else its model's, as the game runs it.)
-            let script = unit.script_paths().iter().find_map(|p| source.vfs.read_opt(p)).and_then(|bytes| ta_formats::cob::CobScript::parse(&bytes).ok());
+            let mut script = None;
+            for path in unit.script_paths() {
+                if let Some(bytes) = files.read(&path)? { script = ta_formats::cob::CobScript::parse(&bytes).ok(); break; }
+            }
             let pieces = pose::standing(&model, script, unit.activate_when_built);
             models.push(ta_render::preview::PreviewModel { unit: unit.name.clone(), object: unit.object.clone(), model, pieces: Some(pieces), ground: unit.stands_on_land() });
             break;
@@ -558,8 +712,9 @@ fn subjects(source: &Source, pack: &ta_skins::Pack, wanted: &[String; 2]) -> any
 enum Loaded {
     Saved(Key),
     Editing(Key),
-    /// Reborn's models made for liveries (`set_skin_for_editing`), for liveries' thumbnails.
-    Liveries(String),
+    /// Reborn's models of these units made for liveries (`set_skin_for_editing`): every skin with no images of
+    /// its own goes on them, one after the other, at the cost of a few numbers.
+    Liveries([String; 2]),
     /// A skin with images of its own, for its thumbnail: known by its content
     /// (`thumb_key`), so that one replaced under the same id is uploaded again.
     Thumb(String),
@@ -576,6 +731,8 @@ struct State {
     /// How a device is opened (tests: one that fails).
     open: Option<fn() -> anyhow::Result<ta_render::preview::UnitStudio>>,
     loaded: Option<Loaded>,
+    /// Whose paint is on them ([`Self::dress`]).
+    worn: Option<Key>,
     names: Vec<String>,
     slots: Arc<SlotImages>,
 }
@@ -584,7 +741,7 @@ impl State {
     fn source(&mut self, key: &str, reference: &Reference, shared: &Shared) -> anyhow::Result<()> {
         if self.source.as_ref().is_none_or(|(loaded, _)| loaded != key) {
             self.source = Some((key.to_string(), load_source(reference, shared)?));
-            self.loaded = None;
+            (self.loaded, self.worn) = (None, None);
         }
         Ok(())
     }
@@ -618,7 +775,7 @@ impl State {
         if let Err(error) = &result {
             if error.downcast_ref::<DriverFailed>().is_some() { self.broken = Some(error.to_string()); }
             self.studio = None;
-            self.loaded = None;
+            (self.loaded, self.worn) = (None, None);
         }
         result
     }
@@ -627,28 +784,65 @@ impl State {
         self.source(&request.key.data(), &request.reference, shared)?;
         anyhow::ensure!(!shared.stop.load(Ordering::Relaxed), "preview closed");
         self.studio()?;
+        let fresh = self.dress(request, shared)?;
+        anyhow::ensure!(!shared.stop.load(Ordering::Relaxed), "preview closed");
         let (Some((_, source)), Some(studio)) = (&self.source, &mut self.studio) else { unreachable!("made above") };
+        let started = Instant::now();
+        let picture = on_device(|| studio.shop(&request.shot, (request.size[0] as u32, request.size[1] as u32), request.fine))?;
+        let took = (!fresh).then(|| started.elapsed());
+        let image = ColorImage::from_rgba_premultiplied(picture.size, &picture.rgba);
+        Ok(Pictures { image, shot: request.shot, names: self.names.clone(), slots: self.slots.clone(), units: source.choices.clone(), tall: picture.tall, took })
+    }
+
+    /// Puts the units `request` asks for on the turntables, in its skin. Whether there was anything to do for it.
+    fn dress(&mut self, request: &Request, shared: &Shared) -> anyhow::Result<bool> {
+        let key = &request.key;
+        let worn = self.worn.as_ref() == Some(key);
+        self.worn = None;
         match &request.paint {
-            Painting::Saved => if self.loaded.as_ref() != Some(&Loaded::Saved(request.key.clone())) {
-                let pack = load_skin(&request.key.skin, &request.key.root)?;
-                let (models, names, slots) = subjects(source, &pack, &request.key.units)?;
-                on_device(|| studio.set_skin(&source.gafs, &source.palette, &pack, &models))?;
-                (self.names, self.slots, self.loaded) = (names, Arc::new(slots), Some(Loaded::Saved(request.key.clone())));
+            Painting::Saved => if !worn {
+                let pack = load_skin(&key.skin, &key.root)?;
+                if pack.images.is_empty() {
+                    self.liveries(&key.units, &key.root, shared)?;
+                    let studio = self.studio.as_mut().expect("opened before");
+                    on_device(|| studio.set_livery(pack.manifest.livery.as_ref()))?;
+                } else {
+                    let (Some((_, source)), Some(studio)) = (&self.source, &mut self.studio) else { unreachable!("made before") };
+                    let (models, names, slots) = subjects(source, &pack, &key.units, shared)?;
+                    on_device(|| studio.set_skin(&source.gafs, &source.palette, &pack, &models))?;
+                    (self.names, self.slots, self.loaded) = (names, Arc::new(slots), Some(Loaded::Saved(key.clone())));
+                }
             },
             Painting::Editing { pack, livery } => {
-                if self.loaded.as_ref() != Some(&Loaded::Editing(request.key.clone())) {
+                if pack.images.is_empty() {
+                    self.liveries(&key.units, &key.root, shared)?;
+                } else if self.loaded.as_ref() != Some(&Loaded::Editing(key.clone())) {
                     // (The editor's images copied here, off the interface's thread.)
                     let pack = pack.to_pack();
-                    let (models, names, slots) = subjects(source, &pack, &request.key.units)?;
+                    let (Some((_, source)), Some(studio)) = (&self.source, &mut self.studio) else { unreachable!("made before") };
+                    let (models, names, slots) = subjects(source, &pack, &key.units, shared)?;
                     on_device(|| studio.set_skin_for_editing(&source.gafs, &source.palette, &pack, &models))?;
-                    (self.names, self.slots, self.loaded) = (names, Arc::new(slots), Some(Loaded::Editing(request.key.clone())));
+                    (self.names, self.slots, self.loaded) = (names, Arc::new(slots), Some(Loaded::Editing(key.clone())));
                 }
+                let studio = self.studio.as_mut().expect("opened before");
                 on_device(|| studio.set_livery(livery.as_ref()))?;
             }
         }
-        anyhow::ensure!(!shared.stop.load(Ordering::Relaxed), "preview closed");
-        let images = on_device(|| studio.render(request.yaw, 320))?;
-        Ok(Pictures { images, names: self.names.clone(), slots: self.slots.clone(), units: source.choices.clone() })
+        self.worn = Some(key.clone());
+        Ok(!worn)
+    }
+
+    /// `units` (as a preview asks for them) made for liveries, unless they are what the studio holds.
+    fn liveries(&mut self, units: &[String; 2], root: &Path, shared: &Shared) -> anyhow::Result<()> {
+        // (The usual examples by their names: asked for either way they are the same models.)
+        let units: [String; 2] = std::array::from_fn(|side| if units[side].is_empty() { EXAMPLES[side].1.to_string() } else { units[side].to_uppercase() });
+        if self.loaded.as_ref() == Some(&Loaded::Liveries(units.clone())) { return Ok(()); }
+        let reborn = load_skin("reborn", root)?;
+        let (Some((_, source)), Some(studio)) = (&self.source, &mut self.studio) else { unreachable!("made before") };
+        let (models, names, slots) = subjects(source, &reborn, &units, shared)?;
+        on_device(|| studio.set_skin_for_editing(&source.gafs, &source.palette, &reborn, &models))?;
+        (self.names, self.slots, self.loaded) = (names, Arc::new(slots), Some(Loaded::Liveries(units)));
+        Ok(())
     }
 
     /// A skin's thumbnail: from the disk cache, or made (and kept there).
@@ -670,18 +864,14 @@ impl State {
         // (The same game data as the previews': moving between them reads it once.)
         self.source(&data_key(&source_key, thumb.revision), &thumb.reference, shared)?;
         self.studio()?;
-        let (Some((_, source)), Some(studio)) = (&self.source, &mut self.studio) else { unreachable!("made above") };
+        self.worn = None;
         let examples = [String::new(), String::new()];
+        if pack.images.is_empty() { self.liveries(&examples, &thumb.root, shared)?; }
+        let (Some((_, source)), Some(studio)) = (&self.source, &mut self.studio) else { unreachable!("made above") };
         if pack.images.is_empty() {
-            if self.loaded.as_ref() != Some(&Loaded::Liveries(source_key.clone())) {
-                let reborn = load_skin("reborn", &thumb.root)?;
-                let (models, _, _) = subjects(source, &reborn, &examples)?;
-                on_device(|| studio.set_skin_for_editing(&source.gafs, &source.palette, &reborn, &models))?;
-                self.loaded = Some(Loaded::Liveries(source_key));
-            }
             on_device(|| studio.set_livery(pack.manifest.livery.as_ref()))?;
         } else if self.loaded.as_ref() != Some(&Loaded::Thumb(content.clone())) {
-            let (models, _, _) = subjects(source, &pack, &examples)?;
+            let (models, _, _) = subjects(source, &pack, &examples, shared)?;
             on_device(|| studio.set_skin(&source.gafs, &source.palette, &pack, &models))?;
             self.loaded = Some(Loaded::Thumb(content));
         }
@@ -856,14 +1046,18 @@ fn compose(images: &[&ta_render::preview::PreviewImage]) -> ColorImage {
     ColorImage::new(THUMB_SIZE, pixels)
 }
 
+/// Whether the worker lets go of what it holds, with nothing to draw for `idle`.
+fn lets_go(idle: Duration, shown: bool) -> bool { idle >= if shown { KEPT_SHOWN } else { KEPT } }
+
 fn worker(shared: Arc<Shared>) {
     let mut state = State::default();
     loop {
+        let since = Instant::now();
         let mut pending = shared.request.lock().unwrap_or_else(|e| e.into_inner());
         while pending.is_none() && shared.thumbs.lock().unwrap_or_else(|e| e.into_inner()).is_empty() && !shared.stop.load(Ordering::Relaxed) {
-            let (guard, timeout) = shared.ready.wait_timeout(pending, Duration::from_secs(20)).unwrap_or_else(|e| e.into_inner());
+            let (guard, timeout) = shared.ready.wait_timeout(pending, KEPT).unwrap_or_else(|e| e.into_inner());
             pending = guard;
-            if timeout.timed_out() && pending.is_none() {
+            if timeout.timed_out() && pending.is_none() && lets_go(since.elapsed(), shared.shown.load(Ordering::Relaxed)) {
                 // Resource teardown can wait for the driver. Never hold the UI mailbox
                 // while releasing GPU objects or dropping the parsed installation.
                 drop(pending);
@@ -879,7 +1073,7 @@ fn worker(shared: Arc<Shared>) {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.paint(&request, &shared)));
             let result = state.settle(outcome);
             *shared.reply.lock().unwrap_or_else(|e| e.into_inner()) = Some(Reply { key: request.key, pictures: result.map_err(|e| e.to_string()) });
-            request.ctx.request_repaint();
+            if let Some(ctx) = &request.wake { ctx.request_repaint(); }
             continue;
         }
         // No preview waiting: every thumbnail asked for, in one go (the liveries' on one set of
@@ -914,6 +1108,213 @@ mod tests {
         Paint::Saved { id: id.into(), name: format!("{id} skin"), version: 0 }
     }
 
+    const PAGE: egui::Vec2 = vec2(500.0, 400.0);
+    /// Where the turntables stand on it.
+    const PLACE: Rect = Rect { min: egui::Pos2::ZERO, max: egui::pos2(500.0, 400.0) };
+
+    /// A preview on a page of its own, whose worker is the test: it sees what is asked for and answers by hand.
+    struct Stage { ctx: egui::Context, preview: Preview, shared: Arc<Shared>, reference: Reference, time: f64, spoken: Vec<(String, Rect)>, tall: f32 }
+
+    impl Stage {
+        fn new() -> Stage {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            ctx.enable_accesskit();
+            let shared = Arc::new(Shared::default());
+            let mut preview = Preview::default();
+            preview.shared = Some(shared.clone());
+            let reference = Reference { game_dir: Some("game".into()), enabled: Vec::new(), available: Vec::new() };
+            Stage { ctx, preview, shared, reference, time: 0.0, spoken: Vec::new(), tall: 0.0 }
+        }
+
+        /// A frame `dt` seconds on, and what it asked of the worker.
+        fn frame(&mut self, dt: f64, paint: Paint, events: Vec<egui::Event>) -> Option<Request> {
+            self.time += dt;
+            self.preview.begin_frame();
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, PAGE)), time: Some(self.time), events, focused: true, ..Default::default() };
+            let (preview, reference) = (&mut self.preview, self.reference.clone());
+            let mut paint = Some(paint);
+            let mut output = self.ctx.run_ui(input, |ui| if let Some(paint) = paint.take() { preview.show(ui, PLACE, reference.clone(), PathBuf::new(), paint, 0, &Default::default(), false); });
+            output.textures_delta.clear();
+            self.spoken = output.platform_output.accesskit_update.map(|update| update.nodes.iter().filter_map(|(_, node)| {
+                let at = node.bounds().map(|b| Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))?;
+                Some((node.label()?.to_string(), at))
+            }).collect()).unwrap_or_default();
+            self.shared.request.lock().unwrap().take()
+        }
+
+        /// The worker's answer to `request`: a picture of two units.
+        fn answer(&self, request: &Request) {
+            let pictures = Pictures { image: ColorImage::filled([8, 8], egui::Color32::WHITE), shot: request.shot, names: vec!["ARM · Stumpy".into(), "CORE · Raider".into()],
+                slots: Default::default(), units: Default::default(), tall: self.tall, took: Some(Duration::from_millis(4)) };
+            *self.shared.reply.lock().unwrap() = Some(Reply { key: request.key.clone(), pictures: Ok(pictures) });
+        }
+
+        /// A frame with these events, the picture it asked for answered. Whether there was one.
+        fn act(&mut self, id: &str, events: Vec<egui::Event>) -> bool {
+            self.frame(1.0 / 60.0, saved(id), events).inspect(|request| self.answer(request)).is_some()
+        }
+
+        /// So many frames of a sixtieth of a second, each picture asked for answered. How many there were.
+        fn play(&mut self, frames: usize, id: &str) -> usize { (0..frames).filter(|_| self.act(id, Vec::new())).count() }
+
+        /// Frames until the last picture asked for is on the page.
+        fn rest(&mut self, id: &str) { while self.act(id, Vec::new()) {} }
+
+        fn at(&self, name: &str) -> Rect { self.spoken.iter().find(|(label, _)| label == name).unwrap_or_else(|| panic!("{name} is not among {:?}", self.spoken)).1 }
+    }
+
+    fn pressed(key: egui::Key) -> Vec<egui::Event> {
+        [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }).to_vec()
+    }
+
+    fn clicked(at: egui::Pos2) -> Vec<egui::Event> {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+    }
+
+    /// Another skin's picture is asked for just as the last one shows the units, which stand still till it is
+    /// there; until then the last stays, whatever is chosen meanwhile, and then they turn on.
+    #[test]
+    fn the_last_picture_stays_until_the_next_is_there() {
+        let mut stage = Stage::new();
+        let first = stage.frame(0.0, saved("reborn"), Vec::new()).expect("a first picture is asked for");
+        assert!(first.wake.is_some(), "the page waits for it");
+        assert!(stage.frame(0.1, saved("reborn"), Vec::new()).is_none() && !stage.preview.ready(), "once");
+        stage.answer(&first);
+        stage.play(120, "reborn");
+        stage.rest("reborn");
+        assert!(stage.preview.ready() && stage.preview.layers.len() == 1);
+        let stands = stage.preview.drawn.unwrap();
+        assert_ne!(stands, first.shot, "it has turned");
+        let desert = stage.frame(1.0 / 60.0, saved("builtin:desert"), Vec::new()).expect("another skin, another picture");
+        assert_eq!(desert.shot, stands, "of the units as they stand");
+        assert!(desert.wake.is_some());
+        assert_eq!((stage.preview.layers.len(), stage.preview.layers[0].key.skin.as_str()), (1, "reborn"));
+        assert!(!stage.preview.ready());
+        for _ in 0..30 { assert!(stage.frame(1.0 / 60.0, saved("builtin:desert"), Vec::new()).is_none(), "nothing moves while it is awaited"); }
+        // (Chosen in passing: only the one stayed at is shown.)
+        let navy = stage.frame(1.0 / 60.0, saved("builtin:navy"), Vec::new()).expect("the one chosen since");
+        stage.answer(&desert);
+        assert!(stage.frame(1.0 / 60.0, saved("builtin:navy"), Vec::new()).is_none());
+        assert_eq!(stage.preview.layers.len(), 1, "a picture come too late is none");
+        stage.answer(&navy);
+        stage.frame(1.0 / 60.0, saved("builtin:navy"), Vec::new());
+        assert_eq!(stage.preview.layers.iter().map(|layer| layer.key.skin.as_str()).collect::<Vec<_>>(), ["reborn", "builtin:navy"], "over the last");
+        assert!(stage.preview.ready());
+        assert_eq!(stage.play(20, "builtin:navy"), 0, "still while the paint goes over them");
+        assert!(stage.play(60, "builtin:navy") > 10, "then they turn on");
+        assert_eq!(stage.preview.layers.len(), 1);
+    }
+
+    /// Units taller than the last are seen whole: the camera goes there from where it stands as their first picture
+    /// comes, the player's own angle kept; the first picture of all is made so at once.
+    #[test]
+    fn the_camera_draws_back_for_tall_units() {
+        let mut stage = Stage::new();
+        stage.tall = 1.0;
+        stage.act("reborn", Vec::new());
+        stage.act("reborn", Vec::new());
+        stage.act("reborn", Vec::new());
+        assert_eq!(stage.preview.drawn.map(|shot| shot.tall), Some(1.0), "the second is as it should be, before the first is out of the dark");
+        let from_below = stage.preview.drawn.unwrap().pitch;
+        assert!(from_below < Shot::default().pitch);
+        stage.play(60, "reborn");
+        // (Other units, on the same discs.)
+        stage.tall = 0.0;
+        stage.preview.key = None;
+        stage.act("tanks", Vec::new());
+        let mut heights = Vec::new();
+        for _ in 0..60 {
+            stage.act("tanks", Vec::new());
+            heights.push(stage.preview.drawn.unwrap().tall);
+        }
+        assert!(heights.windows(2).all(|two| two[1] <= two[0]) && heights.iter().filter(|tall| **tall > 0.0 && **tall < 1.0).count() > 6, "{heights:?}");
+        let there = stage.preview.drawn.unwrap();
+        assert!(there.tall == 0.0 && (there.pitch - Shot::default().pitch).abs() < 1e-4, "back at its own height: {there:?}");
+        assert!(!stage.preview.stance.moves());
+    }
+
+    /// Left to itself it asks for no more pictures than it may show, and none that nothing wakes the page for
+    /// twice; stopped by its mark it asks for none, and turns on by it.
+    #[test]
+    fn it_turns_by_itself_until_it_is_stopped() {
+        let mut stage = Stage::new();
+        stage.play(60, "reborn");
+        let (before, asked) = (stage.preview.drawn.unwrap(), stage.play(120, "reborn"));
+        assert!((50..=62).contains(&asked), "thirty a second: {asked} in two seconds");
+        let turned = stage.preview.drawn.unwrap().turned[0] - before.turned[0];
+        assert!((0.3..0.5).contains(&turned), "{turned}");
+        let request = (0..10).find_map(|_| stage.frame(1.0 / 60.0, saved("reborn"), Vec::new())).unwrap();
+        assert!(request.wake.is_none(), "the page's next frame shows it");
+        stage.answer(&request);
+        stage.frame(1.0 / 60.0, saved("reborn"), Vec::new());
+        let mark = stage.at("Pause preview").center();
+        stage.act("reborn", clicked(mark));
+        stage.play(3, "reborn");
+        assert_eq!(stage.play(120, "reborn"), 0, "stopped");
+        let mark = stage.at("Rotate preview").center();
+        stage.act("reborn", clicked(mark));
+        assert!(stage.play(120, "reborn") > 40);
+    }
+
+    /// The one behind comes forward when it is clicked, and with Enter; the arrow keys turn the one in front, and
+    /// the picture keeps the keys.
+    #[test]
+    fn the_other_comes_forward_by_click_and_by_key() {
+        let mut stage = Stage::new();
+        stage.play(30, "reborn");
+        let picture = stage.at("Live unit preview: reborn skin");
+        let hall = Hall::new(picture.width() / picture.height());
+        let [left, top, right, bottom] = hall.stand_at(&stage.preview.drawn.unwrap(), 1);
+        let other = picture.min + vec2(left + right, top + bottom) * 0.5 * picture.size();
+        stage.act("reborn", vec![egui::Event::PointerMoved(other)]);
+        stage.play(30, "reborn");
+        assert!(stage.preview.drawn.unwrap().behind > 0.9, "pointed at, it is lit");
+        stage.act("reborn", clicked(other));
+        stage.play(80, "reborn");
+        assert_eq!((stage.preview.stance.front(), stage.preview.drawn.unwrap().round), (1, 1.0));
+        // By the keys.
+        for _ in 0..3 { if stage.ctx.memory(|memory| memory.focused()).is_none() { stage.act("reborn", pressed(egui::Key::Tab)); } }
+        let focused = stage.ctx.memory(|memory| memory.focused()).expect("the keys reach it");
+        let before = stage.preview.stance.shot().turned[1];
+        stage.act("reborn", pressed(egui::Key::ArrowRight));
+        let turned = stage.preview.stance.shot().turned[1] - before;
+        assert!((turned - turntable::KEY_TURNS).abs() < 0.02, "{turned}");
+        assert_eq!(stage.ctx.memory(|memory| memory.focused()), Some(focused));
+        stage.play(5, "reborn");
+        stage.act("reborn", pressed(egui::Key::Enter));
+        stage.play(80, "reborn");
+        assert_eq!(stage.preview.stance.front(), 0);
+        // (Asked for by the page: the editor's choice of a unit.)
+        stage.preview.bring(0);
+        assert!(!stage.preview.stance.moves(), "it is in front");
+        stage.preview.bring(1);
+        stage.play(80, "reborn");
+        assert_eq!(stage.preview.stance.front(), 1);
+    }
+
+    /// With reduced motion there is one picture, and another only for what the player does.
+    #[test]
+    fn with_reduced_motion_only_the_player_moves_it() {
+        let mut stage = Stage::new();
+        motion::set_reduced(&stage.ctx, true);
+        assert_eq!(stage.play(120, "reborn"), 1);
+        assert!(!stage.spoken.iter().any(|(label, _)| label == "Pause preview"), "nothing turns that could be stopped");
+        let from = PLACE.center();
+        let button = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        stage.act("reborn", vec![egui::Event::PointerMoved(from), button(from, true)]);
+        for k in 1..=5 { stage.act("reborn", vec![egui::Event::PointerMoved(from + vec2(20.0 * k as f32, 0.0))]); }
+        stage.act("reborn", vec![button(from + vec2(100.0, 0.0), false)]);
+        stage.play(3, "reborn");
+        assert!(stage.preview.drawn.unwrap().turned[0] > 1.2, "turned with the hand: {:?}", stage.preview.drawn);
+        assert_eq!(stage.play(60, "reborn"), 0, "and left there");
+        let other = stage.frame(1.0 / 60.0, saved("builtin:navy"), Vec::new()).unwrap();
+        stage.answer(&other);
+        stage.frame(1.0 / 60.0, saved("builtin:navy"), Vec::new());
+        assert_eq!(stage.preview.layers.len(), 1, "another skin at once");
+    }
+
     /// The worker makes each thumbnail with the queue unlocked: the interface asking for more
     /// as cards come into view never waits for one being made.
     #[test]
@@ -936,104 +1337,58 @@ mod tests {
 
     #[test]
     fn a_hidden_pending_preview_does_not_block_readiness_after_the_library_reflows() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let mut preview = Preview::default();
-        preview.shared = Some(Arc::new(Shared::default()));
-        let reference = Reference { game_dir: Some("game".into()), enabled: Vec::new(), available: Vec::new() };
-        preview.begin_frame();
-        ctx.run_ui(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0))), ..Default::default()
-        }, |ui| preview.show(ui, reference.clone(), PathBuf::new(), saved("reborn"), 0, &Default::default(), 200.0)).drop_without_applying_deltas();
-        assert!(!preview.ready(), "the visible preview still needs its first rendered frame");
+        let mut stage = Stage::new();
+        stage.frame(0.0, saved("reborn"), Vec::new());
+        assert!(!stage.preview.ready(), "the visible preview still needs its first rendered frame");
         // A narrow library renders cards only, so show is not called next frame.
-        preview.begin_frame();
-        assert!(preview.ready(), "a preview absent from this layout must not stall a capture or film");
+        stage.preview.begin_frame();
+        assert!(stage.preview.ready(), "a preview absent from this layout must not stall a capture or film");
     }
+
+    /// A picture that fails says so over the last one; tried again, it is asked for anew though nothing else has
+    /// changed (stopped, with a picture there).
     #[test]
     fn retry_queues_a_fresh_frame_even_with_a_paused_cached_image() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let reference = Reference { game_dir: Some("game".into()), enabled: Vec::new(), available: Vec::new() };
-        let key = Key { source: source_key(&reference), root: PathBuf::new(), skin: "reborn".into(), revision: 0, textures: 0, version: 0, units: Default::default() };
-        let shared = Arc::new(Shared::default());
-        let texture = ctx.load_texture("cached preview", ColorImage::filled([1, 1], egui::Color32::WHITE), TextureOptions::LINEAR);
-        let mut preview = Preview::default();
-        preview.shared = Some(shared.clone());
-        preview.key = Some(key);
-        preview.textures = vec![texture];
-        preview.paused = true;
-        preview.error = Some("temporary readback failure".into());
-        preview.retry();
-        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0))), ..Default::default() };
-        ctx.run_ui(input, |ui| preview.show(ui, reference.clone(), PathBuf::new(), saved("reborn"), 0, &Default::default(), 200.0)).drop_without_applying_deltas();
-        assert!(shared.request.lock().unwrap().is_some(), "retry must reach the renderer even when the old image is still displayed");
-        assert!(preview.waiting);
+        let mut stage = Stage::new();
+        stage.play(10, "reborn");
+        stage.preview.stance.stopped = true;
+        stage.play(10, "reborn");
+        let failing = stage.frame(0.1, saved("builtin:navy"), Vec::new()).unwrap();
+        *stage.shared.reply.lock().unwrap() = Some(Reply { key: failing.key, pictures: Err("temporary readback failure".into()) });
+        assert!(stage.frame(0.1, saved("builtin:navy"), Vec::new()).is_none());
+        assert!(stage.preview.ready() && stage.preview.layers.len() == 1, "the last picture is there under it");
+        stage.frame(0.1, saved("builtin:navy"), Vec::new());
+        let retry = stage.at("Retry preview").center();
+        assert!(stage.frame(0.1, saved("builtin:navy"), clicked(retry)).or_else(|| stage.frame(0.1, saved("builtin:navy"), Vec::new())).is_some(), "retry must reach the renderer even when the old image is still displayed");
+        assert!(stage.preview.waiting && stage.shared.retry.load(Ordering::Relaxed));
     }
 
     #[test]
     fn a_new_livery_is_a_new_picture_but_the_editors_models_stay() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let reference = Reference { game_dir: Some("game".into()), enabled: Vec::new(), available: Vec::new() };
-        let shared = Arc::new(Shared::default());
-        let mut preview = Preview::default();
-        preview.shared = Some(shared.clone());
-        preview.paused = true;
+        let mut stage = Stage::new();
+        stage.preview.stance.stopped = true;
         let desert = ta_skins::load("builtin:desert", std::path::Path::new("unused")).unwrap();
         let pack = Arc::new(SharedPack { manifest: desert.manifest.clone(), images: Default::default() });
-        let show = |preview: &mut Preview, livery: Option<ta_skins::Livery>, revision: u64, serial: u64| {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0))), ..Default::default() };
-            ctx.run_ui(input, |ui| {
-                let paint = Paint::Editing { pack: pack.clone(), serial, revision, livery: livery.clone(), name: "Desert copy".into() };
-                preview.show(ui, reference.clone(), PathBuf::new(), paint, 0, &Default::default(), 200.0);
-            }).drop_without_applying_deltas();
-            shared.request.lock().unwrap().take().map(|request| request.key)
+        let show = |stage: &mut Stage, livery: Option<ta_skins::Livery>, revision: u64, serial: u64| {
+            let request = stage.frame(0.1, Paint::Editing { pack: pack.clone(), serial, revision, livery, name: "Desert copy".into() }, Vec::new());
+            if let Some(request) = &request { stage.answer(request); }
+            request.map(|request| request.key)
         };
-        let first = show(&mut preview, desert.manifest.livery.clone(), 0, 1).expect("the first picture");
-        preview.waiting = false;
-        preview.textures = vec![ctx.load_texture("cached", ColorImage::filled([1, 1], egui::Color32::WHITE), TextureOptions::LINEAR)];
-        assert!(show(&mut preview, desert.manifest.livery.clone(), 0, 1).is_none(), "paused, nothing new to paint");
+        let first = show(&mut stage, desert.manifest.livery.clone(), 0, 1).expect("the first picture");
+        assert!(show(&mut stage, desert.manifest.livery.clone(), 0, 1).is_none(), "stopped, nothing new to paint");
         let tiger = ta_skins::builtin_livery("builtin:tiger");
-        let second = show(&mut preview, tiger, 0, 1).expect("a new livery is a new picture");
+        let second = show(&mut stage, tiger, 0, 1).expect("a new livery is a new picture");
         assert_eq!(first, second, "with the same models");
-        preview.waiting = false;
-        let third = show(&mut preview, None, 1, 1).expect("new textures");
+        stage.frame(0.1, Paint::Editing { pack: pack.clone(), serial: 1, revision: 0, livery: ta_skins::builtin_livery("builtin:tiger"), name: "Desert copy".into() }, Vec::new());
+        assert_eq!(stage.preview.layers.len(), 1, "in the place of the last: a slider dragged shows at once");
+        let third = show(&mut stage, None, 1, 1).expect("new textures");
         assert_ne!(first, third, "new textures make the models again");
         assert_eq!(first.data(), third.data(), "on the same game data");
-        assert_eq!(preview.textures.len(), 1, "the editor's last picture stays until the new one comes");
+        assert_eq!(stage.preview.layers.len(), 1, "the editor's last picture stays until the new one comes");
         // A different editor can have the same units and texture revision. It
         // must still rebuild models, even with rotation paused and no new livery.
-        preview.waiting = false;
-        let fourth = show(&mut preview, None, 1, 2).expect("another skin opened");
+        let fourth = show(&mut stage, None, 1, 2).expect("another skin opened");
         assert_ne!(third, fourth);
-        assert!(preview.textures.is_empty(), "the previous skin's paint is not shown as the new one");
-    }
-
-    /// A turning preview, shown frame after frame with nothing touched, keeps turning: its angle
-    /// slider, showing whole degrees, rounded the angle every frame and called that a change,
-    /// which paused it on its second frame.
-    #[test]
-    fn a_turning_preview_is_not_paused_by_its_own_slider() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let reference = Reference { game_dir: Some("game".into()), enabled: Vec::new(), available: Vec::new() };
-        let shared = Arc::new(Shared::default());
-        let mut preview = Preview::default();
-        preview.shared = Some(shared.clone());
-        preview.key = Some(Key { source: source_key(&reference), root: PathBuf::new(), skin: "reborn".into(), revision: 0, textures: 0, version: 0, units: Default::default() });
-        preview.textures = vec![ctx.load_texture("cached", ColorImage::filled([1, 1], egui::Color32::WHITE), TextureOptions::LINEAR)];
-        let mut requests = 0;
-        for frame in 0..60 {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0))), time: Some(frame as f64 / 15.0), ..Default::default() };
-            ctx.run_ui(input, |ui| preview.show(ui, reference.clone(), PathBuf::new(), saved("reborn"), 0, &Default::default(), 200.0)).drop_without_applying_deltas();
-            if shared.request.lock().unwrap().take().is_some() { requests += 1; }
-            // (No worker: as if each frame's picture had come back.)
-            preview.waiting = false;
-        }
-        assert!(!preview.paused, "nothing paused it, yet it is paused at {:.2} degrees", preview.yaw.to_degrees());
-        assert!(preview.yaw.to_degrees() > 30.0, "4 s turn it about 55 degrees: {:.2}", preview.yaw.to_degrees());
-        assert!(requests > 10, "a picture for each step it turns: {requests} in 60 frames");
     }
 
     /// A graphics device that will not open is tried once, not again for every thumbnail, until
@@ -1086,17 +1441,17 @@ mod tests {
         let texture = || ctx.load_texture("thumbnail", ColorImage::filled([1, 1], egui::Color32::WHITE), TextureOptions::LINEAR);
         for (key, used) in [("shown#1#0", start + THUMB_UNUSED), ("passed#1#0", start)] {
             preview.thumbs.insert(key.into(), (texture(), used));
-            preview.asked.insert(key.into());
+            preview.thumbs_asked.insert(key.into());
         }
         preview.release_unused(start + THUMB_UNUSED + Duration::from_secs(1));
         assert!(preview.thumbs.contains_key("shown#1#0") && !preview.thumbs.contains_key("passed#1#0"));
-        assert!(!preview.asked.contains("passed#1#0"), "asked for again when wanted");
+        assert!(!preview.thumbs_asked.contains("passed#1#0"), "asked for again when wanted");
         assert!(preview.thumbnails_idle());
         // (A failure is tried again when the library is looked at again.)
-        preview.asked.insert("broken#1#0".into());
+        preview.thumbs_asked.insert("broken#1#0".into());
         preview.failed.insert("broken#1#0".into());
         preview.forget_failures();
-        assert!(preview.failed.is_empty() && !preview.asked.contains("broken#1#0"));
+        assert!(preview.failed.is_empty() && !preview.thumbs_asked.contains("broken#1#0"));
     }
 
     /// The disk cache keeps the pictures used lately, up to its count; pieces of an old write
@@ -1123,26 +1478,129 @@ mod tests {
     /// editor's as it is called), never its id; without the game, nothing offers to try again.
     #[test]
     fn the_preview_is_named_by_the_skin_and_offers_no_retry_without_the_game() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        ctx.enable_accesskit();
-        let mut preview = Preview::default();
-        preview.shared = Some(Arc::new(Shared::default()));
-        let missing = Reference { game_dir: None, enabled: Vec::new(), available: Vec::new() };
-        let frame = |preview: &mut Preview| {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0))), ..Default::default() };
-            let paint = || Paint::Saved { id: "builtin:desert".into(), name: "Wüste".into(), version: 0 };
-            let mut output = ctx.run_ui(input, |ui| preview.show(ui, missing.clone(), PathBuf::new(), paint(), 0, &Default::default(), 200.0));
-            output.textures_delta.clear();
-            output.platform_output.accesskit_update.expect("accesskit is on")
-        };
-        frame(&mut preview);
-        let update = frame(&mut preview);
-        let labels: Vec<String> = update.nodes.iter().filter_map(|(_, node)| node.label().map(str::to_string)).collect();
-        assert!(labels.iter().any(|label| label == "Live unit preview: Wüste"), "{labels:?}");
+        let mut stage = Stage::new();
+        stage.reference.game_dir = None;
+        for _ in 0..2 { assert!(stage.frame(0.1, Paint::Saved { id: "builtin:desert".into(), name: "Wüste".into(), version: 0 }, Vec::new()).is_none()); }
+        let labels: Vec<&str> = stage.spoken.iter().map(|(label, _)| label.as_str()).collect();
+        assert!(labels.contains(&"Live unit preview: Wüste"), "{labels:?}");
         assert!(!labels.iter().any(|label| label.contains("builtin:")), "{labels:?}");
-        assert!(preview.error.is_some(), "it says where to choose the game");
-        assert!(!labels.iter().any(|label| label == "Retry preview"), "{labels:?}");
+        assert!(stage.preview.error.is_some() && stage.preview.ready(), "it says where to choose the game");
+        assert!(!labels.contains(&"Retry preview") && !labels.contains(&"Pause preview"), "{labels:?}");
+    }
+
+    /// A picture that could not be made says so within itself, however much there is to say, and moves nothing of what
+    /// stands under it. (Its link was laid out among that, which then came up over the picture, each control of it
+    /// another than before: the keys lost, and a click that was under way.)
+    #[test]
+    fn a_failure_moves_nothing_under_the_picture() {
+        let mut stage = Stage::new();
+        stage.ctx.enable_accesskit();
+        let mut stood = Vec::new();
+        for error in [None, Some("It failed.".to_string()), Some("The driver has a lot to say of it. ".repeat(60))] {
+            let (mut under, mut place, mut spoken) = (None, Rect::NOTHING, Vec::new());
+            stage.preview.error = error.clone();
+            for _ in 0..2 {
+                stage.time += 0.1;
+                stage.preview.begin_frame();
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, PAGE)), time: Some(stage.time), focused: true, ..Default::default() };
+                let (preview, reference) = (&mut stage.preview, stage.reference.clone());
+                let mut output = stage.ctx.run_ui(input, |ui| {
+                    place = ui.allocate_exact_size(vec2(260.0, 200.0), egui::Sense::hover()).0;
+                    preview.show(ui, place, reference.clone(), PathBuf::new(), saved("reborn"), 0, &Default::default(), false);
+                    under = Some(ui.button("under it"));
+                });
+                output.textures_delta.clear();
+                spoken = output.platform_output.accesskit_update.map(|update| update.nodes.iter().filter_map(|(_, node)| {
+                    let at = node.bounds().map(|b| Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))?;
+                    Some((node.label().or(node.value())?.to_string(), at))
+                }).collect::<Vec<_>>()).unwrap_or_default();
+            }
+            let under = under.expect("laid out");
+            assert!(under.rect.top() >= place.bottom(), "{error:?}: under the picture, not over it: {:?} and {place:?}", under.rect);
+            stood.push((under.id, under.rect));
+            let Some(error) = error else { continue };
+            let at = |name: &str| spoken.iter().find(|(label, _)| label == name).unwrap_or_else(|| panic!("{name} is not among {spoken:?}")).1;
+            assert!(place.contains_rect(at(&error)) && place.contains_rect(at("Retry preview")), "within the picture: {spoken:?}");
+            assert!(at(&error).bottom() <= at("Retry preview").top(), "the link under the words: {spoken:?}");
+        }
+        assert!(stood.iter().all(|one| *one == stood[0]), "{stood:?}");
+    }
+
+    /// The preview reads the game and the mods that are on, and lets go of them: on Windows the
+    /// folder of a mod whose archive is open can be neither moved aside for its update nor removed,
+    /// and the page held every mod's for all of a visit. While a mod's folder is being moved it
+    /// waits, and reads it after.
+    #[test]
+    fn the_preview_holds_no_mods_archive_open() {
+        let dir = std::env::temp_dir().join(format!("ta_launcher_preview_lets_go_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (game, mods) = (dir.join("game"), dir.join("mods"));
+        std::fs::create_dir_all(&game).unwrap();
+        ta_vfs::test_archive::write(&mods.join("held/held.ufo"), &[
+            ("palettes/palette.pal", &[7; 1024]),
+            ("units/held.fbi", b"[UNITINFO]{UnitName=HELD;Name=Held;Side=ARM;Objectname=HELD;}"),
+            ("objects3d/held.3do", b"its model"),
+            ("units/armstump.fbi", b"[UNITINFO]{UnitName=ARMSTUMP;Name=Stumpy;Side=ARM;Objectname=ARMSTUMP;}"),
+            ("objects3d/armstump.3do", b"the usual one"),
+        ]);
+        std::fs::write(mods.join("held/mod.toml"), "id = \"held\"\nname = \"Held\"\n").unwrap();
+        // (As an update moves it, patient with what reads a file for a moment.)
+        let moves = || {
+            let (folder, aside) = (mods.join("held"), mods.join(".held.old"));
+            ta_vfs::package::rename_patiently(&folder, &aside).and_then(|()| ta_vfs::package::rename_patiently(&aside, &folder))
+        };
+        let reference = Reference { game_dir: Some(game), enabled: vec!["held".into()], available: ta_vfs::mods::scan(&mods).0 };
+        let shared = Shared::default();
+        let source = load_source(&reference, &shared).unwrap();
+        assert_eq!(source.choices.len(), 2, "the mod's units are read");
+        moves().expect("its archive is let go of, the game's data read");
+        // A unit's own files are read as it is first shown, the usual examples' with the data.
+        let model = |unit: &str| Files { source: &source, shared: &shared, game: None }.read(&format!("objects3d/{unit}.3do")).unwrap().expect("the mod has it");
+        assert_eq!(*model("HELD"), b"its model");
+        moves().expect("and again once they are");
+        std::fs::rename(mods.join("held"), mods.join("gone")).unwrap();
+        assert_eq!(*model("HELD"), b"its model", "read once, however often it is shown");
+        assert_eq!(*model("ARMSTUMP"), b"the usual one", "there from the start");
+        std::fs::rename(mods.join("gone"), mods.join("held")).unwrap();
+
+        let replacing = ta_vfs::package::Replacing::begin();
+        let reading = std::thread::spawn(move || load_source(&reference, &Shared::default()).map(|source| source.choices.len()));
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!reading.is_finished(), "not while a mod's folder is being moved");
+        drop(replacing);
+        assert_eq!(reading.join().unwrap().unwrap(), 2, "then it is read");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A preview on the page, paused, keeps the worker's device for minutes: its next angle comes
+    /// at once. One no longer on it (the page left, the details gone) does not.
+    #[test]
+    fn a_paused_preview_on_the_page_keeps_its_device() {
+        assert!(!lets_go(KEPT, true) && lets_go(KEPT_SHOWN, true), "on the page, for minutes");
+        assert!(lets_go(KEPT, false), "off it, soon");
+        let mut stage = Stage::new();
+        stage.preview.stance.stopped = true;
+        let shared = stage.shared.clone();
+        let mut frame = |on_the_page: bool| {
+            if on_the_page { stage.frame(0.1, saved("reborn"), Vec::new()); } else { stage.preview.begin_frame(); }
+            stage.shared.shown.load(Ordering::Relaxed)
+        };
+        frame(true);
+        assert!(frame(true), "the worker knows it is on the page, all through a frame");
+        frame(false);
+        assert!(!frame(false), "and that it has left it");
+        // The window minimised, or the game started from this page: nobody sees it, though the page
+        // is still the last thing drawn.
+        frame(true);
+        assert!(frame(true));
+        stage.preview.set_unseen(true);
+        assert!(!shared.shown.load(Ordering::Relaxed), "told at once, no frame drawn any more");
+        let mut frame = || { stage.frame(0.1, saved("reborn"), Vec::new()); shared.shown.load(Ordering::Relaxed) };
+        assert!(!frame(), "nor by one that is, the launcher open beside the game");
+        stage.preview.set_unseen(false);
+        let mut frame = || { stage.frame(0.1, saved("reborn"), Vec::new()); shared.shown.load(Ordering::Relaxed) };
+        frame();
+        assert!(frame(), "back again, for minutes");
     }
 
     #[test]
@@ -1154,13 +1612,6 @@ mod tests {
         assert!(shared.retry.load(Ordering::Relaxed), "the worker is told");
     }
 
-    #[test]
-    fn preview_size_follows_both_viewport_dimensions() {
-        assert_eq!(preview_side(800.0, 290.0), 256.0);
-        assert_eq!(preview_side(800.0, 138.0), 104.0);
-        assert_eq!(preview_side(300.0, 290.0), 146.0);
-        assert!(preview_side(800.0, 180.0) < preview_side(800.0, 260.0));
-    }
     #[test]
     fn closing_an_idle_preview_wakes_the_worker_without_waiting_for_eviction() {
         for _ in 0..8 {
@@ -1176,16 +1627,6 @@ mod tests {
         }
     }
     #[test]
-    fn reduced_motion_keeps_one_frame_and_manual_views_still_work() {
-        assert!(frame_due(false, false, true, 0.0), "even a still preview needs its first image");
-        assert!(!frame_due(true, false, true, 600.0));
-        assert!(frame_due(true, true, true, 0.0), "manual view controls are available with reduced motion");
-        assert!(!frame_due(true, false, false, 0.01));
-        assert!(frame_due(true, false, false, 0.07));
-        assert_eq!(advance_yaw(1.0, Some(0.0), 30.0, true), 1.0);
-        assert!((advance_yaw(1.0, Some(0.0), 30.0, false) - 1.0) < 0.025, "refocusing never jumps past unseen rotation");
-    }
-    #[test]
     fn preview_source_key_includes_install_mod_order_and_mod_path() {
         let mut r = Reference { game_dir: Some("one".into()), enabled: vec!["a".into(), "b".into()], available: Vec::new() };
         let first = source_key(&r);
@@ -1197,7 +1638,7 @@ mod tests {
         let shared = Shared::default();
         for i in 0..1000 {
             *shared.request.lock().unwrap() = Some(Request { key: Key { source: "same".into(), root: PathBuf::new(), skin: i.to_string(), revision: 0, textures: 0, version: 0, units: Default::default() },
-                reference: Reference { game_dir: None, enabled: Vec::new(), available: Vec::new() }, yaw: 0.0, ctx: egui::Context::default(), paint: Painting::Saved });
+                reference: Reference { game_dir: None, enabled: Vec::new(), available: Vec::new() }, shot: Shot::default(), size: [8, 8], fine: 1, wake: None, paint: Painting::Saved });
         }
         assert_eq!(shared.request.lock().unwrap().as_ref().unwrap().key.skin, "999");
     }
@@ -1251,11 +1692,12 @@ mod tests {
     fn installed_preview_framing_keeps_rotating_units_inside_the_image() {
         let game_dir = std::env::var_os("TA_REBORN_GAME_DIR").map(PathBuf::from)
             .unwrap_or_else(|| "C:/GOG Games/Total Annihilation".into());
-        let source = load_source(&Reference { game_dir: Some(game_dir), enabled: Vec::new(), available: Vec::new() }, &Shared::default()).unwrap();
+        let shared = Shared::default();
+        let source = load_source(&Reference { game_dir: Some(game_dir), enabled: Vec::new(), available: Vec::new() }, &shared).unwrap();
         let mut studio = ta_render::preview::UnitStudio::new().unwrap();
         for id in ta_skins::builtin_ids() {
             let pack = ta_skins::load(id, std::path::Path::new(".")).unwrap();
-            let (models, _, slots) = subjects(&source, &pack, &Default::default()).unwrap();
+            let (models, _, slots) = subjects(&source, &pack, &Default::default(), &shared).unwrap();
             assert!(slots.iter().all(|(_, _, textures)| !textures.is_empty()), "the examples have armour to repaint");
             studio.set_skin(&source.gafs, &source.palette, &pack, &models).unwrap();
             for yaw in [0.0, 0.65, std::f32::consts::FRAC_PI_2, std::f32::consts::PI, 3.0 * std::f32::consts::FRAC_PI_2, 5.5] {
@@ -1274,5 +1716,49 @@ mod tests {
         }
         assert!(source.choices.iter().any(|choice| choice.name.eq_ignore_ascii_case("ARMCOM") && choice.arm));
         assert!(source.choices.iter().any(|choice| choice.name.eq_ignore_ascii_case("CORKROG") && !choice.arm));
+    }
+
+    /// The kinds of units on their turntables, posed as the page has them, to look at: `TA_SHOP_OUT=<dir>` for the
+    /// pictures, `TA_SHOP_SKINS=reborn,builtin:desert,surprise:7` (thrown with one die, in turn, from that number), `TA_SHOP_SIZE=724x620`,
+    /// `TA_SHOP_UNITS=ARMPW+CORAK,...`. A skin with no images goes on over the last at the cost of a picture,
+    /// whatever the units.
+    #[test]
+    #[ignore = "requires a GPU and the locally installed original game"]
+    fn installed_units_on_the_turntables() {
+        let game_dir = std::env::var_os("TA_REBORN_GAME_DIR").map(PathBuf::from).unwrap_or_else(|| "C:/GOG Games/Total Annihilation".into());
+        let word = |name: &str, or: &str| std::env::var(name).unwrap_or_else(|_| or.into());
+        let reference = Reference { game_dir: Some(game_dir), enabled: Vec::new(), available: Vec::new() };
+        let size = word("TA_SHOP_SIZE", "724x620").split_once('x').map(|(w, h)| [w.parse().unwrap(), h.parse().unwrap()]).unwrap();
+        let kinds: Vec<[String; 2]> = match std::env::var("TA_SHOP_UNITS") {
+            Ok(units) => units.split(',').map(|pair| { let (arm, core) = pair.split_once('+').unwrap(); [arm.into(), core.into()] }).collect(),
+            Err(_) => crate::skins::Subjects::ALL.iter().map(|kind| kind.units()).collect(),
+        };
+        let (shared, mut state) = (Shared::default(), State::default());
+        for units in kinds {
+            let mut die = crate::skins::surprise::Die::default();
+            for id in word("TA_SHOP_SKINS", "reborn,builtin:desert,builtin:tiger").split(',') {
+                let key = Key { source: source_key(&reference), root: PathBuf::from("."), skin: id.into(), revision: 0, textures: 0, version: 0, units: units.clone() };
+                let paint = match id.strip_prefix("surprise:").map(|seed| die.throw(seed.parse().unwrap(), |_| false)) {
+                    Some(drawn) => {
+                        println!("{id}: {}", drawn.name);
+                        let manifest = ta_skins::Manifest { format: ta_skins::FORMAT, id: "surprise".into(), name: drawn.name, author: String::new(), description: String::new(),
+                            livery: Some(drawn.livery.clone()), textures: Default::default(), units: Default::default() };
+                        Painting::Editing { pack: Arc::new(SharedPack { manifest, images: Default::default() }), livery: Some(drawn.livery) }
+                    }
+                    None => Painting::Saved,
+                };
+                let request = Request { key, reference: reference.clone(), shot: Stance::default().shot(), size, fine: 2, paint, wake: None };
+                let started = Instant::now();
+                let pictures = state.paint(&request, &shared).unwrap();
+                println!("{units:?} in {id}: {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
+                assert!(pictures.took.is_none() && state.paint(&request, &shared).unwrap().took.is_some(), "its first picture is no measure");
+                assert_eq!((pictures.image.size, pictures.names.len()), (size, 2));
+                if let Some(folder) = std::env::var_os("TA_SHOP_OUT") {
+                    std::fs::create_dir_all(&folder).unwrap();
+                    let bytes: Vec<u8> = pictures.image.pixels.iter().flat_map(|px| px.to_array()).collect();
+                    image::save_buffer(Path::new(&folder).join(format!("{}_{}.png", units[0].to_lowercase(), id.replace(':', "-"))), &bytes, size[0] as u32, size[1] as u32, image::ColorType::Rgba8).unwrap();
+                }
+            }
+        }
     }
 }

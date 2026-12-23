@@ -1152,7 +1152,9 @@ impl Tutorial {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if self.leave_armed { ta_ui::i18n::n("REALLY LEAVE?") } else { ta_ui::i18n::n("LEAVE") };
-                        if ui.add(ActionButton::secondary(label)).on_hover_text(ta_ui::i18n::t("Back to the main menu: this lesson starts over next time")).clicked() {
+                        // (A double click on it asks, and leaves nothing.)
+                        let fresh = self.leave_armed && ta_ui::fresh::just_up(ui.ctx(), egui::Id::new("tutorial_leave"));
+                        if ui.add(ActionButton::secondary(label).answers(fresh)).on_hover_text(ta_ui::i18n::t("Back to the main menu: this lesson starts over next time")).clicked() {
                             if self.leave_armed {
                                 action = TutorialAction::Menu;
                             }

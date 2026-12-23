@@ -541,3 +541,86 @@ fn the_mods_presets_are_read_with_their_mods() {
     assert_eq!(in_play.presets(&ta_vfs::Vfs::new()).len(), 2, "read once");
     assert!(mutator_presets().iter().all(|(name, _, _)| presets.iter().all(|p| p.name != *name)), "TA Reborn's own come first, by their own names");
 }
+
+/// An entry of the title menu on its way in takes no click and no key until it is half there, nor makes a
+/// sound; then it does. (A click on what was still bare sky, to be rid of the loading screen, quit the
+/// game.)
+#[test]
+fn an_entry_answers_once_it_is_seen() {
+    use egui::{Event, Key, Modifiers, PointerButton};
+    // Taken `at` seconds after the entries began to come in, by a click or by Enter.
+    let taken = |at: f64, by_key: bool| {
+        let ctx = egui::Context::default();
+        ta_ui::theme::install(&ctx);
+        sound::enable(&ctx, true);
+        let mut taken = 0;
+        let mut frame = |time: f64, events: Vec<Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), time: Some(100.0 + time), events, ..Default::default() };
+            let mut place = egui::Pos2::ZERO;
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut items = MenuItems { since: 100.0, from: vec2(-24.0, 0.0), compact: false, dense: false, count: 0, first: None };
+                let entry = items.menu_item(ui, "QUIT", None, true);
+                taken += usize::from(entry.clicked());
+                place = entry.rect.center();
+                if by_key && ui.ctx().memory(|m| m.focused().is_none()) {
+                    entry.request_focus();
+                }
+            });
+            output.textures_delta.clear();
+            place
+        };
+        let place = frame(at, Vec::new());
+        let button = |pressed: bool| Event::PointerButton { pos: place, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let key = |pressed: bool| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        frame(at + 0.004, vec![Event::PointerMoved(if by_key { egui::Pos2::ZERO } else { place })]);
+        frame(at + 0.008, vec![if by_key { key(true) } else { button(true) }]);
+        frame(at + 0.012, vec![if by_key { key(false) } else { button(false) }]);
+        (taken, sound::take(&ctx).is_some())
+    };
+    for by_key in [false, true] {
+        assert_eq!(taken(-0.3, by_key), (0, false), "nothing of it is there: {by_key}");
+        assert_eq!(taken(0.01, by_key), (0, false), "it has only begun to come: {by_key}");
+        assert_eq!(taken(0.1, by_key), (1, true), "it is there: {by_key}");
+    }
+}
+
+/// In a narrow window each computer player's level is a drop-down list of its own: the second row's opens
+/// as the first's does.
+#[test]
+fn every_seats_level_list_opens() {
+    use egui::{Event, Modifiers, PointerButton};
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    let mut time = 0.0;
+    // What is written, and where, with each row's lists.
+    let mut frame = |events: Vec<Event>| {
+        time += 0.1;
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 600.0))), time: Some(time), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            for k in 0..2usize {
+                ui.horizontal(|ui| {
+                    ui.set_width(300.0);
+                    ai_choice(ui, ("persona", k), &mut ta_ai::Difficulty::Normal, &mut ta_ai::Persona::Balanced, 160.0);
+                });
+                ui.add_space(60.0);
+            }
+        });
+        output.textures_delta.clear();
+        output.shapes.into_iter().filter_map(|c| match c.shape {
+            Shape::Text(text) => Some((text.galley.text().to_owned(), text.galley.rect.translate(text.pos.to_vec2()))),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let there = frame(Vec::new());
+    assert!(there.iter().all(|(words, _)| !words.contains("ID")), "two of one name: {there:?}");
+    let levels: Vec<Rect> = there.iter().filter(|(words, _)| words == "NORMAL").map(|(_, at)| *at).collect();
+    assert_eq!(levels.len(), 2, "a list a row: {there:?}");
+    let at = levels[1].center();
+    let button = |pressed: bool| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frame(vec![Event::PointerMoved(at)]);
+    frame(vec![button(true)]);
+    frame(vec![button(false)]);
+    let open = frame(Vec::new());
+    let hard = open.iter().find(|(words, _)| words == "HARD").unwrap_or_else(|| panic!("the second row's list is not open: {open:?}")).1;
+    assert!(hard.center().y > levels[1].center().y, "it opens under its own row: {hard:?} under {:?}", levels[1]);
+}

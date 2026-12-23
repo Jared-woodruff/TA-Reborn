@@ -8,6 +8,13 @@
 //! rising through it (the part still to come dimmed, outlined in green), it stands finished a
 //! moment, and the next pass begins; a gauge ring turns slowly round it. Under it the stage
 //! of loading, a construction rail at work, and the field notes on a riveted plate.
+//!
+//! A battle's own loading screen is told in [`battle`]: words over a picture of its map; the game's
+//! own start in [`opening`]: its name in the sky over a world at war. The bay is a benchmark's, a
+//! menu theme's, and what there is where the graphics card refuses the pictures.
+
+pub mod battle;
+pub mod opening;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
@@ -58,17 +65,25 @@ pub struct LoadingScreen {
     seasonal: Option<(ta_config::Launcher, bool)>,
     /// A menu theme's picture shown behind the bay's frame in place of its plates.
     picture: Option<egui::TextureHandle>,
+    /// The graphics driver takes as long at every start ([`Self::set_long_starts`]).
+    long_starts: bool,
 }
 
 impl LoadingScreen {
     pub const fn new(kind: LoadingKind) -> Self {
-        Self { kind, hint_offset: 0, seasonal: None, picture: None }
+        Self { kind, hint_offset: 0, seasonal: None, picture: None, long_starts: false }
     }
 
     /// Shows `picture` (a menu theme's, in the screen's own context) behind the bay's frame,
     /// darkened, in place of its plates; none, the plates again.
     pub fn set_picture(&mut self, picture: Option<egui::TextureHandle>) {
         self.picture = picture;
+    }
+
+    /// The graphics driver keeps nothing of what it makes of the game from one start to the next: where a
+    /// start takes long, the note that says why promises no quicker one.
+    pub fn set_long_starts(&mut self, every: bool) {
+        self.long_starts = every;
     }
 
     /// Starts later transitions on a different tip, without depending on wall-clock time.
@@ -231,7 +246,7 @@ impl LoadingScreen {
         let detail_top = y + status.size().y + 9.0 * scale;
         if let Some((old_status, old_detail)) = before.filter(|_| change < 1.0) {
             let mut going = painter.clone();
-            going.multiply_opacity(1.0 - crate::motion::smooth(change * 1.6));
+            going.multiply_opacity(shares(change).0);
             let rise = crate::motion::out_cubic(change) * 7.0 * scale;
             let old_status = centered(&painter, &old_status, strong((20.0 * scale).max(13.0)), TEXT, width);
             let old_detail = centered(&painter, &old_detail, body((15.0 * scale).max(12.0)), STEEL, width);
@@ -239,25 +254,12 @@ impl LoadingScreen {
             paint_centered(&going, old_detail, x, y + old_status.size().y + 9.0 * scale - rise);
         }
         let mut coming = painter.clone();
-        coming.multiply_opacity(crate::motion::smooth(change * 1.3));
+        coming.multiply_opacity(shares(change).1);
         let drop = (1.0 - crate::motion::out_cubic(change)) * 7.0 * scale;
         paint_centered(&coming, status.clone(), x, y + drop);
         y = detail_top;
         paint_centered(&coming, detail.clone(), x, y + drop);
-        // Painter text has no widget metadata. Publish the actual loading stage on one
-        // stable live node, so assistive technology can follow the same window through
-        // startup and scene transitions. Animated decoration and rotating hints never
-        // change this node or interrupt the announcement.
-        ctx.accesskit_node_builder(Id::new("ta_ui::loading_status"), |node| {
-            node.set_role(egui::accesskit::Role::Status);
-            node.set_label(spoken_status);
-            node.set_live(egui::accesskit::Live::Polite);
-            node.set_live_atomic();
-            node.set_bounds(egui::accesskit::Rect {
-                x0: (x - width * 0.5) as f64, y0: status_top as f64,
-                x1: (x + width * 0.5) as f64, y1: (y + detail.size().y) as f64,
-            });
-        });
+        announce(ctx, spoken_status, Rect::from_min_max(pos2(x - width * 0.5, status_top), pos2(x + width * 0.5, y + detail.size().y)));
         y += detail.size().y + 24.0 * scale;
         let rail = Rect::from_center_size(pos2(x, y), vec2((420.0 * scale).min(width), (14.0 * scale).max(8.0)));
         crate::progress::paint_at(&painter, rail, None, true, time);
@@ -313,6 +315,20 @@ impl LoadingScreen {
 /// How long a new stage of loading takes to replace the one before (seconds).
 const STAGE_CHANGE: f32 = 0.3;
 
+/// Tells the stage of loading (`spoken`, painted in `bounds`) to those who have the screen read to
+/// them. Painter text has no widget metadata: the stage is published on one stable live node, so
+/// that assistive technology can follow the same window through startup and scene transitions.
+/// Animated decoration and rotating hints never change this node or interrupt the announcement.
+fn announce(ctx: &Context, spoken: String, bounds: Rect) {
+    ctx.accesskit_node_builder(Id::new("ta_ui::loading_status"), |node| {
+        node.set_role(egui::accesskit::Role::Status);
+        node.set_label(spoken);
+        node.set_live(egui::accesskit::Live::Polite);
+        node.set_live_atomic();
+        node.set_bounds(egui::accesskit::Rect { x0: bounds.min.x as f64, y0: bounds.min.y as f64, x1: bounds.max.x as f64, y1: bounds.max.y as f64 });
+    });
+}
+
 /// The bay's measures on `screen`: the scale of everything on it, its pipe's width, the frame's
 /// rect and the pipe's path round it.
 fn bay_measures(screen: Rect) -> (f32, f32, Rect, Rect) {
@@ -322,16 +338,34 @@ fn bay_measures(screen: Rect) -> (f32, f32, Rect, Rect) {
     (scale, pipe, frame, metal::pipe_frame_path(frame, pipe))
 }
 
+/// How much is there of the stage before and of the new one, `change` (0..1) of the way from one to the
+/// other: the one is as good as gone before the other can be read. Both at once are neither.
+fn shares(change: f32) -> (f32, f32) {
+    (1.0 - crate::motion::smooth(change / 0.45), crate::motion::smooth((change - 0.35) / 0.65))
+}
+
+/// What the screen says and said before, kept on the context.
+#[derive(Clone, Default)]
+struct Said {
+    now: (String, String),
+    before: Option<(String, String)>,
+    since: f64,
+}
+
+fn said_key() -> Id {
+    Id::new("ta_ui::loading::said")
+}
+
+/// What the screen said last (its stage and detail): what it goes on saying on its way out, where a stage
+/// that came now would never be read.
+fn last_said(ctx: &Context) -> Option<(String, String)> {
+    ctx.data(|d| d.get_temp::<Said>(said_key())).map(|said| said.now)
+}
+
 /// What the screen says (its stage and detail) and what it said before, kept on the context:
 /// the words before (when they have changed) and how far on the change is (1: done).
 fn said(ctx: &Context, now: (&str, &str), elapsed: f64) -> (Option<(String, String)>, f32) {
-    #[derive(Clone, Default)]
-    struct Said {
-        now: (String, String),
-        before: Option<(String, String)>,
-        since: f64,
-    }
-    let key = Id::new("ta_ui::loading::said");
+    let key = said_key();
     ctx.data_mut(|d| {
         let said = match d.get_temp::<Said>(key) {
             // (The first words: there from the first frame.)
@@ -587,7 +621,7 @@ fn beam(painter: &Painter, from: Pos2, to: Pos2, scale: f32, time: f64, seed: u3
     }
 }
 
-fn hash(mut value: u32) -> f32 {
+pub(crate) fn hash(mut value: u32) -> f32 {
     value ^= value >> 16;
     value = value.wrapping_mul(0x7feb352d);
     value ^= value >> 15;
@@ -682,6 +716,12 @@ mod tests {
         assert!(seen(&change, "Preparing graphics"), "the old stage is still going");
         let done = texts(&ctx, 2.0 + STAGE_CHANGE as f64 + 0.05, "Loading units and textures", 0.0);
         assert!(seen(&done, "Loading units and textures") && !done.iter().any(|(t, _)| t == "Preparing graphics"), "{done:?}");
+        // Never the one over the other.
+        assert_eq!((shares(0.0), shares(1.0)), ((1.0, 0.0), (0.0, 1.0)));
+        for k in 0..=100 {
+            let (old, new) = shares(k as f32 / 100.0);
+            assert!(old.min(new) < 0.12, "{k}: {old} and {new}");
+        }
         // Leaving: nothing of the words left on the bay.
         let gone = texts(&ctx, 3.0, "Loading units and textures", 1.0);
         assert!(gone.iter().all(|(_, s)| !s), "the words fade off the bay: {gone:?}");

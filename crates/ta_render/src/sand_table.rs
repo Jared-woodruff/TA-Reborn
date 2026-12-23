@@ -14,6 +14,11 @@
 //!
 //! Until a map's ground is read its flat picture lies on the plate as a card
 //! ([`SandTable::card`]); the ground then rises out of it ([`Pose::rise`]).
+//!
+//! The loading screen has a battle gather on it ([`Gathering`]): the lamp goes down, a column of
+//! light stands at each start and the map is lit from there outwards. It is seen through a camera of
+//! its own ([`Shot`]), which can take up a page's sight of the table where it stands and leave it
+//! where the battle's own camera begins.
 
 use std::sync::Arc;
 
@@ -27,6 +32,10 @@ use ta_formats::tnt::{CELL_SIZE, TILE_SIZE, TntMap, minimap_window};
 use crate::terrain::HeightField;
 use crate::util::{DEPTH_FORMAT, Target, linear_to_srgb, srgb_to_linear_lut};
 use crate::water::{Fluid, PaintedSea};
+
+mod stance;
+
+pub use stance::{Stance, Touch};
 
 /// The relief's vertices along the map's longer side, at most.
 const MOST: usize = 257;
@@ -190,6 +199,26 @@ impl Ground {
         north + (south - north) * tz
     }
 
+    /// The map as it is painted, seen from straight above ([`Shape::area`]): the largest of its pictures no
+    /// more than `most` texels along its longer side: its width, its height and its texels (sRGB, opaque).
+    pub fn painted(&self, most: u32) -> (u32, u32, &[u8]) {
+        let level = self.art.iter().find(|l| l.width.max(l.height) <= most).unwrap_or(&self.art[self.art.len() - 1]);
+        (level.width, level.height, &level.rgba)
+    }
+
+    /// Where the place at world (`x`, `z`) stands on the slab wholly risen (table units), and how many
+    /// of them a world pixel along the ground is.
+    pub fn on_the_slab(&self, x: f32, z: f32) -> (Vec3, f32) {
+        let (u, v) = (x / self.shape.area.0, z / self.shape.area.1);
+        (self.shape.stands(u, v, self.surface(u, v)), 2.0 / self.shape.area.0.max(self.shape.area.1))
+    }
+
+    /// The world place (`x`, `z`) a place on the slab is over: [`Self::on_the_slab`] back.
+    pub fn off_the_slab(&self, at: Vec3) -> (f32, f32) {
+        let along = |p: f32, half: f32, area: f32| (p / half * 0.5 + 0.5) * area;
+        (along(at.x, self.shape.half.x, self.shape.area.0), along(at.z, self.shape.half.y, self.shape.area.1))
+    }
+
     /// The height of what is seen at a place on the map: the ground, or the sea over it.
     pub fn surface(&self, u: f32, v: f32) -> f32 {
         let h = self.height(u, v);
@@ -279,6 +308,15 @@ fn field(heights: &[f32], cols: usize, rows: usize, shape: &Shape) -> Vec<[u16; 
     let step = Vec2::new(2.0 * shape.half.x / (cols - 1) as f32, 2.0 * shape.half.y / (rows - 1) as f32);
     const ROUND: usize = 8;
     const REACH: [f32; 6] = [1.0, 2.0, 4.0, 7.0, 11.0, 17.0];
+    // (Where it is looked at round each vertex, and how far off that is: the same for all of them.)
+    let round: [[(isize, isize, f32); 6]; ROUND] = std::array::from_fn(|r| {
+        let a = (r as f32 + 0.5) / ROUND as f32 * std::f32::consts::TAU;
+        REACH.map(|reach| {
+            let (dx, dz) = (a.cos() * reach, a.sin() * reach);
+            (dx.round() as isize, dz.round() as isize, Vec2::new(dx * step.x, dz * step.y).length())
+        })
+    });
+    let round = &round;
     (0..rows)
         .into_par_iter()
         .flat_map_iter(|j| {
@@ -293,14 +331,11 @@ fn field(heights: &[f32], cols: usize, rows: usize, shape: &Shape) -> Vec<[u16; 
                 let (nx, nz) = (-gx * ex * shape.height / step.x, -gz * ez * shape.height / step.y);
                 // How far up the horizon stands, round it.
                 let mut open = 0.0;
-                for r in 0..ROUND {
-                    let a = (r as f32 + 0.5) / ROUND as f32 * std::f32::consts::TAU;
+                for out in round {
                     let mut horizon = 0.0f32;
-                    for reach in REACH {
-                        let (dx, dz) = (a.cos() * reach, a.sin() * reach);
-                        let up = (h(x + dx.round() as isize, z + dz.round() as isize) - here) * shape.height;
+                    for &(dx, dz, away) in out {
+                        let up = (h(x + dx, z + dz) - here) * shape.height;
                         if up > 0.0 {
-                            let away = Vec2::new(dx * step.x, dz * step.y).length();
                             horizon = horizon.max(up / (up * up + away * away).sqrt());
                         }
                     }
@@ -356,48 +391,80 @@ fn art(map: &TntMap, palette: &Palette, size: (usize, usize)) -> Vec<Level> {
     let lut = srgb_to_linear_lut();
     let colour: Vec<Vec3> = palette.colors.iter().map(|c| Vec3::new(lut[c[0] as usize], lut[c[1] as usize], lut[c[2] as usize])).collect();
     let per = TILE_SIZE / r;
-    // Every tile's blocks once, however often it is laid.
-    let tiles: Vec<Vec<Vec3>> = map
-        .tiles
-        .par_iter()
-        .map(|tile| {
+    // Every tile once, however often it is laid: its blocks at the largest size and at each half as large
+    // (how many along its side, and where they begin), down to the one colour all of it comes to.
+    let mut sizes = vec![(per, 0)];
+    while let Some(&(n, at)) = sizes.last().filter(|s| s.0 > 1) {
+        sizes.push((n / 2, at + n * n));
+    }
+    let blocks: usize = sizes.iter().map(|s| s.0 * s.0).sum();
+    let mut tiles = vec![[0u8; 4]; map.tiles.len() * blocks];
+    let whole: Vec<Vec3> = tiles
+        .par_chunks_mut(blocks)
+        .zip(map.tiles.par_iter())
+        .map(|(out, tile)| {
             let mut means = vec![Vec3::ZERO; per * per];
             for (i, &p) in tile.iter().enumerate() {
                 means[(i / TILE_SIZE / r) * per + (i % TILE_SIZE) / r] += colour[p as usize];
             }
             means.iter_mut().for_each(|m| *m /= (r * r) as f32);
-            means
+            for &(n, at) in &sizes {
+                out[at..].iter_mut().zip(&means).for_each(|(o, &c)| *o = texel(c));
+                if n > 1 {
+                    means = halved(&means, n, n);
+                }
+            }
+            means[0]
         })
         .collect();
     let across = map.width_px() as usize / TILE_SIZE;
-    let (mut w, mut h) = ((size.0 / r).max(1), (size.1 / r).max(1));
-    let mut texels: Vec<Vec3> = (0..h)
-        .into_par_iter()
-        .flat_map_iter(|y| {
-            let tiles = &tiles;
-            (0..w).map(move |x| {
-                let index = map.tile_map.get((y / per) * across + x / per).copied().unwrap_or(0) as usize;
-                tiles.get(index).map_or(Vec3::ZERO, |t| t[(y % per) * per + x % per])
-            })
+    let tile = |x: usize, y: usize| map.tile_map.get(y * across + x).copied().unwrap_or(0) as usize;
+    let mut levels: Vec<Level> = sizes
+        .iter()
+        .map(|&(n, at)| {
+            let (w, h) = ((size.0 * n / TILE_SIZE).max(1), (size.1 * n / TILE_SIZE).max(1));
+            let mut rgba = vec![255; w * h * 4];
+            rgba.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+                for (x, texels) in row.chunks_mut(n * 4).enumerate() {
+                    let from = tile(x, y / n) * blocks + at + (y % n) * n;
+                    match tiles.get(from..from + texels.len() / 4) {
+                        Some(tile) => texels.copy_from_slice(tile.as_flattened()),
+                        None => texels.chunks_exact_mut(4).for_each(|p| p[..3].fill(0)),
+                    }
+                }
+            });
+            Level { width: w as u32, height: h as u32, rgba }
         })
         .collect();
-    let mut levels = Vec::new();
-    loop {
-        let rgba = texels.iter().flat_map(|c| [linear_to_srgb(c.x), linear_to_srgb(c.y), linear_to_srgb(c.z), 255]).collect();
-        levels.push(Level { width: w as u32, height: h as u32, rgba });
-        if w == 1 && h == 1 {
-            return levels;
-        }
-        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        texels = (0..nh)
-            .flat_map(|y| (0..nw).map(move |x| (x, y)))
-            .map(|(x, y)| {
-                let at = |dx: usize, dy: usize| texels[(y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)];
-                (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4.0
-            })
-            .collect();
-        (w, h) = (nw, nh);
+    // (A map no larger than a tile is down to one texel before its tiles are.)
+    let one = levels.iter().position(|l| (l.width, l.height) == (1, 1));
+    levels.truncate(one.map_or(levels.len(), |k| k + 1));
+    // And of the whole map, smaller than a texel a tile.
+    let (mut w, mut h) = ((size.0 / TILE_SIZE).max(1), (size.1 / TILE_SIZE).max(1));
+    let mut texels: Vec<Vec3> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| whole.get(tile(x, y)).copied().unwrap_or(Vec3::ZERO)).collect();
+    while (w, h) != (1, 1) {
+        texels = halved(&texels, w, h);
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        levels.push(Level { width: w as u32, height: h as u32, rgba: texels.iter().flat_map(|&c| texel(c)).collect() });
     }
+    levels
+}
+
+/// A picture of `w` × `h` texels half as large (at least one each way): each the mean of four.
+fn halved(texels: &[Vec3], w: usize, h: usize) -> Vec<Vec3> {
+    let (across, down) = ((w / 2).max(1), (h / 2).max(1));
+    (0..down)
+        .flat_map(|y| (0..across).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let at = |dx: usize, dy: usize| texels[(y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)];
+            (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4.0
+        })
+        .collect()
+}
+
+/// A colour (linear) as a texel of the art's picture.
+fn texel(c: Vec3) -> [u8; 4] {
+    [linear_to_srgb(c.x), linear_to_srgb(c.y), linear_to_srgb(c.z), 255]
 }
 
 /// The mean of the art along the map's edges where the ground is dry (linear): the colour of the
@@ -499,6 +566,87 @@ pub fn tall_for(aspect: f32) -> f32 {
     // (The slab swayed as far as it goes, its earth and a hill's height under and over its ground.)
     let (across, along) = (half.x * c + half.y * s, half.x * s + half.y * c);
     (along * up + (EARTH + 0.10) * 0.5 * level) / across
+}
+
+/// The lens the table is seen through: how much of the upright a picture's height shows at its middle,
+/// for each unit it is off.
+fn lens() -> f32 {
+    2.0 * 13f32.to_radians().tan()
+}
+
+/// A camera of its own over the table: the loading screen's, on its way from a page's sight of the
+/// table down to a player's start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    /// How far the plate is turned and how steeply it is looked down on (radians, as [`Pose`]'s).
+    pub turn: f32,
+    pub tip: f32,
+    /// The place looked at (table units, [`Ground::on_the_slab`]), how far off it the eye is, and how
+    /// much of the upright there the picture's height shows.
+    pub at: Vec3,
+    pub away: f32,
+    pub tall: f32,
+    /// Where in the picture that place is: from its middle (0) to its right and its top (1).
+    pub shift: Vec2,
+}
+
+impl Shot {
+    /// The shot `k` (0..1) of the way from this one to `to`: the short way round, its distance and its
+    /// width by equal shares of what is left (as a zoom looks even), and the place it closes in on (or
+    /// leaves) crossing the picture steadily, not thrown across it as the view narrows.
+    pub fn toward(self, to: Shot, k: f32) -> Shot {
+        let even = |a: f32, b: f32| a.max(1e-4) * (b.max(1e-4) / a.max(1e-4)).powf(k);
+        let round = (to.turn - self.turn + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        let tall = even(self.tall, to.tall);
+        let across = if to.tall <= self.tall { 1.0 - (1.0 - k) * tall / self.tall.max(1e-4) } else { k * tall / to.tall };
+        Shot {
+            turn: self.turn + round * k,
+            tip: self.tip + (to.tip - self.tip) * k,
+            at: self.at.lerp(to.at, across),
+            away: even(self.away, to.away),
+            tall,
+            shift: self.shift.lerp(to.shift, k),
+        }
+    }
+
+    /// The same view of a picture that lies at `min`, `size` large, in one `whole` large (all in the
+    /// same units, from the whole's top left): as a page's table is seen in its window.
+    pub fn within(self, min: (f32, f32), size: (f32, f32), whole: (f32, f32)) -> Shot {
+        let share = Vec2::new(size.0 / whole.0, size.1 / whole.1);
+        let middle = Vec2::new((2.0 * min.0 + size.0) / whole.0 - 1.0, 1.0 - (2.0 * min.1 + size.1) / whole.1);
+        Shot { tall: self.tall / share.y.max(1e-4), shift: self.shift * share + middle, ..self }
+    }
+
+    /// The very same view, told by the place at height `y` on its line of sight: two shots at one
+    /// height go from one to the other over the ground ([`Self::toward`]), not up or down through it.
+    pub fn at_height(self, y: f32) -> Shot {
+        let back = self.back();
+        // (Not past the eye.)
+        let on = ((y - self.at.y) / back.y.max(0.05)).min(self.away * 0.95);
+        let away = self.away - on;
+        Shot { at: self.at + back * on, away, tall: self.tall * away / self.away, ..self }
+    }
+
+    /// From the place looked at towards the eye (one long).
+    fn back(&self) -> Vec3 {
+        let (s, c) = self.turn.sin_cos();
+        let (up, level) = self.tip.clamp(0.05, FROM_ABOVE).sin_cos();
+        Vec3::new(s * level, up, c * level)
+    }
+
+    /// The matrix from the table's units to the clip space of a picture `aspect` wide for its height,
+    /// and where the eye is.
+    fn matrix(&self, aspect: f32) -> (Mat4, Vec3) {
+        let (s, c) = self.turn.sin_cos();
+        let (up, level) = self.tip.clamp(0.05, FROM_ABOVE).sin_cos();
+        let back = self.back();
+        let eye = self.at + back * self.away;
+        // (Its own up, not the world's: seen from straight above the two are one line.)
+        let over = Vec3::new(-s * up, level, -c * up);
+        let fov = 2.0 * (self.tall / (2.0 * self.away)).atan();
+        let proj = glam::camera::rh::proj::directx::perspective(fov, aspect, (self.away * 0.18).min(1.0), self.away + 24.0);
+        (Mat4::from_translation(self.shift.extend(0.0)) * proj * glam::camera::rh::view::look_to_mat4(eye, -back, over), eye)
+    }
 }
 
 /// How the table stands for a picture.
@@ -604,9 +752,29 @@ pub struct Sight {
     /// The ground it stands on: none under a flat picture's card.
     ground: Option<Arc<Ground>>,
     size: Vec2,
+    /// The same as a camera of its own would see it.
+    shot: Shot,
 }
 
 impl Sight {
+    /// The sight of `ground`, risen `rise` of the way (0..1), through `shot` in a picture `size` across
+    /// and high.
+    pub fn through(ground: &Arc<Ground>, shot: Shot, rise: f32, size: (f32, f32)) -> Sight {
+        let size = Vec2::new(size.0.max(1.0), size.1.max(1.0));
+        let (matrix, eye) = shot.matrix(size.x / size.y);
+        Sight { matrix, eye, lamp: lamp(shot.turn), rise: rise.clamp(0.0, 1.0), shape: ground.shape, ground: Some(ground.clone()), size, shot }
+    }
+
+    /// The camera that sees it as this does.
+    pub fn shot(&self) -> Shot {
+        self.shot
+    }
+
+    /// How far its ground has risen (0..1).
+    pub fn rise(&self) -> f32 {
+        self.rise
+    }
+
     /// The sight of `ground` in `pose`, in a picture `size` across and high with `margin` (in the
     /// same units) kept clear round the slab.
     pub fn of(ground: &Arc<Ground>, pose: Pose, size: (f32, f32), margin: f32) -> Sight {
@@ -670,12 +838,8 @@ impl Sight {
             let centre = (least + most) * 0.5;
             Mat4::from_translation(Vec3::new(-centre.x * scale, -centre.y * scale, 0.0)) * Mat4::from_scale(Vec3::new(scale, scale, 1.0))
         };
-        // The lamp over the viewer's left shoulder and beyond the table, wherever the plate is
-        // turned: its light always falls from the picture's upper left.
-        let (s, c) = pose.turn.sin_cos();
-        let (right, beyond) = (Vec3::new(c, 0.0, -s), Vec3::new(-s, 0.0, -c));
-        let lamp = (right * -0.60 + beyond * 0.46 + Vec3::Y * 0.66).normalize();
-        Sight { matrix: fit * matrix, eye, lamp, rise, shape, ground, size }
+        let shot = Shot { turn: pose.turn, tip: pose.tip.clamp(0.05, FROM_ABOVE), at: Vec3::ZERO, away: AWAY, tall: AWAY * lens() / fit.x_axis.x, shift: fit.w_axis.truncate().truncate() };
+        Sight { matrix: fit * matrix, eye, lamp: lamp(pose.turn), rise, shape, ground, size, shot }
     }
 
     /// Where the picture shows the ground at world (`x`, `z`): from its top left, in the units its
@@ -686,15 +850,24 @@ impl Sight {
 
     /// Where it shows the place at world (`x`, `z`) `over` table units over the ground there.
     pub fn raised(&self, x: f32, z: f32, over: f32) -> (f32, f32) {
+        self.shown(self.over(x, z, over))
+    }
+
+    /// [`Self::raised`], none for a place behind the eye (or hard by it).
+    pub fn ahead(&self, x: f32, z: f32, over: f32) -> Option<(f32, f32)> {
+        let p = self.over(x, z, over);
+        ((self.matrix * p.extend(1.0)).w > self.shot.away * 0.2).then(|| self.shown(p))
+    }
+
+    fn over(&self, x: f32, z: f32, over: f32) -> Vec3 {
         let (u, v) = (x / self.shape.area.0, z / self.shape.area.1);
-        let p = self.placed(u, v, self.ground.as_ref().map_or(0.0, |g| g.surface(u, v)));
-        self.shown(p + Vec3::Y * over)
+        self.placed(u, v, self.ground.as_ref().map_or(0.0, |g| g.surface(u, v))) + Vec3::Y * over
     }
 
     /// How much of what stands upright shows: nothing seen from straight above, all of it seen from
     /// the level (0..1).
     pub fn level(&self) -> f32 {
-        (1.0 - (self.eye.y / AWAY).powi(2)).max(0.0).sqrt()
+        self.shot.tip.cos().max(0.0)
     }
 
     /// The place `u`, `v` on the map (0..1) at height `h`, on the slab as far as it has risen.
@@ -718,11 +891,115 @@ impl Sight {
     }
 }
 
+/// Towards the lamp, the plate turned so far: over the viewer's left shoulder and beyond the table
+/// wherever that is, so that its light always falls from the picture's upper left.
+fn lamp(turn: f32) -> Vec3 {
+    let (s, c) = turn.sin_cos();
+    let (right, beyond) = (Vec3::new(c, 0.0, -s), Vec3::new(-s, 0.0, -c));
+    (right * -0.60 + beyond * 0.46 + Vec3::Y * 0.66).normalize()
+}
+
 /// How far the ground at a place on the map has risen (0..1), the slab `rise` of the way: its
 /// middle first, then out to its corners (the shader's `risen`).
 fn risen(rise: f32, u: f32, v: f32) -> f32 {
     let t = (rise * 1.6 - Vec2::new(u - 0.5, v - 0.5).length() * 0.8485).clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
+}
+
+// ---- A battle gathering on it -----------------------------------------------------------------
+
+/// The most starts a battle has (as in the shader).
+pub const STARTS: usize = 10;
+/// How high a start's column of light stands (table units), and the embers the light's fronts throw up
+/// over a whole map.
+pub const COLUMN: f32 = 1.35;
+const EMBERS: u32 = 2400;
+
+/// A place a battle gathers at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Start {
+    /// Where (world pixels: x, z).
+    pub at: (f32, f32),
+    /// Its player's colour (linear).
+    pub colour: [f32; 3],
+    /// How bright its column stands (1 as the others).
+    pub bright: f32,
+}
+
+/// A battle gathering on the table: the lamp goes down, a column of light stands at each start, and
+/// the map is lit from there outwards, a front of light burning in each player's colour, as far as the
+/// battle's loading has come.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gathering {
+    /// Each start's foot on the slab and how bright it is, and its colour as light.
+    starts: Vec<([f32; 4], [f32; 4])>,
+    /// How far the light has to go at the most: how far the place furthest from every start is.
+    far: f32,
+    /// How far the lamp is down (0 as the menus have it, 1 night).
+    pub night: f32,
+    /// How far the light has come over the map (0 nowhere, 1 everywhere).
+    pub lit: f32,
+    /// How strong the columns stand (0..1).
+    pub columns: f32,
+    /// How far the wave is that crosses the map once all of it is lit (0 none, 1 gone).
+    pub wave: f32,
+    /// How thick the columns stand (1 over a whole map; less from nearer by, where they would be towers).
+    pub thick: f32,
+    /// The light drawing in to what the battle's fog of war leaves of it.
+    pub fog: Option<Drawn>,
+}
+
+/// The light on the table drawing in to a battle's sight, as the table is left for the battle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drawn {
+    /// How far it has (0 not at all, 1: what the battle's fog leaves).
+    pub come: f32,
+    /// The place it draws in to, on the slab ([`Ground::on_the_slab`]).
+    pub to: Vec3,
+}
+
+/// A battle's fog of war, to be laid over the table ([`SandTable::lay_fog`]): what one side sees and
+/// has explored of the whole map.
+#[derive(Clone, Copy)]
+pub struct Fog<'a> {
+    /// Its cells across and along, and each one's size (world pixels).
+    pub cells: (usize, usize),
+    pub cell: f32,
+    /// Four bytes a cell, row by row, as [`crate::FogOfWar`]'s: in sight, explored, two more.
+    pub texels: &'a [u8],
+}
+
+impl Gathering {
+    /// A battle gathering on `ground` at `starts` (from the map's middle, without any), still to begin.
+    pub fn new(ground: &Ground, starts: &[Start]) -> Gathering {
+        let middle = [Start { at: (ground.shape.area.0 * 0.5, ground.shape.area.1 * 0.5), colour: [1.0, 0.72, 0.30], bright: 0.0 }];
+        let starts: Vec<([f32; 4], [f32; 4])> = if starts.is_empty() { &middle[..] } else { &starts[..starts.len().min(STARTS)] }
+            .iter()
+            .map(|s| {
+                let (foot, _) = ground.on_the_slab(s.at.0, s.at.1);
+                (foot.extend(s.bright).to_array(), as_light(s.colour).extend(1.0).to_array())
+            })
+            .collect();
+        const ROUND: usize = 40;
+        let half = ground.shape.half;
+        let far = (0..=ROUND)
+            .flat_map(|j| (0..=ROUND).map(move |i| Vec2::new(i as f32, j as f32) / ROUND as f32))
+            .map(|p| (p * 2.0 - 1.0) * half)
+            .map(|p| starts.iter().map(|(s, _)| p.distance(Vec2::new(s[0], s[2]))).fold(f32::MAX, f32::min))
+            .fold(0.0, f32::max);
+        Gathering { starts, far, night: 0.0, lit: 0.0, columns: 0.0, wave: 0.0, thick: 1.0, fog: None }
+    }
+}
+
+/// A player's colour as light: as bright as any other's, whatever its paint (a black or a grey one's a
+/// pale light).
+fn as_light(colour: [f32; 3]) -> Vec3 {
+    let paint = Vec3::from(colour).max(Vec3::splat(0.004));
+    let pure = paint / paint.max_element();
+    let grey = pure.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    // (Pure blue and pure red are dim to the eye: a little paler, and stronger.)
+    let paler = ((0.42 - grey) * 0.55).clamp(0.0, 0.18);
+    pure.lerp(Vec3::ONE, paler) * (0.42 / grey.max(0.05)).powf(0.35).clamp(0.72, 1.6)
 }
 
 // ---- On the card ---------------------------------------------------------------------------
@@ -739,6 +1016,12 @@ struct Uniform {
     sea: [f32; 4],
     body: [f32; 4],
     earth: [f32; 4],
+    war: [f32; 4],
+    wave: [f32; 4],
+    fog: [f32; 4],
+    home: [f32; 4],
+    starts: [[f32; 4]; STARTS],
+    colours: [[f32; 4]; STARTS],
 }
 
 #[repr(C)]
@@ -752,6 +1035,12 @@ struct BoxInstance {
 pub struct Laid {
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
+    /// What the group holds but for the fog's picture, for another with one.
+    field: wgpu::TextureView,
+    art: wgpu::TextureView,
+    fog: Option<wgpu::Texture>,
+    /// The ground it shows (world pixels, [`Shape::area`]).
+    area: (f32, f32),
     /// What of the uniform does not change from one picture to the next.
     fixed: Uniform,
     indices: wgpu::Buffer,
@@ -774,8 +1063,12 @@ pub struct SandTable {
     growth: wgpu::RenderPipeline,
     sea: wgpu::RenderPipeline,
     sea_sides: wgpu::RenderPipeline,
+    columns: wgpu::RenderPipeline,
+    embers: wgpu::RenderPipeline,
     field_sampler: wgpu::Sampler,
     art_sampler: wgpu::Sampler,
+    /// No fog: what a table has in place of a battle's.
+    clear: wgpu::TextureView,
     /// The multisampled colour and depth of the last size drawn.
     targets: Option<((u32, u32), Target, Target)>,
 }
@@ -786,7 +1079,7 @@ const SIDES: u32 = 8;
 
 /// Runs `make`, which makes things on the card, and tells what the card said against it: the menus
 /// show a map's flat picture where the table cannot be had.
-fn checked<T>(device: &wgpu::Device, what: &str, make: impl FnOnce() -> T) -> Result<T> {
+pub fn checked<T>(device: &wgpu::Device, what: &str, make: impl FnOnce() -> T) -> Result<T> {
     let scopes = [wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::Internal].map(|f| device.push_error_scope(f));
     let made = make();
     // (Popped innermost first.)
@@ -802,6 +1095,12 @@ fn shader_source() -> std::borrow::Cow<'static, str> {
         Some(text) => text.into(),
         None => include_str!("shaders/sand_table.wgsl").into(),
     }
+}
+
+/// A picture of a battle's fog of war, a texel a cell.
+fn fog_picture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    Target::new(device, "sand table's fog", width, height, wgpu::TextureFormat::Rgba8Unorm, 1, usage).texture
 }
 
 /// Whether the table's pipelines may be made on a thread of their own while others are made
@@ -840,6 +1139,7 @@ impl SandTable {
                 sampler(2, both),
                 texture(3, wgpu::ShaderStages::FRAGMENT),
                 sampler(4, wgpu::ShaderStages::FRAGMENT),
+                texture(5, both),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("sand table"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
@@ -880,11 +1180,55 @@ impl SandTable {
             growth: make("sand table: trees and rocks", "vs_growth", "fs_growth", &two, false),
             sea: make("sand table: sea", "vs_sea", "fs_sea", &[], true),
             sea_sides: make("sand table: the sea's sides", "vs_sea_side", "fs_sea_side", &[], true),
+            columns: make("sand table: columns of light", "vs_column", "fs_column", &[], true),
+            embers: make("sand table: embers", "vs_ember", "fs_ember", &[], true),
             layout,
             field_sampler,
             art_sampler,
+            // (Never read: the shader leaves the fog out until there is one.)
+            clear: fog_picture(device, (1, 1)).create_view(&Default::default()),
             targets: None,
         }
+    }
+
+    /// Lays a battle's `fog` of war over `laid`, for the light to draw in to
+    /// ([`Gathering::fog`]).
+    pub fn lay_fog(&self, device: &wgpu::Device, queue: &wgpu::Queue, laid: &mut Laid, fog: Fog<'_>) -> Result<()> {
+        let (w, h) = fog.cells;
+        if w == 0 || h == 0 || fog.texels.len() < w * h * 4 || fog.cell <= 0.0 {
+            bail!("a fog of {w} × {h} cells in {} bytes", fog.texels.len());
+        }
+        let size = (w as u32, h as u32);
+        if laid.fog.as_ref().is_none_or(|t| (t.width(), t.height()) != size) {
+            let made = checked(device, "a battle's fog on the sand table", || {
+                let picture = fog_picture(device, size);
+                (self.group(device, &laid.uniform, &laid.field, &laid.art, &picture.create_view(&Default::default())), picture)
+            })?;
+            (laid.group, laid.fog) = (made.0, Some(made.1));
+        }
+        if let Some(picture) = &laid.fog {
+            crate::util::write_texture_level(queue, picture, 0, size.0, size.1, &fog.texels[..w * h * 4], 4);
+        }
+        // (The slab is the map's minimap window, from its top left; the fog's is the whole map's.)
+        let across = |area: f32, cells: usize| area / (cells as f32 * fog.cell);
+        (laid.fixed.fog[1], laid.fixed.fog[2]) = (across(laid.area.0, w), across(laid.area.1, h));
+        Ok(())
+    }
+
+    /// What the shader reads of a table: `uniform`, its relief, its art and its fog.
+    fn group(&self, device: &wgpu::Device, uniform: &wgpu::Buffer, field: &wgpu::TextureView, art: &wgpu::TextureView, fog: &wgpu::TextureView) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sand table"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(field) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.field_sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(art) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.art_sampler) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(fog) },
+            ],
+        })
     }
 
     /// Puts `ground` on the card.
@@ -908,7 +1252,7 @@ impl SandTable {
                 Some((level, kind, body)) => (level, match kind { Fluid::Lava => 3.0, Fluid::Acid => 2.0, _ => 1.0 }, body),
                 None => (0.0, 0.0, [0.0; 3]),
             };
-            let mut laid = self.laid(device, queue, &ground.shape, &relief, &art.create_view(&Default::default()));
+            let mut laid = self.laid(device, queue, &ground.shape, &relief, art.create_view(&Default::default()));
             laid.fixed.sea = [sea, kind, 0.5 / ground.shape.area.1, 0.0];
             laid.fixed.body = [body[0], body[1], body[2], ground.contour];
             laid.fixed.earth = [ground.earth[0], ground.earth[1], ground.earth[2], ground.high];
@@ -924,35 +1268,29 @@ impl SandTable {
         checked(device, "a map's picture on the sand table", || {
             let level = [0.0, 0.0, 0.0, 1.0].map(half_bits);
             let relief = Relief { cols: 2, rows: 2, field: &[level; 4], indices: &[0, 2, 1, 1, 2, 3] };
-            let mut laid = self.laid(device, queue, &Shape::card(area), &relief, picture);
+            let mut laid = self.laid(device, queue, &Shape::card(area), &relief, picture.clone());
             laid.fixed.sea = [0.0, 0.0, 0.0, 1.0];
             laid.card = true;
             laid
         })
     }
 
-    fn laid(&self, device: &wgpu::Device, queue: &wgpu::Queue, shape: &Shape, relief: &Relief<'_>, art: &wgpu::TextureView) -> Laid {
+    fn laid(&self, device: &wgpu::Device, queue: &wgpu::Queue, shape: &Shape, relief: &Relief<'_>, art: wgpu::TextureView) -> Laid {
         let (cols, rows) = (relief.cols as u32, relief.rows as u32);
         let field = Target::new(device, "sand table's relief", cols, rows, wgpu::TextureFormat::Rgba16Float, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         crate::util::write_texture_level(queue, &field.texture, 0, cols, rows, bytemuck::cast_slice(relief.field), 8);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor { label: Some("sand table"), size: std::mem::size_of::<Uniform>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sand table"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&field.view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.field_sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(art) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.art_sampler) },
-            ],
-        });
+        let group = self.group(device, &uniform, &field.view, &art, &self.clear);
         let mut fixed = Uniform::zeroed();
         fixed.size = [shape.half.x, shape.half.y, cols as f32, rows as f32];
         fixed.stand = [shape.earth, shape.height, shape.low, 0.0];
         Laid {
             uniform,
             group,
+            field: field.view,
+            art,
+            fog: None,
+            area: shape.area,
             fixed,
             indices: buffer(device, queue, "sand table's squares", relief.indices, wgpu::BufferUsages::INDEX),
             corners: relief.indices.len() as u32,
@@ -964,10 +1302,10 @@ impl SandTable {
         }
     }
 
-    /// Draws `laid` as `sight` sees it into `picture`, its water moving to `time` (seconds);
-    /// `times`: where a GPU timer has its pass written down.
+    /// Draws `laid` as `sight` sees it into `picture`, a battle `gathering` on it if one is, its water
+    /// moving to `time` (seconds); `times`: where a GPU timer has its pass written down.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, laid: &Laid, sight: &Sight, picture: &Target, time: f32, times: Option<wgpu::RenderPassTimestampWrites<'_>>) -> Result<()> {
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, laid: &Laid, sight: &Sight, gathering: Option<&Gathering>, picture: &Target, time: f32, times: Option<wgpu::RenderPassTimestampWrites<'_>>) -> Result<()> {
         let size = (picture.texture.width(), picture.texture.height());
         if self.targets.as_ref().is_none_or(|t| t.0 != size) {
             self.targets = None;
@@ -982,6 +1320,19 @@ impl SandTable {
         // (The plate as wide as the slab's corners need.)
         u.lamp = [sight.lamp.x, sight.lamp.y, sight.lamp.z, sight.shape.half.length() + 0.24];
         u.stand[3] = if laid.card { 0.0 } else { sight.rise };
+        let gathering = gathering.filter(|g| g.night > 0.0 && !laid.card);
+        if let Some(g) = gathering {
+            u.war = [g.lit.clamp(0.0, 1.0), g.night.clamp(0.0, 1.0), g.columns.max(0.0), g.starts.len() as f32];
+            u.wave = [g.far, g.wave.clamp(0.0, 1.0), COLUMN, g.thick.clamp(0.01, 1.0)];
+            if let Some(drawn) = g.fog.filter(|_| laid.fog.is_some()) {
+                u.fog[0] = drawn.come.clamp(0.0, 1.0);
+                let half = sight.shape.half;
+                u.home = drawn.to.extend((half + Vec2::new(drawn.to.x, drawn.to.z).abs()).length()).to_array();
+            }
+            for (k, (start, colour)) in g.starts.iter().enumerate() {
+                (u.starts[k], u.colours[k]) = (*start, *colour);
+            }
+        }
         queue.write_buffer(&laid.uniform, 0, bytemuck::bytes_of(&u));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("sand table"),
@@ -1020,6 +1371,16 @@ impl SandTable {
             pass.draw(0..laid.steps * 6, 0..4);
             pass.set_pipeline(&self.sea);
             pass.draw(0..SEA_SQUARES * SEA_SQUARES * 6, 0..1);
+        }
+        if let Some(g) = gathering {
+            if g.lit > 0.0 && g.lit < 1.0 {
+                pass.set_pipeline(&self.embers);
+                pass.draw(0..6, 0..EMBERS);
+            }
+            if g.columns > 0.0 {
+                pass.set_pipeline(&self.columns);
+                pass.draw(0..6, 0..g.starts.len() as u32);
+            }
         }
         Ok(())
     }
@@ -1060,7 +1421,7 @@ fn tray(half: Vec2) -> [BoxInstance; TRAY] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ta_formats::tnt::FEATURE_NONE;
 
@@ -1094,6 +1455,42 @@ mod tests {
     fn hill(x: u32, z: u32) -> u8 {
         let d = (x as f32 - 90.0).hypot(z as f32 - 40.0);
         (30.0 + 150.0 * (-(d * d) / 500.0).exp()) as u8
+    }
+
+    /// The map's picture is its art read texel by texel, then halved and halved again down to one: made from
+    /// tiles worked out once for all of these, it is the same to the bit, whatever the map's size.
+    #[test]
+    fn the_maps_picture_is_its_art_halved_down_to_a_texel() {
+        let (palette, lut) = (palette(), srgb_to_linear_lut());
+        for (w, h) in [(2, 8), (4, 8), (4, 14), (18, 16), (64, 200), (130, 128), (300, 90)] {
+            let mut land = map(w, h, 0, |_, _| 0, |x, y| (x * 7 + y * 3) as u8);
+            // (No tile of one colour: each its own pattern.)
+            for (i, tile) in land.tiles.iter_mut().enumerate() {
+                tile.iter_mut().enumerate().for_each(|(k, p)| *p = (i + k * 5 + k / TILE_SIZE) as u8);
+            }
+            let (across, down) = minimap_window(w, h);
+            let size = (across as usize * CELL_SIZE, down as usize * CELL_SIZE);
+            let levels = art(&land, &palette, size);
+            let (mut w, mut h) = (levels[0].width as usize, levels[0].height as usize);
+            let r = size.0 / w;
+            let art_at = |x: usize, y: usize| {
+                let tile = land.tile_map[y / TILE_SIZE * (land.width as usize / 2) + x / TILE_SIZE];
+                let c = palette.colors[land.tiles[tile as usize][y % TILE_SIZE * TILE_SIZE + x % TILE_SIZE] as usize];
+                Vec3::new(lut[c[0] as usize], lut[c[1] as usize], lut[c[2] as usize])
+            };
+            let mut texels = Vec::new();
+            for (y, x) in (0..h).flat_map(|y| (0..w).map(move |x| (y, x))) {
+                let block = (0..r * r).fold(Vec3::ZERO, |sum, i| sum + art_at(x * r + i % r, y * r + i / r));
+                texels.push(block / (r * r) as f32);
+            }
+            for (k, level) in levels.iter().enumerate() {
+                assert_eq!((level.width as usize, level.height as usize), (w, h), "level {k} of {size:?}");
+                assert!(level.rgba == texels.iter().flat_map(|&c| texel(c)).collect::<Vec<u8>>(), "level {k} of {size:?}, {w} x {h}");
+                assert_eq!((w, h) == (1, 1), k + 1 == levels.len(), "level {k} of {size:?}: down to one texel, and no farther");
+                texels = halved(&texels, w, h);
+                (w, h) = ((w / 2).max(1), (h / 2).max(1));
+            }
+        }
     }
 
     #[test]
@@ -1246,6 +1643,101 @@ mod tests {
         }
     }
 
+    /// A page's sight of the table and a camera of its own that takes it up show every place alike,
+    /// alone in its picture and as a part of a window's.
+    #[test]
+    fn a_camera_takes_up_a_pages_sight_where_it_stands() {
+        let ground = Arc::new(Ground::read(&map(192, 96, 40, hill, |_, _| 3), &palette(), |f| f, &[]));
+        let size = (420.0, 310.0);
+        for pose in [
+            Pose { turn: 0.4, framed: 0.3, ..Pose::default() },
+            Pose { turn: -2.0, framed: -2.0, tip: 0.6, rise: 0.7, near: None },
+            Pose { tip: 0.62, near: Some(Near { at: [0.3, 0.6], across: 0.4, foot: 0.3, over: 0.2 }), ..Pose::default() },
+        ] {
+            let page = Sight::of(&ground, pose, size, 20.0);
+            let alone = Sight::through(&ground, page.shot(), page.rise(), size);
+            let (min, whole) = ((560.0, 90.0), (1600.0, 900.0));
+            let window = Sight::through(&ground, page.shot().within(min, size, whole), page.rise(), whole);
+            assert_eq!(alone.level(), page.level());
+            for (u, v) in [(0.0, 0.0), (1.0, 0.1), (0.47, 0.42), (0.2, 0.9)] {
+                let (x, z) = (u * ground.shape.area.0, v * ground.shape.area.1);
+                let (a, b, c) = (page.at(x, z), alone.at(x, z), window.at(x, z));
+                assert!((a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05, "{pose:?}: {u},{v} at {a:?}, through its camera {b:?}");
+                assert!((a.0 + min.0 - c.0).abs() < 0.1 && (a.1 + min.1 - c.1).abs() < 0.1, "{pose:?}: {u},{v} at {a:?} on its page, {c:?} in the window");
+            }
+        }
+    }
+
+    /// Between two shots it goes the short way round and from the one to the other, whatever is behind
+    /// the eye is not said to be anywhere in the picture.
+    #[test]
+    fn a_camera_goes_from_one_shot_to_another() {
+        let from = Shot { turn: 3.0, tip: 0.9, at: Vec3::ZERO, away: 5.6, tall: 2.6, shift: Vec2::new(0.2, -0.1) };
+        let to = Shot { turn: -3.0, tip: 0.6, at: Vec3::new(0.5, 0.2, -0.5), away: 0.4, tall: 0.3, shift: Vec2::ZERO };
+        assert_eq!(from.toward(to, 0.0), from);
+        let half = from.toward(to, 0.5);
+        assert!((half.turn - std::f32::consts::PI).abs() < 1e-4, "the short way: {}", half.turn);
+        assert!((half.away - (5.6f32 * 0.4).sqrt()).abs() < 1e-3);
+        let there = from.toward(to, 1.0);
+        assert!((there.away - to.away).abs() < 1e-5 && (there.tall - to.tall).abs() < 1e-5 && there.at.distance(to.at) < 1e-6);
+        let ground = Arc::new(Ground::read(&map(192, 96, 40, hill, |_, _| 3), &palette(), |f| f, &[]));
+        let (at, _) = ground.on_the_slab(1500.0, 700.0);
+        let close = Sight::through(&ground, Shot { turn: 0.0, tip: 0.6, at, away: 0.3, tall: 0.3, shift: Vec2::ZERO }, 1.0, (800.0, 600.0));
+        let (x, y) = close.ahead(1500.0, 700.0, 0.0).expect("the place it looks at");
+        assert!((x - 400.0).abs() < 0.5 && (y - 300.0).abs() < 0.5, "in its middle: {x},{y}");
+        assert!(close.ahead(1500.0, 1500.0, 0.0).is_none(), "behind the eye");
+        let (x, z) = ground.off_the_slab(at);
+        assert!((x - 1500.0).abs() < 0.1 && (z - 700.0).abs() < 0.1, "and back to the world: {x},{z}");
+        // Told by a place at another height it is the same view.
+        for y in [0.0, 0.15, 0.4] {
+            let told = from.at_height(y);
+            assert!((told.at.y - y).abs() < 1e-5);
+            let ((a, ea), (b, eb)) = (from.matrix(1.6), told.matrix(1.6));
+            assert!(ea.distance(eb) < 1e-4);
+            for p in [Vec3::ZERO, Vec3::new(0.8, 0.2, -0.3), Vec3::new(-0.6, 0.1, 0.7)] {
+                assert!(a.project_point3(p).truncate().distance(b.project_point3(p).truncate()) < 1e-3, "{y}: {p}");
+            }
+        }
+        // Closing in on a place (and drawing back from it), the place crosses the picture steadily.
+        let wide = Shot { turn: 0.4, tip: 0.7, at: Vec3::ZERO, away: 5.6, tall: 2.6, shift: Vec2::ZERO };
+        let narrow = Shot { at, away: 0.4, tall: 0.18, ..wide };
+        let across = |shot: Shot| {
+            let (x, y) = Sight::through(&ground, shot, 1.0, (800.0, 600.0)).ahead(1500.0, 700.0, 0.0).expect("ahead");
+            (x - 400.0).hypot(y - 300.0)
+        };
+        let far = across(wide);
+        assert!(far > 40.0, "off to a side at first: {far}");
+        for k in [0.2, 0.4, 0.6, 0.8, 1.0] {
+            for (shot, left) in [(wide.toward(narrow, k), 1.0 - k), (narrow.toward(wide, k), k)] {
+                let off = across(shot) / far;
+                assert!((off - left).abs() < 0.12, "{k}: {off} of the way off, not {left}");
+            }
+        }
+    }
+
+    /// The light of a gathering battle has every place of the map within its reach, from however many
+    /// starts it comes, and every player's is bright enough to see.
+    #[test]
+    fn a_gathering_battles_light_reaches_the_whole_map() {
+        let ground = Ground::read(&map(192, 96, 40, hill, |_, _| 3), &palette(), |f| f, &[]);
+        let start = |u: f32, v: f32| Start { at: (u * ground.shape.area.0, v * ground.shape.area.1), colour: [0.02, 0.05, 0.7], bright: 1.0 };
+        for starts in [vec![], vec![start(0.1, 0.1)], vec![start(0.1, 0.1), start(0.9, 0.8)], vec![start(0.5, 0.5); 14]] {
+            let g = Gathering::new(&ground, &starts);
+            assert_eq!(g.starts.len(), starts.len().clamp(1, STARTS));
+            assert_eq!((g.night, g.lit, g.columns, g.wave), (0.0, 0.0, 0.0, 0.0), "still to begin");
+            for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)] {
+                let p = ground.shape.stands(u, v, 0.0);
+                let near = g.starts.iter().map(|(s, _)| (p.x - s[0]).hypot(p.z - s[2])).fold(f32::MAX, f32::min);
+                assert!(near <= g.far + 1e-3, "{} starts: {u},{v} is {near} off, the light goes {}", starts.len(), g.far);
+            }
+        }
+        for paint in [[0.0, 0.0, 0.0], [0.01, 0.02, 0.8], [0.8, 0.0, 0.0], [0.9, 0.9, 0.9], [0.9, 0.7, 0.0]] {
+            let light = as_light(paint);
+            let grey = light.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+            assert!((0.2..=1.0).contains(&grey) && light.max_element() <= 1.65, "{paint:?} as light {light:?}");
+        }
+    }
+
     /// The slab rises whole: nothing of it before, all of it after, its middle first.
     #[test]
     fn it_rises_from_nothing_to_all() {
@@ -1269,7 +1761,7 @@ mod tests {
     }
 
     /// A card to draw on, with GPU timers where it has them.
-    fn card() -> (wgpu::Device, wgpu::Queue, bool) {
+    pub(crate) fn card() -> (wgpu::Device, wgpu::Queue, bool) {
         let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::HighPerformance, None);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).expect("GPU adapter");
         let timed = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
@@ -1278,7 +1770,7 @@ mod tests {
         (device, queue, timed)
     }
 
-    fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, picture: &Target) -> image::RgbaImage {
+    pub(crate) fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, picture: &Target) -> image::RgbaImage {
         let (w, h) = (picture.texture.width(), picture.texture.height());
         let row = (w * 4).next_multiple_of(256);
         let read = device.create_buffer(&wgpu::BufferDescriptor { label: Some("sand table readback"), size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
@@ -1295,7 +1787,7 @@ mod tests {
         let (device, queue, _) = card;
         let target = picture(device, size.0, size.1).unwrap();
         let mut encoder = device.create_command_encoder(&Default::default());
-        table.draw(device, queue, &mut encoder, laid, sight, &target, 1.5, None).unwrap();
+        table.draw(device, queue, &mut encoder, laid, sight, None, &target, 1.5, None).unwrap();
         queue.submit([encoder.finish()]);
         pixels(device, queue, &target)
     }
@@ -1357,25 +1849,95 @@ mod tests {
                     std::fs::create_dir_all(&out).unwrap();
                     picture.save(std::path::Path::new(&out).join(format!("{}_{k}.png", name.replace(' ', "_")))).unwrap();
                 }
-                times.push(gpu_time(&card, &mut table, &laid, &sight, size));
+                times.push(gpu_time(&card, &mut table, &laid, &sight, None, size));
             }
             println!("  drawn at {} × {} in {:.3?} ms", size.0, size.1, times);
         }
     }
 
+    /// A battle gathering on the installed game's maps, pictured into `TA_TABLE_OUT` (`TA_TABLE_MAPS`,
+    /// `TA_TABLE_SIZE`; `TA_TABLE_LIT="lit[,night,columns,wave];..."` a picture for each; `TA_TABLE_SHOT=
+    /// "turn,tip,away,tall,x,y"` in degrees and table units, x and y where in the picture the map's
+    /// middle is), and how long each takes on the GPU.
+    #[test]
+    #[ignore = "requires a GPU and the locally installed original game"]
+    fn a_battle_gathers_on_the_table() {
+        let root = std::env::var_os("TA_REBORN_GAME_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:/GOG Games/Total Annihilation".into());
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_game_dir(&root, "base").unwrap();
+        vfs.mount_builtin();
+        let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
+        let var = |name: &str, or: &str| std::env::var(name).unwrap_or_else(|_| or.into());
+        let numbers = |list: &str| list.split(',').map(|v| v.trim().parse::<f32>().unwrap()).collect::<Vec<f32>>();
+        let size = var("TA_TABLE_SIZE", "1600x900").split_once('x').map(|(w, h)| (w.parse::<u32>().unwrap(), h.parse::<u32>().unwrap())).unwrap();
+        // (Only where it is asked for: they are the game's own maps.)
+        let out = std::env::var_os("TA_TABLE_OUT").map(std::path::PathBuf::from);
+        if let Some(out) = &out {
+            std::fs::create_dir_all(out).unwrap();
+        }
+        let card = card();
+        let mut table = SandTable::new(&card.0).unwrap();
+        let colours = [[0.02, 0.09, 0.80], [0.72, 0.02, 0.02], [0.80, 0.80, 0.80], [0.03, 0.50, 0.05], [0.04, 0.02, 0.35], [0.45, 0.05, 0.60], [0.85, 0.65, 0.02], [0.02, 0.02, 0.02], [0.10, 0.55, 0.80], [0.60, 0.40, 0.20]];
+        for name in var("TA_TABLE_MAPS", "Sapphire Reach,Coast To Coast,Red Hot Lava,Metal Heck").split(',') {
+            let Some(land) = vfs.read_opt(&format!("maps/{name}.tnt")).and_then(|b| TntMap::parse(&b).ok()) else {
+                eprintln!("{name}: no such map");
+                continue;
+            };
+            let ota = vfs.read_opt(&format!("maps/{name}.ota")).map(|b| String::from_utf8_lossy(&b).to_ascii_lowercase()).unwrap_or_default();
+            let schema = ota.split("[schema 1]").next().unwrap_or("");
+            let mut starts: Vec<(u32, (f32, f32))> = schema
+                .split("specialwhat=startpos")
+                .skip(1)
+                .filter_map(|s| {
+                    let field = |key: &str| s.split(key).nth(1)?.split(';').next()?.trim().parse::<f32>().ok();
+                    Some((s.split(';').next()?.trim().parse().ok()?, (field("xpos=")?, field("zpos=")?)))
+                })
+                .collect();
+            starts.sort_by_key(|s| s.0);
+            let lava = ota.contains("lavaworld=1");
+            let ground = Arc::new(Ground::read(&land, &palette, |f| if lava && f == Fluid::Water { Fluid::Lava } else { f }, &[]));
+            let laid = table.lay(&card.0, &card.1, &ground).unwrap();
+            let starts: Vec<Start> = starts.iter().take(var("TA_TABLE_STARTS", "4").parse().unwrap()).enumerate().map(|(k, s)| Start { at: s.1, colour: colours[k % colours.len()], bright: if k == 0 { 1.35 } else { 1.0 } }).collect();
+            let mut gathering = Gathering::new(&ground, &starts);
+            let v = numbers(&var("TA_TABLE_SHOT", "-24,38,4.6,2.15,0.16,0.05"));
+            let shot = Shot { turn: v[0].to_radians(), tip: v[1].to_radians(), at: Vec3::new(0.0, 0.1, 0.0), away: v[2], tall: v[3], shift: Vec2::new(v[4], v[5]) };
+            let sight = Sight::through(&ground, shot, 1.0, (size.0 as f32, size.1 as f32));
+            for (k, lit) in var("TA_TABLE_LIT", "0;0.3;0.62;1").split(';').enumerate() {
+                let v = numbers(lit);
+                let or = |i: usize, or: f32| v.get(i).copied().unwrap_or(or);
+                (gathering.lit, gathering.night, gathering.columns, gathering.wave) = (v[0], or(1, 1.0), or(2, 1.0), or(3, 0.0));
+                let (device, queue, _) = &card;
+                let target = picture(device, size.0, size.1).unwrap();
+                let mut encoder = device.create_command_encoder(&Default::default());
+                table.draw(device, queue, &mut encoder, &laid, &sight, Some(&gathering), &target, 1.5 + k as f32, None).unwrap();
+                queue.submit([encoder.finish()]);
+                let drawn = pixels(device, queue, &target);
+                if let Some(out) = &out {
+                    drawn.save(out.join(format!("{}_{k}.png", name.replace(' ', "_")))).unwrap();
+                }
+            }
+            println!("{name}: {} starts, drawn at {} × {} in {:.3} ms", starts.len(), size.0, size.1, gpu_time(&card, &mut table, &laid, &sight, Some(&gathering), size));
+        }
+    }
+
     /// The table's pass on the GPU (milliseconds, the median of many).
-    fn gpu_time((device, queue, timed): &(wgpu::Device, wgpu::Queue, bool), table: &mut SandTable, laid: &Laid, sight: &Sight, size: (u32, u32)) -> f32 {
+    fn gpu_time(card: &(wgpu::Device, wgpu::Queue, bool), table: &mut SandTable, laid: &Laid, sight: &Sight, gathering: Option<&Gathering>, size: (u32, u32)) -> f32 {
+        let target = picture(&card.0, size.0, size.1).unwrap();
+        timed(card, |encoder, times| table.draw(&card.0, &card.1, encoder, laid, sight, gathering, &target, 1.5, Some(times)).unwrap())
+    }
+
+    /// The pass `draw` makes on the GPU (milliseconds, the median of many).
+    pub(crate) fn timed((device, queue, timed): &(wgpu::Device, wgpu::Queue, bool), mut draw: impl FnMut(&mut wgpu::CommandEncoder, wgpu::RenderPassTimestampWrites<'_>)) -> f32 {
         if !timed {
             return f32::NAN;
         }
-        let target = picture(device, size.0, size.1).unwrap();
         let queries = device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 2 });
         let resolve = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 256, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
         let mut times = Vec::new();
         for _ in 0..40 {
             let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
             let mut encoder = device.create_command_encoder(&Default::default());
-            table.draw(device, queue, &mut encoder, laid, sight, &target, 1.5, Some(wgpu::RenderPassTimestampWrites { query_set: &queries, beginning_of_pass_write_index: Some(0), end_of_pass_write_index: Some(1) })).unwrap();
+            draw(&mut encoder, wgpu::RenderPassTimestampWrites { query_set: &queries, beginning_of_pass_write_index: Some(0), end_of_pass_write_index: Some(1) });
             encoder.resolve_query_set(&queries, 0..2, &resolve, 0);
             encoder.copy_buffer_to_buffer(&resolve, 0, &read, 0, 16);
             queue.submit([encoder.finish()]);

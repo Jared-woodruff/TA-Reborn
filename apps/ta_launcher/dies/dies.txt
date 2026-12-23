@@ -1,0 +1,100 @@
+shield_edge
+shield_laurel_edge
+shield
+shield_field
+shield_gem
+laurel
+disc_edge
+disc_laurel_edge
+disc_crest_edge
+disc
+field
+beads
+gems
+crest
+crest_gem
+rank 0
+rank 1
+rank 2
+rank 3
+rank 4
+rank 5
+rank 6
+rank 7
+rank 8
+rank 9
+rank 10
+rank 11
+rank 12
+rank 13
+rank 14
+rank 15
+rank 16
+rank 17
+rank 18
+rank 19
+rank 20
+anchor
+arm
+army
+atom
+blueprint
+bolt
+book
+cannon
+chevron
+conquest
+core
+crates
+crosshair
+crown
+drill
+duel
+factory
+flag
+flame
+gatling
+gear
+giant
+globe
+graph
+helmet
+hook
+hourglass
+ingot
+knight
+link
+magnet
+medal
+nuke
+odds
+plane
+planet
+question
+recycle
+rubble
+scroll
+shield
+sides
+silo
+skull
+solar
+star
+stopwatch
+sword
+swords
+target
+team
+tower
+trophy
+wrench
+kbot
+howitzer
+tank
+juggernaut
+emblem_edge
+emblem_field
+emblem_rim
+emblem_sockets
+emblem_rivets
+emblem_chevrons

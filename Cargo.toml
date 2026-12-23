@@ -24,6 +24,7 @@ ta_sim = { path = "crates/ta_sim" }
 ta_ai = { path = "crates/ta_ai" }
 ta_ai_host = { path = "crates/ta_ai_host" }
 ta_render = { path = "crates/ta_render" }
+ta_relief = { path = "crates/ta_relief" }
 ta_config = { path = "crates/ta_config" }
 ta_net = { path = "crates/ta_net" }
 ta_ui = { path = "crates/ta_ui" }

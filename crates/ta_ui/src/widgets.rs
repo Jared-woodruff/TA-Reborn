@@ -150,6 +150,19 @@ pub fn fitted_galley(ui: &Ui, text: impl Fn(f32) -> RichText, size: f32, width: 
     WidgetText::from(text(size)).into_galley(ui, Some(TextWrapMode::Truncate), width, TextStyle::Body)
 }
 
+/// [`fitted_galley`] for words set wide, `apart` between their letters: where there is no room for that they
+/// come closer together first, then they are smaller, and only then cut.
+pub fn fitted_letters(ui: &Ui, text: impl Fn(f32) -> RichText, size: f32, apart: f32, width: f32, min_scale: f32) -> Arc<Galley> {
+    let set = |size: f32, share: f32| text(size).extra_letter_spacing(crate::i18n::tracking(apart * share));
+    for share in [1.0, 0.6] {
+        let words = galley(ui, set(size, share));
+        if words.size().x <= width {
+            return words;
+        }
+    }
+    fitted_galley(ui, |size| set(size, 0.3), size, width, min_scale)
+}
+
 /// A display-font title, lettered as TA's are, that shrinks (to at most 60% of `size`) to
 /// stay on one line. If even that minimum cannot fit, ellipsize within the available width.
 pub fn fitted_title(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
@@ -259,7 +272,7 @@ pub fn gradient_v(painter: &Painter, rect: Rect, top: Color32, bottom: Color32) 
 /// clipping edge. Called before visibility culling; ordinary pointer scrolling is unchanged.
 /// (With room for its ring: a list ends above a row whose ring its foot would cut.)
 pub fn reveal_focus(ui: &Ui, response: &Response) {
-    if response.gained_focus() {
+    if response.gained_focus() || crate::pad::arrived(response) {
         ui.scroll_to_rect_animation(response.rect.expand(RING_REACH + 2.0), None, egui::style::ScrollAnimation::none());
     }
 }
@@ -492,7 +505,8 @@ pub enum Tone {
     Primary,
     /// Gunmetal, TA's own buttons.
     Secondary,
-    /// Rusted red.
+    /// Rusted red: what cannot be taken back. It takes no click as it comes up ([`crate::fresh`]):
+    /// the second of a double click on what brought it up would be its answer.
     Danger,
 }
 
@@ -514,19 +528,29 @@ pub struct ActionButton<'a> {
     width: Option<f32>,
     min_width: f32,
     height: f32,
+    /// No wider than this ([`ActionButton::within`]).
+    most: f32,
+    /// What it is for, said after its label ([`ActionButton::about`]).
+    about: Option<&'a str>,
+    /// What it answers, and whether that has only just come up ([`ActionButton::answers`]).
+    answers: Option<bool>,
 }
 
 impl<'a> ActionButton<'a> {
+    fn new(tone: Tone, label: &'a str) -> Self {
+        ActionButton { tone, label, width: None, min_width: 72.0, height: 32.0, most: f32::INFINITY, about: None, answers: None }
+    }
+
     pub fn primary(label: &'a str) -> Self {
-        ActionButton { tone: Tone::Primary, label, width: None, min_width: 72.0, height: 32.0 }
+        Self::new(Tone::Primary, label)
     }
 
     pub fn secondary(label: &'a str) -> Self {
-        ActionButton { tone: Tone::Secondary, label, width: None, min_width: 72.0, height: 32.0 }
+        Self::new(Tone::Secondary, label)
     }
 
     pub fn danger(label: &'a str) -> Self {
-        ActionButton { tone: Tone::Danger, label, width: None, min_width: 72.0, height: 32.0 }
+        Self::new(Tone::Danger, label)
     }
 
     /// A fixed size, e.g. the full width of a menu column.
@@ -549,6 +573,27 @@ impl<'a> ActionButton<'a> {
         self
     }
 
+    /// As wide as its label, and no wider than `most`: words too long for that are set smaller.
+    pub fn within(mut self, most: f32) -> Self {
+        self.most = most;
+        self
+    }
+
+    /// What it is for, said after its label by a screen reader and not shown ("DELETE, Cinder"): for
+    /// the buttons of a list's rows, which sound alike without it.
+    pub fn about(mut self, what: &'a str) -> Self {
+        self.about = Some(what);
+        self
+    }
+
+    /// It answers a question, or comes in the place of the button that brought it up: a click while
+    /// that has only just come up (`fresh`: [`crate::fresh::just_up`]) does nothing, nor does a key
+    /// held down. (A red one goes by its own coming up.)
+    pub fn answers(mut self, fresh: bool) -> Self {
+        self.answers = Some(fresh);
+        self
+    }
+
     /// How wide it is laid out in `ui` (its own width, else its label's): for a row that sets
     /// something beside it.
     pub fn width_in(&self, ui: &Ui) -> f32 {
@@ -557,7 +602,8 @@ impl<'a> ActionButton<'a> {
 
     /// Its label, laid out in its lettering.
     fn label_galley(&self, ui: &Ui) -> Arc<Galley> {
-        galley(ui, RichText::new(t(self.label)).font(strong(if self.height >= 36.0 { 15.0 } else { 13.5 })).extra_letter_spacing(crate::i18n::tracking(0.8)))
+        let label = |size: f32| RichText::new(t(self.label)).font(strong(size)).extra_letter_spacing(crate::i18n::tracking(0.8));
+        fitted_galley(ui, label, if self.height >= 36.0 { 15.0 } else { 13.5 }, self.most - 30.0, 0.75)
     }
 
     fn width_for(&self, text: &Galley) -> f32 {
@@ -571,11 +617,17 @@ impl Widget for ActionButton<'_> {
         let label = t(self.label);
         let text = self.label_galley(ui);
         let size = vec2(self.width_for(&text), self.height);
-        let (rect, response) = ui.allocate_exact_size(size, crate::tooltip::off_sense(ui, enabled).unwrap_or_else(Sense::click));
+        let (rect, mut response) = ui.allocate_exact_size(size, crate::tooltip::off_sense(ui, enabled).unwrap_or_else(Sense::click));
+        let fresh = self.answers.or_else(|| (self.tone == Tone::Danger).then(|| crate::fresh::just_up(ui.ctx(), response.id)));
+        if let Some(fresh) = fresh {
+            response = crate::fresh::answer(response, fresh);
+        }
         // (Off, it takes the keyboard's focus all the same where hints follow it: its stand-in is
         // what has the focus, and is named.)
         let focus = crate::tooltip::stand_in(ui, &response).unwrap_or_else(|| response.clone());
-        focus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+        let row = row_label(ui.ctx());
+        let about = self.about.or(row.as_ref().map(|row| &*row.words));
+        focus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, spoken(label, about)));
         reveal_focus(ui, &focus);
         if self.tone == Tone::Primary {
             crate::pad::main_control(&focus);
@@ -646,6 +698,8 @@ pub enum Glyph {
     /// Two sheets, one over the other (copying something), and a tick (done).
     Copy,
     Tick,
+    /// A pencil (changing what something says).
+    Pencil,
 }
 
 /// A small square gunmetal button with a painted glyph.
@@ -664,7 +718,7 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
         Glyph::Play => t("Play"), Glyph::Stop => t("Stop"), Glyph::Search => t("Search"),
         Glyph::Trash => t("Remove"), Glyph::Folder => t("Open folder"), Glyph::Top => t("Move to the top"), Glyph::Bottom => t("Move to the bottom"),
         Glyph::Shuffle => t("Shuffle"), Glyph::Repeat => t("Repeat"), Glyph::Speaker => t("Volume"), Glyph::Undo => t("Undo"),
-        Glyph::Copy => t("Copy to the clipboard"), Glyph::Tick => t("COPIED"),
+        Glyph::Copy => t("Copy to the clipboard"), Glyph::Tick => t("COPIED"), Glyph::Pencil => t("EDIT"),
     };
     // (Off, it takes the keyboard's focus all the same where hints follow it: in a disabled `ui`
     // by its stand-in.)
@@ -674,7 +728,8 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
     if response.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
     }
-    if ui.is_rect_visible(rect) {
+    // (One that has yet to come up, there for the keys to find, has nothing to be worked out for.)
+    if ui.is_rect_visible(rect) && ui.opacity() > 0.0 {
         let hot = if enabled && response.hovered() { 1.0f32 } else { 0.0 };
         let lit = press_light(ui, &response);
         let down = enabled && response.is_pointer_button_down_on();
@@ -701,9 +756,13 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
 
 /// A glyph to click with no button round it, `size` a side: faint until the pointer or the focus
 /// is on it, for marks repeated down a list. `label` says what it does (its hint too).
-pub fn mark_button(ui: &mut Ui, glyph: Glyph, size: f32, label: &str) -> Response {
+pub fn mark_button(ui: &mut Ui, glyph: Glyph, size: f32, label: &str) -> Response { mark_button_about(ui, glyph, size, label, label) }
+
+/// A [`mark_button`] whose hint says more than its name does.
+pub fn mark_button_about(ui: &mut Ui, glyph: Glyph, size: f32, label: &str, hint: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(size, CONTROL_HEIGHT), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    let row = row_label(ui.ctx());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), spoken(label, row.as_ref().map(|row| &*row.words))));
     reveal_focus(ui, &response);
     if response.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
@@ -714,7 +773,7 @@ pub fn mark_button(ui: &mut Ui, glyph: Glyph, size: f32, label: &str) -> Respons
         paint_glyph(ui.painter(), glyph, rect.center(), 0.9, colour);
         focus_ring(ui, &response, rect.shrink(3.0));
     }
-    response.on_hover_cursor(CursorIcon::PointingHand).hover_tip(label)
+    response.on_hover_cursor(CursorIcon::PointingHand).hover_tip(hint)
 }
 
 /// A button's glyph on its own, centred on `c` (`scale` 1 for a 26-point button's).
@@ -802,6 +861,11 @@ pub fn paint_glyph(painter: &Painter, glyph: Glyph, c: Pos2, scale: f32, color: 
         Glyph::Tick => {
             painter.add(Shape::line(vec![p(-5.0, 0.4), p(-1.6, 4.0), p(5.4, -4.2)], Stroke::new(2.2 * scale, color)));
         }
+        Glyph::Pencil => {
+            // Its body, from the upper right down, and apart from it the point.
+            painter.add(Shape::convex_polygon(vec![p(3.0, -6.0), p(6.0, -3.0), p(-1.4, 4.4), p(-4.4, 1.4)], color, Stroke::NONE));
+            painter.add(triangle([p(-5.1, 2.3), p(-2.3, 5.1), p(-6.4, 6.4)]));
+        }
         Glyph::Speaker => {
             // Its box and cone, and two waves of sound.
             painter.add(Shape::convex_polygon(vec![p(-6.0, -2.2), p(-3.0, -2.2), p(0.5, -5.5), p(0.5, 5.5), p(-3.0, 2.2), p(-6.0, 2.2)], color, Stroke::NONE));
@@ -831,6 +895,8 @@ pub enum PlayState {
     /// loaded together): the brass button as ready, its well's words these, amber (translated
     /// here: `n(..)` them where they are given).
     Attention(&'static str),
+    /// Pressed: the game is on its way, which a rail in the well shows.
+    Starting,
     Running,
     /// No valid install: shown, but inert.
     Unavailable,
@@ -851,6 +917,7 @@ pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response 
     let status = match state {
         PlayState::Ready => n("GAME DATA VERIFIED"),
         PlayState::Attention(words) => words,
+        PlayState::Starting => n("TA REBORN IS STARTING"),
         PlayState::Running => n("GAME RUNNING"),
         PlayState::Unavailable => n("ORIGINAL GAME NOT FOUND"),
     };
@@ -894,6 +961,11 @@ pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response 
             bolted(painter, rect);
             play_label(painter, action_rect, n("PLAY"), size, Slab::Brass, ON_AMBER, down);
         }
+        PlayState::Starting => {
+            painter.add(metal::slab(ui.ctx(), rect, Slab::Brass, 0.0, true));
+            bolted(painter, rect);
+            play_label(painter, action_rect, n("DEPLOYING"), size * 0.8, Slab::Brass, ON_AMBER, true);
+        }
         PlayState::Running => {
             painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, 0.0, false));
             // The lamp pulses (steady while the window is in the background: the game runs
@@ -913,7 +985,11 @@ pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response 
     let status_rect = Rect::from_min_max(pos2(rect.min.x + 3.0, action_rect.max.y), rect.max - vec2(3.0, 3.0));
     painter.rect_filled(status_rect, CornerRadius::same(1), BG_DEEP);
     painter.hline(status_rect.x_range(), status_rect.min.y, Stroke::new(1.0, Color32::from_black_alpha(170)));
-    let status_color = match state { PlayState::Ready => GREEN, PlayState::Attention(_) | PlayState::Running => AMBER, PlayState::Unavailable => STEEL };
+    if state == PlayState::Starting {
+        crate::progress::paint(ui, Rect::from_center_size(status_rect.center(), vec2(status_rect.width() - 20.0, 8.0)), None, true);
+        return response;
+    }
+    let status_color = match state { PlayState::Ready => GREEN, PlayState::Attention(_) | PlayState::Running => AMBER, PlayState::Starting | PlayState::Unavailable => STEEL };
     let row_width = status_text.size().x + 13.0;
     let start = status_rect.center().x - row_width / 2.0;
     painter.add(metal::lamp(pos2(start + 3.0, status_rect.center().y), 2.6, status_color, 1.0));
@@ -1077,11 +1153,13 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, id: 
     let height = (ui.text_style_height(&TextStyle::Button) + 2.0 * s.button_padding.y).max(s.interact_size.y);
     let left = s.button_padding.x.round() as i8;
     let glyph_room = (s.button_padding.x + s.icon_width + s.icon_spacing).round() as i8;
-    let hint_width = WidgetText::from(RichText::new(hint)).into_galley(ui, Some(TextWrapMode::Extend), f32::INFINITY, TextStyle::Body).size().x;
-    let magnifier = hint_width + (left + glyph_room) as f32 + 2.0 <= width;
+    let wide = |words: &str| galley(ui, RichText::new(words)).size().x;
+    // (A hint there is no room for is not cut short: that it is a search says enough.)
+    let shown = if wide(hint) + 2.0 * left as f32 + 2.0 <= width { hint } else { t("Search") };
+    let magnifier = wide(shown) + (left + glyph_room) as f32 + 2.0 <= width;
     let right = if magnifier { glyph_room } else { left };
     let mut edit = egui::TextEdit::singleline(text)
-        .hint_text(RichText::new(hint).color(STEEL_DIM))
+        .hint_text(RichText::new(shown).color(STEEL_DIM))
         .desired_width(width)
         .min_size(vec2(0.0, height))
         .vertical_align(Align::Center)
@@ -1089,18 +1167,33 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, id: 
     if let Some(id) = id {
         edit = edit.id(id);
     }
-    let response = ui.add(edit);
+    let mut response = ui.add(edit);
     name_field(&response, hint);
     if magnifier {
         let glyph = pos2(response.rect.right() - s.button_padding.x - s.icon_width / 2.0, response.rect.center().y);
-        let color = if response.has_focus() {
-            AMBER
-        } else if response.hovered() {
-            TEXT
+        if text.is_empty() {
+            let color = if response.has_focus() {
+                AMBER
+            } else if response.hovered() {
+                TEXT
+            } else {
+                STEEL
+            };
+            paint_glyph(ui.painter(), Glyph::Search, glyph, 1.0, color);
         } else {
-            STEEL
-        };
-        paint_glyph(ui.painter(), Glyph::Search, glyph, 1.0, color);
+            // With something in it, a cross in the magnifier's place: the mouse's way to the whole
+            // list again. (It takes no focus: the keys clear the field itself.)
+            let at = Rect::from_center_size(glyph, vec2(24.0, response.rect.height()));
+            let cross = ui.interact(at, response.id.with("ta_ui::clear"), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+            cross.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), t("Clear the search")));
+            paint_glyph(ui.painter(), Glyph::Close, glyph, 0.8, if cross.hovered() { TEXT_BRIGHT } else { STEEL });
+            if cross.clicked() {
+                text.clear();
+                response.mark_changed();
+                response.request_focus();
+                crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
+            }
+        }
     }
     response
 }
@@ -1117,10 +1210,48 @@ pub fn value_box_width(ui: &Ui, samples: &[&str]) -> f32 {
     (widest + 2.0 * style.spacing.button_padding.x + 2.0).max(style.spacing.interact_size.x).ceil()
 }
 
-/// Where the label of the row being laid out is kept for its slider, which says nothing of itself but
-/// its value: a screen reader reads the two together.
-pub(crate) fn row_label() -> egui::Id {
-    egui::Id::new("ta_ui::widgets::row_label")
+/// The label of the row being laid out ([`in_row`]), for a screen reader: it names the row's slider,
+/// box or drop-down, which says nothing of itself but its value, and its words follow what a button or
+/// a choice of the row says ("CLEAR", "OFF"; on a key, "A").
+#[derive(Clone)]
+struct RowLabel {
+    id: egui::Id,
+    words: Arc<str>,
+}
+
+const ROW_LABEL: &str = "ta_ui::widgets::row_label";
+
+/// Lays out the controls of a row whose label, `words`, is the widget `label`.
+pub(crate) fn in_row(ui: &mut Ui, label: egui::Id, words: &str, add: impl FnOnce(&mut Ui)) {
+    let key = egui::Id::new(ROW_LABEL);
+    ui.data_mut(|d| d.insert_temp(key, RowLabel { id: label, words: words.into() }));
+    add(ui);
+    ui.data_mut(|d| d.remove::<RowLabel>(key));
+}
+
+fn row_label(ctx: &egui::Context) -> Option<RowLabel> {
+    ctx.data(|d| d.get_temp(egui::Id::new(ROW_LABEL)))
+}
+
+/// `control`, which says its value alone, named by the label of the row it is in.
+pub(crate) fn named_by_row(control: Response) -> Response {
+    match row_label(&control.ctx) {
+        Some(row) => control.labelled_by(row.id),
+        None => control,
+    }
+}
+
+/// `control`, one of several in a row, called `says` (translated here), and its row's words after it.
+pub(crate) fn named_in_row(control: Response, says: &str) -> Response {
+    let row = row_label(&control.ctx);
+    let name = spoken(t(says), row.as_ref().map(|row| &*row.words));
+    control.ctx.accesskit_node_builder(control.id, |node| node.set_label(name));
+    control
+}
+
+/// What a control says, and what it is about where that does not say it.
+fn spoken(says: &str, about: Option<&str>) -> String {
+    about.map_or_else(|| says.to_owned(), |about| format!("{says}, {about}"))
 }
 
 /// A slider filling the room it has, its value in a box `value_box` wide at the right: the
@@ -1140,9 +1271,17 @@ pub fn value_slider(ui: &mut Ui, slider: egui::Slider<'_>, value_box: f32) -> Re
         widgets.inactive.bg_fill = LINE;
         widgets.hovered.bg_fill = Color32::from_rgb(78, 75, 65);
         let slot = ui.painter().add(Shape::Noop);
-        let mut response = ui.add(slider);
-        if let Some(label) = ui.data(|d| d.get_temp::<egui::Id>(row_label())) {
-            response = response.labelled_by(label);
+        let response = ui.add(slider);
+        crate::pad::stays_in(&response);
+        // (The rail and the box of its number: each a control of its own.)
+        if let Some(row) = row_label(ui.ctx())
+            && ui.ctx().accesskit_node_builder(response.id, |_| ()).is_some()
+        {
+            let (layer, place) = (ui.layer_id(), response.rect.expand(1.0));
+            let made: Vec<egui::Id> = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.is_focusable() && place.contains_rect(w.rect)).map(|w| w.id).collect());
+            for id in made {
+                ui.ctx().accesskit_node_builder(id, |node| node.push_labelled_by(row.id.accesskit_id()));
+            }
         }
         if response.changed() {
             let key = response.id.with("ta_ui::widgets::slider_tick");
@@ -1194,7 +1333,11 @@ pub fn key_binding(ui: &mut Ui, binding: &str, waiting: Option<&str>, width: f32
     let [larger @ .., least] = SIZES;
     let (keys, caps, plus, gap, row) = larger.into_iter().map(laid_out).find(|(.., row)| row + 12.0 <= most).unwrap_or_else(|| laid_out(least));
     let (rect, response) = ui.allocate_exact_size(vec2(width.max(row + 12.0), CONTROL_HEIGHT), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &named));
+    // (Enter or Space, given to it as its key and held a little long, does not ask for another.)
+    let response = crate::fresh::answer(response, false);
+    let (action, says) = (row_label(ui.ctx()), if waiting.is_some() { t("PRESS A KEY…") } else { &named });
+    // (The action first: its key says little.)
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), action.as_ref().map_or_else(|| says.to_owned(), |action| spoken(&action.words, Some(says)))));
     reveal_focus(ui, &response);
     if response.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
@@ -1304,10 +1447,11 @@ fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
         .collect();
     // Clicks first, so that the chip sets off for a new choice in the frame it is made.
     let mut hits = Vec::with_capacity(options.len());
+    let row = row_label(ui.ctx());
     for (i, ((option, label), segment)) in options.iter().zip(&segments).enumerate() {
         let seg = ui.interact(*segment, response.id.with(i), Sense::click());
         let selected = *value == *option;
-        seg.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), selected, shown(label)));
+        seg.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), selected, spoken(&shown(label), row.as_ref().map(|row| &*row.words))));
         reveal_focus(ui, &seg);
         if seg.clicked() && !selected {
             *value = *option;
@@ -1385,7 +1529,9 @@ pub fn combo_width<S: Into<String>>(ui: &Ui, labels: impl IntoIterator<Item = S>
 fn segmented_list<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)], translate: bool) -> Response {
     let shown_label = |label: &str| if translate { t(label).to_owned() } else { label.to_owned() };
     let shown = options.iter().find(|(o, _)| *o == *value).map_or(String::new(), |(_, label)| shown_label(label));
-    let id = ui.id().with(("ta_ui::segmented", options.iter().map(|(_, label)| *label).collect::<Vec<_>>()));
+    // (Two rows with the same choices, as SHADOWS and EFFECTS, are two lists: by their names.)
+    let row = row_label(ui.ctx()).map(|row| row.words);
+    let id = ui.id().with(("ta_ui::segmented", row.as_deref(), options.iter().map(|(_, label)| *label).collect::<Vec<_>>()));
     let mut changed = false;
     let mut response = egui::ComboBox::from_id_salt(id)
         .selected_text(RichText::new(shown).font(strong(12.5)).extra_letter_spacing(crate::i18n::tracking(0.9)))
@@ -1399,9 +1545,9 @@ fn segmented_list<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T
             }
         })
         .response;
-    // (Named by the choices it holds, as the row of them is read: a list with no name said
-    // nothing of what it chose. A caller with a caption of its own names it after this.)
-    let name = options.iter().map(|(_, label)| shown_label(label)).collect::<Vec<_>>().join(", ");
+    // (Named by its row, or by the choices it holds, as the row of them is read: a list with no name
+    // said nothing of what it chose. A caller with a caption of its own names it after this.)
+    let name = row.map_or_else(|| options.iter().map(|(_, label)| shown_label(label)).collect::<Vec<_>>().join(", "), |row| row.to_string());
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
     if changed {
         response.mark_changed();
@@ -1558,6 +1704,8 @@ pub enum NavIcon {
     Benchmark,
     /// A person from the shoulders up (the profile).
     Profile,
+    /// An arrow going back round (what was changed, to put back).
+    Changed,
 }
 
 /// One entry of the navigation rail: an icon and the name; on the page shown a raised plate and a
@@ -1579,9 +1727,25 @@ pub fn nav_item_sized(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(St
 /// where it would cover the next item; the label in it too when the label had to be shrunk to
 /// fit, and no hint at all for a label shown whole with nothing to add.
 pub fn nav_item_hinted(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, selected: bool, height: f32, hint: Option<&str>) -> Response {
+    nav_entry(ui, icon, label, badge, None, selected, height, hint)
+}
+
+/// [`nav_item_sized`] with how many there are of something behind it at its right, in quiet figures
+/// without a badge's frame: as shown, and as a screen reader says it.
+pub fn nav_item_counted(ui: &mut Ui, icon: NavIcon, label: &str, count: Option<(String, String)>, selected: bool, height: f32) -> Response {
+    let (shown, spoken) = count.unzip();
+    nav_entry(ui, icon, label, shown.map(|shown| (shown, AMBER)), Some(spoken), selected, height, None)
+}
+
+/// An entry of the rail; `quiet`: its badge is bare figures, said so by a screen reader after its name.
+#[allow(clippy::too_many_arguments)]
+fn nav_entry(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, quiet: Option<Option<String>>, selected: bool, height: f32, hint: Option<&str>) -> Response {
     let label = t(label);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+    response.widget_info(|| {
+        let says = quiet.as_ref().and_then(|count| count.as_ref()).map_or_else(|| label.to_string(), |count| format!("{label}, {count}"));
+        WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, says)
+    });
     reveal_focus(ui, &response);
     if response.clicked() && !selected {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Tab);
@@ -1611,11 +1775,12 @@ pub fn nav_item_hinted(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(S
         painter.add(metal::faded_lamp(pos2(rect.min.x + 14.0, rect.center().y), 3.5, GREEN, on, on));
     }
     paint_nav_icon(painter, icon, Rect::from_center_size(pos2(rect.min.x + 38.0, rect.center().y), vec2(18.0, 18.0)), color);
-    let badge_text = badge.map(|(text, color)| (galley(ui, RichText::new(text).font(strong(11.0)).color(color)), color));
-    let room = (rect.width() - 60.0 - badge_text.as_ref().map_or(12.0, |(text, _)| 36.0 + text.size().x)).max(1.0);
+    let badge_text = badge.map(|(text, color)| (galley(ui, RichText::new(text).font(strong(if quiet.is_some() { 13.0 } else { 11.0 })).color(color)), color));
+    let round = if quiet.is_some() { 22.0 } else { 36.0 };
+    let room = (rect.width() - 60.0 - badge_text.as_ref().map_or(12.0, |(text, _)| round + text.size().x)).max(1.0);
     let natural = galley(ui, RichText::new(label).font(strong(15.0)).extra_letter_spacing(crate::i18n::tracking(1.8))).size().x;
     let shrunk = natural > room + 0.5;
-    let text = fitted_galley(ui, |size| RichText::new(label).font(strong(size)).color(color).extra_letter_spacing(crate::i18n::tracking(1.8 * size / 15.0)), 15.0, room, 0.8);
+    let text = fitted_letters(ui, |size| RichText::new(label).font(strong(size)).color(color), 15.0, 1.8, room, 0.8);
     let at = pos2(rect.min.x + 60.0, rect.center().y - text.size().y / 2.0);
     if selected {
         metal::embossed(painter, at, text, color);
@@ -1623,7 +1788,11 @@ pub fn nav_item_hinted(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(S
         painter.galley(at, text, color);
     }
     focus_ring(ui, &response, rect.shrink(7.0));
-    if let Some((text, badge_color)) = badge_text {
+    if quiet.is_some() {
+        if let Some((text, color)) = badge_text {
+            painter.galley(pos2(rect.max.x - 12.0 - text.size().x, rect.center().y - text.size().y / 2.0), text, color);
+        }
+    } else if let Some((text, badge_color)) = badge_text {
         let r = Rect::from_center_size(
             pos2(rect.max.x - 22.0 - text.size().x / 2.0, rect.center().y),
             vec2(text.size().x + 12.0, 18.0),
@@ -1708,6 +1877,7 @@ pub fn paint_nav_icon(painter: &Painter, icon: NavIcon, r: Rect, color: Color32)
     let c = r.center();
     let stroke = Stroke::new(1.6, color);
     match icon {
+        NavIcon::Changed => paint_glyph(painter, Glyph::Undo, c, 1.3, color),
         NavIcon::Play => {
             painter.add(Shape::convex_polygon(
                 vec![pos2(c.x - 5.0, c.y - 7.0), pos2(c.x + 7.0, c.y), pos2(c.x - 5.0, c.y + 7.0)],
@@ -1921,6 +2091,25 @@ mod tests {
             let room = wide(12.0) - 5.0;
             let cut = fitted_galley(ui, label, 20.0, room, 0.6);
             assert!(cut.elided && cut.size().x <= room + 0.5 && cut.size().y <= galley(ui, label(12.0)).size().y, "cut short at its least size: {:?} of {room}", cut.size());
+        })
+        .drop_without_applying_deltas();
+    }
+
+    /// A button with only so much room keeps to it, its words smaller and still whole; with room enough it is
+    /// as wide as it always was.
+    #[test]
+    fn a_button_keeps_to_the_room_it_is_given() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let label = "AFFICHER SUR VOTRE PROFIL";
+            let button = || ActionButton::secondary(label).height(28.0);
+            let whole = button().width_in(ui);
+            assert_eq!(button().within(whole + 1.0).width_in(ui), whole);
+            let room = whole * 0.85;
+            assert!(!button().within(room).label_galley(ui).elided, "whole in {room} of {whole}");
+            let wide = ui.add(button().within(room)).rect.width();
+            assert!(wide <= room + 0.1 && wide > room * 0.9, "{wide} in {room}");
         })
         .drop_without_applying_deltas();
     }
@@ -2316,6 +2505,91 @@ mod tests {
             assert!(labels.contains(&words), "{words:?} in {labels:?}");
         }
         assert!(!labels.contains(&"OK"), "the unnamed mark: {labels:?}");
+    }
+
+    /// Words set wide come closer together where there is no room for them, then they are smaller, then cut.
+    #[test]
+    fn letters_set_wide_come_closer_before_they_shrink() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let _ = frame(&ctx, input(None), |ui| {
+            let words = |width: f32| fitted_letters(ui, |size| RichText::new("ALL SYSTEMS GO").font(strong(size)), 12.5, 2.2, width, 0.86);
+            let size = |words: &Galley| words.job.sections[0].format.font_id.size;
+            let whole = words(1000.0);
+            let wide = whole.size().x;
+            let closer = words(wide - 4.0);
+            assert!(closer.size().x <= wide - 4.0 && size(&closer) == size(&whole) && !closer.elided);
+            let smaller = words(wide * 0.8);
+            assert!(smaller.size().x <= wide * 0.8 && size(&smaller) < size(&whole) && !smaller.elided);
+            let cut = words(wide * 0.4);
+            assert!(cut.size().x <= wide * 0.4 && cut.elided);
+        });
+    }
+
+    /// The words painted in a frame. (An empty field's own line has none.)
+    fn painted(output: &egui::FullOutput) -> Vec<String> {
+        fn each(shape: &Shape, found: &mut Vec<String>) {
+            match shape {
+                Shape::Text(text) if !text.galley.text().is_empty() => found.push(text.galley.text().to_owned()),
+                Shape::Vec(shapes) => shapes.iter().for_each(|shape| each(shape, found)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        output.shapes.iter().for_each(|clipped| each(&clipped.shape, &mut found));
+        found
+    }
+
+    /// Two rows with the same choices, too narrow for their segments, are two lists: each opens by itself and sets
+    /// its own row's value. (The settings' SHADOWS and EFFECTS were one, in the languages with long words for them.)
+    #[test]
+    fn two_rows_of_the_same_choices_are_two_lists() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let options = [(0, "THE FIRST OF THEM"), (1, "THE SECOND OF THEM"), (2, "THE LAST OF THEM")];
+        let mut values = [0, 1];
+        let mut time = 1.0;
+        let mut show = |values: &mut [i32; 2], events: Vec<egui::Event>| {
+            time += 0.2;
+            let mut lists = Vec::new();
+            let output = frame(&ctx, egui::RawInput { time: Some(time), events, ..input(None) }, |ui| {
+                ui.set_max_width(150.0);
+                lists = values.iter_mut().zip(["SHADOWS", "EFFECTS"]).map(|(value, words)| {
+                    let label = ui.label(words).id;
+                    let mut list = None;
+                    in_row(ui, label, words, |ui| list = Some(segmented(ui, value, &options)));
+                    list.unwrap()
+                }).collect();
+            });
+            (lists, painted(&output))
+        };
+        let click = |at: Pos2| [true, false].map(|pressed| vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
+        show(&mut values, Vec::new());
+        let (lists, words) = show(&mut values, Vec::new());
+        assert_ne!(lists[0].id, lists[1].id);
+        assert!(!words.iter().any(|words| words.contains("widget ID")), "egui marks two controls under one id: {words:?}");
+        let count = |words: &[String], what: &str| words.iter().filter(|word| *word == what).count();
+        assert_eq!((count(&words, "THE FIRST OF THEM"), count(&words, "THE LAST OF THEM")), (1, 0), "both closed: {words:?}");
+        for events in click(lists[1].rect.center()) { show(&mut values, events); }
+        let (_, words) = show(&mut values, Vec::new());
+        assert_eq!((count(&words, "THE FIRST OF THEM"), count(&words, "THE LAST OF THEM")), (2, 1), "the second alone open: {words:?}");
+        assert_eq!(values, [0, 1]);
+    }
+
+    /// A search box's hint is whole or it is SEARCH, never cut; a screen reader hears the whole of it.
+    #[test]
+    fn a_hint_there_is_no_room_for_is_not_cut() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.enable_accesskit();
+        let hint = "Search the maps and the planets they are on";
+        for (width, shown) in [(400.0, hint), (150.0, "Search")] {
+            let mut text = String::new();
+            let output = frame(&ctx, input(None), |ui| { search_field(ui, &mut text, hint, width, None); });
+            assert_eq!(painted(&output), [shown], "{width} wide");
+            let nodes = output.platform_output.accesskit_update.expect("an accessibility tree").nodes;
+            assert!(nodes.iter().any(|(_, node)| node.label() == Some(hint)), "{width} wide");
+        }
     }
 
     #[test]

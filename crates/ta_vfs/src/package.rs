@@ -126,12 +126,15 @@ impl Unpacker {
         // (Its listing first: a package of more entries than the limits, a hundred thousand tiny
         // files, is refused at once, not after minutes of unpacking. A listing that does not come
         // is no verdict: what comes out is measured as it does.)
-        match self.listing(&named, cancelled, max_entries) {
+        let listed = match self.listing(&named, cancelled, max_entries) {
             Ok((entries, bytes)) if entries > max_entries || bytes.is_some_and(|bytes| bytes > max_bytes) => return Err(too_much()),
             Err(PackageError::Cancelled) => return Err(PackageError::Cancelled),
-            Err(error) => log::info!("{file}: no listing before unpacking ({error})"),
-            Ok(_) => {}
-        }
+            Err(error) => {
+                log::info!("{file}: no listing before unpacking ({error})");
+                None
+            }
+            Ok((_, bytes)) => bytes,
+        };
         let mut command = self.command(&named, false);
         let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| failed(e.to_string()))?;
         // (Its complaints read on a thread of their own: a full pipe would stall it.)
@@ -176,7 +179,7 @@ impl Unpacker {
         }
         check_tree(into, max_entries, max_bytes)?;
         let packed = std::fs::metadata(&archive).map_or(0, |m| m.len());
-        if packed > 1 << 20 && tree_size(into) < packed / 2 {
+        if far_from_whole(listed, packed, tree_size(into)) {
             return Err(PackageError::Incomplete { file });
         }
         Ok(())
@@ -361,6 +364,15 @@ fn past_limits(root: &Path, entries: usize, bytes: u64) -> bool {
     false
 }
 
+/// Whether what came out of a package (`out` bytes) is far from all of it: less than half of what
+/// its listing says it holds, or where that says no size, of what the package itself weighs. (Not
+/// that wherever it does: a package of thousands of tiny files is mostly its own list of them, and
+/// weighs more than twice what is in it.)
+fn far_from_whole(listed: Option<u64>, packed: u64, out: u64) -> bool {
+    let expected = listed.unwrap_or(packed);
+    expected > 1 << 20 && out < expected / 2
+}
+
 fn tree_size(dir: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     rd.flatten()
@@ -430,6 +442,15 @@ pub struct Plan {
     /// Left out, for the report: programs, settings, placeholders, archives that do not read,
     /// optional extras.
     pub skipped: Vec<String>,
+    /// Of what is left out, what a player would miss (as the package names it): TA archives apart
+    /// from the content, optional extras most often.
+    pub extras: Vec<String>,
+    /// Of what is left out, the TA archives that do not read (as the package names them): damaged,
+    /// a download cut short, or packed in a way not read. The mod lacks what is in them.
+    pub damaged: Vec<String>,
+    /// The package's other mods: the folders beside this content's with a manifest and content of
+    /// their own (each planned as a package by itself: [`plan`] of its folder).
+    pub others: Vec<PathBuf>,
     /// Units and maps the content brings (`.fbi` and `.ota` files).
     pub units: usize,
     pub maps: usize,
@@ -504,6 +525,8 @@ fn safe_relative(path: &str) -> bool {
 /// reads, with files in it. Not one: `Err(None)` (no header, or nothing in it: a placeholder),
 /// or `Err(Some(why))`, one whose directory does not read.
 fn ta_archive(path: &Path) -> Result<ta_formats::hpi::HpiArchive, Option<String>> {
+    #[cfg(test)]
+    OPENED.lock().unwrap().push(path.to_path_buf());
     let mut magic = [0u8; 4];
     let mut f = std::fs::File::open(path).map_err(|_| None)?;
     std::io::Read::read_exact(&mut f, &mut magic).map_err(|_| None)?;
@@ -517,6 +540,10 @@ fn ta_archive(path: &Path) -> Result<ta_formats::hpi::HpiArchive, Option<String>
     }
 }
 
+/// The files [`ta_archive`] opened (the tests': which files a look through a package reads).
+#[cfg(test)]
+static OPENED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// Whether a file is an empty placeholder: no `HAPI` header at all, or an archive with no file
 /// in it (not a damaged archive). Named like one of the install's archives, it blanks that one
 /// ([`crate::mods::replaced_archives`]).
@@ -524,13 +551,62 @@ pub fn is_placeholder(path: &Path) -> bool {
     matches!(ta_archive(path), Err(None))
 }
 
-/// Chooses the TA content of an unpacked package; see the module documentation.
-pub fn plan(unpacked: &Path) -> Result<Plan, PackageError> {
-    plan_within(unpacked, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES)
+/// Kinds of file (their extensions, in lower case) that are no TA archive, whatever is in them:
+/// the game's own data, and what else comes with mods. They are not opened to see: Windows' virus
+/// guard reads each new file through at its first opening, and a mod can hold thousands. (An
+/// archive under a name of its mod's own has a kind of its own, `rev31.mwp`: any other is opened.
+/// Documents and pictures are told by their own lists.)
+const NEVER_ARCHIVES: &[&str] = &[
+    "fbi", "tdf", "gui", "cob", "bos", "3do", "gaf", "taf", "wav", "mp3", "ogg", "flac", "pcx", "tnt", "ota", "sct", "fnt", "pal", "alp", "lht", "shd",
+    "toml", "json", "xml", "ini", "cfg", "log", "url", "lnk", "exe", "dll", "bat", "cmd", "ps1", "py", "lua", "wasm", "zip", "rar", "7z", "psd", "xcf", "bmp", "ico",
+];
+
+/// Whether a file of this extension (in lower case) could be a TA archive, and is opened to see.
+fn may_be_archive(extension: &str) -> bool {
+    !NEVER_ARCHIVES.contains(&extension) && !DOCUMENT_EXTENSIONS.contains(&extension) && !crate::mods::MEDIA_EXTENSIONS.contains(&extension)
 }
 
-/// [`plan`], the package held to these limits ([`check_tree`]).
-fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Plan, PackageError> {
+/// What the files of a package that could be TA archives prove to be ([`ta_archive`]), in their
+/// order: several looked at at once, as each opening may wait for the virus guard. `looked` is
+/// told how many are done, of how many; stopped as soon as `cancelled` says so.
+#[allow(clippy::type_complexity)]
+fn look_at_archives(paths: &[PathBuf], cancelled: &dyn Fn() -> bool, looked: &dyn Fn(usize, usize)) -> Result<Vec<Result<(), Option<String>>>, PackageError> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    const AT_ONCE: usize = 16;
+    let (next, done, stop) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
+    let found: Vec<std::sync::OnceLock<Result<(), Option<String>>>> = paths.iter().map(|_| std::sync::OnceLock::new()).collect();
+    let work = || while !stop.load(Ordering::Relaxed) {
+        let at = next.fetch_add(1, Ordering::Relaxed);
+        let Some(path) = paths.get(at) else { break };
+        let _ = found[at].set(ta_archive(path).map(|_| ()));
+        done.fetch_add(1, Ordering::Release);
+    };
+    std::thread::scope(|scope| {
+        let helpers: Vec<_> = (0..AT_ONCE.min(paths.len())).map(|_| scope.spawn(work)).collect();
+        while !helpers.iter().all(|helper| helper.is_finished()) {
+            if cancelled() { stop.store(true, Ordering::Relaxed); }
+            looked(done.load(Ordering::Acquire), paths.len());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
+    if stop.load(Ordering::Relaxed) || cancelled() { return Err(PackageError::Cancelled); }
+    looked(paths.len(), paths.len());
+    Ok(found.into_iter().map(|found| found.into_inner().unwrap_or(Err(None))).collect())
+}
+
+/// Chooses the TA content of an unpacked package; see the module documentation.
+pub fn plan(unpacked: &Path) -> Result<Plan, PackageError> {
+    plan_cancellable(unpacked, &|| false, &|_, _| {})
+}
+
+/// [`plan`], stopped as soon as `cancelled` says so; `looked` is told how many of the files that
+/// may be archives have been looked at, of how many.
+pub fn plan_cancellable(unpacked: &Path, cancelled: &dyn Fn() -> bool, looked: &dyn Fn(usize, usize)) -> Result<Plan, PackageError> {
+    plan_within(unpacked, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES, cancelled, looked)
+}
+
+/// [`plan_cancellable`], the package held to these limits ([`check_tree`]).
+fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64, cancelled: &dyn Fn() -> bool, looked: &dyn Fn(usize, usize)) -> Result<Plan, PackageError> {
     check_tree(unpacked, max_entries, max_bytes)?;
     // Every TA archive in the package (a few levels down), and every TA folder; TA Reborn's own
     // folders apart: they tell a manifest's folder holds data, but never where a package without
@@ -541,6 +617,9 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Pl
     let mut stubs: Vec<PathBuf> = Vec::new();
     let mut unreadable: Vec<(PathBuf, String)> = Vec::new();
     let mut manifests = Vec::new();
+    // (Each file that may be an archive, its size, and whether it is named as one.)
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut known: Vec<(u64, bool)> = Vec::new();
     walk(unpacked, 0, &mut |path, is_dir| {
         if is_dir {
             let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().to_ascii_lowercase());
@@ -557,20 +636,32 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Pl
         if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("mod.toml")) {
             manifests.push(path.parent().unwrap_or(unpacked).to_path_buf());
         }
-        let size = std::fs::metadata(path).map_or(0, |m| m.len());
         let named = ARCHIVE_EXTENSIONS.contains(&ext.as_str());
-        match if named || size >= 4 { ta_archive(path) } else { Err(None) } {
-            Ok(_) => archives.push((path.to_path_buf(), size)),
-            // (Not a placeholder: an archive the mod needs, damaged or packed in a way not read.)
-            Err(Some(why)) => unreadable.push((path.to_path_buf(), why)),
-            Err(None) if named => stubs.push(path.to_path_buf()),
-            Err(None) => {}
+        if !named && !may_be_archive(&ext) { return; }
+        let size = std::fs::metadata(path).map_or(0, |m| m.len());
+        if named || size >= 4 {
+            candidates.push(path.to_path_buf());
+            known.push((size, named));
         }
     });
+    for ((path, (size, named)), found) in candidates.iter().zip(known).zip(look_at_archives(&candidates, cancelled, looked)?) {
+        match found {
+            Ok(()) => archives.push((path.clone(), size)),
+            // (Not a placeholder: an archive the mod needs, damaged or packed in a way not read.)
+            Err(Some(why)) => unreadable.push((path.clone(), why)),
+            Err(None) if named => stubs.push(path.clone()),
+            Err(None) => {}
+        }
+    }
     // An authored mod's manifest takes precedence over legacy layout guesses when its
     // own folder contains data. A wrapper manifest without data still uses the old layout.
     manifests.sort_by_key(|dir| (dir.components().count(), dir.clone()));
-    let mut authored = None;
+    let mut authored: Option<PathBuf> = None;
+    // (The package's other mods: beside the first, not in it. What a mod keeps in its own folder,
+    // its examples say, are not mods of the package's.)
+    let mut others: Vec<PathBuf> = Vec::new();
+    // (Such examples, with a manifest of their own: neither mods of the package's nor extras.)
+    let mut examples: Vec<PathBuf> = Vec::new();
     // (Else, the shallowest of a mod that brings nothing of TA's: one that only themes the
     // interface, presents itself or blanks archives. Taken only where nothing else is found.)
     let mut presenting = None;
@@ -580,8 +671,10 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Pl
         let Ok(Some(own)) = crate::mods::read_mod(&dir) else { continue };
         if folder_parents.contains(&dir) || reborn_parents.contains(&dir) || archives.iter().any(|(path, _)| path.parent() == Some(dir.as_path()))
             || renamed_folders(&own.manifest.rename).is_ok_and(|renamed| renamed.iter().any(|name| crate::install::find_dir_ci(&dir, name).is_some())) {
-            authored = Some(dir);
-            break;
+            if authored.is_none() { authored = Some(dir); }
+            else if authored.iter().chain(&others).any(|taken| dir.starts_with(taken)) { examples.push(dir); }
+            else { others.push(dir); }
+            continue;
         }
         if presenting.is_none() && presents(&own.manifest) {
             presenting = Some(dir);
@@ -618,7 +711,7 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Pl
         (crate::mods::implicit_folder_manifest(&root), None)
     };
     let declared = renamed_folders(&own.rename)?;
-    let mut plan = Plan { root: root.clone(), rename: own.rename.clone(), authored: has_manifest.then(|| own.clone()), authored_text, ..Default::default() };
+    let mut plan = Plan { root: root.clone(), rename: own.rename.clone(), authored: has_manifest.then(|| own.clone()), authored_text, others, ..Default::default() };
     // The pictures (and its theme's files) its manifest names beside the content, wherever they
     // are there, in the order it names them (those in a folder kept whole come with it: below).
     let mut named: Vec<PathBuf> = Vec::new();
@@ -629,10 +722,28 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Pl
         }
     }
     let mut media_folders = Vec::new();
+    // (Another mod's of the package is that mod's, not an extra of this one's.)
+    let another = |path: &Path, others: &[PathBuf]| others.iter().chain(&examples).any(|other| path.starts_with(other));
     plan.archives = archives.iter().filter(|(p, _)| p.parent() == Some(root.as_path())).map(|(p, _)| p.clone()).collect();
     plan.archives.sort();
     for (path, _) in archives.iter().filter(|(p, _)| p.parent() != Some(root.as_path())) {
         plan.skipped.push(format!("{} (an extra, not beside the main content)", rel(path)));
+        if !another(path, &plan.others) { plan.extras.push(rel(path)); }
+    }
+    // (TA's folders of loose data apart from the content, in none of another mod's nor in a game
+    // folder itself, are an extra as much as an archive is.)
+    let mut apart: Vec<&PathBuf> = folder_parents.iter().filter(|parent| **parent != root && !another(parent, &plan.others)
+        && !rel(parent).split('/').any(|part| game_folder(&part.to_lowercase()))).collect();
+    apart.sort();
+    apart.dedup();
+    for parent in apart {
+        let name = rel(parent);
+        if !name.is_empty() { plan.extras.push(format!("{name}/")); continue; }
+        // (At the package's own top: by the folders' names.)
+        let mut names: Vec<String> = std::fs::read_dir(parent).into_iter().flatten().flatten().filter(|entry| entry.path().is_dir())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| TA_FOLDERS.contains(&name.to_lowercase().as_str())).collect();
+        names.sort();
+        plan.extras.extend(names.into_iter().map(|name| format!("{name}/")));
     }
     for stub in &stubs {
         plan.skipped.push(format!("{} (empty placeholder)", rel(stub)));
@@ -647,6 +758,7 @@ fn plan_within(unpacked: &Path, max_entries: usize, max_bytes: u64) -> Result<Pl
     plan.placeholders.sort();
     for (path, why) in &unreadable {
         plan.skipped.push(format!("{} (unreadable: {why})", rel(path)));
+        if !another(path, &plan.others) { plan.damaged.push(rel(path)); }
     }
     let mut entries: Vec<PathBuf> = std::fs::read_dir(&root).map_err(io(&root))?.flatten().map(|e| e.path()).collect();
     entries.sort();
@@ -936,7 +1048,7 @@ pub fn install(plan: &Plan, manifest: &ModManifest, mods_dir: &Path) -> Result<P
 /// not held to what a download may unpack to. The maps of a large collection pass 8 GiB, and the
 /// pack's maps kept are linked into it, each counted whole.
 pub fn install_made(made: &Path, manifest: &ModManifest, mods_dir: &Path) -> Result<PathBuf, PackageError> {
-    let plan = plan_within(made, usize::MAX, u64::MAX)?;
+    let plan = plan_within(made, usize::MAX, u64::MAX, &|| false, &|_, _| {})?;
     install_within(&plan, manifest, mods_dir, || Ok(()), usize::MAX, u64::MAX, false)
 }
 
@@ -983,6 +1095,34 @@ pub fn install_keeping_previous<G>(
     install_within(plan, manifest, mods_dir, before_commit, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES, true)
 }
 
+/// [`install_keeping_previous`] as far as the swap: the new version whole in the mods folder, out
+/// of sight, to be put in its place when the caller says ([`Staged::publish`]), at once or once
+/// what reads the installed version has let go of it.
+pub fn stage_keeping_previous(plan: &Plan, manifest: &ModManifest, mods_dir: &Path) -> Result<Staged, PackageError> {
+    stage_within(plan, manifest, mods_dir, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_BYTES, true)
+}
+
+/// A mod's new version, whole and on the disk in its mods folder, under a name no scan takes for a
+/// mod's (`.<id>.installing`): all but its swap done ([`stage_keeping_previous`]). It holds the
+/// mod's install lock, so no other install of the mod, nor [`recover`], comes in between. Dropped
+/// without being put in place it takes its copy with it, the installed version as it was.
+pub struct Staged {
+    mods_dir: PathBuf,
+    id: String,
+    staging: PathBuf,
+    /// The version replaced is kept to go back to.
+    keep: bool,
+    /// (Let go of last, once the copy is away: a field is dropped after its owner's `drop`.)
+    _transaction: std::fs::File,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        // (Put in place, nothing is there any more.)
+        let _ = std::fs::remove_dir_all(&self.staging);
+    }
+}
+
 /// Where an update of the mod `id` keeps the version it replaced: hidden from discovery, as the
 /// installer's working folders are, and never a folder an install takes.
 fn previous_dir(mods_dir: &Path, id: &str) -> PathBuf {
@@ -1024,6 +1164,7 @@ pub fn roll_back(mods_dir: &Path, id: &str) -> Result<(PathBuf, PathBuf), Packag
     if std::fs::symlink_metadata(&gone).is_ok() {
         discard(mods_dir, &gone)?;
     }
+    let _replacing = Replacing::begin();
     rename_patiently(&target, &gone).map_err(io(&target))?;
     if let Err(error) = rename_patiently(&previous, &target) {
         let _ = rename_patiently(&gone, &target);
@@ -1054,6 +1195,13 @@ fn install_within<G>(
     max_bytes: u64,
     keep: bool,
 ) -> Result<PathBuf, PackageError> {
+    let staged = stage_within(plan, manifest, mods_dir, max_entries, max_bytes, keep)?;
+    let commit = before_commit()?;
+    staged.publish(commit)
+}
+
+/// The content of `plan` laid out in the mods folder as the mod's next version, out of sight.
+fn stage_within(plan: &Plan, manifest: &ModManifest, mods_dir: &Path, max_entries: usize, max_bytes: u64, keep: bool) -> Result<Staged, PackageError> {
     // Discovery and profile settings use lower-case IDs. Publication, transaction locks
     // and the manifest must use that same identity even for callers constructing metadata.
     let mut canonical = manifest.clone();
@@ -1114,16 +1262,10 @@ fn install_within<G>(
     }
     // Profiles share installed mods, and more than one launcher can be open. Keep
     // staging, replacement and rollback names exclusive for this mod until publication.
-    let _transaction = lock_install(mods_dir, &manifest.id)?;
+    let transaction = lock_install(mods_dir, &manifest.id)?;
     reject_archive_target(mods_dir, &manifest.id)?;
     let staging = mods_dir.join(format!(".{}.installing", manifest.id));
     let old = mods_dir.join(format!(".{}.old", manifest.id));
-    let ordinary = |path: &Path| match std::fs::symlink_metadata(path) {
-        Ok(meta) if crate::is_link(&meta) || !meta.is_dir() => Err(PackageError::Unsafe(format!("{} is not an ordinary directory", path.display()))),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(io(path)(error)),
-    };
     ordinary(&staging)?;
     ordinary(&old)?;
     for path in [&staging, &old] {
@@ -1139,118 +1281,136 @@ fn install_within<G>(
     }
     remove_directory(&staging)?;
     std::fs::create_dir(&staging).map_err(io(&staging))?;
-    // (Whatever stops it from here leaves no half-made copy behind.)
-    let staged = (|| -> Result<(), PackageError> {
-        for path in &plan.archives {
-            move_path(path, &staging.join(archive_name(path)))?;
-        }
-        for path in &plan.folders {
-            if let Some(name) = path.file_name() {
-                move_path(path, &staging.join(name))?;
-            }
-        }
-        if !plan.docs.is_empty() {
-            let docs = staging.join("docs");
-            std::fs::create_dir_all(&docs).map_err(io(&docs))?;
-            for path in &plan.docs {
-                if let Some(name) = path.file_name() {
-                    move_path(path, &docs.join(name))?;
-                }
-            }
-        }
-        for (path, to) in &plan.media {
-            let target = staging.join(to);
-            if let Some(folder) = target.parent() { std::fs::create_dir_all(folder).map_err(io(folder))?; }
-            move_path(path, &target)?;
-        }
-        let mut manifest = manifest.clone();
-        manifest.rename.extend(plan.rename.clone());
-        for name in &plan.replaces {
-            if !manifest.replaces.contains(name) { manifest.replaces.push(name.clone()); }
-        }
-        // (Over the package's own, where it has one: its comments, and keys this TA Reborn does not
-        // know, a later one's, kept.)
-        let text = crate::mods::write_manifest(plan.authored_text.as_deref(), &manifest)
-            .map_err(|e| PackageError::Io { path: "mod.toml".into(), source: std::io::Error::other(e) })?;
-        let toml_path = staging.join("mod.toml");
-        std::fs::write(&toml_path, text).map_err(io(&toml_path))
-    })();
-    if let Err(error) = staged {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(error);
+    // (Whatever stops it from here leaves no half-made copy behind: it goes as this is dropped.)
+    let staged = Staged { mods_dir: mods_dir.to_path_buf(), id: manifest.id.clone(), staging, keep, _transaction: transaction };
+    let staging = &staged.staging;
+    for path in &plan.archives {
+        move_path(path, &staging.join(archive_name(path)))?;
     }
+    for path in &plan.folders {
+        if let Some(name) = path.file_name() {
+            move_path(path, &staging.join(name))?;
+        }
+    }
+    if !plan.docs.is_empty() {
+        let docs = staging.join("docs");
+        std::fs::create_dir_all(&docs).map_err(io(&docs))?;
+        for path in &plan.docs {
+            if let Some(name) = path.file_name() {
+                move_path(path, &docs.join(name))?;
+            }
+        }
+    }
+    for (path, to) in &plan.media {
+        let target = staging.join(to);
+        if let Some(folder) = target.parent() { std::fs::create_dir_all(folder).map_err(io(folder))?; }
+        move_path(path, &target)?;
+    }
+    let mut written = manifest.clone();
+    written.rename.extend(plan.rename.clone());
+    for name in &plan.replaces {
+        if !written.replaces.contains(name) { written.replaces.push(name.clone()); }
+    }
+    // (Over the package's own, where it has one: its comments, and keys this TA Reborn does not
+    // know, a later one's, kept.)
+    let text = crate::mods::write_manifest(plan.authored_text.as_deref(), &written)
+        .map_err(|e| PackageError::Io { path: "mod.toml".into(), source: std::io::Error::other(e) })?;
+    let toml_path = staging.join("mod.toml");
+    std::fs::write(&toml_path, text).map_err(io(&toml_path))?;
     // Obsolete content may be large; clear it outside the short publication guard
     // only when a live copy of the mod exists. After a crash between the two renames, .old
     // is the only previous installation: retain it on cancellation or staging
     // failure, and let the rollback below restore it if publication fails.
-    if install_target(mods_dir, &manifest.id).is_some_and(|live| live.exists())
-        && let Err(error) = discard(mods_dir, &old)
-    {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(error);
-    }
+    if install_target(mods_dir, &manifest.id).is_some_and(|live| live.exists()) { discard(mods_dir, &old)?; }
     // (On the disk before it takes the installed copy's place: see `sync_tree`.)
-    sync_tree(&staging);
-    let commit = match before_commit() {
-        Ok(guard) => guard,
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(error);
+    sync_tree(staging);
+    Ok(staged)
+}
+
+/// That `path` is a folder (no link, no file), or nothing at all.
+fn ordinary(path: &Path) -> Result<(), PackageError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if crate::is_link(&meta) || !meta.is_dir() => Err(PackageError::Unsafe(format!("{} is not an ordinary directory", path.display()))),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io(path)(error)),
+    }
+}
+
+impl Staged {
+    /// Whether a copy of the mod is installed now, whose place this version would take.
+    pub fn replaces(&self) -> bool {
+        install_target(&self.mods_dir, &self.id).is_some_and(|target| target.exists())
+    }
+
+    /// Puts the version in its place, in one swap; returns the mod's folder. `guard` is held for
+    /// the swap alone: what becomes of the version replaced comes after it.
+    pub fn publish<G>(self, guard: G) -> Result<PathBuf, PackageError> {
+        let (mods_dir, id, staging) = (&self.mods_dir, &self.id, &self.staging);
+        let old = mods_dir.join(format!(".{id}.old"));
+        // One publication at a time in the folder, its target chosen now: another install (another
+        // launcher, `ta-tools`), of another mod, may have published to the name this one would have
+        // taken while it staged (`foo-2`, beside another mod's `foo`): that is never replaced.
+        let publishing = lock_publication(mods_dir)?;
+        let target = install_target(mods_dir, id).ok_or_else(|| PackageError::Unsafe(format!("no free folder for {id} in {}", mods_dir.display())))?;
+        reject_archive_target(mods_dir, id)?;
+        ordinary(&target)?;
+        // Swap the new version in (the old one out of the way first), what this program reads the
+        // mods with letting go of them meanwhile.
+        let replacing = Replacing::begin();
+        if target.exists() { rename_patiently(&target, &old).map_err(io(&target))?; }
+        if let Err(error) = rename_patiently(staging, &target) {
+            if old.exists() { let _ = rename_patiently(&old, &target); }
+            return Err(io(staging)(error));
         }
-    };
-    // One publication at a time in the folder, its target chosen now: another install (another
-    // launcher, `ta-tools`), of another mod, may have published to the name this one would have
-    // taken while it staged (`foo-2`, beside another mod's `foo`): that is never replaced.
-    let publishing = match lock_publication(mods_dir) {
-        Ok(lock) => lock,
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(error);
+        drop(replacing);
+        drop(publishing);
+        drop(guard);
+        // (The swap itself on the disk too, where a folder can be flushed.)
+        #[cfg(unix)]
+        let _ = std::fs::File::open(mods_dir).and_then(|dir| dir.sync_all());
+        // The version replaced kept as the mod's previous one where it is asked for (an older one kept
+        // before goes), else gone.
+        let replaced = old.exists();
+        let kept = self.keep && replaced && {
+            let previous = previous_dir(mods_dir, id);
+            discard(mods_dir, &previous).is_ok() && rename_patiently(&old, &previous).is_ok()
+        };
+        if !kept {
+            let _ = discard(mods_dir, &old);
+            // (Replaced without being kept: a version kept before is not the one before this any more.)
+            if replaced { let _ = discard(mods_dir, &previous_dir(mods_dir, id)); }
         }
-    };
-    let target = match install_target(mods_dir, &manifest.id) {
-        Some(target) => target,
-        None => {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(PackageError::Unsafe(format!("no free folder for {} in {}", manifest.id, mods_dir.display())));
-        }
-    };
-    if let Err(error) = reject_archive_target(mods_dir, &manifest.id) {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(error);
+        Ok(target)
     }
-    if let Err(error) = ordinary(&target) {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(error);
+}
+
+/// How many mods' folders this program is moving or removing now ([`Replacing`]).
+static REPLACING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A mod's folder is being moved or removed for as long as this is held. Windows refuses that while
+/// a file in the folder is open, and an archive mounted is one, however long ago it was last read:
+/// what reads the mods on a thread of its own lets go of them when it sees this ([`replacing`]).
+pub struct Replacing(());
+
+impl Replacing {
+    pub fn begin() -> Self {
+        REPLACING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(())
     }
-    // Swap the new version in (the old one out of the way first).
-    if target.exists() && let Err(error) = rename_patiently(&target, &old) {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(io(&target)(error));
+}
+
+impl Drop for Replacing {
+    fn drop(&mut self) {
+        REPLACING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
-    if let Err(error) = rename_patiently(&staging, &target) {
-        if old.exists() { let _ = rename_patiently(&old, &target); }
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(io(&staging)(error));
-    }
-    drop(publishing);
-    drop(commit);
-    // (The swap itself on the disk too, where a folder can be flushed.)
-    #[cfg(unix)]
-    let _ = std::fs::File::open(mods_dir).and_then(|dir| dir.sync_all());
-    // The version replaced kept as the mod's previous one where it is asked for (an older one kept
-    // before goes), else gone.
-    let replaced = old.exists();
-    let kept = keep && replaced && {
-        let previous = previous_dir(mods_dir, &manifest.id);
-        discard(mods_dir, &previous).is_ok() && rename_patiently(&old, &previous).is_ok()
-    };
-    if !kept {
-        let _ = discard(mods_dir, &old);
-        // (Replaced without being kept: a version kept before is not the one before this any more.)
-        if replaced { let _ = discard(mods_dir, &previous_dir(mods_dir, &manifest.id)); }
-    }
-    Ok(target)
+}
+
+/// Whether a mod's folder is being moved or removed now ([`Replacing`]): no time to hold the mods'
+/// archives open. A long look through them asks between two files, lets go, and begins again once
+/// it is over.
+pub fn replacing() -> bool {
+    REPLACING.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
 /// How long a rename of the swap waits for a file in the way to be let go of.
@@ -2301,6 +2461,41 @@ banner = \"docs/banner.png\"
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// What reads a mod on another thread, its archive open, is told as the mod's folder is to be
+    /// moved, and lets go of it: its update goes in, and is rolled back from, with no such reader
+    /// in the way. (Windows moves no folder with an open file in it.)
+    #[cfg(windows)]
+    #[test]
+    fn a_mods_readers_are_told_as_its_folder_is_moved() {
+        let base = std::env::temp_dir().join(format!("ta_package_readers_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mods = base.join("mods");
+        let version = |version: &str| {
+            let source = base.join(format!("source {version}"));
+            crate::test_archive::write(&source.join("units.ufo"), &[("units/new.fbi", version.as_bytes())]);
+            plan(&source).unwrap()
+        };
+        let live = install(&version("1"), &manifest("read", "1"), &mods).unwrap();
+        // (Its archive open until it is told so, for as long as the swap would wait at most.)
+        let reader = || {
+            let mut open = crate::Vfs::new();
+            open.mount_mod_dir(&live, "read").unwrap();
+            assert!(std::fs::rename(&live, mods.join("elsewhere")).is_err(), "the archive keeps its folder where it is");
+            std::thread::spawn(move || {
+                let started = std::time::Instant::now();
+                while !replacing() && started.elapsed() < RENAME_PATIENCE * 2 { std::thread::sleep(std::time::Duration::from_millis(1)); }
+                open.read("units/new.fbi").unwrap()
+            })
+        };
+        let reading = reader();
+        install_keeping_previous(&version("2"), &manifest("read", "2"), &mods, || Ok(())).expect("the reader lets go");
+        assert_eq!(reading.join().unwrap(), b"1");
+        let reading = reader();
+        roll_back(&mods, "read").expect("so does the one of the version rolled back from");
+        assert_eq!(reading.join().unwrap(), b"2");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     fn content(base: &Path, text: &[u8]) -> Plan {
         let source = base.join(format!("source-{}", base.read_dir().map_or(0, |d| d.count())));
         std::fs::create_dir_all(source.join("units")).unwrap();
@@ -2615,6 +2810,131 @@ banner = \"docs/banner.png\"
     fn write(path: PathBuf, bytes: &[u8]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
+    }
+
+    /// A download holding several mods, each in a folder with its manifest: the first is planned as
+    /// ever, the others are named, and each is a plan of its own. What a mod has inside its folder is
+    /// its own; loose archives and data beside them are extras.
+    #[test]
+    fn a_package_of_several_mods_names_them_all() {
+        let base = fresh("several_mods");
+        let package = base.join("package");
+        for (folder, id) in [("Alpha", "alpha"), ("Bravo", "bravo"), ("Charlie", "charlie")] {
+            write(package.join(folder).join("mod.toml"), format!("id = \"{id}\"\nname = \"{folder}\"\n").as_bytes());
+            write(package.join(folder).join(format!("units/{id}.fbi")), b"[UNITINFO]{}");
+        }
+        write(package.join("Bravo/bravo.ufo"), &crate::test_archive::bytes(&[("units/b2.fbi", b"[UNITINFO]{}")]));
+        write(package.join("Alpha/examples/mod.toml"), b"id = \"example\"\nname = \"Example\"\n");
+        write(package.join("Alpha/examples/units/e.fbi"), b"[UNITINFO]{}");
+        write(package.join("Optional/hires.ufo"), &crate::test_archive::bytes(&[("textures/a.gaf", b"gaf")]));
+        write(package.join("Loose/weapons/w.tdf"), b"[W]{}");
+        let first = plan(&package).unwrap();
+        assert_eq!(first.root, package.join("Alpha"), "the first by name, as ever");
+        assert_eq!(first.others, [package.join("Bravo"), package.join("Charlie")], "the others beside it, not the example in it");
+        assert_eq!(first.extras, ["Optional/hires.ufo", "Loose/"], "another mod's archive is that mod's");
+        assert!(first.damaged.is_empty() && first.units == 1);
+        // (What the map import goes by is as it was: every archive apart from the content.)
+        assert!(first.skipped.iter().any(|item| item.starts_with("Bravo/bravo.ufo (an extra")), "{:?}", first.skipped);
+        let second = plan(&first.others[0]).unwrap();
+        assert_eq!((second.authored.as_ref().map(|own| own.id.as_str()), second.units, second.others.len()), (Some("bravo"), 2, 0));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// An archive that does not read is told apart from an extra: the mod lacks what is in it.
+    #[test]
+    fn a_damaged_archive_is_told_apart_from_an_extra() {
+        let base = fresh("damaged_beside");
+        let package = base.join("package");
+        write(package.join("Big Mod/bigmod.ufo"), b"HAPI\0\0\x01\0\xff\xff\0\0\0\0\0\0\x14\0\0\0");
+        write(package.join("Big Mod/units/one.fbi"), b"[UNITINFO]{}");
+        write(package.join("Big Mod/totala1.hpi"), b"");
+        write(package.join("Optional/hires.ufo"), &crate::test_archive::bytes(&[("textures/a.gaf", b"gaf")]));
+        // (Its content is the largest archive's folder: the extra's, the main one being damaged. So
+        // the damaged one is named wherever it lies.)
+        let plan = plan(&package).unwrap();
+        assert_eq!(plan.damaged, ["Big Mod/bigmod.ufo"]);
+        assert!(!plan.extras.iter().any(|extra| extra.contains("bigmod")), "{:?}", plan.extras);
+        assert!(plan.skipped.iter().any(|item| item.starts_with("Big Mod/bigmod.ufo (unreadable: ")), "{:?}", plan.skipped);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A mod's loose data is not opened to look for an archive (each first opening waits for the
+    /// virus guard, and there can be thousands); an archive under a name of its own still is.
+    #[test]
+    fn only_what_may_be_an_archive_is_opened() {
+        let base = fresh("not_opened");
+        let package = base.join("package");
+        for n in 0..40 { write(package.join(format!("units/u{n}.fbi")), b"[UNITINFO]{}"); }
+        write(package.join("scripts/u1.cob"), b"code of a script");
+        write(package.join("readme.txt"), b"hello there");
+        write(package.join("banner.png"), b"a picture");
+        write(package.join("extra.mwp"), &crate::test_archive::bytes(&[("units/x.fbi", b"[UNITINFO]{}")]));
+        write(package.join("notes"), b"no extension at all");
+        let told = std::cell::RefCell::new(Vec::new());
+        let plan = plan_cancellable(&package, &|| false, &|done, of| told.borrow_mut().push((done, of))).unwrap();
+        assert_eq!((plan.archives.as_slice(), plan.units), ([package.join("extra.mwp")].as_slice(), 41));
+        let mut opened: Vec<String> = OPENED.lock().unwrap().iter().filter_map(|path| path.strip_prefix(&package).ok()).map(|path| path.display().to_string()).collect();
+        opened.sort();
+        opened.dedup();
+        assert_eq!(opened, ["extra.mwp", "notes"]);
+        assert_eq!(told.borrow().last(), Some(&(2, 2)), "how far it is, told");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A cancel is heard while a package is looked through, not only after its last file.
+    #[test]
+    fn a_look_through_a_package_stops_when_cancelled() {
+        let base = fresh("look_cancelled");
+        let package = base.join("package");
+        write(package.join("units/one.fbi"), b"[UNITINFO]{}");
+        for n in 0..600 { write(package.join(format!("data/{n}.bin")), b"unknown"); }
+        assert!(matches!(plan_cancellable(&package, &|| true, &|_, _| {}), Err(PackageError::Cancelled)));
+        let opened = OPENED.lock().unwrap().iter().filter(|path| path.starts_with(&package)).count();
+        assert!(opened < 600, "stopped on the way: {opened} opened");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Less than half of what a package holds is not all of it; a package that is mostly its own
+    /// list of thousands of tiny files is whole all the same, as its listing tells.
+    #[test]
+    fn a_package_of_tiny_files_is_whole() {
+        const MB: u64 = 1 << 20;
+        assert!(far_from_whole(None, 40 * MB, 3 * MB), "tar stopped inside a RAR");
+        assert!(!far_from_whole(None, 40 * MB, 60 * MB));
+        assert!(!far_from_whole(Some(MB + 200_000), 4 * MB, MB + 200_000), "20,000 tiny files, stored");
+        assert!(far_from_whole(Some(200 * MB), 40 * MB, 60 * MB), "its listing says there is much more");
+        assert!(!far_from_whole(Some(10), 900, 0), "too little to tell");
+    }
+
+    /// A version staged is whole beside the one installed, which stays as it was until it is put in
+    /// its place: whenever that is, no other look at the folder taking it for left behind. Given up,
+    /// it leaves nothing.
+    #[test]
+    fn a_staged_version_waits_to_be_put_in_place() {
+        let base = fresh("staged");
+        let mods = base.join("mods");
+        let source = |version: &str| {
+            let folder = base.join(format!("source-{version}"));
+            write(folder.join("units/one.fbi"), version.as_bytes());
+            plan(&folder).unwrap()
+        };
+        let manifest = |version: &str| ModManifest { id: "army".into(), name: "Army".into(), version: version.into(), ..Default::default() };
+        let first = stage_keeping_previous(&source("1"), &manifest("1"), &mods).unwrap();
+        assert!(!first.replaces() && crate::mods::scan(&mods).0.is_empty(), "nothing there yet, nor seen");
+        first.publish(()).unwrap();
+        let read = || std::fs::read(mods.join("army/units/one.fbi")).unwrap();
+        assert_eq!(read(), b"1");
+        let second = stage_keeping_previous(&source("2"), &manifest("2"), &mods).unwrap();
+        assert!(second.replaces() && read() == b"1" && mods.join(".army.installing/units/one.fbi").is_file());
+        recover(&mods);
+        assert!(mods.join(".army.installing/units/one.fbi").is_file(), "its install is under way: left to it");
+        drop(second);
+        assert!(!mods.join(".army.installing").exists() && read() == b"1", "given up, it leaves nothing");
+        let third = stage_keeping_previous(&source("3"), &manifest("3"), &mods).unwrap();
+        assert_eq!(third.publish(()).unwrap(), mods.join("army"));
+        assert_eq!(read(), b"3");
+        assert_eq!(previous_version(&mods, "army").map(|(_, version)| version).as_deref(), Some("1"), "kept, to go back to");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// Pictures a manifest names in a folder whose name starts like one of TA's (`gameplay/`,

@@ -618,7 +618,7 @@ dovrebbe essere {expected}": noun phrases with their article. Straight apostroph
 | need each other in a circle / nest more than 64 deep | si richiedono a vicenda in un circolo chiuso / si annidano per più di 64 livelli |
 | plates (the HUD's, a theme's picture behind them) / the side's own metal plates | piastre / le piastre metalliche proprie della fazione |
 | line spacing / one frame in {stride} (a preview played with fewer frames) / choppier | interlinea / uno ogni {stride} / più a scatti |
-| TURN OFF {name} (a mod, beside ENABLE {name}) / STOP PREVIEW (beside PLAY PREVIEW) | DISATTIVA {name} / FERMA ANTEPRIMA (as STOP: FERMA) |
+| TURN OFF {name} (a mod, beside TURN ON {name}) / STOP PREVIEW (beside PLAY PREVIEW) | DISATTIVA {name} / FERMA ANTEPRIMA (as STOP: FERMA) |
 
 ## Stato di servizio danneggiato, profili illeggibili e tasti del launcher (`app/profile_page.rs`, `app/profiles.rs`, `pages/play.rs`, `app/polish.rs`)
 
@@ -967,3 +967,19 @@ Straight apostrophes, as the lobby's other strings.
 | seat another computer player (the host) | scegliere un altro giocatore computer |
 | COMES WITH TA REBORN / Comes with TA Reborn (tag; a mods folder's label) / This mod comes with TA Reborn | PARTE DI TA REBORN / Parte di TA Reborn / Questa mod fa parte di TA Reborn |
 | is updated with it (the game) / turn it off instead (of removing it) | viene aggiornata insieme al gioco / disattivala anziché rimuoverla |
+
+## Il launcher ridisegnato e la schermata di caricamento (2026-12: `library/head.rs`, `pages/finder.rs`, `pages/loadouts.rs`, `pages/mod_order.rs`, `pages/score.rs`, `pages/skins.rs`, `pages/tray.rs`, `skin_surprise.rs`, `ta_ui/src/settings.rs`)
+
+The surprise skins are named for their colours, not word for word (Paddock is racing green: Verde inglese).
+
+| English | Italiano |
+|---|---|
+| HIDDEN, under FILTERS / what to do (the search: an action) | NASCOSTE, sotto FILTRI / un'azione |
+| out of reach (mods in the extra folder, any number) / CANNOT BE REACHED (the folder itself) | fuori portata / NON RAGGIUNGIBILE |
+| {n} not installed (may be 1) / {n} to go | {n} da installare / Ancora {n} |
+| wins over {name} / gives way to {name} (load order) | vince su {name} / cede a {name} |
+| THE RUN / BEST YET / card (a benchmark run as a picture) / SHOW IT OFF | IL TEST / RECORD / cartolina (never scheda: the graphics card) / SFOGGIALO |
+| drawn by lot / SURPRISE / ANOTHER (a skin) | tirati a sorte / SORPRESA / UN’ALTRA |
+| UNDER WAY / ALL IN / goes in / Up next (downloads and installs) | IN CORSO / TUTTO PRONTO / si installa / Prossima in coda |
+| Made (one key for a map and for a whole part of the import) | Fatto (agrees with neither) |
+| as it came / back to how it came / CHANGED (settings) | com'erano in origine / Riporta com'era in origine / MODIFICATE |

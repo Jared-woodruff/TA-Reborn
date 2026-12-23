@@ -83,6 +83,20 @@ pub fn picture_soon(ctx: &egui::Context, assets: &Assets, name: &str, long_side:
     drawn(ctx, entry, name, pixels)
 }
 
+/// [`picture`] of the map `name` that lies on the sand table (`ground`), as it was painted for that: there
+/// at once.
+pub fn painted(ctx: &egui::Context, name: &str, ground: &ta_render::sand_table::Ground) -> Option<Picture> {
+    let cache = cache(ctx);
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    // (No picture that is drawn has no size.)
+    let entry = cache.entry((name.to_ascii_lowercase(), 0)).or_insert_with(|| {
+        let (w, h, rgba) = ground.painted(1280);
+        let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba);
+        Entry { picture: Some(Picture { texture: ctx.load_texture(format!("map-painted-{name}"), image, egui::TextureOptions::LINEAR), area: ground.shape.area }), drawing: None }
+    });
+    entry.picture.clone()
+}
+
 /// [`picture`] of a map already read (`map`, named `name`: a battle's), in `palette`.
 pub fn picture_of(ctx: &egui::Context, name: &str, map: &TntMap, palette: &ta_formats::image::Palette, long_side: f32) -> Option<Picture> {
     kept(ctx, name, long_side, || Some((map.clone(), palette.clone())))
@@ -219,17 +233,8 @@ impl Placed {
     /// The pin under a marker of `radius` for the ground at world (`x`, `z`), in the marker's
     /// `colour`: drawn before the marker. Nothing on a flat picture.
     pub fn pin(&self, painter: &egui::Painter, x: f32, z: f32, radius: f32, colour: Color32) {
-        let Some((sight, risen, _)) = self.table.as_ref().filter(|t| t.1 > 0.05) else { return };
-        let (foot, head) = (self.at(x, z), self.marker_at(x, z, radius));
-        // Its shade on the ground, away from the lamp, the hole it stands in, and its shaft.
-        let flat = (1.0 - sight.level() * sight.level()).sqrt();
-        let mark = |r: f32, by: egui::Vec2, fill: Color32| egui::Shape::Ellipse(egui::epaint::EllipseShape { center: foot + by, radius: vec2(r, (r * flat).max(1.0)), fill, stroke: Stroke::NONE, angle: 0.0 });
-        let shade = |alpha: f32| Color32::from_black_alpha((alpha * risen) as u8);
-        painter.line_segment([foot, foot + vec2(9.0, 5.0 * flat)], Stroke::new(3.0, shade(70.0)));
-        painter.add(mark(5.0, egui::Vec2::ZERO, shade(120.0)));
-        painter.line_segment([foot, head], Stroke::new(4.0, shade(190.0)));
-        painter.line_segment([foot, head], Stroke::new(1.8, colour.lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(*risen)));
-        painter.add(mark(2.4, egui::Vec2::ZERO, colour.lerp_to_gamma(Color32::WHITE, 0.55).gamma_multiply(*risen)));
+        let Some((sight, risen, _)) = &self.table else { return };
+        ta_ui::metal::pin(painter, self.at(x, z), self.marker_at(x, z, radius), sight.level(), *risen, colour);
     }
 
     /// Numbered starts on the map ([`start_marker`]), each at its place (world pixels) in its colour,

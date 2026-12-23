@@ -123,6 +123,10 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Its land, for its relief on the page: what grows on it as `game` has it ([`Catalogue::game`]).
+    pub fn land(&self, game: &Arc<Vfs>) -> crate::relief::Source {
+        crate::relief::Source::listed(self.picture.clone(), &self.stem, &self.vfs, &self.palette, game, &self.starts)
+    }
     pub fn available(&self, preferences: &ta_config::maps::Maps) -> bool {
         self.active && !self.shadowed && !self.campaign && self.players >= 2 && self.unreadable.is_none() && preferences.is_enabled(&self.layer, &self.stem)
     }
@@ -179,7 +183,14 @@ pub struct Request {
 }
 
 #[derive(Default)]
-pub struct Catalogue { pub entries: Vec<Entry>, pub warnings: Vec<String>, palette: Palette }
+pub struct Catalogue {
+    pub entries: Vec<Entry>,
+    pub warnings: Vec<String>,
+    palette: Palette,
+    /// The game as it is played, the mods that are on over it: what grows on the maps is known by it. (Let
+    /// go of with the maps' own files: [`Library::release`].)
+    pub game: Arc<Vfs>,
+}
 
 pub struct Library {
     pub catalogue: Catalogue,
@@ -201,6 +212,10 @@ pub struct Library {
     pub loaded_for: Option<String>,
     /// Where cards' pictures are kept between runs.
     pub cache: Option<PathBuf>,
+    /// The next map (of the catalogue) whose card picture is to be looked ahead for.
+    ahead: usize,
+    /// Only the pictures asked for are made, no others looked ahead for: the Maps page is not shown.
+    pub only_asked: bool,
     /// When each map (by its name in lower case) was last played in this profile, in seconds
     /// since 1970.
     pub played: BTreeMap<String, u64>,
@@ -211,6 +226,11 @@ pub struct Library {
     /// QUICK BATTLE's ▾ to open as the details are next drawn, once the map asked for with it is
     /// chosen (the Play page's map of the day; a capture's `--show quick-battle`).
     pub open_quick_battle: bool,
+    /// The keys are to go to the chosen map's battle (its QUICK BATTLE, or what is there in its place)
+    /// as its details are next drawn.
+    pub to_battle: bool,
+    /// The page's filters as the player last left them, unfolded or not ([`crate::library::head::filters_open`]).
+    pub filters_open: Option<bool>,
     /// The map whose card had the keys last frame: the selection follows the keys as they move.
     pub focused: Option<String>,
     notice: Option<(String, bool)>,
@@ -218,6 +238,14 @@ pub struct Library {
     /// The profile the play history was read for (`Some(None)`: no profile), or `None` to read it.
     history_for: Option<Option<String>>,
     visible: Option<(u64, Vec<usize>)>,
+    /// What the list was last put in order for (what is asked of it, and the maps there are), and the
+    /// player's marks as they were then: its sections go by those until it is put in order again, so
+    /// that a map starred stays where it is, in sight and under the pointer.
+    ordered: Option<(u64, ta_config::maps::Maps)>,
+    /// What is asked of the list now: the search, the filters and the order.
+    asked: u64,
+    /// The chosen map's place in the list, and what was asked of the list then.
+    stood: Option<(u64, usize)>,
     generation: u64,
     /// Goes up as maps are found unreadable (their pictures could not be made): what is
     /// available changes with it.
@@ -245,9 +273,9 @@ impl Default for Library {
     fn default() -> Self {
         Self { catalogue: Catalogue::default(), query: String::new(), filter: Filter::default(), source: String::new(), players: Players::default(),
             size: Size::default(), world: String::new(), favourites: false, sort: Sort::default(), view: View::default(), selected: String::new(),
-            feedback: None, needs_scan: false, released: false, loaded_for: None, cache: None, played: BTreeMap::new(),
-            thumbs: Pictures::new("map cards", 2, 192), details: Pictures::new("map details", 1, 6), details_open: false, open_quick_battle: false, focused: None, notice: None,
-            history: None, history_for: None, visible: None, generation: 0, unreadable_marks: 0, reveal_selected: None, job: None, imported: VecDeque::new(),
+            feedback: None, needs_scan: false, released: false, loaded_for: None, cache: None, ahead: 0, only_asked: false, played: BTreeMap::new(),
+            thumbs: Pictures::new("map cards", 2, 192), details: Pictures::new("map details", 1, 6), details_open: false, open_quick_battle: false, to_battle: false, filters_open: None, focused: None, notice: None,
+            history: None, history_for: None, visible: None, ordered: None, asked: 0, stood: None, generation: 0, unreadable_marks: 0, reveal_selected: None, job: None, imported: VecDeque::new(),
             pending_imports: VecDeque::new(), import_errors: Vec::new(), import_batch: Vec::new(), wanted: None }
     }
 }
@@ -336,10 +364,14 @@ impl Library {
         self.released = true;
         let empty = Arc::new(Vfs::new());
         for entry in &mut self.catalogue.entries { entry.vfs = empty.clone(); }
+        self.catalogue.game = empty;
         self.thumbs.drop_queued();
         self.details.drop_queued();
         self.needs_scan = true;
     }
+
+    /// Whether the maps' files are let go of: none can be read until the next scan.
+    pub fn released(&self) -> bool { self.released }
 
     pub fn scan(&mut self, request: Request) {
         if self.busy() { self.needs_scan = true; return; }
@@ -368,6 +400,7 @@ impl Library {
         let failures = self.thumbs.failures() + self.details.failures();
         self.thumbs.poll(ctx);
         self.details.poll(ctx);
+        self.look_ahead();
         if self.thumbs.failures() + self.details.failures() != failures { self.mark_unreadable(); }
         if let Some(history) = &self.history {
             match history.try_recv() {
@@ -398,7 +431,9 @@ impl Library {
                 if !self.catalogue.entries.iter().any(|entry| entry.planet == self.world) { self.world.clear(); }
                 if !self.catalogue.entries.iter().any(|entry| entry.key == self.selected) {
                     // The page reconciles this against the profile's preferences and
-                    // current filters before selecting a playable default.
+                    // current filters before selecting a playable default. (Its details, in the
+                    // library's place on a narrow page, leave with it; not those of one still asked for.)
+                    if !self.selected.is_empty() && self.wanted.is_none() { self.details_open = false; }
                     self.selected.clear();
                 }
                 self.prune_pictures();
@@ -502,6 +537,8 @@ impl Library {
         self.history = None;
         self.played.clear();
         self.visible = None;
+        // (Another commander's favourites are others.)
+        self.ordered = None;
         self.history_for = Some(id.clone());
         let (Some(store), Some(id)) = (store, id) else { self.played.clear(); self.visible = None; return; };
         let (send, receive) = mpsc::channel();
@@ -531,13 +568,17 @@ impl Library {
     /// catalogue), worked out again only when something they depend on changed.
     pub fn visible(&mut self, preferences: &ta_config::maps::Maps) -> Vec<usize> {
         let mut hash = std::hash::DefaultHasher::new();
-        (self.generation, &self.query, self.filter, &self.source, self.players, self.size, &self.world, self.favourites, self.sort).hash(&mut hash);
+        (&self.query, self.filter, &self.source, self.players, self.size, &self.world, self.favourites, self.sort).hash(&mut hash);
+        self.asked = hash.finish();
+        self.generation.hash(&mut hash);
+        let list = hash.finish();
         (&preferences.disabled, &preferences.favourites).hash(&mut hash);
         if self.size != Size::Any || self.sort == Sort::Size { (self.thumbs.generation(), self.details.generation()).hash(&mut hash); }
         // (A map found unreadable is no longer available.)
         if matches!(self.filter, Filter::Available | Filter::Unavailable) { self.unreadable_marks.hash(&mut hash); }
         let stamp = hash.finish();
         if let Some((cached, visible)) = &self.visible && *cached == stamp { return visible.clone(); }
+        if self.ordered.as_ref().is_none_or(|(by, _)| *by != list) { self.ordered = Some((list, preferences.clone())); }
         let query = self.query.trim().to_lowercase();
         let mut visible: Vec<usize> = self.catalogue.entries.iter().enumerate().filter(|(_, entry)| {
             accepts(entry, preferences, &query, self.filter, &self.source)
@@ -557,28 +598,53 @@ impl Library {
         }
         // The favourites first, then TA Reborn's own maps, the campaigns' missions last, each in
         // the order chosen.
-        visible.sort_by_key(|index| entries[*index].group(preferences));
+        let marks = self.marks(preferences);
+        visible.sort_by_key(|index| entries[*index].group(marks));
         self.visible = Some((stamp, visible.clone()));
         visible
+    }
+
+    /// The marks the list's sections go by ([`Library::ordered`]).
+    fn marks<'a>(&'a self, preferences: &'a ta_config::maps::Maps) -> &'a ta_config::maps::Maps {
+        self.ordered.as_ref().map_or(preferences, |(_, marks)| marks)
+    }
+
+    /// The list is put in order anew when it is next wanted, the maps starred since among the
+    /// favourites: its page has been left.
+    pub fn order_anew(&mut self) {
+        if self.ordered.take().is_some() { self.visible = None; }
     }
 
     /// How many of `visible` (in [`Library::visible`]'s order) each section holds: the
     /// favourites, TA Reborn's maps, the rest for battles, the campaigns' missions.
     pub fn groups(&self, visible: &[usize], preferences: &ta_config::maps::Maps) -> [usize; 4] {
+        let marks = self.marks(preferences);
         let mut counts = [0; 4];
         for index in visible {
-            counts[self.catalogue.entries[*index].group(preferences) as usize] += 1;
+            counts[self.catalogue.entries[*index].group(marks) as usize] += 1;
         }
         counts
     }
 
-    pub fn reconcile_selection(&mut self, preferences: &ta_config::maps::Maps) {
+    /// Keeps the map chosen one of those on show. Where nothing else was asked of the list and it
+    /// left it (hidden, a favourite no more, removed), the map that has its place now is chosen (the
+    /// last, where it was the last), the list staying where it is: true. Where something was, the
+    /// first that can be played, and it is brought into view.
+    pub fn reconcile_selection(&mut self, preferences: &ta_config::maps::Maps) -> bool {
         let visible = self.visible(preferences);
-        if !visible.iter().any(|index| self.catalogue.entries[*index].key == self.selected) {
-            self.selected = visible.iter().map(|index| &self.catalogue.entries[*index]).find(|entry| entry.available(preferences))
-                .or_else(|| visible.first().map(|index| &self.catalogue.entries[*index])).map_or(String::new(), |entry| entry.key.clone());
-            self.reveal_selected = (!self.selected.is_empty()).then(|| self.selected.clone());
+        if let Some(at) = visible.iter().position(|index| self.catalogue.entries[*index].key == self.selected) {
+            self.stood = Some((self.asked, at));
+            return false;
         }
+        if let Some((asked, at)) = self.stood.take() && asked == self.asked && let Some(index) = visible.get(at).or(visible.last()) {
+            self.selected = self.catalogue.entries[*index].key.clone();
+            self.stood = Some((asked, at.min(visible.len() - 1)));
+            return true;
+        }
+        self.selected = visible.iter().map(|index| &self.catalogue.entries[*index]).find(|entry| entry.available(preferences))
+            .or_else(|| visible.first().map(|index| &self.catalogue.entries[*index])).map_or(String::new(), |entry| entry.key.clone());
+        self.reveal_selected = (!self.selected.is_empty()).then(|| self.selected.clone());
+        false
     }
 
     /// Chooses one of the maps on show at random, a playable one where there is one.
@@ -633,6 +699,9 @@ impl Library {
     /// The map named `name` (its file's name or its title), to choose once the library has it.
     pub fn want(&mut self, name: &str) { self.wanted = Some(Wanted::Named(name.trim().to_string())); }
 
+    /// Whether a map asked for by its name, or just imported, is still to be chosen.
+    pub fn awaiting(&self) -> bool { self.wanted.is_some() }
+
     /// [`Library::want`], with QUICK BATTLE's options open on it (its details in place of the
     /// library, on a narrow page).
     pub fn want_battle(&mut self, name: &str) {
@@ -674,6 +743,15 @@ impl Library {
         (self.thumbs.get(&entry.picture), self.thumbs.failed(&entry.picture))
     }
 
+    /// Whether the card picture of the catalogue's map `index` could be made, were the game and mods not
+    /// let go of.
+    pub fn thumb_waits(&self, index: usize) -> bool {
+        self.released && self.catalogue.entries.get(index).is_some_and(|entry| self.thumbs.wanted(&entry.picture))
+    }
+
+    /// Goes up with each look through the maps, and as some are found unreadable.
+    pub fn looks(&self) -> u64 { self.generation + self.unreadable_marks }
+
     /// The selected map's large picture, asked for if it is not made yet (only the newest ask
     /// is kept waiting); and whether it could not be.
     pub fn details_picture(&mut self) -> (Option<egui::TextureHandle>, bool) {
@@ -695,8 +773,18 @@ impl Library {
     /// After a scan: every map's card picture looked ahead for (their sizes order and filter
     /// the library), those cached on disk quickly.
     fn prefetch(&mut self) {
-        for entry in &self.catalogue.entries {
+        self.ahead = 0;
+        self.look_ahead();
+    }
+
+    /// Goes on looking ahead, a few at a time: asked for all at once, a library of more maps than may
+    /// wait their turn kept the rest without a size.
+    fn look_ahead(&mut self) {
+        // (Not while the game and mods are let go of.)
+        if self.released || self.only_asked { return; }
+        while self.thumbs.coming() < AHEAD && let Some(entry) = self.catalogue.entries.get(self.ahead) {
             self.thumbs.prefetch(entry.picture.clone(), make_picture(entry, self.cache.clone(), CARD_SIDE));
+            self.ahead += 1;
         }
     }
 }
@@ -709,12 +797,16 @@ impl Drop for Library {
     }
 }
 
+/// How many card pictures are looked ahead for at a time: well under what waits its turn at most, so
+/// that the cards on show, asked for meanwhile, drop none of them.
+const AHEAD: usize = 128;
+
 /// What a map's card picture is cached under (its terrain's identity and the picture's size).
 fn card_cache_key(picture: &str) -> String { format!("{picture}|{CARD_SIDE}") }
 
 /// A number below `below` (more than nought), drawn from the clock: a choice made at random for
 /// the player (RANDOM, SURPRISE ME), never in a battle.
-fn random(below: usize) -> usize {
+pub(crate) fn random(below: usize) -> usize {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64);
     (seed ^ (seed >> 29)).wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize % below.max(1)
 }
@@ -824,7 +916,8 @@ fn palette_hash(palette: &Palette) -> String {
     hash.finalize()[..8].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn mount(vfs: &mut Vfs, info: &ModInfo) -> Result<()> {
+/// The mod `info` over what is mounted in `vfs`.
+pub(crate) fn mount(vfs: &mut Vfs, info: &ModInfo) -> Result<()> {
     let renames = ta_vfs::Renames::new(&info.manifest.rename);
     match info.kind {
         ModKind::Archive => vfs.mount_archive_renamed(&info.path, &info.manifest.id, &renames)?,
@@ -833,7 +926,18 @@ fn mount(vfs: &mut Vfs, info: &ModInfo) -> Result<()> {
     Ok(())
 }
 
+/// Looks through every map there is: the game's, TA Reborn's own and each mod's, on or off. Not
+/// while a mod's folder is being moved or removed, which the archives mounted here would keep
+/// where it is: begun again once that is over.
 pub fn scan(request: Request) -> Result<Catalogue> {
+    loop {
+        while package::replacing() { std::thread::sleep(std::time::Duration::from_millis(20)); }
+        if let Some(catalogue) = look_through(&request)? { return Ok(catalogue); }
+    }
+}
+
+/// [`scan`], in one go: `None` where it let go of the mods for one's folder to be moved.
+fn look_through(request: &Request) -> Result<Option<Catalogue>> {
     let mut out = Catalogue::default();
     let mut sources = Vec::new();
     let user_mods = request.user_mods.as_deref().and_then(|folder| std::fs::canonicalize(folder).ok());
@@ -867,6 +971,7 @@ pub fn scan(request: Request) -> Result<Catalogue> {
     };
     let effective = game.vfs;
     for info in &request.mods {
+        if package::replacing() { return Ok(None); }
         let mut vfs = Vfs::new();
         // (The pack of Supreme Commander's maps by its name in the language in use: its manifest
         // keeps it in English.)
@@ -878,6 +983,7 @@ pub fn scan(request: Request) -> Result<Catalogue> {
     }
     out.palette = effective.read_opt("palettes/palette.pal").and_then(|bytes| Palette::parse(&bytes).ok()).unwrap_or(out.palette);
     let effective = Arc::new(effective);
+    out.game = effective.clone();
     let effective_campaigns = campaign_maps(&effective);
     let shared = (Arc::new(out.palette.clone()), palette_hash(&out.palette));
     for (vfs, source, active) in sources {
@@ -888,6 +994,7 @@ pub fn scan(request: Request) -> Result<Catalogue> {
         let own = vfs.read_opt("palettes/palette.pal").and_then(|bytes| Palette::parse(&bytes).ok())
             .map(|palette| { let hash = palette_hash(&palette); (Arc::new(palette), hash) });
         for path in vfs.list("maps", Some("tnt"), false) {
+            if package::replacing() { return Ok(None); }
             let stem = path.trim_start_matches("maps/").trim_end_matches(".tnt").to_string();
             let Some(origin) = vfs.origin(&path) else { continue; };
             let winner = effective.origin(&path).map(|winner| winner.layer.clone());
@@ -946,7 +1053,7 @@ pub fn scan(request: Request) -> Result<Catalogue> {
         let near = |other: usize| out.entries.get(other).is_some_and(|entry| entry.title.to_lowercase() == title);
         out.entries[at].namesake = near(at + 1) || at.checked_sub(1).is_some_and(near);
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Whether the map `stem` of the mod folder `dir` (the mod `id`) is one the map editor saved, as
@@ -1009,6 +1116,17 @@ pub(crate) fn map_asset(path: &str) -> bool {
         "sounds" => extension == "wav",
         _ => false,
     }
+}
+
+/// The folders of the launcher's cache that imports are made in, each in a [`Workspace`] of its
+/// own, gone as it ends. One cut short (a crash, a power cut) leaves its there: a later start
+/// sweeps every one of these (`app::sweep_working_folders`).
+pub(crate) mod working_folders {
+    pub const MAPS: &str = "map-imports";
+    pub const FACTIONS: &str = "faction-imports";
+    pub const MUSIC: &str = "music-imports";
+    pub const MENUS: &str = "menus-imports";
+    pub const ALL: [&str; 4] = [MAPS, FACTIONS, MUSIC, MENUS];
 }
 
 pub(crate) struct Workspace(pub(crate) PathBuf);
@@ -1081,7 +1199,7 @@ pub fn import(path: &Path, mods_dir: &Path) -> Result<(String, ImportedMaps)> {
     if let Ok(metadata) = std::fs::symlink_metadata(mods_dir) {
         ensure!(metadata.is_dir() && !is_link(&metadata), "{}", t(import_errors::LIBRARY_FOLDER));
     }
-    let workspace = Workspace::new(&mods_dir.parent().context(t(import_errors::NO_PARENT))?.join("cache").join("map-imports"))?;
+    let workspace = Workspace::new(&mods_dir.parent().context(t(import_errors::NO_PARENT))?.join("cache").join(working_folders::MAPS))?;
     let mut vfs = Vfs::new();
     let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
     if ta_vfs::ARCHIVE_EXTENSIONS.contains(&extension.as_str()) {
@@ -1231,6 +1349,12 @@ pub(crate) mod tests {
         map(&source, "moon", "Moon Base");
         scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap()
     }
+    /// A catalogue of `count` maps for battles in a game folder under `root`, "Map 00" the first.
+    pub(crate) fn catalogue_of(root: &Path, count: usize) -> Catalogue {
+        let source = root.join("many");
+        for at in 0..count { map(&source, &format!("map{at:02}"), &format!("Map {at:02}")); }
+        scan(Request { game_dir: Some(source), builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None }).unwrap()
+    }
     fn info(root: PathBuf, id: &str) -> ModInfo {
         ModInfo { path: root, kind: ModKind::Directory, manifest: ModManifest {
             id: id.into(), name: format!("Source {id}"), version: "1".into(), description: String::new(), authors: Vec::new(),
@@ -1333,6 +1457,7 @@ pub(crate) mod tests {
         let visible = library.visible(&preferences);
         assert_eq!(library.groups(&visible, &preferences), [0, 1, 1, 2]);
         preferences.set_favourite("ac02", true);
+        library.order_anew();
         assert_eq!(titles(&mut library, &preferences)[0], "11: Ice Cold", "a favourite mission is a favourite");
         library.filter = Filter::Campaign;
         assert_eq!(titles(&mut library, &preferences), ["11: Ice Cold", "10: Cool Down"]);
@@ -1405,6 +1530,74 @@ pub(crate) mod tests {
         preferences.set_enabled("base", "moon", false);
         preferences.set_enabled("base", "coast", false);
         assert_eq!(library.surprise(&preferences), None, "none to play");
+    }
+
+    /// A map starred stays where it is in the list, and is among the favourites once its page has
+    /// been left (or the list is asked for otherwise). One hidden where only maps for battles are
+    /// listed gives way to the next, the last to the one before it, and the list is not scrolled:
+    /// the first was chosen in its place, and the list went to the top.
+    #[test]
+    fn a_map_starred_stays_and_one_hidden_gives_way_in_its_place() {
+        let temp = Temp::new();
+        let mut library = Library::default();
+        library.catalogue = catalogue_of(&temp.0, 10);
+        let mut preferences = ta_config::maps::Maps::default();
+        let key = |at: usize| ta_config::maps::Maps::key("base", &format!("map{at:02}"));
+        library.filter = Filter::Available;
+        library.choose(key(5), &preferences);
+        assert!(!library.reconcile_selection(&preferences));
+        assert_eq!(library.take_selection_to_reveal(), Some(key(5)));
+        let before = library.visible(&preferences);
+        preferences.set_favourite("map05", true);
+        assert_eq!(library.visible(&preferences), before, "the sixth still");
+        assert_eq!(library.groups(&before, &preferences), [0, 0, 10, 0], "in its section");
+        assert!(!library.reconcile_selection(&preferences));
+        preferences.set_enabled("base", "map05", false);
+        assert!(library.reconcile_selection(&preferences), "it gave way");
+        assert_eq!(library.selected, key(6), "to the one in its place");
+        assert!(!library.reconcile_selection(&preferences), "once");
+        library.selected = key(9);
+        library.reconcile_selection(&preferences);
+        preferences.set_enabled("base", "map09", false);
+        assert!(library.reconcile_selection(&preferences));
+        assert_eq!(library.selected, key(8), "the last gives way to the one before");
+        assert!(library.take_selection_to_reveal().is_none(), "the list stays where it is");
+        // Offered again, and the page left and come back to: a favourite, first.
+        preferences.set_enabled("base", "map05", true);
+        assert_eq!(library.visible(&preferences), before[..9], "offered again, in its place");
+        library.order_anew();
+        let visible = library.visible(&preferences);
+        assert_eq!(library.catalogue.entries[visible[0]].key, key(5));
+        assert_eq!(library.groups(&visible, &preferences), [1, 0, 8, 0]);
+        // Something else asked of the list: put in order anew, and the first of what it shows chosen.
+        preferences.set_favourite("map05", false);
+        preferences.set_favourite("map03", true);
+        library.filter = Filter::Unavailable;
+        assert!(!library.reconcile_selection(&preferences));
+        assert_eq!(library.take_selection_to_reveal(), Some(key(9)));
+        library.filter = Filter::All;
+        let visible = library.visible(&preferences);
+        assert_eq!(library.catalogue.entries[visible[0]].key, key(3));
+    }
+
+    /// Every map's size is learnt from its terrain, however many there are: a library of more maps
+    /// than may wait their turn left those past them out of the sizes asked for.
+    #[test]
+    fn the_sizes_of_all_the_maps_of_a_large_library_are_learnt() {
+        let temp = Temp::new();
+        let mut library = Library::default();
+        library.catalogue = sample_catalogue(&temp.0);
+        let one = library.catalogue.entries[0].clone();
+        library.catalogue.entries = (0..700).map(|at| Entry { key: format!("base|copy{at}"), picture: format!("{}|copy{at}", one.picture), ..one.clone() }).collect();
+        library.prefetch();
+        let ctx = egui::Context::default();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !library.thumbs.idle() && std::time::Instant::now() < until {
+            library.poll(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let known = library.catalogue.entries.iter().filter(|entry| library.thumbs.size(&entry.picture) == Some((16, 16))).count();
+        assert_eq!(known, 700);
     }
 
     #[test]
@@ -1809,6 +2002,24 @@ name = \"Moon pack\"
         std::fs::rename(&folder, &aside).expect("let go of, the folder moves");
         assert!(library.needs_scan, "the maps are looked for again");
         library.release();
+    }
+
+    /// A look through the maps under way lets go of the mods when one's folder is to be moved (an
+    /// update ready to go in, a removal), which it would keep where it is, and is made after.
+    #[test]
+    fn a_look_through_the_maps_makes_way_for_a_mod_being_replaced() {
+        let temp = Temp::new();
+        let mods = temp.0.join("mods");
+        write_map_archive(&{ let folder = mods.join("moonpack"); std::fs::create_dir_all(&folder).unwrap(); folder.join("moon.ufo") });
+        std::fs::write(mods.join("moonpack/mod.toml"), "id = \"moonpack\"\nname = \"Moon pack\"\n").unwrap();
+        let request = Request { game_dir: None, builtin: None, mods: ta_vfs::mods::scan(&mods).0, enabled: vec!["moonpack".into()], user_mods: None };
+        let replacing = package::Replacing::begin();
+        assert!(look_through(&request).unwrap().is_none(), "let go of");
+        let looking = std::thread::spawn(move || scan(request).map(|found| found.entries.len()));
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!looking.is_finished(), "nor looked through meanwhile");
+        drop(replacing);
+        assert_eq!(looking.join().unwrap().unwrap(), 1);
     }
 
     #[test]

@@ -1,7 +1,7 @@
-//! The Play page's command deck: the banner's picture (in the clear beside the words, softened
-//! behind them, drifting slowly, a map swept by a radar's scan that lights the contacts it
-//! passes), and the ways into the game as tiles, each with its own glyph and a line on what it is,
-//! the map of the day's with its picture.
+//! What the Play page's banner is made of: its flat picture, where it has no land in relief
+//! (`super::land`; in the clear beside the words, softened behind them, drifting slowly, a map
+//! swept by a radar's scan that lights the contacts it passes); the battles a press away under
+//! PLAY, each with its map's picture; and the glyph of each way into the game.
 //!
 //! Everything here moves on the launcher's ambient clock ([`crate::app::LauncherApp::ambient`]),
 //! which stands still (and so draws nothing more) while the window is in the background, under
@@ -11,9 +11,7 @@
 use std::f64::consts::TAU;
 
 use egui::epaint::{Mesh, Vertex};
-use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Response, Sense, Shadow, Shape, Stroke, TextureHandle, TextureId, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-use ta_ui::i18n::t;
 use ta_ui::metal::{self, Slab};
 
 use crate::theme::*;
@@ -29,7 +27,7 @@ fn phosphor(alpha: u8) -> Color32 {
 /// The part of a picture `size` texels across that fills `rect` (texture coordinates): as much
 /// as fits at `zoom` 1, less below it, its centre moved by `pan` (each axis -1 to 1 of the room
 /// there is to move in).
-fn window(size: Vec2, rect: Rect, zoom: f32, pan: Vec2) -> Rect {
+pub(super) fn window(size: Vec2, rect: Rect, zoom: f32, pan: Vec2) -> Rect {
     let aspect = rect.width() / rect.height().max(1.0);
     let (w, h) = (size.x.max(1.0), size.y.max(1.0));
     // The largest crop of the picture's shape the banner's: its width and height in texels.
@@ -56,23 +54,11 @@ pub(super) fn photo_window(size: Vec2, rect: Rect, time: f64) -> Rect {
     window(size, rect, zoom, vec2(0.0, 0.3 * (time * TAU / 274.0).sin() as f32))
 }
 
-/// How far the banner's words reach over its picture: from its left, across to here; or, over the
-/// Play button in a narrow window, from its top, down to here.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Reach {
-    Across(f32),
-    Down(f32),
-}
-
 /// What stands behind the words, as shares from one side of the picture `rect` to the other: each
-/// a place (across it, or down it) and how much of it there is, whole as far as the words
-/// `reach`, then thinning to nothing along an eased curve, so that no edge shows however bright
-/// the picture.
-fn veil(rect: Rect, reach: Reach) -> Vec<(f32, f32)> {
-    let (from, to, reach, feather) = match reach {
-        Reach::Across(x) => (rect.min.x, rect.max.x, x, (rect.width() * 0.14).clamp(90.0, 240.0)),
-        Reach::Down(y) => (rect.min.y, rect.max.y, y, (rect.height() * 0.3).clamp(60.0, 140.0)),
-    };
+/// a place across it and how much of it there is, whole as far as the words `reach`, then thinning
+/// to nothing along an eased curve, so that no edge shows however bright the picture.
+fn veil(rect: Rect, reach: f32) -> Vec<(f32, f32)> {
+    let (from, to, feather) = (rect.min.x, rect.max.x, (rect.width() * 0.14).clamp(90.0, 240.0));
     let end = reach.clamp(from + 1.0, to);
     let share = |at: f32| {
         let x = ((at - end) / feather).clamp(0.0, 1.0);
@@ -93,14 +79,10 @@ fn veil(rect: Rect, reach: Reach) -> Vec<(f32, f32)> {
 
 /// `rect` behind the words ([`veil`]) filled with the part `uv` of `texture`, each place of the
 /// `colour` of its share.
-fn veiled(rect: Rect, reach: Reach, texture: TextureId, uv: Rect, colour: impl Fn(f32) -> Color32) -> Shape {
+fn veiled(rect: Rect, reach: f32, texture: TextureId, uv: Rect, colour: impl Fn(f32) -> Color32) -> Shape {
     let mut mesh = Mesh::with_texture(texture);
     for (k, (at, share)) in veil(rect, reach).into_iter().enumerate() {
-        let ends = match reach {
-            Reach::Across(_) => [pos2(at, rect.min.y), pos2(at, rect.max.y)],
-            Reach::Down(_) => [pos2(rect.min.x, at), pos2(rect.max.x, at)],
-        };
-        mesh.vertices.extend(ends.map(|pos| Vertex { pos, uv: uv.min + (pos - rect.min) / rect.size() * uv.size(), color: colour(share) }));
+        mesh.vertices.extend([pos2(at, rect.min.y), pos2(at, rect.max.y)].map(|pos| Vertex { pos, uv: uv.min + (pos - rect.min) / rect.size() * uv.size(), color: colour(share) }));
         if k > 0 {
             let a = 2 * (k as u32 - 1);
             mesh.add_triangle(a, a + 1, a + 2);
@@ -112,8 +94,15 @@ fn veiled(rect: Rect, reach: Reach, texture: TextureId, uv: Rect, colour: impl F
 
 /// The banner's picture softened behind the words (its soft copy over the sharp one, `uv` of it as
 /// of that): lit already, and dark enough for them ([`crate::hero::Picture`]).
-pub(super) fn softened(rect: Rect, reach: Reach, soft: &TextureHandle, uv: Rect) -> Shape {
+pub(super) fn softened(rect: Rect, reach: f32, soft: &TextureHandle, uv: Rect) -> Shape {
     veiled(rect, reach, soft.id(), uv, |share| Color32::WHITE.gamma_multiply(share))
+}
+
+/// A shade over a picture behind the words that stand on it as far as `reach`: black of this alpha
+/// (`dark`), thinning to nothing after them as what a picture is softened with does.
+pub(super) fn shaded(rect: Rect, reach: f32, dark: u8) -> Shape {
+    let white = Rect::from_min_max(egui::epaint::WHITE_UV, egui::epaint::WHITE_UV);
+    veiled(rect, reach, TextureId::default(), white, |share| Color32::from_black_alpha((f32::from(dark) * share) as u8))
 }
 
 /// A little shade over the banner's picture along its top and its foot, under the frame's pipes.
@@ -188,7 +177,7 @@ pub(super) enum Mode {
 
 impl Mode {
     /// TA's own sound for it, as its menus had them.
-    fn sound(self) -> ta_ui::sound::UiSound {
+    pub(super) fn sound(self) -> ta_ui::sound::UiSound {
         use ta_ui::sound::UiSound;
         match self {
             Mode::Skirmish => UiSound::Skirmish,
@@ -198,114 +187,10 @@ impl Mode {
     }
 }
 
-/// How many lines a tile gives what it is, at most ([`mode_tile_height`] makes room for them).
-const HINT_ROWS: usize = 3;
-/// The room a tile leaves above and below its words, at the least.
-const TILE_PAD: f32 = 12.0;
-
-/// The radius of a tile `height` tall's glyph well.
-fn well_radius(height: f32) -> f32 {
-    (height * 0.27).clamp(13.0, 21.0)
-}
-
-/// The width a tile `width` across and `height` tall leaves its words, right of its glyph.
-fn words_room(width: f32, height: f32) -> f32 {
-    (width - 14.0 - 2.0 * well_radius(height) - 12.0 - 12.0).max(1.0)
-}
-
-/// A tile's name (fitted to `room`, larger in a tile `height` tall) and its line on what it is
-/// (`hint`, wrapped to [`HINT_ROWS`] lines at most, cut short where it runs on), translated.
-fn tile_words(ui: &Ui, label: &str, hint: Option<&str>, room: f32, height: f32, colour: Color32) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
-    let title = widgets::fitted_galley(ui, |size| egui::RichText::new(t(label)).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)), if height >= 64.0 { 15.5 } else { 14.0 }, room, 0.75);
-    let detail = hint.map(|hint| {
-        let mut job = LayoutJob::simple(t(hint).to_string(), body(12.5), colour, room);
-        job.wrap.max_rows = HINT_ROWS;
-        job.wrap.break_anywhere = false;
-        ui.painter().layout_job(job)
-    });
-    (title, detail)
-}
-
-/// The height tiles `width` across need for `label` and `hint` (all of it, up to [`HINT_ROWS`]
-/// lines, in the language in use), at least `least`: tiles side by side take the tallest's.
-pub(super) fn mode_tile_height(ui: &Ui, label: &str, hint: &str, width: f32, least: f32) -> f32 {
-    // (Laid out with the widest well a taller tile has: never more lines than it will need.)
-    let (title, detail) = tile_words(ui, label, Some(hint), words_room(width, f32::MAX), least, STEEL);
-    let words = title.size().y + detail.map_or(0.0, |detail| 3.0 + detail.size().y);
-    (words + 2.0 * TILE_PAD).ceil().max(least)
-}
-
-/// How tall the words of a tile `size` across are ([`mode_tile`]).
-pub(super) fn mode_words_height(ui: &Ui, label: &str, hint: Option<&str>, size: Vec2) -> f32 {
-    let (title, detail) = tile_words(ui, label, hint, words_room(size.x, size.y), size.y, STEEL);
-    title.size().y + detail.map_or(0.0, |detail| 3.0 + detail.size().y)
-}
-
-/// A way into the game as a tile `size` across: its glyph in a round well, its name, and (when
-/// `hint` is given) up to three lines on what it is, cut short where they run on: words `words`
-/// tall in the middle of it (the tallest of its row's, so that the names along it stand level).
-/// Brass when it is the way to go (`primary`). `label` and `hint` are translated here. It rises a
-/// little and lights under the pointer, a gleam crossing it and a brass rule opening along its
-/// foot. Honours `ui.add_enabled_ui(false, …)`.
-pub(super) fn mode_tile(ui: &mut Ui, mode: Mode, label: &str, hint: Option<&str>, size: Vec2, words: f32, primary: bool) -> Response {
-    let enabled = ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let name = t(label);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
-    widgets::reveal_focus(ui, &response);
-    if response.clicked() {
-        ta_ui::sound::play(ui.ctx(), mode.sound());
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let (r, hot, down) = tile_body(ui, &response, rect, primary);
-    let painter = ui.painter().clone();
-    // (Its name lettered as the buttons are: a dark edge under light letters, a light one under dark.)
-    let (ink, edge) = if primary { (ON_AMBER, Color32::from_white_alpha(70)) } else { (CREAM.lerp_to_gamma(TEXT_BRIGHT, hot), Color32::from_black_alpha(190)) };
-    // The glyph in its well.
-    let well_r = well_radius(r.height());
-    let well = pos2(r.min.x + 14.0 + well_r, r.center().y);
-    if primary {
-        painter.circle_filled(well, well_r, Color32::from_rgb(118, 88, 32));
-        painter.circle_stroke(well, well_r, Stroke::new(1.0, Color32::from_rgb(78, 56, 18)));
-        painter.circle_stroke(well, well_r + 1.0, Stroke::new(1.0, Color32::from_white_alpha(60)));
-    } else {
-        painter.circle_filled(well, well_r, INSET);
-        painter.circle_stroke(well, well_r, Stroke::new(1.0, metal::STEEL_EDGE));
-        painter.circle_stroke(well, well_r + 1.0, Stroke::new(1.0, Color32::from_white_alpha((14.0 + 22.0 * hot) as u8)));
-        if hot > 0.01 {
-            widgets::soft_glow(&painter, well, 0.0, well_r * 0.95, AMBER.gamma_multiply(0.22 * hot));
-        }
-    }
-    let glyph_colour = if primary { Color32::from_rgb(250, 226, 160) } else { STEEL.lerp_to_gamma(AMBER_BRIGHT, hot) };
-    let down_by = if down { vec2(0.0, 1.0) } else { Vec2::ZERO };
-    paint_mode_glyph(&painter, mode, well + down_by, well_r / 19.0, glyph_colour);
-    // Its name and what it is.
-    let left = well.x + well_r + 12.0;
-    let room = words_room(r.width(), r.height());
-    let (title, detail) = tile_words(ui, label, hint, room, r.height(), if primary { Color32::from_rgb(64, 46, 14) } else { STEEL });
-    let mut y = r.center().y - words / 2.0 + down_by.y;
-    let title_pos = pos2(left, y);
-    if primary {
-        painter.galley_with_override_text_color(title_pos + vec2(0.0, 1.0), title.clone(), edge);
-    } else {
-        painter.galley_with_override_text_color(title_pos + vec2(1.0, 1.0), title.clone(), edge);
-    }
-    painter.galley(title_pos, title.clone(), ink);
-    y += title.size().y + 3.0;
-    if let Some(detail) = detail {
-        painter.galley(pos2(left, y), detail, STEEL);
-    }
-    widgets::focus_ring(ui, &response, r);
-    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
-}
-
-/// The body of a tile laid out at `rect`: its slab (brass when it is the way to go, `primary`) over
-/// its shadow, risen a little and lit as far as the pointer or the keys are on it, a gleam crossing
-/// it as they come and a brass rule opening along its foot. Where it stands now, how lit it is and
-/// whether it is held down.
-fn tile_body(ui: &Ui, response: &Response, rect: Rect, primary: bool) -> (Rect, f32, bool) {
+/// The body of a tile laid out at `rect`: its slab over its shadow, risen a little and lit as far as
+/// the pointer or the keys are on it, a gleam crossing it as they come and a brass rule opening along
+/// its foot. Where it stands now, how lit it is and whether it is held down.
+fn tile_body(ui: &Ui, response: &Response, rect: Rect) -> (Rect, f32, bool) {
     let ctx = ui.ctx().clone();
     let enabled = ui.is_enabled();
     let hot = ctx.animate_bool_with_time(response.id.with("hot"), enabled && (response.hovered() || response.has_focus()), 0.14);
@@ -315,20 +200,16 @@ fn tile_body(ui: &Ui, response: &Response, rect: Rect, primary: bool) -> (Rect, 
     // (Unavailable, egui fades it with the rest of what is disabled.)
     let painter = ui.painter();
     painter.add(Shadow { offset: [0, (3.0 + 4.0 * hot) as i8], blur: (8.0 + 10.0 * hot) as u8, spread: 0, color: Color32::from_black_alpha((105.0 + 50.0 * hot) as u8) }.as_shape(r, CornerRadius::same(3)));
-    if primary {
-        painter.add(metal::slab(&ctx, r, Slab::Brass, hot, down));
-    } else {
-        painter.add(metal::slab(&ctx, r, Slab::Slot, hot, down));
-        painter.add(metal::grime_over(&ctx, r.shrink(1.0), 0.6));
-        // (The rim warms to brass under the pointer.)
-        painter.rect_stroke(r.shrink(0.5), CornerRadius::same(2), Stroke::new(1.0, LINE.lerp_to_gamma(AMBER_DIM, hot)), egui::StrokeKind::Inside);
-    }
+    painter.add(metal::slab(&ctx, r, Slab::Slot, hot, down));
+    painter.add(metal::grime_over(&ctx, r.shrink(1.0), 0.6));
+    // (The rim warms to brass under the pointer.)
+    painter.rect_stroke(r.shrink(0.5), CornerRadius::same(2), Stroke::new(1.0, LINE.lerp_to_gamma(AMBER_DIM, hot)), egui::StrokeKind::Inside);
     // A gleam crosses it as the pointer comes, as it does the libraries' cards.
     if enabled && !ta_ui::motion::reduced(&ctx) && !ta_ui::motion::still(&ctx) {
         crate::library::gleam(ui, response.id, r.shrink(2.0), response.hovered() || response.has_focus());
     }
     // The brass rule along its foot, opening from the middle.
-    if hot > 0.01 && !primary {
+    if hot > 0.01 {
         let half = (r.width() - 16.0) * 0.5 * hot;
         let y = r.max.y - 2.5;
         painter.line_segment([pos2(r.center().x - half, y), pos2(r.center().x + half, y)], Stroke::new(2.0, AMBER.gamma_multiply(0.9)));
@@ -336,17 +217,36 @@ fn tile_body(ui: &Ui, response: &Response, rect: Rect, primary: bool) -> (Rect, 
     (r, hot, down)
 }
 
-/// The height of [`day_tile`].
-pub(super) const DAY_TILE: f32 = 48.0;
+/// The height of a [`way_tile`].
+pub(super) const WAY_TILE: f32 = 50.0;
 
-/// The map of the day as a tile `width` across under the Play button: a picture of the whole map
-/// (once it is drawn), what it is, its `name`, and crossed blades: a battle on it. Honours
-/// `ui.add_enabled_ui(false, …)`.
-pub(super) fn day_tile(ui: &mut Ui, name: &str, picture: Option<&TextureHandle>, width: f32) -> Response {
+/// What a tile under the Play button leads to: what it is (translated), its map's (or mission's) name,
+/// and what more there is to say of it (the fullest first: what there is room for is said).
+pub(super) struct Way<'a> {
+    pub caption: &'a str,
+    pub name: &'a str,
+    pub details: Vec<String>,
+    pub face: Face<'a>,
+    /// On with a battle under way (a triangle), not a new one (crossed blades).
+    pub on: bool,
+}
+
+/// What such a tile has in its well.
+pub(super) enum Face<'a> {
+    /// Its map, whole; none while it is being drawn.
+    Map(Option<&'a TextureHandle>),
+    /// A mode's glyph over its poster's picture, where there is no map to draw; the glyph alone before the
+    /// picture is there.
+    Mode(Mode, Option<&'a TextureHandle>),
+}
+
+/// A way into a battle as a tile `width` across under the Play button: a picture of the whole map, what
+/// it is and the map's name, and what a press does. Honours `ui.add_enabled_ui(false, …)`.
+pub(super) fn way_tile(ui: &mut Ui, way: &Way, width: f32) -> Response {
     let enabled = ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, DAY_TILE), Sense::click());
-    let caption = t("MAP OF THE DAY");
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, format!("{caption} · {name}")));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, WAY_TILE), Sense::click());
+    let named = [way.caption, way.name].into_iter().chain(way.details.first().map(String::as_str)).collect::<Vec<_>>().join(" · ");
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &named));
     widgets::reveal_focus(ui, &response);
     if response.clicked() {
         ta_ui::sound::play(ui.ctx(), Mode::Skirmish.sound());
@@ -354,29 +254,53 @@ pub(super) fn day_tile(ui: &mut Ui, name: &str, picture: Option<&TextureHandle>,
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let (r, hot, down) = tile_body(ui, &response, rect, false);
+    let (r, hot, down) = tile_body(ui, &response, rect);
     let painter = ui.painter().clone();
     let down_by = if down { vec2(0.0, 1.0) } else { Vec2::ZERO };
     // The map in its well, the well as wide as the map's own shape has it, between a square and
     // twice as wide.
-    let shape = picture.map_or(1.3, |picture| (picture.size_vec2().x / picture.size_vec2().y.max(1.0)).clamp(1.0, 1.9));
+    let shape = match way.face {
+        Face::Map(Some(picture)) => (picture.size_vec2().x / picture.size_vec2().y.max(1.0)).clamp(1.0, 1.9),
+        _ => 1.3,
+    };
     let tall = r.height() - 12.0;
     let well = Rect::from_min_size(r.min + vec2(6.0, 6.0) + down_by, vec2((tall * shape).round(), tall));
-    crate::library::picture(ui, well, picture, false);
-    // The blades at its right, lit with it.
+    match way.face {
+        Face::Map(picture) => crate::library::picture(ui, well, picture, false),
+        Face::Mode(mode, picture) => {
+            painter.add(metal::well(well, Color32::from_rgb(9, 10, 8)));
+            if let Some(picture) = picture {
+                let inner = well.shrink(2.0);
+                painter.image(picture.id(), inner, window(picture.size_vec2(), inner, 0.8, vec2(0.0, 0.2)), Color32::from_gray(150));
+                painter.rect_stroke(inner, 1.0, Stroke::new(1.0, Color32::from_black_alpha(110)), egui::StrokeKind::Inside);
+            }
+            paint_mode_glyph(&painter, mode, well.center(), 0.9, if picture.is_some() { TEXT_BRIGHT } else { STEEL }.lerp_to_gamma(AMBER_BRIGHT, hot));
+        }
+    }
+    // The glyph at its right, lit with it.
     let glyph = pos2(r.max.x - 22.0, r.center().y) + down_by;
     if hot > 0.01 {
         widgets::soft_glow(&painter, glyph, 0.0, 17.0, AMBER.gamma_multiply(0.22 * hot));
     }
-    paint_mode_glyph(&painter, Mode::Skirmish, glyph, 0.82, STEEL.lerp_to_gamma(AMBER_BRIGHT, hot));
-    // What it is, and its name.
+    let ink = STEEL.lerp_to_gamma(AMBER_BRIGHT, hot);
+    if way.on {
+        painter.add(Shape::convex_polygon([(-5.5, -7.5), (8.0, 0.0), (-5.5, 7.5)].map(|(x, y)| glyph + vec2(x, y)).to_vec(), ink, Stroke::NONE));
+    } else {
+        paint_mode_glyph(&painter, Mode::Skirmish, glyph, 0.82, ink);
+    }
+    // What it is and how things stand there, and its name.
     let left = well.max.x + 10.0;
     let room = (glyph.x - 14.0 - left).max(1.0);
-    let caption = widgets::fitted_galley(ui, |size| egui::RichText::new(caption).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)), 10.5, room, 0.8);
-    let title = widgets::fitted_galley(ui, |size| egui::RichText::new(name).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.4)), 15.0, room, 0.75);
+    let small = |text: &str| widgets::fitted_galley(ui, |size| egui::RichText::new(text).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)), 10.5, room, 0.8);
+    let caption = small(way.caption);
+    let detail = way.details.iter().map(|detail| ui.painter().layout_no_wrap(detail.clone(), body(11.5), STEEL)).find(|detail| caption.size().x + 10.0 + detail.size().x <= room);
+    let title = widgets::fitted_galley(ui, |size| egui::RichText::new(way.name).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.4)), 15.0, room, 0.75);
     let top = r.center().y - (caption.size().y + title.size().y) / 2.0 + down_by.y;
     let title_pos = pos2(left, top + caption.size().y);
-    painter.galley(pos2(left, top), caption, STEEL.lerp_to_gamma(AMBER_BRIGHT, hot));
+    if let Some(detail) = detail {
+        painter.galley(pos2(left + room - detail.size().x, top + (caption.size().y - detail.size().y) / 2.0), detail, STEEL);
+    }
+    painter.galley(pos2(left, top), caption, (if way.on { AMBER } else { STEEL }).lerp_to_gamma(AMBER_BRIGHT, hot));
     painter.galley_with_override_text_color(title_pos + vec2(1.0, 1.0), title.clone(), Color32::from_black_alpha(190));
     painter.galley(title_pos, title, CREAM.lerp_to_gamma(TEXT_BRIGHT, hot));
     widgets::focus_ring(ui, &response, r);
@@ -453,17 +377,14 @@ mod tests {
     use super::*;
 
     /// What stands behind the banner's words, the picture's soft copy, has no edge however bright
-    /// the picture: whole as far as the words reach (across it, or down it in a narrow window),
-    /// never more of it further on, no step of it a jump, and gone before the picture's far side
-    /// where the words leave the room.
+    /// the picture: whole as far as the words reach, never more of it further on, no step of it a
+    /// jump, and gone before the picture's far side where the words leave the room.
     #[test]
     fn the_veil_behind_the_banners_words_fades_out_without_an_edge() {
         let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(1200.0, 420.0));
-        for (reach, end, gone) in [(Reach::Across(500.0), 500.0, true), (Reach::Across(1150.0), 1150.0, false), (Reach::Across(-40.0), 11.0, true), (Reach::Across(4000.0), 1210.0, false),
-            (Reach::Down(160.0), 160.0, true), (Reach::Down(430.0), 430.0, false)] {
-            let (from, to) = match reach { Reach::Across(_) => (rect.min.x, rect.max.x), Reach::Down(_) => (rect.min.y, rect.max.y) };
+        for (reach, end, gone) in [(500.0, 500.0, true), (1150.0, 1150.0, false), (-40.0, 11.0, true), (4000.0, 1210.0, false)] {
             let stops = veil(rect, reach);
-            assert_eq!((stops[0], stops.last().unwrap().0), ((from, 1.0), to), "from side to side: {reach:?}");
+            assert_eq!((stops[0], stops.last().unwrap().0), ((rect.min.x, 1.0), rect.max.x), "from side to side: {reach}");
             for pair in stops.windows(2) {
                 let ((a, more), (b, less)) = (pair[0], pair[1]);
                 assert!(b > a && less <= more && more - less < 0.15, "{reach:?}: {pair:?}");
@@ -476,35 +397,6 @@ mod tests {
             assert_eq!(mesh.calc_bounds(), rect);
             assert!(mesh.vertices.iter().all(|v| ((v.pos - rect.min) / rect.size() - v.uv.to_vec2()).length() < 1e-4), "the picture lies where the sharp one does");
         }
-    }
-
-    /// A tile says what it is in up to three lines: tiles side by side are as tall as the longest
-    /// one's words need (in a narrow window, in a longer language), as tall as they ever were
-    /// where two lines do, and never cut short at two. Their names stand level, whichever of them
-    /// has more to say.
-    #[test]
-    fn tiles_grow_for_their_words_to_three_lines() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
-        let mut output = ctx.run_ui(Default::default(), |ui| {
-            assert_eq!(mode_tile_height(ui, "SKIRMISH", "Choose a map", 320.0, 76.0), 76.0, "two lines: as before");
-            let three = mode_tile_height(ui, "SKIRMISH", &"many words ".repeat(12), 220.0, 76.0);
-            assert!(three > 76.0, "{three}");
-            assert_eq!(mode_tile_height(ui, "SKIRMISH", &"many words ".repeat(40), 220.0, 76.0), three, "three lines at most");
-            let (size, short, long) = (vec2(220.0, three), "Choose a map", "many words ".repeat(12));
-            let words = [short, &long].map(|hint| mode_words_height(ui, "SKIRMISH", Some(hint), size));
-            assert!(words[0] < words[1] && words[1] + 2.0 * TILE_PAD <= three + 0.01, "{words:?} in {three}");
-            ui.horizontal(|ui| for (mode, name, hint) in [(Mode::Skirmish, "SKIRMISH", short), (Mode::Campaign, "CAMPAIGN", &long)] {
-                mode_tile(ui, mode, name, Some(hint), size, words[1], false);
-            });
-        });
-        output.textures_delta.clear();
-        let name = |wanted: &str| output.shapes.iter().find_map(|clipped| match &clipped.shape {
-            Shape::Text(text) if text.galley.text() == wanted => Some(text.pos.y),
-            _ => None,
-        }).unwrap_or_else(|| panic!("{wanted}"));
-        assert_eq!(name("SKIRMISH"), name("CAMPAIGN"));
     }
 
     /// The banner's picture drifts slowly (a few points a second at the most, whichever picture and

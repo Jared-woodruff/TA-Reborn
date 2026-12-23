@@ -694,7 +694,7 @@ accusative.
 | plates (the HUD's, a theme's picture behind them) / the side's own metal plates | Platten / die eigenen Metallplatten der Seite |
 | line spacing / its letters show at {percent}% of their size | Zeilenabstand / ihre Buchstaben erscheinen mit {percent}% ihrer Größe |
 | one frame in {stride} (a preview played with fewer of its frames) / choppier | einen von {stride} Frames / ruckeliger |
-| TURN OFF {name} (a mod, beside ENABLE {name}) / STOP PREVIEW (beside PLAY PREVIEW) | {name} DEAKTIVIEREN / VORSCHAU STOPPEN |
+| TURN OFF {name} (a mod, beside TURN ON {name}) / STOP PREVIEW (beside PLAY PREVIEW) | {name} AUSSCHALTEN / VORSCHAU STOPPEN |
 
 ## A damaged service record, unreadable profiles and the launcher's keys (`app/profile_page.rs`, `app/profiles.rs`, `pages/play.rs`, `app/polish.rs`)
 
@@ -1036,3 +1036,18 @@ point at die Schlacht is written "die Mod" instead.
 | {name}: no {mod} / {name}: another version of {mod} | {name}: {mod} fehlt / {name}: andere Version von {mod} |
 | comes with TA Reborn (a mod; a mod folder's label) / COMES WITH TA REBORN (tag) | in TA Reborn enthalten (In TA Reborn enthalten) / IN TA REBORN ENTHALTEN |
 | is updated with it (TA Reborn) | wird mit dem Spiel aktualisiert |
+
+## The launcher and the loading screen (2026-12: `pages/tray.rs`, `pages/score/share.rs`, `pages/skins.rs`, `skin_surprise.rs`, `loading/battle.rs`)
+
+A mod just installed, and a count, say "aktiv"; a switch the player turns says "eingeschaltet". The
+surprise skins are named for their colours, not word for word (Paddock is racing green).
+
+| English | Deutsch |
+|---|---|
+| UNDER WAY / ALL IN / arrived while you were fighting (the footer's downloads and installs) | IN ARBEIT / ALLES FERTIG / eingetroffen, während du gekämpft hast |
+| out of reach with your extra folder / wins over, gives way to {name} (load order) | nicht erreichbar, solange dein Zusatzordner fehlt / gewinnt gegen, unterliegt {name} |
+| card (a benchmark run as a picture) / SHOW IT OFF / BEST YET | Ergebniskarte / ERGEBNIS TEILEN / BESTWERT |
+| drawn by lot / ANOTHER / finish (a skin's) | auswürfeln / NEU WÜRFELN / Oberfläche |
+| Paddock / Dazzle / Dustbowl / Estuary (surprise skins) | Rennstall / Blendwerk / Staubsturm / Wattenmeer |
+| how it came (a setting) / CHANGED | Auslieferungszustand / GEÄNDERT |
+| what to do (the search: an action) / DEPLOYING (the play button) / A LONGER START | Aktion / RÜCKT AUS / LÄNGERER START |

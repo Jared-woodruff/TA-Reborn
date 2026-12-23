@@ -19,6 +19,35 @@ pub fn device_lost() -> bool {
     DEVICE_LOST.load(Ordering::Relaxed)
 }
 
+/// A window's surface. Dropped once the graphics device was lost ([`device_lost`]) it may still have
+/// the frame that was being drawn then: given up, it stays claimed, as wgpu takes none back for a
+/// device that is lost, and panics as it destroys the swapchain ("still in use by a SurfaceTexture").
+/// The game would crash just where it closes with the reason: that panic is caught, and only logged.
+pub struct WindowSurface(Option<wgpu::Surface<'static>>);
+
+impl From<wgpu::Surface<'static>> for WindowSurface {
+    fn from(surface: wgpu::Surface<'static>) -> Self {
+        WindowSurface(Some(surface))
+    }
+}
+
+impl std::ops::Deref for WindowSurface {
+    type Target = wgpu::Surface<'static>;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("a surface until it is dropped")
+    }
+}
+
+impl Drop for WindowSurface {
+    fn drop(&mut self) {
+        let surface = self.0.take();
+        if device_lost() {
+            unless_short_of_memory(|| drop(surface));
+        }
+    }
+}
+
 /// The count of the card's refusals so far (see `OUT_OF_MEMORY`).
 pub fn out_of_memory_events() -> u32 {
     OUT_OF_MEMORY.load(Ordering::Relaxed)
@@ -389,7 +418,7 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     /// The window's surface, shared with the presenters [`Gpu::loading_clone`] makes: when it is
     /// lost it is made again from `window` (see [`Gpu::acquire`]), the new one theirs too.
-    surface: Arc<Mutex<wgpu::Surface<'static>>>,
+    surface: Arc<Mutex<WindowSurface>>,
     window: Arc<dyn wgpu::DisplayAndWindowHandle>,
     pub config: wgpu::SurfaceConfiguration,
     /// The swapchain format viewed as sRGB so shaders can write linear values.
@@ -565,7 +594,7 @@ impl Gpu {
         config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
 
         let tiled = adapter.get_info().backend == wgpu::Backend::Metal;
-        let surface = Arc::new(Mutex::new(surface));
+        let surface = Arc::new(Mutex::new(WindowSurface::from(surface)));
         let surface_ready = Arc::default();
         Ok(Gpu { instance, adapter, device, queue, surface, window, config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false, surface_ready })
     }
@@ -634,7 +663,7 @@ impl Gpu {
     }
 
     /// The window's surface (see `surface`).
-    fn surface(&self) -> MutexGuard<'_, wgpu::Surface<'static>> {
+    fn surface(&self) -> MutexGuard<'_, WindowSurface> {
         self.surface.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -703,7 +732,7 @@ impl Gpu {
         match self.instance.create_surface(self.window.clone()) {
             Ok(surface) => {
                 let mut shared = self.surface();
-                *shared = surface;
+                *shared = surface.into();
                 shared.configure(&self.device, &self.config);
                 self.surface_ready.set(&self.config);
                 log::warn!("graphics: the window's surface was lost and has been made again");
@@ -896,7 +925,8 @@ mod tests {
     /// tells its size again, or a renderer handed back at the size the loading screen had, leaves
     /// it as it is ([`Gpu::fit_surface`]). And (one window a process: winit makes one event loop)
     /// the renderer made on it fills the ground map again when a change of world draws the
-    /// ground again, as the map editor's change of planet does.
+    /// ground again, as the map editor's change of planet does. At the end the card is lost with a
+    /// frame claimed: no crash.
     #[cfg(windows)]
     #[test]
     #[ignore = "requires a GPU and a window; run with --ignored"]
@@ -962,5 +992,13 @@ mod tests {
         assert!(!renderer.terrain_shadow.will_fill(), "the same world: nothing drawn again");
         renderer.set_ground_world("Metal", false);
         assert!(renderer.terrain_shadow.will_fill(), "a metal world's ground, drawn again");
+        // Last, the card lost with a frame claimed, which is given up: the surface goes without a crash,
+        // and the game can say why it closes ([`WindowSurface`]). (Not polled, which would let the frame
+        // go, and nobody polls a device that is lost; so the word of it is given here.)
+        let frame = renderer.gpu.acquire().expect("a frame");
+        renderer.gpu.device.destroy();
+        DEVICE_LOST.store(true, Ordering::Relaxed);
+        drop(frame);
+        drop(renderer);
     }
 }

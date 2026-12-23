@@ -3,11 +3,10 @@
 
 use ta_ui::tooltip::TooltipExt as _;
 use egui::{Align, Layout, RichText, Ui};
-use crate::app::{LauncherApp, PAGES, Page};
+use crate::app::{Action, LauncherApp, PAGES, Page};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton, caption};
 use ta_ui::i18n::{n, t, tf};
-use ta_ui::metal;
 use ta_ui::settings::Found;
 
 /// Where a place the Settings search found leads ([`LauncherApp::search_elsewhere`]).
@@ -29,7 +28,7 @@ pub(crate) enum Place {
 const LISTED: usize = 3;
 
 /// What is on a page, in words it may be looked for by (its name aside).
-fn page_words(page: Page) -> &'static str {
+pub(super) fn page_words(page: Page) -> &'static str {
     match page {
         Page::Play => n("play start launch battle continue saved games replays watch quick start skirmish campaign scenarios tutorial"),
         Page::Mods => n("mods mod install load order total conversion download updates"),
@@ -45,44 +44,37 @@ fn page_words(page: Page) -> &'static str {
 
 impl LauncherApp {
     pub(crate) fn settings_page(&mut self, ui: &mut Ui) {
+        // (RESET ALL SETTINGS asks anew on a page come back to.)
+        if ta_ui::fresh::anew(ui.ctx(), egui::Id::new("launcher_settings")) {
+            self.confirm_reset = false;
+        }
         let compact = ta_ui::settings::compact(ui.available_width() - 32.0);
-        let heading = |ui: &mut Ui| {
-            metal::embossed_label(ui, RichText::new(ta_ui::i18n::t("SETTINGS")).font(display(32.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.8)), TEXT_BRIGHT);
-        };
-        // The compact header already names this page. Keep the viewport for its settings,
-        // with destructive reset actions after them instead of above the first control.
-        if !compact {
-            ui.horizontal(|ui| {
-                heading(ui);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.reset_settings_controls(ui);
-                });
-            });
-        }
-        // (A short window keeps its room for the settings.)
-        if ui.clip_rect().height() > 560.0 {
-            ui.label(RichText::new(ta_ui::i18n::t("Changes save by themselves and apply the next time the game starts. The game's Options show the same settings.")).color(STEEL));
-        }
-        if let Some(error) = self.store.load_error.clone() {
-            ui.add_space(space::M);
+        // The page's name, the search over all of the settings, and RESET ALL SETTINGS, in one row: the rest of
+        // the window is the settings'. (In a narrow page RESET ALL stands after them, not over the first.)
+        let about = n("Changes save by themselves and apply the next time the game starts. The game's Options show the same settings.");
+        // (Its question takes its room from the search, by how wide it was last.)
+        let asked = egui::Id::new("launcher_reset_settings_width");
+        let controls = ui.data(|d| d.get_temp::<f32>(asked)).unwrap_or(190.0);
+        let mut reset = egui::Rect::NOTHING;
+        super::page_head_about(ui, "SETTINGS", Some(about), 440.0, |ui| {
+            let room = ui.available_width();
+            self.settings_view.search_box(ui, if compact { room } else { (room - controls - space::L).clamp(120.0, 480.0) });
+            if !compact {
+                reset = ui.allocate_space(egui::vec2(ui.available_width(), 32.0)).1;
+            }
+        });
+        widgets::passing(ui, |ui| if let Some(error) = self.store.load_error.clone() {
             self.config_error_card(ui, &error);
-        }
-        if !compact {
-            ui.add_space(space::L);
-        }
-        // The list scrolls beside the categories, in what the window leaves: the card ends
-        // above the window's foot by the column's margin there (the frame's, after a gap), from where it
-        // starts in this frame (under the page's head, and a notice if there is one), by how
-        // much taller than the list it is (its margins and the list's head, one height in every
-        // category and the search), as laid out last frame. A point to spare: the categories
-        // beside the list come out a fraction taller or shorter than asked (their heights are
-        // rounded), and a page a sixteenth of a point too tall brought the window's scroll bar,
-        // narrowing the page.
+        });
+        // The settings fill what the window leaves: their card ends above the window's foot by the
+        // column's margin there (the frame's, after a gap), from where it starts in this frame (under the
+        // page's head, and a notice if there is one), its margins as laid out last frame. A point to
+        // spare: a page a sixteenth of a point too tall brought the window's scroll bar, narrowing the page.
         let card_top = ui.cursor().min.y;
         let chrome_id = egui::Id::new("launcher_settings_chrome");
-        let chrome = ui.ctx().data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(200.0);
+        let chrome = ui.ctx().data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(40.0);
         let foot = crate::app::page_margin(crate::app::compact_layout(ui.ctx().content_rect().size()));
-        let height = (ui.clip_rect().bottom() - foot - ui.spacing().item_spacing.y - card_top - chrome - 1.0).max(280.0);
+        let height = (ui.clip_rect().bottom() - foot - ui.spacing().item_spacing.y - card_top - chrome - 1.0).max(250.0);
         // (GRAPHICS' OPTIMISE FOR THIS PC: the benchmark's settings for this computer.)
         let optimise = self.optimise_state();
         // (SOUNDTRACK's choices: the soundtracks the mods on bring, Forged Alliance's among them.)
@@ -116,12 +108,24 @@ impl LauncherApp {
             ui.add_enabled_ui(enabled, |ui| self.settings_view.show(ui, &mut self.config, &host)).inner
         }).inner;
         self.take_optimised(changes.optimise, &optimise);
+        if let Some(volume) = changes.heard {
+            self.sounds.hear(ui.ctx(), &self.config.audio, volume);
+        }
         if let Some((_, place)) = self.settings_view.take_found().and_then(|i| found.into_iter().nth(i)) {
             self.go_to(place, &text);
         }
+        // (RESET ALL SETTINGS last, wherever it stands: the keys go from the search to the settings.)
         if compact {
             ui.add_space(space::L);
             ui.horizontal_wrapped(|ui| self.reset_settings_controls(ui));
+        } else {
+            let mut head = ui.new_child(egui::UiBuilder::new().id_salt("launcher_reset_settings").max_rect(reset).layout(Layout::right_to_left(Align::Center)));
+            self.reset_settings_controls(&mut head);
+            let wide = reset.right() - head.min_rect().left();
+            if (wide - controls).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(asked, wide));
+                ui.ctx().request_discard("the search makes room for the question");
+            }
         }
         let measured = ui.min_rect().bottom() - card_top - height;
         if !compact && (measured - chrome).abs() > 0.5 {
@@ -187,8 +191,13 @@ impl LauncherApp {
     }
 
     /// Goes where a place the Settings search found leads: its page, a mod's, map's or skin's
-    /// details in its library, or a library searching for `text`.
+    /// details in its library, or a library searching for `text`. (The skins' library lies under the
+    /// editor: one with changes is asked about first.)
     pub(crate) fn go_to(&mut self, place: Place, text: &str) {
+        if matches!(place, Place::Skin(_) | Place::Library(Page::Skins)) {
+            if self.skin_at_risk(Action::GoTo(place.clone(), text.to_string())) { return; }
+            self.skins.editor = None;
+        }
         match place {
             Place::Page(page) => self.open_page(page),
             Place::Mod(id) => {
@@ -225,25 +234,38 @@ impl LauncherApp {
 
     fn reset_settings_controls(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = 10.0;
+        // (Its question comes up where the button is, and the button where the question was: with the
+        // keys, the focus goes to CANCEL, and back.)
+        let place = egui::Id::new("launcher_reset_settings");
         if self.confirm_reset {
+            let fresh = ta_ui::fresh::just_up(ui.ctx(), place);
             // RESET ALL SETTINGS before CANCEL, as in every question of the launcher's (what cannot
             // be undone first, the way out last): in the heading's row, laid out from the right,
             // as in the narrow page's, from the left.
             let order = if ui.layout().prefer_right_to_left() { [false, true] } else { [true, false] };
             for reset in order {
-                if reset {
-                    if ui.add(ActionButton::danger("RESET ALL SETTINGS")).clicked() {
-                        ta_ui::settings::restore_all(&mut self.config);
-                        self.confirm_reset = false;
-                        self.notify("Display, audio and gameplay settings restored to defaults", AMBER);
-                    }
-                } else if ui.add(ActionButton::secondary("CANCEL")).clicked() {
+                let answer = ui.add(if reset { ActionButton::danger("RESET ALL SETTINGS") } else { ActionButton::secondary("CANCEL").answers(fresh) });
+                if !reset {
+                    ta_ui::pad::takes_over(&answer, place);
+                }
+                if answer.clicked() {
                     self.confirm_reset = false;
+                    ta_ui::pad::gives_way(&answer, place);
+                    if reset {
+                        let undo = Action::UndoReset(self.commander(), Box::new(self.config.clone()));
+                        ta_ui::settings::restore_all(&mut self.config, native_resolution(ui));
+                        self.notify_with(t("Every setting is back to how it came"), AMBER, n("UNDO"), undo);
+                    }
                 }
             }
             ui.label(RichText::new(ta_ui::i18n::t("Game folder and mods are kept.")).color(STEEL));
-        } else if ui.add(ActionButton::secondary("RESET ALL SETTINGS")).hover_tip(ta_ui::i18n::t("Every category back to how it came")).clicked() {
-            self.confirm_reset = true;
+        } else {
+            let ask = ui.add(ActionButton::secondary("RESET ALL SETTINGS")).hover_tip(ta_ui::i18n::t("Every category back to how it came"));
+            ta_ui::pad::takes_over(&ask, place);
+            if ask.clicked() {
+                self.confirm_reset = true;
+                ta_ui::pad::gives_way(&ask, place);
+            }
         }
     }
 
@@ -270,7 +292,7 @@ impl LauncherApp {
 }
 
 /// The monitor's size in physical pixels, if known.
-fn native_resolution(ui: &Ui) -> Option<(u32, u32)> {
+pub(super) fn native_resolution(ui: &Ui) -> Option<(u32, u32)> {
     ui.input(|i| {
         let size = i.viewport().monitor_size?;
         // winit reports monitor_size in zoomed egui points. Both display DPI and
@@ -326,7 +348,7 @@ mod tests {
         config.launcher.window = Some([1200.0, 800.0]);
         let folder = config.game_dir.clone();
         let mods = config.mods.clone();
-        ta_ui::settings::restore_all(&mut config);
+        ta_ui::settings::restore_all(&mut config, None);
         assert_eq!(config.gameplay.player_name, "ARM Commander");
         assert_eq!(config.gameplay.language, "de", "reset keeps the language already displayed, as category resets do");
         assert!(!config.gameplay.reduced_motion && config.gameplay.radial_menu);
@@ -444,6 +466,97 @@ mod tests {
         }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// RESET ALL SETTINGS double clicked asks, and resets nothing, in the wide page and in the narrow one
+    /// (there the red button lay under the second click); a yes is one once the question has been up for half
+    /// a second, and has an UNDO, for the commander whose settings they are. Left and come back to, the page
+    /// asks nothing.
+    #[test]
+    fn a_double_click_on_reset_all_settings_resets_nothing() {
+        use crate::app::driven::Driven;
+        for (pixels, scale) in [(egui::vec2(1120.0, 720.0), 1.0), (egui::vec2(1120.0, 720.0), 1.5), (egui::vec2(620.0, 600.0), 1.0)] {
+            let (mut launcher, _, made) = Driven::new("reset_all", &["First", "Second"], pixels);
+            launcher.app.config.gameplay.ui_scale = scale;
+            launcher.app.config.gameplay.unit_limit = 700;
+            launcher.app.config.keys.set("move", "K");
+            launcher.app.open_page(Page::Settings);
+            launcher.settle();
+            let own = launcher.app.config.clone();
+            // (At the foot of the narrow page.)
+            let reset = "RESET ALL SETTINGS";
+            launcher.bring(reset);
+            let at = launcher.named(reset).unwrap().rect.center();
+            launcher.click_at(at);
+            launcher.wait(0.1);
+            launcher.click_at(at);
+            launcher.click(reset);
+            assert_eq!(launcher.app.config, own, "{pixels:?} at {scale}");
+            assert!(launcher.named("CANCEL").is_some(), "{pixels:?} at {scale}: still asked");
+            launcher.app.open_page(Page::About);
+            launcher.settle();
+            launcher.app.open_page(Page::Settings);
+            launcher.settle();
+            assert!(launcher.named("CANCEL").is_none(), "{pixels:?} at {scale}: asked anew");
+            launcher.bring(reset);
+            launcher.click(reset);
+            launcher.wait(0.6);
+            launcher.click(reset);
+            launcher.settle();
+            let config = &launcher.app.config;
+            assert_eq!((config.gameplay.unit_limit, config.gameplay.ui_scale, config.keys.bindings.len()), (ta_config::Gameplay::default().unit_limit, 1.0, 0), "{pixels:?} at {scale}");
+            // (Motion is back with the rest: its notice slides in.)
+            launcher.wait(1.0);
+            launcher.click("UNDO");
+            launcher.settle();
+            assert_eq!(launcher.app.config, own, "{pixels:?} at {scale}: put back");
+            // One commander's settings are not made another's.
+            launcher.app.config.gameplay.unit_limit = 900;
+            launcher.app.apply(Action::UndoReset(Some(made[1].id.clone()), Box::new(own)), &eframe::Frame::_new_kittest());
+            assert_eq!(launcher.app.config.gameplay.unit_limit, 900);
+            launcher.done();
+        }
+    }
+
+    /// RESTORE DEFAULTS' question takes its room from the categories: the page stays as tall as it was, with
+    /// no scroll bar of the window's come beside it, and nothing moves under the pointer. In every language.
+    #[test]
+    fn the_question_of_restore_defaults_moves_nothing_beside_it() {
+        use crate::app::driven::{Driven, in_every_language};
+        in_every_language("pages::settings::tests::the_question_of_restore_defaults_moves_nothing_beside_it", || {
+            let (mut launcher, _, _) = Driven::new("defaults_question", &["First"], egui::vec2(1120.0, 720.0));
+            launcher.app.open_page(Page::Settings);
+            for category in ta_ui::settings::Category::ALL {
+                launcher.app.settings_view.open(category);
+                launcher.settle();
+                let place = |launcher: &Driven| launcher.named(t("RESET ALL SETTINGS")).unwrap().rect;
+                let before = place(&launcher);
+                launcher.click(t("RESTORE DEFAULTS"));
+                launcher.settle();
+                assert!(launcher.says(t("KEEP")) && launcher.says(t("RESTORE")), "{category:?}: the question whole");
+                assert_eq!(place(&launcher), before, "{category:?}");
+            }
+            launcher.done();
+        });
+    }
+
+    /// Every setting's list is its own where the words of a language leave no room for its choices side by side:
+    /// the launcher that is driven fails on egui's mark of two controls under one id.
+    #[test]
+    fn every_settings_list_is_its_own() {
+        use crate::app::driven::{Driven, in_every_language};
+        in_every_language("pages::settings::tests::every_settings_list_is_its_own", || {
+            let (mut launcher, _, _) = Driven::new("own_lists", &["First"], egui::vec2(1120.0, 720.0));
+            launcher.app.open_page(Page::Settings);
+            for (pixels, scale) in [(egui::vec2(940.0, 600.0), 1.0), (egui::vec2(1120.0, 720.0), 1.0), (egui::vec2(1120.0, 720.0), 1.25), (egui::vec2(1280.0, 720.0), 1.5)] {
+                (launcher.pixels, launcher.app.config.gameplay.ui_scale) = (pixels, scale);
+                for category in ta_ui::settings::Category::ALL {
+                    launcher.app.settings_view.open(category);
+                    launcher.settle();
+                }
+            }
+            launcher.done();
+        });
     }
 
     /// A map the Settings search found opens though the Maps page's own search would hide it: its

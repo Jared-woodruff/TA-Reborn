@@ -263,7 +263,7 @@ impl Music {
     /// Whether a capture may take its picture: the music looked for, a capture's imported (or,
     /// with `TA_SUPCOM_SHOT_IMPORTING=1`, while it is).
     pub fn capture_ready(&self) -> bool {
-        let during = std::env::var_os("TA_SUPCOM_SHOT_IMPORTING").is_some_and(|v| v == "1");
+        let during = crate::supcom::shot_importing().is_some();
         !self.scanning() && !self.auto_start && (during || !self.importing())
     }
 
@@ -362,8 +362,9 @@ fn find(copies: Vec<Install>, picked: Option<&Path>, held: Option<&Path>) -> Fou
 /// place of the one there: when there is room on the disk for `needed` bytes. Nothing is
 /// installed when stopped before every track is made.
 fn import(game: &Install, store_dir: &Path, place: &Place, needed: u64, progress: &Arc<Mutex<Progress>>, ending: &Ending) -> Result<Outcome> {
-    let work_root = store_dir.join("cache").join("music-imports");
+    let work_root = store_dir.join("cache").join(crate::maps::working_folders::MUSIC);
     crate::supcom::enough_room(&[&work_root, &place.into], needed)?;
+    crate::supcom::can_be_written(&place.into)?;
     let sounds = ta_vfs::install::find_dir_ci(&game.root, "sounds").context(t("Supreme Commander: Forged Alliance's music could not be read."))?;
     let tracks = soundtrack::tracks(&sounds)?;
     let names: BTreeMap<String, String> = tracks.iter().map(|t| (t.stem.clone(), track_name(t))).collect();

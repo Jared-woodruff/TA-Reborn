@@ -81,6 +81,13 @@ pub struct NextMission {
     pub missions: usize,
 }
 
+impl NextMission {
+    /// What the game is started with for it: its briefing first.
+    pub fn briefing(&self) -> Vec<std::ffi::OsString> {
+        vec!["--skip-intro".into(), "--open-campaign".into(), "--mission".into(), format!("{}:{}", self.campaign, self.index).into()]
+    }
+}
+
 /// What looking at the folders again found: the recent saves and replays (the newest, and those
 /// before it), and the newest picture when it is not the one shown (`Some(None)`: none now).
 struct Refreshed {
@@ -129,6 +136,26 @@ impl Battles {
             next_asked: None,
             next_job: None,
         }
+    }
+
+    /// The game has ended: the battles in `settings_dir` and the pictures looked at again, what
+    /// there is now of saves and replays read at once (the ways back in after a crash go by them).
+    /// The photo and the next mission stay as they are until what takes their place is known:
+    /// gone and back a moment later, they moved what was under the pointer. Another folder (another
+    /// commander's) is looked in from scratch.
+    pub fn after_game(&mut self, settings_dir: &Path, pictures: PathBuf) {
+        if self.saves_dir != settings_dir.join("saves") || self.pictures_dir != pictures {
+            *self = Battles::scan(settings_dir, pictures);
+            return;
+        }
+        (self.save, self.older_saves) = recent_records(&self.saves_dir, "tasav");
+        (self.replay, self.older_replays) = recent_records(&self.replays_dir, "tarep");
+        self.rematch = read_rematch(settings_dir);
+        // (Asked again, as the battle fought may be the campaign's; a photo still being read for
+        // the first time is no longer the newest for sure: looked for afresh.)
+        self.next_asked = None;
+        self.picture = None;
+        self.refresh();
     }
 
     /// Looks in the folders again, on a thread of its own (F5 and RESCAN, the window back in
@@ -249,6 +276,11 @@ impl Battles {
         }
     }
 
+    /// Whether the next mission is still to come: not looked for yet, or being looked for.
+    pub fn looking_for_the_next_mission(&self) -> bool {
+        self.next_asked.is_none() || self.next_job.is_some()
+    }
+
     /// The next mission, taken in once it has been looked for; true when it was.
     fn take_next_mission(&mut self, ctx: &egui::Context) -> bool {
         let Some(rx) = &self.next_job else { return false };
@@ -321,7 +353,7 @@ fn newest_picture(newest_first: Vec<PathBuf>, shown: Option<&Path>) -> Option<Op
 }
 
 /// Newest files first, with a stable path tie-break when timestamps match.
-fn newest_first(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+pub(crate) fn newest_first(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<_> = entries
         .flatten()
@@ -519,6 +551,42 @@ mod tests {
         battles.picture = Some(receive); drop(send);
         frame(&mut battles);
         assert!(!battles.loading(), "a failed worker cannot keep the window polling forever");
+    }
+
+    /// After a game the photo behind the banner and the next mission stay up until what takes
+    /// their place is known (both went and came back a moment later, the buttons beside them
+    /// jumping under the pointer); the battles saved meanwhile are there at once. Another
+    /// commander's folder is looked in from scratch.
+    #[test]
+    fn after_a_game_what_is_shown_stays_until_the_new_is_known() {
+        let dir = temp_dir("after_game");
+        let pictures = dir.join("pictures");
+        for folder in ["saves", "replays", "pictures"] { std::fs::create_dir_all(dir.join(folder)).unwrap(); }
+        let mut battles = Battles::scan(&dir, pictures.clone());
+        assert!(battles.save.is_none());
+        let ctx = egui::Context::default();
+        let photo = || Picture::new(egui::ColorImage::filled([1, 1], egui::Color32::BLUE), crate::hero::photo_light);
+        battles.show_picture(&ctx, pictures.join("photo.png"), photo());
+        let mission = NextMission { campaign: "arm campaign".into(), title: "ARM".into(), index: 3, missions: 25 };
+        battles.next_mission = Some(mission.clone());
+        battles.next_asked = Some("as before".into());
+        std::fs::write(dir.join("saves/fought.tasav"), record(ta_config::RECORD_VERSION, false, &[2; 1000], 1800, 1_761_000_000, "Coast To Coast")).unwrap();
+        battles.after_game(&dir, pictures.clone());
+        assert!(battles.backdrop.is_some(), "the photo stays up");
+        assert_eq!(battles.next_mission, Some(mission), "and the next mission");
+        assert!(battles.next_asked.is_none(), "which is looked for again");
+        assert_eq!(battles.save.as_ref().map(|save| save.title.as_str()), Some("Coast To Coast"), "the battle just saved is there at once");
+        // (The photo deleted meanwhile: gone once the folder has been looked in.)
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while battles.backdrop.is_some() && std::time::Instant::now() < until {
+            battles.take_refresh(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(battles.backdrop.is_none());
+        battles.show_picture(&ctx, pictures.join("photo.png"), photo());
+        battles.after_game(&dir.join("another"), pictures);
+        assert!(battles.backdrop.is_none() && battles.next_mission.is_none() && battles.save.is_none(), "another commander's battles");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn temp_dir(name: &str) -> PathBuf {

@@ -1,6 +1,7 @@
 //! Local profile selector and the settings/data handover between commanders.
 use ta_ui::tooltip::TooltipExt as _;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use egui::{Align, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use ta_config::profiles::{Career, Problem, Profile, ProfileStore, Unreadable};
@@ -27,6 +28,8 @@ pub(super) struct Details {
     campaigns: Option<Campaigns>,
     /// What was amiss with the record's own files.
     amiss: Option<String>,
+    /// Which reading of it this is ([`Details::read`]).
+    read: u64,
 }
 
 /// The campaigns of the game with the mods that are on, or why they could not be read.
@@ -34,8 +37,18 @@ pub(super) type Campaigns = Result<Vec<CampaignSummary>, String>;
 
 impl Details {
     pub fn new(record: CareerData, careers: std::collections::BTreeMap<String, Career>, unreadable: std::collections::BTreeSet<String>) -> Details {
-        Details { amiss: record.warning.clone(), record, careers, unreadable, campaigns: None }
+        Details { amiss: record.warning.clone(), record, careers, unreadable, campaigns: None, read: Details::another() }
     }
+
+    /// The number of a reading: another each time one comes in.
+    fn another() -> u64 {
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+
+    /// Which reading of the record this is: another once it, or its campaigns, are read again. What is made
+    /// from it is kept by it.
+    pub fn read(&self) -> u64 { self.read }
 
     /// Whether the campaigns are read: until then the CAMPAIGN tab has none to show.
     pub fn campaigns_read(&self) -> bool { self.campaigns.is_some() }
@@ -45,6 +58,7 @@ impl Details {
         self.record.campaigns = campaigns.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
         self.record.warning = campaigns.as_ref().err().or(self.amiss.as_ref()).cloned();
         self.campaigns = Some(campaigns);
+        self.read = Details::another();
     }
 }
 
@@ -80,6 +94,8 @@ pub(super) struct Profiles {
     pub store: Option<ProfileStore>,
     pub active: Option<Profile>,
     pub(super) list: Vec<Profile>,
+    /// Where each of those has its picture ([`Profiles::picture`]): the store reads a profile to tell.
+    pictures: BTreeMap<String, PathBuf>,
     /// This device's profiles that cannot be read: listed apart, with their folders, to be put
     /// right or removed. They never disable a healthy commander, nor keep a name from one.
     pub(super) unreadable: Vec<Unreadable>,
@@ -103,6 +119,8 @@ pub(super) struct Profiles {
     /// A save from the editor failed: from then on it may be closed, whatever else is required (a
     /// way out where no commander can be made: a disk full, a folder out of reach).
     save_failed: bool,
+    /// The editor was left with changes in it: asked about, over it.
+    confirm_leave: bool,
     /// The Profile page's tab, and a page asked to be shown (`--show`, the menu).
     pub(super) tab: ProfileTab,
     pub(super) open_page: Option<ProfileTab>,
@@ -113,6 +131,9 @@ pub(super) struct Profiles {
     pub(super) details_stale: bool,
     pub(super) details_pending: Option<Receiver<DetailsRead>>,
     pub(super) details_error: Option<String>,
+    /// Every commander's career (and whose could not be read) as the last record had them: shown from
+    /// a switch until the new commander's record has come.
+    pub(super) known: (BTreeMap<String, Career>, BTreeSet<String>),
     /// A commander whose profile is to be deleted, once asked.
     pub(super) confirm_delete: Option<String>,
     /// A fresh career, the damaged one set aside: once asked.
@@ -128,11 +149,11 @@ pub(super) struct Profiles {
 
 impl Profiles {
     pub fn open(root: PathBuf, required: bool) -> Self {
-        let mut state = Self { store: None, active: None, list: Vec::new(), unreadable: Vec::new(), career: Career::default(),
+        let mut state = Self { store: None, active: None, list: Vec::new(), pictures: BTreeMap::new(), unreadable: Vec::new(), career: Career::default(),
             career_file: CareerFile::Unknown, career_stale: false, unlock_due: false, notify_unlocks: false, career_pending: None,
-            error: None, list_error: None, editor: None, editing: false, required, save_failed: false, tab: ProfileTab::Overview, open_page: None,
-            view: CareerView::default(), details: None, details_stale: false, details_pending: None, details_error: None, confirm_delete: None,
-            confirm_fresh: false, natural: false, open_menu: false, toasts: Default::default() };
+            error: None, list_error: None, editor: None, editing: false, required, save_failed: false, confirm_leave: false, tab: ProfileTab::Overview, open_page: None,
+            view: CareerView::default(), details: None, details_stale: false, details_pending: None, details_error: None, known: Default::default(),
+            confirm_delete: None, confirm_fresh: false, natural: false, open_menu: false, toasts: Default::default() };
         let result = (|| -> std::io::Result<()> {
             let store = ProfileStore::open(root.clone())?;
             state.store = Some(store.clone());
@@ -145,7 +166,6 @@ impl Profiles {
         // has met unlocked first, with notices unless captured.)
         state.begin_career(required);
         state.refresh_list();
-        if state.active.is_none() && required && state.error.is_none() { state.edit(false); }
         state
     }
     pub(super) fn dialog_open(&self) -> bool { self.editor.is_some() || self.confirm_delete.is_some() || self.confirm_fresh }
@@ -275,6 +295,19 @@ impl Profiles {
         self.details_error = None;
     }
 
+    /// A commander's career as far as it is known before their record has come: the active one's own,
+    /// once it is read, else as the last record had it.
+    pub(super) fn known_career(&self, id: &str) -> Option<&Career> {
+        let own = self.career_file == CareerFile::Read && self.active.as_ref().is_some_and(|p| p.id == id);
+        if own { Some(&self.career) } else { self.known.0.get(id) }
+    }
+
+    /// Where a commander's picture is, if they have one: known since the commanders were listed (asked
+    /// of the store it would be a file read for each, every frame).
+    pub(super) fn picture(&self, profile: &Profile) -> Option<&Path> {
+        self.pictures.get(&profile.id).filter(|_| profile.has_avatar).map(PathBuf::as_path)
+    }
+
     /// The Profile page's record let go of: another commander's, or a career begun afresh.
     fn forget_details(&mut self) {
         self.details = None;
@@ -345,10 +378,18 @@ impl Profiles {
     }
     pub(super) fn show_career(&mut self) { self.show_page(ProfileTab::Overview); }
 
-    /// The active commander has not finished a battle yet (Quick start leads them to the
-    /// tutorial): known once their career is read.
+    /// The active commander has not finished a battle yet, or there is none yet (the Play page leads
+    /// them to the tutorial and a first battle): known once their career is read.
     pub(crate) fn newcomer(&self) -> bool {
-        self.active.is_some() && self.career_file == CareerFile::Read && self.career.matches_finished == 0
+        match &self.active {
+            Some(_) => self.career_file == CareerFile::Read && self.career.matches_finished == 0,
+            None => self.error.is_none(),
+        }
+    }
+
+    /// Whether it is known if they are a newcomer.
+    pub(crate) fn newcomer_known(&self) -> bool {
+        self.active.is_none() || self.career_file != CareerFile::Unknown
     }
     pub(super) fn show_achievements(&mut self) { self.show_page(ProfileTab::Achievements); }
     pub(super) fn show_achievement(&mut self, id: &str) {
@@ -366,6 +407,7 @@ impl Profiles {
         let own = self.active.as_ref().filter(|_| existing).map(|p| p.id.clone());
         editor.taken = self.list.iter().filter(|p| Some(&p.id) != own.as_ref()).map(|p| p.name.clone()).collect();
         self.editor = Some(editor);
+        self.confirm_leave = false;
     }
     pub fn data_dir(&self, fallback: PathBuf) -> PathBuf {
         self.store.as_ref().zip(self.active.as_ref()).and_then(|(store, p)| store.data_dir(&p.id).ok()).unwrap_or(fallback)
@@ -414,6 +456,7 @@ impl Profiles {
                 self.list_error = Some(error.to_string());
             }
         }
+        self.pictures = self.list.iter().filter_map(|p| Some((p.id.clone(), store.avatar_path(&p.id).ok()?))).collect();
     }
 }
 
@@ -504,9 +547,8 @@ impl LauncherApp {
             let avatar = Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(40.0, 40.0));
             let mut picture = ui.new_child(UiBuilder::new().max_rect(avatar).layout(Layout::top_down(Align::Min)));
             let texture = profile.as_ref().and_then(|profile| {
-                let has_avatar = ta_ui::profiles::current(ui.ctx()).filter(|p| p.id == profile.id).map_or(profile.has_avatar, |p| p.has_avatar);
-                self.profiles.store.as_ref().filter(|_| has_avatar).and_then(|s| s.avatar_path(&profile.id).ok())
-                    .and_then(|p| ta_ui::portrait::texture_at(ui.ctx(), &p))
+                let current = ta_ui::profiles::current(ui.ctx()).filter(|p| p.id == profile.id);
+                self.profiles.picture(current.as_ref().unwrap_or(profile)).and_then(|path| ta_ui::portrait::texture_at(ui.ctx(), path))
             });
             ta_ui::profiles::avatar_picture(&mut picture, texture.as_ref(), profile.as_ref().map(|p| p.allegiance), 40.0);
             // (The rank's insignia, before the menu's arrow: once the career is read.)
@@ -645,9 +687,7 @@ impl LauncherApp {
                         if let Some(reason) = &blocked { ui.add(egui::Label::new(RichText::new(*reason).color(STEEL).size(12.0)).wrap()); }
                         for entry in &self.profiles.list {
                             let selected = profile.as_ref().is_some_and(|p| p.id == entry.id);
-                            let texture = self.profiles.store.as_ref().filter(|_| entry.has_avatar)
-                                .and_then(|s| s.avatar_path(&entry.id).ok())
-                                .and_then(|path| ta_ui::portrait::texture_at(ui.ctx(), &path));
+                            let texture = self.profiles.picture(entry).and_then(|path| ta_ui::portrait::texture_at(ui.ctx(), path));
                             if ui.add_enabled_ui(!running, |ui| ta_ui::profiles::profile_choice(ui, entry, texture.as_ref(), selected)).inner.clicked() {
                                 if !selected { choose = Some(entry.id.clone()); }
                                 ui.close();
@@ -695,17 +735,51 @@ impl LauncherApp {
             if let Some(error) = &self.profiles.error {
                 ui.add(egui::Label::new(RichText::new(tf("Could not load profile: {error}", &[("error", &ta_ui::profiles::first_line(error))])).color(RED)).wrap());
             }
-            ui.add_enabled_ui(!game_running && !self.installer.busy() && !self.skins.busy() && !self.maps.busy(), |ui| editor.show(ui)).inner
+            ui.add_enabled_ui(!game_running && !self.installer.busy() && !self.skins.busy() && !self.maps.importing(), |ui| editor.show(ui)).inner
         });
+        let changed = editor.changed();
         if let Some(draft) = response.inner { self.save_profile(draft); }
-        else if response.exit && !required { self.profiles.editor = None; }
+        else if response.exit && !required {
+            // (Changes are not dropped by the way out: the X and Escape ask first, as leaving the skin
+            // editor does; a click beside the dialog leaves it open.)
+            if !changed { self.profiles.editor = None; } else if !response.beside { self.profiles.confirm_leave = true; }
+        }
+        if self.profiles.confirm_leave && self.profiles.editor.is_some() { self.leave_editor_dialog(ctx); }
+    }
+
+    /// The question before the profile editor's changes are dropped, over it.
+    fn leave_editor_dialog(&mut self, ctx: &egui::Context) {
+        let width = (ctx.content_rect().width() - 76.0).clamp(180.0, 400.0);
+        let panel = Panel::new("UNSAVED CHANGES").width(width).max_height((ctx.content_rect().height() - 24.0).max(120.0)).exit(Exit::Close).accent(AMBER);
+        let (mut discard, mut keep) = (false, false);
+        let response = ta_ui::panel::modal(ctx, "commander_leave", panel, true, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.add(egui::Label::new(RichText::new(t("The profile you are editing has changes that are not saved.")).color(TEXT)).wrap());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                // (What cannot be undone first, the way out last, as in every question.)
+                discard = ui.add(ta_ui::widgets::ActionButton::danger("DISCARD CHANGES")).clicked();
+                keep = ui.add(ta_ui::widgets::ActionButton::secondary("KEEP EDITING")).clicked();
+            });
+        });
+        if discard { self.profiles.editor = None; }
+        if discard || keep || response.exit { self.profiles.confirm_leave = false; }
+    }
+
+    /// A commander made before anything else, where one is needed and there is none: once there is a game
+    /// to play as one.
+    pub(super) fn first_commander(&mut self) {
+        if self.profile_editor_required() && self.profiles.editor.is_none() {
+            self.profiles.edit(false);
+        }
     }
 
     /// Whether the profile editor must be filled in before anything else, with no way to close it:
-    /// a commander is needed and none is chosen. Not while the profile list cannot be read (a
+    /// a commander is needed and none is chosen. Not before there is a game to play as one (opened from the
+    /// menu then, it closes as it does any other time), nor while the profile list cannot be read (a
     /// damaged one, a newer TA Reborn's), where no commander can be made, nor once a save failed.
     pub(super) fn profile_editor_required(&self) -> bool {
-        self.profiles.active.is_none() && self.profiles.required && self.profiles.error.is_none() && !self.profiles.save_failed
+        self.profiles.active.is_none() && self.profiles.required && self.profiles.error.is_none() && !self.profiles.save_failed && self.detection.install().is_some()
     }
 
     pub(super) fn save_profile(&mut self, draft: ProfileDraft) {
@@ -742,8 +816,9 @@ impl LauncherApp {
         }
     }
 
-    pub(super) fn switch_profile(&mut self, id: &str) -> bool {
+    pub(crate) fn switch_profile(&mut self, id: &str) -> bool {
         if let Some(why) = self.profile_blocked() { self.notify(why.to_string(), AMBER); return false; }
+        let relieved = self.profiles.active.as_ref().map(|p| (self.profiles.known_career(&p.id).map(|career| career.rank().grade), p.name.clone()));
         let result = (|| -> Result<(), String> {
             self.store.flush(&mut self.config)?;
             self.sync_profile_name();
@@ -768,7 +843,9 @@ impl LauncherApp {
                 log::info!("the mods that come with TA Reborn turned on for this profile");
             }
             self.profiles.active = Some(profile);
-            // A record is a snapshot of one pinned identity, never shared on handover.
+            // A record is a snapshot of one pinned identity, never shared on handover. (What it had of
+            // every commander's career is their own: shown until the new one's record has come.)
+            if let Some(details) = self.profiles.details.take() { self.profiles.known = (details.careers, details.unreadable); }
             self.profiles.forget_details();
             self.profiles.view = CareerView::default();
             self.profiles.begin_career(!cfg!(test));
@@ -783,8 +860,15 @@ impl LauncherApp {
             self.notify(tf("Could not load profile: {error}", &[("error", &error)]), RED);
             return false;
         }
+        // (Seen where it happens: on the plate at the head of the page.)
+        if self.page == super::Page::Profile && matches!(self.profiles.tab, ProfileTab::Overview | ProfileTab::Commanders) {
+            let (insignia, name) = relieved.unwrap_or_default();
+            self.plate.hand_over(insignia, name);
+        }
         self.profiles.refresh();
         self.battles = crate::battles::Battles::scan(&self.profiles.data_dir(self.store.dir()), ta_config::pictures_dir());
+        self.debriefs.forget();
+        self.forget_mod_changes();
         self.settings_view = ta_ui::settings::SettingsView::default();
         self.confirm_reset = false;
         self.rescan();
@@ -796,10 +880,43 @@ impl LauncherApp {
         true
     }
 
+    /// The battles in the commander's service record, asked for once for each commander (`since`: for the
+    /// run of the game begun then, too), for the Play page to tell of.
+    pub(crate) fn look_at_battles(&mut self, since: Option<std::time::SystemTime>) {
+        if since.is_none() && self.debriefs.asked() {
+            return;
+        }
+        if let (Some(store), Some(profile)) = (&self.profiles.store, &self.profiles.active) {
+            self.debriefs.look(store.clone(), profile.id.clone(), since);
+        }
+    }
+
+    /// The Profile page at the battles in the commander's service record.
+    pub(crate) fn show_battles_fought(&mut self) {
+        self.page = super::Page::Profile;
+        self.profiles.show_history();
+    }
+
     /// The names the active commander's cannot be: the device's other commanders'.
     pub(crate) fn profile_names_taken(&self) -> Vec<String> {
         let active = self.profiles.active.as_ref().map(|p| p.id.as_str());
         self.profiles.list.iter().filter(|p| Some(p.id.as_str()) != active).map(|p| p.name.clone()).collect()
+    }
+
+    /// The id of the commander whose settings these are.
+    pub(crate) fn commander(&self) -> Option<String> {
+        self.profiles.active.as_ref().map(|profile| profile.id.clone())
+    }
+
+    /// The other commanders of this computer.
+    pub(crate) fn other_commanders(&self) -> impl Iterator<Item = &Profile> {
+        let active = self.profiles.active.as_ref().map(|profile| profile.id.as_str());
+        self.profiles.list.iter().filter(move |profile| Some(profile.id.as_str()) != active)
+    }
+
+    /// Where the active commander's settings, saved games and pictures are kept.
+    pub(crate) fn commander_dir(&self) -> PathBuf {
+        self.profiles.data_dir(self.store.dir())
     }
 
     /// The active commander's service record cannot be read: no battle starts until it is put
@@ -861,8 +978,10 @@ impl LauncherApp {
 
 #[cfg(test)]
 mod tests {
+    use super::super::driven::Driven;
     use super::*;
     use clap::Parser;
+    use egui::Key;
     use ta_config::{Config, profiles::Allegiance};
 
     fn launcher(name: &str) -> (PathBuf, LauncherApp, ProfileStore, Profile, Profile) {
@@ -880,6 +999,60 @@ mod tests {
         (root, app, profiles, first, second)
     }
 
+    /// Once the game has ended the Play page tells what the battle fought in it came to, whether the launcher
+    /// started it or only followed it; not one fought before, nor one left in the middle, and nothing from
+    /// the next start on.
+    #[test]
+    fn a_battle_is_told_of_once_its_game_has_ended() {
+        use crate::launch::GameState;
+        use ta_config::profiles::{MatchContext, MatchCounters, MatchMode};
+        let (root, mut app, store, first, _) = launcher("told");
+        let ctx = egui::Context::default();
+        let fight = |id: u8, finished: bool, won: bool| {
+            let counters = MatchCounters { played_seconds: 900, kills: 30, finished, won, ..Default::default() };
+            store.award_match(&first.id, &format!("{id:032x}"), &counters, &MatchContext { mode: MatchMode::Skirmish, map: "Coast To Coast".into(), ..Default::default() }).unwrap();
+        };
+        let ended = |started| GameState::Exited { code: Some(0), success: true, ran_for: std::time::Duration::from_secs(900), started, log: None, crash: None, error: None, api: None };
+        let told = |app: &mut LauncherApp| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while app.debriefs.reading() {
+                assert!(std::time::Instant::now() < until, "the record is read");
+                app.debriefs.poll(&ctx);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            app.debriefs.shown().map(|debrief| (debrief.battle.context.map.clone(), debrief.battle.counters.won))
+        };
+        // (The record keeps whole seconds: a run begun well before the battle, or well after it.)
+        let (now, hour) = (std::time::SystemTime::now(), std::time::Duration::from_secs(3600));
+        fight(1, false, false);
+        app.game = ended(now - hour);
+        app.game_ended(&ctx);
+        assert_eq!(told(&mut app), None, "left in the middle it came to nothing yet");
+        fight(2, true, true);
+        app.game = ended(now + hour);
+        app.game_ended(&ctx);
+        assert_eq!(told(&mut app), None, "fought before that game began: another run's");
+        app.game = ended(now - hour);
+        app.game_ended(&ctx);
+        assert_eq!(told(&mut app), Some(("Coast To Coast".into(), true)));
+        // (Begun by itself, and followed by its lock.)
+        app.game = GameState::Idle;
+        app.followed_since = Some(now - hour);
+        app.game_ended(&ctx);
+        assert_eq!(told(&mut app), Some(("Coast To Coast".into(), true)));
+        app.debriefs.dismiss();
+        assert_eq!(told(&mut app), None);
+        // (A later one followed by its lock, in which nothing was fought: what the launcher's own run before it
+        // came to has been told.)
+        app.game = ended(now - hour);
+        app.followed_since = Some(now + hour);
+        app.game_ended(&ctx);
+        assert_eq!(told(&mut app), None);
+        assert!(app.followed_since.is_none());
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// A profile list that cannot be read (here a newer TA Reborn's) makes no commander: PLAY says
     /// so rather than opening the editor, and the editor, opened all the same, can be closed; as it
     /// can once a save failed, where it is otherwise required.
@@ -890,9 +1063,14 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("profiles.toml"), "version = 999\n").unwrap();
         let path = root.join("config.toml");
-        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--config", path.to_str().unwrap()]);
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", path.to_str().unwrap()]);
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(egui::Context::default()), args);
         app.skins.shutdown();
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        for file in ta_vfs::install::REQUIRED_FILES { std::fs::write(game.join(file), b"").unwrap(); }
+        app.config.game_dir = Some(game.clone());
+        app.detection = crate::detect::detect(Some(&game), true);
         app.profiles.required = true;
         assert!(app.profiles.active.is_none() && app.profiles.error.is_some(), "{:?}", app.profiles.error);
         app.play(&[]);
@@ -909,6 +1087,40 @@ mod tests {
         assert!(!app.profile_editor_required(), "the editor can be closed once a save failed");
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The first commander is made once there is a game to play as one: until then the page with no game found
+    /// is all there is to see to. The moment that shows it found waits for them, however long they take, and
+    /// welcomes them by name.
+    #[test]
+    fn the_first_commander_is_made_once_the_game_is_found() {
+        let root = std::env::temp_dir().join(format!("ta_launcher_profiles_first_commander_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut launcher = Driven::on(root, vec2(1120.0, 720.0));
+        launcher.app.profiles.required = true;
+        launcher.app.config.gameplay.reduced_motion = false;
+        launcher.settle();
+        assert!(launcher.app.profiles.editor.is_none() && launcher.named("CHOOSE FOLDER…").is_some());
+        // (Made before that all the same, from the menu: it closes as it opened.)
+        launcher.app.profiles.edit(false);
+        launcher.wait(0.0);
+        launcher.wait(1.0);
+        assert!(launcher.app.profiles.editor.is_some());
+        launcher.tap(Key::Escape);
+        launcher.wait(1.0);
+        assert!(launcher.app.profiles.editor.is_none(), "no game to play as one yet: it is no gate");
+        launcher.install_a_game();
+        launcher.app.rescan();
+        for _ in 0..8 { launcher.wait(1.0); }
+        assert!(launcher.app.profiles.editor.is_some() && launcher.app.start.tells());
+        launcher.app.save_profile(ProfileDraft { name: "Aria".into(), motto: String::new(), allegiance: Allegiance::Arm, avatar_png: None, clear_avatar: false });
+        launcher.settle();
+        launcher.wait(1.0);
+        assert!(launcher.app.profiles.editor.is_none() && launcher.app.start.tells() && launcher.says("WELCOME, ARIA"), "{:?}", launcher.app.profiles.error);
+        for _ in 0..5 { launcher.wait(1.0); }
+        assert!(!launcher.app.start.tells() && launcher.play().is_some());
+        launcher.done();
     }
 
     #[test]
@@ -1232,15 +1444,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The Profile page in a short window, or at a large interface scale, scrolls whole: its head
-    /// at its most compact, the achievements running on in the page rather than in a scroll of a
-    /// few lines of their own.
+    /// The Profile page's tabs stay in sight as its lists scroll under them; in a very short window, or at a
+    /// large interface scale, it scrolls whole, its lists running on in it rather than in short scrolls of
+    /// their own. In either the medals are come to down to the last kind of them.
     #[test]
     fn a_short_profile_page_scrolls_whole_with_its_lists_at_their_own_height() {
         use eframe::App as _;
-        fn shown(shape: &egui::Shape, clip: Rect, wanted: &[&str]) -> bool {
+        fn shown(shape: &egui::Shape, clip: Rect, wanted: &str) -> bool {
             match shape {
-                egui::Shape::Text(text) => wanted.contains(&text.galley.text()) && clip.contains_rect(shape.visual_bounding_rect()),
+                egui::Shape::Text(text) => text.galley.text() == wanted && clip.contains_rect(shape.visual_bounding_rect()),
                 egui::Shape::Vec(shapes) => shapes.iter().any(|s| shown(s, clip, wanted)),
                 _ => false,
             }
@@ -1249,20 +1461,18 @@ mod tests {
         profiles.set_motto(&first.id, "Hold the line").unwrap();
         app.profiles.refresh();
         app.config.gameplay.reduced_motion = true;
-        // (Achievements far down the list: past the first twenty.)
-        let deep: Vec<&str> = ta_config::achievements::ALL.iter().skip(20).filter(|a| !a.hidden).map(|a| a.name).collect();
-        // (The smallest window, a short one, a large interface: the page scrolls whole, its head
-        // compact where it is shortest; the launcher's own size as it was.)
-        for (points, scale, natural, compact) in [(vec2(940.0, 600.0), 1.0, true, true), (vec2(1120.0, 700.0), 1.0, true, false),
-            (vec2(1120.0, 700.0) / 1.5, 1.5, true, true), (vec2(1120.0, 720.0), 1.0, false, false)] {
+        let last = ta_ui::badges::category_label(ta_config::achievements::ALL.last().unwrap().category);
+        // (The smallest window, a short one, the launcher's own size; a large interface.)
+        for (points, scale, natural, motto) in [(vec2(940.0, 600.0), 1.0, false, true), (vec2(1120.0, 700.0), 1.0, false, true),
+            (vec2(1120.0, 720.0), 1.0, false, true), (vec2(1120.0, 700.0) / 1.75, 1.75, true, false)] {
             app.config.gameplay.ui_scale = scale;
             let ctx = egui::Context::default();
             ta_ui::theme::install(&ctx);
             ctx.set_zoom_factor(scale);
             let mut frame = eframe::Frame::_new_kittest();
-            app.profiles.show_page(ProfileTab::Achievements);
+            app.profiles.show_page(ProfileTab::Overview);
             app.capture_scroll = None;
-            let mut run = |app: &mut LauncherApp, wanted: &[&str]| {
+            let mut run = |app: &mut LauncherApp, wanted: &str| {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), points)), ..Default::default() };
                 let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
                 output.textures_delta.clear();
@@ -1271,20 +1481,44 @@ mod tests {
             // (egui lays out the frame a zoom changes in at the old size: a few frames first.)
             let start = std::time::Instant::now();
             for n in 0.. {
-                run(&mut app, &[]);
+                run(&mut app, "");
                 if (n >= 3 && app.profiles.details.is_some()) || start.elapsed().as_secs() > 60 { break; }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert!(app.profiles.details.is_some());
             assert_eq!(app.profiles.natural, natural, "{points:?} at {scale}: whether the page scrolls whole");
-            assert_eq!(run(&mut app, &["\u{201c}Hold the line\u{201d}"]), !compact, "{points:?} at {scale}: whether the head is at its most compact");
-            if natural {
-                app.capture_scroll = Some(1800.0);
-                let mut deep_shown = false;
-                for _ in 0..3 { deep_shown = run(&mut app, &deep); }
-                assert!(deep_shown, "{points:?} at {scale}: the achievements run on in the page");
-            }
+            assert_eq!(run(&mut app, "\u{201c}Hold the line\u{201d}"), motto, "{points:?} at {scale}: whether the plate has the room for the motto");
+            app.profiles.show_page(ProfileTab::Achievements);
+            assert!((0..3).fold(false, |_, _| run(&mut app, "MATCH HISTORY")), "{points:?} at {scale}: the tabs");
+            assert!(!run(&mut app, last), "{points:?} at {scale}: more of them than fit");
+            // (A screen at a time: the last kind may have more of them than a short window shows under its name.)
+            let come_to = |app: &mut LauncherApp, run: &mut dyn FnMut(&mut LauncherApp, &str) -> bool| (1..60).any(|step| {
+                app.capture_scroll = Some(step as f32 * 100.0);
+                (0..2).fold(false, |_, _| run(app, last))
+            });
+            assert!(come_to(&mut app, &mut run), "{points:?} at {scale}: the last of them");
+            assert_eq!(run(&mut app, "MATCH HISTORY"), !natural, "{points:?} at {scale}: the tabs above them");
         }
+        app.skins.shutdown();
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What was changed about one commander's mods has no UNDO left once another's settings are in use: it
+    /// would have made the one's load order the other's.
+    #[test]
+    fn a_change_to_the_mods_is_not_undone_for_another_commander() {
+        use crate::app::Action;
+        let (root, mut app, _, _, second) = launcher("mods_handover");
+        app.notify_with("Off", AMBER, "UNDO", Action::UseModOrder(vec!["theirs".into()]));
+        app.notify_with("Saved over", AMBER, "UNDO", Action::PutBackModSet(ta_config::ModSet { name: "Theirs".into(), mods: Vec::new() }));
+        app.notify_with("Look here", AMBER, "SHOW", Action::ShowModsWithErrors);
+        app.mod_library.order.undo.push(vec!["theirs".into()]);
+        app.mod_library.order.seen = (10, Vec::new());
+        assert!(app.switch_profile(&second.id));
+        assert_eq!(app.last_notice_words(), Some(("Look here".into(), Some("SHOW"))), "what has nothing to undo stays");
+        assert!(app.notices.is_empty(), "{:?}", app.notices.iter().map(|notice| &notice.text).collect::<Vec<_>>());
+        assert_eq!(app.mod_library.order.seen.0, 0, "the order's own changes are begun anew");
         app.skins.shutdown();
         drop(app);
         let _ = std::fs::remove_dir_all(root);
@@ -1325,7 +1559,7 @@ mod tests {
             seen(&output).into_iter().map(|(text, ..)| text).collect::<Vec<_>>()
         };
         let record = |kills: u64| DetailsRead::Record(Box::new(Details::new(CareerData { career: Career { kills, ..Default::default() }, ..Default::default() }, Default::default(), Default::default())));
-        let campaign = |title: &str| CampaignSummary { id: title.to_lowercase(), title: title.into(), missions: vec!["First".into()] };
+        let campaign = |title: &str| CampaignSummary { id: title.to_lowercase(), title: title.into(), missions: vec!["First".into()], ..Default::default() };
         let kills = |app: &LauncherApp| app.profiles.details.as_ref().map(|d| d.record.career.kills);
         const LOADING: &str = "Loading service record…";
         app.profiles.tab = ProfileTab::Campaign;
@@ -1500,6 +1734,24 @@ mod tests {
             &MatchContext { mode: MatchMode::Skirmish, map: "Coast To Coast".into(), ..Default::default() }).unwrap();
     }
 
+    /// Left alone, a service record draws nothing more, whichever of its tabs is open.
+    #[test]
+    fn a_record_left_alone_comes_to_rest() {
+        let (mut launcher, profiles, made) = Driven::new("rest_record", &["First", "Second"], vec2(1120.0, 720.0));
+        long_career(&profiles, &made[0].id, &ta_config::profiles::new_id());
+        launcher.app.config.gameplay.reduced_motion = false;
+        launcher.app.profiles.refresh();
+        launcher.app.open_page(super::super::Page::Profile);
+        for tab in [ProfileTab::Overview, ProfileTab::Achievements, ProfileTab::Campaign, ProfileTab::History, ProfileTab::Commanders] {
+            launcher.app.profiles.show_page(tab);
+            // (What it shows is asked for as it is drawn: the medals struck, the record read.)
+            launcher.settle();
+            launcher.until(|launcher| launcher.app.profiles.details.is_some() && launcher.app.foundry.idle());
+            assert_eq!(launcher.rests(), Ok(()), "{tab:?}");
+        }
+        launcher.done();
+    }
+
     /// In the smallest window the profile menu keeps NEW PROFILE, EDIT PROFILE and MANAGE PROFILES
     /// in sight under a long career's dossier and three commanders, which scroll above them.
     #[test]
@@ -1570,19 +1822,213 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A match in the history whose replay is still in the profile's folder has WATCH, which starts
-    /// the game on that replay (as the Play page's WATCH does); a match without one has none.
+    /// The launcher on the Profile page's COMMANDERS, with these commanders: their careers read.
+    fn commanders(name: &str, names: &[&str]) -> (Driven, ProfileStore, Vec<Profile>) {
+        let (mut launcher, store, made) = Driven::new(name, names, vec2(1120.0, 720.0));
+        launcher.app.profiles.show_page(ProfileTab::Commanders);
+        launcher.until(|launcher| launcher.app.profiles.details.is_some());
+        launcher.settle();
+        (launcher, store, made)
+    }
+
+    /// With the keys every commander of the device is come to, in sight or not, each button once and
+    /// brought into view: SWITCH TO (the active one's EDIT), then DELETE; Down goes from one to the next.
+    /// (Those out of sight had no buttons: of ten the fourth was the last the keys came to, and Enter then
+    /// asked to delete the fifth, which was not on the screen.) No two buttons are called the same.
     #[test]
-    fn a_match_in_the_history_with_its_replay_can_be_watched() {
-        let (root, mut app, profiles, first, _) = launcher("history_watch");
-        let (watched, other) = (ta_config::profiles::new_id(), ta_config::profiles::new_id());
-        long_career(&profiles, &first.id, &watched);
-        long_career(&profiles, &first.id, &other);
-        // Its replay, as the game writes one: the record, the mods it was made with, its metadata,
-        // and the match it recorded.
-        let replays = profiles.data_dir(&first.id).unwrap().join("replays");
+    fn the_keys_come_to_every_commander() {
+        let names = ["Alder", "Bracken", "Cinder", "Dunmore", "Ember", "Foxglove", "Garnet", "Hollis", "Ironwood", "Juniper"];
+        let (mut launcher, _, _) = commanders("keys_commanders", &names);
+        let active = launcher.app.commander().unwrap();
+        let stops: Vec<String> = launcher.app.profiles.list.iter()
+            .flat_map(|entry| [if entry.id == active { "EDIT" } else { "SWITCH TO" }, "DELETE"].map(|label| format!("{label}, {}", entry.name))).collect();
+        assert_eq!(stops.len(), 20);
+        let called: Vec<&str> = launcher.spoken.iter().filter(|c| c.role == egui::accesskit::Role::Button).map(|c| &*c.name).collect();
+        assert_eq!(called.iter().collect::<BTreeSet<_>>().len(), called.len(), "{called:?}");
+        // (All of its row: the list shows none that its edge cuts.)
+        let in_sight = |launcher: &Driven, name: &str| {
+            let at = launcher.named(name).unwrap().rect;
+            let row = launcher.spoken.iter().find(|c| c.role == egui::accesskit::Role::Label && (c.rect.height() - 68.0).abs() < 0.5 && c.rect.contains_rect(at)).expect("its row").rect;
+            launcher.words.iter().any(|word| at.contains_rect(word.rect) && word.view.contains_rect(row.shrink(0.5)))
+        };
+        assert!(!in_sight(&launcher, &stops[19]), "more of them than the page shows at once");
+        launcher.focus_on(&stops[0]);
+        for stop in &stops[1..] {
+            launcher.press(Key::Tab);
+            assert_eq!(launcher.focused().as_ref(), Some(stop));
+            assert!(in_sight(&launcher, stop), "{stop}: brought into view");
+        }
+        launcher.focus_on(&stops[0]);
+        let ways = stops.iter().step_by(2).skip(1).map(|stop| (Key::ArrowDown, stop)).chain(stops.iter().step_by(2).rev().skip(1).map(|stop| (Key::ArrowUp, stop)));
+        for (way, stop) in ways {
+            launcher.press(way);
+            assert_eq!(launcher.focused().as_ref(), Some(stop), "{way:?}");
+            assert!(in_sight(&launcher, stop), "{way:?} to {stop}: brought into view");
+        }
+        launcher.done();
+    }
+
+    /// From a switch until the new commander's record has come, nothing moves under the pointer: SWITCH TO
+    /// double clicked chooses that commander, and no other. (The head shrank to "Loading service record…",
+    /// every row jumped by one and a bit, and the second click chose the commander after.) Nor does it press
+    /// the EDIT that comes in its place.
+    #[test]
+    fn a_double_click_on_switch_to_chooses_one_commander() {
+        let names = ["Alder", "Bracken", "Cinder", "Dunmore", "Ember"];
+        let (mut launcher, _, _) = commanders("double_switch", &names);
+        let places = |launcher: &Driven| names.map(|name| launcher.named(&format!("DELETE, {name}")).unwrap().rect.min.y);
+        let before = places(&launcher);
+        let at = launcher.named("SWITCH TO, Bracken").unwrap().rect.center();
+        launcher.click_at(at);
+        assert_eq!(places(&launcher), before);
+        // (However long the look through the skins takes that a switch begins.)
+        let _look = launcher.app.skins.pretend_scanning();
+        launcher.wait(0.1);
+        assert_eq!(places(&launcher), before, "as the skins are looked through");
+        launcher.click_at(at);
+        assert_eq!(launcher.app.profiles.active.as_ref().unwrap().name, "Bracken");
+        assert!(launcher.app.profiles.editor.is_none());
+        launcher.until(|launcher| {
+            assert_eq!(places(launcher), before, "as the record is read");
+            launcher.app.profiles.details.is_some()
+        });
+        launcher.settle();
+        assert_eq!(places(&launcher), before, "and once it has come");
+        // (Half a second after it came up, EDIT is a button like any other.)
+        launcher.wait(0.6);
+        launcher.click_at(at);
+        assert!(launcher.app.profiles.editor.is_some());
+        launcher.done();
+    }
+
+    /// NEW PROFILE double clicked opens its dialog: the second click, beside it by then, closed it again. A
+    /// click beside it later does.
+    #[test]
+    fn a_double_click_that_opens_a_dialog_leaves_it_open() {
+        let (mut launcher, _, _) = commanders("double_dialog", &["First", "Second"]);
+        let at = launcher.named("NEW PROFILE").unwrap().rect.center();
+        launcher.click_at(at);
+        launcher.wait(0.1);
+        launcher.click_at(at);
+        assert!(launcher.app.profiles.editor.is_some());
+        launcher.wait(0.6);
+        launcher.click_at(at);
+        assert!(launcher.app.profiles.editor.is_none(), "a click beside it");
+        launcher.done();
+    }
+
+    /// Changes in the profile editor are not dropped by the way out of it: a click beside it leaves it open,
+    /// the X and Escape ask first, over it. With none made it closes, as it did.
+    #[test]
+    fn the_profile_editor_asks_before_its_changes_are_dropped() {
+        let (mut launcher, store, made) = commanders("leave_editor", &["First", "Second"]);
+        let beside = pos2(900.0, 640.0);
+        let open = |launcher: &mut Driven, name: &str| {
+            launcher.app.profiles.edit(true);
+            launcher.wait(0.0);
+            launcher.wait(0.6);
+            launcher.app.profiles.editor.as_mut().unwrap().name = name.into();
+            launcher.settle();
+        };
+        let named = |launcher: &Driven| launcher.app.profiles.editor.as_ref().map(|editor| editor.name.clone());
+        let asked = |launcher: &Driven| launcher.named("KEEP EDITING").is_some();
+        open(&mut launcher, "First");
+        launcher.click_at(beside);
+        assert_eq!(named(&launcher), None, "nothing changed: it closes");
+        open(&mut launcher, "Another");
+        launcher.click_at(beside);
+        assert_eq!((named(&launcher).as_deref(), asked(&launcher)), (Some("Another"), false), "a click beside it does nothing");
+        launcher.tap(Key::Escape);
+        assert_eq!((named(&launcher).as_deref(), asked(&launcher)), (Some("Another"), true), "Escape asks");
+        launcher.tap(Key::Escape);
+        assert_eq!((named(&launcher).as_deref(), asked(&launcher)), (Some("Another"), false), "and is no yes");
+        launcher.tap(Key::Escape);
+        launcher.wait(0.6);
+        launcher.click("KEEP EDITING");
+        assert_eq!((named(&launcher).as_deref(), asked(&launcher)), (Some("Another"), false));
+        // Held down it asks once, and answers nothing.
+        for _ in 0..90 {
+            launcher.frame(vec![egui::Event::Key { key: Key::Escape, physical_key: Some(Key::Escape), pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        }
+        assert_eq!((named(&launcher).as_deref(), asked(&launcher)), (Some("Another"), true));
+        launcher.click("DISCARD CHANGES");
+        assert_eq!((named(&launcher), asked(&launcher)), (None, false));
+        assert_eq!(store.get(&made[0].id).unwrap().name, "First");
+        launcher.done();
+    }
+
+    /// A commander's picture is where it was when the commanders were listed: no frame reads a profile's file
+    /// for it (each read one a picture, the header's on every page: a slow drive held the interface up).
+    #[test]
+    fn a_picture_is_drawn_without_reading_the_profile_again() {
+        let picture = {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 120, 20, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            png.into_inner()
+        };
+        let (root, app, store, _, _) = launcher("picture_paths");
+        drop(app);
+        let pictured = store.create("Pictured", Allegiance::Arm, Some(&picture), &Config::default()).unwrap();
+        store.select(&pictured.id).unwrap();
+        let mut launcher = Driven::on(root, vec2(1120.0, 720.0));
+        launcher.app.profiles.show_page(ProfileTab::Commanders);
+        launcher.until(|launcher| launcher.app.profiles.details.is_some());
+        let path = launcher.app.profiles.picture(&pictured).expect("their picture").to_owned();
+        let drawn = |launcher: &mut Driven| {
+            let texture = ta_ui::portrait::texture_at(&launcher.ctx, &path).expect("the picture").id();
+            launcher.frame(Vec::new()).shapes.iter().filter(|clipped| clipped.shape.texture_id() == texture).count()
+        };
+        launcher.settle();
+        let before = drawn(&mut launcher);
+        assert!(before >= 3, "in the header, the page's head and the commander's row: {before}");
+        let profile = path.with_file_name("profile.toml");
+        assert!(profile.is_file());
+        std::fs::rename(&profile, profile.with_extension("away")).unwrap();
+        launcher.wait(2.0);
+        assert_eq!(drawn(&mut launcher), before);
+        launcher.done();
+    }
+
+    /// Commanders are switched, edited and deleted while the launcher only looks through the maps; not while
+    /// it imports some.
+    #[test]
+    fn a_look_through_the_maps_keeps_no_commander_waiting() {
+        let (root, mut app, _, _, second) = launcher("maps_read");
+        app.maps.scan(crate::maps::Request { game_dir: None, builtin: None, mods: Vec::new(), enabled: Vec::new(), user_mods: None });
+        assert!(app.maps.busy());
+        assert_eq!(app.profile_blocked(), None);
+        assert!(app.switch_profile(&second.id));
+        let _import = app.maps.pretend_importing("moon");
+        assert_eq!(app.profile_blocked(), Some("Wait for the maps being imported"));
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Nor while it only looks through the skins, as it does from every switch on (the page said to wait for
+    /// that, every button of it grey); while other work on them is under way they wait, and where a share
+    /// file dropped on the window is imported next.
+    #[test]
+    fn a_look_through_the_skins_keeps_no_commander_waiting() {
+        let (root, mut app, _, _, second) = launcher("skins_read");
+        let wait = Some("Wait for the current skin operation to finish, then try again.");
+        let _work = app.skins.pretend_busy();
+        assert_eq!(app.profile_blocked(), wait);
+        let _look = app.skins.pretend_scanning();
+        assert_eq!(app.profile_blocked(), None);
+        assert!(app.switch_profile(&second.id));
+        let _look = app.skins.pretend_scanning();
+        app.skins.import(root.join("skins"), root.join("dropped.taskin"));
+        assert_eq!(app.profile_blocked(), wait);
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The replay of the commander `id`'s match `match_id`, as the game writes one: the record, the mods it was
+    /// made with, its metadata, and the match it recorded.
+    fn replay_of(profiles: &ProfileStore, id: &str, match_id: &str) -> PathBuf {
+        let replays = profiles.data_dir(id).unwrap().join("replays");
         std::fs::create_dir_all(&replays).unwrap();
-        let replay = replays.join("1795988993-Coast_To_Coast.tarep");
+        let replay = replays.join(format!("1795988993-{match_id}.tarep"));
         let title = "Coast To Coast — 2 players";
         let mut bytes = ta_config::RECORD_VERSION.to_le_bytes().to_vec();
         bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -1595,20 +2041,118 @@ mod tests {
         ta_config::records::append_metadata(&mut bytes, &ta_config::records::RecordMetadata {
             simulation_version: ta_config::SIMULATION_VERSION, match_data_hash: 1, engine_build: "fixture".into(), full_commands: true,
         }).unwrap();
-        ta_config::profiles::append_record_metadata(&mut bytes, &watched, false).unwrap();
+        ta_config::profiles::append_record_metadata(&mut bytes, match_id, false).unwrap();
         std::fs::write(&replay, bytes).unwrap();
         assert!(crate::battles::read_record(&replay).is_some(), "a replay the launcher reads");
+        replay
+    }
+
+    /// SHOW ALL on the overview lies where the battles come up: the second click of a double click on it is not for
+    /// the one that is under the pointer then. A moment later a click there watches it.
+    #[test]
+    fn the_double_click_that_led_to_the_battles_watches_none() {
+        let (mut launcher, store, made) = Driven::new("history_double", &["First"], vec2(1120.0, 720.0));
+        for _ in 0..12 {
+            let fought = ta_config::profiles::new_id();
+            long_career(&store, &made[0].id, &fought);
+            replay_of(&store, &made[0].id, &fought);
+        }
+        launcher.app.profiles.refresh();
+        launcher.app.profiles.show_page(ProfileTab::Overview);
+        launcher.until(|launcher| launcher.app.profiles.details.is_some());
+        launcher.settle();
+        let all = launcher.spoken.iter().find(|control| control.name.ends_with("SHOW ALL 12")).expect("the way to all of them").name.clone();
+        launcher.bring(&all);
+        let way = launcher.named(&all).unwrap().rect.center();
+        launcher.click_at(way);
+        assert_eq!(launcher.app.profiles.tab, ProfileTab::History);
+        launcher.frame(Vec::new());
+        assert!(launcher.spoken.iter().any(|control| control.name.starts_with("WATCH · ") && control.rect.contains(way)), "a battle lies there now");
+        launcher.click_at(way);
+        // (No game is found here: what is watched is told as not started.)
+        assert_eq!(launcher.app.last_notice_words(), None, "{:?}", launcher.app.game);
+        launcher.wait(1.0);
+        launcher.click_at(way);
+        launcher.settle();
+        assert!(launcher.app.last_notice_words().is_some_and(|(text, _)| text.starts_with("Total Annihilation was not found")), "{:?}", launcher.app.last_notice_words());
+        launcher.done();
+    }
+
+    /// The keys come to every battle of a long career, each in sight as they do, though only those about what is
+    /// in sight are laid out; and the one they are on keeps them while the wheel goes elsewhere.
+    #[test]
+    fn the_keys_come_to_every_battle_of_a_long_career() {
+        use ta_config::profiles::{MatchContext, MatchCounters, MatchMode};
+        // (More than are laid out about those in sight, on both sides.)
+        const FOUGHT: usize = 110;
+        let (mut launcher, store, made) = Driven::new("history_keys", &["First"], vec2(1120.0, 720.0));
+        for k in 0..FOUGHT {
+            store.award_match(&made[0].id, &ta_config::profiles::new_id(), &MatchCounters { kills: 20, played_seconds: 900, finished: true, won: true, ..Default::default() },
+                &MatchContext { mode: MatchMode::Skirmish, map: format!("Battlefield {k}."), ..Default::default() }).unwrap();
+        }
+        launcher.app.profiles.refresh();
+        launcher.app.profiles.show_page(ProfileTab::History);
+        launcher.until(|launcher| launcher.app.profiles.details.is_some());
+        launcher.settle();
+        let strips = |launcher: &Driven| {
+            let mut strips: Vec<(String, Rect, bool)> = launcher.spoken.iter().filter(|control| control.name.starts_with("Battlefield ")).map(|control| (control.name.clone(), control.rect, control.focused)).collect();
+            strips.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
+            strips
+        };
+        let first = strips(&launcher)[0].clone();
+        let id = launcher.spoken.iter().find(|control| control.name == first.0).unwrap().id;
+        let focus = egui::accesskit::ActionRequest { action: egui::accesskit::Action::Focus, target_tree: egui::accesskit::TreeId::ROOT, target_node: id, data: None };
+        launcher.frame(vec![egui::Event::AccessKitActionRequest(focus)]);
+        launcher.settle();
+        let view = launcher.words.iter().find(|word| first.0.starts_with(&word.text) && !word.text.is_empty()).expect("its name").view;
+        let mut been = std::collections::BTreeSet::new();
+        for k in 0..FOUGHT {
+            let shown = strips(&launcher);
+            assert!(shown.len() < FOUGHT, "{} are laid out", shown.len());
+            let on = shown.iter().find(|(_, _, focused)| *focused).unwrap_or_else(|| panic!("the keys are on one after {k}"));
+            assert!(view.expand(1.0).contains_rect(on.1), "{} is in sight: {:?} in {view:?}", on.0, on.1);
+            assert!(been.insert(on.0.clone()), "{} again", on.0);
+            if k + 1 < FOUGHT { launcher.tap(Key::Tab); }
+        }
+        assert_eq!(been.len(), FOUGHT);
+        // The wheel goes back to the first: the last keeps the keys, and they go on from it.
+        let last = launcher.focused().unwrap();
+        launcher.frame(vec![egui::Event::PointerMoved(view.center())]);
+        for _ in 0..FOUGHT {
+            launcher.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 600.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE }]);
+        }
+        launcher.settle();
+        assert!(view.expand(1.0).contains_rect(strips(&launcher)[0].1), "the first is in sight");
+        assert_eq!(launcher.focused().as_ref(), Some(&last), "and the last has the keys");
+        launcher.done();
+    }
+
+    /// A match in the history whose replay is still in the profile's folder is watched with a press on its
+    /// strip, which starts the game on that replay (as the Play page's WATCH does); one without is only read.
+    #[test]
+    fn a_match_in_the_history_with_its_replay_can_be_watched() {
+        let (root, mut app, profiles, first, _) = launcher("history_watch");
+        let (watched, other) = (ta_config::profiles::new_id(), ta_config::profiles::new_id());
+        long_career(&profiles, &first.id, &watched);
+        long_career(&profiles, &first.id, &other);
+        let replay = replay_of(&profiles, &first.id, &watched);
         app.profiles.refresh();
         app.profiles.show_page(ProfileTab::History);
         app.profiles.tab = ProfileTab::History;
         app.page = super::super::Page::Profile;
         let ctx = egui::Context::default();
         ta_ui::theme::install(&ctx);
+        ctx.enable_accesskit();
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 1600.0));
+        // (What the page says to a screen reader: each control's role, its name and its middle.)
         let run = |app: &mut LauncherApp, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.profile_page(ui));
             output.textures_delta.clear();
-            seen(&output)
+            let tree = output.platform_output.accesskit_update.take().unwrap();
+            tree.nodes.iter().filter_map(|(_, node)| {
+                let (at, name) = (node.bounds()?, node.label().or(node.value())?);
+                Some((node.role(), name.to_owned(), pos2((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0)))
+            }).collect::<Vec<_>>()
         };
         let start = std::time::Instant::now();
         while app.profiles.details.is_none() && app.profiles.details_error.is_none() && start.elapsed().as_secs() < 60 {
@@ -1616,13 +2160,14 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(app.profiles.details.as_ref().map(|d| d.record.replays.len()), Some(1), "{:?}", app.profiles.details_error);
-        let texts = run(&mut app, Vec::new());
-        // (A button's lettering is painted a few times over, a point apart, for its engraving.)
-        let mut watch: Vec<egui::Pos2> = Vec::new();
-        for (_, rect, _) in texts.iter().filter(|(text, ..)| text == "WATCH") {
-            if !watch.iter().any(|at| at.distance(rect.center()) < 4.0) { watch.push(rect.center()); }
-        }
-        assert_eq!(watch.len(), 1, "WATCH on the match with its replay alone: {texts:?}");
+        let said = run(&mut app, Vec::new());
+        let of = |role: egui::accesskit::Role| said.iter().filter(|(r, name, _)| *r == role && name.contains("Coast To Coast")).collect::<Vec<_>>();
+        let (watch, read) = (of(egui::accesskit::Role::Button), of(egui::accesskit::Role::Label));
+        assert_eq!((watch.len(), read.len()), (1, 1), "the match with its replay is there to press, the other to read: {said:?}");
+        assert!(watch[0].1.starts_with("WATCH"), "{watch:?}");
+        let watch = [watch[0].2];
+        // (What has only just come up takes no click.)
+        for _ in 0..36 { run(&mut app, Vec::new()); }
         app.actions.clear();
         run(&mut app, vec![egui::Event::PointerMoved(watch[0])]);
         for pressed in [true, false] {

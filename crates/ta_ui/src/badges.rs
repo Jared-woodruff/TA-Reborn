@@ -80,7 +80,7 @@ impl Atlas {
         Some(texture)
     }
 
-    fn paint(&self, ctx: &Context, painter: &egui::Painter, rect: Rect, cell: u32, grey: bool) {
+    fn paint(&self, ctx: &Context, painter: &egui::Painter, rect: Rect, cell: u32, grey: bool, light: Color32) {
         let pixels = rect.width().max(rect.height()) * ctx.pixels_per_point();
         let class = CLASSES.into_iter().find(|c| *c as f32 >= pixels * 0.9).unwrap_or(CELL);
         let Some(texture) = self.texture(ctx, class, grey) else { return };
@@ -88,7 +88,7 @@ impl Atlas {
         let (cw, ch) = (class as f32 / w as f32, class as f32 / h as f32);
         let (col, row) = ((cell % COLS) as f32, (cell / COLS) as f32);
         let uv = Rect::from_min_size(pos2(col * cw, row * ch), vec2(cw, ch));
-        painter.image(texture.id(), rect, uv, Color32::WHITE);
+        painter.image(texture.id(), rect, uv, light);
     }
 }
 
@@ -105,13 +105,18 @@ pub fn preload() {
 
 /// Paints the badge of the achievement at `index` of the catalogue into `rect`.
 pub fn paint(ctx: &Context, painter: &egui::Painter, rect: Rect, index: usize, look: Look) {
+    paint_lit(ctx, painter, rect, index, look, Color32::WHITE);
+}
+
+/// As [`paint`], in this `light` (white: as it is).
+pub fn paint_lit(ctx: &Context, painter: &egui::Painter, rect: Rect, index: usize, look: Look, light: Color32) {
     let cell = if look == Look::Secret { achievements::ALL.len() } else { index } as u32;
-    BADGES.paint(ctx, painter, rect, cell, look == Look::Locked);
+    BADGES.paint(ctx, painter, rect, cell, look == Look::Locked, light);
 }
 
 /// Paints the insignia of the rank of `grade` (its place in `RANKS`) into `rect`.
 pub fn paint_insignia(ctx: &Context, painter: &egui::Painter, rect: Rect, grade: usize) {
-    INSIGNIA.paint(ctx, painter, rect, grade.min(ta_config::profiles::RANKS.len() - 1) as u32, false);
+    INSIGNIA.paint(ctx, painter, rect, grade.min(ta_config::profiles::RANKS.len() - 1) as u32, false, Color32::WHITE);
 }
 
 /// The insignia of a rank's `grade`, `size` points across.

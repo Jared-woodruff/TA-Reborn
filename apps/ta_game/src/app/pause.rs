@@ -305,7 +305,12 @@ fn heading(ui: &mut Ui, name: &str) {
 fn entry(ui: &mut Ui, e: &Entry) -> Response {
     let label = t(e.label);
     let sense = if e.enabled { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ENTRY), sense);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(ui.available_width(), ENTRY), sense);
+    // (A double click on RESIGN asks, and answers nothing.)
+    if e.armed {
+        let fresh = ta_ui::fresh::just_up(ui.ctx(), response.id);
+        response = ta_ui::fresh::answer(response, fresh);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, e.enabled, label));
     w::reveal_focus(ui, &response);
     if response.clicked() {
@@ -929,6 +934,41 @@ mod tests {
                 did.extend(press(Some(egui::Key::Enter)));
             }
             assert_eq!(did, all.iter().filter(|e| e.enabled).map(|e| e.does).collect::<Vec<_>>(), "recorded: {recorded}, briefed: {briefed}");
+        }
+    }
+
+    /// RESIGN double clicked asks, and gives up nothing: the second click was meant for the button the
+    /// question has come in the place of. One made half a second after it came up resigns.
+    #[test]
+    fn a_double_click_on_resign_gives_nothing_up() {
+        let keys = crate::keys::Bindings::from_config(&Default::default());
+        for (apart, given_up) in [(0.1, false), (0.45, false), (0.6, true)] {
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            let (mut armed, mut resigned) = (false, false);
+            let mut frame = |time: f64, events: Vec<egui::Event>| {
+                let all = entries(&Standing { resign_armed: armed, ..skirmish(&keys) });
+                let mut done = None;
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), time: Some(time), events, ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    column(ui, &all, &[Group::Leave], 300.0, &mut done);
+                })
+                .drop_without_applying_deltas();
+                // (As the page takes it: the first click asks, the second gives up.)
+                if done == Some(Does::Resign) {
+                    resigned |= armed;
+                    armed = !armed;
+                }
+                (armed, resigned)
+            };
+            frame(0.0, Vec::new());
+            let first = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, of)| of.iter().copied()).find(|w| w.sense.senses_click()).unwrap());
+            let button = |pressed| egui::Event::PointerButton { pos: first.rect.center(), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(1.0, vec![egui::Event::PointerMoved(first.rect.center()), button(true)]);
+            assert_eq!(frame(1.05, vec![button(false)]), (true, false), "it asks");
+            frame(1.07, Vec::new());
+            frame(1.07 + apart, vec![button(true)]);
+            assert_eq!(frame(1.12 + apart, vec![button(false)]), (!given_up, given_up), "{apart} s after it");
         }
     }
 
