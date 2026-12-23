@@ -5379,6 +5379,8 @@ impl State {
     /// battle: nothing of the last one's ride stays in it).
     fn drop_perspective(&mut self) {
         let Some(mut p) = self.perspective.take() else { return };
+        // (The ears too: the map editor, gone back to from a battle, never says where they are.)
+        self.audio.set_inside_hull(None);
         // (A unit driven is let go: dropped at once, by a new battle or the window closing in a
         // battle over the network, it went on with its last input in everyone's game until the
         // battle let it go.)
