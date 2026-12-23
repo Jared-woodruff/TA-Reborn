@@ -33,8 +33,18 @@ const DECK_OVERSHOOT_MAX: i64 = 256;
 /// attack (px); and what is fired there with it. It is never sent there: its orders end on the map.
 pub(crate) const BEYOND_EDGES: i64 = 1024;
 /// A construction aircraft slows down over this many ticks from its top speed, gliding to a stop at its
-/// work, whatever its `BrakeRate` (TA's stop within five).
+/// work, whatever its `BrakeRate` (TA's stop within five), and half as many to turn; and so does a plane
+/// under orders with nowhere to go. (It has nowhere to go for a tick between one order and the next, or
+/// one patrol point and the next: a fighter lost over half its speed in it.)
 const GLIDE_TICKS: i64 = 40;
+/// How far off its way (angle units) a construction aircraft slows down to turn: not at all under the
+/// first, to its [`UnitType::turning_speed`] from the second.
+const TURN_SLOWLY: (i32, i32) = (2048, 8192);
+
+/// How hard an aircraft of `t` slows down where it glides to a stop (px a tick, each tick).
+fn glide_brake(t: &UnitType) -> Fx {
+    t.brake.min(t.max_speed / GLIDE_TICKS)
+}
 
 /// `p`, no further past the edges of `world` than an aircraft may fly.
 pub(crate) fn within_flight(world: &World, p: FxVec3) -> FxVec3 {
@@ -494,9 +504,9 @@ impl Sim {
         // on its way anywhere it was sent.
         let constructor = t.is_air_constructor();
         let plane = t.is_plane() && (external || u.path_goal.is_none() || outside) || constructor && (external || outside) && u.path_goal.is_some();
-        // (Turning harder as it gathers speed.)
-        let turn_rate = if constructor && plane { (Fx::from_int(t.flight_turn_rate() as i64) * (Fx::ONE + (u.speed / t.max_speed.max(Fx::ONE)).min(Fx::ONE)) / 2).to_int() as i32 } else { t.turn_rate };
-        let brake = if constructor { t.brake.min(t.max_speed / GLIDE_TICKS) } else { t.brake };
+        // (It slows down first, then turns: at its top speed half as hard.)
+        let turn_rate = if constructor && plane { (Fx::from_int(t.flight_turn_rate() as i64) * (Fx::from_int(2) - (u.speed / t.max_speed.max(Fx::ONE)).min(Fx::ONE)) / 2).to_int() as i32 } else { t.turn_rate };
+        let brake = if constructor { glide_brake(t) } else { t.brake };
         match u.path_goal {
             Some(goal) if !u.landed => {
                 let to = goal - u.pos;
@@ -528,13 +538,17 @@ impl Sim {
                         // (A construction aircraft comes nearly to a stop: it can hover.)
                         let least = if constructor { Fx::from_ratio(1, 16) } else { Fx::from_ratio(1, 2) };
                         let turn_speed = if diff.abs() > 4096 && plane { (turn_rad * dist / 2).max(least) } else { t.max_speed };
-                        t.max_speed.min(stop_speed.max(Fx::from_ratio(1, 2))).min(turn_speed)
+                        let (little, much) = TURN_SLOWLY;
+                        let off = Fx::from_ratio((diff.abs().clamp(little, much) - little) as i64, (much - little) as i64);
+                        let fastest = if constructor && plane { t.max_speed - (t.max_speed - t.turning_speed()) * off } else { t.max_speed };
+                        fastest.min(stop_speed.max(Fx::from_ratio(1, 2))).min(turn_speed)
                     };
                     let target = if airborne { cruise_speed } else { Fx::ZERO };
                     // (A VTOL slows down at its brake rate, as `stop_speed` reckons it does:
                     // slowing at its acceleration, a transport (CORVALK: 0.02 a tick, braking 4)
                     // came over its goal at full speed.)
-                    let rate = if (!plane || constructor) && target < u.speed { brake } else { t.acceleration };
+                    let turning = constructor && plane && diff.abs() > TURN_SLOWLY.0;
+                    let rate = if (!plane || constructor) && target < u.speed { if turning { brake * 2 } else { brake } } else { t.acceleration };
                     u.speed = u.speed.approach(target, rate);
                     // Bank into turns: turning left (its heading growing towards its left, its
                     // +x) it lowers its left side, a roll below nothing (a roll above it lifts the
@@ -602,7 +616,7 @@ impl Sim {
                 // part of its speed along each new leg kept, `Sim::strafe_leg`); else it comes to
                 // a stop. Either way it turns to what it fires on.
                 let target = if strafe.is_some() && airborne { t.max_speed } else { Fx::ZERO };
-                u.speed = u.speed.approach(target, if target > u.speed { t.acceleration } else { brake });
+                u.speed = u.speed.approach(target, if target > u.speed { t.acceleration } else if t.is_plane() && external { glide_brake(t) } else { brake });
                 u.roll = u.roll * 7 / 8;
                 if let Some(point) = aim {
                     let diff = wrap_angle(heading_of(point - u.pos) - u.heading);

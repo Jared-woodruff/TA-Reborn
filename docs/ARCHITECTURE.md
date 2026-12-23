@@ -719,8 +719,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   round it than three quarters of their turn rate, so they keep facing it; at a distance that
   keeps them within reach all the way round, eased in to over two seconds when they stopped
   further out. The sway is set from the tick it began, so it keeps no speed of its own. On their way
-  to it (and anywhere they are sent) they fly as planes do, along their nose, coming round in a
-  turn (`UnitType::flight_turn_rate`: TA's 90 a tick would take them twelve seconds to turn about),
+  to it (and anywhere they are sent) they fly as planes do, along their nose, slowing
+  down to come round in a tight turn (`UnitType::turning_speed`, `flight_turn_rate`: TA's 90 a tick
+  would take them twelve seconds to turn about),
   and glide to a stop within their reach over 40 ticks (`Sim::move_to_work`, `air::GLIDE_TICKS`).
 * **Construction counts whole work**: a type's `build_work` is its `BuildTime` in
   worker-time ticks (× 30, raw 16.16) and a builder does its `work_rate` (`WorkerTime`, raw
@@ -939,6 +940,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   or bomber out on a long errand no longer holds up the next unit). Coming round in a turn, or
   running out from an attack, they fly past the map's edges, up to `air::BEYOND_EDGES` (1024 px),
   though every order ends on the map; one left out there with nothing to do comes back to land.
+  Between two orders, or two patrol points, a plane has nowhere to go for a tick: under orders it slows
+  down gently (`air::glide_brake`), so that it flies on smoothly.
   What is fired from out there, or at an aircraft, goes on past the edge too. Planes attack in passes
   (steer at the target, run out past it by turn radius + bomb lead, come round); bombs
   release when the predicted impact point is on the target; fixed guns fire inside

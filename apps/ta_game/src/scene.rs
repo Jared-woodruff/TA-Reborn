@@ -408,6 +408,8 @@ struct Motion {
     /// How fast it turns at most (radians a tick), and its top speed (px a tick).
     turns: f32,
     top: f32,
+    /// The speed it comes round in a turn at (`UnitType::turning_speed`).
+    turning: f32,
     /// In the air (not landed on the ground).
     flying: bool,
     /// Not yet tracking (new, or moved in a jump).
@@ -438,6 +440,7 @@ impl Motion {
             nose_first: t.is_air_constructor(),
             turns: t.flight_turn_rate() as f32 * ANGLE_TO_RAD,
             top: t.max_speed.to_f32(),
+            turning: t.turning_speed().to_f32(),
             flying: false,
             fresh: true,
             rocks: t.locomotion != Locomotion::Static,
@@ -476,7 +479,7 @@ impl Motion {
         // its left). One that hovers slides off backwards as it turns round, and banks from the
         // first; a gunship strafing keeps its nose on its target: only its way ahead counts.
         let flown = if self.body == Body::Plane || u.strafe.is_some() { v_f.max(0.0) } else { v_f.hypot(v_l) };
-        let hard = (yaw / self.turns.max(1e-4)).clamp(-1.0, 1.0) * (flown / self.top.max(0.1)).clamp(0.0, 1.0);
+        let hard = (yaw / self.turns.max(1e-4)).clamp(-1.0, 1.0) * (flown / self.turning.max(0.1)).clamp(0.0, 1.0);
         // (Positive pitch dips the nose; positive roll lifts the left side.) The ground tilts a
         // vehicle at most `GROUND_TILT` (see there).
         let ground = |a: f32| a.clamp(-GROUND_TILT, GROUND_TILT);

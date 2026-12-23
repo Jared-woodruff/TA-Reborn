@@ -1525,3 +1525,60 @@ fn aircraft_past_the_maps_edge_are_hit() {
     }
     panic!("nothing {hunter:?} fired reached it");
 }
+
+/// A fighter keeps its speed from one patrol point, or one queued order, to the next: between them it
+/// has nowhere to go for a tick, and its brakes took over half its speed in it.
+#[test]
+fn a_fighter_flies_on_smoothly_from_point_to_point() {
+    let at = |x: i64, z: i64| FxVec3::from_ints(x, 60, z);
+    for patrol in [true, false] {
+        let mut sim = airfield();
+        let kind = sim.types.id("FIGHTER").unwrap();
+        let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+        // (TA's Avenger.)
+        (t.max_speed, t.acceleration, t.brake, t.turn_rate) = (Fx::from_int(10), Fx::from_ratio(35, 100), Fx::from_int(6), 512);
+        let id = put(&mut sim, "FIGHTER", 0, 100);
+        let order = |order, queue| Command::Order { player: 0, units: vec![id], order, queue };
+        let orders = if patrol { vec![order(Order::Patrol(at(900, 300)), false)] } else { vec![order(Order::Move(at(500, 300)), false), order(Order::Move(at(900, 500)), true), order(Order::Move(at(200, 700)), true)] };
+        sim.step(&orders);
+        let (mut last, mut worst, mut points) = (Fx::ZERO, Fx::ZERO, 0);
+        let mut front = sim.unit(id).unwrap().orders.front().cloned();
+        for _ in 0..600 {
+            sim.step(&[]);
+            let u = sim.unit(id).unwrap();
+            // (Its orders done, it stops where it is, to land.)
+            if u.orders.is_empty() { break; }
+            worst = worst.max(last - u.speed);
+            last = u.speed;
+            if u.orders.front() != front.as_ref() { points += 1; }
+            front = u.orders.front().cloned();
+        }
+        assert!(points >= 3, "it came to {points} points");
+        assert!(worst < Fx::from_ratio(1, 2), "patrolling {patrol}: it lost {worst:?} of its speed in a tick");
+    }
+}
+
+/// A construction aircraft sent back the way it came slows down and turns tightly.
+#[test]
+fn construction_aircraft_turn_about_slowly_and_tightly() {
+    let mut sim = airfield();
+    let id = put(&mut sim, "AIRCON", 0, 100);
+    let go = |x: i64| [Command::Order { player: 0, units: vec![id], order: Order::Move(FxVec3::from_ints(x, 60, 300)), queue: false }];
+    sim.step(&go(900));
+    while sim.unit(id).unwrap().pos.x < Fx::from_int(500) { sim.step(&[]); }
+    let from = sim.unit(id).unwrap().pos;
+    sim.step(&go(60));
+    let (mut on, mut aside, mut slowest, mut ticks) = (Fx::ZERO, Fx::ZERO, Fx::from_int(9), 0);
+    while ticks < 600 && wrap_angle(sim.unit(id).unwrap().heading + 16384).abs() > 1024 {
+        sim.step(&[]);
+        ticks += 1;
+        let u = sim.unit(id).unwrap();
+        on = on.max(u.pos.x - from.x);
+        aside = aside.max((u.pos.z - from.z).abs());
+        slowest = slowest.min(u.speed);
+    }
+    println!("about in {ticks} ticks: {on:?} px on, {aside:?} px aside, slowest {slowest:?}");
+    assert!((90..=240).contains(&ticks), "about in {ticks} ticks");
+    assert!(on < Fx::from_int(110) && aside < Fx::from_int(110), "its turn takes {on:?} by {aside:?} px");
+    assert!(slowest < Fx::from_int(2), "it turns at {slowest:?} px a tick");
+}
