@@ -65,6 +65,8 @@
 - FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
   ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
   each.
+- Aircraft bank as they turn around. Bombers leaned so little, and transports, gunships and
+  construction aircraft hardly at all, that from above they turned flat.
 
 ## 1.1.6 — 2026-12-23
 
