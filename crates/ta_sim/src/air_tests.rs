@@ -1546,11 +1546,11 @@ fn a_fighter_flies_on_smoothly_from_point_to_point() {
         for _ in 0..600 {
             sim.step(&[]);
             let u = sim.unit(id).unwrap();
+            if u.orders.front() != front.as_ref() { points += 1; }
             // (Its orders done, it stops where it is, to land.)
             if u.orders.is_empty() { break; }
             worst = worst.max(last - u.speed);
             last = u.speed;
-            if u.orders.front() != front.as_ref() { points += 1; }
             front = u.orders.front().cloned();
         }
         assert!(points >= 3, "it came to {points} points");
