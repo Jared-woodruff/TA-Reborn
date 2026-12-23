@@ -718,7 +718,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   stopped and turned to it, 45 degrees round it sideways and back, smoothly (a cosine), no faster
   round it than three quarters of their turn rate, so they keep facing it; at a distance that
   keeps them within reach all the way round, eased in to over two seconds when they stopped
-  further out. The sway is set from the tick it began, so it keeps no speed of its own.
+  further out. The sway is set from the tick it began, so it keeps no speed of its own. On their way
+  to it (and anywhere they are sent) they fly as planes do, along their nose, coming round in a
+  turn (`UnitType::flight_turn_rate`: TA's 90 a tick would take them twelve seconds to turn about),
+  and glide to a stop within their reach over 40 ticks (`Sim::move_to_work`, `air::GLIDE_TICKS`).
 * **Construction counts whole work**: a type's `build_work` is its `BuildTime` in
   worker-time ticks (× 30, raw 16.16) and a builder does its `work_rate` (`WorkerTime`, raw
   16.16) a tick, so any build takes exactly `BuildTime / WorkerTime` seconds (up to 2^40 and
@@ -933,7 +936,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   in the air at the start, at speed, `Sim::spawn_airborne`), bank into turns, land when idle
   over land (`Activate`/`Deactivate` scripts), take off when ordered. A transport goes down to its cargo's height only while loading or
   unloading. Like ground units they leave their factory once clear of its yard (a transport
-  or bomber out on a long errand no longer holds up the next unit). Planes attack in passes
+  or bomber out on a long errand no longer holds up the next unit). Coming round in a turn, or
+  running out from an attack, they fly past the map's edges, up to `air::BEYOND_EDGES` (1024 px),
+  though every order ends on the map; one left out there with nothing to do comes back to land.
+  What is fired from out there, or at an aircraft, goes on past the edge too. Planes attack in passes
   (steer at the target, run out past it by turn radius + bomb lead, come round); bombs
   release when the predicted impact point is on the target; fixed guns fire inside
   `tolerance`. Planes sent at one target together (one attack order) come in on it across a

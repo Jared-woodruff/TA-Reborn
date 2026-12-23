@@ -375,10 +375,12 @@ impl Spring {
 }
 
 /// How steeply an aircraft banks as it turns its hardest at its top speed, times its BankScale (radians):
-/// a plane (34 degrees, what the simulation gives it), and one that hovers (20 degrees at most, besides
-/// its tipping towards where it goes).
+/// a plane (34 degrees, what the simulation gives it), one that hovers (20 degrees at most, besides
+/// its tipping towards where it goes), and a construction aircraft, which flies to its work as a plane
+/// does (29).
 const PLANE_BANK: f32 = 0.6;
 const VTOL_BANK: f32 = 0.35;
+const CONSTRUCTOR_BANK: f32 = 0.5;
 
 /// The motion the scene adds to a unit's pose: its pitch and roll as springs chasing what its
 /// movement asks for (the terrain's tilt under it, eased, and the leans of speeding up, braking
@@ -401,6 +403,8 @@ struct Motion {
     depth: f32,
     /// How far aircraft bank (the unit's BankScale).
     bank: f32,
+    /// How steeply it banks turning its hardest, one that hovers ([`VTOL_BANK`], [`CONSTRUCTOR_BANK`]).
+    hover_bank: f32,
     /// How fast it turns at most (radians a tick), and its top speed (px a tick).
     turns: f32,
     top: f32,
@@ -431,7 +435,8 @@ impl Motion {
                 _ => 0.0,
             },
             bank: t.def.bank_scale.clamp(0.0, 2.0) as f32,
-            turns: t.turn_rate as f32 * ANGLE_TO_RAD,
+            hover_bank: if t.is_air_constructor() { CONSTRUCTOR_BANK } else { VTOL_BANK },
+            turns: t.flight_turn_rate() as f32 * ANGLE_TO_RAD,
             top: t.max_speed.to_f32(),
             flying: false,
             fresh: true,
@@ -495,7 +500,7 @@ impl Motion {
                 (-(climb * 0.8).clamp(-0.35, 0.35), -((turn * 0.75).abs().max((hard * PLANE_BANK).abs()).copysign(yaw) * self.bank).clamp(-0.9, 0.9), 5.0, 0.9)
             }
             // Tips towards where it is going and how it is speeding up, and banks into its turns.
-            Body::Vtol if self.flying => ((v_f * 0.018 + a_f * 1.0).clamp(-0.25, 0.25), -((v_l * 0.018 + a_l * 1.0) * self.bank).clamp(-0.25, 0.25) - hard * VTOL_BANK * self.bank.min(1.0), 4.5, 0.55),
+            Body::Vtol if self.flying => ((v_f * 0.018 + a_f * 1.0).clamp(-0.25, 0.25), -((v_l * 0.018 + a_l * 1.0) * self.bank).clamp(-0.25, 0.25) - hard * self.hover_bank * self.bank.min(1.0), 4.5, 0.55),
             Body::Vtol => (ground(cur.pitch), ground(cur.roll), 6.0, 0.8),
         };
         if self.fresh {

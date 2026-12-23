@@ -67,6 +67,10 @@
   each.
 - Aircraft bank as they turn around. Bombers leaned so little, and transports, gunships and
   construction aircraft hardly at all, that from above they turned flat.
+- Aircraft fly on past the edge of the map as they turn or come away from an attack. They slid along
+  it, as if along a wall. They still cannot be sent past it, and can be shot at out there.
+- Construction aircraft turn round and fly to where they are sent nose first, and glide to a stop at
+  their work. They slid there sideways or backwards, whichever way they pointed, and stopped dead.
 
 ## 1.1.6 — 2026-12-23
 
