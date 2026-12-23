@@ -3361,7 +3361,8 @@ where the units go (`hud/domain.rs`, below).
 * **Mouse buttons** (`gameplay.order_button`): the right button gives orders (the
   default), or the left one, as in TA's original interface. Then a click on our own unit
   selects it (a nanoframe, or a factory at work, with constructors selected is helped
-  instead, unless Shift is held, `Game::clicks_select`; a click on the unit a factory is building is
+  instead, and so, with Shift, is any building, which they are to mend: `Game::clicks_select`,
+  `clicks::mending`; a click on the unit a factory is building is
   that unit's then, not the factory's round it: `pick_hit`), anywhere else it gives the selection the context order
   (`Game::context_order`, the right button's otherwise), and a right-click clears the
   selection or cancels a pending order. Ctrl+drag with the order button draws formations

@@ -120,8 +120,8 @@ pub(super) fn click_on(sim: &Sim, me: u8, selection: &[UnitId], target: UnitId) 
 
 /// With left-button orders, whether a click on this unit selects it rather than gives the
 /// selection an order there: our own units are selected, except a nanoframe, and a factory at
-/// work, that the selected constructors can help (the click helps them; with Shift it adds
-/// the factory to the selection, as Shift always does). Spectators pick anything to look at. A
+/// work, that the selected constructors can help (the click helps them), and with Shift any
+/// building, which they are to mend ([`mending`]). Spectators pick anything to look at. A
 /// unit already selected is never helped by itself: it is picked.
 pub(super) fn selects(sim: &Sim, me: u8, spectator: bool, selection: &[UnitId], id: UnitId, shift: bool) -> bool {
     let Some(u) = sim.unit(id) else { return false };
@@ -136,7 +136,25 @@ pub(super) fn selects(sim: &Sim, me: u8, spectator: bool, selection: &[UnitId], 
     if !u.is_complete() {
         return !helpers();
     }
-    !(sim.unit_type(u).is_factory && at_work(u) && !shift && !selection.contains(&id) && helpers())
+    let t = sim.unit_type(u);
+    let helped = t.is_factory && at_work(u) || shift && t.locomotion == Locomotion::Static;
+    !(helped && !selection.contains(&id) && helpers())
+}
+
+/// What Shift makes of a click with left-button orders on `target`: on a building of ours, the
+/// constructors that would stand guard over it are to mend it, when their turn comes to it (which
+/// ends, where a guard queued would hold up what is queued after it). Not at a factory at work, whose
+/// production they help.
+pub(super) fn mending(sim: &Sim, me: u8, target: UnitId, click: UnitClick) -> UnitClick {
+    let building = sim.unit(target).is_some_and(|u| u.owner == me && sim.unit_type(u).locomotion == Locomotion::Static && !(sim.unit_type(u).is_factory && at_work(u)));
+    match click {
+        UnitClick::Help { mut repair, guard, .. } if building => {
+            let (menders, guard) = guard.into_iter().partition(|&id| sim.unit(id).is_some_and(|b| is_constructor(sim.unit_type(b))));
+            repair.extend::<Vec<UnitId>>(menders);
+            UnitClick::Help { repair, guard, assists: false }
+        }
+        click => click,
+    }
 }
 
 /// A factory that is making something or has something queued: there is production to help.
@@ -397,7 +415,16 @@ mod tests {
         assert!(selects(&y, &[tank], lab), "a tank cannot help");
         assert!(selects(&y, &[], lab), "nothing selected: picked");
         assert!(selects(&y, &[con, lab], lab), "the selected factory itself is picked");
-        assert!(super::selects(&y.sim, 0, false, &[con], lab, true), "Shift adds the factory to the selection, as ever");
+        // With Shift, a building is mended by constructors, not added to them; a unit is, and so is a
+        // building with no constructor selected.
+        let shift = |y: &Yard, selection: &[UnitId], id: UnitId| super::selects(&y.sim, 0, false, selection, id, true);
+        let tower = y.put("TOWER", 0, 500, true);
+        assert!(!shift(&y, &[con], lab) && !shift(&y, &[con], tower), "Shift leaves the constructor to it");
+        assert!(shift(&y, &[con], tank) && shift(&y, &[tank], tower) && shift(&y, &[con, tower], tower));
+        let mended = |y: &Yard, id: UnitId| mending(&y.sim, 0, id, y.click(&[con, tank], id).unwrap());
+        assert_eq!(mended(&y, tower), UnitClick::Help { repair: vec![con], guard: vec![tank], assists: false });
+        assert_eq!(mended(&y, tower).cursor(&y.sim), CursorKind::Repair);
+        assert_eq!(mended(&y, lab), UnitClick::Help { repair: vec![], guard: vec![con, tank], assists: true }, "production is helped");
         // A unit of ours not finished is helped by constructors, picked by the rest.
         let frame = y.put("TANK", 0, 260, false);
         assert!(!selects(&y, &[con], frame));

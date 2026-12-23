@@ -3319,13 +3319,18 @@ impl Game {
         }
     }
 
+    /// What a click with the order button on `target` does to the selection.
+    fn click_on(&self, target: UnitId, shift: bool) -> Option<clicks::UnitClick> {
+        let click = clicks::click_on(&self.sim, self.local_player, &self.selection, target)?;
+        let mends = shift && self.order_button == ta_config::OrderButton::Left;
+        Some(if mends { clicks::mending(&self.sim, self.local_player, target, click) } else { click })
+    }
+
     /// The order a click with the order button on `target` gives the selection, by what it is
     /// (`clicks::click_on`; the cursor says the same: see `cursor_kind`), given. False when it
     /// gives none.
     fn unit_order(&mut self, target: UnitId, shift: bool) -> bool {
-        let Some(click) = clicks::click_on(&self.sim, self.local_player, &self.selection, target) else {
-            return false;
-        };
+        let Some(click) = self.click_on(target, shift) else { return false };
         let me = self.local_player;
         match click {
             // Aircraft sent to a repair pad fly there and land on it.
@@ -4055,7 +4060,7 @@ impl Game {
         // Over a unit: what a click would do to it, from the account the click works from
         // (`context_order`). A click that has nothing to do to the unit goes on to the ground.
         if let Some(target) = hovered.map(|u| u.id) {
-            match clicks::click_on(&self.sim, me, &self.selection, target) {
+            match self.click_on(target, self.shift_held) {
                 Some(click) => return click.cursor(&self.sim),
                 None if self.selection.contains(&target) => return C::Select,
                 None => {}
