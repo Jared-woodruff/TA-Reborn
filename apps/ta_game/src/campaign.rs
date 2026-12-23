@@ -187,7 +187,7 @@ impl CampaignPage {
                     };
                     let row = panel::numbered_row(ui, i == self.mission, !locked, i + 1, campaign.missions.len(), RichText::new(name), Some(status));
                     if reveal && i == self.mission {
-                        row.scroll_to_me(Some(egui::Align::Center));
+                        scroll::centre_row(ui, &row);
                     }
                     if row.clicked() {
                         self.mission = i;

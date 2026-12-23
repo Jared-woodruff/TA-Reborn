@@ -2972,7 +2972,9 @@ impl Game {
                 }
             } else if let Some((lo, hi)) = self.drag_rect.take() {
                 let picked = self.boxed(camera, lo, hi);
-                if !shift {
+                // (Where there is nobody to order, watching, a click on bare ground lets go of them
+                // all, and so does one that slipped.)
+                if box_clears(left_orders && self.can_order(), shift, picked.is_empty()) {
                     self.selection.clear();
                 }
                 if picked.len() > 1 {
@@ -5665,6 +5667,14 @@ fn selection_drag(dragged: bool, mode: Option<CommandMode>, placing: bool) -> bo
     dragged && mode.is_none() && !placing
 }
 
+/// Whether a selection box let go of clears the selection first: not with Shift, which adds to it,
+/// nor with left-button orders when it caught nobody (`empty`). The same button gives the orders
+/// there, and one given as the mouse moves draws a small box: the units meant to go were let go of.
+/// (The right button clears the selection then.)
+pub(crate) fn box_clears(left_orders: bool, shift: bool, empty: bool) -> bool {
+    !shift && !(left_orders && empty)
+}
+
 /// Whether a unit's category (TA's space-separated words) has `word` in it, in any case.
 pub(crate) fn has_category(category: &str, word: &str) -> bool {
     category.split_whitespace().any(|w| w.trim_end_matches(';').eq_ignore_ascii_case(word))
@@ -6027,6 +6037,12 @@ mod tests {
         assert!(selection_drag(true, None, false), "normal drag selection still works");
         assert!(!selection_drag(false, None, false), "a click does not select a box");
         assert!(!selection_drag(true, None, true), "dragging a build row is placement");
+        // With left-button orders a box round nobody keeps the selection; with the right button's it
+        // clears it, as a click on bare ground does.
+        assert!(!box_clears(true, false, true), "an order's click that slipped lets go of nobody");
+        assert!(box_clears(true, false, false), "a box round units takes them instead");
+        assert!(box_clears(false, false, true) && box_clears(false, false, false));
+        assert!(!box_clears(false, true, false) && !box_clears(true, true, false), "Shift adds");
     }
 
     #[test]
