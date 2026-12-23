@@ -809,6 +809,15 @@ impl UnitType {
         self.is_factory && self.def.tedclass.eq_ignore_ascii_case("PLANT")
     }
 
+    /// Whether its `EnergyUse` ever counts: the economy takes it (or, below nothing, gives it) only
+    /// while the unit is switched on, as it is when built (`ActivateWhenBuilt`), by the player
+    /// (`OnOffable`), at work (a factory, a pad), in flight, or by its own script (`ACTIVATION`).
+    /// The campaigns' Galactic Gate, 3,000 a second by its file, is none of those: it idles for free.
+    pub fn uses_energy(&self) -> bool {
+        self.def.activate_when_built || self.def.on_offable || self.is_factory || self.def.is_airbase || self.locomotion == Locomotion::Air
+            || self.script.as_ref().is_some_and(|s| s.may_set(crate::host::value::ACTIVATION))
+    }
+
     /// Whether it stands level whatever the ground under it: TA's `Upright=1` units (most
     /// kbots) and big walkers ([`big_walker`]). The rest tilt with the slope under their
     /// footprint (`Sim::settle`).
