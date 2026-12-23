@@ -127,8 +127,10 @@ pub struct Hud {
     /// When the pointer, a key or a click last touched the game (the interface's clock): the
     /// cast's controls leave the picture a few seconds after.
     controls_touched: f64,
-    /// The build menu's tab last shown, per kind of constructor.
+    /// The build menu's tab last shown, per kind of constructor, while its builders stay selected
+    /// ([`deck::Builders`]).
     build_tab: HashMap<usize, deck::Purpose>,
+    menu_builders: deck::Builders,
     /// The kinds of unit whose build menu shows their enhancements (the ENHANCE tab).
     enhancing: std::collections::HashSet<usize>,
     /// Enhancements' pictures (`unitpics/<name>.pcx`), by name.
@@ -2780,8 +2782,7 @@ pub(crate) fn unit_fact_lines(sim: &ta_sim::Sim, t: &ta_sim::UnitType, economy_p
     let mut economy = Vec::new();
     // Rates per second: small ones keep a decimal.
     let rate = |v: f64| if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") };
-    // Net energy (solar plants "use" negative energy; many units make what they use).
-    let energy = t.def.energy_make - t.def.energy_use;
+    let energy = info::net_energy(t);
     let whole_economy = economy_part == Economy::Type;
     if energy >= 0.05 && whole_economy {
         economy.push(tf("+{rate} energy", &[("rate", &rate(energy))]));

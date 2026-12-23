@@ -54,6 +54,35 @@ impl CobProgram {
         CobProgram { script, functions, piece_map }
     }
 
+    /// Whether the script may set the unit value `port`: a `set` in it names it, or one works out
+    /// which value it sets as it runs.
+    pub fn may_set(&self, port: i32) -> bool {
+        use ta_formats::cob::{op, operand_count};
+        let code = &self.script.code;
+        // (`set` takes the port pushed first, then the value: told where both are plain pushes.)
+        let mut before: [Option<(u32, u32)>; 2] = [None, None];
+        let mut pc = 0;
+        while pc < code.len() {
+            let Some(operands) = operand_count(code[pc]) else {
+                pc += 1;
+                continue;
+            };
+            if code[pc] == op::SET_VALUE {
+                match before {
+                    [Some((op::PUSH_CONSTANT, set)), Some((op::PUSH_CONSTANT | op::PUSH_LOCAL | op::PUSH_STATIC, _))] => {
+                        if set as i32 == port {
+                            return true;
+                        }
+                    }
+                    _ => return true,
+                }
+            }
+            before = [before[1], Some((code[pc], code.get(pc + 1).copied().unwrap_or(0)))];
+            pc += 1 + operands;
+        }
+        false
+    }
+
     /// Case-insensitive lookup. Called several times per unit per tick (aiming, building),
     /// so short names are lowered on the stack instead of in a new `String`.
     pub fn function(&self, name: &str) -> Option<usize> {
@@ -894,6 +923,22 @@ mod tests {
         }
         let script = CobScript { functions: funcs, pieces: vec!["base".into(), "turret".into()], code, static_var_count: 2, sounds: Vec::new() };
         Arc::new(CobProgram::new(script, &["base".into(), "turret".into()]))
+    }
+
+    /// Which unit values a script may set is read from its code: those its `set`s name, any at all where
+    /// one works out which.
+    #[test]
+    fn a_script_tells_which_values_it_may_set() {
+        use crate::host::value::{ACTIVATION, BUSY};
+        use ta_formats::cob::op;
+        let sets = |body: Vec<u32>| {
+            let p = program(&[("Create", body)]);
+            (p.may_set(ACTIVATION), p.may_set(BUSY))
+        };
+        assert_eq!(sets(vec![op::PUSH_CONSTANT, ACTIVATION as u32, op::RETURN]), (false, false));
+        assert_eq!(sets(vec![op::PUSH_CONSTANT, BUSY as u32, op::PUSH_CONSTANT, ACTIVATION as u32, op::SET_VALUE]), (false, true), "the value set is not the one named");
+        assert_eq!(sets(vec![op::PUSH_CONSTANT, ACTIVATION as u32, op::PUSH_LOCAL, 0, op::SET_VALUE]), (true, false));
+        assert_eq!(sets(vec![op::PUSH_LOCAL, 0, op::PUSH_CONSTANT, 1, op::SET_VALUE]), (true, true), "worked out as it runs");
     }
 
     #[test]

@@ -1,8 +1,16 @@
 //! The interface's scale changing under a page that is up: the pointer stays where it is
-//! ([`keep_pointer`]), and the page is where it belongs from the first frame ([`settle`]).
+//! ([`keep_pointer`]), and the page is where it belongs from the first frame ([`settle`]). It changes
+//! by INTERFACE SCALE alone ([`settings_only`]).
 
 use egui::{Context, Event, Id, RawInput, Ui, pos2};
 use std::sync::Arc;
+
+/// Takes egui's own zoom keys (Ctrl with +, - or 0) from `ctx`: its scale is INTERFACE SCALE's, set
+/// anew each frame, and a step of theirs showed for a frame before it was put back, everything on the
+/// screen jumping. (For the theme, as it is installed.)
+pub(crate) fn settings_only(ctx: &Context) {
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+}
 
 /// Has `ctx` lay the first frame of a new scale out twice, and show the second. What is up is placed by
 /// what it measured the frame before, in the old scale's points: for that one frame a page stood off
@@ -65,6 +73,36 @@ mod tests {
     use super::*;
     use crate::panel::Panel;
     use egui::{Modifiers, PointerButton, Pos2, Rect, vec2};
+
+    /// Ctrl with +, = , - or 0 leaves the scale as the settings have it, with either way of installing
+    /// the theme (the launcher's, the game's), and the keys reach the interface.
+    #[test]
+    fn the_keyboard_does_not_change_the_scale() {
+        use egui::Key;
+        // (egui's own way, for the record.)
+        let theirs = Context::default();
+        let plus = Event::Key { key: Key::Plus, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::COMMAND };
+        for events in [vec![plus], Vec::new()] {
+            theirs.run_ui(RawInput { events, ..Default::default() }, |_| {}).drop_without_applying_deltas();
+        }
+        assert!(theirs.zoom_factor() > 1.0, "egui no longer does this: `settings_only` may go");
+        for install in [crate::theme::install, crate::theme::install_compact] {
+            let ctx = Context::default();
+            install(&ctx);
+            ctx.set_zoom_factor(1.25);
+            let frame = |events: Vec<Event>| {
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))), events, ..Default::default() };
+                ctx.run_ui(raw, |_| {}).drop_without_applying_deltas();
+            };
+            frame(Vec::new());
+            for key in [Key::Plus, Key::Equals, Key::Minus, Key::Num0] {
+                frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::COMMAND }]);
+                assert!(ctx.input(|i| i.key_pressed(key)), "{key:?} is the interface's to read");
+                frame(Vec::new());
+                assert_eq!(ctx.zoom_factor(), 1.25, "after Ctrl and {key:?}");
+            }
+        }
+    }
 
     /// A page up as the scale changes is painted where it stays from the first frame in the new one, its
     /// veil over the whole window.

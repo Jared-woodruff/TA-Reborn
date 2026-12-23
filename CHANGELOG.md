@@ -65,6 +65,12 @@
 - FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
   ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
   each.
+- Ctrl with + or - (or 0) no longer makes the whole screen jump for a moment, in the game and in the
+  launcher. INTERFACE SCALE in the settings sets the size of the interface, as before.
+- A unit is said to use energy only where it does. The campaigns' Galactic Gate said "Uses 3000 energy
+  a second" and takes none; most tanks, Kbots and ships named a small use that is never taken either.
+- A constructor's build menu opens at ECONOMY each time you select one. It opened at the tab you had
+  last looked at with any constructor of its kind. While it stays selected, so does its tab.
 
 ## 1.1.6 — 2026-12-23
 

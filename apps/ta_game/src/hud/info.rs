@@ -676,11 +676,18 @@ fn price_warnings(sim: &ta_sim::Sim, ty: &UnitType, unit: Option<&ta_sim::Unit>,
     lines
 }
 
+/// The energy a second a unit of `ty` makes less what it uses, by its definition (solar plants "use"
+/// negative energy; many units make what they use): without a use that never counts
+/// (`UnitType::uses_energy`).
+pub(crate) fn net_energy(ty: &UnitType) -> f64 {
+    ty.def.energy_make - if ty.uses_energy() { ty.def.energy_use } else { 0.0 }
+}
+
 /// What it makes, uses and stores, a line each.
 pub(crate) fn economy_lines(ty: &UnitType) -> Vec<String> {
     let d = &ty.def;
     let mut economy = Vec::new();
-    let energy = d.energy_make - d.energy_use;
+    let energy = net_energy(ty);
     let rate = |v: f64| if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") };
     if energy >= 0.05 {
         economy.push(tf("Makes {rate} energy a second", &[("rate", &rate(energy))]));
@@ -865,6 +872,26 @@ mod tests {
         assert!(block.special.contains(&"200 metal per missile".to_string()));
         assert!(block.figures.contains(&"Missile defence 2000".to_string()));
         assert!(!block.figures.iter().any(|s| s.contains("32000")));
+    }
+
+    /// The campaigns' Galactic Gates, whose 3,000 energy a second is never asked for, are not said to use
+    /// any; a metal maker is, and a solar collector makes its own. Skipped without a TA install.
+    #[test]
+    fn a_use_of_energy_that_never_counts_is_not_told() {
+        let Ok(install) = ta_vfs::install::discover(None) else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let module: Option<ta_vfs::mods::ModInfo> = None;
+        let vfs = ta_vfs::mods::mount(Some(&install.root), None, &module.iter().collect::<Vec<_>>(), &|m| m.manifest.id.clone()).vfs;
+        let types = ta_sim::UnitTypes::compile(&ta_data::GameData::load(&vfs), &|p| vfs.read_opt(p));
+        let net = |name: &str| net_energy(types.get(types.id(name).unwrap()));
+        for gate in ["ARMGATE", "CORGATE"] {
+            let ty = types.get(types.id(gate).unwrap());
+            assert!(ty.def.energy_use > 1000.0 && net(gate) >= 0.0, "{gate}: {}", net(gate));
+            assert!(!economy_lines(ty).iter().any(|l| l.starts_with("Uses")), "{gate}: {:?}", economy_lines(ty));
+        }
+        assert_eq!((net("ARMMAKR"), net("ARMSOLAR")), (-60.0, 20.0));
     }
 
     #[test]
