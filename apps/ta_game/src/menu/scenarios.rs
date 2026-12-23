@@ -199,7 +199,7 @@ impl Menu {
                     None => row,
                 };
                 if reveal && i == self.scenario_selected {
-                    row.scroll_to_me(Some(egui::Align::Center));
+                    scroll::centre_row(ui, &row);
                 }
                 if row.clicked() {
                     self.scenario_selected = i;

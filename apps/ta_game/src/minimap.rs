@@ -1174,7 +1174,7 @@ impl Minimap {
                         })
                         .map(|u| u.id)
                         .collect();
-                    if !shift {
+                    if crate::game::box_clears(game.order_button == ta_config::OrderButton::Left, shift, picked.is_empty()) {
                         game.selection.clear();
                     }
                     if picked.len() > 1 {

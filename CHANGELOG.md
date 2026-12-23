@@ -48,6 +48,17 @@
   longer count as units you built in your profile: not towards FAVOURITE UNITS, nor the achievements
   for kinds of unit, buildings, aircraft and ships built. Nor do those raised from wrecks, which a
   battle's BUILT total never counted either. What was counted before stays.
+- Going through the maps with the arrow keys moves the list one way only. Where the list held an even
+  number of rows, it went on past the map and half a row back again at every step up. The same for
+  the scenarios, the missions, the lobby's maps, the units and the timeline's archive; the last two
+  now move a row at a time as well.
+- The skirmish page stays as it is while you go through the maps. At a map described in more or
+  fewer lines than the one before, the whole page hopped a few pixels up or down for a moment (other
+  pages and dialogs could too), and on a 1920x1080 screen it was shown a little smaller at maps for
+  ten players.
+- With orders on the left button, a box dragged round nobody keeps the units you have selected. An
+  order clicked as the mouse moved drew a small box, and let go of them. A box round units of yours
+  selects those as before, and the right button still clears the selection.
 
 ## 1.1.6 — 2026-12-23
 
