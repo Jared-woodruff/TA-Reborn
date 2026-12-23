@@ -2449,9 +2449,19 @@ impl Game {
         }
     }
 
+    /// Whether a click on a unit being built in a factory may be meant for it rather than the factory:
+    /// REPAIR chosen, or, with no order chosen, constructors selected (they help build it).
+    fn helps_frames(&self) -> bool {
+        match self.command_mode {
+            Some(mode) => mode == CommandMode::Repair,
+            None => !self.spectator && self.selection.iter().any(|&id| self.sim.unit(id).is_some_and(|u| clicks::is_constructor(self.sim.unit_type(u)))),
+        }
+    }
+
     fn unit_at_screen(&self, camera: &Camera, screen: Vec2) -> Option<UnitId> {
         let (o, d) = camera.screen_ray(screen);
         let alpha = self.alpha();
+        let helps_frames = self.helps_frames();
         let mut hits: Vec<Hit> = Vec::new();
         // (Whether the pointer is on it first: the viewer's sight is asked of those only.)
         for u in self.sim.units() {
@@ -2472,7 +2482,9 @@ impl Game {
             }
             let t_hit = -b - disc.sqrt();
             if t_hit > 0.0 && self.seen(u) == Seen::Visible {
-                hits.push(Hit { along: t_hit, id: u.id, centre: c, radius: r, finished: u.is_complete() });
+                let made_in = u.factory.filter(|_| helps_frames && !u.is_complete() && self.sim.allied(u.owner, self.local_player));
+                let off = (oc.length_squared() - b * b).max(0.0).sqrt();
+                hits.push(Hit { along: t_hit, id: u.id, centre: c, radius: r, finished: u.is_complete(), off, made_in });
             }
         }
         let best = pick_hit(&mut hits);
@@ -5499,13 +5511,24 @@ struct Hit {
     centre: Vec3,
     radius: f32,
     finished: bool,
+    /// How far from the sphere's middle the ray passes.
+    off: f32,
+    /// The factory it is being built in, where a click may be meant for it: with constructors selected
+    /// that could help build it, or REPAIR chosen (`Game::helps_frames`).
+    made_in: Option<UnitId>,
 }
+
+/// How much of a factory (its sphere's radius) a click on the unit it is building takes at most: a ship
+/// as large as its yard leaves the yard's sides to click on.
+const FRAME_SHARE: f32 = 0.6;
 
 /// The unit the pointer is on, of those its ray passes through: the nearest, unless a finished
 /// unit it passes through lies inside that one's sphere and is smaller, resting on it or in it (an
 /// aircraft landed on a carrier's deck, which the carrier's sphere took in, a unit on a
 /// building's pad): that one, the smallest of them, while the big one is clicked anywhere else on
-/// it. (Not a unit being built in a factory: a click there is the factory's.)
+/// it. A unit being built in a factory is the factory's, but where a click may be meant for it
+/// (`Hit::made_in`): then it is picked wherever it is pointed at, though the factory round it is met
+/// first.
 fn pick_hit(hits: &mut [Hit]) -> Option<UnitId> {
     hits.sort_by(|a, b| a.along.total_cmp(&b.along));
     let mut best = *hits.first()?;
@@ -5513,6 +5536,9 @@ fn pick_hit(hits: &mut [Hit]) -> Option<UnitId> {
         if h.finished && h.radius < best.radius && h.centre.distance(best.centre) < best.radius {
             best = *h;
         }
+    }
+    if let Some(frame) = hits.iter().find(|h| h.made_in == Some(best.id) && h.off <= best.radius * FRAME_SHARE) {
+        best = *frame;
     }
     Some(best.id)
 }
@@ -6143,7 +6169,7 @@ mod tests {
     #[test]
     fn a_click_on_a_unit_resting_on_a_bigger_one_picks_it() {
         let id = |slot| UnitId { slot, generation: 0 };
-        let hit = |slot, along, centre: Vec3, radius, finished| Hit { along, id: id(slot), centre, radius, finished };
+        let hit = |slot, along, centre: Vec3, radius, finished| Hit { along, id: id(slot), centre, radius, finished, off: 0.0, made_in: None };
         // The carrier's sphere is met first; the plane on its deck lies inside it.
         let carrier = hit(1, 900.0, Vec3::new(0.0, 230.0, 0.0), 136.0, true);
         let plane = hit(2, 960.0, Vec3::new(40.0, 262.0, -30.0), 22.0, true);
@@ -6153,10 +6179,19 @@ mod tests {
         // Two planes on its deck the ray passes through: the nearer of those.
         let other = hit(3, 1010.0, Vec3::new(-60.0, 262.0, 20.0), 22.0, true);
         assert_eq!(pick_hit(&mut [other, carrier, plane]), Some(id(2)));
-        // A unit being built in a factory: a click there is still the factory's.
+        // A unit being built in a factory: a click there is the factory's, unless it may be meant for
+        // the unit (constructors selected), and then beside the unit.
         let factory = hit(4, 500.0, Vec3::new(0.0, 25.0, 0.0), 70.0, true);
         let frame = hit(5, 540.0, Vec3::new(0.0, 12.0, 10.0), 14.0, false);
         assert_eq!(pick_hit(&mut [factory, frame]), Some(id(4)));
+        let helped = Hit { made_in: Some(id(4)), ..frame };
+        assert_eq!(pick_hit(&mut [factory, helped]), Some(id(5)), "the unit, the factory's sphere met first");
+        assert_eq!(pick_hit(&mut [helped, factory]), Some(id(5)));
+        let ship = Hit { made_in: Some(id(4)), radius: 90.0, ..frame };
+        assert_eq!(pick_hit(&mut [factory, ship]), Some(id(5)), "one larger than its yard too");
+        assert_eq!(pick_hit(&mut [factory, Hit { off: 55.0, ..ship }]), Some(id(4)), "but at the yard's sides");
+        let other_factory = hit(8, 450.0, Vec3::new(0.0, 25.0, -90.0), 70.0, true);
+        assert_eq!(pick_hit(&mut [other_factory, helped]), Some(id(8)), "not through another factory in front");
         // Apart (the small one outside the big one's sphere, behind it): the nearer.
         let tank = hit(6, 700.0, Vec3::new(0.0, 10.0, 200.0), 12.0, true);
         assert_eq!(pick_hit(&mut [factory, tank]), Some(id(4)));

@@ -55,7 +55,7 @@ pub(super) fn bombers_only(sim: &Sim, attackers: &[UnitId]) -> bool {
 }
 
 /// Mobile constructors: they repair, help build and reclaim (a factory builds in place).
-fn is_constructor(t: &ta_sim::UnitType) -> bool {
+pub(super) fn is_constructor(t: &ta_sim::UnitType) -> bool {
     t.is_builder && !t.is_factory
 }
 
