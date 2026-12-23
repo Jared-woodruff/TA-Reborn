@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use cpal::{FromSample, SizedSample};
 
 use crate::decode::SoundData;
-use crate::dsp::{GainRamp, Hull, Limiter, hermite};
+use crate::dsp::{GainRamp, Hull, Limiter, Tone, ToneFilter, hermite};
 pub(crate) use crate::dsp::lowpass;
 use crate::stream::MusicStream;
 
@@ -59,7 +59,10 @@ pub(crate) enum Command {
         fade_in: u32,
         /// The muffling low-pass's coefficient per output frame (0: none; see [`lowpass`]).
         muffle: f32,
+        tone: Tone,
     },
+    /// How near a voice is heard from inside a unit, reached as its gains are.
+    SetTone { slot: u16, generation: u32, tone: Tone },
     /// New target gains, reached by a 10 ms linear ramp.
     SetGains { slot: u16, generation: u32, gains: [f32; 2] },
     SetStep { slot: u16, generation: u32, step: f64 },
@@ -176,6 +179,7 @@ struct Voice {
     /// Its muffling low-pass's coefficient (0: none) and the state of its two poles, each channel.
     muffle: f32,
     lows: [[f32; 2]; 2],
+    tone: ToneFilter,
 }
 
 struct Deck {
@@ -317,7 +321,7 @@ impl Mixer {
     fn process_commands(&mut self) {
         while let Ok(command) = self.commands.pop() {
             match command {
-                Command::Play { slot, generation, sound, bus, gains, step, looping, start, fade_in, muffle } => {
+                Command::Play { slot, generation, sound, bus, gains, step, looping, start, fade_in, muffle, tone } => {
                     let Some(entry) = self.voices.get_mut(slot as usize) else {
                         // Cannot happen with a well-behaved game thread; hand the sound back.
                         let _ = self.events.push(Event::VoiceEnded { slot, generation, sound });
@@ -343,6 +347,7 @@ impl Mixer {
                         finished: false,
                         muffle,
                         lows: [[0.0; 2]; 2],
+                        tone: ToneFilter::new(tone, self.sample_rate),
                     });
                 }
                 Command::SetGains { slot, generation, gains } => {
@@ -350,6 +355,10 @@ impl Mixer {
                     if let Some(v) = self.voice_mut(slot, generation) {
                         for (ramp, target) in v.gains.iter_mut().zip(gains) { ramp.set(target, frames); }
                     }
+                }
+                Command::SetTone { slot, generation, tone } => {
+                    let frames = Hull::ramp_frames(self.sample_rate);
+                    if let Some(v) = self.voice_mut(slot, generation) { v.tone.set(tone, frames); }
                 }
                 Command::SetStep { slot, generation, step } => {
                     if let Some(v) = self.voice_mut(slot, generation) {
@@ -581,6 +590,7 @@ fn render_voice(v: &mut Voice, out: &mut [f32], frames: usize) -> bool {
                 *s = lows[1];
             }
         }
+        v.tone.process([&mut left, &mut right]);
         let gains = [v.gains[0].next(), v.gains[1].next()];
         let env = v.envelope;
         out[2 * f] += left * gains[0] * env;
@@ -750,6 +760,7 @@ pub(crate) mod tests {
             start: 0.0,
             fade_in: 0,
             muffle: 0.0,
+            tone: Tone::PLAIN,
         }
     }
 
@@ -850,6 +861,7 @@ pub(crate) mod tests {
                 start: 0.0,
                 fade_in: 0,
                 muffle: 0.0,
+                tone: Tone::PLAIN,
             });
         }
         let out = h.render(4800);

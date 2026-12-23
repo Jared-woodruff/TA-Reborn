@@ -129,6 +129,9 @@ pub struct PlayParams {
     /// Heard through what muffles it (a shot's blast under the water): its highs cut off above
     /// this many hertz. 0: as recorded.
     pub muffle: f32,
+    /// The player's own gun, fired from the unit the player is in: how heavy it is, 0 to 1. Heard
+    /// from inside ([`AudioEngine::set_inside_hull`]), it has more body than any other sound.
+    pub own: Option<f32>,
 }
 
 impl Default for PlayParams {
@@ -146,6 +149,7 @@ impl Default for PlayParams {
             group: 0,
             cap: 0,
             muffle: 0.0,
+            own: None,
         }
     }
 }
@@ -203,6 +207,11 @@ impl PlayParams {
 
     pub fn radius(self, radius: f32) -> PlayParams {
         PlayParams { radius, ..self }
+    }
+
+    /// The player's own gun, this heavy ([`PlayParams::own`]).
+    pub fn own(self, weight: f32) -> PlayParams {
+        PlayParams { own: Some(weight), ..self }
     }
 
     /// Muffled: heard as through water, its highs cut off above `hertz` ([`PlayParams::muffle`]).
@@ -764,9 +773,11 @@ impl AudioEngine {
 
     /// Whether the player listens from inside a unit's hull, from the next update: the world's
     /// sounds ([`SoundKind::World`] and [`SoundKind::Ambience`]) are heard close, their lows and
-    /// their highs lifted, easing in and out. Everything else is heard as ever.
+    /// their highs lifted, easing in and out: a placed one the more the nearer it is, a far one
+    /// losing its highs. Everything else is heard as ever.
     pub fn set_inside_hull(&mut self, inside: bool) {
         self.inside_hull = inside;
+        self.voices.inside = inside;
     }
 
     /// Applies the volumes of a (changed) user configuration. A new `max_voices` takes effect
@@ -1051,6 +1062,55 @@ mod tests {
     fn engine_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<AudioEngine>();
+    }
+
+    /// How loud a loop of `sound` is, played so and heard from inside a unit.
+    fn aboard(sound: &str, params: PlayParams) -> f32 {
+        let mut e = engine();
+        e.set_inside_hull(true);
+        render(&mut e, 0.5);
+        e.play(sound, PlayParams { volume: 0.1, ..params.looping(true) });
+        render(&mut e, 0.5);
+        rms(&render(&mut e, 0.5))
+    }
+
+    #[test]
+    fn inside_a_unit_distance_takes_the_highs_first_and_nearness_gives_body() {
+        // (Behind and in front: neither side is favoured.)
+        let at = |away: f32| PlayParams::at([1000.0, 0.0, 1000.0 - away], 1.0);
+        let lost = |sound: &str| aboard(sound, at(900.0)) / aboard(sound, at(0.0));
+        assert!(lost("click") < lost("boom") * 0.6, "the far one is dull: {} of its highs, {} of its lows", lost("click"), lost("boom"));
+        let unplaced = PlayParams { position: None, ..at(0.0) };
+        assert!(aboard("boom", at(0.0)) > aboard("boom", unplaced) * 1.1, "near, it has body");
+    }
+
+    #[test]
+    fn the_players_own_gun_has_the_most_body_the_heavier_the_more() {
+        let at = PlayParams::at([1000.0, 0.0, 1000.0], 1.0);
+        let [other, light, heavy] = [at, at.own(0.0), at.own(1.0)].map(|p| aboard("boom", p));
+        assert!(light >= other * 0.99 && heavy > light * 1.3, "{other} {light} {heavy}");
+        assert!(aboard("click", at.own(1.0)) > aboard("click", at) * 0.95, "its crack stays");
+        assert!(aboard("boom", at.own(f32::NAN)).is_finite());
+    }
+
+    #[test]
+    fn from_outside_nothing_is_near_or_far() {
+        let heard = |ride: bool, params: PlayParams| {
+            let mut e = engine();
+            e.play("boom", params);
+            if ride {
+                e.set_inside_hull(true);
+                render(&mut e, 0.1);
+                e.set_inside_hull(false);
+            }
+            // (The boom over, and the ride's end eased out.)
+            render(&mut e, 1.5);
+            e.play("click", params.looping(true));
+            render(&mut e, 0.5)
+        };
+        let at = PlayParams::at([1000.0, 0.0, 700.0], 1.0);
+        assert_eq!(heard(false, at.own(1.0)), heard(false, at));
+        assert_eq!(rms(&heard(true, at)), rms(&heard(false, at)), "nor after a ride");
     }
 
     #[test]

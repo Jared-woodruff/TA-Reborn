@@ -169,12 +169,16 @@ impl Hull {
         let rate = sample_rate.max(1) as f32;
         Hull {
             closed: GainRamp::new(0.0),
-            ramp_frames: (Self::CLOSING * rate) as u32,
+            ramp_frames: Self::ramp_frames(sample_rate),
             rumble: lowpass(Self::RUMBLE, rate),
             lows: lowpass(Self::LOWS, rate),
             highs: lowpass(Self::HIGHS, rate),
             state: [[0.0; 3]; 2],
         }
+    }
+
+    pub(crate) fn ramp_frames(sample_rate: u32) -> u32 {
+        (Self::CLOSING * sample_rate as f32) as u32
     }
 
     pub(crate) fn close(&mut self, closed: bool) {
@@ -196,6 +200,91 @@ impl Hull {
                 s[2] += self.highs * (*x - s[2]);
                 *x += closed * (Self::LOWS_LIFT * (s[1] - s[0]) + Self::HIGHS_LIFT * (*x - s[2]));
             }
+        }
+    }
+}
+
+/// How near a sound of the world is heard from inside a unit, on top of what [`Hull`] does to them
+/// all: the air between takes its highs, nearness gives it body, and the player's own gun has the most.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Tone {
+    /// The coefficient of the air's low-pass (1: nothing taken).
+    pub air: f32,
+    /// The lows lifted, by this much more than they are.
+    pub body: f32,
+}
+
+impl Tone {
+    /// As it is.
+    pub(crate) const PLAIN: Tone = Tone { air: 1.0, body: 0.0 };
+    /// Nearer than this (in half view widths) the air takes nothing; at `FAR` nothing is heard.
+    const NEAR: f32 = 0.25;
+    const FAR: f32 = 2.0;
+    /// Where the air cuts a sound off, in hertz, at `NEAR` (above all TA's sounds hold) and at `FAR`.
+    const OPEN: f32 = 9000.0;
+    const DULL: f32 = 600.0;
+    /// The lows lifted right beside the player, and in the player's own gun as its weight goes to 1.
+    const NEAR_BODY: f32 = 0.5;
+    const OWN_BODY: f32 = 2.4;
+
+    /// A sound's `away` half view widths from the player's ears, or the player's own gun's, of
+    /// this `weight` (0 to 1).
+    pub(crate) fn heard(away: f32, weight: Option<f32>, rate: f32) -> Tone {
+        if let Some(w) = weight {
+            let w = if w.is_finite() { w.clamp(0.0, 1.0) } else { 0.0 };
+            let body = Self::NEAR_BODY + (Self::OWN_BODY - Self::NEAR_BODY) * w;
+            return Tone { air: 1.0, body };
+        }
+        let far = ((away - Self::NEAR) / (Self::FAR - Self::NEAR)).clamp(0.0, 1.0);
+        let air = if far > 0.0 { lowpass(Self::OPEN * (Self::DULL / Self::OPEN).powf(far), rate) } else { 1.0 };
+        Tone { air, body: Self::NEAR_BODY * (1.0 - far) }
+    }
+}
+
+/// Gives one sound its [`Tone`], easing from one to the next.
+pub(crate) struct ToneFilter {
+    air: GainRamp,
+    body: GainRamp,
+    rumble: f32,
+    lows: f32,
+    /// Each channel's: the air's two poles, the rumble's and the lows'.
+    state: [[f32; 4]; 2],
+}
+
+impl ToneFilter {
+    /// The lows lifted, in hertz (from `Hull::RUMBLE`): lower than the hull's, for the weight under them.
+    const LOWS: f32 = 110.0;
+
+    pub(crate) fn new(tone: Tone, sample_rate: u32) -> ToneFilter {
+        let rate = sample_rate as f32;
+        ToneFilter {
+            air: GainRamp::new(tone.air),
+            body: GainRamp::new(tone.body),
+            rumble: lowpass(Hull::RUMBLE, rate),
+            lows: lowpass(Self::LOWS, rate),
+            state: [[0.0; 4]; 2],
+        }
+    }
+
+    pub(crate) fn set(&mut self, tone: Tone, frames: u32) {
+        self.air.set(tone.air, frames);
+        self.body.set(tone.body, frames);
+    }
+
+    #[inline]
+    pub(crate) fn process(&mut self, frame: [&mut f32; 2]) {
+        if self.air.is_at(1.0) && self.body.is_at(0.0) {
+            // (Where the sound is, for the filters to go on from without a click.)
+            for (x, s) in frame.into_iter().zip(self.state.iter_mut()) { *s = [*x; 4]; }
+            return;
+        }
+        let (air, body) = (self.air.next(), self.body.next());
+        for (x, s) in frame.into_iter().zip(self.state.iter_mut()) {
+            s[0] += air * (*x - s[0]);
+            s[1] += air * (s[0] - s[1]);
+            s[2] += self.rumble * (s[1] - s[2]);
+            s[3] += self.lows * (s[1] - s[3]);
+            *x = s[1] + body * (s[3] - s[2]);
         }
     }
 }

@@ -352,6 +352,13 @@ fn synth_rush(dive: Dive) -> Option<ta_audio::SoundData> {
 /// How loud a shot of the unit the player is in is (a shot elsewhere: 0.8): the closest there is.
 const OWN_SHOT: f32 = 1.0;
 
+/// How heavy a gun doing this much damage a shot is heard, fired from the unit the player is in:
+/// from 0 for a Peewee's (8) to 1 for a Goliath's (196) and all above it.
+fn gun_weight(damage: f64) -> f32 {
+    let (light, heavy) = (10.0f64, 200.0f64);
+    ((damage.max(light) / light).ln() / (heavy / light).ln()).min(1.0) as f32
+}
+
 impl GameAudio {
     /// A shot's blast (its `soundhit`); on the water its `soundwater`, or, where it has none, as
     /// `water_hit` has it.
@@ -644,7 +651,7 @@ impl GameAudio {
                 if !name.is_empty() && (*burst_start || !w.sound_trigger) {
                     // (The player's own unit's, in it: louder, and never lost among others'.)
                     if self.aboard == Some(*unit) {
-                        self.engine.play(name, PlayParams::at(pos.to_f32(), OWN_SHOT).priority(ta_audio::Priority::High).merge(false));
+                        self.engine.play(name, PlayParams::at(pos.to_f32(), OWN_SHOT).own(gun_weight(w.default_damage)).priority(ta_audio::Priority::High).merge(false));
                     } else {
                         self.engine.play_at(name, pos.to_f32(), 0.8);
                     }
@@ -1720,6 +1727,15 @@ number = 1
         audio.set_inside_hull(None);
         assert_eq!(heard(&mut audio, own), [0.8], "out of it again");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_bigger_the_gun_the_heavier_its_shot() {
+        // A Peewee's, a Stumpy's, a Bulldog's, a Goliath's and the disintegrator's.
+        let weights = [8.0, 50.0, 147.0, 196.0, 30_000.0].map(gun_weight);
+        assert!(weights.is_sorted() && weights[0] == 0.0 && weights[4] == 1.0, "{weights:?}");
+        assert!(weights[1] > 0.4 && weights[1] < 0.7 && weights[2] > 0.8, "{weights:?}");
+        assert_eq!([gun_weight(-5.0), gun_weight(0.0)], [0.0; 2]);
     }
 
     /// The files started since the last look, in order.

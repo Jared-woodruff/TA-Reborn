@@ -8,7 +8,8 @@
 
 ### Changed
 - In first person the battle sounds close: guns, blasts and the wind have more bass and more edge,
-  the unit's own guns most of all. The interface, the units' replies and the music are as ever, and
+  the unit's own guns most of all, the bigger the gun the deeper. Near sounds are full and sharp, and
+  far ones lose their edge to a dull rumble. The interface, the units' replies and the music are as ever, and
   so is the battle from the view behind the unit.
 - Reclaiming and capturing take TA's times, as Core Prime's guide to TA gives them. A tree, a rock or
   a wreck takes a sixtieth of a second for each metal and energy in it and half a second besides,
