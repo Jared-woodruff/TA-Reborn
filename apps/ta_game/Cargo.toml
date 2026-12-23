@@ -64,6 +64,10 @@ embed-resource.workspace = true
 [dev-dependencies]
 pollster.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# The process ended at once as the window closes, without the libraries' exit handlers (`app::end_process`).
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Full screen without the Dock and the menu bar (`src/macos.rs`): AppKit's presentation options.
 objc2 = "0.6.4"

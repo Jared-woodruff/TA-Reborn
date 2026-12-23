@@ -75,7 +75,7 @@ pub fn run(args: Args, vfs: Vfs, mods: crate::record_mods::InPlay, config: ta_co
     #[cfg(unix)]
     if error.is_none() {
         log::info!("the window is closed; ending the process without tearing down");
-        std::process::exit(0);
+        end_process();
     }
     match error {
         Some(e) => Err(e),
@@ -101,6 +101,19 @@ struct App {
     /// A Mac's wait after each frame, for the mouse and the keys (`event_gap.rs`).
     #[cfg(target_os = "macos")]
     event_gap: crate::event_gap::EventGap,
+}
+
+/// Ends the process here and now, well: none of what libraries leave to be done at an exit is.
+/// NVIDIA's driver takes itself down in it while its own threads may still be compiling shaders: one
+/// of them then crashed, and the game hung for as long as its memory took to be written out as a
+/// core dump (5 to 10 seconds) before it was gone.
+#[cfg(unix)]
+fn end_process() -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    // SAFETY: `_exit` takes no memory of ours and does not return.
+    unsafe { libc::_exit(0) }
 }
 
 impl App {
@@ -10463,6 +10476,34 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The game closing ends without the libraries' exit handlers, in which NVIDIA's driver crashed
+    /// (this test run again on its own as the closing game, with a handler that says it was run), and
+    /// with everything it had to say said.
+    #[cfg(unix)]
+    #[test]
+    fn a_closing_game_runs_no_exit_handlers() {
+        extern "C" fn handler() {
+            // SAFETY: `_exit` takes no memory of ours and does not return.
+            unsafe { libc::_exit(3) }
+        }
+        if std::env::var_os("TA_TEST_CLOSING").is_some() {
+            // SAFETY: a plain function, there for as long as the process.
+            assert_eq!(unsafe { libc::atexit(handler) }, 0);
+            // (Kept back until a line ends, or it is flushed.)
+            std::io::Write::write_all(&mut std::io::stdout(), b"closing").unwrap();
+            end_process();
+        }
+        let closing = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app::tests::a_closing_game_runs_no_exit_handlers"])
+            .env("TA_TEST_CLOSING", "1")
+            .output()
+            .unwrap();
+        assert_eq!(closing.status.code(), Some(0), "the exit handlers ran");
+        // (Nor does it end well for want of a test of this name.)
+        let said = String::from_utf8_lossy(&closing.stdout);
+        assert!(said.ends_with("closing"), "it never closed, or its last words were lost: {said}");
+    }
 
     /// SHADOW DEPTH at 0 leaves the shadows as they were; all the way, they are full strength
     /// and deep (and sharp-edged, the renderer's doing: they stay the soft kind, which distant
