@@ -5317,6 +5317,9 @@ impl State {
         let still = crate::input::Input::default();
         let input = if self.benchmark.is_some() { &still } else { &self.input };
         p.update(&mut self.game, input, &mut self.camera, dt, now);
+        if let Some(dive) = p.take_dive() {
+            self.audio.dive(dive);
+        }
         if p.take_refusal() {
             self.audio.refused(&self.game.sim, p.unit);
         }
@@ -6601,6 +6604,7 @@ impl State {
         // ahead of the eye, heard next to nothing of the battle till it was back over the map.)
         let ear = self.perspective_ear();
         self.audio.set_listener(&self.camera, ear);
+        self.audio.set_inside_hull(self.perspective.as_ref().filter(|p| p.inside()).map(|p| p.unit));
         let local = if self.game.spectator { 255 } else { self.game.local_player };
         let viewer = self.game.viewer();
         for e in std::mem::take(&mut self.game.events_out) {

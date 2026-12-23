@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+### Added
+- Getting into a unit in first person, and climbing back out, is heard: wind flying by, low and
+  soft.
+
 ### Changed
+- In first person the battle sounds close: guns, blasts and the wind have more bass and more edge,
+  the unit's own guns most of all. The interface, the units' replies and the music are as ever, and
+  so is the battle from the view behind the unit.
 - Reclaiming and capturing take TA's times, as Core Prime's guide to TA gives them. A tree, a rock or
   a wreck takes a sixtieth of a second for each metal and energy in it and half a second besides,
   whoever reclaims it (a tree of 250 energy: 4.7 seconds). Large wrecks go far faster than before:

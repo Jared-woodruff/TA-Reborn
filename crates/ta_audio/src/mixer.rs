@@ -7,7 +7,8 @@
 //!
 //! Signal flow per block: voices (cubic-interpolated, per-voice gain ramps and fades) are summed
 //! into the effects or voice bus; the two music decks (crossfade gains), and for 10 ms what a deck
-//! played when another track was put on it, into the music bus; the buses are summed with smoothed
+//! played when another track was put on it, into the music bus; the battlefield's own sounds are
+//! brought close while the player is in a unit ([`Hull`]), then go into the effects bus; the buses are summed with smoothed
 //! bus gains, scaled by the master gain and peak-limited.
 
 use std::sync::Arc;
@@ -16,7 +17,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use cpal::{FromSample, SizedSample};
 
 use crate::decode::SoundData;
-use crate::dsp::{GainRamp, Limiter, hermite};
+use crate::dsp::{GainRamp, Hull, Limiter, hermite};
+pub(crate) use crate::dsp::lowpass;
 use crate::stream::MusicStream;
 
 /// Frames rendered per internal block (device buffers are split into blocks of this size).
@@ -25,6 +27,8 @@ pub(crate) const MAX_BLOCK: usize = 512;
 pub(crate) const DECKS: usize = 2;
 /// Buses with their own gain. The master gain is separate.
 pub(crate) const BUSES: usize = 3;
+/// Accumulation buffers: the buses', and the world's before it joins the effects.
+const BUFFERS: usize = BUSES + 1;
 
 /// Mixer bus indices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +36,9 @@ pub(crate) enum MixBus {
     Effects = 0,
     Voice = 1,
     Music = 2,
+    /// The battlefield's own sounds: effects (their gain is the effects bus's), heard close
+    /// while the player is inside a unit.
+    World = 3,
 }
 
 /// Instructions from the game thread.
@@ -61,6 +68,8 @@ pub(crate) enum Command {
     /// Target gain for a bus (smoothed over 10 ms).
     SetBusGain { bus: MixBus, gain: f32 },
     SetMasterGain(f32),
+    /// The player got inside a unit's hull, or out of it: the world is heard close.
+    SetHull(bool),
     /// Starts a music stream on a deck, fading in from silence over `fade_in` frames. What the
     /// deck still plays is let go over 10 ms, as any other sound that is stopped at once is.
     DeckStart { deck: u8, stream: MusicStream, fade_in: u32, crossfade_from: Option<(u8, u64)> },
@@ -212,8 +221,9 @@ pub(crate) struct Mixer {
     leaving: [(u8, Deck); DECKS],
     bus_gain: [GainRamp; BUSES],
     master: GainRamp,
+    hull: Hull,
     gain_ramp_frames: u32,
-    /// Per-bus stereo accumulation buffers, `BUSES × 2 × MAX_BLOCK`.
+    /// Stereo accumulation buffers, `BUFFERS × 2 × MAX_BLOCK`.
     bus_buffers: Box<[f32]>,
     /// Final stereo block.
     mix: Box<[f32]>,
@@ -244,8 +254,9 @@ impl Mixer {
             leaving: [(0, Deck::new()), (1, Deck::new())],
             bus_gain: std::array::from_fn(|_| GainRamp::new(1.0)),
             master: GainRamp::new(1.0),
+            hull: Hull::new(sample_rate),
             gain_ramp_frames: (sample_rate / 100).max(1),
-            bus_buffers: vec![0.0; BUSES * 2 * MAX_BLOCK].into_boxed_slice(),
+            bus_buffers: vec![0.0; BUFFERS * 2 * MAX_BLOCK].into_boxed_slice(),
             mix: vec![0.0; 2 * MAX_BLOCK].into_boxed_slice(),
             deck_scratch: vec![[0.0; 2]; MAX_BLOCK].into_boxed_slice(),
             limiter: Limiter::new(sample_rate),
@@ -351,6 +362,7 @@ impl Mixer {
                         v.envelope_step = -1.0 / fade.max(1) as f32;
                     }
                 }
+                Command::SetHull(closed) => self.hull.close(closed),
                 Command::SetBusGain { bus, gain } => self.bus_gain[bus as usize].set(gain.max(0.0), self.gain_ramp_frames),
                 Command::SetMasterGain(gain) => self.master.set(gain.max(0.0), self.gain_ramp_frames),
                 Command::DeckStart { deck, stream, fade_in, crossfade_from } => {
@@ -448,7 +460,7 @@ impl Mixer {
         debug_assert!(frames <= MAX_BLOCK);
         let len = 2 * frames;
         self.begin_crossfades();
-        for bus in 0..BUSES {
+        for bus in 0..BUFFERS {
             self.bus_buffers[bus * 2 * MAX_BLOCK..bus * 2 * MAX_BLOCK + len].fill(0.0);
         }
 
@@ -467,6 +479,13 @@ impl Mixer {
                     *entry = None;
                 }
             }
+        }
+
+        // The world, close from inside a unit, then among the effects.
+        let (buses, world) = self.bus_buffers.split_at_mut(MixBus::World as usize * 2 * MAX_BLOCK);
+        self.hull.process(&mut world[..len]);
+        for (effects, world) in buses[MixBus::Effects as usize * 2 * MAX_BLOCK..][..len].iter_mut().zip(&world[..len]) {
+            *effects += world;
         }
 
         let music = &mut self.bus_buffers[MixBus::Music as usize * 2 * MAX_BLOCK..][..len];
@@ -508,15 +527,6 @@ impl Mixer {
 }
 
 /// Mixes one voice into `out` (stereo, `frames` long). Returns `true` when the voice is done.
-/// The coefficient a one-pole low-pass cutting off above `hertz` has at `rate` frames a second
-/// (0 where `hertz` is 0: no filter).
-pub(crate) fn lowpass(hertz: f32, rate: f32) -> f32 {
-    if hertz <= 0.0 || rate <= 0.0 {
-        return 0.0;
-    }
-    1.0 - (-std::f32::consts::TAU * hertz / rate).exp()
-}
-
 fn render_voice(v: &mut Voice, out: &mut [f32], frames: usize) -> bool {
     let data = v.sound.samples();
     let channels = v.sound.channels() as usize;

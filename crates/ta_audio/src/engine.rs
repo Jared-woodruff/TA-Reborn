@@ -323,6 +323,8 @@ struct Active {
     decoders: Vec<DecoderThread>,
     /// The music streams on the decks, by id: how far each has played.
     streams: Vec<(u64, Arc<StreamShared>)>,
+    /// Whether the mixer was told the player is inside a hull.
+    hull: bool,
     volumes: [f32; 4],
     pending_volumes: [bool; 4],
     /// At most one undelivered stop per deck, tagged with the stream generation.
@@ -352,7 +354,7 @@ impl Active {
             Output::Offline(m) => m.sample_rate(),
         };
         Ok(Active { commands, events, stats, sample_rate, output, decoders: Vec::new(), streams: Vec::new(),
-            volumes, pending_volumes: [false; 4], pending_fades: [None; DECKS] })
+            hull: false, volumes, pending_volumes: [false; 4], pending_fades: [None; DECKS] })
     }
 
     fn send_volume(&mut self, bus: Bus, volume: f32) {
@@ -377,6 +379,13 @@ impl Active {
             };
             if self.commands.push(command).is_err() { break; }
             self.pending_volumes[index] = false;
+        }
+    }
+
+    fn send_hull(&mut self, closed: bool) {
+        // (Not taken by a full queue, or by a device opened since: told again at the next update.)
+        if self.hull != closed && self.commands.push(Command::SetHull(closed)).is_ok() {
+            self.hull = closed;
         }
     }
 
@@ -410,6 +419,8 @@ pub struct AudioEngine {
     settings: AudioSettings,
     bank: Arc<SoundBank>,
     listener: Listener,
+    /// The player is inside a unit's hull ([`AudioEngine::set_inside_hull`]).
+    inside_hull: bool,
     /// Logical voices. They outlive device changes: loops resume on a re-opened device and
     /// handles held by the game stay valid.
     voices: VoiceManager,
@@ -491,6 +502,7 @@ impl AudioEngine {
         AudioEngine {
             settings,
             listener: Listener::default(),
+            inside_hull: false,
             voices,
             music: MusicPlayer::new(music, &available),
             bank,
@@ -750,6 +762,13 @@ impl AudioEngine {
         self.settings.spatial.world_gain = if gain.is_finite() { gain.clamp(0.0, 1.0) } else { 1.0 };
     }
 
+    /// Whether the player listens from inside a unit's hull, from the next update: the world's
+    /// sounds ([`SoundKind::World`] and [`SoundKind::Ambience`]) are heard close, their lows and
+    /// their highs lifted, easing in and out. Everything else is heard as ever.
+    pub fn set_inside_hull(&mut self, inside: bool) {
+        self.inside_hull = inside;
+    }
+
     /// Applies the volumes of a (changed) user configuration. A new `max_voices` takes effect
     /// the next time the engine is created.
     pub fn apply_config(&mut self, audio: &ta_config::Audio) {
@@ -828,6 +847,7 @@ impl AudioEngine {
         let Some(active) = self.backend.as_mut() else { return };
         active.flush_fades();
         active.flush_volumes();
+        active.send_hull(self.inside_hull);
         while let Ok(event) = active.events.pop() {
             match event {
                 Event::VoiceEnded { slot, generation, sound } => {
@@ -1031,6 +1051,25 @@ mod tests {
     fn engine_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<AudioEngine>();
+    }
+
+    #[test]
+    fn inside_a_hull_only_the_world_sounds_different() {
+        let heard = |inside: bool, params: PlayParams| {
+            let mut e = engine();
+            e.set_inside_hull(inside);
+            render(&mut e, 0.5);
+            e.play("click", params.looping(true));
+            rms(&render(&mut e, 0.5))
+        };
+        let world = PlayParams::at([1000.0, 0.0, 1000.0], 1.0);
+        let wind = PlayParams::ui(1.0).kind(SoundKind::Ambience);
+        for outside in [world, wind] {
+            assert!((heard(true, outside) / heard(false, outside) - 1.0).abs() > 0.01, "heard close: {:?}", outside.kind);
+        }
+        for clear in [PlayParams::ui(1.0), PlayParams::voice(1.0)] {
+            assert_eq!(heard(true, clear), heard(false, clear), "{:?} is heard as ever", clear.kind);
+        }
     }
 
     #[test]

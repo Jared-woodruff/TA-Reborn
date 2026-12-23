@@ -20,6 +20,11 @@ impl GainRamp {
         self.step = (target - self.value) / self.remaining as f32;
     }
 
+    /// Whether it rests at `value`, on its way nowhere else.
+    pub(crate) fn is_at(&self, value: f32) -> bool {
+        self.remaining == 0 && self.value == value
+    }
+
     #[inline]
     pub(crate) fn next(&mut self) -> f32 {
         if self.remaining != 0 {
@@ -125,9 +130,120 @@ impl Limiter {
     }
 }
 
+/// The coefficient a one-pole low-pass cutting off above `hertz` has at `rate` frames a second
+/// (0 where `hertz` is 0: no filter).
+pub(crate) fn lowpass(hertz: f32, rate: f32) -> f32 {
+    if hertz <= 0.0 || rate <= 0.0 {
+        return 0.0;
+    }
+    1.0 - (-std::f32::consts::TAU * hertz / rate).exp()
+}
+
+/// The world as heard from inside a unit, close by: its lows and its highs lifted, as a sound's are
+/// the nearer it is.
+pub(crate) struct Hull {
+    /// How far the player is in: 0 (outside, nothing changed) to 1.
+    closed: GainRamp,
+    ramp_frames: u32,
+    /// The coefficients of the lows' band (above `RUMBLE`, below `LOWS`) and of where the highs start.
+    rumble: f32,
+    lows: f32,
+    highs: f32,
+    /// Each channel's filters: the rumble's, the lows' and what is under the highs.
+    state: [[f32; 3]; 2],
+}
+
+impl Hull {
+    /// The lows lifted: from `RUMBLE` hertz (TA's 8-bit sounds sit off centre, which lifted with
+    /// them would thump at each start and end) to `LOWS`, by `LOWS_LIFT` more than they are.
+    const RUMBLE: f32 = 30.0;
+    const LOWS: f32 = 170.0;
+    const LOWS_LIFT: f32 = 2.0;
+    /// The highs lifted, above this many hertz, by `HIGHS_LIFT` more than they are.
+    const HIGHS: f32 = 2000.0;
+    const HIGHS_LIFT: f32 = 1.2;
+    /// Seconds it takes to come close, and to go.
+    const CLOSING: f32 = 0.3;
+
+    pub(crate) fn new(sample_rate: u32) -> Hull {
+        let rate = sample_rate.max(1) as f32;
+        Hull {
+            closed: GainRamp::new(0.0),
+            ramp_frames: (Self::CLOSING * rate) as u32,
+            rumble: lowpass(Self::RUMBLE, rate),
+            lows: lowpass(Self::LOWS, rate),
+            highs: lowpass(Self::HIGHS, rate),
+            state: [[0.0; 3]; 2],
+        }
+    }
+
+    pub(crate) fn close(&mut self, closed: bool) {
+        self.closed.set(if closed { 1.0 } else { 0.0 }, self.ramp_frames);
+    }
+
+    /// Filters interleaved stereo frames in place (as they are, while the player is outside).
+    pub(crate) fn process(&mut self, stereo: &mut [f32]) {
+        if self.closed.is_at(0.0) {
+            // (In again, it starts from silence: nothing of the last ride is left in it.)
+            self.state = [[0.0; 3]; 2];
+            return;
+        }
+        for frame in stereo.as_chunks_mut::<2>().0 {
+            let closed = self.closed.next();
+            for (x, s) in frame.iter_mut().zip(self.state.iter_mut()) {
+                s[0] += self.rumble * (*x - s[0]);
+                s[1] += self.lows * (*x - s[1]);
+                s[2] += self.highs * (*x - s[2]);
+                *x += closed * (Self::LOWS_LIFT * (s[1] - s[0]) + Self::HIGHS_LIFT * (*x - s[2]));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How loud a tone of `freq` hertz is inside, against how loud it is outside.
+    fn through(hull: &mut Hull, freq: f32) -> f32 {
+        let level = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let outside: Vec<f32> = sine(48_000, freq, 48_000).iter().flat_map(|f| [f[0], f[0]]).collect();
+        let mut inside = outside.clone();
+        hull.process(&mut inside);
+        level(&inside[48_000..]) / level(&outside[48_000..])
+    }
+
+    #[test]
+    fn inside_a_hull_the_lows_and_the_highs_are_lifted() {
+        let mut hull = Hull::new(48_000);
+        assert_eq!(through(&mut hull, 4_000.0), 1.0, "open: as it is outside");
+        hull.close(true);
+        let (low, high) = (through(&mut hull, 90.0), through(&mut hull, 4_000.0));
+        assert!(low > 1.8, "the lows felt: {low}");
+        assert!(high > 1.6, "the highs too: {high}");
+        let middle = through(&mut hull, 700.0);
+        assert!(middle > 0.9 && middle < 1.5, "the middle about as it was: {middle}");
+        // Steadily off centre, a sound is not lifted.
+        let mut off = vec![0.5; 96_000];
+        hull.process(&mut off);
+        assert!(off[95_000] < 0.51, "{}", off[95_000]);
+        hull.close(false);
+        through(&mut hull, 90.0);
+        assert_eq!(through(&mut hull, 90.0), 1.0, "open again: as it is outside");
+    }
+
+    #[test]
+    fn a_hull_closes_and_opens_without_a_click() {
+        let mut hull = Hull::new(48_000);
+        let mut tone: Vec<f32> = sine(48_000, 100.0, 48_000).iter().flat_map(|f| [f[0], f[0]]).collect();
+        let steepest = |x: &[f32]| x.chunks(2).map(|f| f[0]).collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        let before = steepest(&tone);
+        for (i, block) in tone.chunks_mut(960).enumerate() {
+            if i % 25 == 0 { hull.close(i % 50 == 0); }
+            hull.process(block);
+        }
+        assert!(steepest(&tone) < before * 4.0, "no step in the wave");
+    }
 
     #[test]
     fn hermite_passes_through_samples_and_lines() {

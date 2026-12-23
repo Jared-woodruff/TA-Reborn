@@ -26,7 +26,7 @@ use std::sync::Arc;
 use crate::decode::SoundData;
 use crate::engine::{Bus, PlayParams, Priority, SoundHandle};
 use crate::mixer::{Command, MixBus};
-use crate::playlog::{PlayEvent, PlayStart};
+use crate::playlog::{PlayEvent, PlayStart, SoundKind};
 use crate::spatial::{Listener, SpatialSettings, pan_gains, spatialize_within};
 
 /// Destination of mixer commands: the real-time queue, or a `Vec` in tests.
@@ -154,6 +154,8 @@ impl LogicalVoice {
         match self.params.bus {
             Bus::Voice => MixBus::Voice,
             Bus::Music => MixBus::Music,
+            // (The world's own: heard close from inside a unit.)
+            Bus::Effects | Bus::Master if matches!(self.params.kind, SoundKind::World | SoundKind::Ambience) => MixBus::World,
             Bus::Effects | Bus::Master => MixBus::Effects,
         }
     }

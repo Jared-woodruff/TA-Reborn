@@ -2742,7 +2742,10 @@ with reduced flashes); the painted art has the season's calendar (December, Janu
 `game.rs` owns the sim, local input → commands, the fixed-step loop, AI players and
 events → `effects.rs` and `audio.rs` (for films, `TA_SOUND_LOG` mixes the audio offline on the
 frames' clock and writes down what plays as the camera hears it, from the engine's record of
-what it tells the mixer: `sound_log.rs`, `ta_audio::playlog`). Orders the player gives wait for
+what it tells the mixer: `sound_log.rs`, `ta_audio::playlog`). While the player's ears are inside
+a unit (`Perspective::inside`), the mixer brings the world's sounds and the wind close
+(`ta_audio`'s `dsp::Hull`: lows and highs lifted) before they join the effects;
+the interface, voices and music go round it. Orders the player gives wait for
 their tick (single player the next one, multiplayer the host's bundle), and while the battle is
 paused that is a while: so meanwhile `Game::sim` shows them given (`Game::show_orders_ahead`: the
 game itself held aside, and a copy of it in its place with them applied by `Sim::preview`, every
