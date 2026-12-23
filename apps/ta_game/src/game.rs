@@ -2972,7 +2972,9 @@ impl Game {
                 }
             } else if let Some((lo, hi)) = self.drag_rect.take() {
                 let picked = self.boxed(camera, lo, hi);
-                if box_clears(left_orders, shift, picked.is_empty()) {
+                // (Where there is nobody to order, watching, a click on bare ground lets go of them
+                // all, and so does one that slipped.)
+                if box_clears(left_orders && self.can_order(), shift, picked.is_empty()) {
                     self.selection.clear();
                 }
                 if picked.len() > 1 {

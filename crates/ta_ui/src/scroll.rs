@@ -368,17 +368,48 @@ pub(crate) fn keep_ring(ui: &Ui, rect: Rect, drawn: Range<usize>) {
 /// Brings `row` of the list laid out in `ui` to the middle of its scroll area, the view's top edge
 /// between two rows. (In the very middle, that edge cut a row in half whenever the view held an even
 /// number of them, and the list eased back off it: at every step of the arrow keys it went on a row
-/// and came half of one back.) Rows are the controls as wide as this one, and as far left.
+/// and came half of one back.)
 pub fn centre_row(ui: &Ui, row: &egui::Response) {
+    let wanted = row.rect.center().y - ui.clip_rect().height() / 2.0;
+    let tops = rows_down_to(ui, row).into_iter().map(|rect| rect.top());
+    let top = tops.min_by(|a, b| (a - wanted).abs().total_cmp(&(b - wanted).abs()));
+    view_from(ui, row, top.unwrap_or(wanted));
+}
+
+/// Brings `row` of the list laid out in `ui` into sight, with the rows next to it (over the first,
+/// what stands over the list), the list going no further than it takes and the view's top edge between
+/// two rows, as [`centre_row`]'s: the arrow keys then move it on a row at a time.
+pub fn reveal_row(ui: &Ui, row: &egui::Response) {
+    let (view, at) = (ui.clip_rect(), row.rect);
+    let tops: Vec<f32> = rows_down_to(ui, row).into_iter().map(|rect| rect.top()).collect();
+    // How far down the view may start for the row before this one, and how far up for the next. (Where
+    // there is no room for all three, for this one alone.)
+    let before = tops.iter().copied().filter(|top| *top < at.top() - 0.5).fold(ui.min_rect().top(), f32::max);
+    let after = at.bottom() + ui.spacing().item_spacing.y + at.height() - view.height();
+    let (after, before) = if after <= before { (after, before) } else { (at.bottom() - view.height(), at.top()) };
+    // (The view starts at the row it stands at, however the screen's pixels round that: a hair's breadth
+    // off it, the list now and then stood still at one step and went on two rows at the next.)
+    let start = tops.iter().copied().find(|top| (top - view.top()).abs() < 1.0).unwrap_or(view.top());
+    if start > before + 0.5 {
+        view_from(ui, row, before);
+    } else if start < after - 0.5 {
+        view_from(ui, row, tops.into_iter().filter(|top| *top >= after - 0.5).fold(before, f32::min));
+    }
+}
+
+/// The rows of the list laid out in `ui` as far as `row`: the controls as wide as it is, and as far
+/// left. (Not the view itself, which egui lays under them, as wide, for a touch screen's drags: the
+/// list then stood still at one step and went on two rows at the next.)
+fn rows_down_to(ui: &Ui, row: &egui::Response) -> Vec<Rect> {
     let view = ui.clip_rect().height();
-    let wanted = row.rect.center().y - view / 2.0;
-    let like = |rect: Rect| (rect.left() - row.rect.left()).abs() < 0.5 && (rect.width() - row.rect.width()).abs() < 0.5 && rect.top() <= row.rect.top();
-    let top = ui.ctx().viewport(|v| {
-        let tops = v.this_pass.widgets.get_layer(ui.layer_id()).map(|w| w.rect).filter(|rect| like(*rect)).map(|rect| rect.top());
-        tops.min_by(|a, b| (a - wanted).abs().total_cmp(&(b - wanted).abs()))
-    });
-    let top = top.unwrap_or(wanted);
-    ui.scroll_to_rect(Rect::from_min_size(pos2(row.rect.left(), top), egui::vec2(row.rect.width(), view)), Some(egui::Align::Center));
+    let like = |rect: &Rect| rect.height() < view - 0.5 && (rect.left() - row.rect.left()).abs() < 0.5 && (rect.width() - row.rect.width()).abs() < 0.5 && rect.top() <= row.rect.top();
+    ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(ui.layer_id()).map(|w| w.rect).filter(like).collect())
+}
+
+/// Scrolls the list `row` is in so that its view starts at `top`.
+fn view_from(ui: &Ui, row: &egui::Response, top: f32) {
+    let size = egui::vec2(row.rect.width(), ui.clip_rect().height());
+    ui.scroll_to_rect(Rect::from_min_size(pos2(row.rect.left(), top), size), Some(egui::Align::Center));
 }
 
 /// Tells the scroll area whose contents `ui` lays out, if any, what to keep whole.
@@ -1146,64 +1177,100 @@ mod tests {
         }
     }
 
+    /// The arrow keys going down a list of forty rows, 28 high and 1 apart, and up it again, `bring`
+    /// bringing the row they are on into sight: the list goes down and never back, then up and only up,
+    /// and that row is in sight once it is still. Where it stood after each step. `view`: how much of it
+    /// shows; `heading`: the share of its width and the height of what comes before every fifteenth row;
+    /// `frames`: how quickly the keys are struck; `touch`: on a computer whose touch screen was used.
+    fn stepped(bring: fn(&Ui, &egui::Response), view: f32, heading: egui::Vec2, frames: usize, scale: f32, touch: bool) -> Vec<f32> {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let mut time = 0.0;
+        // (A finger put to the screen once, beside the list.)
+        let mut touches: Vec<egui::Event> = [egui::TouchPhase::Start, egui::TouchPhase::End]
+            .into_iter()
+            .filter(|_| touch)
+            .map(|phase| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos: pos2(400.0, 580.0), force: None })
+            .collect();
+        let mut frame = |reveal: Option<usize>, chosen: usize| {
+            time += 1.0 / 60.0;
+            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 600.0))), time: Some(time), events: std::mem::take(&mut touches), ..Default::default() };
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
+            let (mut offset, mut seen) = (0.0, false);
+            ctx.run_ui(raw, |ui| {
+                let area = ScrollArea::vertical().id_salt("steps").max_height(view).min_scrolled_height(view).auto_shrink([false, false]);
+                let out = show(ui, area, Behind::Well, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    let mut at = Rect::NOTHING;
+                    for k in 0..40 {
+                        if k % 15 == 0 {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width() * heading.x, heading.y), Sense::hover());
+                            ui.painter().rect_filled(rect, 0.0, PANEL);
+                        }
+                        let (rect, row) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
+                        ui.painter().rect_filled(rect, 0.0, PANEL);
+                        if reveal == Some(k) {
+                            bring(ui, &row);
+                        }
+                        if k == chosen {
+                            at = rect;
+                        }
+                    }
+                    at
+                });
+                offset = out.state.offset.y;
+                seen = out.inner_rect.expand(1.0).contains_rect(out.inner);
+            })
+            .drop_without_applying_deltas();
+            (offset, seen)
+        };
+        for _ in 0..30 {
+            frame(None, 0);
+        }
+        let mut last = frame(None, 0).0;
+        let mut stops = Vec::new();
+        for (k, way) in (1..40).map(|k| (k, 1.0)).chain((0..39).rev().map(|k| (k, -1.0))) {
+            let mut seen = false;
+            // (Still before it turns round, and at its end.)
+            let frames = if k == 39 || k == 0 { 45 } else { frames };
+            for f in 0..frames {
+                let offset;
+                (offset, seen) = frame((f == 0).then_some(k), k);
+                assert!((offset - last) * way > -0.6, "a view of {view}, headings {heading}, row {k}: went back from {last} to {offset}");
+                last = offset;
+            }
+            assert!(seen || frames < 45, "a view of {view}, headings {heading}: row {k} is out of sight at {last}");
+            stops.push(last);
+        }
+        stops
+    }
+
     /// The arrow keys going down a list move it down and never back, and up only up, whether the view
     /// holds an odd or an even number of rows and whatever rows come between (a heading of another
-    /// height), and however quickly they are struck (`frames` apart); the row they are on is in sight
-    /// once the list is still.
+    /// height), and however quickly they are struck; the row they are on is in sight once the list is
+    /// still. On a computer with a touch screen it goes the same way, at any scaling.
     #[test]
     fn stepping_through_a_list_never_moves_it_back() {
         for (rows_in_view, heading, frames) in [(8, 28.0, 45), (9, 28.0, 45), (8, 17.0, 45), (9, 17.0, 45), (8, 28.0, 4), (9, 28.0, 4)] {
-            let ctx = egui::Context::default();
-            crate::theme::install_compact(&ctx);
-            let mut time = 0.0;
-            let mut frame = |reveal: Option<usize>, chosen: usize| {
-                time += 1.0 / 60.0;
-                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 600.0))), time: Some(time), ..Default::default() };
-                let (mut offset, mut seen) = (0.0, false);
-                ctx.run_ui(raw, |ui| {
-                    let height = rows_in_view as f32 * 29.0 - 1.0;
-                    let area = ScrollArea::vertical().id_salt("steps").max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
-                    let out = show(ui, area, Behind::Well, |ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        let mut at = Rect::NOTHING;
-                        for k in 0..40 {
-                            if k % 15 == 0 {
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), heading), Sense::hover());
-                                ui.painter().rect_filled(rect, 0.0, PANEL);
-                            }
-                            let (rect, row) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
-                            ui.painter().rect_filled(rect, 0.0, PANEL);
-                            if reveal == Some(k) {
-                                centre_row(ui, &row);
-                            }
-                            if k == chosen {
-                                at = rect;
-                            }
-                        }
-                        at
-                    });
-                    offset = out.state.offset.y;
-                    seen = out.inner_rect.expand(1.0).contains_rect(out.inner);
-                })
-                .drop_without_applying_deltas();
-                (offset, seen)
-            };
-            for _ in 0..30 {
-                frame(None, 0);
-            }
-            let mut last = frame(None, 0).0;
-            for (k, way) in (1..40).map(|k| (k, 1.0)).chain((0..39).rev().map(|k| (k, -1.0))) {
-                let mut seen = false;
-                // (Still before it turns round.)
-                let frames = if k == 39 { 45 } else { frames };
-                for f in 0..frames {
-                    let offset;
-                    (offset, seen) = frame((f == 0).then_some(k), k);
-                    assert!((offset - last) * way > -0.6, "{rows_in_view} rows, heading {heading}, row {k}: went back from {last} to {offset}");
-                    last = offset;
-                }
-                assert!(seen || frames < 45, "{rows_in_view} rows, heading {heading}: row {k} is out of sight at {last}");
-            }
+            stepped(centre_row, rows_in_view as f32 * 29.0 - 1.0, egui::vec2(1.0, heading), frames, 1.0, false);
+        }
+        let [without, with] = [false, true].map(|touch| stepped(centre_row, 8.0 * 29.0 - 1.0, egui::vec2(1.0, 28.0), 45, 1.5, touch));
+        assert_eq!(without, with, "where the list stops at each step, without a touch screen and with one");
+    }
+
+    /// A list that only follows the keys (the unit pages') goes on a row at a time, and never back,
+    /// whatever share of a row its view ends with: it ran on past the row and came back at every step,
+    /// and going up went on two rows at every other one. The first row is in sight with its heading.
+    #[test]
+    fn a_list_follows_the_keys_a_row_at_a_time() {
+        for (view, frames, scale) in [(8.0, 45, 1.0), (8.25, 45, 1.0), (8.6, 45, 1.25), (8.6, 4, 1.0), (13.4, 45, 1.5)] {
+            let stops = stepped(reveal_row, view * 29.0 - 1.0, egui::vec2(0.4, 17.0), frames, scale, false);
+            let steps: Vec<f32> = stops.windows(2).map(|s| (s[1] - s[0]).abs()).collect();
+            // (Farther only for a heading: two of them come in at the foot and go out at the top on the
+            // way down, and come in there on the way up.)
+            let far = steps.iter().filter(|step| **step > 29.6).count();
+            assert!(frames < 45 || far <= 6, "a view of {view} rows: more than a row at {far} steps, {steps:?}");
+            assert_eq!(stops.last(), Some(&0.0), "a view of {view} rows");
         }
     }
 

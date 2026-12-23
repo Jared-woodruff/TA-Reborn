@@ -626,7 +626,9 @@ impl Menu {
             if w::chip(ui, "FREE FOR ALL", all_alone).on_hover_text(t("Everyone on a team of their own")).clicked() {
                 everyone_alone(&mut self.slots[..shown]);
             }
-            let you = ui.add_enabled_ui(me.is_some(), |ui| w::chip(ui, "YOU VS ALL", you_alone)).inner;
+            // (Not in a ui of its own, `add_enabled_ui`: the row does not wrap that, and on maps for ten the
+            // page grew wider for it than the screen.)
+            let you = ui.add_enabled(me.is_some(), |ui: &mut Ui| w::chip(ui, "YOU VS ALL", you_alone));
             if you.on_hover_text(t("Every computer player on one team against you")).on_disabled_hover_text(t("One of the seats must be yours (You)")).clicked() {
                 you_against_all(&mut self.slots[..shown]);
             }
@@ -1182,6 +1184,32 @@ mod tests {
         assert_eq!(slots.iter().filter(|s| s.team == 0).count(), 3);
         let colours: std::collections::BTreeSet<u8> = slots.iter().map(|s| s.color).collect();
         assert_eq!(colours.len(), 6, "each seat added a colour of its own");
+    }
+
+    /// The match-ups keep to their column, on a second line where they need one, the player among the
+    /// seats or not.
+    #[test]
+    fn the_match_ups_keep_to_their_column() {
+        let assets = super::super::tests::assets();
+        let mut menu = Menu::new(&assets);
+        let ctx = egui::Context::default();
+        ta_ui::theme::install(&ctx);
+        for first in [SlotKind::Human, SlotKind::AiHard] {
+            menu.slots = vec![seat(first, 0), seat(SlotKind::AiEasy, 1)];
+            for wide in (300..=700).step_by(10) {
+                let mut used = Rect::ZERO;
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(wide as f32);
+                        used = ui.scope(|ui| menu.match_ups(ui, 10)).response.rect;
+                    });
+                })
+                .drop_without_applying_deltas();
+                assert!(used.width() <= wide as f32 + 0.5, "{} of {wide} points", used.width());
+                assert!(used.height() < 100.0, "{} high in {wide} points", used.height());
+            }
+        }
     }
 
     /// A seat placed on another's start swaps starts with it, both kept; placed on a free start it

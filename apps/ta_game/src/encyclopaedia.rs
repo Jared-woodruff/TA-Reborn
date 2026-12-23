@@ -703,11 +703,13 @@ impl Encyclopaedia {
                                 ta_ui::pad::main_control(&row);
                             }
                             if on && let Some((align, _)) = self.scroll_to {
-                                if ui.is_visible() && !ui.is_sizing_pass() && ui.clip_rect().contains_rect(row.rect) {
-                                    scrolled = true;
-                                } else {
-                                    // (A little of the rows round it in sight too: a side's name over the first.)
-                                    ui.scroll_to_rect(row.rect.expand2(vec2(0.0, tall * 0.5)), align);
+                                let seen = ui.is_visible() && !ui.is_sizing_pass() && ui.clip_rect().contains_rect(row.rect);
+                                scrolled |= seen;
+                                if align.is_none() {
+                                    // (The rows round it in sight too: a side's name over the first.)
+                                    scroll::reveal_row(ui, &row);
+                                } else if !seen {
+                                    scroll::centre_row(ui, &row);
                                 }
                             }
                             if row.clicked() {
