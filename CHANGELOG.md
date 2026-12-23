@@ -223,6 +223,8 @@
 - The arrow keys and a gamepad go up a list row by row to its first. They could jump to the tabs
   over it with rows still to come.
 - An arrow key brings the control it goes to into view, in the game's menus and the launcher.
+- With several mods on, the foot of the game's title menu names those there is room for and counts the
+  rest; pointed at, it lists them all. Their names ran past both sides of the window.
 - The keyboard and a gamepad come to every commander on the launcher's Profile page. Those out of
   sight in the list could not be reached, and Enter could ask to delete one you did not see.
 - A double click on SWITCH TO switches to one commander, not on to the next. Commanders can be

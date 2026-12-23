@@ -737,6 +737,9 @@ impl LauncherApp {
             Err(e) => log::warn!("{e}"),
         }
         let language_dirs = ta_ui::i18n::language_dirs(&store.dir());
+        // (A test has the source tree's in every build: by itself only a debug one looks there.)
+        #[cfg(test)]
+        let language_dirs = [language_dirs, vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lang")]].concat();
         let language = std::env::var("TA_LANG").unwrap_or_else(|_| config.gameplay.language.clone());
         if let Err(e) = ta_ui::i18n::set_language(&language, &language_dirs) {
             log::warn!("{e}");
@@ -7711,7 +7714,9 @@ name = \"{}\"
 
     /// An update that failed is tried again with what the source names now: the files that failed
     /// are not fetched again where the release has been put right or followed by another; one
-    /// taken back is offered no more. (No setup is run here: none of these can be fetched.)
+    /// taken back is offered no more. (No setup is run here: none of these can be fetched. On
+    /// Windows, the one system that updates itself: the others are shown the release's page.)
+    #[cfg(windows)]
     #[test]
     fn a_failed_update_is_tried_again_with_what_is_released_now() {
         let dir = temp_dir("update_again");
@@ -7721,7 +7726,8 @@ name = \"{}\"
         let source = dir.join("release.toml");
         let release = |version: &str| {
             let file = |name: &str| url::Url::from_file_path(dir.join(format!("{version}-{name}"))).unwrap();
-            std::fs::write(&source, format!("version = '{version}'\nurl = ''\nsetup = '{}'\nsums = '{}'\n", file("setup.exe"), file("SHA256SUMS.txt"))).unwrap();
+            let (setup, sums) = (file("setup.exe"), file("SHA256SUMS.txt"));
+            std::fs::write(&source, format!("version = '{version}'\nurl = ''\nsetup_windows_x64 = '{setup}'\nsetup_windows_arm64 = '{setup}'\nsums = '{sums}'\n")).unwrap();
         };
         app.config.updates.url = format!("file:{}", source.display());
         let until = |app: &mut LauncherApp, what: &dyn Fn(&LauncherApp) -> bool| {

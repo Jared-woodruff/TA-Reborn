@@ -542,6 +542,34 @@ fn the_mods_presets_are_read_with_their_mods() {
     assert!(mutator_presets().iter().all(|(name, _, _)| presets.iter().all(|p| p.name != *name)), "TA Reborn's own come first, by their own names");
 }
 
+/// However many mods are on, the title's footer keeps to its room: the names that fit and how many
+/// more there are, never one cut short.
+#[test]
+fn the_footer_names_the_mods_it_has_room_for() {
+    let names = ["Forged Alliance units", "Forged Alliance maps", "Forged Alliance music", "Forged Alliance menus", "TA42 AI"];
+    let mut told = Vec::new();
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        told.clear();
+        // (By the width of them all, which goes by the font.)
+        let whole = w::tag_width(ui, &mods_plate(&names, |_| true));
+        for share in [1.0, 0.95, 0.75, 0.6, 0.45, 0.1] {
+            let room = whole * share;
+            let words = mods_plate(&names, |words| w::tag_width(ui, words) <= room);
+            assert!(share == 0.1 || w::tag_width(ui, &words) <= room, "{words:?} in {room} of {whole}");
+            told.push(words);
+        }
+        assert_eq!(mods_plate(&names[4..], |_| true), "MOD · TA42 AI");
+        assert_eq!(mods_plate(&names[4..], |_| false), "1 MOD ON");
+    });
+    output.textures_delta.clear();
+    assert_eq!(told[0], "MOD · FORGED ALLIANCE UNITS, FORGED ALLIANCE MAPS, FORGED ALLIANCE MUSIC, FORGED ALLIANCE MENUS, TA42 AI");
+    assert!(told[1..5].iter().all(|words| words.starts_with("MOD · FORGED ALLIANCE UNITS") && words.ends_with(" MORE")), "{told:?}");
+    assert!(told[1..5].windows(2).all(|two| two[1].len() <= two[0].len()), "{told:?}");
+    assert_eq!(told[5], "5 MODS ON");
+}
+
 /// An entry of the title menu on its way in takes no click and no key until it is half there, nor makes a
 /// sound; then it does. (A click on what was still bare sky, to be rid of the loading screen, quit the
 /// game.)

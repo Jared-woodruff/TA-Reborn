@@ -714,16 +714,51 @@ fn shine(painter: &egui::Painter, at: egui::Pos2, name: &std::sync::Arc<egui::Ga
 
 /// The version line at the end of the title's footer: the version in steel and the build's
 /// commit after it, dimmer, straight on the battle (no box: it is small print, not a control).
-fn version_line(ui: &mut Ui) -> Response {
-    let label = crate::version_label();
-    let (version, commit) = match label.split_once(" (") {
-        Some((v, c)) => (v.to_string(), Some(c.trim_end_matches(')').to_string())),
-        None => (label.clone(), None),
-    };
-    let version = w::galley(ui, RichText::new(format!("v{version}")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)));
-    let commit = commit.map(|c| w::galley(ui, RichText::new(c).font(body(11.0))));
-    let gap = 6.0;
-    let width = 14.0 + version.size().x + commit.as_ref().map_or(0.0, |c| gap + c.size().x);
+struct VersionLine {
+    version: std::sync::Arc<egui::Galley>,
+    commit: Option<std::sync::Arc<egui::Galley>>,
+}
+
+impl VersionLine {
+    /// Between the version and the commit.
+    const GAP: f32 = 6.0;
+
+    fn new(ui: &Ui) -> VersionLine {
+        let label = crate::version_label();
+        let (version, commit) = match label.split_once(" (") {
+            Some((v, c)) => (v.to_string(), Some(c.trim_end_matches(')').to_string())),
+            None => (label.clone(), None),
+        };
+        VersionLine {
+            version: w::galley(ui, RichText::new(format!("v{version}")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6))),
+            commit: commit.map(|c| w::galley(ui, RichText::new(c).font(body(11.0)))),
+        }
+    }
+
+    fn width(&self) -> f32 {
+        14.0 + self.version.size().x + self.commit.as_ref().map_or(0.0, |c| Self::GAP + c.size().x)
+    }
+}
+
+/// What the title's footer says of the mods that are on, `names` as they load, in the player's
+/// language: all of them where that `fits`, else the first ones and how many more there are,
+/// else only how many are on.
+fn mods_plate(names: &[&str], fits: impl Fn(&str) -> bool) -> String {
+    let count = names.len();
+    let plate = |names: &str| tf("MOD · {names}", &[("names", &ta_ui::i18n::upper(names))]);
+    let all = plate(&names.join(", "));
+    if fits(&all) {
+        return all;
+    }
+    let first = |shown: usize| plate(&tf("{names} and {count} more", &[("names", &names[..shown].join(", ")), ("count", &(count - shown))]));
+    (1..count).map(first).take_while(|words| fits(words)).last()
+        .unwrap_or_else(|| ta_ui::i18n::upper(&if count == 1 { t("1 mod on").to_string() } else { tf("{n} mods on", &[("n", &count)]) }))
+}
+
+/// Draws the version line, laid out as `line`, and tells what it is for when pointed at.
+fn version_line(ui: &mut Ui, line: VersionLine) -> Response {
+    let (width, gap) = (line.width(), VersionLine::GAP);
+    let VersionLine { version, commit } = line;
     let height = version.size().y.max(commit.as_ref().map_or(0.0, |c| c.size().y));
     let (rect, response) = ui.allocate_exact_size(vec2(width, height + 2.0), Sense::hover());
     let painter = ui.painter();
@@ -1708,14 +1743,20 @@ impl Menu {
                     action = MenuAction::Jukebox;
                 }
                 ui.add_space(6.0);
+                let version = VersionLine::new(ui);
                 if !crate::mod_names().is_empty() {
                     let names: Vec<&str> = crate::mod_names().iter().map(|name| ta_ui::i18n::td(name)).collect();
-                    w::tag(ui, &tf("MOD · {names}", &[("names", &ta_ui::i18n::upper(&names.join(", ")))]), AMBER);
+                    // (No further left than the menu's column, however many are on: pointed at,
+                    // it tells them all.)
+                    let taken = ui.cursor().left() - ui.min_rect().left() + ui.spacing().item_spacing.x + version.width();
+                    let room = screen.width() - 24.0 - title_column_right(screen.height()) - taken;
+                    let words = mods_plate(&names, |words| w::tag_width(ui, words) <= room);
+                    w::tag_words(ui, &words, AMBER).on_hover_text(names.join("\n"));
                 }
                 if let Some(problem) = crate::mod_problem() {
                     w::tag(ui, t("MODS NOT LOADED"), RED).on_hover_text(tf("The mods that are on could not be loaded together, so this is the original game: {problem}. Put it right in the launcher's load order.", &[("problem", &problem)]));
                 }
-                version_line(ui);
+                version_line(ui, version);
             });
         });
         action

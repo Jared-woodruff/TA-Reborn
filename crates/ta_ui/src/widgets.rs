@@ -1664,7 +1664,7 @@ pub fn tag(ui: &mut Ui, text: &str, color: Color32) -> Response {
 /// A [`tag`] of words already in the player's language, drawn as given: a mod's own words (its
 /// `lang/`'s, else as it wrote them), which the interface's translations must not change.
 pub fn tag_words(ui: &mut Ui, words: &str, color: Color32) -> Response {
-    let words = RichText::new(words).font(strong(10.5)).color(color).extra_letter_spacing(crate::i18n::tracking(0.8));
+    let words = tag_text(words, color);
     let row = ui.max_rect().width();
     let text = galley(ui, words.clone());
     let text = if ui.layout().main_wrap() && text.size().x + 12.0 > row && row > 24.0 { wrapped_galley(ui, words, row - 12.0) } else { text };
@@ -1673,6 +1673,15 @@ pub fn tag_words(ui: &mut Ui, words: &str, color: Color32) -> Response {
     ui.painter().rect(rect, CornerRadius::same(2), Color32::from_black_alpha(90), Stroke::new(1.0, color.gamma_multiply(0.4)), StrokeKind::Inside);
     ui.painter().galley(rect.center() - text.size() / 2.0, text, color);
     response
+}
+
+/// How wide [`tag_words`] draws `words` on one line.
+pub fn tag_width(ui: &Ui, words: &str) -> f32 {
+    galley(ui, tag_text(words, Color32::PLACEHOLDER)).size().x + 12.0
+}
+
+fn tag_text(words: &str, color: Color32) -> RichText {
+    RichText::new(words).font(strong(10.5)).color(color).extra_letter_spacing(crate::i18n::tracking(0.8))
 }
 
 // ---- Navigation ----------------------------------------------------------------------------
