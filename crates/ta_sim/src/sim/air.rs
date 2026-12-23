@@ -29,6 +29,29 @@ const REPAIR_TRIP_EVERY: u64 = 30;
 /// hardly brakes looks no further).
 const DECK_OVERSHOOT_MAX: i64 = 256;
 
+/// How far past the map's edges an aircraft may fly, coming round in a turn or running out from an
+/// attack (px); and what is fired there with it. It is never sent there: its orders end on the map.
+pub(crate) const BEYOND_EDGES: i64 = 1024;
+/// A construction aircraft slows down over this many ticks from its top speed, gliding to a stop at its
+/// work, whatever its `BrakeRate` (TA's stop within five), and half as many to turn; and so does a plane
+/// under orders with nowhere to go. (It has nowhere to go for a tick between one order and the next, or
+/// one patrol point and the next: a fighter lost over half its speed in it.)
+const GLIDE_TICKS: i64 = 40;
+/// How far off its way (angle units) a construction aircraft slows down to turn: not at all under the
+/// first, to its [`UnitType::turning_speed`] from the second.
+const TURN_SLOWLY: (i32, i32) = (2048, 8192);
+
+/// How hard an aircraft of `t` slows down where it glides to a stop (px a tick, each tick).
+fn glide_brake(t: &UnitType) -> Fx {
+    t.brake.min(t.max_speed / GLIDE_TICKS)
+}
+
+/// `p`, no further past the edges of `world` than an aircraft may fly.
+pub(crate) fn within_flight(world: &World, p: FxVec3) -> FxVec3 {
+    let ((w, h), beyond) = (world.size_px(), Fx::from_int(BEYOND_EDGES));
+    FxVec3::new(p.x.clamp(-beyond, w + beyond), p.y, p.z.clamp(-beyond, h + beyond))
+}
+
 /// How far an aircraft of `t` flies on from its top speed before it stops (v² / 2 · brake, px):
 /// a plane sent somewhere slows down only once it is there.
 fn stopping_distance(t: &UnitType) -> Fx {
@@ -397,6 +420,18 @@ impl Sim {
             }
         }
         let Some(current) = self.unit(id) else { return };
+        // Left past the map's edge with nothing to do, it comes back over the map to land. (Over the
+        // sea it circles, about a place on the map: that brings it back.)
+        let (w, h) = self.world.size_px();
+        let on_map = FxVec3::new(current.pos.x.clamp(Fx::ZERO, w), current.pos.y, current.pos.z.clamp(Fx::ZERO, h));
+        let outside = on_map != current.pos;
+        if outside && !external && !current.landed && current.path_goal.is_none() && !(Self::circles_at_sea(t) && self.world.depth_at(current.pos.x, current.pos.z) > Fx::ZERO)
+            && let Some(u) = self.unit_mut(id)
+        {
+            u.path_goal = Some(on_map);
+            u.move_request = Some(on_map);
+        }
+        let Some(current) = self.unit(id) else { return };
         let pad = current.air_pad.and_then(|pad| self.air_pad_point(current.owner, pad));
         // (An aircraft idle over a friendly carrier's deck waits there to set down on it, as one
         // over land waits for its place: it does not circle away from it.)
@@ -465,7 +500,13 @@ impl Sim {
         let airborne = u.pos.y >= under + Self::clear_height(cruise_alt);
         // Going to its place to land (on the ground or a deck), a plane moves as it hovers when
         // idle: a place nearer than its turning circle it would circle for ever.
-        let plane = t.is_plane() && (external || u.path_goal.is_none());
+        // (Come back from past the map's edge, it flies as ever.) A construction aircraft flies as one
+        // on its way anywhere it was sent.
+        let constructor = t.is_air_constructor();
+        let plane = t.is_plane() && (external || u.path_goal.is_none() || outside) || constructor && (external || outside) && u.path_goal.is_some();
+        // (It slows down first, then turns: at its top speed half as hard.)
+        let turn_rate = if constructor && plane { (Fx::from_int(t.flight_turn_rate() as i64) * (Fx::from_int(2) - (u.speed / t.max_speed.max(Fx::ONE)).min(Fx::ONE)) / 2).to_int() as i32 } else { t.turn_rate };
+        let brake = if constructor { glide_brake(t) } else { t.brake };
         match u.path_goal {
             Some(goal) if !u.landed => {
                 let to = goal - u.pos;
@@ -486,22 +527,28 @@ impl Sim {
                 } else {
                     let desired = face.map_or(heading_of(to), |point| heading_of(point - u.pos));
                     let diff = wrap_angle(desired - u.heading);
-                    u.heading = wrap_angle(u.heading + diff.clamp(-t.turn_rate, t.turn_rate));
+                    u.heading = wrap_angle(u.heading + diff.clamp(-turn_rate, turn_rate));
                     let cruise_speed = if u.air_pass {
                         t.max_speed
                     } else {
-                        let stop_speed = (Fx::from_int(2) * t.brake * dist).sqrt();
+                        let stop_speed = (Fx::from_int(2) * brake * dist).sqrt();
                         // Hovering aircraft slow down to turn tighter rather than circling a
                         // goal their turn radius can't reach (radius = speed / turn rate).
-                        let turn_rad = Fx::from_int(t.turn_rate.max(1) as i64) * 6 / 65536;
-                        let turn_speed = if diff.abs() > 4096 && plane { (turn_rad * dist / 2).max(Fx::from_ratio(1, 2)) } else { t.max_speed };
-                        t.max_speed.min(stop_speed.max(Fx::from_ratio(1, 2))).min(turn_speed)
+                        let turn_rad = Fx::from_int(turn_rate.max(1) as i64) * 6 / 65536;
+                        // (A construction aircraft comes nearly to a stop: it can hover.)
+                        let least = if constructor { Fx::from_ratio(1, 16) } else { Fx::from_ratio(1, 2) };
+                        let turn_speed = if diff.abs() > 4096 && plane { (turn_rad * dist / 2).max(least) } else { t.max_speed };
+                        let (little, much) = TURN_SLOWLY;
+                        let off = Fx::from_ratio((diff.abs().clamp(little, much) - little) as i64, (much - little) as i64);
+                        let fastest = if constructor && plane { t.max_speed - (t.max_speed - t.turning_speed()) * off } else { t.max_speed };
+                        fastest.min(stop_speed.max(Fx::from_ratio(1, 2))).min(turn_speed)
                     };
                     let target = if airborne { cruise_speed } else { Fx::ZERO };
                     // (A VTOL slows down at its brake rate, as `stop_speed` reckons it does:
                     // slowing at its acceleration, a transport (CORVALK: 0.02 a tick, braking 4)
                     // came over its goal at full speed.)
-                    let rate = if !plane && target < u.speed { t.brake } else { t.acceleration };
+                    let turning = constructor && plane && diff.abs() > TURN_SLOWLY.0;
+                    let rate = if (!plane || constructor) && target < u.speed { if turning { brake * 2 } else { brake } } else { t.acceleration };
                     u.speed = u.speed.approach(target, rate);
                     // Bank into turns: turning left (its heading growing towards its left, its
                     // +x) it lowers its left side, a roll below nothing (a roll above it lifts the
@@ -569,7 +616,7 @@ impl Sim {
                 // part of its speed along each new leg kept, `Sim::strafe_leg`); else it comes to
                 // a stop. Either way it turns to what it fires on.
                 let target = if strafe.is_some() && airborne { t.max_speed } else { Fx::ZERO };
-                u.speed = u.speed.approach(target, if target > u.speed { t.acceleration } else { t.brake });
+                u.speed = u.speed.approach(target, if target > u.speed { t.acceleration } else if t.is_plane() && external { glide_brake(t) } else { brake });
                 u.roll = u.roll * 7 / 8;
                 if let Some(point) = aim {
                     let diff = wrap_angle(heading_of(point - u.pos) - u.heading);
@@ -630,9 +677,7 @@ impl Sim {
             u.roll = 0;
             activate = Some(false);
         }
-        let (w, h) = world.size_px();
-        u.pos.x = u.pos.x.clamp(Fx::ZERO, w);
-        u.pos.z = u.pos.z.clamp(Fx::ZERO, h);
+        u.pos = within_flight(world, u.pos);
         // Leaving the factory: once clear of its yard it no longer holds up the next unit
         // (as ground units do in `ground_step`).
         if let Some(yard) = yard && yard.is_none_or(|(p, fp)| !u.pos.within_xz(p, Fx::from_int(fp.0.max(fp.1) as i64 * CELL / 2) + t.radius)) {

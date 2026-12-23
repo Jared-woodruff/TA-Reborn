@@ -4,7 +4,7 @@
 //! their scripts' piece animations are interpolated between the previous and current tick.
 //! On top of the simulation's pose the scene adds motion for the eye alone (see [`Motion`]):
 //! vehicles squat and dive on their suspension and lean out of turns, hovercraft and aircraft
-//! bank into them, gunships tip towards where they are going, ships roll on the swell and
+//! bank into them (aircraft the steeper the harder they turn), gunships tip towards where they are going, ships roll on the swell and
 //! submarines run at their depth; and every unit but a building rocks as its gun kicks it back
 //! or a big blast near it shoves it away (see [`Jolt`], [`Scene::jolt`]); buildings play their
 //! models' clips as they work and upgrade (see [`work`]). None of it feeds back into the game.
@@ -374,6 +374,14 @@ impl Spring {
     }
 }
 
+/// How steeply an aircraft banks as it turns its hardest at its top speed, times its BankScale (radians):
+/// a plane (34 degrees, what the simulation gives it), one that hovers (20 degrees at most, besides
+/// its tipping towards where it goes), and a construction aircraft, which flies to its work as a plane
+/// does (29).
+const PLANE_BANK: f32 = 0.6;
+const VTOL_BANK: f32 = 0.35;
+const CONSTRUCTOR_BANK: f32 = 0.5;
+
 /// The motion the scene adds to a unit's pose: its pitch and roll as springs chasing what its
 /// movement asks for (the terrain's tilt under it, eased, and the leans of speeding up, braking
 /// and turning), a tick at a time; and the swell and hover bob, as they are at the moment drawn.
@@ -395,6 +403,13 @@ struct Motion {
     depth: f32,
     /// How far aircraft bank (the unit's BankScale).
     bank: f32,
+    /// It hovers, but flies where it points (a construction aircraft): it banks by [`CONSTRUCTOR_BANK`].
+    nose_first: bool,
+    /// How fast it turns at most (radians a tick), and its top speed (px a tick).
+    turns: f32,
+    top: f32,
+    /// The speed it comes round in a turn at (`UnitType::turning_speed`).
+    turning: f32,
     /// In the air (not landed on the ground).
     flying: bool,
     /// Not yet tracking (new, or moved in a jump).
@@ -422,6 +437,10 @@ impl Motion {
                 _ => 0.0,
             },
             bank: t.def.bank_scale.clamp(0.0, 2.0) as f32,
+            nose_first: t.is_air_constructor(),
+            turns: t.flight_turn_rate() as f32 * ANGLE_TO_RAD,
+            top: t.max_speed.to_f32(),
+            turning: t.turning_speed().to_f32(),
             flying: false,
             fresh: true,
             rocks: t.locomotion != Locomotion::Static,
@@ -456,6 +475,11 @@ impl Motion {
         // model's +x), from how fast it turns: steadier than differencing positions.
         let yaw = if self.fresh { 0.0 } else { wrap(cur.heading - prev.heading) };
         let turn = yaw * v_f;
+        // How hard an aircraft turns as it flies, of the hardest it can at its top speed (positive to
+        // its left). One that hovers slides off backwards as it turns round, and banks from the
+        // first; a gunship strafing keeps its nose on its target: only its way ahead counts.
+        let flown = if self.body == Body::Plane || u.strafe.is_some() { v_f.max(0.0) } else { v_f.hypot(v_l) };
+        let hard = (yaw / self.turns.max(1e-4)).clamp(-1.0, 1.0) * (flown / self.turning.max(0.1)).clamp(0.0, 1.0);
         // (Positive pitch dips the nose; positive roll lifts the left side.) The ground tilts a
         // vehicle at most `GROUND_TILT` (see there).
         let ground = |a: f32| a.clamp(-GROUND_TILT, GROUND_TILT);
@@ -471,13 +495,16 @@ impl Motion {
             // Bow up at speed, heeling out of turns.
             Body::Ship => (-(v_f * 0.012).clamp(-0.05, 0.05), (turn * 0.3).clamp(-0.06, 0.06), 3.0, 0.4),
             Body::Submarine => (0.0, 0.0, 3.0, 0.8),
-            // Banks into turns (whatever roll the game gives it), noses up to climb.
+            // Banks into turns (whatever roll the game gives it), noses up to climb: as steeply as
+            // the turn asks for, and at least by how hard it turns for what it is. (By the first
+            // alone a bomber, slow to turn, came about at 10 degrees, which from above is flat.)
             Body::Plane => {
                 let climb = vel.y.atan2(Vec2::new(vel.x, vel.z).length().max(1.0));
-                (-(climb * 0.8).clamp(-0.35, 0.35), -(turn * 0.75 * self.bank).clamp(-0.9, 0.9), 5.0, 0.9)
+                (-(climb * 0.8).clamp(-0.35, 0.35), -((turn * 0.75).abs().max((hard * PLANE_BANK).abs()).copysign(yaw) * self.bank).clamp(-0.9, 0.9), 5.0, 0.9)
             }
-            // Tips towards where it is going and how it is speeding up.
-            Body::Vtol if self.flying => ((v_f * 0.018 + a_f * 1.0).clamp(-0.25, 0.25), -((v_l * 0.018 + a_l * 1.0) * self.bank).clamp(-0.25, 0.25), 4.5, 0.55),
+            // Tips towards where it is going and how it is speeding up, and banks into its turns. (Flying
+            // where it points, what pulls it sideways is its turn: banked for once, not leant into again.)
+            Body::Vtol if self.flying => ((v_f * 0.018 + a_f * 1.0).clamp(-0.25, 0.25), -((v_l * 0.018 + if self.nose_first { 0.0 } else { a_l }) * self.bank).clamp(-0.25, 0.25) - hard * if self.nose_first { CONSTRUCTOR_BANK } else { VTOL_BANK } * self.bank.min(1.0), 4.5, 0.55),
             Body::Vtol => (ground(cur.pitch), ground(cur.roll), 6.0, 0.8),
         };
         if self.fresh {
@@ -2466,6 +2493,56 @@ mod tests {
         for (name, way, s) in &table {
             assert!(s.now <= 4.0, "{name} {way:?}: a shot set off {:.1} px from its muzzle as drawn ({})", s.now, s.worst);
         }
+    }
+
+    /// Every aircraft of TA's, sent back the way it came, banks as it comes about so that it shows from
+    /// above: 20 degrees or more at its steepest, into the turn, and level again once on its way.
+    /// Skipped without a TA install (`--nocapture` for the table).
+    #[test]
+    fn aircraft_bank_as_they_turn_around() {
+        use std::sync::Arc;
+        use ta_sim::{Command, Fx, FxVec3, Order};
+        let Ok(install) = ta_vfs::install::discover(None) else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let module: Option<ta_vfs::mods::ModInfo> = None;
+        let vfs = ta_vfs::mods::mount(Some(&install.root), None, &module.iter().collect::<Vec<_>>(), &|m| m.manifest.id.clone()).vfs;
+        let data = Arc::new(ta_data::GameData::load(&vfs));
+        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
+        let (w, h) = (256usize, 512usize);
+        let map = ta_formats::tnt::TntMap { width: w as u32, height: h as u32, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; w * h], features: vec![ta_formats::tnt::FEATURE_NONE; w * h], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
+        let players = [ta_sim::PlayerSetup { side: "ARM".into(), color: 0, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false }];
+        let mut flown = 0;
+        for t in types.types.iter().filter(|t| t.locomotion == Locomotion::Air) {
+            let mut sim = Sim::new(types.clone(), data.clone(), &map, &ta_data::MapInfo::default(), 0, &players, 7);
+            let id = sim.spawn_airborne(t.id, 0, FxVec3::from_ints(2000, 60, 4000), 0, None).unwrap();
+            let order = |z: i64| [Command::Order { player: 0, units: vec![id], order: Order::Move(FxVec3::from_ints(2000, 60, z)), queue: false }];
+            let mut scene = Scene::default();
+            sim.step(&order(7000));
+            scene.after_tick(&sim);
+            let back = order(400);
+            // (The way round it turns, and how far it leans that way: its left side down turning left.)
+            let (mut steepest, mut wrong, mut last, mut turning) = (0f32, 0f32, 0f32, true);
+            for tick in 0..460 {
+                let before = sim.unit(id).unwrap().heading;
+                sim.step(if tick == 60 { &back } else { &[] });
+                scene.after_tick(&sim);
+                let turned = wrap((sim.unit(id).unwrap().heading - before) as f32 * ANGLE_TO_RAD);
+                last = scene.visual(id).unwrap().motion.roll.x.to_degrees();
+                if tick > 90 && turned != 0.0 {
+                    let lean = -last * turned.signum();
+                    (steepest, wrong) = (steepest.max(lean), wrong.min(lean));
+                }
+                turning = turned != 0.0;
+            }
+            println!("{:<9} {:?}: {steepest:.0} degrees, {last:.1} after", t.name, Body::of(t));
+            assert!((20.0..=45.0).contains(&steepest), "{} banks {steepest} degrees", t.name);
+            assert!(wrong > -8.0, "{} leans {wrong} degrees out of its turn", t.name);
+            assert!(turning || last.abs() < 3.0, "{} flies on banked at {last} degrees", t.name);
+            flown += 1;
+        }
+        assert!(flown >= 20, "TA's aircraft: {flown}");
     }
 
     /// A unit's lights shine while it works (`Sim::working`): switched off or out of energy they

@@ -65,6 +65,14 @@
 - FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
   ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
   each.
+- Aircraft bank as they turn around. Bombers leaned so little, and transports, gunships and
+  construction aircraft hardly at all, that from above they turned flat.
+- Aircraft fly on past the edge of the map as they turn or come away from an attack. They slid along
+  it, as if along a wall. They still cannot be sent past it, and can be shot at out there.
+- Planes fly on smoothly from one patrol point, or one queued order, to the next. Fighters lost half
+  their speed for a moment at each.
+- Construction aircraft slow down, turn round and fly to where they are sent nose first, and glide to a stop at
+  their work. They slid there sideways or backwards, whichever way they pointed, and stopped dead.
 
 ## 1.1.6 — 2026-12-23
 

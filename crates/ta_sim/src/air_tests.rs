@@ -13,6 +13,7 @@ fn airfield_on_map(map: &TntMap) -> Sim {
         unit("TRANSPORT", "CanFly=1; CanMove=1; MaxVelocity=4; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; TransportCapacity=3; TransportSize=3; FootprintX=1; FootprintZ=1;"),
         unit("TANK", "CanMove=1; MaxVelocity=1; MaxWaterDepth=0; FootprintX=1; FootprintZ=1;"),
         unit("BUILDER", "Builder=1; WorkerTime=30; CanMove=1; MaxVelocity=1; BuildDistance=128; FootprintX=1; FootprintZ=1;"),
+        unit("TOWER", "Weapon1=GUN; FootprintX=1; FootprintZ=1;"),
         unit("BUILDING", "FootprintX=6; FootprintZ=6; BuildTime=1000; BuildCostMetal=100; BuildCostEnergy=1000;"),
         unit("PAD", "IsAirBase=1; WorkerTime=300; FootprintX=4; FootprintZ=4;"),
         unit("CARRIER", "IsAirBase=1; WorkerTime=300; CanMove=1; MaxVelocity=2; Acceleration=1; BrakeRate=1; TurnRate=2048; Floater=1; MinWaterDepth=20; FootprintX=4; FootprintZ=4;"),
@@ -1438,4 +1439,146 @@ fn aircraft_bank_into_their_turns() {
         }
     }
     assert!(banked > 10, "it banked turning left: {banked} ticks");
+}
+
+/// An aircraft comes round past the map's edge, though its orders end on the map, and with nothing
+/// more to do comes back over it to land.
+#[test]
+fn aircraft_fly_past_the_maps_edge_and_come_back() {
+    for name in ["FIGHTER", "GLIDER", "AIRCON"] {
+        let mut sim = airfield();
+        let (w, h) = sim.world.size_px();
+        let kind = sim.types.id(name).unwrap();
+        // (Turning slowly enough to need the room.)
+        let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+        t.turn_rate = t.turn_rate.min(400);
+        let id = put(&mut sim, name, 0, 500);
+        // Off to the west edge, then back when nearly there.
+        sim.step(&[Command::Order { player: 0, units: vec![id], order: Order::Move(FxVec3::from_ints(-500, 60, 300)), queue: false }]);
+        assert!(sim.unit(id).unwrap().path_goal.is_some_and(|g| g.x >= Fx::ZERO), "{name} is never sent past the edge");
+        while sim.unit(id).unwrap().pos.x > Fx::from_int(20) && sim.tick < 1000 { sim.step(&[]); }
+        sim.step(&[Command::Order { player: 0, units: vec![id], order: Order::Move(FxVec3::from_ints(400, 60, 300)), queue: false }]);
+        let mut furthest = Fx::ZERO;
+        for _ in 0..1500 {
+            sim.step(&[]);
+            furthest = furthest.min(sim.unit(id).unwrap().pos.x);
+        }
+        let u = sim.unit(id).unwrap();
+        assert!(furthest < Fx::from_int(-8) && furthest > Fx::from_int(-(super::air::BEYOND_EDGES)), "{name} came round at {furthest:?}");
+        assert!(u.pos.x >= Fx::ZERO && u.pos.x <= w && u.pos.z >= Fx::ZERO && u.pos.z <= h && u.landed, "{name} ended at {:?}", u.pos);
+        // Left out there with nothing to do.
+        let u = sim.unit_mut(id).unwrap();
+        (u.pos, u.landed, u.heading) = (FxVec3::from_ints(-300, 140, 300), false, 49152);
+        for _ in 0..1500 { sim.step(&[]); }
+        let u = sim.unit(id).unwrap();
+        assert!(u.pos.x >= Fx::ZERO && u.landed, "{name} did not come back: {:?}", u.pos);
+    }
+}
+
+/// A construction aircraft flies to a job along its nose, coming round in a turn, and glides to a stop
+/// within reach of it: nowhere does its speed or its way change with a jerk.
+#[test]
+fn construction_aircraft_come_round_and_glide_to_their_work() {
+    for heading in [0, 16384, 32768, 49152] {
+        let mut sim = airfield();
+        let id = put(&mut sim, "AIRCON", 0, 200);
+        let frame = sim.spawn_unit(sim.types.id("BUILDING").unwrap(), 0, FxVec3::from_ints(800, 60, 300), 0, false).unwrap();
+        let u = sim.unit_mut(id).unwrap();
+        (u.heading, u.pos.y) = (heading, Fx::from_int(130));
+        sim.step(&[Command::Order { player: 0, units: vec![id], order: Order::Repair(frame), queue: false }]);
+        let (mut last, mut speed) = (sim.unit(id).unwrap().pos, FxVec3::ZERO);
+        let (mut jerk, mut aside, mut stopped) = (Fx::ZERO, Fx::ZERO, None);
+        for tick in 0..900 {
+            sim.step(&[]);
+            let u = sim.unit(id).unwrap();
+            let now = (u.pos - last).xz();
+            jerk = jerk.max((now - speed).length_xz());
+            let nose = heading_vector(u.heading);
+            aside = aside.max((now.x * nose.z - now.z * nose.x).abs());
+            (last, speed) = (u.pos, now);
+            if u.build.is_some() && u.speed.is_zero() {
+                stopped = Some(tick);
+                break;
+            }
+        }
+        assert!(stopped.is_some(), "from {heading} it never stopped at its work");
+        let u = sim.unit(id).unwrap();
+        assert!(sim.in_build_range(u, sim.unit(frame).unwrap().pos, (6, 6)), "from {heading} it stopped out of reach");
+        assert!(jerk < Fx::from_ratio(1, 2), "from {heading} its way changed by {jerk:?} px a tick at once");
+        assert!(aside < Fx::from_ratio(1, 4), "from {heading} it slid {aside:?} px a tick sideways");
+        println!("from {heading}: stopped after {stopped:?} ticks, jerk {jerk:?}, aside {aside:?}");
+    }
+}
+
+/// An aircraft past the map's edge is no safer there: what is fired at it reaches it.
+#[test]
+fn aircraft_past_the_maps_edge_are_hit() {
+    let mut sim = airfield();
+    let hunter = put(&mut sim, "TOWER", 1, 60);
+    let id = put(&mut sim, "TRANSPORT", 0, 100);
+    let whole = sim.unit(id).unwrap().health;
+    for _ in 0..90 {
+        let u = sim.unit_mut(id).unwrap();
+        (u.pos, u.landed) = (FxVec3::from_ints(-100, 140, 300), false);
+        sim.step(&[]);
+        if sim.unit(id).is_none_or(|u| u.dead || u.health < whole) { return; }
+    }
+    panic!("nothing {hunter:?} fired reached it");
+}
+
+/// A fighter keeps its speed from one patrol point, or one queued order, to the next: between them it
+/// has nowhere to go for a tick, and its brakes took over half its speed in it.
+#[test]
+fn a_fighter_flies_on_smoothly_from_point_to_point() {
+    let at = |x: i64, z: i64| FxVec3::from_ints(x, 60, z);
+    for patrol in [true, false] {
+        let mut sim = airfield();
+        let kind = sim.types.id("FIGHTER").unwrap();
+        let t = &mut Arc::get_mut(&mut sim.types).unwrap().types[kind];
+        // (TA's Avenger.)
+        (t.max_speed, t.acceleration, t.brake, t.turn_rate) = (Fx::from_int(10), Fx::from_ratio(35, 100), Fx::from_int(6), 512);
+        let id = put(&mut sim, "FIGHTER", 0, 100);
+        let order = |order, queue| Command::Order { player: 0, units: vec![id], order, queue };
+        let orders = if patrol { vec![order(Order::Patrol(at(900, 300)), false)] } else { vec![order(Order::Move(at(500, 300)), false), order(Order::Move(at(900, 500)), true), order(Order::Move(at(200, 700)), true)] };
+        sim.step(&orders);
+        let (mut last, mut worst, mut points) = (Fx::ZERO, Fx::ZERO, 0);
+        let mut front = sim.unit(id).unwrap().orders.front().cloned();
+        for _ in 0..600 {
+            sim.step(&[]);
+            let u = sim.unit(id).unwrap();
+            if u.orders.front() != front.as_ref() { points += 1; }
+            // (Its orders done, it stops where it is, to land.)
+            if u.orders.is_empty() { break; }
+            worst = worst.max(last - u.speed);
+            last = u.speed;
+            front = u.orders.front().cloned();
+        }
+        assert!(points >= 3, "it came to {points} points");
+        assert!(worst < Fx::from_ratio(1, 2), "patrolling {patrol}: it lost {worst:?} of its speed in a tick");
+    }
+}
+
+/// A construction aircraft sent back the way it came slows down and turns tightly.
+#[test]
+fn construction_aircraft_turn_about_slowly_and_tightly() {
+    let mut sim = airfield();
+    let id = put(&mut sim, "AIRCON", 0, 100);
+    let go = |x: i64| [Command::Order { player: 0, units: vec![id], order: Order::Move(FxVec3::from_ints(x, 60, 300)), queue: false }];
+    sim.step(&go(900));
+    while sim.unit(id).unwrap().pos.x < Fx::from_int(500) { sim.step(&[]); }
+    let from = sim.unit(id).unwrap().pos;
+    sim.step(&go(60));
+    let (mut on, mut aside, mut slowest, mut ticks) = (Fx::ZERO, Fx::ZERO, Fx::from_int(9), 0);
+    while ticks < 600 && wrap_angle(sim.unit(id).unwrap().heading + 16384).abs() > 1024 {
+        sim.step(&[]);
+        ticks += 1;
+        let u = sim.unit(id).unwrap();
+        on = on.max(u.pos.x - from.x);
+        aside = aside.max((u.pos.z - from.z).abs());
+        slowest = slowest.min(u.speed);
+    }
+    println!("about in {ticks} ticks: {on:?} px on, {aside:?} px aside, slowest {slowest:?}");
+    assert!((90..=240).contains(&ticks), "about in {ticks} ticks");
+    assert!(on < Fx::from_int(110) && aside < Fx::from_int(110), "its turn takes {on:?} by {aside:?} px");
+    assert!(slowest < Fx::from_int(2), "it turns at {slowest:?} px a tick");
 }

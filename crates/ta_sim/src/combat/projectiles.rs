@@ -117,9 +117,15 @@ impl Sim {
             (Some(s), Some(g)) => Some(s.min(g)),
             (s, g) => s.or(g),
         };
+        // A shot ends at the map's edge; but aircraft fly past it (`BEYOND_EDGES`), and one fired from
+        // out there, or at an aircraft, goes on as far as they do.
         let (width, height) = self.world.size_px();
+        let outside = a.x < Fx::ZERO || a.x > width || a.z < Fx::ZERO || a.z > height;
+        let at_aircraft = || matches!(p.target, Some(Target::Unit(id)) if self.unit(id).is_some_and(|u| self.types.get(u.type_id).locomotion == Locomotion::Air));
+        let beyond = if outside || at_aircraft() { Fx::from_int(crate::sim::BEYOND_EDGES) } else { Fx::ZERO };
         let mut exit: Option<Fx> = None;
         for (start, finish, size) in [(a.x, b.x, width), (a.z, b.z, height)] {
+            let (start, finish, size) = (start + beyond, finish + beyond, size + beyond * 2);
             let crossing = if start < Fx::ZERO || start > size { Some(Fx::ZERO) }
                 else if finish < Fx::ZERO { Some(-start / (finish - start)) }
                 else if finish > size { Some((size - start) / (finish - start)) }
