@@ -377,18 +377,16 @@ fn best_battles(ui: &mut Ui, career: &Career) {
 
 fn favourite_units(ui: &mut Ui, career: &Career) {
     widgets::card_title(ui, n("FAVOURITE UNITS"));
-    let mut units: Vec<(&String, &u64)> = career.unit_usage.iter().filter(|(_, n)| **n > 0).collect();
-    units.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    let units = career.units_by_name();
     if units.is_empty() {
         quiet(ui, n("Build units to discover your favourite unit."));
         return;
     }
-    let most = *units[0].1 as f32;
+    let most = units[0].1 as f32;
     ui.spacing_mut().item_spacing.y = 5.0;
-    for (id, count) in units.into_iter().take(6) {
-        let name = career.unit_names.get(id).map_or(id.as_str(), String::as_str);
+    for (name, count) in units.into_iter().take(6) {
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{name}: {}", grouped(*count))));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{name}: {}", grouped(count))));
         if !ui.is_rect_visible(rect) {
             continue;
         }
@@ -396,10 +394,10 @@ fn favourite_units(ui: &mut Ui, career: &Career) {
         // A gauge: a well with a brass bar along it as long as the unit's share of the most made.
         painter.add(metal::well(rect, INSET));
         let inner = rect.shrink(2.0);
-        let fill = Rect::from_min_size(inner.min, vec2((inner.width() * (*count as f32 / most)).max(3.0), inner.height()));
+        let fill = Rect::from_min_size(inner.min, vec2((inner.width() * (count as f32 / most)).max(3.0), inner.height()));
         painter.add(metal::vgrad(fill, AMBER_DIM.gamma_multiply(0.62), AMBER_DEEP));
         painter.hline(fill.x_range(), fill.min.y + 0.5, Stroke::new(1.0, AMBER_DIM.gamma_multiply(0.8)));
-        let number = widgets::galley(ui, RichText::new(grouped(*count)).font(strong(12.5)).color(AMBER_BRIGHT));
+        let number = widgets::galley(ui, RichText::new(grouped(count)).font(strong(12.5)).color(AMBER_BRIGHT));
         let text = widgets::fitted_galley(ui, |size| RichText::new(name).font(body(size)).color(TEXT_BRIGHT), 12.5, (inner.width() - number.size().x - 24.0).max(30.0), 0.8);
         painter.galley(pos2(inner.min.x + 8.0, inner.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
         painter.galley(pos2(inner.max.x - 8.0 - number.size().x, inner.center().y - number.size().y / 2.0), number, AMBER_BRIGHT);

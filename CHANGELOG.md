@@ -48,6 +48,9 @@
   longer count as units you built in your profile: not towards FAVOURITE UNITS, nor the achievements
   for kinds of unit, buildings, aircraft and ships built. Nor do those raised from wrecks, which a
   battle's BUILT total never counted either. What was counted before stays.
+- FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
+  ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
+  each.
 - Going through the maps with the arrow keys moves the list one way only. Where the list held an even
   number of rows, it went on past the map and half a row back again at every step up. The same for
   the scenarios, the missions, the lobby's maps, the units and the timeline's archive; the last two
