@@ -20,6 +20,11 @@ impl GainRamp {
         self.step = (target - self.value) / self.remaining as f32;
     }
 
+    /// Whether it rests at `value`, on its way nowhere else.
+    pub(crate) fn is_at(&self, value: f32) -> bool {
+        self.remaining == 0 && self.value == value
+    }
+
     #[inline]
     pub(crate) fn next(&mut self) -> f32 {
         if self.remaining != 0 {
@@ -125,9 +130,209 @@ impl Limiter {
     }
 }
 
+/// The coefficient a one-pole low-pass cutting off above `hertz` has at `rate` frames a second
+/// (0 where `hertz` is 0: no filter).
+pub(crate) fn lowpass(hertz: f32, rate: f32) -> f32 {
+    if hertz <= 0.0 || rate <= 0.0 {
+        return 0.0;
+    }
+    1.0 - (-std::f32::consts::TAU * hertz / rate).exp()
+}
+
+/// The world as heard from inside a unit, close by: its lows and its highs lifted, as a sound's are
+/// the nearer it is.
+pub(crate) struct Hull {
+    /// How far the player is in: 0 (outside, nothing changed) to 1.
+    closed: GainRamp,
+    ramp_frames: u32,
+    /// The coefficients of the lows' band (above `RUMBLE`, below `LOWS`) and of where the highs start.
+    rumble: f32,
+    lows: f32,
+    highs: f32,
+    /// Each channel's filters: the rumble's, the lows' and what is under the highs.
+    state: [[f32; 3]; 2],
+}
+
+impl Hull {
+    /// The lows lifted: from `RUMBLE` hertz (TA's 8-bit sounds sit off centre, which lifted with
+    /// them would thump at each start and end) to `LOWS`, by `LOWS_LIFT` more than they are.
+    const RUMBLE: f32 = 30.0;
+    const LOWS: f32 = 170.0;
+    const LOWS_LIFT: f32 = 2.0;
+    /// The highs lifted, above this many hertz, by `HIGHS_LIFT` more than they are.
+    const HIGHS: f32 = 2000.0;
+    const HIGHS_LIFT: f32 = 1.2;
+    /// Seconds it takes to come close, and to go.
+    const CLOSING: f32 = 0.3;
+
+    pub(crate) fn new(sample_rate: u32) -> Hull {
+        let rate = sample_rate.max(1) as f32;
+        Hull {
+            closed: GainRamp::new(0.0),
+            ramp_frames: Self::ramp_frames(sample_rate),
+            rumble: lowpass(Self::RUMBLE, rate),
+            lows: lowpass(Self::LOWS, rate),
+            highs: lowpass(Self::HIGHS, rate),
+            state: [[0.0; 3]; 2],
+        }
+    }
+
+    pub(crate) fn ramp_frames(sample_rate: u32) -> u32 {
+        (Self::CLOSING * sample_rate as f32) as u32
+    }
+
+    pub(crate) fn close(&mut self, closed: bool) {
+        self.closed.set(if closed { 1.0 } else { 0.0 }, self.ramp_frames);
+    }
+
+    /// Filters interleaved stereo frames in place (as they are, while the player is outside).
+    pub(crate) fn process(&mut self, stereo: &mut [f32]) {
+        if self.closed.is_at(0.0) {
+            // (In again, it starts from silence: nothing of the last ride is left in it.)
+            self.state = [[0.0; 3]; 2];
+            return;
+        }
+        for frame in stereo.as_chunks_mut::<2>().0 {
+            let closed = self.closed.next();
+            for (x, s) in frame.iter_mut().zip(self.state.iter_mut()) {
+                s[0] += self.rumble * (*x - s[0]);
+                s[1] += self.lows * (*x - s[1]);
+                s[2] += self.highs * (*x - s[2]);
+                *x += closed * (Self::LOWS_LIFT * (s[1] - s[0]) + Self::HIGHS_LIFT * (*x - s[2]));
+            }
+        }
+    }
+}
+
+/// How near a sound of the world is heard from inside a unit, on top of what [`Hull`] does to them
+/// all: the air between takes its highs, nearness gives it body, and the player's own gun has the most.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Tone {
+    /// The coefficient of the air's low-pass (1: nothing taken).
+    pub air: f32,
+    /// The lows lifted, by this much more than they are.
+    pub body: f32,
+}
+
+impl Tone {
+    /// As it is.
+    pub(crate) const PLAIN: Tone = Tone { air: 1.0, body: 0.0 };
+    /// Nearer than this (in half view widths) the air takes nothing; at `FAR` nothing is heard.
+    const NEAR: f32 = 0.25;
+    const FAR: f32 = 2.0;
+    /// Where the air cuts a sound off, in hertz, at `NEAR` (above all TA's sounds hold) and at `FAR`.
+    const OPEN: f32 = 9000.0;
+    const DULL: f32 = 600.0;
+    /// The lows lifted right beside the player, and in the player's own gun as its weight goes to 1.
+    const NEAR_BODY: f32 = 0.5;
+    const OWN_BODY: f32 = 2.4;
+
+    /// A sound's `away` half view widths from the player's ears, or the player's own gun's, of
+    /// this `weight` (0 to 1).
+    pub(crate) fn heard(away: f32, weight: Option<f32>, rate: f32) -> Tone {
+        if let Some(w) = weight {
+            let w = if w.is_finite() { w.clamp(0.0, 1.0) } else { 0.0 };
+            let body = Self::NEAR_BODY + (Self::OWN_BODY - Self::NEAR_BODY) * w;
+            return Tone { air: 1.0, body };
+        }
+        let far = ((away - Self::NEAR) / (Self::FAR - Self::NEAR)).clamp(0.0, 1.0);
+        let air = if far > 0.0 { lowpass(Self::OPEN * (Self::DULL / Self::OPEN).powf(far), rate) } else { 1.0 };
+        Tone { air, body: Self::NEAR_BODY * (1.0 - far) }
+    }
+}
+
+/// Gives one sound its [`Tone`], easing from one to the next.
+pub(crate) struct ToneFilter {
+    air: GainRamp,
+    body: GainRamp,
+    rumble: f32,
+    lows: f32,
+    /// Each channel's: the air's two poles, the rumble's and the lows'.
+    state: [[f32; 4]; 2],
+}
+
+impl ToneFilter {
+    /// The lows lifted, in hertz (from `Hull::RUMBLE`): lower than the hull's, for the weight under them.
+    const LOWS: f32 = 110.0;
+
+    pub(crate) fn new(tone: Tone, sample_rate: u32) -> ToneFilter {
+        let rate = sample_rate as f32;
+        ToneFilter {
+            air: GainRamp::new(tone.air),
+            body: GainRamp::new(tone.body),
+            rumble: lowpass(Hull::RUMBLE, rate),
+            lows: lowpass(Self::LOWS, rate),
+            state: [[0.0; 4]; 2],
+        }
+    }
+
+    pub(crate) fn set(&mut self, tone: Tone, frames: u32) {
+        self.air.set(tone.air, frames);
+        self.body.set(tone.body, frames);
+    }
+
+    #[inline]
+    pub(crate) fn process(&mut self, frame: [&mut f32; 2]) {
+        if self.air.is_at(1.0) && self.body.is_at(0.0) {
+            // (Where the sound is, for the filters to go on from without a click.)
+            for (x, s) in frame.into_iter().zip(self.state.iter_mut()) { *s = [*x; 4]; }
+            return;
+        }
+        let (air, body) = (self.air.next(), self.body.next());
+        for (x, s) in frame.into_iter().zip(self.state.iter_mut()) {
+            s[0] += air * (*x - s[0]);
+            s[1] += air * (s[0] - s[1]);
+            s[2] += self.rumble * (s[1] - s[2]);
+            s[3] += self.lows * (s[1] - s[3]);
+            *x = s[1] + body * (s[3] - s[2]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How loud a tone of `freq` hertz is inside, against how loud it is outside.
+    fn through(hull: &mut Hull, freq: f32) -> f32 {
+        let level = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let outside: Vec<f32> = sine(48_000, freq, 48_000).iter().flat_map(|f| [f[0], f[0]]).collect();
+        let mut inside = outside.clone();
+        hull.process(&mut inside);
+        level(&inside[48_000..]) / level(&outside[48_000..])
+    }
+
+    #[test]
+    fn inside_a_hull_the_lows_and_the_highs_are_lifted() {
+        let mut hull = Hull::new(48_000);
+        assert_eq!(through(&mut hull, 4_000.0), 1.0, "open: as it is outside");
+        hull.close(true);
+        let (low, high) = (through(&mut hull, 90.0), through(&mut hull, 4_000.0));
+        assert!(low > 1.8, "the lows felt: {low}");
+        assert!(high > 1.6, "the highs too: {high}");
+        let middle = through(&mut hull, 700.0);
+        assert!(middle > 0.9 && middle < 1.5, "the middle about as it was: {middle}");
+        // Steadily off centre, a sound is not lifted.
+        let mut off = vec![0.5; 96_000];
+        hull.process(&mut off);
+        assert!(off[95_000] < 0.51, "{}", off[95_000]);
+        hull.close(false);
+        through(&mut hull, 90.0);
+        assert_eq!(through(&mut hull, 90.0), 1.0, "open again: as it is outside");
+    }
+
+    #[test]
+    fn a_hull_closes_and_opens_without_a_click() {
+        let mut hull = Hull::new(48_000);
+        let mut tone: Vec<f32> = sine(48_000, 100.0, 48_000).iter().flat_map(|f| [f[0], f[0]]).collect();
+        let steepest = |x: &[f32]| x.chunks(2).map(|f| f[0]).collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        let before = steepest(&tone);
+        for (i, block) in tone.chunks_mut(960).enumerate() {
+            if i % 25 == 0 { hull.close(i % 50 == 0); }
+            hull.process(block);
+        }
+        assert!(steepest(&tone) < before * 4.0, "no step in the wave");
+    }
 
     #[test]
     fn hermite_passes_through_samples_and_lines() {

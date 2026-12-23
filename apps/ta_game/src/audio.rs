@@ -7,6 +7,7 @@ use ta_render::Camera;
 use ta_sim::{Sim, SimEvent, UnitId};
 use ta_vfs::Vfs;
 
+use crate::perspective::Dive;
 use crate::sound_log::SoundLog;
 
 mod units;
@@ -44,6 +45,10 @@ pub struct GameAudio {
     /// The ambient wind loop and its current volume.
     wind: ta_audio::SoundHandle,
     wind_level: f32,
+    /// The rush of the last dive into a unit, or climb out of one.
+    dive: ta_audio::SoundHandle,
+    /// The unit the player's ears are inside.
+    aboard: Option<UnitId>,
     /// TA's +sing: acknowledgements go up and down a tune, a note each; the next note.
     pub sing: bool,
     note: usize,
@@ -278,6 +283,82 @@ fn synth_wind() -> Option<ta_audio::SoundData> {
     ta_audio::SoundData::new(RATE, 2, out).ok()
 }
 
+/// How loud the rush of a dive is.
+const RUSH_VOLUME: f32 = 0.85;
+
+/// The bank's name for the rush of a dive.
+fn rush_name(dive: Dive) -> &'static str {
+    match dive {
+        Dive::In => "__dive_in",
+        Dive::Out => "__dive_out",
+    }
+}
+
+/// Noise in -1..1, the same each time.
+fn noise() -> impl FnMut() -> f32 {
+    let mut rng = 0x9E37_79B9u32;
+    move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        (rng >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+    }
+}
+
+/// Wind flying by as the camera dives into a unit, or climbs back out: stereo noise under a low
+/// cut that opens a little as the camera gathers speed, buffeting, and closes again. Deep and soft
+/// (a band of highs hissed); climbing out it ends a little more open, in the air. Its tail runs a
+/// little past the camera's move.
+fn synth_rush(dive: Dive) -> Option<ta_audio::SoundData> {
+    const RATE: u32 = 32_000;
+    // The cut in hertz at the start, at its fullest and at the end, and when that is (its share of
+    // the whole).
+    let (from, full, to, peak) = match dive {
+        Dive::In => (72.0f32, 270.0f32, 50.0f32, 0.48f32),
+        Dive::Out => (56.0, 300.0, 135.0, 0.4),
+    };
+    let frames = ((dive.seconds() + 0.35) * RATE as f32) as usize;
+    let mut noise = noise();
+    // Per channel: a two-pole low-pass (low, band), and what lies under hearing, taken out.
+    let mut chans = [[0.0f32; 3]; 2];
+    let mut out = Vec::with_capacity(frames * 2);
+    for i in 0..frames {
+        let t = i as f32 / frames as f32;
+        let seconds = i as f32 / RATE as f32;
+        // (0 at either end, 1 at the fullest, level there.)
+        let near = if t < peak { t / peak } else { (1.0 - t) / (1.0 - peak) };
+        let swell = near * near * (3.0 - 2.0 * near);
+        let end = if t < peak { from } else { to };
+        let cut = end * (full / end).powf(swell);
+        let f = 2.0 * (std::f32::consts::PI * cut / RATE as f32).sin();
+        let shared = noise();
+        for (c, st) in chans.iter_mut().enumerate() {
+            let x = shared * 0.5 + noise() * 0.8;
+            st[0] += f * st[1];
+            let high = x - st[0] - 1.1 * st[1];
+            st[1] += f * high;
+            st[2] += 0.006 * (st[0] - st[2]);
+            let buffet = 1.0 + 0.22 * (seconds * std::f32::consts::TAU * 5.3 + c as f32 * 1.4).sin();
+            out.push((st[0] - st[2]) * swell * buffet);
+        }
+    }
+    let peak = out.iter().fold(0.0f32, |m, v| m.max(v.abs())).max(1e-6);
+    for v in &mut out {
+        *v *= 0.9 / peak;
+    }
+    ta_audio::SoundData::new(RATE, 2, out).ok()
+}
+
+/// How loud a shot of the unit the player is in is (a shot elsewhere: 0.8): the closest there is.
+const OWN_SHOT: f32 = 1.0;
+
+/// How heavy a gun doing this much damage a shot is heard, fired from the unit the player is in:
+/// from 0 for a Peewee's (8) to 1 for a Goliath's (196) and all above it.
+fn gun_weight(damage: f64) -> f32 {
+    let (light, heavy) = (10.0f64, 200.0f64);
+    ((damage.max(light) / light).ln() / (heavy / light).ln()).min(1.0) as f32
+}
+
 impl GameAudio {
     /// A shot's blast (its `soundhit`); on the water its `soundwater`, or, where it has none, as
     /// `water_hit` has it.
@@ -391,6 +472,8 @@ impl GameAudio {
             background_duck: 1.0,
             wind: ta_audio::SoundHandle::NONE,
             wind_level: 0.0,
+            dive: ta_audio::SoundHandle::NONE,
+            aboard: None,
             sing: false,
             note: 0,
             unit_replies: true,
@@ -410,6 +493,11 @@ impl GameAudio {
         if let Some(wind) = synth_wind() {
             audio.engine.bank().insert("__wind", wind);
             audio.wind = audio.engine.play("__wind", PlayParams::ui(0.0).looping(true).priority(ta_audio::Priority::Low).bus(ta_audio::Bus::Effects).kind(SoundKind::Ambience));
+        }
+        for dive in [Dive::In, Dive::Out] {
+            if let Some(rush) = synth_rush(dive) {
+                audio.engine.bank().insert(rush_name(dive), rush);
+            }
         }
         // (No music yet: the screen shown first picks it, see `set_mood`.)
         audio
@@ -454,6 +542,20 @@ impl GameAudio {
     /// TA's own short beep.
     pub fn dgun_ready(&mut self) {
         self.engine.play(units::READY_SOUND, PlayParams::ui(units::READY_VOLUME).merge(false));
+    }
+
+    /// The camera diving into a unit, or climbing back out: a rush of air past it (over what is
+    /// left of the last one, faded out).
+    pub fn dive(&mut self, dive: Dive) {
+        self.engine.stop_with_fade(self.dive, 0.12);
+        self.dive = self.engine.play(rush_name(dive), PlayParams::ui(RUSH_VOLUME).merge(false));
+    }
+
+    /// The unit the player's ears are inside, if any ([`crate::perspective::Perspective::inside`]):
+    /// the battle is heard close, its own guns closest.
+    pub fn set_inside_hull(&mut self, unit: Option<UnitId>) {
+        self.aboard = unit;
+        self.engine.set_inside_hull(unit.is_some());
     }
 
     /// The chat line's music codes (TA's `+cdstart`, `+cdstop`...).
@@ -547,7 +649,12 @@ impl GameAudio {
                 let under = pos.y < sim.world.sea_level && !w.sound_start_water.is_empty();
                 let name = if under { &w.sound_start_water } else { &w.sound_start };
                 if !name.is_empty() && (*burst_start || !w.sound_trigger) {
-                    self.engine.play_at(name, pos.to_f32(), 0.8);
+                    // (The player's own unit's, in it: louder, and never lost among others'.)
+                    if self.aboard == Some(*unit) {
+                        self.engine.play(name, PlayParams::at(pos.to_f32(), OWN_SHOT).own(gun_weight(w.default_damage)).priority(ta_audio::Priority::High).merge(false));
+                    } else {
+                        self.engine.play_at(name, pos.to_f32(), 0.8);
+                    }
                 }
                 self.weapon_loop(sim, *unit, *weapon, pos.to_f32());
                 // A strategic missile's launch, announced by the player's side where it has an
@@ -1572,6 +1679,63 @@ number = 1
         let player = PlayerSetup { side: "UEF".into(), color: 0, start: FxVec3::ZERO, metal: Fx::from_int(1000), energy: Fx::from_int(1000), ai: false };
         let sim = Sim::new(Arc::new(types), data, &map, &ta_data::MapInfo::default(), 0, &[player], 7);
         (dir, audio, sim)
+    }
+
+    /// The camera's dive into a unit and its climb out are each heard once, as long as they take,
+    /// a dive cut short by the climb giving way to it.
+    #[test]
+    fn a_dive_into_a_unit_and_out_of_it_is_heard() {
+        let (dir, mut audio, _) = sounding();
+        started(&mut audio);
+        audio.dive(Dive::In);
+        let first = audio.dive;
+        audio.dive(Dive::Out);
+        assert_eq!(started(&mut audio), ["__dive_in", "__dive_out"]);
+        assert!(!audio.engine.is_playing(first), "the dive gives way to the climb");
+        for dive in [Dive::In, Dive::Out] {
+            let rush = synth_rush(dive).expect("a rush");
+            let seconds = rush.frames() as f32 / rush.sample_rate() as f32;
+            assert!(seconds > dive.seconds() && seconds < dive.seconds() + 0.5, "{seconds}");
+            let s = rush.samples();
+            let loud = |x: &[f32]| x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            assert!(loud(s) > 0.85 && loud(&s[..64]) < 0.02 && loud(&s[s.len() - 64..]) < 0.02, "from silence and back to it");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// In a unit, its own shots are louder than any other unit's.
+    #[test]
+    fn the_guns_of_the_unit_the_player_is_in_are_the_closest() {
+        let (dir, mut audio, mut sim) = sounding();
+        let at = ta_sim::FxVec3::from_ints(100, 0, 100);
+        let [own, other] = [0, 0].map(|t| sim.spawn_unit(t, 0, at, 0, true).unwrap());
+        audio.engine.set_listener(at.to_f32(), [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], EAR_WIDTH);
+        let mut heard = |audio: &mut GameAudio, unit| {
+            audio.update_idle(0.2);
+            audio.engine.take_log();
+            audio.on_event(&SimEvent::WeaponFired { unit, weapon: 1, pos: at, target: at, burst_start: true, piece: None, projectile: 0 }, &sim, 0, None);
+            let gains: Vec<f32> = audio.engine.take_log().into_iter().filter_map(|e| match e {
+                ta_audio::PlayEvent::Start(s) if s.path.contains("fire") => Some(s.gain),
+                _ => None,
+            }).collect();
+            gains
+        };
+        assert_eq!(heard(&mut audio, own), [0.8], "from outside");
+        audio.set_inside_hull(Some(own));
+        assert_eq!(heard(&mut audio, own), [OWN_SHOT]);
+        assert_eq!(heard(&mut audio, other), [0.8], "another's shot beside it");
+        audio.set_inside_hull(None);
+        assert_eq!(heard(&mut audio, own), [0.8], "out of it again");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_bigger_the_gun_the_heavier_its_shot() {
+        // A Peewee's, a Stumpy's, a Bulldog's, a Goliath's and the disintegrator's.
+        let weights = [8.0, 50.0, 147.0, 196.0, 30_000.0].map(gun_weight);
+        assert!(weights.is_sorted() && weights[0] == 0.0 && weights[4] == 1.0, "{weights:?}");
+        assert!(weights[1] > 0.4 && weights[1] < 0.7 && weights[2] > 0.8, "{weights:?}");
+        assert_eq!([gun_weight(-5.0), gun_weight(0.0)], [0.0; 2]);
     }
 
     /// The files started since the last look, in order.

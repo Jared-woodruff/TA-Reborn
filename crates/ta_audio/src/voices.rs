@@ -26,7 +26,8 @@ use std::sync::Arc;
 use crate::decode::SoundData;
 use crate::engine::{Bus, PlayParams, Priority, SoundHandle};
 use crate::mixer::{Command, MixBus};
-use crate::playlog::{PlayEvent, PlayStart};
+use crate::playlog::{PlayEvent, PlayStart, SoundKind};
+use crate::dsp::Tone;
 use crate::spatial::{Listener, SpatialSettings, pan_gains, spatialize_within};
 
 /// Destination of mixer commands: the real-time queue, or a `Vec` in tests.
@@ -105,6 +106,9 @@ struct LogicalVoice {
     sent_pitch: f32,
     spatial_gain: f32,
     pan: f32,
+    /// How far away it is, in half view widths.
+    away: f32,
+    sent_tone: Tone,
     /// The log's id of its playing on the mixer voice it holds (when logging).
     play_id: u64,
 }
@@ -141,19 +145,30 @@ impl LogicalVoice {
     }
 
     fn update_spatial(&mut self, listener: &Listener, settings: &SpatialSettings) {
-        (self.spatial_gain, self.pan) = match self.params.position {
+        (self.spatial_gain, self.pan, self.away) = match self.params.position {
             Some(p) => {
                 let s = spatialize_within(listener, settings, p, self.params.radius);
-                (s.gain, s.pan)
+                (s.gain, s.pan, s.away)
             }
-            None => (1.0, 0.0),
+            None => (1.0, 0.0, 0.0),
         };
+    }
+
+    /// How near it is heard, `inside` a unit: only what has a place in the world is near or far.
+    fn tone(&self, inside: bool, rate: u32) -> Tone {
+        if inside && self.params.position.is_some() && self.mix_bus() == MixBus::World {
+            Tone::heard(self.away, self.params.own, rate as f32)
+        } else {
+            Tone::PLAIN
+        }
     }
 
     fn mix_bus(&self) -> MixBus {
         match self.params.bus {
             Bus::Voice => MixBus::Voice,
             Bus::Music => MixBus::Music,
+            // (The world's own: heard close from inside a unit.)
+            Bus::Effects | Bus::Master if matches!(self.params.kind, SoundKind::World | SoundKind::Ambience) => MixBus::World,
             Bus::Effects | Bus::Master => MixBus::Effects,
         }
     }
@@ -171,6 +186,8 @@ enum SlotState {
 }
 
 pub(crate) struct VoiceManager {
+    /// The player listens from inside a unit.
+    pub(crate) inside: bool,
     config: VoiceConfig,
     voices: Vec<Option<LogicalVoice>>,
     generations: Vec<u32>,
@@ -204,6 +221,7 @@ impl VoiceManager {
     pub(crate) fn new(config: VoiceConfig) -> VoiceManager {
         let config = VoiceConfig { max_voices: config.max_voices.clamp(1, 1024), ..config };
         VoiceManager {
+            inside: false,
             config,
             voices: Vec::new(),
             generations: Vec::new(),
@@ -301,6 +319,8 @@ impl VoiceManager {
             sent_pitch: params.pitch,
             spatial_gain: 1.0,
             pan: 0.0,
+            away: 0.0,
+            sent_tone: Tone::PLAIN,
             play_id: 0,
         };
         voice.update_spatial(listener, spatial);
@@ -471,6 +491,7 @@ impl VoiceManager {
             0.0
         };
         let gains = v.gains();
+        let tone = v.tone(self.inside, self.config.output_rate);
         let command = Command::Play {
             slot: slot as u16,
             generation: slot_generation,
@@ -482,6 +503,7 @@ impl VoiceManager {
             start,
             fade_in: if resume { (RESUME_FADE_SECONDS * rate) as u32 } else { 0 },
             muffle: crate::mixer::lowpass(v.params.muffle, rate as f32),
+            tone,
         };
         if sink.send(command).is_err() {
             log::warn!("audio command queue full; dropping sound");
@@ -490,6 +512,7 @@ impl VoiceManager {
         v.slot = Some(slot as u16);
         v.slot_generation = slot_generation;
         v.sent_gains = gains;
+        v.sent_tone = tone;
         v.sent_pitch = v.params.pitch;
         if let Some(log) = self.log.as_mut() {
             self.last_play_id += 1;
@@ -572,6 +595,19 @@ impl VoiceManager {
         }
     }
 
+    fn push_tone(&mut self, index: usize, sink: &mut dyn CommandSink) {
+        let (inside, rate) = (self.inside, self.config.output_rate);
+        let Some(v) = self.voices[index].as_mut() else { return };
+        let Some(slot) = v.slot else { return };
+        let tone = v.tone(inside, rate);
+        let sent = v.sent_tone;
+        // (A sound the player goes past changes by a hair each frame: only what can be heard is sent.)
+        let same = (tone.air - sent.air).abs() < 0.01 && (tone.body - sent.body).abs() < 0.02;
+        if (!same || (tone == Tone::PLAIN && sent != tone)) && sink.send(Command::SetTone { slot, generation: v.slot_generation, tone }).is_ok() {
+            v.sent_tone = tone;
+        }
+    }
+
     fn push_pitch(&mut self, index: usize, sink: &mut dyn CommandSink) {
         let Some(v) = self.voices[index].as_mut() else { return };
         let Some(slot) = v.slot else { return };
@@ -631,6 +667,7 @@ impl VoiceManager {
                 } else {
                     self.push_gains(index, sink);
                     self.push_pitch(index, sink);
+                    self.push_tone(index, sink);
                 }
             } else if audible {
                 candidates.push((index as u32, score));

@@ -129,6 +129,9 @@ pub struct PlayParams {
     /// Heard through what muffles it (a shot's blast under the water): its highs cut off above
     /// this many hertz. 0: as recorded.
     pub muffle: f32,
+    /// The player's own gun, fired from the unit the player is in: how heavy it is, 0 to 1. Heard
+    /// from inside ([`AudioEngine::set_inside_hull`]), it has more body than any other sound.
+    pub own: Option<f32>,
 }
 
 impl Default for PlayParams {
@@ -146,6 +149,7 @@ impl Default for PlayParams {
             group: 0,
             cap: 0,
             muffle: 0.0,
+            own: None,
         }
     }
 }
@@ -203,6 +207,11 @@ impl PlayParams {
 
     pub fn radius(self, radius: f32) -> PlayParams {
         PlayParams { radius, ..self }
+    }
+
+    /// The player's own gun, this heavy ([`PlayParams::own`]).
+    pub fn own(self, weight: f32) -> PlayParams {
+        PlayParams { own: Some(weight), ..self }
     }
 
     /// Muffled: heard as through water, its highs cut off above `hertz` ([`PlayParams::muffle`]).
@@ -323,6 +332,8 @@ struct Active {
     decoders: Vec<DecoderThread>,
     /// The music streams on the decks, by id: how far each has played.
     streams: Vec<(u64, Arc<StreamShared>)>,
+    /// Whether the mixer was told the player is inside a hull.
+    hull: bool,
     volumes: [f32; 4],
     pending_volumes: [bool; 4],
     /// At most one undelivered stop per deck, tagged with the stream generation.
@@ -352,7 +363,7 @@ impl Active {
             Output::Offline(m) => m.sample_rate(),
         };
         Ok(Active { commands, events, stats, sample_rate, output, decoders: Vec::new(), streams: Vec::new(),
-            volumes, pending_volumes: [false; 4], pending_fades: [None; DECKS] })
+            hull: false, volumes, pending_volumes: [false; 4], pending_fades: [None; DECKS] })
     }
 
     fn send_volume(&mut self, bus: Bus, volume: f32) {
@@ -377,6 +388,13 @@ impl Active {
             };
             if self.commands.push(command).is_err() { break; }
             self.pending_volumes[index] = false;
+        }
+    }
+
+    fn send_hull(&mut self, closed: bool) {
+        // (Not taken by a full queue, or by a device opened since: told again at the next update.)
+        if self.hull != closed && self.commands.push(Command::SetHull(closed)).is_ok() {
+            self.hull = closed;
         }
     }
 
@@ -410,6 +428,8 @@ pub struct AudioEngine {
     settings: AudioSettings,
     bank: Arc<SoundBank>,
     listener: Listener,
+    /// The player is inside a unit's hull ([`AudioEngine::set_inside_hull`]).
+    inside_hull: bool,
     /// Logical voices. They outlive device changes: loops resume on a re-opened device and
     /// handles held by the game stay valid.
     voices: VoiceManager,
@@ -491,6 +511,7 @@ impl AudioEngine {
         AudioEngine {
             settings,
             listener: Listener::default(),
+            inside_hull: false,
             voices,
             music: MusicPlayer::new(music, &available),
             bank,
@@ -750,6 +771,15 @@ impl AudioEngine {
         self.settings.spatial.world_gain = if gain.is_finite() { gain.clamp(0.0, 1.0) } else { 1.0 };
     }
 
+    /// Whether the player listens from inside a unit's hull, from the next update: the world's
+    /// sounds ([`SoundKind::World`] and [`SoundKind::Ambience`]) are heard close, their lows and
+    /// their highs lifted, easing in and out: a placed one the more the nearer it is, a far one
+    /// losing its highs. Everything else is heard as ever.
+    pub fn set_inside_hull(&mut self, inside: bool) {
+        self.inside_hull = inside;
+        self.voices.inside = inside;
+    }
+
     /// Applies the volumes of a (changed) user configuration. A new `max_voices` takes effect
     /// the next time the engine is created.
     pub fn apply_config(&mut self, audio: &ta_config::Audio) {
@@ -828,6 +858,7 @@ impl AudioEngine {
         let Some(active) = self.backend.as_mut() else { return };
         active.flush_fades();
         active.flush_volumes();
+        active.send_hull(self.inside_hull);
         while let Ok(event) = active.events.pop() {
             match event {
                 Event::VoiceEnded { slot, generation, sound } => {
@@ -1031,6 +1062,74 @@ mod tests {
     fn engine_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<AudioEngine>();
+    }
+
+    /// How loud a loop of `sound` is, played so and heard from inside a unit.
+    fn aboard(sound: &str, params: PlayParams) -> f32 {
+        let mut e = engine();
+        e.set_inside_hull(true);
+        render(&mut e, 0.5);
+        e.play(sound, PlayParams { volume: 0.1, ..params.looping(true) });
+        render(&mut e, 0.5);
+        rms(&render(&mut e, 0.5))
+    }
+
+    #[test]
+    fn inside_a_unit_distance_takes_the_highs_first_and_nearness_gives_body() {
+        // (Behind and in front: neither side is favoured.)
+        let at = |away: f32| PlayParams::at([1000.0, 0.0, 1000.0 - away], 1.0);
+        let lost = |sound: &str| aboard(sound, at(900.0)) / aboard(sound, at(0.0));
+        assert!(lost("click") < lost("boom") * 0.6, "the far one is dull: {} of its highs, {} of its lows", lost("click"), lost("boom"));
+        let unplaced = PlayParams { position: None, ..at(0.0) };
+        assert!(aboard("boom", at(0.0)) > aboard("boom", unplaced) * 1.1, "near, it has body");
+    }
+
+    #[test]
+    fn the_players_own_gun_has_the_most_body_the_heavier_the_more() {
+        let at = PlayParams::at([1000.0, 0.0, 1000.0], 1.0);
+        let [other, light, heavy] = [at, at.own(0.0), at.own(1.0)].map(|p| aboard("boom", p));
+        assert!(light >= other * 0.99 && heavy > light * 1.3, "{other} {light} {heavy}");
+        assert!(aboard("click", at.own(1.0)) > aboard("click", at) * 0.95, "its crack stays");
+        assert!(aboard("boom", at.own(f32::NAN)).is_finite());
+    }
+
+    #[test]
+    fn from_outside_nothing_is_near_or_far() {
+        let heard = |ride: bool, params: PlayParams| {
+            let mut e = engine();
+            e.play("boom", params);
+            if ride {
+                e.set_inside_hull(true);
+                render(&mut e, 0.1);
+                e.set_inside_hull(false);
+            }
+            // (The boom over, and the ride's end eased out.)
+            render(&mut e, 1.5);
+            e.play("click", params.looping(true));
+            render(&mut e, 0.5)
+        };
+        let at = PlayParams::at([1000.0, 0.0, 700.0], 1.0);
+        assert_eq!(heard(false, at.own(1.0)), heard(false, at));
+        assert_eq!(rms(&heard(true, at)), rms(&heard(false, at)), "nor after a ride");
+    }
+
+    #[test]
+    fn inside_a_hull_only_the_world_sounds_different() {
+        let heard = |inside: bool, params: PlayParams| {
+            let mut e = engine();
+            e.set_inside_hull(inside);
+            render(&mut e, 0.5);
+            e.play("click", params.looping(true));
+            rms(&render(&mut e, 0.5))
+        };
+        let world = PlayParams::at([1000.0, 0.0, 1000.0], 1.0);
+        let wind = PlayParams::ui(1.0).kind(SoundKind::Ambience);
+        for outside in [world, wind] {
+            assert!((heard(true, outside) / heard(false, outside) - 1.0).abs() > 0.01, "heard close: {:?}", outside.kind);
+        }
+        for clear in [PlayParams::ui(1.0), PlayParams::voice(1.0)] {
+            assert_eq!(heard(true, clear), heard(false, clear), "{:?} is heard as ever", clear.kind);
+        }
     }
 
     #[test]
