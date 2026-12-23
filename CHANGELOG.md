@@ -65,6 +65,8 @@
 - FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
   ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
   each.
+- Constructors on REPAIR duty no longer help factories build their units, and leave one they were
+  helping. They mend what is damaged and finish buildings left unfinished.
 
 ## 1.1.6 — 2026-12-23
 

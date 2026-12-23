@@ -36,8 +36,8 @@ pub enum Duty {
     /// (kept plain, so that it can be counted on: no storage, geothermal plants, reclaiming or help
     /// at the factories). Never factories, defences or strategic buildings.
     Economy,
-    /// Mends the most damaged buildings and units near the base; otherwise finishes what is
-    /// unfinished and helps the factories.
+    /// Mends the most damaged buildings and units near the base; otherwise finishes the buildings
+    /// left unfinished. Never helps the factories.
     Repair,
     /// Reclaims wrecks, then rocks and trees near the base, for their metal and energy.
     Reclaim,
@@ -828,9 +828,13 @@ impl SkirmishAi {
         if let Some(t) = self.maker_task(sim, s, b, &opts, plan, metal_starved && power_spare) {
             return Some(t);
         }
-        // Nothing of its own to do. A constructor that came to the duty helping at a factory, or
-        // guarding something (the player's order, another duty's help), leaves it: the economy
-        // duty never helps at the factories. Home, or where it stands when that is home.
+        self.stand_down(sim, s, b)
+    }
+
+    /// Nothing to do on a duty that never helps at the factories (the economy, repair): a
+    /// constructor that came to it helping at one, or guarding something (the player's order,
+    /// another duty's help), leaves it. Home, or where it stands when that is home.
+    fn stand_down(&self, sim: &Battle, s: &Survey, b: &Unit) -> Option<Task> {
         if b.orders.iter().any(|o| matches!(o, Order::Guard(_))) {
             let away = !b.pos.within_xz(self.base, fx(400)) && !self.homeless.iter().any(|&(id, until)| id == b.id && s.now < until) && self.unit_reaches(sim, b, self.base);
             return Some(Task::Move(if away { self.base } else { b.pos }));
@@ -838,12 +842,16 @@ impl SkirmishAi {
         self.go_home(sim, s, b)
     }
 
-    /// Mends the most damaged of ours near the base; else a hand with what is unfinished.
+    /// Mends the most damaged of ours near the base; else finishes our unfinished buildings near it
+    /// (not the units in the factories: the factories' own); else home.
     fn repair_duty(&mut self, sim: &Battle, s: &Survey, b: &Unit, plan: &mut Plan) -> Option<Task> {
         if let Some(t) = self.mend_task(sim, s, b, plan) {
             return Some(t);
         }
-        self.lend_a_hand(sim, s, b, plan, false)
+        if let Some(t) = self.finish_task(sim, s, b, self.duty_reach(b)) {
+            return Some(t);
+        }
+        self.stand_down(sim, s, b)
     }
 
     /// Reclaims wrecks, then rocks and trees; else home.
