@@ -35,9 +35,9 @@ fn of(sim: &Sim, u: &Unit) -> Option<Reading> {
         } else if !sim.shield_switched_on(u) {
             (t("Shield off").to_string(), pal().steel)
         } else if !u.upkeep_paid {
-            (t("Shield down: short of energy").to_string(), pal().accent_bright)
+            (t("Shield down: short of energy").to_string(), crate::theme::caution())
         } else {
-            (tf("Shield coming up in {secs} s", &[("secs", &format!("{secs:.0}"))]), pal().info)
+            (tf("Shield coming up in {secs} s", &[("secs", &format!("{secs:.0}"))]), pal().live)
         }
     });
     Some(Reading { health: s.health.to_f32(), most, status })

@@ -179,7 +179,7 @@
 //!                            #   out from `blast`, default its middle, and cools to embers),
 //!                            #   light (projected, scanned in) or nano (built from the ground up)
 //! blast = [1500, 1200]       # burn: where the blast falls, or `blast_rel`
-//! color = [0.95, 0.9, 0.75]  # sRGB (default cream; the kicker's amber)
+//! color = [0.95, 0.9, 0.75]  # sRGB (default cream; the kicker's lichen)
 //! weight = "display"         # display (default: condensed bold), strong or regular
 //! floor = 0.0                # how much of its paint shows in the dark (0..1)
 //!
@@ -868,7 +868,7 @@ impl TextEntry {
         });
         let mut lines = Vec::new();
         if let Some(kicker) = &self.kicker {
-            lines.push(LineSpec::new(kicker.to_uppercase(), 0.42, Weight::Strong, [0.95, 0.76, 0.3]).tracking(0.16).gap(0.0));
+            lines.push(LineSpec::new(kicker.to_uppercase(), 0.42, Weight::Strong, crate::credits_show::LICHEN).tracking(0.16).gap(0.0));
         }
         for (i, line) in self.text.split('\n').enumerate() {
             lines.push(LineSpec::new(line, 1.0, weight, color).gap(if i == 0 && self.kicker.is_some() { 0.15 } else { 0.0 }));

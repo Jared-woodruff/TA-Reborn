@@ -189,10 +189,17 @@ mod tests {
             let d = (a.r() as i32 - b.r() as i32).abs().max((a.g() as i32 - b.g() as i32).abs()).max((a.b() as i32 - b.b() as i32).abs());
             assert!(d <= 12, "{name}: {a:?} against {b:?}");
         };
-        for (name, a, b) in [("accent_bright", made.accent_bright, p.accent_bright), ("accent_dim", made.accent_dim, p.accent_dim), ("accent_deep", made.accent_deep, p.accent_deep),
-            ("on_accent", made.on_accent, p.on_accent), ("selection", made.selection, p.selection), ("text_bright", made.text_bright, p.text_bright), ("steel_dim", made.steel_dim, p.steel_dim),
+        for (name, a, b) in [("accent_bright", made.accent_bright, p.accent_bright), ("accent_dim", made.accent_dim, p.accent_dim),
+            ("text_bright", made.text_bright, p.text_bright), ("steel_dim", made.steel_dim, p.steel_dim),
             ("bg", made.bg, p.bg), ("bg_deep", made.bg_deep, p.bg_deep), ("panel_hi", made.panel_hi, p.panel_hi), ("faint_bg", made.faint_bg, p.faint_bg), ("widget", made.widget, p.widget),
             ("widget_hover", made.widget_hover, p.widget_hover), ("line", made.line, p.line), ("line_hi", made.line_hi, p.line_hi), ("good_deep", made.good_deep, p.good_deep), ("bad_deep", made.bad_deep, p.bad_deep)] {
+            near(a, b, name);
+        }
+        // (A theme's accent is also what is on and chosen: Reborn's green given as one makes its lit
+        // glass, the letters on it and what is selected.)
+        let lit = of(&[module("t", &format!("[theme]\naccent = \"{}\"", hex(p.live)))]).unwrap().palette("arm");
+        for (name, a, b) in [("live", lit.live, p.live), ("live_dim", lit.live_dim, p.live_dim), ("live_deep", lit.live_deep, p.live_deep), ("on_live", lit.on_live, p.on_live),
+            ("selection", lit.selection, p.selection)] {
             near(a, b, name);
         }
     }
@@ -203,7 +210,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ta_mod_theme_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("media")).unwrap();
-        let font = ta_ui::theme::ui_face(ta_ui::theme::Weight::Display).bytes;
+        let font = ta_ui::theme::ui_face(ta_ui::theme::Weight::Display);
         std::fs::write(dir.join("media/Font.ttf"), font).unwrap();
         for picture in ["panel.png", "core_bar.png"] {
             image::RgbaImage::from_pixel(8, 8, image::Rgba([30, 40, 50, 255])).save(dir.join("media").join(picture)).unwrap();

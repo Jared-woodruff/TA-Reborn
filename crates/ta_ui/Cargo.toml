@@ -16,8 +16,12 @@ ta_config.workspace = true
 ta_data.workspace = true
 # Language files (i18n).
 toml.workspace = true
-# The player's picture: read, cropped and kept (`portrait`), chosen in a file dialog.
+# The player's picture: read, cropped and kept (`portrait`), chosen in a file dialog; the steelwork's parts
+# (`steel`), made for each display on every core.
 image.workspace = true
+rayon.workspace = true
+# The medals', the rank plates' and the emblem's metal (`mint`).
+glam.workspace = true
 rfd = "0.17.2"
 
 [target.'cfg(not(windows))'.dependencies]

@@ -1,16 +1,18 @@
-//! A library page's head: everything that stands over its pictures, one part for Maps, Mods and
+//! A library page's head: everything that stands over its screens, one part for Maps, Mods and
 //! Skins, in one row where the page has the width and in two where it has not, so that the pictures
-//! begin at the top of the page. From its left: the page's name and how many it lists, or its tabs;
-//! the search; the filters, behind one button that says how many are set (they unfold under the
-//! head: [`drawer`]); the order and the view, as small as they can be; and at the page's edge the one
-//! thing done to the collection most, with everything else of that kind in the menu after it.
+//! begin at the top of the page. From its left: the page's name and how many it lists, or its tabs; what
+//! it is looked through by most, a press each; all else that says what it shows and how, behind one button that
+//! tells how much of it is set (it unfolds under the head: [`drawer`]); the search; the one thing done to the
+//! collection most; and at the page's edge everything else done to it, in a menu. Beside a chosen one's screen the
+//! last three stand over that, as wide as it is, and the rest ends where the library's screen does.
 //!
 //! What gives way in a narrower page, or in a longer language, is worked out in one place ([`plan`]):
-//! the order's name first, then the button's long words, the filters' word, the die; then the head
-//! takes a second row.
+//! the filters' word first, then the die, the name before the tabs, the choices side by side; then the search comes in
+//! among the rest; then the head takes a second row.
 
 use std::sync::Arc;
 
+use egui::emath::GuiRounding as _;
 use egui::{
     Align, Color32, Context, CursorIcon, FocusDirection, Galley, Id, Key, Layout, Modifiers, Painter, Pos2, Rect, Response, RichText, Sense, Shape,
     Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
@@ -19,15 +21,20 @@ use ta_ui::i18n::{t, tf};
 use ta_ui::metal::{self, Slab};
 use ta_ui::motion;
 use ta_ui::sound::{self, UiSound};
+use ta_ui::steel::{Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 
-use super::menu::{self, Icon, Menu};
+use super::menu::{self, Menu};
+use super::screen::{self, by, level_with, lettered};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
-/// How tall a row of the head stands, and the controls on it.
+/// How tall a row of the head stands.
 const ROW: f32 = 36.0;
-const CONTROL: f32 = 28.0;
+/// And the controls on it, under a steel of this `weight`.
+pub fn control(weight: f32) -> f32 { by(weight, 28.0, 36.0).round() }
+/// How large their words are, as a button's of that height.
+fn letters(tall: f32) -> f32 { if tall >= 36.0 { 15.5 } else { 14.0 } }
 /// Between two rows, between two controls, between the name and the controls.
 const ROWS: f32 = 6.0;
 const GAP: f32 = 8.0;
@@ -90,8 +97,10 @@ pub struct Trouble<'a> {
 pub enum Lead<'a> {
     /// The page's name, what it is for under the pointer, and how many it lists.
     Title { title: &'static str, about: &'static str, count: Option<Count> },
-    /// The page's views as tabs, `at` the one shown, and what went wrong.
-    Tabs { tabs: &'a [Tab], at: &'a mut usize, trouble: Option<Trouble<'a>> },
+    /// The page's views as tabs, `at` the one shown, and what went wrong; before them the page's name (translated),
+    /// where there is the room. `apart`: the name is a commander's, of any length; it is smaller where it has to be, and
+    /// the tabs stand at the end of the room there is.
+    Tabs { title: &'a str, tabs: &'a [Tab], at: &'a mut usize, trouble: Option<Trouble<'a>>, apart: bool },
     /// The page's own in its name's place (its tabs, the way back to its list), `width` wide where there
     /// is the room; `draw` has what there is.
     Own { width: f32, draw: &'a mut dyn FnMut(&mut Ui) },
@@ -105,6 +114,9 @@ pub struct Search<'a> {
     pub about: &'a str,
     /// Whether Ctrl+F and Escape are the page's now.
     pub shortcuts: bool,
+    /// It goes with what is over the library, ending where that does, not over the chosen one's screen: that has the
+    /// button, all across.
+    pub among: bool,
 }
 
 /// A choice that stands in the head itself, where it is all a page filters by.
@@ -118,12 +130,6 @@ pub struct Filters<'a> {
     pub open: &'a mut bool,
     /// Those set, by name (translated), for its number and its hint.
     pub set: &'a [String],
-}
-
-pub struct Order<'a> {
-    /// The chosen one's place among `names` (translated).
-    pub at: &'a mut usize,
-    pub names: &'a [String],
 }
 
 /// A die among the tools: what it is called (to translate), and what a throw does (translated).
@@ -143,16 +149,21 @@ pub struct Main<'a> {
     pub why_not: Option<&'a str>,
     /// Something waits for it: a lamp on its corner.
     pub lit: bool,
+    /// What it leads to is on show: its glass is lit.
+    pub on: bool,
+    /// It adds to the collection: where the row has no room for a word, a plus says so.
+    pub adds: bool,
 }
 
 pub struct Head<'a, A> {
     pub id: Id,
+    /// Whether the chosen one's screen stands beside the library's ([`super::side_by_side`]).
+    pub beside: bool,
     pub lead: Lead<'a>,
     pub search: Option<Search<'a>>,
     pub choice: Option<Choice<'a>>,
     pub filters: Option<Filters<'a>>,
-    pub order: Option<Order<'a>>,
-    /// Whether the library shows as a list (else as cards).
+    /// Whether the library shows as a list (else as cards), on a page without a drawer ([`view`]).
     pub list: Option<&'a mut bool>,
     /// A die, to be thrown for one of those on show: what it says (translated).
     pub dice: Option<Die<'a>>,
@@ -177,22 +188,17 @@ pub struct Asked<A> {
     pub chosen: Option<A>,
 }
 
-/// Whether a page's filters stand unfolded: as the player left them (`open`), once they have; by
-/// themselves where the page has the height and the width to spare for them.
-pub fn filters_open(ui: &Ui, open: Option<bool>) -> bool {
-    open.unwrap_or(ui.max_rect().height() >= 700.0 && ui.available_width() >= 1000.0)
-}
-
 // ---- Its layout -----------------------------------------------------------------------------------
 
 /// What a head's controls take: each in full, then in less where it can stand in less. 0: not there.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Sizes {
-    lead: [f32; 2],
+    lead: [f32; 3],
     search: bool,
+    /// The search stands among what is over the library ([`Search::among`]).
+    among: bool,
     choice: [f32; 2],
     filters: [f32; 2],
-    order: [f32; 2],
     view: f32,
     dice: f32,
     main: [f32; 3],
@@ -203,13 +209,15 @@ struct Sizes {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Form {
     two: bool,
+    /// Over two screens: the search over the chosen one's, or `among` the rest over the library's.
+    beside: bool,
+    among: bool,
     lead: f32,
-    /// The lead whole, or in less.
-    whole: bool,
+    /// How much of the lead: whole; its tabs without the page's name; what went wrong as its number alone.
+    less: usize,
     search: f32,
     choice: usize,
     filters: usize,
-    order: usize,
     dice: bool,
     main: usize,
 }
@@ -219,7 +227,6 @@ struct Form {
 struct Given {
     lead: usize,
     search: f32,
-    order: usize,
     main: usize,
     filters: usize,
     choice: usize,
@@ -232,42 +239,80 @@ fn row(widths: &[f32]) -> f32 {
     there.clone().sum::<f32>() + there.count().saturating_sub(1) as f32 * GAP
 }
 
-/// How a head of these `sizes` stands in `room`: whole where it has the width; else giving way a step
-/// at a time, the least missed first; else in two rows, each giving way for itself.
-fn plan(sizes: &Sizes, room: f32) -> Form {
+/// The least the search is left beside the button over a chosen one's screen, and the most it takes among the rest over
+/// the library's.
+const SEARCH_LEAST: f32 = 170.0;
+const SEARCH_OVER: f32 = 480.0;
+
+/// How a head of these `sizes` stands in `room`, or over two screens `beside` each other (how wide each is): whole
+/// where it has the width; else giving way a step at a time, the least missed first; else in two rows, each giving way
+/// for itself.
+fn plan(sizes: &Sizes, room: f32, beside: Option<(f32, f32)>) -> Form {
+    const BESIDE: [Given; 9] = [
+        Given { lead: 0, search: 0.0, main: 0, filters: 0, choice: 0, dice: true },
+        Given { lead: 0, search: 0.0, main: 0, filters: 1, choice: 0, dice: true },
+        Given { lead: 0, search: 0.0, main: 0, filters: 1, choice: 0, dice: false },
+        Given { lead: 1, search: 0.0, main: 0, filters: 0, choice: 0, dice: true },
+        Given { lead: 1, search: 0.0, main: 0, filters: 1, choice: 0, dice: true },
+        Given { lead: 1, search: 0.0, main: 0, filters: 0, choice: 1, dice: true },
+        Given { lead: 1, search: 0.0, main: 0, filters: 1, choice: 1, dice: true },
+        Given { lead: 1, search: 0.0, main: 0, filters: 1, choice: 1, dice: false },
+        Given { lead: 2, search: 0.0, main: 0, filters: 1, choice: 1, dice: false },
+    ];
     const ONE: [Given; 9] = [
-        Given { lead: 0, search: 200.0, order: 0, main: 0, filters: 0, choice: 0, dice: true },
-        Given { lead: 0, search: 200.0, order: 1, main: 0, filters: 0, choice: 0, dice: true },
-        Given { lead: 0, search: 170.0, order: 1, main: 0, filters: 0, choice: 0, dice: true },
-        Given { lead: 0, search: 170.0, order: 1, main: 1, filters: 0, choice: 0, dice: true },
-        Given { lead: 1, search: 160.0, order: 1, main: 1, filters: 0, choice: 0, dice: true },
-        Given { lead: 1, search: 160.0, order: 1, main: 1, filters: 0, choice: 1, dice: true },
-        Given { lead: 1, search: 150.0, order: 1, main: 1, filters: 1, choice: 1, dice: true },
-        Given { lead: 1, search: 140.0, order: 1, main: 1, filters: 1, choice: 1, dice: false },
-        Given { lead: 1, search: 140.0, order: 1, main: 2, filters: 1, choice: 1, dice: false },
+        Given { lead: 0, search: 200.0, main: 0, filters: 0, choice: 0, dice: true },
+        Given { lead: 1, search: 200.0, main: 0, filters: 0, choice: 0, dice: true },
+        Given { lead: 1, search: 170.0, main: 0, filters: 0, choice: 0, dice: true },
+        Given { lead: 1, search: 170.0, main: 1, filters: 0, choice: 0, dice: true },
+        Given { lead: 1, search: 160.0, main: 1, filters: 0, choice: 1, dice: true },
+        Given { lead: 2, search: 160.0, main: 1, filters: 0, choice: 1, dice: true },
+        Given { lead: 2, search: 150.0, main: 1, filters: 1, choice: 1, dice: true },
+        Given { lead: 2, search: 140.0, main: 1, filters: 1, choice: 1, dice: false },
+        Given { lead: 2, search: 140.0, main: 2, filters: 1, choice: 1, dice: false },
     ];
     const TOOLS: [Given; 6] = [
-        Given { lead: 0, search: 170.0, order: 0, main: 0, filters: 0, choice: 0, dice: true },
-        Given { lead: 0, search: 150.0, order: 1, main: 0, filters: 0, choice: 0, dice: true },
-        Given { lead: 0, search: 140.0, order: 1, main: 0, filters: 1, choice: 0, dice: true },
-        Given { lead: 0, search: 130.0, order: 1, main: 0, filters: 1, choice: 0, dice: false },
-        Given { lead: 0, search: 130.0, order: 1, main: 0, filters: 1, choice: 1, dice: false },
-        Given { lead: 0, search: 60.0, order: 1, main: 0, filters: 1, choice: 1, dice: false },
+        Given { lead: 0, search: 170.0, main: 0, filters: 0, choice: 0, dice: true },
+        Given { lead: 0, search: 150.0, main: 0, filters: 1, choice: 0, dice: true },
+        Given { lead: 0, search: 150.0, main: 0, filters: 0, choice: 1, dice: true },
+        Given { lead: 0, search: 140.0, main: 0, filters: 1, choice: 1, dice: true },
+        Given { lead: 0, search: 130.0, main: 0, filters: 1, choice: 1, dice: false },
+        Given { lead: 0, search: 60.0, main: 0, filters: 1, choice: 1, dice: false },
     ];
     let form = |given: &Given, two: bool, (less, lead): (usize, f32), search: f32, main: usize| Form {
-        two, lead, whole: less == 0, search, choice: given.choice, filters: given.filters, order: given.order, dice: given.dice, main,
+        two, beside: false, among: false, lead, less, search, choice: given.choice, filters: given.filters, dice: given.dice, main,
     };
-    let tools = |given: &Given, search: f32| row(&[search, sizes.choice[given.choice], sizes.filters[given.filters], sizes.order[given.order], sizes.view,
-        if given.dice { sizes.dice } else { 0.0 }]);
+    let tools = |given: &Given, search: f32| row(&[search, sizes.choice[given.choice], sizes.filters[given.filters], sizes.view, if given.dice { sizes.dice } else { 0.0 }]);
     let ends = |main: usize| row(&[sizes.main[main], sizes.more]);
     // The name and the button on a row of their own: how much of each there is the room for.
     let alone = || {
-        let (less, main) = [(0, 0), (0, 1), (1, 1), (1, 2)].into_iter().find(|&(less, main)| sizes.lead[less] + GROUP + ends(main) <= room).unwrap_or((1, 2));
+        let (less, main) = [(0, 0), (1, 0), (1, 1), (2, 1), (2, 2)].into_iter().find(|&(less, main)| sizes.lead[less] + GROUP + ends(main) <= room).unwrap_or((2, 2));
         ((less, sizes.lead[less].min((room - GROUP - ends(main)).max(0.0))), main)
     };
     if !sizes.search {
+        // (The views over the one screen, ending where it does; the button over the other, as wide as that is.)
+        if let Some((left, _)) = beside && let Some(less) = (0..3).find(|&less| sizes.lead[less] <= left) {
+            return Form { beside: true, ..form(&ONE[0], false, (less, left), 0.0, 0) };
+        }
         let (lead, main) = alone();
         return form(&ONE[0], false, lead, 0.0, main);
+    }
+    if let Some((left, right)) = beside && sizes.among {
+        // (The button and the menu have the other screen to themselves.)
+        let main = (0..3).find(|&main| ends(main) <= right).unwrap_or(2);
+        let used = |given: &Given| sizes.lead[given.lead] + GROUP + tools(given, SEARCH_LEAST);
+        if let Some(given) = BESIDE.iter().find(|given| used(given) <= left) {
+            let search = (SEARCH_LEAST + left - used(given)).min(SEARCH_OVER);
+            return Form { beside: true, among: true, ..form(given, false, (given.lead, sizes.lead[given.lead]), search, main) };
+        }
+    } else if let Some((left, right)) = beside {
+        // (The button in as many words as leave the search beside it its room.)
+        let main = (0..3).find(|&main| row(&[SEARCH_LEAST, sizes.main[main], sizes.more]) <= right).unwrap_or(2);
+        let search = right - if ends(main) > 0.0 { ends(main) + GAP } else { 0.0 };
+        let given = BESIDE.iter().find(|given| {
+            let tools = tools(given, 0.0);
+            sizes.lead[given.lead] + if tools > 0.0 { GROUP + tools } else { 0.0 } <= left
+        });
+        if let Some(given) = given { return Form { beside: true, ..form(given, false, (given.lead, sizes.lead[given.lead]), search.max(1.0), main) }; }
     }
     for given in &ONE {
         let lead = sizes.lead[given.lead];
@@ -286,43 +331,45 @@ fn plan(sizes: &Sizes, room: f32) -> Form {
 // ---- Drawing it ----------------------------------------------------------------------------------
 
 fn words(ui: &Ui, text: &str, size: f32) -> Arc<Galley> {
-    widgets::galley(ui, RichText::new(text).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)))
+    widgets::galley(ui, RichText::new(text).font(strong(size)))
 }
 
-/// The head's menu, and the order's: one of each a page.
+/// The head's menu: one a page.
 fn menu_id(id: Id) -> Id { id.with("more") }
-fn order_id(id: Id) -> Id { id.with("order") }
 
 impl<A: Clone> Head<'_, A> {
     fn sizes(&self, ui: &Ui) -> Sizes {
-        let button = |label: &str| if label.is_empty() { 0.0 } else { ActionButton::secondary(label).height(CONTROL).width_in(ui).ceil() };
+        let tall = control(screen::weight(ui.ctx()));
+        let (small, size) = (tall + 4.0, letters(tall));
+        let button = |label: &str| if label.is_empty() { 0.0 } else { ActionButton::secondary(label).height(tall).width_in(ui).ceil() };
         Sizes {
             lead: match &self.lead {
                 Lead::Title { title, count, .. } => {
-                    let count = count.as_ref().map_or(0.0, |count| count_words(ui, count).size().x.max(COUNT_LEAST) + 12.0);
-                    [(title_words(ui, title).size().x + 3.0 + count).ceil(); 2]
+                    let count = count.as_ref().map_or(0.0, |count| count_words(ui, count).size().x.max(COUNT_LEAST) + COUNT_GAP);
+                    [(title_words(ui, t(title)).size().x + 3.0 + count).ceil(); 3]
                 }
-                Lead::Tabs { tabs, trouble, .. } => {
-                    let tabs = tabs.iter().map(|tab| (tab_words(ui, tab, false, false).size().x + TAB_GAP).ceil()).sum::<f32>();
-                    trouble.as_ref().map_or([tabs - TAB_GAP; 2], |trouble| [true, false].map(|whole| tabs + trouble_width(ui, trouble, whole)))
+                Lead::Tabs { title, tabs, trouble, apart, .. } => {
+                    let title = (title_words(ui, title).size().x * if *apart { NAME_LEAST } else { 1.0 } + TITLE_GAP).ceil();
+                    let tabs = tabs.iter().map(|tab| tab_width(ui, tab, tall)).sum::<f32>() + GAP * tabs.len().saturating_sub(1) as f32;
+                    let trouble = |whole: bool| trouble.as_ref().map_or(0.0, |trouble| GAP + trouble_width(ui, trouble, whole));
+                    [title + tabs + trouble(true), tabs + trouble(true), tabs + trouble(false)]
                 }
-                Lead::Own { width, .. } => [width.ceil(); 2],
+                Lead::Own { width, .. } => [width.ceil(); 3],
             },
             search: self.search.is_some(),
+            among: self.search.as_ref().is_some_and(|search| search.among),
             choice: self.choice.as_ref().map_or([0.0; 2], |choice| {
                 let (least, _) = super::segmented_width(ui, choice.names);
                 [least, widgets::combo_width(ui, choice.names.iter().map(|name| t(name).to_string()), 90.0).min(least)]
             }),
-            filters: self.filters.as_ref().map_or([0.0; 2], |_| [(words(ui, t("FILTERS"), 12.5).size().x + 62.0).ceil(), 50.0]),
-            order: self.order.as_ref().map_or([0.0; 2], |order| {
-                // (As wide as its longest name: choosing another moves nothing.)
-                let widest = order.names.iter().map(|name| words(ui, name, 12.5).size().x).fold(0.0, f32::max);
-                [(widest + 50.0).ceil(), 34.0]
+            filters: self.filters.as_ref().map_or([0.0; 2], |_| [(words(ui, t("FILTERS"), size).size().x + 2.0 * ends(tall) + 42.0).ceil(), 52.0]),
+            view: if self.list.is_some() { 2.0 * small + VIEW_GAP } else { 0.0 },
+            dice: if self.dice.is_some() { small } else { 0.0 },
+            main: self.main.as_ref().map_or([0.0; 3], |main| {
+                let short = button(if main.short.is_empty() { main.label } else { main.short });
+                [button(main.label), short, if main.adds { small } else { short }]
             }),
-            view: if self.list.is_some() { 66.0 } else { 0.0 },
-            dice: if self.dice.is_some() { 34.0 } else { 0.0 },
-            main: self.main.as_ref().map_or([0.0; 3], |main| [button(main.label), button(if main.short.is_empty() { main.label } else { main.short }), 34.0]),
-            more: if self.menu.entries().next().is_some() { 34.0 } else { 0.0 },
+            more: if self.menu.entries().next().is_some() { small } else { 0.0 },
         }
     }
 
@@ -330,53 +377,64 @@ impl<A: Clone> Head<'_, A> {
     pub fn show(self, ui: &mut Ui) -> Asked<A> {
         let room = ui.available_width().max(1.0);
         let sizes = self.sizes(ui);
-        let form = plan(&sizes, room);
+        let tall = control(screen::weight(ui.ctx()));
+        let screens = self.beside.then(|| super::side_by_side(ui.ctx(), Rect::from_min_size(ui.cursor().min, vec2(room, ROW))));
+        let form = plan(&sizes, room, screens.map(|(left, right)| (left.width(), right.width())));
         let height = if form.two { 2.0 * ROW + ROWS } else { ROW };
         let (rect, _) = ui.allocate_exact_size(vec2(room, height), Sense::hover());
-        let Head { id, lead, search, choice, filters, order, list, dice, main, menu } = self;
+        let Head { id, beside: _, lead, search, choice, filters, list, dice, main, menu } = self;
         // (What is drawn in a part of its own has that part's name: whatever comes and goes before it, it is the
         // same control, and keeps the keys.)
         let mut asked = Asked { went: None, dice: false, main: false, chosen: None };
         // A control's place: from `x` along its row, in the row's middle.
         let place = |x: f32, width: f32, row: usize| {
-            let top = rect.top() + row as f32 * (ROW + ROWS) + (ROW - CONTROL) / 2.0;
-            Rect::from_min_size(pos2(x.round(), top.round()), vec2(width, CONTROL))
+            let top = rect.top() + row as f32 * (ROW + ROWS) + (ROW - tall) / 2.0;
+            Rect::from_min_size(pos2(x.round(), top.round()), vec2(width, tall))
         };
         let whole = Rect::from_min_size(rect.min, vec2(form.lead, ROW));
         match lead {
             Lead::Title { title, about, count } => name(ui, id, whole, title, about, count),
-            Lead::Tabs { tabs, at, trouble } => views(ui, id, whole, tabs, at, trouble, form.whole),
+            Lead::Tabs { title, tabs, at, trouble, apart } => {
+                let whole = if apart && !form.beside && !form.two { whole.with_max_x((rect.right() - row(&[sizes.main[form.main], sizes.more]) - GROUP).max(whole.right())) } else { whole };
+                views(ui, id, whole, tall, title, tabs, at, trouble, form.less);
+            }
             Lead::Own { draw, .. } => {
                 let mut own = ui.new_child(UiBuilder::new().id(id.with("lead_part")).max_rect(whole).layout(Layout::left_to_right(Align::Center)));
                 draw(&mut own);
             }
         }
+        // Where what is over the library ends, and where the search stands, beside a chosen one's screen.
+        let (over, aside) = screens.filter(|_| form.beside).map_or((rect.right(), None), |(left, right)| (left.right(), Some(right.left())));
+        let more_at = (sizes.more > 0.0).then(|| place(rect.right() - sizes.more, sizes.more, 0));
+        let more = |ui: &mut Ui, asked: &mut Asked<A>| {
+            let Some(at) = more_at else { return };
+            more_button(ui, id, at);
+            if menu::target(ui.ctx(), menu_id(id)).is_some() { asked.chosen = menu::show(ui, menu_id(id), &menu); }
+        };
+        // (With no search beside it, the button is as wide as what is chosen is.)
+        let across = aside.filter(|_| search.is_none() || form.among).map_or(sizes.main[form.main], |left| (more_at.map_or(rect.right(), |more| more.left() - GAP) - left).max(1.0));
+        let main_at = place(more_at.map_or(rect.right(), |more| more.left() - GAP) - across, across, 0);
+        let main = |ui: &mut Ui, asked: &mut Asked<A>| if let Some(main) = &main { asked.main = button(ui, id, main_at, main, form.main); };
         // (The keys go along each row as it is read: in two rows, the button and the menu before the
         // search under them.)
-        let ends = |ui: &mut Ui, asked: &mut Asked<A>| {
-            let mut right = rect.right();
-            let more = (sizes.more > 0.0).then(|| { right -= sizes.more; place(right, sizes.more, 0) });
-            if more.is_some() { right -= GAP; }
-            if let Some(main) = &main {
-                asked.main = button(ui, id, place(right - sizes.main[form.main], sizes.main[form.main], 0), main, form.main);
-            }
-            if let Some(at) = more {
-                more_button(ui, id, at);
-                if menu::target(ui.ctx(), menu_id(id)).is_some() { asked.chosen = menu::show(ui, menu_id(id), &menu); }
-            }
-        };
-        if form.two { ends(ui, &mut asked); }
-        let (mut x, tools) = if form.two { (rect.left(), 1) } else { (rect.left() + form.lead + GROUP, 0) };
-        let mut next = |width: f32| { let at = place(x, width, tools); x += width + GAP; at };
-        if let Some(search) = search {
-            let at = next(form.search);
+        if form.two { main(ui, &mut asked); more(ui, &mut asked); }
+        let tools = row(&[if form.among { form.search } else { 0.0 }, sizes.choice[form.choice], sizes.filters[form.filters], sizes.view, if form.dice { sizes.dice } else { 0.0 }]);
+        let (mut x, tier) = if form.two { (rect.left(), 1) } else if aside.is_some() { (over - tools, 0) } else { (rect.left() + form.lead + GROUP, 0) };
+        let field = |ui: &mut Ui, at: Rect, asked: &mut Asked<A>, search: Search<'_>| {
             let mut own = ui.new_child(UiBuilder::new().id(id.with("search_part")).max_rect(at).layout(Layout::left_to_right(Align::Center)));
+            own.spacing_mut().interact_size.y = at.height();
             let response = super::search(&mut own, search.query, search.id, search.hint, at.width(), search.shortcuts);
             asked.went = went(ui, &response);
             // (The keys stay in it where the page sends them nowhere else: nothing was found.)
             if asked.went == Some(Went::Enter) { response.request_focus(); }
             if !response.has_focus() { response.hover_tip(search.about); }
+        };
+        let mut search = search;
+        if (aside.is_none() || form.among) && let Some(search) = search.take() {
+            field(ui, place(x, form.search, tier), &mut asked, search);
+            x += form.search + GAP;
         }
+        let mut next = |width: f32| { let at = place(x, width, tier); x += width + GAP; at };
         if let Some(choice) = choice {
             let at = next(sizes.choice[form.choice]);
             let mut own = ui.new_child(UiBuilder::new().id(id.with("choice_part")).max_rect(at).layout(Layout::left_to_right(Align::Center)));
@@ -389,28 +447,42 @@ impl<A: Clone> Head<'_, A> {
             }
         }
         if let Some(filters) = filters { filters_button(ui, id, next(sizes.filters[form.filters]), filters, form.filters == 0); }
-        if let Some(order) = order { order_button(ui, id, next(sizes.order[form.order]), order, form.order == 0); }
         if let Some(list) = list { view_switch(ui, id, next(sizes.view), list); }
         if let Some(one) = dice.filter(|_| form.dice) { asked.dice = die(ui, id, next(sizes.dice), &one); }
-        if !form.two { ends(ui, &mut asked); }
+        if let (Some(left), Some(search)) = (aside, search) { field(ui, place(left, form.search, 0), &mut asked, search); }
+        if !form.two { main(ui, &mut asked); more(ui, &mut asked); }
         asked
     }
 }
 
 /// A count's least room, a rail's while it is being counted.
 const COUNT_LEAST: f32 = 36.0;
+/// Between a page's name and how many it lists, and between its name and its tabs.
+const COUNT_GAP: f32 = 14.0;
+const TITLE_GAP: f32 = 22.0;
+/// Between the two halves of the view's switch.
+const VIEW_GAP: f32 = 2.0;
 
-fn title_words(ui: &Ui, title: &str) -> Arc<Galley> {
-    widgets::galley(ui, RichText::new(t(title)).font(display(28.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.6)))
+/// What a control's bolted end takes at each side of its words, `tall`.
+fn ends(tall: f32) -> f32 { metal::slab_inset(vec2(f32::INFINITY, tall)) + 5.0 }
+
+/// How small a commander's name gets before the tabs go without it.
+const NAME_LEAST: f32 = 0.6;
+
+fn title_size(ui: &Ui) -> f32 { by(screen::weight(ui.ctx()), 28.0, 46.0).round() }
+
+/// A page's name (translated), as it is lettered.
+pub fn title_words(ui: &Ui, title: &str) -> Arc<Galley> {
+    widgets::galley(ui, RichText::new(title).font(display(title_size(ui))))
 }
 
 fn count_words(ui: &Ui, count: &Count) -> Arc<Galley> {
-    widgets::galley(ui, RichText::new(&count.shown).font(strong(14.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)))
+    widgets::galley(ui, RichText::new(&count.shown).font(label(by(screen::weight(ui.ctx()), 12.5, 14.0))))
 }
 
 /// The page's name, lettered as TA's titles are, and how many it lists on its line.
 fn name(ui: &Ui, id: Id, rect: Rect, title: &str, about: &str, count: Option<Count>) {
-    let words = title_words(ui, title);
+    let words = title_words(ui, t(title));
     let at = pos2(rect.left() + 1.0, (rect.center().y - words.size().y / 2.0).round());
     let area = Rect::from_min_size(at, words.size());
     let line = at.y + words.rows.first().map_or(words.size().y, |row| row.pos.y + baseline(row));
@@ -422,7 +494,7 @@ fn name(ui: &Ui, id: Id, rect: Rect, title: &str, about: &str, count: Option<Cou
     metal::embossed(&painter, at, words, TEXT_BRIGHT);
     let Some(count) = count else { return };
     if count.working {
-        let rail = Rect::from_min_size(pos2(area.right() + 12.0, rect.center().y - 1.0), vec2((rect.right() - area.right() - 12.0).max(COUNT_LEAST), 8.0));
+        let rail = Rect::from_min_size(pos2(area.right() + COUNT_GAP, rect.center().y - 1.0), vec2((rect.right() - area.right() - COUNT_GAP).max(COUNT_LEAST), 8.0));
         let shown = ui.interact(rail.expand2(vec2(2.0, 8.0)), id.with("count"), Sense::hover());
         shown.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &count.said));
         shown.hover_tip(count.said.as_str());
@@ -431,20 +503,17 @@ fn name(ui: &Ui, id: Id, rect: Rect, title: &str, about: &str, count: Option<Cou
     }
     let words = count_words(ui, &count);
     let up = words.rows.first().map_or(words.size().y, |row| row.pos.y + baseline(row));
-    let at = pos2(area.right() + 12.0, (line - up).round());
+    let at = pos2(area.right() + COUNT_GAP, (line - up).round());
     let shown = ui.interact(Rect::from_min_size(at, words.size()).expand(2.0), id.with("count"), Sense::hover());
     shown.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &count.said));
     shown.hover_tip(count.said.as_str());
-    painter.galley(at, words, if count.some { AMBER_BRIGHT } else { STEEL });
+    metal::outlined(&painter, at, words, if count.some { CREAM_BRIGHT } else { STEEL });
 }
 
 /// How far down a row of text its letters stand.
 fn baseline(row: &egui::epaint::text::PlacedRow) -> f32 {
     row.glyphs.first().map_or(row.size.y, |glyph| glyph.pos.y)
 }
-
-/// Between two tabs.
-const TAB_GAP: f32 = 24.0;
 
 /// A tab's words in two parts: its name, and how many it lists after the dot between them (nothing, in a
 /// language that says it otherwise: the name is then all of it).
@@ -455,89 +524,110 @@ fn parted(label: &str) -> (&str, &str, &str) {
     (name, &label[name.len()..number], &label[number..])
 }
 
-/// A tab's words: its name lettered as the page's titles are, a size down, and its number on the name's line
-/// as a title's count is.
-fn tab_words(ui: &Ui, tab: &Tab, chosen: bool, hot: bool) -> Arc<Galley> {
+/// A tab's words, on a button `tall`: its name as every button's, its number smaller on the name's line.
+fn tab_words(ui: &Ui, tab: &Tab, tall: f32, chosen: bool, hot: f32) -> Arc<Galley> {
     let (name, dot, number) = parted(&tab.label);
+    let ink = if chosen { CREAM_BRIGHT } else { Slab::Plain.text(hot) };
     let mut job = egui::text::LayoutJob::default();
-    let format = |font, spacing, colour| egui::TextFormat { extra_letter_spacing: ta_ui::i18n::tracking(spacing), ..egui::TextFormat::simple(font, colour) };
-    job.append(name, 0.0, format(display(22.0), 1.4, if chosen { TEXT_BRIGHT } else if hot { TEXT } else { STEEL }));
+    let size = letters(tall);
+    job.append(name, 0.0, egui::TextFormat::simple(strong(size), ink));
     // (The dot of its words, unseen: smaller, the number stands apart from the name by itself.)
-    job.append(dot, 0.0, format(strong(9.0), 0.0, Color32::TRANSPARENT));
-    job.append(number, 0.0, format(strong(14.0), 0.6, if tab.some { AMBER_BRIGHT } else if chosen || hot { STEEL } else { STEEL_DIM }));
+    job.append(dot, 0.0, egui::TextFormat::simple(strong(size * 0.62), Color32::TRANSPARENT));
+    job.append(number, 0.0, egui::TextFormat::simple(label(size * 0.86), if tab.some { LIVE_BRIGHT } else { ink.gamma_multiply(0.72) }));
     ui.painter().layout_job(job)
 }
 
-/// The page's views as tabs, a brass bar under the one shown, which slides to the other as it is chosen; then the
-/// mark of what went wrong.
-fn views(ui: &Ui, id: Id, rect: Rect, tabs: &[Tab], at: &mut usize, trouble: Option<Trouble<'_>>, whole: bool) {
+/// The lamp of what is wrong with a view, on its tab: how wide it stands after the words.
+const WRONG: f32 = 13.0;
+
+fn tab_width(ui: &Ui, tab: &Tab, tall: f32) -> f32 {
+    (tab_words(ui, tab, tall, false, 0.0).size().x + 2.0 * ends(tall) + if tab.wrong.is_some() { WRONG } else { 0.0 }).ceil()
+}
+
+/// Whether `tabs` fit side by side in a head `room` wide with a button (`short`: in as few words as it has) and a menu
+/// after them, the page's name left out.
+pub fn tabs_fit(ui: &Ui, tabs: &[Tab], short: &str, room: f32) -> bool {
+    let tall = control(screen::weight(ui.ctx()));
+    let wide: f32 = tabs.iter().map(|tab| tab_width(ui, tab, tall) + GAP).sum();
+    let button = ActionButton::secondary(short).height(tall).width_in(ui).ceil();
+    wide - GAP + GROUP + button + GAP + tall + 4.0 <= room
+}
+
+/// The page's name, where there is the room (`less`: what the lead does without), then its views as buttons `tall`,
+/// the one shown on lit glass; then the mark of what went wrong.
+#[allow(clippy::too_many_arguments)]
+fn views(ui: &Ui, id: Id, rect: Rect, tall: f32, title: &str, tabs: &[Tab], at: &mut usize, trouble: Option<Trouble<'_>>, less: usize) {
     let mut x = rect.left();
-    let mut under = None;
-    // (Cut at the head's end where even its least is wider, as a title is.)
-    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(Rect::from_x_y_ranges(rect.left() - 4.0..=rect.right() + 6.0, ui.clip_rect().y_range())));
+    let wide = tabs.iter().map(|tab| tab_width(ui, tab, tall) + GAP).sum::<f32>() - GAP + trouble.as_ref().map_or(0.0, |trouble| GAP + trouble_width(ui, trouble, less < 2));
+    if less == 0 {
+        let mut words = title_words(ui, title);
+        let room = (rect.width() - wide - TITLE_GAP).max(1.0);
+        if words.size().x > room + 1.0 {
+            words = widgets::fitted_galley(ui, |size| RichText::new(title).font(display(size)), title_size(ui), room, NAME_LEAST * 0.98);
+        }
+        let across = words.size().x;
+        let place = pos2(x + 1.0, (rect.center().y - words.size().y / 2.0).round());
+        ui.interact(Rect::from_min_size(place, words.size()), id.with("title"), Sense::hover()).widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, title));
+        metal::embossed(ui.painter(), place, words, TEXT_BRIGHT);
+        x += (across + TITLE_GAP).ceil();
+    }
+    // (At the end of their room, where that is wider than they are.)
+    x = x.max((rect.right() - wide).floor());
     for (place, tab) in tabs.iter().enumerate() {
-        let tab_id = id.with(("tab", place));
-        let hot = ui.ctx().read_response(tab_id).is_some_and(|response| response.hovered());
         let chosen = *at == place;
-        let words = tab_words(ui, tab, chosen, hot);
-        let width = words.size().x.ceil();
-        let response = ui.interact(Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height())), tab_id, Sense::click());
+        let button = Rect::from_min_size(pos2(x, rect.center().y - tall / 2.0).round(), vec2(tab_width(ui, tab, tall), tall));
+        let (response, hot) = slot(ui, id.with(("tab", place)), button, Slab::Plain, chosen);
         response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), chosen, &tab.label));
-        widgets::reveal_focus(ui, &response);
-        let place_at = pos2(x + 1.0, (rect.center().y - words.size().y / 2.0 - 1.0).round());
-        if chosen {
-            // (Standing off the page as a title does; its number does not.)
-            let name = widgets::galley(ui, RichText::new(parted(&tab.label).0).font(display(22.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
-            metal::embossed(&painter, place_at, name, TEXT_BRIGHT);
+        let words = tab_words(ui, tab, tall, chosen, hot);
+        let left = button.left() + ends(tall);
+        let end = left + words.size().x;
+        lettered_as_laid(ui, level_with(&words, left, button.center().y), words);
+        if tab.wrong.is_some() {
+            let mut works = Works::new(ui.ctx(), 1.0);
+            works.one_lamp(Rect::from_center_size(pos2(end + WRONG - 3.0, button.center().y), vec2(5.0, 11.0)), 1.0, Lamp::Amber);
+            ui.painter().add(works.done());
         }
-        painter.galley(place_at, words, TEXT);
-        if chosen { under = Some((x, width)); } else if hot {
-            painter.rect_filled(Rect::from_min_size(pos2(x, rect.bottom() - 3.0), vec2(width, 2.0)), 0.0, LINE_HI);
-        }
-        if tab.wrong.is_some() { painter.add(metal::lamp(pos2(x + width + 7.0, rect.top() + 9.0), 4.0, AMBER, 1.0)); }
-        widgets::focus_ring(ui, &response, response.rect.expand2(vec2(3.0, 0.0)));
-        let response = response.on_hover_cursor(CursorIcon::PointingHand);
         let response = match tab.wrong { Some(wrong) => response.hover_tip(wrong), None => response };
         if response.clicked() && !chosen {
             sound::play(ui.ctx(), UiSound::Tab);
             *at = place;
         }
-        x += width + TAB_GAP;
-    }
-    if let Some((x, width)) = under {
-        let x = motion::glide(ui.ctx(), id.with("tab_bar_x"), x - rect.left(), 0.16) + rect.left();
-        let width = motion::glide(ui.ctx(), id.with("tab_bar_width"), width, 0.16);
-        painter.add(metal::vgrad(Rect::from_min_size(pos2(x, rect.bottom() - 4.0), vec2(width, 3.0)), AMBER_BRIGHT, AMBER_DIM));
+        x = button.right() + GAP;
     }
     if let Some(trouble) = trouble {
-        let at = Rect::from_min_size(pos2(x, rect.center().y - CONTROL / 2.0).round(), vec2(trouble_width(ui, &trouble, whole), CONTROL));
+        let whole = less < 2;
+        let at = Rect::from_min_size(pos2(x, rect.center().y - tall / 2.0).round(), vec2(trouble_width(ui, &trouble, whole), tall));
         trouble_mark(ui, id, at, trouble, whole);
     }
 }
 
-fn trouble_words(ui: &Ui, trouble: &Trouble<'_>, whole: bool) -> Arc<Galley> {
-    if whole { return words(ui, trouble.label, 12.0); }
-    words(ui, &trouble.count.to_string(), 12.0)
+/// Words in the colours they were laid out in.
+fn lettered_as_laid(ui: &Ui, at: Pos2, words: Arc<Galley>) {
+    // (Not the dot between a name and its number: it is there for the words alone.)
+    ui.painter().galley(at, words, TEXT);
 }
 
-fn trouble_width(ui: &Ui, trouble: &Trouble<'_>, whole: bool) -> f32 { (trouble_words(ui, trouble, whole).size().x + 36.0).ceil() }
+fn trouble_words(ui: &Ui, trouble: &Trouble<'_>, whole: bool) -> Arc<Galley> {
+    if whole { return words(ui, trouble.label, 13.0); }
+    words(ui, &trouble.count.to_string(), 13.0)
+}
+
+fn trouble_width(ui: &Ui, trouble: &Trouble<'_>, whole: bool) -> f32 { (trouble_words(ui, trouble, whole).size().x + 46.0).ceil() }
 
 /// The mark of what went wrong: a warning's triangle in red, and how many.
 fn trouble_mark(ui: &Ui, id: Id, rect: Rect, trouble: Trouble<'_>, whole: bool) {
     let open = *trouble.open;
-    let (response, hot) = slot(ui, id.with("trouble"), rect, Slab::Slot, open);
+    let (response, hot) = slot(ui, id.with("trouble"), rect, Slab::Field, false);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, open, trouble.label));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(open));
-    let colour = RED.lerp_to_gamma(TEXT_BRIGHT, 0.35 * hot);
-    let up = vec2(0.0, if open { -1.0 } else { 0.0 });
-    let c = pos2(rect.left() + 15.0, rect.center().y) + up;
+    let colour = RED.lerp_to_gamma(TEXT_BRIGHT, 0.35 * hot.max(if open { 1.0 } else { 0.0 }));
+    let c = pos2(rect.left() + 18.0, rect.center().y);
     let painter = ui.painter();
     painter.add(Shape::convex_polygon(vec![c + vec2(0.0, -6.5), c + vec2(7.0, 5.5), c + vec2(-7.0, 5.5)], colour, Stroke::NONE));
     painter.rect_filled(Rect::from_min_max(c + vec2(-0.9, -2.5), c + vec2(0.9, 1.8)), 0.0, BG_DEEP);
     painter.rect_filled(Rect::from_min_max(c + vec2(-0.9, 2.8), c + vec2(0.9, 4.4)), 0.0, BG_DEEP);
     let words = trouble_words(ui, &trouble, whole);
-    let at = (pos2(rect.left() + 27.0, rect.center().y - words.size().y / 2.0) + up).round();
-    painter.galley_with_override_text_color(at, words, colour);
+    lettered(ui, level_with(&words, rect.left() + 31.0, rect.center().y), words, colour);
     if response.hover_tip(trouble.tip).clicked() {
         *trouble.open = !open;
         sound::play(ui.ctx(), UiSound::Toggle);
@@ -557,72 +647,70 @@ fn went(ui: &Ui, response: &Response) -> Option<Went> {
     None
 }
 
-/// The one button: in words, in fewer, or a plus alone. (In steel: the brass of a page is what its chosen
-/// thing is for, a battle on a map, a skin put on, beside its picture.)
+/// The one button: in words, in fewer, or a plus alone. (On dark glass: a page's lit button is what its chosen
+/// thing is for, a battle on a map, a skin put on, under its picture.)
 fn button(ui: &mut Ui, id: Id, rect: Rect, main: &Main<'_>, form: usize) -> bool {
     let mut own = ui.new_child(UiBuilder::new().id(id.with("main_part")).max_rect(rect).layout(Layout::left_to_right(Align::Center)));
-    let label = match form { 0 => main.label, 1 if !main.short.is_empty() => main.short, 2 => "", _ => main.label };
-    let response = own.add_enabled(main.why_not.is_none(), ActionButton::secondary(label).size(rect.width(), CONTROL));
-    if form == 2 {
+    let plus_alone = form == 2 && main.adds;
+    let label = match form { 0 => main.label, _ if plus_alone => "", _ if !main.short.is_empty() => main.short, _ => main.label };
+    let response = own.add_enabled(main.why_not.is_none(), if main.on { ActionButton::primary(label) } else { ActionButton::secondary(label) }.size(rect.width(), rect.height()));
+    if plus_alone {
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(t(main.label)));
-        let colour = if main.why_not.is_none() { Slab::Steel.text(if response.hovered() { 1.0 } else { 0.0 }) } else { STEEL_DIM };
+        let colour = if main.why_not.is_none() { Slab::Plain.text(if response.hovered() { 1.0 } else { 0.0 }) } else { STEEL_DIM };
         plus(ui.painter(), rect.center() + vec2(0.0, if response.is_pointer_button_down_on() { 1.0 } else { 0.0 }), 1.0, colour);
     }
-    if main.lit && main.why_not.is_none() { ui.painter().add(metal::lamp(rect.right_top() + vec2(-4.0, 4.0), 3.5, AMBER, 1.0)); }
+    if main.lit && main.why_not.is_none() {
+        let mut works = Works::new(ui.ctx(), 1.0);
+        works.one_lamp(Rect::from_center_size(pos2(rect.right() - ends(rect.height()) + 1.0, rect.center().y), vec2(5.0, 11.0)), 1.0, Lamp::Green);
+        ui.painter().add(works.done());
+    }
     // (Its words whole where it says fewer.)
     let tip = if form == 0 { main.tip.to_string() } else { format!("{}\n{}", t(main.label), main.tip) };
     response.hover_tip(tip).disabled_tip(main.why_not.unwrap_or_default()).clicked()
 }
 
-/// A control in the head's own slot: its response, and how lit it is (0 to 1).
+/// A control in the head: its response, and how lit it is (0 to 1); its glass is lit for as long as it is `held`, or
+/// what it opens is open.
 fn slot(ui: &Ui, id: Id, rect: Rect, kind: Slab, held: bool) -> (Response, f32) {
     let response = ui.interact(rect, id, Sense::click());
     widgets::reveal_focus(ui, &response);
     let hot = ui.ctx().animate_bool_with_time(id.with("hot"), response.hovered(), 0.1);
     let lit = widgets::press_light(ui, &response);
-    ui.painter().add(metal::slab(ui.ctx(), rect, kind, hot.max(lit * 1.6), response.is_pointer_button_down_on()));
-    if held {
-        // (Pressed in for as long as what it opens is open, with the brass bar of what is chosen.)
-        let chip = rect.shrink(2.5);
-        ui.painter().add(metal::slab(ui.ctx(), chip, Slab::Steel, 0.0, true));
-        let bar = Rect::from_min_max(pos2(chip.min.x + 6.0, chip.max.y - 4.0), pos2(chip.max.x - 6.0, chip.max.y - 2.0));
-        ui.painter().add(metal::vgrad(bar, AMBER_BRIGHT, AMBER_DIM));
-    }
+    // (One with no more than a mark or two on it, in a slim frame: bolted ends would stand on them.)
+    let slab = if rect.width() < 64.0 { metal::slab_slim } else { metal::slab };
+    ui.painter().add(slab(ui.ctx(), rect, if held { Slab::Main } else { kind }, hot.max(lit * 1.6), response.is_pointer_button_down_on()));
     widgets::focus_ring(ui, &response, rect);
     (response.on_hover_cursor(CursorIcon::PointingHand), hot.max(lit))
 }
 
-/// What is on a slot: lit where it is held, lighter under the pointer.
-fn ink(held: bool, hot: f32) -> Color32 {
-    if held { Color32::from_rgb(255, 250, 214) } else { STEEL.lerp_to_gamma(TEXT_BRIGHT, hot) }
-}
+/// What is on a control: bright where it is held, brighter under the pointer.
+fn ink(held: bool, hot: f32) -> Color32 { if held { CREAM_BRIGHT } else { Slab::Plain.text(hot) } }
 
 /// The filters behind one button: a funnel, its word where there is room, and how many are set.
 fn filters_button(ui: &Ui, id: Id, rect: Rect, filters: Filters<'_>, full: bool) {
     let open = *filters.open;
-    let (response, hot) = slot(ui, id.with("filters"), rect, Slab::Slot, open);
+    let (response, hot) = slot(ui, id.with("filters"), rect, Slab::Plain, open);
     let set = filters.set.len();
     let label = if set == 0 { t("FILTERS").to_string() } else { format!("{} ({set})", t("FILTERS")) };
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, open, &label));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(open));
-    ui.ctx().data_mut(|d| d.insert_temp(notch_id(id), rect.center().x));
     let painter = ui.painter();
-    let colour = if set > 0 && !open { AMBER_BRIGHT } else { ink(open, hot) };
-    let up = vec2(0.0, if open { -1.0 } else { 0.0 });
-    funnel(painter, pos2(rect.left() + 16.0, rect.center().y) + up, colour);
+    let middle = rect.center().y;
+    let inset = if full { ends(rect.height()) } else { 10.0 };
+    funnel(painter, pos2(rect.left() + inset + 6.0, middle), ink(open, hot));
     if full {
-        let words = words(ui, t("FILTERS"), 12.5);
-        let at = pos2(rect.left() + 28.0, rect.center().y - words.size().y / 2.0) + up;
-        painter.galley_with_override_text_color(at.round(), words, if open { ink(true, hot) } else { ink(false, hot) });
+        let words = words(ui, t("FILTERS"), letters(rect.height()));
+        lettered(ui, level_with(&words, rect.left() + inset + 18.0, middle), words, ink(open, hot));
     }
-    let end = pos2(rect.right() - 17.0, rect.center().y) + up;
+    let end = pos2(rect.right() - inset - 7.0, middle);
     if set > 0 {
-        // (Their number, in brass: a list that leaves some out says so with its filters folded away.)
+        // (Their number, in green light: a list that leaves some out says so with its filters folded away.)
         let number = widgets::galley(ui, RichText::new(set.to_string()).font(strong(12.0)));
-        let disc = Rect::from_center_size(end.round(), vec2(18.0, 16.0));
-        painter.rect_filled(disc, 8.0, AMBER);
-        painter.rect_stroke(disc, 8.0, Stroke::new(1.0, Color32::from_black_alpha(120)), StrokeKind::Outside);
-        painter.galley_with_override_text_color((disc.center() - number.size() / 2.0).round(), number, ON_AMBER);
+        let plate = Rect::from_center_size(end, vec2(17.0, 16.0)).round_ui();
+        painter.rect_filled(plate, 0.0, LIVE_DEEP);
+        painter.rect_stroke(plate, 0.0, Stroke::new(1.0, LIVE), StrokeKind::Inside);
+        let at = level_with(&number, plate.center().x - number.size().x / 2.0, middle);
+        painter.galley_with_override_text_color(at, number, LIVE_BRIGHT);
     } else {
         arrow(painter, end, ui.ctx().animate_bool_with_time(id.with("filters_way"), open, 0.12), ink(open, hot));
     }
@@ -634,69 +722,36 @@ fn filters_button(ui: &Ui, id: Id, rect: Rect, filters: Filters<'_>, full: bool)
     }
 }
 
-/// The order behind one button, the menus' plate under it: its bars and its name, or the bars alone.
-fn order_button(ui: &Ui, id: Id, rect: Rect, order: Order<'_>, full: bool) {
-    let menu_id = order_id(id);
-    let open = menu::target(ui.ctx(), menu_id).is_some();
-    let (response, hot) = slot(ui, id.with("order_button"), rect, Slab::Slot, open);
-    let name = order.names.get(*order.at).cloned().unwrap_or_default();
-    let label = format!("{}  {name}", t("ORDER"));
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, &label));
-    let painter = ui.painter();
-    let up = vec2(0.0, if open { -1.0 } else { 0.0 });
-    let colour = ink(open, hot);
-    bars(painter, pos2(if full { rect.left() + 16.0 } else { rect.center().x }, rect.center().y) + up, colour);
-    if full {
-        let words = words(ui, &name, 12.5);
-        painter.galley_with_override_text_color((pos2(rect.left() + 29.0, rect.center().y - words.size().y / 2.0) + up).round(), words, colour);
-        arrow(painter, pos2(rect.right() - 12.0, rect.center().y) + up, 0.0, colour);
-    }
-    if response.clicked() { menu::open_under(ui.ctx(), menu_id, "order", rect, false, by_keys(&response).then_some(response.id)); }
-    response.hover_tip(label.as_str());
-    let mut choices = Menu::bare();
-    for (at, name) in order.names.iter().enumerate() {
-        choices.add_text(name.clone(), Icon::Chosen(at == *order.at), at);
-    }
-    if menu::target(ui.ctx(), menu_id).is_some() && let Some(at) = menu::show(ui, menu_id, &choices) { *order.at = at; }
+/// How large [`view`] is.
+pub const VIEW: Vec2 = vec2(74.0, widgets::CONTROL_HEIGHT);
+
+/// Cards or a list, among what a page's drawer holds.
+pub fn view(ui: &mut Ui, id: Id, list: &mut bool) {
+    let (rect, _) = ui.allocate_exact_size(VIEW, Sense::hover());
+    view_switch(ui, id, rect, list);
 }
 
-/// Cards or a list: the two as marks in one slot, the chosen one's chip gliding between them.
+/// Cards or a list: two buttons side by side, the one of what is shown on lit glass.
 fn view_switch(ui: &Ui, id: Id, rect: Rect, list: &mut bool) {
-    let half = rect.width() / 2.0;
-    let cell = |at: usize| Rect::from_min_size(pos2(rect.left() + at as f32 * half, rect.top()), vec2(half, rect.height()));
-    let mut hot = [false; 2];
-    let mut responses = Vec::with_capacity(2);
+    let across = (rect.width() - VIEW_GAP) / 2.0;
     for (at, name) in [t("CARDS"), t("LIST")].into_iter().enumerate() {
         let chosen = *list == (at == 1);
-        let response = ui.interact(cell(at), id.with(("view", at)), Sense::click());
+        let half = Rect::from_min_size(pos2(rect.left() + at as f32 * (across + VIEW_GAP), rect.top()), vec2(across, rect.height()));
+        let (response, hot) = slot(ui, id.with(("view", at)), half, Slab::Plain, chosen);
         response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, chosen, name));
-        widgets::reveal_focus(ui, &response);
+        let colour = if chosen { CREAM_BRIGHT } else { CREAM_DIM.lerp_to_gamma(TEXT_BRIGHT, hot) };
+        if at == 0 { cards(ui.painter(), half.center(), colour) } else { lines(ui.painter(), half.center(), colour) }
         if response.clicked() && !chosen {
             *list = at == 1;
             sound::play(ui.ctx(), UiSound::Toggle);
         }
-        hot[at] = response.hovered();
-        responses.push(response.on_hover_cursor(CursorIcon::PointingHand).hover_tip(name));
-    }
-    let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, 0.0, false));
-    let along = motion::glide(ui.ctx(), id.with("view_chip"), if *list { 1.0 } else { 0.0 }, 0.12);
-    let chip = cell(0).shrink(2.5).translate(vec2(half * along, 0.0));
-    painter.add(metal::slab(ui.ctx(), chip, Slab::Steel, 0.0, true));
-    let bar = Rect::from_min_max(pos2(chip.min.x + 6.0, chip.max.y - 4.0), pos2(chip.max.x - 6.0, chip.max.y - 2.0));
-    painter.add(metal::vgrad(bar, AMBER_BRIGHT, AMBER_DIM));
-    for (at, response) in responses.iter().enumerate() {
-        let lit = if at == 1 { along } else { 1.0 - along };
-        let colour = (if hot[at] { TEXT_BRIGHT } else { STEEL }).lerp_to_gamma(Color32::from_rgb(255, 250, 214), lit);
-        let c = cell(at).center() - vec2(0.0, lit);
-        if at == 0 { cards(painter, c, colour) } else { lines(painter, c, colour) }
-        widgets::focus_ring(ui, response, cell(at).shrink(5.0));
+        response.hover_tip(name);
     }
 }
 
 /// A die: thrown, it turns over once and shows another face. True when it is.
 fn die(ui: &Ui, id: Id, rect: Rect, one: &Die) -> bool {
-    let (response, hot) = slot(ui, id.with("die"), rect, Slab::Slot, false);
+    let (response, hot) = slot(ui, id.with("die"), rect, Slab::Plain, false);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t(one.label)));
     let thrown = response.clicked();
     if thrown {
@@ -738,17 +793,17 @@ fn more_button(ui: &Ui, id: Id, rect: Rect) {
     if let Some(from) = dots(ui, button, rect, open, t("MORE"), t("MORE")) { menu::open_under(ui.ctx(), menu_id(id), "more", rect, true, from); }
 }
 
-/// The button of three dots `id` in `rect`, `name` to a screen reader, pressed in while what it opens is
+/// The button of three dots `id` in `rect`, `name` to a screen reader, lit while what it opens is
 /// `open`: when it is pressed, the widget the keys are to come back to, where it was pressed with them.
 fn dots(ui: &Ui, id: Id, rect: Rect, open: bool, name: &str, tip: &str) -> Option<Option<Id>> {
-    let (response, hot) = slot(ui, id, rect, Slab::Steel, open);
+    let (response, hot) = slot(ui, id, rect, Slab::Plain, open);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(open));
-    let c = rect.center() + vec2(0.0, if open { -1.0 } else if response.is_pointer_button_down_on() { 1.0 } else { 0.0 });
+    let c = rect.center();
     for along in [-6.0, 0.0, 6.0] {
-        let dot = c + vec2(along, 0.0);
-        ui.painter().circle_filled(dot + vec2(1.0, 1.0), 1.9, Color32::from_black_alpha(190));
-        ui.painter().circle_filled(dot, 1.9, if open { ink(true, hot) } else { Slab::Steel.text(hot) });
+        let dot = Rect::from_center_size(c + vec2(along, 0.0), vec2(3.5, 3.5));
+        ui.painter().rect_filled(dot.translate(vec2(1.0, 1.0)), 0.0, Color32::from_black_alpha(190));
+        ui.painter().rect_filled(dot, 0.0, ink(open, hot));
     }
     let asked = response.clicked().then(|| by_keys(&response).then_some(response.id));
     response.hover_tip(tip);
@@ -774,13 +829,12 @@ pub fn more_id(menu: Id, target: &str) -> Id { menu.with(("button", target)) }
 
 // ---- The filters, unfolded -----------------------------------------------------------------------
 
-fn notch_id(id: Id) -> Id { id.with("notch") }
-
-/// The head's filters, under it while they are `open`: a strip let into the page, notched under the
-/// button they came from. It slides out from under the head, the page moving down with it.
+/// The head's filters, under it while they are `open`, on the wall in line with it. They slide out from under the
+/// head, the page moving down with them.
 pub fn drawer(ui: &mut Ui, id: Id, open: bool, add: impl FnOnce(&mut Ui)) {
-    const MARGIN: Vec2 = vec2(8.0, 7.0);
-    const NOTCH: f32 = 5.0;
+    // (The ends' bolts stand out a little; a focus ring too.)
+    const OVER: f32 = 8.0;
+    const FOOT: f32 = 2.0;
     let ctx = ui.ctx().clone();
     let shown = motion::glide(&ctx, id.with("drawer"), if open { 1.0 } else { 0.0 }, 0.15);
     if shown <= 0.0 {
@@ -792,23 +846,18 @@ pub fn drawer(ui: &mut Ui, id: Id, open: bool, add: impl FnOnce(&mut Ui)) {
     let width = ui.available_width();
     let top = ui.cursor().min;
     let out = (tall * shown).round();
-    let strip = Rect::from_min_size(pos2(top.x, top.y + NOTCH - (tall - out)), vec2(width, tall));
-    let clip = Rect::from_min_max(top, pos2(top.x + width + 1.0, top.y + NOTCH + out + 1.0));
-    let mut own = ui.new_child(UiBuilder::new().id(id.with("drawer_part")).max_rect(strip.shrink2(MARGIN)).layout(Layout::top_down(Align::Min)));
+    let strip = Rect::from_min_size(pos2(top.x, top.y + OVER - (tall - out)), vec2(width, tall));
+    let clip = Rect::from_min_max(top - vec2(6.0, -2.0), pos2(top.x + width + 6.0, top.y + OVER + out + 4.0));
+    let mut own = ui.new_child(UiBuilder::new().id(id.with("drawer_part")).max_rect(strip).layout(Layout::top_down(Align::Min)));
     own.set_clip_rect(ui.clip_rect().intersect(clip));
     own.multiply_opacity(shown);
-    if let Some(x) = ctx.data(|d| d.get_temp::<f32>(notch_id(id))) {
-        let at = pos2(x.clamp(strip.left() + 12.0, strip.right() - 12.0), strip.top());
-        own.painter().add(Shape::convex_polygon(vec![at + vec2(-7.0, 0.5), at + vec2(0.0, 0.5 - NOTCH), at + vec2(7.0, 0.5)], INSET, Stroke::NONE));
-    }
-    own.painter().add(metal::well(strip, INSET));
     add(&mut own);
-    let measured = (own.min_rect().height() + 2.0 * MARGIN.y).round();
+    let measured = (own.min_rect().height() + FOOT).round();
     if (measured - tall).abs() > 0.5 {
         ctx.data_mut(|d| d.insert_temp(tall_id, measured));
         ctx.request_repaint();
     }
-    ui.allocate_rect(Rect::from_min_size(top, vec2(width, NOTCH + out)), Sense::hover());
+    ui.allocate_rect(Rect::from_min_size(top, vec2(width, OVER * shown + out)), Sense::hover());
     ui.add_space(space::S - ui.spacing().item_spacing.y);
 }
 
@@ -826,13 +875,6 @@ fn funnel(painter: &Painter, c: Pos2, colour: Color32) {
     painter.add(Shape::convex_polygon(vec![p(-1.3, 0.4), p(1.3, 0.4), p(1.3, 4.4), p(-1.3, 6.0)], colour, Stroke::NONE));
 }
 
-/// Bars from long to short: an order.
-fn bars(painter: &Painter, c: Pos2, colour: Color32) {
-    for (y, length) in [(-4.5, 12.0), (0.0, 8.0), (4.5, 4.0)] {
-        painter.rect_filled(Rect::from_min_size(c + vec2(-6.0, y - 1.0), vec2(length, 2.0)), 0.0, colour);
-    }
-}
-
 /// A small arrow down, turned up by `up`.
 fn arrow(painter: &Painter, c: Pos2, up: f32, colour: Color32) {
     let y = 2.0 * (1.0 - 2.0 * up);
@@ -841,7 +883,7 @@ fn arrow(painter: &Painter, c: Pos2, up: f32, colour: Color32) {
 
 fn cards(painter: &Painter, c: Pos2, colour: Color32) {
     for (x, y) in [(-5.5, -5.5), (1.0, -5.5), (-5.5, 1.0), (1.0, 1.0)] {
-        painter.rect_filled(Rect::from_min_size(c + vec2(x, y), vec2(4.5, 4.5)), 0.5, colour);
+        painter.rect_filled(Rect::from_min_size(c + vec2(x, y), vec2(4.5, 4.5)), 0.0, colour);
     }
 }
 
@@ -886,22 +928,24 @@ fn scaled_dice(painter: &Painter, c: Pos2, scale: f32, turn: f32, face: usize, c
 mod tests {
     use super::*;
 
-    /// The three pages' heads as they measure in English, then as in a language of long words.
+    /// The pages' heads as they measure in English, then as in a language of long words: the libraries', and that of the
+    /// settings, whose search goes with what is over them.
     fn heads() -> Vec<(&'static str, Sizes)> {
-        let maps = Sizes { lead: [135.0; 2], search: true, choice: [0.0; 2], filters: [118.0, 50.0], order: [130.0, 34.0], view: 66.0, dice: 34.0, main: [135.0, 90.0, 34.0], more: 34.0 };
-        let mods = Sizes { lead: [310.0; 2], search: true, choice: [0.0; 2], filters: [118.0, 50.0], order: [115.0, 34.0], view: 66.0, dice: 0.0, main: [175.0, 90.0, 34.0], more: 34.0 };
-        let skins = Sizes { lead: [140.0; 2], search: true, choice: [290.0, 110.0], filters: [0.0; 2], order: [0.0; 2], view: 66.0, dice: 34.0, main: [100.0, 100.0, 34.0], more: 34.0 };
-        let long = |sizes: Sizes| Sizes { lead: sizes.lead.map(|w| w * 1.2), choice: sizes.choice.map(|w| w * 1.4), filters: [sizes.filters[0] * 1.2, sizes.filters[1]], order: [sizes.order[0] * 1.3, sizes.order[1]],
+        let maps = Sizes { lead: [135.0; 3], search: true, among: false, choice: [330.0, 150.0], filters: [118.0, 52.0], view: 0.0, dice: 34.0, main: [135.0, 90.0, 34.0], more: 34.0 };
+        let mods = Sizes { lead: [420.0, 310.0, 310.0], search: true, among: false, choice: [0.0; 2], filters: [118.0, 52.0], view: 0.0, dice: 0.0, main: [175.0, 90.0, 34.0], more: 34.0 };
+        let skins = Sizes { lead: [140.0; 3], search: true, among: false, choice: [290.0, 110.0], filters: [0.0; 2], view: 74.0, dice: 34.0, main: [100.0, 100.0, 34.0], more: 34.0 };
+        let settings = Sizes { lead: [170.0; 3], search: true, among: true, choice: [0.0; 2], filters: [0.0; 2], view: 0.0, dice: 0.0, main: [195.0, 110.0, 110.0], more: 34.0 };
+        let long = |sizes: Sizes| Sizes { lead: sizes.lead.map(|w| w * 1.2), choice: sizes.choice.map(|w| w * 1.4), filters: [sizes.filters[0] * 1.2, sizes.filters[1]],
             main: [sizes.main[0] * 1.4, sizes.main[1] * 1.4, sizes.main[2]], ..sizes };
         // (What went wrong after the tabs, in words or as how many.)
-        let troubled = Sizes { lead: [450.0, 380.0], ..mods };
-        vec![("maps", maps), ("mods", mods), ("mods, one unread", troubled), ("skins", skins), ("maps, long", long(maps)), ("mods, long", long(mods)), ("skins, long", long(skins)),
-            ("the load order", Sizes { search: false, filters: [0.0; 2], order: [0.0; 2], view: 0.0, ..troubled })]
+        let troubled = Sizes { lead: [560.0, 450.0, 380.0], ..mods };
+        vec![("maps", maps), ("mods", mods), ("mods, one unread", troubled), ("skins", skins), ("the settings", settings), ("maps, long", long(maps)), ("mods, long", long(mods)), ("skins, long", long(skins)),
+            ("the settings, long", long(settings)), ("the load order", Sizes { search: false, filters: [0.0; 2], view: 0.0, ..troubled })]
     }
 
     /// How wide a form's rows are.
     fn widths(sizes: &Sizes, form: &Form) -> (f32, f32) {
-        let tools = if sizes.search { row(&[form.search, sizes.choice[form.choice], sizes.filters[form.filters], sizes.order[form.order], sizes.view, if form.dice { sizes.dice } else { 0.0 }]) } else { 0.0 };
+        let tools = if sizes.search { row(&[form.search, sizes.choice[form.choice], sizes.filters[form.filters], sizes.view, if form.dice { sizes.dice } else { 0.0 }]) } else { 0.0 };
         let ends = row(&[sizes.main[form.main], sizes.more]);
         if form.two { (form.lead + GROUP + ends, tools) } else if sizes.search { (form.lead + GROUP + tools + GROUP + ends, 0.0) } else { (form.lead + GROUP + ends, 0.0) }
     }
@@ -913,15 +957,38 @@ mod tests {
         for (name, sizes) in heads() {
             let mut last: Option<Form> = None;
             for room in (380..2400).map(|room| room as f32) {
-                let form = plan(&sizes, room);
+                let form = plan(&sizes, room, None);
                 let (first, second) = widths(&sizes, &form);
                 assert!(first <= room + 0.01 && second <= room + 0.01, "{name} in {room}: {form:?} is {first} and {second} wide");
                 assert!(!sizes.search || form.search >= 100.0, "{name} in {room}: {form:?}");
                 if let Some(last) = last { assert!(last.two || !form.two, "{name}: one row in {}, two in {room}", room - 1.0); }
                 last = Some(form);
             }
-            let widest = plan(&sizes, 2000.0);
-            assert!(!widest.two && widest.whole && widest.order == 0 && widest.main == 0 && widest.filters == 0 && widest.dice, "{name}: whole in a wide page, {widest:?}");
+            let widest = plan(&sizes, 2000.0, None);
+            assert!(!widest.two && widest.less == 0 && widest.main == 0 && widest.filters == 0 && widest.dice, "{name}: whole in a wide page, {widest:?}");
+        }
+    }
+
+    /// Beside a chosen one's screen a head stands over both, whatever their widths: the search and what follows it no
+    /// wider than that, the rest no wider than the library's (the settings' search among it); nothing of it is lost for
+    /// that but words.
+    #[test]
+    fn a_head_stands_over_both_screens() {
+        for (name, sizes) in heads().into_iter().filter(|(_, sizes)| sizes.search) {
+            let mut beside = 0;
+            for room in (760..1600).map(|room| room as f32) {
+                let right = super::super::details_width(room);
+                let left = room - right - 30.0;
+                let form = plan(&sizes, room, Some((left, right)));
+                if !form.beside { continue; }
+                beside += 1;
+                assert_eq!(form.among, sizes.among, "{name} in {room}: {form:?}");
+                let (over, aside) = if form.among { (form.search, 0.0) } else { (0.0, form.search) };
+                let tools = row(&[over, sizes.choice[form.choice], sizes.filters[form.filters], sizes.view, if form.dice { sizes.dice } else { 0.0 }]);
+                assert!(!form.two && form.lead + GROUP + tools <= left + 0.01, "{name} in {room}: {form:?}");
+                assert!(row(&[aside, sizes.main[form.main], sizes.more]) <= right + 0.01 && form.search >= SEARCH_LEAST - 0.01, "{name} in {room}: {form:?}");
+            }
+            assert!(beside > 300, "{name}: over both in {beside} widths of 840");
         }
     }
 
@@ -937,12 +1004,14 @@ mod tests {
         }
     }
 
-    /// In the default window (a page 863 points wide) every head is one row, and in the smallest at most
-    /// two.
+    /// In the default window every head is one row, and in the smallest at most two.
     #[test]
     fn a_head_is_one_row_in_the_default_window() {
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1120.0, 720.0));
+        let page = crate::app::FramePlan::new(window, false).page.width() - 2.0 * crate::app::page_margin(false);
+        assert!((780.0..840.0).contains(&page), "{page}");
         for (name, sizes) in heads() {
-            let form = plan(&sizes, 863.0);
+            let form = plan(&sizes, page, None);
             assert!(!form.two, "{name}: {form:?}");
         }
     }

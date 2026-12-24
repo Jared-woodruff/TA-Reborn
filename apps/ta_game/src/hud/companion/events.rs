@@ -80,7 +80,7 @@ pub(super) fn events(ui: &mut egui::Ui, game: &mut Game, filter: &mut Filter) {
     let mut look = None;
     ui.spacing_mut().item_spacing.y = 2.0;
     let tall = super::whole_rows(ui.available_height(), kept.len(), ROW, 2.0);
-    let shown = egui::ScrollArea::vertical().id_salt(("companion_events", *filter as u8)).max_height(tall).auto_shrink([false, false]).show_rows(ui, ROW, kept.len(), |ui, range| {
+    let shown = super::rows_list(("companion_events", *filter as u8), tall).auto_shrink([false, false]).show_rows(ui, ROW, kept.len(), |ui, range| {
         let width = ui.available_width();
         for entry in &kept[range] {
             if line(ui, entry, now, width) {
@@ -107,11 +107,10 @@ fn switches(ui: &mut egui::Ui, rect: Rect, filter: &mut Filter) {
         x += w + 3.0;
         let on = *filter == choice;
         let response = ui.interact(r, ui.id().with(("event_filter", k)), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, t(label)));
         let hot = if response.hovered() { 1.0 } else { 0.0 };
-        ui.painter().add(ta_ui::metal::slab(ui.ctx(), r, ta_ui::metal::Slab::Steel, hot, on || response.is_pointer_button_down_on()));
-        let colour = if on { pal().accent_bright } else { ta_ui::metal::Slab::Steel.text(hot) };
-        let galley = switch_word(ui.painter(), t(label), r.width() - 6.0, colour);
-        ta_ui::metal::slab_text(&ui.painter().with_clip_rect(r.shrink(1.0)), r.center(), galley, true, colour, on);
+        let galley = switch_word(ui.painter(), t(label), r.width() - 6.0, Color32::WHITE);
+        crate::hud_skin::switch_plate(&ui.painter().with_clip_rect(r), r, galley, Some(on), hot, response.is_pointer_button_down_on() && !on);
         if response.on_hover_text(t(tip)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
             *filter = choice;
             ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
@@ -155,7 +154,7 @@ fn line(ui: &mut egui::Ui, entry: &Entry, now: u64, width: f32) -> bool {
     let routine = entry.topic == Topic::General && entry.tone != Tone::Trouble;
     let p = ui.painter();
     if entry.topic == Topic::Alarm {
-        p.rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(120, 24, 16, 60));
+        p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(120, 24, 16, 60));
     }
     let time = p.layout_no_wrap(super::clock(entry.tick), strong(11.0), if fresh { pal().accent_bright } else { pal().steel });
     let time_w = time.size().x;
@@ -165,11 +164,11 @@ fn line(ui: &mut egui::Ui, entry: &Entry, now: u64, width: f32) -> bool {
         _ if routine => None,
         Tone::Trouble => Some(pal().bad),
         Tone::Done => Some(pal().good),
-        Tone::Note => Some(pal().accent),
+        Tone::Note => Some(caution()),
     };
     let x = rect.left() + time_w.max(34.0) + 6.0;
     if let Some(colour) = mark {
-        p.rect_filled(Rect::from_min_size(pos2(x, rect.center().y - 6.0), vec2(3.0, 12.0)), 1.0, colour);
+        p.rect_filled(Rect::from_min_size(pos2(x, rect.center().y - 6.0), vec2(3.0, 12.0)), 0.0, colour);
     }
     let look = 44.0;
     let mut right = rect.right() - if entry.link.is_some() { look + 6.0 } else { 0.0 };

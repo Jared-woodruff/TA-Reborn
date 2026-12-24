@@ -1,29 +1,64 @@
-//! The Mods library's parts for the catalogue's mods: what is done with one (GET, UPDATE, PLAY, its
-//! switch, an import, its check), its pages and downloads, its release details, its picture, the mark
-//! of one that has none, the badge on it, progress rails and the celebration of an install.
+//! The Mods library's parts for the catalogue's mods: what can be done with one (GET, UPDATE, PLAY, its
+//! switch, an import, its check), its pages and downloads, what is known of its release, its picture, the
+//! mark of one that has none, the badge on it, progress rails and the celebration of an install.
 
 use ta_ui::tooltip::TooltipExt as _;
-use egui::{Align, Align2, Color32, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 
+use crate::app::Action;
 use crate::catalogue::{self, Download, Entry, Fit};
 use crate::getmods::Stage;
+use crate::library::Fact;
 use crate::theme::*;
-use crate::widgets::{self, ActionButton};
+use crate::widgets;
 use ta_ui::metal;
+use ta_ui::steel::{Lamp, Works};
 
-/// What a mod's controls ask for.
-pub(super) enum CardAction {
-    Get,
-    Cancel,
-    Play,
-    TurnOn,
-    TurnOff,
-    FromFile,
-    Open(String),
-    Info,
-    /// Puts away the reason the last install (or update) failed.
-    Dismiss,
+/// Something there is to do with the chosen mod, on a button of its own.
+pub(super) struct Deed {
+    /// Which it is: its button's name for the keys, wherever it stands among the others.
+    pub key: &'static str,
+    /// On its button, translated.
+    pub label: String,
+    /// What it comes to, under the pointer.
+    pub tip: String,
+    /// Why it cannot be done now, where it cannot.
+    pub why_not: Option<String>,
+    pub does: Does,
+}
+
+/// What a [`Deed`] asks for.
+pub(super) enum Does {
+    Act(Action),
+    /// The list of the mod's computer players, to choose which to play against.
+    Against,
+}
+
+impl Deed {
+    pub(super) fn new(key: &'static str, label: impl Into<String>, tip: impl Into<String>, action: Action) -> Self {
+        Self { key, label: label.into(), tip: tip.into(), why_not: None, does: Does::Act(action) }
+    }
+
+    /// Not to be done now, where there is a reason (`why`).
+    pub(super) fn unless(mut self, why: Option<impl Into<String>>) -> Self {
+        self.why_not = why.map(Into::into);
+        self
+    }
+}
+
+/// The [`Deed`] that turns a mod on or off.
+pub(super) const SWITCH: &str = "switch";
+
+/// An installed mod turned on or off, whichever it is not.
+pub(super) fn switch_deed(id: &str, on: bool) -> Deed {
+    let (label, action) = if on { (n("TURN OFF"), Action::DisableMod(id.into())) } else { (n("TURN ON"), Action::EnableMod(id.into())) };
+    Deed::new(SWITCH, t(label), t("Turn the mod on or off for the next game"), action)
+}
+
+/// All there is to know of how a mod fares.
+pub(super) fn info_deed(id: &str) -> Deed {
+    Deed::new("info", t("MOD INFO"), t("View validation results and known compatibility issues"), Action::ShowModReport(id.into()))
 }
 
 /// How long the celebration of a finished install lasts.
@@ -94,111 +129,61 @@ fn download_label(update: bool, bytes: u64, kept: Option<u64>) -> String {
     }
 }
 
-/// Keep release information visible for manual and installed mods too. Empty values
-/// are explicit rather than disappearing, and dates retain their month and day.
-pub(super) fn release_details(ui: &mut Ui, entry: &Entry) {
+/// What is known of a catalogue mod's release, for manual and installed mods too: what is not says so, rather than
+/// disappearing, and dates retain their month and day.
+pub(super) fn release_facts(entry: &Entry) -> [Fact<'static>; 3] {
     let release = entry.release();
-    let version = if release.version.is_empty() { t("Unknown") } else { release.version };
-    let date = if release.date.is_empty() { t("Unknown") } else { release.date };
-    let size = release.bytes.map(megabytes).unwrap_or_else(|| t("Unknown").to_string());
-    ui.horizontal_wrapped(|ui| {
-        for label in [tf("Version: {version}", &[("version", &version)]), tf("Released: {date}", &[("date", &date)]), tf("Download: {size}", &[("size", &size)])] {
-            widgets::tag(ui, &label, STEEL);
-        }
-    });
+    let known = |text: &str| if text.is_empty() { t("Unknown").to_string() } else { text.to_string() };
+    [Fact::new(n("VERSION"), known(release.version)), Fact::new(n("RELEASED"), known(release.date)), Fact::new(n("DOWNLOAD"), release.bytes.map_or_else(|| known(""), megabytes))]
 }
 
-/// The height of a mod's buttons on the details (its switch's too): all one height, as a mod's
-/// not in the catalogue are, and MOD INFO.
-pub(super) const BUTTON_HEIGHT: f32 = 28.0;
-
-/// What is done with a catalogue mod, in one flow of buttons (wrapping where the pane is narrow): first, in
-/// brass, the one thing most came for (get it, update it, play it; its creators' website, where only they
-/// hand it out), then its switch and its check. An install under way has its rail over them, one that
-/// failed the reason, over the buttons that try again.
-/// `stage`: where an install of it is, and whether that is from a file of the player's own.
-/// `wait` is why the catalogue's downloads wait (offline, ModDB not answering), if they do; `held`, why an
-/// installed mod is not updated here (its copy is the game's own); `running`, the game runs (PLAY waits
-/// for it: pressed, it would start nothing. An update does not: it goes in once the game has closed);
-/// `kept`, how much of its download is here from one that broke off.
+/// What can be done with a catalogue mod, what most came for first: got or updated, turned on or off and played; its
+/// creators' website, where only they hand it out, beside the file the player has from there; then its check.
+/// `failed`: its last install did. `wait` is why the catalogue's downloads wait (offline, ModDB not answering), if they
+/// do; `held`, why an installed mod is not updated here (its copy is the game's own); `running`, the game runs (PLAY
+/// waits for it: pressed, it would start nothing. An update does not: it goes in once the game has closed); `kept`, how
+/// much of its download is here from one that broke off.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&str>, enabled: bool, stage: Option<(&Stage, bool)>, wait: Option<&str>, running: bool, held: Option<&str>, kept: Option<u64>) -> Option<CardAction> {
-    let mut action = None;
+pub(super) fn offered(entry: &'static Entry, installed: Option<&str>, enabled: bool, failed: bool, wait: Option<&str>, running: bool, held: Option<&str>, kept: Option<u64>) -> Vec<Deed> {
     let manual = is_manual(entry);
-    let active = stage.filter(|(stage, _)| stage.active());
-    if let Some((stage, own)) = active {
-        let (fraction, label) = stage_progress(stage, own);
-        let (_, cancel) = progress_with_cross(ui, None, fraction, &label);
-        if cancel.hover_tip(t("Cancel")).clicked() { action = Some(CardAction::Cancel); }
-    }
-    // (A failed install says why where its rail was, over the buttons that try again: under them
-    // it was out of sight, below the details' fold. Its cross where the rail's was: the mod is as
-    // it was before.)
-    let failed = matches!(stage, Some((Stage::Failed(_), _)));
-    if let Some((Stage::Failed(why), _)) = stage {
-        ui.horizontal_top(|ui| {
-            let room = rail_width(ui);
-            ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(room);
-                super::mod_order::marked_lines(ui, widgets::Mark::Error, None, RichText::new(why).color(RED));
-            });
-            if widgets::icon_button(ui, widgets::Glyph::Close, true).hover_tip(t("Dismiss")).clicked() { action = Some(CardAction::Dismiss); }
-        });
-        ui.add_space(space::XS);
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        // Manual-only releases lead with the creator's website, beside local import.
-        if manual && installed.is_none()
-            && ui.add(ActionButton::primary("WEBSITE ↗").height(BUTTON_HEIGHT)).hover_tip(entry.page()).clicked()
-        {
-            action = Some(CardAction::Open(entry.page()));
+    let mut deeds = Vec::new();
+    // Releases the launcher cannot download lead with the creators' page, beside local import.
+    if page_leads(entry, installed.is_some()) { deeds.push(Deed::new("site", t(page_label(entry)), entry.page(), Action::OpenUrl(entry.page()))); }
+    let play = || Deed::new("play", t("PLAY"), t("Start the game with this mod (and no other conversion)"), Action::PlayMod(entry.id.into())).unless(running.then(|| t("The game is running.")));
+    let from = |file: &catalogue::File| tf("Download {file} from {source} and install it", &[("file", &file.name), ("source", &entry.source_name())]);
+    match (installed, entry.file) {
+        // (Over an older copy, never the release over a newer one. One of unknown version, added from Total
+        // Annihilation's folder, may be this release or a later one: it plays, and its menu offers the tested release
+        // over it.)
+        (Some(version), Some(file)) if known(version) && file.can_download() && crate::mod_library::update(entry, Some(version)).is_some() => {
+            deeds.push(Deed::new("get", download_label(true, file.bytes, kept), from(&file), Action::GetMod(entry.id)).unless(wait.or(held)));
+            // (An older copy is on or off all the same.)
+            deeds.extend([switch_deed(entry.id, enabled), play()]);
         }
-        if active.is_none() && entry.can_import() {
-            match (installed, entry.file) {
-                // (Over an older copy, never the release over a newer one. One of unknown version, added
-                // from Total Annihilation's folder, may be this release or a later one: it plays, and
-                // its menu offers the tested release over it.)
-                (Some(version), Some(file)) if known(version) && file.can_download() && crate::mod_library::update(entry, Some(version)).is_some() => {
-                    let why = wait.or(held);
-                    if ui.add_enabled(why.is_none(), ActionButton::primary(&download_label(true, file.bytes, kept)).height(BUTTON_HEIGHT))
-                        .disabled_tip(why.unwrap_or_default()).clicked() { action = Some(CardAction::Get); }
-                    if ui.add_enabled(!running, ActionButton::secondary("PLAY").height(BUTTON_HEIGHT)).disabled_tip(t("The game is running.")).clicked() { action = Some(CardAction::Play); }
-                    // (An older copy is on or off all the same: its switch beside the update.)
-                    if let Some(turned) = switch(ui, entry.name, enabled) { action = Some(turned); }
-                }
-                (Some(_), _) => {
-                    if ui.add_enabled(!running, ActionButton::primary("PLAY").height(BUTTON_HEIGHT)).hover_tip(t("Start the game with this mod (and no other conversion)"))
-                        .disabled_tip(t("The game is running.")).clicked() { action = Some(CardAction::Play); }
-                    if let Some(turned) = switch(ui, entry.name, enabled) { action = Some(turned); }
-                }
-                (None, Some(file)) if file.can_download() => {
-                    let get = ui.add_enabled(wait.is_none(), ActionButton::primary(&download_label(false, file.bytes, kept)).height(BUTTON_HEIGHT));
-                    let get = match wait {
-                        Some(why) => get.disabled_tip(why),
-                        None => get.hover_tip(tf("Download {file} from {source} and install it", &[("file", &file.name), ("source", &entry.source_name())])),
-                    };
-                    if get.clicked() { action = Some(CardAction::Get); }
-                }
-                _ => {}
-            }
-            // A file of the player's own: beside the website it comes from, over a copy known to be older than
-            // the release only that hands out, and where a download failed or cannot be had now; else in the
-            // menu. (Unpinned project releases stay importable for future updates; tested releases retain
-            // their exact version and checksum checks in the installer.)
-            let older = installed.is_some_and(known) && crate::mod_library::update(entry, installed).is_some();
-            let way_in = failed || manual && older || installed.is_none() && (manual || wait.is_some());
-            if way_in && entry.file.is_none_or(|file| installed != Some(file.version)) && (installed.is_none() || held.is_none())
-                && ui.add(ActionButton::secondary("INSTALL FROM FILE…").height(BUTTON_HEIGHT))
-                    .hover_tip(tf("Install {file} from your computer", &[("file", &entry.file.map_or(entry.name, |file| file.name))])).clicked()
-            {
-                action = Some(CardAction::FromFile);
-            }
-        }
-        if super::mod_report::info_button(ui).clicked() { action = Some(CardAction::Info); }
-    });
-    action
+        (Some(_), _) => deeds.extend([switch_deed(entry.id, enabled), play()]),
+        (None, Some(file)) if file.can_download() => deeds.push(Deed::new("get", download_label(false, file.bytes, kept), from(&file), Action::GetMod(entry.id)).unless(wait)),
+        _ => {}
+    }
+    // A file of the player's own: beside the website it comes from, over a copy known to be older than the release only
+    // that hands out, and where a download failed or cannot be had now; else in the menu. (Unpinned project releases stay
+    // importable for future updates; tested releases retain their exact version and checksum checks in the installer.)
+    let older = installed.is_some_and(known) && crate::mod_library::update(entry, installed).is_some();
+    let way_in = failed || manual && older || installed.is_none() && (manual || wait.is_some());
+    if way_in && entry.can_import() && entry.file.is_none_or(|file| installed != Some(file.version)) && (installed.is_none() || held.is_none()) {
+        let tip = tf("Install {file} from your computer", &[("file", &entry.file.map_or(entry.name, |file| file.name))]);
+        let deed = Deed::new("file", t("INSTALL FROM FILE…"), tip, Action::InstallModFromFile(entry.id));
+        // (The way to get it now, where its download cannot be had: at once after that.)
+        deeds.insert(deeds.len().min(1), deed);
+    }
+    deeds.push(info_deed(entry.id));
+    deeds
 }
+
+/// Whether a catalogue mod is had from its page alone: only its creators hand it out, or it has no file at all.
+fn page_leads(entry: &Entry, installed: bool) -> bool { !installed && (is_manual(entry) || !entry.can_import()) }
+
+/// What a catalogue mod's page is.
+fn page_label(entry: &Entry) -> &'static str { if entry.project.is_none() && entry.moddb().is_some() { n("MODDB ↗") } else { n("WEBSITE ↗") } }
 
 /// Whether a copy's version is known (one added from Total Annihilation's folder has none).
 pub(super) fn known(version: &str) -> bool { !matches!(version.trim(), "" | "unverified") }
@@ -206,23 +191,22 @@ pub(super) fn known(version: &str) -> bool { !matches!(version.trim(), "" | "unv
 /// Whether only its creators hand out a catalogue mod: the launcher cannot download it.
 fn is_manual(entry: &Entry) -> bool { entry.fit == Fit::Unverified || entry.file.is_some_and(|file| !file.can_download()) }
 
-/// A catalogue mod's pages (its creators', where the button over the page does not lead there already; the
-/// host of the tested release) and where its files are to be had by hand: a row of links.
-pub(super) fn links_ui(ui: &mut Ui, entry: &'static Entry, installed: bool) -> Option<CardAction> {
-    let mut action = None;
+/// A catalogue mod's pages (its creators', where no button leads there already; the host of the tested release) and
+/// where its files are to be had by hand: a row of links. The page asked for.
+pub(super) fn links_ui(ui: &mut Ui, entry: &'static Entry, installed: bool) -> Option<String> {
+    let mut page = None;
     let manual = is_manual(entry);
     let link = |ui: &mut Ui, label: &str| {
-        let response = ui.link(RichText::new(t(label)).font(strong(12.0)).color(AMBER));
+        let response = ui.link(RichText::new(t(label)).font(strong(12.0)).color(CREAM));
         widgets::reveal_focus(ui, &response);
         response
     };
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(14.0, 6.0);
-        let website = if entry.project.is_none() && entry.moddb().is_some() { n("MODDB ↗") } else { n("WEBSITE ↗") };
-        if (!manual || installed) && link(ui, website).hover_tip(entry.page()).clicked() { action = Some(CardAction::Open(entry.page())); }
+        if !page_leads(entry, installed) && link(ui, page_label(entry)).hover_tip(entry.page()).clicked() { page = Some(entry.page()); }
         // Keep the tested release's host credited without replacing the creator's page.
         if entry.project.is_some() && entry.moddb().is_some() && link(ui, "MODDB ↗").hover_tip(entry.source_page()).clicked() {
-            action = Some(CardAction::Open(entry.source_page()));
+            page = Some(entry.source_page());
         }
         if !manual && (entry.file.is_some_and(|file| matches!(file.download, Download::Direct(_))) || !entry.links.is_empty()) {
             let links = link(ui, n("DOWNLOAD LINKS"));
@@ -231,7 +215,7 @@ pub(super) fn links_ui(ui: &mut Ui, entry: &'static Entry, installed: bool) -> O
                     for (index, url) in urls.iter().enumerate() {
                         let label = if index == 0 { n("Main download") } else { n("Backup download") };
                         if ui.button(t(label)).hover_tip(*url).clicked() {
-                            action = Some(CardAction::Open((*url).into()));
+                            page = Some((*url).into());
                             ui.close();
                         }
                     }
@@ -243,7 +227,7 @@ pub(super) fn links_ui(ui: &mut Ui, entry: &'static Entry, installed: bool) -> O
                     ui.label(RichText::new(t("Optional downloads")).strong());
                     for link in entry.links {
                         if ui.button(t(link.label)).hover_tip(link.url).clicked() {
-                            action = Some(CardAction::Open(link.url.into()));
+                            page = Some(link.url.into());
                             ui.close();
                         }
                     }
@@ -251,30 +235,7 @@ pub(super) fn links_ui(ui: &mut Ui, entry: &'static Entry, installed: bool) -> O
             });
         }
     });
-    action
-}
-
-/// An installed mod's switch and the word for where it stands (ON or OFF): what the player asked
-/// by it, when they did.
-fn switch(ui: &mut Ui, name: &str, enabled: bool) -> Option<CardAction> {
-    let mut on = enabled;
-    let turned = switch_and_word(ui, enabled, BUTTON_HEIGHT, |ui| widgets::toggle_named(ui, &mut on, name).hover_tip(t("Turn the mod on or off for the next game"))).changed();
-    turned.then_some(if on { CardAction::TurnOn } else { CardAction::TurnOff })
-}
-
-/// A mod's switch (`toggle`'s) and its word after it, ON or OFF, kept together where a row wraps
-/// (the word never on a line of its own, away from its switch), `height` high, as the buttons
-/// beside them are. What `toggle` made of the switch.
-pub(super) fn switch_and_word(ui: &mut Ui, enabled: bool, height: f32, toggle: impl FnOnce(&mut Ui) -> egui::Response) -> egui::Response {
-    let word = widgets::galley(ui, RichText::new(t(if enabled { "ON" } else { "OFF" })).font(strong(12.0)));
-    // (A switch is 48 points wide: `widgets::toggle_named`.)
-    let size = vec2(48.0 + ui.spacing().item_spacing.x + word.size().x, height);
-    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        let switch = toggle(ui);
-        let (rect, _) = ui.allocate_exact_size(word.size(), Sense::hover());
-        ui.painter().galley(rect.min, word, if enabled { GREEN } else { STEEL });
-        switch
-    }).inner
+    page
 }
 
 /// How much a download is, its unit and its decimal point as the language in use writes them.
@@ -325,9 +286,9 @@ pub(super) fn paint_mark(painter: &egui::Painter, centre: Pos2, side: f32, plate
     match plate.icon {
         Some(icon) => {
             let at = Rect::from_center_size(centre, vec2(side, side) * 0.9);
-            painter.rect_filled(at.translate(vec2(2.0, 3.0)), CornerRadius::same(3), Color32::from_black_alpha(130));
-            painter.add(egui::Shape::Rect(egui::epaint::RectShape::filled(at, CornerRadius::same(2), Color32::WHITE).with_texture(icon.id(), square_uv(icon))));
-            painter.add(metal::bezel(at, (side * 0.045).clamp(2.0, 5.0), side >= 60.0));
+            painter.rect_filled(at.translate(vec2(2.0, 3.0)), CornerRadius::ZERO, Color32::from_black_alpha(130));
+            painter.add(egui::Shape::Rect(egui::epaint::RectShape::filled(at, CornerRadius::ZERO, Color32::WHITE).with_texture(icon.id(), square_uv(icon))));
+            painter.add(metal::bezel(painter.ctx(), at, (side * 0.045).clamp(2.0, 5.0), side >= 60.0));
         }
         None => {
             paint_badge(painter, centre, side, plate.kind, hue.lerp_to_gamma(Color32::from_gray(90), 0.35 * (1.0 - lit)), &initials(plate.name));
@@ -383,8 +344,8 @@ fn paint_pins(painter: &egui::Painter, centre: Pos2, side: f32) {
             painter.rect_filled(pin.translate(vec2(2.0, 3.0)), 0.0, Color32::from_black_alpha(110));
             // (Those facing up and to the left catch the light, as the rim's upper edges do.)
             let facing = out.y < 0.0 || out.x < 0.0;
-            painter.rect_filled(pin, CornerRadius::same(1), if facing { lit } else { metal::STEEL_SHADE });
-            painter.rect_stroke(pin, CornerRadius::same(1), Stroke::new(1.0, metal::STEEL_EDGE), StrokeKind::Inside);
+            painter.rect_filled(pin, CornerRadius::ZERO, if facing { lit } else { metal::STEEL_SHADE });
+            painter.rect_stroke(pin, CornerRadius::ZERO, Stroke::new(1.0, metal::STEEL_EDGE), StrokeKind::Inside);
         }
     }
 }
@@ -486,17 +447,19 @@ pub(super) fn square_uv(texture: &TextureHandle) -> Rect {
     }
 }
 
-/// A small label on a dark plate, with a lit lamp.
+/// A small label on a dark plate, with a lit lamp in the colour of what it says.
 pub(super) fn badge(ui: &Ui, painter: &egui::Painter, at: Pos2, text: &str, color: Color32, align: Align2) {
-    let galley = widgets::galley(ui, RichText::new(text).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-    let rect = align.anchor_size(at, galley.size() + vec2(24.0, 8.0));
-    painter.rect(rect, CornerRadius::same(2), Color32::from_black_alpha(200), Stroke::new(1.0, metal::STEEL_SHADE), StrokeKind::Inside);
-    painter.add(metal::lamp(pos2(rect.min.x + 10.0, rect.center().y), 2.8, color, 1.0));
-    painter.galley(pos2(rect.min.x + 18.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    let galley = widgets::galley(ui, RichText::new(text).font(strong(12.0)));
+    let rect = align.anchor_size(at, galley.size() + vec2(28.0, 7.0));
+    painter.rect(rect, CornerRadius::ZERO, Color32::from_black_alpha(205), Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
+    let mut works = Works::new(ui.ctx(), 1.0);
+    works.one_lamp(Rect::from_center_size(pos2(rect.min.x + 11.0, rect.center().y), vec2(5.0, 11.0)), if color == STEEL { 0.0 } else { 1.0 }, Lamp::of(color));
+    painter.add(works.done());
+    painter.galley_with_override_text_color(pos2(rect.min.x + 20.0, rect.center().y - galley.size().y / 2.0), galley, TEXT_BRIGHT);
 }
 
 /// The height [`progress`] takes: its label, then its rail.
-const PROGRESS_HEIGHT: f32 = 42.0;
+pub(super) const PROGRESS_HEIGHT: f32 = 42.0;
 /// Where its rail starts, under the label.
 const RAIL_TOP: f32 = 20.0;
 /// A cross's width (`widgets::icon_button`'s).
@@ -512,7 +475,7 @@ pub(super) fn progress(ui: &mut Ui, width: f32, fraction: Option<f32>, label: &s
     let rail = Rect::from_min_max(pos2(rect.left(), rect.top() + RAIL_TOP), rect.max);
     // (What has not begun waits: nobody works on it.)
     ta_ui::progress::paint(ui, rail, fraction, fraction != Some(0.0));
-    let text = egui::WidgetText::from(RichText::new(label).font(strong(12.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)))
+    let text = egui::WidgetText::from(RichText::new(label).font(strong(12.0)))
         .into_galley(ui, Some(egui::TextWrapMode::Truncate), (width - 12.0).max(1.0), egui::TextStyle::Body);
     // Keep the readable value clear of the moving construction head at every
     // fraction, especially the middle of a download.
@@ -557,7 +520,7 @@ pub(super) fn confetti(painter: &egui::Painter, origin: Pos2, age: f32, seed: &s
         state ^= state << 5;
         (state >> 8) as f32 / (1u32 << 24) as f32
     };
-    let colors = [AMBER, AMBER_BRIGHT, GREEN, SKY, TEXT_BRIGHT];
+    let colors = [CREAM, LIVE_BRIGHT, GREEN, SKY, TEXT_BRIGHT];
     let fade = (1.0 - (age - CELEBRATION + 0.6).max(0.0) / 0.6).clamp(0.0, 1.0);
     for i in 0..42 {
         let angle = std::f32::consts::PI * (1.1 + 0.8 * random());
@@ -576,6 +539,7 @@ pub(super) fn confetti(painter: &egui::Painter, origin: Pos2, age: f32, seed: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::driven::Driven;
 
     fn collect_text(shape: &Shape, text: &mut String) {
         match shape {
@@ -585,41 +549,61 @@ mod tests {
         }
     }
 
-    /// A catalogue mod's buttons and its links, as its details have them.
-    #[allow(clippy::too_many_arguments)]
-    fn controls(ui: &mut Ui, entry: &'static Entry, installed: Option<&str>, enabled: bool, stage: Option<&Stage>, wait: Option<&str>, running: bool, kept: Option<u64>) -> Option<CardAction> {
-        let done = footer_ui(ui, entry, installed, enabled, stage.map(|stage| (stage, false)), wait, running, None, kept);
-        done.or(links_ui(ui, entry, installed.is_some()))
-    }
-
-    #[test]
-    fn failed_mod_updates_keep_their_error_and_manual_import_visible() {
+    /// What can be done with a catalogue mod, by its buttons' words, what most came for first (its details have them all:
+    /// on the wall under its screen, and in its picture's menu); and the words of its links, which stand in a narrow
+    /// column without running out of it.
+    fn told(entry: &'static Entry, installed: Option<&str>, enabled: bool, wait: Option<&str>) -> (Vec<String>, String) {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        let entry = &catalogue::MODS[0];
-        for installed in [None, Some("old version")] {
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-            let mut bounds = Rect::NOTHING;
-            let mut output = ctx.run_ui(input, |ui| {
-                controls(ui, entry, installed, false, Some(&Stage::Failed("Connection interrupted".into())), None, false, None);
-                bounds = ui.min_rect();
-            });
-            output.textures_delta.clear();
-            let mut text = String::new();
-            for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
-            assert!(text.contains("Connection interrupted"), "failed upgrades must explain the failure");
-            assert!(text.contains("INSTALL FROM FILE…"), "manual recovery remains available after a failed download");
-            assert!(bounds.max.x <= 301.0, "wrapped controls fit a compact card: {bounds:?}");
-            // (The reason where the rail was, over the buttons: under them it fell below the fold.)
-            fn top(shape: &Shape, words: &str) -> Option<f32> {
-                match shape {
-                    Shape::Text(text) if text.galley.job.text.contains(words) => Some(text.pos.y),
-                    Shape::Vec(items) => items.iter().find_map(|shape| top(shape, words)),
-                    _ => None,
-                }
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
+        let mut bounds = Rect::NOTHING;
+        let mut output = ctx.run_ui(input, |ui| {
+            links_ui(ui, entry, installed.is_some());
+            bounds = ui.min_rect();
+        });
+        output.textures_delta.clear();
+        assert!(bounds.max.x <= 301.0, "its links wrap within a narrow column: {bounds:?}");
+        let mut links = String::new();
+        for shape in &output.shapes { collect_text(&shape.shape, &mut links); }
+        (offered(entry, installed, enabled, false, wait, false, None, None).into_iter().map(|deed| deed.label).collect(), links)
+    }
+
+    /// The one of what can be done that goes by `key`.
+    fn deed(deeds: &[Deed], key: &str) -> Option<usize> { deeds.iter().position(|deed| deed.key == key) }
+
+    /// A copy of the catalogue's `entry` among the player's mods, as far as its manifest says.
+    fn have(launcher: &mut Driven, entry: &Entry, version: &str) {
+        let folder = launcher.root.join("mods").join(entry.id);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mod.toml"), format!("id = \"{}\"\nname = \"{}\"\nversion = \"{version}\"\n", entry.id, entry.name)).unwrap();
+        launcher.app.refresh_mods();
+    }
+
+    /// An install or an update that failed says why, the first of its details' words and whole in sight (under the
+    /// fold nobody saw it); and there is its way in by hand, on a button right after the one that tries it again.
+    #[test]
+    fn failed_mod_updates_keep_their_error_and_manual_import_visible() {
+        for entry in &catalogue::MODS[..1] {
+            for installed in [None, Some("old version")] {
+                let deeds = offered(entry, installed, false, true, None, false, None, None);
+                assert_eq!(deed(&deeds, "file"), Some(1), "manual recovery remains available after a failed download, next to it");
+                assert!(deeds[1].why_not.is_none() && matches!(&deeds[1].does, Does::Act(Action::InstallModFromFile(id)) if *id == entry.id));
             }
-            let at = |words: &str| output.shapes.iter().find_map(|shape| top(&shape.shape, words)).unwrap_or_else(|| panic!("{words} shown"));
-            assert!(at("Connection interrupted") < at("INSTALL FROM FILE…"), "a failure's reason comes before the buttons that try again");
+        }
+        let entry = catalogue::get("totalmayhem").unwrap();
+        for installed in [false, true] {
+            let (mut launcher, _, _) = Driven::new(&format!("mod_failed_{installed}"), &["First"], vec2(1120.0, 720.0));
+            if installed { have(&mut launcher, entry, "0.9"); }
+            launcher.app.show_wanted_mod(entry.id);
+            launcher.app.installer.stages.insert(entry.id.into(), Stage::Failed("Connection interrupted".into()));
+            for size in [vec2(940.0, 600.0), vec2(1120.0, 720.0), vec2(1600.0, 900.0)] {
+                launcher.pixels = size;
+                launcher.settle();
+                assert!(launcher.says("Connection interrupted"), "{size:?}: failed upgrades must explain the failure");
+                let whole = |name: &str| launcher.named(name).is_some_and(|control| control.seen.contains_rect(control.rect.shrink(0.5)));
+                assert!(whole("INSTALL FROM FILE…"), "{size:?}: its way in by hand is on the page");
+            }
+            launcher.done();
         }
     }
 
@@ -634,15 +618,11 @@ mod tests {
         assert_eq!(download_label(false, 241 * MB, None), "GET · 241 MB");
         assert_eq!(download_label(false, 241 * MB, Some(229 * MB)), "GET · 12 MB left");
         assert_eq!(download_label(true, 241 * MB, Some(233 * MB)), "UPDATE · 8.0 MB left");
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
         let entry = catalogue::get("totalmayhem").unwrap();
         let bytes = entry.file.unwrap().bytes;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| { controls(ui, entry, None, false, None, None, false, Some(bytes - 3 * MB)); });
-        output.textures_delta.clear();
-        let mut text = String::new();
-        for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
-        assert!(text.contains("GET · 3.0 MB left"), "{text}");
+        for (installed, words) in [(None, "GET · 3.0 MB left"), (Some("0.9"), "UPDATE · 3.0 MB left")] {
+            assert_eq!(offered(entry, installed, false, false, None, false, None, Some(bytes - 3 * MB))[0].label, words);
+        }
     }
 
     #[test]
@@ -662,110 +642,81 @@ mod tests {
         }
         let entry = catalogue::get("totalmayhem").unwrap();
         for (label, expected) in [("WEBSITE ↗", entry.page()), ("MODDB ↗", entry.source_page())] {
+            let (deeds, links) = told(entry, None, false, None);
+            assert!(deeds[0].starts_with("GET ·") && links.contains(label), "{label} beside what gets it: {deeds:?} {links}");
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
             let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-            let mut bounds = Rect::NOTHING;
-            let mut output = ctx.run_ui(input(), |ui| {
-                controls(ui, entry, None, false, None, None, false, None);
-                bounds = ui.min_rect();
-            });
+            let mut output = ctx.run_ui(input(), |ui| { links_ui(ui, entry, false); });
             output.textures_delta.clear();
-            let mut text = String::new();
-            for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
-            assert!(text.contains("GET ·"), "beside what gets it");
-            assert!(bounds.max.x <= 301.0, "project and provider controls wrap within compact cards: {bounds:?}");
             let at = output.shapes.iter().find_map(|shape| text_center(&shape.shape, label)).expect("link is visible");
-            let mut action = None;
+            let mut page = None;
             for pressed in [true, false] {
                 let mut raw = input();
                 raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
-                ctx.run_ui(raw, |ui| { action = controls(ui, entry, None, false, None, None, false, None); }).drop_without_applying_deltas();
+                ctx.run_ui(raw, |ui| page = links_ui(ui, entry, false)).drop_without_applying_deltas();
             }
-            assert!(matches!(action, Some(CardAction::Open(ref url)) if url == &expected), "{label} opens its own page");
+            assert_eq!(page.as_ref(), Some(&expected), "{label} opens its own page");
         }
     }
 
-    /// PLAY on an installed mod's card waits while the game runs: pressed, it switched the
+    /// PLAY on an installed mod's details waits while the game runs: pressed, it switched the
     /// conversion for a game that never started.
     #[test]
     fn play_on_a_card_waits_while_the_game_runs() {
-        fn centre(shape: &Shape, label: &str) -> Option<Pos2> {
-            match shape {
-                Shape::Text(text) if text.galley.job.text == label => Some(text.pos + text.galley.rect.center().to_vec2()),
-                Shape::Vec(items) => items.iter().find_map(|shape| centre(shape, label)),
-                _ => None,
-            }
-        }
         let entry = catalogue::get("totalmayhem").unwrap();
         for running in [true, false] {
-            let ctx = egui::Context::default();
-            crate::theme::install(&ctx);
-            let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-            let mut output = ctx.run_ui(input(), |ui| { controls(ui, entry, Some(entry.release().version), true, None, None, running, None); });
-            output.textures_delta.clear();
-            let at = output.shapes.iter().find_map(|shape| centre(&shape.shape, "PLAY")).expect("PLAY is shown");
-            let mut action = None;
-            for pressed in [true, false] {
-                let mut raw = input();
-                raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
-                ctx.run_ui(raw, |ui| { action = action.take().or(controls(ui, entry, Some(entry.release().version), true, None, None, running, None)); }).drop_without_applying_deltas();
-            }
-            assert_eq!(matches!(action, Some(CardAction::Play)), !running, "the game running: {running}");
+            let deeds = offered(entry, Some(entry.release().version), true, false, None, running, None, None);
+            let play = &deeds[deed(&deeds, "play").expect("PLAY is offered")];
+            assert!(matches!(&play.does, Does::Act(Action::PlayMod(id)) if id == entry.id));
+            assert_eq!(play.why_not.is_some(), running, "the game running: {running}");
         }
+        let (mut launcher, _, _) = Driven::new("mod_play_waits", &["First"], vec2(1120.0, 720.0));
+        have(&mut launcher, entry, entry.release().version);
+        launcher.app.show_wanted_mod(entry.id);
+        launcher.settle();
+        assert!(launcher.named("PLAY").is_some_and(|play| !play.off), "PLAY is shown");
+        launcher.app.show("running");
+        launcher.settle();
+        assert!(launcher.named("PLAY").is_some_and(|play| play.off), "it waits for the game");
+        launcher.click("PLAY");
+        assert!(launcher.app.config.mods.enabled.is_empty() && launcher.app.turn_on_prompt.is_none(), "pressed, it changes nothing");
+        launcher.done();
     }
 
     #[test]
     fn manual_only_mod_card_keeps_website_and_import_without_download_controls() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
         let entry = catalogue::get("finalfrontier").unwrap();
         for installed in [None, Some("old version"), Some("7.4")] {
             for online in [false, true] {
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-                let mut bounds = Rect::NOTHING;
-                let mut output = ctx.run_ui(input, |ui| {
-                    controls(ui, entry, installed, false, None, (!online).then_some("The launcher is offline."), false, None);
-                    bounds = ui.min_rect();
-                });
-                output.textures_delta.clear();
-                let mut text = String::new();
-                for shape in output.shapes { collect_text(&shape.shape, &mut text); }
-                assert!(text.contains("WEBSITE"));
-                assert_eq!(text.contains("INSTALL FROM FILE…"), installed != Some("7.4"));
-                assert_eq!(text.contains("PLAY"), installed.is_some());
+                let (deeds, links) = told(entry, installed, false, (!online).then_some("The launcher is offline."));
+                // (On a button till it is in, then among its links: never twice.)
+                assert_eq!(deeds[0].starts_with("WEBSITE"), installed.is_none(), "{deeds:?}");
+                assert_eq!(links.contains("WEBSITE"), installed.is_some(), "{links}");
+                assert_eq!(deeds.iter().any(|label| label == "INSTALL FROM FILE…"), installed != Some("7.4"), "{installed:?}: {deeds:?}");
+                assert_eq!(deeds.iter().any(|label| label == "PLAY"), installed.is_some());
+                let all = deeds.join("\n") + "\n" + &links;
                 for unwanted in ["GET ·", "UPDATE ·", "DOWNLOAD LINKS", "Main download", "Backup download", "Optional downloads"] {
-                    assert!(!text.contains(unwanted), "manual-only cards must not offer {unwanted}");
+                    assert!(!all.contains(unwanted), "manual-only cards must not offer {unwanted}");
                 }
-                assert!(bounds.max.x <= 301.0, "manual controls fit compact cards: {bounds:?}");
             }
         }
     }
 
     #[test]
     fn unverified_project_keeps_import_and_installed_controls_without_stale_updates() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
         let entry = Box::leak(Box::new(Entry { file: None, fit: Fit::Unverified, ..*catalogue::get("escalation").unwrap() }));
         for installed in [None, Some("Gold 9.4.0"), Some("Gold 10.2.0"), Some("unverified")] {
             for online in [false, true] {
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-                let mut bounds = Rect::NOTHING;
-                let mut output = ctx.run_ui(input, |ui| {
-                    controls(ui, entry, installed, true, None, (!online).then_some("The launcher is offline."), false, None);
-                    bounds = ui.min_rect();
-                });
-                output.textures_delta.clear();
-                let mut text = String::new();
-                for shape in output.shapes { collect_text(&shape.shape, &mut text); }
-                assert!(text.contains("WEBSITE"));
-                assert_eq!(text.contains("INSTALL FROM FILE…"), installed.is_none(), "the way in, till it is in (then in its menu)");
-                assert_eq!(text.contains("PLAY"), installed.is_some());
-                assert_eq!(text.lines().any(|line| line == "ON"), installed.is_some(), "installed imports retain the enabled control");
+                let (deeds, links) = told(entry, installed, true, (!online).then_some("The launcher is offline."));
+                let all = deeds.join("\n") + "\n" + &links;
+                assert!(all.contains("WEBSITE"));
+                assert_eq!(deeds.iter().any(|label| label == "INSTALL FROM FILE…"), installed.is_none(), "the way in, till it is in (then in its menu)");
+                assert_eq!(deeds.iter().any(|label| label == "PLAY"), installed.is_some());
+                assert_eq!(deeds.iter().any(|label| label == "TURN OFF"), installed.is_some(), "installed imports retain the enabled control");
                 for unwanted in ["GET ·", "UPDATE ·", "MODDB", "DOWNLOAD LINKS"] {
-                    assert!(!text.contains(unwanted), "unverified project cards must not offer {unwanted}");
+                    assert!(!all.contains(unwanted), "unverified project cards must not offer {unwanted}");
                 }
-                assert!(bounds.max.x <= 301.0, "project controls fit compact cards: {bounds:?}");
             }
         }
         assert!(!crate::mod_library::plays_well(entry, false, &crate::validation::ValidationStatus::Unknown));
@@ -775,36 +726,25 @@ mod tests {
     /// beside UPDATE, and a click on it turns the mod off (or on).
     #[test]
     fn an_outdated_copy_keeps_its_switch() {
-        // (A label in a wrapped row is laid out from the row's start: its words where they show.)
-        fn centre(shape: &Shape, label: &str) -> Option<Pos2> {
-            match shape {
-                Shape::Text(text) if text.galley.job.text == label => {
-                    let row = text.galley.rows.iter().find(|row| !row.glyphs.is_empty())?;
-                    Some(text.pos + row.rect_without_leading_space().center().to_vec2())
-                }
-                Shape::Vec(items) => items.iter().find_map(|shape| centre(shape, label)),
-                _ => None,
-            }
-        }
         let entry = catalogue::get("totalmayhem").unwrap();
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 700.0))), ..Default::default() };
-        let mut output = ctx.run_ui(input(), |ui| { controls(ui, entry, Some("0.9"), true, None, None, false, None); });
-        output.textures_delta.clear();
-        let mut text = String::new();
-        for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
-        assert!(text.contains("UPDATE ·") && text.lines().any(|line| line == "ON"), "its update and its switch: {text}");
-        // The switch is just before its word.
-        let word = output.shapes.iter().find_map(|shape| centre(&shape.shape, "ON")).expect("ON is shown");
-        let at = word - vec2(40.0, 0.0);
-        let mut action = None;
-        for pressed in [true, false] {
-            let mut raw = input();
-            raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
-            ctx.run_ui(raw, |ui| { action = action.take().or(controls(ui, entry, Some("0.9"), true, None, None, false, None)); }).drop_without_applying_deltas();
+        for on in [true, false] {
+            let deeds = offered(entry, Some("0.9"), on, false, None, false, None, None);
+            assert!(deeds[0].label.starts_with("UPDATE ·"), "{}", deeds[0].label);
+            let switch = &deeds[deed(&deeds, SWITCH).expect("its switch")];
+            assert_eq!((switch.label.as_str(), switch.why_not.is_none()), (if on { "TURN OFF" } else { "TURN ON" }, true));
         }
-        assert!(matches!(action, Some(CardAction::TurnOff)), "turned off by its switch");
+        let (mut launcher, _, _) = Driven::new("mod_outdated", &["First"], vec2(1120.0, 720.0));
+        have(&mut launcher, entry, "0.9");
+        launcher.app.config.mods.enabled = vec![entry.id.into()];
+        launcher.app.show_wanted_mod(entry.id);
+        launcher.settle();
+        assert!(launcher.spoken.iter().any(|control| control.name.starts_with("UPDATE ·")), "its update");
+        launcher.click("TURN OFF");
+        assert!(launcher.app.config.mods.enabled.is_empty(), "turned off by its switch");
+        launcher.settle();
+        launcher.click("TURN ON");
+        assert_eq!(launcher.app.config.mods.enabled, [entry.id], "and on");
+        launcher.done();
     }
 
     /// The details offer UPDATE only for an older copy than the catalogue's release: never to put
@@ -812,17 +752,11 @@ mod tests {
     /// of unknown version, which may be either.
     #[test]
     fn update_is_offered_only_over_an_older_copy() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
         let entry = catalogue::get("totalmayhem").unwrap();
         let file = entry.file.unwrap();
-        for (installed, offered) in [("0.9", true), (&*format!("v{}", file.version), false), ("99.0.0", false), ("unverified", false)] {
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| { controls(ui, entry, Some(installed), true, None, None, false, None); });
-            output.textures_delta.clear();
-            let mut text = String::new();
-            for shape in output.shapes { collect_text(&shape.shape, &mut text); }
-            assert_eq!(text.contains("UPDATE ·"), offered, "{installed} against {}: {text}", file.version);
+        for (installed, update) in [("0.9", true), (&*format!("v{}", file.version), false), ("99.0.0", false), ("unverified", false)] {
+            let (deeds, _) = told(entry, Some(installed), true, None);
+            assert_eq!(deeds.iter().any(|label| label.starts_with("UPDATE ·")), update, "{installed} against {}: {deeds:?}", file.version);
         }
     }
 
@@ -876,12 +810,13 @@ mod tests {
             ("czta", "Unknown", "Unknown", "Unknown")] {
             let mut bounds = Rect::NOTHING;
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(280.0, 700.0))), ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| { release_details(ui, catalogue::get(id).unwrap()); bounds = ui.min_rect(); });
+            let mut output = ctx.run_ui(input, |ui| { crate::library::facts(ui, &release_facts(catalogue::get(id).unwrap())); bounds = ui.min_rect(); });
             output.textures_delta.clear();
             let mut text = String::new();
             for shape in output.shapes { collect_text(&shape.shape, &mut text); }
-            for wanted in [format!("Version: {version}"), format!("Released: {date}"), format!("Download: {size}")] {
-                assert!(text.contains(&wanted), "{id}: missing {wanted}");
+            // (Each caption, and its value after it.)
+            for wanted in [format!("VERSION\n{version}\n"), format!("RELEASED\n{date}\n"), format!("DOWNLOAD\n{size}\n")] {
+                assert!(text.contains(&wanted), "{id}: missing {wanted}: {text}");
             }
             assert!(bounds.max.x <= 281.0, "metadata fits compact cards: {bounds:?}");
         }
@@ -920,42 +855,6 @@ mod tests {
         }).collect()
     }
 
-    /// A catalogue mod's actions are one flow of a few buttons at one height (as a mod's not in the
-    /// catalogue are), each on to the next row only when the row it would follow on has no room for it,
-    /// what most came for the first of them.
-    #[test]
-    fn a_mods_actions_are_one_flow_at_one_height() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        ctx.enable_accesskit();
-        let width = 300.0;
-        for (id, installed) in [("escalation", true), ("totalmayhem", true), ("totalmayhem", false)] {
-            let entry = catalogue::get(id).unwrap();
-            let version = installed.then(|| entry.release().version);
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 700.0))), ..Default::default() };
-            let mut right = 0.0;
-            let mut output = ctx.run_ui(input, |ui| {
-                right = ui.max_rect().right();
-                footer_ui(ui, entry, version, true, None, None, false, None, None);
-            });
-            output.textures_delta.clear();
-            let first = match (installed, id) { (true, _) => "PLAY", (false, "escalation") => "WEBSITE ↗", _ => "GET · " };
-            let mut buttons: Vec<(String, Rect)> = spoken(&mut output).into_iter()
-                .filter(|(name, _)| name.starts_with(first) || ["INSTALL FROM FILE…", "MOD INFO"].contains(&name.as_str()))
-                .collect();
-            assert!(buttons.iter().any(|(name, _)| name == "MOD INFO"), "{id}: MOD INFO shown: {buttons:?}");
-            for (name, rect) in &buttons { assert!((rect.height() - BUTTON_HEIGHT).abs() < 0.5, "{id}: {name} as tall as the others: {rect:?}"); }
-            buttons.sort_by(|a, b| (a.1.top(), a.1.left()).partial_cmp(&(b.1.top(), b.1.left())).unwrap());
-            for pair in buttons.windows(2) {
-                let ((before, a), (after, b)) = (&pair[0], &pair[1]);
-                if b.top() > a.top() + 0.5 {
-                    assert!(a.right() + 8.0 + b.width() > right + 0.5, "{id}: {after} had room after {before} on its row: {buttons:?}");
-                }
-            }
-            assert!(buttons[0].0.starts_with(first) && buttons.last().unwrap().0 == "MOD INFO", "{id}: what most came for first: {buttons:?}");
-        }
-    }
-
     /// A release with download links of its own offers them all, in a menu opening under its link.
     #[test]
     fn download_links_open_under_their_link() {
@@ -967,7 +866,7 @@ mod tests {
         let entry: &'static Entry = Box::leak(Box::new(Entry { file: Some(file), ..*base }));
         let frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), events, ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| { controls(ui, entry, None, false, None, None, false, None); });
+            let mut output = ctx.run_ui(input, |ui| { links_ui(ui, entry, false); });
             output.textures_delta.clear();
             spoken(&mut output)
         };

@@ -445,15 +445,14 @@ fn theme_file(dir: &Path, key: &str, named: &str, note: &mut dyn FnMut(&str, &st
     }
 }
 
-/// How tall a line of the HUD's text is, in ems (TA Reborn's own fonts' lines: Bahnschrift's, and
-/// Sofia Sans's made to match).
+/// How tall a line of the HUD's text is, in ems (as TA Reborn's own fonts have it).
 const HUD_LINE: f32 = 1.2;
 
 /// TA Reborn's own panel, text and accent colours (`ta_ui::theme::Palette::REBORN`'s), where a
 /// theme leaves them as they are. Its panel is as dark as the sides' metal plates.
 const REBORN_PANEL: [u8; 3] = [31, 30, 26];
-const REBORN_TEXT: [u8; 3] = [216, 211, 196];
-const REBORN_ACCENT: [u8; 3] = [216, 180, 86];
+const REBORN_TEXT: [u8; 3] = [201, 201, 162];
+const REBORN_ACCENT: [u8; 3] = [222, 219, 178];
 
 /// A picture's average colour, as it shows over the battlefield (its clear pixels weigh less);
 /// None for one of no opaque pixels.
@@ -679,7 +678,7 @@ mod tests {
         let dir = temp("theme_good");
         std::fs::create_dir_all(dir.join("media/hud")).unwrap();
         png_of(&dir.join("media/hud/panel.png"), 128, 128, [21, 27, 36]);
-        let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ta_ui/fonts/SofiaSansSemiCondensed.ttf");
+        let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ta_ui/fonts/SofiaSans-Text.ttf");
         std::fs::copy(&font, dir.join("media/hud/Font.ttf")).unwrap();
         let manifest = manifest("[theme]\naccent = \"#5ab4ff\"\ntext = \"#e0e8f0\"\npanel = \"#151b24\"\npanel_texture = \"media/hud/panel.png\"\nfont = \"media/hud/Font.ttf\"\n[theme.classic]\ntext = \"#eee\"\n[theme.sides.core]\naccent = \"#ce4834\"\n");
         let issues = check(&dir, &manifest, "mod:m", Some(&["ARM".to_string(), "CORE".to_string()]));
@@ -795,7 +794,7 @@ mod tests {
     #[test]
     fn a_theme_font_of_other_line_spacing_is_told() {
         let dir = temp("font_line");
-        let sofia = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../ta_ui/fonts/SofiaSansSemiCondensed.ttf")).unwrap();
+        let sofia = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../ta_ui/fonts/SofiaSans-Text.ttf")).unwrap();
         std::fs::write(dir.join("media/even.ttf"), &sofia).unwrap();
         // The same font with its line gap made a whole em: lines of 2.2.
         let mut tall = sofia.clone();

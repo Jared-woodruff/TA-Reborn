@@ -2,10 +2,10 @@
 //! near it, and its fade takes the colour of a frame's fill, which the panels' painted metal
 //! has none of: a list or a text cut off at a well's edge looked either complete or broken.
 //!
-//! [`show`] keeps a lane beside contents that run past their area, with a slot down it and a
-//! steel rod in the slot for a thumb (brighter under the pointer, brass while it is dragged),
-//! and fades the contents into what is behind them ([`Behind`]) at an edge with more beyond
-//! it. [`whole_rows`] fits a list's height to its rows, so the cut falls between two of them.
+//! [`show`] keeps a lane beside contents that run past their area, with a steel rod down it and
+//! a sleeve on the rod for a thumb (brighter under the pointer, green light on it while it is
+//! dragged), and fades the contents into what is behind them ([`Behind`]) at an edge with more
+//! beyond it. [`whole_rows`] fits a list's height to its rows, so the cut falls between two of them.
 //!
 //! Lists in a well or on a plate stop between two rows of any height as well: what the
 //! contents painted is read back, and where the area's foot would cut a line of text or
@@ -18,9 +18,10 @@ use std::ops::Range;
 use egui::layers::ShapeIdx;
 use egui::scroll_area::ScrollAreaOutput;
 use egui::style::{ScrollFadeStyle, ScrollStyle};
-use egui::{Color32, CornerRadius, FocusDirection, Id, Key, LayerId, Margin, Mesh, Modifiers, Painter, Pos2, Rangef, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, emath, pos2};
+use egui::{Color32, FocusDirection, Id, Key, LayerId, Margin, Modifiers, Painter, Rangef, Rect, ScrollArea, Sense, Shape, Ui, WidgetInfo, WidgetType, emath, pos2};
 
 use crate::metal;
+use crate::steel::{self, Works};
 use crate::theme::*;
 
 /// The lane beside the contents a scroll bar takes, while they run past their area.
@@ -45,11 +46,11 @@ const SETTLE: f32 = 0.05;
 pub enum Behind {
     /// A recessed well ([`crate::panel::well`]).
     Well,
-    /// A panel's or a card's grimy plate.
+    /// A panel's or a card's dark glass.
     Plate,
     /// The same, its rows going on under its foot: cut there and faded, none left out for a blank strip.
     Sheet,
-    /// A screen's backdrop of tiled plates ([`metal::backdrop`]) on this colour.
+    /// The wall behind a page ([`metal::backdrop`]) on this colour.
     Backdrop(Color32),
     /// A flat colour.
     Fill(Color32),
@@ -81,12 +82,12 @@ pub fn style() -> ScrollStyle {
 }
 
 /// The style [`show`] gives egui: the lane kept, and the whole of it the bar's to click and
-/// drag, but nothing of egui's painted (the slot and the rod are painted here).
-fn lane_style() -> ScrollStyle {
+/// drag, but nothing of egui's painted (the rod and its sleeve are painted here); `outer` from the area's edge.
+fn lane_style(outer: f32) -> ScrollStyle {
     ScrollStyle {
         bar_width: LANE,
         floating_width: LANE,
-        bar_outer_margin: 0.0,
+        bar_outer_margin: outer,
         dormant_handle_opacity: 0.0,
         active_handle_opacity: 0.0,
         interact_handle_opacity: 0.0,
@@ -99,20 +100,35 @@ fn lane_style() -> ScrollStyle {
 /// Shows `area` with `add` in it, a thumb in a lane beside it when the contents run past it,
 /// and the contents fading into what is `behind` them at an edge with more beyond.
 pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
-    show_as(ui, area, behind, false, add)
+    show_as(ui, area, behind, false, 0.0, add)
+}
+
+/// How far a page's bar stands from its window's edge.
+const PAGE_EDGE: f32 = 6.0;
+
+/// [`show`] for a page as wide as its window, over the wall (`colour`): its bar stands in the page's margin, whole and
+/// clear of the window's edge.
+pub fn show_page<R>(ui: &mut Ui, area: ScrollArea, colour: Color32, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
+    show_as(ui, area, Behind::Backdrop(colour), false, PAGE_EDGE, add)
+}
+
+/// [`show`] for the words of a great frame, `outer` of its right side under a conduit: its bar stands beside that.
+pub fn show_framed<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, outer: f32, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
+    show_as(ui, area, behind, false, outer, add)
 }
 
 /// [`show`] for a long list that draws only what is in sight of it, as [`show_rows`] does, but lays
-/// that out itself (cards side by side, or under headings). What it leaves out is more of the list,
-/// not a text to scroll through first: the arrow keys go in among its cards.
-pub fn show_list<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
-    show_as(ui, area, behind, true, add)
+/// that out itself (cards side by side, or under headings), its bar `outer` from the area's right edge: the list of
+/// a great frame goes on under the conduits at its sides, its bar stands beside them. What it leaves out is more of
+/// the list, not a text to scroll through first: the arrow keys go in among its cards.
+pub fn show_list<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, outer: f32, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
+    show_as(ui, area, behind, true, outer, add)
 }
 
-/// [`show`], of a list `rows` or of what its contents show it to be ([`inside`]).
-fn show_as<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, rows: bool, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
+/// [`show`], of a list `rows` or of what its contents show it to be ([`inside`]), its bar `outer` from the area's edge.
+fn show_as<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, rows: bool, outer: f32, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
     let own = ui.spacing().scroll;
-    ui.spacing_mut().scroll = lane_style();
+    ui.spacing_mut().scroll = lane_style(outer);
     // (The room kept under the contents for their top edge to settle between two rows at
     // their end, by where the area is laid out.)
     let pad_id = ui.next_auto_id().with("ta_ui::scroll::pad");
@@ -196,7 +212,7 @@ impl Lane {
 /// in sight drawn: `add` gets their range.
 pub fn show_rows<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, row_height: f32, rows: usize, add: impl FnOnce(&mut Ui, std::ops::Range<usize>) -> R) -> ScrollAreaOutput<R> {
     let own = ui.spacing().scroll;
-    ui.spacing_mut().scroll = lane_style();
+    ui.spacing_mut().scroll = lane_style(0.0);
     let mut laid = begin(ui);
     let out = area.show_rows(ui, row_height, rows, |ui, range| {
         ui.spacing_mut().scroll = own;
@@ -691,8 +707,8 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
 }
 
 /// Adds to `spans` what `shape` keeps whole where it shows within `clip`: each line of a text
-/// (it may end between two of them), and the whole of any other shape no taller than
-/// `tallest`.
+/// (it may end between two of them), the control or the frame a piece of steelwork is of, and
+/// the whole of any other shape no taller than `tallest`.
 fn spans_of(shape: &Shape, clip: Rect, tallest: f32, spans: &mut Vec<Rect>) {
     let keep = |rect: Rect, spans: &mut Vec<Rect>| {
         if rect.is_finite() && rect.height() > 0.0 && rect.height() <= tallest && rect.intersects(clip) {
@@ -711,6 +727,7 @@ fn spans_of(shape: &Shape, clip: Rect, tallest: f32, spans: &mut Vec<Rect>) {
                 keep(row.rect().translate(text.pos.to_vec2()), spans);
             }
         }
+        Shape::Mesh(mesh) => keep(steel::made_for(mesh).unwrap_or_else(|| mesh.calc_bounds()), spans),
         shape => keep(shape.visual_bounding_rect(), spans),
     }
 }
@@ -829,7 +846,7 @@ fn paint<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, foot: Option<f32
         let above = out.state.offset.y;
         let below = if plate { 0.0 } else { out.content_size.y - view.height() - above };
         let shown = Rect::from_min_max(view.min, pos2(view.max.x, foot.map_or(view.max.y, |f| f.min(view.max.y))));
-        paint_fades(ctx, painter, shown, above, below, behind);
+        paint_fades(painter, shown, above, below, behind);
     }
     for (d, bar) in bars {
         // The bar runs along the view, in its lane.
@@ -841,42 +858,20 @@ fn paint<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, foot: Option<f32
     }
 }
 
-/// A scroll bar: a narrow slot down the middle of its lane, and the thumb in it, a steel rod
-/// (thicker and lighter when `hot`, brass while `held`).
+/// A scroll bar: a steel rod down the middle of its lane, and the thumb on it, a thick sleeve
+/// (lighter when `hot`, in green light while `held`).
 fn paint_bar(painter: &Painter, lane: Rect, along: Rangef, vertical: bool, hot: f32, held: bool) {
-    let across = |rect: Rect, width: f32| if vertical { Rect::from_x_y_ranges(Rangef::point(rect.center().x).expand(width / 2.0), rect.y_range()) } else { Rect::from_x_y_ranges(rect.x_range(), Rangef::point(rect.center().y).expand(width / 2.0)) };
-    let slot = across(lane, 6.0);
-    painter.add(Shape::rect_filled(slot, CornerRadius::same(3), Color32::from_black_alpha(110)));
-    painter.add(Shape::rect_stroke(slot, CornerRadius::same(3), Stroke::new(1.0, Color32::from_black_alpha(150)), StrokeKind::Inside));
-    let thumb = if vertical { Rect::from_x_y_ranges(slot.x_range(), along) } else { Rect::from_x_y_ranges(along, slot.y_range()) };
-    let rod = across(thumb, emath::lerp(4.0..=6.0, hot));
-    let (body, shine, shade) = if held {
-        (Color32::from_rgb(166, 128, 52), AMBER_BRIGHT, Color32::from_rgb(92, 70, 26))
-    } else {
-        let lift = 0.18 * hot;
-        (metal::STEEL_BODY.lerp_to_gamma(Color32::WHITE, lift), metal::STEEL_SHINE.lerp_to_gamma(Color32::WHITE, lift), metal::STEEL_SHADE.lerp_to_gamma(Color32::WHITE, lift))
-    };
-    painter.add(Shape::rect_filled(rod.expand(1.0), CornerRadius::same(3), metal::STEEL_EDGE));
-    // Lit like the frames' pipes: a shine a third of the way across, shade beyond it.
-    let (lit, rest) = if vertical {
-        let x = rod.min.x + rod.width() * 0.35;
-        (Rect::from_min_max(rod.min, pos2(x, rod.max.y)), Rect::from_min_max(pos2(x, rod.min.y), rod.max))
-    } else {
-        let y = rod.min.y + rod.height() * 0.35;
-        (Rect::from_min_max(rod.min, pos2(rod.max.x, y)), Rect::from_min_max(pos2(rod.min.x, y), rod.max))
-    };
-    if vertical {
-        painter.add(metal::hgrad(lit, body, shine));
-        painter.add(metal::hgrad(rest, shine, shade));
-    } else {
-        painter.add(metal::vgrad(lit, body, shine));
-        painter.add(metal::vgrad(rest, shine, shade));
-    }
+    let mut works = Works::new(painter.ctx(), 0.74);
+    let (from, to) = if vertical { (lane.center_top(), lane.center_bottom()) } else { (lane.left_center(), lane.right_center()) };
+    works.tint(Color32::from_gray(150)).bar(from, to);
+    let thumb = if vertical { Rect::from_x_y_ranges(lane.x_range(), along) } else { Rect::from_x_y_ranges(along, lane.y_range()) };
+    works.tint(if held { Color32::from_rgb(150, 255, 140) } else { Color32::from_gray(emath::lerp(205.0..=255.0, hot).round() as u8) }).grip(thumb);
+    painter.add(works.done());
 }
 
 /// The contents fading into what is behind them in `view`'s top `FADE` when `above` more lies
 /// above it, and in its bottom when `below` more lies below (deeper the further it goes on).
-fn paint_fades(ctx: &egui::Context, painter: &Painter, view: Rect, above: f32, below: f32, behind: Behind) {
+fn paint_fades(painter: &Painter, view: Rect, above: f32, below: f32, behind: Behind) {
     if behind == Behind::Picture {
         return;
     }
@@ -900,16 +895,11 @@ fn paint_fades(ctx: &egui::Context, painter: &Painter, view: Rect, above: f32, b
             Behind::Fill(color) => {
                 painter.add(metal::vgrad(band, color.gamma_multiply(upper), color.gamma_multiply(lower)));
             }
-            // (A theme's panel art: its middle's colour, without TA Reborn's grime.)
-            Behind::Plate | Behind::Sheet => match crate::panel::art_middle() {
-                Some(middle) => {
-                    painter.add(metal::vgrad(band, middle.gamma_multiply(upper), middle.gamma_multiply(lower)));
-                }
-                None => {
-                    painter.add(metal::vgrad(band, PANEL.gamma_multiply(upper), PANEL.gamma_multiply(lower)));
-                    painter.add(grime_fade(ctx, band, upper, lower));
-                }
-            },
+            // (A theme's panel art: its middle's colour.)
+            Behind::Plate | Behind::Sheet => {
+                let middle = crate::panel::art_middle().unwrap_or(PANEL);
+                painter.add(metal::vgrad(band, middle.gamma_multiply(upper), middle.gamma_multiply(lower)));
+            }
             Behind::Backdrop(base) => {
                 // The backdrop again over the band, in strips more opaque towards the edge.
                 const STRIPS: usize = 12;
@@ -919,7 +909,7 @@ fn paint_fades(ctx: &egui::Context, painter: &Painter, view: Rect, above: f32, b
                     let alpha = emath::lerp(upper..=lower, (t0 + t1) / 2.0);
                     let mut layer = painter.with_clip_rect(strip);
                     layer.multiply_opacity(alpha);
-                    layer.add(metal::backdrop(ctx, strip, base));
+                    layer.add(metal::backdrop(painter.ctx(), strip, base));
                 }
             }
             Behind::Picture => {}
@@ -927,26 +917,10 @@ fn paint_fades(ctx: &egui::Context, painter: &Painter, view: Rect, above: f32, b
     }
 }
 
-/// The plates' grime over `band`, as strong as `top` along its top and `bottom` along its
-/// foot: anchored to the screen as theirs is, so it lines up with the plate under the fade.
-fn grime_fade(ctx: &egui::Context, band: Rect, top: f32, bottom: f32) -> Shape {
-    let mut mesh = Mesh::with_texture(metal::grime(ctx));
-    let s = 256.0;
-    let uv = |p: Pos2| pos2(p.x / s, p.y / s);
-    let tint = |a: f32| {
-        let a = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
-        Color32::from_rgba_premultiplied(a, a, a, a)
-    };
-    for (p, a) in [(band.left_top(), top), (band.right_top(), top), (band.left_bottom(), bottom), (band.right_bottom(), bottom)] {
-        mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv(p), color: tint(a) });
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    Shape::mesh(mesh)
-}
-
 #[cfg(test)]
 mod tests {
+    use egui::Pos2;
+
     use super::*;
 
     #[test]
@@ -1111,7 +1085,7 @@ mod tests {
                 ctx.run_ui(raw, |ui| {
                     ui.interact(Rect::from_min_size(pos2(40.0, 4.0), egui::vec2(60.0, 24.0)), over, Sense::click());
                     ui.add_space(40.0);
-                    let out = show_list(ui, ScrollArea::vertical().max_height(200.0), Behind::Well, |ui| {
+                    let out = show_list(ui, ScrollArea::vertical().max_height(200.0), Behind::Well, 0.0, |ui| {
                         let (top, clip) = (ui.max_rect().top(), ui.clip_rect());
                         ui.set_height(60.0 * 80.0);
                         for k in (0..60).filter(|k| (clip.top() - 80.0..clip.bottom() + 80.0).contains(&(top + *k as f32 * 80.0))) {
@@ -1270,7 +1244,7 @@ mod tests {
                 });
             });
             let ring = output.shapes.iter().find_map(|c| match &c.shape {
-                Shape::Rect(r) if r.stroke.color == AMBER_BRIGHT && r.rect.width() > 200.0 => Some((r.visual_bounding_rect(), c.clip_rect)),
+                Shape::Rect(r) if r.stroke.color == LIVE_BRIGHT && r.rect.width() > 200.0 => Some((r.visual_bounding_rect(), c.clip_rect)),
                 _ => None,
             });
             output.drop_without_applying_deltas();
@@ -1365,7 +1339,7 @@ mod tests {
                             for n in 0..6 {
                                 ui.label(format!("over it {n}"));
                             }
-                            show_list(ui, area("list", list), Behind::Plate, |ui| {
+                            show_list(ui, area("list", list), Behind::Plate, 0.0, |ui| {
                                 ui.spacing_mut().item_spacing.y = 6.0;
                                 for k in 0..10 {
                                     let (rect, _) = ui.allocate_exact_size(egui::vec2(300.0, 78.0), Sense::hover());
@@ -1483,7 +1457,7 @@ mod tests {
                     _ => None,
                 })
             };
-            let ring = seen(&|r| r.stroke.color == AMBER_BRIGHT && r.rect.width() > 200.0);
+            let ring = seen(&|r| r.stroke.color == LIVE_BRIGHT && r.rect.width() > 200.0);
             let rows: Vec<_> = (0..13).map(|k| seen(&|r: &egui::epaint::RectShape| r.fill == Color32::from_rgb(1, 2, k))).collect();
             output.drop_without_applying_deltas();
             (ring, rows, view)

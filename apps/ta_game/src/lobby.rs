@@ -216,7 +216,8 @@ impl NetLobby {
     fn hosting_with(mut host: Host, name: &str, assets: &Assets, state: Lobby) -> NetLobby {
         host.set_host_name(name);
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-        let beacon = Beacon::new().map_err(|e| log::info!("not announcing the lobby on the LAN: {e}")).ok().map(|b| (b, host.port, assets.network_hash()));
+        // (A lobby staged for a capture is nobody's to join.)
+        let beacon = if staged::is_on() { None } else { Beacon::new().map_err(|e| log::info!("not announcing the lobby on the LAN: {e}")).ok() }.map(|b| (b, host.port, assets.network_hash()));
         let address = local_address(host.port);
         let own_maps = assets.compatibility.map_digests().into_iter().collect();
         let titles = assets.maps.iter().map(|m| (m.name.clone(), m.title.clone())).collect();

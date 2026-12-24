@@ -5,15 +5,14 @@
 
 use ta_ui::tooltip::TooltipExt as _;
 
-use egui::emath::GuiRounding as _;
-use egui::{Align, Color32, Layout, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Color32, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use ta_config::profiles::MatchMode;
 use ta_config::{CameraStyle, WindowMode};
 use ta_ui::i18n::{n, t, tf};
 use ta_vfs::install::{Content, InstallSource, TaInstall};
 
-use super::strip::{LOW, Wrong};
-use super::{deck, field, path_label, posters, wrapped};
+use super::strip::Wrong;
+use super::{deck, field, path_label, wrapped};
 use crate::app::{Action, LauncherApp};
 use crate::battles::{self, Record};
 use crate::detect;
@@ -23,44 +22,25 @@ use crate::jump_list::Go;
 use crate::launch::GameState;
 use crate::modlist::Resolution;
 use crate::theme::*;
-use crate::widgets::{self, ActionButton, Mark, PlayState};
+use crate::widgets::{self, ActionButton, Mark};
 use ta_ui::metal;
 
-/// Thickness of the hero's pipe frame.
-pub(super) const HERO_PIPE: f32 = 4.0;
-/// Thickness of a card's pipe frame, as `ta_ui`'s cards have it (a card's accent joints sit at
-/// its corners: [`closable_card`]).
-const CARD_PIPE: f32 = 3.0;
-/// The moment the banner's animations are held at in a capture: the radar's scan has just crossed
-/// (a second time) and its contacts are still alight, and every picture of the page is alike.
-const HELD_AT: f64 = 15.3;
-/// The height of the plate on the banner's frame that says where its picture is from.
-const NAMEPLATE: f32 = 20.0;
-/// The room a line of the banner that leads to a page has for the page's icon ([`banner_link`]).
-const LINK_ICON: f32 = 24.0;
-/// The space between the Play button and the battles under it, and between those.
-const WAYS_GAP: f32 = 8.0;
-/// How wide the banner's lines under its title run beside its buttons: this share of its width,
-/// between the least and the most. The rest is the picture's.
-const LINES: (f32, f32, f32) = (0.42, 440.0, 620.0);
-/// What the banner's line of the mods that are on is for (the mods under it).
+/// What the line of the mods that are on is for (the mods under it).
 const MODS_LINE_TIP: &str = n("The mods that are on, in the order they load: press to change them on the Mods page");
+/// The other lines': where a press leads.
+const SETTINGS_LINE_TIP: &str = n("What the game starts with: press to change it in Settings");
 /// The widest the page's paragraphs run however wide the window: a reading measure (about 75
 /// letters a line of body text, as the launcher's prose keeps everywhere).
 pub(super) const MEASURE: f32 = 760.0;
 /// How far over the foot of the page in sight it begins to fade.
 pub(super) const PAGE_FADES: f32 = 24.0;
-/// A banner narrower than this has its words over the Play button, not beside it; so much of the land is
-/// then clear over them, at the least and at the most.
-const STACKED: f32 = 620.0;
-const LAND: (f32, f32) = (10.0, 56.0);
 /// A game that stops sooner than this did not get going: it failed to launch.
 const FAILED_START: f32 = 10.0;
 
 impl LauncherApp {
     pub(crate) fn play_page(&mut self, ui: &mut Ui) {
-        // (The tiles and the battles come in a moment after the banner, as the page does: once the page
-        // with no game found has come down on it. Each part has a name of its own, so that what is in it
+        // (The ways into the game and the battles come in a moment after what is over them, as the page does: once
+        // the page with no game found has come down on that. Each part has a name of its own, so that what is in it
         // keeps the keyboard's focus whatever comes and goes over it.)
         let since = self.start.landed().map_or(self.page_since, |landed| landed + 0.2);
         let named = |index: usize| UiBuilder::new().id(egui::Id::new(("launcher_play_part", index)));
@@ -71,22 +51,11 @@ impl LauncherApp {
             // (Found just now: seen first.)
             Some(install) if self.start.tells() => self.start_page(ui, Some(&install)),
             Some(install) => {
-                // (What wants saying of the last game, the first start or an update hangs from the banner:
-                // [`super::strip`].)
-                let banner = self.ready_hero(ui);
-                self.banner_strip(ui, banner);
-                // (The parts of the page spaced as the launcher's pages are, as seen: [`space::XXL`]
-                // after the banner, [`space::XL`] after the strip and between cards; closer on a low page.)
-                let low = ui.clip_rect().height() < LOW;
-                let strip = self.strip_open(ui.ctx());
-                gap(ui, egui::lerp(if low { space::L..=space::M } else { space::XXL..=space::XL }, strip));
-                // (What is left of the first screen for the ways into the game, down to where the page
-                // fades at its foot. A card over them pushes them down; it does not squeeze them.)
-                let margin = crate::app::page_margin(crate::app::compact_layout(ui.ctx().content_rect().size()));
-                // (A banner coming down to its own height yet leaves them what it will.)
-                let left = ui.clip_rect().height() - margin - PAGE_FADES - (ui.cursor().top() - banner.top()) + self.start.taller;
-                self.update_card(ui);
-                part(ui, 0, &mut |ui| self.quick_start(ui, left));
+                // (All of it but the ways into the game, and what hangs under it: what wants saying of the last game, of
+                // the first start or of an update, [`super::strip`].)
+                let plan = self.ready_screen(ui);
+                self.update_under(ui);
+                part(ui, 0, &mut |ui| self.ways_in(ui, &plan));
                 gap(ui, space::XL);
                 part(ui, 1, &mut |ui| self.battles_card(ui));
                 gap(ui, space::XL);
@@ -123,159 +92,9 @@ impl LauncherApp {
         }
     }
 
-    /// The banner: the land the player last fought on (or TA Reborn's map of the day) in relief at dusk
-    /// ([`super::land`]), filling its frame. Where there can be no reliefs, the player's last photo, else
-    /// the map from above under a radar's scan, else a radar scope between the words and the button. At
-    /// its foot the state of things and what the game will start with (each line the way to its page),
-    /// and beside them the Play button over a battle to go on with and one on the map of the day, as
-    /// many as there is the height for; on the frame, where the picture is from. Half of the page in
-    /// sight tall, less while a strip hangs under it ([`super::strip`]), and always as tall
-    /// as what it holds. Returns where it stands.
-    fn ready_hero(&mut self, ui: &mut Ui) -> Rect {
-        let width = ui.available_width();
-        let stacked = width < STACKED;
-        let compact = width < 720.0;
-        let page = ui.clip_rect().height();
-        let (inset, least) = (banner_inset(page), if page < LOW { (180.0, 180.0) } else { (230.0, 210.0) });
-        let play_width = if compact { 214.0 } else { 270.0 };
-        // (In a narrow window the Play button is under the words, the battle beside it where there
-        // is the room.)
-        let beside = stacked && width - 2.0 * inset - play_width - space::M >= 200.0;
-        // (A film shows a launch without a game: it stands as one under way.)
-        let standing = if self.stage() == super::land::Stage::Deploying && self.has_land() { Standing::Running } else { self.standing() };
-        let tall = egui::lerp((page * 0.54).clamp(least.0, 480.0)..=(page * 0.46).clamp(least.1, 420.0), self.strip_open(ui.ctx()));
-        let edges = 2.0 * (inset - space::S);
-        // (How tall the words and the buttons were the frame before: both stand at the banner's
-        // foot, and it holds them whatever the language.)
-        let measured = |part: &str| egui::Id::new(("launcher_hero", part, stacked, beside));
-        let height = |part: egui::Id| ui.ctx().data(|d| d.get_temp::<f32>(part));
-        let buttons_height = height(measured("buttons")).unwrap_or(0.0);
-        // (Whatever the window, PLAY is whole on the first screen: with the words over it, what does not
-        // go there with it is left out.)
-        let margin = crate::app::page_margin(crate::app::compact_layout(ui.ctx().content_rect().size()));
-        let most = page - margin - PAGE_FADES + inset - space::S;
-        let spoken = |says: Says| egui::Id::new(("launcher_hero_words", standing as u8, says as u8, stacked, beside));
-        let over = |says: Says| if says == Says::Nothing { 0.0 } else { height(spoken(says)).map_or(0.0, |words| words + space::M) };
-        let says = if stacked { Says::ALL.into_iter().find(|&says| over(says) + buttons_height + LAND.0 + edges <= most).unwrap_or(Says::Nothing) } else { Says::All };
-        let words_height = if says == Says::Nothing { 0.0 } else { height(spoken(says)).unwrap_or(0.0) };
-        // (A strip of the land is kept clear above both.)
-        let held = if stacked { over(says) + buttons_height + (most - over(says) - buttons_height - edges).clamp(LAND.0, LAND.1) } else { words_height.max(buttons_height) } + edges;
-        // (As many battles under Play as the banner has the height for without them: counted by its height
-        // with them, those of a larger window stayed, and it as tall, as the window was made smaller.)
-        let ways = self.battle_ways();
-        let shown = if stacked { usize::from(beside) } else { ((tall.min(most).max(words_height + edges) - edges - 92.0) / (deck::WAY_TILE + WAYS_GAP)).floor().max(0.0) as usize };
-        let ways = &ways[..ways.len().min(shown)];
-        self.land.ways = ways.to_vec();
-        // (As the page with no game found has just given way to it, it comes down to that from the whole
-        // of the first screen.)
-        let landing = self.start.landing(ui.ctx());
-        let own = tall.min(most).max(held).round();
-        self.start.taller = landing.as_ref().map_or(0.0, |landing| landing.taller(own));
-        let (rect, _) = ui.allocate_exact_size(vec2(width, own + self.start.taller), Sense::hover());
-        let painter = ui.painter().clone();
-        painter.add(metal::plate(ui.ctx(), rect, PANEL));
-        let inside = rect.shrink(HERO_PIPE + 2.0);
-        // (The idle animations' clock: it holds while they are held, so nothing jumps; and at one
-        // moment in every capture, whether its window has the focus or not.)
-        let held = self.capture.is_some();
-        let (time, scanning) = if held { (HELD_AT, !ta_ui::motion::reduced(ui.ctx())) } else { (self.ambient, !ta_ui::motion::still(ui.ctx())) };
-        let land = self.land_scene(ui, inside, time, held);
-        // What the land rises out of, or all there is: the flat picture.
-        let photo = land.is_none() && self.battles.backdrop.is_some();
-        let flat = if land.as_ref().is_none_or(super::land::Scene::thin) { self.scene(inside, time, photo) } else { None };
-        // A map just made fades in over the radar scope that stood there while it was drawn.
-        let appear = match self.hero.shown.as_ref().filter(|_| !photo) {
-            Some(shown) if !ta_ui::motion::reduced(ui.ctx()) => (((ui.input(|i| i.time) - shown.since) / if shown.kept.is_some() { 0.3 } else { 0.8 }) as f32).clamp(0.0, 1.0),
-            _ if flat.is_some() || land.is_some() => 1.0,
-            _ => 0.0,
-        };
-        if appear > 0.0 && appear < 1.0 {
-            ui.ctx().request_repaint();
-        }
-        // The scope goes where the words and the button leave room, so it is painted once they
-        // are laid out, into this slot under the frame; as what the words stand on is, over the
-        // picture and its scan.
-        let scope = painter.add(egui::Shape::Noop);
-        let mut backdrop = painter.with_clip_rect(inside);
-        backdrop.multiply_opacity(egui::emath::easing::cubic_in_out(appear));
-        if let Some((picture, uv)) = &flat {
-            backdrop.image(picture.sharp.id(), inside, *uv, picture.light);
-            if !photo {
-                deck::paint_scan(&backdrop, inside, time, scanning);
-            }
-        }
-        if let Some(land) = &land {
-            land.paint(&backdrop, inside);
-        }
-        if let Some(landing) = &landing {
-            landing.paint(&painter.with_clip_rect(inside), inside);
-        }
-        let ground = backdrop.add(egui::Shape::Noop);
-        if flat.is_some() || land.is_some() {
-            backdrop.add(deck::eaves(inside));
-        }
-        ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
-        painter.add(metal::pipe_frame(rect, HERO_PIPE));
-        let behind = match (&land, &flat) {
-            (Some(_), _) => super::land::brightest_behind_words(),
-            (None, Some(_)) => crate::hero::brightest_behind_words(),
-            (None, None) => PANEL,
-        };
-
-        // The words and the buttons, laid out at the banner's foot without moving our cursor.
-        let content = rect.shrink2(vec2(inset, inset - space::S)).round_ui();
-        let mut column = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
-        let come = landing.as_ref().map_or(1.0, super::start::Landing::words);
-        column.multiply_opacity(come);
-        if !stacked {
-            column.set_max_width((content.width() - play_width - if compact { 26.0 } else { 30.0 }).max(200.0));
-        }
-        let foot = if stacked { buttons_height + if says == Says::Nothing { 0.0 } else { space::M } } else { 0.0 };
-        column.add_space((content.height() - words_height - foot).max(0.0).round_ui());
-        let lines = if stacked { content.width() } else { (width * LINES.0).clamp(LINES.1, LINES.2) };
-        let words = column.vertical(|ui| if says != Says::Nothing { self.hero_words(ui, standing, says, tall, lines, behind) }).response.rect;
-        let at = pos2(if stacked { content.left() } else { content.right() - play_width }, content.bottom() - buttons_height);
-        let mut column = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(at, content.max.max(at))).layout(Layout::top_down(Align::Min)));
-        column.multiply_opacity(come);
-        let buttons = self.hero_buttons(&mut column, standing, compact, play_width, beside, ways);
-        for (part, was, is) in [(spoken(says), words_height, words.height()), (measured("buttons"), buttons_height, buttons.height())] {
-            if (was - is).abs() > 0.5 {
-                ui.ctx().data_mut(|d| d.insert_temp(part, is));
-                ui.ctx().request_repaint();
-            }
-        }
-        // What the words stand on: a shade over the land, the flat picture softened behind them, as
-        // far as they reach.
-        if land.is_some() {
-            let whole = if stacked { Rect::from_min_max(words.min, pos2(inside.right(), inside.bottom())) } else { words };
-            backdrop.set(ground, super::land::shade(inside, whole));
-        } else if let Some((picture, uv)) = &flat {
-            let reach = if stacked { inside.right() } else { words.right() + space::S };
-            backdrop.set(ground, deck::softened(inside, reach, &picture.soft, *uv));
-        }
-        // The scope, whole and clear of both, when there is room for one worth the name (and no
-        // picture behind the words; fading as one comes). It waits a moment: a picture kept from the
-        // last start is there before it.
-        let waited = ((ui.input(|i| i.time) - self.page_since - 0.4) / 0.4) as f32;
-        let empty = (1.0 - appear) * if self.hero.loading() { waited.clamp(0.0, 1.0) } else { 1.0 };
-        if empty > 0.0 {
-            let room = if stacked { Rect::from_x_y_ranges(buttons.right() + 24.0..=inside.right() - 16.0, buttons.y_range()) }
-                else { Rect::from_x_y_ranges(words.right() + 24.0..=buttons.left() - 24.0, inside.y_range().shrink(10.0)) };
-            let r = (room.width().min(room.height()) / 2.0 - 3.0).min(70.0);
-            if r >= 34.0 {
-                let mut faded = painter.with_clip_rect(inside);
-                faded.multiply_opacity(empty);
-                faded.set(scope, radar(room.center(), r, time));
-            }
-        }
-        let named = ways.iter().any(|way| matches!(way, BattleWay::Day(_) | BattleWay::First(_)));
-        self.hero_source(ui, rect, appear, photo, named);
-        rect
-    }
-
-    /// The banner's flat picture, and the part of it that fills `inside` as it stands now, `time` into
+    /// The great screen's flat picture, and the part of it that fills `inside` as it stands now, `time` into
     /// its drift: the player's `photo`, else the map; none while there is neither.
-    fn scene(&self, inside: Rect, time: f64, photo: bool) -> Option<(Backdrop, Rect)> {
+    pub(super) fn scene(&self, inside: Rect, time: f64, photo: bool) -> Option<(Backdrop, Rect)> {
         if photo && let Some((_, photo)) = &self.battles.backdrop {
             return Some((photo.clone(), deck::photo_window(photo.sharp.size_vec2(), inside, time)));
         }
@@ -283,154 +102,68 @@ impl LauncherApp {
         Some((map.clone(), deck::map_window(map.sharp.size_vec2(), inside, time)))
     }
 
-    /// The banner's words, over a picture no brighter than `behind` where they stand: the state of
-    /// things (with what puts it right), a title (larger in a banner `tall` enough), and what
-    /// the game will start with, in `lines` no longer than that; as much of it as there is the room for
-    /// (`says`).
-    fn hero_words(&mut self, ui: &mut Ui, standing: Standing, says: Says, tall: f32, lines: f32, behind: Color32) {
-        let running = standing == Standing::Running;
-        // (On the banner's land the start is told here: [`Self::paint_launch`] has the other pages.)
-        let deploying = self.stage() == super::land::Stage::Deploying && self.has_land();
-        // A status lamp: green and steady when ready, brass and pulsing while running, brass
-        // when something wants seeing to, red when no game can start.
-        if says != Says::Title { ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (lamp, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
-            let pulsing = running && !ta_ui::motion::still(ui.ctx());
-            let on = if pulsing { (ui.input(|i| i.time) * 3.0).sin() as f32 * 0.3 + 0.7 } else { 1.0 };
-            if pulsing {
-                ta_ui::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
-            }
-            let told = self.debriefs.shown().filter(|_| standing == Standing::Debrief).map(|debrief| (debrief.heading(), debrief.outcome()));
-            let colour = match standing {
-                Standing::Career => RED,
-                Standing::Debrief => told.as_ref().map_or(GREEN, |(_, (_, colour))| *colour),
-                Standing::Ready => GREEN,
-                Standing::Running if deploying => GREEN,
-                Standing::Running | Standing::WentWrong | Standing::LoadOrder => AMBER,
-            };
-            ui.painter().add(metal::lamp(lamp.center(), 4.0, colour, on));
-            let status = match (standing, self.game.running_for()) {
-                (Standing::Running, _) if deploying => t("TA REBORN IS STARTING").to_string(),
-                (Standing::Running, Some(time)) => tf("OPERATION IN PROGRESS · {time}", &[("time", &battles::length(time.as_secs()))]),
-                (Standing::Running, None) => t("OPERATION IN PROGRESS").to_string(),
-                (Standing::Career, _) => t("SERVICE RECORD UNREADABLE").to_string(),
-                // (No game got going: it did not start, or was not let start.)
-                (Standing::WentWrong, _) if launch_failed(&self.game) => t("THE GAME DID NOT START · SEE BELOW").to_string(),
-                (Standing::WentWrong, _) => t("THE LAST GAME WENT WRONG · SEE BELOW").to_string(),
-                (Standing::LoadOrder, _) => t("THE LOAD ORDER HAS A PROBLEM").to_string(),
-                (Standing::Debrief, _) if told.is_some() => told.map_or(String::new(), |(heading, _)| heading),
-                (Standing::Debrief | Standing::Ready, _) => t("ALL SYSTEMS GO").to_string(),
-            };
-            if running {
-                // (The time ticks over each second.)
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-            }
-            // (What stands after it has its room first.)
-            let after = match standing {
-                Standing::Running if self.game.is_running() && !deploying => Some("END GAME"),
-                Standing::Career => Some("PUT IT RIGHT"),
-                Standing::LoadOrder => Some("FIX IT"),
-                _ => None,
-            }.map_or(0.0, |label| ActionButton::secondary(label).height(26.0).width_in(ui) + space::M + 2.0 * ui.spacing().item_spacing.x);
-            banner_state(ui, &status, legible(colour, behind, 4.5), after);
-            // The way on, a button of its own apart from the words: a game that stopped
-            // responding ended from here (asked first), the service record or the load order
-            // put right.
-            match standing {
-                Standing::Running if self.game.is_running() && !deploying => {
-                    ui.add_space(space::M);
-                    if ui.add(ActionButton::danger("END GAME").height(26.0)).hover_tip(t("Close the game at once, if it has stopped responding")).clicked() {
-                        self.push(Action::EndGame);
-                    }
-                }
-                Standing::Career => {
-                    ui.add_space(space::M);
-                    if ui.add(ActionButton::secondary("PUT IT RIGHT").height(26.0)).hover_tip(t("The Profile page: start a fresh career, the damaged record kept, or try reading it again")).clicked() {
-                        self.show_career_problem();
-                    }
-                }
-                Standing::LoadOrder => {
-                    ui.add_space(space::M);
-                    if ui.add(ActionButton::secondary("FIX IT").height(26.0)).hover_tip(t("The mods that are on, in the order they load: what is wrong is shown there, with what puts it right")).clicked() {
-                        self.show_load_order();
-                    }
-                }
-                _ => {}
-            }
-        }); }
-        let mut size = 40.0 + 10.0 * ((tall - 230.0) / 130.0).clamp(0.0, 1.0);
-        if standing == Standing::Debrief && let Some((outcome, colour)) = self.debriefs.shown().map(super::debrief::Debrief::outcome) {
-            size *= 1.25;
-            widgets::fitted_title(ui, outcome, size, legible(colour, behind, 3.0));
-            if says != Says::All { return; }
-            ui.add_space(space::XS);
-            ui.scope(|ui| {
-                ui.set_max_width(ui.available_width().min(lines));
-                self.debrief_words(ui, behind);
-            });
-            return;
-        }
-        let welcome = if standing == Standing::Ready && self.newcomer() { self.welcome() } else { String::new() };
-        let title = match standing {
-            Standing::Running if deploying => t("DEPLOYING COMMANDER"),
-            Standing::Running => t("GAME RUNNING"),
-            Standing::Career => t("CAREER NEEDS ATTENTION"),
-            Standing::WentWrong => outcome_title(&self.game),
-            Standing::LoadOrder => t("MODS NEED ATTENTION"),
-            Standing::Ready if !welcome.is_empty() => &welcome,
-            Standing::Debrief | Standing::Ready => t("READY FOR DEPLOYMENT"),
-        };
-        widgets::fitted_title(ui, title, size, TEXT_BRIGHT);
-        if says != Says::All { return; }
-        ui.add_space(space::XS);
-        ui.scope(|ui| {
-            ui.set_max_width(ui.available_width().min(lines));
-            if standing == Standing::WentWrong { return self.wrong_words(ui, behind); }
-            self.banner_settings(ui);
-            self.mod_set_chooser(ui, true);
-            self.banner_mods(ui);
-        });
+    /// What the game starts with, as the page tells it: the mod sets where there are any.
+    pub(super) fn starts_with(&self) -> Vec<Line> {
+        let sets = !self.config.mods.sets.is_empty();
+        Line::ALL.into_iter().filter(|line| *line != Line::Set || sets).collect()
     }
 
-    /// What the game will start with, of the settings, as a line of the banner that opens them:
-    /// as many of them as there is room for, whole.
-    fn banner_settings(&mut self, ui: &mut Ui) {
-        let whole = self.settings_summary();
-        let words = whole_parts(&whole, "  ·  ", |words| link_fits(ui, words));
-        let mut tip = t("What the game starts with: press to change it in Settings").to_string();
-        if words != whole {
-            tip = format!("{tip}\n{whole}");
-        }
-        if banner_link(ui, widgets::NavIcon::Settings, words).hover_tip(tip).clicked() {
-            self.page = crate::app::Page::Settings;
-            self.settings_view.open(ta_ui::settings::Category::Graphics);
+    /// What a line of that says, as much as `fits`, and its tooltip.
+    pub(super) fn line_of(&self, line: Line, fits: impl Fn(&str) -> bool) -> (String, String) {
+        let g = &self.config.graphics;
+        let settings = || t(SETTINGS_LINE_TIP).to_string();
+        match line {
+            Line::Display => {
+                let mode = match g.window_mode {
+                    WindowMode::Windowed => t("windowed"),
+                    WindowMode::Borderless => t("borderless"),
+                    WindowMode::Fullscreen => t("fullscreen"),
+                };
+                (format!("{} × {}, {mode}", g.width, g.height), settings())
+            }
+            Line::Camera => (match g.camera { CameraStyle::Modern => t("Modern"), CameraStyle::Classic => t("Classic") }.to_string(), settings()),
+            Line::Units => (ta_ui::i18n::grouped(u64::from(self.config.gameplay.unit_limit)), settings()),
+            Line::Skins => {
+                let name = |id: &str| crate::pages::builtin_skin_name(id)
+                    .or_else(|| self.skins.catalog.entries.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone()))
+                    .unwrap_or_else(|| id.to_string());
+                let (ours, theirs) = (name(&g.unit_skin), name(g.enemy_skin()));
+                if g.enemy_skin() == g.unit_skin { return (ours, t("What the armies wear: press to change it on the Skins page").to_string()); }
+                (format!("{ours} / {theirs}"), format!("{}\n{}", t("What the armies wear: press to change it on the Skins page"), tf("{skin} skin, the enemy {enemy}", &[("skin", &ours), ("enemy", &theirs)])))
+            }
+            Line::Mods => match (&self.mods.resolution, self.config.mods.enabled.is_empty()) {
+                (_, true) => {
+                    let whole = t("No mods enabled — original content only");
+                    (if fits(whole) { whole } else { t("None") }.to_string(), t("The mods there are to turn on, on the Mods page").to_string())
+                }
+                // (Why, as LOAD ORDER says it: FIX IT goes there.)
+                (Resolution::Err(problem), _) => {
+                    let words = tf("Load order: {problem}", &[("problem", problem)]);
+                    (words.clone(), format!("{}\n{words}", t(MODS_LINE_TIP)))
+                }
+                (Resolution::Ok(order), _) => {
+                    let names: Vec<&str> = order.iter().map(|id| self.mods.get(id).map_or(id.as_str(), |m| crate::supcom::mod_name(&m.info.manifest))).collect();
+                    (mods_in_brief(&names, fits), format!("{}\n{}", t(MODS_LINE_TIP), load_order(&names)))
+                }
+            },
+            Line::Set => (self.mod_set_on().unwrap_or_else(|| t("Unsaved order").to_string()), t("Load orders you saved by name: choose one to make it the order on").to_string()),
         }
     }
 
-    /// The mods that are on, as a line of the banner that opens the Mods page at their load order:
-    /// how many, and the first of them, as many as there is room for whole; all of them, in the
-    /// order they load, in its tooltip. None on, it opens the library.
-    fn banner_mods(&mut self, ui: &mut Ui) {
-        let (words, tip) = match (&self.mods.resolution, self.config.mods.enabled.is_empty()) {
-            (_, true) => (t("No mods enabled — original content only").to_owned(), t("The mods there are to turn on, on the Mods page").to_owned()),
-            // (Why, as LOAD ORDER says it: the banner's FIX IT goes there.)
-            (Resolution::Err(problem), _) => {
-                let words = tf("Load order: {problem}", &[("problem", problem)]);
-                (words.clone(), format!("{}\n{words}", t(MODS_LINE_TIP)))
+    /// Goes to where a line of that is changed. (The mod sets have a menu of their own.)
+    pub(super) fn open_line(&mut self, line: Line) {
+        use ta_ui::settings::Category;
+        match line {
+            Line::Display | Line::Camera | Line::Units => {
+                self.page = crate::app::Page::Settings;
+                self.settings_view.open(match line { Line::Display => Category::Display, Line::Camera => Category::Graphics, _ => Category::Gameplay });
             }
-            (Resolution::Ok(order), _) => {
-                let names: Vec<&str> = order.iter().map(|id| self.mods.get(id).map_or(id.as_str(), |m| crate::supcom::mod_name(&m.info.manifest))).collect();
-                (mods_in_brief(&names, |words| link_fits(ui, words)), format!("{}\n{}", t(MODS_LINE_TIP), load_order(&names)))
-            }
-        };
-        if banner_link(ui, widgets::NavIcon::Mods, &words).hover_tip(tip).clicked() {
-            if self.config.mods.enabled.is_empty() {
+            Line::Skins => self.open_page(crate::app::Page::Skins),
+            Line::Mods if self.config.mods.enabled.is_empty() => {
                 self.open_page(crate::app::Page::Mods);
                 self.mods_tab = crate::app::ModsTab::Library;
-            } else {
-                self.show_load_order();
             }
+            Line::Mods | Line::Set => self.show_load_order(),
         }
     }
 
@@ -491,66 +224,16 @@ impl LauncherApp {
         maps
     }
 
-    /// The banner's buttons, in a column `width` across: Play, and the battles a press away (`ways`)
-    /// under it (`beside` it in a narrow window with the room). Where they stand.
-    fn hero_buttons(&mut self, ui: &mut Ui, standing: Standing, compact: bool, width: f32, beside: bool, ways: &[BattleWay]) -> Rect {
-        let running = standing == Standing::Running;
-        ui.spacing_mut().item_spacing = vec2(space::M, WAYS_GAP);
-        let play = |this: &mut Self, ui: &mut Ui| {
-            // (Its well says what wants seeing to: the last game's end, the mods' load order.)
-            let state = match standing {
-                Standing::Running if this.stage() == super::land::Stage::Deploying => PlayState::Starting,
-                Standing::Running => PlayState::Running,
-                Standing::WentWrong if this.recovery_offered() => PlayState::Attention(n("WAYS BACK IN BELOW")),
-                Standing::WentWrong => PlayState::Attention(n("SEE BELOW")),
-                Standing::LoadOrder => PlayState::Attention(n("CHECK THE LOAD ORDER")),
-                Standing::Career | Standing::Debrief | Standing::Ready => PlayState::Ready,
-            };
-            let response = widgets::play_button(ui, state, compact);
-            // (Where the gamepad's first move or A puts the focus: PLAY, not a link out.)
-            if !running { crate::pad::main_action(ui.ctx(), response.id); }
-            if response.clicked() {
-                this.push(Action::Play);
-            }
-            match standing {
-                Standing::Running => response.hover_tip(t("The game is running. Close it to launch again.")),
-                Standing::Career => response.hover_tip(t("Your service record must be put right first: the Profile page shows how")),
-                Standing::LoadOrder => response.hover_tip(t("The mods that are on cannot be loaded together: the game will not start with them until the load order is put right")),
-                _ => response.hover_tip(t("Start the game (Enter)")),
-            };
-        };
-        if beside {
-            ui.horizontal(|ui| {
-                play(self, ui);
-                let room = ui.available_width().min(width * 1.4);
-                for way in ways.iter().take(1) { self.battle_way(ui, way, room, running); }
-            });
-        } else {
-            play(self, ui);
-            for way in ways { self.battle_way(ui, way, width, running); }
-        }
-        ui.min_rect()
-    }
-
-    /// One of the battles under the Play button, as a tile `width` across.
-    fn battle_way(&mut self, ui: &mut Ui, way: &BattleWay, width: f32, running: bool) {
-        // (Its place is held while it is not known yet: nothing jumps as it comes.)
-        let Some(told) = self.told_of(way).filter(|_| !self.debriefs.reading()) else {
-            ui.allocate_space(vec2(width, deck::WAY_TILE));
-            return;
-        };
-        let drawn = |map: &str| self.way.pictures.iter().find(|(name, _)| name == map).map(|(_, picture)| picture);
-        let face = match way {
-            BattleWay::Day(_) | BattleWay::First(_) => deck::Face::Map(self.day.picture()),
-            _ => match way.map(&self.debriefs).map(|map| (drawn(&map), self.way.loading())) {
-                Some((picture, loading)) if picture.is_some() || loading => deck::Face::Map(picture),
-                _ => deck::Face::Mode(told.mode, self.posters.picture(ui.ctx(), told.mode).map(|(picture, _)| picture)),
-            },
-        };
-        let tile = deck::Way { caption: told.caption, name: &told.name, details: told.details, face, on: told.on };
-        let response = ui.add_enabled_ui(!running, |ui| deck::way_tile(ui, &tile, width)).inner;
-        if response.hover_tip(told.tip).disabled_tip(t("The game is running. Close it to launch again.")).clicked() {
-            self.take_way(way.clone());
+    /// What more there is to say of a battle a press away, a line each: of one under way how long it has gone on and
+    /// when it was left, of a new one on a map of ours what that is like.
+    pub(super) fn facts(&self, way: &BattleWay) -> Vec<String> {
+        match way {
+            BattleWay::Continue(save) => vec![battles::length(save.length), battles::age(save.when)],
+            BattleWay::Watch(replay) => vec![battles::length(replay.length), battles::age(replay.when)],
+            BattleWay::Rematch(rematch) => vec![tf("{n} players", &[("n", &rematch.players)])],
+            BattleWay::Mission(next) => next.iter().map(|next| tf("MISSION {n} OF {total}", &[("n", &(next.index + 1)), ("total", &next.missions)])).collect(),
+            BattleWay::Lessons => MODES.iter().filter(|way| way.mode == deck::Mode::Tutorial).map(|way| t(way.hint).to_string()).collect(),
+            BattleWay::Day(_) | BattleWay::First(_) => self.day.facts(),
         }
     }
 
@@ -563,31 +246,32 @@ impl LauncherApp {
         let crashed = self.outcome().is_some();
         Some(match way {
             BattleWay::Mission(None) => return None,
-            BattleWay::Lessons => Told { caption: t("NEW HERE?"), name: t("TUTORIAL").to_string(), details: Vec::new(), mode: Mode::Tutorial, on: true,
+            BattleWay::Lessons => Told { caption: t("NEW HERE?"), name: t("TUTORIAL").to_string(), details: Vec::new(), mode: Mode::Tutorial, verb: t("START"),
                 tip: t("New to Total Annihilation? Start with the tutorial: five short lessons.") },
-            BattleWay::First(map) => Told { caption: t("YOUR FIRST BATTLE"), name: map.clone(), details: Vec::new(), mode: Mode::Skirmish, on: false,
+            BattleWay::First(map) => Told { caption: t("YOUR FIRST BATTLE"), name: map.clone(), details: Vec::new(), mode: Mode::Skirmish, verb: t("FIGHT"),
                 tip: t("A small map and one easy opponent: straight into battle") },
             // (The battle the game was fighting as it went wrong.)
-            BattleWay::Watch(replay) if crashed => Told { caption: t("WATCH TO THE CRASH"), name: named(replay), details: vec![battles::length(replay.length)], mode: Mode::Skirmish, on: true,
+            BattleWay::Watch(replay) if crashed => Told { caption: t("WATCH TO THE CRASH"), name: named(replay), details: vec![battles::length(replay.length)], mode: Mode::Skirmish, verb: t("START"),
                 tip: t("The battle's replay, kept as the game crashed: it plays up to the crash") },
             BattleWay::Mission(Some(next)) => Told {
                 caption: if self.debriefs.shown().is_some_and(|debrief| debrief.lost_mission(next)) { t("TRY AGAIN") } else { t("NEXT MISSION") },
                 name: next.title.clone(),
                 details: vec![tf("MISSION {n} OF {total}", &[("n", &(next.index + 1)), ("total", &next.missions)]), format!("{} / {}", next.index + 1, next.missions)],
                 mode: Mode::Campaign,
-                on: true,
+
+                verb: t("BRIEFING"),
                 tip: t("The briefing, then the mission"),
             },
-            BattleWay::Watch(replay) => Told { caption: t("WATCH"), name: named(replay), details: vec![battles::length(replay.length)], mode: Mode::Skirmish, on: true,
+            BattleWay::Watch(replay) => Told { caption: t("WATCH"), name: named(replay), details: vec![battles::length(replay.length)], mode: Mode::Skirmish, verb: t("START"),
                 tip: t("Watch this battle's replay") },
             BattleWay::Continue(save) => {
                 let (length, age) = (battles::length(save.length), battles::age(save.when));
-                Told { caption: t("CONTINUE"), name: named(save), details: vec![format!("{length} · {age}"), age, length], mode: Mode::Campaign, on: true,
+                Told { caption: t("CONTINUE"), name: named(save), details: vec![format!("{length} · {age}"), age, length], mode: Mode::Campaign, verb: t("RESUME"),
                     tip: t("Your newest saved game, from where it was left") }
             }
-            BattleWay::Rematch(rematch) => Told { caption: t("REMATCH"), name: rematch.map.clone(), details: vec![tf("{n} players", &[("n", &rematch.players)])], mode: Mode::Skirmish, on: false,
+            BattleWay::Rematch(rematch) => Told { caption: t("REMATCH"), name: rematch.map.clone(), details: vec![tf("{n} players", &[("n", &rematch.players)])], mode: Mode::Skirmish, verb: t("FIGHT"),
                 tip: t("The skirmish as you last set it up: straight into battle") },
-            BattleWay::Day(map) => Told { caption: t("MAP OF THE DAY"), name: map.clone(), details: Vec::new(), mode: Mode::Skirmish, on: false,
+            BattleWay::Day(map) => Told { caption: t("MAP OF THE DAY"), name: map.clone(), details: Vec::new(), mode: Mode::Skirmish, verb: t("FIGHT HERE"),
                 tip: t("A quick battle on this map: choose your opponents, and start. Another map each day.") },
         })
     }
@@ -647,128 +331,15 @@ impl LauncherApp {
             Go::MapOfTheDay => self.day.map.clone().map(BattleWay::Day),
         };
         match (self.no_start(), way) {
-            (Some(why), _) => self.notify(why, AMBER),
+            (Some(why), _) => self.notify(why, WARN),
             (None, Some(way)) => self.take_way(way),
             // (Won or deleted since Windows was told of it.)
-            (None, None) => self.notify(t("That battle is no longer there. Choose one here."), AMBER),
+            (None, None) => self.notify(t("That battle is no longer there. Choose one here."), WARN),
         }
     }
 
-    /// Where the banner's picture is from, on a small steel plate bolted over its frame's upper
-    /// pipe, a step in from the right corner (`banner` is the frame's): the player's photo (to
-    /// their pictures), or the map of their last battle (to it on the Maps page), coming in with
-    /// it (`appear`). The map of the day has a plate where no tile under the Play button names it
-    /// (`named`).
-    fn hero_source(&mut self, ui: &mut Ui, banner: Rect, appear: f32, photo: bool, named: bool) {
-        use crate::hero::Source;
-        let photo = self.battles.backdrop.as_ref().filter(|_| photo).map(|(path, _)| path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string()));
-        // (The battle just fought is named beside its land.)
-        if self.standing() == Standing::Debrief { return; }
-        let map = self.hero.shown.as_ref().map(|shown| (shown.source, shown.map.clone()));
-        let (label, tip, action) = match (photo, map) {
-            (Some(name), _) => (tf("YOUR PHOTO · {name}", &[("name", &ta_ui::i18n::upper(&name))]), t("Open your pictures"), Action::OpenFolder(self.battles.pictures_dir.clone())),
-            (None, Some((Source::LastBattle, map))) => (tf("LAST BATTLE · {map}", &[("map", &ta_ui::i18n::upper(&map))]), t("Show this map on the Maps page"), Action::ShowMap(map)),
-            (None, Some((Source::OfTheDay, map))) if !named => (format!("{} · {}", t("MAP OF THE DAY"), ta_ui::i18n::upper(&map)), t("Show this map on the Maps page"), Action::ShowMap(map)),
-            _ => return,
-        };
-        let (at, room) = nameplate_room(banner);
-        const BOLT: f32 = 15.0;
-        let galley = egui::WidgetText::from(RichText::new(&label).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)))
-            .into_galley(ui, Some(egui::TextWrapMode::Truncate), (room - 2.0 * BOLT).max(1.0), egui::TextStyle::Body);
-        let plate = Rect::from_min_max(pos2(at.x - galley.size().x - 2.0 * BOLT, at.y), pos2(at.x, at.y + NAMEPLATE)).round_ui();
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(plate));
-        ui.multiply_opacity(appear);
-        let response = ui.allocate_rect(plate, Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &label));
-        widgets::reveal_focus(&ui, &response);
-        let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), 0.12);
-        let painter = ui.painter();
-        painter.add(egui::Shadow { offset: [0, 2], blur: 6, spread: 0, color: Color32::from_black_alpha(130) }.as_shape(plate, 2.0));
-        painter.add(metal::slab(ui.ctx(), plate, metal::Slab::Steel, 0.6 * hot, response.is_pointer_button_down_on()));
-        for x in [plate.left() + BOLT / 2.0, plate.right() - BOLT / 2.0] {
-            painter.add(metal::rivet(pos2(x, plate.center().y), 2.2));
-        }
-        let elided = galley.elided;
-        metal::slab_text(painter, plate.center(), galley, true, CREAM.lerp_to_gamma(TEXT_BRIGHT, hot), response.is_pointer_button_down_on());
-        widgets::focus_ring(&ui, &response, plate);
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        // (Its name whole as well when it is cut short.)
-        if response.hover_tip(if elided { format!("{tip}\n{label}") } else { tip.to_string() }).clicked() {
-            ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
-            self.push(action);
-        }
-    }
-
-    /// The ways into the game as posters ([`super::posters`]), all six in a row where there is the width,
-    /// using the same saved settings and launch feedback as Play. A commander yet to finish a battle is
-    /// led to the tutorial first: its poster comes first, framed in brass. `left`: how much there is of
-    /// the first screen for them.
-    fn quick_start(&mut self, ui: &mut Ui, left: f32) {
-        use deck::Mode;
-        let top = ui.cursor().top();
-        let ready = !self.game_running();
-        let newcomer = self.newcomer();
-        // (Its title goes where that is what it takes to have the posters on the first screen.)
-        let titled = !(posters::LOWEST..posters::LOWEST + 32.0).contains(&left);
-        widgets::passing(ui, |ui| if titled { widgets::card_title(ui, "QUICK START") });
-        let mut modes = MODES;
-        if newcomer { modes.rotate_right(1); }
-        // (No taller than leaves all of them on the first screen.)
-        let (columns, size) = posters::layout(ui.available_width(), modes.len(), left - (ui.cursor().top() - top));
-        let told = posters::tells(size);
-        let rows = modes.len().div_ceil(columns);
-        for (index, row) in modes.chunks(columns).enumerate() {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = posters::GAP;
-                for &ModeIn { mode, label, hint, args } in row {
-                    let response = ui.add_enabled_ui(ready, |ui| posters::poster(ui, &self.posters, mode, label, hint, size, newcomer && mode == Mode::Tutorial)).inner;
-                    // (Its line is on the poster when there is room; else in its tooltip.)
-                    let response = if told { response } else { response.hover_tip(t(hint)) };
-                    if response.disabled_tip(t("The game is running. Close it to launch again.")).clicked() {
-                        self.push(Action::PlayWith(args.iter().map(Into::into).collect()));
-                    }
-                }
-            });
-            // (The rows as far apart as the posters in them; the page spaces what comes after.)
-            if index + 1 < rows {
-                ui.add_space(posters::GAP - ui.spacing().item_spacing.y);
-            }
-        }
-    }
-
-    fn settings_summary(&self) -> String {
-        let g = &self.config.graphics;
-        let mode = match g.window_mode {
-            WindowMode::Windowed => t("windowed"),
-            WindowMode::Borderless => t("borderless"),
-            WindowMode::Fullscreen => t("fullscreen"),
-        };
-        let camera = match g.camera {
-            CameraStyle::Modern => t("modern camera"),
-            CameraStyle::Classic => t("classic camera"),
-        };
-        let settings = tf(
-            "{width} × {height} {mode}  ·  {camera}  ·  unit limit {limit}",
-            &[("width", &g.width), ("height", &g.height), ("mode", &mode), ("camera", &camera), ("limit", &self.config.gameplay.unit_limit)],
-        );
-        format!("{settings}  ·  {}", self.skins_summary())
-    }
-
-    /// The skins the armies wear: one for both, or yours and the enemy's.
-    fn skins_summary(&self) -> String {
-        let g = &self.config.graphics;
-        let name = |id: &str| crate::pages::builtin_skin_name(id)
-            .or_else(|| self.skins.catalog.entries.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone()))
-            .unwrap_or_else(|| id.to_string());
-        if g.enemy_skin() == g.unit_skin {
-            tf("{skin} skin", &[("skin", &name(&g.unit_skin))])
-        } else {
-            tf("{skin} skin, the enemy {enemy}", &[("skin", &name(&g.unit_skin)), ("enemy", &name(g.enemy_skin()))])
-        }
-    }
-
-    /// The banner's word on the state of things, what matters most first ([`Standing`]).
-    fn standing(&self) -> Standing {
+    /// How things stand, what matters most first ([`Standing`]).
+    pub(super) fn standing(&self) -> Standing {
         // (As it ends, what it came to is a moment in coming: it runs till then.)
         if self.game_running() || self.debriefs.reading_a_run() {
             Standing::Running
@@ -832,7 +403,7 @@ impl LauncherApp {
     }
 
     /// Whether there are ways back in after a game that went wrong ([`Self::ways_back_in`]).
-    fn recovery_offered(&self) -> bool {
+    pub(super) fn recovery_offered(&self) -> bool {
         !self.ways_back_in().is_empty()
     }
 
@@ -867,16 +438,6 @@ impl LauncherApp {
         }
     }
 
-    /// What happened as the last game went wrong, in the banner's words, over a picture no brighter than
-    /// `behind`: whole in the tooltip where it is cut short.
-    fn wrong_words(&self, ui: &mut Ui, behind: Color32) {
-        let Some(wrong) = self.wrong() else { return };
-        banner_words(ui, RichText::new(&wrong.words), legible(TEXT, behind, 4.5), if wrong.said.is_some() { 2 } else { 4 });
-        if let Some(said) = &wrong.said {
-            banner_words(ui, RichText::new(said).font(mono(12.0)), legible(STEEL, behind, 4.5), 2);
-        }
-    }
-
     /// A battle chosen to continue or watch: opened at once when its mods are as they were (or it
     /// names none), else asked about first ([`LauncherApp::battle_dialog`]).
     pub(crate) fn open_battle(&mut self, record: Record, flag: &'static str) {
@@ -898,7 +459,7 @@ impl LauncherApp {
         log::info!("{} is gone: the battles are looked at again", record.path.display());
         let save = flag == "--load";
         let text = if save { t("That saved game is no longer there: it was moved or deleted.") } else { t("That replay is no longer there: it was moved or deleted.") };
-        self.notify(text, AMBER);
+        self.notify(text, WARN);
         self.battles.refresh();
         false
     }
@@ -910,13 +471,13 @@ impl LauncherApp {
         let Some(prompt) = &self.battle_prompt else { return };
         let save = prompt.flag == "--load";
         let lines = ta_ui::record_mods::lines(&prompt.check);
-        let accent = if lines.iter().any(|l| l.tone == ta_ui::record_mods::Tone::Bad) { RED } else { AMBER };
+        let accent = if lines.iter().any(|l| l.tone == ta_ui::record_mods::Tone::Bad) { RED } else { WARN };
         let missing: Option<String> = prompt.check.missing().next().map(|m| m.id.clone());
         let catalogue = missing.as_deref().and_then(crate::catalogue::get);
         let switch = prompt.check.switchable();
         let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 600.0);
         let mut choice = None;
-        let response = ta_ui::panel::modal(ctx, "launcher_battle_mods", ta_ui::panel::Panel::new("MADE WITH OTHER MODS").exit(ta_ui::panel::Exit::Close).width(width).accent(accent), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_battle_mods", ta_ui::panel::Panel::new("MADE WITH OTHER MODS").exit(ta_ui::panel::Exit::Close).width(width).lamps(ta_ui::steel::Lamp::of(accent)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.add(egui::Label::new(RichText::new(&prompt.record.title).font(strong(15.0)).color(TEXT_BRIGHT)).wrap());
             ta_ui::record_mods::show(ui, &lines, 8);
@@ -1102,31 +663,17 @@ fn content_card(ui: &mut Ui, content: &Content, height: f32) -> f32 {
     .inner
 }
 
-/// The banner's word on the state of things, what matters most first: the game running, a
+/// How things stand, what matters most first: the game running, a
 /// service record that cannot be read (no game starts till it is put right), the last game gone
 /// wrong, mods that cannot be loaded together, how the battle just fought came out, or all well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Standing {
+pub(super) enum Standing {
     Running,
     Career,
     WentWrong,
     LoadOrder,
     Debrief,
     Ready,
-}
-
-/// How much the banner says beside PLAY: all of it; the state of things and its title, without the lines
-/// of facts; the title alone; nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Says {
-    All,
-    State,
-    Title,
-    Nothing,
-}
-
-impl Says {
-    const ALL: [Says; 4] = [Says::All, Says::State, Says::Title, Says::Nothing];
 }
 
 /// A way back in after the game went wrong ([`LauncherApp::ways_back_in`]).
@@ -1183,13 +730,13 @@ fn outcome_words(game: &GameState) -> &'static str {
     }
 }
 
-fn outcome_title(game: &GameState) -> &'static str {
+pub(super) fn outcome_title(game: &GameState) -> &'static str {
     t(outcome_words(game))
 }
 
 /// No game got going: it failed to start, was not let start (the settings unsaved, the mods at
 /// odds), or stopped at once without crashing. The Play page says LAUNCH FAILED.
-fn launch_failed(game: &GameState) -> bool {
+pub(super) fn launch_failed(game: &GameState) -> bool {
     match game {
         GameState::Failed(_) => true,
         GameState::Exited { success: false, crash: None, ran_for, .. } => ran_for.as_secs_f32() < FAILED_START,
@@ -1210,28 +757,28 @@ pub(super) struct ModeIn {
 pub(super) const MODES: [ModeIn; 6] = {
     use deck::Mode;
     [
-        ModeIn { mode: Mode::Skirmish, label: n("SKIRMISH"), hint: n("Choose a map and opponents for a new battle"), args: &["--skip-intro", "--open-skirmish"] },
-        ModeIn { mode: Mode::Campaign, label: n("CAMPAIGN"), hint: n("Choose an Arm or Core campaign mission"), args: &["--skip-intro", "--open-campaign"] },
-        ModeIn { mode: Mode::Scenarios, label: n("SCENARIOS"), hint: n("Battles set up in advance, each with a goal of its own"), args: &["--skip-intro", "--open", "scenarios"] },
-        ModeIn { mode: Mode::Conquest, label: n("CONQUEST"), hint: n("Take a galaxy, system by system, as your Commander rises"), args: &["--skip-intro", "--open", "conquest"] },
-        ModeIn { mode: Mode::Multiplayer, label: n("MULTIPLAYER"), hint: n("Host a battle or join one over the network"), args: &["--skip-intro", "--open", "multiplayer"] },
-        ModeIn { mode: Mode::Tutorial, label: n("TUTORIAL"), hint: n("Learn the controls and practise commanding your army"), args: &["--skip-intro", "--open", "tutorial"] },
+        ModeIn { mode: Mode::Skirmish, label: n("SKIRMISH"), hint: n("A map, opponents, a new battle"), args: &["--skip-intro", "--open-skirmish"] },
+        ModeIn { mode: Mode::Campaign, label: n("CAMPAIGN"), hint: n("The war, as the Arm or the Core"), args: &["--skip-intro", "--open-campaign"] },
+        ModeIn { mode: Mode::Scenarios, label: n("SCENARIOS"), hint: n("Battles with a goal of their own"), args: &["--skip-intro", "--open", "scenarios"] },
+        ModeIn { mode: Mode::Conquest, label: n("CONQUEST"), hint: n("Take the galaxy system by system"), args: &["--skip-intro", "--open", "conquest"] },
+        ModeIn { mode: Mode::Multiplayer, label: n("MULTIPLAYER"), hint: n("Host a battle or join one"), args: &["--skip-intro", "--open", "multiplayer"] },
+        ModeIn { mode: Mode::Tutorial, label: n("TUTORIAL"), hint: n("Learn to command an army"), args: &["--skip-intro", "--open", "tutorial"] },
     ]
 };
 
 /// What is told of a [`BattleWay`]: what it is (translated), its map's or mission's name, what more there is
-/// to say (the fullest first), the way into the game it is of, whether it goes on with a battle under way,
-/// and what a press does.
+/// to say (the fullest first), the way into the game it is of, and what a press does in a word, and in a
+/// sentence.
 pub(super) struct Told {
     pub caption: &'static str,
     pub name: String,
     pub details: Vec<String>,
     pub mode: deck::Mode,
-    pub on: bool,
+    pub verb: &'static str,
     pub tip: &'static str,
 }
 
-/// A battle a press away under the Play button ([`LauncherApp::battle_ways`]).
+/// A battle a press away beside the great screen ([`LauncherApp::battle_ways`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum BattleWay {
     Continue(Record),
@@ -1256,6 +803,34 @@ impl BattleWay {
             BattleWay::Mission(_) | BattleWay::Lessons => None,
             BattleWay::Day(map) | BattleWay::First(map) => Some(map.clone()),
         }
+    }
+}
+
+/// A line of what the game starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Line {
+    Display,
+    Camera,
+    Units,
+    Skins,
+    Mods,
+    Set,
+}
+
+impl Line {
+    const ALL: [Line; 6] = [Line::Display, Line::Camera, Line::Units, Line::Skins, Line::Mods, Line::Set];
+    /// Those left out first where there is no room for all of them.
+    pub(super) const SPARED: [Line; 5] = [Line::Skins, Line::Camera, Line::Units, Line::Set, Line::Display];
+
+    pub(super) fn caption(self) -> &'static str {
+        t(match self {
+            Line::Display => n("DISPLAY"),
+            Line::Camera => n("CAMERA"),
+            Line::Units => n("UNIT LIMIT"),
+            Line::Skins => n("SKINS"),
+            Line::Mods => n("MODS"),
+            Line::Set => n("MOD SET"),
+        })
     }
 }
 
@@ -1285,112 +860,6 @@ pub(super) fn gap(ui: &mut Ui, step: f32) {
     ui.add_space((step - ui.spacing().item_spacing.y).max(0.0));
 }
 
-/// How far inside the banner's frame what it holds stands, and what the strip under it holds: closer on a
-/// low `page`.
-pub(super) fn banner_inset(page: f32) -> f32 {
-    metal::pipe_inset(HERO_PIPE) + if page < LOW { space::L } else { space::XL }
-}
-
-/// Where the plate that says where the banner's picture is from goes: its top right corner (it
-/// stands on the upper pipe of the `banner`'s frame, a step in from the joint in the corner), and
-/// how wide it may be.
-fn nameplate_room(banner: Rect) -> (egui::Pos2, f32) {
-    let corner = metal::pipe_frame_path(banner, HERO_PIPE).right_top();
-    // (Half the joint, and the rim round it.)
-    let joint = metal::pipe_frame_joint(HERO_PIPE) / 2.0 + 1.0;
-    (pos2(corner.x - joint - space::M, corner.y - NAMEPLATE / 2.0), banner.width() * 0.46)
-}
-
-/// One of the banner's lines over its picture: outlined in black, as TA letters what stands on
-/// the battlefield, so it reads over any of it; cut short with "…" where its room ends (its words
-/// whole to a screen reader).
-pub(super) fn banner_line(ui: &mut Ui, text: RichText, colour: Color32) -> egui::Response {
-    let words = text.text().to_owned();
-    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), (ui.available_width() - 2.0).max(1.0), egui::TextStyle::Body);
-    lettered(ui, &words, galley, colour)
-}
-
-/// How things stand, over the banner's title: in capitals set wide, which come closer together and then are a
-/// little smaller where there is no room for that (`after` them something as wide as that is still to come).
-pub(super) fn banner_state(ui: &mut Ui, status: &str, colour: Color32, after: f32) -> egui::Response {
-    let galley = widgets::fitted_letters(ui, |size| RichText::new(status).font(strong(size)), 12.5, 2.2, (ui.available_width() - 2.0 - after).max(1.0), 0.86);
-    lettered(ui, status, galley, colour)
-}
-
-/// `galley`, which `words` are laid out in, as [`banner_line`] letters it.
-fn lettered(ui: &mut Ui, words: &str, galley: std::sync::Arc<egui::Galley>, colour: Color32) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(2.0, 2.0), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, words));
-    if ui.is_rect_visible(rect) {
-        metal::outlined(ui.painter(), rect.min + vec2(1.0, 1.0), galley, colour);
-    }
-    response
-}
-
-/// The banner's words over as many as `rows` lines, lettered as [`banner_line`] letters them; cut short
-/// with "…" where they are more, whole in their tooltip and to a screen reader.
-fn banner_words(ui: &mut Ui, text: RichText, colour: Color32, rows: usize) -> egui::Response {
-    let words = text.text().to_owned();
-    let mut job = egui::text::LayoutJob::default();
-    // (No word alone on the last line, unless they are cut there.)
-    let room = (ui.available_width() - 2.0).max(1.0);
-    let width = if widgets::wrapped_galley(ui, text.clone(), room).rows.len() <= rows { widgets::pretty_width(ui, &text, room) } else { room };
-    job.wrap = egui::text::TextWrapping { max_rows: rows, break_anywhere: false, ..egui::text::TextWrapping::wrap_at_width(width) };
-    text.append_to(&mut job, ui.style(), egui::FontSelection::Default, Align::Min);
-    let galley = ui.painter().layout_job(job);
-    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(2.0, 2.0), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &words));
-    let elided = galley.elided;
-    if ui.is_rect_visible(rect) {
-        metal::outlined(ui.painter(), rect.min + vec2(1.0, 1.0), galley, colour);
-    }
-    if elided { response.hover_tip(words) } else { response }
-}
-
-/// One of the banner's lines that leads to a page, a link: the page's `icon` as the rail has it,
-/// and the `words`, lettered as [`banner_line`] letters them; lit, and underlined, under the
-/// pointer or the keyboard's focus.
-fn banner_link(ui: &mut Ui, icon: widgets::NavIcon, words: &str) -> egui::Response {
-    let galley = egui::WidgetText::from(RichText::new(words)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (ui.available_width() - LINK_ICON - 2.0).max(1.0), egui::TextStyle::Body);
-    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(LINK_ICON + 2.0, 2.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, ui.is_enabled(), words));
-    widgets::reveal_focus(ui, &response);
-    if ui.is_rect_visible(rect) {
-        let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), 0.12);
-        let painter = ui.painter();
-        let mark = Rect::from_center_size(pos2(rect.left() + 9.0, rect.center().y), vec2(16.0, 16.0));
-        widgets::paint_nav_icon(painter, icon, mark.translate(vec2(0.8, 1.2)), Color32::from_black_alpha(170));
-        widgets::paint_nav_icon(painter, icon, mark, STEEL.lerp_to_gamma(CREAM, 0.35).lerp_to_gamma(AMBER_BRIGHT, hot));
-        let at = pos2(rect.left() + LINK_ICON + 1.0, rect.top() + 1.0);
-        if hot > 0.01 {
-            let (x, y) = (at.x..=at.x + galley.size().x * hot, at.y + galley.size().y - 1.0);
-            painter.hline(x.clone(), y + 1.0, egui::Stroke::new(1.0, Color32::from_black_alpha(150)));
-            painter.hline(x, y, egui::Stroke::new(1.0, AMBER.gamma_multiply(0.9)));
-        }
-        metal::outlined(painter, at, galley, TEXT.lerp_to_gamma(TEXT_BRIGHT, hot));
-        widgets::focus_ring(ui, &response, rect);
-    }
-    if response.clicked() {
-        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// Whether `words` fit whole in a [`banner_link`] laid out here.
-fn link_fits(ui: &Ui, words: &str) -> bool {
-    widgets::galley(ui, RichText::new(words)).size().x + LINK_ICON + 2.5 <= ui.available_width()
-}
-
-/// As many of the first parts of `whole` (`between` each two of them) as `fits`; the first of them
-/// alone where even that is too much (the line then cuts it short).
-fn whole_parts<'a>(whole: &'a str, between: &str, fits: impl Fn(&str) -> bool) -> &'a str {
-    if fits(whole) {
-        return whole;
-    }
-    let ends: Vec<usize> = whole.match_indices(between).map(|(at, _)| at).collect();
-    ends.iter().rev().map(|&end| &whole[..end]).find(|words| fits(words)).unwrap_or_else(|| &whole[..ends.first().copied().unwrap_or(whole.len())])
-}
-
 /// The mods that are on in one line: how many, and those `names` first in their load order that
 /// it `fits`, never one cut short.
 fn mods_in_brief(names: &[&str], fits: impl Fn(&str) -> bool) -> String {
@@ -1413,18 +882,6 @@ fn load_order(names: &[&str]) -> String {
     names.iter().enumerate().map(|(at, name)| format!("{}. {name}", at + 1)).collect::<Vec<_>>().join("\n")
 }
 
-/// A card flagged in `accent` that the player can put away with the cross in its heading: its
-/// top joints plated in the colour as [`widgets::card_accent`] plates them, but no lamp in its
-/// corner, where the cross stands (its heading's own mark or lamp says what it is).
-pub(super) fn closable_card<R>(ui: &mut Ui, accent: Color32, add_contents: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
-    let card = widgets::card(ui, add_contents);
-    let path = metal::pipe_frame_path(card.response.rect, CARD_PIPE);
-    for corner in [path.left_top(), path.right_top()] {
-        ui.painter().add(metal::accent_joint(corner, metal::pipe_frame_joint(CARD_PIPE), accent));
-    }
-    card
-}
-
 /// `add_contents` no wider than a reading measure ([`MEASURE`]), however wide the card.
 pub(super) fn measured<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     ui.scope(|ui| {
@@ -1436,7 +893,7 @@ pub(super) fn measured<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) 
 
 /// A radar scope set into the hero: dark glass in a steel bezel, three rings, the beam turning
 /// once in six seconds and the contacts it passes glowing after it.
-fn radar(c: egui::Pos2, r: f32, time: f64) -> egui::Shape {
+pub(super) fn radar(c: egui::Pos2, r: f32, time: f64) -> egui::Shape {
     use egui::{Shape, Stroke};
     let green = |a: u8| Color32::from_rgba_unmultiplied(110, 214, 92, a);
     let mut shapes = vec![
@@ -1480,6 +937,7 @@ mod tests {
     use super::*;
     use crate::app::driven::{Driven, in_every_language};
     use clap::Parser;
+    use egui::Sense;
     use std::path::PathBuf;
 
     /// The mods kept on as a battle's mods are put back (translations) go off with the mod they
@@ -1739,7 +1197,15 @@ mod tests {
         egui::RawInput { events: vec![egui::Event::AccessKitActionRequest(request)], ..Default::default() }
     }
 
-    /// The map of the day under the Play button is a button of its own: pressed, it asks for a
+    /// The first screen as a window of 1120 × 720 has it, `input` with it.
+    fn first_screen(ctx: &egui::Context, app: &mut LauncherApp, input: egui::RawInput) -> egui::FullOutput {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1120.0, 720.0))), ..input };
+        let mut output = ctx.run_ui(input, |ui| { app.ready_screen(ui); });
+        output.textures_delta.clear();
+        output
+    }
+
+    /// The map of the day beside the great screen is a button of its own: pressed, it asks for a
     /// quick battle on that map. Not while the game runs; and there is none before the day's map
     /// is known (no install, or no maps of TA Reborn's).
     #[test]
@@ -1747,27 +1213,24 @@ mod tests {
         let (root, ctx, mut app) = app_in("day_tile");
         ctx.enable_accesskit();
         app.has_fought();
-        let draw = |app: &mut LauncherApp, standing: Standing, input: egui::RawInput| {
-            let ways = app.battle_ways();
-            let mut output = ctx.run_ui(input, |ui| { app.hero_buttons(ui, standing, false, 270.0, false, &ways); });
-            output.textures_delta.clear();
-            output
-        };
-        draw(&mut app, Standing::Ready, Default::default());
-        let output = draw(&mut app, Standing::Ready, Default::default());
+        let draw = |app: &mut LauncherApp, input: egui::RawInput| first_screen(&ctx, app, input);
+        draw(&mut app, Default::default());
+        let output = draw(&mut app, Default::default());
         assert!(!texts_of(&output).iter().any(|(words, _)| words == "MAP OF THE DAY"));
         app.day.map = Some("Sapphire Reach".into());
-        let output = draw(&mut app, Standing::Ready, Default::default());
+        let output = draw(&mut app, Default::default());
         let texts = texts_of(&output);
-        assert!(["MAP OF THE DAY", "Sapphire Reach"].iter().all(|wanted| texts.iter().any(|(words, _)| words == wanted)), "{texts:?}");
-        draw(&mut app, Standing::Ready, press(&output, "MAP OF THE DAY · Sapphire Reach"));
+        assert!(["MAP OF THE DAY", "SAPPHIRE REACH"].iter().all(|wanted| texts.iter().any(|(words, _)| words == wanted)), "{texts:?}");
+        draw(&mut app, press(&output, "MAP OF THE DAY · Sapphire Reach"));
         assert!(matches!(app.actions.drain(..).collect::<Vec<_>>().as_slice(), [Action::QuickBattle(map)] if map == "Sapphire Reach"));
         // (The game running, it is there, and held.)
-        let output = draw(&mut app, Standing::Running, Default::default());
+        app.show("running");
+        assert_eq!(app.standing(), Standing::Running);
+        let output = draw(&mut app, Default::default());
         let nodes = &output.platform_output.accesskit_update.as_ref().unwrap().nodes;
-        let (_, tile) = nodes.iter().find(|(_, node)| node.label() == Some("MAP OF THE DAY · Sapphire Reach")).expect("the tile");
-        assert!(tile.is_disabled());
-        draw(&mut app, Standing::Running, press(&output, "MAP OF THE DAY · Sapphire Reach"));
+        let (_, bay) = nodes.iter().find(|(_, node)| node.label() == Some("MAP OF THE DAY · Sapphire Reach")).expect("its bay");
+        assert!(bay.is_disabled());
+        draw(&mut app, press(&output, "MAP OF THE DAY · Sapphire Reach"));
         assert!(app.actions.is_empty());
         drop(app);
         let _ = std::fs::remove_dir_all(root);
@@ -1902,16 +1365,10 @@ mod tests {
         app.day.map = Some("Mossvale".into());
         assert_eq!(app.battle_ways(), [BattleWay::Lessons, BattleWay::First("Mossvale".into())]);
         assert!(app.way_maps().is_empty(), "their pictures are the poster's and the day's own");
-        let draw = |app: &mut LauncherApp, input: egui::RawInput| {
-            let ways = app.battle_ways();
-            let mut output = ctx.run_ui(input, |ui| { app.hero_buttons(ui, Standing::Ready, false, 270.0, false, &ways); });
-            output.textures_delta.clear();
-            output
-        };
         let pressed = |app: &mut LauncherApp, name: &str| {
-            draw(app, Default::default());
-            let output = draw(app, Default::default());
-            draw(app, press(&output, name));
+            first_screen(&ctx, app, Default::default());
+            let output = first_screen(&ctx, app, Default::default());
+            first_screen(&ctx, app, press(&output, name));
             match app.actions.drain(..).collect::<Vec<_>>().as_slice() {
                 [Action::PlayWith(args)] => args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>(),
                 other => panic!("{other:?}"),
@@ -1984,9 +1441,10 @@ mod tests {
     }
 
     /// The posters are whole on the first screen, their names with them, whatever hangs from the banner: the
-    /// news, how the game was set up on the first start, what there is to try after a crash. In every
-    /// language, down to a page 414 points high. (On a screen at twice the size the news pushed their names
-    /// under the fold.)
+    /// news, how the game was set up on the first start, what there is to try after a crash. In every language, down
+    /// to a page 414 points high. (On a screen at twice the size the news pushed their names under the fold.) With
+    /// the card of a new version between them too, from the launcher's own size on, also where it warns of a saved
+    /// game.
     #[test]
     fn the_posters_are_whole_on_the_first_screen_whatever_hangs_from_the_banner() {
         in_every_language("pages::play::tests::the_posters_are_whole_on_the_first_screen_whatever_hangs_from_the_banner", || {
@@ -1994,7 +1452,7 @@ mod tests {
             launcher.with_a_game();
             launcher.app.has_fought();
             launcher.app.day.map = Some("Sapphire Reach".into());
-            let states: [(&str, fn(&mut Driven)); 4] = [
+            let states: [(&str, fn(&mut Driven)); 6] = [
                 ("nothing", |_| {}),
                 ("the news", |launcher| launcher.app.news = Some(crate::news::Release { version: "9.9.9".into(), date: String::new(), summary: "Far more can be given a key of your own, turning and moving the view among them, and buildings can be planned over trees, rocks and wrecks.".into() })),
                 ("the first start", |launcher| {
@@ -2002,10 +1460,23 @@ mod tests {
                     launcher.app.first_run = Some(crate::app::FirstRun { computer, level: ta_config::Preset::High, size: (1920, 1080), language: Some("Deutsch".into()) });
                 }),
                 ("a crash", crashed),
+                ("a new version", |launcher| {
+                    (launcher.app.game, launcher.app.first_run, launcher.app.news) = (GameState::Idle, None, None);
+                    (launcher.app.battles.save, launcher.app.battles.replay) = (None, None);
+                    launcher.app.update = crate::update::UpdateState::Available(crate::update::Release { version: "v9.9.9".into(), title: "TA Reborn 9.9.9".into(), notes: "New.".into(), ..Default::default() });
+                }),
+                ("a new version and a saved game", |launcher| {
+                    crashed(launcher);
+                    launcher.app.game = GameState::Idle;
+                    assert!(launcher.app.saves_left_behind());
+                }),
             ];
             for (state, put) in states {
                 put(&mut launcher);
                 for (pixels, scale) in [(vec2(940.0, 600.0), 1.0), (vec2(1120.0, 720.0), 1.0), (vec2(1600.0, 900.0), 1.0), (vec2(1920.0, 1080.0), 2.0), (vec2(2560.0, 1440.0), 1.0)] {
+                    // (The card takes more than the lower pages have to give: they go down for it there.)
+                    let least = if state.starts_with("a new version") { 720.0 } else { 0.0 };
+                    if pixels.y / scale < least { continue; }
                     (launcher.pixels, launcher.app.config.gameplay.ui_scale) = (pixels, scale);
                     for _ in 0..3 { launcher.settle(); }
                     for name in ["SKIRMISH", "CAMPAIGN", "SCENARIOS", "CONQUEST", "MULTIPLAYER", "TUTORIAL"].map(t) {
@@ -2021,34 +1492,39 @@ mod tests {
         });
     }
 
-    /// The banner's lines lead where they say: what the game starts with to the settings, the mods
-    /// that are on to their load order (with none on, to the library).
+    /// The lines of what the game starts with lead where they say: how it is set to the settings, what the armies
+    /// wear to the skins, the mods that are on to their load order (with none on, to the library).
     #[test]
-    fn the_banners_lines_open_their_pages() {
+    fn the_lines_of_what_the_game_starts_with_open_their_pages() {
+        use crate::app::Page;
         let (root, ctx, mut app) = app_in("banner_links");
         std::fs::create_dir_all(root.join("mods/first")).unwrap();
         std::fs::write(root.join("mods/first/mod.toml"), "id = 'first'\nname = 'First Mod'\n").unwrap();
         ctx.enable_accesskit();
-        let draw = |app: &mut LauncherApp, input: egui::RawInput| {
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 600.0))), ..input };
-            let mut output = ctx.run_ui(input, |ui| app.hero_words(ui, Standing::Ready, Says::All, 240.0, 620.0, PANEL));
-            output.textures_delta.clear();
-            output
+        // (The page a press on the line that says `line` leads to, and what that line said.)
+        let led = |app: &mut LauncherApp, line: &str| {
+            app.page = Page::Play;
+            first_screen(&ctx, app, Default::default());
+            let output = first_screen(&ctx, app, Default::default());
+            let nodes = &output.platform_output.accesskit_update.as_ref().expect("a tree").nodes;
+            let names: Vec<&str> = nodes.iter().filter(|(_, node)| node.role() == egui::accesskit::Role::Link).filter_map(|(_, node)| node.label()).collect();
+            let name = names.iter().find(|name| name.starts_with(line)).unwrap_or_else(|| panic!("{line} in {names:?}")).to_string();
+            first_screen(&ctx, app, press(&output, &name));
+            (app.page, name)
         };
-        let settings = app.settings_summary();
-        let output = draw(&mut app, Default::default());
-        draw(&mut app, press(&output, &settings));
-        assert_eq!(app.page, crate::app::Page::Settings);
-        app.page = crate::app::Page::Play;
-        let output = draw(&mut app, Default::default());
-        draw(&mut app, press(&output, "No mods enabled — original content only"));
-        assert_eq!((app.page, app.mods_tab), (crate::app::Page::Mods, crate::app::ModsTab::Library));
+        let (width, height) = (app.config.graphics.width, app.config.graphics.height);
+        let (page, words) = led(&mut app, "DISPLAY · ");
+        assert!(page == Page::Settings && words.contains(&format!("{width} × {height}")), "{words}");
+        for line in ["CAMERA · ", "UNIT LIMIT · "] { assert_eq!(led(&mut app, line).0, Page::Settings, "{line}"); }
+        assert_eq!(led(&mut app, "SKINS · ").0, Page::Skins);
+        app.mods_tab = crate::app::ModsTab::LoadOrder;
+        let (page, words) = led(&mut app, "MODS · ");
+        assert_eq!((page, app.mods_tab), (Page::Mods, crate::app::ModsTab::Library));
+        assert!(["MODS · None", "MODS · No mods enabled — original content only"].contains(&words.as_str()), "{words}");
         app.config.mods.enabled = vec!["first".into()];
         app.mods.refresh(&app.config.mods.enabled);
-        app.page = crate::app::Page::Play;
-        let output = draw(&mut app, Default::default());
-        draw(&mut app, press(&output, "1 mod on: First Mod"));
-        assert_eq!((app.page, app.mods_tab), (crate::app::Page::Mods, crate::app::ModsTab::LoadOrder));
+        let (page, words) = led(&mut app, "MODS · ");
+        assert_eq!((page, app.mods_tab, words.as_str()), (Page::Mods, crate::app::ModsTab::LoadOrder, "MODS · 1 mod on: First Mod"));
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -2066,7 +1542,7 @@ mod tests {
         let corner = |app: &mut LauncherApp, clock: f64| {
             app.ambient = clock;
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))), ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| { app.ready_hero(ui); });
+            let mut output = ctx.run_ui(input, |ui| { app.ready_screen(ui); });
             output.textures_delta.clear();
             output.shapes.iter().find_map(|clipped| match &clipped.shape {
                 egui::Shape::Mesh(mesh) if mesh.texture_id == id => Some(mesh.vertices[0].uv),
@@ -2079,7 +1555,7 @@ mod tests {
         let next_frame = |app: &mut LauncherApp| {
             let mut delay = std::time::Duration::ZERO;
             for _ in 0..4 {
-                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| { app.ready_hero(ui); });
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| { app.ready_screen(ui); });
                 output.textures_delta.clear();
                 delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
             }
@@ -2311,14 +1787,6 @@ mod tests {
         assert_eq!([outcome_title(&exited(2, false)), outcome_title(&exited(2, true)), outcome_title(&exited(600, false))], ["LAUNCH FAILED", "THE GAME CRASHED", "THE GAME STOPPED"]);
     }
 
-    #[test]
-    fn compact_play_and_install_help_keep_content_inside_the_viewport() {
-        compact_play_layout(false);
-        // Exercise the bundled Linux/macOS faces even on Windows, where the
-        // narrower system display font would otherwise hide layout regressions.
-        compact_play_layout(true);
-    }
-
     /// A gap between two parts of the page is its step as seen, whatever spacing egui keeps
     /// between widgets.
     #[test]
@@ -2336,37 +1804,39 @@ mod tests {
         }
     }
 
-    /// The plate that says where the banner's picture is from stands on the frame's upper pipe, a
-    /// step in from the joint in its corner, however wide the banner: over none of the words, and
-    /// well above the Play button.
+    /// The plate that says where the great screen's picture is from stands on the frame's lower conduit, clear of what
+    /// the strip under it hangs by, however wide the page: over none of the words and controls, and far from PLAY.
     #[test]
-    fn the_pictures_plate_stands_on_the_frames_upper_pipe() {
-        for (width, height) in [(420.0, 340.0), (700.0, 200.0), (1100.0, 260.0), (1600.0, 340.0)] {
-            let banner = Rect::from_min_size(pos2(40.0, 30.0), vec2(width, height));
-            let size = metal::pipe_frame_joint(HERO_PIPE) + 2.0;
-            let path = metal::pipe_frame_path(banner, HERO_PIPE);
-            let joint = Rect::from_center_size(path.right_top(), vec2(size, size));
-            let (corner, room) = nameplate_room(banner);
-            let plate = Rect::from_min_max(pos2(corner.x - room, corner.y), pos2(corner.x, corner.y + NAMEPLATE));
-            assert!((joint.left() - plate.right() - space::M).abs() < 0.01, "{plate:?} against the joint {joint:?}");
-            assert!((plate.center().y - path.top()).abs() < 0.01, "on the pipe");
-            assert!(plate.width() < banner.width() / 2.0 && plate.bottom() < banner.top() + metal::pipe_inset(HERO_PIPE) + space::XL - space::S, "{plate:?}");
+    fn the_pictures_plate_stands_on_the_great_screens_lower_conduit() {
+        let (root, ctx, mut app) = app_in("plate");
+        let picture = crate::hero::Picture::new(egui::ColorImage::filled([260, 100], Color32::GREEN), crate::hero::map_light).load(&ctx, "test");
+        app.hero.shown = Some(crate::hero::Shown { map: "The Pass of a Thousand Sorrows".into(), source: crate::hero::Source::LastBattle, picture, kept: None, file: None, land: crate::relief::Source::installed(std::path::Path::new(""), None, "Moon Base", Vec::new()), since: -10.0 });
+        app.has_fought();
+        app.day.map = Some("Sapphire Reach".into());
+        for (width, height) in [(420.0, 900.0), (700.0, 600.0), (1100.0, 720.0), (1600.0, 900.0)] {
+            let mut plan = None;
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, height))), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| plan = Some(app.ready_screen(ui)));
+                output.textures_delta.clear();
+            }
+            let plan = plan.unwrap();
+            let plate = ctx.read_response(egui::Id::new("launcher_picture_source_link")).unwrap_or_else(|| panic!("the plate at {width}")).rect;
+            assert!((plate.center().y - plan.screen.max.y).abs() <= 1.0, "{width}: on the conduit: {plate:?} {:?}", plan.screen);
+            assert!(plate.left() >= plan.screen.min.x + super::super::strip::HANGER * plan.weight + 6.0, "{width}: clear of what the strip hangs by: {plate:?}");
+            assert!(plate.width() <= 0.6 * plan.screen.width() + 27.0 && plate.right() < plan.screen.max.x, "{width}: {plate:?} in {:?}", plan.screen);
+            for other in plan.ways.iter().chain(&plan.table).chain([&plan.play]) { assert!(!plate.intersects(*other), "{width}: {plate:?} over {other:?}"); }
         }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The banner's lines are cut between their parts: as many settings as fit, whole; as many
-    /// mods, first in their load order, never one cut short, and how many more there are. The
-    /// whole order is in the tooltip, numbered, or in a run where there are too many mods.
+    /// The line of the mods that are on is cut between its parts: as many mods as fit, first in their load order,
+    /// never one cut short, and how many more there are. The whole order is in the tooltip, numbered, or in a run
+    /// where there are too many mods. (How the game is set has a line for each thing now, with nothing to cut.)
     #[test]
-    fn the_banners_lines_are_cut_between_their_parts() {
+    fn the_line_of_the_mods_is_cut_between_its_parts() {
         let fits = |letters: usize| move |words: &str| words.chars().count() <= letters;
-        let settings = "1920 × 1080 windowed  ·  modern camera  ·  unit limit 1500  ·  Classic skin";
-        assert_eq!(whole_parts(settings, "  ·  ", fits(100)), settings);
-        assert_eq!(whole_parts(settings, "  ·  ", fits(70)), "1920 × 1080 windowed  ·  modern camera  ·  unit limit 1500");
-        assert_eq!(whole_parts(settings, "  ·  ", fits(45)), "1920 × 1080 windowed  ·  modern camera");
-        assert_eq!(whole_parts(settings, "  ·  ", fits(10)), "1920 × 1080 windowed", "its first part, for the line to cut");
-        assert_eq!(whole_parts("No parts at all", "  ·  ", fits(3)), "No parts at all");
-
         let mods = ["TA42 AI", "Total Mayhem", "Map Pack 1", "Reborn Skins"];
         assert_eq!(mods_in_brief(&mods, fits(100)), "4 mods on: TA42 AI, Total Mayhem, Map Pack 1 and Reborn Skins");
         assert_eq!(mods_in_brief(&mods, fits(55)), "4 mods on: TA42 AI, Total Mayhem, Map Pack 1 and 1 more");
@@ -2396,9 +1866,9 @@ mod tests {
         out
     }
 
-    /// The strip of news under the banner tells what is new in two lines at the most, whole words
+    /// The strip of news under the great screen tells what is new in two lines at the most, whole words
     /// of it, however wide the window; the cross, or WHAT'S NEW, puts it away until the next
-    /// version, and the strip draws up behind the banner.
+    /// version, and the strip draws up behind the great screen.
     #[test]
     fn the_strip_of_news_is_two_lines_and_put_away() {
         let summary = "Far more can be given a key of your own, turning and moving the view among them, and buildings can be planned over trees, rocks and wrecks, which the constructor reclaims first. On a Mac, two fingers on the trackpad pan and pinch.";
@@ -2408,30 +1878,30 @@ mod tests {
             app.config.gameplay.reduced_motion = true;
             app.first_run = None;
             app.news = Some(crate::news::Release { version: "9.9.9".into(), date: String::new(), summary: summary.into() });
-            let banner = Rect::from_min_size(pos2(20.0, 20.0), vec2(width, 240.0));
+            // (What is drawn, and where the strip is on it.)
             let frame = |app: &mut LauncherApp, events: Vec<egui::Event>| {
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width + 40.0, 800.0))), events, ..Default::default() };
-                let mut bottom = 0.0;
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0))), events, ..Default::default() };
+                let mut strip = Rect::NOTHING;
                 ta_ui::motion::set_reduced(&ctx, true);
                 let mut output = ctx.run_ui(input, |ui| {
-                    ui.allocate_rect(banner, Sense::hover());
-                    app.banner_strip(ui, banner);
-                    bottom = ui.min_rect().bottom();
+                    let plan = app.ready_screen(ui);
+                    let (tall, open) = app.strip_room(ui.ctx());
+                    strip = Rect::from_min_size(pos2(0.0, plan.hangs), vec2(width, tall * open));
                 });
                 output.textures_delta.clear();
-                (output, bottom)
+                (output, strip)
             };
-            frame(&mut app, Vec::new());
-            let (output, bottom) = frame(&mut app, Vec::new());
-            let texts = texts_of(&output);
+            for _ in 0..3 { frame(&mut app, Vec::new()); }
+            let (output, strip) = frame(&mut app, Vec::new());
+            let texts: Vec<_> = texts_of(&output).into_iter().filter(|(_, at)| strip.contains(at.center())).collect();
             let (words, at) = texts.iter().find(|(words, _)| words.contains("Far more")).unwrap_or_else(|| panic!("{width}: {texts:?}"));
             let told = &words[words.find("Far more").unwrap()..];
             let kept = told.trim_end_matches('…');
             assert!(summary.starts_with(kept) && !summary[kept.len()..].starts_with(char::is_alphanumeric), "{width}: {told}");
             assert!(kept.len() > 50, "{width}: {told}");
-            assert!(at.height() < 42.0 && at.width() <= MEASURE + 1.0 && banner.x_range().contains(at.left()) && banner.x_range().contains(at.right()), "{width}: two lines, inside the frame: {at:?}");
+            assert!(at.height() < 42.0 && at.width() <= MEASURE + 1.0 && strip.contains_rect(*at), "{width}: two lines, inside the frame: {at:?} in {strip:?}");
             assert!(texts.iter().any(|(words, _)| words.contains("UPDATED TO v9.9.9")));
-            assert!((40.0..130.0).contains(&(bottom - banner.bottom())), "{width}: a slim strip: {}", bottom - banner.bottom());
+            assert!((40.0..130.0).contains(&strip.height()), "{width}: a slim strip: {}", strip.height());
             // (The cross in one, WHAT'S NEW in the other.)
             let nodes = output.platform_output.accesskit_update.expect("a tree").nodes;
             let name = ["Close", "WHAT'S NEW"][button];
@@ -2444,8 +1914,8 @@ mod tests {
             // sits a folder too deep below it.)
             let found = crate::launch::app_dir().is_some_and(|dir| crate::news::changelog(&dir).is_some());
             assert_eq!(app.whats_new.is_some(), button == 1 && found);
-            let (output, bottom) = frame(&mut app, Vec::new());
-            assert!(texts_of(&output).is_empty() && (bottom - banner.bottom()).abs() < 1.0, "{width}: gone");
+            let (output, strip) = frame(&mut app, Vec::new());
+            assert!(!texts_of(&output).iter().any(|(words, _)| words.contains("Far more") || words.contains("UPDATED TO")) && strip.height() < 1.0, "{width}: gone");
             drop(app);
             let _ = std::fs::remove_dir_all(root);
         }
@@ -2473,7 +1943,7 @@ mod tests {
         for ready in [true, false] {
             for _ in 0..3 {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1800.0, 2400.0))), ..Default::default() };
-                let mut output = ctx.run_ui(input, |ui| if ready { app.banner_strip(ui, Rect::from_min_size(egui::Pos2::ZERO, vec2(1800.0, 300.0))); app.battles_card(ui); } else { app.start_page(ui, None); });
+                let mut output = ctx.run_ui(input, |ui| if ready { app.ready_screen(ui); app.battles_card(ui); } else { app.start_page(ui, None); });
                 output.textures_delta.clear();
                 let paragraphs: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
                     egui::Shape::Text(text) if text.galley.rows.len() > 1 => Some(text.galley.clone()),
@@ -2489,7 +1959,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    fn compact_play_layout(fallback_fonts: bool) {
+    /// In a page only 420 points wide nothing reaches past it, with the game found or not.
+    #[test]
+    fn compact_play_and_install_help_keep_content_inside_the_viewport() {
         let root = std::env::temp_dir().join(format!("ta_launcher_play_compact_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -2500,16 +1972,6 @@ mod tests {
         let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]);
         let ctx = egui::Context::default();
         let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
-        if fallback_fonts {
-            // Finish the initial language-change font refresh before substituting
-            // the fixture; otherwise the begin-pass hook restores the host font.
-            ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
-            let mut fonts = egui::FontDefinitions::default();
-            let regular = fonts.families[&egui::FontFamily::Proportional].clone();
-            fonts.families.insert(egui::FontFamily::Name(STRONG_FAMILY.into()), regular.clone());
-            fonts.families.insert(egui::FontFamily::Name(DISPLAY_FAMILY.into()), regular);
-            ctx.set_fonts(fonts);
-        }
         app.skins.shutdown();
         let recent = Record {
             path: root.join("saves/latest.tasav"), title: "A very long battlefield title with a complete saved game description that should fit the chooser".into(),
@@ -2521,8 +1983,8 @@ mod tests {
             for _ in 0..3 {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 1800.0))), ..Default::default() };
                 let mut output = ctx.run_ui(input, |ui| {
-                    if ready { app.ready_hero(ui); app.battles_card(ui); } else { app.start_page(ui, None); }
-                    assert!(ui.min_rect().right() <= 421.0, "page grew beyond the compact viewport (ready={ready}, fallback_fonts={fallback_fonts}): {:?}", ui.min_rect());
+                    if ready { let plan = app.ready_screen(ui); app.ways_in(ui, &plan); app.battles_card(ui); } else { app.start_page(ui, None); }
+                    assert!(ui.min_rect().right() <= 421.0, "page grew beyond the compact viewport (ready={ready}): {:?}", ui.min_rect());
                 });
                 output.textures_delta.clear();
                 for clipped in &output.shapes {

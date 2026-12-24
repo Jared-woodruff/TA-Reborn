@@ -7,10 +7,11 @@ earned: without their names or what they ask.
 
 ## Badges, notices and pictures
 
-Each achievement has a badge (`crates/ta_ui/badges/achievements.png`, drawn by
-`python tools/profiles/badges.py` from the catalogue): its glyph and rim struck in the metal of
-its tier (bronze; silver with a beaded rim; gold in a laurel; platinum with a crest star and
-gems) over an enamel field in its category's colour. A badge not earned is shown greyed.
+Each achievement has a medal, struck by the program itself (`crates/ta_ui/src/mint.rs`, from the
+glyphs `python tools/profiles/badges.py` cuts): a plate in the metal of its tier (bronze, square
+and bolted; silver, its corners cut; gold and platinum, six-sided) round a field in its category's
+colour, its glyph standing on that. One not begun waits in dark plate. On its way it is built as a
+unit is: green lines, and metal up to where its commander has come.
 
 An achievement earned in a battle comes up as a notice at the top right of the view, with its
 badge, tier and what it asked, and the game keeps a picture of that moment: the battle as the

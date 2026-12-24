@@ -441,14 +441,14 @@ impl LauncherApp {
             return;
         }
         if found.maps.is_empty() {
-            ui.add(egui::Label::new(RichText::new(t("No skirmish maps were found in this copy of the game.")).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(t("No skirmish maps were found in this copy of the game.")).color(WARN)).wrap());
             return;
         }
         ui.add_space(space::XS);
         let listed = self.maps_tools(ui, &found);
         // (An older TA Reborn's import, said in words, not only by its UPDATE mark.)
         if !low && found.maps.iter().any(|e| e.state == State::Outdated) {
-            ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(WARN)).wrap());
         }
         ui.add_space(space::XS);
         if listed.is_empty() {
@@ -566,12 +566,12 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.label(RichText::new(summary).color(STEEL));
             if let Some(held) = held {
-                ui.label(RichText::new(held).color(AMBER));
+                ui.label(RichText::new(held).color(WARN));
             }
         });
         // (An older TA Reborn's import, said in words, not only by its UPDATE mark.)
         if found.factions.iter().any(|e| e.state == State::Outdated) {
-            ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(WARN)).wrap());
         }
         ui.add_space(space::XS);
         // The factions, two to a row where they fit.
@@ -590,7 +590,7 @@ impl LauncherApp {
         });
         // (Made again, the mod holds the factions chosen only.)
         if found.factions.iter().any(|e| e.state != State::New && !self.supcom.factions.is_chosen(e.side())) {
-            ui.add(egui::Label::new(RichText::new(t("The factions not chosen are taken out of the mod when it is made again.")).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(t("The factions not chosen are taken out of the mod when it is made again.")).color(WARN)).wrap());
         }
         // (The mod is turned on once made, and the units it adds are compared with the other
         // players' online: said where the factions are chosen.)
@@ -603,7 +603,7 @@ impl LauncherApp {
         let side = entry.side();
         let units = tf("{n} units", &[("n", &entry.units())]);
         let kinds = tf("{buildings} buildings · {land} land · {air} air · {naval} naval", &[("buildings", &entry.buildings), ("land", &entry.land), ("air", &entry.air), ("naval", &entry.naval)]);
-        let mark = entry.state.label().map(|label| (t(label), if entry.state == State::Imported { GREEN } else { AMBER }));
+        let mark = entry.state.label().map(|label| (t(label), if entry.state == State::Imported { GREEN } else { WARN }));
         let spoken = match mark {
             Some((mark, _)) => tf("{side}, {units}, {kinds}, {state}", &[("side", &side), ("units", &units), ("kinds", &kinds), ("state", &mark)]),
             None => tf("{side}, {units}, {kinds}", &[("side", &side), ("units", &units), ("kinds", &kinds)]),
@@ -636,12 +636,12 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.label(RichText::new(summary).color(STEEL));
             if let Some(label) = found.state.label() {
-                widgets::tag(ui, label, if found.state == State::Imported { GREEN } else { AMBER });
+                widgets::tag(ui, label, if found.state == State::Imported { GREEN } else { WARN });
             }
         });
         // (An older TA Reborn's import, said in words, not only by its UPDATE mark.)
         if found.state == State::Outdated {
-            ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(WARN)).wrap());
         }
         // The tracks by their parts: a heading each, the tracks under it, up to three in a row.
         let width = ui.available_width();
@@ -686,12 +686,12 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.label(RichText::new(summary).color(STEEL));
             if let Some(label) = found.state.label() {
-                widgets::tag(ui, label, if found.state == State::Imported { GREEN } else { AMBER });
+                widgets::tag(ui, label, if found.state == State::Imported { GREEN } else { WARN });
             }
         });
         // (An older TA Reborn's import, said in words, not only by its UPDATE mark.)
         if found.state == State::Outdated {
-            ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(WARN)).wrap());
         }
         // The pictures: as many as fit in a row.
         ui.add_space(space::XS);
@@ -709,10 +709,10 @@ impl LauncherApp {
                             ui.painter().image(texture.id(), rect, cover(&texture, rect), Color32::WHITE);
                         }
                         None => {
-                            ui.painter().rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(120));
+                            ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(120));
                         }
                     }
-                    ui.painter().rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, STEEL.gamma_multiply(0.5)), StrokeKind::Inside);
+                    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, STEEL.gamma_multiply(0.5)), StrokeKind::Inside);
                 }
             });
         });
@@ -725,8 +725,8 @@ impl LauncherApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (rect, _) = ui.allocate_exact_size(vec2(22.0, 16.0), Sense::hover());
-                    ui.painter().rect_filled(rect, CornerRadius::same(2), colour);
-                    ui.painter().rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, Color32::from_black_alpha(160)), StrokeKind::Inside);
+                    ui.painter().rect_filled(rect, CornerRadius::ZERO, colour);
+                    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_black_alpha(160)), StrokeKind::Inside);
                     ui.label(RichText::new(t(label)).color(TEXT));
                 });
             }
@@ -818,7 +818,7 @@ impl LauncherApp {
             Some(_) => {}
             None if failed => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(egui::Label::new(RichText::new(t("Looking for the game failed.")).color(AMBER)).wrap());
+                    ui.add(egui::Label::new(RichText::new(t("Looking for the game failed.")).color(WARN)).wrap());
                     if ui.add(ActionButton::secondary("LOOK AGAIN").height(26.0)).hover_tip(t("Look for Supreme Commander: Forged Alliance again.")).clicked() {
                         actions.push(Action::SupcomLookAgain);
                     }
@@ -828,7 +828,7 @@ impl LauncherApp {
             None => {}
         }
         if let Some(gone) = &found.picked_gone {
-            ui.add(egui::Label::new(RichText::new(tf("The folder chosen before, {folder}, no longer holds the game: the copy found is used meanwhile.", &[("folder", &gone.display())])).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(tf("The folder chosen before, {folder}, no longer holds the game: the copy found is used meanwhile.", &[("folder", &gone.display())])).color(WARN)).wrap());
         }
         if let Some(error) = &self.supcom.folder_error {
             ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());
@@ -851,10 +851,10 @@ impl LauncherApp {
             // (What could not be read is said, each with why: it is not listed.)
             if !found.skipped.is_empty() {
                 let header = if found.skipped.len() == 1 { t("1 map could not be read").to_string() } else { tf("{n} maps could not be read", &[("n", &found.skipped.len())]) };
-                ui.collapsing(RichText::new(header).color(AMBER), |ui| {
+                ui.collapsing(RichText::new(header).color(WARN), |ui| {
                     egui::ScrollArea::vertical().id_salt("supcom_skipped").max_height(SKIPPED_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
                         for line in &found.skipped {
-                            ui.add(egui::Label::new(RichText::new(line).color(AMBER)).wrap());
+                            ui.add(egui::Label::new(RichText::new(line).color(WARN)).wrap());
                         }
                     });
                 });
@@ -888,7 +888,7 @@ impl LauncherApp {
             // (The boxes drawn, for the arrows. A row one of them takes the keys in comes into sight whole,
             // with the gap after it, so that the list still ends between two.)
             let mut drawn: Vec<library::Drawn> = Vec::new();
-            let shown = ta_ui::scroll::show_list(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
+            let shown = ta_ui::scroll::show_list(ui, area, ta_ui::scroll::Behind::Plate, 0.0, |ui| {
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                 let top = ui.max_rect().top();
                 let view = ui.clip_rect();
@@ -919,7 +919,7 @@ impl LauncherApp {
     fn supcom_map(&mut self, ui: &mut Ui, entry: &supcom::Entry, size: egui::Vec2) -> Response {
         let name = entry.scenario.name.as_str();
         let detail = supcom::facts(entry);
-        let mark = entry.state.label().map(|label| (t(label), if entry.state == State::Imported { GREEN } else { AMBER }));
+        let mark = entry.state.label().map(|label| (t(label), if entry.state == State::Imported { GREEN } else { WARN }));
         let spoken = match mark {
             Some((mark, _)) => tf("{name}, {detail}, {state}", &[("name", &name), ("detail", &detail), ("state", &mark)]),
             None => tf("{name}, {detail}", &[("name", &name), ("detail", &detail)]),
@@ -939,7 +939,7 @@ impl LauncherApp {
         }
         let hot = response.hovered();
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(150));
+        painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(150));
         if let Some(texture) = &texture {
             painter.image(texture.id(), rect, cover(texture, rect), Color32::from_gray(if hot || chosen { 255 } else { 222 }));
         }
@@ -957,14 +957,14 @@ impl LauncherApp {
         if let Some((mark, colour)) = mark {
             let mark = widgets::fitted_galley(ui, |size| RichText::new(mark).font(strong(size)).color(colour), 9.5, (rect.width() - 52.0).max(1.0), 0.75);
             let at = egui::pos2(rect.right() - mark.size().x - 9.0, rect.top() + 8.0);
-            painter.rect_filled(Rect::from_min_size(at, mark.size()).expand2(vec2(5.0, 3.0)), CornerRadius::same(2), Color32::from_black_alpha(190));
+            painter.rect_filled(Rect::from_min_size(at, mark.size()).expand2(vec2(5.0, 3.0)), CornerRadius::ZERO, Color32::from_black_alpha(190));
             painter.galley(at, mark, colour);
         }
-        let (width, rim) = if chosen { (2.0, AMBER) } else if hot { (1.0, TEXT) } else { (1.0, STEEL.gamma_multiply(0.5)) };
-        painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(width, rim), StrokeKind::Inside);
+        let (width, rim) = if chosen { (2.0, LIVE) } else if hot { (1.0, TEXT) } else { (1.0, STEEL.gamma_multiply(0.5)) };
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(width, rim), StrokeKind::Inside);
         // The box, on a dark plate of its own.
         let at = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(20.0, 20.0));
-        painter.rect_filled(at.expand(3.0), CornerRadius::same(3), Color32::from_black_alpha(150));
+        painter.rect_filled(at.expand(3.0), CornerRadius::ZERO, Color32::from_black_alpha(150));
         let mut child = ui.new_child(UiBuilder::new().id(id.with("box")).max_rect(at));
         let boxed = widgets::check_box_named(&mut child, &mut chosen, &spoken);
         if boxed.changed() {
@@ -986,7 +986,7 @@ impl LauncherApp {
         let version = super::version_shown(&copy.version);
         let mut replace = false;
         let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 560.0);
-        let response = ta_ui::panel::modal(ctx, "launcher_supcom_replace", Panel::new("REPLACE THIS MOD?").exit(Exit::Close).width(width).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_supcom_replace", Panel::new("REPLACE THIS MOD?").exit(Exit::Close).width(width).max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let text = tf("Another mod, {name} (version {version}), is installed under the id this import uses: importing would take its place and remove its files.", &[("name", &copy.name), ("version", &version)]);
             ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
@@ -995,7 +995,7 @@ impl LauncherApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 replace = ui.add(ActionButton::danger("REPLACE AND IMPORT")).clicked();
-                if ui.add(ActionButton::secondary("KEEP")).clicked() {
+                if ui.add(ActionButton::primary("KEEP")).clicked() {
                     self.supcom.confirm_replace = None;
                 }
             });
@@ -1037,7 +1037,7 @@ pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (boo
     let free = pick.held.is_none();
     let painter = ui.painter_at(rect);
     if (response.hovered() && free) || *chosen {
-        painter.rect(rect, CornerRadius::same(3), if *chosen { Color32::from_rgba_unmultiplied(196, 160, 82, 18) } else { Color32::from_white_alpha(6) }, Stroke::new(1.0, if *chosen { AMBER.gamma_multiply(0.5) } else { STEEL.gamma_multiply(0.3) }), StrokeKind::Inside);
+        painter.rect(rect, CornerRadius::ZERO, if *chosen { LIVE.gamma_multiply(0.08) } else { Color32::from_white_alpha(6) }, Stroke::new(1.0, if *chosen { LIVE.gamma_multiply(0.5) } else { STEEL.gamma_multiply(0.3) }), StrokeKind::Inside);
     }
     // The box.
     let mut child = ui.new_child(UiBuilder::new().id(pick.id.with("box")).max_rect(Rect::from_min_size(rect.min + vec2(8.0, (rect.height() - 20.0) / 2.0), vec2(20.0, 20.0))));
@@ -1055,13 +1055,13 @@ pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (boo
             painter.image(texture.id(), picture, uv, Color32::WHITE);
         }
         None => {
-            painter.rect_filled(picture, CornerRadius::same(2), Color32::from_black_alpha(120));
+            painter.rect_filled(picture, CornerRadius::ZERO, Color32::from_black_alpha(120));
             if let Some(glyph) = pick.glyph {
                 widgets::paint_glyph(&painter, glyph, picture.center(), pick.picture_side / 22.0, STEEL);
             }
         }
     };
-    painter.rect_stroke(picture, CornerRadius::same(2), Stroke::new(1.0, STEEL.gamma_multiply(0.5)), StrokeKind::Inside);
+    painter.rect_stroke(picture, CornerRadius::ZERO, Stroke::new(1.0, STEEL.gamma_multiply(0.5)), StrokeKind::Inside);
     // The words, all of them in the card's middle.
     let text_x = rect.left() + text_left;
     let mut y = rect.top() + ((rect.height() - tall) / 2.0).max(4.0);
@@ -1244,12 +1244,12 @@ fn supcom_footer(ui: &mut Ui, footer: &Footer, asked: &mut Asked) {
             // (Why IMPORT cannot be pressed, in words: a greyed button takes no keys to say it.)
             let off = footer.off && !footer.importing;
             if off {
-                ui.add(egui::Label::new(RichText::new(t("Imported, but turned off on the Mods page.")).color(AMBER)).wrap());
+                ui.add(egui::Label::new(RichText::new(t("Imported, but turned off on the Mods page.")).color(WARN)).wrap());
             }
             if let Some((summary, colour, _)) = outcome {
                 beside_in(ui, summary, *colour, close.rect.height());
             } else if let Some(why) = why {
-                ui.add(egui::Label::new(RichText::new(why).color(if footer.blocked.is_some() { AMBER } else { STEEL })).wrap());
+                ui.add(egui::Label::new(RichText::new(why).color(if footer.blocked.is_some() { WARN } else { STEEL })).wrap());
             } else if footer.current && !off {
                 ui.add(egui::Label::new(RichText::new(t("Imported and up to date.")).color(GREEN)).wrap());
             } else if let Some(takes) = &footer.takes {
@@ -1311,7 +1311,7 @@ pub(super) fn failed_list(ui: &mut Ui, tab: Tab, failed: &[(String, String)], li
         egui::ScrollArea::vertical().id_salt((list_id, tab.label(), "list")).max_height(FAILED_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
             for (name, why) in failed {
                 ui.label(RichText::new(name).font(strong(12.5)).color(TEXT));
-                ui.add(egui::Label::new(RichText::new(why).color(AMBER)).wrap());
+                ui.add(egui::Label::new(RichText::new(why).color(WARN)).wrap());
             }
         });
     });
@@ -1324,7 +1324,7 @@ fn game_needed(ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(space::XS);
     widgets::card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        ui.label(RichText::new(t("SUPREME COMMANDER: FORGED ALLIANCE NEEDED")).font(strong(15.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+        ui.label(RichText::new(t("SUPREME COMMANDER: FORGED ALLIANCE NEEDED")).font(strong(15.0)).color(TEXT_BRIGHT));
         ui.add(egui::Label::new(RichText::new(t("The maps, factions, music and menus' look are made on your computer from your own installed copy of Supreme Commander: Forged Alliance: GOG's Gold Edition, or Steam's Forged Alliance. The original Supreme Commander alone will not do. TA Reborn downloads nothing of it and includes none of it.")).color(TEXT)).wrap());
         ui.add(egui::Label::new(RichText::new(t("It looks for GOG's, Steam's and a boxed copy. Installed it since this opened? LOOK AGAIN. Installed it somewhere else? CHOOSE FOLDER… above.")).color(STEEL)).wrap());
         ui.add_space(space::XS);

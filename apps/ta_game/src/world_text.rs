@@ -2,8 +2,8 @@
 //! a nanolathe, over the battle they are part of (the credits' roll, `credits_show.rs`).
 //!
 //! The renderer draws glyphs from an atlas of signed distance fields (`ta_render::world_text`);
-//! this module cuts them: each character of the interface's face (Bahnschrift, else Sofia Sans,
-//! with the system's Chinese, Japanese and Korean faces behind it for the scripts it lacks:
+//! this module cuts them: each character of the interface's face (Sofia Sans, with the system's
+//! Chinese, Japanese and Korean faces behind it for the scripts it lacks:
 //! `ta_ui::theme::ui_face`) is drawn four times
 //! larger than its cell, thresholded, and turned into the distance from its outline by two
 //! exact distance transforms, and the cell is the average of each four by four. A [`Text`] is
@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 
-use ab_glyph::{Font, FontRef, FontVec, GlyphId, PxScale, VariableFont, point};
+use ab_glyph::{Font, FontRef, FontVec, GlyphId, PxScale, point};
 use glam::{Vec2, Vec3};
 use ta_render::Renderer;
 use ta_render::world_text::{Cell, GlyphInstance, SPREAD, style};
@@ -58,14 +58,9 @@ impl Weight {
     }
 }
 
-/// The interface's face of `weight` ([`ta_ui::theme::ui_face`]), its weight (and width) set.
+/// The interface's face of `weight` ([`ta_ui::theme::ui_face`]).
 fn ui_font(weight: ta_ui::theme::Weight) -> Option<FontVec> {
-    let face = ta_ui::theme::ui_face(weight);
-    let mut font = FontVec::try_from_vec(face.bytes.to_vec()).ok()?;
-    for (tag, value) in face.coords {
-        let _ = font.set_variation(tag, *value);
-    }
-    Some(font)
+    FontVec::try_from_vec(ta_ui::theme::ui_face(weight).to_vec()).ok()
 }
 
 /// One face to draw glyphs from.

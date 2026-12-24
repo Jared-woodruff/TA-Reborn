@@ -56,7 +56,7 @@ pub(super) fn menu(ctx: &egui::Context, game: &mut Game, assets: &Assets, opens:
     let each = entries.iter().map(|e| e.width(ctx)).fold(COLUMN.0, f32::max).min(COLUMN.1).ceil();
     let width = (if briefed { BRIEF + GAP * 2.0 + each * 2.0 } else { each * 3.0 + GAP * 2.0 }).min(room.width() - 68.0).max(320.0);
     let fit = PageFit::of(ctx, if briefed { "pause_briefed" } else { "pause" }, width, GROUND);
-    let page = Panel::new(title).subtitle(&subtitle).width(width).exit(Exit::Close);
+    let page = Panel::new(title).subtitle(&subtitle).width(width).exit(Exit::Close).low(crate::page_fit::low(ctx));
     let response = panel::modal_within(ctx, "pause", page, false, room, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         if ground(ui, game, assets, fit.body, goes_on).clicked() {
@@ -67,7 +67,7 @@ pub(super) fn menu(ctx: &egui::Context, game: &mut Game, assets: &Assets, opens:
         mutators(ui, game);
         if !game.record.available() {
             ui.add_space(8.0);
-            ui.label(RichText::new(t(crate::replay::RECORDING_STOPPED)).color(AMBER));
+            ui.label(RichText::new(t(crate::replay::RECORDING_STOPPED)).color(WARN));
         }
         ui.add_space(14.0);
         let mut done = None;
@@ -264,9 +264,9 @@ const LEAD: f32 = 7.0;
 impl Entry {
     /// How wide it wants to be: its label whole, and its key beside it.
     fn width(&self, ctx: &egui::Context) -> f32 {
-        let wide = |text: &str, font: egui::FontId, spaced: f32| ctx.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE).size().x) + spaced * text.chars().count().saturating_sub(1) as f32;
-        let label = wide(t(self.label), strong(LETTERS), ta_ui::i18n::tracking(0.8));
-        let beside = self.key.as_ref().map(|k| wide(k, strong(11.0), 0.0) + 12.0).or_else(|| self.note.as_ref().map(|n| wide(n, body(11.5), 0.0)));
+        let wide = |text: &str, font: egui::FontId| ctx.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE).size().x);
+        let label = wide(t(self.label), strong(LETTERS));
+        let beside = self.key.as_ref().map(|k| wide(k, strong(11.0)) + 12.0).or_else(|| self.note.as_ref().map(|n| wide(n, body(11.5))));
         LEAD + SOCKET + 11.0 + label + beside.map_or(0.0, |b| b + 14.0) + 10.0
     }
 }
@@ -322,34 +322,31 @@ fn entry(ui: &mut Ui, e: &Entry) -> Response {
         let down = e.enabled && response.is_pointer_button_down_on();
         let painter = ui.painter();
         if e.armed {
-            painter.add(metal::slab(ui.ctx(), rect, metal::Slab::Rust, hot, down));
+            painter.add(metal::slab(ui.ctx(), rect, metal::Slab::Danger, hot, down));
         } else {
-            painter.rect_filled(rect, CornerRadius::same(1), Color32::from_white_alpha(6));
+            painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(6));
             if hot > 0.0 {
-                let lit = |c: Color32| c.gamma_multiply(hot);
-                painter.add(metal::vgrad(rect, lit(Color32::from_rgb(66, 61, 48)), lit(Color32::from_rgb(38, 36, 29))));
-                painter.hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha((26.0 * hot) as u8)));
-                painter.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, Color32::from_black_alpha((150.0 * hot) as u8)));
-                painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::ZERO, lit(AMBER));
+                w::gradient_h(painter, rect, LIVE.gamma_multiply(0.24 * hot), LIVE.gamma_multiply(0.04 * hot));
+                painter.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())), CornerRadius::ZERO, LIVE.gamma_multiply(hot));
             }
         }
         let sink = vec2(0.0, if down { 1.0 } else { 0.0 });
         // (Resigning in its own red from the start.)
-        let (rest, bright) = if e.does == Does::Resign { (Color32::from_rgb(224, 124, 102), Color32::from_rgb(255, 168, 144)) } else { (TEXT, Color32::from_rgb(255, 246, 206)) };
-        let ink = if !e.enabled { STEEL_DIM } else if e.armed { CREAM } else { rest.lerp_to_gamma(bright, hot) };
+        let (rest, bright) = if e.does == Does::Resign { (Color32::from_rgb(224, 124, 102), Color32::from_rgb(255, 168, 144)) } else { (TEXT, CREAM_BRIGHT) };
+        let ink = if !e.enabled { STEEL_DIM } else if e.armed { metal::Slab::Danger.text(hot) } else { rest.lerp_to_gamma(bright, hot) };
         let socket = Rect::from_center_size(pos2(rect.min.x + LEAD + SOCKET / 2.0, rect.center().y), vec2(SOCKET, SOCKET));
         if !e.armed {
             painter.add(metal::well(socket, INSET));
         }
-        let mark = if !e.enabled { STEEL_DIM } else if e.armed || e.does == Does::Resign { ink } else { STEEL.lerp_to_gamma(AMBER_BRIGHT, hot) };
+        let mark = if !e.enabled { STEEL_DIM } else if e.armed || e.does == Does::Resign { ink } else { STEEL.lerp_to_gamma(CREAM_BRIGHT, hot) };
         paint_mark(painter, e.does, socket.center() + sink, mark, INSET);
         // Its key as a cap, or a word about it, at its right.
         let mut right = rect.max.x - 9.0;
         if let Some(key) = &e.key {
             let text = w::fitted_galley(ui, |size| RichText::new(key).font(strong(size)), 11.0, rect.width() * 0.36, 0.75);
             let cap = Rect::from_min_max(pos2(right - text.size().x - 12.0, rect.center().y - 10.0), pos2(right, rect.center().y + 10.0));
-            painter.add(metal::slab(ui.ctx(), cap, metal::Slab::Steel, hot * 0.4, false));
-            metal::slab_text(painter, cap.center() - vec2(0.0, 0.5), text, true, STEEL.lerp_to_gamma(CREAM, hot), false);
+            painter.add(metal::slab(ui.ctx(), cap, metal::Slab::Plate, hot * 0.4, false));
+            metal::slab_text(painter, cap.center() - vec2(0.0, 0.5), text, metal::Slab::Plate.text(hot), false);
             right = cap.min.x - 8.0;
         } else if let Some(note) = &e.note {
             let text = w::fitted_galley(ui, |size| RichText::new(note).font(body(size)), 11.5, rect.width() * 0.42, 0.8);
@@ -357,7 +354,7 @@ fn entry(ui: &mut Ui, e: &Entry) -> Response {
             right -= text.size().x + 8.0;
         }
         let x = socket.max.x + 11.0;
-        let text = w::fitted_galley(ui, |size| RichText::new(label).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.8 * size / LETTERS)), LETTERS, right - x, 0.72);
+        let text = w::fitted_galley(ui, |size| RichText::new(label).font(strong(size)), LETTERS, right - x, 0.72);
         let at = pos2(x, rect.center().y - text.size().y / 2.0) + sink;
         painter.galley_with_override_text_color(at + vec2(0.0, 1.0), text.clone(), Color32::from_black_alpha(170));
         painter.galley_with_override_text_color(at, text, ink);
@@ -402,17 +399,17 @@ fn paint_mark(painter: &egui::Painter, does: Does, c: Pos2, ink: Color32, behind
         }
         // A camera.
         Does::Photo => {
-            painter.rect_stroke(Rect::from_min_max(at((-8.0, -4.4)), at((8.0, 6.4))), CornerRadius::same(1), stroke, StrokeKind::Middle);
+            painter.rect_stroke(Rect::from_min_max(at((-8.0, -4.4)), at((8.0, 6.4))), CornerRadius::ZERO, stroke, StrokeKind::Middle);
             solid(&[(-3.6, -4.4), (-2.2, -7.2), (2.2, -7.2), (3.6, -4.4)]);
             painter.circle_stroke(at((0.0, 1.0)), 3.0, stroke);
         }
         // A screen, and one more before it.
         Does::Companion => {
-            painter.rect_stroke(Rect::from_min_max(at((-8.0, -7.0)), at((4.6, 2.2))), CornerRadius::same(1), stroke, StrokeKind::Middle);
+            painter.rect_stroke(Rect::from_min_max(at((-8.0, -7.0)), at((4.6, 2.2))), CornerRadius::ZERO, stroke, StrokeKind::Middle);
             line(&[(-5.4, 5.4), (0.4, 5.4)]);
             let front = Rect::from_min_max(at((0.0, -1.4)), at((8.2, 6.8)));
             painter.rect_filled(front.expand(1.6), CornerRadius::ZERO, behind);
-            painter.rect(front, CornerRadius::same(1), ink.gamma_multiply(0.35), stroke, StrokeKind::Middle);
+            painter.rect(front, CornerRadius::ZERO, ink.gamma_multiply(0.35), stroke, StrokeKind::Middle);
         }
         // Three faders.
         Does::Options => {
@@ -423,7 +420,7 @@ fn paint_mark(painter: &egui::Painter, does: Does, c: Pos2, ink: Color32, behind
         }
         // A keyboard.
         Does::Controls => {
-            painter.rect_stroke(Rect::from_min_max(at((-8.4, -5.4)), at((8.4, 5.4))), CornerRadius::same(1), stroke, StrokeKind::Middle);
+            painter.rect_stroke(Rect::from_min_max(at((-8.4, -5.4)), at((8.4, 5.4))), CornerRadius::ZERO, stroke, StrokeKind::Middle);
             for x in [-5.0, -1.7, 1.6, 4.9] {
                 block(x - 0.9, -2.9, x + 0.9, -1.1);
             }
@@ -498,10 +495,12 @@ fn ground(ui: &mut Ui, game: &Game, assets: &Assets, tall: f32, goes_on: bool) -
     // RESUME on the right of the foot, as wide as its words need.
     let label = if goes_on { n("BACK TO THE BATTLE") } else { n("RESUME") };
     let high = RESUME.y.min(tall * 0.46).round();
-    let words = w::galley(ui, RichText::new(t(label)).font(display((high * 0.5).round()))).size().x + high * 1.5;
-    let size = vec2(RESUME.x.max(words).min(rect.width() * 0.5).round(), high);
+    let words = w::galley(ui, RichText::new(t(label)).font(display((high * 0.7).round()))).size().x;
+    // (In its middle, and so with as much room before them as its lamps and the space beside those take.)
+    let beside = metal::slab_inset(RESUME) + high * 0.6 + 33.0;
+    let size = vec2(RESUME.x.max(words + 2.0 * beside).min(rect.width() * 0.5).round(), high);
     let at = Rect::from_min_size(rect.max - vec2(14.0, 14.0) - size, size);
-    painter.add(egui::Shadow { offset: [0, 4], blur: 20, spread: 2, color: Color32::from_black_alpha(170) }.as_shape(at, CornerRadius::same(2)));
+    painter.add(egui::Shadow { offset: [0, 4], blur: 20, spread: 2, color: Color32::from_black_alpha(170) }.as_shape(at, CornerRadius::ZERO));
     // What is fought there, over who fights.
     let left = rect.min.x + 16.0;
     let room = at.min.x - 18.0 - left;
@@ -514,7 +513,7 @@ fn ground(ui: &mut Ui, game: &Game, assets: &Assets, tall: f32, goes_on: bool) -
         None => {
             let words = w::fitted_galley(ui, |size| RichText::new(kind(game, assets)).font(strong(size)), 13.5, room, 0.8);
             foot -= words.size().y;
-            metal::outlined(&painter, pos2(left, foot).round(), words, AMBER_BRIGHT);
+            metal::outlined(&painter, pos2(left, foot).round(), words, CREAM_BRIGHT);
         }
     }
     let what = match &game.scenario {
@@ -522,10 +521,10 @@ fn ground(ui: &mut Ui, game: &Game, assets: &Assets, tall: f32, goes_on: bool) -
         None => map_title(game, assets),
     };
     let what = ta_ui::i18n::upper(&what);
-    let title = w::fitted_galley(ui, |size| RichText::new(&what).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.6 * size / 34.0)), if tall > 150.0 { 34.0 } else { 27.0 }, room, 0.6);
+    let title = w::fitted_galley(ui, |size| RichText::new(&what).font(display(size)), if tall > 150.0 { 34.0 } else { 27.0 }, room, 0.6);
     metal::embossed(&painter, pos2(left - 1.0, foot - title.size().y - 1.0).round(), title, TEXT_BRIGHT);
     painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_black_alpha(190)), StrokeKind::Inside);
-    ui.painter().add(metal::bezel(rect, 4.0, true));
+    ui.painter().add(metal::bezel(ui.ctx(), rect, 4.0, true));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Min)));
     panel::hero_button(&mut child, label, size, true)
 }
@@ -619,9 +618,9 @@ fn armies(painter: &egui::Painter, game: &Game, window: &crate::sand_table::Wind
     if let Some((at, owner)) = commander {
         let colour = colours.get(owner as usize).copied().unwrap_or(STEEL);
         let beat = if motion::still(painter.ctx()) { 0.35 } else { (painter.ctx().input(|i| i.time) / 1.8).fract() as f32 };
-        painter.circle_stroke(at, 6.0 + 11.0 * beat, Stroke::new(1.6, AMBER_BRIGHT.gamma_multiply((1.0 - beat) * window.shown)));
+        painter.circle_stroke(at, 6.0 + 11.0 * beat, Stroke::new(1.6, CREAM_BRIGHT.gamma_multiply((1.0 - beat) * window.shown)));
         painter.circle(at, 5.0, colour.gamma_multiply(window.shown), Stroke::new(1.8, Color32::from_black_alpha(220).gamma_multiply(window.shown)));
-        painter.circle_stroke(at, 6.6, Stroke::new(1.2, AMBER_BRIGHT.gamma_multiply(window.shown)));
+        painter.circle_stroke(at, 6.6, Stroke::new(1.2, CREAM_BRIGHT.gamma_multiply(window.shown)));
     }
 }
 
@@ -685,7 +684,7 @@ fn sides(ui: &Ui, game: &Game, room: f32) -> Option<Sides> {
         }
         for (name, lamps) in alike {
             let name = if lamps.len() > 1 { tf("{level} ×{n}", &[("level", &name), ("n", &lamps.len())]) } else { name };
-            let colour = if lamps.iter().any(|l| l.1) { AMBER_BRIGHT } else { STEEL_DIM };
+            let colour = if lamps.iter().any(|l| l.1) { CREAM_BRIGHT } else { STEEL_DIM };
             parts.push(Part::Players(lamps, words(&name, colour)));
         }
     }
@@ -743,8 +742,8 @@ fn figures(ui: &mut Ui, game: &Game) {
     let dials: [(&str, String, Color32); 7] = [
         (n("UNITS"), now.map_or(player.unit_count, |s| s.units).to_string(), TEXT_BRIGHT),
         (n("ARMY VALUE"), now.map_or_else(|| "0".to_string(), |s| crate::stats::big(s.army_value)), TEXT_BRIGHT),
-        (n("METAL"), income(now.map_or(0.0, |s| s.metal_income.to_f32())), Color32::from_rgb(196, 204, 214)),
-        (n("ENERGY"), income(now.map_or(0.0, |s| s.energy_income.to_f32())), AMBER),
+        (n("METAL"), income(now.map_or(0.0, |s| s.metal_income.to_f32())), METAL_INK),
+        (n("ENERGY"), income(now.map_or(0.0, |s| s.energy_income.to_f32())), ENERGY_INK),
         (n("BUILT"), s.built.to_string(), TEXT_BRIGHT),
         (n("LOST"), s.lost.to_string(), if s.lost > 0 { RED } else { TEXT_BRIGHT }),
         (n("KILLS"), s.kills.to_string(), if s.kills > 0 { GREEN } else { TEXT_BRIGHT }),
@@ -755,7 +754,7 @@ fn figures(ui: &mut Ui, game: &Game) {
     ui.painter().add(metal::well(rect, INSET));
     // (The Commander's dial, with its bar, is wider than the rest.)
     let cell = rect.width() / (dials.len() as f32 + if health.is_some() { 1.7 } else { 0.0 });
-    let caption = |ui: &Ui, what: &str, wide: f32| w::fitted_galley(ui, |size| RichText::new(t(what)).font(strong(size)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0 * size / 10.0)), 10.0, wide - 14.0, 0.7);
+    let caption = |ui: &Ui, what: &str, wide: f32| w::fitted_galley(ui, |size| RichText::new(t(what)).font(strong(size)).color(STEEL), 10.0, wide - 14.0, 0.7);
     for (k, (what, value, colour)) in dials.iter().enumerate() {
         let at = Rect::from_min_size(pos2(rect.min.x + cell * k as f32, rect.min.y), vec2(cell, rect.height()));
         if k > 0 {
@@ -780,7 +779,8 @@ fn figures(ui: &mut Ui, game: &Game) {
         if fill.width() > 0.5 {
             painter.add(metal::vgrad(fill, colour, colour.lerp_to_gamma(Color32::BLACK, 0.5)));
         }
-        let y = at.max.y - 14.0;
+        // (Its caption on one line with the other dials'.)
+        let y = at.max.y - 12.5;
         painter.galley(pos2(inside.min.x, y - what.size().y / 2.0), what, STEEL);
         painter.galley(pos2(inside.max.x - value.size().x, y - value.size().y / 2.0), value, colour);
     }
@@ -797,10 +797,10 @@ fn mutators(ui: &mut Ui, game: &Game) {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         ui.label(w::caption("MUTATORS"));
         for tag in &tags {
-            w::tag(ui, tag, AMBER);
+            w::tag(ui, tag, CREAM);
         }
         if let Some(left) = game.sim.ceasefire_left() {
-            ui.label(RichText::new(tf("ceasefire {clock}", &[("clock", &crate::stats::clock(left as u64))])).font(strong(13.0)).color(AMBER));
+            ui.label(RichText::new(tf("ceasefire {clock}", &[("clock", &crate::stats::clock(left as u64))])).font(strong(13.0)).color(CREAM));
         }
     });
 }

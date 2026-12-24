@@ -1,7 +1,7 @@
-//! Custom-painted widgets that give TA Reborn its look, in TA's materials
-//! ([`crate::metal`]): cards of grimy plate in steel pipe frames, gunmetal and brass
-//! buttons with stencil lettering, switches with indicator lamps, segmented selectors, the
-//! launcher's Play button and the emblem.
+//! Custom-painted widgets that give TA Reborn its look, in TA's materials ([`crate::metal`],
+//! [`crate::steel`]): cards of dark glass in small steel frames, bolted buttons, switches and rows of
+//! choices on worn plates with a lamp for each setting, fields and lists on warm glass, sliders that are
+//! rows of lights, the launcher's PLAY button and the emblem.
 
 use crate::tooltip::TooltipExt as _;
 use std::sync::Arc;
@@ -9,11 +9,12 @@ use std::sync::Arc;
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, Frame, Galley, InnerResponse, Label, Layout, Margin, Mesh, Painter, Pos2, Rect,
     Response, RichText, Sense, Shape, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, Widget, WidgetInfo,
-    WidgetText, WidgetType, lerp, pos2, vec2,
+    WidgetText, WidgetType, pos2, vec2,
 };
 
 use crate::i18n::{n, t, tf};
 use crate::metal::{self, Slab};
+use crate::steel::{Lamp, Works};
 use crate::theme::*;
 
 /// Modifiers attached to the release that activated a pointer control. The frame's
@@ -36,20 +37,6 @@ pub fn click_modifiers(response: &Response, button: egui::PointerButton) -> egui
 }
 
 // ---- Geometry helpers ------------------------------------------------------------------
-
-/// Outline of `rect` with the top-left and bottom-right corners cut off (clockwise): the
-/// team colour swatches.
-pub fn chamfer(rect: Rect, cut: f32) -> Vec<Pos2> {
-    let c = cut.min(rect.height() / 2.0).min(rect.width() / 2.0);
-    vec![
-        pos2(rect.min.x + c, rect.min.y),
-        pos2(rect.max.x, rect.min.y),
-        pos2(rect.max.x, rect.max.y - c),
-        pos2(rect.max.x - c, rect.max.y),
-        pos2(rect.min.x, rect.max.y),
-        pos2(rect.min.x, rect.min.y + c),
-    ]
-}
 
 /// Lays out rich text on a single line, for widgets that paint their own labels.
 pub fn galley(ui: &Ui, text: RichText) -> Arc<Galley> {
@@ -166,7 +153,7 @@ pub fn fitted_letters(ui: &Ui, text: impl Fn(f32) -> RichText, size: f32, apart:
 /// A display-font title, lettered as TA's are, that shrinks (to at most 60% of `size`) to
 /// stay on one line. If even that minimum cannot fit, ellipsize within the available width.
 pub fn fitted_title(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
-    let rich = |size: f32| RichText::new(text).font(display(size)).extra_letter_spacing(crate::i18n::tracking(1.2));
+    let rich = |size: f32| RichText::new(text).font(display(size));
     let available = ui.available_width().max(0.0);
     // The outline starts one point to the left, and its shadow reaches two to
     // the right. Letter spacing is fixed, so scaling the font by a width ratio
@@ -206,7 +193,7 @@ pub fn fitted_title(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Respo
 /// Small letter-spaced caption, used for field names ("LOCATION", "SOURCE"): in the labels'
 /// colour ([`STEEL`]; a theme's in the HUD, [`crate::theme::hud`]).
 pub fn caption(text: &str) -> RichText {
-    RichText::new(t(text)).font(strong(11.5)).color(pal().steel).extra_letter_spacing(crate::i18n::tracking(1.2))
+    RichText::new(t(text)).font(strong(11.5)).color(pal().steel)
 }
 
 /// Fills `rect` with a horizontal gradient.
@@ -304,18 +291,20 @@ pub fn press_light(ui: &Ui, response: &Response) -> f32 {
 /// How far out of a control its [`focus_ring`] reaches.
 pub const RING_REACH: f32 = 7.0;
 
-/// Keyboard-focus ring around a custom widget: brass over a dark edge so it remains clear
-/// on both dark steel and bright brass. Where it would reach out of what is in view it is drawn just
-/// inside, whole: round the first and the last row of a list, which has no more to scroll to there.
+/// Keyboard focus round a custom widget: a thin frame of green light over a dark edge, clear on steel, on glass and on
+/// a picture alike. Where it would reach out of what is in view it is drawn just inside, whole: round the first and the
+/// last row of a list, which has no more to scroll to there.
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
     const EDGE: f32 = 4.0;
     if response.has_focus() {
         let rim = rect.expand(3.0).intersect(ui.clip_rect().shrink(EDGE));
         let mut drawn = 0..0;
         if rim.is_positive() {
-            let dark = ui.painter().rect_stroke(rim, CornerRadius::same(3), Stroke::new(EDGE, Color32::BLACK), StrokeKind::Outside);
-            let brass = ui.painter().rect_stroke(rim, CornerRadius::same(3), Stroke::new(2.0, AMBER_BRIGHT), StrokeKind::Outside);
-            drawn = dark.0..brass.0 + 1;
+            let ring = |width: f32, colour: Color32| ui.painter().rect_stroke(rim, CornerRadius::ZERO, Stroke::new(width, colour), StrokeKind::Outside);
+            let dark = ring(EDGE, Color32::from_black_alpha(220));
+            ring(EDGE, pal().live.gamma_multiply(0.24));
+            let light = ring(1.75, pal().live_bright);
+            drawn = dark.0..light.0 + 1;
         }
         crate::scroll::keep_ring(ui, rect.expand(RING_REACH), drawn);
     }
@@ -343,21 +332,20 @@ pub fn columns<R>(ui: &mut Ui, count: usize, add_contents: impl FnOnce(&mut [Ui]
 
 // ---- Cards ---------------------------------------------------------------------------------
 
-/// Thickness of a card's pipe frame.
+/// Thickness of the bars round a card.
 const CARD_PIPE: f32 = 3.0;
 
-/// The margin inside a card: the pipe frame and a gap.
+/// The margin inside a card: its frame and a gap.
 pub fn card_margin() -> f32 {
     (metal::pipe_inset(CARD_PIPE) + space::M).round()
 }
 
-/// A plate of grimy metal in a steel pipe frame that fills the available width.
+/// A pane of dark glass in a small steel frame that fills the available width.
 pub fn card<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     card_accent(ui, None, add_contents)
 }
 
-/// Like [`card`], flagged (a warning, an error, news) by a lit lamp in its corner and its
-/// top joints plated in the colour.
+/// Like [`card`], flagged (a warning, an error, news) by three lamps alight in its upper right corner.
 pub fn card_accent<R>(ui: &mut Ui, accent: Option<Color32>, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     let background = ui.painter().add(Shape::Noop);
     let margin = card_margin() as i8;
@@ -369,13 +357,11 @@ pub fn card_accent<R>(ui: &mut Ui, accent: Option<Color32>, add_contents: impl F
     });
     let rect = inner.response.rect;
     let ctx = ui.ctx().clone();
-    let mut shapes = vec![metal::plate(&ctx, rect, PANEL), metal::pipe_frame(rect, CARD_PIPE)];
+    let mut shapes = vec![metal::screen(&ctx, rect, CARD_PIPE, PANEL, &[])];
     if let Some(color) = accent {
-        let path = metal::pipe_frame_path(rect, CARD_PIPE);
-        for c in [path.left_top(), path.right_top()] {
-            shapes.push(metal::accent_joint(c, metal::pipe_frame_joint(CARD_PIPE), color));
-        }
-        shapes.push(metal::lamp(pos2(rect.max.x - 20.0, rect.min.y + 20.0), 4.0, color, 1.0));
+        let mut works = Works::new(&ctx, 1.0);
+        works.lamps(Rect::from_min_size(rect.right_top() + vec2(-33.0, 14.0), vec2(19.0, 12.0)), 3, 3.0, Lamp::of(color));
+        shapes.push(works.done());
     }
     ui.painter().set(background, Shape::Vec(shapes));
     inner
@@ -391,7 +377,7 @@ pub enum FooterGlyph {
 }
 
 /// A link in a line of small text straight on the battle (the title screen's Jukebox): a note
-/// and its name in brass, outlined as [`metal::outlined_label`] is, lit and underlined under the
+/// and its name in cream, outlined ([`metal::outlined`]), lit and underlined under the
 /// pointer.
 pub fn footer_link(ui: &mut Ui, label: &str) -> Response {
     footer_link_with(ui, label, FooterGlyph::Note)
@@ -410,7 +396,7 @@ pub fn footer_link_with(ui: &mut Ui, label: &str, glyph: FooterGlyph) -> Respons
     }
     if ui.is_rect_visible(rect) {
         let hot = response.hovered() || response.has_focus();
-        let color = if hot { AMBER_BRIGHT } else { AMBER };
+        let color = if hot { CREAM_BRIGHT } else { CREAM };
         let painter = ui.painter();
         match glyph {
             FooterGlyph::Note => {
@@ -468,28 +454,18 @@ pub fn no_widow(line: &str) -> String {
 /// [`card_title`] painted where it is wanted (`at` its top left) rather than laid out: for a
 /// heading over something placed by hand. Returns the rect it covers.
 pub fn card_title_at(ui: &Ui, painter: &Painter, at: Pos2, title: &str) -> Rect {
-    let text = galley(ui, RichText::new(t(title)).font(strong(13.5)).extra_letter_spacing(crate::i18n::tracking(1.6)));
+    let text = galley(ui, RichText::new(t(title)).font(strong(14.0)));
     let size = text.size();
-    let text_at = at + vec2(15.0 + 1.0, 0.0);
-    metal::embossed(painter, text_at, text, CREAM);
-    painter.add(metal::rivet(pos2(at.x + 4.0, at.y + size.y / 2.0 - 0.6), 3.2));
-    Rect::from_min_size(at, vec2(15.0 + 2.0 + size.x, size.y + 2.0))
+    metal::embossed(painter, at + vec2(1.0, 0.0), text, CREAM);
+    Rect::from_min_size(at, size + vec2(2.0, 2.0))
 }
 
-/// A card's heading: letter-spaced cream capitals, outlined as TA's labels are, after a
-/// rivet; close over what it heads.
+/// A card's heading: cream capitals, their edge black as TA's labels have it; close over what it heads.
 pub fn card_title(ui: &mut Ui, title: &str) {
     let heading = ui.scope(|ui| {
         // (A row as tall as its lettering, not as a control.)
         ui.spacing_mut().interact_size.y = 0.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 7.0;
-            let (mark, _) = ui.allocate_exact_size(vec2(8.0, 15.0), Sense::hover());
-            let label = metal::embossed_label(ui, RichText::new(t(title)).font(strong(13.5)).extra_letter_spacing(crate::i18n::tracking(1.6)), CREAM);
-            // The rivet level with the capitals (the label's foot holds their shadow; the
-            // rivet's own falls below it).
-            ui.painter().add(metal::rivet(pos2(mark.center().x, label.rect.min.y + (label.rect.height() - 2.0) / 2.0 - 0.4), 3.2));
-        });
+        metal::embossed_label(ui, RichText::new(t(title)).font(strong(14.0)), CREAM);
     });
     ui.add_space(space::XS);
     // (In a scroll area, never the last thing in sight: kept with the top of what follows.)
@@ -501,11 +477,11 @@ pub fn card_title(ui: &mut Ui, title: &str) {
 /// Colour scheme of an [`ActionButton`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// Brass; reserved for the main action of a card.
+    /// Green light behind its glass; reserved for the main action of a card.
     Primary,
-    /// Gunmetal, TA's own buttons.
+    /// Dark glass: every other button.
     Secondary,
-    /// Rusted red: what cannot be taken back. It takes no click as it comes up ([`crate::fresh`]):
+    /// Red light behind its glass as it is pointed at: what cannot be taken back. It takes no click as it comes up ([`crate::fresh`]):
     /// the second of a double click on what brought it up would be its answer.
     Danger,
 }
@@ -513,14 +489,14 @@ pub enum Tone {
 impl Tone {
     fn slab(self) -> Slab {
         match self {
-            Tone::Primary => Slab::Brass,
-            Tone::Secondary => Slab::Steel,
-            Tone::Danger => Slab::Rust,
+            Tone::Primary => Slab::Main,
+            Tone::Secondary => Slab::Plain,
+            Tone::Danger => Slab::Danger,
         }
     }
 }
 
-/// A bevelled metal button with stencil lettering. Honors `ui.add_enabled(false, …)`.
+/// A button: dark glass between two bolted ends, its words in cream. Honors `ui.add_enabled(false, …)`.
 pub struct ActionButton<'a> {
     tone: Tone,
     label: &'a str,
@@ -534,11 +510,13 @@ pub struct ActionButton<'a> {
     about: Option<&'a str>,
     /// What it answers, and whether that has only just come up ([`ActionButton::answers`]).
     answers: Option<bool>,
+    /// What a chosen thing is for ([`ActionButton::great`]), with lamps or without.
+    great: Option<bool>,
 }
 
 impl<'a> ActionButton<'a> {
     fn new(tone: Tone, label: &'a str) -> Self {
-        ActionButton { tone, label, width: None, min_width: 72.0, height: 32.0, most: f32::INFINITY, about: None, answers: None }
+        ActionButton { tone, label, width: None, min_width: 72.0, height: 32.0, most: f32::INFINITY, about: None, answers: None, great: None }
     }
 
     pub fn primary(label: &'a str) -> Self {
@@ -594,6 +572,13 @@ impl<'a> ActionButton<'a> {
         self
     }
 
+    /// What a chosen thing is for, as large as that (a battle on the map, the skin put on): its words in worn cream
+    /// metal, and where it has `lamps` five of them at its right, alight while it can be pressed.
+    pub fn great(mut self, lamps: bool) -> Self {
+        self.great = Some(lamps);
+        self
+    }
+
     /// How wide it is laid out in `ui` (its own width, else its label's): for a row that sets
     /// something beside it.
     pub fn width_in(&self, ui: &Ui) -> f32 {
@@ -602,12 +587,20 @@ impl<'a> ActionButton<'a> {
 
     /// Its label, laid out in its lettering.
     fn label_galley(&self, ui: &Ui) -> Arc<Galley> {
-        let label = |size: f32| RichText::new(t(self.label)).font(strong(size)).extra_letter_spacing(crate::i18n::tracking(0.8));
-        fitted_galley(ui, label, if self.height >= 36.0 { 15.0 } else { 13.5 }, self.most - 30.0, 0.75)
+        let most = self.width.map_or(self.most, |width| width.min(self.most));
+        if self.great.is_some() { return great_words(ui, t(self.label), self.height, GREAT_LETTERS, most - self.around()); }
+        let label = |size: f32| RichText::new(t(self.label)).font(strong(size));
+        fitted_galley(ui, label, if self.height >= 36.0 { 15.5 } else if self.height >= 26.0 { 14.0 } else { 12.5 }, most - self.around(), 0.72)
+    }
+
+    /// What there is of it beside its label: its two ends and a little air.
+    fn around(&self) -> f32 {
+        let inset = metal::slab_inset(vec2(f32::INFINITY, self.height));
+        self.great.map_or(2.0 * (inset + 5.0), |lamps| { let (left, right) = great_sides(inset, self.height, lamps); left + right })
     }
 
     fn width_for(&self, text: &Galley) -> f32 {
-        self.width.unwrap_or((text.size().x + 30.0).max(self.min_width))
+        self.width.unwrap_or((text.size().x + self.around()).max(self.min_width))
     }
 }
 
@@ -640,25 +633,25 @@ impl Widget for ActionButton<'_> {
             // (Just clicked: lit as it is when pressed, dimming back.)
             let lit = press_light(ui, &response);
             let down = enabled && response.is_pointer_button_down_on();
-            // Unavailable, every tone is dull gunmetal, as hero_button's and play_button's are.
-            let kind = if enabled { self.tone.slab() } else { Slab::Steel };
+            // (A great one is dark glass as every other: it is its size and its letters that are great.)
+            let kind = if self.great.is_some() && self.tone == Tone::Primary { Slab::Plain } else { self.tone.slab() };
             let mut painter = ui.painter().clone();
             if !enabled {
                 // add_enabled(false) halves all a widget paints (egui's disabled_alpha), and the
                 // button dulls itself: it is painted solid (in any fade of the panel round it).
                 painter.set_opacity(painter.opacity() / ui.visuals().disabled_alpha().max(0.05));
             }
-            painter.add(metal::slab(ui.ctx(), rect, kind, hot.max(lit * 1.6), down));
-            let hot = hot.max(lit);
-            if enabled {
-                metal::slab_text(&painter, rect.center(), text, kind.light_text(), kind.text(hot), down);
+            if let Some(lamps) = self.great {
+                let colour = if enabled { TEXT_BRIGHT } else { STEEL_DIM };
+                paint_great_button(ui, &painter, rect, label, GreatLook { slab: kind, hot: hot.max(lit), down, colour, letters: GREAT_LETTERS,
+                    lamps: lamps.then_some([if enabled { 1.0 } else { 0.0 }; 5]), light: Lamp::Green, off: !enabled });
+            } else if enabled {
+                painter.add(metal::slab(ui.ctx(), rect, kind, hot.max(lit * 1.6), down));
+                metal::slab_text(&painter, rect.center(), text, kind.text(hot.max(lit)), down);
             } else {
-                // Unavailable: the metal dulled, the lettering faded into it with a soft edge
-                // under it (a stencil outline round dim letters smudged them).
-                painter.rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(110));
-                let pos = (rect.center() - text.size() / 2.0).round();
-                painter.galley_with_override_text_color(pos + vec2(0.0, 1.0), text.clone(), Color32::from_black_alpha(150));
-                painter.galley_with_override_text_color(pos, text, STEEL_DIM);
+                // Not to be pressed now, every tone is the same dark glass, its steel dulled and its words dim.
+                painter.add(metal::slab_off(ui.ctx(), rect, kind));
+                metal::slab_text(&painter, rect.center(), text, STEEL_DIM.gamma_multiply(0.8), false);
             }
             focus_ring(ui, &focus, rect);
         }
@@ -702,13 +695,12 @@ pub enum Glyph {
     Pencil,
 }
 
-/// A small square gunmetal button with a painted glyph.
+/// A small square button with a painted glyph.
 pub fn icon_button(ui: &mut Ui, glyph: Glyph, enabled: bool) -> Response {
     glyph_button(ui, glyph, vec2(26.0, 26.0), Tone::Secondary, enabled)
 }
 
-/// A button of `size` with a painted glyph (its size follows the button's height), in metal of
-/// `tone`.
+/// A button of `size` with a painted glyph (its size follows the button's height), of `tone`.
 pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, enabled: bool) -> Response {
     let enabled = enabled && ui.is_enabled();
     let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { crate::tooltip::off_sense(ui, false).unwrap_or_else(Sense::hover) });
@@ -735,20 +727,12 @@ pub fn glyph_button(ui: &mut Ui, glyph: Glyph, size: egui::Vec2, tone: Tone, ena
         let down = enabled && response.is_pointer_button_down_on();
         let kind = tone.slab();
         let painter = ui.painter();
-        painter.add(metal::slab(ui.ctx(), rect, kind, hot.max(lit * 1.6), down));
-        let color = if enabled {
-            kind.text(hot)
-        } else {
-            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(110));
-            STEEL_DIM
-        };
-        // The glyph, with a dark edge below and to the right as the lettering has (a light one
-        // under it on brass, as its lettering is engraved).
+        painter.add(if enabled { metal::slab(ui.ctx(), rect, kind, hot.max(lit * 1.6), down) } else { metal::slab_off(ui.ctx(), rect, kind) });
+        let color = if !enabled { STEEL_DIM.gamma_multiply(0.8) } else if down { pal().on_live } else { kind.text(hot) };
+        // The glyph, with a dark edge below and to the right as the lettering has.
         let scale = (rect.height() / 26.0).max(0.5);
-        let c = rect.center() + vec2(0.0, if down { 1.0 } else { 0.0 });
-        let edge = if kind.light_text() || !enabled { Color32::from_black_alpha(190) } else { Color32::from_white_alpha(80) };
-        paint_glyph(painter, glyph, c + if kind.light_text() || !enabled { vec2(1.0, 1.0) } else { vec2(0.0, 1.0) }, scale, edge);
-        paint_glyph(painter, glyph, c, scale, color);
+        if !down { paint_glyph(painter, glyph, rect.center() + vec2(1.0, 1.0), scale, Color32::from_black_alpha(190)); }
+        paint_glyph(painter, glyph, rect.center(), scale, color);
         focus_ring(ui, &focus, rect);
     }
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
@@ -768,7 +752,7 @@ pub fn mark_button_about(ui: &mut Ui, glyph: Glyph, size: f32, label: &str, hint
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Button);
     }
     if ui.is_rect_visible(rect) {
-        let colour = if response.hovered() || response.has_focus() { AMBER_BRIGHT } else { STEEL_DIM };
+        let colour = if response.hovered() || response.has_focus() { CREAM_BRIGHT } else { STEEL_DIM };
         paint_glyph(ui.painter(), glyph, rect.center() + vec2(1.0, 1.0), 0.9, Color32::from_black_alpha(190));
         paint_glyph(ui.painter(), glyph, rect.center(), 0.9, colour);
         focus_ring(ui, &response, rect.shrink(3.0));
@@ -802,7 +786,7 @@ pub fn paint_glyph(painter: &Painter, glyph: Glyph, c: Pos2, scale: f32, color: 
             painter.add(triangle([p(-3.5, -5.5), p(5.0, 0.0), p(-3.5, 5.5)]));
         }
         Glyph::Stop => {
-            painter.add(Shape::rect_filled(Rect::from_min_max(p(-4.5, -4.5), p(4.5, 4.5)), CornerRadius::same(1), color));
+            painter.add(Shape::rect_filled(Rect::from_min_max(p(-4.5, -4.5), p(4.5, 4.5)), CornerRadius::ZERO, color));
         }
         Glyph::Search => {
             painter.circle_stroke(p(-1.5, -1.5), 4.2 * scale, Stroke::new(1.6 * scale, color));
@@ -887,145 +871,178 @@ pub fn paint_glyph(painter: &Painter, glyph: Glyph, c: Pos2, scale: f32, color: 
     }
 }
 
-/// State of the big Play button.
+/// How the game stands, as the PLAY button says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayState {
     Ready,
     /// Ready, but something wants seeing to first (the last game went wrong, the mods cannot be
-    /// loaded together): the brass button as ready, its well's words these, amber (translated
+    /// loaded together): the button as ready, its lamps amber; these say what (translated
     /// here: `n(..)` them where they are given).
     Attention(&'static str),
-    /// Pressed: the game is on its way, which a rail in the well shows.
+    /// Pressed: the game is on its way.
     Starting,
     Running,
     /// No valid install: shown, but inert.
     Unavailable,
 }
 
-/// The large brass Play button, bolted on; `compact` for narrow windows.
-pub fn play_button(ui: &mut Ui, state: PlayState, compact: bool) -> Response {
-    play_button_width(ui, state, if compact { 214.0 } else { 270.0 })
+impl PlayState {
+    /// It in words, for beside the button (to translate).
+    pub fn words(self) -> &'static str {
+        match self {
+            PlayState::Ready => n("GAME DATA VERIFIED"),
+            PlayState::Attention(words) => words,
+            PlayState::Starting => n("TA REBORN IS STARTING"),
+            PlayState::Running => n("GAME RUNNING"),
+            PlayState::Unavailable => n("ORIGINAL GAME NOT FOUND"),
+        }
+    }
+
+    /// The light that says it.
+    pub fn light(self) -> Lamp {
+        match self {
+            PlayState::Attention(_) => Lamp::Amber,
+            PlayState::Unavailable => Lamp::Red,
+            PlayState::Ready | PlayState::Starting | PlayState::Running => Lamp::Green,
+        }
+    }
+
+    /// Whether the button can be pressed.
+    pub fn ready(self) -> bool { matches!(self, PlayState::Ready | PlayState::Attention(_)) }
 }
 
-/// One launch target with its readiness indicator built into the same metal housing.
-/// The status has a dark, high-contrast well beneath the brass action rather than
-/// competing with its label. Width is bounded for compact navigation and translations.
-pub fn play_button_width(ui: &mut Ui, state: PlayState, width: f32) -> Response {
-    let ready = matches!(state, PlayState::Ready | PlayState::Attention(_));
-    let width = width.min(ui.available_width()).max(1.0);
-    let compact = width < 240.0;
-    let status = match state {
-        PlayState::Ready => n("GAME DATA VERIFIED"),
-        PlayState::Attention(words) => words,
-        PlayState::Starting => n("TA REBORN IS STARTING"),
-        PlayState::Running => n("GAME RUNNING"),
-        PlayState::Unavailable => n("ORIGINAL GAME NOT FOUND"),
-    };
-    let status_text = wrapped_galley(ui, RichText::new(t(status)).font(strong(10.0)), (width - 34.0).max(1.0));
-    let status_height = (status_text.size().y + 12.0).max(26.0);
-    let size = vec2(width, if compact { 54.0 } else { 66.0 } + status_height);
+/// The PLAY button, `size` large: its word in worn cream metal between bolted ends and five lamps that say how the game
+/// stands ([`PlayState`]): alight when it can be played, running along while it starts, breathing while it runs.
+pub fn play_button(ui: &mut Ui, state: PlayState, size: egui::Vec2) -> Response {
+    let ready = state.ready();
     let works = ready && ui.is_enabled();
     let sense = if works { Sense::click() } else { crate::tooltip::off_sense(ui, false).unwrap_or_else(|| if ready { Sense::click() } else { Sense::hover() }) };
     let (rect, response) = ui.allocate_exact_size(size, sense);
     // (Not ready, it takes the keyboard's focus all the same where hints follow it, to say why.)
     let focus = crate::tooltip::stand_in(ui, &response).unwrap_or_else(|| response.clone());
     focus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, works,
-        tf("{action} · {status}", &[("action", &t(if state == PlayState::Running { "Running" } else { "Play" })), ("status", &t(status))])));
+        tf("{action} · {status}", &[("action", &t(if state == PlayState::Running { "Running" } else { "Play" })), ("status", &t(state.words()))])));
     reveal_focus(ui, &focus);
+    crate::pad::main_control(&focus);
     if response.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::BigButton);
     }
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), ready && response.hovered(), 0.15);
-    let down = ready && response.is_pointer_button_down_on();
-    let painter = ui.painter();
-    let size = if width < 190.0 { 27.0 } else if compact { 32.0 } else { 40.0 };
-    let action_rect = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - status_height));
-    match state {
-        PlayState::Ready | PlayState::Attention(_) => {
-            painter.add(metal::slab(ui.ctx(), rect, Slab::Brass, hover, down));
-            // Now and then a gleam runs across the brass (not while the window is in the
-            // background).
-            let (period, crossing) = (5.0, 0.9);
-            let time = ui.input(|i| i.time) % period;
-            if time < crossing && !crate::motion::still(ui.ctx()) {
-                let x = rect.min.x - 40.0 + (rect.width() + 80.0) * (time / crossing) as f32;
-                let band = vec![pos2(x, rect.min.y), pos2(x + 30.0, rect.min.y), pos2(x + 8.0, rect.max.y), pos2(x - 22.0, rect.max.y)];
-                painter.with_clip_rect(rect.shrink(2.0)).add(Shape::convex_polygon(band, Color32::from_white_alpha(42), Stroke::NONE));
-                crate::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(16));
-            } else {
-                crate::motion::next_frame(ui.ctx(), std::time::Duration::from_secs_f64((period - time).max(0.0)));
-            }
-            bolted(painter, rect);
-            play_label(painter, action_rect, n("PLAY"), size, Slab::Brass, ON_AMBER, down);
-        }
-        PlayState::Starting => {
-            painter.add(metal::slab(ui.ctx(), rect, Slab::Brass, 0.0, true));
-            bolted(painter, rect);
-            play_label(painter, action_rect, n("DEPLOYING"), size * 0.8, Slab::Brass, ON_AMBER, true);
-        }
-        PlayState::Running => {
-            painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, 0.0, false));
-            // The lamp pulses (steady while the window is in the background: the game runs
-            // beside it, and every frame drawn here is one taken from it).
-            let pulse = if crate::motion::still(ui.ctx()) { 1.0 } else { (ui.input(|i| i.time) * 3.0).sin() as f32 * 0.3 + 0.7 };
-            crate::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
-            painter.add(metal::lamp(pos2(rect.min.x + 22.0, rect.center().y), 5.0, GREEN, pulse));
-            play_label(painter, action_rect, n("RUNNING"), size * 0.8, Slab::Slot, AMBER, false);
-        }
-        PlayState::Unavailable => {
-            painter.add(metal::slab(ui.ctx(), rect, Slab::Steel, 0.0, false));
-            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(110));
-            bolted(painter, rect);
-            play_label(painter, action_rect, n("PLAY"), size, Slab::Steel, STEEL_DIM, false);
-        }
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), works && response.hovered(), 0.15);
+    let down = works && response.is_pointer_button_down_on();
+    // (Still while the window is in the background: the game runs beside it, and every frame drawn here is one taken
+    // from it.)
+    let (moving, time) = (!crate::motion::still(ui.ctx()), ui.input(|i| i.time) as f32);
+    let (word, slab, colour, alight): (_, _, _, fn(f32, bool, usize) -> f32) = match state {
+        PlayState::Ready | PlayState::Attention(_) => (n("PLAY"), Slab::Plain, TEXT_BRIGHT, |_, _, _| 1.0),
+        // (A light running along them, over and over.)
+        PlayState::Starting => (n("DEPLOYING"), Slab::Main, TEXT_BRIGHT, |time, moving, k| if moving { (1.0 - ((time * 7.0 - k as f32).rem_euclid(8.0)) / 3.0).clamp(0.12, 1.0) } else { 1.0 }),
+        PlayState::Running => (n("RUNNING"), Slab::Plain, CREAM, |time, moving, _| if moving { 0.72 + 0.28 * (time * 2.4).sin() } else { 1.0 }),
+        PlayState::Unavailable => (n("PLAY"), Slab::Plain, STEEL_DIM, |_, _, _| 0.0),
+    };
+    if moving && matches!(state, PlayState::Starting | PlayState::Running) {
+        crate::motion::next_frame(ui.ctx(), std::time::Duration::from_millis(33));
     }
-    let status_rect = Rect::from_min_max(pos2(rect.min.x + 3.0, action_rect.max.y), rect.max - vec2(3.0, 3.0));
-    painter.rect_filled(status_rect, CornerRadius::same(1), BG_DEEP);
-    painter.hline(status_rect.x_range(), status_rect.min.y, Stroke::new(1.0, Color32::from_black_alpha(170)));
-    if state == PlayState::Starting {
-        crate::progress::paint(ui, Rect::from_center_size(status_rect.center(), vec2(status_rect.width() - 20.0, 8.0)), None, true);
-        return response;
-    }
-    let status_color = match state { PlayState::Ready => GREEN, PlayState::Attention(_) | PlayState::Running => AMBER, PlayState::Starting | PlayState::Unavailable => STEEL };
-    let row_width = status_text.size().x + 13.0;
-    let start = status_rect.center().x - row_width / 2.0;
-    painter.add(metal::lamp(pos2(start + 3.0, status_rect.center().y), 2.6, status_color, 1.0));
-    painter.galley(pos2(start + 13.0, status_rect.center().y - status_text.size().y / 2.0), status_text, status_color);
+    let lamps: [f32; 5] = std::array::from_fn(|k| alight(time, moving, k));
+    paint_great_button(ui, ui.painter(), rect, t(word), GreatLook { slab, hot: hover.max(press_light(ui, &response)), down, colour, letters: PAGE_LETTERS, lamps: Some(lamps),
+        light: state.light(), off: state == PlayState::Unavailable });
     focus_ring(ui, &focus, rect);
     if ready { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
 }
 
-/// A bolt in each corner of a big slab.
-fn bolted(painter: &Painter, rect: Rect) {
-    let inset = 9.0;
-    for c in [rect.left_top() + vec2(inset, inset), rect.right_top() + vec2(-inset, inset), rect.left_bottom() + vec2(inset, -inset), rect.right_bottom() + vec2(-inset, -inset)] {
-        painter.add(metal::bolt(c, 3.6));
-    }
+/// How a [`paint_great_button`] looks.
+pub(crate) struct GreatLook {
+    pub slab: Slab,
+    /// Pointed at, 0 to 1; and pressed.
+    pub hot: f32,
+    pub down: bool,
+    pub colour: Color32,
+    /// How large its letters are, by its height: [`PAGE_LETTERS`] or [`GREAT_LETTERS`].
+    pub letters: f32,
+    /// How far each of its lamps is alight, where it has them, and in what light.
+    pub lamps: Option<[f32; 5]>,
+    pub light: Lamp,
+    /// Not to be pressed: its steel dulled.
+    pub off: bool,
 }
 
-/// A triangle and a word (translated: `n(..)` it where it is given), centred on a big slab,
-/// lettered as the slab's are.
-fn play_label(painter: &Painter, rect: Rect, text: &str, size: f32, kind: Slab, color: Color32, down: bool) {
-    let natural = painter.layout_no_wrap(t(text).to_owned(), display(size), color);
-    let size = size * ((rect.width() - 24.0).max(1.0) / (natural.size().x + size * 0.83)).min(1.0);
-    let galley = painter.layout_no_wrap(t(text).to_owned(), display(size), color);
-    let (tri_w, tri_h, gap) = (size * 0.48, size * 0.6, size * 0.35);
-    let left = rect.center().x - (tri_w + gap + galley.size().x) / 2.0;
-    let cy = rect.center().y + if down { 1.0 } else { 0.0 };
-    let triangle = |dx: f32, dy: f32| vec![pos2(left + dx, cy - tri_h / 2.0 + dy), pos2(left + tri_w + dx, cy + dy), pos2(left + dx, cy + tri_h / 2.0 + dy)];
-    let edge = if kind.light_text() { Color32::from_black_alpha(190) } else { Color32::from_white_alpha(80) };
-    painter.add(Shape::convex_polygon(triangle(if kind.light_text() { 1.0 } else { 0.0 }, 1.0), edge, Stroke::NONE));
-    painter.add(Shape::convex_polygon(triangle(0.0, 0.0), color, Stroke::NONE));
-    let text_center = pos2(left + tri_w + gap + galley.size().x / 2.0, rect.center().y);
-    metal::slab_text(painter, text_center, galley, kind.light_text(), color, down);
+/// How large a great button's letters are, by its height: a page's (PLAY, START BATTLE), and one thing's among others.
+pub(crate) const PAGE_LETTERS: f32 = 0.76;
+const GREAT_LETTERS: f32 = 0.61;
+
+/// How far apart the letters of a great button stand, `size` large.
+fn great_spacing(size: f32) -> f32 { crate::i18n::tracking(size * 0.075) }
+
+/// `words` as a great button `high` has them, `letters` large by that, no wider than `room` (a translation's smaller).
+fn great_words(ui: &Ui, words: &str, high: f32, letters: f32, room: f32) -> Arc<Galley> {
+    // (Chinese, Japanese and Korean signs are as tall as the letters are large, twice what capitals are of it: set as
+    // large they filled the glass.)
+    let letters = if crate::i18n::tracking(1.0) == 0.0 { letters * 0.8 } else { letters };
+    let large = (high * letters).round();
+    // (On a large button no smaller than still reads across the room; on a low one by its own size.)
+    let least = (15.0 / large).min(0.45);
+    fitted_galley(ui, |size| RichText::new(words).font(display(size.round())).extra_letter_spacing(great_spacing(size)), large, room.max(20.0), least)
+}
+
+/// `text` in the middle of a great button `high`, `room` across: as it is, or, where its accents or tails would lie over
+/// the button's rails, set as much smaller as clears them; and how far it is moved down (or up) to stand between them.
+fn great_seat(ui: &Ui, text: Arc<Galley>, high: f32, room: f32) -> (Arc<Galley>, f32) {
+    // (A rail's middle is 4 in from the edge, 3.7 thick to either side; and a hair of glass.)
+    let glass = high - 2.0 * (8.4 * crate::steel::button_weight(high));
+    let over = |galley: &Galley| (galley.size().y / 2.0 - galley.mesh_bounds.min.y, galley.mesh_bounds.max.y - galley.size().y / 2.0);
+    let (up, down) = over(&text);
+    // (A Q's tail a hair over it moves nothing: its word would stand higher than its neighbours'.)
+    if up.max(down) <= glass / 2.0 + 0.75 { return (text, 0.0); }
+    let text = if up + down <= glass { text } else {
+        let size = text.job.sections.first().map_or(high * GREAT_LETTERS, |section| section.format.font_id.size) * glass / (up + down);
+        let words = text.text().to_owned();
+        fitted_galley(ui, |size| RichText::new(&words).font(display(size)).extra_letter_spacing(great_spacing(size)), size, room.max(20.0), 0.6)
+    };
+    let (up, down) = over(&text);
+    (text, if up > glass / 2.0 { (up - glass / 2.0).min((glass / 2.0 - down).max(0.0)) } else { -(down - glass / 2.0).max(0.0).min((glass / 2.0 - up).max(0.0)) })
+}
+
+/// What a great button `high`, its bolted ends `inset` deep, keeps at the left and the right of its words: those and a
+/// little air, and its `lamps` at the right.
+fn great_sides(inset: f32, high: f32, lamps: bool) -> (f32, f32) {
+    (inset + high * 0.1, if lamps { inset + high * 0.48 + 33.0 } else { inset + high * 0.1 })
+}
+
+/// A great button over `rect`: `words` in worn cream metal in its middle, its lamps at its right.
+pub(crate) fn paint_great_button(ui: &Ui, painter: &Painter, rect: Rect, words: &str, look: GreatLook) {
+    let high = rect.height();
+    painter.add(if look.off { metal::slab_off(ui.ctx(), rect, look.slab) } else { metal::slab(ui.ctx(), rect, look.slab, look.hot, look.down) });
+    let inset = metal::slab_inset(rect.size());
+    if let Some(alight) = look.lamps {
+        let tall = (high * 0.32).clamp(9.0, 24.0).round();
+        let lamps = Rect::from_min_size(pos2(rect.max.x - inset - high * 0.2 - 33.0, rect.center().y - tall / 2.0), vec2(33.0, tall));
+        let mut works = Works::new(ui.ctx(), 1.0);
+        for (k, on) in alight.into_iter().enumerate() {
+            works.one_lamp(Rect::from_min_size(lamps.min + vec2(7.0 * k as f32, 0.0), vec2(5.0, tall)), on, look.light);
+        }
+        painter.add(works.done());
+    }
+    // The words in the middle, or, too long for that, in the middle of the room before the lamps (a translation's set
+    // smaller as well).
+    let sides = great_sides(inset, high, look.lamps.is_some());
+    let (left, right) = (rect.min.x + sides.0, rect.max.x - sides.1);
+    let (text, seat) = great_seat(ui, great_words(ui, words, high, look.letters, right - left), high, right - left);
+    // (The room after its last letter is not its own.)
+    let x = (rect.center().x + great_spacing(high * look.letters) / 2.0).min(right - text.size().x / 2.0).max(left + text.size().x / 2.0);
+    let center = pos2(x, rect.center().y + seat);
+    if look.down {
+        metal::slab_text(painter, center, text, look.colour, true);
+    } else {
+        let colour = if look.off { look.colour } else { look.colour.lerp_to_gamma(CREAM_BRIGHT, look.hot) };
+        metal::embossed(painter, (center - text.size() / 2.0).round(), text, colour);
+    }
 }
 
 // ---- Inputs --------------------------------------------------------------------------------
 
-/// A square recessed checkbox with a brass check mark (the accent's, a theme's in the HUD).
+/// A square of warm glass with a check mark in green light (a theme's own in the HUD).
 pub fn check_box(ui: &mut Ui, checked: &mut bool) -> Response {
     check_box_named(ui, checked, "")
 }
@@ -1041,12 +1058,10 @@ pub fn check_box_named(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *checked, t(label)));
     reveal_focus(ui, &response);
     if ui.is_rect_visible(rect) {
-        let r = rect.shrink(1.0);
         let painter = ui.painter();
-        painter.add(metal::well(r, if response.hovered() { PANEL_HI } else { INSET }));
+        painter.add(metal::slab(ui.ctx(), rect, Slab::Field, if response.hovered() { 1.0 } else { 0.0 }, false));
         if *checked {
-            paint_check(painter, r.translate(vec2(0.5, 1.0)), Stroke::new(2.4, Color32::from_black_alpha(200)));
-            paint_check(painter, r, Stroke::new(2.2, pal().accent_bright));
+            paint_check(painter, rect.shrink(1.5), Stroke::new(2.3, pal().live_bright));
         }
         focus_ring(ui, &response, rect);
     }
@@ -1064,15 +1079,45 @@ fn paint_check(painter: &Painter, r: Rect, stroke: Stroke) {
     ));
 }
 
-/// An on/off switch: a gunmetal knob sliding in a dark slot, uncovering a green lamp when
-/// on (TA's switches light a lamp).
+/// An on/off switch: a worn plate that says ON or OFF, two lamps on it alight when it is on.
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     toggle_named(ui, on, "")
 }
 
+/// How tall a [`toggle`] is, and what there is of it beside its word: its lamps and its margins.
+const SWITCH_HEIGHT: f32 = 24.0;
+const SWITCH_AROUND: f32 = 41.0;
+
+/// A switch's word, in the language shown, on one `tall`: a long one ("DÉSACTIVÉ") smaller.
+fn switch_word(ui: &Ui, on: bool, tall: f32) -> Arc<Galley> {
+    let word = t(if on { n("ON") } else { n("OFF") });
+    let k = tall / SWITCH_HEIGHT;
+    fitted_galley(ui, |size| RichText::new(word).font(strong(size)), 13.0 * (0.4 + 0.6 * k), 74.0 * k, 0.72)
+}
+
+/// How large a [`toggle`] is: as wide whether it is on or off.
+pub fn toggle_size(ui: &Ui) -> egui::Vec2 { toggle_size_of(ui, SWITCH_HEIGHT) }
+
+/// How large a [`toggle_tall`] of that height is.
+pub fn toggle_size_of(ui: &Ui, tall: f32) -> egui::Vec2 {
+    let widest = switch_word(ui, true, tall).size().x.max(switch_word(ui, false, tall).size().x);
+    vec2((widest + SWITCH_AROUND * tall / SWITCH_HEIGHT).max(66.0 + 4.5 * (tall - SWITCH_HEIGHT)).ceil(), tall)
+}
+
 /// [`toggle`] with a translated name for keyboard and assistive-technology metadata.
-pub fn toggle_named(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(48.0, 22.0), Sense::click());
+pub fn toggle_named(ui: &mut Ui, on: &mut bool, label: &str) -> Response { toggle_tall(ui, on, label, SWITCH_HEIGHT, false) }
+
+/// [`toggle_named`] on a plate `tall`, for what a row or a card is there for. `fault`: what it is for cannot be turned
+/// on, and its lamps are red (the caller disables it, and says why).
+pub fn toggle_tall(ui: &mut Ui, on: &mut bool, label: &str, tall: f32, fault: bool) -> Response {
+    let size = toggle_size_of(ui, tall);
+    toggle_sized(ui, on, label, size, fault)
+}
+
+/// [`toggle_tall`] on a plate of a `size` of its own, at least as wide as its words need.
+pub fn toggle_sized(ui: &mut Ui, on: &mut bool, label: &str, size: egui::Vec2, fault: bool) -> Response {
+    let tall = size.y;
+    let (rect, mut response) = ui.allocate_exact_size(size.max(toggle_size_of(ui, tall)), Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -1081,33 +1126,64 @@ pub fn toggle_named(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *on, t(label)));
     reveal_focus(ui, &response);
     if ui.is_rect_visible(rect) {
-        // (The knob slides, and the switch warms under the pointer, as the buttons do; at once
-        // with reduced motion.)
+        // (Its lamps come on one after the other, and it brightens under the pointer, as the buttons do; at once with
+        // reduced motion.)
         let reduced = crate::motion::reduced(ui.ctx());
-        let t = if reduced { if *on { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_responsive(response.id, *on) };
+        let lit = if reduced { if *on { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_responsive(response.id, *on) };
         let hovered = ui.is_enabled() && response.hovered();
         let hot = if reduced { if hovered { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_with_time(response.id.with("hot"), hovered, 0.1) };
-        let painter = ui.painter();
-        painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, hot, false));
-        painter.add(metal::lamp(pos2(rect.min.x + 11.0, rect.center().y), 4.0, GREEN, t));
-        let knob_w = 22.0;
-        let x = lerp((rect.min.x + 2.0)..=(rect.max.x - 2.0 - knob_w), t);
-        let knob = Rect::from_min_size(pos2(x, rect.min.y + 2.0), vec2(knob_w, rect.height() - 4.0));
-        painter.add(metal::slab(ui.ctx(), knob, Slab::Steel, hot, false));
-        // Grip ridges.
-        for dx in [-4.0, 0.0, 4.0] {
-            let x = knob.center().x + dx;
-            painter.vline(x, (knob.min.y + 5.0)..=(knob.max.y - 5.0), Stroke::new(1.0, Color32::from_black_alpha(130)));
-            painter.vline(x + 1.0, (knob.min.y + 5.0)..=(knob.max.y - 5.0), Stroke::new(1.0, Color32::from_white_alpha(40)));
-        }
+        let (lit, light) = if fault { (1.0, Lamp::Red) } else { (lit, Lamp::Green) };
+        plate_choice(ui, rect, switch_word(ui, *on, tall), PlateLook { hot, down: response.is_pointer_button_down_on(), lit, lamps: 2, light, chosen: *on });
         focus_ring(ui, &response, rect);
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// The widest figure ('0' to '9') of `font`. Bahnschrift's figures are proportional (a 1 is
-/// two thirds as wide as a 4) and egui shapes text without OpenType features (no tabular
-/// figures), so a column of numbers is set in cells this wide.
+/// How a [`plate_choice`] looks: pointed at (0 to 1), pressed, how far its `lamps` are alight and in what `light`, and
+/// whether it is what is chosen (its words bright).
+struct PlateLook {
+    hot: f32,
+    down: bool,
+    lit: f32,
+    lamps: usize,
+    light: Lamp,
+    chosen: bool,
+}
+
+/// How wide `lamps` side by side are on a plate.
+fn plate_lamps(lamps: usize) -> f32 { lamps as f32 * 7.0 - 2.0 }
+
+/// A worn plate over `rect` with its words and, at its right, its lamps: a switch, one of a row of choices.
+fn plate_choice(ui: &Ui, rect: Rect, words: Arc<Galley>, look: PlateLook) {
+    let mut painter = ui.painter().clone();
+    if !ui.is_enabled() {
+        // (egui halves all that a control not to be used paints: this one dulls itself.)
+        painter.set_opacity(painter.opacity() / ui.visuals().disabled_alpha().max(0.05));
+    }
+    let painter = &painter;
+    painter.add(if ui.is_enabled() { metal::slab(ui.ctx(), rect, Slab::Plate, look.hot, look.down) } else { metal::slab_off(ui.ctx(), rect, Slab::Plate) });
+    let (wide, tall) = (plate_lamps(look.lamps), (rect.height() * 0.5).round());
+    // (Nearer its edge on a plate no wider than its words need: clear of them.)
+    let edge = (9.0 - (22.0 - (rect.width() - words.size().x - wide)).max(0.0)).clamp(5.0, 9.0).round();
+    let lamps = Rect::from_min_size(pos2(rect.max.x - edge - wide, rect.center().y - tall / 2.0), vec2(wide, tall));
+    let mut works = Works::new(ui.ctx(), 1.0);
+    // (The dark slot they are set in.)
+    works.fill(lamps.expand(1.5), Color32::from_black_alpha(150));
+    works.lamps(lamps, look.lamps, look.lit * look.lamps as f32, look.light);
+    painter.add(works.done());
+    let color = if !ui.is_enabled() {
+        STEEL_DIM
+    } else if look.chosen {
+        Slab::Plate.text(look.hot)
+    } else {
+        Color32::from_rgb(168, 171, 143).lerp_to_gamma(Slab::Plate.text(0.0), look.hot)
+    };
+    metal::slab_text(painter, pos2((rect.min.x + edge - 1.0 + lamps.min.x - 4.0) / 2.0, rect.center().y), words, color, false);
+}
+
+/// The widest figure ('0' to '9') of `font`. The faces' figures are proportional (a 1 is
+/// narrower than a 4) and egui asks for no OpenType features (no tabular figures), so a column
+/// of numbers is set in cells this wide.
 pub fn figure_width(painter: &Painter, font: &egui::FontId) -> f32 {
     ('0'..='9').map(|d| painter.layout_no_wrap(d.to_string(), font.clone(), TEXT).size().x).fold(0.0, f32::max)
 }
@@ -1144,15 +1220,72 @@ pub fn name_field(field: &Response, name: &str) {
     field.ctx.accesskit_node_builder(field.id, |node| node.set_label(t(name)));
 }
 
+/// egui's own control in `add`, without what egui would paint behind it: its fill and its border are ours to paint.
+fn bare<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let style = ui.style().clone();
+    let visuals = ui.visuals_mut();
+    visuals.selection.stroke.width = 0.0;
+    let widgets = &mut visuals.widgets;
+    for state in [&mut widgets.noninteractive, &mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
+        (state.bg_fill, state.weak_bg_fill, state.bg_stroke, state.expansion) = (Color32::TRANSPARENT, Color32::TRANSPARENT, Stroke::NONE, 0.0);
+    }
+    let shown = add(ui);
+    ui.set_style(style);
+    shown
+}
+
+/// A text field: `edit` on warm glass in a small steel frame, a frame of green light round it while it is written in.
+pub fn field(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
+    let glass = ui.painter().add(Shape::Noop);
+    let response = bare(ui, |ui| ui.add(edit.background_color(Color32::TRANSPARENT)));
+    if ui.is_rect_visible(response.rect) {
+        let hot = if ui.is_enabled() && (response.hovered() || response.has_focus()) { 1.0 } else { 0.0 };
+        ui.painter().set(glass, metal::slab(ui.ctx(), response.rect, Slab::Field, hot, false));
+        focus_ring(ui, &response, response.rect);
+    }
+    response
+}
+
+/// egui's drop-down lists as the interface has them.
+pub trait ListLook {
+    /// [`egui::ComboBox::show_ui`], on warm glass in a small steel frame.
+    fn show_list<R>(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<Option<R>>;
+}
+
+impl ListLook for egui::ComboBox {
+    fn show_list<R>(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<Option<R>> {
+        let glass = ui.painter().add(Shape::Noop);
+        let arrow = |ui: &Ui, rect: Rect, visuals: &egui::style::WidgetVisuals, _open: bool| {
+            let c = rect.center();
+            ui.painter().add(Shape::convex_polygon(vec![c + vec2(-4.0, -2.5), c + vec2(4.0, -2.5), c + vec2(0.0, 3.5)], visuals.fg_stroke.color, Stroke::NONE));
+        };
+        let shown = bare(ui, |ui| {
+            ui.spacing_mut().button_padding = list_padding(ui);
+            self.icon(arrow).show_ui(ui, contents)
+        });
+        let (rect, response) = (shown.response.rect, &shown.response);
+        if ui.is_rect_visible(rect) {
+            let hot = if ui.is_enabled() && (response.hovered() || shown.inner.is_some()) { 1.0 } else { 0.0 };
+            ui.painter().set(glass, metal::slab(ui.ctx(), rect, Slab::Field, hot, false));
+            focus_ring(ui, response, rect);
+        }
+        shown
+    }
+}
+
+/// The room round a drop-down's words: the style's own, and no less than keeps them clear of the steel round them.
+fn list_padding(ui: &Ui) -> egui::Vec2 { ui.spacing().button_padding.max(vec2(10.0, 3.0)) }
+
 /// A search box that matches the drop-downs it stands with: their height and side padding,
 /// a magnifier in their arrows' column (where the hint leaves room for it), its hint (`hint`,
 /// translated) quieter than typed text. `id` keeps its focus where it is looked up by (Ctrl+F).
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, id: Option<egui::Id>) -> Response {
     let s = ui.spacing().clone();
     // (A drop-down's height.)
-    let height = (ui.text_style_height(&TextStyle::Button) + 2.0 * s.button_padding.y).max(s.interact_size.y);
-    let left = s.button_padding.x.round() as i8;
-    let glyph_room = (s.button_padding.x + s.icon_width + s.icon_spacing).round() as i8;
+    let padding = list_padding(ui);
+    let height = (ui.text_style_height(&TextStyle::Button) + 2.0 * padding.y).max(s.interact_size.y);
+    let left = padding.x.round() as i8;
+    let glyph_room = (padding.x + s.icon_width + s.icon_spacing).round() as i8;
     let wide = |words: &str| galley(ui, RichText::new(words)).size().x;
     // (A hint there is no room for is not cut short: that it is a search says enough.)
     let shown = if wide(hint) + 2.0 * left as f32 + 2.0 <= width { hint } else { t("Search") };
@@ -1167,15 +1300,15 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, id: 
     if let Some(id) = id {
         edit = edit.id(id);
     }
-    let mut response = ui.add(edit);
+    let mut response = field(ui, edit);
     name_field(&response, hint);
     if magnifier {
-        let glyph = pos2(response.rect.right() - s.button_padding.x - s.icon_width / 2.0, response.rect.center().y);
+        let glyph = pos2(response.rect.right() - padding.x - s.icon_width / 2.0, response.rect.center().y);
         if text.is_empty() {
             let color = if response.has_focus() {
-                AMBER
+                LIVE_BRIGHT
             } else if response.hovered() {
-                TEXT
+                TEXT_BRIGHT
             } else {
                 STEEL
             };
@@ -1254,9 +1387,9 @@ fn spoken(says: &str, about: Option<&str>) -> String {
     about.map_or_else(|| says.to_owned(), |about| format!("{says}, {about}"))
 }
 
-/// A slider filling the room it has, its value in a box `value_box` wide at the right: the
-/// rail running in a slot to a gap before the box, the box as tall as a form's other controls
-/// and level with the rail, so a form's sliders and boxes line up whatever their values.
+/// A slider filling the room it has, its value in a box `value_box` wide at the right: a row of lights in a small steel
+/// frame, alight as far as it is set, to a gap before the box; the box as tall as a form's other controls and level with
+/// it, so a form's sliders and boxes line up whatever their values.
 pub fn value_slider(ui: &mut Ui, slider: egui::Slider<'_>, value_box: f32) -> Response {
     let room = ui.available_width();
     ui.scope(|ui| {
@@ -1264,14 +1397,7 @@ pub fn value_slider(ui: &mut Ui, slider: egui::Slider<'_>, value_box: f32) -> Re
         spacing.item_spacing.x = space::M;
         spacing.interact_size = vec2(value_box, CONTROL_HEIGHT);
         spacing.slider_width = (room - value_box - space::M).max(60.0);
-        // (egui paints the rail and the knob at rest in the same fill: a little lighter than
-        // the plate, so the rail shows and the knob reads as solid; lighter still under the
-        // pointer.)
-        let widgets = &mut ui.visuals_mut().widgets;
-        widgets.inactive.bg_fill = LINE;
-        widgets.hovered.bg_fill = Color32::from_rgb(78, 75, 65);
-        let slot = ui.painter().add(Shape::Noop);
-        let response = ui.add(slider);
+        let response = lit_slider(ui, slider);
         crate::pad::stays_in(&response);
         // (The rail and the box of its number: each a control of its own.)
         if let Some(row) = row_label(ui.ctx())
@@ -1291,24 +1417,69 @@ pub fn value_slider(ui: &mut Ui, slider: egui::Slider<'_>, value_box: f32) -> Re
                 crate::sound::play(ui.ctx(), crate::sound::UiSound::Slider);
             }
         }
-        let (width, height) = (ui.spacing().slider_width, ui.spacing().slider_rail_height);
-        let rail = Rect::from_center_size(pos2(response.rect.min.x + width / 2.0, response.rect.center().y), vec2(width, height));
-        ui.painter().set(
-            slot,
-            Shape::Vec(vec![
-                Shape::rect_filled(rail.expand(1.0), CornerRadius::same(3), Color32::from_black_alpha(140)),
-                Shape::hline(rail.x_range(), rail.max.y + 1.5, Stroke::new(1.0, Color32::from_white_alpha(16))),
-            ]),
-        );
         response
     })
     .inner
 }
 
+/// How far in from its frame's rect a slider's first and last lights are.
+const RAIL_INSET: f32 = 4.5;
+/// How thick a slider's frame is, across.
+const RAIL: f32 = 20.0;
+
+/// egui's `slider`, level or upright, as a row of lights in a small steel frame; the box of its number, if it has one,
+/// a field.
+pub fn lit_slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
+    let place = ui.painter().add(Shape::Noop);
+    let style = ui.style().clone();
+    let thick = ui.text_style_height(&TextStyle::Body).max(ui.spacing().interact_size.y);
+    let visuals = ui.visuals_mut();
+    // (Its two ends where the first and the last light are: a knob that wide is what egui keeps clear of them.)
+    visuals.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: RAIL_INSET / (thick / 2.5) };
+    visuals.slider_trailing_fill = false;
+    let widgets = &mut visuals.widgets;
+    for (state, fill, line) in [(&mut widgets.inactive, Color32::TRANSPARENT, LINE), (&mut widgets.hovered, INSET, STEEL_DIM), (&mut widgets.active, INSET, LIVE_DIM)] {
+        (state.weak_bg_fill, state.bg_stroke, state.expansion) = (fill, Stroke::new(1.0, line), 0.0);
+    }
+    let response = ui.add(slider);
+    ui.set_style(style);
+    // What egui painted first is its rail and then its knob, which stands where the value is: ours in their place.
+    let layer = ui.layer_id();
+    let painted = ui.ctx().graphics_mut(|graphics| {
+        let list = graphics.entry(layer);
+        let first: Vec<(usize, Rect)> = list.all_entries().enumerate().skip(place.0 + 1).filter_map(|(at, clipped)| match &clipped.shape { Shape::Rect(rect) => Some((at, rect.rect)), _ => None }).take(2).collect();
+        for (at, _) in &first { list.reset_shape(egui::layers::ShapeIdx(*at)); }
+        first
+    });
+    if let [(_, rail), (_, knob)] = painted[..] {
+        let upright = rail.height() > rail.width();
+        let frame = if upright { Rect::from_center_size(rail.center(), vec2(RAIL, rail.height())) } else { Rect::from_center_size(rail.center(), vec2(rail.width(), RAIL)) };
+        let share = if upright { (frame.max.y - RAIL_INSET - knob.center().y) / (frame.height() - 2.0 * RAIL_INSET) } else { (knob.center().x - frame.min.x - RAIL_INSET) / (frame.width() - 2.0 * RAIL_INSET) };
+        let mut works = Works::new(ui.ctx(), 0.62);
+        works.fill(frame.shrink(2.0), DARK_RAIL);
+        if ui.is_enabled() {
+            let held = response.hovered() || response.dragged() || response.has_focus();
+            works.lights(frame.shrink(RAIL_INSET), share, Lamp::Green, if held { 1.0 } else { 0.35 });
+        } else {
+            works.lights(frame.shrink(RAIL_INSET), 0.0, Lamp::Green, 0.0);
+            works.tint(Color32::from_gray(150));
+        }
+        works.slim(frame);
+        ui.painter().set(place, works.done());
+        // (The focus is the rail's or its box's.)
+        let own = ui.ctx().read_response(response.id).map_or(frame, |own| own.rect);
+        focus_ring(ui, &response, if own.contains(frame.center()) { frame } else { own });
+    }
+    response
+}
+
+/// The dark behind a row of lights.
+const DARK_RAIL: Color32 = Color32::from_rgb(4, 7, 3);
+
 /// A key binding ("Ctrl+F", "MouseMiddle", "" for none) as the keys it takes, [CTRL] + [F], in a
-/// dark slot `width` wide, lit under the pointer: wider for a long one, and once that would be
+/// field `width` wide, lit under the pointer: wider for a long one, and once that would be
 /// over `most`, its keys closer and lettered smaller. While it waits for a new one (`waiting`: the
-/// modifiers held so far, "Ctrl+Shift"), "PRESS A KEY…" in brass, or those modifiers' keys and
+/// modifiers held so far, "Ctrl+Shift"), "PRESS A KEY…" in green light, or those modifiers' keys and
 /// the gap the key they go with will fill.
 pub fn key_binding(ui: &mut Ui, binding: &str, waiting: Option<&str>, width: f32, most: f32) -> Response {
     const CAP: f32 = 22.0;
@@ -1345,13 +1516,13 @@ pub fn key_binding(ui: &mut Ui, binding: &str, waiting: Option<&str>, width: f32
     if ui.is_rect_visible(rect) {
         let hot = if waiting.is_some() || response.hovered() { 1.0 } else { 0.0 };
         let painter = ui.painter();
-        painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, hot, false));
+        painter.add(metal::slab(ui.ctx(), rect, Slab::Field, hot, false));
         let pulse = 0.65 + 0.35 * (ui.input(|i| i.time) as f32 * 4.0).sin().abs();
         if waiting.is_some() {
             ui.ctx().request_repaint();
         }
         if keys.is_empty() {
-            let (words, colour) = if waiting.is_some() { (t("PRESS A KEY…").to_string(), AMBER_BRIGHT.gamma_multiply(pulse)) } else { (crate::i18n::upper(&named), STEEL_DIM) };
+            let (words, colour) = if waiting.is_some() { (t("PRESS A KEY…").to_string(), LIVE_BRIGHT.gamma_multiply(pulse)) } else { (crate::i18n::upper(&named), STEEL_DIM) };
             let text = galley(ui, RichText::new(words).font(strong(12.0)));
             painter.galley(rect.center() - text.size() / 2.0, text, colour);
         } else {
@@ -1364,10 +1535,10 @@ pub fn key_binding(ui: &mut Ui, binding: &str, waiting: Option<&str>, width: f32
                 }
                 let cap = Rect::from_min_size(pos2(x, rect.center().y - CAP / 2.0), vec2(w, CAP));
                 if waiting.is_some() && i == last {
-                    painter.galley(cap.center() - key.size() / 2.0, key, AMBER_BRIGHT.gamma_multiply(pulse));
+                    painter.galley(cap.center() - key.size() / 2.0, key, LIVE_BRIGHT.gamma_multiply(pulse));
                 } else {
-                    painter.add(metal::slab(ui.ctx(), cap, Slab::Steel, hot, false));
-                    metal::slab_text(painter, cap.center(), key, true, Slab::Steel.text(hot), false);
+                    painter.add(metal::slab(ui.ctx(), cap, Slab::Plate, hot, false));
+                    metal::slab_text(painter, cap.center(), key, Slab::Plate.text(hot), false);
                 }
                 x += w;
             }
@@ -1377,16 +1548,15 @@ pub fn key_binding(ui: &mut Ui, binding: &str, waiting: Option<&str>, width: f32
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// A row of mutually exclusive options; `changed()` is set when the selection changes. The
-/// segments are all as wide as the widest needs where there is room; where there is not, as
-/// wide as their own lettering, then tighter, then in smaller lettering, and failing that they
-/// become a drop-down list. The one chosen is a pressed gunmetal chip with a brass bar under
-/// its lettering.
+/// A row of mutually exclusive options, a worn plate each with a lamp, the chosen one's alight;
+/// `changed()` is set when the selection changes. The plates are all as wide as the widest needs
+/// where there is room; where there is not, as wide as their own lettering, then tighter, then in
+/// smaller lettering, and failing that they become a drop-down list.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> Response {
     segments(ui, value, options, true, false)
 }
 
-/// [`segmented`] across all the room it has (a form's column), its segments sharing it.
+/// [`segmented`] across all the room it has (a form's column), its plates sharing it.
 pub fn segmented_fill<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> Response {
     segments(ui, value, options, true, true)
 }
@@ -1402,29 +1572,25 @@ pub fn segmented_raw_fill<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, optio
 }
 
 fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)], translate: bool, fill: bool) -> Response {
-    const PAD: f32 = 14.0;
-    const TIGHT_PAD: f32 = 7.0;
+    // (Beside its lettering a plate has its lamp, 5 wide, 9 from its right edge.)
+    const PAD: f32 = 36.0;
+    const TIGHT_PAD: f32 = 27.0;
     const LEAST: f32 = 58.0;
     const HEIGHT: f32 = 28.0;
     let shown = |label: &str| if translate { t(label).to_owned() } else { label.to_owned() };
-    let lettering = |size: f32, tracking: f32| -> Vec<Arc<Galley>> {
-        options
-            .iter()
-            .map(|(_, label)| galley(ui, RichText::new(shown(label)).font(strong(size)).extra_letter_spacing(crate::i18n::tracking(tracking))))
-            .collect()
-    };
-    let fit = |galleys: &[Arc<Galley>], pad: f32, least: f32| -> Vec<f32> { galleys.iter().map(|g| (g.size().x + 2.0 * pad).max(least)).collect() };
-    let mut galleys = lettering(12.5, 0.9);
+    let lettering = |size: f32| -> Vec<Arc<Galley>> { options.iter().map(|(_, label)| galley(ui, RichText::new(shown(label)).font(strong(size)))).collect() };
+    let fit = |galleys: &[Arc<Galley>], pad: f32, least: f32| -> Vec<f32> { galleys.iter().map(|g| (g.size().x + pad).max(least)).collect() };
+    let mut galleys = lettering(13.0);
     let room = ui.available_width();
     let widest = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
-    let equal = (widest + 2.0 * PAD).max(LEAST);
+    let equal = (widest + PAD).max(LEAST);
     let mut widths = vec![equal; galleys.len()];
     if equal * galleys.len() as f32 > room {
         widths = fit(&galleys, PAD, LEAST);
         if widths.iter().sum::<f32>() > room {
             widths = fit(&galleys, TIGHT_PAD, 0.0);
             if widths.iter().sum::<f32>() > room {
-                galleys = lettering(11.0, 0.5);
+                galleys = lettering(11.0);
                 widths = fit(&galleys, TIGHT_PAD, 0.0);
                 if widths.iter().sum::<f32>() > room {
                     return segmented_list(ui, value, options, translate);
@@ -1445,7 +1611,7 @@ fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
             Some(segment)
         })
         .collect();
-    // Clicks first, so that the chip sets off for a new choice in the frame it is made.
+    // Clicks first, so that the lamps change in the frame a new choice is made.
     let mut hits = Vec::with_capacity(options.len());
     let row = row_label(ui.ctx());
     for (i, ((option, label), segment)) in options.iter().zip(&segments).enumerate() {
@@ -1461,55 +1627,20 @@ fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
         hits.push(seg);
     }
     let chosen = options.iter().position(|(option, _)| *option == *value);
-    let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, 0.0, false));
-    // The chosen one stands out as a pressed gunmetal chip with a brass bar under its lettering
-    // (brass marks what is chosen, as on a list's row), gliding from one choice to the next; the
-    // others stay in the slot, lighter under the pointer, a seam between each two.
-    for (i, (segment, seg)) in segments.iter().zip(&hits).enumerate() {
-        if Some(i) != chosen && seg.hovered() {
-            painter.rect_filled(segment.shrink(2.5), CornerRadius::same(1), Color32::from_white_alpha(10));
-        }
-        if i > 0 && chosen != Some(i) && chosen != Some(i - 1) {
-            painter.vline(segment.min.x, (segment.min.y + 7.0)..=(segment.max.y - 7.0), Stroke::new(1.0, Color32::from_black_alpha(160)));
-            painter.vline(segment.min.x + 1.0, (segment.min.y + 7.0)..=(segment.max.y - 7.0), Stroke::new(1.0, Color32::from_white_alpha(14)));
-        }
+    if !ui.is_rect_visible(rect) {
+        return response;
     }
-    let chip = chosen.map(|i| {
-        let target = segments[i].shrink(2.5);
-        let glide = crate::motion::Pace::of(ui.ctx()).glide;
-        // (Its place along the row glides, as a share of the row's width, not its place on the
-        // screen: a row that moves takes its chip along. A panel is laid out elsewhere, and as
-        // wide as it likes, for its first frame; the chip came gliding in from there, out of the
-        // screen's edge, each time a panel with a row opened: photo mode's, for one.)
-        // (Its segment's share, the chip's margin taken off after: equal segments keep their
-        // shares at any width.)
-        let along = |x: f32| (x - rect.min.x) / rect.width().max(1.0);
-        let left = rect.min.x + rect.width() * crate::motion::glide(ui.ctx(), response.id.with("chip_left"), along(segments[i].min.x), glide) + 2.5;
-        let right = rect.min.x + rect.width() * crate::motion::glide(ui.ctx(), response.id.with("chip_right"), along(segments[i].max.x), glide) - 2.5;
-        Rect::from_x_y_ranges(left..=right.max(left + 1.0), target.y_range())
-    });
-    if let Some(chip) = chip {
-        painter.add(metal::slab(ui.ctx(), chip, Slab::Steel, 0.0, true));
-        let bar = Rect::from_min_max(pos2(chip.min.x + 6.0, chip.max.y - 4.0), pos2(chip.max.x - 6.0, chip.max.y - 2.0));
-        // (The accent marks what is chosen: TA Reborn's brass, a theme's in the HUD.)
-        painter.add(metal::vgrad(bar, pal().accent_bright, pal().accent_dim));
-    }
+    let reduced = crate::motion::reduced(ui.ctx());
+    let eased = |id: egui::Id, on: bool, time: f32| if reduced { if on { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_with_time(id, on, time) };
     for (i, ((segment, seg), text)) in segments.iter().zip(&hits).zip(galleys).enumerate() {
-        let inner = segment.shrink(2.5);
-        // How much of the chip is over this one (all of it once it has arrived): its lettering
-        // lights as the chip comes.
-        let lit = chip.map_or(0.0, |c| (c.intersect(inner).width().max(0.0) / inner.width().max(1.0)).clamp(0.0, 1.0));
-        // (The chosen one's lettering a point up, clear of its bar, with a shadow: small
-        // capitals outlined all round, as a button's are, look heavy.)
-        let resting = if seg.hovered() { TEXT_BRIGHT } else { STEEL };
-        let at = (segment.center() - text.size() / 2.0 - vec2(0.0, lit)).round();
-        if lit > 0.0 {
-            painter.galley_with_override_text_color(at + vec2(1.0, 1.0), text.clone(), Color32::from_black_alpha((170.0 * lit) as u8));
-        }
-        painter.galley_with_override_text_color(at, text, resting.lerp_to_gamma(Color32::from_rgb(255, 250, 214), lit));
-        focus_ring(ui, seg, inner.shrink(5.0));
-        if seg.hovered() && chosen != Some(i) {
+        // (A hairline of the dark between each two.)
+        let plate = Rect::from_min_max(segment.min + vec2(if i > 0 { 0.5 } else { 0.0 }, 0.0), segment.max - vec2(if i + 1 < segments.len() { 0.5 } else { 0.0 }, 0.0));
+        let is_chosen = chosen == Some(i);
+        let lit = eased(seg.id.with("lit"), is_chosen, 0.12);
+        let hot = eased(seg.id.with("hot"), ui.is_enabled() && seg.hovered() && !is_chosen, 0.1);
+        plate_choice(ui, plate, text, PlateLook { hot, down: seg.is_pointer_button_down_on() && !is_chosen, lit, lamps: 1, light: Lamp::Green, chosen: is_chosen });
+        focus_ring(ui, seg, plate.shrink(4.0));
+        if seg.hovered() && !is_chosen {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
     }
@@ -1522,7 +1653,7 @@ pub fn combo_width<S: Into<String>>(ui: &Ui, labels: impl IntoIterator<Item = S>
     let font = TextStyle::Button.resolve(ui.style());
     let s = ui.spacing();
     let widest = labels.into_iter().map(|l| ui.painter().layout_no_wrap(l.into(), font.clone(), TEXT).size().x).fold(0.0, f32::max);
-    (widest + s.icon_spacing + s.icon_width + 2.0 * s.button_padding.x).ceil().max(min)
+    (widest + s.icon_spacing + s.icon_width + 2.0 * list_padding(ui).x).ceil().max(min)
 }
 
 /// [`segmented`] as a drop-down list, where its segments would not fit.
@@ -1534,11 +1665,11 @@ fn segmented_list<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T
     let id = ui.id().with(("ta_ui::segmented", row.as_deref(), options.iter().map(|(_, label)| *label).collect::<Vec<_>>()));
     let mut changed = false;
     let mut response = egui::ComboBox::from_id_salt(id)
-        .selected_text(RichText::new(shown).font(strong(12.5)).extra_letter_spacing(crate::i18n::tracking(0.9)))
+        .selected_text(shown)
         .width(ui.available_width().min(240.0))
-        .show_ui(ui, |ui| {
+        .show_list(ui, |ui| {
             for (option, label) in options {
-                if ui.selectable_label(*value == *option, RichText::new(shown_label(label)).font(strong(12.5)).extra_letter_spacing(crate::i18n::tracking(0.9))).clicked() && *value != *option {
+                if ui.selectable_label(*value == *option, shown_label(label)).clicked() && *value != *option {
                     *value = *option;
                     changed = true;
                 }
@@ -1596,7 +1727,7 @@ pub fn status_mark_named(ui: &mut Ui, mark: Mark, name: Option<&str>) -> Respons
     let painter = ui.painter();
     match mark {
         Mark::Ok => {
-            painter.rect(r, CornerRadius::same(2), GREEN_DEEP, Stroke::new(1.0, GREEN.gamma_multiply(0.8)), StrokeKind::Inside);
+            painter.rect(r, CornerRadius::ZERO, GREEN_DEEP, Stroke::new(1.0, GREEN.gamma_multiply(0.8)), StrokeKind::Inside);
             paint_check(painter, r, Stroke::new(2.0, GREEN));
         }
         Mark::Absent | Mark::Error => {
@@ -1605,7 +1736,7 @@ pub fn status_mark_named(ui: &mut Ui, mark: Mark, name: Option<&str>) -> Respons
             } else {
                 (INSET, LINE_HI, STEEL_DIM)
             };
-            painter.rect(r, CornerRadius::same(2), fill, Stroke::new(1.0, border), StrokeKind::Inside);
+            painter.rect(r, CornerRadius::ZERO, fill, Stroke::new(1.0, border), StrokeKind::Inside);
             let s = r.shrink(4.2);
             let stroke = Stroke::new(1.6, color);
             painter.line_segment([s.left_top(), s.right_bottom()], stroke);
@@ -1615,38 +1746,34 @@ pub fn status_mark_named(ui: &mut Ui, mark: Mark, name: Option<&str>) -> Respons
     response
 }
 
-/// A compact status plate with a lit lamp, e.g. "● GAME DATA VERIFIED".
+/// How something stands, in words, three lamps alight before them ("GAME DATA VERIFIED").
 pub fn pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    let text = galley(ui, RichText::new(t(text)).font(strong(11.5)).color(color).extra_letter_spacing(crate::i18n::tracking(1.3)));
-    let size = vec2(text.size().x + 36.0, 26.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let text = galley(ui, RichText::new(t(text)).font(strong(12.0)).color(color));
+    let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 30.0, 26.0), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), text.text()));
     let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, 0.0, false));
-    painter.add(metal::lamp(pos2(rect.min.x + 13.0, rect.center().y), 3.5, color, 1.0));
-    painter.galley(pos2(rect.min.x + 25.0, rect.center().y - text.size().y / 2.0), text, color);
+    let mut works = Works::new(ui.ctx(), 1.0);
+    works.lamps(Rect::from_center_size(pos2(rect.min.x + 11.5, rect.center().y), vec2(19.0, 13.0)), 3, 3.0, Lamp::of(color));
+    painter.add(works.done());
+    metal::outlined(painter, pos2(rect.min.x + 29.0, rect.center().y - text.size().y / 2.0).round(), text, color);
     response
 }
 
-/// A switch plate: a lamp, lit when `on`, and its lettering, brighter then; a click asks for it
-/// to turn (the caller turns what it stands for). For a set of options any of which may be on.
+/// A switch among others: a worn plate with its lettering and a lamp, alight when `on`; a click asks for it to turn (the
+/// caller turns what it stands for). For a set of options any of which may be on.
 pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
     let enabled = ui.is_enabled();
     let label = t(text);
-    let color = if !enabled { STEEL_DIM } else if on { TEXT_BRIGHT } else { STEEL };
-    let text = galley(ui, RichText::new(label).font(strong(11.0)).color(color).extra_letter_spacing(crate::i18n::tracking(1.0)));
-    let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 32.0, 26.0), if enabled { Sense::click() } else { Sense::hover() });
+    let words = galley(ui, RichText::new(label).font(strong(12.5)));
+    let (rect, response) = ui.allocate_exact_size(vec2(words.size().x + 34.0, 26.0), if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, on, label));
     reveal_focus(ui, &response);
-    let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, 0.0, false));
-    if enabled && response.hovered() {
-        painter.rect_filled(rect.shrink(2.5), CornerRadius::same(1), Color32::from_white_alpha(10));
+    let hot = if enabled && response.hovered() { 1.0 } else { 0.0 };
+    if hot > 0.0 {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let lit = if !on { 0.0 } else if enabled { 1.0 } else { 0.5 };
-    painter.add(metal::lamp(pos2(rect.min.x + 13.0, rect.center().y), 3.5, AMBER_BRIGHT, lit));
-    painter.galley(pos2(rect.min.x + 23.0, rect.center().y - text.size().y / 2.0), text, color);
+    plate_choice(ui, rect, words, PlateLook { hot, down: response.is_pointer_button_down_on(), lit, lamps: 1, light: Lamp::Green, chosen: on });
     focus_ring(ui, &response, rect.shrink(2.0));
     if response.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Toggle);
@@ -1654,7 +1781,7 @@ pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
     response
 }
 
-/// A tiny tag such as "FOLDER" or "v1.2": a small dark slot with coloured lettering. In a row that
+/// A tiny tag such as "FOLDER" or "v1.2": coloured lettering in a hairline of its colour. In a row that
 /// wraps (`horizontal_wrapped`), one wider than the whole row wraps its words within it, taller,
 /// rather than running out of it.
 pub fn tag(ui: &mut Ui, text: &str, color: Color32) -> Response {
@@ -1670,7 +1797,7 @@ pub fn tag_words(ui: &mut Ui, words: &str, color: Color32) -> Response {
     let text = if ui.layout().main_wrap() && text.size().x + 12.0 > row && row > 24.0 { wrapped_galley(ui, words, row - 12.0) } else { text };
     let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 12.0, (text.size().y + 4.0).max(18.0)), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), text.text()));
-    ui.painter().rect(rect, CornerRadius::same(2), Color32::from_black_alpha(90), Stroke::new(1.0, color.gamma_multiply(0.4)), StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::ZERO, Color32::from_black_alpha(90), Stroke::new(1.0, color.gamma_multiply(0.4)), StrokeKind::Inside);
     ui.painter().galley(rect.center() - text.size() / 2.0, text, color);
     response
 }
@@ -1681,7 +1808,7 @@ pub fn tag_width(ui: &Ui, words: &str) -> f32 {
 }
 
 fn tag_text(words: &str, color: Color32) -> RichText {
-    RichText::new(words).font(strong(10.5)).color(color).extra_letter_spacing(crate::i18n::tracking(0.8))
+    RichText::new(words).font(strong(10.5)).color(color)
 }
 
 // ---- Navigation ----------------------------------------------------------------------------
@@ -1717,40 +1844,53 @@ pub enum NavIcon {
     Changed,
 }
 
-/// One entry of the navigation rail: an icon and the name; on the page shown a raised plate and a
-/// green lamp that lights as it is chosen (no dark lamps on the others: a column of them read as
-/// stray dots). `badge` shows a small count on the right.
-pub fn nav_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, selected: bool) -> Response {
-    nav_item_sized(ui, icon, label, badge, selected, NAV_ITEM_HEIGHT)
+/// One entry of the navigation rail: a button with the page's name; the page shown has green light behind its glass and
+/// three lamps, which come on one after the other as it is chosen (no dark lamps on the others: a column of them read as
+/// stray marks), fewer beside a long name. `badge` shows a small count on the right.
+pub fn nav_item(ui: &mut Ui, label: &str, badge: Option<(String, Color32)>, selected: bool) -> Response {
+    nav_item_sized(ui, label, badge, selected, NAV_ITEM_HEIGHT)
 }
 
-/// A [`nav_item`]'s height.
+/// A [`nav_item`]'s height: its button and the room between it and the next.
 pub const NAV_ITEM_HEIGHT: f32 = 46.0;
 
 /// A [`nav_item`] `height` tall (a rail that has to fit a short window).
-pub fn nav_item_sized(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, selected: bool, height: f32) -> Response {
-    nav_item_hinted(ui, icon, label, badge, selected, height, None)
+pub fn nav_item_sized(ui: &mut Ui, label: &str, badge: Option<(String, Color32)>, selected: bool, height: f32) -> Response {
+    nav_item_hinted(ui, label, badge, selected, height, None)
 }
 
 /// [`nav_item_sized`] with one hint beside it (`hint`: a shortcut), never under the pointer
 /// where it would cover the next item; the label in it too when the label had to be shrunk to
 /// fit, and no hint at all for a label shown whole with nothing to add.
-pub fn nav_item_hinted(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, selected: bool, height: f32, hint: Option<&str>) -> Response {
-    nav_entry(ui, icon, label, badge, None, selected, height, hint)
+pub fn nav_item_hinted(ui: &mut Ui, label: &str, badge: Option<(String, Color32)>, selected: bool, height: f32, hint: Option<&str>) -> Response {
+    nav_entry(ui, label, badge, None, selected, height, hint)
 }
 
 /// [`nav_item_sized`] with how many there are of something behind it at its right, in quiet figures
 /// without a badge's frame: as shown, and as a screen reader says it.
-pub fn nav_item_counted(ui: &mut Ui, icon: NavIcon, label: &str, count: Option<(String, String)>, selected: bool, height: f32) -> Response {
+pub fn nav_item_counted(ui: &mut Ui, label: &str, count: Option<(String, String)>, selected: bool, height: f32) -> Response {
     let (shown, spoken) = count.unzip();
-    nav_entry(ui, icon, label, shown.map(|shown| (shown, AMBER)), Some(spoken), selected, height, None)
+    nav_entry(ui, label, shown.map(|shown| (shown, STEEL)), Some(spoken), selected, height, None)
 }
 
+/// The button of a rail's entry in its row, `rect`: the rest is between it and the next.
+pub fn nav_button(rect: Rect) -> Rect { rect.shrink2(vec2(0.0, (rect.height() * 0.07).clamp(1.0, 3.5).round())) }
+
 /// An entry of the rail; `quiet`: its badge is bare figures, said so by a screen reader after its name.
-#[allow(clippy::too_many_arguments)]
-fn nav_entry(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, quiet: Option<Option<String>>, selected: bool, height: f32, hint: Option<&str>) -> Response {
-    let label = t(label);
+fn nav_entry(ui: &mut Ui, label: &str, badge: Option<(String, Color32)>, quiet: Option<Option<String>>, selected: bool, height: f32, hint: Option<&str>) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    nav_entry_at(ui, response, nav_button(rect), label, badge, quiet, selected, hint)
+}
+
+/// [`nav_item_hinted`] over the whole of `button`: in a rail that says itself where each of its entries goes.
+pub fn nav_item_in(ui: &mut Ui, button: Rect, label: &str, badge: Option<(String, Color32)>, selected: bool, hint: Option<&str>) -> Response {
+    let response = ui.interact(button, ui.id().with(("nav item", label)), Sense::click());
+    nav_entry_at(ui, response, button, label, badge, None, selected, hint)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn nav_entry_at(ui: &mut Ui, response: Response, button: Rect, label: &str, badge: Option<(String, Color32)>, quiet: Option<Option<String>>, selected: bool, hint: Option<&str>) -> Response {
+    let label = t(label);
     response.widget_info(|| {
         let says = quiet.as_ref().and_then(|count| count.as_ref()).map_or_else(|| label.to_string(), |count| format!("{label}, {count}"));
         WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, says)
@@ -1759,56 +1899,55 @@ fn nav_entry(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Col
     if response.clicked() && !selected {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Tab);
     }
-    if !ui.is_rect_visible(rect) {
+    if !ui.is_rect_visible(button) {
         return response;
     }
-    let hovered = response.hovered();
+    let reduced = crate::motion::reduced(ui.ctx());
+    let eased = |key: &str, on: bool| if reduced { if on { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_with_time(response.id.with(key), on, 0.15) };
+    let (on, hot) = (eased("on", selected), eased("hot", response.hovered() && !selected).max(press_light(ui, &response)));
     let painter = ui.painter();
-    let on = if crate::motion::reduced(ui.ctx()) { if selected { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_with_time(response.id.with("on"), selected, 0.15) };
-    if selected {
-        // A raised plate under the page shown.
-        painter.add(metal::vgrad(rect, Color32::from_rgb(50, 48, 42), Color32::from_rgb(34, 33, 28)));
-        painter.hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(22)));
-        painter.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, Color32::from_black_alpha(150)));
-    } else if hovered {
-        painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(8));
+    painter.add(metal::slab(ui.ctx(), button, if selected { Slab::Main } else { Slab::Plain }, hot, response.is_pointer_button_down_on() && !selected));
+    let color = if selected { CREAM_BRIGHT } else { Slab::Plain.text(hot) };
+    // (The name as large as there is height for, in a wide rail; no larger in a narrow one, where the longest would be set small.)
+    let size = if button.height() >= 40.0 { 16.0 + ((button.width() - 160.0) / 15.0).clamp(0.0, 3.0) } else if button.height() >= 34.0 { 16.0 } else if button.height() >= 26.0 { 14.5 } else { 13.0 };
+    let natural = galley(ui, RichText::new(label).font(strong(size))).size().x;
+    let framed = quiet.is_none();
+    let badge = badge.map(|(text, color)| {
+        let text = galley(ui, RichText::new(text).font(if framed { strong(11.0) } else { value(13.0) }).color(color));
+        let wide = text.size().x + if framed { 10.0 } else { 0.0 };
+        (text, wide, color)
+    });
+    // From its right: the lamps of the page shown, then the badge. (As many lamps as leave the name the size it has while
+    // another page is shown; one, at the cost of a little of that, where it is long.)
+    let inset = metal::slab_inset(button.size()) + 3.0;
+    let left = button.min.x + inset;
+    let mut right = button.max.x - inset;
+    let across = |lamps: usize| if lamps == 0 { 0.0 } else { 7.0 * lamps as f32 - 2.0 };
+    let whole = right - left - badge.as_ref().map_or(0.0, |(_, wide, _)| wide + 7.0);
+    let beside = |lamps: usize| whole - across(lamps) - 7.0;
+    let lamps = (1..=3).rev().find(|lamps| natural.min(whole) <= beside(*lamps)).unwrap_or(usize::from(natural * 0.74 <= beside(1)));
+    if on > 0.0 && lamps > 0 {
+        let tall = (button.height() * 0.4).clamp(9.0, 16.0).round();
+        let mut works = Works::new(ui.ctx(), 1.0);
+        works.lamps(Rect::from_min_size(pos2(right - across(lamps), button.center().y - tall / 2.0), vec2(across(lamps), tall)), lamps, lamps as f32 * on, Lamp::Green);
+        painter.add(works.done());
     }
-    let color = if selected {
-        CREAM
-    } else if hovered {
-        TEXT_BRIGHT
-    } else {
-        STEEL
-    };
-    if on > 0.0 {
-        painter.add(metal::faded_lamp(pos2(rect.min.x + 14.0, rect.center().y), 3.5, GREEN, on, on));
-    }
-    paint_nav_icon(painter, icon, Rect::from_center_size(pos2(rect.min.x + 38.0, rect.center().y), vec2(18.0, 18.0)), color);
-    let badge_text = badge.map(|(text, color)| (galley(ui, RichText::new(text).font(strong(if quiet.is_some() { 13.0 } else { 11.0 })).color(color)), color));
-    let round = if quiet.is_some() { 22.0 } else { 36.0 };
-    let room = (rect.width() - 60.0 - badge_text.as_ref().map_or(12.0, |(text, _)| round + text.size().x)).max(1.0);
-    let natural = galley(ui, RichText::new(label).font(strong(15.0)).extra_letter_spacing(crate::i18n::tracking(1.8))).size().x;
-    let shrunk = natural > room + 0.5;
-    let text = fitted_letters(ui, |size| RichText::new(label).font(strong(size)).color(color), 15.0, 1.8, room, 0.8);
-    let at = pos2(rect.min.x + 60.0, rect.center().y - text.size().y / 2.0);
-    if selected {
-        metal::embossed(painter, at, text, color);
-    } else {
-        painter.galley(at, text, color);
-    }
-    focus_ring(ui, &response, rect.shrink(7.0));
-    if quiet.is_some() {
-        if let Some((text, color)) = badge_text {
-            painter.galley(pos2(rect.max.x - 12.0 - text.size().x, rect.center().y - text.size().y / 2.0), text, color);
+    if selected && lamps > 0 { right -= across(lamps) + 7.0; }
+    if let Some((text, wide, color)) = badge {
+        let r = Rect::from_center_size(pos2(right - wide / 2.0, button.center().y), vec2(wide, 18.0));
+        if framed {
+            painter.rect(r, CornerRadius::ZERO, color.gamma_multiply(0.12), Stroke::new(1.0, color.gamma_multiply(0.5)), StrokeKind::Inside);
         }
-    } else if let Some((text, badge_color)) = badge_text {
-        let r = Rect::from_center_size(
-            pos2(rect.max.x - 22.0 - text.size().x / 2.0, rect.center().y),
-            vec2(text.size().x + 12.0, 18.0),
-        );
-        painter.rect(r, CornerRadius::same(2), badge_color.gamma_multiply(0.12), Stroke::new(1.0, badge_color.gamma_multiply(0.5)), StrokeKind::Inside);
-        painter.galley(r.center() - text.size() / 2.0, text, badge_color);
+        painter.galley(r.center() - text.size() / 2.0, text, color);
+        right -= wide + 7.0;
     }
+    // The name in the button's middle, or, where that runs into what is at its right, in the middle of what is left.
+    let room = (right - left).max(1.0);
+    let shrunk = natural > room + 0.5;
+    let text = fitted_galley(ui, |size| RichText::new(label).font(strong(size)), size, room, 0.72);
+    let x = button.center().x.min(right - text.size().x / 2.0).max(left + text.size().x / 2.0);
+    metal::slab_text(painter, pos2(x, button.center().y), text, color, response.is_pointer_button_down_on() && !selected);
+    focus_ring(ui, &response, button);
     let tip = match (shrunk, hint) {
         (true, Some(hint)) => Some(format!("{label} · {hint}")),
         (true, None) => Some(label.to_string()),
@@ -1823,8 +1962,8 @@ fn nav_entry(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Col
 }
 
 /// A [`nav_item`] of a narrow rail: the icon alone (the name and `hint` in its tooltip), `badge`
-/// over its corner; `size` tall. The page shown has the raised plate and the brass marker (no
-/// lamp: there is no room for one beside the icon).
+/// over its corner; `size` tall. The page shown has green light behind its glass, and its lamps under its icon where
+/// there is room for them.
 pub fn nav_icon_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(String, Color32)>, selected: bool, size: f32, hint: Option<&str>) -> Response {
     let label = t(label);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::click());
@@ -1834,24 +1973,25 @@ pub fn nav_icon_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(Str
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Tab);
     }
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
+        let hot = if response.hovered() && !selected { 1.0 } else { 0.0f32 }.max(press_light(ui, &response));
+        let button = nav_button(rect);
+        let down = response.is_pointer_button_down_on() && !selected;
         let painter = ui.painter();
-        if selected {
-            painter.add(metal::vgrad(rect, Color32::from_rgb(50, 48, 42), Color32::from_rgb(34, 33, 28)));
-            painter.hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(22)));
-            painter.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, Color32::from_black_alpha(150)));
-        } else if hovered {
-            painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(8));
-        }
-        let color = if selected { CREAM } else if hovered { TEXT_BRIGHT } else { STEEL };
-        // (Centred in what the marker at the left edge leaves.)
-        let icon_at = pos2(rect.center().x + 3.0, rect.center().y);
+        painter.add(metal::slab_slim(ui.ctx(), button, if selected { Slab::Main } else { Slab::Plain }, hot, down));
+        let color = if down { ON_LIVE } else if selected { CREAM_BRIGHT } else { Slab::Plain.text(hot) };
+        let lamps = selected && button.height() >= 38.0;
+        let icon_at = button.center() - vec2(0.0, if lamps { 4.0 } else { 0.0 });
         paint_nav_icon(painter, icon, Rect::from_center_size(icon_at, vec2(20.0, 20.0)), color);
-        focus_ring(ui, &response, rect.shrink(5.0));
+        if lamps {
+            let mut works = Works::new(ui.ctx(), 1.0);
+            works.lamps(Rect::from_center_size(pos2(icon_at.x, button.max.y - 9.0), vec2(25.0, 4.0)), 3, 3.0, Lamp::Green);
+            painter.add(works.done());
+        }
+        focus_ring(ui, &response, button);
         if let Some((text, badge_color)) = badge {
             let text = galley(ui, RichText::new(text).font(strong(10.0)).color(badge_color));
-            let r = Rect::from_center_size(icon_at + vec2(12.0, -11.0), vec2((text.size().x + 7.0).max(15.0), 15.0));
-            painter.rect(r, CornerRadius::same(2), Color32::from_rgb(24, 23, 20), Stroke::new(1.0, badge_color.gamma_multiply(0.7)), StrokeKind::Inside);
+            let r = Rect::from_center_size(icon_at + vec2(12.0, -10.0), vec2((text.size().x + 7.0).max(15.0), 15.0));
+            painter.rect(r, CornerRadius::ZERO, BG_DEEP, Stroke::new(1.0, badge_color.gamma_multiply(0.7)), StrokeKind::Inside);
             painter.galley(r.center() - text.size() / 2.0, text, badge_color);
         }
     }
@@ -1860,24 +2000,6 @@ pub fn nav_icon_item(ui: &mut Ui, icon: NavIcon, label: &str, badge: Option<(Str
         None => label.to_string(),
     };
     response.side_tip(tip).on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// The brass marker beside the [`nav_item`] chosen (`at`, its rect), gliding to the next one
-/// chosen; `id` names the rail, whose `ui` this is, its items laid out. It glides between pages
-/// only: a rail that moves on the screen takes it along, and one laid out anew, its rows closer
-/// together in a new scale or a smaller window, has it beside its page at once.
-pub fn nav_marker(ui: &Ui, id: &str, at: Rect) {
-    let id = ui.id().with(("ta_ui::nav_marker", id));
-    let (rail, down) = (ui.min_rect(), at.center().y - ui.min_rect().min.y);
-    let rows = vec2(rail.height(), at.height());
-    if ui.data(|d| d.get_temp::<egui::Vec2>(id)).is_none_or(|known| (known - rows).abs().max_elem() > 0.25) {
-        ui.data_mut(|d| d.insert_temp(id, rows));
-        crate::motion::glide_at(ui.ctx(), id, down);
-    }
-    let y = rail.min.y + crate::motion::glide(ui.ctx(), id, down, crate::motion::Pace::FULL.glide);
-    let marker = Rect::from_center_size(pos2(at.min.x + 2.0, y), vec2(4.0, at.height() - 12.0));
-    ui.painter().rect_filled(marker.expand(1.0), CornerRadius::same(1), Color32::from_black_alpha(160));
-    ui.painter().add(metal::vgrad(marker, AMBER_BRIGHT, AMBER_DIM));
 }
 
 /// The rail's `icon` in the middle of `r` (16 points across), in `color`: for what leads to its
@@ -1939,7 +2061,7 @@ pub fn paint_nav_icon(painter: &Painter, icon: NavIcon, r: Rect, color: Color32)
         }
         NavIcon::Interface => {
             let frame = Rect::from_center_size(c, vec2(17.0, 13.0));
-            painter.rect_stroke(frame, CornerRadius::same(1), stroke, StrokeKind::Middle);
+            painter.rect_stroke(frame, CornerRadius::ZERO, stroke, StrokeKind::Middle);
             painter.rect_filled(Rect::from_min_max(frame.min, pos2(frame.min.x + 5.0, frame.max.y)), CornerRadius::ZERO, color);
             painter.hline((frame.min.x + 7.5)..=(frame.max.x - 2.0), frame.min.y + 4.0, stroke);
         }
@@ -2019,17 +2141,19 @@ pub fn paint_emblem(painter: &Painter, rect: Rect) {
 mod tests {
     use super::*;
 
-    /// The rail's items light a lamp on the page shown only: the others carry none (a column of
-    /// dark lamps read as stray dots); the narrow rail's, with no room for one, none at all.
-    #[test]
-    fn only_the_page_shown_has_a_lamp() {
-        fn circles(shape: &Shape) -> usize {
-            match shape {
-                Shape::Vec(shapes) => shapes.iter().map(circles).sum(),
-                Shape::Circle(_) => 1,
-                _ => 0,
-            }
+    /// How many vertices of `shape` are at the top of a lamp alight.
+    fn alight(shape: &Shape) -> usize {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().map(alight).sum(),
+            Shape::Mesh(mesh) => mesh.vertices.iter().filter(|v| v.color == LIVE_BRIGHT).count(),
+            _ => 0,
         }
+    }
+
+    /// The rail's items light their lamps on the page shown only: the others carry none (a column of dark ones read as
+    /// stray marks).
+    #[test]
+    fn only_the_page_shown_has_its_lamps() {
         for narrow in [false, true] {
             for selected in [false, true] {
                 let ctx = egui::Context::default();
@@ -2037,14 +2161,14 @@ mod tests {
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), ..Default::default() }, |ui| {
                     ui.set_width(200.0);
                     if narrow {
-                        nav_icon_item(ui, NavIcon::Play, "PLAY", None, selected, 44.0, None);
+                        nav_icon_item(ui, NavIcon::Play, "PLAY", None, selected, 46.0, None);
                     } else {
-                        nav_item(ui, NavIcon::Play, "PLAY", None, selected);
+                        nav_item(ui, "PLAY", None, selected);
                     }
                 });
                 out.textures_delta.clear();
-                let lamps: usize = out.shapes.iter().map(|c| circles(&c.shape)).sum();
-                assert_eq!(lamps > 0, selected && !narrow, "narrow {narrow}, selected {selected}: {lamps} circles");
+                let lamps: usize = out.shapes.iter().map(|c| alight(&c.shape)).sum();
+                assert_eq!(lamps > 0, selected, "narrow {narrow}, selected {selected}: {lamps}");
             }
         }
     }
@@ -2145,102 +2269,77 @@ mod tests {
         assert_eq!(no_widow("毎秒60フレーム"), "毎秒60フレーム");
     }
 
-    /// A row of choices that moves on the screen (a panel sliding in, or laid out in the screen's
-    /// corner for its first frame) takes its chip along at once: the chip glides along its row
-    /// only.
+    /// In a row of choices the lamp of the one chosen is alight and no other; a new choice's comes on as the old one's goes
+    /// out, at once with reduced motion.
     #[test]
-    fn the_chosen_chip_stays_in_a_row_that_moves() {
+    fn the_chosen_ones_lamp_is_alight() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let options = [(0, "ONE"), (1, "TWO"), (2, "THREE")];
-        // The chip's left edge and the row's, the row `indent` points in from the left.
-        let chip = |time: f64, indent: f32, fill: bool| {
-            let mut value = 1;
-            let mut row = 0.0;
-            let mut out = ctx.run_ui(egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 200.0))), ..Default::default() }, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    let r = if fill { segmented_fill(ui, &mut value, &options) } else { segmented(ui, &mut value, &options) };
-                    row = r.rect.min.x;
-                });
-            });
-            out.textures_delta.clear();
-            let chip = out.shapes.iter().filter_map(|c| match &c.shape { Shape::Vec(v) if !v.is_empty() => Some(c.shape.visual_bounding_rect()), _ => None }).nth(1).map(|r| r.min.x);
-            (chip.unwrap(), row)
-        };
-        for fill in [false, true] {
-            let (at, row) = chip(0.0, 0.0, fill);
-            let within = at - row;
-            assert!(within > 20.0, "the second of three: {within}");
-            // The next frame the row stands 900 points to the right (and, filling its room, is
-            // narrower): the chip is on its second choice there, not on its way from the left.
-            let (at, row) = chip(1.0 / 60.0, 900.0, fill);
-            if fill {
-                assert!(at > row + 20.0 && at < row + 400.0, "on the second choice of the narrower row: {at} {row}");
-            } else {
-                assert!((at - row - within).abs() < 0.5, "in its place along the row: {at} {row} {within}");
-            }
-            let (later, _) = chip(1.0, 900.0, fill);
-            assert!((later - at).abs() < 0.5, "and it was not gliding: {at} {later}");
-        }
-    }
-
-    /// The mark beside a rail's chosen page goes with its rail as that moves on the screen or has its
-    /// rows closer together (a page in a new scale, a window resized): it glides between pages only.
-    #[test]
-    fn a_rails_mark_stays_beside_its_page_as_the_rail_moves() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        // How far the mark is below its page, the rail `down` points down the screen, its rows `row` high.
-        let mark = |time: f64, down: f32, row: f32, chosen: usize| {
-            let mut page = 0.0;
-            let mut out = ctx.run_ui(egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 900.0))), ..Default::default() }, |ui| {
-                ui.add_space(down);
-                ui.vertical(|ui| {
-                    let items: Vec<Rect> = (0..5).map(|_| ui.allocate_space(vec2(180.0, row)).1).collect();
-                    page = items[chosen].center().y;
-                    nav_marker(ui, "test", items[chosen]);
-                });
-            });
-            out.textures_delta.clear();
-            out.shapes.iter().rev().find(|c| matches!(c.shape, Shape::Mesh(_))).expect("the mark").shape.visual_bounding_rect().center().y - page
-        };
-        assert!(mark(0.0, 20.0, 40.0, 1).abs() < 0.5, "beside it at once");
-        assert!(mark(1.0 / 60.0, 420.0, 40.0, 1).abs() < 0.5, "and still, with the rail elsewhere");
-        let gliding = mark(2.0 / 60.0, 420.0, 40.0, 3);
-        assert!(gliding < -20.0, "on its way to another page: {gliding}");
-        assert!(mark(1.0, 420.0, 40.0, 3).abs() < 0.5, "there");
-        assert!(mark(1.0 + 1.0 / 60.0, 420.0, 30.0, 3).abs() < 0.5, "and still, with the rows closer together");
-        assert!(mark(1.0 + 2.0 / 60.0, 420.0, 30.0, 1) > 20.0, "it glides on between those");
-    }
-
-    /// A row of choices' chosen chip glides to a new choice, and is there at once with reduced
-    /// motion.
-    #[test]
-    fn the_chosen_chip_glides_to_a_new_choice() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let options = [(0, "ONE"), (1, "TWO"), (2, "THREE")];
-        // The chip's left edge at `time`, the choice being `value`.
-        let chip = |time: f64, value: i32| {
-            let mut value = value;
+        // Which of the plates (by the middle of what is alight) have their lamp alight at `time`, the choice being `value`.
+        let lit = |time: f64, value: i32| {
+            let (mut value, mut row) = (value, Rect::NOTHING);
             let mut out = ctx.run_ui(egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 200.0))), ..Default::default() }, |ui| {
-                segmented(ui, &mut value, &options);
+                row = segmented(ui, &mut value, &options).rect;
             });
             out.textures_delta.clear();
-            // (The chip: the second slab, a pressed gunmetal one, after the slot.)
-            out.shapes.iter().filter_map(|c| match &c.shape { Shape::Vec(v) if !v.is_empty() => Some(c.shape.visual_bounding_rect()), _ => None }).nth(1).map(|r| r.min.x)
+            let mut found = Vec::new();
+            for clipped in &out.shapes {
+                if let Shape::Mesh(mesh) = &clipped.shape {
+                    let places: Vec<f32> = mesh.vertices.iter().filter(|v| v.color == LIVE_BRIGHT).map(|v| v.pos.x).collect();
+                    if !places.is_empty() {
+                        let middle = places.iter().sum::<f32>() / places.len() as f32;
+                        found.push(((middle - row.min.x) / row.width() * 3.0) as i32);
+                    }
+                }
+            }
+            found
         };
-        let start = chip(0.0, 0).unwrap();
-        chip(0.05, 0);
-        let end = chip(1.0, 2).unwrap();
-        assert!((end - start).abs() < 1.0, "the moment it is chosen, still where it was: {start} {end}");
-        let mid = chip(1.09, 2).unwrap();
-        let arrived = chip(1.5, 2).unwrap();
-        assert!(mid > start + 1.0 && mid < arrived - 1.0, "on its way: {start} {mid} {arrived}");
+        assert_eq!(lit(0.0, 1), [1]);
+        assert_eq!(lit(1.0, 1), [1]);
+        assert!(lit(1.01, 2).is_empty(), "one going out, the other coming on");
+        assert_eq!(lit(2.0, 2), [2]);
         crate::motion::set_reduced(&ctx, true);
-        let back = chip(2.0, 0).unwrap();
-        assert!((back - start).abs() < 1.0, "reduced motion: there at once ({back})");
+        assert_eq!(lit(2.01, 0), [0], "reduced motion: at once");
+    }
+
+    /// A slider is alight as far as its value is along its range, from one end to the other, and the pointer sets it to
+    /// where it is pressed.
+    #[test]
+    fn a_slider_is_alight_as_far_as_its_value() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 100.0));
+        let mut value = 0.0f64;
+        let show = |value: &mut f64, events: Vec<egui::Event>| {
+            let mut rect = Rect::NOTHING;
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                ui.set_width(300.0);
+                rect = value_slider(ui, egui::Slider::new(value, 0.0..=10.0), 50.0).rect;
+            });
+            out.textures_delta.clear();
+            let ends: Vec<f32> = out.shapes.iter().flat_map(|clipped| match &clipped.shape {
+                Shape::Mesh(mesh) => mesh.vertices.iter().filter(|v| v.color.g() > 200 && v.color.r() < 240).map(|v| v.pos.x).collect(),
+                _ => Vec::new(),
+            }).collect();
+            (rect, ends.iter().copied().fold(f32::NAN, f32::max))
+        };
+        show(&mut value, vec![]);
+        let rail = 300.0 - 50.0 - space::M;
+        for (set, share) in [(2.5, 0.25), (5.0, 0.5), (10.0, 1.0)] {
+            value = set;
+            let (rect, end) = show(&mut value, vec![]);
+            let wanted = rect.min.x + RAIL_INSET + (rail - 2.0 * RAIL_INSET) * share;
+            assert!((end - wanted).abs() <= 8.0, "{set}: alight to {end}, not {wanted}");
+        }
+        let (rect, _) = show(&mut value, vec![]);
+        let at = pos2(rect.min.x + rail * 0.3, rect.center().y);
+        let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        show(&mut value, vec![egui::Event::PointerMoved(at)]);
+        show(&mut value, vec![press(true)]);
+        let (_, end) = show(&mut value, vec![press(false)]);
+        assert!((value - 3.0).abs() < 0.2, "{value}");
+        assert!((end - at.x).abs() <= 8.0, "alight to {end}, pressed at {}", at.x);
     }
 
     #[test]
@@ -2501,7 +2600,7 @@ mod tests {
         let mut output = ctx.run_ui(input(None), |ui| {
             ui.set_max_width(160.0);
             pill(ui, "ORIGINAL GAME NOT FOUND", RED);
-            tag(ui, "EARLIER VERSION", AMBER);
+            tag(ui, "EARLIER VERSION", WARN);
             fitted_title(ui, "TOTAL ANNIHILATION REQUIRED", 38.0, TEXT_BRIGHT);
             card_title(ui, "DETECTED CONTENT");
             status_mark(ui, Mark::Error);

@@ -208,8 +208,9 @@ fn ask(ctx: &egui::Context, address: SocketAddr) -> Option<Receiver<Option<u16>>
     Some(coming)
 }
 
-/// A text field as tall as the page's other controls, its text in the middle.
-fn field(text: &mut String, width: f32) -> egui::TextEdit<'_> {
+/// What is typed in one of the page's fields ([`w::field`] frames it), as tall as its other controls, the
+/// text in the middle.
+fn typed(text: &mut String, width: f32) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).desired_width(width).margin(Margin::symmetric(10, 6)).min_size(vec2(0.0, w::CONTROL_HEIGHT)).vertical_align(egui::Align::Center)
 }
 
@@ -220,8 +221,8 @@ fn hinted(ui: &mut Ui, edit: egui::TextEdit<'_>, width: f32, hint: &str) -> egui
     let full = egui::TextStyle::Body.resolve(ui.style()).size;
     let fits = [full, full - 1.0, full - 2.0].into_iter().find(|&size| w::galley(ui, RichText::new(hint).size(size)).size().x <= width - 24.0);
     match fits {
-        Some(size) => ui.add(edit.hint_text(RichText::new(hint).size(size).color(STEEL_DIM))),
-        None => ui.add(edit).on_hover_text(hint),
+        Some(size) => w::field(ui, edit.hint_text(RichText::new(hint).size(size).color(STEEL_DIM))),
+        None => w::field(ui, edit).on_hover_text(hint),
     }
 }
 
@@ -248,13 +249,16 @@ fn entered(ui: &egui::Ui, response: &egui::Response) -> bool {
 fn card_heading(ui: &mut Ui, mark: Mark, title: &str, line: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
     let side = Rect::from_min_size(rect.min, vec2(40.0, 40.0));
-    ui.painter().add(metal::slab(ui.ctx(), side.shrink(1.0), metal::Slab::Slot, 0.0, false));
-    radar::mark(ui.painter(), mark, side.center() + vec2(0.0, if mark == Mark::Mast { -0.5 } else { 0.0 }), 1.05, AMBER);
+    ui.painter().add(metal::slab(ui.ctx(), side.shrink(1.0), metal::Slab::Field, 0.0, false));
+    radar::mark(ui.painter(), mark, side.center() + vec2(0.0, if mark == Mark::Mast { -0.5 } else { 0.0 }), 1.05, CREAM);
     let left = side.max.x + 12.0;
-    let title = w::fitted_galley(ui, |size| RichText::new(t(title)).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)), 21.0, rect.max.x - left, 0.7);
+    let title = w::fitted_galley(ui, |size| RichText::new(t(title)).font(display(size)), 21.0, rect.max.x - left, 0.7);
     let line = w::fitted_galley(ui, |size| RichText::new(t(line)).font(body(size)).color(STEEL), 12.5, rect.max.x - left, 0.85);
-    let top = rect.center().y - (title.size().y + line.size().y - 2.0) / 2.0;
-    ui.painter().galley(pos2(left, top + title.size().y - 2.0), line, STEEL);
+    // (Two points closer than their rows, where the letters leave that room: Chinese ones stand as high as their row.)
+    let free = title.size().y - title.mesh_bounds.max.y + line.mesh_bounds.min.y;
+    let closer = (free - 2.0).min(2.0);
+    let top = rect.center().y - (title.size().y + line.size().y - closer) / 2.0;
+    ui.painter().galley(pos2(left, top + title.size().y - closer), line, STEEL);
     metal::embossed(ui.painter(), pos2(left, top), title, CREAM);
     ui.add_space(space::S);
 }
@@ -385,7 +389,10 @@ impl ConnectForm {
         let mut host = false;
         // As tall as the screen leaves it: the radar and its games take what is left over the rest.
         let fit = PageFit::new(&ctx, "multiplayer", BODY);
-        let page = Panel::new("MULTIPLAYER").subtitle("PLAY ON YOUR NETWORK OR OVER THE INTERNET").width(fit.width).exit(Exit::Back);
+        // (What is being tried, or went wrong, takes a line or two more: from the header, sooner than
+        // all of the page shown smaller.)
+        let low = crate::page_fit::low(&ctx) || (crate::page_fit::short(&ctx) && (busy || self.error.is_some()));
+        let page = Panel::new("MULTIPLAYER").subtitle("PLAY ON YOUR NETWORK OR OVER THE INTERNET").width(fit.width).exit(Exit::Back).low(low);
         let response = panel::page(&ctx, "mp_connect", page, |ui| {
             let from = ui.cursor().top();
             self.status(ui, Place::Top);
@@ -408,6 +415,10 @@ impl ConnectForm {
                 ui.vertical(|ui| {
                     ui.set_width(SIDE);
                     ui.spacing_mut().item_spacing.x = spacing;
+                    // (On a low screen its rows stand closer: the page fits it as it is, not shown smaller.)
+                    if ctx.content_rect().height() < 760.0 {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                    }
                     let top = ui.cursor().top();
                     ui.add_enabled_ui(!busy, |ui| self.who(ui));
                     ui.add_space(space::M);
@@ -492,9 +503,9 @@ impl ConnectForm {
             ui.horizontal(|ui| {
                 let time = ui.input(|i| i.time) as f32;
                 let (lamp, _) = ui.allocate_exact_size(vec2(16.0, 24.0), egui::Sense::hover());
-                ui.painter().add(ta_ui::metal::lamp(lamp.center(), 4.0, AMBER, 0.4 + 0.6 * (0.5 + 0.5 * (time * 5.0).sin())));
+                ui.painter().add(ta_ui::metal::lamp(lamp.center(), 4.0, LIVE, 0.4 + 0.6 * (0.5 + 0.5 * (time * 5.0).sin())));
                 let room = (ui.available_width() - 130.0).max(80.0);
-                let text = RichText::new(tf("CONNECTING TO {address}…", &[("address", &c.address)])).font(strong(13.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.2));
+                let text = RichText::new(tf("CONNECTING TO {address}…", &[("address", &c.address)])).font(strong(13.0)).color(CREAM);
                 ui.allocate_ui(vec2(room, 24.0), |ui| ui.add(egui::Label::new(text).truncate()));
                 cancel = ui.add(ActionButton::secondary("CANCEL")).clicked();
             });
@@ -585,7 +596,7 @@ impl ConnectForm {
             (true, 1) => (t("1 GAME FOUND").to_string(), t("Still listening: another shows up as it is hosted.")),
             (true, n) => (tf("{n} GAMES FOUND", &[("n", &n)]), t("Still listening: another shows up as it is hosted.")),
         };
-        let title = w::galley(ui, RichText::new(title).font(strong(14.0)).color(if games.is_some() { TEXT_BRIGHT } else { STEEL }).extra_letter_spacing(ta_ui::i18n::tracking(1.6)));
+        let title = w::galley(ui, RichText::new(title).font(strong(14.0)).color(if games.is_some() { TEXT_BRIGHT } else { STEEL }));
         let line = w::galley(ui, RichText::new(line).font(body(13.0)).color(STEEL));
         let words = title.size().y + line.size().y;
         // The scope and its words in the middle of the well; or in the strip at its top.
@@ -623,7 +634,7 @@ impl ConnectForm {
         let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), GAME_ROW), Sense::hover());
         let hot = ui.ctx().animate_bool_with_time(row.id.with("hot"), ui.rect_contains_pointer(rect), 0.15);
         ui.painter().add(metal::plate(ui.ctx(), rect, PANEL_HI.lerp_to_gamma(LINE, 0.45 * hot)));
-        ui.painter().rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, LINE.lerp_to_gamma(AMBER_DIM, hot)), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, LINE.lerp_to_gamma(LIVE_DIM, hot)), StrokeKind::Inside);
         row.on_hover_text(tf("At {address}", &[("address", &address)]));
 
         // The ground it is fought on (as much of the map's picture as fills its frame), or that we
@@ -648,8 +659,8 @@ impl ConnectForm {
         let unlocking = self.unlocking.as_deref() == Some(address.as_str());
         if unlocking {
             // Its password, then in.
-            let clicked = right.add(ActionButton::primary("JOIN").size(96.0, 34.0)).clicked();
-            let edit = right.add(field(&mut self.password, 130.0).char_limit(64).password(true).hint_text(RichText::new(t("Password")).color(STEEL_DIM)));
+            let clicked = right.add(ActionButton::primary("JOIN").min_width(96.0).height(34.0)).clicked();
+            let edit = w::field(&mut right, typed(&mut self.password, 130.0).char_limit(64).password(true).hint_text(RichText::new(t("Password")).color(STEEL_DIM)));
             w::name_field(&edit, "Password");
             if std::mem::take(&mut self.ask_password) {
                 edit.request_focus();
@@ -657,7 +668,7 @@ impl ConnectForm {
             if clicked || entered(&right, &edit) {
                 *join = Some((address.clone(), self.password.clone(), Place::Network));
             }
-        } else if right.add_enabled(same_version, ActionButton::primary("JOIN").size(96.0, 34.0)).clicked() {
+        } else if right.add_enabled(same_version, ActionButton::primary("JOIN").min_width(96.0).height(34.0)).clicked() {
             if i.locked {
                 self.unlocking = Some(address.clone());
                 self.ask_password = true;
@@ -674,7 +685,7 @@ impl ConnectForm {
         }
         // (Asked for, the password needs no tag.)
         if i.locked && !unlocking {
-            w::tag(&mut right, "PASSWORD", AMBER);
+            w::tag(&mut right, "PASSWORD", CREAM);
         }
 
         let room = right.min_rect().left() - 12.0 - left;
@@ -723,7 +734,7 @@ impl ConnectForm {
                 for (address, title) in pair {
                     let (rect, _) = ui.allocate_exact_size(vec2(wide, RECENT_ROW), Sense::hover());
                     ui.painter().add(metal::plate(ui.ctx(), rect, PANEL_HI));
-                    ui.painter().rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, LINE), StrokeKind::Inside);
+                    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, LINE), StrokeKind::Inside);
                     let mut right = ui.new_child(UiBuilder::new().id_salt(address).max_rect(Rect::from_min_max(rect.min, rect.max - vec2(8.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
                     right.spacing_mut().item_spacing.x = 6.0;
                     if w::icon_button(&mut right, w::Glyph::Close, true).on_hover_text(t("Forget this game")).clicked() {
@@ -766,7 +777,7 @@ impl ConnectForm {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 ui.label(w::caption("YOUR NAME"));
                 let width = ui.available_width();
-                let name = ui.add(field(&mut self.name, width).char_limit(24)).on_hover_text(t("Your name in the lobby and the battle"));
+                let name = w::field(ui, typed(&mut self.name, width).char_limit(24)).on_hover_text(t("Your name in the lobby and the battle"));
                 w::name_field(&name, "Your name in the lobby and the battle");
             });
         });
@@ -782,14 +793,14 @@ impl ConnectForm {
         ui.horizontal(|ui| {
             captioned(ui, caption, ta_ui::i18n::n("BATTLE NAME"));
             let hint = tf("{name}'s battle", &[("name", &self.name)]);
-            let edit = ui.add(field(&mut self.host_title, rest).char_limit(48).hint_text(RichText::new(hint).color(STEEL_DIM)));
+            let edit = w::field(ui, typed(&mut self.host_title, rest).char_limit(48).hint_text(RichText::new(hint).color(STEEL_DIM)));
             w::name_field(&edit, "BATTLE NAME");
             enter |= entered(ui, &edit);
         });
         ui.add_space(space::XS);
         ui.horizontal(|ui| {
             captioned(ui, caption, ta_ui::i18n::n("PASSWORD"));
-            let edit = hinted(ui, field(&mut self.host_password, rest).char_limit(64).password(true), rest, t("None: anybody may join"));
+            let edit = hinted(ui, typed(&mut self.host_password, rest).char_limit(64).password(true), rest, t("None: anybody may join"));
             w::name_field(&edit, "PASSWORD");
             enter |= entered(ui, &edit);
         });
@@ -805,7 +816,7 @@ impl ConnectForm {
             let (text, colour) = ip.map_or_else(|| (t("No network").to_string(), STEEL_DIM), |ip| (format!("{ip}:"), TEXT_BRIGHT));
             ui.label(RichText::new(text).font(strong(15.0)).color(colour)).on_hover_text(t("This computer's address on your network: the one to give to friends there"));
             ui.add_space(if ip.is_some() { 4.0 } else { 10.0 });
-            let edit = ui.add(field(&mut self.port, 58.0).char_limit(5)).on_hover_text(tf("The port the battle is hosted on ({port} is the game's own)", &[("port", &ta_net::DEFAULT_PORT)]));
+            let edit = w::field(ui, typed(&mut self.port, 62.0).char_limit(5)).on_hover_text(tf("The port the battle is hosted on ({port} is the game's own)", &[("port", &ta_net::DEFAULT_PORT)]));
             w::name_field(&edit, &tf("The port the battle is hosted on ({port} is the game's own)", &[("port", &ta_net::DEFAULT_PORT)]));
             enter |= entered(ui, &edit);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -829,7 +840,7 @@ impl ConnectForm {
         let mut enter = false;
         ui.horizontal(|ui| {
             captioned(ui, caption, ta_ui::i18n::n("ADDRESS"));
-            let edit = hinted(ui, field(&mut self.address, rest), rest, t("host or host:port"));
+            let edit = hinted(ui, typed(&mut self.address, rest), rest, t("host or host:port"));
             w::name_field(&edit, "ADDRESS");
             enter |= entered(ui, &edit);
         });
@@ -840,7 +851,7 @@ impl ConnectForm {
             let button = ActionButton::primary("JOIN").height(w::CONTROL_HEIGHT).min_width(96.0);
             let wide = ActionButton::primary("JOIN").width_in(ui).max(96.0);
             let room = rest - wide - ui.spacing().item_spacing.x;
-            let edit = hinted(ui, field(&mut self.password, room).char_limit(64).password(true), room, t("If the host set one"));
+            let edit = hinted(ui, typed(&mut self.password, room).char_limit(64).password(true), room, t("If the host set one"));
             w::name_field(&edit, "PASSWORD");
             if self.unlocking.is_none() && std::mem::take(&mut self.ask_password) {
                 edit.request_focus();

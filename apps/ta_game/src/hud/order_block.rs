@@ -739,10 +739,10 @@ fn say(ctx: &egui::Context, at: Rect, words: &str, age: f32) {
     // (It comes up into place in a tenth of a second; at once with reduced motion.)
     let rise = if motion::reduced(ctx) { 0.0 } else { 4.0 * (1.0 - motion::out_cubic(motion::clamp01(age / 0.12))) };
     let tag = Align2::CENTER_BOTTOM.anchor_size(Pos2::new(x, at.top() - 4.0 + rise), size);
-    painter.add(egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha((150.0 * opacity) as u8) }.as_shape(tag, 2.0));
-    painter.rect_filled(tag.expand(1.0), 3.0, metal::STEEL_EDGE.gamma_multiply(opacity));
-    painter.rect_filled(tag, 2.0, Color32::from_rgb(30, 29, 24).gamma_multiply(opacity));
-    painter.rect_stroke(tag, 2.0, egui::Stroke::new(1.0, pal().accent_dim.gamma_multiply(opacity)), egui::StrokeKind::Inside);
+    painter.add(egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha((150.0 * opacity) as u8) }.as_shape(tag, 0.0));
+    painter.rect_filled(tag.expand(1.0), 0.0, metal::STEEL_EDGE.gamma_multiply(opacity));
+    painter.rect_filled(tag, 0.0, pal().panel_hi.gamma_multiply(opacity));
+    painter.rect_stroke(tag, 0.0, egui::Stroke::new(1.0, pal().live_dim.gamma_multiply(opacity)), egui::StrokeKind::Inside);
     let color = pal().accent_bright.gamma_multiply(opacity);
     painter.galley_with_override_text_color((tag.center() - galley.size() / 2.0).round(), galley, color);
 }

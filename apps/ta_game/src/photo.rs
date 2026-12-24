@@ -601,7 +601,7 @@ impl PhotoMode {
             if shown > 0.0 {
                 panel::strip_shown(ctx, "photo_hint", Align2::CENTER_BOTTOM, vec2(0.0, -18.0), shown, |ui| {
                     let words = crate::keys::parts(n("PHOTO MODE · {photo_hide} shows the panel · {screenshot} takes a photo · Esc returns"), keys).join(" · ");
-                    ui.label(RichText::new(words).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
+                    ui.label(RichText::new(words).font(strong(12.5)).color(STEEL));
                 });
                 ctx.request_repaint();
             }
@@ -651,7 +651,6 @@ impl PhotoMode {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, camera: &Camera, window: (u32, u32), battle_hours: Option<f32>, multiplayer: bool, now: f64) {
-        ui.spacing_mut().slider_width = WIDTH - 104.0;
         w::segmented_fill(ui, &mut self.tab, &[(Tab::Camera, "CAMERA"), (Tab::Look, "STYLE"), (Tab::Frame, "FRAMING")]);
         ui.add_space(space::M);
         match self.tab {
@@ -672,11 +671,11 @@ impl PhotoMode {
         }
         panel::setting(ui, "TIME OF DAY", None, |ui| {
             let mut hours = self.hours.or(battle_hours).unwrap_or(12.0);
-            if ui.add(Slider::new(&mut hours, 0.0..=24.0).step_by(0.25).custom_formatter(|v, _| clock(v as f32))).changed() {
+            if slider(ui, Slider::new(&mut hours, 0.0..=24.0).step_by(0.25).custom_formatter(|v, _| clock(v as f32))).changed() {
                 self.hours = Some(hours % 24.0);
             }
             ui.add_enabled_ui(self.hours.is_some(), |ui| {
-                if ui.add(ActionButton::secondary("THE BATTLE'S OWN").size(150.0, 26.0)).clicked() {
+                if ui.add(ActionButton::secondary("THE BATTLE'S OWN").height(26.0).min_width(150.0).within(ui.available_width())).clicked() {
                     self.hours = None;
                 }
             });
@@ -691,12 +690,12 @@ impl PhotoMode {
             panel::rule(ui);
             ui.add_space(space::S);
             panel::setting(ui, "FOCAL LENGTH", Some("Long lenses close in; wide ones take in more."), |ui| {
-                ui.add(Slider::new(&mut self.fov, FOV_RANGE).logarithmic(true).custom_formatter(|v, _| format!("{:.0} mm", lens_mm(v as f32))));
+                slider(ui, Slider::new(&mut self.fov, FOV_RANGE).logarithmic(true).custom_formatter(|v, _| format!("{:.0} mm", lens_mm(v as f32))));
             });
             panel::setting(ui, "TILT", None, |ui| {
-                ui.add(Slider::new(&mut self.roll, -35.0..=35.0).step_by(0.5).custom_formatter(|v, _| format!("{v:.1}°")));
+                slider(ui, Slider::new(&mut self.roll, -35.0..=35.0).step_by(0.5).custom_formatter(|v, _| format!("{v:.1}°")));
                 ui.add_enabled_ui(self.roll != 0.0, |ui| {
-                    if ui.add(ActionButton::secondary("STRAIGHTEN").size(150.0, 26.0)).clicked() {
+                    if ui.add(ActionButton::secondary("STRAIGHTEN").height(26.0).min_width(150.0).within(ui.available_width())).clicked() {
                         self.roll = 0.0;
                     }
                 });
@@ -721,12 +720,12 @@ impl PhotoMode {
             Focus::Off => {}
             Focus::Lens => {
                 panel::setting(ui, "DISTANCE", Some("Click the picture to focus there."), |ui| {
-                    ui.add(Slider::new(&mut self.lens, 0.25..=4.0).logarithmic(true).custom_formatter(|v, _| format!("{v:.2}×")));
+                    slider(ui, Slider::new(&mut self.lens, 0.25..=4.0).logarithmic(true).custom_formatter(|v, _| format!("{v:.2}×")));
                 });
             }
             Focus::TiltShift => {
                 panel::setting(ui, "SHARP BAND", Some("Click the picture to move the band there."), |ui| {
-                    let r = ui.add(Slider::new(&mut self.band, 0.02..=0.3).custom_formatter(|v, _| format!("{:.0}%", v * 200.0)));
+                    let r = slider(ui, Slider::new(&mut self.band, 0.02..=0.3).custom_formatter(|v, _| format!("{:.0}%", v * 200.0)));
                     if r.changed() || r.hovered() {
                         self.guides_until = now + 1.0;
                     }
@@ -735,7 +734,7 @@ impl PhotoMode {
         }
         if self.focus_for(camera) != Focus::Off {
             panel::setting(ui, "BLUR", None, |ui| {
-                ui.add(Slider::new(&mut self.blur, 0.05..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                slider(ui, Slider::new(&mut self.blur, 0.05..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
             });
         }
     }
@@ -762,29 +761,29 @@ impl PhotoMode {
         let special = self.grade.special != Sight::Eye;
         let g = &mut self.grade;
         panel::setting(ui, "EXPOSURE", None, |ui| {
-            ui.add(Slider::new(&mut g.exposure, 0.4..=2.5).logarithmic(true).custom_formatter(|v, _| format!("{v:.2}")));
+            slider(ui, Slider::new(&mut g.exposure, 0.4..=2.5).logarithmic(true).custom_formatter(|v, _| format!("{v:.2}")));
         });
         if !special {
             panel::setting(ui, "CONTRAST", None, |ui| {
-                ui.add(Slider::new(&mut g.contrast, 0.6..=1.8).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                slider(ui, Slider::new(&mut g.contrast, 0.6..=1.8).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
             });
             panel::setting(ui, "COLOUR", None, |ui| {
-                ui.add(Slider::new(&mut g.saturation, 0.0..=1.8).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                slider(ui, Slider::new(&mut g.saturation, 0.0..=1.8).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
             });
             panel::setting(ui, "WARMTH", None, |ui| {
-                ui.add(Slider::new(&mut g.warmth, -1.0..=1.0).custom_formatter(|v, _| format!("{:+.0}", v * 100.0)));
+                slider(ui, Slider::new(&mut g.warmth, -1.0..=1.0).custom_formatter(|v, _| format!("{:+.0}", v * 100.0)));
             });
         }
         panel::setting(ui, "VIGNETTE", None, |ui| {
-            ui.add(Slider::new(&mut g.vignette, 0.0..=0.9).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+            slider(ui, Slider::new(&mut g.vignette, 0.0..=0.9).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
         });
         panel::setting(ui, "FILM GRAIN", None, |ui| {
-            ui.add(Slider::new(&mut g.grain, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+            slider(ui, Slider::new(&mut g.grain, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
         });
         panel::setting(ui, "COLOUR FRINGE", Some("A lens's colours parting towards its corners."), |ui| {
-            ui.add(Slider::new(&mut g.fringe, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+            slider(ui, Slider::new(&mut g.fringe, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
         });
-        if self.grade != self.preset.grade(&self.post_before) && ui.add(ActionButton::secondary("RESET THE LOOK").size(150.0, 26.0)).clicked() {
+        if self.grade != self.preset.grade(&self.post_before) && ui.add(ActionButton::secondary("RESET THE LOOK").height(26.0).min_width(150.0).within(ui.available_width())).clicked() {
             self.grade = self.preset.grade(&self.post_before);
         }
     }
@@ -808,7 +807,7 @@ impl PhotoMode {
                     w::segmented(ui, &mut self.large, &[(false, "WINDOW"), (true, "LARGE")]);
                 }
                 let (pw, ph) = if self.large { double } else { single };
-                ui.label(RichText::new(format!("{pw} × {ph}")).font(mono(12.5)).color(STEEL));
+                ui.label(RichText::new(format!("{pw} × {ph}")).font(value(12.5)).color(STEEL));
             });
         });
         panel::setting(ui, "CAPTION", Some("TA Reborn, the map and the date, in the photo's corner."), |ui| {
@@ -835,7 +834,7 @@ impl PhotoMode {
                     painter.rect_filled(r, 0.0, shade);
                 }
             }
-            painter.rect_stroke(frame, 0.0, Stroke::new(1.0, AMBER.gamma_multiply(0.6)), egui::StrokeKind::Outside);
+            painter.rect_stroke(frame, 0.0, Stroke::new(1.0, CREAM.gamma_multiply(0.6)), egui::StrokeKind::Outside);
         }
         let guide = Stroke::new(1.0, Color32::from_white_alpha(70));
         let line = |a: egui::Pos2, b: egui::Pos2| painter.line_segment([a, b], guide);
@@ -859,7 +858,7 @@ impl PhotoMode {
         }
         if self.focus_for(camera) == Focus::TiltShift && now < self.guides_until {
             let fade = ((self.guides_until - now) / 0.4).clamp(0.0, 1.0) as f32;
-            let color = AMBER.gamma_multiply(0.85 * fade);
+            let color = CREAM.gamma_multiply(0.85 * fade);
             for edge in [self.band_at - self.band, self.band_at + self.band] {
                 let y = screen.top() + edge.clamp(0.0, 1.0) * screen.height();
                 let mut x = screen.left();
@@ -875,7 +874,7 @@ impl PhotoMode {
                 self.marker = None;
             } else {
                 let fade = (1.0 - age / 1.2).clamp(0.0, 1.0);
-                let color = AMBER_BRIGHT.gamma_multiply(fade);
+                let color = CREAM_BRIGHT.gamma_multiply(fade);
                 let r = 16.0 + 6.0 * (1.0 - fade);
                 painter.circle_stroke(at, r, Stroke::new(1.5, color));
                 for d in [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)] {
@@ -894,6 +893,12 @@ impl PhotoMode {
             }
         }
     }
+}
+
+/// A slider across the panel, its figure in a box as wide as all the others'.
+fn slider(ui: &mut egui::Ui, slider: Slider<'_>) -> egui::Response {
+    let figures = w::value_box_width(ui, &["172 mm", "-35.0°", "4.00×", "180%", "24:00"]);
+    w::value_slider(ui, slider, figures)
 }
 
 /// The footer's height as photo mode opens: the button and its keys (on as many lines as their
@@ -941,7 +946,7 @@ fn footer(ui: &mut egui::Ui, keys: &str, shots: &[Shot], notice: Option<&(String
                     }
                 }
                 if response.hovered() {
-                    painter.rect_stroke(rect, 2.0, Stroke::new(1.5, AMBER), egui::StrokeKind::Inside);
+                    painter.rect_stroke(rect, 0.0, Stroke::new(1.5, LIVE), egui::StrokeKind::Inside);
                 }
                 if let Some(path) = &shot.path {
                     let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -990,7 +995,7 @@ fn notice_row(ui: &mut egui::Ui, text: &str, folder: Option<&Path>) {
 }
 
 /// A look's tile: a strip of a battlefield's colours (grass, earth, sand, sky, a fire, the
-/// light) as the look makes them, its name on a band under it; the one chosen in brass.
+/// light) as the look makes them, its name on a band under it; the one chosen ringed in green light.
 fn look_tile(ui: &mut egui::Ui, preset: Preset, selected: bool, base: &PostSettings, size: egui::Vec2) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter();
@@ -1006,11 +1011,11 @@ fn look_tile(ui: &mut egui::Ui, preset: Preset, selected: bool, base: &PostSetti
         painter.rect_filled(band, 0.0, Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8));
     }
     let label = Rect::from_min_max(pos2(rect.min.x, strip.max.y), rect.max);
-    painter.rect_filled(label, 0.0, if selected { Color32::from_rgb(58, 48, 26) } else { Color32::from_black_alpha(170) });
-    painter.text(label.center(), Align2::CENTER_CENTER, t(preset.label()), strong(10.5), if selected { AMBER_BRIGHT } else { TEXT });
+    painter.rect_filled(label, 0.0, if selected { LIVE_DEEP } else { Color32::from_black_alpha(170) });
+    painter.text(label.center(), Align2::CENTER_CENTER, t(preset.label()), strong(10.5), if selected { CREAM_BRIGHT } else { TEXT });
     let hot = response.hovered();
-    let outline = if selected { Stroke::new(2.0, AMBER) } else if hot { Stroke::new(1.0, AMBER.gamma_multiply(0.6)) } else { Stroke::new(1.0, Color32::from_black_alpha(160)) };
-    painter.rect_stroke(rect, 2.0, outline, egui::StrokeKind::Inside);
+    let outline = if selected { Stroke::new(2.0, LIVE) } else if hot { Stroke::new(1.0, LIVE.gamma_multiply(0.6)) } else { Stroke::new(1.0, Color32::from_black_alpha(160)) };
+    painter.rect_stroke(rect, 0.0, outline, egui::StrokeKind::Inside);
     w::reveal_focus(ui, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1112,20 +1117,13 @@ fn thumbnail(shot: &Screenshot) -> Option<egui::ColorImage> {
 }
 
 /// The caption stamped into a photo's lower left corner: the corner darkened a little behind it,
-/// a brass rule, the title in brass, the line under it in white, each with a soft shadow. Sized
-/// by the picture's height.
+/// a rule of green light, the title in cream, the line under it in the sentences' lichen, each with a
+/// soft shadow. Sized by the picture's height.
 fn stamp(shot: &mut Screenshot, caption: &Caption) {
-    use ab_glyph::{Font, FontVec, PxScale, ScaleFont, VariableFont, point};
+    use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
     use ta_ui::theme::{Weight, ui_face};
     // The interface's faces: its regular for the line, its condensed bold for the title.
-    let font_of = |weight: Weight| {
-        let face = ui_face(weight);
-        let mut font = FontVec::try_from_vec(face.bytes.to_vec()).ok()?;
-        for (tag, value) in face.coords {
-            let _ = font.set_variation(tag, *value);
-        }
-        Some(font)
-    };
+    let font_of = |weight: Weight| FontVec::try_from_vec(ui_face(weight).to_vec()).ok();
     let (Some(line_font), Some(title_font)) = (font_of(Weight::Regular), font_of(Weight::Display)) else { return };
     let h = shot.height as f32;
     let margin = (h * 0.035).round();
@@ -1180,14 +1178,15 @@ fn stamp(shot: &mut Screenshot, caption: &Caption) {
     };
     let line_base = h - margin;
     let title_base = line_base - line_px * 1.45;
-    write(&line_font, &caption.line.to_uppercase(), line_px, margin, line_base, line_px * 0.12, [0.95, 0.94, 0.9], &mut blend);
-    let width = write(&title_font, &caption.title.to_uppercase(), title_px, margin, title_base, title_px * 0.16, [0.95, 0.82, 0.49], &mut blend);
-    // The brass rule over them.
+    let tint = |c: Color32| [c.r(), c.g(), c.b()].map(|v| v as f32 / 255.0);
+    write(&line_font, &caption.line.to_uppercase(), line_px, margin, line_base, line_px * 0.04, tint(TEXT), &mut blend);
+    let width = write(&title_font, &caption.title.to_uppercase(), title_px, margin, title_base, title_px * 0.04, tint(CREAM_BRIGHT), &mut blend);
+    // The lit rule over them.
     let rule_y = (title_base - title_px * 1.05) as i64;
     let thick = (h * 0.0025).max(1.0) as i64;
     for y in rule_y..rule_y + thick {
         for x in margin as i64..(margin + width.max(h * 0.1)) as i64 {
-            blend(x, y, [0.85, 0.7, 0.34], 0.9);
+            blend(x, y, tint(LIVE), 0.9);
         }
     }
 }

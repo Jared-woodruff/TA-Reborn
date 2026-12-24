@@ -895,3 +895,13 @@ Launcher (2026-12: the Ctrl+K box, the filters, the tray of downloads and instal
 | drawn by lot / SURPRISE / ANOTHER / Put it away (a surprise livery, not kept) | rastgele / SÜRPRİZ / BİR DAHA / Vazgeç |
 | the surprise liveries' names | by the look they have, not word for word (Regent: Saltanat, Old guard: Emektar, Duck egg: Su yeşili, Dazzle: Göz boyama) |
 | a start (of the program; a map's start is başlangıç noktası) | açılış |
+
+## The look of 1997 (December 2026)
+
+| English | Türkçe |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | madalya |
+| wear a medal / take it off (up to five on the profile) | takmak / çıkarmak |
+| the commanders of this device / change commander | bu cihazdaki komutanlar / komutan değiştir |
+| the wall (behind the title menu, with both sides' signs) | duvar |
+| win rate / duration (a battle's) | kazanma oranı / süre |

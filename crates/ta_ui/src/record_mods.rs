@@ -9,7 +9,7 @@ use ta_config::records::RecordMod;
 use ta_config::records::mods::{ModCheck, Need};
 
 use crate::i18n::{t, tf};
-use crate::theme::{AMBER, GREEN, RED, STEEL, TEXT, body};
+use crate::theme::{GREEN, RED, STEEL, TEXT, WARN, body};
 
 /// How much a line matters (in that order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,7 +26,7 @@ impl Tone {
     pub fn color(self) -> Color32 {
         match self {
             Tone::Fine => GREEN,
-            Tone::Warn => AMBER,
+            Tone::Warn => WARN,
             Tone::Bad => RED,
         }
     }

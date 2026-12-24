@@ -104,7 +104,7 @@ impl LauncherApp {
         self.refresh_mods();
         if let Some(before) = self.order_before_battle.take().filter(|before| *before != self.config.mods.enabled) {
             let text = n("Your mods were changed for the battle.");
-            let offer = Notice { held: true, action: Some((n("UNDO"), Action::UseModOrder(before))), ..Notice::new(text, AMBER) };
+            let offer = Notice { held: true, action: Some((n("UNDO"), Action::UseModOrder(before))), ..Notice::new(text, WARN) };
             // (Before what was said of them as the battle began, SAVE AS SET…: beside it, not after.)
             if let Some(said) = self.notice.replace(offer) { self.notices.push_front(said); }
         }
@@ -209,7 +209,7 @@ impl LauncherApp {
             _ => {}
         }
         if std::mem::take(&mut self.update_go) {
-            if matches!(self.update, UpdateState::Available(_)) { self.start_update(); } else { self.notify(self.update.describe(), AMBER); }
+            if matches!(self.update, UpdateState::Available(_)) { self.start_update(); } else { self.notify(self.update.describe(), WARN); }
         }
     }
 
@@ -320,7 +320,7 @@ impl LauncherApp {
         // with archives that do not read. Nothing is installed meanwhile, and its row goes.
         for question in std::mem::take(&mut self.installer.questions) {
             if question.damaged.is_empty() && let Some(why) = self.mods.not_updated_here(question.id()) {
-                self.notify(why, AMBER);
+                self.notify(why, WARN);
                 question.let_go();
             } else {
                 self.ask_to_replace(question);
@@ -409,7 +409,7 @@ impl LauncherApp {
             let later = self.came_in_while_playing(&key, &id, &besides);
             if !later && (!self.tray.tells() || !besides.is_empty()) {
                 let text = std::iter::once(text).chain(brought_words(&brought)).collect::<Vec<_>>().join("\n");
-                let colour = if brought.damaged.is_empty() { GREEN } else { AMBER };
+                let colour = if brought.damaged.is_empty() { GREEN } else { WARN };
                 match next {
                     Some((label, action)) => self.notify_with(text, colour, label, action),
                     None => self.notify(text, colour),
@@ -439,7 +439,7 @@ impl LauncherApp {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if self.file_drop_blocked(ctx) {
             if !dropped.is_empty() {
-                self.notify("File drops are unavailable while a dialog or key binding is active.", AMBER);
+                self.notify("File drops are unavailable while a dialog or key binding is active.", WARN);
             }
             return;
         }
@@ -453,7 +453,7 @@ impl LauncherApp {
                     let file = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
                     log::info!("{file} not opened: Total Annihilation was not found");
                     self.page = Page::Play;
-                    self.notify(tf("{file} opens once Total Annihilation is found: the Play page shows how to find it.", &[("file", &file)]), AMBER);
+                    self.notify(tf("{file} opens once Total Annihilation is found: the Play page shows how to find it.", &[("file", &file)]), WARN);
                 }
                 "tasav" => self.push(Action::PlayWith(vec!["--load".into(), path.into_os_string()])),
                 "tarep" => self.push(Action::PlayWith(vec!["--replay".into(), path.into_os_string()])),
@@ -536,7 +536,7 @@ impl LauncherApp {
     pub(crate) fn asking(&self) -> bool {
         self.profiles.dialog_open() || self.show_shortcuts || self.whats_new.is_some()
             || self.confirm_uninstall.is_some() || self.confirm_roll_back.is_some() || !self.confirm_replace.is_empty() || self.mod_validation.selected.is_some() || self.turn_on_prompt.is_some() || self.battle_prompt.is_some() || self.show_mod_folders || self.confirm_clear_extra || self.mod_set_dialog.is_some()
-            || self.confirm_close || self.confirm_end_game || self.show_progress
+            || self.confirm_close || self.confirm_end_game || self.confirm_reset.is_some() || self.show_progress
             || self.skins.ask.is_some() || self.supcom.open || self.bench.sharing()
     }
 
@@ -655,7 +655,7 @@ impl LauncherApp {
         let before = self.mods.previous.get(&id).map(|version| version_shown(version));
         let title = tf("REMOVE {name}?", &[("name", &name.to_uppercase())]);
         let mut remove = false;
-        let response = ta_ui::panel::modal(ctx, "launcher_uninstall", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(RED), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_uninstall", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).lamps(ta_ui::steel::Lamp::Red), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let text = if catalogued {
                 t("It goes to the Recycle Bin and out of the load order. Its GET button installs it again.")
@@ -669,7 +669,7 @@ impl LauncherApp {
             }
             // (The mods that need it: those on go off with it; the others cannot come on without it.)
             if !going.is_empty() {
-                ui.add(egui::Label::new(RichText::new(tf("What needs it goes off with it: {mods}.", &[("mods", &crate::pages::listed(&going))])).color(AMBER)).wrap());
+                ui.add(egui::Label::new(RichText::new(tf("What needs it goes off with it: {mods}.", &[("mods", &crate::pages::listed(&going))])).color(WARN)).wrap());
             }
             if !needing.is_empty() {
                 ui.add(egui::Label::new(RichText::new(tf("What needs it cannot be turned on without it: {mods}.", &[("mods", &crate::pages::listed(&needing))])).color(STEEL)).wrap());
@@ -680,7 +680,7 @@ impl LauncherApp {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 let blocked = self.removal_blocked_for(&id);
                 remove = ui.add_enabled(blocked.is_none(), ActionButton::danger("REMOVE")).disabled_tip(blocked.unwrap_or_default()).clicked();
-                if ui.add(ActionButton::secondary("KEEP")).clicked() {
+                if ui.add(ActionButton::primary("KEEP")).clicked() {
                     self.confirm_uninstall = None;
                 }
             });
@@ -706,7 +706,7 @@ impl LauncherApp {
         let title = tf("ROLL BACK {name}?", &[("name", &name.to_uppercase())]);
         let (mut go, mut keep) = (false, false);
         let blocked = self.removal_blocked_for(&id);
-        let response = ta_ui::panel::modal(ctx, "launcher_roll_back", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_roll_back", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let text = tf("{name} goes back to the version its last update replaced ({before}). The version installed now ({now}) goes to the Recycle Bin.", &[("name", &name), ("before", &before), ("now", &now)]);
             ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
@@ -714,7 +714,7 @@ impl LauncherApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 go = ui.add_enabled(blocked.is_none(), ActionButton::danger("ROLL BACK")).disabled_tip(blocked.unwrap_or_default()).clicked();
-                keep = ui.add(ActionButton::secondary("KEEP")).clicked();
+                keep = ui.add(ActionButton::primary("KEEP")).clicked();
             });
         });
         if go {
@@ -752,7 +752,7 @@ impl LauncherApp {
         let title = tf("REPLACE {name}?", &[("name", &name.to_uppercase())]);
         let blocked = self.installer.at_work_on(question.id()).then(|| t("Wait for the mod being installed"));
         let (mut replace, mut keep) = (false, false);
-        let response = ta_ui::panel::modal(ctx, "launcher_replace", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_replace", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             // (A package is installed as an update is, the version it replaces set aside; an archive
             // of TA's takes the other's place.)
@@ -768,7 +768,7 @@ impl LauncherApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 replace = ui.add_enabled(blocked.is_none(), ActionButton::danger("REPLACE")).disabled_tip(blocked.unwrap_or_default()).clicked();
-                keep = ui.add(ActionButton::secondary("KEEP")).clicked();
+                keep = ui.add(ActionButton::primary("KEEP")).clicked();
             });
         });
         if replace {
@@ -789,10 +789,10 @@ impl LauncherApp {
         let title = tf("INSTALL {name}?", &[("name", &ta_ui::i18n::upper(&name))]);
         let blocked = self.installer.at_work_on(question.id()).then(|| t("Wait for the mod being installed"));
         let (mut go, mut cancel) = (false, false);
-        let response = ta_ui::panel::modal(ctx, "launcher_damaged", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_damaged", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let line = |ui: &mut egui::Ui, text: String, colour| { ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap()); };
-            line(ui, tf("Damaged in {file}: {archives}.", &[("file", &file), ("archives", &few(&question.damaged))]), AMBER);
+            line(ui, tf("Damaged in {file}: {archives}.", &[("file", &file), ("archives", &few(&question.damaged))]), WARN);
             line(ui, t("The download may be incomplete: get the file again, then install it. What is whole can be installed as it is, but the mod would lack the rest.").to_string(), TEXT);
             if let Some(path) = question.source.path() {
                 ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
@@ -801,7 +801,7 @@ impl LauncherApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
                 go = ui.add_enabled(blocked.is_none(), ActionButton::danger("INSTALL WHAT IS THERE")).disabled_tip(blocked.unwrap_or_default()).clicked();
-                cancel = ui.add(ActionButton::secondary("CANCEL")).clicked();
+                cancel = ui.add(ActionButton::primary("CANCEL")).clicked();
             });
         });
         if go {
@@ -826,7 +826,7 @@ impl LauncherApp {
         let own_id = ta_vfs::mods::package_id(&stem);
         let blocked = |id: &str| self.installer.at_work_on(id).then(|| t("Wait for the mod being installed"));
         let (blocked, own_blocked) = (blocked(entry.id), own_id.as_deref().and_then(blocked));
-        let response = ta_ui::panel::modal(ctx, "launcher_release", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_release", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let tried = match entry.file {
                 Some(tested) => tf("{file} is not the release of {name} tested here ({version}): TA Reborn has not tried it.", &[("file", &file), ("name", &name), ("version", &tested.version)]),
@@ -834,7 +834,7 @@ impl LauncherApp {
             };
             ui.add(egui::Label::new(RichText::new(tried).color(TEXT)).wrap());
             if let Some(version) = &installed {
-                ui.add(egui::Label::new(RichText::new(tf("It takes the place of the {name} installed now (version {version}), on or off as it is.", &[("name", &name), ("version", version)])).color(AMBER)).wrap());
+                ui.add(egui::Label::new(RichText::new(tf("It takes the place of the {name} installed now (version {version}), on or off as it is.", &[("name", &name), ("version", version)])).color(WARN)).wrap());
             }
             ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
             ui.add_space(6.0);
@@ -873,7 +873,7 @@ impl LauncherApp {
         let title = tf("WHAT'S NEW IN {version}", &[("version", version)]);
         let height = (ctx.content_rect().height() - 24.0).clamp(1.0, 860.0);
         let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 820.0);
-        let response = ta_ui::panel::modal(ctx, "launcher_whats_new", Panel::new(&title).exit(Exit::Close).width(width).max_height(height).accent(SKY), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_whats_new", Panel::new(&title).exit(Exit::Close).width(width).max_height(height), true, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             crate::news::show(ui, notes);
         });
@@ -883,7 +883,7 @@ impl LauncherApp {
     }
 
     /// Files held over the window: what dropping them does, on a plate over everything (the
-    /// window behind it dimmed, a dashed brass rim breathing round the edge).
+    /// window behind it dimmed, a dashed green rim breathing round the edge).
     pub(super) fn paint_drop_target(&self, ctx: &egui::Context) {
         if self.file_drop_blocked(ctx) { return; }
         let hovered = ctx.input(|i| i.raw.hovered_files.len());
@@ -900,8 +900,8 @@ impl LauncherApp {
         // (A folder over the page with no game found: that page says what it is.)
         let answered = self.start.answers && self.page == Page::Play;
         if !answered { painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(225)); }
-        // The rim: dashes along each side, brass, breathing.
-        let dash = Stroke::new(2.0, AMBER.gamma_multiply(glow));
+        // The rim: dashes along each side, breathing.
+        let dash = Stroke::new(2.0, LIVE.gamma_multiply(glow));
         let step = 22.0;
         let mut x = rim.min.x;
         while x < rim.max.x {
@@ -1217,7 +1217,7 @@ mod tests {
         assert_eq!(colour, GREEN, "nothing wrong with it");
         let (lines, colour) = said(Brought { damaged: paths(&["alpha.ufo"]), ..Default::default() });
         assert_eq!(lines[1..], ["Damaged, and left out: alpha.ufo."]);
-        assert_eq!(colour, AMBER, "not all is well");
+        assert_eq!(colour, WARN, "not all is well");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

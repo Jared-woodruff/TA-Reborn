@@ -18,7 +18,7 @@ use super::kit::{Pen, clock};
 use super::{PHOSPHOR, View};
 use crate::game::Game;
 use crate::perspective::Perspective;
-use crate::theme::{AMBER_BRIGHT, RED};
+use crate::theme::{CREAM_BRIGHT, RED};
 
 /// How a tape is scaled: units of the picture to a value's unit, and the values a tick and a
 /// labelled tick are apart.
@@ -42,7 +42,7 @@ pub(super) fn heading_tape(painter: &Painter, view: &View, p: &Perspective, game
     let b = Rect::from_center_size(pos2(cx, top + pen.s(14.0)), vec2(pen.s(70.0), pen.s(26.0)));
     pen.painter.rect_filled(b, 0.0, Color32::from_black_alpha((110.0 * pen.on) as u8));
     pen.frame(b, 1.5, PHOSPHOR);
-    pen.text(b.center(), Align2::CENTER_CENTER, format!("{:03.0}", look.round().rem_euclid(360.0)), 21.0, AMBER_BRIGHT);
+    pen.text(b.center(), Align2::CENTER_CENTER, format!("{:03.0}", look.round().rem_euclid(360.0)), 21.0, CREAM_BRIGHT);
     let base = b.bottom() + pen.s(8.0);
     pen.line(pos2(cx - width * 0.5, base), pos2(cx + width * 0.5, base), 1.2, PHOSPHOR.gamma_multiply(0.7));
     let mut deg = ((look - span * 0.5) / 5.0).ceil() as i32 * 5;
@@ -65,7 +65,7 @@ pub(super) fn heading_tape(painter: &Painter, view: &View, p: &Perspective, game
         deg += 5;
     }
     // The caret the tape reads against, and where the nose points and the guns' target lies.
-    pen.fill(vec![pos2(cx, base + pen.s(1.0)), pos2(cx - pen.s(6.0), base - pen.s(9.0)), pos2(cx + pen.s(6.0), base - pen.s(9.0))], AMBER_BRIGHT);
+    pen.fill(vec![pos2(cx, base + pen.s(1.0)), pos2(cx - pen.s(6.0), base - pen.s(9.0)), pos2(cx + pen.s(6.0), base - pen.s(9.0))], CREAM_BRIGHT);
     let at = |bearing: f32| cx + (super::data::bearing_delta(look, bearing) / span * width).clamp(-width * 0.5, width * 0.5);
     let nose = bearing_of(p.body.transform_vector3(Vec3::Z).x, p.body.transform_vector3(Vec3::Z).z);
     let x = at(nose);
@@ -174,8 +174,8 @@ fn path_marker(pen: &Pen, view: &View, p: &Perspective) -> Option<Pos2> {
     let nose = p.body.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
     let m = view.project(p.eye + nose * 800.0).filter(|m| view.rect.shrink(pen.s(40.0)).contains(*m))?;
     let s = pen.s(7.0);
-    pen.line(m + vec2(-s, 0.0), m + vec2(s, 0.0), 1.4, AMBER_BRIGHT);
-    pen.line(m + vec2(0.0, -s), m + vec2(0.0, s), 1.4, AMBER_BRIGHT);
+    pen.line(m + vec2(-s, 0.0), m + vec2(s, 0.0), 1.4, CREAM_BRIGHT);
+    pen.line(m + vec2(0.0, -s), m + vec2(0.0, s), 1.4, CREAM_BRIGHT);
     Some(m)
 }
 
@@ -214,7 +214,7 @@ fn tape(pen: &Pen, c: Pos2, side: f32, value: f32, scale: TapeScale, caption: St
     let b = Rect::from_min_max(pos2(inner.min(outer), c.y - h / 2.0), pos2(inner.max(outer), c.y + h / 2.0));
     pen.painter.rect_filled(b, 0.0, Color32::from_black_alpha((120.0 * pen.on) as u8));
     pen.frame(b, 1.6, PHOSPHOR);
-    pen.text(b.center(), Align2::CENTER_CENTER, format!("{}", value as i32), 24.0, AMBER_BRIGHT);
+    pen.text(b.center(), Align2::CENTER_CENTER, format!("{}", value as i32), 24.0, CREAM_BRIGHT);
     pen.fill(vec![pos2(c.x + side * pen.s(9.0), c.y), pos2(inner, c.y - pen.s(6.0)), pos2(inner, c.y + pen.s(6.0))], PHOSPHOR);
     pen.text(pos2(b.center().x, b.bottom() + pen.s(11.0)), Align2::CENTER_CENTER, caption, 12.0, PHOSPHOR.gamma_multiply(0.8));
 }
@@ -233,7 +233,7 @@ fn bank_scale(pen: &Pen, c: Pos2, rd: &Readouts) {
     let a = rd.roll.clamp(-55.0, 55.0).to_radians();
     let (d, side) = (clock(a), vec2(-clock(a).y, clock(a).x));
     let tip = c + d * pen.s(r - 12.0);
-    pen.fill(vec![tip, tip - d * pen.s(10.0) + side * pen.s(6.0), tip - d * pen.s(10.0) - side * pen.s(6.0)], AMBER_BRIGHT);
+    pen.fill(vec![tip, tip - d * pen.s(10.0) + side * pen.s(6.0), tip - d * pen.s(10.0) - side * pen.s(6.0)], CREAM_BRIGHT);
     let level = |v: f32| if v.abs() < 0.5 { 0.0 } else { v };
     pen.text(c + vec2(0.0, pen.s(14.0)), Align2::CENTER_CENTER, format!("{} {:+03.0}°  {} {:+03.0}°", t("PITCH"), level(rd.pitch), t("ROLL"), level(rd.roll)), 13.0, PHOSPHOR);
 }

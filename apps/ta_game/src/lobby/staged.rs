@@ -37,6 +37,11 @@ fn people() -> usize {
     asked("TA_LOBBY_PEOPLE").split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0).min(PEOPLE.len())
 }
 
+/// Whether a lobby is staged at all: then the local network hears nothing of it.
+pub(super) fn is_on() -> bool {
+    people() > 0 || as_a_guest() || !asked("TA_LOBBY_COMPUTERS").is_empty()
+}
+
 /// Whether the lobby is shown from a guest's seat.
 pub(super) fn as_a_guest() -> bool {
     asked("TA_LOBBY_SEAT") == "guest"

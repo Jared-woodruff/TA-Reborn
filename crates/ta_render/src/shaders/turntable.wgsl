@@ -238,14 +238,14 @@ fn floor_stuff(p: vec3<f32>, d: vec3<f32>, t: f32) -> Stuff {
         let dash = line((fract(around) - 0.5) * TAU * r / 40.0, TAU * r / 40.0 * 0.29, wide(t, d, vec2<f32>(-away.y, away.x)));
         let ring = line(r - radius * 1.19, radius * 0.024, w) * dash;
         let worn = smoothstep(0.3, 0.7, gust_noise(p.xz * 0.34) * 0.6 + gust_noise(p.xz * 1.3) * 0.4);
-        s.albedo = mix(s.albedo, vec3<f32>(0.22, 0.118, 0.016), ring * (0.12 + 0.8 * worn) * 0.85);
+        s.albedo = mix(s.albedo, vec3<f32>(0.200, 0.195, 0.130), ring * (0.12 + 0.8 * worn) * 0.8);
         s.metal *= 1.0 - ring * 0.8;
     }
     return s;
 }
 
-// A disc's top: steel turned on a lathe, eight slots to bolt a piece down by, and round it a ring of brass with a
-// line for every five degrees.
+// A disc's top: steel turned on a lathe, eight slots to bolt a piece down by, and round it a ring of worn grey-green
+// plate with a line for every five degrees.
 fn disc_stuff(i: i32, p: vec3<f32>, d: vec3<f32>, t: f32) -> Stuff {
     let radius = shop.size.x;
     let rel = p.xz - shop.stands[i].xy;
@@ -277,17 +277,18 @@ fn disc_stuff(i: i32, p: vec3<f32>, d: vec3<f32>, t: f32) -> Stuff {
     let lip = max(line(across - 0.0185, 0.006, wa), line(across + 0.0185, 0.006, wa)) * long;
     s.albedo = mix(s.albedo * (1.0 + 0.55 * lip), vec3<f32>(0.012), slot);
     s.metal = mix(s.metal, 0.1, slot);
-    // The brass, between two fine grooves.
-    let brass = smoothstep(0.868 - w, 0.868 + w, q) * (1.0 - smoothstep(0.962 - w, 0.962 + w, q));
-    let gold = vec3<f32>(0.56, 0.335, 0.085) * (0.82 + 0.36 * gust_noise(vec2<f32>(q * 60.0, 1.0)));
-    s.albedo = mix(s.albedo, gold, brass);
+    // The ring, between two fine grooves: painted, its paint worn to the steel in places.
+    let plate = smoothstep(0.868 - w, 0.868 + w, q) * (1.0 - smoothstep(0.962 - w, 0.962 + w, q));
+    let worn = smoothstep(0.52, 0.72, gust_noise(rel * 0.55 + 31.0) * 0.6 + gust_noise(rel * 1.9 + 3.0) * 0.4);
+    s.albedo = mix(s.albedo, vec3<f32>(0.135, 0.158, 0.118) * (0.8 + 0.4 * wear), plate * (1.0 - 0.55 * worn));
+    s.metal = mix(s.metal, 0.35, plate * (1.0 - worn));
     let fifth = TAU / 72.0;
     let mark = round(around / fifth);
     let off = sin(around - mark * fifth) * q;
     let sixth = (i32(mark) % 6 + 6) % 6;
     let length_of = select(select(0.016, 0.026, sixth == 3), 0.04, sixth == 0);
     let tick = line(off, select(0.0032, 0.0052, sixth == 0), wa) * line(q - (0.955 - length_of), length_of, w);
-    s.albedo = mix(s.albedo, vec3<f32>(0.018, 0.012, 0.005), tick * brass);
+    s.albedo = mix(s.albedo, vec3<f32>(0.62, 0.60, 0.42), tick * plate * (1.0 - 0.6 * worn));
     let cuts = max(line(q - 0.866, 0.0045, w), line(q - 0.964, 0.0045, w));
     s.albedo = mix(s.albedo, vec3<f32>(0.012), cuts);
     // Its rim, broken off to a bright edge.

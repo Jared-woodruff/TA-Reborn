@@ -873,3 +873,13 @@ Reborn AI and the mods that come with TA Reborn (2026-12: `setup.rs`, `game.rs`,
 | SURPRISE, drawn by lot / ANOTHER / Put it away (a livery by the die; a number follows its name) | 随机抽取 / 再抽一次 / 不保留 |
 | back to how it came (settings) / the game as it came (no mods) | 恢复为初始状态 / 原版游戏 |
 | THE RUN (a benchmark's) / SHOW IT OFF / NEW HERE? | 本次测试 / 晒成绩 / 初来乍到？ |
+
+## The look of 1997 (December 2026)
+
+| English | 简体中文 |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | 勋章 |
+| wear a medal / take it off (up to five on the profile) | 佩戴 / 取下 |
+| the commanders of this device / change commander | 本设备上的指挥官 / 切换指挥官 |
+| the wall (behind the title menu, with both sides' signs) | 墙 |
+| win rate / duration (a battle's) | 胜率 / 时长 |

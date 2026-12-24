@@ -9,7 +9,7 @@
 //! width and the interface's scale ([`fit`]).
 
 use egui::{Color32, Rect, RichText, Sense, Vec2, pos2, vec2};
-use ta_ui::i18n::{n, t, tf, tracking};
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::metal::{self, Slab};
 use ta_ui::widgets::{caption, figure_width, galley};
 
@@ -165,22 +165,23 @@ impl Says {
 
 /// The side's name, as the bar's title.
 fn side_name(side: &str) -> RichText {
-    RichText::new(ta_ui::i18n::upper(side)).font(display(20.0)).extra_letter_spacing(tracking(1.5))
+    RichText::new(ta_ui::i18n::upper(side)).font(display(20.0))
 }
 
 /// How wide a caption with its value is, `most` the most the value can say (a 0 for any figure).
 fn stat_width(ui: &egui::Ui, label: &str, most: &str) -> f32 {
-    let font = strong(12.5);
-    let figure = figure_width(ui.painter(), &font);
+    let wide = |words: &str| galley(ui, RichText::new(words).font(value(12.5))).size().x;
     let rest: String = most.chars().filter(|c| *c != '0').collect();
-    galley(ui, caption(label)).size().x + 5.0 + most.matches('0').count() as f32 * figure + galley(ui, RichText::new(rest).font(font)).size().x + 1.0
+    // (The interface's figures are all as wide as each other; those of a mod's own lettering may not be.)
+    let figures = wide(most).max(most.matches('0').count() as f32 * figure_width(ui.painter(), &value(12.5)) + wide(&rest));
+    galley(ui, caption(label)).size().x + 5.0 + figures + 1.0
 }
 
 /// A caption and its value in their place ("UNITS 12 / 1500").
 fn stat(ui: &egui::Ui, place: Rect, label: &'static str, value: String, color: Color32) -> egui::Response {
     let said = format!("{} {value}", t(label));
     let label_galley = galley(ui, caption(label));
-    let value = galley(ui, RichText::new(value).font(strong(12.5)).color(color));
+    let value = galley(ui, RichText::new(value).font(crate::theme::value(12.5)).color(color));
     let painter = ui.painter();
     let x = place.left() + label_galley.size().x + 5.0;
     painter.galley(pos2(place.left(), place.center().y - label_galley.size().y / 2.0), label_galley, pal().steel);
@@ -191,9 +192,8 @@ fn stat(ui: &egui::Ui, place: Rect, label: &'static str, value: String, color: C
 }
 
 /// A counter of idle units in its place: how many there are beside the glyph of what they are. With
-/// some it is a button of the deck's steel, its amber lamp breathing as an alert's does, slowly; with
-/// none it lies flat in the bar, its lamp out. `said`: its name for a screen reader, which sees no
-/// glyph.
+/// some it is a plate to press, its amber lamp breathing as an alert's does, slowly; with none it lies
+/// flat in the bar, its lamp out. `said`: its name for a screen reader, which sees no glyph.
 fn idle_chip(ui: &egui::Ui, place: Rect, glyph: Glyph, count: usize, said: impl Fn() -> String) -> egui::Response {
     let rect = Rect::from_center_size(place.center(), vec2(place.width(), BUTTON));
     let on = count > 0;
@@ -202,7 +202,6 @@ fn idle_chip(ui: &egui::Ui, place: Rect, glyph: Glyph, count: usize, said: impl 
     let painter = ui.painter();
     let hot = if on && response.hovered() { 1.0 } else { 0.0 };
     let down = on && response.is_pointer_button_down_on();
-    let dy = if down { 1.0 } else { 0.0 };
     let lit = if !on {
         0.0
     } else if ta_ui::motion::still(ui.ctx()) || ta_ui::motion::reduced_flashes(ui.ctx()) {
@@ -212,17 +211,17 @@ fn idle_chip(ui: &egui::Ui, place: Rect, glyph: Glyph, count: usize, said: impl 
         0.65 + 0.35 * (ui.input(|i| i.time) * 2.4).sin() as f32
     };
     if on {
-        painter.add(metal::slab(ui.ctx(), rect, Slab::Steel, hot, down));
+        painter.add(metal::slab(ui.ctx(), rect, Slab::Plate, hot, down));
     }
-    painter.add(metal::lamp(pos2(rect.left() + 9.0, rect.center().y + dy), 2.8, pal().accent, lit));
-    let ink = if !on { pal().steel_dim } else if hot > 0.0 { pal().accent_bright } else { pal().button_text };
-    let glyph_rect = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y + dy), Vec2::splat(16.0));
+    painter.add(metal::lamp(pos2(rect.left() + 9.0, rect.center().y), 2.8, caution(), lit));
+    let ink = if on { crate::hud_skin::plate_ink(true, hot) } else { pal().steel_dim };
+    let glyph_rect = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(16.0));
     hud_icons::paint(painter, glyph_rect.translate(vec2(0.0, 1.0)), glyph, Color32::from_black_alpha(if on { 170 } else { 90 }));
     hud_icons::paint(painter, glyph_rect, glyph, ink);
     if on {
         // (Three figures at the most; its tip counts them all.)
         let number = galley(ui, RichText::new(count.min(999).to_string()).font(strong(12.0)));
-        metal::slab_text(painter, pos2((glyph_rect.right() + rect.right()) / 2.0, rect.center().y), number, true, ink, down);
+        metal::slab_text(painter, pos2((glyph_rect.right() + rect.right()) / 2.0, rect.center().y), number, ink, false);
         return response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
     response
@@ -281,23 +280,24 @@ const ENDS_GAP: f32 = 14.0;
 const MENU_PAD: f32 = 9.0;
 
 fn menu_words(ui: &egui::Ui, words: &str) -> std::sync::Arc<egui::Galley> {
-    galley(ui, RichText::new(words).font(strong(11.0)).extra_letter_spacing(tracking(0.8)))
+    galley(ui, RichText::new(words).font(strong(11.0)))
 }
 
 fn share_label() -> String {
     format!("{} ▾", t("SHARE"))
 }
 
-/// One of the menus' buttons at the bar's right end, `lit` in the accent (an overlay shown).
+/// One of the menus' buttons at the bar's right end, `lit` in green letters (an overlay shown).
 fn menu_button(ui: &mut egui::Ui, words: &str, lit: bool) -> egui::Response {
     let words = menu_words(ui, words);
     let (rect, response) = ui.allocate_exact_size(vec2(words.size().x + 2.0 * MENU_PAD, BUTTON), Sense::click());
     let (hot, down) = (response.hovered() || response.has_focus(), response.is_pointer_button_down_on() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, words.text()));
     let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Steel, if hot { 1.0 } else { 0.0 }, down));
-    let ink = if lit { pal().accent } else if hot { pal().accent_bright } else { pal().button_text };
-    metal::slab_text(painter, rect.center(), words, true, ink, down);
+    let hot = if hot { 1.0 } else { 0.0 };
+    painter.add(metal::slab(ui.ctx(), rect, Slab::Plate, hot, down));
+    let ink = if lit { pal().live_bright } else { crate::hud_skin::plate_ink(true, hot) };
+    metal::slab_text(painter, rect.center(), words, ink, false);
     if response.clicked() {
         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button);
     }
@@ -306,7 +306,7 @@ fn menu_button(ui: &mut egui::Ui, words: &str, lit: bool) -> egui::Response {
 
 /// How wide the pace's tag comes to be at the most (`short`: the figure alone, or the pause's mark).
 fn pace_width(ui: &egui::Ui, short: bool) -> f32 {
-    let tag = |words: &str| galley(ui, RichText::new(words).font(strong(10.5)).extra_letter_spacing(tracking(0.8))).size().x + 12.0;
+    let tag = |words: &str| galley(ui, RichText::new(words).font(strong(10.5))).size().x + 12.0;
     if short { tag("×0.00") } else { tag(t(n("PAUSED"))).max(tag(&tf("SPEED ×{speed}", &[("speed", &"0.00")]))) }
 }
 
@@ -438,7 +438,7 @@ impl Hud {
         if game.paused && short {
             // (The pause's mark in a tag of its own.)
             let (rect, response) = ui.allocate_exact_size(vec2(26.0, 18.0), Sense::hover());
-            ui.painter().rect(rect, 2.0, Color32::from_black_alpha(90), egui::Stroke::new(1.0, pal().accent.gamma_multiply(0.4)), egui::StrokeKind::Inside);
+            ui.painter().rect(rect, 0.0, Color32::from_black_alpha(90), egui::Stroke::new(1.0, pal().accent.gamma_multiply(0.4)), egui::StrokeKind::Inside);
             for x in [-3.5, 3.5] {
                 ui.painter().rect_filled(Rect::from_center_size(rect.center() + vec2(x, 0.0), vec2(3.0, 9.0)), 0.0, pal().accent);
             }
@@ -485,7 +485,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
         let mut wide = 0.0;
-        ctx.run_ui(egui::RawInput::default(), |ui| wide = galley(ui, RichText::new(figure).font(strong(12.0))).size().x).drop_without_applying_deltas();
+        ctx.run_ui(egui::RawInput::default(), |ui| wide = galley(ui, RichText::new(figure).font(value(12.0))).size().x).drop_without_applying_deltas();
         Says { side: "CORE".into(), units, limit, secs, wind: 27, figures: [[wide; 2]; 2] }
     }
 

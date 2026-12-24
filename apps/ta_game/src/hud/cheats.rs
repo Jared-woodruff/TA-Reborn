@@ -6,7 +6,8 @@ use egui::{Align2, Color32, RichText, Vec2 as EVec2};
 use ta_sim::Cheat;
 use ta_ui::i18n::{t, td, tf};
 use ta_ui::panel::{self, Exit, Panel};
-use ta_ui::widgets::{self as w, ActionButton};
+use ta_ui::steel::Lamp;
+use ta_ui::widgets::{self as w, ActionButton, ListLook};
 use ta_vfs::Vfs;
 
 use super::{Clearance, Hud};
@@ -128,8 +129,10 @@ impl Hud {
         let new = now.is_none();
         let mut close = false;
         egui::Area::new(egui::Id::new("cheat_panel")).anchor(Align2::RIGHT_TOP, [-right, top]).order(egui::Order::Foreground).show(ctx, |ui| {
-            // (A dialog on TA Reborn's plate, in its look whatever the HUD's theme: its red too.)
-            let page = Panel::new("CHEATS").subtitle("SINGLE PLAYER · +HELP ON THE CHAT LINE").width(if columns == 1 { WIDTH } else { across }).exit(Exit::Close).accent(ta_ui::theme::RED);
+            // (Its lamps say what cheats cost, as its first line does: amber before any is used, red
+            // once one has been.)
+            let cost = if game.cheated() { Lamp::Red } else { Lamp::Amber };
+            let page = Panel::new("CHEATS").subtitle("SINGLE PLAYER · +HELP ON THE CHAT LINE").width(if columns == 1 { WIDTH } else { across }).exit(Exit::Close).lamps(cost);
             let mut list = egui::Rect::NOTHING;
             let mut rows_now = None;
             let response = page.show(ui, |ui| {
@@ -137,7 +140,7 @@ impl Hud {
                 let (note, colour) = if game.cheated() {
                     (t("Cheats used: this battle earns no XP or achievements"), pal().bad)
                 } else {
-                    (t("A battle with cheats earns no XP or achievements, and what it has earned is taken back."), pal().accent)
+                    (t("A battle with cheats earns no XP or achievements, and what it has earned is taken back."), caution())
                 };
                 ui.add(egui::Label::new(RichText::new(note).font(body(12.5)).color(colour)).wrap());
                 w::segmented(ui, &mut self.cheats.tab, &[(Tab::Battle, "BATTLE"), (Tab::Units, "UNITS")]);
@@ -154,7 +157,7 @@ impl Hud {
                         ui.columns(2, |sides| {
                             for (side, part) in sides.iter_mut().zip([Part::Left, Part::Right]) {
                                 side.spacing_mut().item_spacing.x = gap;
-                                self.cheat_rows(side, vfs, game, &mut rows, tab, part);
+                                crate::theme::left_in(side, |side| self.cheat_rows(side, vfs, game, &mut rows, tab, part));
                             }
                         });
                     }
@@ -274,6 +277,8 @@ fn battle_choices(ui: &mut egui::Ui, game: &mut Game, rows: &mut Rows) {
     ui.add_space(8.0);
     rows.start(ui);
     ui.label(w::caption("THE GAME"));
+    // (The buttons' steel stands higher than the plates above: a letter that goes under its line met it.)
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
         let restricted = game.sim.allowed.is_some();
         if ui.add_enabled(restricted, ActionButton::secondary("UNLOCK ALL").size(half, 30.0)).on_hover_text(t("Every unit may be built, whatever the mission allows (+unlock)")).clicked() {
@@ -325,7 +330,7 @@ impl Hud {
         rows.start(ui);
         panel::section(ui, "SPAWN UNITS");
         let width = ui.available_width();
-        ui.add(egui::TextEdit::singleline(&mut self.cheats.search).hint_text(t("Search units by name")).desired_width(width).margin(egui::Margin::symmetric(8, 5)));
+        w::search_field(ui, &mut self.cheats.search, t("Search units by name"), width, None);
         rows.end(ui);
         ui.add_space(4.0);
         rows.start(ui);
@@ -350,18 +355,14 @@ impl Hud {
                     let detail = format!("{} · {}", ty.name, ty.def.side);
                     let (rect, response) = ui.allocate_exact_size(EVec2::new(ui.available_width(), ROW), egui::Sense::click());
                     let painter = ui.painter();
-                    if chosen {
-                        painter.rect_filled(rect, 2.0, pal().accent_deep);
-                    } else if response.hovered() {
-                        painter.rect_filled(rect, 2.0, pal().panel_hi);
-                    }
+                    panel::row_state(painter, rect, chosen, response.hovered());
                     let icon = egui::Rect::from_min_size(rect.min + EVec2::new(3.0, 2.0), EVec2::splat(ROW - 4.0));
                     match pic {
                         Some(tex) => {
                             painter.image(tex.id(), icon, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                         }
                         None => {
-                            painter.rect_filled(icon, 2.0, pal().inset);
+                            painter.rect_filled(icon, 0.0, pal().inset);
                         }
                     }
                     let x = icon.right() + 8.0;
@@ -397,7 +398,7 @@ impl Hud {
             });
             ui.vertical(|ui| {
                 ui.label(w::caption("FOR"));
-                egui::ComboBox::from_id_salt("spawn_owner").selected_text(label(game, owner)).width(ui.available_width() - 8.0).truncate().show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("spawn_owner").selected_text(label(game, owner)).width(ui.available_width() - 8.0).truncate().show_list(ui, |ui| {
                     for p in 0..game.sim.players.len() as u8 {
                         if ui.selectable_label(owner == p, label(game, p)).clicked() {
                             self.cheats.owner = Some(p);
@@ -436,7 +437,14 @@ fn spawn_hint(ctx: &egui::Context, game: &Game, clear: Clearance) {
     } else {
         tf("Click the map to place {count} × {unit} for {player} · right-click to stop", &[("count", &tool.count), ("unit", &unit), ("player", &game.player_label(tool.owner))])
     };
-    panel::strip(ctx, "spawn_hint", Align2::CENTER_BOTTOM, EVec2::new(clear.center, -clear.bottom - 60.0), |ui| {
+    // (In the room the cheats' own panel leaves at its left, where it leaves enough: over the panel,
+    // the strip hid the unit just chosen.)
+    let screen = ctx.content_rect();
+    let laid = |id: &str| ctx.memory(|m| m.area_rect(egui::Id::new(id)));
+    let wide = laid("spawn_hint").map_or(360.0, |r| r.width() + 16.0);
+    let free = laid("cheat_panel").filter(|_| game.cheat_panel).map(|p| (screen.left() + clear.left, p.left())).filter(|(left, right)| right - left >= wide);
+    let centre = free.map_or(clear.center, |(left, right)| (left + right) / 2.0 - screen.center().x);
+    panel::strip(ctx, "spawn_hint", Align2::CENTER_BOTTOM, EVec2::new(centre, -clear.bottom - 60.0), |ui| {
         ui.label(RichText::new(text).font(strong(13.5)).color(pal().accent_bright));
     });
 }

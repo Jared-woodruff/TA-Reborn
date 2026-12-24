@@ -287,7 +287,7 @@ impl LauncherApp {
     }
 }
 
-/// The shade the banner's words stand on, over the picture in `rect`: whole behind `words` and from there
+/// The shade words stand on, over the picture in `rect`: whole behind `words` and from there
 /// to the picture's left edge and its foot, easing to nothing above them and to their right.
 pub(super) fn shade(rect: Rect, words: Rect) -> Shape {
     const STEPS: usize = 10;
@@ -321,8 +321,9 @@ fn shaded(share: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(4, 5, 8, (255.0 * SHADE * share).round() as u8)
 }
 
-/// The brightest a place behind the banner's words is, whatever the picture.
-pub(super) fn brightest_behind_words() -> Color32 {
+/// The brightest a place behind the words is, whatever the picture.
+#[cfg(test)]
+fn brightest_behind_words() -> Color32 {
     let [r, g, b, a] = shaded(1.0).to_array();
     let over = |c: u8| c.saturating_add(255 - a);
     Color32::from_rgb(over(r), over(g), over(b))

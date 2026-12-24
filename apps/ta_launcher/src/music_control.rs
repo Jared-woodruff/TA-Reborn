@@ -1,11 +1,9 @@
-//! The header's music control, a recessed readout: the note and its level meter turn the
-//! launcher's music on and off at a click (on, the note lit in brass and the meter's bars dancing
-//! while a track plays, at rest between tracks; off, the note alone in steel, struck through, in
-//! the middle of the readout; with no music in the install, the note faint and nothing to click),
-//! and the arrow past its seam opens a small panel: the switch, the track playing, the music's
-//! volume, the next track.
+//! The header's music control, a button in two parts: the note and its level meter turn the launcher's music on and
+//! off at a click (on, the note bright and the meter's bars dancing in green light while a track plays, at rest between
+//! tracks; off, the note alone, struck through; with no music in the install, the note faint and nothing to click), and
+//! the arrow after them opens a small panel: the switch, the track playing, the music's volume, the next track.
 
-use egui::{Color32, CornerRadius, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::metal::{self, Slab};
 use ta_ui::tooltip::TooltipExt as _;
@@ -26,8 +24,8 @@ pub struct MusicControl {
     open: bool,
 }
 
-/// The arrow's width beside the note.
-const ARROW: f32 = 18.0;
+/// How much of the control at its right end is the arrow's: the arrow, and the bolted end past it.
+const ARROW: f32 = 33.0;
 
 impl MusicControl {
     /// Opens its panel (captures).
@@ -40,8 +38,8 @@ impl MusicControl {
     /// the music volume, `available` whether the install has music to play.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, on: bool, playing: Option<&str>, volume: &mut f32, available: bool) -> Option<MusicAction> {
         let mut action = None;
-        // One recessed readout, as an instrument's: the note and its level meter (a click turns
-        // the music on or off), and past a seam the arrow (the panel).
+        // One button in two parts: the note and its level meter (a click turns the music on or off), and the arrow
+        // (the panel).
         let note = Rect::from_min_max(rect.min, pos2(rect.max.x - ARROW, rect.max.y));
         let arrow = Rect::from_min_max(pos2(note.max.x, rect.min.y), rect.max);
         let id = ui.id().with("launcher_music");
@@ -52,20 +50,18 @@ impl MusicControl {
         let hot = ctx.animate_bool_with_time(id.with("hot"), (available && (response.hovered() || response.has_focus())) || opener.hovered() || opener.has_focus() || self.open, 0.12);
         let down = (available && response.is_pointer_button_down_on()) || opener.is_pointer_button_down_on();
         let painter = ui.painter();
-        painter.add(metal::slab(&ctx, rect, Slab::Slot, hot, down));
-        let seam = rect.y_range().shrink(rect.height() * 0.22);
-        painter.vline(arrow.min.x, seam, Stroke::new(1.0, Color32::from_black_alpha(160)));
-        painter.vline(arrow.min.x + 1.0, seam, Stroke::new(1.0, Color32::from_white_alpha(14)));
+        painter.add(metal::slab(&ctx, rect, Slab::Plain, hot, down));
+        let inset = metal::slab_inset(rect.size());
         let lit = on && available;
         // (On, the note stands at the left with its meter; off, alone in the middle: it glides
         // between the two as the music is turned on or off, at once with reduced motion.)
         let lit_t = if ta_ui::motion::reduced(&ctx) { if lit { 1.0 } else { 0.0 } } else { ctx.animate_bool_with_time(id.with("lit"), lit, 0.18) };
-        let size = (note.height() * 0.44).clamp(12.0, 18.0);
-        let (left_x, middle_x) = (note.min.x + 7.0 + size / 2.0, note.center().x);
+        let size = (note.height() * 0.42).clamp(12.0, 16.0);
+        let (left_x, middle_x) = (note.min.x + inset + size / 2.0, (note.min.x + inset + note.max.x) / 2.0);
         let x = middle_x + (left_x - middle_x) * lit_t;
-        let glyph = Rect::from_center_size(pos2(x, note.center().y + if down { 1.0 } else { 0.0 }), vec2(size, size));
+        let glyph = Rect::from_center_size(pos2(x, note.center().y), vec2(size, size));
         let rest = if available { STEEL } else { STEEL_DIM.gamma_multiply(0.55) };
-        paint_note(painter, glyph, rest.lerp_to_gamma(AMBER_BRIGHT, lit_t));
+        paint_note(painter, glyph, if down { ON_LIVE } else { rest.lerp_to_gamma(CREAM_BRIGHT, lit_t) });
         if available && lit_t < 1.0 {
             // Off: struck through, as a muted sound is.
             let cut = [glyph.left_bottom() + vec2(-1.0, 1.0), glyph.right_top() + vec2(1.0, -1.0)];
@@ -74,10 +70,10 @@ impl MusicControl {
         }
         // The level meter, on: four bars beside the note, dancing while a track plays (held at a
         // level with reduced motion, or with the window in the background), at rest in a darker
-        // brass between tracks. Off, there is none.
+        // green between tracks. Off, there is none.
         let sounding = lit && playing.is_some();
         let time = if sounding && !ta_ui::motion::still(&ctx) { ui.input(|i| i.time) } else { 0.0 };
-        let (left, right) = (note.min.x + 7.0 + size + 6.0, note.max.x - 7.0);
+        let (left, right) = (note.min.x + inset + size + 6.0, note.max.x - 3.0);
         let (gap, bars) = (2.0, 4);
         let bar = ((right - left - gap * (bars - 1) as f32) / bars as f32).clamp(2.0, 4.0);
         let foot = glyph.max.y;
@@ -89,8 +85,8 @@ impl MusicControl {
             };
             let x = left + k as f32 * (bar + gap);
             let top = foot - (size * level * lit_t).max(2.0);
-            let colour = if sounding { AMBER } else { AMBER_DIM };
-            painter.rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + bar, foot)), CornerRadius::same(1), colour.gamma_multiply(lit_t));
+            let colour = if sounding { LIVE } else { LIVE_DIM };
+            painter.rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + bar, foot)), CornerRadius::ZERO, colour.gamma_multiply(lit_t));
         }
         // (The bars dance while they are in sight, and the idle animations may move.)
         if time > 0.0 && ui.is_rect_visible(rect) {
@@ -115,9 +111,9 @@ impl MusicControl {
         }
         // The arrow: the panel (a screen reader told it opens one, and whether it is open).
         let painter = ui.painter();
-        let c = arrow.center() + vec2(0.0, if down && opener.is_pointer_button_down_on() { 2.0 } else { 1.0 });
+        let c = pos2(arrow.max.x - inset - 7.0, arrow.center().y + 0.5);
         let points = if self.open { vec![c + vec2(-4.0, 2.0), c + vec2(4.0, 2.0), c + vec2(0.0, -3.0)] } else { vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)] };
-        painter.add(Shape::convex_polygon(points, if self.open || opener.hovered() || opener.has_focus() { AMBER_BRIGHT } else { STEEL }, Stroke::NONE));
+        painter.add(Shape::convex_polygon(points, if down { ON_LIVE } else if self.open || opener.hovered() || opener.has_focus() { CREAM_BRIGHT } else { STEEL }, Stroke::NONE));
         opener.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("MUSIC OPTIONS")));
         widgets::focus_ring(ui, &opener, arrow.shrink(2.0));
         let opener = opener.hover_tip(t("The music: what plays, its volume, the next track"));
@@ -145,10 +141,9 @@ impl MusicControl {
             let inner = frame.show(ui, |ui| {
                 ui.set_width(width - 2.0 * space::L);
                 ui.spacing_mut().item_spacing.y = space::S;
-                // The caption, the music's switch at its right (as the Settings' switches are: the
-                // brass buttons stay for what starts something).
+                // The caption, the music's switch at its right.
                 ui.horizontal(|ui| {
-                    ui.label(widgets::caption(n("LAUNCHER MUSIC")).color(AMBER));
+                    ui.label(widgets::caption(n("LAUNCHER MUSIC")).color(CREAM));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_enabled_ui(available, |ui| {
                             let mut switch = on;
@@ -182,9 +177,8 @@ impl MusicControl {
             ui.painter().set(
                 background,
                 Shape::Vec(vec![
-                    Shape::Rect(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(rect, CornerRadius::same(3))),
-                    metal::riveted_plate(ui.ctx(), rect, PANEL_HI, 0.0),
-                    Shape::rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, LINE), StrokeKind::Inside),
+                    Shape::Rect(egui::Shadow { offset: [0, 6], blur: 22, spread: 2, color: Color32::from_black_alpha(205) }.as_shape(rect, CornerRadius::ZERO)),
+                    metal::riveted_plate(ui.ctx(), rect, PANEL, 0.0),
                 ]),
             );
         });
@@ -257,7 +251,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         ctx.enable_accesskit();
-        let rect = Rect::from_min_size(pos2(300.0, 20.0), vec2(84.0, 40.0));
+        let rect = Rect::from_min_size(pos2(300.0, 20.0), vec2(96.0, 38.0));
         let arrow = Rect::from_min_max(pos2(rect.max.x - ARROW, rect.min.y), rect.max);
         let mut control = MusicControl::default();
         let run = |control: &mut MusicControl, key: Option<egui::Key>| {
@@ -273,11 +267,11 @@ mod tests {
             output.textures_delta.clear();
             (output, ids)
         };
-        // Where the brass focus ring is drawn (its rectangle), if it is.
+        // Where the focus ring is drawn (its rectangle), if it is.
         fn ring(shape: &Shape) -> Option<Rect> {
             match shape {
                 Shape::Vec(shapes) => shapes.iter().find_map(ring),
-                Shape::Rect(r) if r.stroke.color == AMBER_BRIGHT && r.stroke.width == 2.0 => Some(r.rect),
+                Shape::Rect(r) if r.stroke.color == LIVE_BRIGHT && r.stroke.width > 1.5 => Some(r.rect),
                 _ => None,
             }
         }
@@ -302,7 +296,7 @@ mod tests {
     }
 
     /// Off, the readout is the note alone (four flat dashes beside it read as a meter gone wrong);
-    /// on, its meter stands beside it: in brass while a track plays, darker between tracks. With no
+    /// on, its meter stands beside it: bright while a track plays, darker between tracks. With no
     /// music in the install, there is none either.
     #[test]
     fn the_meter_shows_only_while_the_music_is_on() {
@@ -313,8 +307,8 @@ mod tests {
                 _ => 0,
             }
         }
-        let rect = Rect::from_min_size(pos2(300.0, 20.0), vec2(84.0, 40.0));
-        for (on, playing, available, brass, dark) in [(true, Some("music/14.mp3"), true, 4, 0), (true, None, true, 0, 4), (false, None, true, 0, 0), (true, None, false, 0, 0)] {
+        let rect = Rect::from_min_size(pos2(300.0, 20.0), vec2(96.0, 38.0));
+        for (on, playing, available, bright, dark) in [(true, Some("music/14.mp3"), true, 4, 0), (true, None, true, 0, 4), (false, None, true, 0, 0), (true, None, false, 0, 0)] {
             // (A context of its own each: the note glides from its last place, else.)
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
@@ -326,7 +320,7 @@ mod tests {
             });
             output.textures_delta.clear();
             let count = |colour| output.shapes.iter().map(|s| bars(&s.shape, colour)).sum::<usize>();
-            assert_eq!((count(AMBER), count(AMBER_DIM)), (brass, dark), "on {on}, playing {playing:?}, available {available}");
+            assert_eq!((count(LIVE), count(LIVE_DIM)), (bright, dark), "on {on}, playing {playing:?}, available {available}");
         }
     }
 

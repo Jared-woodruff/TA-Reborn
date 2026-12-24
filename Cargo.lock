@@ -4627,6 +4627,7 @@ version = "1.1.6"
 dependencies = [
  "anyhow",
  "clap",
+ "egui",
  "env_logger",
  "flate2",
  "image",
@@ -4655,8 +4656,10 @@ name = "ta_ui"
 version = "1.1.6"
 dependencies = [
  "egui",
+ "glam",
  "image",
  "log",
+ "rayon",
  "rfd",
  "ta_config",
  "ta_data",

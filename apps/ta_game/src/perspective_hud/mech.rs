@@ -10,7 +10,7 @@ use super::data::Readouts;
 use super::kit::{Pen, clock};
 use super::{PHOSPHOR, View, sight};
 use crate::perspective::Perspective;
-use crate::theme::{AMBER, AMBER_BRIGHT};
+use crate::theme::{CREAM, CREAM_BRIGHT};
 
 /// The glass over the world. Returns the room its marks take (what else is written over the world
 /// keeps off it).
@@ -40,7 +40,7 @@ fn reticle(pen: &Pen, c: Pos2) {
         let d = clock(k as f32 * std::f32::consts::FRAC_PI_2);
         pen.line(c + d * pen.s(22.0), c + d * pen.s(31.0), 1.6, col);
     }
-    pen.dot(c, 2.2, AMBER_BRIGHT);
+    pen.dot(c, 2.2, CREAM_BRIGHT);
     for sd in [-1.0f32, 1.0] {
         let a = pen.s(60.0);
         pen.path(vec![c + vec2(sd * a, -pen.s(14.0)), c + vec2(sd * (a + pen.s(8.0)), -pen.s(14.0)), c + vec2(sd * (a + pen.s(8.0)), pen.s(14.0)), c + vec2(sd * a, pen.s(14.0))], 1.6, col.gamma_multiply(0.7));
@@ -80,18 +80,18 @@ fn twist(pen: &Pen, rd: &Readouts, c: Pos2) {
     let base = c + d * pen.s(r);
     for k in [-1.0f32, 1.0] {
         let q = base + side * pen.s(3.2 * k);
-        pen.line(q - d * pen.s(5.0), q + d * pen.s(6.0), 2.4, AMBER_BRIGHT);
+        pen.line(q - d * pen.s(5.0), q + d * pen.s(6.0), 2.4, CREAM_BRIGHT);
     }
     // Past the arc's end, an arrow says the legs are further round.
     if rd.twist.abs() > ARC_TWIST {
         let way = if rd.twist > 0.0 { 1.0 } else { -1.0 };
         let tip = base + side * pen.s(-way * 12.0);
-        pen.fill(vec![tip, tip + side * pen.s(way * 6.0) + d * pen.s(4.0), tip + side * pen.s(way * 6.0) - d * pen.s(4.0)], AMBER_BRIGHT);
+        pen.fill(vec![tip, tip + side * pen.s(way * 6.0) + d * pen.s(4.0), tip + side * pen.s(way * 6.0) - d * pen.s(4.0)], CREAM_BRIGHT);
     }
     // The torso's gun, if it is not where the eye looks.
     if let Some(az) = rd.turret.filter(|az| (az - rd.twist).abs() > 6.0) {
         let g = clock((180.0 + ((rd.twist - az) / ARC_TWIST * ARC).clamp(-ARC, ARC)).to_radians());
-        pen.line(c + g * pen.s(r - 7.0), c + g * pen.s(r + 1.0), 2.0, AMBER);
+        pen.line(c + g * pen.s(r - 7.0), c + g * pen.s(r + 1.0), 2.0, CREAM);
     }
 }
 

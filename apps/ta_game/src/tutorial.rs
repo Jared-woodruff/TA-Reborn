@@ -20,6 +20,7 @@ use ta_ui::widgets::{self as w, ActionButton};
 
 use crate::game::{CommandMode, Game};
 use crate::hud::anchors::Anchors;
+use crate::hud::row_of;
 use crate::overlay::Overlay;
 use crate::setup::{Controller, GameSetup};
 use crate::theme::*;
@@ -1062,10 +1063,12 @@ impl Tutorial {
         let total = lesson.steps.len();
         egui::Area::new(egui::Id::new("tutorial")).fixed_pos(view.min + vec2(16.0, 16.0)).order(egui::Order::Foreground).show(ctx, |ui| {
             let background = ui.painter().add(egui::Shape::Noop);
-            let inner = egui::Frame::new().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
-                ui.set_width(420.0);
-                ui.horizontal(|ui| {
-                    ui.label(w::caption(&tf("LESSON {n} · {title}", &[("n", &(self.lesson + 1)), ("title", &t(lesson.title))])).color(AMBER));
+            // (More at the foot, where the buttons' shadows fall.)
+            let inner = egui::Frame::new().inner_margin(Margin { left: 18, right: 18, top: 13, bottom: 18 }).show(ui, |ui| {
+                ui.set_width(card_width(ui));
+                // (As high as the button at its end.)
+                row_of(ui, 26.0, |ui| {
+                    ui.label(w::caption(&tf("LESSON {n} · {title}", &[("n", &(self.lesson + 1)), ("title", &t(lesson.title))])).color(CREAM));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if !self.finished {
                             let (glyph, tip) = if self.folded { (w::Glyph::Down, n("Show the instructions")) } else { (w::Glyph::Up, n("Fold the instructions away")) };
@@ -1077,24 +1080,19 @@ impl Tutorial {
                     });
                 });
                 ui.add_space(2.0);
-                // A segment per step.
-                let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), egui::Sense::hover());
+                // A light per step: lit as it is done, half lit while it is being done.
+                let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
                 let seg = bar.width() / total as f32;
+                let mut works = ta_ui::steel::Works::new(ui.ctx(), 1.0);
                 for k in 0..total {
-                    let r = egui::Rect::from_min_size(egui::pos2(bar.min.x + seg * k as f32 + 1.0, bar.min.y), vec2(seg - 2.0, 4.0));
+                    let r = egui::Rect::from_min_size(egui::pos2(bar.min.x + seg * k as f32 + 1.0, bar.min.y), vec2(seg - 2.0, bar.height()));
                     let done = self.finished || k < self.step || k == self.step && self.done_for > 0.0;
-                    let color = if done {
-                        AMBER
-                    } else if k == self.step {
-                        AMBER_DIM
-                    } else {
-                        LINE_HI
-                    };
-                    ui.painter().rect_filled(r, 1.0, color);
+                    works.one_lamp(r, if done { 1.0 } else if k == self.step { 0.4 } else { 0.0 }, ta_ui::steel::Lamp::Green);
                 }
+                ui.painter().add(works.done());
                 if self.finished {
                     ui.add_space(10.0);
-                    ui.label(RichText::new(t("LESSON COMPLETE")).font(display(24.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(2.0)));
+                    ta_ui::metal::embossed_label(ui, RichText::new(t("LESSON COMPLETE")).font(display(24.0)), CREAM_BRIGHT);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if self.lesson + 1 < LESSONS.len() && ui.add(ActionButton::primary("NEXT LESSON")).clicked() {
@@ -1126,22 +1124,22 @@ impl Tutorial {
                 ui.add(egui::Label::new(RichText::new(text).font(body(14.5)).color(if done { GREEN } else { TEXT_BRIGHT })).wrap());
                 if !done && let Some(count) = self.count(game) {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(count).font(strong(12.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(0.6)));
+                    ui.label(RichText::new(count).font(strong(12.5)).color(CREAM));
                 }
                 if !done && !step.hint.is_empty() && self.stuck_for >= HINT_AFTER {
                     ui.add_space(8.0);
-                    ui.label(w::caption(n("HINT")).color(AMBER_DIM));
+                    ui.label(w::caption(n("HINT")).color(CREAM_DIM));
                     let hint = crate::keys::fill(words_for(step.hint, game.keys.config()), game.keys.config(), game.order_button);
                     ui.add(egui::Label::new(RichText::new(hint).font(body(13.5)).color(TEXT)).wrap());
                 }
                 ui.add_space(10.0);
-                ui.horizontal(|ui| {
+                row_of(ui, 32.0, |ui| {
                     if matches!(step.check, Check::Continue) {
                         if ui.add(ActionButton::primary("CONTINUE")).clicked() {
                             self.advance(game);
                         }
                     } else if done {
-                        ui.label(RichText::new(t("DONE")).font(strong(13.0)).color(GREEN).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
+                        ui.label(RichText::new(t("DONE")).font(strong(13.0)).color(GREEN));
                     } else if ui.add(ActionButton::secondary("SKIP")).on_hover_text(ta_ui::i18n::t("Go on without doing this step")).clicked() {
                         self.advance(game);
                     }
@@ -1154,7 +1152,7 @@ impl Tutorial {
                         let label = if self.leave_armed { ta_ui::i18n::n("REALLY LEAVE?") } else { ta_ui::i18n::n("LEAVE") };
                         // (A double click on it asks, and leaves nothing.)
                         let fresh = self.leave_armed && ta_ui::fresh::just_up(ui.ctx(), egui::Id::new("tutorial_leave"));
-                        if ui.add(ActionButton::secondary(label).answers(fresh)).on_hover_text(ta_ui::i18n::t("Back to the main menu: this lesson starts over next time")).clicked() {
+                        if ui.add(ActionButton::secondary(label).within(ui.available_width()).answers(fresh)).on_hover_text(ta_ui::i18n::t("Back to the main menu: this lesson starts over next time")).clicked() {
                             if self.leave_armed {
                                 action = TutorialAction::Menu;
                             }
@@ -1168,15 +1166,22 @@ impl Tutorial {
             ui.painter().set(
                 background,
                 egui::Shape::Vec(vec![
-                    shadow.as_shape(r, CornerRadius::same(2)).into(),
-                    egui::Shape::rect_filled(r.expand(1.0), CornerRadius::same(3), ta_ui::metal::STEEL_EDGE),
+                    shadow.as_shape(r, CornerRadius::ZERO).into(),
+                    egui::Shape::rect_filled(r.expand(1.0), CornerRadius::ZERO, ta_ui::metal::STEEL_EDGE),
                     ta_ui::metal::riveted_plate(ui.ctx(), r, PANEL, 0.0),
-                    egui::Shape::rect_filled(egui::Rect::from_min_size(r.min + vec2(14.0, 0.0), vec2(72.0, 2.0)), CornerRadius::ZERO, AMBER),
                 ]),
             );
         });
         action
     }
+}
+
+/// How wide the instructions' card is: wider in a language whose buttons at its foot need it, the question
+/// LEAVE asks among them as far as that goes.
+fn card_width(ui: &egui::Ui) -> f32 {
+    let wide = |label: &str| ActionButton::secondary(label).width_in(ui);
+    let beside = wide("SKIP") + wide("SHOW ME") + 2.0 * ui.spacing().item_spacing.x;
+    420f32.max(beside + wide("LEAVE")).max((beside + wide("REALLY LEAVE?")).min(500.0))
 }
 
 /// The lessons' lines that say keys in words of their own (as they are spoken), and what takes
@@ -1264,7 +1269,7 @@ fn draw_pointer(ctx: &egui::Context, game: &Game, camera: &Camera, view: Rect, s
         ctx.request_repaint();
     }
     if let Pointer::Ui(rect) = pointer {
-        painter.rect_stroke(rect.expand(2.0 + 2.0 * wave), CornerRadius::same(3), Stroke::new(2.5, AMBER.gamma_multiply(0.55 + 0.45 * wave)), StrokeKind::Outside);
+        painter.rect_stroke(rect.expand(2.0 + 2.0 * wave), CornerRadius::ZERO, Stroke::new(2.5, LIVE_BRIGHT.gamma_multiply(0.55 + 0.45 * wave)), StrokeKind::Outside);
         // The arrow from just past TA's side panel for what is on it, else from above, else from
         // below (the top of the screen).
         let screen = ctx.content_rect();
@@ -1307,14 +1312,14 @@ fn draw_pointer(ctx: &egui::Context, game: &Game, camera: &Camera, view: Rect, s
     }
 }
 
-/// An arrow with its tip at `tip`, pointing along `dir` (a unit vector): brass, outlined.
+/// An arrow with its tip at `tip`, pointing along `dir` (a unit vector): green light, outlined.
 fn arrow(painter: &egui::Painter, tip: Pos2, dir: egui::Vec2) {
     let side = vec2(-dir.y, dir.x);
     let base = tip - dir * 16.0;
     let outline = Stroke::new(1.5, Color32::from_black_alpha(210));
     let shaft = vec![base + side * 4.5, base - side * 4.5, base - side * 4.5 - dir * 14.0, base + side * 4.5 - dir * 14.0];
-    painter.add(egui::Shape::convex_polygon(shaft, AMBER, outline));
-    painter.add(egui::Shape::convex_polygon(vec![tip, base + side * 11.0, base - side * 11.0], AMBER, outline));
+    painter.add(egui::Shape::convex_polygon(shaft, LIVE_BRIGHT, outline));
+    painter.add(egui::Shape::convex_polygon(vec![tip, base + side * 11.0, base - side * 11.0], LIVE_BRIGHT, outline));
 }
 
 /// What the lessons page asks the menu to do.
@@ -1336,13 +1341,21 @@ pub fn page(ctx: &egui::Context, done: &[u8]) -> PageAction {
     // below the first's top, as last drawn. (Each card's own: in a language whose lessons' lines
     // wrap, they differ, and a stride taken from the first two left room for most of another,
     // which the scroll area then left blank.)
-    let sizes = egui::Id::new("tutorial_page_sizes");
-    let (head, bottoms) = ctx.data(|d| d.get_temp::<(f32, Vec<f32>)>(sizes)).unwrap_or_else(|| (220.0, (1..=LESSONS.len()).map(|k| k as f32 * 110.0 - CARD_GAP).collect()));
-    let free = ctx.content_rect().height() - 16.0 - head;
-    let (scroll, room) = lessons_room(&bottoms, free, ctx.content_rect().height() - 16.0);
+    // The page takes a lower header where they do not all fit under its full one (720 points high,
+    // in the languages whose lines wrap): a page of more than its room is shown smaller, and its
+    // lettering is less sharp for it. (By the full header's own head, as last drawn with it: judged
+    // by the lower one's, it would be back and forth between the two.)
+    let sizes = egui::Id::new(("tutorial_page_sizes", ta_ui::i18n::language()));
+    let (full, lower, bottoms) = ctx
+        .data(|d| d.get_temp::<(Option<f32>, f32, Vec<f32>)>(sizes))
+        .unwrap_or_else(|| (None, 176.0, (1..=LESSONS.len()).map(|k| k as f32 * 110.0 - CARD_GAP).collect()));
+    let page = ctx.content_rect().height();
+    let low = full.is_some_and(|full| full + bottoms.last().copied().unwrap_or(0.0) > page - 20.0);
+    let head = if low { lower } else { full.unwrap_or(220.0) };
+    let (scroll, room) = lessons_room(&bottoms, page - 16.0 - head, page - 16.0);
     let mut list = 0.0;
     let mut cards: Vec<egui::Rect> = Vec::new();
-    let response = panel::page(ctx, "tutorial", Panel::new("TUTORIAL").subtitle(&subtitle).width(760.0).exit(Exit::Back), |ui| {
+    let response = panel::page(ctx, "tutorial", Panel::new("TUTORIAL").subtitle(&subtitle).width(760.0).exit(Exit::Back).low(low), |ui| {
         ui.label(RichText::new(t("Short guided games on Painted Desert against an enemy that stays out of your way. Follow the panel at the top left; each step ticks off as you do it.")).color(TEXT));
         ui.add_space(6.0);
         // The first lesson not done yet is the one to play.
@@ -1356,15 +1369,14 @@ pub fn page(ctx: &egui::Context, done: &[u8]) -> PageAction {
                 // (The cards come in one after another as the page does.)
                 let drawn = panel::list_entry(ui, i, |ui| egui::Frame::new()
                     .fill(PANEL)
-                    .stroke(Stroke::new(1.0, if next == Some(i) { AMBER_DIM } else { LINE }))
-                    .corner_radius(CornerRadius::same(2))
+                    .stroke(Stroke::new(1.0, if next == Some(i) { LIVE_DIM } else { LINE }))
                     .inner_margin(Margin { left: 14, right: 12, top: 6, bottom: 6 })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             // (The words wrap short of the button.)
                             let words = (ui.available_width() - 58.0 - wide).max(220.0);
-                            w::figures(ui, i + 1, 2, true, display(30.0), if complete { STEEL } else { AMBER });
+                            w::figures(ui, i + 1, 2, true, display(30.0), if complete { STEEL } else { CREAM });
                             ui.add_space(8.0);
                             ui.vertical(|ui| {
                                 ui.set_width(words);
@@ -1372,10 +1384,10 @@ pub fn page(ctx: &egui::Context, done: &[u8]) -> PageAction {
                                 // words under it (on a line of its own where the title leaves no room).
                                 // (Its figures whole should it wrap: no "min" alone on a line.)
                                 let facts = w::keep_facts_whole(&tf("{n} steps · about {minutes} min", &[("n", &lesson.steps.len()), ("minutes", &lesson.minutes)]), "");
-                                let facts = RichText::new(facts).font(body(12.5)).color(if next == Some(i) { AMBER } else { STEEL_DIM });
+                                let facts = RichText::new(facts).font(body(12.5)).color(if next == Some(i) { CREAM } else { STEEL_DIM });
                                 let mut said = false;
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(t(lesson.title)).font(strong(16.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+                                    ui.label(RichText::new(t(lesson.title)).font(strong(16.0)).color(TEXT_BRIGHT));
                                     if complete {
                                         w::tag(ui, "DONE", GREEN);
                                     }
@@ -1395,7 +1407,7 @@ pub fn page(ctx: &egui::Context, done: &[u8]) -> PageAction {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                                     for skill in lesson.teaches {
-                                        w::tag(ui, skill, if complete { STEEL } else { AMBER_DIM });
+                                        w::tag(ui, skill, if complete { STEEL } else { CREAM });
                                     }
                                 });
                             });
@@ -1423,7 +1435,9 @@ pub fn page(ctx: &egui::Context, done: &[u8]) -> PageAction {
         Some(first) if cards.len() == LESSONS.len() => cards.iter().map(|r| r.bottom() - first.top()).collect(),
         _ => bottoms,
     };
-    ctx.data_mut(|d| d.insert_temp(sizes, (response.rect.height() - list, measured)));
+    let head = response.rect.height() - list;
+    let (full, lower) = if low { (full, head) } else { (Some(head), lower) };
+    ctx.data_mut(|d| d.insert_temp(sizes, (full, lower, measured)));
     if response.exit {
         action = PageAction::Back;
     }

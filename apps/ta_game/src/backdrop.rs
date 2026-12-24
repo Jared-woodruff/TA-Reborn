@@ -5,12 +5,12 @@
 //! cast put down; its orders and events come on its own clock, and its light, weather and camera
 //! are its own. A caption names the world and the moment as each scene comes up.
 //!
-//! The camera is the scene's free camera, the picture shifted right of the title menu
-//! ([`Film::camera`]: a lens shift, the perspective unchanged) and leaning a little towards the
-//! pointer; with reduced motion it holds each scene's first view. Left alone on the title menu a
-//! while (or asked to: WATCH), the menu steps aside and the film plays on its own between black
-//! bars, its subject in the middle ([`Film::watching`]); any key, click or move brings the menu
-//! back.
+//! The menus stand on a wall by default, the film waiting its turn behind it; or on the film itself
+//! (Settings · Interface · MENU BACKDROP). Left alone on the title menu a while (or asked to: WATCH),
+//! the menu, and the wall with it, steps aside and the film plays on its own between black bars
+//! ([`Film::watching`]); any key, click or move brings the menu back. The camera is the scene's free
+//! camera ([`Film::camera`]), leaning a little towards the pointer; with reduced motion it holds each
+//! scene's first view.
 //!
 //! A unit skin is seen in battle in a scene of its own ([`Plan::skin`]: `--skin-in-battle`, the
 //! launcher's SEE IT IN BATTLE), over and over, with no menu under it: a click, or Escape, closes the
@@ -19,8 +19,7 @@
 //! The worlds take turns from one visit to the next. In a season (the launcher's seasonal
 //! setting: Halloween, Christmas, the New Year) its scenes join their worlds' own, and the first
 //! visit opens on one of them. With a mod that leaves out the units the scenes need, the battle of old plays instead
-//! ([`Plan::choose`] finds nothing to play), as it does when the player picks it (Settings ·
-//! Interface · MENU BACKDROP). Captures: `TA_BACKDROP=<world>/<scene>` starts there (`<world>`
+//! ([`Plan::choose`] finds nothing to play), as it does when the player picks it. Captures: `TA_BACKDROP=<world>/<scene>` starts there (`<world>`
 //! alone: its opener), `TA_BACKDROP_WATCH=1` with the menu stepped aside; `TA_BACKDROP_DIR=<dir>`
 //! reads the scenes from that folder's files (`backdrop/`'s, being written) rather than the game's.
 
@@ -227,10 +226,8 @@ const LEAN: f32 = 0.025;
 const MOST_LEAN: f32 = 28.0;
 /// The eye stays this far over the ground or the sea, leaning or not.
 const LOWEST_EYE: f32 = 2.0;
-/// How fast the lean, the picture's shift and the watching ease to where they are going (per
-/// second, exponentially).
+/// How fast the lean and the watching ease to where they are going (per second, exponentially).
 const LEAN_EASE: f32 = 2.2;
-const COMPOSE_EASE: f32 = 1.6;
 const WATCH_EASE: f32 = 2.0;
 /// How fast what the camera looks at follows where the scene puts it (per second,
 /// exponentially): a camera tracking units turns smoothly when one of them dies or a new one
@@ -446,11 +443,9 @@ pub struct Film {
     rng: u64,
     /// The view held with reduced motion: the scene's first (a skin's, [`SKIN_HELD`]).
     held: Option<FreeView>,
-    /// Eased: how far the eye leans towards the pointer (-1..1 each way), how far the picture
-    /// stands right of the middle (0..1 of the way the title menu asks), and how far the menu
+    /// Eased: how far the eye leans towards the pointer (-1..1 each way), and how far the menu
     /// has stepped aside for the film (0..1).
     lean: Vec2,
-    compose: f32,
     watch: f32,
     /// What the camera looks at, following the scene's (see [`LOOK_EASE`]); none until the
     /// scene's first view (each cut starts it again).
@@ -500,7 +495,6 @@ impl Film {
             rng: plan.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
             held: None,
             lean: Vec2::ZERO,
-            compose: 1.0,
             watch: 0.0,
             look: None,
             watching: std::env::var("TA_BACKDROP_WATCH").is_ok_and(|v| v == "1"),
@@ -511,7 +505,6 @@ impl Film {
         film.watching |= film.shows_a_skin();
         if film.watching {
             film.watch = 1.0;
-            film.compose = 0.0;
         }
         film.refill();
         film
@@ -659,10 +652,9 @@ impl Film {
     }
 
     /// The camera this frame: the scene's free camera at its clock (its first view held, a skin's last, with
-    /// `still`), leaning towards the `pointer` (-1..1 across and down the window, or None), the
-    /// picture shifted `shift` px right (the title menu's room, or none while watching), its
+    /// `still`), leaning towards the `pointer` (-1..1 across and down the window, or None), its
     /// depth of field focused on what it looks at (the distance, returned).
-    pub fn camera(&mut self, game: &Game, camera: &mut ta_render::Camera, pointer: Option<Vec2>, shift: f32, still: bool, dt: f32) -> Option<f32> {
+    pub fn camera(&mut self, game: &Game, camera: &mut ta_render::Camera, pointer: Option<Vec2>, still: bool, dt: f32) -> Option<f32> {
         let k = |rate: f32| 1.0 - (-dt.max(0.0) * rate).exp();
         let landing = self.landing.as_mut().map(|over| std::mem::replace(over, *over + dt.clamp(0.0, 0.05)));
         self.watched = if self.watching { self.watched + dt.max(0.0) } else { 0.0 };
@@ -671,8 +663,6 @@ impl Film {
         if (self.watch - watch_to).abs() < 0.002 {
             self.watch = watch_to;
         }
-        let compose_to = 1.0 - self.watch;
-        self.compose += (compose_to - self.compose) * k(COMPOSE_EASE);
         let lean_to = if still { Vec2::ZERO } else { pointer.unwrap_or(Vec2::ZERO).clamp(Vec2::splat(-1.0), Vec2::splat(1.0)) };
         self.lean += (lean_to - self.lean) * k(LEAN_EASE);
         let clock = self.clock(game);
@@ -688,7 +678,7 @@ impl Film {
         } else {
             self.run.free_view(game, clock)
         };
-        camera.view_offset = Vec2::new(shift * self.compose, 0.0);
+        camera.view_offset = Vec2::ZERO;
         let Some(mut v) = view else {
             // (A scene on a path rather than the free camera: as it is filmed.)
             self.run.camera(game, camera, clock);

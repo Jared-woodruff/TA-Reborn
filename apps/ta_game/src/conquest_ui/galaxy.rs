@@ -1,6 +1,6 @@
 //! The galaxy map: deep space; each charted system's territory (the ground nearer it than any
-//! other, in its owner's colour, the front between ours and theirs drawn in brass); the lanes
-//! (ours in our colour, those we can attack along in brass, flowing towards the enemy, the rest
+//! other, in its owner's colour, the front between ours and theirs drawn in gold); the lanes
+//! (ours in our colour, those we can attack along in gold, flowing towards the enemy, the rest
 //! dashed); the route to the enemy capital when it is wanted; an enemy counter-attack, a red
 //! arrow along its lane; the planets (the worlds of their maps, ringed in their owner's colour,
 //! those within reach pulsing, one under attack pulsing red, the capital crowned, our home
@@ -23,6 +23,9 @@ use crate::theme::*;
 /// How far round a system's planet its selection reticle reaches, and how far out its name
 /// stays clear of that (both at a galaxy's normal size).
 pub(super) const SELECT_RING: f32 = 10.0;
+/// What is within reach: the front, the lanes we can attack along, the rings round the systems at
+/// their end. (Gold, as the page's own words call those rings in every language.)
+pub(super) const REACH: Color32 = WARN;
 const LABEL_CLEAR: f32 = SELECT_RING + 3.0;
 
 /// How the galaxy is shown.
@@ -137,23 +140,23 @@ pub(crate) fn paint_planet(painter: &egui::Painter, p: Pos2, r: f32, base: Color
 }
 
 /// The enemy capital's crown over a planet `r` across round `p` (`scale` 1 on a normal galaxy):
-/// three tines with balls on a band, in brass, edged dark.
+/// three tines with balls on a band, in cream metal, edged dark.
 pub(super) fn paint_crown(painter: &egui::Painter, p: Pos2, r: f32, scale: f32) {
     let foot = p.y - r - 4.0 * scale;
     let s = |x: f32, y: f32| pos2(p.x + x * scale, foot + y * scale);
     let tines = [(-7.0, -9.0), (0.0, -12.0), (7.0, -9.0)];
-    for (edge, color) in [(1.2 * scale, Color32::from_black_alpha(190)), (0.0, AMBER)] {
+    for (edge, color) in [(1.2 * scale, Color32::from_black_alpha(190)), (0.0, CREAM)] {
         let grow = |q: Pos2, toward: Pos2| q + (q - toward).normalized() * edge;
         let centre = s(0.0, -3.0);
         for (x, y) in tines {
             painter.add(Shape::convex_polygon(vec![grow(s(x - 3.2, -3.0), centre), grow(s(x, y), centre), grow(s(x + 3.2, -3.0), centre)], color, Stroke::NONE));
-            painter.circle_filled(s(x, y - 0.6), 1.5 * scale + edge, if edge > 0.0 { color } else { AMBER_BRIGHT });
+            painter.circle_filled(s(x, y - 0.6), 1.5 * scale + edge, if edge > 0.0 { color } else { CREAM_BRIGHT });
         }
         let band = Rect::from_min_max(s(-9.0, -4.0), s(9.0, 0.0)).expand(edge);
         if edge > 0.0 {
-            painter.rect_filled(band, 1.0, color);
+            painter.rect_filled(band, 0.0, color);
         } else {
-            painter.add(ta_ui::metal::vgrad(band, AMBER_BRIGHT, AMBER_DIM));
+            painter.add(ta_ui::metal::vgrad(band, CREAM_BRIGHT, CREAM_DIM));
         }
     }
 }
@@ -191,15 +194,15 @@ pub(super) fn paint_threat(painter: &egui::Painter, left_mid: Pos2, threat: u8, 
     }
 }
 
-/// A reward's colour: metal's steel, energy's yellow, the units' blue, the college's brass,
+/// A reward's colour: metal's blue-white, energy's yellow, the units' blue, the college's cream,
 /// the sensors' cyan, the depot's green.
 pub(super) fn reward_color(reward: Reward) -> Color32 {
     match reward {
         Reward::None => STEEL,
-        Reward::Mines => Color32::from_rgb(196, 204, 214),
-        Reward::Reactors => Color32::from_rgb(246, 206, 72),
-        Reward::Foundry | Reward::Airfield => Color32::from_rgb(140, 186, 242),
-        Reward::Academy => AMBER_BRIGHT,
+        Reward::Mines => METAL_INK.lerp_to_gamma(Color32::WHITE, 0.45),
+        Reward::Reactors => ENERGY_INK,
+        Reward::Foundry | Reward::Airfield => Color32::from_rgb(110, 164, 236),
+        Reward::Academy => CREAM_BRIGHT,
         Reward::Sensors => Color32::from_rgb(110, 214, 232),
         Reward::Depot => Color32::from_rgb(128, 206, 124),
     }
@@ -224,8 +227,8 @@ pub(super) fn paint_reward(painter: &egui::Painter, c: Pos2, size: f32, reward: 
             painter.add(Shape::convex_polygon(vec![at(-0.5, -1.0), at(3.5, -1.0), at(-1.5, 6.0)], color, Stroke::NONE));
         }
         Reward::Foundry => {
-            painter.rect_filled(Rect::from_min_max(at(-5.5, 0.5), at(5.5, 4.5)), 1.5 * u, color);
-            painter.rect_filled(Rect::from_min_max(at(-2.5, -2.5), at(2.0, 0.5)), 1.0 * u, color);
+            painter.rect_filled(Rect::from_min_max(at(-5.5, 0.5), at(5.5, 4.5)), 0.0, color);
+            painter.rect_filled(Rect::from_min_max(at(-2.5, -2.5), at(2.0, 0.5)), 0.0, color);
             painter.line_segment([at(2.0, -1.2), at(6.0, -2.8)], line);
         }
         Reward::Airfield => {
@@ -249,18 +252,18 @@ pub(super) fn paint_reward(painter: &egui::Painter, c: Pos2, size: f32, reward: 
         }
         Reward::Depot => {
             let crate_ = Rect::from_min_max(at(-5.0, -5.0), at(5.0, 5.0));
-            painter.rect(crate_, 1.0 * u, color.gamma_multiply(0.3), line, egui::StrokeKind::Inside);
+            painter.rect(crate_, 0.0, color.gamma_multiply(0.3), line, egui::StrokeKind::Inside);
             painter.line_segment([at(0.0, -3.0), at(0.0, 3.0)], Stroke::new(2.0 * u, color));
             painter.line_segment([at(-3.0, 0.0), at(3.0, 0.0)], Stroke::new(2.0 * u, color));
         }
     }
 }
 
-/// A perk's glyph round `c`, `size` points across, in the Commander's brass: a gear, a shield, a
-/// sight, a star, a capacitor's plates, a quartermaster's crates.
+/// A perk's glyph round `c`, `size` points across, in cream metal: a gear, a shield, a sight, a
+/// star, a capacitor's plates, a quartermaster's crates.
 pub(crate) fn paint_perk(painter: &egui::Painter, c: Pos2, size: f32, perk: crate::conquest::Perk) {
     use crate::conquest::Perk;
-    let color = AMBER_BRIGHT;
+    let color = CREAM_BRIGHT;
     let u = size / 12.0;
     let at = |x: f32, y: f32| c + vec2(x * u, y * u);
     let line = Stroke::new(1.6 * u, color);
@@ -421,7 +424,7 @@ impl ConquestPage {
         let hot = |i: usize| input.hovered == Some(i) || self.selected == Some(i) || focused == Some(i);
 
         // Territory: each system's ground, brighter towards its world; the rim of what is held
-        // in the owner's colour, the front between ours and theirs in brass.
+        // in the owner's colour, the front between ours and theirs in gold.
         let reach: Vec<f32> = (0..n).map(|i| territory_reach(c, &points, i, k)).collect();
         let cells = territories(&points, &reach);
         for (i, cell) in cells.iter().enumerate() {
@@ -450,8 +453,8 @@ impl ConquestPage {
                 match across {
                     // The front, drawn once from our side: a glow, then the line.
                     Some(j) if mine && c.systems[j].owner != Owner::Player => {
-                        painter.line_segment([a, b], Stroke::new(6.0 * k, AMBER.gamma_multiply(0.10)));
-                        painter.line_segment([a, b], Stroke::new(1.6 * k, AMBER.gamma_multiply(0.62)));
+                        painter.line_segment([a, b], Stroke::new(6.0 * k, REACH.gamma_multiply(0.10)));
+                        painter.line_segment([a, b], Stroke::new(1.6 * k, REACH.gamma_multiply(0.62)));
                     }
                     // (Our territory's rim, faint; the enemy's own melts into space.)
                     None if mine => {
@@ -462,7 +465,7 @@ impl ConquestPage {
             }
         }
 
-        // Lanes: held ones in our colour, those we can attack along in brass with their dashes
+        // Lanes: held ones in our colour, those we can attack along in gold with their dashes
         // flowing from ours towards theirs, the rest dashed; brighter by a system in hand.
         let holes: Vec<Rect> = labels.iter().map(|r| r.expand(4.0)).collect();
         for &(a, b) in &c.lanes {
@@ -481,7 +484,7 @@ impl ConquestPage {
                     let (dash, gap) = (7.0 * k, 5.0 * k);
                     let flow = (view.time * 18.0 * k) % (dash + gap);
                     let offset = ((dash + gap) - (t0 * length - flow).rem_euclid(dash + gap)) % (dash + gap);
-                    let color = AMBER.gamma_multiply(0.66 + 0.34 * lit);
+                    let color = REACH.gamma_multiply(0.66 + 0.34 * lit);
                     painter.extend(Shape::dashed_line_with_offset(&[qa, qb], Stroke::new(2.2 * k.sqrt(), color), &[dash], &[gap], offset));
                 } else {
                     let offset = (11.0 - (t0 * length) % 11.0) % 11.0;
@@ -498,13 +501,13 @@ impl ConquestPage {
             let route = c.route_to_capital();
             for pair in route.windows(2) {
                 let (pa, pb) = (points[pair[0]], points[pair[1]]);
-                painter.line_segment([pa, pb], Stroke::new(9.0 * k, AMBER_BRIGHT.gamma_multiply(0.10)));
+                painter.line_segment([pa, pb], Stroke::new(9.0 * k, LIVE_BRIGHT.gamma_multiply(0.10)));
                 let length = pa.distance(pb).max(1.0);
                 let steps = (length / (14.0 * k)).floor().max(1.0) as usize;
                 for s in 1..steps {
                     let f = s as f32 / steps as f32;
                     let pulse = 0.5 + 0.5 * (view.time * 4.0 - f * 6.0).sin();
-                    painter.circle_filled(pa.lerp(pb, f), 1.6 * k.sqrt() + pulse * 0.8, AMBER_BRIGHT.gamma_multiply(0.55 + 0.45 * pulse));
+                    painter.circle_filled(pa.lerp(pb, f), 1.6 * k.sqrt() + pulse * 0.8, LIVE_BRIGHT.gamma_multiply(0.55 + 0.45 * pulse));
                 }
             }
         }
@@ -529,7 +532,7 @@ impl ConquestPage {
             }
             if c.attackable(i) {
                 let pulse = (view.time * 3.0 + i as f32).sin() * 0.5 + 0.5;
-                painter.circle_stroke(p, r + (6.0 + pulse * 3.0) * k, Stroke::new(1.6 * k.sqrt(), AMBER.gamma_multiply(0.5 + 0.5 * pulse)));
+                painter.circle_stroke(p, r + (6.0 + pulse * 3.0) * k, Stroke::new(1.6 * k.sqrt(), REACH.gamma_multiply(0.5 + 0.5 * pulse)));
             }
             // Under attack: a quicker red pulse.
             if c.defendable(i) {
@@ -551,7 +554,7 @@ impl ConquestPage {
                 let at = p + vec2(r * 0.85, r * 0.85);
                 let text = painter.layout_no_wrap(format!("×{}", defeats[i]), strong(9.5 * k.sqrt()), Color32::WHITE);
                 let pill = Rect::from_center_size(at + vec2(text.size().x * 0.5, 0.0), text.size() + vec2(8.0, 2.0));
-                painter.rect_filled(pill, pill.height() / 2.0, Color32::from_rgb(150, 36, 28));
+                painter.rect_filled(pill, 0.0, Color32::from_rgb(150, 36, 28));
                 painter.galley(pill.center() - text.size() / 2.0, text, Color32::WHITE);
             }
             if self.selected == Some(i) || focused == Some(i) {
@@ -588,7 +591,7 @@ impl ConquestPage {
         }
         if interactive && let Some(i) = focused.filter(|&j| ui.memory(|m| m.focused().is_some_and(|f| f == system_id(j)))) {
             let rect = Rect::from_center_size(points[i], Vec2::splat(2.0 * planets[i].1 + 26.0 * k));
-            painter.rect_stroke(rect, 4.0, Stroke::new(1.5, AMBER_BRIGHT.gamma_multiply(0.7)), egui::StrokeKind::Outside);
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.5, LIVE_BRIGHT.gamma_multiply(0.7)), egui::StrokeKind::Outside);
         }
         if let Some(i) = input.hovered.or(focused) {
             self.system_card(&ctx, c, i, points[i], planets[i].1, view);
@@ -607,14 +610,14 @@ impl ConquestPage {
         let x = if right { p.x + r + 18.0 } else { p.x - r - 18.0 - width };
         let y = (p.y - 34.0).clamp(view.bounds.min.y, (view.bounds.max.y - 120.0).max(view.bounds.min.y));
         egui::Area::new(Id::new(("conquest_card", i))).fixed_pos(pos2(x, y)).order(egui::Order::Tooltip).interactable(false).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).fill(Color32::from_rgba_unmultiplied(14, 16, 20, 238)).stroke(Stroke::new(1.0, LINE_HI)).show(ui, |ui| {
+            egui::Frame::popup(ui.style()).fill(PANEL.gamma_multiply_u8(238)).stroke(Stroke::new(1.0, LINE_HI)).show(ui, |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 3.0;
                 if !charted {
                     let name = if i == c.capital { s.name.to_uppercase() } else { t("UNCHARTED SYSTEM").to_string() };
                     ui.label(RichText::new(name).font(strong(13.5)).color(TEXT_BRIGHT));
                     if i == c.capital {
-                        ui.label(RichText::new(t("The enemy capital: take it to win")).color(AMBER_BRIGHT));
+                        ui.label(RichText::new(t("The enemy capital: take it to win")).color(CREAM_BRIGHT));
                     }
                     ui.label(RichText::new(t("Uncharted: take a system beside it to learn more")).font(body(12.0)).color(STEEL));
                     return;
@@ -626,12 +629,12 @@ impl ConquestPage {
                         paint_threat(ui.painter(), pos2(rect.min.x + 2.0, rect.center().y), s.threat, 9.0);
                     }
                 });
-                ui.label(RichText::new(s.planet.to_uppercase()).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+                ui.label(RichText::new(s.planet.to_uppercase()).font(strong(10.5)).color(STEEL));
                 if c.reward(i) != Reward::None {
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                         paint_reward(ui.painter(), rect.center(), 13.0, c.reward(i));
-                        ui.label(RichText::new(t(c.reward(i).label())).font(strong(11.0)).color(reward_color(c.reward(i))).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
+                        ui.label(RichText::new(t(c.reward(i).label())).font(strong(11.0)).color(reward_color(c.reward(i))));
                     });
                 }
                 if let Some(counter) = c.counter.filter(|counter| counter.system == i && c.defendable(i)) {
@@ -641,13 +644,13 @@ impl ConquestPage {
                 let (line, color) = match s.owner {
                     Owner::Player if i == c.home => (t("Your home system").to_string(), Color32::from_rgb(150, 190, 240)),
                     Owner::Player => (t("Held by your forces").to_string(), Color32::from_rgb(150, 190, 240)),
-                    Owner::Enemy if i == c.capital => (t("The enemy capital: take it to win").to_string(), AMBER_BRIGHT),
+                    Owner::Enemy if i == c.capital => (t("The enemy capital: take it to win").to_string(), CREAM_BRIGHT),
                     Owner::Enemy => (super::enemy_line(c, i, None), TEXT),
                 };
                 ui.label(RichText::new(line).color(color));
                 let hint = if c.defendable(i) { t("Click to plan its defence") } else if c.attackable(i) { t("Within reach: click to plan the attack") } else if s.owner == Owner::Enemy && !c.won { t("Out of reach: take a neighbouring system first") } else { "" };
                 if !hint.is_empty() {
-                    ui.label(RichText::new(hint).font(body(12.0)).color(if c.defendable(i) { RED } else if c.attackable(i) { AMBER } else { STEEL_DIM }));
+                    ui.label(RichText::new(hint).font(body(12.0)).color(if c.defendable(i) { RED } else if c.attackable(i) { CREAM } else { STEEL_DIM }));
                 }
             });
         });
@@ -919,5 +922,5 @@ pub(crate) fn strength_text(count: usize, difficulty: ta_ai::Difficulty) -> Stri
 
 /// The bezel a galaxy's picture is set in.
 pub(super) fn frame(painter: &egui::Painter, rect: Rect) {
-    painter.add(ta_ui::metal::bezel(rect, 4.0, true));
+    painter.add(ta_ui::metal::bezel(painter.ctx(), rect, 4.0, true));
 }

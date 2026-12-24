@@ -1,6 +1,6 @@
 //! A score to be shown around: a card, as a picture of 1600 by 900 with a scene of the run, its class and
 //! what it was made on, to be copied or saved. It is drawn on a thread of its own, in a context of its own
-//! and without a graphics card (`crate::raster`): the same from every window, at every interface scale. In
+//! and without a graphics card (`ta_ui::raster`): the same from every window, at every interface scale. In
 //! its dialog it is a plate that turns to the pointer, with a gleam across it.
 
 use std::sync::Arc;
@@ -12,11 +12,15 @@ use ta_ui::panel::{Exit, Panel};
 
 use super::*;
 use crate::app::{Action, LauncherApp};
-use crate::raster;
+use ta_ui::raster;
 
 /// The card in points, and the pixels a point has on it.
 const SIZE: Vec2 = vec2(800.0, 450.0);
 const SHARP: f32 = 2.0;
+
+/// Its frame's weight, and how far in from the card's edges its conduits run.
+const WEIGHT: f32 = 0.86;
+const AROUND: f32 = 21.0;
 
 /// The card's name on the disk, before its score.
 const FILE: &str = "TA Reborn benchmark";
@@ -27,25 +31,24 @@ const FOLDER: &str = "Benchmarks";
 // ---- The card --------------------------------------------------------------------------------
 
 impl Plan {
-    /// The card's: the picture as large as leaves its foot to the computer's parts, over it the scenes in a
-    /// row where most have a picture (`film`).
+    /// The card's, from its frame's corner ([`AROUND`]): the picture as large as leaves its foot to the computer's parts,
+    /// over it the scenes in a row where most have a picture (`film`).
     fn card(film: bool) -> Plan {
-        const FOOT: f32 = 64.0;
-        let inside = Rect::from_min_size(Pos2::ZERO, SIZE).shrink(8.0 + metal::pipe_inset(PIPE));
-        let road = Rect::from_min_max(pos2(inside.min.x, inside.max.y - FOOT), inside.max);
-        let small = vec2(88.0, 50.0);
-        let gap = (inside.width() - 8.0 * small.x) / 9.0;
-        let top = road.min.y - PIPE - 2.0 - gap - small.y;
-        let scenes = std::array::from_fn(|k| Rect::from_min_size(pos2(inside.min.x + gap + k as f32 * (small.x + gap), top), small));
-        let foot = if film { top - gap } else { road.min.y - PIPE - 2.0 };
-        let wide = ((foot - inside.min.y) * 16.0 / 9.0).min(inside.width() * 0.76);
-        let screen = Rect::from_min_max(pos2(inside.max.x - wide, inside.min.y), pos2(inside.max.x, foot));
-        let told = Rect::from_min_max(inside.min + vec2(14.0, 54.0), pos2(screen.min.x + screen.width() * 0.30, foot - 8.0));
+        const FOOT: f32 = 66.0;
+        let size = SIZE - Vec2::splat(2.0 * AROUND);
+        let edge = steel::half(WEIGHT);
+        let small = vec2(size.x / 8.0, (size.x / 8.0 * 9.0 / 16.0).round());
+        let road = Rect::from_min_max(pos2(edge, size.y - FOOT), pos2(size.x - edge, size.y - edge));
+        let top = road.min.y - if film { small.y } else { 0.0 };
+        let scenes = std::array::from_fn(|k| Rect::from_min_size(pos2(k as f32 * small.x, road.min.y - small.y), small));
+        let wide = (top * 16.0 / 9.0).min(size.x * 0.76);
+        let screen = Rect::from_min_max(pos2(size.x - wide, 0.0), pos2(size.x, top));
+        let told = Rect::from_min_max(pos2(edge + 14.0, 76.0), pos2(screen.min.x + screen.width() * 0.30, top - 8.0));
         let medal = told.height().min(216.0);
         let medal = Rect::from_min_size(pos2(told.min.x - medal * 0.06, told.center().y - medal / 2.0), Vec2::splat(medal));
         let third = road.width() / 3.0;
-        let dials = std::array::from_fn(|k| Rect::from_min_size(pos2(road.min.x + k as f32 * third, road.min.y), vec2(third, road.height())));
-        Plan { size: SIZE, beside: true, screen, scenes, told, medal, dials, road, score: 80.0, class: 34.0 }
+        let scales = std::array::from_fn(|k| Rect::from_min_size(pos2(road.min.x + k as f32 * third, road.min.y), vec2(third, road.height())).shrink2(vec2(14.0, 7.0)));
+        Plan { size, weight: WEIGHT, beside: true, screen, film, scenes, rows: 1, told, medal, scales, road, score: 80.0, class: 34.0 }
     }
 }
 
@@ -65,78 +68,83 @@ fn card(ui: &mut Ui, foundry: &mut Foundry, run: &Run, scene: Option<usize>, see
     let plan = Plan::card(film);
     let all = Rect::from_min_size(Pos2::ZERO, SIZE);
     let id = Id::new("score_card");
-    painter.add(metal::plate(&ctx, all, PANEL));
+    painter.add(steel::wall(&ctx, all, crate::app::WALL));
     // (An edge of its own, whatever it is shown on.)
-    painter.rect_stroke(all, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(92, 88, 78)), StrokeKind::Inside);
-    let rect = all.shrink(8.0);
-    painter.rect_filled(rect.shrink(metal::pipe_inset(PIPE) - 1.0), 0.0, INSET);
+    painter.rect_stroke(all, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(74, 80, 80)), StrokeKind::Inside);
+    let rect = Rect::from_min_size(pos2(AROUND, AROUND), plan.size);
+    let place = |part: Rect| part.translate(rect.min.to_vec2());
+    let mut glass = Works::new(&ctx, WEIGHT);
+    glass.of(rect.expand(steel::reach(WEIGHT))).glass(rect, PANEL);
+    painter.add(glass.done());
 
     let board = Scoreboard { looks: scene.map(|scene| (scene, None, f64::NEG_INFINITY)), ..Default::default() };
     match (scene, world) {
         (Some(_), _) => {
-            board.screen(ui, id, plan.screen, Some(run), seen, &plan, false);
+            board.screen(ui, id, place(plan.screen), Some(run), seen, &plan, false);
         }
         (None, Some(world)) => {
-            painter.image(world.id(), plan.screen, deck::window(world.size_vec2(), plan.screen, 1.0, Vec2::ZERO), Color32::WHITE);
-            painter.add(fade(Rect::from_min_max(plan.screen.min, pos2(plan.screen.min.x + plan.screen.width() * 0.34, plan.screen.max.y)), INSET));
+            let screen = place(plan.screen);
+            painter.image(world.id(), screen, deck::window(world.size_vec2(), screen, 1.0, Vec2::ZERO), Color32::WHITE);
+            painter.add(fade(Rect::from_min_max(screen.min, pos2(screen.min.x + screen.width() * 0.34, screen.max.y)), PANEL));
         }
         (None, None) => {}
     }
     if film {
         for (k, at) in plan.scenes.into_iter().enumerate() {
-            board.scene(ui, id, at, k, report.part(SCENES[k].id), &Tells::Run(*run), seen, 1.0);
+            board.scene(ui, id, place(at), k, report.part(SCENES[k].id), &Tells::Run(*run), seen, 1.0, WEIGHT);
         }
     }
     let scores = report.scores();
     let tier = Tier::of(scores.overall);
-    let path = metal::pipe_frame_path(rect, PIPE);
-    painter.add(metal::plate(&ctx, Rect::from_min_max(pos2(path.min.x, plan.seam()), path.max), PANEL));
-    painter.add(metal::pipe_frame(rect, PIPE));
-    painter.add(metal::pipe_rule(path.x_range(), plan.seam(), PIPE, Some(tier_color(tier).gamma_multiply(0.8))));
+    painter.add(plan.steel(&ctx, rect.min));
+    if let Some(looked) = scene.filter(|_| film) {
+        painter.rect_stroke(place(plan.scenes[looked]).shrink(steel::rib_half(WEIGHT)), CornerRadius::ZERO, Stroke::new(2.0, LIVE), StrokeKind::Inside);
+    }
 
     // Whose it is, and what was run.
-    let brand = Rect::from_min_size(plan.screen.left_top().min(pos2(plan.road.min.x, plan.screen.min.y)) + vec2(14.0, 13.0), Vec2::splat(36.0));
-    widgets::paint_emblem(&painter, brand);
-    let name = widgets::galley(ui, RichText::new("TA REBORN").font(display(23.0)).extra_letter_spacing(1.4));
-    let (top, foot) = metal::cap_band(&name);
-    metal::embossed(&painter, pos2(brand.max.x + 10.0, brand.min.y + 2.0 - top), name.clone(), TEXT_BRIGHT);
-    let under = widgets::galley(ui, RichText::new(format!("{}  ·  V{}", t("BENCHMARK"), report.version)).font(strong(10.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.6)).color(Color32::PLACEHOLDER));
-    metal::outlined(&painter, pos2(brand.max.x + 10.0, brand.min.y + 6.0 + foot - top), under, STEEL);
+    let brand = pos2(rect.min.x + plan.told.min.x, rect.min.y + 15.0);
+    const BRAND: f32 = 118.0;
+    ta_ui::logo::flat(&painter, brand, BRAND, Color32::WHITE);
+    let under = widgets::galley(ui, RichText::new(format!("{}  ·  V{}", t("BENCHMARK"), report.version)).font(strong(11.0)).color(Color32::PLACEHOLDER));
+    let foot = brand.y + ta_ui::logo::flat_height(BRAND);
+    metal::outlined(&painter, screen::standing_on(&under, brand.x + BRAND + 12.0, foot - 1.0), under, STEEL);
     let kind = if report.mode == Mode::Quick { t("QUICK RUN") } else { t("FULL RUN") };
-    let facts = widgets::galley(ui, RichText::new(format!("{kind}  ·  {} × {}", report.width, report.height)).font(strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)).color(Color32::PLACEHOLDER));
+    let facts = widgets::galley(ui, RichText::new(format!("{kind}  ·  {} × {}", report.width, report.height)).font(strong(11.0)).color(Color32::PLACEHOLDER));
     // (On a plate of its own, as the record's words on their pictures: the sky behind it may be bright.)
-    let plate = Rect::from_min_size(pos2(plan.screen.max.x - 26.0 - facts.size().x, plan.screen.min.y + 10.0), facts.size() + vec2(16.0, 8.0));
-    painter.rect_filled(plate, CornerRadius::same(2), Color32::from_black_alpha(176));
+    let plate = Rect::from_min_size(pos2(rect.max.x - 30.0 - facts.size().x, rect.min.y + 13.0), facts.size() + vec2(16.0, 8.0));
+    painter.rect_filled(plate, CornerRadius::ZERO, Color32::from_black_alpha(176));
     metal::outlined(&painter, plate.min + vec2(8.0, 4.0), facts, TEXT_BRIGHT);
 
     // Its class and its score.
-    let medal = plan.medal;
+    let medal = place(plan.medal);
     board.medal(ui, foundry, medal, tier as usize, Stance::STILL, 1.0, f64::NEG_INFINITY);
     let x = medal.max.x + 2.0;
-    let room = plan.told.max.x + 40.0 - x;
-    let name = widgets::fitted_galley(ui, |size| RichText::new(tier.name()).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(2.0)), plan.class, room, 0.6);
+    let room = place(plan.told).max.x + 40.0 - x;
+    let name = widgets::fitted_galley(ui, |size| RichText::new(tier.name()).font(display(size)), plan.class, room, 0.6);
     let score = widgets::fitted_galley(ui, |size| RichText::new(grouped(u64::from(scores.overall))).font(display(size)), plan.score, room, 0.5);
     let ((name_top, name_foot), (score_top, score_foot)) = (metal::cap_band(&name), metal::cap_band(&score));
     let y = medal.center().y - (name_foot - name_top + 17.0 + score_foot - score_top) / 2.0;
     metal::embossed(&painter, pos2(x, y - name_top), name, tier_color(tier));
     metal::embossed(&painter, pos2(x, y + name_foot - name_top + 17.0 - score_top), score, TEXT_BRIGHT);
 
-    // What it was made on: each part by its name, with an instrument of its own.
+    // What it was made on: each part by its name, over a scale of its own.
     let s = &report.system;
     let ram = if s.ram_mb > 0 { crate::pages::benchmark::gb(s.ram_mb) } else { crate::pages::benchmark::known("") };
     let parts = [(n("GRAPHICS CARD"), spoken(&s.gpu), scores.gpu, GPU), (n("PROCESSOR"), spoken(&s.cpu), scores.cpu, CPU), (n("MEMORY"), ram, scores.ram, RAM)];
-    for ((title, name, score, colour), cell) in parts.into_iter().zip(plan.dials) {
-        let c = pos2(cell.min.x + 36.0, cell.center().y);
-        dial(&painter, c, 25.0, dialled(score as f32), colour);
-        let (left, room) = (c.x + 34.0, cell.max.x - c.x - 40.0);
-        let name = widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), 16.0, room, 0.6);
-        let score = widgets::galley(ui, RichText::new(grouped(u64::from(score))).font(strong(17.0)).color(Color32::PLACEHOLDER));
-        let title = widgets::fitted_galley(ui, |size| RichText::new(t(title)).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)), 9.5, room - score.size().x - 7.0, 0.7);
-        let y = c.y - (name.size().y + score.size().y - 2.0) / 2.0;
-        metal::outlined(&painter, pos2(left, y), name.clone(), TEXT_BRIGHT);
-        let y = y + name.size().y - 2.0;
-        metal::outlined(&painter, pos2(left, y), score.clone(), colour);
-        metal::outlined(&painter, pos2(left + score.size().x + 7.0, y + metal::cap_band(&score).1 - metal::cap_band(&title).1), title, STEEL);
+    for ((title, name, score, colour), cell) in parts.into_iter().zip(plan.scales) {
+        let cell = place(cell);
+        let share = dialled(score as f32);
+        let score = widgets::galley(ui, RichText::new(grouped(u64::from(score))).font(strong(21.0)).color(Color32::PLACEHOLDER));
+        let room = cell.width() - score.size().x - 12.0;
+        let title = widgets::fitted_galley(ui, |size| RichText::new(t(title)).font(label(size)), 10.5, room, 0.7);
+        let name = widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), 15.0, room, 0.6);
+        let lights = cell.with_min_y(cell.max.y - 13.0);
+        let foot = lights.min.y - 6.0;
+        metal::outlined(&painter, screen::standing_on(&score, cell.max.x - score.size().x, foot), score, colour);
+        let (top, base) = metal::cap_band(&name);
+        metal::outlined(&painter, screen::standing_on(&name, cell.min.x, foot), name, TEXT_BRIGHT);
+        metal::outlined(&painter, screen::standing_on(&title, cell.min.x, foot - (base - top) - 5.0), title, STEEL);
+        gauge(&painter, lights, share, colour);
     }
 }
 
@@ -158,7 +166,7 @@ fn drawn(report: &Report, file: &Path, scene: usize) -> Option<ColorImage> {
         let output = ctx.run_ui(raw, |ui| card(ui, &mut foundry, &run, scene, &seen, world.as_ref()));
         textures.take(output.textures_delta);
         // (Drawn once its medal has been struck.)
-        if foundry.idle() {
+        if foundry.idle(&ctx) {
             let shapes = ctx.tessellate(output.shapes, output.pixels_per_point);
             return Some(raster::draw([(SIZE.x * SHARP) as usize, (SIZE.y * SHARP) as usize], SHARP, &shapes, &mut textures, INSET));
         }
@@ -298,8 +306,8 @@ impl Share {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Image, true, format!("{}: {}, {}", t("BENCHMARK"), Tier::of(scores.overall).name(), grouped(u64::from(scores.overall)))));
         let painter = ui.painter().clone();
         let Some((_, texture)) = &self.card else {
-            painter.rect_filled(rect, CornerRadius::same(2), INSET);
-            painter.add(metal::bezel(rect, 2.0, false));
+            painter.rect_filled(rect, CornerRadius::ZERO, PANEL);
+            painter.add(metal::bezel(painter.ctx(), rect, 2.0, false));
             let words = widgets::galley(ui, RichText::new(t("Making the card…")).font(body(14.0)).color(STEEL));
             painter.galley(rect.center() - words.size() / 2.0, words, STEEL);
             if self.coming.is_some() {
@@ -317,7 +325,7 @@ impl Share {
         let stance = Stance { right: held.right * 0.34 + 1.1 * (1.0 - motion::out_back(come, 1.0)), down: held.down * 0.34, ..held };
         let seen = foundry::seen_at(rect, stance, 0.0);
         let shadow = egui::Shadow { offset: [0, 10], blur: 26, spread: 0, color: Color32::from_black_alpha((190.0 * come) as u8) };
-        painter.add(shadow.as_shape(Rect::from_two_pos(seen(vec2(0.02, 0.02)), seen(vec2(0.98, 0.98))), CornerRadius::same(4)));
+        painter.add(shadow.as_shape(Rect::from_two_pos(seen(vec2(0.02, 0.02)), seen(vec2(0.98, 0.98))), CornerRadius::ZERO));
         // (With another scene on it, it comes out of the one there was.)
         let mut shows = motion::smooth(come);
         if let Some((before, since)) = self.before.as_ref().filter(|_| moves) {
@@ -340,6 +348,7 @@ impl Share {
         }
         let mut asked = None;
         for (k, at) in film.into_iter().enumerate().filter(|(k, _)| taken(*k)) {
+            let at = at.translate(Vec2::splat(AROUND));
             let at = Rect::from_two_pos(seen(at.min.to_vec2() / SIZE), seen(at.max.to_vec2() / SIZE));
             let response = ui.interact(at, id.with(k), Sense::click());
             let on = k == self.scene;
@@ -347,7 +356,7 @@ impl Share {
             widgets::focus_ring(ui, &response, at);
             // (The one asked for is marked at once, the card with it large a moment later.)
             if response.hovered() || (on && self.coming.is_some()) {
-                painter.rect_stroke(at, CornerRadius::same(1), Stroke::new(2.0, AMBER_BRIGHT), StrokeKind::Middle);
+                painter.rect_stroke(at, CornerRadius::ZERO, Stroke::new(2.0, LIVE_BRIGHT), StrokeKind::Middle);
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Put this scene on the card")).clicked() && !on {
                 ta_ui::sound::play(&ctx, ta_ui::sound::UiSound::Tab);
@@ -515,17 +524,22 @@ mod tests {
         }
     }
 
-    /// The parts of the card keep clear of each other and inside its pipes.
+    /// The parts of the card keep clear of each other and inside its frame, whose steel stands whole on the card; the
+    /// scenes stand flush in a row between the great one and what the run was made on.
     #[test]
     fn the_card_has_room_for_everything() {
         for film in [true, false] {
             let plan = Plan::card(film);
-            let inside = Rect::from_min_size(Pos2::ZERO, SIZE).shrink(8.0 + metal::pipe_inset(PIPE) - 0.6);
-            assert!([plan.screen, plan.road, plan.told, plan.medal].iter().chain(&plan.dials).all(|part| inside.contains_rect(*part)), "{plan:?}");
-            assert!(plan.screen.max.y < plan.seam() && plan.medal.max.y < plan.seam());
+            let frame = Rect::from_min_size(Pos2::ZERO, plan.size);
+            assert!(Rect::from_min_size(Pos2::ZERO, SIZE).contains_rect(frame.translate(Vec2::splat(AROUND)).expand(steel::reach(WEIGHT))), "{plan:?}");
+            let inside = frame.expand(0.01);
+            assert!([plan.screen, plan.road, plan.told, plan.medal].iter().chain(&plan.scales).all(|part| inside.contains_rect(*part)), "{plan:?}");
+            let foot = if film { plan.scenes[0].min.y } else { plan.road.min.y };
+            assert!([plan.screen, plan.told, plan.medal].iter().all(|part| part.max.y <= foot + 0.01), "{plan:?}");
+            assert!(plan.scales.iter().all(|scale| plan.road.contains_rect(*scale)) && plan.scales.windows(2).all(|two| two[0].max.x < two[1].min.x), "{plan:?}");
             if film {
-                assert!(plan.scenes.iter().all(|scene| inside.contains_rect(*scene) && scene.min.y > plan.screen.max.y && scene.max.y < plan.seam()));
-                assert!(plan.scenes.windows(2).all(|two| two[0].max.x < two[1].min.x));
+                assert!(plan.scenes.iter().all(|scene| inside.contains_rect(*scene) && scene.min.y == foot && scene.max.y <= plan.road.min.y + 0.01), "{plan:?}");
+                assert!(plan.scenes.windows(2).all(|two| (two[0].max.x - two[1].min.x).abs() < 0.01), "{plan:?}");
             }
         }
     }
@@ -541,8 +555,9 @@ mod tests {
         let card = drawn(&report, &file, 5).expect("a card");
         assert_eq!(card.size, [1600, 900]);
         assert!(card.pixels.iter().all(|pixel| pixel.a() == 255), "it is a plate, not glass");
+        // (What it plans is measured from its frame's corner.)
         let plan = Plan::card(true);
-        let at = |card: &ColorImage, at: Pos2| card.pixels[(at.y * SHARP) as usize * card.size[0] + (at.x * SHARP) as usize].to_array();
+        let at = |card: &ColorImage, at: Pos2| card.pixels[((at.y + AROUND) * SHARP) as usize * card.size[0] + ((at.x + AROUND) * SHARP) as usize].to_array();
         // (Which scene's colours these are: their brightest and darkest parts, however dimmed.)
         let told = |[r, g, b, _]: [u8; 4]| {
             let most = r.max(g).max(b);
@@ -553,6 +568,7 @@ mod tests {
             assert_eq!(told(at(&card, plan.scenes[k].left_top() + vec2(20.0, 16.0))), k, "scene {k}");
         }
         let gold = |card: &ColorImage, within: Rect| {
+            let within = within.translate(Vec2::splat(AROUND));
             let (from, to) = (within.min.to_vec2() * SHARP, within.max.to_vec2() * SHARP);
             (from.y as usize..to.y as usize).flat_map(|y| (from.x as usize..to.x as usize).map(move |x| (x, y))).filter(|&(x, y)| {
                 let [r, g, b, _] = card.pixels[y * card.size[0] + x].to_array();
@@ -560,7 +576,9 @@ mod tests {
             }).count()
         };
         assert!(Tier::of(report.scores().overall) == Tier::Commander || Tier::of(report.scores().overall) == Tier::Goliath, "{}", report.scores().overall);
-        assert!(gold(&card, plan.medal) > 15_000, "a gold medal: {}", gold(&card, plan.medal));
+        // (Eight in a hundred of its square's pixels at the least: it is as large as the words beside it are tall.)
+        let square = plan.medal.area() * SHARP * SHARP;
+        assert!(gold(&card, plan.medal) as f32 > square * 0.08, "a gold medal: {} of {square}", gold(&card, plan.medal));
 
         let card = drawn(&bare, &file, 5).expect("a card");
         let screen = Plan::card(false).screen;
@@ -610,7 +628,7 @@ mod tests {
         }
         launcher.app.open_page(Page::About);
         launcher.settle();
-        launcher.until(|launcher| !launcher.app.posters.loading() && launcher.app.foundry.idle());
+        launcher.until(|launcher| !launcher.app.posters.loading() && launcher.app.foundry.idle(&launcher.ctx));
         for part in ["CREDITS", "THE PROJECT", "LEGAL", "THIS COMPUTER"] {
             launcher.click(part);
             assert_eq!(launcher.rests(), Ok(()), "{part}");

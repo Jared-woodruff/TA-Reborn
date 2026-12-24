@@ -13,7 +13,7 @@ use ta_sim::{Locomotion, UnitType};
 use ta_ui::i18n::{n, sort_key, t, td, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
-use ta_ui::widgets::{self as w, ActionButton};
+use ta_ui::widgets::{self as w, ActionButton, ListLook};
 
 use crate::game::Game;
 use crate::hud::{PortraitKey, UnitPic};
@@ -574,24 +574,27 @@ impl Encyclopaedia {
             w::gradient_h(ui.painter(), egui::Rect::from_min_max(egui::pos2(screen.max.x - layout.info_width - 100.0, screen.min.y), screen.max), Color32::from_black_alpha(0), Color32::from_black_alpha(150));
         }
 
+        // (The bar over the stage keeps clear of the panels as they are drawn, and of the buttons in
+        // the corners where the panels open on request.)
+        let mut between = (screen.min.x, screen.max.x);
         if !layout.list_inline {
-            egui::Area::new(egui::Id::new("enc_list_toggle")).anchor(Align2::LEFT_TOP, [layout.margin, layout.margin]).show(ctx, |ui| {
+            let corner = egui::Area::new(egui::Id::new("enc_list_toggle")).anchor(Align2::LEFT_TOP, [layout.margin, layout.margin]).show(ctx, |ui| {
                 if ui.add(ActionButton::secondary("UNITS")).clicked() {
                     self.list_open = !self.list_open;
                 }
             });
+            between.0 = corner.response.rect.max.x + 12.0;
         }
         if !layout.info_inline {
-            egui::Area::new(egui::Id::new("enc_info_toggle")).anchor(Align2::RIGHT_TOP, [-layout.margin, layout.margin]).show(ctx, |ui| {
+            let corner = egui::Area::new(egui::Id::new("enc_info_toggle")).anchor(Align2::RIGHT_TOP, [-layout.margin, layout.margin]).show(ctx, |ui| {
                 if ui.add(ActionButton::secondary("DETAILS")).clicked() {
                     self.info_open = !self.info_open;
                 }
             });
+            between.1 = corner.response.rect.min.x - 12.0;
         }
 
         let mut scrolled = false;
-        // (The bar over the stage keeps clear of the panels as they are drawn.)
-        let mut between = (screen.min.x, screen.max.x);
         if layout.list_inline || self.list_open {
             let list;
             (scrolled, list) = self.draw_list(ctx, &layout, assets, game, portraits, action);
@@ -691,7 +694,7 @@ impl Encyclopaedia {
                                 ui.horizontal(|ui| {
                                     let (dot, _) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover());
                                     ui.painter().circle(dot.center(), 3.5, colour, Stroke::new(1.0, Color32::from_black_alpha(200)));
-                                    ui.label(RichText::new(td(&side)).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
+                                    ui.label(RichText::new(td(&side)).font(strong(11.5)).color(CREAM));
                                 });
                             }
                             let on = self.selected.as_ref().is_some_and(|s| s.eq_ignore_ascii_case(&ty.name));
@@ -740,7 +743,8 @@ impl Encyclopaedia {
         let half = ((width - 6.0) / 2.0).floor();
         let widest = sides.iter().map(|s| td(s)).chain([t("ALL SIDES")]).chain(Kind::ALL.iter().map(|k| t(k.label()))).map(lettering).fold(0.0, f32::max);
         let wide = ui.spacing().clone();
-        let close = egui::Spacing { icon_spacing: 3.0, icon_width: 10.0, button_padding: vec2(6.0, wide.button_padding.y), ..wide.clone() };
+        // (No closer than a list keeps its words from its frame.)
+        let close = egui::Spacing { icon_spacing: 3.0, icon_width: 10.0, button_padding: vec2(10.0, wide.button_padding.y), ..wide.clone() };
         let (across, spacing) = if widest + round(&wide) <= half {
             (true, wide)
         } else if lettering(t("ALL SIDES")).max(lettering(t("ALL KINDS"))) + round(&close) <= half {
@@ -754,7 +758,7 @@ impl Encyclopaedia {
         let cut = |text: &str| across && lettering(text) + round(&spacing) > each;
         let (side_cut, kind_cut) = (cut(&side_text), cut(t(self.kind.label())));
         let side_combo = |ui: &mut egui::Ui, this: &mut Encyclopaedia| {
-            let shown = egui::ComboBox::from_id_salt("enc_side").width(each).selected_text(side_text.clone()).truncate().show_ui(ui, |ui| {
+            let shown = egui::ComboBox::from_id_salt("enc_side").width(each).selected_text(side_text.clone()).truncate().show_list(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
                 let count = |side: Option<&str>| game.sim.types.types.iter().filter(|ty| Self::archived(ty) && side.is_none_or(|s| ty.def.side.trim().eq_ignore_ascii_case(s)) && this.of_kind(ty) && this.found(ty)).count();
                 let all = count(None);
@@ -775,7 +779,7 @@ impl Encyclopaedia {
         };
         let kind_combo = |ui: &mut egui::Ui, this: &mut Encyclopaedia| {
             let whole = t(this.kind.label());
-            let shown = egui::ComboBox::from_id_salt("enc_kind").width(each).selected_text(whole).truncate().show_ui(ui, |ui| {
+            let shown = egui::ComboBox::from_id_salt("enc_kind").width(each).selected_text(whole).truncate().show_list(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
                 for k in Kind::ALL {
                     let count = game.sim.types.types.iter().filter(|ty| Self::archived(ty) && this.of_side(ty) && (k == Kind::All || Kind::of(ty) == k) && this.found(ty)).count();
@@ -887,27 +891,30 @@ impl Encyclopaedia {
         shown.response.rect
     }
 
-    /// Over the stage, `between` the panels (x): what the unit does (where it can do more than
-    /// stand), whether the camera turns round it, and the view it starts from again.
+    /// Over the stage, `between` the panels (x), or the corners' buttons where those open on request:
+    /// what the unit does (where it can do more than stand), whether the camera turns round it, and
+    /// the view it starts from again.
     fn draw_stage_bar(&mut self, ctx: &egui::Context, screen: Rect, layout: &ShowroomLayout, between: (f32, f32), game: &Game, ty: &UnitType) {
-        // Between the panels, and the corners' buttons where the panels open on request.
-        let left = if layout.list_inline { between.0.max(layout.stage.min.x) } else { screen.min.x + layout.margin + 110.0 };
-        let right = if layout.info_inline { between.1.min(layout.stage.max.x) } else { screen.max.x - layout.margin - 120.0 };
+        let left = if layout.list_inline { between.0.max(layout.stage.min.x) } else { between.0 };
+        let right = if layout.info_inline { between.1.min(layout.stage.max.x) } else { between.1 };
         let slot = Rect::from_min_max(pos2(left, screen.min.y + layout.margin), pos2(right.max(left + 120.0), layout.stage.min.y + 84.0));
         panel::strip_in(ctx, "enc_stage_bar", slot, (left + right) / 2.0, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 let acts: Vec<(Act, &str)> = Act::ALL.iter().filter(|a| a.possible(game, ty)).map(|&a| (a, a.label())).collect();
-                if acts.len() > 1 {
-                    w::segmented(ui, &mut self.act, &acts).on_hover_text(t("What the unit does on show"));
-                    ui.add_space(6.0);
-                }
                 // (All in one row: where the words are too long for that, the button shows its arrow
                 // alone, and where they still are, the switch goes without its word. Pointed at,
-                // both say what they do.)
+                // both say what they do. What the unit does has the room those two leave: its plates
+                // are as wide as their own words where they cannot all be as wide as the widest.)
+                if acts.len() > 1 {
+                    let room = ui.available_width() - 6.0 - w::toggle_size(ui).x - 6.0 - SMALL_RESET.x - 2.0 * 8.0;
+                    let row = egui::Layout::left_to_right(egui::Align::Center);
+                    ui.allocate_ui_with_layout(vec2(room.max(0.0), 28.0), row, |ui| w::segmented(ui, &mut self.act, &acts).on_hover_text(t("What the unit does on show")));
+                    ui.add_space(6.0);
+                }
                 let reset = ActionButton::secondary("RESET VIEW").height(28.0);
                 let word = RichText::new(t("Turn")).font(strong(12.5)).color(if self.turning { TEXT_BRIGHT } else { STEEL });
-                let (room, switch) = (ui.available_size_before_wrap().x, 48.0 + 8.0 + w::galley(ui, word.clone()).size().x + 6.0 + 8.0);
+                let (room, switch) = (ui.available_size_before_wrap().x, w::toggle_size(ui).x + 8.0 + w::galley(ui, word.clone()).size().x + 6.0 + 8.0);
                 let short = switch + reset.width_in(ui) > room;
                 w::toggle_named(ui, &mut self.turning, "Turn").on_hover_text(t("The camera turns round the unit on its own"));
                 if !short || switch + SMALL_RESET.x <= room {
@@ -943,7 +950,10 @@ impl Encyclopaedia {
                 ui.set_min_height(32.0);
                 self.world_picker(ui, narrow);
                 ui.add_space(14.0);
-                self.time_picker(ui);
+                // (No further than the button at the row's end.)
+                let room = ui.available_size_before_wrap().x - ActionButton::primary("WALLPAPER").width_in(ui) - 2.0 * 8.0;
+                let row = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(vec2(room.max(0.0), 28.0), row, |ui| self.time_picker(ui));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(ActionButton::primary("WALLPAPER")).on_hover_text(t("Frame a picture of this unit for your desktop")).clicked() {
                         self.open_wallpaper();
@@ -996,13 +1006,17 @@ impl Encyclopaedia {
         }
         let shown = self.worlds.get(self.world).map_or(String::new(), World::name);
         let width = if narrow { 170.0 } else { 240.0 };
-        egui::ComboBox::from_id_salt("enc_world_pick").width(width).selected_text(RichText::new(shown).font(strong(13.0)).color(TEXT_BRIGHT)).truncate().show_ui(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
-            for (i, world) in self.worlds.iter().enumerate() {
-                if ui.selectable_label(i == self.world, world.name()).clicked() {
-                    self.world = i;
+        ui.scope(|ui| {
+            // (As tall as the arrows either side.)
+            ui.spacing_mut().interact_size.y = 26.0;
+            egui::ComboBox::from_id_salt("enc_world_pick").width(width).selected_text(RichText::new(shown).font(strong(13.0)).color(TEXT_BRIGHT)).truncate().show_list(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+                for (i, world) in self.worlds.iter().enumerate() {
+                    if ui.selectable_label(i == self.world, world.name()).clicked() {
+                        self.world = i;
+                    }
                 }
-            }
+            });
         });
         if w::icon_button(ui, w::Glyph::Right, count > 1).on_hover_text(t("The next world")).clicked() {
             self.world = (self.world + 1) % count;
@@ -1023,7 +1037,7 @@ impl Encyclopaedia {
         let (width, height) = self.wallpaper_size();
         let rect = preview_rect(screen, bar_height(ctx), width as f32 / height.max(1) as f32);
         let painter = ui.painter();
-        // Outside the picture, the screen darkened; round it, a fine line and brass corners.
+        // Outside the picture, the screen darkened; round it, a fine line and cream corners.
         let dim = Color32::from_black_alpha(200);
         for band in [
             Rect::from_min_max(screen.min, pos2(screen.max.x, rect.min.y)),
@@ -1035,11 +1049,11 @@ impl Encyclopaedia {
         }
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Outside);
         let arm = (rect.height() * 0.05).clamp(10.0, 28.0);
-        let brass = Stroke::new(2.0, AMBER);
+        let ink = Stroke::new(2.0, CREAM);
         for (corner, dx, dy) in [(rect.left_top(), 1.0, 1.0), (rect.right_top(), -1.0, 1.0), (rect.left_bottom(), 1.0, -1.0), (rect.right_bottom(), -1.0, -1.0)] {
             let c = corner + vec2(-dx * 3.0, -dy * 3.0);
-            painter.line_segment([c, c + vec2(dx * arm, 0.0)], brass);
-            painter.line_segment([c, c + vec2(0.0, dy * arm)], brass);
+            painter.line_segment([c, c + vec2(dx * arm, 0.0)], ink);
+            painter.line_segment([c, c + vec2(0.0, dy * arm)], ink);
         }
         let picture = painter.with_clip_rect(rect);
         match ty {
@@ -1111,10 +1125,8 @@ impl Encyclopaedia {
                 ui.horizontal(|ui| {
                     ui.set_min_height(32.0);
                     ui.label(note.clone());
-                    // (How to turn it, where the buttons leave room: each as wide as its lettering
-                    // and its padding.)
-                    let button = |ui: &egui::Ui, label: &str| (w::galley(ui, RichText::new(t(label)).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0).max(72.0);
-                    let buttons_width = button(ui, "SAVE WALLPAPER") + button(ui, "CLOSE") + 24.0;
+                    // (How to turn it, where the buttons leave room.)
+                    let buttons_width = ActionButton::primary("SAVE WALLPAPER").width_in(ui) + ActionButton::secondary("CLOSE").width_in(ui) + 24.0;
                     if ui.available_width() >= w::galley(ui, hint.clone()).size().x + buttons_width {
                         ui.label(hint.clone());
                     }
@@ -1196,17 +1208,13 @@ fn choice(ui: &mut egui::Ui, on: bool, label: &str, colour: Option<Color32>, cou
     let width = ui.available_width().max(150.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
     let painter = ui.painter();
-    if on {
-        painter.rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(196, 160, 72, 40));
-    } else if response.hovered() || response.has_focus() {
-        painter.rect_filled(rect, 2.0, Color32::from_white_alpha(12));
-    }
+    panel::row_state(painter, rect, on, response.hovered() || response.has_focus());
     let mut x = rect.min.x + 8.0;
     if let Some(colour) = colour {
         painter.circle(pos2(x + 4.0, rect.center().y), 4.0, colour, Stroke::new(1.0, Color32::from_black_alpha(200)));
         x += 14.0;
     }
-    painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, strong(12.5), if on { AMBER_BRIGHT } else { TEXT_BRIGHT });
+    painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, strong(12.5), if on { CREAM_BRIGHT } else { TEXT_BRIGHT });
     painter.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, count.to_string(), body(12.0), if count == 0 { STEEL_DIM } else { STEEL });
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, label));
     w::focus_ring(ui, &response, rect.shrink(5.0));
@@ -1264,13 +1272,15 @@ fn drawn_picture_path(assets: &Assets, name: &str) -> PathBuf {
     ta_config::config_dir().join("cache").join("unitpics2").join(format!("{:016x}", assets.data_hash)).join(format!("{name}.png"))
 }
 
-/// In place of a unit's picture until it has one: a gunmetal plate lettered with the first
-/// letters of its name, as TA lettered a build button whose picture was missing.
+/// In place of a unit's picture until it has one: a worn plate lettered with the first letters of
+/// its name, as TA lettered a build button whose picture was missing.
 pub(crate) fn no_picture(painter: &egui::Painter, rect: egui::Rect, name: &str) {
-    painter.add(ta_ui::metal::slab(painter.ctx(), rect, ta_ui::metal::Slab::Steel, 0.0, true));
+    use ta_ui::metal::{self, Slab};
+    painter.add(metal::slab(painter.ctx(), rect, Slab::Plate, 0.0, false));
     let letters: String = name.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphanumeric())).take(2).collect::<String>().to_uppercase();
-    let galley = painter.layout_no_wrap(letters, display((rect.height() * 0.44).round()), CREAM);
-    ta_ui::metal::slab_text(painter, rect.center(), galley, true, CREAM, false);
+    let ink = Slab::Plate.text(0.0);
+    let galley = painter.layout_no_wrap(letters, display((rect.height() * 0.44).round()), ink);
+    metal::slab_text(painter, rect.center(), galley, ink, false);
 }
 
 /// The height of a row of the list, and of its picture.
@@ -1281,8 +1291,8 @@ const LINK_PICTURE: f32 = 22.0;
 const BUILD_PICTURE: f32 = 38.0;
 
 /// One line of `text` cut to `width` with an ellipsis where it runs over.
-fn one_line(painter: &egui::Painter, text: String, font: egui::FontId, colour: Color32, width: f32, tracking: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat { font_id: font, color: colour, extra_letter_spacing: tracking, ..Default::default() });
+fn one_line(painter: &egui::Painter, text: String, font: egui::FontId, colour: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat { font_id: font, color: colour, ..Default::default() });
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
     painter.layout_job(job)
 }
@@ -1305,7 +1315,7 @@ fn unit_row(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, on: bool, ta
     let x = pic_rect.max.x + 8.0;
     let width = rect.max.x - x - 6.0;
     let shown = td(&ty.def.display_name);
-    let name = one_line(&painter, shown.to_string(), strong(13.0), if on { AMBER_BRIGHT } else { TEXT_BRIGHT }, width, 0.0);
+    let name = one_line(&painter, shown.to_string(), strong(13.0), if on { CREAM_BRIGHT } else { TEXT_BRIGHT }, width);
     let cut = name.elided;
     let compact = rect.width() < TWO_LINES;
     let y = if compact { rect.center().y - name.size().y / 2.0 } else { rect.min.y + 5.0 - (ROW - tall) / 2.0 };
@@ -1314,8 +1324,8 @@ fn unit_row(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, on: bool, ta
     let about = Some(ty.def.description.trim()).filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case(ty.def.display_name.trim())).map(td);
     if !compact {
         let line = match about {
-            Some(about) => one_line(&painter, about.to_owned(), body(11.5), STEEL, width, 0.0),
-            None => one_line(&painter, t(Kind::of(ty).label()).to_owned(), strong(10.5), STEEL_DIM, width, ta_ui::i18n::tracking(1.2)),
+            Some(about) => one_line(&painter, about.to_owned(), body(11.5), STEEL, width),
+            None => one_line(&painter, t(Kind::of(ty).label()).to_owned(), strong(10.5), STEEL_DIM, width),
         };
         painter.galley(egui::pos2(x, y + 18.0), line, STEEL);
     }
@@ -1336,14 +1346,14 @@ fn unit_chip(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>, width: f32)
     let (rect, response) = ui.allocate_exact_size(vec2(width.min(ui.available_width().max(60.0)), LINK_PICTURE + 6.0), Sense::click());
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let hot = response.hovered() || response.has_focus();
-    painter.rect(rect, 3.0, if hot { Color32::from_white_alpha(16) } else { Color32::from_black_alpha(70) }, Stroke::new(1.0, if hot { AMBER_DIM } else { LINE }), StrokeKind::Inside);
+    painter.rect(rect, 0.0, if hot { Color32::from_white_alpha(16) } else { Color32::from_black_alpha(70) }, Stroke::new(1.0, if hot { LIVE_DIM } else { LINE }), StrokeKind::Inside);
     let pic_rect = Rect::from_min_size(rect.min + vec2(3.0, 3.0), vec2(LINK_PICTURE, LINK_PICTURE));
     match pic {
         Some(p) => p.paint(&painter, pic_rect, Color32::WHITE),
         None => no_picture(&painter, pic_rect, td(&ty.def.display_name)),
     }
     let x = pic_rect.max.x + 7.0;
-    let text = one_line(&painter, td(&ty.def.display_name).to_string(), strong(12.0), if hot { AMBER_BRIGHT } else { TEXT_BRIGHT }, rect.max.x - x - 6.0, 0.0);
+    let text = one_line(&painter, td(&ty.def.display_name).to_string(), strong(12.0), if hot { CREAM_BRIGHT } else { TEXT_BRIGHT }, rect.max.x - x - 6.0);
     painter.galley(pos2(x, rect.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, td(&ty.def.display_name)));
     w::focus_ring(ui, &response, rect.shrink(4.0));
@@ -1361,7 +1371,7 @@ fn unit_tile(ui: &mut egui::Ui, ty: &UnitType, pic: Option<UnitPic>) -> egui::Re
         None => no_picture(&painter, rect, td(&ty.def.display_name)),
     }
     let hot = response.hovered() || response.has_focus();
-    painter.rect_stroke(rect, 0.0, Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { AMBER } else { LINE }), StrokeKind::Inside);
+    painter.rect_stroke(rect, 0.0, Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { LIVE } else { LINE }), StrokeKind::Inside);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, td(&ty.def.display_name)));
     w::focus_ring(ui, &response, rect.shrink(4.0));
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(unit_tip(ty))

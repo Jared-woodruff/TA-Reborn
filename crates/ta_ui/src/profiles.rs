@@ -3,6 +3,8 @@ use crate::tooltip::TooltipExt as _;
 use egui::{Color32, Rect, Response, RichText, Sense, TextureHandle, Ui, pos2, vec2};
 use ta_config::profiles::{Allegiance, Career, Problem, Profile, Rank};
 use crate::i18n::{grouped, n, t, tf};
+use crate::metal;
+use crate::steel::{Lamp, Works};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
@@ -16,7 +18,7 @@ mod toast;
 pub use achievements::{AchievementsView, Sort as AchievementSort, Status as AchievementStatus, moment_text as achievement_moment, progress_text as achievement_progress, shown_text as achievement_words};
 pub use career::{CampaignSummary, CareerAction, CareerData, CareerTab, CareerView, CareerWindow, Finished, campaign_side, duration, match_of, mode_label, replay_of, utc_date};
 pub use hero::{HeroSize, hero};
-pub use overview::{overview_tables, xp_shares};
+pub use overview::{Table, tables_note, xp_shares};
 pub use pictures::{Picture, known as picture_known, texture as picture};
 pub use record::{BattleRecord, battle_record, battle_record_line};
 pub use toast::CareerNotices;
@@ -111,7 +113,7 @@ impl ProfileEditor {
                 .color(STEEL).size(12.0)).wrap());
             ui.add_space(8.0);
             ui.label(widgets::caption("MOTTO"));
-            let motto = ui.add(egui::TextEdit::singleline(&mut self.motto)
+            let motto = widgets::field(ui, egui::TextEdit::singleline(&mut self.motto)
                 .char_limit(ta_config::profiles::MAX_MOTTO_CHARS).hint_text(t("A line of your own under your name (optional)"))
                 .desired_width(ui.available_width()).min_size(vec2(0.0, 32.0))
                 .margin(egui::Margin::symmetric(10, 6)).vertical_align(egui::Align::Center));
@@ -185,7 +187,7 @@ impl ProfileEditor {
 
     fn name_field(&mut self, ui: &mut Ui) -> Response {
         ui.label(widgets::caption("COMMANDER NAME"));
-        let name_field = ui.add(egui::TextEdit::singleline(&mut self.name)
+        let name_field = widgets::field(ui, egui::TextEdit::singleline(&mut self.name)
             .char_limit(ta_config::limits::PLAYER_NAME_CHARS).hint_text(t("Commander"))
             .desired_width(ui.available_width()).min_size(vec2(0.0, 36.0))
             .margin(egui::Margin::symmetric(10, 6)).vertical_align(egui::Align::Center));
@@ -233,7 +235,7 @@ impl ProfileEditor {
 
 /// What the editor still needs, as it is said under its button.
 fn hint_text(text: &str) -> RichText {
-    RichText::new(text).color(AMBER).size(13.0)
+    RichText::new(text).color(WARN).size(13.0)
 }
 
 /// What a profile change was refused for ([`Problem`]), in the player's language.
@@ -265,7 +267,7 @@ pub fn first_line(text: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_string()
 }
 
-/// A whole-card radio target: the insignia, label, outline and radio dot all agree.
+/// A whole-card radio target: the side's sign and name on glass, lit and three lamps on it for the one chosen.
 fn faction_choice(ui: &mut Ui, side: Allegiance, selected: bool, width: f32) -> Response {
     let narrow = width < 130.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, if narrow { 88.0 } else { 66.0 }), Sense::click());
@@ -273,32 +275,22 @@ fn faction_choice(ui: &mut Ui, side: Allegiance, selected: bool, width: f32) -> 
     widgets::reveal_focus(ui, &response);
     if response.clicked() && !selected { crate::sound::play(ui.ctx(), crate::sound::UiSound::Tab); }
     if ui.is_rect_visible(rect) {
-        let (accent, tint) = match side {
-            Allegiance::Arm => (SKY, Color32::from_rgb(23, 39, 49)),
-            Allegiance::Core => (RED, Color32::from_rgb(48, 29, 26)),
-        };
-        let hovered = response.hovered() && ui.is_enabled();
+        let hot = if response.hovered() && ui.is_enabled() { 1.0 } else { 0.0 };
         let painter = ui.painter();
-        painter.rect_filled(rect, 5.0, if selected { tint } else if hovered { PANEL_HI } else { BG_DEEP });
-        painter.rect_stroke(rect, 5.0, egui::Stroke::new(if selected { 1.5 } else { 1.0 },
-            if selected { accent } else if hovered { LINE_HI } else { LINE }), egui::StrokeKind::Inside);
+        painter.add(metal::slab_slim(ui.ctx(), rect, if selected { metal::Slab::Main } else { metal::Slab::Plain }, hot, false));
         let symbol = if narrow {
-            Rect::from_center_size(pos2(rect.center().x, rect.top() + 27.0), vec2(34.0, 34.0))
+            Rect::from_center_size(pos2(rect.center().x, rect.top() + 29.0), vec2(40.0, 40.0))
         } else {
-            Rect::from_center_size(pos2(rect.left() + 31.0, rect.center().y), vec2(36.0, 36.0))
+            Rect::from_center_size(pos2(rect.left() + 36.0, rect.center().y), vec2(44.0, 44.0))
         };
-        painter.rect_filled(symbol.expand(3.0), 4.0, if side == Allegiance::Arm {
-            Color32::from_rgb(31, 75, 110)
-        } else { Color32::from_rgb(114, 37, 41) });
         crate::faction::paint(painter, symbol, side);
-        let text_pos = if narrow { pos2(rect.center().x, rect.bottom() - 21.0) }
-            else { pos2(rect.left() + 60.0, rect.center().y) };
-        painter.text(text_pos, if narrow { egui::Align2::CENTER_CENTER } else { egui::Align2::LEFT_CENTER },
-            side.label(), strong(17.0), TEXT_BRIGHT);
-        let radio = if narrow { rect.right_top() + vec2(-12.0, 12.0) }
-            else { pos2(rect.right() - 18.0, rect.center().y) };
-        painter.circle_stroke(radio, 5.5, egui::Stroke::new(1.5, if selected { accent } else { STEEL_DIM }));
-        if selected { painter.circle_filled(radio, 2.5, accent); }
+        let name = widgets::galley(ui, RichText::new(side.label()).font(strong(17.0)));
+        let at = if narrow { pos2(rect.center().x, rect.bottom() - 21.0) } else { pos2(rect.left() + 68.0 + name.size().x / 2.0, rect.center().y) };
+        metal::slab_text(painter, at, name, if selected { CREAM_BRIGHT } else { metal::Slab::Plain.text(hot) }, false);
+        let lamps = if narrow { Rect::from_min_size(rect.right_top() + vec2(-31.0, 11.0), vec2(19.0, 12.0)) } else { Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(19.0, 16.0)) };
+        let mut works = Works::new(ui.ctx(), 1.0);
+        works.lamps(lamps, 3, if selected { 3.0 } else { 0.0 }, Lamp::Green);
+        painter.add(works.done());
         widgets::focus_ring(ui, &response, rect.shrink(3.0));
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -325,13 +317,14 @@ pub fn avatar(ui: &mut Ui, profile: &Profile, size: f32) -> Response {
 pub fn avatar_picture(ui: &mut Ui, texture: Option<&TextureHandle>, side: Option<Allegiance>, size: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, 6.0, BG_DEEP);
-    let inside = rect.shrink(size * 0.05);
+    painter.rect_filled(rect, 0.0, BG_DEEP);
+    let inside = rect.shrink((size * 0.04).clamp(1.0, 4.0));
     if let Some(texture) = texture {
         painter.image(texture.id(), inside, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     } else {
         crate::widgets::paint_emblem(painter, inside);
     }
+    painter.add(metal::bezel(&painter.ctx().clone(), inside, (size * 0.04).clamp(1.0, 4.0), size >= 60.0));
     if let Some(side) = side { badge(painter, rect, side); }
     response
 }
@@ -343,14 +336,23 @@ pub fn badge(painter: &egui::Painter, rect: Rect, side: Allegiance) {
     seal(painter, Rect::from_min_size(rect.right_bottom() - vec2(diameter, diameter), vec2(diameter, diameter)), side);
 }
 
-/// A faction's seal, centred in `rect`: its mark on a disc of its colour, rimmed in black (the
+/// A faction's seal, centred in `rect`: its mark on a plate of its colour, the corners cut, in a rim of steel (the
 /// stamp on a portrait, [`badge`]; a faction's row in a service record).
 pub fn seal(painter: &egui::Painter, rect: Rect, side: Allegiance) {
-    let diameter = rect.width().min(rect.height());
-    let square = Rect::from_center_size(rect.center(), vec2(diameter, diameter));
-    painter.circle_filled(square.center(), diameter * 0.52, BG_DEEP);
-    painter.circle_filled(square.center(), diameter * 0.44, if side == Allegiance::Arm { Color32::from_rgb(31, 95, 165) } else { Color32::from_rgb(158, 39, 48) });
-    crate::faction::paint(painter, square.shrink(diameter * 0.10), side);
+    let size = rect.width().min(rect.height());
+    let square = Rect::from_center_size(rect.center(), vec2(size, size));
+    let plate = |inside: f32, colour: Color32| {
+        let r = square.shrink(size * inside);
+        let cut = size * (0.24 - 0.41 * inside);
+        egui::Shape::convex_polygon(vec![
+            pos2(r.min.x + cut, r.min.y), pos2(r.max.x - cut, r.min.y), pos2(r.max.x, r.min.y + cut), pos2(r.max.x, r.max.y - cut),
+            pos2(r.max.x - cut, r.max.y), pos2(r.min.x + cut, r.max.y), pos2(r.min.x, r.max.y - cut), pos2(r.min.x, r.min.y + cut),
+        ], colour, egui::Stroke::NONE)
+    };
+    painter.add(plate(0.0, BG_DEEP));
+    painter.add(plate(0.045, metal::STEEL_SHINE.lerp_to_gamma(metal::STEEL_BODY, 0.45)));
+    painter.add(plate(0.12, if side == Allegiance::Arm { Color32::from_rgb(28, 72, 142) } else { Color32::from_rgb(140, 32, 34) }));
+    crate::faction::paint(painter, square.shrink(size * 0.17), side);
 }
 
 /// A card of a service record ([`widgets::card_accent`]), the top of its frame kept with its
@@ -405,12 +407,12 @@ pub fn rank_insignia(ui: &mut Ui, career: &Career, size: f32) -> Response {
     let response = crate::badges::insignia(ui, rank.grade, size);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, rank_line(&rank)));
     response.hover_tip_ui(|ui| {
-        ui.label(RichText::new(rank_line(&rank)).font(strong(13.0)).color(AMBER));
+        ui.label(RichText::new(rank_line(&rank)).font(strong(13.0)).color(CREAM));
         ui.label(RichText::new(next_rank_text(&rank)).color(STEEL));
     })
 }
 
-/// A recessed brass meter, with the readable value outside the changing fill.
+/// A row of lights, with the readable value outside the changing fill.
 /// The same treatment is used in the launcher, career dossier and game results.
 pub fn xp_progress(ui: &mut Ui, career: &Career) -> Response {
     let rank = career.rank();
@@ -454,8 +456,7 @@ pub fn profile_choice(ui: &mut Ui, profile: &Profile, portrait: Option<&TextureH
     widgets::reveal_focus(ui, &response);
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        p.rect_filled(rect, 4.0, if selected { AMBER_DEEP } else if response.hovered() { PANEL_HI } else { BG_DEEP });
-        p.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, if selected { AMBER_DIM } else { LINE }), egui::StrokeKind::Inside);
+        p.add(metal::slab_slim(ui.ctx(), rect, if selected { metal::Slab::Main } else { metal::Slab::Plain }, if response.hovered() { 1.0 } else { 0.0 }, false));
         let avatar = Rect::from_min_size(rect.min + vec2(7.0, 7.0), vec2(40.0, 40.0));
         let mut picture = ui.new_child(egui::UiBuilder::new().max_rect(avatar));
         avatar_picture(&mut picture, portrait, Some(profile.allegiance), 40.0);
@@ -466,7 +467,7 @@ pub fn profile_choice(ui: &mut Ui, profile: &Profile, portrait: Option<&TextureH
         child.add(egui::Label::new(RichText::new(&profile.name).font(strong(13.0)).color(TEXT_BRIGHT)).truncate());
         child.add(egui::Label::new(RichText::new(if selected {
             tf("{faction} · ACTIVE PROFILE", &[("faction", &profile.allegiance.label())])
-        } else { profile.allegiance.label().to_string() }).font(body(11.0)).color(if selected { AMBER } else { STEEL })).truncate());
+        } else { profile.allegiance.label().to_string() }).font(body(11.0)).color(if selected { LIVE_BRIGHT } else { STEEL })).truncate());
         widgets::focus_ring(ui, &response, rect.shrink(2.0));
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)

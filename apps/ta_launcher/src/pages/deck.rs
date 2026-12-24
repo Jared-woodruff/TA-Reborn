@@ -1,28 +1,25 @@
-//! What the Play page's banner is made of: its flat picture, where it has no land in relief
-//! (`super::land`; in the clear beside the words, softened behind them, drifting slowly, a map
-//! swept by a radar's scan that lights the contacts it passes); the battles a press away under
-//! PLAY, each with its map's picture; and the glyph of each way into the game.
+//! What the Play page's great screen shows where it has no land in relief (`super::land`): a flat
+//! picture, drifting slowly, a map swept by a radar's scan that lights the contacts it passes. And
+//! what the pages share: the part of a picture that fills its place, the shades words stand on over
+//! one, and the glyph of each way into the game.
 //!
 //! Everything here moves on the launcher's ambient clock ([`crate::app::LauncherApp::ambient`]),
 //! which stands still (and so draws nothing more) while the window is in the background, under
-//! reduced motion, or after a minute with no one at it: the banner then holds where it was, with
+//! reduced motion, or after a minute with no one at it: the picture then holds where it was, with
 //! no jump back to a resting pose.
 
 use std::f64::consts::TAU;
 
 use egui::epaint::{Mesh, Vertex};
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Response, Sense, Shadow, Shape, Stroke, TextureHandle, TextureId, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-use ta_ui::metal::{self, Slab};
-
-use crate::theme::*;
-use crate::widgets;
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, pos2, vec2};
+use ta_ui::metal;
 
 /// The radar's phosphor at `alpha`.
 fn phosphor(alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(120, 214, 92, alpha)
 }
 
-// ---- The banner's picture --------------------------------------------------------------------
+// ---- The great screen's picture --------------------------------------------------------------
 
 /// The part of a picture `size` texels across that fills `rect` (texture coordinates): as much
 /// as fits at `zoom` 1, less below it, its centre moved by `pan` (each axis -1 to 1 of the room
@@ -30,7 +27,7 @@ fn phosphor(alpha: u8) -> Color32 {
 pub(super) fn window(size: Vec2, rect: Rect, zoom: f32, pan: Vec2) -> Rect {
     let aspect = rect.width() / rect.height().max(1.0);
     let (w, h) = (size.x.max(1.0), size.y.max(1.0));
-    // The largest crop of the picture's shape the banner's: its width and height in texels.
+    // The largest crop of the picture of its place's shape: its width and height in texels.
     let (cw, ch) = if w / h > aspect { (h * aspect, h) } else { (w, w / aspect) };
     let zoom = zoom.clamp(0.05, 1.0);
     let uv = vec2(cw * zoom / w, ch * zoom / h);
@@ -39,7 +36,7 @@ pub(super) fn window(size: Vec2, rect: Rect, zoom: f32, pan: Vec2) -> Rect {
     Rect::from_center_size(centre, uv)
 }
 
-/// The part of a map's picture (`size` texels) in the banner's `rect`, `time` seconds into its
+/// The part of a map's picture (`size` texels) in the great screen's `rect`, `time` seconds into its
 /// drift (the ambient clock): creeping across it and in and out again so slowly that it is only
 /// seen to have moved.
 pub(super) fn map_window(size: Vec2, rect: Rect, time: f64) -> Rect {
@@ -48,7 +45,7 @@ pub(super) fn map_window(size: Vec2, rect: Rect, time: f64) -> Rect {
 }
 
 /// The part of the player's photo (`size` texels) there: near enough all that fits, closer and
-/// back, a little up and down it (the banner is far wider than a photo).
+/// back, a little up and down it (the screen is wider than a photo).
 pub(super) fn photo_window(size: Vec2, rect: Rect, time: f64) -> Rect {
     let zoom = 1.0 - 0.06 * (0.5 - 0.5 * (time * TAU / 146.0).cos()) as f32;
     window(size, rect, zoom, vec2(0.0, 0.3 * (time * TAU / 274.0).sin() as f32))
@@ -92,12 +89,6 @@ fn veiled(rect: Rect, reach: f32, texture: TextureId, uv: Rect, colour: impl Fn(
     Shape::mesh(mesh)
 }
 
-/// The banner's picture softened behind the words (its soft copy over the sharp one, `uv` of it as
-/// of that): lit already, and dark enough for them ([`crate::hero::Picture`]).
-pub(super) fn softened(rect: Rect, reach: f32, soft: &TextureHandle, uv: Rect) -> Shape {
-    veiled(rect, reach, soft.id(), uv, |share| Color32::WHITE.gamma_multiply(share))
-}
-
 /// A shade over a picture behind the words that stand on it as far as `reach`: black of this alpha
 /// (`dark`), thinning to nothing after them as what a picture is softened with does.
 pub(super) fn shaded(rect: Rect, reach: f32, dark: u8) -> Shape {
@@ -105,8 +96,7 @@ pub(super) fn shaded(rect: Rect, reach: f32, dark: u8) -> Shape {
     veiled(rect, reach, TextureId::default(), white, |share| Color32::from_black_alpha((f32::from(dark) * share) as u8))
 }
 
-/// A little shade over the banner's picture along its top and its foot, under the frame's pipes.
-/// `rect` is the picture's.
+/// A little shade over a picture along its top and its foot, under its frame. `rect` is the picture's.
 pub(super) fn eaves(rect: Rect) -> Shape {
     let foot = Rect::from_min_max(pos2(rect.min.x, rect.max.y - rect.height() * 0.3), rect.max);
     let top = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 32.0));
@@ -116,14 +106,12 @@ pub(super) fn eaves(rect: Rect) -> Shape {
 /// The radar's period: the scan crosses in `SWEEP` seconds, then rests at the far side.
 const SCAN: f64 = 9.0;
 const SWEEP: f64 = 6.0;
-/// The scan's contacts, as shares of the banner's width and height (on its right, where the
-/// map is in the clear).
-const CONTACTS: [(f32, f32); 6] = [(0.58, 0.32), (0.66, 0.71), (0.74, 0.22), (0.81, 0.58), (0.9, 0.36), (0.95, 0.77)];
+/// The scan's contacts, as shares of the screen's width and height.
+const CONTACTS: [(f32, f32); 6] = [(0.14, 0.63), (0.33, 0.27), (0.49, 0.72), (0.66, 0.23), (0.81, 0.58), (0.92, 0.34)];
 
-/// The scan over the banner's map: a fine grid, the scan line with its afterglow, and contacts
-/// that flare as it passes and fade after. Drawn under what the picture is softened with behind
-/// the words, so that nothing crosses them. `moving`: the scan crosses (the ambient clock runs);
-/// else only the grid and the contacts, dim.
+/// The scan over the great screen's map: a fine grid, the scan line with its afterglow, and contacts
+/// that flare as it passes and fade after. `moving`: the scan crosses (the ambient clock runs); else
+/// only the grid and the contacts, dim.
 pub(super) fn paint_scan(painter: &Painter, rect: Rect, time: f64, moving: bool) {
     let p = painter.with_clip_rect(painter.clip_rect().intersect(rect));
     // The grid: lines every 32 points, every fourth brighter.
@@ -164,7 +152,7 @@ pub(super) fn paint_scan(painter: &Painter, rect: Rect, time: f64, moving: bool)
 
 // ---- The ways into the game -------------------------------------------------------------------
 
-/// A way into the game, as a tile.
+/// A way into the game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
     Tutorial,
@@ -185,126 +173,6 @@ impl Mode {
             _ => UiSound::BigButton,
         }
     }
-}
-
-/// The body of a tile laid out at `rect`: its slab over its shadow, risen a little and lit as far as
-/// the pointer or the keys are on it, a gleam crossing it as they come and a brass rule opening along
-/// its foot. Where it stands now, how lit it is and whether it is held down.
-fn tile_body(ui: &Ui, response: &Response, rect: Rect) -> (Rect, f32, bool) {
-    let ctx = ui.ctx().clone();
-    let enabled = ui.is_enabled();
-    let hot = ctx.animate_bool_with_time(response.id.with("hot"), enabled && (response.hovered() || response.has_focus()), 0.14);
-    let down = enabled && response.is_pointer_button_down_on();
-    let lift = if ta_ui::motion::reduced(&ctx) { 0.0 } else { 2.0 * hot } - if down { 1.0 } else { 0.0 };
-    let r = rect.translate(vec2(0.0, -lift));
-    // (Unavailable, egui fades it with the rest of what is disabled.)
-    let painter = ui.painter();
-    painter.add(Shadow { offset: [0, (3.0 + 4.0 * hot) as i8], blur: (8.0 + 10.0 * hot) as u8, spread: 0, color: Color32::from_black_alpha((105.0 + 50.0 * hot) as u8) }.as_shape(r, CornerRadius::same(3)));
-    painter.add(metal::slab(&ctx, r, Slab::Slot, hot, down));
-    painter.add(metal::grime_over(&ctx, r.shrink(1.0), 0.6));
-    // (The rim warms to brass under the pointer.)
-    painter.rect_stroke(r.shrink(0.5), CornerRadius::same(2), Stroke::new(1.0, LINE.lerp_to_gamma(AMBER_DIM, hot)), egui::StrokeKind::Inside);
-    // A gleam crosses it as the pointer comes, as it does the libraries' cards.
-    if enabled && !ta_ui::motion::reduced(&ctx) && !ta_ui::motion::still(&ctx) {
-        crate::library::gleam(ui, response.id, r.shrink(2.0), response.hovered() || response.has_focus());
-    }
-    // The brass rule along its foot, opening from the middle.
-    if hot > 0.01 {
-        let half = (r.width() - 16.0) * 0.5 * hot;
-        let y = r.max.y - 2.5;
-        painter.line_segment([pos2(r.center().x - half, y), pos2(r.center().x + half, y)], Stroke::new(2.0, AMBER.gamma_multiply(0.9)));
-    }
-    (r, hot, down)
-}
-
-/// The height of a [`way_tile`].
-pub(super) const WAY_TILE: f32 = 50.0;
-
-/// What a tile under the Play button leads to: what it is (translated), its map's (or mission's) name,
-/// and what more there is to say of it (the fullest first: what there is room for is said).
-pub(super) struct Way<'a> {
-    pub caption: &'a str,
-    pub name: &'a str,
-    pub details: Vec<String>,
-    pub face: Face<'a>,
-    /// On with a battle under way (a triangle), not a new one (crossed blades).
-    pub on: bool,
-}
-
-/// What such a tile has in its well.
-pub(super) enum Face<'a> {
-    /// Its map, whole; none while it is being drawn.
-    Map(Option<&'a TextureHandle>),
-    /// A mode's glyph over its poster's picture, where there is no map to draw; the glyph alone before the
-    /// picture is there.
-    Mode(Mode, Option<&'a TextureHandle>),
-}
-
-/// A way into a battle as a tile `width` across under the Play button: a picture of the whole map, what
-/// it is and the map's name, and what a press does. Honours `ui.add_enabled_ui(false, …)`.
-pub(super) fn way_tile(ui: &mut Ui, way: &Way, width: f32) -> Response {
-    let enabled = ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, WAY_TILE), Sense::click());
-    let named = [way.caption, way.name].into_iter().chain(way.details.first().map(String::as_str)).collect::<Vec<_>>().join(" · ");
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &named));
-    widgets::reveal_focus(ui, &response);
-    if response.clicked() {
-        ta_ui::sound::play(ui.ctx(), Mode::Skirmish.sound());
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let (r, hot, down) = tile_body(ui, &response, rect);
-    let painter = ui.painter().clone();
-    let down_by = if down { vec2(0.0, 1.0) } else { Vec2::ZERO };
-    // The map in its well, the well as wide as the map's own shape has it, between a square and
-    // twice as wide.
-    let shape = match way.face {
-        Face::Map(Some(picture)) => (picture.size_vec2().x / picture.size_vec2().y.max(1.0)).clamp(1.0, 1.9),
-        _ => 1.3,
-    };
-    let tall = r.height() - 12.0;
-    let well = Rect::from_min_size(r.min + vec2(6.0, 6.0) + down_by, vec2((tall * shape).round(), tall));
-    match way.face {
-        Face::Map(picture) => crate::library::picture(ui, well, picture, false),
-        Face::Mode(mode, picture) => {
-            painter.add(metal::well(well, Color32::from_rgb(9, 10, 8)));
-            if let Some(picture) = picture {
-                let inner = well.shrink(2.0);
-                painter.image(picture.id(), inner, window(picture.size_vec2(), inner, 0.8, vec2(0.0, 0.2)), Color32::from_gray(150));
-                painter.rect_stroke(inner, 1.0, Stroke::new(1.0, Color32::from_black_alpha(110)), egui::StrokeKind::Inside);
-            }
-            paint_mode_glyph(&painter, mode, well.center(), 0.9, if picture.is_some() { TEXT_BRIGHT } else { STEEL }.lerp_to_gamma(AMBER_BRIGHT, hot));
-        }
-    }
-    // The glyph at its right, lit with it.
-    let glyph = pos2(r.max.x - 22.0, r.center().y) + down_by;
-    if hot > 0.01 {
-        widgets::soft_glow(&painter, glyph, 0.0, 17.0, AMBER.gamma_multiply(0.22 * hot));
-    }
-    let ink = STEEL.lerp_to_gamma(AMBER_BRIGHT, hot);
-    if way.on {
-        painter.add(Shape::convex_polygon([(-5.5, -7.5), (8.0, 0.0), (-5.5, 7.5)].map(|(x, y)| glyph + vec2(x, y)).to_vec(), ink, Stroke::NONE));
-    } else {
-        paint_mode_glyph(&painter, Mode::Skirmish, glyph, 0.82, ink);
-    }
-    // What it is and how things stand there, and its name.
-    let left = well.max.x + 10.0;
-    let room = (glyph.x - 14.0 - left).max(1.0);
-    let small = |text: &str| widgets::fitted_galley(ui, |size| egui::RichText::new(text).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)), 10.5, room, 0.8);
-    let caption = small(way.caption);
-    let detail = way.details.iter().map(|detail| ui.painter().layout_no_wrap(detail.clone(), body(11.5), STEEL)).find(|detail| caption.size().x + 10.0 + detail.size().x <= room);
-    let title = widgets::fitted_galley(ui, |size| egui::RichText::new(way.name).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.4)), 15.0, room, 0.75);
-    let top = r.center().y - (caption.size().y + title.size().y) / 2.0 + down_by.y;
-    let title_pos = pos2(left, top + caption.size().y);
-    if let Some(detail) = detail {
-        painter.galley(pos2(left + room - detail.size().x, top + (caption.size().y - detail.size().y) / 2.0), detail, STEEL);
-    }
-    painter.galley(pos2(left, top), caption, (if way.on { AMBER } else { STEEL }).lerp_to_gamma(AMBER_BRIGHT, hot));
-    painter.galley_with_override_text_color(title_pos + vec2(1.0, 1.0), title.clone(), Color32::from_black_alpha(190));
-    painter.galley(title_pos, title, CREAM.lerp_to_gamma(TEXT_BRIGHT, hot));
-    widgets::focus_ring(ui, &response, r);
-    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
 /// A mode's glyph, centred on `c`, `scale` 1 for a 38-point well: line drawings, original.

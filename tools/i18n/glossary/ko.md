@@ -976,3 +976,13 @@ is TA Reborn에 기본으로 포함된 모드. Seating a computer player (the ho
 | UNDER WAY / Up next / ALL IN / arrived while you were fighting | 진행 중 / 다음 차례 / 모두 완료 / 전투하는 동안 설치됨 |
 | SURPRISE (a livery drawn by lot) / ANOTHER / Put it away | 무작위 / 다시 뽑기 / 버리기 (the button SURPRISE ME stays 운에 맡기기) |
 | card (a benchmark run as a picture) / BEST YET / CHANGED (the settings' list) / how it came | 카드 / 최고 기록 / 변경한 설정 / 처음 상태 |
+
+## The look of 1997 (December 2026)
+
+| English | 한국어 |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | 훈장 |
+| wear a medal / take it off (up to five on the profile) | 달다 / 떼다 |
+| the commanders of this device / change commander | 이 기기의 사령관 / 사령관 전환 |
+| the wall (behind the title menu, with both sides' signs) | 벽 |
+| win rate / duration (a battle's) | 승률 / 진행 시간 |

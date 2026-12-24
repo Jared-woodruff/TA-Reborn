@@ -260,19 +260,19 @@ impl Hud {
                 let before = if k.killer.is_some() { 50.0 } else { 23.0 };
                 let name = p.layout(crate::chat::unit_label(&game.sim, k.victim), strong(if commander { 13.5 } else { 12.5 }), colour(k.victim_owner).gamma_multiply(fade), width - before - 45.0);
                 let rect = Rect::from_min_max(pos2(row.right() - before - 45.0 - name.size().x, row.top()), row.max);
-                p.rect_filled(rect, 3.0, Color32::from_black_alpha((170.0 * fade) as u8));
+                p.rect_filled(rect, 0.0, Color32::from_black_alpha((170.0 * fade) as u8));
                 if commander {
-                    p.rect_stroke(rect, 3.0, Stroke::new(1.5, pal().accent_bright.gamma_multiply(fade)), StrokeKind::Inside);
+                    p.rect_stroke(rect, 0.0, Stroke::new(1.5, pal().accent_bright.gamma_multiply(fade)), StrokeKind::Inside);
                 }
                 let tile = |p: &egui::Painter, r: Rect, key: Option<(usize, u8)>| {
                     match key.and_then(pic) {
                         Some(pic) => pic.paint(p, r, Color32::WHITE.gamma_multiply(fade)),
                         None => {
-                            p.rect_filled(r, 2.0, pal().inset.gamma_multiply(fade));
+                            p.rect_filled(r, 0.0, pal().inset.gamma_multiply(fade));
                         }
                     }
                     let edge = key.map_or(pal().steel_dim, |(_, owner)| colour(owner));
-                    p.rect_stroke(r, 2.0, Stroke::new(1.5, edge.gamma_multiply(fade)), StrokeKind::Outside);
+                    p.rect_stroke(r, 0.0, Stroke::new(1.5, edge.gamma_multiply(fade)), StrokeKind::Outside);
                 };
                 // Killer, a mark, killed; the killed one's name in its colour. (Lost with nobody to
                 // name: a cross before it, the mark of a wreck on the map.)
@@ -299,13 +299,13 @@ impl Hud {
 fn head_to_head(ui: &mut egui::Ui, width: f32, a: &Standing, b: &Standing, clock: &str, pic: &dyn Fn(usize, u8) -> Option<UnitPic>) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 80.0), egui::Sense::hover());
     let p = ui.painter();
-    p.add(Shape::rect_filled(rect.translate(vec2(0.0, 3.0)).expand(2.0), 6.0, Color32::from_black_alpha(90)));
+    p.add(Shape::rect_filled(rect.translate(vec2(0.0, 3.0)).expand(2.0), 0.0, Color32::from_black_alpha(90)));
     p.add(ta_ui::metal::plate(ui.ctx(), rect, pal().panel));
-    p.rect_stroke(rect, 4.0, Stroke::new(1.0, pal().line), StrokeKind::Inside);
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, pal().line), StrokeKind::Inside);
     let pad = 12.0;
     // The players' colours down the ends.
     for (s, x) in [(a, rect.left()), (b, rect.right() - 5.0)] {
-        p.rect_filled(Rect::from_min_size(pos2(x, rect.top() + 6.0), vec2(5.0, rect.height() - 12.0)), 1.5, s.colour);
+        p.rect_filled(Rect::from_min_size(pos2(x, rect.top() + 6.0), vec2(5.0, rect.height() - 12.0)), 0.0, s.colour);
     }
     // Names and sides, the clock between.
     let name_row = rect.top() + 18.0;
@@ -325,7 +325,7 @@ fn head_to_head(ui: &mut egui::Ui, width: f32, a: &Standing, b: &Standing, clock
         p.galley(pos2(nx, name_row - name.size().y / 2.0), name, Color32::WHITE);
         p.galley(pos2(sx, name_row - side.size().y / 2.0 + 1.0), side, Color32::WHITE);
     }
-    p.text(pos2(rect.center().x, name_row), Align2::CENTER_CENTER, clock, display(17.0), pal().text_bright);
+    crate::hud_skin::running(p, pos2(rect.center().x, name_row), clock, &display(17.0), pal().text_bright);
     // The tug of war: each army's share of the two, its worth at its end.
     let bar = Rect::from_min_max(pos2(rect.left() + pad + 6.0, rect.top() + 33.0), pos2(rect.right() - pad - 6.0, rect.top() + 48.0));
     let total = (a.army + b.army).max(1.0);
@@ -366,10 +366,10 @@ fn head_to_head(ui: &mut egui::Ui, width: f32, a: &Standing, b: &Standing, clock
             match pic(kind, s.player) {
                 Some(pic) => pic.paint(p, r, Color32::WHITE),
                 None => {
-                    p.rect_filled(r, 2.0, pal().inset);
+                    p.rect_filled(r, 0.0, pal().inset);
                 }
             }
-            p.rect_stroke(r, 1.0, Stroke::new(1.0, s.colour), StrokeKind::Outside);
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, s.colour), StrokeKind::Outside);
             p.rect_filled(Rect::from_min_size(pos2(r.left(), r.bottom() - 3.0), vec2(r.width() * done, 3.0)), 0.0, pal().good);
             px = if left { px - 26.0 } else { px + 26.0 };
         }
@@ -384,9 +384,9 @@ fn table(ui: &mut egui::Ui, width: f32, players: &[&Standing], clock: &str, pic:
     let head = 26.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, head + row_h * players.len() as f32 + 8.0), egui::Sense::hover());
     let p = ui.painter();
-    p.add(Shape::rect_filled(rect.translate(vec2(0.0, 3.0)).expand(2.0), 6.0, Color32::from_black_alpha(90)));
+    p.add(Shape::rect_filled(rect.translate(vec2(0.0, 3.0)).expand(2.0), 0.0, Color32::from_black_alpha(90)));
     p.add(ta_ui::metal::plate(ui.ctx(), rect, pal().panel));
-    p.rect_stroke(rect, 4.0, Stroke::new(1.0, pal().line), StrokeKind::Inside);
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, pal().line), StrokeKind::Inside);
     // The columns, as shares of the width.
     let at = |share: f32| rect.left() + width * share;
     let (bar_from, bar_to, worth, metal, energy, units, kills) = (at(0.33), at(0.50), at(0.51), at(0.60), at(0.685), at(0.775), at(0.855));
@@ -400,7 +400,7 @@ fn table(ui: &mut egui::Ui, width: f32, players: &[&Standing], clock: &str, pic:
         let top = rect.top() + head + row_h * i as f32;
         let mid = top + row_h / 2.0;
         p.add(ta_ui::metal::seam(rect.x_range().shrink(10.0), top.round()));
-        p.rect_filled(Rect::from_min_size(pos2(rect.left() + 8.0, top + 5.0), vec2(5.0, row_h - 10.0)), 1.5, s.colour);
+        p.rect_filled(Rect::from_min_size(pos2(rect.left() + 8.0, top + 5.0), vec2(5.0, row_h - 10.0)), 0.0, s.colour);
         let name_room = width * 0.20;
         let name = p.layout_no_wrap(s.name.clone(), strong(14.0), if s.defeated { pal().steel_dim } else { readable(s.colour) });
         let name = if name.size().x > name_room { p.layout(s.name.clone(), strong(12.0), readable(s.colour), name_room) } else { name };
@@ -415,10 +415,10 @@ fn table(ui: &mut egui::Ui, width: f32, players: &[&Standing], clock: &str, pic:
         let bar = Rect::from_min_max(pos2(bar_from, mid - 6.0), pos2(bar_to, mid + 6.0));
         p.add(ta_ui::metal::well(bar, pal().inset));
         let fill = bar.shrink(2.0);
-        p.rect_filled(Rect::from_min_size(fill.min, vec2(fill.width() * (s.army / most).clamp(0.0, 1.0), fill.height())), 1.0, s.colour);
-        p.text(pos2(worth, mid), Align2::LEFT_CENTER, grouped(s.army), strong(11.5), pal().text_bright);
+        p.rect_filled(Rect::from_min_size(fill.min, vec2(fill.width() * (s.army / most).clamp(0.0, 1.0), fill.height())), 0.0, s.colour);
+        p.text(pos2(worth, mid), Align2::LEFT_CENTER, grouped(s.army), value(11.5), pal().text_bright);
         for (x, text, colour) in [(metal, format!("+{:.1}", s.metal), pal().metal_bar), (energy, format!("+{:.0}", s.energy), pal().energy_bar), (units, format!("{}", s.units), pal().text), (kills, format!("{}", s.kills), pal().accent)] {
-            p.text(pos2(x, mid), Align2::LEFT_CENTER, text, strong(12.0), colour);
+            p.text(pos2(x, mid), Align2::LEFT_CENTER, text, value(12.0), colour);
         }
         let mut px = rect.right() - 10.0 - 20.0;
         for &(kind, done) in s.making.iter().take(3) {
@@ -426,7 +426,7 @@ fn table(ui: &mut egui::Ui, width: f32, players: &[&Standing], clock: &str, pic:
             match pic(kind, s.player) {
                 Some(pic) => pic.paint(p, r, Color32::WHITE),
                 None => {
-                    p.rect_filled(r, 2.0, pal().inset);
+                    p.rect_filled(r, 0.0, pal().inset);
                 }
             }
             p.rect_filled(Rect::from_min_size(pos2(r.left(), r.bottom() - 3.0), vec2(r.width() * done, 3.0)), 0.0, pal().good);

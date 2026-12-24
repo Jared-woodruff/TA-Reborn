@@ -927,3 +927,13 @@ The launcher's downloads tray, score card, search box and surprise skins (2026-1
 | OPEN … FOLDER (a command of the search box) | ТЕКА … (ТЕКА ЗБЕРЕЖЕНЬ, as ТЕКА СКІНІВ: typing "тека" finds it) |
 | CHANGED (the settings the player changed) / back to how it came | ЗМІНЕНІ / до початкового стану |
 | surprise / drawn by lot / ANOTHER (a random skin; its name has a number after it) | сюрприз / випадкові … / ІНШИЙ ("Папороть 42") |
+
+## The look of 1997 (December 2026)
+
+| English | Українська |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | медаль |
+| wear a medal / take it off (up to five on the profile) | надіти / зняти |
+| the commanders of this device / change commander | командири на цьому пристрої / змінити командира |
+| the wall (behind the title menu, with both sides' signs) | стіна |
+| win rate / duration (a battle's) | частка перемог / тривалість |

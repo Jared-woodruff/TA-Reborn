@@ -1,26 +1,31 @@
-//! The map library: every map the game can find, as cards with pictures of their own terrain
+//! The map library: every map the game can find, on a great screen of bays with pictures of their own terrain
 //! (or the rows of a list), to search, filter and order; the player's favourites first, then TA
-//! Reborn's own maps (a brass ribbon on each), then the rest for battles, the campaigns' missions
-//! last, each under its heading; the chosen map's details beside them (in their place on a narrow
-//! page): its large picture with the start positions, its facts and what can be done with it:
+//! Reborn's own maps, then the rest for battles, the campaigns' missions
+//! last, each under its heading. Beside it (in its place on a narrow page) the chosen map: its land in relief with
+//! the start positions, its facts, and on the wall under them what can be done with it:
 //! QUICK BATTLE (its ▾: the opponents and their difficulty, SURPRISE ME), or what puts right why
 //! it cannot be played. A card's star (or F) marks a favourite; a right-click on a card or a row
 //! (or Shift+F10) opens what can be done with that map.
-use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
+use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, TextureHandle, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
 use crate::app::{Action, LauncherApp};
 use crate::library::head::{self, Count, Head, Went};
 use crate::library::menu::{self, Icon, Menu};
-use crate::library::{self, Card, Section};
+use crate::library::screen::{self, Share, Stand, by};
+use crate::library::{self, Card, Fact, Section};
 use crate::maps::{self, Entry, Filter, Players, Size, Sort, View};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
 /// From this width the details stand beside the library; below it they take its place.
 const SPLIT: f32 = 760.0;
-/// A card's picture well, over its width.
-const WELL: f32 = 0.66;
+/// How tall a card's picture is, by its width.
+const WELL: f32 = 0.6;
+
+/// What of the library its head shows at a press: all of it, TA Reborn's own maps, the campaigns' missions, the
+/// player's favourites.
+const SHELVES: [&str; 4] = [n("ALL"), n("REBORN"), n("CAMPAIGN"), n("FAVOURITES")];
 
 /// Which maps the library shows, by name.
 const FILTERS: [(Filter, &str); 4] = [(Filter::All, n("ALL")), (Filter::Available, n("AVAILABLE")), (Filter::Unavailable, n("UNAVAILABLE")), (Filter::Campaign, n("CAMPAIGN"))];
@@ -49,12 +54,6 @@ fn map_more_id() -> Id {
     Id::new("map_details_menu")
 }
 
-/// The room the details keep under the table for the name, the battle and the first of the rest.
-const MAP_WORDS: f32 = 270.0;
-
-/// The room they keep there in a tall window, where the table grows: for all they have to say of most maps.
-const TALL_WORDS: f32 = 390.0;
-
 /// The ends of the scales a map's ground is measured on: about the most of any of TA's maps (nine in ten have
 /// winds up to 50, tides up to 30 and a gravity of 80 to 125).
 const WINDIEST: f32 = 60.0;
@@ -62,12 +61,18 @@ const STRONGEST_TIDES: f32 = 45.0;
 const HEAVIEST: f32 = 200.0;
 
 /// The maps as cards, or as the rows of a list, `width` across.
-fn map_layout(view: View, width: f32) -> library::Layout {
+fn map_layout(view: View, weight: f32, width: f32) -> library::Layout {
     match view {
-        View::Grid => library::layout(width, library::card_least(width, 170.0), WELL, 50.0, 12.0),
-        View::List => library::rows(width, 58.0, 0.0),
+        View::Grid => library::layout(width, library::card_least(width, by(weight, 170.0, 200.0)), WELL, card_words(weight)),
+        View::List => library::rows(width, 58.0),
     }
 }
+
+/// The room a card has under its picture for its name and its line.
+fn card_words(weight: f32) -> f32 { by(weight, 46.0, 61.0).round() }
+
+/// How its screen is shared between the chosen map's land and its facts.
+const SHARE: Share = Share { words: (132.0, 160.0), shape: 0.86, least: 0.42, between: screen::Between::Frames, lone: false, notice: None };
 
 /// The widget of the card (or list row) of the map `key`.
 fn map_card_id(key: &str) -> Id {
@@ -116,9 +121,6 @@ fn difficulty_name(level: &str) -> &'static str {
     match level { "easy" => n("Easy"), "hard" => n("Hard"), _ => n("Normal") }
 }
 
-/// How wide QUICK BATTLE's ▾ is.
-const MORE: f32 = 30.0;
-
 /// A computer player's bonus as the game's skirmish page names it (through `t`): OFF, or how
 /// much more, from its percent.
 fn bonus_name(percent: u8) -> &'static str {
@@ -132,7 +134,7 @@ impl LauncherApp {
         // keeps its place until it is there.)
         if wide && !self.maps.awaiting() { self.maps.details_open = false; }
         let details = !wide && self.maps.details_open && !self.maps.selected.is_empty();
-        let (went, back) = self.maps_head(ui, details);
+        let (went, back) = self.maps_head(ui, details, wide);
         widgets::passing(ui, |ui| self.maps_feedback(ui));
         if details {
             let escape = self.search_shortcuts_allowed(ui) && ui.memory(|memory| memory.focused().is_none())
@@ -143,8 +145,12 @@ impl LauncherApp {
                 // (The keys go back to the map's card, drawn again next frame.)
                 ui.memory_mut(|memory| memory.request_focus(map_card_id(&self.maps.selected)));
             }
-            library::needs(ui, crate::app::Page::Maps, 240.0);
-            self.map_details(ui, ui.available_height(), true);
+            // (No more than the lowest window has: its name at its land's foot is seen there without the wheel.)
+            library::needs(ui, crate::app::Page::Maps, library::ALONE);
+            let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ui.available_height().max(80.0)));
+            let stand = Stand::of(ui.ctx(), room, true, SHARE);
+            self.map_details(ui, &stand, true);
+            screen::taken(ui, room);
             self.map_menu(ui, wide);
             return;
         }
@@ -160,30 +166,32 @@ impl LauncherApp {
             ui.memory_mut(|memory| memory.request_focus(map_card_id(&self.maps.selected)));
         }
         self.maps_searched(ui, went, &visible, wide);
-        let details = library::details_width(ui.available_width());
-        let gap = space::L;
-        let library = if wide { (ui.available_width() - details - gap).max(1.0) } else { ui.available_width() };
-        library::needs(ui, crate::app::Page::Maps, library::least_under(map_layout(self.maps.view, library::grid_width(library))));
-        let height = ui.available_height().max(80.0);
+        let ctx = ui.ctx().clone();
+        let weight = screen::weight(&ctx);
+        let room = |ui: &Ui| Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ui.available_height().max(80.0)));
+        let across = if wide { library::side_by_side(&ctx, room(ui)).0.width() } else { ui.available_width() };
+        library::needs(ui, crate::app::Page::Maps, library::least_under(weight, map_layout(self.maps.view, weight, across)));
+        let room = room(ui);
         if wide {
-            let top = ui.cursor().min;
-            let left = Rect::from_min_size(top, vec2(library, height));
-            let right = Rect::from_min_size(pos2(top.x + library + gap, top.y), vec2(details, height));
+            let (left, right) = library::side_by_side(&ctx, room);
+            let stand = Stand::of(&ctx, right, false, SHARE);
+            let some = self.maps.catalogue.entries.iter().any(|entry| entry.key == self.maps.selected);
+            screen::links(ui, &stand.joints(some), (left.max.x, right.min.x), Some(right.max.x));
             // (Right, off the last column, goes on to the map's battle; left, from there, back to the map.)
             if self.map_ready() { library::leads_on(ui); }
-            ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(Layout::top_down(Align::Min)), |ui| self.map_library(ui, &visible, height));
+            self.map_library(ui, &visible, left);
             if library::gone_on(ui) { self.maps.to_battle = true; }
-            ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(Layout::top_down(Align::Min)), |ui| self.map_details(ui, height, false));
+            self.map_details(ui, &stand, false);
             let listed = || visible.iter().any(|index| self.maps.catalogue.entries[*index].key == self.maps.selected).then(|| map_card_id(&self.maps.selected));
             if library::goes_back(ui, right, listed) { self.maps.reveal(self.maps.selected.clone()); }
-            ui.allocate_rect(left.union(right), Sense::hover());
         } else {
-            self.map_library(ui, &visible, height);
+            self.map_library(ui, &visible, room);
         }
+        screen::taken(ui, room);
         self.map_menu(ui, wide);
     }
 
-    /// Whether the chosen map's brass button can be pressed now: its battle, or what puts right why it has none.
+    /// Whether the chosen map's great button can be pressed now: its battle, or what puts right why it has none.
     fn map_ready(&self) -> bool {
         self.maps.catalogue.entries.iter().find(|entry| entry.key == self.maps.selected).is_some_and(|entry| match self.map_fix(entry) {
             Some(fix) => self.fix_blocked(&fix).is_none(),
@@ -353,11 +361,12 @@ impl LauncherApp {
             else { self.offers_blocked() }
     }
 
-    /// The page's head: its name and how many maps it lists, the search, the filters (unfolded under it:
-    /// [`Self::maps_filters`]), the order, the view and a die; IMPORT MAPS…, and the rest of what is done to the
-    /// library as a whole in the menu after it. With a map's `details` in the library's place (a narrow page),
-    /// the way back to it in the name's. Where the keys went from the search, and whether the way back was taken.
-    fn maps_head(&mut self, ui: &mut Ui, details: bool) -> (Option<head::Went>, bool) {
+    /// The page's head: its name and how many maps it lists; its shelves, a press each; the filters, the order and
+    /// the view, unfolded under it ([`Self::maps_filters`]); a die; the search; IMPORT MAPS…, and the rest of what is
+    /// done to the library as a whole in the menu after it. With a map's `details` in the library's place (a narrow
+    /// page), the way back to it in the name's. `wide`: they stand beside it. Where the keys went from the search,
+    /// and whether the way back was taken.
+    fn maps_head(&mut self, ui: &mut Ui, details: bool, wide: bool) -> (Option<head::Went>, bool) {
         let id = maps_head_id();
         let (shown, total) = (self.maps.visible(&self.config.maps).len(), self.maps.catalogue.entries.len());
         // What is done to the library as a whole.
@@ -377,27 +386,23 @@ impl LauncherApp {
         let mut draw_back = |ui: &mut Ui| back = ta_ui::panel::back_button(ui, "ALL MAPS").clicked();
         let lead = if details { head::Lead::Own { width: back_width, draw: &mut draw_back } }
             else { head::Lead::Title { title: n("MAPS"), about: n("Explore your installed worlds, manage battle maps and create your own."), count: Some(count) } };
-        let sorts = [Sort::Name, Sort::Players, Sort::Size, Sort::Recent, Sort::Source];
-        let names = [t("Name"), t("Players"), t("Size"), t("Last played"), t("Source")].map(str::to_string);
-        let mut order = sorts.iter().position(|sort| *sort == self.maps.sort).unwrap_or(0);
-        let mut list = self.maps.view == View::List;
         let set = self.maps_filters_set();
-        let mut open = head::filters_open(ui, self.maps.filters_open);
+        let mut open = self.maps.filters_open.unwrap_or(false);
         let was_open = open;
+        let shelf = self.maps_shelf();
+        let mut chosen = shelf;
         let shortcuts = self.search_shortcuts_allowed(ui);
         let why_not = self.map_import_blocked();
         let asked = Head {
-            id, lead, menu, choice: None,
-            search: (!details).then(|| head::Search { query: &mut self.maps.query, id: Id::new("map_library_search"), hint: t("Search maps…"), about: t("Search maps, worlds or sources…"), shortcuts }),
+            id, beside: wide, lead, menu, list: None,
+            choice: (!details).then_some(head::Choice { at: &mut chosen, names: &SHELVES }),
+            search: (!details).then(|| head::Search { query: &mut self.maps.query, id: Id::new("map_library_search"), hint: t("Search maps…"), about: t("Search maps, worlds or sources…"), shortcuts, among: false }),
             filters: (!details).then_some(head::Filters { open: &mut open, set: &set }),
-            order: (!details).then_some(head::Order { at: &mut order, names: &names }),
-            list: (!details).then_some(&mut list),
             dice: (!details).then(|| head::Die { label: n("RANDOM"), tip: t("Choose one of these maps at random") }),
-            main: Some(head::Main { label: n("IMPORT MAPS…"), short: n("IMPORT…"), why_not, lit: false,
+            main: Some(head::Main { label: n("IMPORT MAPS…"), short: n("IMPORT…"), why_not, lit: false, on: false, adds: true,
                 tip: t("Add maps from map archives (UFO, HPI, ZIP, 7z or RAR), one or several. You can also drop them on this page.") }),
         }.show(ui);
-        self.maps.sort = sorts[order.min(sorts.len() - 1)];
-        self.maps.view = if list { View::List } else { View::Grid };
+        if chosen != shelf { self.show_maps_shelf(chosen); }
         if open != was_open { self.maps.filters_open = Some(open); }
         if asked.main { self.push(Action::Maps(maps::Action::Browse)); }
         // R throws the die too (not while a field is typed in).
@@ -410,22 +415,41 @@ impl LauncherApp {
         (asked.went, back)
     }
 
-    /// The filters set, by name, for the head to count and to tell.
+    /// The one of [`SHELVES`] shown.
+    fn maps_shelf(&self) -> usize {
+        let maps = &self.maps;
+        if maps.favourites { 3 } else if maps.filter == Filter::Campaign { 2 } else if !maps.source.is_empty() && self.reborn_source() == Some(maps.source.as_str()) { 1 } else { 0 }
+    }
+
+    /// Shows the shelf `at` of [`SHELVES`], as the filters narrow it.
+    fn show_maps_shelf(&mut self, at: usize) {
+        let source = if at == 1 { self.reborn_source().map(str::to_string) } else { None };
+        let left = self.maps_shelf();
+        let maps = &mut self.maps;
+        maps.favourites = at == 3;
+        if at == 2 { maps.filter = Filter::Campaign; } else if left == 2 { maps.filter = Filter::All; }
+        if let Some(source) = source { maps.source = source; } else if left == 1 { maps.source.clear(); }
+    }
+
+    /// What TA Reborn's own maps are said to come from, among the library's sources.
+    fn reborn_source(&self) -> Option<&str> { self.maps.catalogue.entries.iter().find(|entry| entry.reborn()).map(|entry| entry.source.as_str()) }
+
+    /// The filters set, by name, for the head to count and to tell (the shelf shown is told by its button).
     fn maps_filters_set(&self) -> Vec<String> {
         let maps = &self.maps;
+        let shelf = self.maps_shelf();
         let mut set = Vec::new();
-        if maps.filter != Filter::All { set.push(FILTERS.iter().find(|(filter, _)| *filter == maps.filter).map_or("", |(_, name)| t(name)).to_string()); }
+        if maps.filter != Filter::All && shelf != 2 { set.push(FILTERS.iter().find(|(filter, _)| *filter == maps.filter).map_or("", |(_, name)| t(name)).to_string()); }
         if maps.players != Players::Any { set.push(tf("{n} players", &[("n", &players_named(maps.players))])); }
         if maps.size != Size::Any { set.push(size_named(maps.size).to_string()); }
         if !maps.world.is_empty() { set.push(maps.world.clone()); }
-        if !maps.source.is_empty() { set.push(maps.source.clone()); }
-        if maps.favourites { set.push(t("Favourites only").to_string()); }
+        if !maps.source.is_empty() && shelf != 1 { set.push(maps.source.clone()); }
         set
     }
 
-    /// The filters, in the head's drawer: on one row where they fit on it, which maps (four words side by side
-    /// where there is the width for them), how many players, how large, whose world, from where, the favourites;
-    /// all let go of at the row's end while any is set.
+    /// What the head's drawer holds, on one row where it fits on it: which maps, for how many players, how large,
+    /// whose world, from where; in what order, as cards or a list; the filters all let go of at the row's end while
+    /// any is set.
     fn maps_filters(&mut self, ui: &mut Ui, shown: usize) {
         const GAP: f32 = 8.0;
         let width = ui.available_width();
@@ -441,33 +465,30 @@ impl LauncherApp {
         // (Worlds and sources by their place in the list, the first being all of them.)
         let numbered = |names: &[String]| -> Vec<(usize, String)> { std::iter::once((0, t("All").to_string())).chain(names.iter().cloned().enumerate().map(|(at, name)| (at + 1, name))).collect() };
         let (world_choices, source_choices) = (numbered(&worlds), numbered(&sources));
+        let sorts = [Sort::Name, Sort::Players, Sort::Size, Sort::Recent, Sort::Source];
+        let orders: Vec<(usize, String)> = [t("Name"), t("Players"), t("Size"), t("Last played"), t("Source")].into_iter().map(str::to_string).enumerate().collect();
         let wide = |ui: &Ui, label: &str, names: Vec<&String>| widgets::combo_width(ui, names.into_iter().map(|name| format!("{label}  {name}")), 84.0);
-        let (tabs_least, tabs_room) = library::segmented_width(ui, &FILTERS.map(|(_, name)| name));
         let mut rooms = [
             wide(ui, t("SHOW"), states.iter().map(|(_, name)| name).collect()),
             wide(ui, t("PLAYERS"), players.iter().map(|(_, name)| name).collect()),
             wide(ui, t("SIZE"), sizes.iter().map(|(_, name)| name).collect()),
             wide(ui, t("WORLD"), world_choices.iter().map(|(_, name)| name).collect()).min(150.0),
             wide(ui, t("SOURCE"), source_choices.iter().map(|(_, name)| name).collect()).min(170.0),
+            wide(ui, t("ORDER"), orders.iter().map(|(_, name)| name).collect()),
         ];
-        let star = widgets::CONTROL_HEIGHT + 2.0;
-        let fixed = star + CLEAR_ROOM + 6.0 * GAP;
-        let tabs = width >= tabs_least + rooms[1..].iter().sum::<f32>() + fixed;
-        if tabs { rooms[0] = tabs_least; }
+        let fixed = head::VIEW.x + CLEAR_ROOM + 7.0 * GAP;
         // (Over by a little: they give way alike, rather than the last of them on a row of its own.)
         let (wanted, spare) = (rooms.iter().sum::<f32>(), (width - fixed).floor());
-        if !tabs && wanted > spare && wanted * 0.8 <= spare {
+        if wanted > spare && wanted * 0.8 <= spare {
             for room in &mut rooms { *room = (*room * spare / wanted).floor(); }
         }
         let mut tools: Vec<library::Tool> = rooms.iter().map(|room| library::Tool::new(*room).grow(library::Grow::Full)).collect();
-        if tabs { tools[0] = tools[0].grow(library::Grow::Up(tabs_room)); }
-        tools.push(library::Tool::new(star));
+        tools.push(library::Tool::new(head::VIEW.x));
         tools.push(library::Tool::new(CLEAR_ROOM).right());
         // (Not while the library itself says nothing matches: its CLEAR FILTERS is there.)
         let filtered = self.maps.filtered() && shown > 0;
         ui.spacing_mut().item_spacing.y = 6.0;
         library::toolbar(ui, &tools, GAP, |ui, at, room| match at {
-            0 if tabs => { ui.allocate_ui(vec2(room, widgets::CONTROL_HEIGHT), |ui| widgets::segmented_fill(ui, &mut self.maps.filter, &FILTERS)); }
             0 => { library::choice(ui, "map_state", room, t("SHOW"), &mut self.maps.filter, &states); }
             1 => { library::choice(ui, "map_players", room, t("PLAYERS"), &mut self.maps.players, &players); }
             2 => {
@@ -486,7 +507,15 @@ impl LauncherApp {
                     self.maps.source = source.checked_sub(1).and_then(|at| sources.get(at)).cloned().unwrap_or_default();
                 }
             }
-            5 => { library::star_button(ui, &mut self.maps.favourites, t("Favourites only")).hover_tip(t("Show only your favourite maps")); }
+            5 => {
+                let mut order = sorts.iter().position(|sort| *sort == self.maps.sort).unwrap_or(0);
+                if library::choice(ui, "map_order", room, t("ORDER"), &mut order, &orders).changed() { self.maps.sort = sorts[order.min(sorts.len() - 1)]; }
+            }
+            6 => {
+                let mut list = self.maps.view == View::List;
+                head::view(ui, maps_head_id(), &mut list);
+                self.maps.view = if list { View::List } else { View::Grid };
+            }
             _ => {
                 ui.allocate_ui_with_layout(vec2(room, widgets::CONTROL_HEIGHT), Layout::right_to_left(Align::Center), |ui| {
                     if filtered && widgets::mark_button(ui, widgets::Glyph::Close, CLEAR_ROOM, t("CLEAR FILTERS")).clicked() { self.maps.clear_filters(); }
@@ -515,17 +544,19 @@ impl LauncherApp {
             let count = self.maps.catalogue.warnings.len();
             let heading = if count == 1 { t("A map source needs attention").to_string() } else { tf("{n} map sources need attention", &[("n", &count)]) };
             ui.collapsing(heading, |ui| {
-                for warning in &self.maps.catalogue.warnings { super::wrapped(ui, warning, AMBER); }
+                for warning in &self.maps.catalogue.warnings { super::wrapped(ui, warning, WARN); }
             });
         }
     }
 
-    /// The maps on show, as cards or as the rows of a list.
-    fn map_library(&mut self, ui: &mut Ui, visible: &[usize], height: f32) {
+    /// The maps on show in `room`, on their screen, as cards or as the rows of a list.
+    fn map_library(&mut self, ui: &mut Ui, visible: &[usize], room: Rect) {
+        let screen = screen::of(ui.ctx(), room);
+        let view = self.maps.view;
+        let layout = |counts: &[usize]| library::bays(&screen, counts, |width| map_layout(view, screen.weight, width));
         // (Still being looked through: the cards to come, not a word that there are none.)
         if visible.is_empty() && self.maps.catalogue.entries.is_empty() && (self.maps.busy() || self.maps.loaded_for.is_none()) {
-            let width = library::grid_width(ui.available_width());
-            library::skeleton(ui, library::layout(width, 170.0, WELL, 50.0, 12.0), height, WELL);
+            library::skeleton(ui, &screen, layout(&[200]), card_words(screen.weight));
             return;
         }
         if visible.is_empty() {
@@ -538,7 +569,7 @@ impl LauncherApp {
                 else if query.is_empty() { (library::Empty::Search, t("Nothing matches these filters.").to_string()) }
                 else { (library::Empty::Search, tf("Nothing matches “{search}”.", &[("search", &query)])) };
             let (filtered, why) = (self.maps.filtered(), self.map_import_blocked());
-            let clear = library::no_results_with(ui, mark, &words, filtered, |ui| {
+            let clear = library::nothing_in(ui, &screen, mark, &words, filtered, |ui| {
                 // (With no maps at all, what brings some: the header's IMPORT MAPS… again.)
                 if none && ui.add_enabled(why.is_none(), ActionButton::primary("IMPORT MAPS…").height(widgets::CONTROL_HEIGHT))
                     .hover_tip(t("Add maps from map archives (UFO, HPI, ZIP, 7z or RAR), one or several. You can also drop them on this page."))
@@ -550,32 +581,32 @@ impl LauncherApp {
             return;
         }
         let reveal = self.maps.take_selection_to_reveal().and_then(|key| visible.iter().position(|index| self.maps.catalogue.entries[*index].key == key));
-        let width = library::grid_width(ui.available_width());
-        let view = self.maps.view;
-        let layout = map_layout(view, width);
-        let well = ((layout.card.x - 12.0) * WELL).round();
         // The favourites first, then TA Reborn's own maps, then the rest for battles, the
         // campaigns' missions last (`visible`'s order).
         let [favourites, reborn, others, missions] = self.maps.groups(visible, &self.config.maps);
         let sections = [
-            Section { title: n("YOUR FAVOURITES"), note: None, count: favourites, accent: AMBER_BRIGHT, star: true },
-            Section { title: n("TA REBORN MAPS"), note: Some(n("Made for TA Reborn, fair from every start")), count: reborn, accent: AMBER, star: false },
-            Section { title: n("MORE MAPS"), note: None, count: others, accent: TEXT, star: false },
-            Section { title: n("CAMPAIGN MISSIONS"), note: Some(n("Played through their campaigns")), count: missions, accent: SKY, star: false },
+            Section { title: n("YOUR FAVOURITES"), note: None, count: favourites, star: true, tally: &[] },
+            Section { title: n("TA REBORN MAPS"), note: Some(n("Made for TA Reborn, fair from every start")), count: reborn, star: false, tally: &[] },
+            Section { title: n("MORE MAPS"), note: None, count: others, star: false, tally: &[] },
+            Section { title: n("CAMPAIGN MISSIONS"), note: Some(n("Played through their campaigns")), count: missions, star: false, tally: &[] },
         ];
+        let layout = layout(&[favourites, reborn, others, missions]);
+        let well = layout.card.y - card_words(screen.weight);
+        // (A heading says of its maps what a card's ribbon would.)
+        let headed = [favourites, reborn, others, missions].into_iter().filter(|count| *count > 0).count() > 1;
         let mut chosen = None;
         let mut opened = false;
         let mut focused = None;
         let mut starred = None;
         let mut asked = None;
         let (mut to_battle, mut played) = (false, None);
-        library::sections(ui, Id::new("map_library_grid"), &sections, layout, height, reveal, |ui, at, rect| {
+        library::sections(ui, Id::new("map_library_grid"), &screen, &sections, layout, reveal, |ui, at, rect| {
             let index = visible[at];
             let (picture, failed) = self.maps.thumb(index);
             let entry = &self.maps.catalogue.entries[index];
             let preferences = &self.config.maps;
             let size = self.maps.size_of(entry);
-            let facts = map_detail(entry, size);
+            let facts = map_line(entry, size);
             let status = t(entry.status(preferences));
             let favourite = preferences.is_favourite(&entry.stem);
             let spoken = format!("{}, {facts}, {status}", entry.title);
@@ -591,17 +622,20 @@ impl LauncherApp {
             ];
             let wide = view == View::List && library::shows_columns(rect.width(), 1.3, &columns);
             let detail = if wide && !entry.blurb.is_empty() { entry.blurb.clone() } else { facts.clone() };
-            // (On a card the star is its own button, over the picture.)
-            let card = Card { title: &entry.title, detail: &detail, lamps: &[lamp(entry, preferences)],
+            // (On a card the star is its own button, over the picture. A lamp only for what is wrong with a map; one
+            // that is out of the way, hidden or off, is dim.)
+            let fault = [RED];
+            let card = Card { title: &entry.title, detail: &detail, lamps: if lamp(entry, preferences) == RED { &fault } else { &[] },
                 star: favourite && view == View::List, selected: entry.key == self.maps.selected, spoken: &spoken,
-                ribbon: entry.ribbon() };
+                dim: !entry.available(preferences) && !(entry.campaign && entry.active && !entry.shadowed),
+                ribbon: entry.ribbon().filter(|_| !headed || at < favourites), ..Default::default() };
             let id = map_card_id(&entry.key);
             let paint = |ui: &Ui, frame: Rect| library::picture(ui, frame, picture.as_ref(), failed);
             let response = match view {
                 View::Grid => library::card(ui, id, rect, well, card, paint),
                 View::List => library::picture_row_columns(ui, id, rect, 1.3, card, &columns, paint),
             };
-            if view == View::Grid && favourite_star(ui, id, rect, favourite, response.hovered()) {
+            if view == View::Grid && favourite_star(ui, id, rect.with_max_y(rect.min.y + well), favourite, response.hovered()) {
                 starred = Some(entry.key.clone());
             }
             if let Some((at, keys)) = menu::asked(ui, &response) {
@@ -639,14 +673,14 @@ impl LauncherApp {
         }
     }
 
-    /// The chosen map: on its table, as large as the pane lets it be; its name, a line of what it is, and its
-    /// battle; quieter, the game's skirmish page and the menu of all else; then what its ground is like, and its
-    /// own words. `alone`: they have taken the library's place in a small window, the table at the left of the
-    /// rest where it is wide enough.
-    fn map_details(&mut self, ui: &mut Ui, height: f32, alone: bool) {
+    /// The chosen map as it `stand`s: its land in relief, its name on it; what it is, what its ground is like, and its
+    /// own words; under them its battle, and quieter the game's skirmish page, its star and the menu of all else.
+    /// `alone`: it has taken the library's place on a narrow page.
+    fn map_details(&mut self, ui: &mut Ui, stand: &Stand, alone: bool) {
         let Some(entry) = self.maps.catalogue.entries.iter().find(|entry| entry.key == self.maps.selected).cloned() else {
-            // (Nothing said beside a library that shows none: it says why.)
-            if !self.maps.visible(&self.config.maps).is_empty() { super::wrapped(ui, t("Choose a map to see it here."), STEEL); }
+            // (An unlit screen, and no word on it beside a library that shows none: that says why.)
+            let some = !self.maps.visible(&self.config.maps).is_empty();
+            screen::unlit(ui, &stand.screen, some.then(|| t("Choose a map to see it here.")));
             return;
         };
         let (picture, failed) = self.maps.details_picture();
@@ -654,41 +688,22 @@ impl LauncherApp {
         let picture = picture.or_else(|| self.maps.thumbs.get(&entry.picture));
         let cells = self.maps.details.size(&entry.picture).or_else(|| self.maps.thumbs.size(&entry.picture));
         let (id, offset) = (Id::new(("map_details", &entry.key)), self.capture_scroll);
-        let width = ui.available_width();
-        // (Low and wide, or too low for the table and the battle one under the other: the table at the left, the rest
-        // beside it.)
-        let low = height < 330.0;
-        if alone && (width >= 560.0 || (low && width >= 330.0)) {
-            let gap = if width >= 560.0 { space::L } else { space::M };
-            let left = ((width - gap) * if width >= 560.0 { 0.54 } else if width >= 400.0 { 0.46 } else { 0.42 }).floor();
-            let top = ui.cursor().min;
-            let tall = height.min(left * 0.86).floor();
-            self.map_table(ui, &entry, picture.as_ref(), failed, cells, Rect::from_min_size(top, vec2(left, tall)));
-            let right = Rect::from_min_size(pos2(top.x + left + gap, top.y), vec2(width - left - gap, height));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(Layout::top_down(Align::Min)), |ui| {
-                let mut area = egui::ScrollArea::vertical().id_salt((id, "beside")).max_height(height).min_scrolled_height(0.0).auto_shrink([false, false]);
-                if let Some(offset) = offset { area = area.vertical_scroll_offset(offset); }
-                ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    // (In the smallest window with the largest lettering a line more would push the battle out of it.)
-                    self.map_words(ui, &entry, cells, alone, width < 400.0);
-                });
-            });
-            ui.allocate_rect(Rect::from_min_size(top, vec2(width, height)), Sense::hover());
-        } else {
-            // (The table as tall as leaves the name and the battle in view under it; in a tall window, more of
-            // the height its own.)
-            let tall = super::table::height_for(width, (height - MAP_WORDS).max(height * 0.44));
-            let tall = tall.max((height - TALL_WORDS).min(width * 0.86).floor());
-            // (What is drawn in the pane is two parts of the page: the table, then the words.)
-            let this = std::cell::RefCell::new(self);
-            library::pane(ui, id, height, tall, offset,
-                |ui, rect| this.borrow_mut().map_table(ui, &entry, picture.as_ref(), failed, cells, rect),
-                |ui| this.borrow_mut().map_words(ui, &entry, cells, alone, false));
-        }
+        // (What is drawn there is two parts of the page: its land, then the words.)
+        let this = std::cell::RefCell::new(&mut *self);
+        let land = |ui: &mut Ui, rect: Rect| this.borrow_mut().map_table(ui, &entry, picture.as_ref(), failed, cells, rect);
+        let words = |ui: &mut Ui| {
+            let this = &mut *this.borrow_mut();
+            if let Some((main, rest)) = stand.among(ui) {
+                this.map_actions(ui, &entry, main, rest, alone);
+                ui.add_space(space::XS);
+            }
+            this.map_words(ui, &entry, cells);
+        };
+        stand.show(ui, id, offset, land, words);
+        if let Some((main, rest)) = stand.hung { self.map_actions(ui, &entry, main, rest, alone); }
     }
 
-    /// The map itself in `rect`, on the war room's table.
+    /// The map itself in `rect`, a part of its screen's glass: its land on the war room's table, its name on it.
     fn map_table(&mut self, ui: &mut Ui, entry: &Entry, picture: Option<&TextureHandle>, failed: bool, cells: Option<(u32, u32)>, rect: Rect) {
         // (The ground its flat picture shows: the minimap's window, as the game's own pickers place the start
         // positions on it.)
@@ -696,147 +711,164 @@ impl LauncherApp {
             let (ww, wh) = ta_formats::tnt::minimap_window(w, h);
             ((ww.min(w) * 16) as f32, (wh.min(h) * 16) as f32)
         });
-        self.map_on_table(ui, entry, super::table::Flat { texture: picture, failed, area }, rect);
+        let weight = screen::weight(ui.ctx());
+        let (inset, foot) = (by(weight, 10.0, 16.0), by(weight, 11.0, 18.0));
+        let title = entry.title.to_uppercase();
+        let name = widgets::fitted_galley(ui, |size| RichText::new(&title).font(display(size)), by(weight, 23.0, 34.0), (rect.width() - 2.0 * inset - 6.0).max(1.0), 0.55);
+        // (The land stands clear of its name.)
+        let band = (name.size().y * 0.62 + foot).round();
+        self.map_on_table(ui, entry, super::table::Flat { texture: picture, failed, area }, rect, band);
+        let at = screen::standing_on(&name, rect.min.x + inset, rect.max.y - foot);
+        let label = ui.interact(Rect::from_min_size(at, name.size()), Id::new("map_details_name"), Sense::hover());
+        label.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &entry.title));
+        ta_ui::metal::embossed(ui.painter(), at, name, TEXT_BRIGHT);
     }
 
-    /// All the details say of a map and offer to do with it, under its table (or beside it; `alone`: they have
-    /// taken the library's place): what it is, then its battle, or `battle_first`.
-    fn map_words(&mut self, ui: &mut Ui, entry: &Entry, cells: Option<(u32, u32)>, alone: bool, battle_first: bool) {
-        ui.horizontal(|ui| {
-            let star = widgets::CONTROL_HEIGHT + 2.0;
-            let room = (ui.available_width() - star - space::S).max(1.0);
-            ui.allocate_ui_with_layout(vec2(room, 30.0), Layout::left_to_right(Align::Center), |ui| {
-                ui.set_width(room);
-                widgets::fitted_title(ui, &entry.title, 26.0, TEXT_BRIGHT);
-            });
-            let mut favourite = self.config.maps.is_favourite(&entry.stem);
-            let label = t(if favourite { "Remove from favourites" } else { "Add to favourites" });
-            if library::star_button(ui, &mut favourite, label).hover_tip(format!("{label} (F)")).changed() {
-                self.push(Action::Maps(maps::Action::Favourite(entry.key.clone())));
-            }
-        });
-        if battle_first {
-            self.map_actions(ui, entry, alone);
-            ui.add_space(space::XS);
-        }
-        // What it is, in a line: how many play on it, how large, whose world, from where. (A little smaller where
-        // that shows it whole.)
-        let what = map_facts(entry, cells.map(maps::units).or(entry.typed));
-        let facts = |size: f32| {
-            let mut facts = egui::text::LayoutJob::default();
-            facts.append(&what, 0.0, egui::TextFormat::simple(body(size), TEXT));
-            facts.append(&format!("  {}", entry.source), 0.0, egui::TextFormat::simple(body(size), STEEL));
-            facts
+    /// All that is said of a map under its land (or beside it): why there is no battle on it now, how large it is and
+    /// for how many, what its ground is like, its own words; where it comes from.
+    fn map_words(&mut self, ui: &mut Ui, entry: &Entry, cells: Option<(u32, u32)>) {
+        // (A button held back says why in its tip; why battles cannot start at all is said here.)
+        if let Some(why) = self.no_start() { super::wrapped(ui, why, STEEL); }
+        self.map_state(ui, entry);
+        // (Whole numbers, as the game's skirmish page shows them.)
+        let whole = |value: f64| format!("{value:.0}");
+        let (low, high) = (entry.min_wind / 100.0, entry.max_wind / 100.0);
+        let size = cells.map(maps::units).or(entry.typed).map(|(w, h)| format!("{w} × {h}")).unwrap_or_else(|| entry.size.clone());
+        let players = match entry.players {
+            0 | 1 => t(if entry.campaign { "Campaign" } else { "Editor only" }).to_string(),
+            2 => "2".to_string(),
+            most => tf("Up to {n}", &[("n", &most)]),
         };
-        let whole = [14.0, 13.0, 12.0].into_iter().find(|&size| ui.painter().layout_job(facts(size)).size().x <= ui.available_width());
-        let line = ui.add(egui::Label::new(facts(whole.unwrap_or(13.0))).truncate());
-        line.hover_tip(format!("{what}\n{}", entry.source));
+        let mut facts = Vec::new();
+        if !size.is_empty() { facts.push(Fact::new(n("SIZE"), size)); }
+        facts.push(Fact::new(n("PLAYERS"), players));
+        facts.push(Fact::new(n("WIND"), if whole(low) == whole(high) { whole(low) } else { tf("{low} to {high}", &[("low", &whole(low)), ("high", &whole(high))]) }).scale(low as f32 / WINDIEST, high as f32 / WINDIEST));
+        facts.push(Fact::new(n("TIDES"), whole(entry.tidal)).scale(0.0, entry.tidal as f32 / STRONGEST_TIDES));
+        facts.push(Fact::new(n("GRAVITY"), whole(entry.gravity)).scale(0.0, entry.gravity as f32 / HEAVIEST));
+        let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+        library::facts(ui, &facts);
+        ui.spacing_mut().item_spacing.y = gap;
+        ui.add_space(space::S);
+        if !entry.blurb.is_empty() { super::wrapped(ui, &entry.blurb, TEXT); }
         self.map_marks(ui, entry);
-        if !battle_first {
-            ui.add_space(space::S);
-            self.map_actions(ui, entry, alone);
-        }
-        ui.add_space(space::M);
-        self.map_ground(ui, entry);
-        if !entry.blurb.is_empty() {
-            ui.add_space(space::XS);
-            super::wrapped(ui, &entry.blurb, TEXT);
-        }
-        self.map_notes(ui, entry);
+        ui.add_space(space::XS);
+        let mut facts = Vec::new();
+        if !entry.planet.is_empty() { facts.push(Fact::new(n("WORLD"), entry.planet.clone())); }
+        facts.push(Fact::new(n("SOURCE"), entry.source.clone()));
+        ui.spacing_mut().item_spacing.y = 0.0;
+        library::facts(ui, &facts);
+        ui.spacing_mut().item_spacing.y = gap;
     }
 
-    /// What sets a map apart, as tags on one line, what each means under the pointer: made for TA Reborn, made from
-    /// one of Supreme Commander's, its state where it is not simply there to be played, an acid sea, lava. Nothing
-    /// for a map there is nothing to say of.
-    fn map_marks(&self, ui: &mut Ui, entry: &Entry) {
+    /// How a map stands that is not simply there to be played, and why.
+    fn map_state(&mut self, ui: &mut Ui, entry: &Entry) {
         let preferences = &self.config.maps;
-        let supcom = entry.origin == ta_data::map::Origin::SupremeCommander;
-        if entry.available(preferences) && !entry.reborn() && !supcom && entry.water_damage <= 0.0 && !entry.lava { return; }
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            if !entry.available(preferences) { widgets::pill(ui, entry.status(preferences), lamp(entry, preferences)); }
-            if entry.reborn() {
-                widgets::tag(ui, n("TA REBORN MAP"), AMBER_BRIGHT).hover_tip(t("Built for TA Reborn: optimised for its engine and balanced for every start. The best maps to play."));
-            }
-            if supcom {
-                widgets::tag(ui, n("SUPREME COMMANDER MAP"), SKY).hover_tip(t("Made from a map of Supreme Commander: Forged Alliance, from your own copy of the game: its land, cliffs, forests, rocks, metal deposits and starts."));
-            }
-            if entry.water_damage > 0.0 { widgets::tag_words(ui, &tf("ACID SEA · {n} DAMAGE A SECOND", &[("n", &format!("{:.0}", entry.water_damage))]), RED); }
-            if entry.lava { widgets::tag(ui, n("LAVA WORLD"), AMBER); }
-        });
+        if entry.available(preferences) { return; }
+        widgets::pill(ui, entry.status(preferences), lamp(entry, preferences));
         if let Some(why) = &entry.unreadable {
             super::wrapped(ui, &tf("This map's terrain could not be read: {why}", &[("why", why)]), RED);
         }
+        self.map_notes(ui, entry);
+        ui.add_space(space::XS);
     }
 
-    /// What the details offer: QUICK BATTLE (its ▾ beside it), or in its place what puts right why the map cannot be
-    /// played; under it SET UP SKIRMISH (EDIT MAP too, on one of the player's own) and the menu of all else. Why
-    /// battles cannot start (no game found, a battle under way) is said under them, not only in their tips.
-    /// `alone`: the details have only just taken the library's place, and the second click of the double click on the
-    /// map's card there starts nothing here.
-    fn map_actions(&mut self, ui: &mut Ui, entry: &Entry, alone: bool) {
-        const GAP: f32 = 8.0;
-        const TALL: f32 = 40.0;
-        const LOW: f32 = 30.0;
-        const ALL_ELSE: f32 = 34.0;
+    /// What sets a map apart, as tags on one line, what each means under the pointer: made for TA Reborn, made from
+    /// one of Supreme Commander's, an acid sea, lava. Nothing for a map there is nothing to say of.
+    fn map_marks(&self, ui: &mut Ui, entry: &Entry) {
+        let supcom = entry.origin == ta_data::map::Origin::SupremeCommander;
+        if !entry.reborn() && !supcom && entry.water_damage <= 0.0 && !entry.lava { return; }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            if entry.reborn() {
+                widgets::tag(ui, n("TA REBORN MAP"), CREAM_BRIGHT).hover_tip(t("Built for TA Reborn: optimised for its engine and balanced for every start. The best maps to play."));
+            }
+            if supcom {
+                widgets::tag(ui, n("SUPREME COMMANDER MAP"), STEEL).hover_tip(t("Made from a map of Supreme Commander: Forged Alliance, from your own copy of the game: its land, cliffs, forests, rocks, metal deposits and starts."));
+            }
+            if entry.water_damage > 0.0 { widgets::tag_words(ui, &tf("ACID SEA · {n} DAMAGE A SECOND", &[("n", &format!("{:.0}", entry.water_damage))]), RED); }
+            if entry.lava { widgets::tag(ui, n("LAVA WORLD"), WARN); }
+        });
+    }
+
+    /// What can be done with the map: in `main` QUICK BATTLE (its ▾ joined to it), or in its place what puts right why
+    /// the map cannot be played; in `rest` SET UP SKIRMISH (EDIT MAP too, on one of the player's own; alone where no
+    /// battle can be had on it), its star, and the menu of all else. Why battles cannot start (no game found, a battle
+    /// under way) is said with the map's facts, not only in their tips.
+    /// `alone`: the map has only just taken the library's place, and the second click of the double click on its
+    /// card there starts nothing here.
+    fn map_actions(&mut self, ui: &mut Ui, entry: &Entry, main: Rect, rest: Rect, alone: bool) {
         let options = self.maps.take_quick_battle();
         let fresh = library::clicked_early(ui.ctx(), alone && ta_ui::fresh::just_up(ui.ctx(), Id::new("map_details_alone")));
         let why = self.map_blocked(entry);
-        let width = ui.available_width();
-        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         // (The keys come only where they are sent to it now: a map chosen later takes them nowhere.)
         let to_battle = std::mem::take(&mut self.maps.to_battle);
-        let all_else = |ui: &mut Ui, tall: f32| head::more_menu(ui, map_more_id(), &entry.key, &entry.title, vec2(ALL_ELSE, tall), t("Edit it, hide it, find its files"));
-        if let Some(fix) = self.map_fix(entry) {
-            let blocked = self.fix_blocked(&fix);
-            ui.horizontal(|ui| {
-                let button = ui.add_enabled(blocked.is_none(), ActionButton::primary(&fix.label).size(width - ALL_ELSE - GAP, TALL).answers(fresh));
+        let fix = self.map_fix(entry);
+        if let Some(fix) = &fix {
+            let blocked = self.fix_blocked(fix);
+            screen::placed(ui, Id::new("map_main"), main, |ui| {
+                let button = ui.add_enabled(blocked.is_none(), ActionButton::primary(&fix.label).great(false).size(main.width(), main.height()).answers(fresh));
                 if to_battle && blocked.is_none() { button.request_focus(); }
                 if button.hover_tip(&fix.tip).disabled_tip(blocked.unwrap_or_default()).clicked() { self.push(fix.action.clone()); }
-                all_else(ui, TALL);
             });
-            return;
+        } else {
+            self.quick_battle_button(ui, entry, why, main, options, to_battle, fresh);
         }
-        self.quick_battle_button(ui, entry, why, vec2(width, TALL), options, to_battle, fresh);
-        ui.horizontal(|ui| {
-            let edit_width = ActionButton::secondary(edit_label(entry)).height(LOW).width_in(ui);
-            let setup_least = ActionButton::secondary("SET UP SKIRMISH").height(LOW).width_in(ui);
-            let edit = entry.own && setup_least + edit_width + ALL_ELSE + 2.0 * GAP <= width;
-            let room = width - ALL_ELSE - GAP - if edit { edit_width + GAP } else { 0.0 };
-            let setup = ui.add_enabled(why.is_none(), ActionButton::secondary("SET UP SKIRMISH").size(room, LOW).answers(fresh));
-            let setup = match why { Some(why) => setup.disabled_tip(why), None => setup.hover_tip(t("Choose the players, teams and rules on the game's skirmish page, with this map chosen")) };
-            if setup.clicked() { self.push(Action::Maps(maps::Action::Skirmish(entry.key.clone()))); }
-            if edit {
-                let why = self.edit_blocked(entry);
-                let edit = ui.add_enabled(why.is_none(), ActionButton::secondary(edit_label(entry)).size(edit_width, LOW));
-                if edit.hover_tip(t("Open this map of yours in the map editor: saving it saves over it")).disabled_tip(why.unwrap_or_default()).clicked() {
-                    self.push(Action::Maps(maps::Action::Edit(entry.key.clone())));
-                }
+        let weight = screen::weight(ui.ctx());
+        let (tall, gap) = (rest.height(), screen::between(weight));
+        let square = (tall + 4.0).round();
+        let wide = |label: &str| ActionButton::secondary(label).height(tall).width_in(ui).ceil();
+        let edit = wide(edit_label(entry));
+        let both = fix.is_none() && entry.own && wide("SET UP SKIRMISH") + edit + 2.0 * square + 3.0 * gap <= rest.width();
+        let places = if both { screen::joined(ui, rest, &[edit, square, square]) } else { screen::joined(ui, rest, &[square, square]) };
+        // (In a word where the whole of it would be set small, or not fit.)
+        let label = if wide("SET UP SKIRMISH") * 0.85 <= places[0].width() { n("SET UP SKIRMISH") } else { n("SKIRMISH") };
+        if fix.is_none() {
+            screen::placed(ui, Id::new("map_setup"), places[0], |ui| {
+                let setup = ui.add_enabled(why.is_none(), ActionButton::secondary(label).size(places[0].width(), tall).answers(fresh));
+                let setup = match why { Some(why) => setup.disabled_tip(why), None => setup.hover_tip(t("Choose the players, teams and rules on the game's skirmish page, with this map chosen")) };
+                if setup.clicked() { self.push(Action::Maps(maps::Action::Skirmish(entry.key.clone()))); }
+            });
+        }
+        if both || fix.is_some() {
+            let at = places[usize::from(both)];
+            let why = self.edit_blocked(entry);
+            screen::placed(ui, Id::new("map_edit"), at, |ui| {
+                let edit = ui.add_enabled(why.is_none(), ActionButton::secondary(edit_label(entry)).size(at.width(), tall));
+                let tip = if entry.own { t("Open this map of yours in the map editor: saving it saves over it") } else { t("Open a copy of this map in the map editor") };
+                if edit.hover_tip(tip).disabled_tip(why.unwrap_or_default()).clicked() { self.push(Action::Maps(maps::Action::Edit(entry.key.clone()))); }
+            });
+        }
+        let [star, more] = [places[places.len() - 2], places[places.len() - 1]];
+        screen::placed(ui, Id::new("map_star"), star, |ui| {
+            let mut favourite = self.config.maps.is_favourite(&entry.stem);
+            let label = t(if favourite { "Remove from favourites" } else { "Add to favourites" });
+            if library::star_button_sized(ui, &mut favourite, label, star.size()).hover_tip(format!("{label} (F)")).changed() {
+                self.push(Action::Maps(maps::Action::Favourite(entry.key.clone())));
             }
-            all_else(ui, LOW);
         });
-        // (A button held back says why in its tip; why battles cannot start at all is said here.)
-        if let Some(why) = self.no_start() {
-            ui.add(egui::Label::new(RichText::new(why).color(STEEL).size(12.5)).wrap());
-        }
+        screen::placed(ui, Id::new("map_more"), more, |ui| head::more_menu(ui, map_more_id(), &entry.key, &entry.title, more.size(), t("Edit it, hide it, find its files")));
     }
 
-    /// QUICK BATTLE and its ▾ (the opponents, their difficulty and bonus, SURPRISE ME), side by
-    /// side, `size` across together; its `options` opened now, where they were asked for with the
+    /// QUICK BATTLE and its ▾ (the opponents, their difficulty and bonus, SURPRISE ME), joined side by
+    /// side across `at`; its `options` opened now, where they were asked for with the
     /// map (the Play page's map of the day). `to_battle`: the keys are sent to it; `fresh`: it has only
     /// just come up under the pointer.
     #[allow(clippy::too_many_arguments)]
-    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, size: egui::Vec2, options: bool, to_battle: bool, fresh: bool) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+    fn quick_battle_button(&mut self, ui: &mut Ui, entry: &Entry, why: Option<&str>, at: Rect, options: bool, to_battle: bool, fresh: bool) {
+        let places = screen::joined(ui, at, &[(at.height() * 0.76).round().max(32.0)]);
+        let (at, side) = (places[0], places[1]);
+        let play = screen::placed(ui, Id::new("map_main"), at, |ui| {
             // (An Enter still held down since the search, or the card, is not its answer.)
-            let play = ui.add_enabled(why.is_none(), ActionButton::primary("QUICK BATTLE").size((size.x - 2.0 - MORE).max(110.0), size.y).answers(fresh));
+            let play = ui.add_enabled(why.is_none(), ActionButton::primary("QUICK BATTLE").great(true).size(at.width(), at.height()).answers(fresh));
             // (Held back it takes no keys: they stay where they are.)
             if to_battle && why.is_none() { play.request_focus(); }
             let play = match why { Some(why) => play.disabled_tip(why), None => play.hover_tip(self.quick_battle_tip(entry.players)) };
             if play.clicked() { self.push(Action::Maps(maps::Action::Play(entry.key.clone()))); }
+            play
+        });
+        screen::placed(ui, Id::new("map_main_more"), side, |ui| {
             // (Held back with QUICK BATTLE: its options are that battle's.)
-            let more = widgets::glyph_button(ui, widgets::Glyph::Down, vec2(MORE, play.rect.height()), widgets::Tone::Primary, why.is_none());
+            let more = widgets::glyph_button(ui, widgets::Glyph::Down, side.size(), widgets::Tone::Secondary, why.is_none());
             ui.ctx().accesskit_node_builder(more.id, |node| node.set_label(t("Quick battle options")));
             let more = match why { Some(why) => more.disabled_tip(why), None => more.hover_tip(t("Opponents, difficulty and bonus, and SURPRISE ME")) };
             if options && why.is_none() {
@@ -910,23 +942,10 @@ impl LauncherApp {
         });
     }
 
-    /// What a map's ground is like, as measures over a scale each: the wind and the tides its generators would have
-    /// (from TA's calmest to its strongest), and its gravity.
-    fn map_ground(&self, ui: &mut Ui, entry: &Entry) {
-        // (Whole numbers, as the game's skirmish page shows them.)
-        let whole = |value: f64| format!("{value:.0}");
-        let (low, high) = (entry.min_wind / 100.0, entry.max_wind / 100.0);
-        library::gauges(ui, &[
-            library::Gauge { caption: n("WIND"), value: format!("{}–{}", whole(low), whole(high)), from: low as f32 / WINDIEST, to: high as f32 / WINDIEST, colour: SKY },
-            library::Gauge { caption: n("TIDAL"), value: whole(entry.tidal), from: 0.0, to: entry.tidal as f32 / STRONGEST_TIDES, colour: SKY },
-            library::Gauge { caption: n("GRAVITY"), value: whole(entry.gravity), from: 0.0, to: entry.gravity as f32 / HEAVIEST, colour: STEEL },
-        ]);
-    }
-
     /// Why a map is not simply there to be played, in words, with the way to what keeps it from it.
     fn map_notes(&mut self, ui: &mut Ui, entry: &Entry) {
         if entry.shadowed {
-            super::wrapped(ui, &self.override_note(entry), AMBER);
+            super::wrapped(ui, &self.override_note(entry), WARN);
             // (The mod whose version is played, where one is: what can be turned off.)
             let replacing = entry.replaced_by.as_deref().and_then(|layer| self.mods.get(layer).map(|source| (layer.to_string(), crate::supcom::mod_name(&source.info.manifest).to_string())));
             if let Some((layer, name)) = &replacing
@@ -934,9 +953,9 @@ impl LauncherApp {
                 self.push(Action::Maps(maps::Action::ManageSource(layer.clone())));
             }
         } else if !entry.active && self.config.mods.enabled.contains(&entry.layer) {
-            super::wrapped(ui, t("This map's mod or map pack is on, but the mods that are on cannot be loaded together: the LOAD ORDER on the Mods page says why."), AMBER);
+            super::wrapped(ui, t("This map's mod or map pack is on, but the mods that are on cannot be loaded together: the LOAD ORDER on the Mods page says why."), WARN);
         } else if !entry.active {
-            super::wrapped(ui, t("This map belongs to a mod or map pack that is off. Turn it on to play or edit the map."), AMBER);
+            super::wrapped(ui, t("This map belongs to a mod or map pack that is off. Turn it on to play or edit the map."), WARN);
         } else if entry.campaign {
             super::wrapped(ui, t("Play this map through its campaign. You can open a copy in the editor."), STEEL);
         }
@@ -962,21 +981,21 @@ impl LauncherApp {
     }
 }
 
-/// A card's favourite star over its picture's corner (on a favourite's always, on the others' under
+/// A card's favourite star on its `picture`'s corner (on a favourite's always, on the others' under
 /// the pointer): whether it was clicked (a double click counts once: where only the favourites are
 /// listed, its second would be on the next card's). The mouse's alone: the keys have F on the card,
 /// its menu and the details' star, and go from card to card.
-fn favourite_star(ui: &mut Ui, card: Id, rect: Rect, favourite: bool, hovered: bool) -> bool {
-    let spot = Rect::from_center_size(pos2(rect.right() - 22.0, rect.top() + 22.0), vec2(26.0, 26.0));
+fn favourite_star(ui: &mut Ui, card: Id, picture: Rect, favourite: bool, hovered: bool) -> bool {
+    let spot = Rect::from_center_size(pos2(picture.right() - 21.0, picture.top() + 21.0), vec2(28.0, 28.0));
     let response = ui.interact(spot, card.with("star"), Sense::CLICK);
     let label = t(if favourite { "Remove from favourites" } else { "Add to favourites" });
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, favourite, label));
     let hot = response.hovered();
     if (favourite || hovered || hot) && ui.is_rect_visible(spot) {
-        let painter = ui.painter();
-        painter.circle_filled(spot.center(), 12.0, Color32::from_black_alpha(if hot { 210 } else { 160 }));
-        painter.circle_stroke(spot.center(), 12.0, Stroke::new(1.0, if favourite { AMBER_DIM } else { LINE }));
-        library::star(painter, spot.center(), 7.0, if favourite { AMBER_BRIGHT } else if hot { TEXT_BRIGHT } else { STEEL });
+        let (painter, c) = (ui.painter(), spot.center());
+        // (Straight on the picture, whatever that is: a dark star under it.)
+        library::star(painter, c + vec2(0.5, 1.0), if hot { 11.0 } else { 10.0 }, Color32::from_black_alpha(215));
+        library::star(painter, c, if hot { 7.8 } else { 7.0 }, if favourite || hot { CREAM_BRIGHT } else { STEEL });
     }
     let clicked = response.clicked() && !response.double_clicked();
     if clicked { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
@@ -984,8 +1003,23 @@ fn favourite_star(ui: &mut Ui, card: Id, rect: Rect, favourite: bool, hovered: b
     clicked
 }
 
-/// A card's line under its title: players, size and world; first, where another source has a
-/// map of its name, where it comes from.
+/// A card's line under its name: how large the map is, and for how many; first, where another source has a map of its
+/// name, where it comes from.
+fn map_line(entry: &Entry, size: Option<(u32, u32)>) -> String {
+    let size = size.map(|(w, h)| format!("{w} × {h}")).unwrap_or_else(|| entry.size.clone());
+    let line = match entry.players {
+        0 | 1 if size.is_empty() => t(if entry.campaign { "Campaign" } else { "Editor only" }).to_string(),
+        0 | 1 if entry.campaign => tf("{size}, a campaign's mission", &[("size", &size)]),
+        0 | 1 => tf("{size}, for the editor only", &[("size", &size)]),
+        most if size.is_empty() => tf("{n} players", &[("n", &most)]),
+        2 => tf("{size}, {n} players", &[("size", &size), ("n", &2)]),
+        most => tf("{size}, up to {n} players", &[("size", &size), ("n", &most)]),
+    };
+    if entry.namesake { format!("{} · {line}", entry.source) } else { line }
+}
+
+/// A map's line in a menu's head and among what a search finds: players, size and world; first, where another source
+/// has a map of its name, where it comes from.
 pub(super) fn map_detail(entry: &Entry, size: Option<(u32, u32)>) -> String {
     let facts = map_facts(entry, size);
     if entry.namesake { format!("{} · {facts}", entry.source) } else { facts }
@@ -1007,7 +1041,7 @@ fn lamp(entry: &Entry, preferences: &ta_config::maps::Maps) -> Color32 {
     if entry.available(preferences) { GREEN }
     else if entry.unreadable.is_some() && entry.active && !entry.shadowed { RED }
     else if entry.campaign { SKY }
-    else if entry.active && !entry.shadowed && entry.players >= 2 { AMBER }
+    else if entry.active && !entry.shadowed && entry.players >= 2 { CREAM }
     else { STEEL_DIM }
 }
 
@@ -1450,7 +1484,8 @@ mod tests {
 
     /// Right, off the last column, goes on to the battle of the map there, whatever stands level with its card; Left
     /// from there back to that card, scrolled away since or not (egui's own way is to the card level with the
-    /// battle, and that would be the map chosen then). Between the battle and its options they go as ever.
+    /// battle, and that would be the map chosen then), as from what stands first in the row under it. Between the battle
+    /// and its options, and along that row to its star, they go as ever.
     #[test]
     fn right_leads_to_a_maps_battle_and_left_back_to_the_map() {
         use egui::Key;
@@ -1460,7 +1495,7 @@ mod tests {
         for _ in 0..3 { page(&ctx, &mut app, size, Vec::new()); }
         let top = |at: usize| ctx.read_response(map_card_id(&nth(at))).map(|card| card.rect.top());
         let across = (0..60).take_while(|at| top(*at) == top(0)).count();
-        for (row, star, away) in [(0, false, false), (1, false, false), (1, true, false), (1, false, true)] {
+        for (row, under, away) in [(0, false, false), (1, false, false), (1, true, false), (1, false, true)] {
             let last = (row + 1) * across - 1;
             let card = map_card_id(&nth(last));
             ctx.memory_mut(|memory| memory.request_focus(card));
@@ -1471,14 +1506,22 @@ mod tests {
             for key in [Key::ArrowRight, Key::ArrowLeft] { press(&ctx, &mut app, size, key); }
             let shown = page(&ctx, &mut app, size, Vec::new());
             assert!(keys_on(&ctx, &shown, "QUICK BATTLE"), "its options and back");
-            if star {
-                // (From the star at the end of its name too: the pane the words are in is nothing before it.)
-                press(&ctx, &mut app, size, Key::ArrowRight);
-                press(&ctx, &mut app, size, Key::ArrowUp);
-                let shown = page(&ctx, &mut app, size, Vec::new());
-                assert!(!keys_on(&ctx, &shown, "QUICK BATTLE"));
-                let on = ctx.memory(|memory| memory.focused()).and_then(|on| ctx.read_response(on)).unwrap().rect;
-                assert!(on.left() > ctx.read_response(card).unwrap().rect.right() + 100.0 && on.width() < 60.0, "{on:?}");
+            if under {
+                // (Down into the row under it, along that to its star, and back along it: only its first leads to the
+                // card.)
+                let on = || ctx.memory(|memory| memory.focused()).and_then(|on| ctx.read_response(on)).expect("the keys are on something").rect;
+                let row = rect_of(&shown, "SET UP SKIRMISH");
+                let star = ctx.read_response(Id::new("map_star")).expect("its star").rect;
+                press(&ctx, &mut app, size, Key::ArrowDown);
+                assert!(on().y_range().contains(row.center().y), "down to the row under it: {:?}, {row:?}", on());
+                for (key, to) in [(Key::ArrowRight, star), (Key::ArrowLeft, row)] {
+                    for _ in 0..4 {
+                        if on().contains(to.center()) { break; }
+                        press(&ctx, &mut app, size, key);
+                        assert!(on().y_range().contains(row.center().y) && on().left() > stood_at(&ctx, card).right(), "{key:?} along the row: {:?}", on());
+                    }
+                    assert!(on().contains(to.center()), "{key:?} to {to:?}: {:?}", on());
+                }
             }
             let stood = ctx.read_response(card).unwrap().rect;
             if away {
@@ -1490,13 +1533,17 @@ mod tests {
             }
             press(&ctx, &mut app, size, Key::ArrowLeft);
             for _ in 0..30 { page(&ctx, &mut app, size, Vec::new()); }
-            assert_eq!(ctx.memory(|memory| memory.focused()), Some(card), "back to the card, away: {away}");
+            let on = ctx.memory(|memory| memory.focused());
+            assert_eq!(on, Some(card), "back to the card, away: {away}, not to {:?}", on.and_then(|on| ctx.read_response(on)));
             assert!(card_in_sight(&ctx, card, size) && app.maps.selected == nth(last));
             if !away { assert_eq!(ctx.read_response(card).unwrap().rect, stood, "in sight, the list stays where it is"); }
         }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
+
+    /// Where the card stands.
+    fn stood_at(ctx: &egui::Context, card: Id) -> Rect { ctx.read_response(card).expect("its card").rect }
 
     /// Whether the card is drawn in the window's height, all of it.
     fn card_in_sight(ctx: &egui::Context, card: Id, size: egui::Vec2) -> bool {
@@ -1583,22 +1630,37 @@ mod tests {
         let (root, ctx, mut app) = launcher_with_game("in_sight");
         app.maps.catalogue = crate::maps::tests::catalogue_of(&root, 14);
         app.maps.selected = nth(3);
-        // (The page's room in the window as it opens, in 940x600, in 1600x900, at scales of 1.5 and 2, and at 2 in the
-        // smallest window, where the page scrolls: there the battle is seen before it does.)
-        for (size, alone) in [((863.0, 597.0), false), ((860.0, 480.0), false), ((1335.0, 775.0), false), ((560.0, 356.0), true), ((480.0, 250.0), true), ((363.0, 290.0), true)] {
-            let size = egui::vec2(size.0, size.1);
+        // (The window as it opens, 940x600 and 1600x900; the first at scales of 1.5 and 2, and the smallest at 2, where
+        // the page scrolls: there the battle is seen before it does.)
+        for (window, alone) in [((1120.0, 720.0), false), ((940.0, 600.0), false), ((1600.0, 900.0), false), ((746.0, 480.0), true), ((560.0, 360.0), true), ((470.0, 300.0), true)] {
+            let window = egui::vec2(window.0, window.1);
             app.maps.details_open = alone;
-            for _ in 0..3 { page(&ctx, &mut app, size, Vec::new()); }
-            let shown = page(&ctx, &mut app, size, Vec::new());
-            let (name, battle) = (rect_of(&shown, "Map 03"), rect_of(&shown, "QUICK BATTLE"));
-            assert!(app.maps.details_open == alone && battle.bottom() < size.y && battle.right() < size.x, "{size:?}: {battle:?}");
-            if alone {
-                // (Whole, its plate and all: 143 points of the page are seen there.)
-                assert!(name.top() < battle.bottom() && (size.x > 400.0 || battle.center().y + 20.0 <= 143.0), "{size:?}: {battle:?}");
-                continue;
+            // (In the program's own frame: what is seen of the page, which is as tall as it asks to be.)
+            let mut seen = Rect::NOTHING;
+            let mut shown = Vec::new();
+            for _ in 0..4 {
+                let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, window)), ..Default::default() }, |ui| {
+                    let plan = crate::app::FramePlan::of(ui.ctx());
+                    seen = plan.page.shrink(crate::app::page_margin(plan.compact));
+                    let tall = seen.height().max(library::needed(ui.ctx(), crate::app::Page::Maps));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(seen.min, egui::vec2(seen.width(), tall))), |ui| app.maps_page(ui));
+                });
+                output.textures_delta.clear();
+                shown.clear();
+                for shape in &output.shapes {
+                    crate::app::driven::each_word(&shape.shape, &mut |text| shown.push((text.galley.text().to_string(), text.galley.rect.translate(text.pos.to_vec2()), text.galley.rows.len())));
+                }
             }
-            let rows: std::collections::BTreeSet<i32> = shown.iter().filter(|(text, rect, _)| text.starts_with("Map ") && rect.bottom() < size.y && rect.right() < battle.left()).map(|(_, rect, _)| rect.top() as i32).collect();
-            assert!(rows.len() >= 2 || size.y < 500.0, "{size:?}: {rows:?}");
+            assert_eq!(app.maps.details_open, alone, "{window:?}");
+            // (Whole, its plate and all.)
+            let (words, plate) = (rect_of(&shown, "QUICK BATTLE"), ctx.read_response(Id::new("map_main")).expect("its plate").rect);
+            assert!(plate.contains_rect(words) && seen.contains_rect(plate), "{window:?}: {plate:?} in {seen:?}");
+            let names: Vec<Rect> = shown.iter().filter(|(text, rect, _)| text == "MAP 03" && (alone || rect.right() > plate.left())).map(|(_, rect, _)| *rect).collect();
+            // (Over it; or in a low window, where its land stands beside its words, at the foot of that.)
+            assert!(names.iter().any(|name| (name.top() < plate.bottom() || alone && name.right() < plate.left()) && seen.contains_rect(*name)), "{window:?}: its name, {names:?} beside {plate:?}");
+            if alone { continue; }
+            let rows: std::collections::BTreeSet<i32> = shown.iter().filter(|(text, rect, _)| text.starts_with("MAP ") && rect.bottom() < seen.bottom() && rect.right() < plate.left()).map(|(_, rect, _)| rect.top() as i32).collect();
+            assert!(rows.len() >= 2 || window.y < 640.0, "{window:?}: {rows:?}");
         }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
@@ -1614,8 +1676,9 @@ mod tests {
         (app.maps.filter, app.maps.players, app.maps.size, app.maps.favourites) = (Filter::Available, Players::Four, Size::Small, true);
         app.maps.world = "Moon".into();
         app.maps.source = app.maps.catalogue.entries[0].source.clone();
+        // (The favourites are a shelf of the library, chosen in the page's head: no filter to count.)
         let set = app.maps_filters_set();
-        assert_eq!((set.len(), set.contains(&"Moon".to_string()), set.contains(&"Favourites only".to_string())), (6, true, true), "{set:?}");
+        assert_eq!((set.len(), set.contains(&"Moon".to_string())), (5, true), "{set:?}");
         let size = egui::vec2(863.0, 597.0);
         app.maps.filters_open = Some(true);
         for _ in 0..40 { page(&ctx, &mut app, size, Vec::new()); }
@@ -1628,7 +1691,7 @@ mod tests {
         for _ in 0..40 { page(&ctx, &mut app, size, Vec::new()); }
         let shown = page(&ctx, &mut app, size, Vec::new());
         assert!(!shown.iter().any(|(text, _, _)| text.starts_with("PLAYERS  ")), "folded away");
-        assert!(shown.iter().any(|(text, _, _)| text == "6"), "{:?}", shown.iter().map(|t| &t.0).collect::<Vec<_>>());
+        assert!(shown.iter().any(|(text, _, _)| text == "5"), "{:?}", shown.iter().map(|t| &t.0).collect::<Vec<_>>());
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1698,14 +1761,14 @@ mod tests {
         page(&ctx, &mut app, size, Vec::new());
         app.maps.details_open = true;
         let shown = page(&ctx, &mut app, size, Vec::new());
-        rect_of(&shown, "Map 01");
+        rect_of(&shown, "MAP 01");
         assert!(app.maps.details_open);
         for file in ["map01.tnt", "map01.ota"] { std::fs::remove_file(root.join("many/maps").join(file)).unwrap(); }
         look(&mut app);
         let shown = page(&ctx, &mut app, size, Vec::new());
         assert!(!app.maps.details_open);
         assert_eq!(app.maps.selected, nth(2));
-        rect_of(&shown, "Map 00");
+        rect_of(&shown, "MAP 00");
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }

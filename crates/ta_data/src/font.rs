@@ -22,7 +22,7 @@ impl VMetrics {
 
     /// How far down to move its glyphs (in ems) so its capitals sit in the middle of their
     /// line: egui puts the baseline an ascent below the line's top and the whole line gap
-    /// under the text, which leaves capitals high (Bahnschrift's by 0.16 em), while
+    /// under the text, which leaves capitals high (by as much as 0.16 em), while
     /// everything centres text by its line (buttons, fields, rows beside lamps and arrows).
     pub fn cap_centring(&self) -> f32 {
         self.row() / 2.0 - (self.ascent - self.cap / 2.0)

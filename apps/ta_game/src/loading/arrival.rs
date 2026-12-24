@@ -90,6 +90,13 @@ impl Arrival {
         Some(world.sky(aspect))
     }
 
+    /// The great logo's pictures, made for this screen, for the interface of the menus it is drawn under (`to`).
+    pub fn lend_logo(&self, to: &egui::Context) {
+        if self.under() {
+            ta_ui::logo::borrow(&self.host.interface(), to);
+        }
+    }
+
     /// How long nothing is seen of the menus' own picture once the world begins to go from over it (seconds).
     pub fn covers_for(&mut self) -> f32 {
         self.host.world().map_or(0.0, |world| world.covers_for())

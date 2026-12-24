@@ -2,62 +2,71 @@
 
 ## Launcher controls
 
-The profile control in the top right opens a commander menu with profile switching,
-identity editing, a service record and achievements. It shows the rank's insignia, the
-next rank and the level it comes at, and its brass XP meter keeps the numeric progress
-beside the track (past the top level, toward the next service star). The career's XP
-counts the achievements' rewards with the battles' XP. Profile switching
-waits for running games and content operations to finish.
+The profile control in the top right shows the commander's picture, their name over their rank
+and level, and the way to the next level in green lamps. It is as wide as the name and the rank
+want, in the room the search box and the music leave it; cut, the rank's line keeps the level
+before the title (“Level 45 · Lieutenant Colonel”). A press opens the commander menu: the
+dossier with the rank's insignia, the next rank and the level it comes at, and the XP track with
+its figures beside it (past the top level, toward the next service star); **View Profile** and
+**Achievements**; the commanders of this device to switch between; and **New Profile**, **Edit
+Profile** and **Manage Profiles**, which stay in sight under the dossier and the commanders,
+which scroll. The career's XP counts the achievements' rewards with the battles' XP. Profile
+switching waits for running games and content operations to finish.
+
+Along the window's foot stand **F1**'s key, a bar of lights that fills with what is under way
+(a press opens the tray that lists it), whether the settings are saved, and “Total Annihilation
+is © its respective owners.”, which gives way to the rest in a small window and stands on the
+About page as well. While the keys or a gamepad work the launcher, it also says what the control
+with the focus is for, and first why it is off when it is (the mouse keeps its hints under the
+pointer); buttons that are off take the focus too.
 
 ## Profile page
 
-Open **Profile** or press **Ctrl+5** (the profile menu's **View Profile** and
-**Achievements** open it too, **Manage Profiles** at its Commanders tab). Its head shows the
-commander's picture, name and motto, rank title and insignia, allegiance, the day the profile
-was made, time played and career XP, and the bar to the next rank with the rank to come. The
-showcase beside it holds up to five earned achievements of the commander's choosing: **Show
-on your profile** on an achievement's page adds one, **Remove from your profile** takes it
-off, and a click on a showcased badge opens its page. The motto (up to 60 characters) is set
-in the profile editor. **Edit Profile** and **Open Profile Folder** are in the page's
-heading.
+Open **Profile** or press **Ctrl+5** (the commander menu's **View Profile** and
+**Achievements** open it too, **Manage Profiles** at its commanders). Its head names the
+commander and holds the parts of their record: **Overview**, **Medals**, **Campaign** and
+**Battles**. **Change Commander** goes over to everyone who plays on this device and back; the
+menu at the page's edge has **Edit Profile**, **Open Profile Folder** and **New Profile**. Under
+the head stands the commander's plate, and under that a screen with what the part holds; beside
+them, in a wide page, a second screen with what is chosen of it.
 
-Its tabs are the service record's: Overview, Achievements, Campaign and Match History, and
-**Commanders**, everyone who plays on this device with their rank, insignia and motto.
-**Switch To** makes another commander the active one; **Edit** changes the active one;
-**New Profile** makes one; **Delete** asks first, then moves the profile's folder (its
-settings, saves, replays, pictures, career and achievements) to the Recycle Bin. Deleting the
-active commander hands over to another first; the last commander cannot be deleted. These
-wait, as switching does, for a running game or a mod, map or skin operation to finish.
+- **The plate:** the rank's insignia, a piece of metal that turns to the pointer, or the
+  commander's own picture with the insignia in its corner; the rank, the allegiance, the day the
+  profile was made and the motto (up to 60 characters, set in the profile editor); the way to the
+  next rank as a row of lights; victories, battles, time played and medals; and up to five medals
+  the commander wears. When another commander takes over, the insignia turns round to theirs.
+- **Overview:** the latest battles, each on the land it was fought on, and under them the tables
+  of the whole career: the battles finished, victories (with the share won), time played,
+  achievements and career XP; the share of the XP from each source (kills, construction,
+  captures, economy, time, results, achievements); the record by mode; the best battles (enemies
+  destroyed, units built, the Commander's kills, the highest incomes and the largest army in one
+  battle); favourite units by completed constructions and factions by eligible playing time.
+  Beside them the land won on most, and the medals nearly earned. Numbers are grouped as the
+  interface's language writes them.
+- **Medals:** every achievement as the medal it is, by category; those not earned yet are being
+  built, each as far as the commander has come. All of them, those earned, or those in progress
+  are shown, and the search looks through them. Under the pointer, or once pressed, a medal
+  stands beside the case: what it asks, its progress or the date it was earned, and the picture
+  the game kept of that moment. **Wear This One** puts it on the plate, **Take It Off** takes it
+  off again.
+- **Campaign:** each campaign with the land of the mission to play next and a numbered light for
+  every mission: lit once won, starred when won on Hard. **Briefing** opens the chosen mission's
+  in the game.
+- **Battles:** every recorded battle with the land it was fought on, its mode, map, result,
+  length and XP, to filter by victories and defeats and to search. The chosen one shows what was
+  destroyed, built and lost in it and the medals earned in it; one whose replay is still in the
+  profile's folder has **Watch** (the replays are found by the match their trailer names, the
+  newest of a match's), which opens it as the Play page's Watch does, asking first when it was
+  made with other mods. Only the rows in sight are laid out, however long the career.
+- **Commanders:** everyone who plays on this device with their picture, rank and XP. **Switch
+  To** makes the chosen one the active commander; **Edit Profile** changes the active one;
+  **Delete** asks first, then moves the profile's folder (its settings, saves, replays, pictures,
+  career and achievements) to the Recycle Bin. Deleting the active commander hands over to
+  another first; the last commander cannot be deleted. These wait, as switching does, for a
+  running game or a mod, map or skin operation to finish. A profile that cannot be read is
+  listed too, with its folder and the Recycle Bin.
 
-The service record is also available from the in-game profile menu. Overview shows the
-battles finished, victories (with the share won), time played, achievements and career XP;
-the share of the career's XP from each source (kills, construction, captures, economy, time,
-results, achievements); the record by mode; the best battles (enemies destroyed, units built,
-the Commander's kills, the highest incomes and the largest army in one battle); favourite
-units by completed constructions and factions by eligible playing time; and the latest
-battles. Numbers are grouped as the interface's language writes them. Campaign shows existing completion progress alongside newly verified
-victories. Match History contains recorded modes, maps, factions, results, duration,
-kills, constructions and XP; a battle whose replay is still in the profile's folder has
-**Watch** (the replays are found by the match their trailer names, the newest of a match's),
-which opens it as the Play page's Watch does, asking first when it was made with other mods.
-Achievements shows how many are earned of each tier and the
-latest earned, and lists them all with their badges (greyed until earned): filtered by
-category and progress, searched, and sorted by list order, recently earned, nearest to
-earning or rarest tier. A chosen achievement's page shows its badge large, its progress or
-the date it was earned, and the picture the game kept of that moment, with the map, mode
-and battle time. Large histories are paginated.
-
-The launcher footer keeps settings-save feedback on the left and
-“Total Annihilation is © its respective owners.” on the right. It no longer displays
-the personal configuration path. While the keys or a gamepad work the launcher, the footer
-says beside **F1** what the control with the focus is for, and first why it is off when it is
-(the mouse keeps its hints under the pointer); buttons that are off take the focus too.
-
-The header's profile control is as wide as the commander's name and rank want, in the room
-between the logo and the music; cut, the rank's line keeps the level before the title
-(“Level 45 · Lieutenant Colonel”). Its menu keeps **New Profile**, **Edit Profile** and
-**Manage Profiles** in sight under the dossier and the commanders, which scroll. The main and navigation Play controls include their
-own game-data readiness indicator.
+The service record is also available from the in-game profile menu.
 
 ## Maps library
 
@@ -67,7 +76,7 @@ through the sources again only if they changed (new or removed mods and map pack
 enabled or disabled, another game folder).
 
 The library lists original, Reborn and installed mod maps, including maps supplied by
-disabled sources, as cards or as a list. Each card shows a picture of the map's own terrain
+disabled sources, on a great screen of cards, or as a list. Each card shows a picture of the map's own terrain
 (`ta_render::map_preview`, not TA's stored minimap): pictures are drawn on worker threads,
 those on show first, and kept in `cache/pictures/maps/` beside the settings with the
 terrain's size, keyed by the terrain file, its palette and how pictures are drawn. Search
@@ -79,17 +88,19 @@ by where they come from (**Total Annihilation**, **Core Contingency**, **Battle 
 `ta_data::map::Origin`), an archive a player put in the game's folder by its file's name,
 **TA Reborn**, or the mod or map pack (the SOURCE filter goes by these names). Maps of one name
 from more than one source say their source first under their name (`Entry::namesake`). The
-arrow keys move between cards, choosing each; Enter opens the details on a narrow page.
+head has the choices looked through by most, a press each (all of them, TA Reborn's, the
+campaigns', the favourites); the other filters, the order, and cards or a list are behind one
+button that tells how many are set. The die, or **R**, chooses one of the maps shown at random.
+The arrow keys move between cards, choosing each; Enter opens the details on a narrow page.
 
 Whatever the search, filters and order, the library comes in sections, each under its heading
 with how many it holds (`library::sections`; one section alone has none): **Your
 Favourites** first, then **TA Reborn Maps** (TA Reborn's own maps, `assets/reborn/maps`:
 made for its engine and fair to every start), then **More Maps** for battles, and the
 campaigns' missions last, under **Campaign Missions**, each in the order chosen
-(`Entry::group`). TA Reborn's maps carry a brass **REBORN** ribbon on their cards (a tag after
-the name in the list) and a brass frame, and their details a TA Reborn banner; maps made from
-Supreme Commander's (docs/SUPCOM_MAPS.md) a **SUPREME COMMANDER** ribbon (`Entry::ribbon`) and a
-note in their details. In the game, skirmish's and the lobby's map lists tag every map with its
+(`Entry::group`). TA Reborn's maps are tagged **REBORN** on their cards (after the
+name in the list) wherever no heading says so, and those made from Supreme Commander's
+(docs/SUPCOM_MAPS.md) **SUPREME COMMANDER** (`Entry::ribbon`), with a note in their details. In the game, skirmish's and the lobby's map lists tag every map with its
 origin (TA, CC, BT, REBORN, SUPCOM, MOD), show one origin or the expansions together, and order
 by name, origin or players, the profile's favourites first under **Your Favourites**, the rest
 under **More Maps** (or their origins') (`apps/ta_game/src/map_list.rs`; `MapEntry::favourite`,
@@ -98,8 +109,8 @@ on the first of them all. A card's star, over its picture's corner (always on a 
 under the pointer on the others'), marks a favourite at once; **F** marks or unmarks the chosen
 map.
 
-The selected map shows a large picture with numbered start positions, its source and state,
-its exact size (in the menus' units of 512 pixels, from the terrain's header; 274 of the 275
+The selected map shows its land in relief on the war room's table, turning, with numbered start
+positions (drag it to turn it by hand), its source and state, its exact size (in the menus' units of 512 pixels, from the terrain's header; 274 of the 275
 sizes TA's maps type into their descriptions agree), players, world, wind, tides, gravity,
 an acid sea or a lava world, and its description without the typed size.
 

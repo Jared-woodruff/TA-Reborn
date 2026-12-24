@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use egui::emath::GuiRounding;
-use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use ta_formats::tnt::TntMap;
 use ta_render::sand_table::Sight;
 use ta_ui::i18n::t;
@@ -164,7 +164,7 @@ pub fn show(painter: &egui::Painter, picture: &Picture, frame: Rect) -> Placed {
     let size = if room.width() / room.height() > aspect { vec2(room.height() * aspect, room.height()) } else { vec2(room.width(), room.width() / aspect) };
     let rect = Rect::from_center_size(room.center(), size).round_to_pixels(painter.pixels_per_point());
     painter.image(picture.texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    painter.add(ta_ui::metal::bezel(rect, 4.0, true));
+    painter.add(ta_ui::metal::bezel(painter.ctx(), rect, 4.0, true));
     Placed { rect, area: picture.area, table: None }
 }
 
@@ -329,7 +329,7 @@ impl Placed {
     }
 }
 
-/// Under a map, whose its colours are: a dot of each and its word (already translated, in
+/// Under a map, whose its colours are: a small plate of each and its word (already translated, in
 /// capitals), and after them the map's own `tag` (its size).
 pub fn legend(ui: &mut egui::Ui, colours: &[(Color32, &str)], tag: Option<&str>) {
     use crate::theme::*;
@@ -341,7 +341,7 @@ pub fn legend(ui: &mut egui::Ui, colours: &[(Color32, &str)], tag: Option<&str>)
             let size = vec2(17.0 + words.size().x + if i + 1 < colours.len() || tag.is_some() { 8.0 } else { 0.0 }, words.size().y.max(18.0));
             let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, *word));
-            ui.painter().circle(pos2(rect.left() + 6.0, rect.center().y), 4.5, *fill, Stroke::new(1.0, Color32::from_black_alpha(200)));
+            ui.painter().rect(Rect::from_center_size(pos2(rect.left() + 6.0, rect.center().y), vec2(8.0, 8.0)), 0.0, *fill, Stroke::new(1.0, Color32::from_black_alpha(200)), StrokeKind::Outside);
             ui.painter().galley(pos2(rect.left() + 17.0, rect.center().y - words.size().y / 2.0), words, STEEL);
         }
         if let Some(tag) = tag {
@@ -350,14 +350,25 @@ pub fn legend(ui: &mut egui::Ui, colours: &[(Color32, &str)], tag: Option<&str>)
     });
 }
 
-/// A start position's marker: a disc of the player's colour (grey for nobody), outlined dark
-/// on a shadow, numbered.
+/// What a player's place on a map, and their number beside their name, are marked with: a square plate
+/// of their colour (`fill`), `half` from its middle to its sides, outlined dark, on a shadow.
+pub fn plate(painter: &egui::Painter, p: Pos2, half: f32, fill: Color32) -> Rect {
+    let plate = Rect::from_center_size(p, egui::Vec2::splat(2.0 * half));
+    painter.rect_filled(plate.expand(1.5).translate(vec2(0.0, 1.5)), 0.0, Color32::from_black_alpha(100));
+    painter.rect(plate, 0.0, fill, Stroke::new(1.5, Color32::from_black_alpha(220)), StrokeKind::Outside);
+    plate
+}
+
+/// The ink of a number on a player's `colour`: dark on a light one (white is lost on it).
+pub fn numeral_on(colour: Color32) -> Color32 {
+    let light = colour.r() as f32 * 0.299 + colour.g() as f32 * 0.587 + colour.b() as f32 * 0.114 > 150.0;
+    if light { Color32::from_rgb(20, 20, 20) } else { Color32::WHITE }
+}
+
+/// A start position's marker: a plate of the player's colour (grey for nobody), numbered.
 pub fn start_marker(painter: &egui::Painter, p: Pos2, fill: Color32, label: &str) {
-    painter.circle(p + vec2(0.0, 1.0), 10.0, Color32::from_black_alpha(90), Stroke::NONE);
-    painter.circle(p, 8.5, fill, Stroke::new(1.5, Color32::from_black_alpha(220)));
-    // (Dark numerals on light colours: white is lost on them.)
-    let light = fill.r() as f32 * 0.299 + fill.g() as f32 * 0.587 + fill.b() as f32 * 0.114 > 150.0;
-    painter.text(p, egui::Align2::CENTER_CENTER, label, crate::theme::strong(11.5), if light { Color32::from_rgb(20, 20, 20) } else { Color32::WHITE });
+    plate(painter, p, 7.5, fill);
+    painter.text(p, egui::Align2::CENTER_CENTER, label, crate::theme::strong(11.5), numeral_on(fill));
 }
 
 #[cfg(test)]

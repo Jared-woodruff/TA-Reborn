@@ -14,8 +14,8 @@
 - On Windows the launcher's button on the taskbar shows how far an update, a download or an import
   has got, and flashes once when it is done. A right click on it offers your last saved game, your
   last skirmish again, and a quick battle on the map of the day.
-- The Mods library is a hangar. Each mod stands in a bay with its own units, or its land, and the
-  lights come up as you turn it on.
+- Each mod in the launcher's library has a picture of its own, its units standing in a hangar or its
+  land, and the lights come up as you turn it on.
 - One tray in the launcher's footer has everything under way: downloads, installs, checks, imports
   and updates, how far each has got and what comes next. You can play while it comes, and start a
   new mod from there once it is in.
@@ -29,9 +29,9 @@
   skin. Esc or a click comes back.
 - The Supreme Commander import shows what it makes, each picture rising from the ground up as it is
   made, with the time left.
-- Achievements are a case of medals in the launcher. One you have not earned yet is a dark mould,
-  filled with metal as far as you have come. They turn to the light of your pointer, and a plaque
-  says what each asks and when you earned it.
+- Achievements are a case of medals in the launcher. One you are still earning is being built in
+  green lattice, metal as far as you have come. Light follows your pointer over them, and beside the
+  case stands what each asks, how far you are and when you earned it.
 - The match history shows each battle's battlefield and can be searched. A press on a battle watches
   its replay. The campaigns are roads, a plate a mission, and any mission you have reached opens its
   briefing from there.
@@ -42,6 +42,18 @@
   does, or to give it to the action waiting for one. A volume is heard as you set it.
 
 ### Changed
+- TA Reborn has a new look, made of what Total Annihilation was made of. The launcher, the title
+  menu, the loading screens and the game's pages are cold steel bolted together over a worn wall,
+  with dark green screens, segmented lights and letters of scuffed metal. The gold, the glow and the
+  round corners are gone.
+- A new logo: the game's name cut from armour plate with a hole shot through it, the last of it still
+  being built by the nanolathes. The icon, the Setup program and the launcher's pointers go with it.
+- The title menu is a wall of steel with both sides' signs on it. What you would most likely do next
+  stands in its first row: CONTINUE, your next mission, the tutorial, or your last skirmish again.
+  Each button says in a line what it opens. MENU BACKDROP (Options, INTERFACE) puts the film or a
+  battle behind the menu in place of the wall. WATCH shows the film, and so does a menu left alone
+  for a while.
+- The interface has the same letters on every platform, those that Linux and the Mac had.
 - Reborn's units and buildings are painted anew. The raised plates, seams and bolts are gone: TA's
   own shapes stand in worn, matte paint over cold steel, bare at the edges, scratched and stained,
   with soot at their exhausts and dust about their tracks. Camouflage has sharp patches where it was
@@ -59,27 +71,30 @@
   With random starts it does not give the enemy's place away, and a mission shows only yours.
 - The game opens over the world from orbit: nanolathes build its name in the night sky, and the sun
   comes over the edge as the game gets ready. Then the camera falls through a sea of clouds, and
-  they part over the title menu's battlefield, or over the map you are about to fight on, while the
-  name flies to its corner. Leaving a battle climbs up through the clouds into orbit, and falls
-  again to the menu. The menu takes clicks and keys from its first frame. Escape while the game
+  they part over the title menu, where the name settles in its place, or over the map you are about
+  to fight on. Leaving a battle climbs up through the clouds into orbit, and falls again to the
+  menu. The menu takes clicks and keys from its first frame. Escape while the game
   starts leaves out the intro. When the graphics driver holds the first start up, the screen says
   so.
 - With REDUCED MOTION the loading screens stand still; in the festive season they wear their hats.
 - While a battle loads, the companion screen tells what the loading screen does: the map with who
   starts where, what kind of battle it is, who fights, and how far the loading is.
 - A map rises on the menus' table about three times as soon after you choose it.
-- The launcher's Play page is new. The map of your last battle, or the one of the day, stands over
-  the whole banner in relief, its water moving, and leans as you move the pointer. PLAY sends night
-  and light across it until the game's window is there.
+- The launcher's Play page is new. The map of your last battle, or the one of the day, stands in
+  relief on a great screen, its water moving, and leans as you move the pointer. Beside it stands
+  what the game starts with. PLAY sends night and light across the map until the game's window is
+  there.
 - Back from a battle, the launcher's first words are VICTORY or DEFEAT, with the time, the score and
   the XP you earned, and the ways on: a rematch, the next mission, the replay. After a crash the
   ways back into the battle stand there, over its map.
 - The launcher's ways into the game (SKIRMISH, CAMPAIGN, SCENARIOS, CONQUEST, MULTIPLAYER, TUTORIAL)
-  are posters, painted from TA Reborn's own maps. YOUR BATTLES is a wall of battlefields: each saved
-  game and replay with a picture of its map in relief, how it came out and when, and your latest
-  photo beside them. Maps from mods, map packs and Supreme Commander have their pictures there too.
-- What was set up for your computer at the first start, and what is new after an update, hang from
-  the launcher's Play page in a strip. The ways into the game stay on the first screen.
+  stand side by side under START A BATTLE, each with a picture of its own, painted from TA Reborn's
+  maps and its skies. YOUR BATTLES is a wall of battlefields: each saved game and replay with a
+  picture of its map in relief, how it came out and when, and your latest photo beside them. Maps
+  from mods, map packs and Supreme Commander have their pictures there too.
+- What was set up for your computer at the first start, and what is new after an update, hang in a
+  strip under the great screen of the launcher's Play page. The ways into the game stay on the first
+  screen.
 - The launcher starts a battle while it is still reading your maps, and while it downloads and
   installs mods. PLAY waited for the last of them. An update that is ready while the game runs goes
   in once it has closed, and is not downloaded again.
@@ -110,13 +125,14 @@
 - The Supreme Commander import's maps are a wall of pictures, with a search and a filter for those
   not imported yet.
 - The launcher's Profile page is a service record: your insignia, the road to your next rank and
-  your career's numbers on one plate, over the land you have won on most. The last battles and the
-  achievements nearest to you stand under it.
-- Changing to another commander is a change of command: the insignia turn, the name is stamped, and
-  the pipes take the army's colour.
+  your career's numbers on one screen, with your latest battles under them. Beside it stand the land
+  you have won on most, the medals you wear and those you have nearly earned.
+- Changing to another commander is a change of command: the insignia turn, the new rank is stamped,
+  and the army's colour runs along the pipes.
 - The launcher's Settings and the game's OPTIONS show about twice as many at once, and say what each
-  does in one place at the foot.
-- The launcher's About page opens on the world from orbit, with the sun coming up behind the emblem.
+  does in one place beside them.
+- The launcher's About page opens on the world from orbit, the logo building itself before it as the
+  sun comes up.
 - A larger INTERFACE SCALE makes the launcher's window larger with it, as far as the screen lets it.
   At 200% it stayed as it was, and showed a quarter of a page in the layout for the smallest
   windows. The footer takes one row, in small windows and at a large scale too.

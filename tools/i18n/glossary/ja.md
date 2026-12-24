@@ -874,3 +874,13 @@ The launcher's filters, finder, load order, benchmark, downloads and surprise sk
 | how it came (one setting / all of them) / CHANGED | 既定値 / 初期状態 / 変更済み |
 | SURPRISE / ANOTHER / Put it away (a skin drawn by lot) | おまかせ / 引き直す / 残さずに閉じる |
 | the surprise skins' names | by the look, as Japanese calls it (Verdigris 緑青, Blued steel ガンブルー, Rustbucket ポンコツ, Bracken 枯れシダ: the brown of autumn) |
+
+## The look of 1997 (December 2026)
+
+| English | 日本語 |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | 勲章 |
+| wear a medal / take it off (up to five on the profile) | 身につける / 外す |
+| the commanders of this device / change commander | このデバイスのコマンダー / 切り替える |
+| the wall (behind the title menu, with both sides' signs) | 壁 |
+| win rate / duration (a battle's) | 勝率 / 所要時間 |

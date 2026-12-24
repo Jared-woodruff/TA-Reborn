@@ -105,8 +105,7 @@ pub fn reborn() -> Section {
             block(
                 t("TYPEFACE"),
                 &[
-                    t("Bahnschrift, from Windows"),
-                    t("Sofia Sans by Lettersoup, where Windows' fonts are missing, under the SIL Open Font License"),
+                    "Sofia Sans · Lettersoup · SIL Open Font License",
                     t("Chinese, Japanese and Korean: Microsoft YaHei, Microsoft JhengHei, Yu Gothic and Malgun Gothic, from Windows"),
                 ],
             ),

@@ -576,8 +576,8 @@ fn caption(c: &Canvas, Caption { at, text, colour, dim, pointer }: Caption) {
     placed.truncate(others);
     let Some(plate) = plate else { return };
     placed.push(plate);
-    c.painter.rect_filled(plate, 3.0, Color32::from_black_alpha(175));
-    c.painter.rect_stroke(plate, 3.0, Stroke::new(1.0, tint(colour, 0.55 * dim)), egui::StrokeKind::Inside);
+    c.painter.rect_filled(plate, 0.0, Color32::from_black_alpha(175));
+    c.painter.rect_stroke(plate, 0.0, Stroke::new(1.0, tint(colour, 0.55 * dim)), egui::StrokeKind::Inside);
     c.painter.galley(plate.min + EVec2::new(5.0, 2.0), galley, Color32::WHITE);
 }
 

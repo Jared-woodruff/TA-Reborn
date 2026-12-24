@@ -51,6 +51,18 @@ impl PageFit {
     }
 }
 
+/// Whether the window is so low that a tall page's panel takes a lower header ([`ta_ui::panel::Panel::low`]):
+/// the less it is shown smaller to fit, the less its lettering blurs.
+pub fn low(ctx: &Context) -> bool {
+    ctx.content_rect().height() < 640.0
+}
+
+/// [`low`] for the pages that are all to be read or gone through (the story, the options), which take the lower header
+/// on a full HD screen as well (720 points high): a line or two more of them in sight.
+pub fn short(ctx: &Context) -> bool {
+    ctx.content_rect().height() < 760.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

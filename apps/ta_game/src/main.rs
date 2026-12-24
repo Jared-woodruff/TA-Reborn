@@ -610,6 +610,8 @@ fn run() -> Result<()> {
     let mut args = Args::parse();
     UNATTENDED.store(args.unattended(), std::sync::atomic::Ordering::Relaxed);
     args.resolve_record_file()?;
+    // (What the first frame of the loading screen is drawn with, read meanwhile.)
+    ta_ui::steel::read_ahead();
     // `--demo stage`: the scene file (`TA_STAGE`), read before anything asks for it.
     stage::init(args.demo.as_deref())?;
     let profile_root = ta_config::running::profile_root();

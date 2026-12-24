@@ -1002,3 +1002,13 @@ En las frases la tecla es Shift («con Ctrl, Alt o Shift»); Mayús es solo el r
 | WELCOME, {name} / WELCOME BACK, {name} / WELCOME, COMMANDER | A TUS ÓRDENES, {name} / DE VUELTA AL MANDO, {name} (sin género) / BIENVENIDO, COMANDANTE (como el tutorial) |
 | how it came (un ajuste) / CHANGED / {count} changed | como venía de serie / CAMBIADOS / Cambiados: {count} |
 | what to do (la búsqueda) / DEPLOYING (el botón JUGAR) / A LONGER START | una acción / DESPLEGANDO / UN INICIO MÁS LARGO |
+
+## The look of 1997 (December 2026)
+
+| English | Español |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | medalla |
+| wear a medal / take it off (up to five on the profile) | llevar / quitar |
+| the commanders of this device / change commander | comandantes de este dispositivo / cambiar de comandante |
+| the wall (behind the title menu, with both sides' signs) | el muro |
+| win rate / duration (a battle's) | tasa de victorias / duración |

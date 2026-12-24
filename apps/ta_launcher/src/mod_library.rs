@@ -25,7 +25,7 @@ pub enum Filter { #[default] All, Installed, Enabled, Updates, PlaysWell }
 pub enum Sort { #[default] Spotlight, Name, Newest, Oldest, Smallest, Largest }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
-pub enum View { #[default] Grid, List }
+pub enum View { Grid, #[default] List }
 
 /// What a mod is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -294,6 +294,8 @@ pub struct Changes {
     /// The original game's archives it takes the place of, as the install names them: with it
     /// on, they are not read at all (`ta_vfs::mods::replaced_archives`).
     pub replaces: Vec<String>,
+    /// Whether every player of a multiplayer battle needs it: it has files of those a battle is played by.
+    pub everyone: bool,
     /// Its documents: read-me files and the like in its folder.
     pub docs: Vec<PathBuf>,
 }
@@ -387,7 +389,8 @@ pub fn changes(request: &ChangesRequest) -> Result<Changes, String> {
         counts
     };
     let replaces = request.game_dir.as_deref().map(|dir| ta_vfs::mods::replaced_archives(dir, &[target])).unwrap_or_default();
-    Ok(Changes { files: files.len(), overrides: ranked(overrides), loses_to: ranked(loses_to), replaces, docs: docs(target) })
+    let everyone = files.iter().any(|file| ta_data::Compatibility::counted(file));
+    Ok(Changes { files: files.len(), overrides: ranked(overrides), loses_to: ranked(loses_to), replaces, everyone, docs: docs(target) })
 }
 
 /// A mod folder's documents: its read-me files and those in its `docs` folder (a few).

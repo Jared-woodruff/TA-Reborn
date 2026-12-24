@@ -2222,7 +2222,7 @@ impl Game {
                 } else {
                     tf("Sent {what} to {player}", &[("player", &self.player_label(*to)), ("what", &what)])
                 };
-                self.tell(quietly, text, 4.0, Tone::Note, None, Topic::Economy);
+                self.tell(quietly, text, 4.0, Tone::Done, None, Topic::Economy);
             }
             // An ally out of the battle (a computer ally says its goodbye).
             SimEvent::PlayerDefeated { player } if *player != me && !self.spectator && self.sim.allied(*player, me) => {
@@ -2251,12 +2251,12 @@ impl Game {
             SimEvent::UnitsGiven { from, to, count } if !self.spectator && *to == me => {
                 let who = self.player_label(*from);
                 let text = if *count == 1 { tf("{player} gave you a unit", &[("player", &who)]) } else { tf("{player} gave you {n} units", &[("player", &who), ("n", count)]) };
-                self.tell(quietly, text, 5.0, Tone::Note, None, Topic::Allies);
+                self.tell(quietly, text, 5.0, Tone::Done, None, Topic::Allies);
             }
             SimEvent::UnitsGiven { from, to, count } if !self.spectator && *from == me => {
                 let who = self.player_label(*to);
                 let text = if *count == 1 { tf("Gave a unit to {player}", &[("player", &who)]) } else { tf("Gave {n} units to {player}", &[("player", &who), ("n", count)]) };
-                self.tell(quietly, text, 4.0, Tone::Note, None, Topic::Allies);
+                self.tell(quietly, text, 4.0, Tone::Done, None, Topic::Allies);
             }
             // Reinforcements for us or an ally: where they came in (Backspace looks).
             SimEvent::WaveArrived { owner, units, pos } if !self.spectator && self.sim.allied(*owner, me) => {
@@ -2267,7 +2267,7 @@ impl Game {
                 } else {
                     tf("Reinforcements: {units} units have arrived ({key} to look)", &[("units", units), ("key", &key)])
                 };
-                self.tell(quietly, words, 5.0, Tone::Note, Some(Link::Place(at)), Topic::Combat);
+                self.tell(quietly, words, 5.0, Tone::Done, Some(Link::Place(at)), Topic::Combat);
                 if !quietly {
                     self.attacked(at, now, Some(*owner));
                 }
@@ -5111,7 +5111,7 @@ fn post_on(messages: &mut Vec<Notice>, history: &mut crate::battle_history::Hist
                 let oldest = messages.iter().position(|m| m.tone != Tone::Trouble).unwrap_or(0);
                 messages.remove(oldest);
             }
-            messages.push(Notice { text, secs, tone, link });
+            messages.push(Notice { text, secs, tone, link, topic });
         }
     }
 }
@@ -5208,14 +5208,16 @@ pub struct Notice {
     pub tone: Tone,
     /// Where a click on it goes, if it points somewhere.
     pub link: Option<Link>,
+    /// What it is about: the interface's own word is no caution.
+    pub topic: Topic,
 }
 
 /// How a message under the top bar reads: its colour, and how long it is up for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// Something to know (amber).
+    /// Something to know (amber; plain steel for the interface's own word: a group set, a game saved).
     Note,
-    /// Something done (green, briefly).
+    /// Something done, a gift or help come in (green, briefly).
     Done,
     /// Something gone wrong, refused or in danger (red, and longer).
     Trouble,
@@ -6050,7 +6052,7 @@ mod tests {
         assert_eq!(messages.len(), 6);
         assert_eq!(messages.last().unwrap().secs, 6.0);
         expire_messages(&mut messages, 3.0, 0.0, false);
-        assert_eq!(messages, vec![Notice { text: "7".into(), secs: 3.0, tone: Tone::Note, link: None }], "invalid short duration keeps the standard lifetime");
+        assert_eq!(messages, vec![Notice { text: "7".into(), secs: 3.0, tone: Tone::Note, link: None, topic: Topic::General }], "invalid short duration keeps the standard lifetime");
         // Trouble outstays notes: with the column full, the oldest that is no trouble goes.
         post_as(&mut messages, &mut history, 0, "refused".into(), 6.0, Tone::Trouble);
         for index in 0..6 {

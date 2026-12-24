@@ -6,6 +6,7 @@
 use egui::{Align2, Color32, RichText, Sense, Stroke, Vec2, pos2, vec2};
 use ta_ui::i18n::{t, tf};
 use ta_ui::panel::{self, Panel};
+use ta_ui::steel::Lamp;
 use ta_ui::widgets::{self as w, ActionButton};
 
 use super::{ConquestAction, ConquestPage, EmpireTab, animation_time, galaxy, metal_steel, page_width, panels, rank_name};
@@ -37,18 +38,18 @@ impl ConquestPage {
         };
         let room = ctx.content_rect();
         let width = page_width(room.width(), 940.0);
-        let page = Panel::new(&subtitle).width(width).max_height(room.height() - 40.0).accent(accent);
+        let page = Panel::new(&subtitle).width(width).max_height(room.height() - 40.0).lamps(if r.won { Lamp::Green } else { Lamp::Red });
         let response = panel::modal_with_footer(ctx, "conquest_debrief", page, true, 44.0, |ui| {
             let short = ui.available_height() < 420.0;
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(verdict).font(display(if short { 34.0 } else { 44.0 })).color(accent));
-                w::pretty_label(ui, RichText::new(&headline).font(strong(15.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+                w::pretty_label(ui, RichText::new(&headline).font(strong(15.0)).color(TEXT_BRIGHT));
             });
             ui.add_space(8.0);
             // The tally: home, newly ranked, fallen.
             let tiles: [(String, String, Color32); 3] = [
-                (r.returned.to_string(), t("VETERANS HOME").to_string(), Color32::from_rgb(150, 190, 240)),
-                (r.new_veterans.to_string(), t("NEWLY RANKED").to_string(), AMBER_BRIGHT),
+                (r.returned.to_string(), t("VETERANS HOME").to_string(), if r.returned > 0 { GREEN } else { STEEL }),
+                (r.new_veterans.to_string(), t("NEWLY RANKED").to_string(), CREAM_BRIGHT),
                 (r.lost.to_string(), t("FALLEN").to_string(), if r.lost > 0 { RED } else { STEEL }),
             ];
             stat_tiles(ui, &tiles);
@@ -101,10 +102,10 @@ impl ConquestPage {
                     } else {
                         tf("{rank}, {xp} XP.", &[("rank", &rank_name(now)), ("xp", &xp)])
                     };
-                    w::pretty_label(ui, RichText::new(line).color(if now > was && r.won { AMBER_BRIGHT } else { TEXT }));
+                    w::pretty_label(ui, RichText::new(line).color(if now > was && r.won { CREAM_BRIGHT } else { TEXT }));
                     // A promotion earns a perk, chosen once the report is read.
                     if now > was && c.perks_due() > 0 && !c.won {
-                        w::pretty_label(ui, RichText::new(t("Promoted: a perk to choose")).color(AMBER_BRIGHT));
+                        w::pretty_label(ui, RichText::new(t("Promoted: a perk to choose")).color(CREAM_BRIGHT));
                     }
                 }
                 panel::section(ui, "THE CAMPAIGN");
@@ -114,7 +115,7 @@ impl ConquestPage {
                 let gained = |reward: Reward| tf("Gained {reward}: {effect}", &[("reward", &t(reward.label())), ("effect", &panels::reward_effect(assets, c, reward))]);
                 let lost = |reward: Reward| tf("Lost {reward}: {effect}", &[("reward", &t(reward.label())), ("effect", &panels::reward_effect(assets, c, reward))]);
                 match (r.defence, r.won) {
-                    (false, true) if reward(r.system) != Reward::None => lines.push((gained(reward(r.system)), AMBER_BRIGHT)),
+                    (false, true) if reward(r.system) != Reward::None => lines.push((gained(reward(r.system)), CREAM_BRIGHT)),
                     (true, false) => {
                         lines.push((t("The system has fallen. Retake it, or strike elsewhere.").to_string(), RED));
                         if reward(r.system) != Reward::None {
@@ -141,15 +142,15 @@ impl ConquestPage {
                 }
                 if let Some(&[before, after]) = r.details.as_ref().map(|d| &d.berths) {
                     if after > before {
-                        lines.push((tf("A new veteran berth: {n} may join each battle", &[("n", &after)]), AMBER_BRIGHT));
+                        lines.push((tf("A new veteran berth: {n} may join each battle", &[("n", &after)]), CREAM_BRIGHT));
                     } else if after < before {
                         lines.push((tf("Berths lost: {n} veterans may join each battle", &[("n", &after)]), RED));
                     }
                 }
                 if r.won && !c.won {
                     match c.remaining_jumps() {
-                        1 => lines.push((t("The enemy capital is within reach").to_string(), AMBER)),
-                        n => lines.push((tf("The capital is {n} battles away", &[("n", &n)]), AMBER)),
+                        1 => lines.push((t("The enemy capital is within reach").to_string(), CREAM)),
+                        n => lines.push((tf("The capital is {n} battles away", &[("n", &n)]), CREAM)),
                     }
                 }
                 for (line, color) in lines {
@@ -214,7 +215,7 @@ impl ConquestPage {
                 w::soft_glow(ui.painter(), emblem.center(), 0.0, screen.height() * 0.32, Color32::from_rgba_unmultiplied(ours.r(), ours.g(), ours.b(), (70.0 * pulse) as u8));
                 self.paint_emblem(ui, assets, &c.side, emblem, metal_steel().lerp_to_gamma(ours, 0.85), 1.0);
                 ui.add_space(if short { 4.0 } else { 14.0 });
-                ui.label(RichText::new(t("GALAXY CONQUERED")).font(display(if short { 40.0 } else { 52.0 })).color(AMBER_BRIGHT));
+                ui.label(RichText::new(t("GALAXY CONQUERED")).font(display(if short { 40.0 } else { 52.0 })).color(CREAM_BRIGHT));
                 w::pretty_label(ui, RichText::new(tf("The enemy capital has fallen: the {side} rule the galaxy.", &[("side", &c.side)])).font(strong(14.0)).color(TEXT_BRIGHT));
             });
             ui.add_space(if short { 10.0 } else { 16.0 });
@@ -224,7 +225,7 @@ impl ConquestPage {
                 (c.wins.to_string(), t("VICTORIES").to_string(), GREEN),
                 (c.battles.saturating_sub(c.wins).to_string(), t("DEFEATS").to_string(), if c.battles > c.wins { RED } else { STEEL }),
                 (panels::duration(c.journal_ticks()), t("TIME IN BATTLE").to_string(), TEXT_BRIGHT),
-                (rank_name(Veteran { unit: String::new(), xp: c.commander_xp }.rank()).to_string(), t("COMMANDER").to_string(), AMBER_BRIGHT),
+                (rank_name(Veteran { unit: String::new(), xp: c.commander_xp }.rank()).to_string(), t("COMMANDER").to_string(), CREAM_BRIGHT),
             ];
             stat_tiles(ui, &tiles[..3]);
             ui.add_space(6.0);
@@ -258,7 +259,7 @@ impl ConquestPage {
                     if ui.add(ActionButton::danger("START ANEW").size(button, 44.0)).clicked() {
                         self.abandon_at(&Conquest::path());
                     }
-                    if ui.add(ActionButton::secondary("KEEP IT").size(button, 44.0)).clicked() {
+                    if ui.add(ActionButton::primary("KEEP IT").size(button, 44.0)).clicked() {
                         self.confirm_abandon = false;
                     }
                     return;
@@ -309,14 +310,14 @@ fn stat_tiles(ui: &mut egui::Ui, tiles: &[(String, String, Color32)]) {
 /// A NEW tag on a portrait's top edge.
 fn new_badge(painter: &egui::Painter, rect: egui::Rect) {
     let centre = pos2(rect.max.x - 4.0, rect.min.y + 4.0);
-    painter.circle(centre, 7.5, Color32::from_black_alpha(210), Stroke::new(1.0, AMBER_DIM));
+    painter.circle(centre, 7.5, Color32::from_black_alpha(210), Stroke::new(1.0, CREAM_DIM));
     // (A star is not convex: its middle, then each point.)
     let point = |k: usize, r: f32| {
         let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
         centre + vec2(a.cos(), a.sin()) * r
     };
-    painter.add(egui::Shape::convex_polygon((0..5).map(|j| point(2 * j + 1, 2.3)).collect(), AMBER_BRIGHT, Stroke::NONE));
+    painter.add(egui::Shape::convex_polygon((0..5).map(|j| point(2 * j + 1, 2.3)).collect(), CREAM_BRIGHT, Stroke::NONE));
     for j in 0..5 {
-        painter.add(egui::Shape::convex_polygon(vec![point((2 * j + 9) % 10, 2.3), point(2 * j, 5.6), point(2 * j + 1, 2.3)], AMBER_BRIGHT, Stroke::NONE));
+        painter.add(egui::Shape::convex_polygon(vec![point((2 * j + 9) % 10, 2.3), point(2 * j, 5.6), point(2 * j + 1, 2.3)], CREAM_BRIGHT, Stroke::NONE));
     }
 }

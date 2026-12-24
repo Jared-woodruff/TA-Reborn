@@ -760,7 +760,7 @@ pub enum RangeOverlays {
 /// How the game's menus look (Options, INTERFACE: MENU THEME).
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MenuTheme {
-    /// TA Reborn's own: its metal, brass and pipes, its film behind the title menu.
+    /// TA Reborn's own: its plates and conduits, its wall or its film behind the title menu.
     #[default]
     Reborn,
     /// Supreme Commander: Forged Alliance's: its colours, its pictures behind the menus, its
@@ -770,14 +770,22 @@ pub enum MenuTheme {
     ForgedAlliance,
 }
 
-/// What plays behind the game's title menu.
+/// What stands behind the game's title menu.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MenuBackdrop {
-    /// A film: short scenes staged on TA Reborn's own worlds, cut together.
+    /// The wall that both sides' signs stand out of; left alone a while, the menu steps aside and the
+    /// film plays.
     #[default]
+    Wall,
+    /// A film: short scenes staged on TA Reborn's own worlds, cut together.
     Film,
     /// A battle between computer players, as it plays.
     Battle,
+}
+
+impl MenuBackdrop {
+    /// (Not written down then: whoever never chose follows what the game comes with.)
+    fn as_it_comes(&self) -> bool { *self == Self::default() }
 }
 
 /// When the coach gives advice in battle (a store running dry, a factory waiting, the
@@ -1731,10 +1739,25 @@ pub struct Gameplay {
     /// The player has been told once that a second display can show the companion screen (its
     /// key), at a battle's start: not again.
     pub companion_hint_shown: bool,
-    /// What plays behind the title menu.
+    /// What stands behind the title menu. (Written down when it is not what the game comes with.)
+    #[serde(rename = "title_backdrop", skip_serializing_if = "MenuBackdrop::as_it_comes")]
     pub menu_backdrop: MenuBackdrop,
+    /// What played there up to 1.1.6, before there was the wall: read once
+    /// ([`Gameplay::take_old_backdrop`]).
+    #[serde(rename = "menu_backdrop", skip_serializing_if = "Option::is_none")]
+    pub old_menu_backdrop: Option<MenuBackdrop>,
     /// How the menus look.
     pub menu_theme: MenuTheme,
+}
+
+impl Gameplay {
+    /// The battle behind the title menu, chosen before there was the wall, stays the player's; the film was how the
+    /// game came then, and what it comes with now takes its place.
+    fn take_old_backdrop(&mut self) {
+        if self.old_menu_backdrop.take() == Some(MenuBackdrop::Battle) && self.menu_backdrop.as_it_comes() {
+            self.menu_backdrop = MenuBackdrop::Battle;
+        }
+    }
 }
 
 impl Default for Gameplay {
@@ -1787,7 +1810,8 @@ impl Default for Gameplay {
             companion: false,
             companion_display: String::new(),
             companion_hint_shown: false,
-            menu_backdrop: MenuBackdrop::Film,
+            menu_backdrop: MenuBackdrop::default(),
+            old_menu_backdrop: None,
             menu_theme: MenuTheme::Reborn,
         }
     }
@@ -2036,6 +2060,7 @@ impl Config {
                 *config.save_baseline.0.lock().unwrap_or_else(|e| e.into_inner()) = toml::Value::try_from(&config).ok().map(std::sync::Arc::new);
                 // (After the baseline: the next save writes down what this finds, and leaves the old key out.)
                 config.graphics.part_styles();
+                config.gameplay.take_old_backdrop();
                 Ok(config)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(LoadError::Missing),
@@ -2836,6 +2861,39 @@ mod tests {
             let file: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             assert_eq!(["unit_style", "world_style"].map(|key| file["graphics"].get(key).and_then(|v| v.as_str())), written);
             assert_eq!(Config::try_load_from(&path).unwrap(), config);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What played behind the title menu in the versions before the wall: the battle, which was the player's choice,
+    /// stays theirs; the film was how the game came, and the wall takes its place. The first save leaves the old key
+    /// out, and what is chosen after it holds, the wall written down by neither.
+    #[test]
+    fn the_title_menus_backdrop_of_older_settings_is_taken_once() {
+        use MenuBackdrop::{Battle, Film, Wall};
+        let dir = std::env::temp_dir().join(format!("ta_old_menu_backdrop_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(CONFIG_FILE);
+        for (old, taken) in [("Film", Wall), ("Battle", Battle)] {
+            let text = format!("[gameplay]\nmenu_backdrop = \"{old}\"\nunit_limit = 750\nsomething_newer = 3\n");
+            std::fs::write(&path, &text).unwrap();
+            let mut config = Config::try_load_from(&path).unwrap();
+            assert_eq!((config.gameplay.menu_backdrop, config.gameplay.old_menu_backdrop), (taken, None), "{old}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "reading it writes nothing");
+            config.save_keeping_launcher(&path).unwrap();
+            let file = || toml::from_str::<toml::Value>(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert!(file()["gameplay"].get("menu_backdrop").is_none(), "{:?}", file());
+            assert_eq!(file()["gameplay"]["something_newer"].as_integer(), Some(3), "what this version does not know stays");
+            assert_eq!(Config::try_load_from(&path).unwrap().gameplay.menu_backdrop, taken, "{old}");
+            // Chosen anew, in the game and in the launcher.
+            for launcher in [false, true] {
+                for backdrop in [Film, Battle, Wall] {
+                    config.gameplay.menu_backdrop = backdrop;
+                    if launcher { config.save_to(&path).unwrap() } else { config.save_keeping_launcher(&path).unwrap() }
+                    assert_eq!(Config::try_load_from(&path).unwrap().gameplay.menu_backdrop, backdrop);
+                    assert_eq!(file()["gameplay"].get("title_backdrop").is_some(), backdrop != Wall);
+                }
+            }
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

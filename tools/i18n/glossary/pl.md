@@ -983,3 +983,13 @@ and navy blue as well). A mod's state agrees with mod (m.): „Zaktualizowany”
 | drawn by lot / Surprise (a tile) / SURPRISE (the skin's tag, beside WBUDOWANA) / ANOTHER | losowy / Niespodzianka / LOSOWA / LOSUJ DALEJ |
 | what to do (the search: an action) / straight into battle | polecenie / od razu do bitwy |
 | DEPLOYING (the PLAY button while the game starts) / A LONGER START | ROZMIESZCZANIE (as ROZMIESZCZANIE DOWÓDCY) / DŁUŻSZY START |
+
+## The look of 1997 (December 2026)
+
+| English | Polski |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | medal |
+| wear a medal / take it off (up to five on the profile) | nosić, przypiąć / zdjąć |
+| the commanders of this device / change commander | dowódcy na tym urządzeniu / zmienić dowódcę |
+| the wall (behind the title menu, with both sides' signs) | ściana |
+| win rate / duration (a battle's) | odsetek wygranych / czas trwania |

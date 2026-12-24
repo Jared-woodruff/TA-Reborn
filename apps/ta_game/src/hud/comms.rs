@@ -178,10 +178,10 @@ fn card(ui: &mut egui::Ui, shown: &Shown, width: f32, now: f64, still: bool, pic
     let height = (SCREEN + 2.0 * PAD).max(text_h + 2.0 * PAD);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     // The plate: its shadow, metal, the speaker's colour down its edge.
-    painter.add(Shape::rect_filled(rect.translate(vec2(0.0, 4.0)).expand(2.0), 6.0, Color32::from_black_alpha(100)));
+    painter.add(Shape::rect_filled(rect.translate(vec2(0.0, 4.0)).expand(2.0), 0.0, Color32::from_black_alpha(100)));
     painter.add(ta_ui::metal::plate(ui.ctx(), rect, pal().panel));
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.0, colour.gamma_multiply(0.5)), StrokeKind::Inside);
-    painter.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 6.0), vec2(4.0, rect.height() - 12.0)), 1.5, colour);
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, colour.gamma_multiply(0.5)), StrokeKind::Inside);
+    painter.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 6.0), vec2(4.0, rect.height() - 12.0)), 0.0, colour);
     let screen = Rect::from_min_size(rect.min + vec2(PAD + 4.0, PAD), vec2(SCREEN, SCREEN));
     self::screen(&painter, screen, now, still, pic, colour, linking, typing);
     // The words' side.
@@ -205,7 +205,7 @@ fn card(ui: &mut egui::Ui, shown: &Shown, width: f32, now: f64, still: bool, pic
         let last_line = typed_galley.rows.last().map_or(Rect::from_min_size(Pos2::ZERO, vec2(0.0, 16.0)), |r| r.rect());
         let cx = x + if typed.is_empty() { 0.0 } else { last_line.max.x + 2.0 };
         let cy = y + if typed.is_empty() { 0.0 } else { end.y - last_line.height() };
-        painter.rect_filled(Rect::from_min_size(pos2(cx, cy + 2.0), vec2(7.0, last_line.height().max(14.0) - 4.0)), 1.0, pal().button_text.gamma_multiply(0.8));
+        painter.rect_filled(Rect::from_min_size(pos2(cx, cy + 2.0), vec2(7.0, last_line.height().max(14.0) - 4.0)), 0.0, pal().button_text.gamma_multiply(0.8));
     }
     // The voice's trace along the foot: alive while they speak.
     let trace = Rect::from_min_size(pos2(x, rect.max.y - PAD - TRACE), vec2(text_w, TRACE));
@@ -259,7 +259,7 @@ fn screen(painter: &egui::Painter, rect: Rect, now: f64, still: bool, pic: Optio
     }
     // The edges darkened, as on a tube.
     for (i, a) in [(0.0, 120u8), (1.0, 80), (2.0, 40)] {
-        p.rect_stroke(rect.shrink(i), 2.0, Stroke::new(1.0, Color32::from_black_alpha(a)), StrokeKind::Inside);
+        p.rect_stroke(rect.shrink(i), 0.0, Stroke::new(1.0, Color32::from_black_alpha(a)), StrokeKind::Inside);
     }
     // The signal: four bars, climbing while the link is made.
     let lit = if linking && !still { 1 + ((now * 5.0) as usize % 4) } else { 4 };
@@ -270,7 +270,7 @@ fn screen(painter: &egui::Painter, rect: Rect, now: f64, still: bool, pic: Optio
     }
     // A pulse at the foot while they speak.
     if typing && !still {
-        p.rect_filled(Rect::from_min_size(pos2(rect.min.x + 5.0, rect.max.y - 8.0), vec2(4.0, 4.0)), 1.0, pal().good.gamma_multiply(if (now * 4.0).fract() < 0.5 { 1.0 } else { 0.3 }));
+        p.rect_filled(Rect::from_min_size(pos2(rect.min.x + 5.0, rect.max.y - 8.0), vec2(4.0, 4.0)), 0.0, pal().good.gamma_multiply(if (now * 4.0).fract() < 0.5 { 1.0 } else { 0.3 }));
     }
     // Brackets at the corners, and the frame.
     let c = colour.lerp_to_gamma(Color32::WHITE, 0.25);
@@ -280,7 +280,7 @@ fn screen(painter: &egui::Painter, rect: Rect, now: f64, still: bool, pic: Optio
         painter.line_segment([o, o + vec2(dx * l, 0.0)], Stroke::new(1.5, c));
         painter.line_segment([o, o + vec2(0.0, dy * l)], Stroke::new(1.5, c));
     }
-    painter.rect_stroke(rect.expand(1.0), 2.0, Stroke::new(1.0, ta_ui::metal::STEEL_EDGE), StrokeKind::Outside);
+    painter.rect_stroke(rect.expand(1.0), 0.0, Stroke::new(1.0, ta_ui::metal::STEEL_EDGE), StrokeKind::Outside);
 }
 
 /// The voice's trace: bars that rise and fall while the words come, a flat line otherwise.
@@ -296,7 +296,7 @@ fn voice_trace(painter: &egui::Painter, rect: Rect, now: f64, speaking: bool, co
         } else {
             1.5
         };
-        painter.rect_filled(Rect::from_center_size(pos2(x + 1.5, mid), EVec2::new(3.0, h)), 1.0, colour.lerp_to_gamma(Color32::WHITE, 0.2).gamma_multiply(if speaking { 0.9 } else { 0.35 }));
+        painter.rect_filled(Rect::from_center_size(pos2(x + 1.5, mid), EVec2::new(3.0, h)), 0.0, colour.lerp_to_gamma(Color32::WHITE, 0.2).gamma_multiply(if speaking { 0.9 } else { 0.35 }));
     }
 }
 

@@ -10,7 +10,7 @@ use ta_ui::i18n::t;
 use super::data::{Daylight, Readouts, clock_time, metres};
 use super::kit::{Glyph, Pen, clock};
 use crate::effects::Weather;
-use crate::theme::{AMBER, AMBER_BRIGHT};
+use crate::theme::{CREAM, CREAM_BRIGHT};
 
 const INK: Color32 = Color32::from_rgb(150, 236, 118);
 const MOON: Color32 = Color32::from_rgb(196, 208, 244);
@@ -19,7 +19,7 @@ const SKY: Color32 = Color32::from_rgb(142, 190, 236);
 /// The weather as a symbol and a word.
 pub fn weather_word(env: &super::data::Environment) -> (Glyph, String, Color32) {
     match env.weather {
-        Weather::None => (Glyph::Sun, t("FAIR").to_string(), AMBER_BRIGHT),
+        Weather::None => (Glyph::Sun, t("FAIR").to_string(), CREAM_BRIGHT),
         Weather::Rain if env.rain > 0.55 => (Glyph::Storm, t("STORM").to_string(), SKY),
         Weather::Rain if env.rain > 0.05 => (Glyph::Rain, t("RAIN").to_string(), SKY),
         Weather::Rain => (Glyph::Cloud, t("FAIR").to_string(), SKY),
@@ -34,11 +34,11 @@ pub fn weather_word(env: &super::data::Environment) -> (Glyph, String, Color32) 
 /// The clock's symbol and face: the sun, the moon, or TA's own fixed daylight.
 pub fn clock_face(hours: Option<f32>) -> (Glyph, String, Color32) {
     match hours {
-        None => (Glyph::Sun, t("DAY").to_string(), AMBER_BRIGHT),
+        None => (Glyph::Sun, t("DAY").to_string(), CREAM_BRIGHT),
         Some(h) => {
             let (glyph, col) = match Daylight::at(h) {
-                Daylight::Day => (Glyph::Sun, AMBER_BRIGHT),
-                Daylight::Twilight => (Glyph::Horizon, AMBER),
+                Daylight::Day => (Glyph::Sun, CREAM_BRIGHT),
+                Daylight::Twilight => (Glyph::Horizon, CREAM),
                 Daylight::Night => (Glyph::Moon, MOON),
             };
             (glyph, clock_time(h), col)
@@ -64,7 +64,7 @@ fn chips(rd: &Readouts) -> Vec<Chip> {
         Chip { glyph: g, colour: col, text: face, wind: None },
         Chip { glyph: Glyph::Sun, colour: INK, text: format!("{} {:.0} {:03.0}°", t("WIND"), env.wind, (env.wind_to + 180.0).round().rem_euclid(360.0)), wind: Some((env.wind_to - rd.look).to_radians()) },
         Chip { glyph: wg, colour: wcol, text: word, wind: None },
-        Chip { glyph: Glyph::Peak, colour: AMBER, text: format!("{} {:.0} {}", t("ELEV"), metres(env.elevation), t("M")), wind: None },
+        Chip { glyph: Glyph::Peak, colour: CREAM, text: format!("{} {:.0} {}", t("ELEV"), metres(env.elevation), t("M")), wind: None },
     ]
 }
 

@@ -1,6 +1,6 @@
 //! The mod sets as loadouts, at the head of the load order: a card each, its mods' pictures side by side,
 //! each over the edge of the one before it as their plates lie in the order, over its name and how many
-//! mods it is. The one the order is now is in brass, its lamp lit. A click makes it the order on; as the
+//! mods it is. The one the order is now is lit, its lamps on. A click makes it the order on; as the
 //! pointer or the keys come to it, PLAY (the game started with it), and what else can be done with it.
 //! Last, the place to keep the order on as one.
 
@@ -54,12 +54,12 @@ pub(super) fn empty_place(ui: &Ui, rect: Rect, id: Id, label: &str, may: bool) -
     if ui.is_rect_visible(rect) {
         let lit = motion::glide(ui.ctx(), id.with("lit"), if may && (response.hovered() || response.has_focus()) { 1.0 } else { 0.0 }, 0.12);
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(3), INSET.gamma_multiply(0.55 + 0.3 * lit));
-        let ink = STEEL_DIM.lerp_to_gamma(AMBER, lit);
+        painter.rect_filled(rect, CornerRadius::ZERO, INSET.gamma_multiply(0.55 + 0.3 * lit));
+        let ink = STEEL_DIM.lerp_to_gamma(LIVE, lit);
         let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
         painter.extend(Shape::dashed_line(&corners, Stroke::new(1.2, ink), 7.0, 5.0));
         let low = rect.height() < 50.0;
-        let words = egui::WidgetText::from(RichText::new(label).font(strong(12.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)))
+        let words = egui::WidgetText::from(RichText::new(label).font(strong(12.0)))
             .into_galley(ui, Some(egui::TextWrapMode::Truncate), rect.width() - if low { 46.0 } else { 12.0 }, egui::TextStyle::Body);
         let (cross, at) = if low {
             let left = rect.center().x - (words.size().x + 26.0) * 0.5;
@@ -69,7 +69,7 @@ pub(super) fn empty_place(ui: &Ui, rect: Rect, id: Id, label: &str, may: bool) -
             (cross, pos2(rect.center().x - words.size().x * 0.5, cross.y + 12.0))
         };
         let size = if low { 6.0 } else { 8.0 };
-        for along in [vec2(size, 0.0), vec2(0.0, size)] { painter.line_segment([cross - along, cross + along], Stroke::new(2.4, ink.lerp_to_gamma(AMBER_BRIGHT, lit))); }
+        for along in [vec2(size, 0.0), vec2(0.0, size)] { painter.line_segment([cross - along, cross + along], Stroke::new(2.4, ink.lerp_to_gamma(LIVE_BRIGHT, lit))); }
         painter.galley_with_override_text_color(at.round_ui(), words, STEEL.lerp_to_gamma(TEXT_BRIGHT, lit));
         widgets::focus_ring(ui, &response, rect);
     }
@@ -102,7 +102,7 @@ impl LauncherApp {
             let mut place = ui.new_child(UiBuilder::new().max_rect(rest.with_max_x(rest.left() + KEEP)));
             place.spacing_mut().item_spacing.y = 6.0;
             place.add_space(((high - 2.0 * widgets::CONTROL_HEIGHT - 6.0) * 0.5).max(0.0));
-            self.mod_set_chooser(&mut place, false);
+            self.mod_set_chooser(&mut place);
             self.save_as_set(&mut place, widgets::CONTROL_HEIGHT);
         } else {
             self.keep_order(&mut over, rest.with_max_x(rest.left() + KEEP));
@@ -171,19 +171,24 @@ impl LauncherApp {
         let dark = Color32::from_rgba_unmultiplied(6, 7, 10, 236);
         painter.add(metal::vgrad(Rect::from_min_max(pos2(inside.left(), top - 10.0), pos2(inside.right(), top)), Color32::TRANSPARENT, dark));
         painter.rect_filled(Rect::from_min_max(pos2(inside.left(), top), inside.max), CornerRadius::ZERO, dark);
-        let brass = framed.frame(ui, response, on);
+        let bright = framed.frame(ui, response, on);
         // (What is not there says so in the count's place.)
         let (count, gone) = self.set_counts(set);
-        let (words, ink) = match gone { Some(gone) => (gone, AMBER), None => (count, STEEL) };
+        let (words, ink) = match gone { Some(gone) => (gone, WARN), None => (count, STEEL) };
         let middle = top + (FOOT - 2.0) * 0.5;
         let count = widgets::galley(ui, RichText::new(words).font(body(11.5)).color(ink));
-        let lamp = if on { 14.0 } else { 0.0 };
+        let lamp = if on { 18.0 } else { 0.0 };
         let room = inside.width() - 18.0 - lamp - count.size().x - 10.0;
         let name = widgets::fitted_galley(ui, |size| RichText::new(&set.name).font(strong(size)), 14.0, room, 0.86);
-        if on { painter.add(metal::lamp(pos2(inside.left() + 13.0, middle), 3.6, GREEN, 1.0)); }
+        if on {
+            let lamps = Rect::from_center_size(pos2(inside.left() + 14.0, middle), vec2(12.0, 11.0)).round_ui();
+            let mut works = ta_ui::steel::Works::new(ui.ctx(), 1.0);
+            works.of(lamps).lamps(lamps, 2, 2.0, ta_ui::steel::Lamp::Green);
+            painter.add(works.done());
+        }
         let spot = pos2(inside.left() + 9.0 + lamp, middle - name.size().y * 0.5).round_ui();
         painter.galley_with_override_text_color(spot + vec2(1.0, 1.0), name.clone(), Color32::from_black_alpha(220));
-        painter.galley_with_override_text_color(spot, name, if on { AMBER_BRIGHT } else { TEXT.lerp_to_gamma(TEXT_BRIGHT, brass) });
+        painter.galley_with_override_text_color(spot, name, if on { CREAM_BRIGHT } else { TEXT.lerp_to_gamma(TEXT_BRIGHT, bright) });
         painter.galley(pos2(inside.right() - 9.0 - count.size().x, middle - count.size().y * 0.5).round_ui(), count, ink);
         widgets::focus_ring(ui, response, framed.at);
         framed.at
@@ -255,7 +260,7 @@ impl LauncherApp {
     pub(crate) fn forget_mod_set(&mut self, name: &str) {
         let Some(gone) = self.config.mods.remove_set(name) else { return };
         let said = tf("The mod set {name} is forgotten: its mods stay as they are.", &[("name", &gone.1.name)]);
-        self.notify_with(said, AMBER, n("UNDO"), Action::RestoreModSets(vec![gone]));
+        self.notify_with(said, WARN, n("UNDO"), Action::RestoreModSets(vec![gone]));
     }
 }
 

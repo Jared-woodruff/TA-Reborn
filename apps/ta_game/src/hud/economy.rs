@@ -37,7 +37,7 @@ fn gauge_width(ui: &egui::Ui, tier: Tier) -> f32 {
     if tier < Tier::Narrow {
         return least;
     }
-    let amount = 4.0 * ta_ui::widgets::figure_width(ui.painter(), &strong(12.5));
+    let amount = 4.0 * ta_ui::widgets::figure_width(ui.painter(), &value(12.5));
     least.max(8.0 + amount + 5.0 + warning_width(ui) + 3.0)
 }
 
@@ -72,10 +72,10 @@ fn readout(ui: &egui::Ui, place: Rect, name: &'static str, s: &Store, color: Col
     painter.add(hud_skin::gauge(gauge, frac, color, 4));
     if s.state == StoreState::Stalling {
         let pulse = if ta_ui::motion::still(ui.ctx()) || ta_ui::motion::reduced_flashes(ui.ctx()) { 0.8 } else { (0.55 + 0.45 * (time * 5.0).sin()) as f32 };
-        painter.rect_stroke(gauge.expand(1.5), CornerRadius::same(2), Stroke::new(1.5, pal().bad.gamma_multiply(pulse)), egui::StrokeKind::Outside);
+        painter.rect_stroke(gauge.expand(1.5), CornerRadius::ZERO, Stroke::new(1.5, pal().bad.gamma_multiply(pulse)), egui::StrokeKind::Outside);
         ui.ctx().request_repaint();
     }
-    let amount = ta_ui::widgets::galley(ui, RichText::new(format!("{:.0}", s.amount)).font(strong(12.5)));
+    let amount = ta_ui::widgets::galley(ui, RichText::new(format!("{:.0}", s.amount)).font(value(12.5)));
     let amount_end = gauge.left() + 8.0 + amount.size().x;
     let warning = match s.state {
         StoreState::Stalling => Some((t(n("STALLING")).to_string(), pal().bad)),
@@ -101,27 +101,24 @@ fn readout(ui: &egui::Ui, place: Rect, name: &'static str, s: &Store, color: Col
         Some((words, ink)) => {
             let sign = Rect::from_min_max(Pos2::new((gauge.right() - 3.0 - words.size().x - 9.0).max(gauge.left() + 3.0), gauge.top() + 2.0), Pos2::new(gauge.right() - 2.0, gauge.bottom() - 2.0));
             let ground = if ink == pal().bad { Color32::from_rgb(66, 14, 10) } else { Color32::from_rgb(24, 23, 20) };
-            painter.rect_filled(sign, 1.0, ground);
-            painter.rect_stroke(sign, 1.0, Stroke::new(1.0, ink.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+            painter.rect_filled(sign, 0.0, ground);
+            painter.rect_stroke(sign, 0.0, Stroke::new(1.0, ink.gamma_multiply(0.45)), egui::StrokeKind::Inside);
             painter.with_clip_rect(sign.intersect(painter.clip_rect())).galley(sign.center() - words.size() / 2.0, words, ink);
             room = sign.left() - 3.0;
         }
         None => {
             // (Outlined as the amount is, so that it reads on the store's colour, on the empty well
             // and across the end of the one in the other; smaller, and a little quieter.)
-            let holds = ta_ui::widgets::galley(ui, RichText::new(format!("{:.0}", s.capacity)).font(strong(11.0)));
+            let holds = ta_ui::widgets::galley(ui, RichText::new(format!("{:.0}", s.capacity)).font(value(11.0)));
             if s.capacity > 0.0 && amount_end + 10.0 + holds.size().x < room {
                 let at = Pos2::new(room - 2.0 - holds.size().x / 2.0, y);
-                for dy in [-1.0, 1.0] {
-                    painter.galley_with_override_text_color((at - holds.size() / 2.0 + EVec2::new(-1.0, dy)).round(), holds.clone(), Color32::from_black_alpha(150));
-                }
-                metal::slab_text(painter, at, holds, true, pal().text.lerp_to_gamma(pal().text_bright, 0.35), false);
+                metal::slab_text(painter, at, holds, pal().text.lerp_to_gamma(pal().text_bright, 0.35), false);
             }
         }
     }
     // (With no room beside its warning, in the least gauges, the amount leaves it to the warning.)
     if amount_end <= room {
-        metal::slab_text(painter, Pos2::new(gauge.left() + 8.0 + amount.size().x / 2.0, y), amount, true, pal().text_bright, false);
+        metal::slab_text(painter, Pos2::new(gauge.left() + 8.0 + amount.size().x / 2.0, y), amount, pal().text_bright, false);
     }
     x = gauge.right() + PART_GAP;
     // What comes in, and what goes out: the one that wins in its colour, their signs always in one place.
@@ -129,12 +126,12 @@ fn readout(ui: &egui::Ui, place: Rect, name: &'static str, s: &Store, color: Col
     let spend = match s.state {
         StoreState::Stalling => pal().bad,
         StoreState::Draining(secs) if secs < 20 => pal().bad,
-        _ if short => pal().accent_bright,
+        _ if short => caution(),
         _ => pal().steel,
     };
     let [earned, spent] = figures(s);
     for (words, ink, width) in [(earned, if s.income > 0.05 { pal().good } else { pal().steel }, widths[0]), (spent, spend, widths[1])] {
-        let words = ta_ui::widgets::galley(ui, RichText::new(words).font(strong(12.0)));
+        let words = ta_ui::widgets::galley(ui, RichText::new(words).font(value(12.0)));
         painter.galley(Pos2::new(x, y - words.size().y / 2.0), words, ink);
         x += width + PART_GAP;
     }
@@ -169,8 +166,9 @@ fn settled(ctx: &egui::Context, id: egui::Id, of: u64, rate: f32) -> f32 {
 /// came and went flipped the spending between "0.0" and "-12.5" many times a second, and all to
 /// the right of it jittered.
 pub(super) fn figure_places(ui: &egui::Ui, s: &Store, widths: &mut [f32; 2]) {
-    let takes = |words: &str| ta_ui::widgets::galley(ui, RichText::new(words).font(strong(12.0))).size().x;
-    let least = takes("-888.8");
+    let takes = |words: &str| ta_ui::widgets::galley(ui, RichText::new(words).font(value(12.0))).size().x;
+    // (Figures are all as wide as each other in the values' face; a plus and a minus are not.)
+    let least = takes("-888.8").max(takes("+888.8"));
     for (width, words) in widths.iter_mut().zip(figures(s)) {
         *width = width.max(least).max(takes(&words));
     }
@@ -178,7 +176,7 @@ pub(super) fn figure_places(ui: &egui::Ui, s: &Store, widths: &mut [f32; 2]) {
 
 /// A warning's lettering.
 fn warning_text(words: &str) -> RichText {
-    RichText::new(words).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6))
+    RichText::new(words).font(strong(10.5))
 }
 
 /// How wide a store's warning is at the most (in the player's language), on its sign.

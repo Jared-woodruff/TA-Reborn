@@ -11,7 +11,8 @@ use ta_render::Camera;
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
-use ta_ui::widgets::{self as w, ActionButton};
+use ta_ui::steel::Lamp;
+use ta_ui::widgets::{self as w, ActionButton, ListLook};
 
 use super::doc::{CELL_PX, MAX_SIZE_STEPS, MAX_STARTS, MapDoc, SIZE_STEP, TILE_PX};
 use super::history::Snapshot;
@@ -65,14 +66,10 @@ fn title_case(s: &str) -> String {
         .join(" ")
 }
 
-/// A start position's badge's radius with the start positions' tool in hand (points).
+/// Half a start position's badge's width with the start positions' tool in hand (points).
 pub(super) const START_BADGE: f32 = 11.0;
 
-/// A start position's number on its colour: dark on the light ones (white is lost on them).
-fn numeral_on(color: Color32) -> Color32 {
-    let light = color.r() as f32 * 0.299 + color.g() as f32 * 0.587 + color.b() as f32 * 0.114 > 150.0;
-    if light { Color32::from_rgb(20, 20, 20) } else { Color32::WHITE }
-}
+use crate::map_preview::numeral_on;
 use crate::palette::team_color;
 use crate::setup::Assets;
 use crate::theme::*;
@@ -87,6 +84,9 @@ const FEATURE_THUMB: f32 = 52.0;
 /// Space kept between a dialog and the bar above it or the screen's edges (and a little more
 /// once one has to be shown smaller to fit).
 const DIALOG_MARGIN: f32 = 6.0;
+/// The outline of what a click would take from the map, and of the region being taken: what is to be placed is
+/// outlined in green.
+const TAKEN: Color32 = CREAM_BRIGHT;
 
 impl Editor {
     /// Draws the editor's interface for this frame (`keys`: the player's, for its help to name).
@@ -196,7 +196,7 @@ impl Editor {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                         if ui.available_width() > 760.0 {
-                            ui.label(RichText::new(t("MAP EDITOR")).font(display(20.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
+                            ta_ui::metal::embossed_label(ui, RichText::new(t("MAP EDITOR")).font(display(20.0)), CREAM);
                             ui.add_space(6.0);
                         }
                         // (The name cut short to leave the state's chips their room.)
@@ -213,7 +213,7 @@ impl Editor {
                             w::tag(ui, &self.doc.props.planet.to_uppercase(), STEEL);
                         }
                         if unsaved {
-                            w::tag(ui, "UNSAVED", AMBER);
+                            w::tag(ui, "UNSAVED", WARN);
                         }
                         self.problems_chip(ui);
                         // Where it came from, unless its name says so already ("Gods of War (Edited)").
@@ -254,9 +254,12 @@ impl Editor {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let width = ((ui.available_width() - 4.0 * (tools.len() as f32 - 1.0)) / tools.len() as f32).floor();
+                    // (Their names in one size: the largest that fits each on its tile.)
+                    let names = tools.iter().map(|(_, tool)| (t(tool.short()), width - TOOL_EDGES));
+                    let letters = crate::hud_icons::family_size_of(ui.painter(), names, 10.5, 7.5);
                     for &(k, tool) in tools {
                         let hint = format!("{} ({})\n{}", t(tool.label()), k + 1, t(tool_hint(tool)));
-                        if tool_button(ui, tool, *current == tool, k + 1, width).on_hover_text(hint).clicked() {
+                        if tool_button(ui, tool, *current == tool, k + 1, width, letters).on_hover_text(hint).clicked() {
                             *current = tool;
                         }
                     }
@@ -269,7 +272,10 @@ impl Editor {
             row(ui, &tools[5..], &mut self.tool);
             ui.add_space(6.0);
             panel::rule(ui);
-            ui.label(RichText::new(t(self.tool.label())).font(display(21.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+            ta_ui::metal::embossed_label(ui, RichText::new(t(self.tool.label())).font(display(21.0)), TEXT_BRIGHT);
+            // (The worn letters take two points more than plain ones do. Given back: the list of features just has room
+            // for its second row in a window of 720 points.)
+            ui.add_space(-2.0);
             ui.add(egui::Label::new(RichText::new(t(tool_hint(self.tool))).font(body(12.5)).color(STEEL)).wrap());
             ui.add_space(4.0);
             // The tool's options down to the block at the foot (as tall as it was laid out last).
@@ -449,7 +455,8 @@ impl Editor {
                 }
             });
         }
-        if ui.add(egui::TextEdit::singleline(&mut self.feature_search).hint_text(t("Search features…")).desired_width(ui.available_width()).margin(egui::Margin::symmetric(6, 4))).changed() {
+        let across = ui.available_width();
+        if w::search_field(ui, &mut self.feature_search, t("Search features…"), across, None).changed() {
             self.feature_choice = self.feature_list(data).first().copied();
         }
         let list = self.feature_list(data);
@@ -461,7 +468,8 @@ impl Editor {
                 let planet = if self.doc.props.planet.is_empty() { t("this map").to_string() } else { self.doc.props.planet.clone() };
                 tf("{n} for {planet}", &[("n", &list.len()), ("planet", &planet)])
             };
-            ui.label(RichText::new(count).font(body(11.5)).color(STEEL_DIM));
+            let room = ui.available_width() - chip_room(ui, "ALL WORLDS") - ui.spacing().item_spacing.x;
+            ui.label(w::fitted_galley(ui, |size| RichText::new(&count).font(body(size)).color(STEEL_DIM), 11.5, room, 0.75));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if chip(ui, "ALL WORLDS", 0.0, self.feature_all_worlds).on_hover_text(t("Features of every world, not only this planet's")).clicked() {
                     self.feature_all_worlds = !self.feature_all_worlds;
@@ -550,7 +558,7 @@ impl Editor {
         let start = ui.cursor().min.y;
         let value_box = brush_value_box(ui);
         ui.horizontal(|ui| {
-            let random = w::galley(ui, RichText::new(t("RANDOM")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 16.0;
+            let random = chip_room(ui, "RANDOM");
             let room = (ui.available_width() - random - 8.0).max(0.0);
             ui.allocate_ui(vec2(room, 28.0), |ui| {
                 w::segmented_fill(ui, &mut self.scatter, &[(false, n("PLACE")), (true, n("SCATTER"))])
@@ -563,18 +571,18 @@ impl Editor {
             });
         });
         ui.horizontal(|ui| {
-            ui.label(w::caption(if self.scatter { "RADIUS" } else { "ERASER RADIUS" }));
+            caption_beside(ui, if self.scatter { "RADIUS" } else { "ERASER RADIUS" }, value_box);
             let hint = if self.scatter { t("The brush's circle; Ctrl+drag removes features in it") } else { t("Ctrl+drag removes features") };
             w::value_slider(ui, egui::Slider::new(&mut self.radius, 16.0..=1024.0).logarithmic(true).custom_formatter(|v, _| format!("{v:.0} px")), value_box).on_hover_text(hint);
         });
         if self.scatter {
             ui.horizontal(|ui| {
-                ui.label(w::caption("DENSITY"));
+                caption_beside(ui, "DENSITY", value_box);
                 w::value_slider(ui, egui::Slider::new(&mut self.density, 1.0..=10.0).step_by(1.0).custom_formatter(|v, _| format!("{v:.0}")), value_box).on_hover_text(t("How close together: at 10 as close as they fit"));
             });
         }
         if self.view.unknown_features > 0 {
-            ui.label(RichText::new(tf("{n} features on the map are unknown to the game data (kept as they are).", &[("n", &self.view.unknown_features)])).font(body(12.0)).color(AMBER_DIM));
+            ui.label(RichText::new(tf("{n} features on the map are unknown to the game data (kept as they are).", &[("n", &self.view.unknown_features)])).font(body(12.0)).color(WARN));
         }
         let measured = ui.min_rect().max.y - start;
         if (measured - under).abs() > 0.5 {
@@ -588,7 +596,7 @@ impl Editor {
         for (i, s) in self.doc.starts.clone().iter().enumerate() {
             ui.horizontal(|ui| {
                 let (badge, _) = ui.allocate_exact_size(vec2(26.0, 24.0), Sense::hover());
-                ui.painter().rect(badge, CornerRadius::same(2), team_color(i as u8), Stroke::new(1.0, Color32::from_black_alpha(200)), StrokeKind::Inside);
+                ui.painter().rect(badge, CornerRadius::ZERO, team_color(i as u8), Stroke::new(1.0, Color32::from_black_alpha(200)), StrokeKind::Inside);
                 ui.painter().text(badge.center(), Align2::CENTER_CENTER, format!("{}", i + 1), strong(13.0), numeral_on(team_color(i as u8)));
                 ui.label(RichText::new(format!("X {:.0} · Z {:.0}", s[0], s[1])).font(strong(12.5)).color(TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -608,7 +616,8 @@ impl Editor {
         if n < 2 {
             ui.label(RichText::new(t("Skirmish needs at least two start positions.")).font(body(12.5)).color(RED));
         }
-        ui.label(RichText::new(format!("{n} of {MAX_STARTS}")).font(body(12.0)).color(STEEL_DIM));
+        // (In the words for a time within its length, which every language has.)
+        ui.label(RichText::new(tf("{time} of {length}", &[("time", &n), ("length", &MAX_STARTS)])).font(body(12.0)).color(STEEL_DIM));
     }
 
     /// The tools' marks on the ground: brush ring, tile outline, selection, start positions,
@@ -643,7 +652,7 @@ impl Editor {
             .chain((0..=64).map(|i| (0.0, mh * (1.0 - i as f32 / 64.0))))
             .map(|(x, z)| Vec3::new(x, doc.ground(x.min(mw - 1.0), z.min(mh - 1.0)).max(doc.tnt.sea_level as f32) + 1.0, z))
             .collect();
-        line(&edge, Stroke::new(1.5, AMBER_DIM.gamma_multiply(0.8)));
+        line(&edge, Stroke::new(1.5, CREAM_DIM.gamma_multiply(0.8)));
         // The tiles' grid (G) where the view shows the map: the art's tile edges, where the
         // art shows them on the ground; every second or fourth line when there are too many.
         if self.layers.grid {
@@ -742,13 +751,13 @@ impl Editor {
                 line(&ground_ring(doc, p.x, p.z, radius * 0.5, 48), Stroke::new(1.0, color.gamma_multiply(0.5)));
             };
             match self.tool {
-                Tool::Raise | Tool::Lower | Tool::Smooth | Tool::Flatten | Tool::Level => brush(self.radius, AMBER),
+                Tool::Raise | Tool::Lower | Tool::Smooth | Tool::Flatten | Tool::Level => brush(self.radius, LIVE),
                 Tool::Features if ctrl => brush(self.radius, RED),
                 Tool::Features if alt => {
                     let cell = ((p.x / CELL_PX).max(0.0) as u32, (p.z / CELL_PX).max(0.0) as u32);
                     if let Some(((ox, oz), name)) = doc.feature_covering(data, cell.0, cell.1) {
                         let (fx, fz) = MapDoc::footprint(data, name);
-                        footprint(ox, oz, fx, fz, SKY);
+                        footprint(ox, oz, fx, fz, TAKEN);
                     }
                 }
                 Tool::Features if self.scatter => brush(self.radius, GREEN),
@@ -761,7 +770,7 @@ impl Editor {
                 Tool::Tiles if self.selecting.is_none() => {
                     let art = doc.art_tile_at(p.x, p.y, p.z);
                     let (bw, bh) = self.block.as_ref().map_or((1, 1), |b| (b.w, b.h));
-                    let color = if self.block.is_some() && !ctrl { AMBER } else { SKY };
+                    let color = if self.block.is_some() && !ctrl { LIVE } else { TAKEN };
                     let mut at = (art.0 - bw as i32 / 2, art.1 - bh as i32 / 2);
                     if let Some(o) = self.stroke.as_ref().and_then(|s| s.first_tile) {
                         let (w, h) = (bw.max(1) as i32, bh.max(1) as i32);
@@ -772,8 +781,8 @@ impl Editor {
                 Tool::Copy if self.selecting.is_none() => {
                     let art = doc.art_tile_at(p.x, p.y, p.z);
                     match (&self.clip, ctrl) {
-                        (Some(clip), false) => line(&art_rect(art.0 - clip.tiles.w as i32 / 2, art.1 - clip.tiles.h as i32 / 2, clip.tiles.w, clip.tiles.h), Stroke::new(2.0, AMBER)),
-                        _ => line(&art_rect(art.0, art.1, 1, 1), Stroke::new(2.0, SKY)),
+                        (Some(clip), false) => line(&art_rect(art.0 - clip.tiles.w as i32 / 2, art.1 - clip.tiles.h as i32 / 2, clip.tiles.w, clip.tiles.h), Stroke::new(2.0, LIVE)),
+                        _ => line(&art_rect(art.0, art.1, 1, 1), Stroke::new(2.0, TAKEN)),
                     }
                 }
                 _ => {}
@@ -781,7 +790,7 @@ impl Editor {
         }
         if let Some((from, to)) = self.selecting {
             let r = super::tools::tile_rect(from, to, doc.tiles_wide(), doc.tiles_high(), 64);
-            line(&art_rect(r.x0 as i32, r.z0 as i32, r.width(), r.height()), Stroke::new(2.0, SKY));
+            line(&art_rect(r.x0 as i32, r.z0 as i32, r.width(), r.height()), Stroke::new(2.0, TAKEN));
         }
         // Start positions: numbered badges on poles, moved apart where they would cover one
         // another (their poles still standing on their spots), the one held drawn last. (Hidden
@@ -815,8 +824,10 @@ impl Editor {
         for &i in &order {
             let Some(badge) = badges[i] else { continue };
             let color = team_color(i as u8);
-            painter.circle(badge + vec2(0.0, 1.5), r + 1.5, Color32::from_black_alpha(130), Stroke::NONE);
-            painter.circle(badge, r, color, Stroke::new(1.5, if self.dragging_start == Some(i) { AMBER_BRIGHT } else { Color32::from_black_alpha(220) }));
+            let plate = crate::map_preview::plate(&painter, badge, r - 1.0, color);
+            if self.dragging_start == Some(i) {
+                painter.rect_stroke(plate, 0.0, Stroke::new(1.5, CREAM_BRIGHT), StrokeKind::Outside);
+            }
             painter.text(badge, Align2::CENTER_CENTER, format!("{}", i + 1), strong(if active { 13.0 } else { 11.0 }), numeral_on(color));
         }
     }
@@ -834,9 +845,8 @@ impl Editor {
                     let color = if *error { RED } else { TEXT_BRIGHT };
                     egui::Frame::new()
                         .fill(Color32::from_black_alpha((180.0 * fade) as u8))
-                        .stroke(Stroke::new(1.0, (if *error { RED } else { AMBER_DIM }).gamma_multiply(0.6 * fade)))
+                        .stroke(Stroke::new(1.0, (if *error { RED } else { CREAM_DIM }).gamma_multiply(0.6 * fade)))
                         .inner_margin(egui::Margin::symmetric(14, 5))
-                        .corner_radius(2)
                         .show(ui, |ui| {
                             ui.add(egui::Label::new(RichText::new(text).font(strong(13.5)).color(color.gamma_multiply(fade))).wrap_mode(egui::TextWrapMode::Extend));
                         });
@@ -857,7 +867,7 @@ impl Editor {
             Dialog::SaveAs => self.save_as_dialog(ctx, assets, room),
             Dialog::Import => self.import_dialog(ctx, room),
             Dialog::Replace(stem) => {
-                let page = Panel::new("REPLACE YOUR MAP?").subtitle("ANOTHER MAP OF YOURS HAS THIS NAME").width(500.0).accent(AMBER).exit(Exit::Close);
+                let page = Panel::new("REPLACE YOUR MAP?").subtitle("ANOTHER MAP OF YOURS HAS THIS NAME").width(520.0).lamps(Lamp::Amber).exit(Exit::Close);
                 let response = panel::modal_within(ctx, "editor_replace", page, true, room, |ui| {
                     ui.add(egui::Label::new(RichText::new(tf("You already have a map called \"{name}\". Saving this one replaces it.", &[("name", &stem)])).color(TEXT)).wrap());
                     ui.add_space(14.0);
@@ -884,15 +894,15 @@ impl Editor {
                 }
             }
             Dialog::Discard(pending) => {
-                let page = Panel::new("UNSAVED CHANGES").subtitle("THE MAP HAS CHANGED SINCE IT WAS SAVED").width(460.0).accent(RED).exit(Exit::Close);
+                let page = Panel::new("UNSAVED CHANGES").subtitle("THE MAP HAS CHANGED SINCE IT WAS SAVED").width(460.0).lamps(Lamp::Amber).exit(Exit::Close);
                 let response = panel::modal_within(ctx, "editor_discard", page, true, room, |ui| {
                     ui.label(RichText::new(t("Leave it anyway? The changes will be lost.")).color(TEXT));
                     ui.add_space(14.0);
                     button_row(ui, 36.0, |ui| {
-                        if ui.add(ActionButton::danger("DISCARD CHANGES").size(180.0, 36.0)).clicked() {
+                        if ui.add(ActionButton::danger("DISCARD CHANGES").height(36.0).min_width(180.0).within(ui.available_width() * 0.55)).clicked() {
                             self.discard_for(pending.clone());
                         }
-                        if ui.add(ActionButton::secondary("KEEP EDITING").size(150.0, 36.0)).clicked() {
+                        if ui.add(ActionButton::primary("KEEP EDITING").height(36.0).min_width(150.0).within(ui.available_width())).clicked() {
                             self.dialog = Dialog::None;
                         }
                     });
@@ -911,8 +921,8 @@ impl Editor {
         let problem = super::save::name_problem(&assets.vfs, &self.save_as_name, &super::save::user_mods_dir());
         let response = panel::modal_within(ctx, "editor_save_as", page, true, room, |ui| {
             ui.label(w::caption("NAME"));
-            let field = ui.add(egui::TextEdit::singleline(&mut self.save_as_name).char_limit(64).desired_width(ui.available_width())
-                .margin(egui::Margin::symmetric(8, 5)));
+            let across = ui.available_width();
+            let field = w::field(ui, egui::TextEdit::singleline(&mut self.save_as_name).char_limit(64).desired_width(across).margin(egui::Margin::symmetric(10, 6)));
             if !field.has_focus() && ui.memory(|m| m.focused().is_none()) {
                 field.request_focus();
             }
@@ -947,7 +957,7 @@ impl Editor {
         let response = panel::modal_within(ctx, "editor_new", page, true, room, |ui| {
             let f = &mut self.new_form;
             panel::setting(ui, "NAME", None, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(ui.available_width()).margin(egui::Margin::symmetric(10, 6)).min_size(egui::vec2(0.0, w::CONTROL_HEIGHT)).vertical_align(egui::Align::Center));
+                line_field(ui, &mut f.name);
             });
             let size = |v: f64, _| format!("{} px", v as u32 * SIZE_STEP);
             // (One value box width for the form, its widest value's.)
@@ -980,7 +990,7 @@ impl Editor {
             );
             let title = assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(&f.palette_map)).map_or(f.palette_map.clone(), |m| format!("{} · {}", m.title, m.planet));
             panel::setting(ui, "TILES FROM", Some("The new map paints with this map's tiles and takes its planet"), |ui| {
-                egui::ComboBox::from_id_salt("editor_new_palette").selected_text(title).width(ui.available_width()).height(360.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("editor_new_palette").selected_text(title).width(ui.available_width()).height(360.0).show_list(ui, |ui| {
                     for m in &assets.maps {
                         ui.selectable_value(&mut f.palette_map, m.name.clone(), format!("{} · {}", m.title, m.planet));
                     }
@@ -988,10 +998,10 @@ impl Editor {
             });
             ui.add_space(6.0);
             button_row(ui, 36.0, |ui| {
-                if ui.add(ActionButton::primary("CREATE").size(140.0, 36.0)).clicked() {
+                if ui.add(ActionButton::primary("CREATE").min_width(140.0).height(36.0)).clicked() {
                     create = true;
                 }
-                if ui.add(ActionButton::secondary("CANCEL").size(110.0, 36.0)).clicked() {
+                if ui.add(ActionButton::secondary("CANCEL").min_width(110.0).height(36.0)).clicked() {
                     self.dialog = Dialog::None;
                 }
                 ui.label(RichText::new(format!("{} × {} px", self.new_form.width_steps * SIZE_STEP, self.new_form.height_steps * SIZE_STEP)).font(strong(13.0)).color(STEEL));
@@ -1015,9 +1025,9 @@ impl Editor {
         let mut open = None;
         let mut cancel = false;
         // (The dialog round the list, as laid out last frame: the list takes the rest of the
-        // room.)
+        // room, clear of its edges.)
         let chrome_id = egui::Id::new("editor_open_chrome");
-        let chrome = ctx.data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(230.0);
+        let chrome = ctx.data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(230.0) + 20.0;
         let mut list = ERect::NOTHING;
         let response = panel::modal_within(ctx, "editor_open", page, true, room, |ui| {
             ui.horizontal_top(|ui| {
@@ -1025,7 +1035,7 @@ impl Editor {
                 // The maps, by their names.
                 ui.vertical(|ui| {
                     ui.set_width(360.0);
-                    ui.add(egui::TextEdit::singleline(&mut self.open_filter).hint_text(t("Search maps and planets…")).desired_width(ui.available_width()).margin(egui::Margin::symmetric(8, 6)));
+                    w::search_field(ui, &mut self.open_filter, t("Search maps and planets…"), 360.0, None);
                     ui.add_space(4.0);
                     let filter = self.open_filter.to_ascii_lowercase();
                     let height = scroll::whole_rows((room.height() - chrome).clamp(240.0, 460.0), panel::LIST_ROW + 1.0, 1.0);
@@ -1055,7 +1065,7 @@ impl Editor {
                     ui.add_space(8.0);
                     w::fitted_title(ui, &m.title, 24.0, TEXT_BRIGHT);
                     let line = if m.players >= 2 { tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.players)]) } else { format!("{} · {}", m.planet.to_uppercase(), m.size) };
-                    ui.label(RichText::new(line).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+                    ui.label(RichText::new(line).font(strong(11.5)).color(CREAM));
                     if !m.description.is_empty() {
                         ui.add_space(4.0);
                         ui.add(egui::Label::new(RichText::new(&m.description).font(body(13.0)).color(TEXT)).wrap());
@@ -1065,10 +1075,10 @@ impl Editor {
             ui.add_space(8.0);
             panel::rule(ui);
             button_row(ui, 36.0, |ui| {
-                if ui.add_enabled(self.open_choice.is_some(), ActionButton::primary("OPEN").size(130.0, 36.0)).clicked() {
+                if ui.add_enabled(self.open_choice.is_some(), ActionButton::primary("OPEN").min_width(130.0).height(36.0)).clicked() {
                     open = self.open_choice.clone();
                 }
-                if ui.add(ActionButton::secondary("CANCEL").size(110.0, 36.0)).clicked() {
+                if ui.add(ActionButton::secondary("CANCEL").min_width(110.0).height(36.0)).clicked() {
                     cancel = true;
                 }
             });
@@ -1085,79 +1095,57 @@ impl Editor {
     }
 
     fn properties_dialog(&mut self, ctx: &egui::Context, assets: &Assets, room: ERect) {
-        let page = Panel::new("MAP PROPERTIES").subtitle("WHAT THE SKIRMISH PAGE SHOWS AND THE GAME PLAYS BY").width(620.0).exit(Exit::Close);
+        // (Three settings to a row, in a wider dialog, where the room is low: shown smaller to fit, its
+        // lettering would blur.)
+        let low = room.height() < 810.0;
+        let page = Panel::new("MAP PROPERTIES").subtitle("WHAT THE SKIRMISH PAGE SHOWS AND THE GAME PLAYS BY").width(if low { 940.0 } else { 620.0 }).exit(Exit::Close).low(low);
         // The changes are made as they are typed: it closes by its cross, Escape or a click
         // outside, as Options does (a DONE under it made it too tall for the room).
         let response = panel::modal_within(ctx, "editor_properties", page, true, room, |ui| {
             let p = &mut self.doc.props;
             // (One value box width for the form, its widest value's.)
             let value_box = w::value_box_width(ui, &["5000", "100.0", "255"]);
-            panel::setting(ui, "NAME", Some("Also the file name; saving replaces your own map of this name"), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(ui.available_width()).margin(egui::Margin::symmetric(10, 6)).min_size(egui::vec2(0.0, w::CONTROL_HEIGHT)).vertical_align(egui::Align::Center));
-            });
-            panel::setting(ui, "DESCRIPTION", None, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut p.description).desired_width(ui.available_width()).margin(egui::Margin::symmetric(10, 6)).min_size(egui::vec2(0.0, w::CONTROL_HEIGHT)).vertical_align(egui::Align::Center));
-            });
+            settings_in_rows(ui, if low { 2 } else { 1 }, [
+                Box::new(|ui| panel::setting(ui, "NAME", Some("Also the file name; saving replaces your own map of this name"), |ui| line_field(ui, &mut p.name))),
+                Box::new(|ui| panel::setting(ui, "DESCRIPTION", None, |ui| line_field(ui, &mut p.description))),
+            ]);
             let mut planets: Vec<String> = assets.maps.iter().map(|m| m.planet.trim().to_string()).filter(|p| !p.is_empty()).collect();
             planets.sort_by_key(|p| p.to_ascii_lowercase());
             planets.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
             let sea = &mut self.doc.tnt.sea_level;
-            pair(
-                ui,
-                |ui| {
+            let slider = |ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, step: f64| {
+                w::value_slider(ui, egui::Slider::new(value, range).step_by(step).clamping(egui::SliderClamping::Edits), value_box);
+            };
+            let metal = |ui: &mut egui::Ui, value: &mut f32| {
+                w::value_slider(ui, egui::Slider::new(value, 0.0..=255.0).logarithmic(true).smallest_positive(1.0).step_by(1.0).clamping(egui::SliderClamping::Edits), value_box);
+            };
+            let mut settings: [Setting<'_>; 8] = [
+                Box::new(|ui| {
                     panel::setting(ui, "PLANET", Some("Decides the features offered"), |ui| {
-                        egui::ComboBox::from_id_salt("editor_planet").selected_text(p.planet.clone()).width(ui.available_width()).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt("editor_planet").selected_text(p.planet.clone()).width(ui.available_width()).show_list(ui, |ui| {
                             for planet in &planets {
                                 ui.selectable_value(&mut p.planet, planet.clone(), planet);
                             }
                         });
                     })
-                },
-                |ui| {
+                }),
+                Box::new(|ui| {
                     panel::setting(ui, "SEA LEVEL", Some("Ground below it is under water"), |ui| {
                         w::value_slider(ui, egui::Slider::new(sea, 0..=255).clamping(egui::SliderClamping::Edits), value_box);
                     })
-                },
-            );
-            pair(
-                ui,
-                |ui| {
-                    panel::setting(ui, "MIN WIND", Some("Wind generators' least"), |ui| {
-                        w::value_slider(ui, egui::Slider::new(&mut p.min_wind, 0.0..=10000.0).step_by(50.0).clamping(egui::SliderClamping::Edits), value_box);
-                    })
-                },
-                |ui| {
-                    panel::setting(ui, "MAX WIND", Some("...and most"), |ui| {
-                        w::value_slider(ui, egui::Slider::new(&mut p.max_wind, 0.0..=10000.0).step_by(50.0).clamping(egui::SliderClamping::Edits), value_box);
-                    })
-                },
-            );
-            pair(
-                ui,
-                |ui| {
-                    panel::setting(ui, "TIDAL STRENGTH", Some("Tidal generators' output"), |ui| {
-                        w::value_slider(ui, egui::Slider::new(&mut p.tidal, 0.0..=100.0).step_by(1.0).clamping(egui::SliderClamping::Edits), value_box);
-                    })
-                },
-                |ui| {
-                    panel::setting(ui, "GRAVITY", Some("TA's usual is 112"), |ui| {
-                        w::value_slider(ui, egui::Slider::new(&mut p.gravity, 1.0..=400.0).step_by(1.0).clamping(egui::SliderClamping::Edits), value_box);
-                    })
-                },
-            );
-            pair(
-                ui,
-                |ui| {
-                    panel::setting(ui, "SURFACE METAL", Some("Metal in every cell of bare ground"), |ui| {
-                        w::value_slider(ui, egui::Slider::new(&mut p.surface_metal, 0.0..=255.0).logarithmic(true).smallest_positive(1.0).step_by(1.0).clamping(egui::SliderClamping::Edits), value_box);
-                    })
-                },
-                |ui| {
-                    panel::setting(ui, "MOHO METAL", Some("TA's MohoMetal setting"), |ui| {
-                        w::value_slider(ui, egui::Slider::new(&mut p.moho_metal, 0.0..=255.0).logarithmic(true).smallest_positive(1.0).step_by(1.0).clamping(egui::SliderClamping::Edits), value_box);
-                    })
-                },
-            );
+                }),
+                Box::new(|ui| panel::setting(ui, "MIN WIND", Some("Wind generators' least"), |ui| slider(ui, &mut p.min_wind, 0.0..=10000.0, 50.0))),
+                Box::new(|ui| panel::setting(ui, "MAX WIND", Some("...and most"), |ui| slider(ui, &mut p.max_wind, 0.0..=10000.0, 50.0))),
+                Box::new(|ui| panel::setting(ui, "TIDAL STRENGTH", Some("Tidal generators' output"), |ui| slider(ui, &mut p.tidal, 0.0..=100.0, 1.0))),
+                Box::new(|ui| panel::setting(ui, "GRAVITY", Some("TA's usual is 112"), |ui| slider(ui, &mut p.gravity, 1.0..=400.0, 1.0))),
+                Box::new(|ui| panel::setting(ui, "SURFACE METAL", Some("Metal in every cell of bare ground"), |ui| metal(ui, &mut p.surface_metal))),
+                Box::new(|ui| panel::setting(ui, "MOHO METAL", Some("TA's MohoMetal setting"), |ui| metal(ui, &mut p.moho_metal))),
+            ];
+            if low {
+                // (The gravity up beside the sea level, so the winds stay side by side.)
+                settings[2..6].rotate_right(1);
+            }
+            settings_in_rows(ui, if low { 3 } else { 2 }, settings);
             if p.max_wind < p.min_wind {
                 p.max_wind = p.min_wind;
             }
@@ -1182,10 +1170,10 @@ impl Editor {
     }
 
     fn picker_dialog(&mut self, ctx: &egui::Context, assets: &Assets, room: ERect) {
-        // (Its frame, header and the rows round the picture, as laid out last frame: the
-        // picture takes the rest of the room.)
+        // (Its frame, header and the rows round the picture, as laid out last frame: the picture takes
+        // the rest of the room, 10 clear of its edges, where a dialog is kept, or it is shown smaller.)
         let chrome_id = egui::Id::new("editor_picker_chrome");
-        let chrome = ctx.data(|d| d.get_temp::<egui::Vec2>(chrome_id)).unwrap_or(vec2(40.0, 240.0));
+        let chrome = ctx.data(|d| d.get_temp::<egui::Vec2>(chrome_id)).unwrap_or(vec2(40.0, 240.0)) + vec2(20.0, 20.0);
         let width = (room.width() - chrome.x).clamp(480.0, 1100.0);
         let page = Panel::new("CHOOSE TILES").subtitle("CLICK A TILE OR DRAG OVER A BLOCK OF THEM").width(width).exit(Exit::Close);
         let mut chosen = None;
@@ -1199,7 +1187,7 @@ impl Editor {
                     None => t("THIS MAP").to_string(),
                     Some(name) => assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(name)).map_or(name.clone(), |m| m.title.clone()),
                 };
-                egui::ComboBox::from_id_salt("editor_picker_source").selected_text(current).width(300.0).height(400.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("editor_picker_source").selected_text(current).width(300.0).height(400.0).show_list(ui, |ui| {
                     if ui.selectable_label(self.picker.source.is_none(), t("THIS MAP")).clicked() {
                         switch_to = Some(None);
                     }
@@ -1279,8 +1267,8 @@ impl Editor {
                 }
                 if let Some(r) = self.picker.selection.filter(|r| r.x1 <= tw && r.z1 <= th) {
                     let sel = ERect::from_min_max(rect.min + vec2(r.x0 as f32, r.z0 as f32) * tile, rect.min + vec2(r.x1 as f32, r.z1 as f32) * tile);
-                    painter.rect_filled(sel, 0.0, Color32::from_rgba_unmultiplied(242, 166, 58, 40));
-                    painter.rect_stroke(sel, 0.0, Stroke::new(2.0, AMBER), StrokeKind::Outside);
+                    painter.rect_filled(sel, 0.0, Color32::from_rgba_unmultiplied(75, 227, 79, 40));
+                    painter.rect_stroke(sel, 0.0, Stroke::new(2.0, LIVE), StrokeKind::Outside);
                 }
                 // A grid of tiles when zoomed in far enough to see them.
                 if tile >= 16.0 {
@@ -1304,14 +1292,17 @@ impl Editor {
             ui.horizontal(|ui| {
                 let sel = self.picker.selection;
                 let text = sel.map_or(tf("Nothing selected: click a tile or drag over a block (at most 64 × 64). {n} tiles in the set.", &[("n", &src_tiles)]), |r| tf("{width} × {height} tiles selected", &[("width", &r.width()), ("height", &r.height())]));
-                ui.label(RichText::new(text).font(strong(13.0)).color(STEEL));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(sel.is_some(), ActionButton::primary("USE THESE TILES").size(170.0, 36.0)).clicked() {
+                    if ui.add_enabled(sel.is_some(), ActionButton::primary("USE THESE TILES").min_width(170.0).height(36.0)).clicked() {
                         chosen = sel;
                     }
-                    if ui.add(ActionButton::secondary("CANCEL").size(110.0, 36.0)).clicked() {
+                    if ui.add(ActionButton::secondary("CANCEL").min_width(110.0).height(36.0)).clicked() {
                         self.dialog = Dialog::None;
                     }
+                    // (The line has what the buttons leave of the row: Spanish's ran on under CANCEL.)
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(w::fitted_galley(ui, |size| RichText::new(&text).font(strong(size)).color(STEEL), 13.0, ui.available_width(), 0.75));
+                    });
                 });
             });
         });
@@ -1379,28 +1370,28 @@ pub(super) fn atmosphere(ui: &mut egui::Ui, p: &mut super::doc::MapProps) {
         for col in cols.iter_mut() {
             col.spacing_mut().item_spacing.x = 8.0;
         }
-        panel::setting(&mut cols[0], "DRAWN AS", Some("In place of its planet's"), |ui| {
+        left_in(&mut cols[0], |ui| panel::setting(ui, "DRAWN AS", Some("In place of its planet's"), |ui| {
             let shown = p.world.map_or_else(|| t("Its planet's").to_string(), str::to_string);
-            egui::ComboBox::from_id_salt("editor_world").selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("editor_world").selected_text(shown).width(ui.available_width()).show_list(ui, |ui| {
                 ui.selectable_value(&mut p.world, None, t("Its planet's"));
                 for world in WORLDS {
                     ui.selectable_value(&mut p.world, Some(world), world);
                 }
             });
-        });
-        panel::setting(&mut cols[1], "WEATHER", Some("In place of its world's"), |ui| {
+        }));
+        left_in(&mut cols[1], |ui| panel::setting(ui, "WEATHER", Some("In place of its world's"), |ui| {
             let options = [(None, n("Its world's")), (Some(MapWeather::Clear), n("Clear")), (Some(MapWeather::Showers), n("Showers")), (Some(MapWeather::Rain), n("Rain all the time"))];
             let current = options.iter().find(|(v, _)| *v == p.weather).map_or("", |(_, label)| label);
-            egui::ComboBox::from_id_salt("editor_weather").selected_text(t(current)).width(ui.available_width()).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("editor_weather").selected_text(t(current)).width(ui.available_width()).show_list(ui, |ui| {
                 for (value, label) in options {
                     ui.selectable_value(&mut p.weather, value, t(label));
                 }
             });
-        });
-        panel::setting(&mut cols[2], "TIME OF DAY", Some("Where a player's is TA's day"), |ui| {
+        }));
+        left_in(&mut cols[2], |ui| panel::setting(ui, "TIME OF DAY", Some("Where a player's is TA's day"), |ui| {
             let options = [(None, n("TA's day")), (Some(MapTime::Dawn), n("Dawn")), (Some(MapTime::Dusk), n("Dusk")), (Some(MapTime::Night), n("Night")), (Some(MapTime::Cycle), n("Day and night"))];
             let current = options.iter().find(|(v, _)| *v == p.time).map_or(n("An hour of its own"), |(_, label)| label);
-            egui::ComboBox::from_id_salt("editor_time").selected_text(t(current)).width(ui.available_width()).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("editor_time").selected_text(t(current)).width(ui.available_width()).show_list(ui, |ui| {
                 for (value, label) in options {
                     ui.selectable_value(&mut p.time, value, t(label));
                 }
@@ -1408,7 +1399,7 @@ pub(super) fn atmosphere(ui: &mut egui::Ui, p: &mut super::doc::MapProps) {
                     p.time = Some(MapTime::Hours(21.0));
                 }
             });
-        });
+        }));
     });
     if let Some(mut h) = hours {
         panel::setting(ui, "ITS HOUR", None, |ui| {
@@ -1435,6 +1426,23 @@ pub(super) fn hours_typed(text: &str) -> Option<f64> {
     }
 }
 
+/// A setting of a form, laid out when its place comes.
+type Setting<'a> = Box<dyn FnOnce(&mut egui::Ui) + 'a>;
+
+/// `settings` in rows of `across`, each in a column of its own, a gutter between them.
+fn settings_in_rows<const N: usize>(ui: &mut egui::Ui, across: usize, settings: [Setting<'_>; N]) {
+    ui.spacing_mut().item_spacing.x = space::XL;
+    let mut settings = settings.into_iter().peekable();
+    while settings.peek().is_some() {
+        ui.columns(across, |cols| {
+            for (col, setting) in cols.iter_mut().zip(settings.by_ref()) {
+                col.spacing_mut().item_spacing.x = 8.0;
+                left_in(col, setting);
+            }
+        });
+    }
+}
+
 /// Two settings side by side, row by row, a gutter between them.
 pub(super) fn pair(ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui), right: impl FnOnce(&mut egui::Ui)) {
     ui.spacing_mut().item_spacing.x = space::XL;
@@ -1443,9 +1451,15 @@ pub(super) fn pair(ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui), right: i
             col.spacing_mut().item_spacing.x = 8.0;
         }
         let (a, b) = cols.split_at_mut(1);
-        left(&mut a[0]);
-        right(&mut b[0]);
+        left_in(&mut a[0], left);
+        left_in(&mut b[0], right);
     });
+}
+
+/// A line to write in, as wide as the form and as tall as its other controls.
+fn line_field(ui: &mut egui::Ui, text: &mut String) {
+    let across = ui.available_width();
+    w::field(ui, egui::TextEdit::singleline(text).desired_width(across).margin(egui::Margin::symmetric(10, 6)).min_size(vec2(0.0, w::CONTROL_HEIGHT)).vertical_align(egui::Align::Center));
 }
 
 /// Hints for the tool palette.
@@ -1463,34 +1477,33 @@ fn tool_hint(tool: Tool) -> &'static str {
     }
 }
 
-/// A gunmetal tool tile `width` wide (brass when it is the tool in hand): its painted glyph,
-/// its name under it and its key in the corner.
-fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, key: usize, width: f32) -> egui::Response {
+/// What a tool's tile keeps clear at the sides of its name, for its frame.
+const TOOL_EDGES: f32 = 12.0;
+
+/// A tool's tile `width` wide, dark glass in a steel frame (green light behind it when it is the
+/// tool in hand): its painted glyph, its name under it in letters `letters` points high and its key in the
+/// corner.
+fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, key: usize, width: f32, letters: f32) -> egui::Response {
     use ta_ui::metal::{self, Slab};
     let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, t(tool.label())));
     if ui.is_rect_visible(rect) {
         let hot = if response.hovered() { 1.0 } else { 0.0 };
         let down = response.is_pointer_button_down_on();
-        let kind = if active { Slab::Brass } else { Slab::Steel };
+        let kind = if active { Slab::Main } else { Slab::Plain };
+        // (Its glass alight under the button, what is on it dark.)
+        let ink = if down { ON_LIVE } else { kind.text(hot) };
         let painter = ui.painter();
-        painter.add(metal::slab(ui.ctx(), rect, kind, hot, down));
-        let drop = if down { 1.0 } else { 0.0 };
-        let c = pos2(rect.center().x, rect.min.y + 19.0 + drop);
-        let edge = if active { Color32::from_white_alpha(80) } else { Color32::from_black_alpha(190) };
-        paint_glyph(painter, ERect::from_center_size(c + vec2(if active { 0.0 } else { 1.0 }, 1.0), vec2(20.0, 20.0)), tool, edge);
-        paint_glyph(painter, ERect::from_center_size(c, vec2(20.0, 20.0)), tool, kind.text(hot));
-        // Its name, as large as fits the tile.
-        let name = t(tool.short());
-        let fit = |size: f32| w::galley(ui, RichText::new(name).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.4)));
-        let mut text = fit(10.5);
-        for size in [9.5, 8.5] {
-            if text.size().x <= width - 6.0 { break; }
-            text = fit(size);
+        painter.add(metal::slab_slim(ui.ctx(), rect, kind, hot, down));
+        let c = pos2(rect.center().x, rect.min.y + 19.0);
+        if !down {
+            paint_glyph(painter, ERect::from_center_size(c + vec2(1.0, 1.0), vec2(20.0, 20.0)), tool, Color32::from_black_alpha(190));
         }
-        let at = pos2(rect.center().x - text.size().x.min(width - 6.0) / 2.0, rect.max.y - 7.0 - text.size().y + drop);
-        painter.with_clip_rect(rect.shrink(3.0)).galley(at, text, kind.text(hot));
-        painter.text(rect.min + vec2(5.0, 3.0), Align2::LEFT_TOP, key.to_string(), strong(9.0), kind.text(hot).gamma_multiply(0.6));
+        paint_glyph(painter, ERect::from_center_size(c, vec2(20.0, 20.0)), tool, ink);
+        let text = w::galley(ui, RichText::new(t(tool.short())).font(strong(letters)));
+        let at = pos2(rect.center().x - text.size().x / 2.0, rect.max.y - 7.0 - text.size().y);
+        painter.with_clip_rect(rect.shrink(5.0)).galley(at, text, ink);
+        painter.text(rect.min + vec2(8.0, 6.0), Align2::LEFT_TOP, key.to_string(), strong(9.0), ink.gamma_multiply(0.6));
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1545,15 +1558,15 @@ fn paint_glyph(p: &egui::Painter, r: ERect, tool: Tool, color: Color32) {
             for (x, y) in [(0.0, 0.0), (0.52, 0.0), (0.0, 0.52), (0.52, 0.52)] {
                 let q = ERect::from_min_size(at(x, y), vec2(r.width() * 0.46, r.height() * 0.46));
                 if (x, y) == (0.52, 0.52) {
-                    p.rect_filled(q, 1.0, color);
+                    p.rect_filled(q, 0.0, color);
                 } else {
-                    p.rect_stroke(q, 1.0, Stroke::new(1.4, color), StrokeKind::Inside);
+                    p.rect_stroke(q, 0.0, Stroke::new(1.4, color), StrokeKind::Inside);
                 }
             }
         }
         Tool::Copy => {
-            p.rect_stroke(ERect::from_min_max(at(0.0, 0.0), at(0.62, 0.62)), 1.0, Stroke::new(1.4, color.gamma_multiply(0.7)), StrokeKind::Inside);
-            p.rect_stroke(ERect::from_min_max(at(0.38, 0.38), at(1.0, 1.0)), 1.0, s, StrokeKind::Inside);
+            p.rect_stroke(ERect::from_min_max(at(0.0, 0.0), at(0.62, 0.62)), 0.0, Stroke::new(1.4, color.gamma_multiply(0.7)), StrokeKind::Inside);
+            p.rect_stroke(ERect::from_min_max(at(0.38, 0.38), at(1.0, 1.0)), 0.0, s, StrokeKind::Inside);
         }
         Tool::Features => {
             p.add(Shape::convex_polygon(vec![at(0.5, 0.0), at(0.9, 0.62), at(0.1, 0.62)], color, Stroke::NONE));
@@ -1566,32 +1579,47 @@ fn paint_glyph(p: &egui::Painter, r: ERect, tool: Tool, color: Color32) {
     }
 }
 
-/// A small toggle chip (feature groups), `width` wide (wider if its label needs it).
+/// What a [`chip`] keeps for its edges and its lamp.
+const CHIP_EDGES: f32 = 28.0;
+
+/// How wide a [`chip`] is that is as wide as its label needs.
+fn chip_room(ui: &egui::Ui, label: &str) -> f32 {
+    w::galley(ui, RichText::new(t(label)).font(strong(11.5))).size().x + CHIP_EDGES
+}
+
+/// A small switch (a group of features, what comes with a paste): a worn plate with a lamp, as
+/// [`w::chip`], `width` wide, a long label set smaller for it (0: as wide as its label needs).
 fn chip(ui: &mut egui::Ui, label: &str, width: f32, on: bool) -> egui::Response {
-    let text = w::galley(ui, RichText::new(t(label)).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
-    let (rect, response) = ui.allocate_exact_size(vec2(width.max(text.size().x + 16.0), 24.0), Sense::click());
-    let (fill, border, color) = if on {
-        (AMBER_DEEP, AMBER, AMBER_BRIGHT)
-    } else if response.hovered() {
-        (PANEL_HI, AMBER_DIM, TEXT_BRIGHT)
-    } else {
-        (INSET, LINE_HI, STEEL)
-    };
-    ui.painter().rect(rect, CornerRadius::same(2), fill, Stroke::new(1.0, border), StrokeKind::Inside);
-    ui.painter().galley(rect.center() - text.size() / 2.0, text, color);
+    use ta_ui::metal::{self, Slab};
+    let width = if width > 0.0 { width } else { chip_room(ui, label) };
+    let text = w::fitted_galley(ui, |size| RichText::new(t(label)).font(strong(size)), 11.5, width - CHIP_EDGES, 0.7);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, t(label)));
+    w::reveal_focus(ui, &response);
+    let hot = if response.hovered() { 1.0 } else { 0.0 };
+    let painter = ui.painter();
+    painter.add(metal::slab(ui.ctx(), rect, Slab::Plate, hot, response.is_pointer_button_down_on()));
+    let lamp = ERect::from_center_size(pos2(rect.max.x - 11.0, rect.center().y), vec2(5.0, 12.0));
+    let mut works = ta_ui::steel::Works::new(ui.ctx(), 1.0);
+    works.fill(lamp.expand(1.5), Color32::from_black_alpha(150));
+    works.one_lamp(lamp, if on { 1.0 } else { 0.0 }, Lamp::Green);
+    painter.add(works.done());
+    let color = if on { Slab::Plate.text(hot) } else { Color32::from_rgb(168, 171, 143).lerp_to_gamma(Slab::Plate.text(0.0), hot) };
+    metal::slab_text(painter, pos2((rect.min.x + 6.0 + lamp.min.x - 3.0) / 2.0, rect.center().y), text, color, false);
+    w::focus_ring(ui, &response, rect.shrink(2.0));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A feature in the grid, in the cell `response` was made for: its picture (a glyph where it has
-/// none) and its footprint in the corner (its name for screen readers and in its tooltip);
-/// brass when it is the one chosen.
+/// none) and its footprint in the corner (its name for screen readers and in its tooltip); on
+/// green glass when it is the one chosen.
 fn feature_tile(ui: &egui::Ui, response: egui::Response, picture: Option<&egui::TextureHandle>, name: &str, footprint: &str, selected: bool) -> egui::Response {
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name));
     let rect = response.rect;
     let hot = response.hovered();
     let painter = ui.painter();
-    let (fill, border) = if selected { (AMBER_DEEP, AMBER) } else if hot { (PANEL_HI, AMBER_DIM) } else { (PANEL, LINE) };
-    painter.rect(rect, CornerRadius::same(3), fill, Stroke::new(if selected { 1.5 } else { 1.0 }, border), StrokeKind::Inside);
+    let (fill, border) = if selected { (LIVE_DEEP, LIVE) } else if hot { (PANEL_HI, LIVE_DIM) } else { (PANEL, LINE) };
+    painter.rect(rect, CornerRadius::ZERO, fill, Stroke::new(if selected { 1.5 } else { 1.0 }, border), StrokeKind::Inside);
     // The picture fitted in (small ones at most two and a half times their size).
     let slot = rect.shrink(4.0);
     match picture {
@@ -1604,7 +1632,7 @@ fn feature_tile(ui: &egui::Ui, response: egui::Response, picture: Option<&egui::
     }
     let detail = w::galley(ui, RichText::new(footprint).font(strong(9.0)));
     let at = pos2(rect.max.x - 4.0 - detail.size().x, rect.max.y - 3.0 - detail.size().y);
-    painter.rect_filled(ERect::from_min_size(at - vec2(3.0, 1.0), detail.size() + vec2(6.0, 2.0)), 2.0, Color32::from_black_alpha(150));
+    painter.rect_filled(ERect::from_min_size(at - vec2(3.0, 1.0), detail.size() + vec2(6.0, 2.0)), 0.0, Color32::from_black_alpha(150));
     painter.galley(at, detail, STEEL);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1699,11 +1727,11 @@ fn empty_frame(ui: &mut egui::Ui, text: &str) {
         y += cell;
     }
     // (Centred line by line.)
-    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat { font_id: body(12.5), color: AMBER, ..Default::default() });
+    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat { font_id: body(12.5), color: STEEL, ..Default::default() });
     job.wrap.max_width = rect.width() - 32.0;
     job.halign = egui::Align::Center;
     let galley = ui.fonts_mut(|f| f.layout_job(job));
-    painter.galley(pos2(rect.center().x, rect.center().y - galley.size().y / 2.0), galley, AMBER);
+    painter.galley(pos2(rect.center().x, rect.center().y - galley.size().y / 2.0), galley, STEEL);
 }
 
 /// A tile block's picture, as big as the panel allows, framed.
@@ -1760,15 +1788,15 @@ fn brush_profile(ui: &mut egui::Ui, tool: Tool, radius: f32, strength: f32, leve
     let shaped: Vec<Pos2> = (0..=n).map(|i| -1.0 + 2.0 * i as f32 / n as f32).map(|x| at(x, after(x))).collect();
     // The ground as the tool leaves it, filled down to the well's floor.
     let floor = rect.max.y - 2.0;
-    let fill = Color32::from_rgba_unmultiplied(216, 180, 86, 34);
+    let fill = Color32::from_rgba_unmultiplied(75, 227, 79, 34);
     for pair in shaped.windows(2) {
         painter.add(Shape::convex_polygon(vec![pair[0], pair[1], pos2(pair[1].x, floor), pos2(pair[0].x, floor)], fill, Stroke::NONE));
     }
     painter.add(Shape::line(before, Stroke::new(1.0, STEEL_DIM.gamma_multiply(0.7))));
-    painter.add(Shape::line(shaped, Stroke::new(1.8, AMBER)));
+    painter.add(Shape::line(shaped, Stroke::new(1.8, LIVE)));
     // The brush's edges.
     for x in [cx - half, cx + half] {
-        painter.vline(x, inner.y_range(), Stroke::new(1.0, AMBER_DIM.gamma_multiply(0.5)));
+        painter.vline(x, inner.y_range(), Stroke::new(1.0, LIVE_DIM.gamma_multiply(0.5)));
     }
 }
 
@@ -1864,3 +1892,16 @@ fn feature_picture(vfs: &ta_vfs::Vfs, def: &ta_data::FeatureDef, palette: &Palet
 fn brush_value_box(ui: &egui::Ui) -> f32 {
     w::value_box_width(ui, &["1024 px", "100%", "255"])
 }
+
+/// The caption that stands before a slider on its line, set smaller where the panel has no room for it
+/// beside the slider's shortest rail and its value: French's and Spanish's ERASER RADIUS widened the panel
+/// past its own edge, UNDO's and REDO's row with it.
+fn caption_beside(ui: &mut egui::Ui, label: &str, value_box: f32) {
+    let slider = SHORT_RAIL + space::M + value_box;
+    let room = ui.available_width() - ui.spacing().item_spacing.x - slider;
+    let words = w::fitted_galley(ui, |size| w::caption(label).font(strong(size)), 11.5, room, 0.7);
+    ui.label(words);
+}
+
+/// The shortest rail a slider is set on beside its caption (`widgets::value_slider` takes no less).
+const SHORT_RAIL: f32 = 60.0;

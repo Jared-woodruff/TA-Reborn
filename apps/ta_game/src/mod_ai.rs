@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use ta_ai_host::{AiFiles, Computer, Failure};
 use ta_ui::i18n::{t, td, tf, upper};
-use ta_ui::widgets as w;
+use ta_ui::widgets::{self as w, ListLook};
 use ta_vfs::mods::{ComputerPlayer, ModInfo};
 
 use crate::setup::{Assets, ModComputer};
@@ -132,12 +132,12 @@ pub fn options_row(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug
         let names: Vec<String> = option.choices.iter().map(|c| td(&c.name).to_string()).collect();
         let width = w::combo_width(ui, names.iter().cloned(), 72.0);
         let gap = ui.spacing().item_spacing.x;
-        let label = RichText::new(upper(td(&option.name))).font(strong(11.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2));
+        let label = RichText::new(upper(td(&option.name))).font(strong(11.5)).color(STEEL);
         let label = egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), (ui.max_rect().width() - gap - width).max(48.0), egui::TextStyle::Body);
         room_for(ui, label.size().x + gap + width);
         let cut = label.elided;
         let caption = ui.add(egui::Label::new(label));
-        let combo = egui::ComboBox::from_id_salt((id, "mod_option", at)).selected_text(shown).width(width).show_ui(ui, |ui| {
+        let combo = egui::ComboBox::from_id_salt((id, "mod_option", at)).selected_text(shown).width(width).show_list(ui, |ui| {
             for (choice, name) in option.choices.iter().zip(&names) {
                 if ui.selectable_label(choice.id == chosen, name).clicked() && choice.id != chosen {
                     options[at].1 = choice.id.clone();

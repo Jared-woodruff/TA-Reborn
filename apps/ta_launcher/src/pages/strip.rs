@@ -1,21 +1,24 @@
-//! The strip that hangs from the Play page's banner, one more bay of its frame: one thing at a time, what
-//! matters most first. After a game that went wrong, what else there is to try, and what goes with a report
-//! (the banner says what happened, and has the battle it was fighting); on the first start, how the game was
-//! set up for this computer; after an update, what is new. Put away, it draws up behind the banner's pipe,
-//! and what waits comes down in its place.
+//! What hangs under the Play page's great screen, by two short conduits: one thing at a time, what matters most
+//! first. After a game that went wrong, what else there is to try, and what goes with a report (the great screen
+//! says what happened, and beside it is the battle it was fighting); on the first start, how the game was set up for
+//! this computer; after an update, what is new. Put away, it draws up out of the way, and what waits comes down in
+//! its place.
 
-use egui::{Align, Color32, Context, Galley, Id, Layout, Rect, Response, RichText, Shape, Ui, UiBuilder, pos2, vec2};
-use ta_ui::i18n::{n, t, tf, tracking};
+use egui::emath::GuiRounding as _;
+use egui::{Align, Context, Galley, Id, Layout, Pos2, Rect, Response, RichText, Ui, UiBuilder, pos2, vec2};
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
-use ta_ui::{metal, motion};
+use ta_ui::motion;
+use ta_ui::steel::{Lamp, Piece, Works};
 
-use super::play::{HERO_PIPE, MEASURE, WayBack};
+use super::play::{MEASURE, WayBack};
+use super::ready_plan::Plan;
 use crate::app::{Action, LauncherApp};
 use crate::launch::GameState;
 use crate::theme::*;
-use crate::widgets::{self, ActionButton, Glyph, Mark};
+use crate::widgets::{self, ActionButton, Glyph};
 
-/// What hangs from the banner.
+/// What hangs there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Hangs {
     WentWrong,
@@ -26,13 +29,16 @@ pub(super) enum Hangs {
 /// A page lower than this has its strip on one line, and stands closer.
 pub(super) const LOW: f32 = 470.0;
 
-/// The buttons' height, and the room the tick at the strip's head and the cross at its end take.
+/// The buttons' height, and the room the lamps at the strip's head and the cross at its end take.
 const TALL: f32 = 28.0;
-const TICK: f32 = 18.0 + 10.0;
+const LAMPS: f32 = 19.0 + 11.0;
 const CROSS: f32 = 26.0;
 
+/// How far from either end of what it hangs from the conduits are that hold it, at the steel's weight 1.
+pub(super) const HANGER: f32 = 36.0;
+
 impl LauncherApp {
-    /// What there is to hang there, what matters most first; nothing while the banner is coming down from
+    /// What there is to hang there, what matters most first; nothing while the great screen is coming down from
     /// the page that found the game.
     pub(super) fn to_hang(&self) -> Option<Hangs> {
         if self.start.landed().is_some() {
@@ -61,61 +67,73 @@ impl LauncherApp {
     }
 
     /// How far the strip is down (0 to 1).
-    pub(super) fn strip_open(&self, ctx: &Context) -> f32 {
+    #[cfg(test)]
+    fn strip_open(&self, ctx: &Context) -> f32 {
         self.hanging(ctx).1
     }
 
-    /// The strip, hanging from the `banner`'s frame.
-    pub(super) fn banner_strip(&mut self, ui: &mut Ui, banner: Rect) {
+    /// How tall what hangs there is, as it was last set, and how far it is down (0 to 1): the great screen makes room
+    /// for it.
+    pub(super) fn strip_room(&self, ctx: &Context) -> (f32, f32) {
+        let (hangs, open) = self.hanging(ctx);
+        if hangs.is_none() || open <= 0.0 { return (0.0, 0.0); }
+        (ctx.data(|d| d.get_temp(Id::new("launcher_strip_height"))).unwrap_or(TALL + 16.0), open)
+    }
+
+    /// What hangs there, where the first screen (its upper left at `at`) has the room for it.
+    pub(super) fn hung_strip(&mut self, ui: &mut Ui, at: Pos2, plan: &Plan) {
         let (hangs, open) = self.hanging(ui.ctx());
         let Some(hangs) = hangs.filter(|_| open > 0.0) else { return };
-        let page = ui.clip_rect().height();
-        let low = page < LOW;
-        // (The banner's lower pipe is the strip's upper one: the strip starts as far over it as
-        // the frame's pipes stand in from its edge.)
-        let edge = banner.bottom() - metal::pipe_frame_path(banner, HERO_PIPE).bottom();
-        let top = pos2(banner.left(), banner.bottom() - 2.0 * edge);
-        let pad = vec2(super::play::banner_inset(page), metal::pipe_inset(HERO_PIPE) + if low { 5.0 } else { 9.0 });
-        let under = ui.painter().add(Shape::Noop);
+        let low = ui.clip_rect().height() < LOW;
         let kept = Id::new("launcher_strip_height");
-        let whole = if self.to_hang() == Some(hangs) {
-            let room = Rect::from_min_size(top + pad, vec2(banner.width() - 2.0 * pad.x, 1.0));
-            // (By a name of its own: the banner over it shows more battles or fewer as it comes down.)
+        let (whole, _) = self.strip_room(ui.ctx());
+        let top = at + vec2(0.0, plan.hangs);
+        let frame = Rect::from_min_size(top, vec2(plan.size().x, whole * open)).round_ui();
+        let pad = if low { vec2(12.0, 6.0) } else { vec2(16.0, 9.0) };
+        let light = if hangs == Hangs::WentWrong { Lamp::Red } else { Lamp::Green };
+
+        // Its frame, and what it hangs by.
+        let mut works = Works::new(ui.ctx(), plan.weight);
+        let from = plan.hung_from();
+        for x in [from.min + HANGER * plan.weight, from.max - HANGER * plan.weight] {
+            let x = (at.x + x).round_ui();
+            works.conduit(pos2(x, at.y + plan.foot_line()), pos2(x, frame.min.y + 5.0));
+            works.put(Piece::SleeveV, pos2(x, frame.min.y - 2.0));
+        }
+        works.of(frame).glass(frame.shrink(3.0), INSET);
+        works.slim(frame);
+        ui.painter().add(works.done());
+
+        if self.to_hang() == Some(hangs) {
+            let room = Rect::from_min_size(top + pad, vec2(frame.width() - 2.0 * pad.x, 1.0));
+            // (By a name of its own: what is over it shows more or less as it comes down.)
             let mut ui = ui.new_child(UiBuilder::new().id(Id::new(("launcher_strip_part", hangs as u8))).max_rect(room).layout(Layout::top_down(Align::Min)));
             // (Coming down, what it says comes up in it.)
             if open < 1.0 {
-                let before = ui.ctx().data(|d| d.get_temp(kept)).unwrap_or(0.0);
-                ui.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_size(top, vec2(banner.width(), egui::lerp(2.0 * edge..=before, open)))));
+                ui.set_clip_rect(ui.clip_rect().intersect(frame.shrink(4.0)));
                 ui.multiply_opacity(motion::smooth((open - 0.35) / 0.65));
             }
             match hangs {
-                Hangs::WentWrong => self.went_wrong_bay(&mut ui),
-                Hangs::SetUp => self.set_up_bay(&mut ui, low),
-                Hangs::News => self.news_bay(&mut ui, low),
+                Hangs::WentWrong => self.went_wrong_bay(&mut ui, light),
+                Hangs::SetUp => self.set_up_bay(&mut ui, low, light),
+                Hangs::News => self.news_bay(&mut ui, low, light),
             }
             let height = (ui.min_rect().height() + 2.0 * pad.y).round();
-            ui.ctx().data_mut(|d| d.insert_temp(kept, height));
-            height
-        } else {
-            // (Put away: the empty bay, on its way up behind the banner's pipe.)
-            ui.ctx().data(|d| d.get_temp(kept)).unwrap_or(2.0 * edge)
-        };
-        let frame = Rect::from_min_size(top, vec2(banner.width(), egui::lerp(2.0 * edge..=whole, open)));
-        let path = metal::pipe_frame_path(frame, HERO_PIPE);
-        let accent = match hangs { Hangs::WentWrong => RED, Hangs::SetUp => GREEN, Hangs::News => SKY };
-        let mut bay = vec![metal::plate(ui.ctx(), Rect::from_min_max(pos2(frame.left(), path.top()), frame.max), PANEL), metal::pipe_frame(frame, HERO_PIPE)];
-        bay.extend([path.left_top(), path.right_top()].map(|corner| metal::accent_joint(corner, metal::pipe_frame_joint(HERO_PIPE), accent)));
-        ui.painter().set(under, Shape::Vec(bay));
-        ui.advance_cursor_after_rect(frame);
+            if (height - whole).abs() > 0.5 {
+                // (What is under it goes by how tall it is: laid out again at once.)
+                ui.ctx().data_mut(|d| d.insert_temp(kept, height));
+                ui.ctx().request_discard("what hangs under the great screen is as tall as what it says");
+            }
+        }
     }
 
     /// After an update: what is new, with WHAT'S NEW beside it.
-    fn news_bay(&mut self, ui: &mut Ui, low: bool) {
+    fn news_bay(&mut self, ui: &mut Ui, low: bool, light: Lamp) {
         let Some(release) = self.news.clone() else { return };
         let summary = if ta_ui::i18n::language().is_empty() && !release.summary.is_empty() { release.summary.as_str() } else { t("TA Reborn has been updated. The changelog tells what is new in this version.") };
-        let heading = (tf("UPDATED TO v{version}", &[("version", &release.version)]), SKY);
+        let heading = tf("UPDATED TO v{version}", &[("version", &release.version)]);
         let more = [(n("WHAT'S NEW"), n("Everything this version brings"))];
-        let (pressed, away) = row(ui, heading, summary, None, &more, low);
+        let (pressed, away) = row(ui, light, heading, summary, None, &more, low);
         if pressed == Some(0) {
             self.open_whats_new();
         }
@@ -126,7 +144,7 @@ impl LauncherApp {
     }
 
     /// The first start: how it set the game up, and what for.
-    fn set_up_bay(&mut self, ui: &mut Ui, low: bool) {
+    fn set_up_bay(&mut self, ui: &mut Ui, low: bool, light: Lamp) {
         let Some(first) = &self.first_run else { return };
         let (w, h) = first.size;
         // ("HIGH" in a sentence: "High".)
@@ -140,7 +158,7 @@ impl LauncherApp {
         let computer = first.computer.summary_in(|threads| tf("{n} threads", &[("n", &threads)]), |gb| tf("{gb} GB", &[("gb", &gb)]));
         let tip = if computer.is_empty() { words.clone() } else { format!("{computer}\n{words}") };
         // (OPTIMISE FOR THIS PC, which is with the graphics as well, where it leaves the words room.)
-        let (pressed, away) = row(ui, (t("SET UP FOR THIS COMPUTER").to_string(), GREEN), &words, Some(tip), &super::benchmark::FIRST_RUN, low);
+        let (pressed, away) = row(ui, light, t("SET UP FOR THIS COMPUTER").to_string(), &words, Some(tip), &super::benchmark::FIRST_RUN, low);
         match pressed {
             Some(0) => {
                 // (The graphics it set, which the strip is about.)
@@ -155,9 +173,9 @@ impl LauncherApp {
         }
     }
 
-    /// After a game that went wrong: what else there is to try than the battles under Play, and at its end
-    /// what goes with a report.
-    fn went_wrong_bay(&mut self, ui: &mut Ui) {
+    /// After a game that went wrong: what else there is to try than the battles beside the great screen, and at its
+    /// end what goes with a report.
+    fn went_wrong_bay(&mut self, ui: &mut Ui, light: Lamp) {
         let Some(wrong) = self.wrong() else { return };
         let ways: Vec<WayBack> = self.ways_back_in().into_iter().filter(|way| !self.under_play(way)).collect();
         // (Mods that cannot be loaded together: where to put them right.)
@@ -169,7 +187,7 @@ impl LauncherApp {
         const OTHERS: &str = n("MORE…");
         // (The report is at the end of the row; the ways beside it, as many as there is the room for. The
         // rest are in a menu, so that it stays one row; in a narrow window, one under another.)
-        let room = ui.available_width() - CROSS - space::L - if narrow || first { 0.0 } else { wide(ui, wrong.report()) };
+        let room = ui.available_width() - LAMPS - CROSS - space::L - if narrow || first { 0.0 } else { wide(ui, wrong.report()) };
         let took: f32 = ways.iter().map(|way| wide(ui, way.button().0)).sum::<f32>() + if mods { wide(ui, ORDER) } else { 0.0 };
         let mut shown = ways.len();
         if !narrow && took - space::S > room {
@@ -179,6 +197,7 @@ impl LauncherApp {
         let (mut chosen, mut away, mut order) = (None, false, false);
         ui.spacing_mut().item_spacing = vec2(space::S, space::S);
         ui.horizontal_top(|ui| {
+            lamps(ui, light);
             ui.allocate_ui_with_layout(vec2(room, TALL), Layout::left_to_right(Align::Min).with_main_wrap(narrow), |ui| {
                 ui.set_max_width(room);
                 if first {
@@ -265,7 +284,7 @@ impl LauncherApp {
     }
 }
 
-/// How the last game went wrong: what the banner says of it, and what goes with a report.
+/// How the last game went wrong: what the page says of it, and what goes with a report.
 pub(super) struct Wrong {
     pub words: String,
     /// What the game itself said of why: its crash's, or the last error in its log.
@@ -286,13 +305,21 @@ impl Wrong {
     }
 }
 
-/// What a strip says in a row: a tick, its `heading` in its colour and after it as much of the `summary` as
+/// The lamps at a strip's head, in the room of a button's height.
+fn lamps(ui: &mut Ui, light: Lamp) {
+    let (rect, _) = ui.allocate_exact_size(vec2(LAMPS - ui.spacing().item_spacing.x, TALL), egui::Sense::hover());
+    let mut works = Works::new(ui.ctx(), 1.0);
+    works.lamps(Rect::from_min_size(pos2(rect.min.x, rect.center().y - 7.5), vec2(19.0, 15.0)).round_ui(), 3, 3.0, light);
+    ui.painter().add(works.done());
+}
+
+/// What a strip says in a row: its lamps (`light`), its `heading` and after it as much of the `summary` as
 /// fits two lines (one where the page is `low`), cut at a sentence or a clause, with a `tip`; at its right
 /// the `actions` (a button's label, and what it does), those past the first only where they leave the words
 /// whole, and the cross. In a narrow window the words under the heading, and the buttons under them. Which
 /// was pressed, and whether it was put away.
-fn row(ui: &mut Ui, heading: (String, Color32), summary: &str, tip: Option<String>, actions: &[(&'static str, &'static str)], low: bool) -> (Option<usize>, bool) {
-    let title = RichText::new(&heading.0).font(strong(13.0)).color(heading.1).extra_letter_spacing(tracking(1.4));
+fn row(ui: &mut Ui, light: Lamp, heading: String, summary: &str, tip: Option<String>, actions: &[(&'static str, &'static str)], low: bool) -> (Option<usize>, bool) {
+    let title = RichText::new(&heading).font(strong(13.0)).color(CREAM_BRIGHT);
     let lay = |ui: &Ui, words: &str, inline: bool, width: f32| {
         let mut job = egui::text::LayoutJob::default();
         job.wrap.max_width = width.max(1.0);
@@ -315,7 +342,7 @@ fn row(ui: &mut Ui, heading: (String, Color32), summary: &str, tip: Option<Strin
     let room = ui.available_width();
     if room >= 540.0 {
         let take = |count: usize| widths[..count].iter().map(|wide| wide + space::S).sum::<f32>() + CROSS;
-        let across = |count: usize| (room - TICK - space::XL - take(count)).min(MEASURE);
+        let across = |count: usize| (room - LAMPS - space::XL - take(count)).min(MEASURE);
         let whole = |count: usize| across(count) > 0.0 && lay(ui, summary, true, across(count)).rows.len() <= rows;
         let count = (1..=actions.len()).rev().find(|&count| count == 1 || whole(count)).unwrap_or(0);
         let words = said(ui, true, across(count));
@@ -323,8 +350,7 @@ fn row(ui: &mut Ui, heading: (String, Color32), summary: &str, tip: Option<Strin
         ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(size);
             ui.spacing_mut().item_spacing.x = 0.0;
-            widgets::status_mark(ui, Mark::Ok);
-            ui.add_space(10.0);
+            lamps(ui, light);
             tipped(ui.add(egui::Label::new(words)));
             ui.add_space((ui.available_width() - take(count)).max(0.0));
             for (k, &(label, tip)) in actions[..count].iter().enumerate() {
@@ -338,7 +364,7 @@ fn row(ui: &mut Ui, heading: (String, Color32), summary: &str, tip: Option<Strin
     } else {
         ui.spacing_mut().item_spacing.y = space::S;
         ui.horizontal(|ui| {
-            widgets::status_mark(ui, Mark::Ok);
+            lamps(ui, light);
             ui.label(title.clone());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| away = cross(ui));
         });
@@ -390,7 +416,7 @@ mod tests {
         launcher
     }
 
-    /// One thing hangs from the banner at a time, what matters most first: a game that went wrong, then how
+    /// One thing hangs there at a time, what matters most first: a game that went wrong, then how
     /// the first start set the game up, then the news; each put away by its cross, the next then in its
     /// place. Nothing is lost by waiting.
     #[test]

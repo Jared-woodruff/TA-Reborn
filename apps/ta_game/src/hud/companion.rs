@@ -221,15 +221,13 @@ fn header_line(ui: &mut egui::Ui, rect: Rect, game: &Game) -> bool {
         let side = p.layout_no_wrap(pl.side.to_uppercase(), strong(10.5), pal().steel);
         let side_x = right - side.size().x;
         let name_x = side_x - 6.0 - name.size().x;
-        p.rect_filled(Rect::from_center_size(pos2(name_x - 10.0, mid), vec2(5.0, 22.0)), 1.5, colour);
+        p.rect_filled(Rect::from_center_size(pos2(name_x - 10.0, mid), vec2(5.0, 22.0)), 0.0, colour);
         p.galley(pos2(name_x, mid - name.size().y / 2.0), name, Color32::WHITE);
         p.galley(pos2(side_x, mid - side.size().y / 2.0 + 1.0), side, Color32::WHITE);
         right = name_x - 22.0;
     }
     // The clock in the middle of the whole header, the pace beside it (always: ×1 dimmed).
-    let clock = p.layout_no_wrap(clock(game.sim.tick), display(22.0), pal().text_bright);
-    let clock_rect = Align2::CENTER_CENTER.anchor_size(pos2(rect.center().x + 13.0, mid), clock.size());
-    p.galley(clock_rect.min, clock, pal().text_bright);
+    let clock_rect = crate::hud_skin::running(p, pos2(rect.center().x + 13.0, mid), &clock(game.sim.tick), &display(22.0), pal().text_bright);
     let (pace, tone) = if game.paused {
         (t("PAUSED").to_string(), pal().accent_bright)
     } else if (game.speed - 1.0).abs() > 0.01 {
@@ -287,7 +285,7 @@ fn goals(game: &Game) -> Vec<Goal> {
 /// A goal's chip: a diamond (one that wins) or a cross (one that loses) and its words.
 fn goal_galleys(ui: &egui::Ui, goal: &Goal) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
     let words = ui.painter().layout_no_wrap(goal.text.clone(), body(12.5), pal().text_bright);
-    let value = (!goal.value.is_empty()).then(|| ui.painter().layout_no_wrap(goal.value.clone(), mono(12.5), if goal.urgent { pal().bad } else { pal().text }));
+    let value = (!goal.value.is_empty()).then(|| ui.painter().layout_no_wrap(goal.value.clone(), crate::theme::value(12.5), if goal.urgent { pal().bad } else { pal().text }));
     (words, value)
 }
 
@@ -337,7 +335,7 @@ fn goal_chips(ui: &mut egui::Ui, at: egui::Pos2, goals: &[Goal], rows: &[Vec<usi
             let width = (20.0 + words.size().x + value.as_ref().map_or(0.0, |v| v.size().x + 8.0) + 10.0).min(right - x);
             let chip = Rect::from_min_size(pos2(x, y - 10.0), vec2(width, 20.0));
             let p = ui.painter().with_clip_rect(chip);
-            p.rect_filled(chip, 3.0, Color32::from_black_alpha(70));
+            p.rect_filled(chip, 0.0, Color32::from_black_alpha(70));
             let c = pos2(chip.left() + 10.0, chip.center().y);
             if goal.wins {
                 p.add(egui::Shape::convex_polygon(vec![pos2(c.x, c.y - 4.5), pos2(c.x + 4.5, c.y), pos2(c.x, c.y + 4.5), pos2(c.x - 4.5, c.y)], pal().accent, Stroke::NONE));
@@ -367,28 +365,26 @@ fn alarm(ui: &mut egui::Ui, line: Rect, game: &mut Game) {
     let time = ui.input(|i| i.time);
     let pulse = (0.6 + 0.4 * (time * 4.0).sin()) as f32;
     let p = ui.painter();
-    p.rect_filled(band, 3.0, Color32::from_rgb(70, 16, 12));
-    p.rect_stroke(band, 3.0, Stroke::new(2.0, pal().bad.gamma_multiply(pulse)), StrokeKind::Inside);
-    let look = 64.0;
+    p.rect_filled(band, 0.0, Color32::from_rgb(70, 16, 12));
+    p.rect_stroke(band, 0.0, Stroke::new(2.0, pal().bad.gamma_multiply(pulse)), StrokeKind::Inside);
+    let look = ta_ui::widgets::ActionButton::secondary("LOOK").height(26.0);
+    let wide = look.width_in(ui);
     let words = if repeats > 1 { format!("{text}  ×{repeats}") } else { text.clone() };
-    let room = band.width() - 24.0 - if link.is_some() { look + 12.0 } else { 0.0 };
+    let room = band.width() - 24.0 - if link.is_some() { wide + 12.0 } else { 0.0 };
     let galley = one_line(p, words, strong(17.0), Color32::WHITE, room);
     p.galley(pos2(band.left() + 14.0, band.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
     ui.ctx().request_repaint();
     if let Some(link) = link {
-        let button = Rect::from_min_size(pos2(band.right() - 10.0 - look, band.center().y - 13.0), vec2(look, 26.0));
-        let response = ui.interact(button, ui.id().with("alarm_look"), Sense::click());
-        let p = ui.painter();
-        p.rect_filled(button, 3.0, if response.hovered() { Color32::from_rgb(120, 34, 24) } else { Color32::from_rgb(92, 26, 18) });
-        p.rect_stroke(button, 3.0, Stroke::new(1.0, pal().bad), StrokeKind::Inside);
-        p.text(button.center(), Align2::CENTER_CENTER, t("LOOK"), strong(12.0), Color32::WHITE);
-        if response.on_hover_text(text).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        // (In a place of its own: the header under it keeps its lines.)
+        let button = Rect::from_min_size(pos2(band.right() - 10.0 - wide, band.center().y - 13.0), vec2(wide, 26.0));
+        let mut over = ui.new_child(UiBuilder::new().id_salt("alarm_look").max_rect(button));
+        if over.add(look).on_hover_text(text).clicked() {
             game.follow(link);
         }
     }
 }
 
-/// A caption in brass with a seam to the plate's edge and, at its end, `right`'s choices.
+/// A caption with a seam to the plate's edge and, at its end, `right`'s choices.
 fn caption_with(ui: &mut egui::Ui, title: &str, right: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -401,14 +397,13 @@ fn caption_with(ui: &mut egui::Ui, title: &str, right: impl FnOnce(&mut egui::Ui
     });
 }
 
-/// A small switch in a caption's row: `label` lettered on steel, pressed in and in brass when `on`.
+/// A small switch in a caption's row, `label` on it, its lamp alight when `on`.
 fn chip(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(t(label).to_string(), strong(10.0), Color32::WHITE);
-    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 18.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 20.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, t(label)));
     let hot = if response.hovered() { 1.0 } else { 0.0 };
-    ui.painter().add(ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Steel, hot, on || response.is_pointer_button_down_on()));
-    let colour = if on { pal().accent_bright } else { ta_ui::metal::Slab::Steel.text(hot) };
-    ta_ui::metal::slab_text(ui.painter(), rect.center(), galley, true, colour, on);
+    crate::hud_skin::switch_plate(ui.painter(), rect, galley, Some(on), hot, response.is_pointer_button_down_on() && !on);
     if response.clicked() && !on {
         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
     }
@@ -430,8 +425,8 @@ fn more_below<R>(ui: &egui::Ui, seam: Rect, shown: &egui::scroll_area::ScrollAre
     let text = if words.size().x + around.x <= seam.width() { words } else { set(count.to_string()) };
     let chip = Align2::RIGHT_CENTER.anchor_size(seam.right_center(), text.size() + around);
     // (Solid: the seam under it is not to show through.)
-    p.rect_filled(chip, 3.0, pal().inset.to_opaque());
-    p.rect_stroke(chip, 3.0, Stroke::new(1.0, pal().accent.gamma_multiply(0.5)), StrokeKind::Inside);
+    p.rect_filled(chip, 0.0, pal().inset.to_opaque());
+    p.rect_stroke(chip, 0.0, Stroke::new(1.0, pal().accent.gamma_multiply(0.5)), StrokeKind::Inside);
     let tip = pos2(chip.left() + 9.0, chip.center().y);
     p.add(egui::Shape::convex_polygon(vec![tip + vec2(-4.0, -2.5), tip + vec2(4.0, -2.5), tip + vec2(0.0, 3.0)], pal().accent_bright, Stroke::NONE));
     p.galley(pos2(chip.left() + 17.0, chip.center().y - text.size().y / 2.0), text, pal().accent_bright);
@@ -444,25 +439,21 @@ fn whole_rows(room: f32, count: usize, row: f32, gap: f32) -> f32 {
     if count as f32 <= rows || rows.fract() > 0.9 { room } else { rows.floor().max(1.0) * (row + gap) - gap }
 }
 
+/// A list `tall` points high ([`whole_rows`]) and no higher: egui gives one that scrolls 64 points at
+/// the least, which under two whole rows of events showed a third with the feet of its letters cut.
+fn rows_list(id: impl egui::AsIdSalt, tall: f32) -> egui::ScrollArea {
+    egui::ScrollArea::vertical().id_salt(id).max_height(tall).min_scrolled_height(tall)
+}
+
 /// How many rows, each `row` tall, are out of sight in the last `hidden` points of a list: one that
 /// shows but for its last quarter is seen.
 fn rows_below(hidden: f32, row: f32) -> usize {
     (hidden / row - 0.25).ceil().max(0.0) as usize
 }
 
-/// A button's dark brass (TA Reborn's), as a theme moved the accent's darkest shade.
-fn lit_brass(colour: Color32) -> Color32 {
-    retinted(colour, AMBER_DEEP, pal().accent_deep)
-}
-
 /// A LOOK button at `rect`: true when clicked.
 fn look_button(ui: &mut egui::Ui, rect: Rect, id: egui::Id) -> bool {
-    let response = ui.interact(rect, id, Sense::click());
-    let p = ui.painter();
-    p.rect_filled(rect, 2.0, lit_brass(if response.hovered() { Color32::from_rgb(70, 52, 30) } else { Color32::from_rgb(48, 38, 24) }));
-    p.rect_stroke(rect, 2.0, Stroke::new(1.0, pal().accent.gamma_multiply(0.6)), StrokeKind::Inside);
-    p.text(rect.center(), Align2::CENTER_CENTER, t("LOOK"), strong(10.5), pal().accent_bright);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    crate::hud_skin::small_button(ui, rect, id, t("LOOK")).clicked()
 }
 
 /// The interface's zoom on a companion screen `width` by `height` physical pixels, `scale` of
@@ -554,6 +545,17 @@ mod tests {
         assert_eq!(whole_rows(80.0, 3, 22.0, 2.0), 80.0, "all three of them");
         assert_eq!(whole_rows(70.0, 3, 22.0, 2.0), 70.0);
         assert_eq!(whole_rows(10.0, 8, 22.0, 2.0), 22.0, "one at the least");
+        // (And so it is drawn, however low: in room for two rows and a half, two of them.)
+        let ctx = egui::Context::default();
+        for (room, tall) in [(60.0, 46.0), (80.0, 70.0), (10.0, 22.0)] {
+            let mut seen = Rect::NOTHING;
+            ctx.run_ui(Default::default(), |ui| {
+                let shown = rows_list("rows", whole_rows(room, 8, 22.0, 2.0)).show(ui, |ui| (0..8).for_each(|_| drop(ui.allocate_exact_size(vec2(100.0, 22.0), Sense::hover()))));
+                seen = shown.inner_rect;
+            })
+            .drop_without_applying_deltas();
+            assert_eq!(seen.height(), tall, "in {room}");
+        }
     }
 
     /// How many more a list holds stands at the end of its heading, off the heading's words and the

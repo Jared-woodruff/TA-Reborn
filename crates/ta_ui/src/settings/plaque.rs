@@ -10,7 +10,7 @@ use egui::layers::ShapeIdx;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Galley, Pos2, Rangef, Rect, Ui, Vec2, pos2, vec2};
 
-use crate::i18n::{t, tracking};
+use crate::i18n::t;
 use crate::theme::*;
 use crate::widgets::{self, NavIcon};
 use crate::{metal, motion};
@@ -48,21 +48,21 @@ impl Told {
 const LETTERS: [f32; 6] = [12.5, 12.0, 11.5, 11.0, 10.5, 10.0];
 const ROUND: Vec2 = vec2(14.0, 9.0);
 
-fn format(font: FontId, colour: Color32, spacing: f32) -> TextFormat {
-    TextFormat { font_id: font, color: colour, extra_letter_spacing: tracking(spacing), ..TextFormat::default() }
+fn format(font: FontId, colour: Color32) -> TextFormat {
+    TextFormat { font_id: font, color: colour, ..TextFormat::default() }
 }
 
 /// The name run in before the words, `width` wide.
 fn run_in(ui: &Ui, told: &Told, size: f32, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
-    job.append(&told.name, 0.0, format(strong(size), AMBER, 0.8));
+    job.append(&told.name, 0.0, format(strong(size), CREAM));
     for said in &told.said {
         if let Some((kind, colour)) = said.kind {
-            job.append(t(kind), 14.0, format(strong(size - 2.0), colour, 1.0));
+            job.append(t(kind), 14.0, format(strong(size - 2.0), colour));
         }
         if !said.words.is_empty() {
-            job.append(&said.words, if said.kind.is_some() { 7.0 } else { 12.0 }, format(body(size), TEXT, 0.0));
+            job.append(&said.words, if said.kind.is_some() { 7.0 } else { 12.0 }, format(body(size), TEXT));
         }
     }
     ui.painter().layout_job(job)
@@ -93,7 +93,7 @@ pub(super) fn strip(ui: &Ui, rect: Rect, told: &Told, since: f64) {
     painter.galley(pos2(room.min.x, (room.center().y - words.size().y / 2.0).max(rect.min.y + 2.0)), words, TEXT);
 }
 
-/// The plaque beside the list: the name over the words, and the category's sign stamped into its foot.
+/// The plaque beside the list: the name over the words, and the category's sign faint in the glass at its foot.
 pub(super) fn column(ui: &Ui, rect: Rect, icon: NavIcon, told: &Told, since: f64) {
     ui.painter().add(metal::riveted_plate(ui.ctx(), rect, PANEL, 0.0));
     let room = rect.shrink2(vec2(18.0, 20.0));
@@ -107,41 +107,79 @@ pub(super) fn column(ui: &Ui, rect: Rect, icon: NavIcon, told: &Told, since: f64
         job.append(text, 0.0, format);
         ui.painter().layout_job(job)
     };
-    let name = wrapped(&told.name, format(strong(16.0), AMBER_BRIGHT, 0.8));
+    let name = wrapped(&told.name, format(display(21.0), CREAM_BRIGHT));
     let mut y = room.min.y;
-    metal::outlined(&painter, pos2(room.min.x, y), name.clone(), AMBER_BRIGHT);
+    metal::embossed(&painter, pos2(room.min.x, y), name.clone(), CREAM_BRIGHT);
     y += name.size().y + 9.0;
     painter.add(metal::seam(Rangef::new(room.min.x, room.max.x), y));
     y += 12.0;
     for said in &told.said {
         if let Some((kind, colour)) = said.kind {
-            let kind = wrapped(t(kind), format(strong(11.0), colour, 1.2));
+            let kind = wrapped(t(kind), format(strong(11.0), colour));
             painter.galley(pos2(room.min.x, y), kind.clone(), colour);
             y += kind.size().y + 2.0;
         }
         if !said.words.is_empty() {
-            let words = wrapped(&said.words, format(body(13.5), TEXT, 0.0));
+            let words = wrapped(&said.words, format(body(13.5), TEXT));
             painter.galley(pos2(room.min.x, y), words.clone(), TEXT);
             y += words.size().y + 10.0;
         }
     }
 }
 
-/// A category's sign struck into the plate, `size` across: its shade over and to the left, its light under
-/// and to the right.
-fn stamped(ui: &Ui, at: Pos2, size: f32, icon: NavIcon) {
+/// What is told, run together on a low screen, in `room` of it: as large as it goes in there.
+pub(super) fn low(ui: &Ui, room: Rect, told: &Told, since: f64) {
+    const LETTERS: [f32; 8] = [14.0, 13.5, 13.0, 12.5, 12.0, 11.5, 11.0, 10.5];
+    let laid = |size: f32| run_in(ui, told, size, room.width());
+    let words = LETTERS.into_iter().map(laid).find(|words| words.size().y <= room.height() + 0.5).unwrap_or_else(|| laid(LETTERS[LETTERS.len() - 1]));
+    let mut painter = ui.painter().with_clip_rect(room.expand(4.0).intersect(ui.clip_rect()));
+    painter.multiply_opacity(come(ui, since));
+    painter.galley(pos2(room.min.x, (room.center().y - words.size().y / 2.0).max(room.min.y - 2.0).round()), words, TEXT);
+}
+
+/// What is told, on a screen of its own, in `room` of it: the name in worn metal, `size` large, as every page's chosen
+/// one has it; the words under it; and `last`, one thing more to know of it. How far down they go.
+pub(super) fn tall(ui: &Ui, room: Rect, told: &Told, since: f64, size: f32, last: Option<&str>) -> f32 {
+    let mut painter = ui.painter().with_clip_rect(room.expand(6.0).intersect(ui.clip_rect()));
+    painter.multiply_opacity(come(ui, since));
+    let set = |size: f32| egui::RichText::new(&told.name).font(display(size));
+    let name = widgets::fitted_galley(ui, set, size, room.width(), 0.68);
+    let name = if name.elided { widgets::wrapped_galley(ui, set(size * 0.68), room.width()) } else { name };
+    let mut y = room.min.y;
+    metal::embossed(&painter, pos2(room.min.x, y), name.clone(), TEXT_BRIGHT);
+    y = (y + name.size().y + 7.0).round();
+    for said in &told.said {
+        if let Some((kind, colour)) = said.kind {
+            let kind = widgets::wrapped_galley(ui, egui::RichText::new(t(kind)).font(label(12.4)).color(colour), room.width());
+            painter.galley(pos2(room.min.x, y), kind.clone(), colour);
+            y += kind.size().y + 3.0;
+        }
+        if !said.words.is_empty() {
+            let words = widgets::wrapped_galley(ui, egui::RichText::new(&said.words).font(body(14.3)).color(TEXT), room.width());
+            painter.galley(pos2(room.min.x, y), words.clone(), TEXT);
+            y += words.size().y + 9.0;
+        }
+    }
+    if let Some(last) = last {
+        let words = widgets::wrapped_galley(ui, egui::RichText::new(last).font(body(14.3)).color(CREAM), room.width());
+        painter.galley(pos2(room.min.x, y), words.clone(), CREAM);
+        y += words.size().y + 9.0;
+    }
+    y
+}
+
+/// A category's sign in the glass, `size` across.
+pub(super) fn stamped(ui: &Ui, at: Pos2, size: f32, icon: NavIcon) {
     let layer = ui.layer_id();
     let painted = || ui.ctx().graphics(|g| g.get(layer).map_or(0, |list| list.next_idx().0));
-    for (off, colour) in [(vec2(0.9, 1.1), Color32::from_white_alpha(14)), (vec2(-0.9, -1.1), Color32::from_black_alpha(130)), (Vec2::ZERO, Color32::from_rgb(26, 25, 22))] {
-        let first = painted();
-        widgets::paint_nav_icon(ui.painter(), icon, Rect::from_center_size(Pos2::ZERO, Vec2::splat(20.0)), colour);
-        let place = TSTransform::new((at + off).to_vec2(), size / 20.0);
-        let last = painted();
-        ui.ctx().graphics_mut(|g| {
-            let list = g.entry(layer);
-            for i in first..last {
-                list.mutate_shape(ShapeIdx(i), |clipped| clipped.shape.transform(place));
-            }
-        });
-    }
+    let first = painted();
+    widgets::paint_nav_icon(ui.painter(), icon, Rect::from_center_size(Pos2::ZERO, Vec2::splat(20.0)), PANEL_HI);
+    let place = TSTransform::new(at.to_vec2(), size / 20.0);
+    let last = painted();
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(layer);
+        for i in first..last {
+            list.mutate_shape(ShapeIdx(i), |clipped| clipped.shape.transform(place));
+        }
+    });
 }

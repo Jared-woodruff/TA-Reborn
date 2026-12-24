@@ -108,14 +108,14 @@ pub(super) fn clock_text(seconds: f32) -> String {
 pub(super) fn paint(painter: &Painter, at: Pos2, eta: Eta, strength: f32) {
     let (text, colour, shown) = match eta {
         Eta::Left(seconds, shown) => (clock_text(seconds), pal().text, shown),
-        Eta::Stalled(shown) => ("--:--".to_string(), pal().accent, shown),
+        Eta::Stalled(shown) => ("--:--".to_string(), crate::theme::caution(), shown),
     };
     // (Dim: the bars say the rest, and it must not shout over the battle.)
     let strength = shown * strength * 0.8;
     if strength < 0.02 {
         return;
     }
-    let galley = painter.layout_no_wrap(text, crate::theme::strong(11.0), colour.gamma_multiply(strength));
+    let galley = painter.layout_no_wrap(text, crate::theme::value(11.0), colour.gamma_multiply(strength));
     let (width, height) = (galley.size().x, galley.size().y);
     let left = at.x - (width + 13.0) / 2.0;
     let top = at.y - height;

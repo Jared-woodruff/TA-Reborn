@@ -7,6 +7,7 @@
 mod board;
 mod own;
 mod plaque;
+mod wall;
 
 use crate::tooltip::TooltipExt as _;
 use std::ops::RangeInclusive;
@@ -25,12 +26,15 @@ use ta_config::{
 use crate::i18n::{n, t, tf};
 use crate::keys::{self, Capture, Caught};
 use crate::theme::*;
-use crate::widgets::{self, ActionButton, NavIcon, caption};
+use crate::widgets::{self, ActionButton, ListLook as _, NavIcon, caption};
+use crate::screen::{self, Screen, by};
+use crate::steel::{self, Works};
 use crate::{metal, motion};
 
 use board::{Asked, Board};
 use own::Changed;
 use plaque::{Said, Told};
+use wall::Wall;
 
 /// The settings' categories, in the order they are listed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -133,6 +137,18 @@ pub struct Host<'a> {
     /// The displays connected (the name the system gives each, as COMPANION DISPLAY keeps it, and
     /// how it is shown), where they are known: the game's; the launcher knows none.
     pub displays: &'a [(String, String)],
+}
+
+/// How a host with a page of its own for the settings has them stand on it: their categories on the wall, the settings
+/// on a great screen, what they do on another ([`SettingsView::stand`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Standing {
+    /// How heavy the page's steel is ([`crate::screen`]).
+    pub weight: f32,
+    /// How wide the screen beside the list is ([`stands_beside`]); None: it stands under the list.
+    pub aside: Option<f32>,
+    /// The host has a picture to show with what is told of GRAPHICS ([`SettingsView::pictured`]).
+    pub picture: bool,
 }
 
 /// What changed, for the host to apply.
@@ -260,6 +276,13 @@ pub struct SettingsView {
     heard: Option<Volume>,
     /// The settings are only being listed ([`SettingsView::every`]): each is noted here, none drawn.
     listing: Option<Vec<Setting>>,
+    /// How they stand on their host's page this frame ([`SettingsView::stand`]), and where its picture goes.
+    standing: Option<Standing>,
+    pictured: Option<Screen>,
+    /// RESTORE DEFAULTS is the host's, in its page's head ([`SettingsView::leave_restoring`]).
+    host_restores: bool,
+    /// The keys go into the list, to the first thing in it.
+    enters: bool,
 }
 
 /// A setting (or an action's key), for a host that has a search of its own ([`SettingsView::every`]):
@@ -322,6 +345,53 @@ impl SettingsView {
         self.search = text.to_string();
     }
 
+    /// What a host's own search field, drawn this frame under the settings' name for it ([`search_id`]), has in it.
+    pub fn searched(&mut self, ctx: &egui::Context, text: &str) {
+        self.search_hosted = Some(ctx.cumulative_frame_nr());
+        if text != self.search {
+            self.search = text.to_string();
+            self.only = None;
+            self.switched(ctx);
+        }
+        self.search_focused = ctx.memory(|m| m.has_focus(search_id()));
+    }
+
+    /// The keys go on into the list, to the first thing in it (from a host's search field).
+    pub fn enter_the_list(&mut self) {
+        self.enters = true;
+    }
+
+    /// The settings stand on a page of their host's own in the frame to come: as `standing` says.
+    pub fn stand(&mut self, standing: Standing) {
+        self.standing = Some(standing);
+    }
+
+    /// Where the host's picture goes ([`Standing::picture`]), as the settings were just drawn: a screen for it to draw.
+    pub fn pictured(&self) -> Option<Screen> {
+        self.pictured
+    }
+
+    /// RESTORE DEFAULTS is the host's, who asks itself whether a category is to be put back ([`SettingsView::restorable`],
+    /// [`restore_category`]): the settings have none of their own.
+    pub fn leave_restoring(&mut self) {
+        self.host_restores = true;
+    }
+
+    /// The category RESTORE DEFAULTS would put back: the one shown, not among a search's settings or CHANGED's.
+    pub fn restorable(&self) -> Option<Category> {
+        (!self.apart()).then_some(self.category)
+    }
+
+    /// Settings were put back by the host: a key being waited for is waited for no more.
+    pub fn put_back(&mut self) {
+        (self.waiting, self.waited_on) = (None, None);
+    }
+
+    /// What is in the search field, as typed.
+    pub fn typed(&self) -> &str {
+        &self.search
+    }
+
     /// What is searched for, as typed (trimmed; empty: no search).
     pub fn search_text(&self) -> &str {
         self.search.trim()
@@ -350,7 +420,7 @@ impl SettingsView {
         // (In a ui of its own, not one of `ui`'s: the controls after it there would be others for this frame, and
         // the one with the keys lose them.)
         let mut apart = Ui::new(ui.ctx().clone(), egui::Id::new("ta_ui::settings::every"), egui::UiBuilder::new().layer_id(ui.layer_id()).max_rect(ui.max_rect()).invisible());
-        view.rows(&mut apart, &mut config.clone(), host, config, None);
+        view.rows(&mut apart, &mut config.clone(), host, config, None, Fit::LISTED);
         view.listing.unwrap_or_default()
     }
 
@@ -389,13 +459,16 @@ impl SettingsView {
         let pressed = self.pressed(ui);
         self.keyboard(ui, &mut config.keys);
         self.looks_by(ui);
-        match host.height {
-            Some(height) if !compact(ui.available_width()) => self.fitted(ui, config, host, &came, height, pressed),
-            _ => {
+        self.pictured = None;
+        self.signs_alone = false;
+        match (host.height.filter(|_| !compact(ui.available_width())), self.standing.take()) {
+            (Some(height), Some(standing)) => self.on_the_wall(ui, config, host, &came, standing, height, pressed),
+            (Some(height), None) => self.fitted(ui, config, host, &came, height, pressed),
+            (None, _) => {
                 self.compact_navigation(ui);
                 ui.add_space(space::XS);
-                self.entering(ui, |view, ui| view.rows(ui, config, host, &came, None));
-                if !self.apart() {
+                self.entering(ui, |view, ui| view.rows(ui, config, host, &came, None, Fit::LISTED));
+                if !self.apart() && !self.host_restores {
                     ui.add_space(space::L);
                     self.restore_controls(ui, config, &came, ui.available_width());
                 }
@@ -519,7 +592,7 @@ impl SettingsView {
             }
             let changed = |count: usize| if count == 0 { t("CHANGED").to_string() } else { format!("{}  ({count})", t("CHANGED")) };
             let shown = if self.only.is_some() { changed(self.changed.count()) } else { t(self.category.label()).to_string() };
-            let list = egui::ComboBox::from_id_salt("ta_ui::settings::category").selected_text(shown).width(if beside { half } else { room }).height(420.0).show_ui(ui, |ui| {
+            let list = egui::ComboBox::from_id_salt("ta_ui::settings::category").selected_text(shown).width(if beside { half } else { room }).height(420.0).show_list(ui, |ui| {
                 for choice in Category::shown(self.in_launcher) {
                     if ui.selectable_label(!self.apart() && self.category == choice, t(choice.label())).clicked() {
                         self.open(choice);
@@ -598,7 +671,7 @@ impl SettingsView {
         let id = ("ta_ui::settings::list", self.category, self.searching(), self.only.is_some());
         let area = ScrollArea::vertical().id_salt(id).max_height(list.height()).min_scrolled_height(list.height()).auto_shrink([false, false]);
         let measured = strip.map(|at| at.width());
-        let (looked, tallest) = crate::scroll::show(&mut child, area, crate::scroll::Behind::Sheet, |ui| self.entering(ui, |view, ui| view.rows(ui, config, host, came, Some(measured)))).inner;
+        let (looked, tallest) = crate::scroll::show(&mut child, area, crate::scroll::Behind::Sheet, |ui| self.entering(ui, |view, ui| view.rows(ui, config, host, came, Some(measured), Fit::LISTED))).inner;
         if looked.is_some() {
             self.told = looked;
         }
@@ -612,6 +685,20 @@ impl SettingsView {
             }
         }
 
+        self.tells(ui, board, config, pointed, pressed);
+        if let Some(at) = strip {
+            plaque::strip(ui, at, &self.says, self.says_since);
+        }
+        if let Some(at) = beside {
+            let sign = if self.only.is_some() { NavIcon::Changed } else { self.category.icon() };
+            plaque::column(ui, at, sign, &self.says, self.says_since);
+        }
+    }
+
+    /// The drawn keyboard (in `board`, where CONTROLS has it), and what is told of now: what is looked at outside of the
+    /// list (`pointed`, or a key on the keyboard), the action waiting for its key, the row last looked at, or what is
+    /// listed.
+    fn tells(&mut self, ui: &mut Ui, board: Option<Rect>, config: &mut Config, pointed: Option<Told>, pressed: Option<&'static str>) {
         let mut over = pointed;
         if let Some(at) = board {
             let looked = self.told.as_ref().map_or("", |told| told.key);
@@ -643,12 +730,139 @@ impl SettingsView {
             // (The row it speaks of now is lit in the frame to come.)
             ui.ctx().request_repaint();
         }
-        if let Some(at) = strip {
-            plaque::strip(ui, at, &self.says, self.says_since);
+    }
+
+    /// The settings on a page of their host's, `height` of it ([`Wall`]): the categories down the wall, the settings on
+    /// a great screen, what they do on another.
+    #[allow(clippy::too_many_arguments)]
+    fn on_the_wall(&mut self, ui: &mut Ui, config: &mut Config, host: &Host, came: &Config, standing: Standing, height: f32, pressed: Option<&'static str>) {
+        let Standing { weight, aside, picture } = standing;
+        let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+        ui.allocate_rect(room, Sense::hover());
+        let picture = picture && self.category == Category::Graphics && !self.apart();
+        let categories = Category::shown(self.in_launcher).count();
+        let wall = Wall::of(&wall::Asked { room, weight, categories, longest: longest(ui, weight, self.in_launcher), aside, picture });
+        let (list, says) = (wall.list, wall.says);
+        // The conduits first: what they join lies over their ends.
+        let mut works = Works::new(ui.ctx(), weight);
+        for button in &wall.buttons {
+            screen::link(&mut works, &[button.center().y.round()], (button.max.x, list.path.min.x), None);
         }
-        if let Some(at) = beside {
-            let sign = if self.only.is_some() { NavIcon::Changed } else { self.category.icon() };
-            plaque::column(ui, at, sign, &self.says, self.says_since);
+        screen::link(&mut works, &wall.joints(), (list.path.max.x, says.path.min.x), None);
+        screen::link_down(&mut works, &wall.joints_down(), (list.path.max.y, says.path.min.y));
+        ui.painter().add(works.done());
+        let pointed = self.categories_on_the_wall(ui, &wall);
+
+        // The great screen: the settings, and in CONTROLS the keyboard under them.
+        list.glass(ui);
+        let view = list.view();
+        let half = steel::half(weight);
+        let board = self.lists_keys().then(|| Board::height(view.size(), half + steel::rib_half(weight))).flatten().map(|tall| view.with_min_y(view.max.y - tall - half));
+        let split = board.map(|at| (at.min.y - steel::rib_half(weight)).round());
+        let place = Rect::from_x_y_ranges(list.path.x_range(), view.min.y..=split.map_or(view.max.y, |y| y - steel::rib_half(weight)));
+        let mut child = ui.new_child(UiBuilder::new().id_salt("ta_ui::settings::sheet").max_rect(place).layout(Layout::top_down(Align::Min)));
+        // (Each category keeps its own scroll position.)
+        let id = ("ta_ui::settings::list", self.category, self.searching(), self.only.is_some());
+        let area = ScrollArea::vertical().id_salt(id).max_height(place.height()).min_scrolled_height(place.height()).auto_shrink([false, false]);
+        let measured = (!wall.beside).then(|| says.view().width());
+        // (Its words stand in from the conduits, its controls end at one line whether there is a bar beside them or not.)
+        let (left, right) = ((half + list.inset()).round(), (half + crate::scroll::LANE + by(weight, 4.0, 7.0)).round());
+        let (looked, _) = crate::scroll::show_framed(&mut child, area, crate::scroll::Behind::Sheet, half, |ui| {
+            let whole = ui.available_rect_before_wrap();
+            let within = Rect::from_min_max(pos2(place.min.x + left, whole.min.y), pos2(place.max.x - right, whole.max.y));
+            let fit = Fit::on_the_wall(weight, left, whole.max.x - within.max.x, half);
+            ui.scope_builder(UiBuilder::new().max_rect(within).layout(Layout::top_down(Align::Min)), |ui| {
+                // (The first row's light goes up to the conduit; words that begin a list stand clear of it.)
+                self.entering(ui, |view, ui| view.rows(ui, config, host, came, Some(measured), fit))
+            })
+            .inner
+        })
+        .inner;
+        if looked.is_some() {
+            self.told = looked;
+        }
+        self.board.bare = true;
+        self.tells(ui, board, config, pointed, pressed);
+        self.board.bare = false;
+        list.steel(ui, |works| {
+            if let Some(y) = split {
+                works.divider_across(y, list.path.min.x, list.path.max.x);
+            }
+        });
+
+        // What is told of: under the list in a line or two, beside it with the room to say more.
+        says.glass(ui);
+        let inset = says.inset();
+        if wall.beside {
+            let mut inside = says.view().shrink2(vec2(inset, inset - 1.0));
+            let (report, effects) = host.optimise.as_ref().map_or((None, None), |optimise| (optimise.report, optimise.effects));
+            let costs = effects.and_then(|report| crate::benchmark::cost(report, self.says.key));
+            let shown = self.category == Category::Graphics && !self.apart();
+            if let Some(report) = report.filter(|_| shown) {
+                inside.max.y -= crate::benchmark::levels_at_the_foot(ui, inside, report, config.graphics.matching_preset());
+            } else {
+                let sign = if self.only.is_some() { NavIcon::Changed } else { self.category.icon() };
+                let size = (inside.width() * 0.5).min(inside.height() * 0.3);
+                plaque::stamped(ui, pos2(inside.center().x, inside.max.y - size / 2.0 - 6.0), size, sign);
+            }
+            plaque::tall(ui, inside, &self.says, self.says_since, by(weight, 23.0, 31.0), costs.as_deref());
+        } else {
+            plaque::low(ui, says.view().shrink2(vec2(inset, by(weight, 6.0, 8.0))), &self.says, self.says_since);
+        }
+        says.steel(ui, |_| {});
+        self.pictured = wall.picture;
+    }
+
+    /// The categories' buttons on the wall, and CHANGED's, with how many settings of each are not as they came over
+    /// its conduit. What the pointer or the keys are on, to be told of.
+    fn categories_on_the_wall(&mut self, ui: &mut Ui, wall: &Wall) -> Option<Told> {
+        let apart = self.apart();
+        let mut pointed = None;
+        let all: Vec<Option<Category>> = Category::shown(self.in_launcher).map(Some).chain([None]).collect();
+        for (category, &at) in all.into_iter().zip(&wall.buttons) {
+            let (icon, name, changed) = category.map_or((NavIcon::Changed, n("CHANGED"), self.changed.count()), |c| (c.icon(), c.label(), self.changed.count_in(c)));
+            let shown = category.map_or(self.only.is_some(), |category| !apart && self.category == category);
+            let count = (changed > 0).then(|| tf("{count} changed", &[("count", &changed)]));
+            let button = category_button(ui, at, icon, name, wall.named, count.as_deref(), shown);
+            if changed > 0 {
+                let figure = widgets::galley(ui, RichText::new(changed.to_string()).font(value(12.4)));
+                let middle = (at.max.x + wall.list.path.min.x - steel::half(wall.list.weight)) / 2.0;
+                let foot = at.center().y.round() - steel::half(wall.list.weight) - 4.0;
+                let place = screen::standing_on(&figure, (middle - figure.size().x / 2.0).round(), foot);
+                screen::lettered(ui, place, figure, if shown { LIVE_BRIGHT } else { CREAM_DIM });
+            }
+            if shown {
+                crate::pad::main_control(&button);
+            }
+            // (Up from the first of them to the search in the host's head, not to what stands beside the page.)
+            if at == wall.buttons[0] && self.search_hosted == Some(ui.ctx().cumulative_frame_nr()) && button.has_focus()
+                && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::ArrowUp))
+            {
+                ui.memory_mut(|m| {
+                    m.move_focus(egui::FocusDirection::None);
+                    m.request_focus(search_id());
+                });
+            }
+            if if self.by_keys { button.has_focus() } else { button.hovered() } && !shown {
+                pointed = Some(self.told_of(category));
+            }
+            if button.clicked() && !shown {
+                match category {
+                    Some(category) => self.open(category),
+                    None => self.show_changed(),
+                }
+                self.switched(ui.ctx());
+            }
+        }
+        pointed
+    }
+
+    /// What is told of a category (CHANGED: none) pointed at.
+    fn told_of(&self, category: Option<Category>) -> Told {
+        match category {
+            Some(category) => Told::plain("", t(category.label()), t(category.blurb())),
+            None if self.changed.count() == 0 => Told::plain("", t("CHANGED"), t("Every setting is as it came.")),
+            None => Told::plain("", t("CHANGED"), t("Every setting you changed. The arrow beside one puts it back to how it came.")),
         }
     }
 
@@ -691,7 +905,7 @@ impl SettingsView {
         let room = column.max.y - ui.cursor().min.y - SEAM - if named { foot + 10.0 } else { 0.0 };
         let item = (room / self.categories() - 2.0).clamp(if asking { 18.0 } else { 24.0 }, widgets::NAV_ITEM_HEIGHT).floor();
         let count = |count: usize| (count > 0).then(|| (count.to_string(), tf("{count} changed", &[("count", &count)])));
-        let (mut chosen, mut pointed) = (None, None);
+        let mut pointed = None;
         let mut entry = |view: &mut SettingsView, ui: &mut Ui, category: Option<Category>| {
             let selected = match category {
                 Some(category) => !apart && view.category == category,
@@ -699,20 +913,16 @@ impl SettingsView {
             };
             let (icon, label, changed) = category.map_or((NavIcon::Changed, n("CHANGED"), view.changed.count()), |c| (c.icon(), c.label(), view.changed.count_in(c)));
             let entry = if named {
-                widgets::nav_item_counted(ui, icon, label, count(changed), selected, item)
+                widgets::nav_item_counted(ui, label, count(changed), selected, item)
             } else {
                 let more = count(changed).map(|(_, words)| words);
                 widgets::nav_icon_item(ui, icon, label, None, selected, item, more.as_deref())
             };
             if selected {
-                chosen = Some(entry.rect);
                 crate::pad::main_control(&entry);
             }
             if if view.by_keys { entry.has_focus() } else { entry.hovered() } && !selected {
-                pointed = Some(category.map_or_else(
-                    || Told::plain("", t("CHANGED"), if changed == 0 { t("Every setting is as it came.") } else { t("Every setting you changed. The arrow beside one puts it back to how it came.") }),
-                    |category| Told::plain("", t(category.label()), t(category.blurb())),
-                ));
+                pointed = Some(view.told_of(category));
             }
             if entry.clicked() && !selected {
                 match category {
@@ -729,9 +939,6 @@ impl SettingsView {
         ui.painter().add(metal::seam(egui::Rangef::new(column.min.x + 6.0, column.max.x - 6.0), ui.cursor().min.y.round()));
         ui.add_space(SEAM - 6.0);
         entry(self, ui, None);
-        if let Some(at) = chosen {
-            widgets::nav_marker(ui, "categories", at);
-        }
         if named && !apart {
             let at = Rect::from_min_max(pos2(column.min.x, column.max.y - foot), column.max);
             let mut below = ui.new_child(UiBuilder::new().id_salt("ta_ui::settings::restore").max_rect(at).layout(Layout::top_down(Align::Min)));
@@ -751,7 +958,7 @@ impl SettingsView {
     /// beside it.
     fn sidebar_width(&self, ui: &Ui) -> f32 {
         let longest = Category::shown(self.in_launcher)
-            .map(|category| widgets::galley(ui, RichText::new(t(category.label())).font(strong(15.0)).extra_letter_spacing(crate::i18n::tracking(1.8))).size().x)
+            .map(|category| widgets::galley(ui, RichText::new(t(category.label())).font(strong(16.0))).size().x)
             .fold(0.0, f32::max);
         sidebar_width(longest, ui.available_width())
     }
@@ -763,11 +970,7 @@ impl SettingsView {
         let place = Id::new("ta_ui::settings::restore_defaults");
         if self.confirm_reset == Some(category) {
             let fresh = crate::fresh::just_up(ui.ctx(), place);
-            let kept = match category {
-                Category::Gameplay => t("Your name is kept."),
-                Category::Interface => t("The language is kept."),
-                _ => "",
-            };
+            let kept = kept(category);
             ui.add(Label::new(RichText::new(tf("Restore every {category} setting to its default?", &[("category", &t(category.label()))])).font(body(12.5)).color(TEXT)).wrap());
             if !kept.is_empty() {
                 ui.label(RichText::new(kept).font(body(12.0)).color(STEEL_DIM));
@@ -820,10 +1023,11 @@ impl SettingsView {
     /// changed. `plaque`: a plaque says what each does, and how wide where it stands under them (None:
     /// each says so itself, under its name). What the pointer or the keys are on, and how tall the
     /// plaque has to be.
-    fn rows(&mut self, ui: &mut Ui, config: &mut Config, host: &Host, came: &Config, plaque: Option<Option<f32>>) -> (Option<Told>, f32) {
+    fn rows(&mut self, ui: &mut Ui, config: &mut Config, host: &Host, came: &Config, plaque: Option<Option<f32>>, fit: Fit) -> (Option<Told>, f32) {
+        crate::pad::by_rows(ui.ctx());
         let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
         // Every slider's value in a box of one width, wide enough for the widest value.
-        let value_box = widgets::value_box_width(ui, &[t("Unlimited"), "480 fps", "20000", "100%", "0.00×"]).min(control_width(ui.available_width() - 24.0) * 0.4);
+        let value_box = widgets::value_box_width(ui, &[t("Unlimited"), "480 fps", "20000", "100%", "0.00×"]).min(fit.control(fit.inside(ui.available_width())) * 0.4);
         let mut rows = Rows {
             only: self.only.clone().filter(|_| words.is_empty()),
             words,
@@ -846,10 +1050,12 @@ impl SettingsView {
             go: self.go.take(),
             led: self.led,
             heard: None,
+            fit,
+            enter: std::mem::take(&mut self.enters),
         };
         // What the host found elsewhere first: a page, a mod, a map is what a name is looked for as.
         let elsewhere = rows.searching() && !self.found.is_empty();
-        if elsewhere && let Some(clicked) = found_links(ui, &self.found) {
+        if elsewhere && let Some(clicked) = found_links(ui, &self.found, std::mem::take(&mut rows.enter)) {
             self.found_clicked = Some(clicked);
         }
         rows.lead = elsewhere;
@@ -869,9 +1075,15 @@ impl SettingsView {
                     if let Some(optimise) = &host.optimise
                         && rows.show(ui, "OPTIMISE FOR THIS PC", &[n("OPTIMISE FOR THIS PC"), n("benchmark recommended settings performance frames fps speed this computer optimize quick run apply undo")])
                     {
+                        // (On a great screen it is a part of the list as the rows are, with a hairline under it.)
+                        let column = rows.fit.column(ui.available_width());
                         ui.add_space(space::S);
-                        self.optimised = crate::benchmark::optimise_card(ui, optimise, &config.graphics, config.gameplay.unit_limit).or(self.optimised);
+                        self.optimised = crate::benchmark::optimise_card(ui, optimise, &config.graphics, config.gameplay.unit_limit, column).or(self.optimised);
                         ui.add_space(space::M);
+                        if column.is_some() {
+                            let y = ui.cursor().min.y - 1.0;
+                            ui.painter().add(metal::seam(egui::Rangef::new(ui.min_rect().min.x - 4.0, ui.min_rect().max.x + 4.0), y));
+                        }
                     }
                     level_picked = graphics(ui, &mut rows, &mut config.graphics, host);
                 }
@@ -987,7 +1199,7 @@ impl SettingsView {
                     ui.spacing_mut().item_spacing.x = 7.0;
                     let (mark, _) = ui.allocate_exact_size(vec2(10.0, 12.0), Sense::hover());
                     ui.painter().rect_filled(Rect::from_center_size(mark.center() + vec2(2.0, 0.5), vec2(8.0, 3.0)), CornerRadius::ZERO, colour);
-                    ui.label(caption(group.title).color(AMBER));
+                    ui.label(caption(group.title).color(CREAM));
                 });
                 ui.add_space(2.0);
             }
@@ -1006,7 +1218,7 @@ impl SettingsView {
                     under: if rows.searching() { t(group.title).to_string() } else { String::new() },
                     told: keys_told(id, false).unwrap_or_default(),
                     undo: (bound != own).then(|| tf("Back to the default: {key}", &[("key", &keys::shown(own))])),
-                    pad: 3,
+                    pad: (rows.fit.pad * 0.55).round(),
                 };
                 let back = row_with(ui, rows, row, |ui| {
                     ui.horizontal(|ui| {
@@ -1045,7 +1257,7 @@ impl SettingsView {
                     });
                     if let Some(others) = clashes.get(id) {
                         let others = others.iter().map(|action| keys::what(action)).collect::<Vec<_>>().join(" · ");
-                        ui.label(RichText::new(tf("also: {actions}", &[("actions", &others)])).font(body(12.0)).color(AMBER));
+                        ui.label(RichText::new(tf("also: {actions}", &[("actions", &others)])).font(body(12.0)).color(WARN));
                     }
                 });
                 if back {
@@ -1111,8 +1323,80 @@ impl SettingsView {
     }
 }
 
-fn search_id() -> Id {
+/// The search field's, a host's own too ([`SettingsView::searched`]).
+pub fn search_id() -> Id {
     Id::new("ta_ui::settings::search")
+}
+
+/// How large the letters of a category's button are, `tall` as it is.
+fn letters(tall: f32) -> f32 {
+    if tall >= 36.0 { 15.5 } else if tall >= 25.0 { 14.0 } else { 12.5 }
+}
+
+/// How wide the longest of the categories' names is on a page of steel of this `weight`.
+fn longest(ui: &Ui, weight: f32, in_launcher: bool) -> f32 {
+    let size = letters(wall::tall(weight));
+    Category::shown(in_launcher).map(Category::label).chain([n("CHANGED")])
+        .map(|name| widgets::galley(ui, RichText::new(t(name)).font(strong(size))).size().x).fold(0.0, f32::max)
+}
+
+/// Whether the settings, on a page `width` wide of a launcher's own ([`SettingsView::stand`]), have the room for a screen
+/// `aside` wide beside their list, for what they do.
+pub fn stands_beside(ui: &Ui, width: f32, weight: f32, aside: f32) -> bool {
+    wall::stands_beside(width, weight, longest(ui, weight, true), aside)
+}
+
+/// The least height they need there, with that screen `beside` the list or under it.
+pub fn least(weight: f32, beside: bool) -> f32 {
+    wall::least(weight, beside)
+}
+
+/// A category's button on the wall, at `rect`: its name (or its sign alone), the one shown on lit glass; `count`: how
+/// many of its settings are changed, in words.
+fn category_button(ui: &mut Ui, rect: Rect, icon: NavIcon, name: &'static str, named: bool, count: Option<&str>, shown: bool) -> Response {
+    let id = Id::new(("ta_ui::settings::category", name));
+    if !named {
+        return screen::placed(ui, id, rect, |ui| widgets::nav_icon_item(ui, icon, name, None, shown, rect.height(), count));
+    }
+    let words = t(name);
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), shown, count.map_or_else(|| words.to_string(), |count| format!("{words}, {count}"))));
+    widgets::reveal_focus(ui, &response);
+    if response.clicked() && !shown {
+        crate::sound::play(ui.ctx(), crate::sound::UiSound::Tab);
+    }
+    let hot = screen::heat(ui, &response).max(widgets::press_light(ui, &response));
+    let down = response.is_pointer_button_down_on() && !shown;
+    let painter = ui.painter();
+    painter.add(metal::slab(ui.ctx(), rect, if shown { metal::Slab::Main } else { metal::Slab::Plain }, if shown { 0.0 } else { hot }, down));
+    let room = (rect.width() - 2.0 * metal::slab_inset(rect.size()) - 4.0).max(1.0);
+    let galley = widgets::fitted_galley(ui, |size| RichText::new(words).font(strong(size)), letters(rect.height()), room, 0.6);
+    let cut = galley.elided;
+    metal::slab_text(painter, rect.center(), galley, if shown { CREAM_BRIGHT } else { metal::Slab::Plain.text(hot) }, down);
+    widgets::focus_ring(ui, &response, rect);
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if cut { response.hover_tip(words) } else { response }
+}
+
+/// What of a category stays as it is when it is put back, in a sentence (nothing: "").
+pub fn kept(category: Category) -> &'static str {
+    match category {
+        Category::Gameplay => t("Your name is kept."),
+        Category::Interface => t("The language is kept."),
+        _ => "",
+    }
+}
+
+/// A category's settings back to how they came, as RESTORE DEFAULTS has them, for a host that asked itself
+/// ([`SettingsView::leave_restoring`]); `screen`: the display's own size, `gpu`: the kind of graphics, where they are known.
+pub fn restore_category(category: Category, config: &mut Config, screen: Option<(u32, u32)>, gpu: Option<ta_config::GpuKind>) {
+    let came = config.as_it_came(screen, gpu);
+    restore(category, config, &came);
+}
+
+/// The settings [`restore_category`] puts back, and no others, as they are in `from`: its UNDO.
+pub fn take_category(category: Category, config: &mut Config, from: &Config) {
+    take(category, config, from.clone());
 }
 
 /// How long the row the drawn keyboard led to stays lit, in seconds.
@@ -1169,6 +1453,53 @@ struct Rows {
     led: Option<(&'static str, f64)>,
     /// A volume changed: let go of (true), or stepped or typed.
     heard: Option<(Volume, bool)>,
+    /// How they stand in their list.
+    fit: Fit,
+    /// The keys go to the first of them.
+    enter: bool,
+}
+
+/// How the rows of a list stand in it.
+#[derive(Clone, Copy, Debug)]
+struct Fit {
+    /// The room at a row's sides, within the light that lies on it.
+    margin: f32,
+    /// How far that light goes on past the rows' own room, at its left and at its right, and how much of its left end
+    /// lies under a conduit.
+    past: (f32, f32),
+    under: f32,
+    /// The room over and under a setting.
+    pad: f32,
+    /// How much of a row its control takes, and at most.
+    share: f32,
+    most: f32,
+    /// On a great screen: how large a switch is. The controls end where the rows do, the switches too, and the arrow back
+    /// stands before them.
+    switch: Option<egui::Vec2>,
+}
+
+impl Fit {
+    /// In a list of its own room (the game's Options), or on a narrow page.
+    const LISTED: Fit = Fit { margin: 12.0, past: (0.0, 0.0), under: 0.0, pad: 5.0, share: 0.48, most: 400.0, switch: None };
+
+    /// On a great screen: their light goes from conduit to conduit, `left` and `right` of what is in them.
+    fn on_the_wall(weight: f32, left: f32, right: f32, under: f32) -> Fit {
+        Fit { margin: 0.0, past: (left, right), under, pad: by(weight, 6.0, 10.0).round(), share: 0.63, most: 420.0, switch: Some(vec2(by(weight, 84.0, 112.0).round(), by(weight, 26.0, 32.0).round())) }
+    }
+
+    /// What a row `width` wide has for its name and its control.
+    fn inside(&self, width: f32) -> f32 {
+        width - 2.0 * self.margin
+    }
+
+    fn control(&self, width: f32) -> f32 {
+        (width * self.share).clamp(210.0, self.most)
+    }
+
+    /// How wide the controls' column is at the end of a row `width` wide, on a great screen.
+    fn column(&self, width: f32) -> Option<f32> {
+        self.switch.map(|_| self.control(self.inside(width) - BACK - 4.0))
+    }
 }
 
 impl Rows {
@@ -1242,7 +1573,7 @@ fn search_heading(ui: &mut Ui, category: Category, first: bool) -> bool {
             ui.spacing_mut().item_spacing.x = 7.0;
             let (mark, _) = ui.allocate_exact_size(vec2(8.0, 15.0), Sense::hover());
             ui.painter().add(metal::rivet(mark.center(), 3.2));
-            let label = ui.add(Label::new(RichText::new(format!("{}  ›", t(category.label()))).font(strong(13.5)).color(AMBER_BRIGHT).extra_letter_spacing(crate::i18n::tracking(1.6))).sense(Sense::click()));
+            let label = ui.add(Label::new(RichText::new(format!("{}  ›", t(category.label()))).font(strong(14.5)).color(CREAM_BRIGHT)).sense(Sense::click()));
             label.hover_tip(t("Show everything in this category")).on_hover_cursor(egui::CursorIcon::PointingHand)
         })
         .inner;
@@ -1254,8 +1585,9 @@ fn search_heading(ui: &mut Ui, category: Category, first: bool) -> bool {
 
 /// The places outside the settings a search found ([`SettingsView::set_found`]), under a caption:
 /// each a link as a category's heading is (a rivet, its name, an arrow) with what it is beside
-/// it. The one clicked (or given Enter), if any.
-fn found_links(ui: &mut Ui, found: &[Found]) -> Option<usize> {
+/// it; the keys `enter` at the first. The one clicked (or given Enter), if any.
+fn found_links(ui: &mut Ui, found: &[Found], enter: bool) -> Option<usize> {
+    ui.add_space(space::S);
     ui.label(caption("ELSEWHERE IN THE LAUNCHER"));
     ui.add_space(4.0);
     let mut clicked = None;
@@ -1265,7 +1597,7 @@ fn found_links(ui: &mut Ui, found: &[Found]) -> Option<usize> {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 let (mark, _) = ui.allocate_exact_size(vec2(8.0, 15.0), Sense::hover());
                 ui.painter().add(metal::rivet(mark.center(), 3.2));
-                let link = ui.add(Label::new(RichText::new(format!("{}  ›", place.name)).font(strong(13.5)).color(AMBER_BRIGHT)).truncate().sense(Sense::click()));
+                let link = ui.add(Label::new(RichText::new(format!("{}  ›", place.name)).font(strong(13.5)).color(CREAM_BRIGHT)).truncate().sense(Sense::click()));
                 widgets::focus_ring(ui, &link, link.rect.expand(1.0));
                 let kind = if place.detail.is_empty() { t(place.kind).to_string() } else { format!("{} · {}", t(place.kind), place.detail) };
                 ui.add(Label::new(RichText::new(kind).font(body(12.0)).color(STEEL)).truncate());
@@ -1273,6 +1605,9 @@ fn found_links(ui: &mut Ui, found: &[Found]) -> Option<usize> {
             })
             .inner;
         ui.add_space(2.0);
+        if enter && i == 0 {
+            link.request_focus();
+        }
         if link.clicked() {
             clicked = Some(i);
         }
@@ -1289,11 +1624,11 @@ fn setting_row(ui: &mut Ui, rows: &mut Rows, label: &'static str, hint: &str, ke
     }
     let words = keys::fill(hint, &rows.keys);
     let row = Row {
-        label: RichText::new(t(label)).font(strong(13.0)).extra_letter_spacing(crate::i18n::tracking(0.9)),
+        label: RichText::new(t(label)).font(strong(13.0)),
         under: if rows.worded { words.clone() } else { String::new() },
         told: Told::plain(label, t(label), words),
         undo: rows.changed.has(label).then(|| t("Back to how it came").to_string()),
-        pad: if rows.worded { 9 } else { 5 },
+        pad: if rows.worded { 9.0 } else { rows.fit.pad },
     };
     if row_with(ui, rows, row, add) {
         rows.undo = Some(label);
@@ -1302,7 +1637,8 @@ fn setting_row(ui: &mut Ui, rows: &mut Rows, label: &'static str, hint: &str, ke
 
 /// A setting that is on or off.
 fn toggle_row(ui: &mut Ui, rows: &mut Rows, label: &'static str, hint: &str, keywords: &str, value: &mut bool) {
-    setting_row(ui, rows, label, hint, keywords, |ui| toggle_control(ui, value, label));
+    let switch = rows.fit.switch;
+    setting_row(ui, rows, label, hint, keywords, |ui| toggle_control(ui, switch, value, label));
 }
 
 /// A volume: a slider in percent, heard as it is let go of.
@@ -1319,13 +1655,15 @@ fn volume_row(ui: &mut Ui, rows: &mut Rows, label: &'static str, hint: &str, key
     rows.heard = rows.heard.or(heard);
 }
 
-/// The switch of a [`toggle_row`], and its ON or OFF (dimmed with the rest of a disabled row).
-fn toggle_control(ui: &mut Ui, value: &mut bool, label: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        widgets::toggle_named(ui, value, label);
-        let colour = if !ui.is_enabled() { STEEL_DIM } else if *value { GREEN } else { STEEL };
-        ui.label(RichText::new(t(if *value { "ON" } else { "OFF" })).font(strong(12.0)).color(colour));
+/// The switch of a [`toggle_row`]: it says itself whether it is on. On a great screen it is this large, at the row's end.
+fn toggle_control(ui: &mut Ui, size: Option<egui::Vec2>, value: &mut bool, label: &str) {
+    ui.horizontal(|ui| match size {
+        Some(size) => {
+            let size = size.max(widgets::toggle_size_of(ui, size.y));
+            ui.add_space((ui.available_width() - size.x).max(0.0));
+            widgets::toggle_sized(ui, value, label, size, false)
+        }
+        None => widgets::toggle_named(ui, value, label),
     });
 }
 
@@ -1333,7 +1671,7 @@ fn toggle_control(ui: &mut Ui, value: &mut bool, label: &str) {
 /// its value, and for a row of five choices in equal segments; the rest for the name and what
 /// it does.
 pub fn control_width(width: f32) -> f32 {
-    (width * 0.48).clamp(210.0, 400.0)
+    Fit::LISTED.control(width)
 }
 
 /// Below this width a row's control goes under its name instead of beside it (the name and
@@ -1351,7 +1689,7 @@ struct Row {
     /// It is not as it came: marked at its edge, an arrow at its end puts it back (what the arrow says).
     undo: Option<String>,
     /// The room over and under what is in it.
-    pad: i8,
+    pad: f32,
 }
 
 /// The column of the arrows back at the rows' ends.
@@ -1367,8 +1705,9 @@ fn row_with(ui: &mut Ui, rows: &mut Rows, row: Row, add: impl FnOnce(&mut Ui)) -
     let label = label.color(if on { TEXT_BRIGHT } else { TEXT });
     let background = ui.painter().add(Shape::Noop);
     let width = ui.available_width();
-    let inside = width - 24.0;
-    let control = control_width(inside - BACK - 4.0);
+    let fit = rows.fit;
+    let inside = fit.inside(width);
+    let control = fit.control(inside - BACK - 4.0);
     // (Its label names its control, for a screen reader.)
     let words = label.text().to_owned();
     let mut back = false;
@@ -1388,7 +1727,7 @@ fn row_with(ui: &mut Ui, rows: &mut Rows, row: Row, add: impl FnOnce(&mut Ui)) -
         widgets::in_row(ui, label, &words, |ui| clicked = widgets::mark_button(ui, widgets::Glyph::Undo, BACK, tip).clicked());
         clicked
     });
-    let inner = Frame::new().inner_margin(Margin::symmetric(12, pad)).show(ui, |ui| {
+    let inner = Frame::new().inner_margin(Margin::symmetric(fit.margin as i8, pad as i8)).show(ui, |ui| {
         ui.set_width(inside);
         if inside < SIDE_BY_SIDE {
             ui.vertical(|ui| {
@@ -1419,7 +1758,9 @@ fn row_with(ui: &mut Ui, rows: &mut Rows, row: Row, add: impl FnOnce(&mut Ui)) -
             // (No gaps between the columns but the one put in; the control's own keep theirs.)
             let gap = ui.spacing().item_spacing.x;
             ui.spacing_mut().item_spacing.x = 0.0;
-            let text = (ui.available_width() - control - BACK - 4.0 - space::L).max(110.0);
+            // (The arrow back after the control; on a great screen before it, in the room between the two.)
+            let (between, after) = if fit.switch.is_some() { (BACK + 8.0, 0.0) } else { (space::L, BACK + 4.0) };
+            let text = (ui.available_width() - control - after - between).max(110.0);
             let label = ui.vertical(|ui| {
                 ui.set_width(text);
                 let pad = ((tall - text_height) / 2.0).floor();
@@ -1429,7 +1770,8 @@ fn row_with(ui: &mut Ui, rows: &mut Rows, row: Row, add: impl FnOnce(&mut Ui)) -
                 measured.0 = ui.min_rect().max.y - top;
                 label
             });
-            ui.add_space(space::L);
+            let beside = ui.cursor().min;
+            ui.add_space(between);
             ui.vertical(|ui| {
                 ui.set_width(control);
                 ui.spacing_mut().item_spacing = vec2(gap, 4.0);
@@ -1439,11 +1781,19 @@ fn row_with(ui: &mut Ui, rows: &mut Rows, row: Row, add: impl FnOnce(&mut Ui)) -
                 widgets::in_row(ui, label.inner, &words, add);
                 measured.1 = ui.min_rect().max.y - top;
             });
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.add_space(((tall - widgets::CONTROL_HEIGHT) / 2.0).max(0.0).floor());
-                back = arrow(ui, label.inner);
-            });
+            let down = ((tall - widgets::CONTROL_HEIGHT) / 2.0).max(0.0).floor();
+            if after > 0.0 {
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.add_space(down);
+                    back = arrow(ui, label.inner);
+                });
+            } else {
+                // (Drawn after its control all the same: the keys come to that first.)
+                let at = Rect::from_min_size(beside + vec2(4.0, down), vec2(BACK, widgets::CONTROL_HEIGHT));
+                let mut own = ui.new_child(UiBuilder::new().id_salt("ta_ui::settings::back").max_rect(at).layout(Layout::top_down(Align::Min)));
+                back = arrow(&mut own, label.inner);
+            }
         });
         if (measured.0 - text_height).abs() > 0.5 || (measured.1 - control_height).abs() > 0.5 {
             ui.data_mut(|d| d.insert_temp(id, measured));
@@ -1462,11 +1812,17 @@ fn row_with(ui: &mut Ui, rows: &mut Rows, row: Row, add: impl FnOnce(&mut Ui)) -
     if back && within && let Some(first) = first {
         crate::pad::comes_back(ui.ctx(), first);
     }
+    if rows.enter && let Some(first) = first {
+        rows.enter = false;
+        ui.memory_mut(|m| m.request_focus(first));
+    }
     if within && !rows.worded && let Some(focused) = rows.focused {
         // (What it does is told beside it: a screen reader says so after its name.)
         ui.ctx().accesskit_node_builder(focused, |node| node.set_description(told.words()));
     }
-    let over = ui.rect_contains_pointer(rect);
+    // (Its light may go on past the room of what is in it, to the conduits at the list's sides.)
+    let whole = Rect::from_min_max(pos2(rect.min.x - fit.past.0, rect.min.y), pos2(rect.max.x + fit.past.1, rect.max.y));
+    let over = ui.rect_contains_pointer(whole);
     if let Some(width) = rows.measured {
         rows.tallest = rows.tallest.max(plaque::height(ui, &told, width));
     }
@@ -1480,26 +1836,27 @@ fn row_with(ui: &mut Ui, rows: &mut Rows, row: Row, add: impl FnOnce(&mut Ui)) -
 
     let painter = ui.painter();
     let mut light = vec![];
-    if over || on {
-        light.push(metal::hgrad(rect, Color32::from_rgba_unmultiplied(255, 236, 190, 15), Color32::from_rgba_unmultiplied(255, 236, 190, 4)));
+    let lit = if motion::reduced(ui.ctx()) { if over || on { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_with_time(Id::new(("ta_ui::settings::lit", key)), over || on, 0.12) };
+    if lit > 0.0 {
+        light.push(screen::wash(whole, lit));
     }
     if let Some((_, since)) = rows.led.filter(|(led, _)| *led == key) {
         let left = 1.0 - motion::progress(ui.input(|i| i.time), since, LED as f32);
         if left > 0.0 {
-            light.push(metal::hgrad(rect, AMBER.gamma_multiply(0.34 * left), AMBER.gamma_multiply(0.08 * left)));
+            light.push(metal::hgrad(whole, LIVE.gamma_multiply(0.34 * left), LIVE.gamma_multiply(0.05 * left)));
             ui.ctx().request_repaint();
         }
     }
     painter.set(background, Shape::Vec(light));
-    // Not as it came: a brass bar at its edge, that grows as it is changed.
+    // Not as it came: a green light at its edge, that grows as it is changed.
     let marked = Id::new(("ta_ui::settings::changed", key));
     let changed = if motion::reduced(ui.ctx()) { if undo.is_some() { 1.0 } else { 0.0 } } else { ui.ctx().animate_bool_with_time(marked, undo.is_some(), 0.18) };
     if changed > 0.0 {
-        let bar = Rect::from_center_size(pos2(rect.min.x + 2.5, rect.center().y - 0.5), vec2(3.0, (rect.height() - 11.0) * motion::out_cubic(changed)));
-        painter.rect_filled(bar.expand(1.0), CornerRadius::same(1), Color32::from_black_alpha(150));
-        painter.add(metal::vgrad(bar, AMBER_BRIGHT, AMBER_DIM));
+        let bar = Rect::from_center_size(pos2(whole.min.x + fit.under + if fit.under > 0.0 { 5.0 } else { 2.5 }, rect.center().y - 0.5), vec2(3.0, (rect.height() - 11.0) * motion::out_cubic(changed)));
+        painter.rect_filled(bar.expand(1.0), CornerRadius::ZERO, Color32::from_black_alpha(150));
+        painter.add(metal::vgrad(bar, LIVE_BRIGHT, LIVE_DIM));
     }
-    painter.add(metal::seam(egui::Rangef::new(rect.min.x + 8.0, rect.max.x - 8.0), rect.max.y - 1.0));
+    painter.add(metal::seam(egui::Rangef::new(rect.min.x + fit.margin - 4.0, rect.max.x - fit.margin + 4.0), rect.max.y - 1.0));
     back
 }
 
@@ -1595,11 +1952,11 @@ fn name_problem(name: &str, taken: &[String]) -> Option<String> {
 
 fn gameplay(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, taken: &[String]) {
     setting_row(ui, rows, "COMMANDER NAME", "Your name in multiplayer games", "player name multiplayer nickname", |ui| {
-        let field = ui.add(TextEdit::singleline(&mut p.player_name).char_limit(limits::PLAYER_NAME_CHARS).hint_text(t("Commander")).margin(Margin::symmetric(10, 6)).min_size(vec2(0.0, widgets::CONTROL_HEIGHT)).vertical_align(egui::Align::Center).desired_width(ui.available_width()));
+        let field = widgets::field(ui, TextEdit::singleline(&mut p.player_name).char_limit(limits::PLAYER_NAME_CHARS).hint_text(t("Commander")).margin(Margin::symmetric(10, 6)).min_size(vec2(0.0, widgets::CONTROL_HEIGHT)).vertical_align(egui::Align::Center).desired_width(ui.available_width()));
         crate::pad::stays_in(&widgets::named_by_row(field));
         // (A name the profile cannot take is said at once: it would be put back, unsaid.)
         if let Some(problem) = name_problem(&p.player_name, taken) {
-            ui.add(Label::new(RichText::new(problem).font(body(12.0)).color(AMBER)).wrap());
+            ui.add(Label::new(RichText::new(problem).font(body(12.0)).color(WARN)).wrap());
         }
     });
     setting_row(ui, rows, "YOUR PICTURE", "Beside your lines on the chat and in the players panel (the computer players show their side's Commander)", "portrait avatar profile picture image photo", |ui| {
@@ -1609,7 +1966,7 @@ fn gameplay(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, taken: &[String]) {
             // outline in its place.
             let picture = crate::portrait::texture(ui.ctx());
             let (rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
-            ui.painter().add(metal::slab(ui.ctx(), rect, metal::Slab::Slot, 0.0, false));
+            ui.painter().add(metal::slab(ui.ctx(), rect, metal::Slab::Field, 0.0, false));
             let inside = rect.shrink(2.0);
             match &picture {
                 Some(tex) => {
@@ -1692,9 +2049,10 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
     toggle_row(ui, rows, "STRATEGIC ICONS", "Far out, where units are a few pixels across, each one shows as an icon in its owner's colour, its shape saying what it is. Off: the units themselves at every height.", "zoom out icons strategic overview symbols far units", &mut p.strategic_icons);
     toggle_row(ui, rows, "MINIMALIST FIRST-PERSON VIEW", "Riding in a unit: only its sight, its health and a radar, without the cockpit round them", "perspective cockpit hud first person unit eye minimal crosshair health", &mut p.minimalist_first_person);
     toggle_row(ui, rows, "CLASSIC INTERFACE", "TA's own 1997 side panel, resource bar and build menus in battle", "hud old original panel", &mut p.classic_interface);
+    let switch = rows.fit.switch;
     setting_row(ui, rows, "ORIGINAL PIXELS", "The classic interface's art and lettering in TA's own square pixels, enlarged as they are. Off: smoothed for your screen, sharp at any size", "classic interface hud pixels pixelated pixel art sharp smooth blurry retro scaling filter", |ui| {
         let classic = p.classic_interface;
-        ui.add_enabled_ui(classic, |ui| toggle_control(ui, &mut p.classic_pixels, "ORIGINAL PIXELS"));
+        ui.add_enabled_ui(classic, |ui| toggle_control(ui, switch, &mut p.classic_pixels, "ORIGINAL PIXELS"));
     });
     toggle_row(ui, rows, "MODS' INTERFACE THEMES", "Battles played with a mod that has an interface theme show the HUD in the mod's colours, pictures and font. Off: TA Reborn's own always.", "mod theme hud colours colors skin look interface style font", &mut p.mod_themes);
     toggle_row(ui, rows, "COMPANION SCREEN", "Every battle opens the companion screen on your second display: the map and intel beside the battle. Its key ({companion}) opens and closes it at any time.", "second monitor display screen map intel window dual", &mut p.companion);
@@ -1712,9 +2070,9 @@ fn interface(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, launcher: &mut Laun
             ui.add(Label::new(RichText::new(t("Forged Alliance's look is made from your own copy of the game: the launcher's Mods page, SUPREME COMMANDER…, MENUS.")).font(body(12.0)).color(STEEL)).wrap());
         }
     });
-    setting_row(ui, rows, "MENU BACKDROP", "Behind the game's title menu: a film of short scenes staged on TA Reborn's worlds (the season's at Halloween, Christmas and the New Year), or a battle between computer players as it plays", "title main menu background scene film cinematic attract battle", |ui| {
+    setting_row(ui, rows, "MENU BACKDROP", "Behind the game's title menu: the wall with both sides' signs (left alone a while, the menu steps aside for the film), a film of short scenes staged on TA Reborn's worlds (the season's at Halloween, Christmas and the New Year), or a battle between computer players as it plays", "title main menu background wall scene film cinematic attract battle", |ui| {
         ui.add_enabled_ui(!fa_menus, |ui| {
-            widgets::segmented_fill(ui, &mut p.menu_backdrop, &[(MenuBackdrop::Film, n("FILM")), (MenuBackdrop::Battle, n("BATTLE"))]);
+            widgets::segmented_fill(ui, &mut p.menu_backdrop, &[(MenuBackdrop::Wall, n("WALL")), (MenuBackdrop::Film, n("FILM")), (MenuBackdrop::Battle, n("BATTLE"))]);
         });
         if fa_menus {
             ui.add(Label::new(RichText::new(t("Forged Alliance's menus show its own pictures.")).font(body(12.0)).color(STEEL)).wrap());
@@ -1740,7 +2098,7 @@ fn companion_display(ui: &mut Ui, chosen: &mut String, displays: &[(String, Stri
         options.push((chosen.clone(), tf("{display} (not connected)", &[("display", &display_name(chosen))])));
     }
     let current = options.iter().find(|(name, _)| name == chosen).map_or_else(String::new, |(_, label)| label.clone());
-    let list = egui::ComboBox::from_id_salt("ta_ui::settings::companion_display").selected_text(current).width(ui.available_width()).show_ui(ui, |ui| {
+    let list = egui::ComboBox::from_id_salt("ta_ui::settings::companion_display").selected_text(current).width(ui.available_width()).show_list(ui, |ui| {
         for (name, label) in options {
             ui.selectable_value(chosen, name, label);
         }
@@ -1795,8 +2153,9 @@ fn accessibility(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay) {
     toggle_row(ui, rows, "REDUCED MOTION", "Reduce menu animation, camera shake and cockpit movement", "accessibility motion shake recoil sway animation", &mut p.reduced_motion);
     // (Reduced motion leaves the shake out whatever this says: the row is dimmed then.)
     let reduced = p.reduced_motion;
+    let switch = rows.fit.switch;
     setting_row(ui, rows, "SCREEN SHAKE", "Big blasts shake the view (TA's +noshake stops it for one battle). Reduced motion leaves it out too.", "camera shake explosion blast noshake motion sickness", |ui| {
-        ui.add_enabled_ui(!reduced, |ui| toggle_control(ui, &mut p.screen_shake, "SCREEN SHAKE"));
+        ui.add_enabled_ui(!reduced, |ui| toggle_control(ui, switch, &mut p.screen_shake, "SCREEN SHAKE"));
     });
     toggle_row(ui, rows, "REDUCED FLASHES", "Reduce bright combat effects and pulsing warnings. Some flashes remain.", "accessibility flashes brightness flicker effects", &mut p.reduced_flashes);
     toggle_row(ui, rows, "TA CURSORS", "The original animated cursors in battle (off: the system cursor)", "mouse pointer accessibility", &mut p.ta_cursors);
@@ -1890,8 +2249,9 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     toggle_row(ui, rows, "HD SURFACES", "Up close: smooth ground with fine grain and relief; units with worn edges, battle damage, shining metal and glowing lights", "texture detail high definition damage wear", &mut g.hd_surfaces);
     // (It is drawn only with HD surfaces and High or Ultra effects: the row is dimmed without.)
     let can_move = g.hd_surfaces && matches!(g.effects, Quality::High | Quality::Ultra);
+    let switch = rows.fit.switch;
     setting_row(ui, rows, "GROUND IN THE WIND", "Up close, grass waves, sand streams and snow drifts in the wind (modern camera, with HD surfaces and High or Ultra effects; reduced motion keeps it still)", "grass sand snow wind animated terrain ground moving", |ui| {
-        ui.add_enabled_ui(can_move, |ui| toggle_control(ui, &mut g.ground_life, "GROUND IN THE WIND"));
+        ui.add_enabled_ui(can_move, |ui| toggle_control(ui, switch, &mut g.ground_life, "GROUND IN THE WIND"));
     });
     toggle_row(ui, rows, "3D TREES AND ROCKS", "Close to the ground, trees, bushes and rocks are modelled in 3D, swaying in the wind and casting shadows (modern camera)", "trees forest foliage bushes rocks models 3d", &mut g.trees_3d);
     let ray_tracing = if !g.gpu.is_empty() && !g.gpu_ray_tracing {
@@ -1917,7 +2277,7 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
             (TimeOfDay::Cycle, n("Day and night")),
         ];
         let current = options.iter().find(|(v, _)| *v == g.time_of_day).map_or("", |(_, label)| label);
-        let list = egui::ComboBox::from_id_salt("ta_ui::settings::time_of_day").selected_text(t(current)).width(ui.available_width()).show_ui(ui, |ui| {
+        let list = egui::ComboBox::from_id_salt("ta_ui::settings::time_of_day").selected_text(t(current)).width(ui.available_width()).show_list(ui, |ui| {
             for (value, label) in options {
                 ui.selectable_value(&mut g.time_of_day, value, t(label));
             }
@@ -2015,7 +2375,7 @@ fn resolution(ui: &mut Ui, g: &mut Graphics, custom: &mut bool, native: Option<(
     ui.horizontal(|ui| {
         // (Across the column; beside the width and height boxes when they show.)
         let fields = if *custom || !is_preset { 2.0 * ui.spacing().interact_size.x + 3.0 * ui.spacing().item_spacing.x + 12.0 } else { 0.0 };
-        let list = egui::ComboBox::from_id_salt("ta_ui::settings::resolution").selected_text(selected).width(ui.available_width() - fields).show_ui(ui, |ui| {
+        let list = egui::ComboBox::from_id_salt("ta_ui::settings::resolution").selected_text(selected).width(ui.available_width() - fields).show_list(ui, |ui| {
             for &(w, h) in &options {
                 if ui.selectable_label(!*custom && current == (w, h), resolution_text(w, h, native)).clicked() {
                     g.width = w;
@@ -2881,6 +3241,11 @@ mod tests {
         /// search stands over it, in its host's head.
         fitted: bool,
         headed: bool,
+        /// They stand on the launcher's page ([`SettingsView::stand`]), its steel this heavy; what its own search field
+        /// has in it; and where everything stood as last drawn.
+        standing: Option<f32>,
+        searches: Option<String>,
+        wall: Option<Wall>,
         /// The controls as last drawn ([`Spoken`]), and the volumes there were to hear so far.
         spoken: Vec<Spoken>,
         heard: Vec<Volume>,
@@ -2913,7 +3278,7 @@ mod tests {
             ctx.enable_accesskit();
             let mut view = SettingsView::default();
             view.open(category);
-            let mut window = Window { ctx, view, config: Config::default(), pixels, time: 1.0, fitted: false, headed: false, spoken: Vec::new(), heard: Vec::new() };
+            let mut window = Window { ctx, view, config: Config::default(), pixels, time: 1.0, fitted: false, headed: false, standing: None, searches: None, wall: None, spoken: Vec::new(), heard: Vec::new() };
             window.settle();
             window
         }
@@ -2924,6 +3289,14 @@ mod tests {
             crate::pad::keep_focus(&window.ctx);
             window.config = Config::default().as_it_came(host().native, host().gpu_kind);
             window.fitted = true;
+            window.settle();
+            window
+        }
+
+        /// On the launcher's page: the categories on the wall, the screens the settings stand on beside them.
+        fn on_the_wall(category: Category, weight: f32, pixels: egui::Vec2) -> Window {
+            let mut window = Window::fitted(category, pixels);
+            window.standing = Some(weight);
             window.settle();
             window
         }
@@ -2942,8 +3315,8 @@ mod tests {
             let mut host = host();
             (host.height, host.in_game) = (None, !self.fitted);
             let (view, config) = (&mut self.view, &mut self.config);
-            let (fitted, headed) = (self.fitted, self.headed);
-            let mut heard = None;
+            let (fitted, headed, standing, searches) = (self.fitted, self.headed, self.standing, self.searches.clone());
+            let (mut heard, mut wall) = (None, None);
             let mut output = self.ctx.run_ui(raw, |ui| {
                 if !fitted {
                     crate::scroll::show(ui, ScrollArea::vertical().auto_shrink([false, false]), crate::scroll::Behind::Plate, |ui| view.show(ui, config, &host));
@@ -2952,9 +3325,20 @@ mod tests {
                 if headed {
                     view.search_box(ui, 300.0);
                 }
+                if let Some(text) = &searches {
+                    view.searched(ui.ctx(), text);
+                }
                 host.height = Some(ui.available_height());
+                if let Some(weight) = standing {
+                    let room = Rect::from_min_size(ui.cursor().min, ui.available_size());
+                    let aside = (room.width() * 0.31).clamp(300.0, 620.0).min(room.width() * 0.5).floor();
+                    let aside = stands_beside(ui, room.width(), weight, aside).then_some(aside);
+                    view.stand(Standing { weight, aside, picture: false });
+                    wall = Some(Wall::of(&wall::Asked { room, weight, categories: Category::shown(true).count(), longest: longest(ui, weight, true), aside, picture: false }));
+                }
                 heard = view.show(ui, config, &host).heard.or(heard);
             });
+            self.wall = wall;
             self.heard.extend(heard);
             output.textures_delta.clear();
             let zoom = self.ctx.zoom_factor();
@@ -3097,28 +3481,108 @@ mod tests {
     /// pointed at; and of what was looked at last while nothing is.
     #[test]
     fn the_plaque_tells_of_what_is_looked_at() {
-        let mut window = Window::fitted(Category::Gameplay, vec2(1100.0, 640.0));
-        assert_eq!(window.view.says.name, "GAMEPLAY", "what is listed, to begin with");
-        let at = window.named("AUTOSAVE").unwrap().rect.center();
-        window.pointer(at - vec2(200.0, 0.0), None);
-        window.frame(Vec::new());
-        assert_eq!(window.view.says.key, "AUTOSAVE", "anywhere on its row");
-        assert!(!window.view.says.words().is_empty());
-        window.focus_on("BATTLE TIPS");
-        assert_eq!(window.view.says.key, "BATTLE TIPS", "the keys moved last");
-        window.pointer(at, None);
-        window.frame(Vec::new());
-        assert_eq!(window.view.says.key, "AUTOSAVE", "the pointer did");
-        let sound = window.named("SOUND").unwrap().rect.center();
-        window.pointer(sound, None);
-        window.frame(Vec::new());
-        assert_eq!(window.view.says.name, "SOUND");
-        window.pointer(egui::pos2(700.0, 636.0), None);
-        window.frame(Vec::new());
-        assert_eq!(window.view.says.key, "AUTOSAVE", "looked at last");
-        window.view.open(Category::Sound);
+        // (On a sheet, and on the launcher's page; and where nothing is to be told of in each.)
+        let sheet = Window::fitted(Category::Gameplay, vec2(1100.0, 640.0));
+        let page = Window::on_the_wall(Category::Gameplay, 1.0, vec2(1156.0, 668.0));
+        for (mut window, nothing) in [(sheet, pos2(700.0, 636.0)), (page, pos2(1100.0, 640.0))] {
+            assert_eq!(window.view.says.name, "GAMEPLAY", "what is listed, to begin with");
+            let at = window.named("AUTOSAVE").unwrap().rect.center();
+            window.pointer(at - vec2(200.0, 0.0), None);
+            window.frame(Vec::new());
+            assert_eq!(window.view.says.key, "AUTOSAVE", "anywhere on its row");
+            assert!(!window.view.says.words().is_empty());
+            window.focus_on("BATTLE TIPS");
+            assert_eq!(window.view.says.key, "BATTLE TIPS", "the keys moved last");
+            window.pointer(at, None);
+            window.frame(Vec::new());
+            assert_eq!(window.view.says.key, "AUTOSAVE", "the pointer did");
+            let sound = window.named("SOUND").unwrap().rect.center();
+            window.pointer(sound, None);
+            window.frame(Vec::new());
+            assert_eq!(window.view.says.name, "SOUND");
+            window.pointer(nothing, None);
+            window.frame(Vec::new());
+            assert_eq!(window.view.says.key, "AUTOSAVE", "looked at last");
+            window.view.open(Category::Sound);
+            window.settle();
+            assert_eq!(window.view.says.name, "SOUND", "another category begins with itself");
+        }
+    }
+
+    /// On the launcher's page, in a large window and a small one, every category has its button where the wall has room for
+    /// it, and every control of its settings is on the great screen: none under the steel at its sides, none over another.
+    #[test]
+    fn on_the_wall_every_control_has_its_place() {
+        for (weight, wide, high) in [(1.0, 1156.0, 668.0), (0.74, 808.0, 506.0), (0.62, 616.0, 330.0)] {
+            for category in Category::shown(true) {
+                let window = Window::on_the_wall(category, weight, vec2(wide, high));
+                let wall = window.wall.as_ref().unwrap();
+                let at = format!("{} at {wide}x{high}", category.label());
+                for (name, button) in Category::shown(true).map(Category::label).chain(["CHANGED"]).zip(&wall.buttons) {
+                    let place = window.named(name).unwrap_or_else(|| panic!("{at}: no {name}")).rect;
+                    assert!((place.min - button.min).abs().max_elem() < 1.5 && (place.max - button.max).abs().max_elem() < 1.5, "{at}: {name} at {place:?}, not {button:?}");
+                }
+                let path = wall.list.path;
+                let glass = path.shrink(steel::half(weight) - 0.5);
+                let controls = [Role::Slider, Role::SpinButton, Role::ComboBox, Role::TextInput, Role::Button, Role::RadioButton, Role::CheckBox, Role::Switch];
+                let listed: Vec<&Spoken> = window.spoken.iter().filter(|c| controls.contains(&c.role) && path.contains(c.rect.center())).collect();
+                assert!(listed.len() > 2, "{at}: {listed:?}");
+                for (i, a) in listed.iter().enumerate() {
+                    assert!(a.rect.min.x >= glass.min.x && a.rect.max.x <= glass.max.x, "{at}: {a:?} runs under the steel of {path:?}");
+                    for b in &listed[i + 1..] {
+                        assert!(!a.rect.shrink(1.0).intersects(b.rect.shrink(1.0)), "{at}: {a:?} over {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A search field of the host's own: what it has in it is searched for over every category, the keys go on from it
+    /// into the list, and there is no category for RESTORE DEFAULTS to put back while a search lists the settings, or
+    /// CHANGED does.
+    #[test]
+    fn a_hosts_own_search_is_over_every_category() {
+        let mut window = Window::on_the_wall(Category::Sound, 1.0, vec2(1156.0, 668.0));
+        assert_eq!(window.view.restorable(), Some(Category::Sound));
+        window.searches = Some("autosave".into());
         window.settle();
-        assert_eq!(window.view.says.name, "SOUND", "another category begins with itself");
+        assert!(window.named("AUTOSAVE").is_some() && window.named("UNIT LIMIT").is_none(), "{:?}", window.spoken);
+        assert_eq!((window.view.typed(), window.view.restorable()), ("autosave", None));
+        window.view.enter_the_list();
+        window.settle();
+        assert_eq!(window.focused().map(|control| control.name.as_str()), Some("AUTOSAVE"), "the first thing in it");
+        window.searches = Some(String::new());
+        window.settle();
+        assert_eq!(window.view.restorable(), Some(Category::Sound), "the one that was shown");
+        window.view.show_changed();
+        window.settle();
+        assert_eq!(window.view.restorable(), None);
+    }
+
+    /// Up from the first category is the search over the page, and down from there the categories again.
+    #[test]
+    fn up_from_the_first_category_is_the_search() {
+        let mut window = Window::on_the_wall(Category::Gameplay, 1.0, vec2(1156.0, 720.0));
+        window.headed = true;
+        window.settle();
+        window.focus_on("GAMEPLAY");
+        window.tap(Key::ArrowUp);
+        assert!(window.focused().is_some_and(|control| control.name.contains("Search settings")), "{:?}", window.focused());
+    }
+
+    /// What the benchmark measured of a setting is told by the setting's name: each of those names is a setting's.
+    #[test]
+    fn what_a_setting_costs_is_told_by_its_name() {
+        use ta_config::benchmark::{Effect, EffectRun, Report, Stats};
+        let run = |effect: Effect| EffectRun { effect, stats: Stats { gpu_ms: if effect == Effect::High { 10.0 } else { 8.0 }, ..Stats::default() } };
+        let report = Report { gpu_timed: true, effects: Effect::ALL.map(run).to_vec(), ..Report::default() };
+        let (config, launcher) = (Config::default(), Host { in_game: false, ..host() });
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut every = Vec::new();
+        ctx.run_ui(egui::RawInput::default(), |ui| every = SettingsView::every(ui, &config, &launcher)).drop_without_applying_deltas();
+        let told = every.iter().filter(|setting| crate::benchmark::cost(&report, &setting.name).is_some()).count();
+        assert_eq!(told, Effect::ALL.len() - 1, "every effect it plays but High itself");
     }
 
     /// The plaque under the list is as tall from row to row as the category's longest words need: the list's
@@ -3558,7 +4022,7 @@ mod tests {
         let words = "The benchmark run yesterday recommends Medium graphics for this computer.";
         let mut launcher = host();
         launcher.in_game = false;
-        launcher.optimise = Some(Optimise { recommendation: Some((&rec, words)), none: "", undo: None, held: None });
+        launcher.optimise = Some(Optimise { recommendation: Some((&rec, words)), none: "", undo: None, held: None, report: None, effects: None });
         let mut view = SettingsView::default();
         view.open(Category::Graphics);
         let mut config = Config::default();
@@ -3601,14 +4065,14 @@ mod tests {
         // Applied, the settings before it kept by the host: what APPLY changed, and UNDO.
         let before = config.graphics.clone();
         rec.apply(&mut config.graphics, &mut config.gameplay.unit_limit);
-        launcher.optimise = Some(Optimise { recommendation: Some((&rec, words)), none: "", undo: Some((&before, config.gameplay.unit_limit)), held: None });
+        launcher.optimise = Some(Optimise { recommendation: Some((&rec, words)), none: "", undo: Some((&before, config.gameplay.unit_limit)), held: None, report: None, effects: None });
         let (_, texts) = frame(&mut view, &mut config, &launcher);
         for words in ["WHAT APPLY CHANGED", "✔ APPLIED", "UNDO"] {
             assert!(has(&texts, words), "{words}: {texts:?}");
         }
         assert!(!has(&texts, "APPLY THESE SETTINGS"));
         // No run of this computer: why, and QUICK RUN, held with why it cannot run now.
-        launcher.optimise = Some(Optimise { recommendation: None, none: "No benchmark of this computer yet.", undo: None, held: Some("The game is running. Close it to run the benchmark.") });
+        launcher.optimise = Some(Optimise { recommendation: None, none: "No benchmark of this computer yet.", undo: None, held: Some("The game is running. Close it to run the benchmark."), report: None, effects: None });
         let (_, texts) = frame(&mut view, &mut config, &launcher);
         for words in ["No benchmark of this computer yet.", "QUICK RUN", "The game is running. Close it to run the benchmark."] {
             assert!(has(&texts, words), "{words}: {texts:?}");

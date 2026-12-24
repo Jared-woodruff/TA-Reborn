@@ -854,7 +854,7 @@ impl Minimap {
             let beat = (now * 1.2).fract() as f32;
             for &(s, size) in pulses.iter().take(64) {
                 let r = size / 2.0 + 2.0 + beat * 6.0;
-                edged_ring(&painter, s, r, 1.5, crate::theme::pal().accent_bright.gamma_multiply(1.0 - beat));
+                edged_ring(&painter, s, r, 1.5, crate::theme::caution().gamma_multiply(1.0 - beat));
             }
             // The Commanders: a ring of their health round them, from the top, clockwise.
             for &(s, size, health) in &commanders {
@@ -1058,7 +1058,7 @@ impl Minimap {
             painter.add(egui::Shape::closed_line(pts.clone(), Stroke::new(3.4, Color32::from_black_alpha(120))));
         }
         painter.add(egui::Shape::closed_line(pts, Stroke::new(if companion { 1.6 } else { 1.2 }, Color32::from_rgba_unmultiplied(255, 255, 255, 200))));
-        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_rgb(214, 170, 64)), egui::StrokeKind::Outside);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, crate::theme::pal().line_hi), egui::StrokeKind::Outside);
 
         // Which button looks there and which orders the selection there, by the order button
         // (`buttons::take`): with right-button orders the left button looks and the right one

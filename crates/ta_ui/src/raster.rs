@@ -1,21 +1,22 @@
 //! What egui lays out drawn without a window or a graphics card, as a picture of any size: a card to be shown
-//! around (`pages/share.rs`) is the same from every window and every computer. It draws as `egui_glow` does:
+//! around (the launcher's `pages/score/share.rs`) is the same from every window and every computer, and the look
+//! itself can be seen from a test ([`crate::specimen`]). It draws as `egui_glow` does:
 //! triangles, their colours and textures multiplied and laid over each other in gamma space, a pixel
 //! belonging to a triangle when its middle does.
 
 use std::collections::HashMap;
 
 use egui::epaint::{ClippedPrimitive, ImageData, Mesh, Primitive, Vertex};
-use egui::{Color32, ColorImage, Pos2, Rect, TextureId, TexturesDelta};
+use egui::{Color32, ColorImage, Context, Event, Pos2, RawInput, Rect, TextureId, TexturesDelta, Ui, Vec2};
 
 /// The textures what is drawn has, as egui hands them out; after each, once it has been drawn that small, the
 /// same half as large, and half of that.
 #[derive(Default)]
-pub(crate) struct Textures(HashMap<TextureId, Vec<ColorImage>>);
+pub struct Textures(HashMap<TextureId, Vec<ColorImage>>);
 
 impl Textures {
     /// Takes in what has changed of them since. (None is let go of: they live as long as one picture.)
-    pub(crate) fn take(&mut self, mut delta: TexturesDelta) {
+    pub fn take(&mut self, mut delta: TexturesDelta) {
         for (id, changes) in std::mem::take(&mut delta.set) {
             for change in changes {
                 let ImageData::Color(image) = change.image;
@@ -39,9 +40,28 @@ impl Textures {
     }
 }
 
+/// What `add` lays out on a page of `size` points at `scale` pixels a point in our look, a few frames on (what fades in
+/// is there), with the pointer at `pointer`.
+pub fn page(size: Vec2, scale: f32, pointer: Option<Pos2>, mut add: impl FnMut(&mut Ui)) -> ColorImage {
+    let ctx = Context::default();
+    crate::theme::install(&ctx);
+    let mut textures = Textures::default();
+    let mut last = Vec::new();
+    for frame in 0..4 {
+        // (No card's limit to keep to.)
+        let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(f64::from(frame) * 0.5), max_texture_side: Some(16384), ..Default::default() };
+        raw.viewports.entry(raw.viewport_id).or_default().native_pixels_per_point = Some(scale);
+        raw.events.extend(pointer.map(Event::PointerMoved));
+        let output = ctx.run_ui(raw, |ui| add(ui));
+        textures.take(output.textures_delta);
+        last = ctx.tessellate(output.shapes, output.pixels_per_point);
+    }
+    draw([(size.x * scale).round() as usize, (size.y * scale).round() as usize], scale, &last, &mut textures, Color32::BLACK)
+}
+
 /// The picture of `shapes` (as `Context::tessellate` has them), `size` pixels large, `scale` of them a point,
 /// over `under`: drawn in bands, one a thread, each the same as it would be alone.
-pub(crate) fn draw(size: [usize; 2], scale: f32, shapes: &[ClippedPrimitive], textures: &mut Textures, under: Color32) -> ColorImage {
+pub fn draw(size: [usize; 2], scale: f32, shapes: &[ClippedPrimitive], textures: &mut Textures, under: Color32) -> ColorImage {
     let mut picture = ColorImage::filled(size, under);
     // The textures as small as they are drawn, made before all of the bands look at them.
     for (mesh, _) in meshes(shapes) {

@@ -1,6 +1,6 @@
 //! Discoverable shortcuts, and the footer's word on how things stand, shared by every launcher page.
 use ta_ui::tooltip::TooltipExt as _;
-use egui::{Align, Align2, Color32, Modifiers, Rect, RichText, Ui, pos2, vec2};
+use egui::{Align, Color32, Modifiers, Rect, RichText, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
 use super::{Action, LauncherApp, Page, page_label};
@@ -81,7 +81,7 @@ impl LauncherApp {
         let mut job = egui::text::LayoutJob::default();
         let font = body(11.5);
         if let Some(reason) = &reason {
-            job.append(reason, 0.0, egui::TextFormat::simple(font.clone(), AMBER));
+            job.append(reason, 0.0, egui::TextFormat::simple(font.clone(), WARN));
         }
         // (Its first line: a tooltip may go on with a list.)
         if let Some(hint) = hint.as_deref().and_then(|hint| hint.lines().next()) {
@@ -219,16 +219,16 @@ impl LauncherApp {
             if failed {
                 items.push(Activity { page: Page::Play, text: t("UPDATE FAILED").to_string(), color: RED, update: true });
             } else if waiting {
-                items.push(Activity { page: Page::Play, text: tf("UPDATE v{version}", &[("version", &download.version)]), color: SKY, update: true });
+                items.push(Activity { page: Page::Play, text: tf("UPDATE v{version}", &[("version", &download.version)]), color: LIVE, update: true });
             }
         }
         if self.download.is_none() && let crate::update::UpdateState::Available(release) = &self.update {
-            items.push(Activity { page: Page::Play, text: tf("UPDATE v{version}", &[("version", &release.number())]), color: SKY, update: true });
+            items.push(Activity { page: Page::Play, text: tf("UPDATE v{version}", &[("version", &release.number())]), color: LIVE, update: true });
         }
         if self.game_running() {
             let benchmark = self.benchmarks.running.is_some();
             items.push(Activity { page: if benchmark { Page::Benchmark } else { Page::Play },
-                text: t(if benchmark { "BENCHMARK RUNNING" } else { "GAME RUNNING" }).to_string(), color: AMBER, update: false });
+                text: t(if benchmark { "BENCHMARK RUNNING" } else { "GAME RUNNING" }).to_string(), color: LIVE, update: false });
         }
         items
     }
@@ -314,8 +314,8 @@ impl LauncherApp {
         }
         if !hidden.is_empty() {
             let (rect, response) = ui.allocate_exact_size(vec2(more_width, 24.0), egui::Sense::hover());
-            ui.painter().add(ta_ui::metal::well(rect, INSET));
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, format!("+{}", hidden.len()), strong(11.0), TEXT);
+            let more = widgets::galley(ui, RichText::new(format!("+{}", hidden.len())).font(value(13.0)));
+            ta_ui::metal::outlined(ui.painter(), rect.center() - more.size() / 2.0, more, STEEL);
             response.hover_tip(hidden.join("\n"));
         }
     }
@@ -323,55 +323,50 @@ impl LauncherApp {
 
 /// What a chip needs across: its lamp and its words.
 fn chip_width(ui: &Ui, item: &Activity) -> f32 {
-    (22.0 + widgets::galley(ui, chip_words(&item.text)).size().x + 12.0).ceil()
+    (CHIP_WORDS_AT + widgets::galley(ui, chip_words(&item.text)).size().x + 12.0).ceil()
 }
+
+/// Where a chip's words begin: past its frame and its lamp.
+const CHIP_WORDS_AT: f32 = 22.0;
 
 fn chip_words(words: &str) -> RichText {
-    RichText::new(words).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))
+    RichText::new(words).font(strong(11.5))
 }
 
-/// An activity's chip: a dark plate, its lamp and its words.
+/// An activity's chip: a small button, a lamp in it that says how it stands, and its words.
 fn activity_chip(ui: &mut Ui, item: &Activity) -> egui::Response {
     let width = chip_width(ui, item).min(ui.available_width().max(60.0));
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 26.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &item.text));
     if ui.is_rect_visible(rect) {
-        let hot = response.hovered() || response.has_focus();
+        let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), 0.12);
+        let down = response.is_pointer_button_down_on();
         let painter = ui.painter();
-        painter.add(ta_ui::metal::well(rect, if hot { PANEL_HI } else { INSET }));
-        painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, item.color.gamma_multiply(if hot { 0.55 } else { 0.3 })), egui::StrokeKind::Inside);
-        painter.add(ta_ui::metal::lamp(egui::pos2(rect.left() + 11.0, rect.center().y), 3.2, item.color, 1.0));
-        let text = egui::WidgetText::from(chip_words(&item.text).color(if hot { TEXT_BRIGHT } else { item.color }))
-            .into_galley(ui, Some(egui::TextWrapMode::Truncate), (rect.width() - 34.0).max(1.0), egui::TextStyle::Body);
-        painter.galley(egui::pos2(rect.left() + 22.0, rect.center().y - text.size().y / 2.0), text, item.color);
+        painter.add(ta_ui::metal::slab_slim(ui.ctx(), rect, ta_ui::metal::Slab::Plain, hot, down));
+        let mut lamp = ta_ui::steel::Works::new(ui.ctx(), 0.74);
+        lamp.one_lamp(Rect::from_center_size(pos2(rect.left() + 13.5, rect.center().y), vec2(5.0, 13.0)), 1.0, ta_ui::steel::Lamp::of(item.color));
+        painter.add(lamp.done());
+        let text = egui::WidgetText::from(chip_words(&item.text)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (rect.width() - CHIP_WORDS_AT - 9.0).max(1.0), egui::TextStyle::Body);
+        let center = pos2(rect.left() + CHIP_WORDS_AT + text.size().x / 2.0, rect.center().y);
+        ta_ui::metal::slab_text(painter, center, text, CREAM.lerp_to_gamma(CREAM_BRIGHT, hot), down);
         widgets::focus_ring(ui, &response, rect);
     }
     response.hover_tip_ui(|ui| { ui.label(&item.text); ui.label(RichText::new(t("Open activity")).color(STEEL)); })
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A key of a keyboard as a button (the footer's F1): a dark keycap on a lighter rim, its face
-/// lit along the top, the legend in cream; it warms to brass under the pointer and sinks when
-/// pressed. `key` is not translated.
+/// A key of a keyboard as a button (the footer's F1): a small worn plate. `key` is not translated.
 fn keycap(ui: &mut Ui, key: &str) -> egui::Response {
-    let legend = widgets::galley(ui, RichText::new(key).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)));
-    let (rect, response) = ui.allocate_exact_size(vec2((legend.size().x + 16.0).max(30.0), 20.0), egui::Sense::click());
+    let legend = widgets::galley(ui, RichText::new(key).font(strong(12.0)));
+    let (rect, response) = ui.allocate_exact_size(vec2((legend.size().x + 14.0).max(30.0), 24.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), t("KEYBOARD SHORTCUTS")));
     if response.clicked() { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button); }
     if ui.is_rect_visible(rect) {
         let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), ui.is_enabled() && (response.hovered() || response.has_focus()), 0.12);
         let down = response.is_pointer_button_down_on();
         let painter = ui.painter();
-        // The rim the key sits in, then its face (a little shorter: the key's depth below it).
-        painter.rect_filled(rect, 3.0, ta_ui::metal::STEEL_EDGE);
-        let face = Rect::from_min_max(rect.min + vec2(1.0, if down { 2.0 } else { 1.0 }), rect.max - vec2(1.0, if down { 1.0 } else { 3.0 }));
-        painter.rect_filled(Rect::from_min_max(pos2(face.min.x, face.max.y - 1.0), rect.max - vec2(1.0, 1.0)), 2.0, Color32::from_rgb(24, 23, 20));
-        painter.add(ta_ui::metal::vgrad(face, Color32::from_rgb(64, 62, 55).lerp_to_gamma(AMBER_DIM, 0.35 * hot), Color32::from_rgb(40, 39, 34)));
-        painter.hline(face.x_range().shrink(1.0), face.min.y + 0.5, egui::Stroke::new(1.0, Color32::from_white_alpha((34.0 + 40.0 * hot) as u8)));
-        painter.rect_stroke(rect, 3.0, egui::Stroke::new(1.0, LINE_HI.lerp_to_gamma(AMBER, hot)), egui::StrokeKind::Inside);
-        let at = face.center() - legend.size() / 2.0;
-        painter.galley(at + vec2(0.0, 1.0), legend.clone(), Color32::from_black_alpha(170));
-        painter.galley(at, legend, CREAM.lerp_to_gamma(AMBER_BRIGHT, hot));
+        painter.add(ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Plate, hot, down));
+        ta_ui::metal::slab_text(painter, rect.center() - vec2(0.0, 0.5), legend, ta_ui::metal::Slab::Plate.text(hot), down);
         widgets::focus_ring(ui, &response, rect);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -436,7 +431,7 @@ fn shortcut_row(ui: &mut Ui, key: &str, label: &str, column: f32) {
         ui.allocate_ui_with_layout(vec2(column, 18.0), egui::Layout::top_down(Align::Min), |ui| {
             ui.set_width(column);
             ui.add_space(drop);
-            ui.add(egui::Label::new(RichText::new(key).font(mono(11.5)).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(key).font(mono(11.5)).color(CREAM)).wrap());
         });
         ui.add(egui::Label::new(RichText::new(t(label)).color(TEXT)).wrap());
     });
@@ -697,9 +692,10 @@ mod tests {
         for _ in 0..30 {
             painted(&ctx, &mut app, key(egui::Key::Tab, Modifiers::NONE));
             let texts = painted(&ctx, &mut app, Vec::new());
-            said.extend(texts.into_iter().filter(|(text, rect)| text.starts_with("Ctrl+") && rect.min.y > 720.0 - 44.0).map(|(text, _)| text));
+            // (Its name before its key where that is set smaller on it, beside the lamps of the page shown.)
+            said.extend(texts.into_iter().filter(|(text, rect)| text.contains("Ctrl+") && rect.min.y > 720.0 - 44.0).map(|(text, _)| text));
         }
-        assert!(said.iter().any(|text| text == "Ctrl+2") && said.iter().any(|text| text == "Ctrl+7"), "the rail's keys said as Tab goes down it: {said:?}");
+        assert!(said.iter().any(|text| text == "Ctrl+2") && said.iter().any(|text| text.ends_with("Ctrl+7")), "the rail's keys said as Tab goes down it: {said:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }

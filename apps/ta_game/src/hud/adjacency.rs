@@ -103,7 +103,7 @@ pub(super) fn draw(painter: &Painter, game: &Game, project: &dyn Fn(Vec3) -> Opt
         let (Some(sa), Some(sb)) = (project(on_ground(a)), project(on_ground(b))) else { return };
         let strength = far * if lit || coming { 1.0 } else { 0.42 };
         let kinds = colours(bits);
-        let seam_colour = kinds.first().copied().unwrap_or(pal().accent);
+        let seam_colour = kinds.first().copied().unwrap_or(pal().live);
         // The seam: dark under, the colour over (to read on pale ground and dark).
         if coming {
             painter.extend(egui::Shape::dashed_line(&[sa, sb], Stroke::new(1.6, seam_colour.gamma_multiply(strength)), 5.0, 4.0));

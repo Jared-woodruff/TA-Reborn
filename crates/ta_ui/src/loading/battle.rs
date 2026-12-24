@@ -17,6 +17,7 @@ use super::{HINT_SECONDS, LoadingScreen, announce, last_said, said, shares};
 use crate::i18n::{n, t, tracking, upper};
 use crate::metal;
 use crate::motion::{in_cubic, out_cubic, smooth};
+use crate::steel::{self, Lamp, Works};
 use crate::theme::*;
 
 /// What is told of a battle while it loads, in the player's language.
@@ -190,15 +191,16 @@ impl LoadingScreen {
             let (top, base) = metal::cap_band(&name);
             let ink = name.mesh_bounds.min.y.min(top);
             y -= base - ink + 15.0 * s;
-            metal::chrome(&part_name, pos2(left - slip, y - ink), name);
+            metal::embossed(&part_name, pos2(left - slip, y - ink), name, CREAM_BRIGHT);
         }
         let (part_kind, slip) = part(0.0);
-        let kind = line(&part_kind, &upper(&card.kind), strong(page.size(15.0, 10.5)), AMBER, tracking(3.2 * s), room - 48.0 * s);
+        let kind = line(&part_kind, &upper(&card.kind), strong(page.size(15.0, 10.5)), CREAM, tracking(2.0 * s), room - 48.0 * s);
         y -= kind.size().y + 9.0 * s;
-        let bar = Rect::from_center_size(pos2(left - slip + 17.0 * s, y + kind.size().y * 0.5), vec2(34.0 * s, (3.0 * s).max(2.0)));
-        part_kind.rect_filled(bar.expand(1.0).translate(vec2(0.0, 1.0)), 1.0, Color32::from_black_alpha(140));
-        part_kind.rect_filled(bar, 1.0, AMBER);
-        metal::embossed(&part_kind, pos2(bar.max.x + 13.0 * s, y), kind, AMBER);
+        let bar = Rect::from_center_size(pos2(left - slip + (10.5 * s).max(6.5), y + kind.size().y * 0.5), vec2((21.0 * s).max(13.0), (14.0 * s).max(8.0)));
+        let mut lamps = Works::new(ctx, 1.0);
+        lamps.lamps(bar, 3, 3.0, Lamp::Green);
+        part_kind.add(lamps.done());
+        metal::embossed(&part_kind, pos2(bar.max.x + 11.0 * s, y), kind, CREAM);
 
         // Who fights, as far down as there is room over the name.
         let area = Rect::from_min_max(from, pos2(from.x + width, y - 26.0 * s));
@@ -220,14 +222,14 @@ impl LoadingScreen {
         let (screen, s, time, still) = (page.screen, page.s, parts.time, parts.still);
         let left = screen.min.x + page.margin.x;
         let right = screen.max.x - page.margin.x;
-        let rail = Rect::from_min_max(pos2(left, screen.max.y - page.margin.y - (4.0 * s).max(3.0)), pos2(right, screen.max.y - page.margin.y));
+        let rail = Rect::from_min_max(pos2(left, screen.max.y - page.margin.y - (24.0 * s).max(13.0)), pos2(right, screen.max.y - page.margin.y));
         let (foot, _) = parts.part(0.0);
         let last = if telling.leaving > 0.0 { last_said(ctx) } else { None };
         let (status, detail) = last.as_ref().map_or((telling.status, telling.detail), |(status, detail)| (status, detail));
         let stage_font = strong(page.size(17.0, 12.0));
         let stage = line(&foot, status, stage_font.clone(), TEXT, 0.0, right - left);
         let stage_top = rail.min.y - 13.0 * s - stage.size().y;
-        self::rail(&foot, rail, telling.come, time, still, s);
+        self::rail(&foot, rail, telling.come, time, still);
         let lamp = (4.2 * s).max(3.0);
         foot.add(metal::faded_lamp(pos2(left + lamp + 1.0, stage_top + stage.size().y * 0.5), lamp, GREEN, 1.0, 1.0));
         let words = left + lamp * 2.0 + 11.0 * s.max(0.7);
@@ -267,7 +269,7 @@ impl LoadingScreen {
         // this, once it has been that long.)
         let turn = if still { 1.0 } else { (time / HINT_SECONDS).floor() };
         let held_up = turn % 2.0 == 1.0 && driver > turn * HINT_SECONDS;
-        let (label, colour, note) = if held_up { (n("A LONGER START"), AMBER, if self.long_starts { DRIVER_EVERY_TIME } else { DRIVER }) } else { self.note(ctx, time) };
+        let (label, colour, note) = if held_up { (n("A LONGER START"), WARN, if self.long_starts { DRIVER_EVERY_TIME } else { DRIVER }) } else { self.note(ctx, time) };
         let phase = time.rem_euclid(HINT_SECONDS);
         let fade = if time < 0.4 { 1.0 } else { (phase / 0.4).min((HINT_SECONDS - phase) / 0.4).clamp(0.0, 1.0) as f32 };
         let mut words = painter.clone();
@@ -280,9 +282,9 @@ impl LoadingScreen {
         metal::embossed(&words, pos2(left + inset, top), label.clone(), colour);
         metal::embossed(&words, pos2(left + inset, top + label.size().y + 5.0 * s), text, TEXT);
         let rule = Rect::from_min_max(pos2(left, top + 2.0), pos2(left + (2.4 * s).max(1.6), corner.y - 1.0));
-        painter.rect_filled(rule, 1.0, colour.gamma_multiply(0.28));
+        painter.rect_filled(rule, 0.0, colour.gamma_multiply(0.28));
         let gone = if still { 0.0 } else { (phase / HINT_SECONDS) as f32 };
-        words.rect_filled(Rect::from_min_max(pos2(rule.min.x, egui::lerp(rule.y_range(), gone)), rule.max), 1.0, colour);
+        words.rect_filled(Rect::from_min_max(pos2(rule.min.x, egui::lerp(rule.y_range(), gone)), rule.max), 0.0, colour);
     }
 }
 
@@ -303,7 +305,7 @@ fn shades(painter: &Painter, screen: Rect) {
 
 /// A shade over `rect`, darkest (`most`, of 1) at its edge `toward` (one of the four ways), dying away
 /// smoothly to nothing at the other.
-pub(super) fn shade(rect: Rect, toward: egui::Vec2, most: f32) -> Mesh {
+pub(crate) fn shade(rect: Rect, toward: egui::Vec2, most: f32) -> Mesh {
     const BANDS: u32 = 14;
     let mut mesh = Mesh::default();
     for k in 0..=BANDS {
@@ -432,12 +434,12 @@ fn sides(teams: &[Vec<Side>], page: &Page, area: Rect, part: impl Fn(usize) -> (
         if !first {
             if many == 2 && y + team + row <= foot {
                 let (painter, slip) = part(told);
-                let versus = line(&painter, t("VS"), display(page.size(17.0, 12.0)), AMBER, tracking(2.0 * s), width);
+                let versus = line(&painter, t("VS"), display(page.size(17.0, 12.0)), CREAM, tracking(2.0 * s), width);
                 let at = pos2(left - slip, y + (team - versus.size().y) * 0.5);
                 let middle = y + team * 0.5;
                 let from = at.x + versus.size().x + 12.0 * s;
-                metal::embossed(&painter, at, versus, AMBER);
-                painter.hline(from..=from + 96.0 * s, middle, Stroke::new(1.0, AMBER.gamma_multiply(0.45)));
+                metal::embossed(&painter, at, versus, CREAM);
+                painter.hline(from..=from + 96.0 * s, middle, Stroke::new(1.0, CREAM.gamma_multiply(0.35)));
             }
             y += team;
         }
@@ -458,7 +460,7 @@ fn sides(teams: &[Vec<Side>], page: &Page, area: Rect, part: impl Fn(usize) -> (
                 return;
             }
             let chip = Rect::from_min_size(pos2(x, y + row * 0.16), vec2((5.0 * s).max(3.0), row * 0.68));
-            painter.rect_filled(chip.expand(1.0), 1.0, Color32::from_black_alpha(170));
+            painter.rect_filled(chip.expand(1.0), 0.0, Color32::from_black_alpha(170));
             painter.add(crate::metal::vgrad(chip, player.colour.lerp_to_gamma(Color32::WHITE, 0.25), player.colour));
             let ink = if player.you { TEXT_BRIGHT } else { TEXT };
             let name = named(&painter, player, page, width);
@@ -503,47 +505,26 @@ fn tags(painter: &Painter, tags: &[Tag], page: &Page, keep: Rect, list: Rect) {
         if tag.at.y - plate.max.y > 8.0 * s {
             painter.vline(tag.at.x, plate.max.y..=tag.at.y, Stroke::new(1.0, tag.colour.gamma_multiply(0.7)));
         }
-        painter.rect_filled(plate, 2.0 * s, Color32::from_rgba_unmultiplied(9, 9, 8, 176));
-        painter.rect_filled(Rect::from_min_max(plate.min, pos2(plate.min.x + (3.0 * s).max(2.0), plate.max.y)), 1.0, tag.colour);
+        painter.rect_filled(plate, 0.0, Color32::from_rgba_unmultiplied(5, 11, 2, 196));
+        painter.rect_filled(Rect::from_min_max(plate.min, pos2(plate.min.x + (3.0 * s).max(2.0), plate.max.y)), 0.0, tag.colour);
         let at = plate.center() - name.size() * 0.5 + vec2(1.5 * s, 0.0);
         painter.galley(at, name, TEXT_BRIGHT);
     }
 }
 
-/// The rail along the foot: a dark groove between two bolts, filled in brass as far as the work has
-/// `come`, its end burning.
-fn rail(painter: &Painter, rect: Rect, come: f32, time: f64, still: bool, s: f32) {
-    let bolt = (3.2 * s).max(2.2);
-    for end in [rect.left_center() + vec2(bolt, 0.0), rect.right_center() - vec2(bolt, 0.0)] {
-        painter.add(metal::bolt(end, bolt));
-    }
-    let groove = rect.shrink2(vec2(bolt * 2.0 + 5.0 * s, 0.0));
-    if !groove.is_positive() {
-        return;
-    }
-    painter.rect_filled(groove.expand(1.0), 1.0, Color32::from_black_alpha(190));
-    painter.hline(groove.x_range(), groove.max.y + 1.0, Stroke::new(1.0, Color32::from_white_alpha(26)));
-    let tip = egui::lerp(groove.x_range(), crate::progress::fraction(come));
-    let filled = Rect::from_min_max(groove.min, pos2(tip, groove.max.y));
-    if filled.width() < 1.0 {
-        return;
-    }
-    painter.add(metal::hgrad(filled, AMBER_DIM, AMBER_BRIGHT));
-    painter.hline(filled.x_range(), filled.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(60)));
-    if !still {
-        // A gleam running along what is done, now and again.
-        let long = 120.0 * s;
-        let run = groove.min.x - long + (time.rem_euclid(1.7) / 1.7) as f32 * (groove.width() + long * 2.0);
-        let gleam = Rect::from_min_max(pos2(run, groove.min.y), pos2(run + long, groove.max.y));
-        let over = painter.with_clip_rect(filled.intersect(painter.clip_rect()));
-        let (head, tail) = gleam.split_left_right_at_fraction(0.5);
-        over.add(metal::hgrad(head, Color32::TRANSPARENT, Color32::from_white_alpha(90)));
-        over.add(metal::hgrad(tail, Color32::from_white_alpha(90), Color32::TRANSPARENT));
-    }
-    if come < 1.0 {
-        crate::widgets::soft_glow(painter, pos2(tip, groove.center().y), 1.0, 17.0 * s, Color32::from_rgba_unmultiplied(255, 196, 96, 120));
-        painter.rect_filled(Rect::from_center_size(pos2(tip, groove.center().y), vec2((2.4 * s).max(1.6), groove.height() + 3.0 * s)), 1.0, Color32::from_rgb(255, 244, 214));
-    }
+/// The rail along the foot: a row of lights in a steel frame, alight as far as the work has `come`, bolted between two
+/// conduits that run off the page.
+fn rail(painter: &Painter, rect: Rect, come: f32, time: f64, still: bool) {
+    let ctx = painter.ctx();
+    let mut works = Works::new(ctx, steel::button_weight(rect.height()));
+    let (screen, middle) = (ctx.viewport_rect(), rect.center().y);
+    works.conduit(pos2(screen.min.x - 20.0, middle), pos2(rect.min.x + 3.0, middle));
+    works.conduit(pos2(rect.max.x - 3.0, middle), pos2(screen.max.x + 20.0, middle));
+    let glass = works.glass_of(rect);
+    works.fill(glass.expand(2.0), Color32::from_rgb(4, 8, 2));
+    crate::progress::lit(&mut works, glass.shrink2(vec2(3.0, 1.5)), Some(crate::progress::fraction(come)), true, !still, time);
+    works.button(rect);
+    painter.add(works.done());
 }
 
 #[cfg(test)]

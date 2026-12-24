@@ -293,7 +293,7 @@ impl CareerView {
     pub fn body(&mut self, ui: &mut Ui, profile: &Profile, data: &CareerData) -> Option<CareerAction> {
         if let Some(error) = &data.warning {
             ui.add(egui::Label::new(RichText::new(tf("Some campaign progress could not be loaded: {error}", &[("error", error)]))
-                .color(AMBER)).wrap());
+                .color(CREAM)).wrap());
         }
         ui.push_id(profile.id.as_str(), |ui| {
             if self.tab == CareerTab::Achievements {
@@ -378,7 +378,7 @@ impl CareerView {
                         None if !campaign.missions.is_empty() => { ui.label(RichText::new(t("Campaign complete")).font(strong(13.0)).color(GREEN)); }
                         None => {}
                     }
-                    ui.label(RichText::new(&record).font(body(12.5)).color(AMBER));
+                    ui.label(RichText::new(&record).font(body(12.5)).color(CREAM));
                 });
             });
         }
@@ -425,7 +425,7 @@ impl CareerView {
                             // (Clear of the lamp in the card's corner.)
                             ui.add_space(space::M);
                             watch(ui);
-                            ui.label(RichText::new(&xp).font(strong(14.0)).color(AMBER));
+                            ui.label(RichText::new(&xp).font(strong(14.0)).color(CREAM));
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 widgets::tag(ui, label, color);
                                 ui.add(egui::Label::new(RichText::new(title).font(strong(15.5)).color(TEXT_BRIGHT)).truncate());
@@ -435,7 +435,7 @@ impl CareerView {
                 } else {
                     ui.horizontal_wrapped(|ui| {
                         widgets::tag(ui, label, color);
-                        ui.label(RichText::new(&xp).font(strong(13.5)).color(AMBER));
+                        ui.label(RichText::new(&xp).font(strong(13.5)).color(CREAM));
                         watch(ui);
                     });
                     ui.add(egui::Label::new(RichText::new(title).font(strong(15.0)).color(TEXT_BRIGHT)).wrap());

@@ -179,7 +179,7 @@ impl Hud {
                 ui.painter().rect_filled(picture, CornerRadius::ZERO, pal().inset);
             }
         }
-        ui.painter().add(hud_skin::bezel(picture, BEZEL, false));
+        ui.painter().add(hud_skin::bezel(ctx, picture, BEZEL, false));
         if many > 1 {
             count(ui, picture.right_bottom() - EVec2::new(6.0, 3.0), Align2::RIGHT_BOTTOM, many, 24.0);
         }
@@ -280,10 +280,10 @@ impl Hud {
             }
             // A constructor sent to work by itself.
             if let Some(duty) = game.duty_of(first) {
-                row(words(tf("ON DUTY · {duty}", &[("duty", &t(crate::game::duty::label(duty)))]), strong(11.5), pal().info), 1.0, 0, None);
+                row(words(tf("ON DUTY · {duty}", &[("duty", &t(crate::game::duty::label(duty)))]), strong(11.5), pal().live), 1.0, 0, None);
             }
         } else if let Some(text) = on_duty(of) {
-            row(words(text, strong(11.5), pal().info), 2.0, 0, None);
+            row(words(text, strong(11.5), pal().live), 2.0, 0, None);
         }
         if let Some((text, color)) = status {
             row(words(text, strong(11.0), color), 1.0, 0, None);
@@ -515,9 +515,9 @@ impl Hud {
             about.extend(output.iter().map(|row| super::figure_job(row).text));
         }
         if let Some(text) = on_duty(of) {
-            let galley = painter.layout_no_wrap(text.clone(), strong(11.5), pal().info);
+            let galley = painter.layout_no_wrap(text.clone(), strong(11.5), pal().live);
             if right - left - galley.size().x - 12.0 >= GAUGE_LEAST {
-                painter.galley(Pos2::new(left, middle - galley.size().y / 2.0), galley.clone(), pal().info);
+                painter.galley(Pos2::new(left, middle - galley.size().y / 2.0), galley.clone(), pal().live);
                 left += galley.size().x + 12.0;
             }
             about.insert(0, text);
@@ -755,7 +755,7 @@ fn health_gauge(ui: &egui::Ui, rect: Rect, of: &SelectionSummary, whose: u64) {
 fn gauge_words(ui: &egui::Ui, rect: Rect, words: &str, size: f32) {
     let size = (rect.width() / 118.0 * size).clamp(8.5, size);
     let text = ta_ui::widgets::galley(ui, RichText::new(words).font(strong(size)));
-    metal::slab_text(ui.painter(), rect.center(), text, true, pal().text_bright, false);
+    metal::slab_text(ui.painter(), rect.center(), text, pal().text_bright, false);
 }
 
 /// A switch that narrows a selection down: what it keeps, its words, what it says on the pointer, and
@@ -797,8 +797,8 @@ fn chip(ui: &mut egui::Ui, rect: Rect, label: &str, many: usize, size: f32, live
     let hot = if live && response.hovered() { 1.0 } else { 0.0 };
     let down = live && response.is_pointer_button_down_on();
     let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, if live { Slab::Steel } else { Slab::Slot }, hot, down));
-    let (ink, figure) = if live { (Slab::Steel.text(hot), pal().accent_bright) } else { (pal().steel_dim, pal().steel_dim) };
+    painter.add(if live { metal::slab(ui.ctx(), rect, Slab::Plate, hot, down) } else { metal::slab_off(ui.ctx(), rect, Slab::Plate) });
+    let (ink, figure) = if live { (hud_skin::plate_ink(true, hot), pal().accent_bright) } else { (pal().steel_dim, pal().steel_dim) };
     let words = crate::hud_icons::lettering(painter, label, size, rect.width() - 22.0, ink);
     let number = painter.layout_no_wrap(many.to_string(), display(14.0), figure);
     // (In a row the words and the number together in the middle of it.)
@@ -806,8 +806,8 @@ fn chip(ui: &mut egui::Ui, rect: Rect, label: &str, many: usize, size: f32, live
     let (left, right) = if column { (rect.left() + 8.0, rect.right() - 8.0) } else { (rect.center().x - wide / 2.0, rect.center().x + wide / 2.0) };
     let middle = rect.center().y;
     let (at, beside) = (Pos2::new(left + words.size().x / 2.0, middle), Pos2::new(right - number.size().x / 2.0, middle));
-    metal::slab_text(painter, at, words, live, ink, down);
-    metal::slab_text(painter, beside, number, live, figure, down);
+    metal::slab_text(painter, at, words, ink, false);
+    metal::slab_text(painter, beside, number, figure, false);
     if response.clicked() {
         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button);
     }

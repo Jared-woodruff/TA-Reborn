@@ -137,7 +137,7 @@ impl Hud {
                     ui.columns(2, |sides| {
                         for (side, parts) in sides.iter_mut().zip([&parts[..split], &parts[split..]]) {
                             side.spacing_mut().item_spacing.x = gap;
-                            parts.iter().for_each(|part| part(side));
+                            crate::theme::left_in(side, |side| parts.iter().for_each(|part| part(side)));
                         }
                     });
                     ui.spacing_mut().item_spacing.x = gap;
@@ -376,7 +376,7 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
 fn figure_caption(painter: &egui::Painter, caption: &str) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
         upper(t(caption)),
-        egui::TextFormat { font_id: strong(10.5), color: pal().steel_dim, extra_letter_spacing: ta_ui::i18n::tracking(1.1), ..Default::default() },
+        egui::TextFormat::simple(strong(10.5), pal().steel_dim),
     );
     job.wrap.max_rows = 1;
     painter.layout_job(job)
@@ -416,6 +416,14 @@ pub(crate) fn figure_rows(painter: &egui::Painter, figures: &[KeyFigure], width:
 pub(crate) fn paint_figures(ui: &egui::Ui, top_left: egui::Pos2, width: f32, figures: &[KeyFigure], rows: &[Vec<usize>]) {
     let painter = ui.painter();
     let half = (width - FIGURE_GAP) / 2.0;
+    // (The middle of the capitals, by an H of each size and not by a word's own first letter: an S
+    // reaches past the line, the mark on an É further, and of two captions in a row the one stood
+    // up to a point lower than the other.)
+    let capitals = |size: f32| {
+        let (top, foot) = ta_ui::metal::cap_band(&painter.layout_no_wrap("H".to_string(), strong(size), Color32::WHITE));
+        (top + foot) / 2.0
+    };
+    let (caption_middle, value_middle) = (capitals(10.5), capitals(13.5));
     for (r, row) in rows.iter().enumerate() {
         let y = top_left.y + r as f32 * FIGURE_ROW;
         if r > 0 {
@@ -431,10 +439,8 @@ pub(crate) fn paint_figures(ui: &egui::Ui, top_left: egui::Pos2, width: f32, fig
             let cell = egui::Rect::from_min_size(egui::pos2(x, y), EVec2::new(if wide { width } else { half }, FIGURE_ROW));
             // (Both lines of lettering centred on their capitals, in the middle of the row.)
             let middle = cell.center().y + 0.5;
-            let (top, foot) = ta_ui::metal::cap_band(&caption);
-            painter.galley(egui::pos2(cell.min.x, (middle - (top + foot) / 2.0).round()), caption, pal().steel_dim);
-            let (top, foot) = ta_ui::metal::cap_band(&value);
-            painter.galley(egui::pos2(cell.max.x - value.size().x, (middle - (top + foot) / 2.0).round()), value, f.color);
+            painter.galley(egui::pos2(cell.min.x, (middle - caption_middle).round()), caption, pal().steel_dim);
+            painter.galley(egui::pos2(cell.max.x - value.size().x, (middle - value_middle).round()), value, f.color);
             if let Some(hover) = &f.hover {
                 ui.interact(cell, ui.id().with(("key_figure", i)), egui::Sense::hover()).on_hover_text(hover);
             }
@@ -632,7 +638,7 @@ pub(crate) fn price_lines(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit
     }
     let owner = unit.map_or(game.hud_player(), |u| u.owner);
     let yours = owner == game.local_player && !game.spectator;
-    price_warnings(&game.sim, ty, unit, owner, yours).into_iter().map(|(text, never)| (text, if never { pal().bad } else { pal().accent })).collect()
+    price_warnings(&game.sim, ty, unit, owner, yours).into_iter().map(|(text, never)| (text, if never { pal().bad } else { crate::theme::caution() })).collect()
 }
 
 /// [`price_lines`]' words for weapons of `ty` (`unit`'s, one in play) whose shots are paid for by
@@ -829,18 +835,11 @@ fn line(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).font(body(12.5)).color(pal().text)).wrap());
 }
 
-/// A unit's health as a bar over `rect`, labelled: the label's capitals centred in it.
+/// A unit's health on a gauge over `rect`, its words on it: as on the unit's card.
 fn health_bar(p: &egui::Painter, rect: egui::Rect, frac: f32, text: String) {
-    p.rect_filled(rect, 2.0, pal().inset);
-    let color = if frac > 0.6 { pal().good } else if frac > 0.3 { pal().accent } else { pal().bad };
-    let mut fill = rect.shrink(2.0);
-    fill.set_width(fill.width() * frac);
-    p.rect_filled(fill, 1.0, color.gamma_multiply(0.75));
-    let label = p.layout_no_wrap(text, strong(11.5), Color32::WHITE);
-    let (top, foot) = ta_ui::metal::cap_band(&label);
-    let pos = egui::pos2(rect.center().x - label.size().x / 2.0, rect.center().y - (top + foot) / 2.0).round();
-    p.galley_with_override_text_color(pos + EVec2::new(0.0, 1.0), label.clone(), Color32::from_black_alpha(150));
-    p.galley(pos, label, Color32::WHITE);
+    p.add(crate::hud_skin::gauge(rect, frac, crate::hud_skin::health_color(frac), 1));
+    let label = p.layout_no_wrap(text, strong(11.5), pal().text_bright);
+    ta_ui::metal::slab_text(p, rect.center(), label, pal().text_bright, false);
 }
 
 /// Who usually builds it, for its build time: a factory, else the Commander, else the first

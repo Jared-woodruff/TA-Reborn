@@ -888,7 +888,7 @@ pub fn matches(entry: &Entry, preferences: &ta_config::maps::Maps, query: &str, 
 
 /// "W x H" at the start of `text` (in either case, or ×), as TA's map headers and descriptions
 /// give a map's size.
-fn typed_size(text: &str) -> Option<(u32, u32)> {
+pub(crate) fn typed_size(text: &str) -> Option<(u32, u32)> {
     let number = |text: &str| -> Option<(u32, usize)> {
         let end = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
         Some((text[..end].parse().ok()?, end))

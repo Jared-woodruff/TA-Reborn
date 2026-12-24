@@ -1,5 +1,5 @@
-//! The launcher application: state, the frame layout (header, navigation rail, status bar)
-//! and the actions the pages request.
+//! The launcher application: its state, the page shown in its frame (`frame.rs`), and the actions the pages
+//! request.
 
 use ta_ui::tooltip::TooltipExt as _;
 use std::ffi::{OsStr, OsString};
@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, ScrollArea, Ui,
-    UiBuilder, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, Layout, Rect, RichText, ScrollArea, Ui, UiBuilder, pos2,
+    vec2,
 };
 use ta_config::Config;
 
@@ -36,38 +36,27 @@ pub(crate) use events::UpdateWait;
 mod profile_page;
 mod profiles;
 mod polish;
+mod frame;
+use frame::Plan;
+pub(crate) use frame::{Plan as FramePlan, WALL};
 pub(crate) use polish::keys;
 mod maps;
 
-/// Width of the navigation rail.
-const NAV_WIDTH: f32 = 208.0;
 pub(crate) const PROJECT_URL: &str = "https://github.com/Jared-woodruff/TA-Reborn";
 /// TA Reborn's website, where the header's logo leads; and its name as the logo shows it.
 pub(crate) const WEBSITE_URL: &str = "https://ta-reborn.com/";
 const WEBSITE_LABEL: &str = "TA-REBORN.COM";
 /// How long the footer says the settings were saved.
 const SAVED_SHOWN: Duration = Duration::from_secs(4);
-/// Width of the narrow rail of icons in a small window.
-const COMPACT_NAV_WIDTH: f32 = 58.0;
-/// How far in from the rail the tray of what is under way comes up, and its chip stands under it.
-const TRAY_IN: f32 = 8.0;
-/// Height of a small window's header (its pipe at the foot, the profile control's 52 points over
-/// it), and its emblem.
-const COMPACT_HEADER: f32 = 72.0;
-const COMPACT_EMBLEM: f32 = 34.0;
-/// The steel pipes between the header, the navigation rail, the status bar and the page:
-/// their thickness, and how far their centre lines are from the panels' edges.
-const FRAME_PIPE: f32 = 5.0;
-const FRAME_PIPE_AT: f32 = 6.0;
-/// How wide a page grows in a big window (wider, it is centred in the room the frame leaves): the
-/// libraries' grids and lists take all of it, the pages of cards (Play, the benchmark, the profile,
-/// About) one column that fills a 1920-point window, and the settings' form a narrower one, so its
-/// rows' names and controls stay within a glance of each other.
+/// How wide a page grows in a big window (wider, it is centred in the room the frame leaves): the libraries and the
+/// profile, whose screens show more the more room there is, take all of it; the others one column that fills a 1920-point
+/// window, a wider one the settings, where the categories stand at one side of the list and what is told of it at the
+/// other.
 fn content_width(page: Page) -> f32 {
     match page {
-        Page::Mods | Page::Maps | Page::Skins => f32::INFINITY,
-        Page::Play | Page::Benchmark | Page::Profile | Page::About => 1600.0,
-        Page::Settings => 1280.0,
+        Page::Mods | Page::Maps | Page::Skins | Page::Profile => f32::INFINITY,
+        Page::Play | Page::Benchmark | Page::About => 1600.0,
+        Page::Settings => 2000.0,
     }
 }
 
@@ -95,7 +84,7 @@ fn page_bounds(page: Page, room: Rect, compact: bool) -> Rect {
 const PAGE_TIME: f64 = 0.26;
 const PAGE_RISE: f32 = 14.0;
 /// After this long with nothing touched (seconds), the idle animations (the banner's drift and
-/// scan, the brass's gleam, the lamps' pulse) hold still until the mouse or the keys are touched
+/// scan, the steel's gleam, the lamps' pulse) hold still until the mouse or the keys are touched
 /// again: a window left open in front draws nothing more. Not while work is under way.
 const SETTLE: f64 = 60.0;
 /// At enlarged UI scales the navigation moves above the page, leaving its full width for
@@ -364,6 +353,8 @@ pub enum Action {
     /// RESET ALL SETTINGS' UNDO: every setting as it was before it, for the commander (by id) whose
     /// settings they are.
     UndoReset(Option<String>, Box<ta_config::Config>),
+    /// As that, of one category's settings alone.
+    UndoRestore(Option<String>, ta_ui::settings::Category, Box<ta_config::Config>),
     /// STOP: the benchmark under way ended, its game closed.
     StopBenchmark,
 }
@@ -444,7 +435,7 @@ pub struct LauncherApp {
     /// Actions requested during this frame.
     pub(crate) actions: Vec<Action>,
     /// Settings page: "Reset all" awaiting confirmation.
-    pub(crate) confirm_reset: bool,
+    pub(crate) confirm_reset: Option<crate::pages::Resetting>,
     /// Settings page: the settings screen (shared with the game's options).
     pub(crate) settings_view: ta_ui::settings::SettingsView,
     pub(crate) pretend_missing: bool,
@@ -629,6 +620,7 @@ pub struct LauncherApp {
     pub(crate) case: crate::pages::Case,
     /// Which battles its match history lists.
     pub(crate) annals: crate::pages::Annals,
+    pub(crate) marches: crate::pages::Marches,
     /// The Benchmark page's plate and tabs.
     pub(crate) bench: crate::pages::Bench,
     /// The About page's, likewise.
@@ -705,9 +697,7 @@ enum Refusal {
 
 impl LauncherApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Args) -> Self {
-        if !theme::install(&cc.egui_ctx) {
-            log::info!("Bahnschrift not found: the interface is in Sofia Sans");
-        }
+        theme::install(&cc.egui_ctx);
         let legacy_path = args.config.clone().unwrap_or_else(|| ta_config::config_dir().join("config.toml"));
         let legacy_path = std::path::absolute(&legacy_path).unwrap_or(legacy_path);
         let device_root = legacy_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
@@ -911,6 +901,7 @@ impl LauncherApp {
             plate: Default::default(),
             case: Default::default(),
             annals: Default::default(),
+            marches: Default::default(),
             bench: Default::default(),
             about: Default::default(),
             debriefs: Default::default(),
@@ -952,7 +943,7 @@ impl LauncherApp {
                 (_, true) => vec![Action::Benchmark],
                 _ => Vec::new(),
             },
-            confirm_reset: false,
+            confirm_reset: None,
             settings_view: {
                 let mut view = ta_ui::settings::SettingsView::default();
                 if let Some(c) = args.settings_category.as_deref().and_then(|name| ta_ui::settings::Category::ALL.into_iter().find(|c| c.label().eq_ignore_ascii_case(name))) {
@@ -1010,7 +1001,7 @@ impl LauncherApp {
         if self.mods.get(id).is_none() && crate::catalogue::get(id).is_none() {
             self.mods_tab = ModsTab::Library;
             self.mod_library.details_open = false;
-            self.notify(ta_ui::i18n::tf("{mod} is not installed, and not a mod the launcher can get: install it from a file you have (INSTALL FROM FILE…)", &[("mod", &id)]), AMBER);
+            self.notify(ta_ui::i18n::tf("{mod} is not installed, and not a mod the launcher can get: install it from a file you have (INSTALL FROM FILE…)", &[("mod", &id)]), WARN);
             return false;
         }
         self.show_mod_details(id);
@@ -1082,6 +1073,7 @@ impl LauncherApp {
                 self.mod_library.show_hidden(true);
             }
             ("mods-list", _) => self.mod_library.view = crate::mod_library::View::List,
+            ("mods-cards", _) => self.mod_library.view = crate::mod_library::View::Grid,
             // (SAVE AS SET…'s dialog on the load order on.)
             ("mod-set", _) => self.push(Action::SaveModSetAs(self.config.mods.enabled.clone())),
             ("conversion", id) => {
@@ -1301,6 +1293,8 @@ impl LauncherApp {
                     _ => {}
                 }
             }
+            // (The game on its way, as from any page but Play's own.)
+            ("launching", _) => self.launching = Some(0.0),
             (other, _) => log::warn!("--show: nothing called {other}"),
         }
     }
@@ -1532,15 +1526,15 @@ impl LauncherApp {
         let name = self.mod_name(id);
         if let Some(version) = &plan.newer {
             self.notify(ta_ui::i18n::tf("{name} needs TA Reborn {version} or later: this is {current}. Update TA Reborn to play it.",
-                &[("name", &name), ("version", version), ("current", &ta_vfs::mods::REBORN_VERSION)]), AMBER);
+                &[("name", &name), ("version", version), ("current", &ta_vfs::mods::REBORN_VERSION)]), WARN);
             return;
         }
         if let Some(missing) = plan.missing.first() {
             let text = ta_ui::i18n::tf("{name} needs {other}, which is not installed: install it, then turn {name} on.", &[("name", &name), ("other", &self.mod_name(missing))]);
             // (One the catalogue has: its card says how to get it.)
             match crate::catalogue::get(missing) {
-                Some(entry) => self.notify_with(text, AMBER, ta_ui::i18n::n("SHOW"), Action::ShowMod(entry.id.to_string())),
-                None => self.notify(text, AMBER),
+                Some(entry) => self.notify_with(text, WARN, ta_ui::i18n::n("SHOW"), Action::ShowMod(entry.id.to_string())),
+                None => self.notify(text, WARN),
             }
             return;
         }
@@ -1580,11 +1574,11 @@ impl LauncherApp {
             [] => {}
             [one] => {
                 let text = ta_ui::i18n::tf("{mod} is on, and its data check found errors.", &[("mod", &self.mod_name(one))]);
-                self.notify_with(text, AMBER, ta_ui::i18n::n("SHOW"), Action::ShowMod(one.clone()));
+                self.notify_with(text, WARN, ta_ui::i18n::n("SHOW"), Action::ShowMod(one.clone()));
             }
             several => {
                 let text = ta_ui::i18n::tf("{n} mods that are on have errors in their data check.", &[("n", &several.len())]);
-                self.notify_with(text, AMBER, ta_ui::i18n::n("SHOW"), Action::ShowModsWithErrors);
+                self.notify_with(text, WARN, ta_ui::i18n::n("SHOW"), Action::ShowModsWithErrors);
             }
         }
     }
@@ -1608,7 +1602,7 @@ impl LauncherApp {
         } else {
             return;
         };
-        self.notify_with(text, AMBER, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
+        self.notify_with(text, WARN, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
     }
 
     /// The mod `id` is on, and `off` went off for it (`before`: the order until then): said, with UNDO.
@@ -1641,7 +1635,7 @@ impl LauncherApp {
         modlist::turn_off(&mut self.config.mods.enabled, &off, &mut self.config.mods.places);
         let names: Vec<String> = off.iter().map(|id| self.mod_name(id)).collect();
         self.notify_with(ta_ui::i18n::tf("Turned off: {mods}. Turned on again, each goes back to its place in the order.", &[("mods", &crate::pages::listed(&names))]),
-            AMBER, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
+            WARN, ta_ui::i18n::n("UNDO"), Action::UseModOrder(before));
     }
 
     /// Navigation picks up newly added mods without restarting validation of an
@@ -1769,6 +1763,11 @@ impl LauncherApp {
                 // (Another commander's settings are not made these.)
                 if commander == self.commander() {
                     ta_ui::settings::take_all(&mut self.config, &before);
+                }
+            }
+            Action::UndoRestore(commander, category, before) => {
+                if commander == self.commander() {
+                    ta_ui::settings::take_category(category, &mut self.config, &before);
                 }
             }
             Action::StopBenchmark => self.stop_benchmark(),
@@ -2091,13 +2090,13 @@ impl LauncherApp {
                     // show as a mod: the mods its installers put there are offered as they are.)
                     let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b);
                     if self.detection.install().is_some_and(|install| same(&install.root, &dir)) {
-                        self.notify(ta_ui::i18n::t("Total Annihilation's own folder cannot be a mods folder: the mods its installers put there are offered on the Mods page."), AMBER);
+                        self.notify(ta_ui::i18n::t("Total Annihilation's own folder cannot be a mods folder: the mods its installers put there are offered on the Mods page."), WARN);
                         return;
                     }
                     // (Nor one holding other things, a library of games: each folder in it would
                     // be a mod.)
                     if !modlist::holds_mods(&dir) {
-                        self.notify(ta_ui::i18n::tf("Most of the folders in {folder} are not mods: choose the folder your mods are kept in.", &[("folder", &dir.display())]), AMBER);
+                        self.notify(ta_ui::i18n::tf("Most of the folders in {folder} are not mods: choose the folder your mods are kept in.", &[("folder", &dir.display())]), WARN);
                         return;
                     }
                     self.config.mods.extra_dir = Some(dir);
@@ -2164,7 +2163,7 @@ impl LauncherApp {
         use crate::supcom::Tab;
         let Err(why) = self.begin_supcom_import(tab, replace) else { return };
         if !self.supcom.open {
-            self.notify(why, AMBER);
+            self.notify(why, WARN);
         } else {
             let error = Some(why.to_string());
             match tab {
@@ -2351,7 +2350,7 @@ impl LauncherApp {
     fn play_on(&mut self, extra: &[OsString], api: Option<launch::GraphicsApi>) {
         // (Before all else: whatever would be refused, the game that runs is left as it is.)
         if self.game_running() {
-            self.notify("The game is already running: close it to start another", AMBER);
+            self.notify("The game is already running: close it to start another", WARN);
             return;
         }
         // (A profile that cannot be read is said first: where it is the profile list, no
@@ -2377,13 +2376,13 @@ impl LauncherApp {
             }
         }
         if let Some(why) = self.start_waits_for() {
-            self.notify(why, AMBER);
+            self.notify(why, WARN);
             return;
         }
         // From here on no installed mod is replaced, until the game has closed; or, where it does
         // not start after all, once this is let go of.
         let Some(start) = self.installer.game_starts() else {
-            self.notify(MOD_GOES_IN, AMBER);
+            self.notify(MOD_GOES_IN, WARN);
             return;
         };
         // The game reads config.toml when it starts, so write pending edits first.
@@ -2414,7 +2413,7 @@ impl LauncherApp {
             // (Gone since it was found, or never found: a battle dropped on the window, say.)
             log::warn!("the game was not started: Total Annihilation was not found");
             self.page = Page::Play;
-            self.notify("Total Annihilation was not found, so the game has not started: the Play page shows how to find it.", AMBER);
+            self.notify("Total Annihilation was not found, so the game has not started: the Play page shows how to find it.", WARN);
             return;
         };
         let extra = self.start_args(extra);
@@ -2446,7 +2445,7 @@ impl LauncherApp {
     /// game", told over a benchmark's results, had the player press it in the launcher).
     fn tell_started(&mut self, benchmark: bool) {
         let words = if benchmark { ta_ui::i18n::n("Benchmark started. Press Esc in the game to cancel.").to_string() } else { self.launched_words() };
-        self.notice_of(Notice { with_game: true, ..Notice::new(words, AMBER) });
+        self.notice_of(Notice { with_game: true, ..Notice::new(words, WARN) });
     }
 
     /// The game not started: for what, and in the words the Play page tells it with, for as long
@@ -2587,7 +2586,7 @@ impl LauncherApp {
         match Source::package(path) {
             // (Dropped again while it installs: said, not left silent.)
             Some(source) if self.installer.at_work_on(source.id()) => {
-                self.notify(ta_ui::i18n::t("Wait for the mod being installed"), AMBER);
+                self.notify(ta_ui::i18n::t("Wait for the mod being installed"), WARN);
                 return;
             }
             // A catalogue mod's tested release installs as the card installs it: an update when
@@ -2595,7 +2594,7 @@ impl LauncherApp {
             // never behind the game folder's copy, which would hide it.
             Some(Source::Catalogue(entry, from)) => {
                 if let Some(why) = self.mods.not_updated_here(entry.id) {
-                    self.notify(why, AMBER);
+                    self.notify(why, WARN);
                     return;
                 }
                 self.install_catalogue(entry, from, terms);
@@ -2604,7 +2603,7 @@ impl LauncherApp {
             // update of the mod where it is installed.
             Some(source @ Source::Release(..)) => {
                 if let Some(why) = self.mods.not_updated_here(source.id()) {
-                    self.notify(why, AMBER);
+                    self.notify(why, WARN);
                     return;
                 }
                 self.ask_to_replace(Question { terms, ..Question::from(source) });
@@ -2612,7 +2611,7 @@ impl LauncherApp {
             // (Behind the game folder's copy of its id it would change nothing: replaced there.)
             Some(source) if self.mods.in_game_folder(source.id()) => {
                 if let Some(why) = self.mods.not_updated_here(source.id()) {
-                    self.notify(why, AMBER);
+                    self.notify(why, WARN);
                 }
                 return;
             }
@@ -2667,7 +2666,7 @@ impl LauncherApp {
     /// to the Recycle Bin; said, with what it is now.
     pub(crate) fn roll_back(&mut self, id: &str) {
         if let Some(why) = self.removal_blocked_for(id) {
-            self.notify(why, AMBER);
+            self.notify(why, WARN);
             return;
         }
         let Some(folder) = self.mods.folder_of(id).map(Path::to_path_buf) else { return };
@@ -2707,7 +2706,7 @@ impl LauncherApp {
         let folder = self.mods.folder_of(id).map(Path::to_path_buf);
         self.let_go_of_mods(Some(Duration::from_secs(3)));
         match remove_installed(&path) {
-            Ok(Outcome::Kept) => self.notify(ta_ui::i18n::tf("{name} is left where it is", &[("name", &name)]), AMBER),
+            Ok(Outcome::Kept) => self.notify(ta_ui::i18n::tf("{name} is left where it is", &[("name", &name)]), WARN),
             Ok(outcome) => {
                 log::info!("removed {name}: {} ({outcome:?})", path.display());
                 // (Out of the load order, and the mods on that need it with it, as its question said.)
@@ -2731,7 +2730,7 @@ impl LauncherApp {
                     Outcome::Recycled => ta_ui::i18n::tf("{name} is removed (it is in the Recycle Bin)", &[("name", &name)]),
                     _ => ta_ui::i18n::tf("{name} is deleted (it could not go to the Recycle Bin)", &[("name", &name)]),
                 };
-                self.notify(text, AMBER);
+                self.notify(text, WARN);
             }
             Err(e) => {
                 log::warn!("removing {}: {e}", path.display());
@@ -2784,165 +2783,7 @@ impl LauncherApp {
         }
     }
 
-    // ---- Frame layout ----------------------------------------------------------------------
-
-    fn compact_header(&mut self, ui: &mut Ui) {
-        egui::Panel::top("compact_header").exact_size(COMPACT_HEADER).resizable(false).show_separator_line(false)
-            .frame(Frame::NONE).show(ui, |ui| {
-                let full = ui.max_rect();
-                ui.painter().add(metal::backdrop(ui.ctx(), full, BG_DEEP));
-                // The pipe along its foot meets the narrow rail's at a joint, as the full header's does.
-                let y = full.max.y - FRAME_PIPE_AT;
-                ui.painter().add(metal::pipe(pos2(full.min.x, y), pos2(full.max.x, y), FRAME_PIPE));
-                ui.painter().add(metal::joint(pos2(full.min.x + COMPACT_NAV_WIDTH - FRAME_PIPE_AT, y), FRAME_PIPE + 6.0));
-                ta_ui::seasonal::trim(ui.painter(), full.min.x, full.max.x, y - FRAME_PIPE * 0.5, FRAME_PIPE, 3.0);
-                let band = Rect::from_min_max(full.min, pos2(full.max.x, y - FRAME_PIPE)).shrink2(vec2(space::M, 0.0));
-                let cy = band.center().y;
-                // Right to left, as in the full header: the profile control (as wide as its name and
-                // rank want, a share of the window at least), PLAY on every page but Play's own (whose
-                // banner has it), the music's control. The name at the left has what they leave.
-                let play = self.page != Page::Play && self.detection.install().is_some();
-                let (music_size, play_width, glass) = (vec2(70.0, 30.0), 92.0, 34.0);
-                let name = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0))).size().x;
-                let least = (band.width() * 0.46).clamp(180.0, 250.0);
-                let room = band.width() - (COMPACT_EMBLEM + space::S + name + space::L) - (glass + space::S + music_size.x + space::M) - if play { play_width + space::M } else { 0.0 };
-                let profile_width = self.profile_widget_width(ui).clamp(least, room.max(least));
-                let profile_rect = Rect::from_min_max(pos2(band.max.x - profile_width, cy - 26.0), pos2(band.max.x, cy + 26.0));
-                let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
-                self.profile_widget(&mut profile);
-                let mut right = profile_rect.min.x - space::M;
-                if play {
-                    let at = Rect::from_min_max(pos2(right - play_width, cy - 17.0), pos2(right, cy + 17.0));
-                    let mut slot = ui.new_child(UiBuilder::new().max_rect(at).layout(Layout::left_to_right(Align::Center)));
-                    let running = self.game_running();
-                    let button = slot.add_enabled(!running, widgets::ActionButton::primary("PLAY").size(at.width(), at.height()));
-                    if button.hover_tip(ta_ui::i18n::t("Start the game")).disabled_tip(ta_ui::i18n::t("The game is running")).clicked() {
-                        self.actions.push(Action::Play);
-                    }
-                    right = at.min.x - space::M;
-                }
-                let music = Rect::from_min_max(pos2(right - music_size.x, cy - music_size.y / 2.0), pos2(right, cy + music_size.y / 2.0));
-                self.music_switch(ui, music);
-                // The box for everything: a line, or its glass alone.
-                let right = music.min.x - space::S;
-                let words = band.min.x + COMPACT_EMBLEM + space::S + name.max(150.0) + space::L;
-                let width = Self::finder_plate_width(right - words, glass);
-                let finder = Rect::from_min_max(pos2(right - width, music.min.y), pos2(right, music.max.y));
-                self.finder_plate(ui, finder);
-                // The emblem and the name, the website's link (brass under the pointer, as the full
-                // header's logo is), the page shown under the name (the rail of icons chooses). Short
-                // of room, the name shortens to TA, then the emblem goes.
-                let left = Rect::from_min_max(band.min, pos2(finder.min.x - space::L, band.max.y));
-                let title = widgets::galley(ui, RichText::new("TA REBORN").font(strong(16.0)));
-                let emblem_room = COMPACT_EMBLEM + space::S;
-                let (title, emblem) = if emblem_room + title.size().x <= left.width() {
-                    (title, true)
-                } else {
-                    let short = widgets::galley(ui, RichText::new("TA").font(strong(16.0)));
-                    let emblem = emblem_room + short.size().x <= left.width();
-                    (short, emblem)
-                };
-                let x = left.min.x + if emblem { emblem_room } else { 0.0 };
-                // (On one line, smaller where it must be; left out where that does not hold it either, the
-                // rail and the page's own heading saying it: wrapped, its words broke into letters.)
-                let page = [13.0, 12.0, 11.0, 10.0].into_iter()
-                    .map(|size| widgets::galley(ui, RichText::new(ta_ui::i18n::t(page_label(self.page))).font(strong(size)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.6))))
-                    .find(|page| page.size().x <= left.max.x - x);
-                let top = cy - (title.size().y + page.as_ref().map_or(0.0, |page| 2.0 + page.size().y)) / 2.0;
-                let emblem_rect = Rect::from_center_size(pos2(left.min.x + COMPACT_EMBLEM / 2.0, cy), vec2(COMPACT_EMBLEM, COMPACT_EMBLEM));
-                let words = Rect::from_min_size(pos2(x, top), title.size());
-                let logo_bounds = if emblem { emblem_rect.union(words) } else { words };
-                let logo = ui.interact(logo_bounds, ui.id().with("compact_logo"), egui::Sense::click());
-                let hot = link_heat(ui, &logo);
-                let painter = ui.painter();
-                if emblem {
-                    if hot > 0.0 {
-                        widgets::soft_glow(painter, emblem_rect.center(), 12.0, 24.0, AMBER.gamma_multiply(0.22 * hot));
-                    }
-                    widgets::paint_emblem(painter, emblem_rect);
-                    ta_ui::seasonal::logo(painter, emblem_rect);
-                }
-                painter.galley_with_override_text_color(words.min, title.clone(), TEXT_BRIGHT.lerp_to_gamma(AMBER_BRIGHT, hot));
-                if hot > 0.0 {
-                    painter.hline(words.x_range(), words.max.y + 1.0, egui::Stroke::new(1.0, AMBER.gamma_multiply(hot)));
-                }
-                if let Some(page) = page {
-                    painter.galley(pos2(x, words.max.y + 2.0), page, AMBER);
-                }
-                widgets::focus_ring(ui, &logo, logo_bounds.expand(2.0));
-                self.website_link(logo);
-            });
-    }
-
-    /// The narrow rail of a small window: the pages' icons, their lamps and badges, the names
-    /// and keys in their tooltips.
-    fn nav_compact(&mut self, ui: &mut Ui) {
-        egui::Panel::left("nav_compact")
-            .exact_size(COMPACT_NAV_WIDTH)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::NONE)
-            .show(ui, |ui| {
-                let rect = ui.max_rect();
-                ui.painter().add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
-                // The steel pipe down its edge, as the full rail's (the header and the footer joint it).
-                let x = rect.max.x - FRAME_PIPE_AT;
-                ui.painter().add(metal::pipe(pos2(x, rect.min.y), pos2(x, rect.max.y), FRAME_PIPE));
-                let inside = Rect::from_min_max(rect.min, pos2(rect.max.x - 2.0 * FRAME_PIPE_AT - 2.0, rect.max.y));
-                // Items as tall as the window leaves room for, 44 points at most: every page in
-                // reach, whatever the interface's scale. Short of 30, the gaps between the groups and
-                // over them go first, and the items shrink to 20 (twice that in pixels at 200%);
-                // shorter still (the footer's chips taking a row), the rail scrolls.
-                const SPACING: f32 = 1.0;
-                const GAP: f32 = 4.0;
-                const SMALLEST: f32 = 20.0;
-                let (count, groups) = (PAGES.len() as f32, PAGES.iter().filter(|&&page| starts_group(page)).count() as f32);
-                let fit = |top: f32, gap: f32| (inside.height() - top - groups * gap - count * SPACING) / count;
-                let (top, gap) = if fit(space::S, GAP) >= 30.0 { (space::S, GAP) } else { (2.0, 0.0) };
-                let size = fit(top, gap).clamp(SMALLEST, 44.0);
-                let scroll = top + groups * gap + count * (size + SPACING) > inside.height() + 0.5;
-                let ui = &mut ui.new_child(UiBuilder::new().max_rect(inside).layout(Layout::top_down(Align::Min)));
-                ui.set_clip_rect(ui.clip_rect().intersect(inside));
-                ui.add_space(top);
-                ui.spacing_mut().item_spacing.y = SPACING;
-                // (Scrolling, the page shown is brought into view as it changes, or as the rail
-                // comes to scroll.)
-                let reveal = scroll && ui.ctx().data(|d| d.get_temp::<(Page, bool)>(egui::Id::new("nav_compact_shown"))) != Some((self.page, true));
-                let mut pages = |ui: &mut Ui| {
-                    let mut shown_at = None;
-                    for page in PAGES {
-                        if starts_group(page) && gap > 0.0 {
-                            ui.add_space(gap);
-                        }
-                        let (badge, why) = self.nav_badge(page);
-                        let hint = polish::page_shortcut(ui.ctx(), page);
-                        let hint = match why { Some(why) => format!("{hint} · {why}"), None => hint };
-                        let item = widgets::nav_icon_item(ui, page_icon(page), page_label(page), badge, self.page == page, size, Some(&hint));
-                        if self.page == page {
-                            shown_at = Some(item.rect);
-                            // (Where a pad's first move puts the focus, when the page has no main
-                            // action of its own.)
-                            crate::pad::page_anchor(ui.ctx(), item.id);
-                            if reveal {
-                                item.scroll_to_me(None);
-                            }
-                        }
-                        if item.clicked() {
-                            self.open_page(page);
-                        }
-                    }
-                    if let Some(at) = shown_at {
-                        widgets::nav_marker(ui, "pages_compact", at);
-                    }
-                };
-                if scroll {
-                    ScrollArea::vertical().id_salt("nav_compact_pages").auto_shrink([false, false]).show(ui, |ui| pages(ui));
-                } else {
-                    pages(ui);
-                }
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("nav_compact_shown"), (self.page, scroll)));
-            });
-    }
+    // ---- What is at stake ------------------------------------------------------------------
 
     /// What closing the launcher now would lose or cut short, said in the question before it
     /// closes.
@@ -3011,14 +2852,14 @@ impl LauncherApp {
             return;
         }
         let mut end = false;
-        let response = ta_ui::panel::modal(ctx, "launcher_end_game", ta_ui::panel::Panel::new("END THE GAME?").exit(ta_ui::panel::Exit::Close).width(440.0).accent(RED), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_end_game", ta_ui::panel::Panel::new("END THE GAME?").exit(ta_ui::panel::Exit::Close).width(440.0).lamps(ta_ui::steel::Lamp::Red), true, |ui| {
             ui.add(egui::Label::new(RichText::new(ta_ui::i18n::t("The game is closed at once: anything not saved in it is lost. Use this when it has stopped responding.")).color(TEXT)).wrap());
             ui.add_space(space::M);
             ui.horizontal(|ui| {
                 if ui.add(widgets::ActionButton::danger("END GAME")).clicked() {
                     end = true;
                 }
-                if ui.add(widgets::ActionButton::secondary("KEEP PLAYING")).clicked() {
+                if ui.add(widgets::ActionButton::primary("KEEP PLAYING")).clicked() {
                     self.confirm_end_game = false;
                 }
             });
@@ -3058,7 +2899,7 @@ impl LauncherApp {
                 if ui.add(widgets::ActionButton::danger("CLOSE ANYWAY")).clicked() {
                     close = true;
                 }
-                if ui.add(widgets::ActionButton::secondary("KEEP OPEN")).clicked() {
+                if ui.add(widgets::ActionButton::primary("KEEP OPEN")).clicked() {
                     self.confirm_close = false;
                 }
             });
@@ -3093,26 +2934,26 @@ impl LauncherApp {
             self.supcom.music.stop();
             self.supcom.menus.stop();
             self.close_after_import = true;
-            self.notify("Closing once the Supreme Commander maps made so far are installed.", AMBER);
+            self.notify("Closing once the Supreme Commander maps made so far are installed.", WARN);
         } else if self.supcom.menus.importing() {
             let installing = self.supcom.menus.progress.lock().unwrap().phase == crate::supcom::Phase::Installing;
             self.supcom.menus.stop();
             self.close_after_import = true;
-            self.notify(if installing { ta_ui::i18n::n("Closing once Supreme Commander's look for the menus is installed.") } else { ta_ui::i18n::n("Closing once Supreme Commander's look for the menus has stopped.") }, AMBER);
+            self.notify(if installing { ta_ui::i18n::n("Closing once Supreme Commander's look for the menus is installed.") } else { ta_ui::i18n::n("Closing once Supreme Commander's look for the menus has stopped.") }, WARN);
         } else if self.supcom.music.importing() {
             let installing = self.supcom.music.progress.lock().unwrap().phase == crate::supcom::Phase::Installing;
             self.supcom.music.stop();
             self.close_after_import = true;
-            self.notify(if installing { ta_ui::i18n::n("Closing once Supreme Commander's music is installed.") } else { ta_ui::i18n::n("Closing once Supreme Commander's music has stopped.") }, AMBER);
+            self.notify(if installing { ta_ui::i18n::n("Closing once Supreme Commander's music is installed.") } else { ta_ui::i18n::n("Closing once Supreme Commander's music has stopped.") }, WARN);
         } else if self.supcom.factions.importing() {
             let installing = self.supcom.factions.progress.lock().unwrap().phase == crate::supcom::Phase::Installing;
             self.supcom.factions.stop();
             self.close_after_import = true;
-            self.notify(if installing { ta_ui::i18n::n("Closing once the Supreme Commander factions are installed.") } else { ta_ui::i18n::n("Closing once the Supreme Commander factions have stopped.") }, AMBER);
+            self.notify(if installing { ta_ui::i18n::n("Closing once the Supreme Commander factions are installed.") } else { ta_ui::i18n::n("Closing once the Supreme Commander factions have stopped.") }, WARN);
         } else if self.maps.importing() {
             // (It cannot be stopped half way: its pack is installed whole, or not at all.)
             self.close_after_import = true;
-            self.notify("Closing once the maps being imported are installed.", AMBER);
+            self.notify("Closing once the maps being imported are installed.", WARN);
         } else {
             self.close_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -3236,7 +3077,7 @@ impl LauncherApp {
                 }
                 // (A load order that does not resolve: PLAY will not start the game with it.)
                 if self.load_order_broken() {
-                    return (Some(("!".to_owned(), AMBER)), Some(t("The mods that are on cannot be loaded together: LOAD ORDER shows why").to_string()));
+                    return (Some(("!".to_owned(), WARN)), Some(t("The mods that are on cannot be loaded together: LOAD ORDER shows why").to_string()));
                 }
                 // (A hidden mod's update waits in HIDDEN, uncounted, as UPDATE ALL leaves it. The
                 // Supreme Commander imports' mods made by an older converter count: they are made
@@ -3247,12 +3088,12 @@ impl LauncherApp {
                         || self.supcom_update(m.id()).is_some())
                     .count();
                 if updates > 0 {
-                    (Some((updates.to_string(), AMBER)), Some(tf("Updates waiting: {n}", &[("n", &updates)])))
+                    (Some((updates.to_string(), WARN)), Some(tf("Updates waiting: {n}", &[("n", &updates)])))
                 } else {
                     (None, None)
                 }
             }
-            Page::Benchmark if self.benchmarks.running.is_some() => (Some(("●".to_owned(), AMBER)), Some(t("The benchmark is running").to_string())),
+            Page::Benchmark if self.benchmarks.running.is_some() => (Some(("●".to_owned(), LIVE)), Some(t("The benchmark is running").to_string())),
             _ => (None, None),
         }
     }
@@ -3319,219 +3160,6 @@ impl LauncherApp {
         }
     }
 
-    fn compact_status(&mut self, ui: &mut Ui) { self.footer(ui, true); }
-
-    /// The footer's word on the settings: saving, just saved, could not save, unreadable;
-    /// nothing otherwise (they save by themselves, as the Settings page says).
-    fn save_status_label(&self) -> Option<(&'static str, Color32)> {
-        use ta_ui::i18n::n;
-        match &self.store.status {
-            SaveStatus::Failed(_) => Some((n("COULD NOT SAVE SETTINGS"), RED)),
-            SaveStatus::Pending => Some((n("SAVING CHANGES…"), AMBER)),
-            SaveStatus::Saved(at) if at.elapsed() < SAVED_SHOWN => Some((n("ALL CHANGES SAVED"), GREEN)),
-            SaveStatus::Unchanged | SaveStatus::Saved(_) if self.store.load_error.is_some() => Some((n("SETTINGS FILE UNREADABLE — DEFAULTS IN USE"), AMBER)),
-            SaveStatus::Unchanged | SaveStatus::Saved(_) => None,
-        }
-    }
-
-    fn save_status_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            self.shortcuts_button(ui);
-            // (What the focused control is for, keys or a pad in use: the rest of the row, less
-            // what the settings' word takes when there is one; never wrapped under it.)
-            let room = ui.available_size_before_wrap().x * if self.save_status_label().is_some() { 0.55 } else { 1.0 } - 8.0;
-            self.focus_hint_ui(ui, room);
-            self.save_word_ui(ui);
-        });
-    }
-
-    /// The footer's word on the settings, where there is one.
-    fn save_word_ui(&mut self, ui: &mut Ui) {
-        use ta_ui::i18n::t;
-        // ("Saved" goes again after a moment. The clock is read once: read again, it may have
-        // passed the moment, and a duration cannot go below nothing.)
-        if let SaveStatus::Saved(at) = &self.store.status && let Some(left) = saved_left(*at) {
-            ui.ctx().request_repaint_after(left);
-        }
-        let Some((label, color)) = self.save_status_label() else { return };
-        let mark = match &self.store.status {
-            SaveStatus::Failed(_) => '×', SaveStatus::Saved(_) if self.store.load_error.is_none() => '✓',
-            SaveStatus::Unchanged | SaveStatus::Saved(_) if self.store.load_error.is_some() => '!', _ => '●',
-        };
-        let response = widgets::status_label(ui, t(label), color, mark);
-        if let SaveStatus::Failed(error) = &self.store.status {
-            response.hover_tip(error);
-            // (An id of its own: what the control with the focus is for stands before it, and goes as it takes that.)
-            let retry = ui.scope_builder(UiBuilder::new().id(egui::Id::new("launcher_save_retry")), |ui| ui.link(t("Retry"))).inner;
-            if retry.clicked() { self.push(Action::RetrySave); }
-        }
-    }
-
-    /// How wide that word is, its Retry with it; 0 where there is none.
-    fn save_word_width(&self, ui: &Ui) -> f32 {
-        let retry = if matches!(self.store.status, SaveStatus::Failed(_)) { 56.0 } else { 0.0 };
-        self.save_status_label().map_or(0.0, |(label, _)| 17.0 + widgets::galley(ui, RichText::new(ta_ui::i18n::t(label)).font(strong(10.0))).size().x + retry)
-    }
-
-    /// The footer's row while something is under way, in `room`: its chip `from` there on, beside the
-    /// rail, where the tray it opens comes up. Before it the F1 key, with the settings' word where that
-    /// fits; after it the other chips, that word where it did not, and what the control with the focus
-    /// is for. The chip leaves them their room.
-    fn footer_under_way(&mut self, ui: &mut Ui, room: Rect, from: f32) {
-        let row = |ui: &mut Ui, rect: Rect| {
-            let mut row = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
-            row.set_clip_rect(row.clip_rect().intersect(rect.expand2(vec2(6.0, 12.0))));
-            row
-        };
-        let mut before = row(ui, Rect::from_min_max(room.min, pos2(from - 10.0, room.max.y)));
-        self.shortcuts_button(&mut before);
-        let word = self.save_word_width(ui);
-        let fits = word <= before.available_width();
-        if fits { self.save_word_ui(&mut before); }
-        let mut chips = row(ui, Rect::from_min_max(pos2(from, room.min.y), pos2(room.max.x - if fits { 0.0 } else { word + 12.0 }, room.max.y)));
-        chips.spacing_mut().item_spacing.x = 8.0;
-        let others = self.chips_width(ui);
-        let most = chips.available_width() - if others > 0.0 { others + 8.0 } else { 0.0 };
-        self.tray_chip(&mut chips, most);
-        self.activity_chips(&mut chips);
-        let mut after = row(ui, Rect::from_min_max(pos2(chips.min_rect().right() + 12.0, room.min.y), room.max));
-        if !fits { self.save_word_ui(&mut after); }
-        let left = after.available_width() - 8.0;
-        self.focus_hint_ui(&mut after, left);
-    }
-
-    /// One row at every width: a small window (or a large INTERFACE SCALE) has no height for more. The
-    /// owners' line gives way there while the rest of the row needs its room (it stands on About as well).
-    fn footer(&mut self, ui: &mut Ui, compact: bool) {
-        use ta_ui::i18n::t;
-        let narrow = ui.available_width() < 700.0;
-        let available = (ui.available_width() - 40.0).max(1.0);
-        let copyright = widgets::wrapped_galley(ui, RichText::new(t("Total Annihilation is © its respective owners.")).font(body(10.0)),
-            if narrow { available } else { available * 0.48 });
-        let status_words = |width: f32| widgets::wrapped_galley(ui, RichText::new(self.save_status_label().map_or(String::new(), |(label, _)| t(label).to_string())).font(strong(10.0)), width.max(1.0));
-        // (F1's key and the status' mark stand before its words, Retry after those of a save that failed: what is
-        // going on has the room they leave.)
-        const MARKS: f32 = 56.0;
-        let said = MARKS + status_words(f32::INFINITY).size().x + if matches!(self.store.status, SaveStatus::Failed(_)) { 56.0 } else { 0.0 };
-        let loads = self.has_loads();
-        let chips = if narrow { (self.chips_width(ui) + self.tray_chip_width(ui)).min(available - said - 24.0) } else { 0.0 };
-        let chips = if chips > 0.0 { chips + 20.0 } else { 0.0 };
-        // (The keys in use, what they are on is told there: `focus_hint_ui`.)
-        let owners = !narrow || (!crate::pad::keys_in_use(ui.ctx()) && said + chips + 24.0 + copyright.size().x <= available);
-        let status = status_words(if narrow { available - MARKS - chips - if owners { copyright.size().x + 20.0 } else { 0.0 } } else { available * 0.52 - 96.0 });
-        let height = (if owners { copyright.size().y } else { 0.0 }.max(status.size().y) + 28.0).max(44.0);
-        let rail = if compact { COMPACT_NAV_WIDTH } else { NAV_WIDTH };
-        let pipe = egui::Panel::bottom("launcher_footer").exact_size(height).resizable(false).show_separator_line(false)
-            .frame(Frame::NONE.inner_margin(Margin { left: 16, right: 16, top: 12, bottom: 4 })).show(ui, |ui| {
-                let rect = ui.max_rect().expand2(vec2(16.0, 0.0)).with_min_y(ui.max_rect().min.y - 12.0);
-                ui.painter().add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
-                let y = rect.min.y + FRAME_PIPE_AT;
-                ui.painter().add(metal::pipe(pos2(rect.min.x, y), pos2(rect.max.x, y), FRAME_PIPE));
-                // (The footer's words sit just under its pipe: nothing may hang down to them.)
-                ta_ui::seasonal::trim(ui.painter(), rect.min.x, rect.max.x, y - FRAME_PIPE * 0.5, FRAME_PIPE, 2.0);
-                ui.painter().add(metal::joint(pos2(rect.min.x + rail - FRAME_PIPE_AT, y), FRAME_PIPE + 6.0));
-                // Fixed child rectangles keep the copyright anchored to the window edge; the
-                // save status at the left, and what is going on (the activities' chips) in the
-                // room between them.
-                let bounds = ui.available_rect_before_wrap();
-                let split = bounds.right() - if owners { copyright.size().x + 8.0 } else { -16.0 };
-                let split = if narrow { split } else { split.max(bounds.left() + bounds.width() * 0.52) };
-                let right = Rect::from_min_max(pos2(split, bounds.top()), bounds.max);
-                if loads {
-                    self.footer_under_way(ui, Rect::from_min_max(bounds.min, pos2(split - 16.0, bounds.bottom())), rect.min.x + rail + TRAY_IN);
-                } else {
-                    let left = Rect::from_min_max(bounds.min, pos2(split - 16.0 - chips, bounds.bottom()));
-                    let mut status = ui.new_child(UiBuilder::new().max_rect(left).layout(Layout::top_down(Align::Min)));
-                    self.save_status_ui(&mut status);
-                    let used = status.min_rect().right();
-                    let activities = Rect::from_min_max(pos2(used + 20.0, bounds.top()), pos2(split - 16.0, bounds.bottom()));
-                    if activities.width() >= 80.0 {
-                        let mut chips = ui.new_child(UiBuilder::new().max_rect(activities).layout(Layout::left_to_right(Align::Center)));
-                        chips.set_clip_rect(chips.clip_rect().intersect(activities));
-                        self.activity_chips(&mut chips);
-                    }
-                }
-                if owners {
-                    let mut copyright = ui.new_child(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)));
-                    copyright.add(egui::Label::new(RichText::new(t("Total Annihilation is © its respective owners.")).font(body(10.0)).color(STEEL)).wrap());
-                }
-                pos2(rect.min.x, y - FRAME_PIPE * 0.5)
-            }).inner;
-        // (After the footer's own controls, so that Tab goes from the chip on into its tray.)
-        let ctx = ui.ctx().clone();
-        self.tray_ui(&ctx, pipe.x + rail + TRAY_IN, pipe.y);
-    }
-
-    fn header(&mut self, ui: &mut Ui) {
-        egui::Panel::top("header")
-            .exact_size(84.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::NONE)
-            .show(ui, |ui| {
-                let rect = ui.max_rect();
-                let painter = ui.painter();
-                // Dark plates, the pipe along the bottom meeting the rail's at a joint.
-                painter.add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
-                let y = rect.max.y - FRAME_PIPE_AT;
-                painter.add(metal::pipe(pos2(rect.min.x, y), pos2(rect.max.x, y), FRAME_PIPE));
-                painter.add(metal::joint(pos2(rect.min.x + NAV_WIDTH - FRAME_PIPE_AT, y), FRAME_PIPE + 6.0));
-                // (The header sits above the pipe: centred in what is left.)
-                let band = Rect::from_min_max(rect.min, pos2(rect.max.x, y - FRAME_PIPE));
-                let emblem = Rect::from_center_size(pos2(rect.min.x + 46.0, band.center().y), vec2(48.0, 48.0));
-                let title = widgets::galley(ui, RichText::new("TA REBORN").font(display(31.0)).extra_letter_spacing(ta_ui::i18n::tracking(2.6)));
-                let subtitle = |text: String| widgets::galley(ui, RichText::new(text).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(3.0)));
-                let version = subtitle(ta_ui::i18n::tf("COMMAND LAUNCHER  ·  v{version}", &[("version", &env!("CARGO_PKG_VERSION"))]));
-                // (Under the pointer the subtitle says where the logo leads, an arrow out after it.)
-                let address = subtitle(WEBSITE_LABEL.to_string());
-                let x = rect.min.x + 86.0;
-                let top = band.center().y - (title.size().y + version.size().y - 2.0) / 2.0;
-                let title_height = title.size().y;
-                let words = Rect::from_min_size(pos2(x, top), vec2(title.size().x.max(version.size().x).max(address.size().x + 16.0), title_height + version.size().y - 2.0));
-                let logo_bounds = emblem.union(words);
-                // The emblem and the name are the website's link: they warm to brass under the
-                // pointer (or with the keys), the emblem in a glow of its own.
-                let logo = ui.interact(logo_bounds, ui.id().with("project_logo"), egui::Sense::click());
-                let hot = link_heat(ui, &logo);
-                let painter = ui.painter();
-                if hot > 0.0 {
-                    widgets::soft_glow(painter, emblem.center(), 18.0, 36.0, AMBER.gamma_multiply(0.22 * hot));
-                }
-                widgets::paint_emblem(painter, emblem);
-                ta_ui::seasonal::logo(painter, emblem);
-                // (The header ends 3.5 points under its pipe: what hangs from it stays inside.)
-                ta_ui::seasonal::trim(painter, rect.min.x, rect.max.x, y - FRAME_PIPE * 0.5, FRAME_PIPE, 3.0);
-                metal::embossed(painter, pos2(x, top), title, TEXT_BRIGHT.lerp_to_gamma(AMBER_BRIGHT, hot));
-                let below = pos2(x + 1.0, top + title_height - 2.0);
-                if hot < 1.0 {
-                    painter.galley_with_override_text_color(below, version, STEEL.gamma_multiply(1.0 - hot));
-                }
-                if hot > 0.0 {
-                    let (cap_top, cap_bottom) = metal::cap_band(&address);
-                    let arrow = pos2(below.x + address.size().x + 10.0, below.y + (cap_top + cap_bottom) / 2.0);
-                    painter.galley_with_override_text_color(below, address, AMBER.gamma_multiply(hot));
-                    out_arrow(painter, arrow, 3.6, AMBER.gamma_multiply(hot));
-                }
-                widgets::focus_ring(ui, &logo, logo_bounds.expand(3.0));
-                self.website_link(logo);
-
-                // The profile control as wide as its name and rank want, in the room between the
-                // logo and the music's control (and the box's glass beside that): 264 points at least.
-                let room = band.max.x - 24.0 - (logo_bounds.max.x + 32.0) - (84.0 + 16.0) - (40.0 + 12.0);
-                let width = self.profile_widget_width(ui).clamp(264.0, room.clamp(264.0, 440.0));
-                let profile_rect = Rect::from_min_max(pos2(band.max.x - 24.0 - width, band.center().y - 26.0), pos2(band.max.x - 24.0, band.center().y + 26.0));
-                let mut profile = ui.new_child(UiBuilder::new().max_rect(profile_rect).layout(Layout::top_down(Align::Min)));
-                self.profile_widget(&mut profile);
-                // The music, a click away.
-                let music = Rect::from_min_max(pos2(profile_rect.min.x - 16.0 - 84.0, band.center().y - 20.0), pos2(profile_rect.min.x - 16.0, band.center().y + 20.0));
-                self.music_switch(ui, music);
-                // The box for everything, in the room that is left.
-                let right = music.min.x - 12.0;
-                let width = Self::finder_plate_width(right - (logo_bounds.max.x + 32.0), music.height());
-                self.finder_plate(ui, Rect::from_min_max(pos2(right - width, music.min.y), pos2(right, music.max.y)));
-            });
-    }
-
     /// Whether the player's copy of the game has music for the launcher to play.
     pub(crate) fn has_music(&self) -> bool {
         self.sounds.has_music()
@@ -3548,217 +3176,126 @@ impl LauncherApp {
         }
     }
 
-    fn nav(&mut self, ui: &mut Ui) {
-        egui::Panel::left("nav")
-            .exact_size(NAV_WIDTH)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::NONE)
-            .show(ui, |ui| {
-                let rect = ui.max_rect();
-                ui.painter().add(metal::backdrop(ui.ctx(), rect, BG_DEEP));
-                let x = rect.max.x - FRAME_PIPE_AT;
-                ui.painter().add(metal::pipe(pos2(x, rect.min.y), pos2(x, rect.max.y), FRAME_PIPE));
-                // (The items stop short of the pipe.)
-                let inside = Rect::from_min_max(rect.min, pos2(rect.max.x - 2.0 * FRAME_PIPE_AT - 2.0, rect.max.y));
-                let missing = self.detection.install().is_none();
-                // One unified launch control includes readiness on every page: PLAY at the foot of
-                // the rail (on every page but Play's own, whose banner has it), laid out first, the
-                // pages in the room above it. They never go under it, however short the window.
-                let mut room = inside;
-                if self.page != Page::Play && !missing {
-                    let mut foot = ui.new_child(UiBuilder::new().id(egui::Id::new("launcher_rail_play")).max_rect(inside).layout(Layout::bottom_up(Align::Min)));
-                    foot.add_space(space::L);
-                    let play = Frame::NONE.inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 14 }).show(&mut foot, |ui| {
-                        let running = self.game_running();
-                        // (Mods that cannot be loaded together, as the Play banner says.)
-                        let broken = !running && self.load_order_broken();
-                        let state = if running { widgets::PlayState::Running } else if broken { widgets::PlayState::Attention(ta_ui::i18n::n("CHECK THE LOAD ORDER")) }
-                            else { self.outcome().map_or(widgets::PlayState::Ready, widgets::PlayState::Attention) };
-                        let button = widgets::play_button_width(ui, state, ui.available_width());
-                        // (While the game runs, it says so, as the compact header's does.)
-                        let tip = if running { "The game is running" } else if broken { "The mods that are on cannot be loaded together: LOAD ORDER shows why" } else { "Start the game" };
-                        if button.hover_tip(ta_ui::i18n::t(tip)).clicked() {
-                            self.actions.push(Action::Play);
-                        }
-                    });
-                    room.max.y = (play.response.rect.min.y - space::S).max(room.min.y);
-                }
-                // The pages as tall as that room leaves them: 46 points, less in a short window (the
-                // space over them going first), 32 at the least; shorter still, the rail scrolls.
-                const SPACING: f32 = 2.0;
-                const SEAM: f32 = 9.0;
-                const SMALLEST: f32 = 32.0;
-                let (count, groups) = (PAGES.len() as f32, PAGES.iter().filter(|&&page| starts_group(page)).count() as f32);
-                let fixed = groups * (SEAM + SPACING) + count * SPACING;
-                let roomy = (room.height() - space::XL - fixed) / count >= widgets::NAV_ITEM_HEIGHT;
-                let top = if roomy { space::XL } else { space::S };
-                let height = ((room.height() - top - fixed) / count).clamp(SMALLEST, widgets::NAV_ITEM_HEIGHT);
-                let scroll = top + fixed + count * height > room.height() + 0.5;
-                // (By a name of their own: whether PLAY stands under them or not, a page's item is the same one, and
-                // keeps the keys that opened it.)
-                let ui = &mut ui.new_child(UiBuilder::new().id(egui::Id::new("launcher_rail_pages")).max_rect(room).layout(Layout::top_down(Align::Min)));
-                ui.set_clip_rect(ui.clip_rect().intersect(room));
-                if roomy {
-                    ta_ui::seasonal::navigation(ui.painter(), Rect::from_min_size(room.min + vec2(0.0, 6.0), vec2(room.width(), space::XL)));
-                }
-                ui.add_space(top);
-                ui.spacing_mut().item_spacing.y = SPACING;
-                let mut pages = |ui: &mut Ui| {
-                    let mut shown_at = None;
-                    for page in PAGES {
-                        if starts_group(page) {
-                            // (A seam between the groups.)
-                            let (seam, _) = ui.allocate_exact_size(vec2(ui.available_width(), SEAM), egui::Sense::hover());
-                            ui.painter().hline(seam.x_range().shrink(18.0), seam.center().y, egui::Stroke::new(1.0, LINE));
-                        }
-                        let (badge, why) = self.nav_badge(page);
-                        let shortcut = polish::page_shortcut(ui.ctx(), page);
-                        let hint = match why { Some(why) => format!("{shortcut} · {why}"), None => shortcut };
-                        let item = widgets::nav_item_hinted(ui, page_icon(page), page_label(page), badge, self.page == page, height, Some(&hint));
-                        if self.page == page {
-                            shown_at = Some(item.rect);
-                            // (Where a pad's first move puts the focus, when the page has no main
-                            // action of its own.)
-                            crate::pad::page_anchor(ui.ctx(), item.id);
-                        }
-                        if item.clicked() {
-                            self.open_page(page);
-                        }
-                    }
-                    if let Some(at) = shown_at {
-                        widgets::nav_marker(ui, "pages", at);
-                    }
-                };
-                if scroll {
-                    ScrollArea::vertical().id_salt("nav_pages").auto_shrink([false, false]).show(ui, |ui| pages(ui));
-                } else {
-                    pages(ui);
-                }
-            });
-    }
-
-    fn status_bar(&mut self, ui: &mut Ui) { self.footer(ui, false); }
-
-    fn central(&mut self, ui: &mut Ui) {
-        egui::CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
-            let rect = ui.max_rect();
-            ui.painter().add(metal::backdrop(ui.ctx(), rect, BG));
-            ta_ui::seasonal::background(ui.painter(), rect);
-            // The header, the rail and the footer stand over the page: their shadows fall on it.
-            widgets::gradient_v(ui.painter(), Rect::from_min_size(rect.min, vec2(rect.width(), 20.0)), Color32::from_black_alpha(120), Color32::TRANSPARENT);
-            widgets::gradient_h(ui.painter(), Rect::from_min_size(rect.min, vec2(16.0, rect.height())), Color32::from_black_alpha(100), Color32::TRANSPARENT);
-            widgets::gradient_v(ui.painter(), Rect::from_min_max(pos2(rect.min.x, rect.max.y - 12.0), rect.max), Color32::TRANSPARENT, Color32::from_black_alpha(90));
-            let compact = compact_layout(ui.ctx().content_rect().size());
-            // A new page fades in as it rises from below (further down the rail than the page
-            // before) or settles from above (further up), on every page alike.
-            let now = ui.input(|i| i.time);
-            if self.shown_page != self.page {
-                let place = |page: Page| PAGES.iter().position(|&p| p == page).unwrap_or(0);
-                self.page_from = if place(self.page) >= place(self.shown_page) { 1.0 } else { -1.0 };
-                if self.shown_page == Page::Play {
-                    self.debriefs.leave();
-                    self.start.leave();
-                }
-                if matches!(self.shown_page, Page::Profile | Page::Benchmark | Page::About) { self.foundry.rest(); }
-                if self.shown_page == Page::Benchmark { self.benchmarks.rest(); }
-                self.shown_page = self.page;
-                self.page_since = now;
+    /// The page shown, in the room the frame leaves it.
+    fn central(&mut self, ui: &mut Ui, plan: &Plan) {
+        let (rect, compact) = (plan.page, plan.compact);
+        let ui = &mut ui.new_child(UiBuilder::new().id(egui::Id::new("launcher_page_room")).max_rect(rect).layout(Layout::top_down(Align::Min)));
+        ui.set_clip_rect(ui.clip_rect().intersect(rect));
+        // A new page fades in as it rises from below (further down the rail than the page
+        // before) or settles from above (further up), on every page alike.
+        let now = ui.input(|i| i.time);
+        if self.shown_page != self.page {
+            let place = |page: Page| PAGES.iter().position(|&p| p == page).unwrap_or(0);
+            self.page_from = if place(self.page) >= place(self.shown_page) { 1.0 } else { -1.0 };
+            if self.shown_page == Page::Play {
+                self.debriefs.leave();
+                self.start.leave();
             }
-            let t = if ta_ui::motion::reduced(ui.ctx()) { 1.0 } else { ((now - self.page_since) / PAGE_TIME).clamp(0.0, 1.0) as f32 };
-            if t < 1.0 {
-                ui.ctx().request_repaint();
-            }
-            let eased = egui::emath::easing::cubic_out(t);
-            let entrance = egui::emath::TSTransform::from_translation(vec2(0.0, PAGE_RISE * self.page_from * (1.0 - eased)));
-            // (Faint at once, never a blank frame between two pages.)
-            let eased = 0.2 + 0.8 * eased;
-            if matches!(self.page, Page::Skins | Page::Maps | Page::Mods | Page::Profile) {
-                let bounds = page_bounds(self.page, rect, compact);
-                let mut page = ui.new_child(UiBuilder::new().max_rect(bounds).layout(Layout::top_down(Align::Min)));
-                page.set_clip_rect(page.clip_rect().intersect(bounds));
-                page.multiply_opacity(eased);
-                // At large interface scales, a library's toolbar can consume the
-                // entire viewport. Give its inner panes finite working room and
-                // let the whole page scroll instead of clipping them out forever.
-                let page_id = self.page;
-                let offset = self.capture_scroll;
-                // (528: a window under 704 points tall at the default scale, the page's margins
-                // counted. The load order says what it needs itself: its list is one to scroll; so do the
-                // libraries, whose heads take one row or two, and a notice or none.)
-                const MIN_LIBRARY_HEIGHT: f32 = 528.0;
-                // (The Profile page keeps its tabs in sight, and the tools of a list with them, as long as there
-                // is the room for two rows of it under them.)
-                const MIN_RECORD_HEIGHT: f32 = 320.0;
-                let least = match page_id {
-                    Page::Mods if self.mods_tab == ModsTab::LoadOrder => self.mod_library.order.least,
-                    Page::Skins if self.skins.editor.is_some() => MIN_LIBRARY_HEIGHT,
-                    Page::Mods | Page::Maps | Page::Skins => crate::library::needed(ui.ctx(), page_id),
-                    Page::Profile => MIN_RECORD_HEIGHT,
-                    _ => MIN_LIBRARY_HEIGHT,
-                };
-                // (Shorter, it runs on at its own height, its tabs' lists in the page's scroll rather than in
-                // short scrolls of their own.)
-                let natural = page_id == Page::Profile && bounds.height() < least;
-                self.profiles.natural = natural;
-                let mut draw = |ui: &mut Ui| match page_id {
-                    Page::Maps => self.maps_page(ui),
-                    Page::Mods => self.mods_page(ui),
-                    Page::Profile => self.profile_page(ui),
-                    _ => self.skins_page(ui),
-                };
-                if bounds.height() < least {
-                    let mut area = ScrollArea::vertical().id_salt(("launcher_library_page", page_id))
-                        .max_height(bounds.height()).auto_shrink([false, false]);
-                    if let Some(offset) = offset { area = area.vertical_scroll_offset(offset); }
-                    ta_ui::scroll::show(&mut page, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
-                        arriving(ui, entrance, |ui| {
-                            if natural { draw(ui); } else {
-                                ui.allocate_ui_with_layout(vec2(ui.available_width(), least), Layout::top_down(Align::Min), &mut draw);
-                            }
+            if matches!(self.shown_page, Page::Profile | Page::Benchmark | Page::About) { self.foundry.rest(); }
+            if self.shown_page == Page::Benchmark { self.benchmarks.rest(); }
+            self.shown_page = self.page;
+            self.page_since = now;
+        }
+        let t = if ta_ui::motion::reduced(ui.ctx()) { 1.0 } else { ((now - self.page_since) / PAGE_TIME).clamp(0.0, 1.0) as f32 };
+        if t < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let eased = egui::emath::easing::cubic_out(t);
+        let entrance = egui::emath::TSTransform::from_translation(vec2(0.0, PAGE_RISE * self.page_from * (1.0 - eased)));
+        // (Faint at once, never a blank frame between two pages.)
+        let eased = 0.2 + 0.8 * eased;
+        let bounds = page_bounds(self.page, rect, compact);
+        // (The settings stand on their screens where the page has the width.)
+        if matches!(self.page, Page::Skins | Page::Maps | Page::Mods | Page::Profile) || self.page == Page::Settings && !ta_ui::settings::compact(bounds.width()) {
+            // (The fittings of its frames stand out into the margin round it.)
+            let mut page = ui.new_child(UiBuilder::new().max_rect(bounds).layout(Layout::top_down(Align::Min)));
+            page.multiply_opacity(eased);
+            // At large interface scales, a library's toolbar can consume the
+            // entire viewport. Give its inner panes finite working room and
+            // let the whole page scroll instead of clipping them out forever.
+            let page_id = self.page;
+            let offset = self.capture_scroll;
+            // (528: a window under 704 points tall at the default scale, the page's margins
+            // counted. The load order says what it needs itself: its list is one to scroll; so do the
+            // libraries, whose heads take one row or two, and a notice or none.)
+            const MIN_LIBRARY_HEIGHT: f32 = 528.0;
+            let least = match page_id {
+                Page::Mods if self.mods_tab == ModsTab::LoadOrder => self.mod_library.order.least,
+                Page::Skins if self.skins.editor.is_some() => MIN_LIBRARY_HEIGHT,
+                _ => crate::library::needed(ui.ctx(), page_id),
+            };
+            let mut draw = |ui: &mut Ui| match page_id {
+                Page::Maps => self.maps_page(ui),
+                Page::Mods => self.mods_page(ui),
+                Page::Profile => self.profile_page(ui),
+                Page::Settings => self.settings_page(ui, false),
+                _ => self.skins_page(ui),
+            };
+            if bounds.height() < least {
+                let mut area = ScrollArea::vertical().id_salt(("launcher_library_page", page_id)).auto_shrink([false, false]);
+                if let Some(offset) = offset { area = area.vertical_scroll_offset(offset); }
+                let mut whole = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
+                whole.multiply_opacity(eased);
+                ta_ui::scroll::show_page(&mut whole, area, WALL, |ui| {
+                    // (The margin all round it scrolls with it, as on the other pages.)
+                    let margin = page_margin(compact);
+                    let column = (ui.available_width() - 2.0 * margin).clamp(200.0, content_width(page_id));
+                    let left = ((ui.available_width() - column) / 2.0).max(0.0);
+                    ui.add_space(margin);
+                    let across = ui.spacing().item_spacing.x;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(left);
+                        ui.vertical(|ui| {
+                            ui.set_width(column);
+                            ui.spacing_mut().item_spacing.x = across;
+                            arriving(ui, entrance, |ui| {
+                                ui.allocate_ui_with_layout(vec2(column, least), Layout::top_down(Align::Min), &mut draw);
+                            });
                         });
                     });
-                } else {
-                    arriving(&mut page, entrance, |ui| draw(ui));
-                }
-                self.paint_notice(ui);
-                self.paint_launch(ui, rect);
-                return;
-            }
-            let mut scroll_area = ScrollArea::vertical().id_salt(("launcher_page", self.page)).auto_shrink([false, false]);
-            if std::mem::take(&mut self.reset_activity_scroll) {
-                scroll_area = scroll_area.vertical_scroll_offset(0.0);
-            } else if let Some(offset) = self.capture_scroll {
-                scroll_area = scroll_area.vertical_scroll_offset(offset);
-            }
-            ta_ui::scroll::show(ui, scroll_area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
-                // A centred column, the page's margin from the frame, at most the page's width wide.
-                let width = ui.available_width();
-                let margin = page_margin(compact);
-                let column = (width - 2.0 * margin).clamp(200.0, content_width(self.page));
-                ui.add_space(margin);
-                ui.horizontal(|ui| {
-                    ui.add_space(((width - column) / 2.0).max(0.0));
-                    ui.vertical(|ui| {
-                        ui.set_width(column);
-                        ui.multiply_opacity(eased);
-                        arriving(ui, entrance, |ui| match self.page {
-                            Page::Play => self.play_page(ui),
-                            Page::Mods => self.mods_page(ui),
-                            Page::Maps => self.maps_page(ui),
-                            Page::Skins => self.skins_page(ui),
-                            Page::Profile => self.profile_page(ui),
-                            Page::Settings => self.settings_page(ui),
-                            Page::Benchmark => self.benchmark_page(ui),
-                            Page::About => self.about_page(ui),
-                        });
-                    });
+                    ui.add_space((margin - ui.spacing().item_spacing.y).max(0.0));
                 });
-                ui.add_space(margin);
-            });
+            } else {
+                arriving(&mut page, entrance, |ui| draw(ui));
+            }
             self.paint_notice(ui);
             self.paint_launch(ui, rect);
+            return;
+        }
+        let mut scroll_area = ScrollArea::vertical().id_salt(("launcher_page", self.page)).auto_shrink([false, false]);
+        if std::mem::take(&mut self.reset_activity_scroll) {
+            scroll_area = scroll_area.vertical_scroll_offset(0.0);
+        } else if let Some(offset) = self.capture_scroll {
+            scroll_area = scroll_area.vertical_scroll_offset(offset);
+        }
+        ta_ui::scroll::show_page(ui, scroll_area, WALL, |ui| {
+            // A centred column, the page's margin from the frame, at most the page's width wide.
+            let width = ui.available_width();
+            let margin = page_margin(compact);
+            let column = (width - 2.0 * margin).clamp(200.0, content_width(self.page));
+            ui.add_space(margin);
+            ui.horizontal(|ui| {
+                ui.add_space(((width - column) / 2.0).max(0.0));
+                ui.vertical(|ui| {
+                    ui.set_width(column);
+                    ui.multiply_opacity(eased);
+                    arriving(ui, entrance, |ui| match self.page {
+                        Page::Play => self.play_page(ui),
+                        Page::Mods => self.mods_page(ui),
+                        Page::Maps => self.maps_page(ui),
+                        Page::Skins => self.skins_page(ui),
+                        Page::Profile => self.profile_page(ui),
+                        Page::Settings => self.settings_page(ui, true),
+                        Page::Benchmark => self.benchmark_page(ui),
+                        Page::About => self.about_page(ui),
+                    });
+                });
+            });
+            ui.add_space(margin);
         });
+        self.paint_notice(ui);
+        self.paint_launch(ui, rect);
     }
 
     /// The game has started: the window goes down to the taskbar, or closes, as the player has it
@@ -3779,9 +3316,9 @@ impl LauncherApp {
         }
     }
 
-    /// The Play button was pressed: the battle station powers up (a lamp, the words, a brass
-    /// bar filling) while the game starts, until its window has come in front of this one: ended
-    /// before, it left the page as if nothing had been pressed.
+    /// The Play button was pressed: a great screen joined to both sides of the page says so, its bar of lights running,
+    /// while the game starts, until its window has come in front of this one: ended before, it left the page as if
+    /// nothing had been pressed.
     fn paint_launch(&mut self, ui: &mut Ui, area: Rect) {
         let Some(since) = self.launching else { return };
         let now = ui.input(|i| i.time);
@@ -3794,11 +3331,13 @@ impl LauncherApp {
         let told = self.page == Page::Play && self.land_tells();
         // (The page under the plate is not clicked through it; after its moment, a click puts it away.)
         let clicked = !told && ui.interact(area, ui.id().with("deploying"), egui::Sense::CLICK | egui::Sense::DRAG).clicked() && t > LENGTH;
-        if self.launch_ends.is_none() && (clicked || self.film.is_some() || ui.input(|i| i.viewport().focused) != Some(true)) {
+        // (`--show launching`: it stands for its picture.)
+        let posed = self.capture.is_some();
+        if !posed && self.launch_ends.is_none() && (clicked || self.film.is_some() || ui.input(|i| i.viewport().focused) != Some(true)) {
             self.launch_ends = Some((since + f64::from(LENGTH)).max(now + 0.3));
         }
         let left = (self.launch_ends.unwrap_or(since + f64::from(LONGEST)) - now) as f32;
-        if left <= 0.0 || (!self.game.is_running() && self.film.is_none()) {
+        if !posed && (left <= 0.0 || (!self.game.is_running() && self.film.is_none())) {
             self.launching = None;
             return;
         }
@@ -3814,50 +3353,47 @@ impl LauncherApp {
         if told {
             return;
         }
-        let fade = if still { 1.0 } else { (t / 0.2).min(1.0).min(left / 0.3) };
-        // A plated band across the page, opening from its middle line (at once when still), the
-        // emblem beside the words, a scan crossing it once.
-        let open = if still { 1.0 } else { egui::emath::easing::cubic_out((t / 0.32).min(1.0)) * (left / 0.3).min(1.0) };
-        let painter = ui.painter();
-        painter.rect_filled(area, CornerRadius::ZERO, Color32::from_black_alpha((215.0 * fade) as u8));
-        let c = area.center();
-        let room = (area.width() - 48.0).max(1.0);
-        let title = widgets::wrapped_galley(ui, RichText::new(ta_ui::i18n::t("DEPLOYING COMMANDER")).font(display(34.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(2.0)), (room - 90.0).max(1.0));
-        let sub = widgets::wrapped_galley(ui, RichText::new(ta_ui::i18n::t("TA REBORN IS STARTING")).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(2.4)), (room - 90.0).max(1.0));
-        let words = vec2(title.size().x.max(sub.size().x).max(240.0), title.size().y + 6.0 + sub.size().y + 22.0 + 10.0);
-        let band = Rect::from_center_size(c, vec2(area.width(), (words.y + 56.0) * open));
-        let ui_painter = ui.painter();
-        ui_painter.add(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha((170.0 * fade) as u8) }.as_shape(band, CornerRadius::ZERO));
-        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(band));
-        painter.add(metal::plate(ui.ctx(), band, PANEL));
-        for y in [band.min.y, band.max.y] {
-            ui_painter.hline(band.x_range(), y, egui::Stroke::new(2.0, AMBER_DIM.gamma_multiply(fade)));
+        let fade = if still { 1.0 } else { ta_ui::motion::smooth((t / 0.22).min(1.0).min(if posed { 1.0 } else { left / 0.3 })) };
+        use crate::library::screen::{self, Screen, by};
+        use egui::emath::GuiRounding as _;
+        use ta_ui::steel;
+        let mut own = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        own.set_clip_rect(ui.clip_rect().intersect(area));
+        let ui = &mut own;
+        ui.multiply_opacity(fade);
+        ui.painter().rect_filled(area, CornerRadius::ZERO, Color32::from_black_alpha(196));
+        let k = screen::weight(ui.ctx());
+        let pad = by(k, 18.0, 30.0).round();
+        let wide = (area.width() * 0.66).clamp(300.0, 780.0).min(area.width() - 2.0 * steel::reach(k) - 24.0).max(1.0).round();
+        // The emblem, and beside it what is on its way; under both, across the screen, the lights.
+        let emblem = by(k, 64.0, 104.0).round();
+        let from = pad + emblem + by(k, 16.0, 26.0);
+        let title = widgets::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::t("DEPLOYING COMMANDER")).font(display(size)), by(k, 30.0, 46.0), (wide - from - pad).max(1.0), 0.5);
+        let sub = widgets::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::t("TA REBORN IS STARTING")).font(label(size)), by(k, 12.0, 15.0), (wide - from - pad).max(1.0), 0.7);
+        let bar = by(k, 24.0, 34.0).round();
+        let tall = (2.0 * pad + emblem + by(k, 12.0, 20.0) + bar).round();
+        // (It comes up into its place, and stays there as it goes.)
+        let rise = if still { 0.0 } else { (1.0 - egui::emath::easing::cubic_out((t / 0.32).min(1.0))) * 14.0 };
+        let path = Rect::from_center_size(area.center() + vec2(0.0, rise), vec2(wide, tall)).round_ui();
+        let plate = Screen { path, weight: k };
+        let mut works = steel::Works::new(ui.ctx(), k);
+        for y in [0.26, 0.74].map(|share| (path.min.y + path.height() * share).round()) {
+            for (edge, side, sleeve) in [(area.min.x - 20.0, path.min.x, -8.0 * k), (area.max.x + 20.0, path.max.x, 8.0 * k)] {
+                works.conduit(pos2(edge.min(side), y), pos2(edge.max(side), y));
+                works.put(steel::Piece::SleeveH, pos2(side + sleeve, y));
+            }
         }
-        let content = fade * ((open - 0.5) / 0.5).clamp(0.0, 1.0);
-        // (The scan: across the band in a second, its afterglow behind it, and gone.)
-        let x = band.min.x + band.width() * ((t - 0.15) / 1.1).max(0.0);
-        if !still && open > 0.05 && x - 180.0 < band.max.x {
-            let trail = Rect::from_min_max(pos2(x - 180.0, band.min.y), pos2(x, band.max.y));
-            painter.add(metal::hgrad(trail, Color32::TRANSPARENT, GREEN.gamma_multiply(0.12 * fade)));
-            painter.vline(x, band.y_range(), egui::Stroke::new(1.5, GREEN.gamma_multiply(0.43 * fade)));
-        }
-        let emblem = 64.0;
-        let left = c.x - (emblem + 22.0 + words.x) / 2.0;
-        let top = c.y - words.y / 2.0;
-        let emblem_rect = Rect::from_center_size(pos2(left + emblem / 2.0, c.y), vec2(emblem, emblem));
-        let mut faded = painter.clone();
-        faded.set_opacity(content);
-        widgets::paint_emblem(&faded, emblem_rect);
-        let lamp = if still || t > LENGTH || self.config.gameplay.reduced_flashes { 1.0 } else { 0.5 + 0.5 * (t * 14.0).sin().abs() };
-        let x = emblem_rect.max.x + 22.0;
-        faded.add(metal::lamp(pos2(emblem_rect.max.x - 4.0, emblem_rect.max.y - 4.0), 5.0, GREEN, lamp));
-        metal::embossed(&faded, pos2(x, top), title.clone(), TEXT_BRIGHT);
-        faded.galley(pos2(x + 1.0, top + title.size().y + 6.0), sub.clone(), STEEL);
-        let bar = Rect::from_min_size(pos2(x + 1.0, top + words.y - 10.0), vec2(words.x.min(360.0), 10.0));
-        let mut progress_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-        progress_ui.set_clip_rect(progress_ui.clip_rect().intersect(band));
-        progress_ui.set_opacity(content);
-        ta_ui::progress::paint(&progress_ui, bar, None, true);
+        ui.painter().add(works.done());
+        plate.glass(ui);
+        let mark = Rect::from_min_size(path.min + vec2(pad, pad), vec2(emblem, emblem));
+        widgets::paint_emblem(ui.painter(), mark);
+        let ((title_top, title_foot), (sub_top, sub_foot)) = (metal::cap_band(&title), metal::cap_band(&sub));
+        let between = by(k, 11.0, 17.0);
+        let top = mark.center().y - (title_foot - title_top + between + sub_foot - sub_top) / 2.0;
+        metal::embossed(ui.painter(), pos2(path.min.x + from, top - title_top), title.clone(), CREAM);
+        screen::lettered(ui, pos2(path.min.x + from + 1.0, top + title_foot - title_top + between - sub_top), sub, STEEL);
+        ta_ui::progress::great(ui.painter(), Rect::from_min_size(pos2(path.min.x + pad, path.max.y - pad - bar), vec2(wide - 2.0 * pad, bar)), None, ta_ui::progress::Burn::Working);
+        plate.steel(ui, |_| {});
     }
 
     /// The notices at the foot of the window: the first given, and while those shown are errors
@@ -3881,7 +3417,7 @@ impl LauncherApp {
                 let sound = match notice.color {
                     RED => Some(ta_ui::sound::UiSound::Refuse),
                     GREEN => Some(ta_ui::sound::UiSound::Done),
-                    AMBER => Some(ta_ui::sound::UiSound::Message),
+                    WARN => Some(ta_ui::sound::UiSound::Message),
                     _ => None,
                 };
                 if let Some(sound) = sound {
@@ -3918,7 +3454,7 @@ impl LauncherApp {
             // (Room at its right for the close button, its own button, and on the top one how many
             // more wait.)
             let more = (index + 1 == shown && waiting > 0).then(|| ta_ui::i18n::tf("+{n} MORE", &[("n", &waiting)]));
-            let button = notice.action.as_ref().map(|(label, _)| widgets::galley(ui, RichText::new(ta_ui::i18n::t(label)).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0);
+            let button = notice.action.as_ref().map(|(label, _)| widgets::galley(ui, RichText::new(ta_ui::i18n::t(label)).font(strong(13.5))).size().x + 30.0);
             let right = 44.0 + if more.is_some() { 64.0 } else { 0.0 } + button.map_or(0.0, |width| width + 8.0);
             let text = widgets::wrapped_galley(ui, RichText::new(&notice.text).font(strong(13.0)).color(TEXT_BRIGHT), (width - 40.0 - right).max(1.0));
             let size = vec2((text.size().x + 40.0 + right).min(width), (text.size().y + 24.0).max(44.0));
@@ -3933,9 +3469,12 @@ impl LauncherApp {
                     ui.set_clip_rect(screen);
                     ui.allocate_space(rect.size());
                     let painter = ui.painter().clone();
-                    painter.add(egui::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(rect, CornerRadius::same(3)));
-                    painter.add(metal::riveted_plate(ui.ctx(), rect, PANEL_HI, 0.0));
-                    painter.add(metal::lamp(pos2(rect.min.x + 24.0, rect.center().y), 4.5, colour, 1.0));
+                    painter.add(egui::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(rect, CornerRadius::ZERO));
+                    painter.add(metal::riveted_plate(ui.ctx(), rect, INSET, 0.0));
+                    let lamps = Rect::from_center_size(pos2(rect.min.x + 23.0, rect.center().y), vec2(19.0, 13.0));
+                    let mut works = ta_ui::steel::Works::new(ui.ctx(), 1.0);
+                    works.of(lamps).lamps(lamps, 3, 3.0, ta_ui::steel::Lamp::of(colour));
+                    painter.add(works.done());
                     painter.galley(pos2(rect.min.x + 40.0, rect.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
                     if let Some(more) = &more {
                         painter.text(pos2(rect.max.x - 44.0, rect.center().y), Align2::RIGHT_CENTER, more, strong(10.5), STEEL);
@@ -4253,7 +3792,7 @@ impl eframe::App for LauncherApp {
             if std::mem::take(&mut self.ending_game) {
                 self.game = GameState::Idle;
                 launch::forget_start(&logs);
-                self.notify("The game was ended", AMBER);
+                self.notify("The game was ended", WARN);
                 self.game_ended(ctx);
             } else if ta_config::running::take_restart(&self.store.dir()) {
                 // (It started itself again, with a battle's mods: the new one is followed, its
@@ -4561,18 +4100,13 @@ impl eframe::App for LauncherApp {
         let reborn = self.units_reborn();
         self.mod_faces.get_mut().begin(self.detection.install().map(|install| install.root.as_path()), &self.mods, reborn);
         if self.page == Page::Mods { self.hangar.poll(&ctx); }
-        if compact_layout(ctx.content_rect().size()) {
-            self.compact_header(ui);
-            crate::pad::only_from_below(ui);
-            self.compact_status(ui);
-            self.nav_compact(ui);
-        } else {
-            self.header(ui);
-            crate::pad::only_from_below(ui);
-            self.status_bar(ui);
-            self.nav(ui);
-        }
-        self.central(ui);
+        let plan = Plan::of(&ctx);
+        self.frame_behind(ui, &plan);
+        if plan.compact { self.compact_header(ui, &plan); } else { self.header(ui, &plan); }
+        crate::pad::only_from_below(ui);
+        self.footer(ui, &plan);
+        if plan.compact { self.nav_compact(ui, &plan); } else { self.nav(ui, &plan); }
+        self.central(ui, &plan);
         self.go_on(&ctx);
         if self.instance.is_some() && let Some(ways) = self.ways_to_go() { self.jump_list.offer(ways); }
         self.finder_dialog(&ctx);
@@ -4587,6 +4121,7 @@ impl eframe::App for LauncherApp {
         self.battle_dialog(&ctx);
         self.mod_folders_dialog(&ctx);
         self.clear_extra_dialog(&ctx);
+        self.reset_dialog(&ctx);
         self.mod_set_dialog(&ctx);
         self.supcom_dialog(&ctx);
         self.supcom_replace_dialog(&ctx);
@@ -4604,8 +4139,7 @@ impl eframe::App for LauncherApp {
         }
         // Achievements earned from the service record: their notices under the profile card.
         if !self.profiles.toasts.is_empty() && !self.profiles.dialog_open() && (self.capture.is_none() || self.toasts_in_capture) {
-            let r = ctx.content_rect();
-            self.profiles.toasts.show(&ctx, Rect::from_min_max(pos2(r.min.x, r.min.y + 76.0), r.max));
+            self.profiles.toasts.show(&ctx, plan.window.with_min_y(plan.head.max.y));
         }
         let actions = std::mem::take(&mut self.actions);
         if !actions.is_empty() {
@@ -4663,11 +4197,12 @@ impl eframe::App for LauncherApp {
             Page::Play => !self.way.loading() && !self.posters.loading() && self.start.ready() && !self.debriefs.reading() && self.land_ready() && self.wall_ready(),
             Page::Maps => self.table_ready(),
             Page::Skins => self.skins.preview_ready(),
-            Page::Profile => !self.posters.loading() && !self.stills.loading() && self.foundry.idle(),
-            Page::About => !self.posters.loading() && self.foundry.idle(),
-            Page::Benchmark => !self.benchmarks.loading() && !self.bench.busy() && !self.stills.loading() && self.foundry.idle(),
+            Page::Settings => self.settings_ready(),
+            Page::Profile => !self.posters.loading() && !self.stills.loading() && self.foundry.idle(&ctx),
+            Page::About => !self.posters.loading() && ta_ui::logo::idle(&ctx),
+            Page::Benchmark => !self.benchmarks.loading() && !self.bench.busy() && !self.stills.loading() && self.foundry.idle(&ctx),
             _ => true,
-        } && self.finder_ready() && self.import_as_far() && self.tray_ready();
+        } && self.finder_ready() && self.import_as_far() && self.tray_ready() && ta_ui::badges::idle(&ctx);
         if let Some(capture) = &mut self.capture {
             capture.tick(&ctx, !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready && !self.skins.busy() && self.mod_validation.selected.as_ref().is_none_or(|id| !matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Queued | crate::validation::ValidationStatus::Checking)) && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile) && bundled_pictures_ready && self.supcom.capture_ready());
         }
@@ -4919,7 +4454,7 @@ mod tests {
         assert!(app.notices.is_empty(), "one notice for them all");
         let notice = app.notice.take().expect("told");
         assert_eq!(notice.text, "3 mods that are on have errors in their data check.");
-        assert_eq!(notice.color, AMBER, "a warning that goes in its time, not an error that stays");
+        assert_eq!(notice.color, WARN, "a warning that goes in its time, not an error that stays");
         assert!(matches!(notice.action, Some(("SHOW", Action::ShowModsWithErrors))));
         app.tell_mod_errors(&["alpha".to_string()]);
         let notice = app.notice.take().expect("told");
@@ -5080,10 +4615,11 @@ mod tests {
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &[]);
         let opened = |app: &LauncherApp| app.actions.iter().filter(|action| matches!(action, Action::OpenUrl(url) if url == WEBSITE_URL)).count();
         for compact in [false, true] {
+            let plan = Plan::new(Rect::from_min_size(Pos2::ZERO, vec2(1120., 850.)), compact);
             let draw = |ui: &mut Ui, app: &mut LauncherApp| {
-                if compact { app.compact_header(ui); } else { app.header(ui); }
+                if compact { app.compact_header(ui, &plan); } else { app.header(ui, &plan); }
             };
-            let at = if compact { pos2(55., 15.) } else { pos2(46., 36.) };
+            let at = if compact { pos2(55., 36.) } else { plan.logo.center() };
             app.page = Page::About;
             app.actions.clear();
             let raw = || RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1120., 850.))), ..Default::default() };
@@ -5106,10 +4642,10 @@ mod tests {
         app.actions.clear();
         let raw = |events: Vec<egui::Event>| RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1120., 850.))), events, ..Default::default() };
         let press = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
-        ctx.run_ui(raw(vec![egui::Event::PointerGone]), |ui| app.header(ui)).drop_without_applying_deltas();
-        ctx.run_ui(raw(vec![press(egui::Key::Tab)]), |ui| app.header(ui)).drop_without_applying_deltas();
-        ctx.run_ui(raw(Vec::new()), |ui| app.header(ui)).drop_without_applying_deltas();
-        ctx.run_ui(raw(vec![press(egui::Key::Enter)]), |ui| app.header(ui)).drop_without_applying_deltas();
+        let plan = Plan::new(Rect::from_min_size(Pos2::ZERO, vec2(1120., 850.)), false);
+        for events in [vec![egui::Event::PointerGone], vec![press(egui::Key::Tab)], Vec::new(), vec![press(egui::Key::Enter)]] {
+            ctx.run_ui(raw(events), |ui| app.header(ui, &plan)).drop_without_applying_deltas();
+        }
         assert_eq!(opened(&app), 1, "Tab reaches the logo and Enter opens the website: {:?}", app.actions);
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
@@ -5231,12 +4767,13 @@ mod tests {
         for width in [470.0, 700.0, 1120.0] {
             let mut texts = Vec::new();
             for _ in 0..3 {
-                let mut output = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 700.0))), ..Default::default() }, |ui| app.footer(ui, width < 900.0));
+                let plan = Plan::new(Rect::from_min_size(Pos2::ZERO, vec2(width, 700.0)), width < 900.0);
+                let mut output = ctx.run_ui(RawInput { screen_rect: Some(plan.window), ..Default::default() }, |ui| app.footer(ui, &plan));
                 output.textures_delta.clear();
                 texts.clear();
                 for shape in output.shapes { text_shapes(&shape.shape, &mut texts); }
             }
-            let (_, copyright) = texts.iter().find(|(text, _)| text == "Total Annihilation is © its respective owners.").expect("copyright stays visible");
+            let (_, copyright) = texts.iter().find(|(text, _)| text.ends_with("Total Annihilation is © its respective owners.")).expect("copyright stays visible");
             assert!(copyright.max.x <= width - 8.0 && copyright.max.x >= width - 45.0, "copyright aligned to right at {width}: {copyright:?}");
             assert!(copyright.max.y <= 700.0, "copyright clipped: {copyright:?}");
             assert!(!texts.iter().any(|(text, _)| text.contains("private-player-config") || text == "CONFIG"));
@@ -5254,32 +4791,33 @@ mod tests {
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &["--pretend-missing"]);
         app.skins.shutdown();
         let frame = |app: &mut LauncherApp, width: f32| {
-            let (mut texts, mut tall) = (Vec::new(), 0.0);
+            let plan = Plan::new(Rect::from_min_size(Pos2::ZERO, vec2(width, 400.0)), width < 900.0);
+            let mut texts = Vec::new();
             for _ in 0..3 {
-                let mut output = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 400.0))), ..Default::default() }, |ui| {
-                    let before = ui.available_height();
+                let mut output = ctx.run_ui(RawInput { screen_rect: Some(plan.window), ..Default::default() }, |ui| {
                     app.tray_tick(&ctx);
-                    app.footer(ui, width < 900.0);
-                    tall = before - ui.available_height();
+                    app.footer(ui, &plan);
                 });
                 output.textures_delta.clear();
                 texts.clear();
                 for shape in output.shapes { text_shapes(&shape.shape, &mut texts); }
             }
-            (texts, tall)
+            (texts, plan.foot)
         };
         for busy in [false, true] {
             if busy {
                 app.supcom.look.canned = Some(std::sync::Arc::new(|| (crate::supcom::Found::default(), Default::default())));
                 app.supcom.pretend_importing(&[]);
             }
-            for width in [420.0, 470.0, 560.0, 626.0, 684.0, 760.0, 1120.0] {
+            for width in [420.0, 470.0, 560.0, 626.0, 684.0, 760.0, 1120.0, 1920.0] {
                 app.store.status = SaveStatus::Saved(std::time::Instant::now());
-                let (texts, tall) = frame(&mut app, width);
-                assert!(tall <= 48.5, "{width}, busy {busy}: {tall} tall");
+                let (texts, foot) = frame(&mut app, width);
+                // (One under another they would not all be about its middle.)
+                for (text, at) in &texts { assert!((at.center().y - foot.center().y).abs() < 4.0, "{width}, busy {busy}: {text} at {at:?} in {foot:?}"); }
                 let has = |words: &str| texts.iter().any(|(text, _)| text.contains(words));
                 assert!(has("ALL CHANGES SAVED") && has("SUPREME") == busy, "{width}, busy {busy}: {texts:?}");
-                assert!(has("respective owners") || (busy && width < 700.0) || width < 470.0, "{width}, busy {busy}: {texts:?}");
+                // (Beside the rail, the light bar of what is going on with its words and that on the settings fill 800 points.)
+                assert!(has("respective owners") || (busy && width < 1900.0) || width < 470.0, "{width}, busy {busy}: {texts:?}");
                 for (i, (one, at)) in texts.iter().enumerate() {
                     assert!(at.right() <= width, "{width}, busy {busy}: {one} at {at:?} is cut");
                     for (other, there) in &texts[i + 1..] {
@@ -5294,22 +4832,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// PLAY at every size it is drawn: its word whole between its bolted ends, clear of its lamps.
     #[test]
-    fn unified_play_control_keeps_readiness_inside_its_target() {
+    fn plays_word_stays_inside_the_button() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        for width in [168.0, 214.0, 270.0] {
+        for (width, high) in [(156.0, 46.0), (214.0, 46.0), (356.0, 58.0)] {
             for state in [widgets::PlayState::Ready, widgets::PlayState::Starting, widgets::PlayState::Running, widgets::PlayState::Unavailable] {
                 let mut button = Rect::NOTHING;
                 let mut output = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 180.0))), ..Default::default() }, |ui| {
-                    button = widgets::play_button_width(ui, state, width).rect;
+                    button = widgets::play_button(ui, state, vec2(width, high)).rect;
                 });
                 output.textures_delta.clear();
                 let mut texts = Vec::new();
                 for shape in output.shapes { text_shapes(&shape.shape, &mut texts); }
-                let expected = match state { widgets::PlayState::Ready => "GAME DATA VERIFIED", widgets::PlayState::Starting => "DEPLOYING", widgets::PlayState::Running => "GAME RUNNING", _ => "ORIGINAL GAME NOT FOUND" };
-                let (_, bounds) = texts.iter().find(|(text, _)| text == expected).expect("readiness inside the button");
-                assert!(button.contains_rect(*bounds), "{width}: readiness {bounds:?} outside button {button:?}");
+                let expected = match state { widgets::PlayState::Starting => "DEPLOYING", widgets::PlayState::Running => "RUNNING", _ => "PLAY" };
+                let (_, bounds) = texts.iter().find(|(text, _)| text == expected).unwrap_or_else(|| panic!("{expected} on the button: {texts:?}"));
+                assert_eq!(button.size(), vec2(width, high));
+                assert!(bounds.min.x >= button.min.x + 14.0 && bounds.max.x <= button.max.x - 48.0, "{width}: {expected} at {bounds:?} on {button:?}");
             }
         }
     }
@@ -5427,17 +4967,17 @@ mod tests {
         ctx.set_zoom_factor(2.0);
         // The same page offset is available to ordinary mouse/touch scrolling.
         app.capture_scroll = Some(220.0);
-        // (Of the mods to get, those the launcher can download come first.)
-        for (page, card) in [(Page::Mods, ("mod_card", "totalmayhem")), (Page::Skins, ("skin_card", "reborn"))] {
+        let mods = crate::catalogue::MODS.iter().map(|entry| egui::Id::new(("mod_card", entry.id))).collect::<Vec<_>>();
+        for (page, cards) in [(Page::Mods, mods), (Page::Skins, vec![egui::Id::new(("skin_card", "reborn"))])] {
             app.page = page;
             for _ in 0..5 {
                 frame(&ctx, &mut app, RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(470.0, 300.0))), ..Default::default()
                 });
             }
-            let response = ctx.read_response(egui::Id::new(card)).expect("a card below the toolbar is rendered after scrolling");
-            assert!(response.interact_rect.height() > 10.0 && response.interact_rect.width() > 10.0,
-                "{page:?}: a card is visible and clickable inside the clipped viewport: {response:?}");
+            let shown: Vec<Rect> = cards.iter().filter_map(|card| ctx.read_response(*card)).map(|response| response.interact_rect).collect();
+            assert!(!shown.is_empty(), "{page:?}: a card below the toolbar is rendered after scrolling");
+            assert!(shown.iter().any(|at| at.height() > 10.0 && at.width() > 10.0), "{page:?}: a card is visible and clickable inside the clipped viewport: {shown:?}");
         }
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
@@ -5614,10 +5154,10 @@ mod tests {
                 for page in PAGES {
                     launcher.app.open_page(page);
                     launcher.settle();
-                    let header: Vec<_> = launcher.words.iter().filter(|word| word.rect.min.y < COMPACT_HEADER && !word.text.trim().is_empty()).collect();
+                    let header: Vec<_> = launcher.words.iter().filter(|word| word.rect.min.y < frame::SMALL_HEAD && !word.text.trim().is_empty()).collect();
                     assert!(page == Page::Play || header.iter().any(|word| word.text == ta_ui::i18n::t("PLAY")), "{page:?} at {pixels:?}: the header drawn: {header:?}");
                     for word in &header {
-                        assert!(word.lines == 1 && word.rect.min.y >= 0.0 && word.rect.max.y <= COMPACT_HEADER, "{page:?} at {pixels:?}: {word:?}");
+                        assert!(word.lines == 1 && word.rect.min.y >= 0.0 && word.rect.max.y <= frame::SMALL_HEAD, "{page:?} at {pixels:?}: {word:?}");
                     }
                     // (Embossed, a word is painted twice, a point apart.)
                     for (i, word) in header.iter().enumerate() {
@@ -5999,9 +5539,10 @@ mod tests {
         app.open_page(Page::Settings);
         app.settings_view.open(ta_ui::settings::Category::Graphics);
         step(&mut app, &[]);
-        let mut go = |app: &mut LauncherApp, button| {
+        let mut go = |app: &mut LauncherApp, button: Button| {
             step(app, &press(button));
-            for _ in 0..3 {
+            // (The list comes along in the last of them.)
+            for _ in 0..4 {
                 step(app, &[]);
             }
             let id = ctx.memory(|m| m.focused())?;
@@ -6009,35 +5550,50 @@ mod tests {
             assert!(rect.top() >= -1.0 && rect.bottom() <= screen.bottom() + 1.0, "the control with the focus is in view: {rect:?}");
             Some((id, rect))
         };
-        // (From nothing to the page's item in the rail, never the header's link out; right into the
-        // page, up to the settings' search: a text field, which the d-pad leaves with Tab, to the
-        // first category; right into its controls.)
+        // (From nothing to the page's item in the rail, never the header's link out; right into the page, to a
+        // category, and on into its controls; up from the first of those to the page's head, and along that to
+        // the settings' search: a text field, which the d-pad leaves with Tab; and into the controls again.)
         let anchor = crate::pad::first_focus(&ctx).expect("the rail marks the page shown");
         let (first, at) = go(&mut app, Button::DPadDown).expect("the first move gives a control the focus");
         assert_eq!(first, anchor, "the page's own item in the rail");
-        assert!(at.right() <= NAV_WIDTH && at.top() > 84.0, "in the rail, not the header: {at:?}");
-        go(&mut app, Button::DPadRight).expect("into the page");
-        for _ in 0..12 {
-            if ctx.text_edit_focused() {
-                break;
-            }
-            go(&mut app, Button::DPadUp);
+        let plan = Plan::new(screen, false);
+        assert!(at.right() <= plan.rail.max.x && at.top() > plan.logo.max.y, "in the rail, not the header: {at:?}");
+        let (_, category) = go(&mut app, Button::DPadRight).expect("into the page");
+        let (_, control) = go(&mut app, Button::DPadRight).expect("into its controls");
+        assert!(control.left() > category.right(), "beside the categories: {control:?}");
+        let search = ctx.read_response(ta_ui::settings::search_id()).expect("the settings' search").rect;
+        for _ in 0..30 {
+            let Some((_, at)) = go(&mut app, Button::DPadUp) else { continue };
+            if at.top() < search.bottom() { break; }
+        }
+        for _ in 0..4 {
+            if ctx.text_edit_focused() { break; }
+            go(&mut app, Button::DPadLeft);
         }
         assert!(ctx.text_edit_focused(), "the settings' search");
-        let (_, category) = go(&mut app, Button::DPadDown).expect("the first category");
-        assert!(!ctx.text_edit_focused(), "the d-pad left the search");
-        go(&mut app, Button::DPadRight).expect("a control has the focus");
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..30 {
-            if let Some((id, rect)) = go(&mut app, Button::DPadDown) {
-                // (From the last of them on to the category that stands lower, beside them.)
-                if rect.left() <= category.right() {
-                    break;
-                }
-                seen.insert(id);
-            }
+        for _ in 0..12 {
+            let (_, at) = go(&mut app, Button::DPadDown).expect("on from the search");
+            assert!(!ctx.text_edit_focused(), "the d-pad left the search");
+            if at.top() > search.bottom() { break; }
         }
-        assert!(seen.len() > 12, "the d-pad went down the controls: {}", seen.len());
+        for _ in 0..3 {
+            let (_, at) = go(&mut app, Button::DPadRight).expect("a control has the focus");
+            if at.left() > category.right() { break; }
+        }
+        // (Down them all, row after row, from the last of them on to the category that stands lower, beside them; and up
+        // them again to the page's head.)
+        for button in [Button::DPadDown, Button::DPadUp] {
+            let (mut seen, mut left) = (std::collections::HashSet::new(), false);
+            for _ in 0..40 {
+                if let Some((id, rect)) = go(&mut app, button) {
+                    left = rect.left() <= category.right() || rect.top() < search.bottom();
+                    if left { break; }
+                    seen.insert(id);
+                }
+            }
+            assert!(left && seen.len() > 12, "{button:?} goes through the controls, and out of them: {}, {left}", seen.len());
+            go(&mut app, Button::DPadRight).expect("into the controls again");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -6276,12 +5832,12 @@ name = \"{}\"
         let (first, second, trouble) = (String::from("First"), String::from("Second"), String::from("Trouble"));
         app.notify(first.clone(), GREEN);
         app.notify(first, GREEN);
-        app.notify(second, AMBER);
+        app.notify(second, WARN);
         app.notify(trouble.clone(), RED);
         assert_eq!(app.notice.as_ref().map(|n| n.text.as_str()), Some("First"));
         assert_eq!(app.notices.len(), 2, "the same words twice are one notice");
         for _ in 0..(NOTICES_WAITING + 3) {
-            app.notify(format!("Busy {}", app.notices.len()), AMBER);
+            app.notify(format!("Busy {}", app.notices.len()), WARN);
         }
         assert!(app.notices.len() <= NOTICES_WAITING, "a few at most wait");
         // An error does not go by itself.
@@ -6295,7 +5851,7 @@ name = \"{}\"
         assert_eq!(app.notice.as_ref().map(|n| n.text.as_str()), Some("Trouble"), "an error stays until dismissed");
         // A notice given after the error (PLAY pressed while a mod installs, under an install's
         // failure) shows at once, over it, and goes after its time; the error stays.
-        app.notify(String::from("Later"), AMBER);
+        app.notify(String::from("Later"), WARN);
         input.time = Some(2.0 + NOTICE_TIME * 3.0);
         frame(&ctx, &mut app, input.clone());
         assert!(app.notices.front().is_some_and(|n| n.text == "Later" && n.since == Some(2.0 + NOTICE_TIME * 3.0)), "not held back by the error");
@@ -6318,7 +5874,7 @@ name = \"{}\"
         ctx.enable_accesskit();
         // (Words of no language: never sent for translation.)
         app.notify(String::from("Trouble"), RED);
-        app.notify(String::from("Later"), AMBER);
+        app.notify(String::from("Later"), WARN);
         let mut nodes = Vec::new();
         for time in [1.0, 1.1] {
             let output = frame(&ctx, &mut app, RawInput { time: Some(time), ..Default::default() });
@@ -6333,14 +5889,12 @@ name = \"{}\"
 
     /// Every page has the same room round it on every side (XL; M in a small window); the
     /// libraries take all the width there is, the pages of cards a column that fills a 1920-point
-    /// window, the settings' form a narrower one, each centred.
+    /// window, the settings, two screens beside each other, a wider one, each centred.
     #[test]
     fn pages_sit_in_the_frame_by_one_rule() {
         for (size, compact) in [(vec2(940.0, 600.0), true), (vec2(1120.0, 720.0), false), (vec2(1920.0, 1080.0), false), (vec2(2560.0, 1440.0), false)] {
             assert_eq!(compact_layout(size), compact, "{size:?}");
-            // The room inside the frame: the rail at the left, the header over it, the footer under.
-            let (rail, header) = if compact { (COMPACT_NAV_WIDTH, COMPACT_HEADER) } else { (NAV_WIDTH, 84.0) };
-            let room = Rect::from_min_max(pos2(rail, header), pos2(size.x, size.y - 44.0));
+            let room = Plan::new(Rect::from_min_size(Pos2::ZERO, size), compact).page;
             let margin = page_margin(compact);
             for page in PAGES {
                 let bounds = page_bounds(page, room, compact);
@@ -6352,11 +5906,12 @@ name = \"{}\"
                 }
             }
         }
-        // In a 1920-point window the pages of cards leave no bands to speak of; the form keeps its
-        // measure.
-        let room = Rect::from_min_max(pos2(NAV_WIDTH, 84.0), pos2(1920.0, 1036.0));
+        // In a 1920-point window the pages of cards leave no bands to speak of; in a larger one the settings
+        // keep their measure.
+        let room = Plan::new(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0)), false).page;
         assert!(page_bounds(Page::Play, room, false).width() >= room.width() - 2.0 * space::XL - 80.0);
-        assert_eq!(page_bounds(Page::Settings, room, false).width(), 1280.0);
+        let room = Plan::new(Rect::from_min_size(Pos2::ZERO, vec2(2560.0, 1440.0)), false).page;
+        assert_eq!(page_bounds(Page::Settings, room, false).width(), 2000.0);
     }
 
     /// The notices keep to the footer's right end, inside the window and just over its foot, never
@@ -6856,7 +6411,7 @@ name = \"{}\"
         let folder = launcher.root.join("mods");
         std::fs::create_dir_all(&folder).unwrap();
         for (id, roles) in [("after-a-search", [Role::TextInput, Role::SearchInput]), ("on-a-button", [Role::Button, Role::RadioButton])] {
-            let on = launcher.spoken.iter().find(|control| roles.contains(&control.role) && control.rect.min.x > NAV_WIDTH && control.rect.min.y > 84.0 && !control.name.is_empty()).unwrap_or_else(|| panic!("{roles:?}: {:?}", launcher.spoken)).name.clone();
+            let on = launcher.spoken.iter().find(|control| roles.contains(&control.role) && Plan::new(Rect::from_min_size(Pos2::ZERO, vec2(1120.0, 720.0)), false).page.contains_rect(control.rect) && !control.name.is_empty()).unwrap_or_else(|| panic!("{roles:?}: {:?}", launcher.spoken)).name.clone();
             launcher.focus_on(&on);
             crate::maps::tests::write_map_archive(&folder.join(format!("{id}.ufo")));
             launcher.tap(egui::Key::F5);
@@ -7514,7 +7069,7 @@ name = \"{}\"
         // (Words of no language: never sent for translation.)
         app.notify(String::from("First"), GREEN);
         for n in 0..3 { app.notify(format!("Trouble {n}"), RED); }
-        for n in 0..NOTICES_WAITING * 2 { app.notify(format!("Busy {n}"), AMBER); }
+        for n in 0..NOTICES_WAITING * 2 { app.notify(format!("Busy {n}"), WARN); }
         let errors = app.notices.iter().filter(|notice| notice.color == RED).count();
         assert_eq!(errors, 3, "{:?}", app.notices.iter().map(|notice| &notice.text).collect::<Vec<_>>());
         assert_eq!(app.notices.len(), NOTICES_WAITING, "a few at most wait");
@@ -7860,7 +7415,7 @@ name = \"{}\"
         let gone = crate::battles::Record { path: dir.join("saves").join("gone.tasav"), title: "Gone".into(), length: 60, when: SystemTime::now(), autosave: false, playable: true, current: true, mods: None };
         app.open_battle(gone.clone(), "--load");
         assert!(app.actions.is_empty(), "nothing handed to the game");
-        assert!(app.last_notice().is_some_and(|notice| notice.text.contains("saved game is no longer there") && notice.color == AMBER));
+        assert!(app.last_notice().is_some_and(|notice| notice.text.contains("saved game is no longer there") && notice.color == WARN));
         app.open_battle(crate::battles::Record { path: dir.join("replays").join("gone.tarep"), ..gone }, "--replay");
         assert!(app.actions.is_empty());
         assert!(app.last_notice().is_some_and(|notice| notice.text.contains("replay is no longer there")));
@@ -7886,7 +7441,7 @@ name = \"{}\"
             frame(&ctx, &mut app, RawInput::default());
             assert_eq!(app.page, Page::Play, "{name}");
             assert!(matches!(app.game, GameState::Idle));
-            assert!(app.last_notice().is_some_and(|notice| notice.text.contains(name) && notice.color == AMBER), "{name}");
+            assert!(app.last_notice().is_some_and(|notice| notice.text.contains(name) && notice.color == WARN), "{name}");
         }
         app.notice = None;
         app.notices.clear();
@@ -8443,7 +7998,7 @@ name = \"{}\"
             ctx.run_ui(key(egui::Key::F5, egui::Modifiers::NONE), |ui| app.shortcuts(ui.ctx())).drop_without_applying_deltas();
             assert_eq!(app.page, Page::Settings, "dialog {dialog}");
             assert!(app.actions.is_empty(), "dialog {dialog}");
-            ctx.run_ui(key(egui::Key::F, egui::Modifiers::COMMAND), |ui| app.settings_page(ui)).drop_without_applying_deltas();
+            ctx.run_ui(key(egui::Key::F, egui::Modifiers::COMMAND), |ui| app.settings_page(ui, false)).drop_without_applying_deltas();
             assert!(!ctx.egui_wants_keyboard_input(), "a covered search must not steal the dialog's keys");
             ctx.run_ui(key(egui::Key::F1, egui::Modifiers::NONE), |ui| app.shortcuts(ui.ctx())).drop_without_applying_deltas();
             assert!(!app.show_shortcuts, "a second modal must not open over the current question");
@@ -8950,11 +8505,12 @@ name = \"{}\"
                 output = frame(&ctx, &mut app, RawInput::default());
             }
             let nodes = output.platform_output.accesskit_update.expect("a tree").nodes;
+            let page = Plan::of(&ctx).page;
             let place = |name: &str| nodes.iter().find(|(_, node)| node.role() == egui::accesskit::Role::Button && node.label() == Some(name)).and_then(|(_, node)| node.bounds()).unwrap_or_else(|| panic!("{name}"));
             for name in ["PLAY", "SKIRMISH", "CAMPAIGN", "SCENARIOS", "CONQUEST", "MULTIPLAYER", "TUTORIAL"] {
                 let bounds = place(name);
-                // (Over the footer, 44 points of the window's 720, and the page's fade above it.)
-                assert!(bounds.y0 >= 84.0 && bounds.y1 <= 720.0 - 44.0 - 20.0, "{name} with news={news}: {bounds:?}");
+                // (Over the page's fade at its foot, too.)
+                assert!(bounds.y0 >= f64::from(page.min.y) && bounds.y1 <= f64::from(page.max.y) - 20.0, "{name} with news={news}: {bounds:?} in {page:?}");
             }
             assert_eq!(nodes.iter().any(|(_, node)| node.label() == Some("WHAT'S NEW")), news);
         }
@@ -8977,7 +8533,7 @@ name = \"{}\"
         // (The card's, in the page: not the rail's SETTINGS.)
         let nodes = output.platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default();
         let b = nodes.iter().filter(|(_, node)| node.role() == egui::accesskit::Role::Button && node.label() == Some("SETTINGS"))
-            .filter_map(|(_, node)| node.bounds()).find(|b| b.x0 > f64::from(NAV_WIDTH)).expect("the card's SETTINGS");
+            .filter_map(|(_, node)| node.bounds()).find(|b| b.x0 > f64::from(Plan::of(&ctx).rail.max.x)).expect("the card's SETTINGS");
         click(&ctx, &mut app, pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
         assert_eq!((app.page, app.settings_view.category()), (Page::Settings, ta_ui::settings::Category::Graphics));
         drop(app);

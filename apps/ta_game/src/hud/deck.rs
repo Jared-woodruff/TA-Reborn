@@ -74,11 +74,11 @@ const TILE_MIN: f32 = 46.0;
 pub(super) const TABS: f32 = 22.0;
 /// How much lower those not shown stand, the gap between tabs, the narrowest; and how they are
 /// lettered, one way for them all: the first of these with which they fit side by side (the size of
-/// their letters, the space between those, the room either side of a word).
+/// their letters, the room either side of a word).
 const TAB_LOW: f32 = 3.0;
 const TAB_GAP: f32 = 2.0;
 const TAB_LEAST: f32 = 44.0;
-const TAB_LETTERING: [(f32, f32, f32); 8] = [(11.0, 0.6, 12.0), (10.5, 0.5, 11.0), (10.5, 0.3, 9.0), (10.0, 0.2, 8.0), (9.5, 0.0, 7.0), (9.0, 0.0, 6.0), (8.5, 0.0, 5.0), (8.0, 0.0, 3.0)];
+const TAB_LETTERING: [(f32, f32); 8] = [(11.0, 12.0), (10.5, 11.0), (10.5, 9.0), (10.0, 8.0), (9.5, 7.0), (9.0, 6.0), (8.5, 5.0), (8.0, 3.0)];
 const PAGER: f32 = 17.0;
 const WHEEL_STEP: f32 = 40.0;
 /// Orders that fight, in the activity line.
@@ -462,10 +462,10 @@ impl Tab {
             painter.add(metal::lamp(Pos2::new(self.rect.left() + 11.0, middle.y), 2.6, pal().good, if on { 1.0 } else { 0.0 }));
             middle.x += 6.0;
         } else if self.up {
-            // (A strip of brass along the top of the one shown.)
-            painter.rect_filled(Rect::from_min_max(self.rect.min + EVec2::new(7.0, 1.5), Pos2::new(self.rect.right() - 7.0, self.rect.top() + 3.0)), 0.0, pal().accent);
+            // (A strip of green light along the top of the one shown.)
+            painter.rect_filled(Rect::from_min_max(self.rect.min + EVec2::new(7.0, 1.5), Pos2::new(self.rect.right() - 7.0, self.rect.top() + 3.0)), 0.0, pal().live);
         }
-        metal::slab_text(painter, middle, self.word.clone(), true, color, false);
+        metal::slab_text(painter, middle, self.word.clone(), color, false);
     }
 }
 
@@ -582,7 +582,7 @@ impl Hud {
             let room = Rect::from_center_size(room.center(), EVec2::new(room.width(), (room.width() * aspect).min(room.height())));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(room));
             let map = minimap.draw(&mut inner, game, camera, room.width(), room.height(), crate::minimap::MapStyle::Battle);
-            ui.painter().add(hud_skin::bezel(map, BEZEL, true));
+            ui.painter().add(hud_skin::bezel(ui.ctx(), map, BEZEL, true));
         });
     }
 
@@ -784,6 +784,9 @@ impl Hud {
         let step = (inside.height() + 1.0) / forces.len() as f32;
         // (Their idle marks have their word, in every row or in none.)
         let said = forces.iter().filter(|f| f.idle > 0).all(|f| room_for_idle(ui.painter(), EVec2::new(inside.width(), step - 1.0), f));
+        // (One size of picture for them all, and so one line for the names beside: the rows are a point
+        // taller here and there.)
+        let side = force_side(step.floor() - 1.0);
         let mut clicked = None;
         for (i, f) in forces.iter().enumerate() {
             let (from, to) = ((step * i as f32).round(), (step * (i + 1) as f32).round() - 1.0);
@@ -791,7 +794,7 @@ impl Hud {
             if i > 0 {
                 ui.painter().hline(row.x_range().shrink(2.0), row.top() - 0.5, Stroke::new(1.0, Color32::from_white_alpha(15)));
             }
-            if let Some(click) = self.force_row(ui, row, ctx, vfs, game, f, said) {
+            if let Some(click) = self.force_row(ui, row, ctx, vfs, game, f, said, side) {
                 clicked = Some((i, click));
             }
         }
@@ -840,13 +843,13 @@ impl Hud {
         }
     }
 
-    /// A group's row in the forces' tray, over `rect`: its commonest unit's picture, its name and
+    /// A group's row in the forces' tray, over `rect`: its commonest unit's picture, `side` large, its name and
     /// its size (the Commander's: its health), how many are idle (in words where `said`, else by a lamp
     /// and their number; a click on that picks the next of them), and once any of it is worn its
     /// health along the foot. A narrow row has the picture and the figures alone, its name on the
     /// pointer.
     #[allow(clippy::too_many_arguments)]
-    fn force_row(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, f: &Force, said: bool) -> Option<ForceClick> {
+    fn force_row(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context, vfs: &Vfs, game: &Game, f: &Force, said: bool, side: f32) -> Option<ForceClick> {
         let active = !game.spectator;
         let resp = ui.interact(rect, ui.id().with(("force", f.group as u8)), if active { egui::Sense::click() } else { egui::Sense::hover() });
         if !ui.is_rect_visible(rect) {
@@ -854,23 +857,22 @@ impl Hud {
         }
         let bare = rect.width() < BARE_ROW;
         let hot = active && resp.hovered();
-        // The group the selection is: lit, a brass edge at its left; one it has some of, the edge.
+        // The group the selection is: lit, a green edge at its left; one it has some of, the edge.
         let all = f.selected > 0 && f.selected >= f.ids.len();
         if all {
-            ui.painter().rect_filled(rect, CornerRadius::same(1), pal().accent_deep.gamma_multiply(0.8));
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, pal().live_deep.gamma_multiply(0.8));
         }
         if hot {
-            ui.painter().rect_filled(rect, CornerRadius::same(1), Color32::from_white_alpha(if resp.is_pointer_button_down_on() { 9 } else { 20 }));
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(if resp.is_pointer_button_down_on() { 9 } else { 20 }));
         }
         if f.selected > 0 {
-            ui.painter().rect_filled(Rect::from_min_size(rect.min, EVec2::new(2.5, rect.height())), 0.0, if all { pal().accent_bright } else { pal().accent_dim });
+            ui.painter().rect_filled(Rect::from_min_size(rect.min, EVec2::new(2.5, rect.height())), 0.0, if all { pal().live_bright } else { pal().live_dim });
         }
-        let side = force_side(rect.height());
         let pic = Rect::from_center_size(Pos2::new(rect.left() + 5.0 + side / 2.0, rect.center().y), EVec2::splat(side));
         match f.picture().and_then(|ty| self.unit_pic(ctx, vfs, game, ty, pic.width())) {
             Some(p) => p.paint(ui.painter(), pic, Color32::WHITE),
             None => {
-                ui.painter().rect_filled(pic, CornerRadius::same(1), pal().inset);
+                ui.painter().rect_filled(pic, CornerRadius::ZERO, pal().inset);
             }
         }
         ui.painter().add(pic_frame(pic, false));
@@ -889,7 +891,12 @@ impl Hud {
         let commander = f.group == Group::Commander && f.ids.len() == 1;
         let size = if commander { format!("{:.0}%", (fraction * 100.0).floor()) } else { f.ids.len().to_string() };
         let tone = if commander && fraction < COMMANDER_WORN { hud_skin::health_color(fraction) } else { pal().text_bright };
-        let size = painter.text(Pos2::new(rect.right() - 6.0, mid), Align2::RIGHT_CENTER, size, display(if bare { 14.0 } else { 16.0 }), tone);
+        // (Smaller in a narrow row where it would reach over the picture: a whole Commander's.)
+        let set = |points: f32| painter.layout_no_wrap(size.clone(), display(points), tone);
+        let (whole, room) = (set(if bare { 14.0 } else { 16.0 }), rect.right() - 6.0 - x);
+        let figures = if bare && whole.size().x > room { set(14.0 * room / whole.size().x) } else { whole };
+        let size = Align2::RIGHT_CENTER.anchor_size(Pos2::new(rect.right() - 6.0, mid), figures.size());
+        painter.galley(size.min, figures, tone);
         let name = t(f.group.label()).to_string();
         let name_color = if hot || all { pal().accent_bright } else { pal().button_text };
         let name_width = painter.layout_no_wrap(name.clone(), strong(11.0), name_color).size().x;
@@ -897,17 +904,17 @@ impl Hud {
         let mut idle = None;
         if f.idle > 0 {
             // (A narrow row's is its lamp alone.)
-            let galley = painter.layout_no_wrap(if said { idle_words.clone() } else { f.idle.to_string() }, strong(10.5), pal().accent_bright);
+            let galley = painter.layout_no_wrap(if said { idle_words.clone() } else { f.idle.to_string() }, strong(10.5), caution());
             let wide = if bare { 0.0 } else { galley.size().x };
             let text = Align2::RIGHT_CENTER.anchor_size(Pos2::new(size.left() - if bare { 1.0 } else { 9.0 }, mid), EVec2::new(wide, galley.size().y));
             let lamp = Pos2::new(text.left() - if bare { 3.5 } else { 6.0 }, text.center().y);
             let area = Rect::from_min_max(Pos2::new(lamp.x - 6.0, rect.top() + 1.0), Pos2::new(text.right() + 4.0, rect.bottom() - 1.0));
             if active && resp.hover_pos().is_some_and(|p| area.contains(p)) {
-                painter.rect_filled(area, CornerRadius::same(2), Color32::from_white_alpha(22));
+                painter.rect_filled(area, CornerRadius::ZERO, Color32::from_white_alpha(22));
             }
-            painter.add(metal::lamp(lamp, 2.5, pal().accent, 1.0));
+            painter.add(metal::lamp(lamp, 2.5, caution(), 1.0));
             if !bare {
-                painter.galley(text.min, galley, pal().accent_bright);
+                painter.galley(text.min, galley, caution());
             }
             idle = Some(area);
         }
@@ -958,8 +965,8 @@ impl Hud {
         let name = ta_ui::widgets::galley(ui, ta_ui::widgets::caption(label).font(strong(10.0)).color(color));
         let text = if net >= 0.0 { format!("+{net:.1}") } else { format!("{net:.1}") };
         // Growing, steady or shrinking: green, grey, amber (the top bar warns when it runs dry).
-        let tone = if net > 0.05 { pal().good } else if net < -0.05 { pal().accent_bright } else { pal().steel };
-        let rate = ta_ui::widgets::galley(ui, RichText::new(tf("{rate}/s", &[("rate", &text)])).font(strong(11.5)).color(tone));
+        let tone = if net > 0.05 { pal().good } else if net < -0.05 { caution() } else { pal().steel };
+        let rate = ta_ui::widgets::galley(ui, RichText::new(tf("{rate}/s", &[("rate", &text)])).font(value(11.5)).color(tone));
         let painter = ui.painter();
         painter.add(metal::well(rect, pal().inset));
         let inner = Rect::from_min_max(Pos2::new(rect.left() + 3.0, rect.top() + 3.0 + name.size().y.max(rate.size().y)), rect.max - EVec2::splat(3.0));
@@ -1077,13 +1084,13 @@ impl Hud {
         let mut tabs = Vec::new();
         let mut turned = None;
         egui::Area::new(egui::Id::new("deck_tabs")).fixed_pos(row.min).movable(false).constrain(false).order(egui::Order::Middle).show(ctx, |ui| {
-            let words = |size: f32, spacing: f32| -> Vec<Arc<egui::Galley>> { entries.iter().map(|(_, word, _)| ta_ui::widgets::galley(ui, RichText::new(word).font(strong(size)).extra_letter_spacing(spacing))).collect() };
+            let words = |size: f32| -> Vec<Arc<egui::Galley>> { entries.iter().map(|(_, word, _)| ta_ui::widgets::galley(ui, RichText::new(word).font(strong(size)))).collect() };
             // (A switch's lamp before its word.)
             let lamp = |turn: Turn| if turn == Turn::Repeat { 12.0 } else { 0.0 };
             let across = |words: &[Arc<egui::Galley>], pad: f32| -> Vec<f32> { words.iter().zip(&entries).map(|(g, (turn, ..))| (g.size().x + lamp(*turn) + 2.0 * pad).max(TAB_LEAST).round()).collect() };
             let mut fits = (Vec::new(), Vec::new());
-            for (size, spacing, pad) in TAB_LETTERING {
-                let words = words(size, ta_ui::i18n::tracking(spacing));
+            for (size, pad) in TAB_LETTERING {
+                let words = words(size);
                 let widths = across(&words, pad);
                 let all = widths.iter().sum::<f32>() + TAB_GAP * (widths.len() - 1) as f32;
                 fits = (words, widths);
@@ -1257,7 +1264,7 @@ impl Hud {
             cost_strip(painter, rect, kind.cost_metal.to_f32(), kind.cost_energy.to_f32(), lettering);
             // The stamp: no unit made on the pad, the factory's own next step.
             let stamp = Rect::from_min_size(rect.min + EVec2::new(2.0, 2.0), EVec2::splat((rect.width() * 0.3).clamp(14.0, 26.0)));
-            painter.rect_filled(stamp, CornerRadius::same(2), Color32::from_black_alpha(170));
+            painter.rect_filled(stamp, CornerRadius::ZERO, Color32::from_black_alpha(170));
             crate::hud_icons::paint(painter, stamp.shrink(2.0), crate::hud_icons::Glyph::Upgrade, pal().accent_bright);
             if under_way {
                 chosen_frame(painter, rect);
@@ -1286,7 +1293,7 @@ impl Hud {
                     filling(ui, rect, egui::Id::new("enhancement filling"), key_of(u.id, usize::from(index)), done);
                 }
                 Fit::Needs(_) | Fit::No => {
-                    painter.rect_filled(rect, CornerRadius::same(1), Color32::from_black_alpha(140));
+                    painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(140));
                 }
                 Fit::Installed | Fit::Free { .. } => {}
             }
@@ -1294,10 +1301,10 @@ impl Hud {
             // Its slot, small, at the top left.
             let slot = ta_ui::widgets::galley(ui, RichText::new(super::enhance::slot_name(ty, index)).font(strong(10.0)));
             let plate = Rect::from_min_size(rect.min + EVec2::new(2.0, 2.0), slot.size() + EVec2::new(6.0, 2.0));
-            painter.rect_filled(plate, CornerRadius::same(2), Color32::from_black_alpha(170));
+            painter.rect_filled(plate, CornerRadius::ZERO, Color32::from_black_alpha(170));
             painter.galley(plate.min + EVec2::new(3.0, 1.0), slot, pal().text_bright);
             if fit == Fit::Installed {
-                painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().good), egui::StrokeKind::Inside);
+                painter.rect_stroke(rect.shrink(1.0), CornerRadius::ZERO, Stroke::new(2.0, pal().good), egui::StrokeKind::Inside);
                 painter.add(metal::lamp(rect.right_top() + EVec2::new(-8.0, 8.0), 3.0, pal().good, 1.0));
             } else if fit == Fit::Installing {
                 chosen_frame(painter, rect);
@@ -1319,8 +1326,8 @@ impl Hud {
     }
 
     /// One picture of the build menu at `rect`, on the ground where its unit goes (`domain`): its
-    /// costs along the foot (lettered `lettering`), how many are queued, brass while it is being
-    /// placed; the one being made fills from its foot up. A place several units share (`place`, its
+    /// costs along the foot (lettered `lettering`), how many are queued, rimmed in green while it is
+    /// being placed; the one being made fills from its foot up. A place several units share (`place`, its
     /// zones in shares of the picture) shows the unit whose zone is pointed at (the plain one, `o`,
     /// else), lit, and dots where its zones are; a click builds the unit pointed at.
     #[allow(clippy::too_many_arguments)]
@@ -1365,7 +1372,7 @@ impl Hud {
                 for (k, (_, zone)) in zones.iter().enumerate() {
                     let at = Pos2::new(rect.min.x + zone.center().x * rect.width(), rect.min.y + zone.center().y * rect.height());
                     let lit = pointed == Some(k);
-                    painter.circle_filled(at, if lit { 2.5 } else { 1.8 }, if lit { pal().accent_bright } else { Color32::from_white_alpha(150) });
+                    painter.circle_filled(at, if lit { 2.5 } else { 1.8 }, if lit { pal().live_bright } else { Color32::from_white_alpha(150) });
                 }
             }
             if let Some((_, frame, done)) = in_hand.making.filter(|(making, ..)| *making == o) {
@@ -1432,9 +1439,9 @@ fn tile_button(ui: &mut egui::Ui, rect: Rect, salt: impl egui::AsIdSalt, picture
     .inner
 }
 
-/// A picture's brass rim: what is being placed, or worked on.
+/// A picture's green rim: what is being placed, or worked on.
 fn chosen_frame(painter: &egui::Painter, rect: Rect) {
-    painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(2.0, pal().accent_bright), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect.shrink(1.0), CornerRadius::ZERO, Stroke::new(2.0, pal().live_bright), egui::StrokeKind::Inside);
 }
 
 /// What a level that fills is of: the unit (`id`) and what is being made of it or by it. Another: it
@@ -1482,14 +1489,14 @@ fn glint(ui: &egui::Ui, rect: Rect, shine: f32) {
         }
         ui.painter().with_clip_rect(inside.intersect(ui.clip_rect())).add(egui::Shape::mesh(light));
     }
-    ui.painter().rect_stroke(inside, CornerRadius::same(1), Stroke::new(2.0, pal().good.gamma_multiply(shine)), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(inside, CornerRadius::ZERO, Stroke::new(2.0, pal().good.gamma_multiply(shine)), egui::StrokeKind::Inside);
     ui.ctx().request_repaint();
 }
 
 /// A place in a tray with nothing in it: bare, but for the faintest edge of a cover plate.
 pub(super) fn socket(painter: &egui::Painter, rect: Rect) {
-    painter.rect_filled(rect, 2.0, Color32::from_white_alpha(4));
-    painter.rect_stroke(rect, 2.0, Stroke::new(1.0, Color32::from_black_alpha(70)), egui::StrokeKind::Inside);
+    painter.rect_filled(rect, 0.0, Color32::from_white_alpha(4));
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_black_alpha(70)), egui::StrokeKind::Inside);
 }
 
 /// What the deck shows this frame, which its plates are as large as.
@@ -1680,11 +1687,12 @@ fn pager(ui: &mut egui::Ui, rect: Rect, page: usize, pages: usize) -> (Option<i3
         }
         let resp = ui.interact(r, ui.id().with(("build_pager", step)), if usable { egui::Sense::click() } else { egui::Sense::hover() });
         let hot = if usable && resp.hovered() { 1.0 } else { 0.0 };
-        ui.painter().add(metal::slab(ui.ctx(), r, if usable { Slab::Steel } else { Slab::Slot }, hot, usable && resp.is_pointer_button_down_on()));
+        let down = usable && resp.is_pointer_button_down_on();
+        ui.painter().add(if usable { metal::slab(ui.ctx(), r, Slab::Plate, hot, down) } else { metal::slab_off(ui.ctx(), r, Slab::Plate) });
         // A chevron up for the page before, down for the one after.
-        let c = r.center() + EVec2::new(0.0, if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 });
+        let c = r.center();
         let (w, h) = (4.5, if step < 0 { -2.5 } else { 2.5 });
-        let colour = if usable { Slab::Steel.text(hot) } else { pal().steel_dim };
+        let colour = if usable { hud_skin::plate_ink(true, hot) } else { pal().steel_dim };
         let chevron = vec![Pos2::new(c.x - w, c.y - h), Pos2::new(c.x, c.y + h), Pos2::new(c.x + w, c.y - h)];
         ui.painter().add(egui::Shape::line(chevron, Stroke::new(2.0, colour)));
         if usable && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1699,7 +1707,7 @@ fn pager(ui: &mut egui::Ui, rect: Rect, page: usize, pages: usize) -> (Option<i3
         let spacing = ((rect.height() - 2.0 * side.y - 6.0) / pages as f32).min(9.0);
         let first = middle.y - spacing * (pages - 1) as f32 / 2.0;
         for k in 0..pages {
-            ui.painter().add(metal::lamp(Pos2::new(middle.x, first + spacing * k as f32), 2.3, pal().accent, if k == page { 1.0 } else { 0.0 }));
+            ui.painter().add(metal::lamp(Pos2::new(middle.x, first + spacing * k as f32), 2.3, pal().live, if k == page { 1.0 } else { 0.0 }));
         }
     } else {
         ui.painter().text(middle - EVec2::new(0.0, 1.0), Align2::CENTER_BOTTOM, (page + 1).to_string(), strong(11.0), pal().text_bright);
@@ -1751,11 +1759,7 @@ fn duty_row(ui: &mut egui::Ui, glyph: crate::hud_icons::Glyph, title: &str, abou
     let (rect, response) = ui.allocate_exact_size(EVec2::new(width, (26.0 + galley.size().y + 8.0).max(42.0)), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        if response.hovered() {
-            painter.rect_filled(rect, 3.0, pal().accent_deep);
-        } else if on {
-            painter.rect_filled(rect, 3.0, Color32::from_white_alpha(12));
-        }
+        ta_ui::panel::row_state(painter, rect, on, response.hovered());
         let ink = if on { pal().accent_bright } else { pal().button_text };
         crate::hud_icons::paint(painter, Rect::from_center_size(Pos2::new(rect.left() + 18.0, rect.top() + 21.0), EVec2::splat(20.0)), glyph, ink);
         painter.text(Pos2::new(rect.left() + LEFT, rect.top() + 7.0), Align2::LEFT_TOP, title, strong(12.0), if on { pal().accent_bright } else { pal().text_bright });
@@ -1767,21 +1771,21 @@ fn duty_row(ui: &mut egui::Ui, glyph: crate::hud_icons::Glyph, title: &str, abou
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A key as a small steel button (the information page's), lettered with it.
+/// A key as a small worn plate to press (the information page's), lettered with it.
 pub(super) fn key_button(ui: &mut egui::Ui, key: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(key.to_uppercase(), strong(9.5), pal().text_bright);
     let (rect, resp) = ui.allocate_exact_size(EVec2::new(galley.size().x + 12.0, 16.0), egui::Sense::click());
     let hot = if resp.hovered() { 1.0 } else { 0.0 };
     let down = resp.is_pointer_button_down_on();
-    ui.painter().add(metal::slab(ui.ctx(), rect, Slab::Steel, hot, down));
-    metal::slab_text(ui.painter(), rect.center(), galley, true, Slab::Steel.text(hot), down);
+    ui.painter().add(metal::slab(ui.ctx(), rect, Slab::Plate, hot, down));
+    metal::slab_text(ui.painter(), rect.center(), galley, hud_skin::plate_ink(true, hot), false);
     if resp.clicked() {
         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button);
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A caption in the panel, in brass, with a seam running on to the panel's edge: the seam's place,
+/// A caption in the panel, in cream, with a seam running on to the panel's edge: the seam's place,
 /// at whose end something may stand.
 pub(super) fn section(ui: &mut egui::Ui, title: &str) -> Rect {
     ui.horizontal(|ui| {
@@ -1794,7 +1798,7 @@ pub(super) fn section(ui: &mut egui::Ui, title: &str) -> Rect {
     .inner
 }
 
-/// A caption in `rect`, in brass at its left (see [`section`]), a seam running on from it to the end:
+/// A caption in `rect`, in cream at its left (see [`section`]), a seam running on from it to the end:
 /// the seam's place.
 pub(super) fn section_seam(ui: &egui::Ui, rect: Rect, title: &str) -> Rect {
     let words = ta_ui::widgets::galley(ui, ta_ui::widgets::caption(title).color(pal().accent));
@@ -1890,7 +1894,7 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
         return (t("Aboard a transport").to_string(), pal().text);
     }
     if u.paralyzed_until > sim.tick {
-        return (t("Paralyzed").to_string(), pal().accent_bright);
+        return (t("Paralyzed").to_string(), caution());
     }
     if u.self_destruct_manual
         && let Some(at) = u.self_destruct_at
@@ -1956,19 +1960,19 @@ pub(crate) fn activity(game: &Game, u: &Unit) -> (String, Color32) {
         Some(Order::Enhance { index, remove: false }) => (tf("About to install {name}", &[("name", &super::enhance::name(ty, *index))]), pal().accent),
         Some(Order::Enhance { index, remove: true }) => (tf("Taking out {name}", &[("name", &super::enhance::name(ty, *index))]), pal().accent),
         // (A view from afar: seeing there while it pays for it.)
-        Some(Order::RemoteView(_)) if u.remote_view.is_some() => (t("Viewing from afar").to_string(), pal().info),
+        Some(Order::RemoteView(_)) if u.remote_view.is_some() => (t("Viewing from afar").to_string(), pal().live),
         Some(Order::RemoteView(_)) => (t("Too short of energy to view from afar").to_string(), pal().bad),
         // (A teleport: its charge, as far as it has been paid.)
         Some(Order::Teleport(_)) => match u.teleport {
-            Some(charge) => (tf("Charging to teleport: {pct}%", &[("pct", &percent(charge.progress()))]), pal().info),
-            None => (t("About to teleport").to_string(), pal().info),
+            Some(charge) => (tf("Charging to teleport: {pct}%", &[("pct", &percent(charge.progress()))]), pal().live),
+            None => (t("About to teleport").to_string(), pal().live),
         },
         None if ty.is_factory && !u.factory_queue.is_empty() => (t("Starting the next unit").to_string(), pal().good),
         None if ty.is_factory => (t("Idle: nothing queued").to_string(), pal().steel),
         None => match u.weapons.iter().find_map(|w| w.target) {
             Some(Target::Unit(id)) => (named(id, n("Engaging: {name}"), n("Engaging a radar contact")), FIGHTING),
             // (On duty with nothing to do: it looks again every few seconds, and says why.)
-            _ if game.on_duty(u.id) => (game.duty_line(u.id).unwrap_or_else(|| t("Waiting for work").to_string()), pal().info),
+            _ if game.on_duty(u.id) => (game.duty_line(u.id).unwrap_or_else(|| t("Waiting for work").to_string()), pal().text),
             _ => (t("Idle").to_string(), pal().steel),
         },
     }

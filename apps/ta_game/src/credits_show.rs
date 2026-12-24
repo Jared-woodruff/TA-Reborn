@@ -173,7 +173,8 @@ pub fn cards(sections: &[Section]) -> Vec<Card> {
 }
 
 const CREAM: [f32; 3] = [0.96, 0.92, 0.8];
-const AMBER: [f32; 3] = [0.95, 0.76, 0.3];
+/// What a name did, over it: the interface's lichen, lighter, to read on the ground.
+pub(crate) const LICHEN: [f32; 3] = [0.76, 0.8, 0.54];
 /// The light of a projected card's names.
 const PROJECTED: [f32; 3] = [0.6, 0.92, 1.0];
 
@@ -188,7 +189,7 @@ pub fn card_lines(card: &Card) -> Vec<LineSpec> {
             if let Some(source) = &card.source {
                 // (Broken into lines: a long one would make the title small to fit it.)
                 for (i, l) in wrap(&source.to_uppercase(), 30).into_iter().enumerate() {
-                    lines.push(LineSpec::new(l, 0.3, Weight::Strong, AMBER).tracking(0.14).gap(if i == 0 { 0.5 } else { 0.0 }));
+                    lines.push(LineSpec::new(l, 0.3, Weight::Strong, LICHEN).tracking(0.14).gap(if i == 0 { 0.5 } else { 0.0 }));
                 }
             }
         }
@@ -196,7 +197,7 @@ pub fn card_lines(card: &Card) -> Vec<LineSpec> {
             for (gi, group) in card.groups.iter().enumerate() {
                 let mut gap = if gi == 0 { 0.0 } else { GAP };
                 if !group.role.is_empty() {
-                    lines.push(LineSpec::new(group.role.to_uppercase(), ROLE, Weight::Strong, AMBER).tracking(0.16).gap(gap));
+                    lines.push(LineSpec::new(group.role.to_uppercase(), ROLE, Weight::Strong, LICHEN).tracking(0.16).gap(gap));
                     gap = 0.05;
                 }
                 for l in &group.lines {
@@ -210,7 +211,7 @@ pub fn card_lines(card: &Card) -> Vec<LineSpec> {
             for group in &card.groups {
                 let mut gap = 0.0;
                 if !group.role.is_empty() {
-                    lines.push(LineSpec::new(group.role.to_uppercase(), ROLE, Weight::Strong, AMBER).tracking(0.16));
+                    lines.push(LineSpec::new(group.role.to_uppercase(), ROLE, Weight::Strong, LICHEN).tracking(0.16));
                     gap = 0.2;
                 }
                 for l in &group.lines {

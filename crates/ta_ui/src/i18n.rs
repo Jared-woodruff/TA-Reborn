@@ -398,10 +398,11 @@ fn parse(text: &str) -> Result<HashMap<String, &'static str>, String> {
 /// A drop-down of `languages` (from [`languages`]) editing a language code ("" = English).
 /// Returns whether the choice changed.
 pub fn picker(ui: &mut egui::Ui, id: &str, code: &mut String, languages: &[(String, String)]) -> bool {
+    use crate::widgets::ListLook as _;
     let current = if code.is_empty() { "en".to_string() } else { code.clone() };
     let shown = languages.iter().find(|(c, _)| *c == current).map_or(current.clone(), |(_, n)| n.clone());
     let mut changed = false;
-    let list = egui::ComboBox::from_id_salt(id).selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
+    let list = egui::ComboBox::from_id_salt(id).selected_text(shown).width(ui.available_width()).show_list(ui, |ui| {
         for (c, name) in languages {
             if ui.selectable_label(*c == current, name).clicked() && *c != current {
                 *code = if c == "en" { String::new() } else { c.clone() };

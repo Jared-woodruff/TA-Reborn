@@ -1,19 +1,21 @@
-//! Front end: title menu and skirmish setup, drawn over the live attract-mode battle.
+//! Front end: the title menu, its plates on the wall under the game's name (or over the film, or a
+//! battle: MENU BACKDROP), and the pages it leads to.
 
-use egui::{Align2, Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
-use ta_ui::lockup::{self, Lockup};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
 use ta_ui::sound::{self, UiSound};
-use ta_ui::widgets::{self as w, ActionButton};
+use ta_ui::steel::Lamp;
+use ta_ui::title;
+use ta_ui::widgets::{self as w, ActionButton, ListLook};
 
 use crate::setup::{Assets, Controller, GameSetup, REBORN_AI, SlotSetup};
 use crate::theme::*;
 
 mod medals;
 mod record_prompt;
-mod scenarios;
+pub(crate) mod scenarios;
 mod skirmish;
 mod way_back;
 
@@ -261,12 +263,8 @@ pub enum MenuAction {
     Watch,
 }
 
-/// The title menu's margin on the left, and its column's width (narrower in a window under 1000
-/// points tall, which gets the compact lockup and menu).
-const TITLE_LEFT: f32 = lockup::LEFT;
-fn title_width(compact: bool) -> f32 {
-    if compact { 320.0 } else { 360.0 }
-}
+/// How far in from the left the hints stand in the bars under a film.
+const HINT_LEFT: f32 = 64.0;
 
 /// The scale the menus are drawn at in a window of `size` points, for the player's own INTERFACE
 /// SCALE. They are composed for a window 1080 points tall: a taller one (1440 or 2160 lines at the
@@ -279,23 +277,8 @@ pub fn menus_scale(size: egui::Vec2, player: f32) -> f32 {
     if player < 1.0 { player * tall } else { player.max(tall) }
 }
 
-/// Where the title menu's column ends, a gap after it (points from the window's left, in a
-/// window `height` points tall): the film behind it stands right of there.
-pub fn title_column_right(height: f32) -> f32 {
-    TITLE_LEFT + title_width(height < 1000.0) + 24.0
-}
-
-/// Where the title screen's lockup ends (its name, the widest of it, and its shadow): its right
-/// edge and its foot, in points, as the title screen draws it in `screen`. What stands beside
-/// the title menu keeps clear of it.
-pub fn title_lockup_corner(ctx: &egui::Context, screen: egui::Rect) -> egui::Pos2 {
-    let lockup = Lockup::new(ctx, screen);
-    let name = lockup.name();
-    lockup.corner(screen) + vec2(lockup.reach(ctx), ta_ui::metal::cap_band(name).1 + 9.0)
-}
-
 /// The name taken from the sky of the loading screen the game started under, on its way to its place
-/// on the title screen ([`Lockup::fly`]), and the menu coming in after it.
+/// on the title screen ([`title::between`]), and the menu coming in after it.
 struct Landing {
     sky: ta_ui::loading::opening::Sky,
     /// How long it has been on its way (seconds), as of which frame.
@@ -307,7 +290,7 @@ impl Landing {
     /// How long the title screen takes to be all there (seconds); its entries begin to build up so long
     /// before the name is in its place.
     const WHOLE: f32 = 0.9;
-    const ENTRIES: f32 = lockup::FLIGHT * 0.7;
+    const ENTRIES: f32 = title::FLIGHT * 0.7;
 
     /// On to the frame `ctx` is at. (A slow one, the first after a load above all, is not all counted:
     /// the name does not jump.)
@@ -320,45 +303,56 @@ impl Landing {
         ctx.request_repaint();
     }
 
-    /// How much of the title's shade and its footer is there (0..1).
+    /// How much of what the menu's plates hang in, and of its foot, is there (0..1).
     fn settled(&self) -> f32 {
         ta_ui::motion::smooth(self.since / Self::WHOLE)
     }
 }
 
-/// How long each of the title menu's entries comes in after the one above it (seconds).
+/// How long each of the title menu's plates comes in after the one before it (seconds).
 const ENTRY_STAGGER: f32 = 0.035;
 
-/// The title menu's entries as they are laid out: each fades and slides in a moment after
-/// the one above it, and answers once it is half there ([`Self::entry`]).
+/// What the title says over its plates: a name in capitals, and a line about it.
+type Said = (String, String);
+
+/// The title menu's plates as they are laid out: each comes in a moment after the one before it,
+/// and answers once it is half there ([`Self::entry`]).
 struct MenuItems {
     since: f64,
-    /// Where each entry slides in from.
-    from: egui::Vec2,
-    compact: bool,
-    /// Not room for every entry's line under its name: only the essential ones keep theirs.
-    dense: bool,
+    layout: title::Layout,
+    /// This list has only just come in the place of another: a click of the pointer now is the second of a
+    /// double one, meant for the plate that stood there.
+    turned: bool,
     count: usize,
-    /// The first entry (the arrow keys start there).
+    /// Where the arrow keys start, and a gamepad: the way back into the war, else the first plate.
     first: Option<Response>,
+    /// What is said of the plate under the pointer, and of the one with the keyboard's focus (its place).
+    pointed: Option<Said>,
+    focused: Option<(usize, Said)>,
 }
 
 impl MenuItems {
-    /// The next entry, `add`ed as it comes in. Until it is half there it takes no click and no key: what
-    /// was clicked was the bare sky it comes up over, on the way out of a loading screen, and it quit the
-    /// game or began a battle.
-    fn entry(&mut self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    fn new(layout: title::Layout, since: f64, turned: bool) -> MenuItems {
+        MenuItems { since, layout, turned, count: 0, first: None, pointed: None, focused: None }
+    }
+
+    /// The next plate (the place among them it has, and where it stands), `add`ed as it comes in. Until it
+    /// is half there it takes no click and no key: what was clicked was the bare wall it comes up on, or
+    /// the sky, on the way out of a loading screen, and it quit the game or began a battle.
+    fn entry(&mut self, ui: &mut Ui, add: impl FnOnce(&mut Ui, usize, Rect) -> Response) -> Response {
         let ctx = ui.ctx().clone();
         let (since, count) = (self.since, self.count);
         self.count += 1;
+        let place = self.layout.entries[count.min(title::ENTRIES - 1)];
+        let add = move |ui: &mut Ui| add(ui, count, place);
         let gone_by = ctx.input(|i| i.time) - f64::from(count as f32 * ENTRY_STAGGER);
         let there = ta_ui::motion::reduced(&ctx) || ta_ui::motion::out_cubic(ta_ui::motion::progress(gone_by, since, panel::PAGE_TIME)) >= 0.5;
-        if there {
-            return panel::stagger(ui, since, count, ENTRY_STAGGER, self.from, add);
+        if there && !(self.turned && ctx.input(|i| i.pointer.any_click())) {
+            return panel::stagger(ui, since, count, ENTRY_STAGGER, egui::Vec2::ZERO, add);
         }
         // (Nor is anything heard of it.)
         let heard = sound::take(&ctx);
-        let response = panel::stagger(ui, since, count, ENTRY_STAGGER, self.from, add);
+        let response = panel::stagger(ui, since, count, ENTRY_STAGGER, egui::Vec2::ZERO, add);
         sound::take(&ctx);
         if let Some(heard) = heard {
             sound::play(&ctx, heard);
@@ -367,171 +361,61 @@ impl MenuItems {
         ta_ui::fresh::answer(response, true)
     }
 
+    /// A plate, and what is `said` of it over them all while it is the one looked at.
+    fn plate(&mut self, ui: &mut Ui, label: &str, said: (&str, &str), enabled: bool, lamps: title::Lamps) -> Response {
+        let place = self.count;
+        let response = self.entry(ui, |ui, k, at| title::entry(ui, k, at, label, enabled, lamps));
+        if !label.is_empty() {
+            let (name, line) = said;
+            let words = || (name.to_owned(), line.to_owned());
+            if response.hovered() {
+                self.pointed = Some(words());
+            }
+            if response.has_focus() {
+                self.focused = Some((place, words()));
+            }
+            // (A screen reader hears it with the plate's own word.)
+            let more = if name == t(label) { line.to_owned() } else { format!("{name} · {line}") };
+            if !line.is_empty() {
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(more));
+            }
+        }
+        if enabled && !label.is_empty() && self.first.is_none() {
+            self.first = Some(response.clone());
+        }
+        response
+    }
+
     fn menu_item(&mut self, ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool) -> Response {
-        let detail = detail.filter(|_| !self.dense);
         self.menu_item_beacon(ui, label, detail, enabled, false)
     }
 
-    /// [`Self::menu_item`] whose line is kept however little room there is, lit as the place to
-    /// start when `beacon`.
+    /// [`Self::menu_item`], its lamps breathing as the place to start when `beacon`.
     fn menu_item_beacon(&mut self, ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool, beacon: bool) -> Response {
-        let compact = self.compact;
-        let response = self.entry(ui, |ui| title_entry(ui, label, detail, enabled, compact, beacon));
-        if enabled && self.first.is_none() {
-            self.first = Some(response.clone());
-        }
+        self.plate(ui, label, (t(label), detail.unwrap_or_default()), enabled, if beacon { title::Lamps::Beacon } else { title::Lamps::None })
+    }
+
+    /// The way back into the war, its lamps alight (`None`: a dark plate in its place, while it is not
+    /// known what it leads to).
+    fn way_back(&mut self, ui: &mut Ui, back: Option<&way_back::WayBack>) -> Response {
+        let Some(back) = back else { return self.plate(ui, "", ("", ""), false, title::Lamps::None) };
+        let response = self.plate(ui, back.label, (&back.name, &back.line), true, title::Lamps::Lit);
+        self.first = Some(response.clone());
         response
     }
 
-    /// The way back into the war, at the head of the menu ([`way_back::card`]; `None`: its place,
-    /// while it is not known what it leads to).
-    fn way_back(&mut self, ui: &mut Ui, assets: &Assets, back: Option<&way_back::WayBack>) -> Response {
-        let (compact, dense) = (self.compact, self.dense);
-        let response = self.entry(ui, |ui| way_back::card(ui, assets, back, compact, dense));
-        if back.is_some() && self.first.is_none() {
-            self.first = Some(response.clone());
-        }
-        response
-    }
-
-    /// A group's last entry, back to the main ones.
+    /// Out of a group, back to the main plates.
     fn back(&mut self, ui: &mut Ui) -> Response {
-        let compact = self.compact;
-        self.entry(ui, |ui| title_back_entry(ui, n("BACK"), compact))
-    }
-
-    /// A group's name over its entries, in brass, with a chevron before it pointing back: a
-    /// click on it goes back too.
-    fn group_heading(&mut self, ui: &mut Ui, label: &str) -> Response {
-        let compact = self.compact;
-        self.entry(ui, |ui| {
-            let name = w::galley(ui, RichText::new(t(label)).font(display(if compact { 18.0 } else { 21.0 })).extra_letter_spacing(ta_ui::i18n::tracking(5.0)));
-            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), name.size().y + if compact { 4.0 } else { 8.0 }), Sense::click());
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("BACK")));
-            w::reveal_focus(ui, &response);
-            if response.clicked() {
-                sound::play(ui.ctx(), UiSound::Back);
-            }
-            let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), 0.12);
-            let painter = ui.painter();
-            let c = pos2(rect.min.x + 6.0 - 3.0 * hover, rect.center().y);
-            let points = |d: f32| vec![pos2(c.x + 3.5 + d, c.y - 7.0 + d), pos2(c.x - 3.5 + d, c.y + d), pos2(c.x + 3.5 + d, c.y + 7.0 + d)];
-            painter.add(Shape::line(points(1.0), Stroke::new(2.6, Color32::from_black_alpha(170))));
-            painter.add(Shape::line(points(0.0), Stroke::new(2.3, AMBER_DIM.lerp_to_gamma(AMBER_BRIGHT, hover))));
-            ta_ui::metal::embossed(painter, pos2(rect.min.x + 22.0, rect.center().y - name.size().y / 2.0), name, AMBER.lerp_to_gamma(AMBER_BRIGHT, hover));
-            w::focus_ring(ui, &response, rect);
-            response.on_hover_cursor(egui::CursorIcon::PointingHand)
-        })
+        let (foot, scale) = (self.layout.foot, self.layout.scale);
+        self.entry(ui, |ui, _, _| title::back(ui, foot, scale))
     }
 }
 
-/// The dark slot of a title menu entry, rimmed in steel (TA's menu slots), `hover` (0..1) lighting
-/// it: pointed at, its rim brightens and a warm light rises in it from the lamp's side.
-fn title_slot(ui: &Ui, rect: Rect, hover: f32) -> Rect {
-    let painter = ui.painter();
-    painter.add(ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Steel, hover * 0.6, false));
-    let slot = rect.shrink(3.0);
-    painter.add(ta_ui::metal::well(slot, Color32::from_rgb(20, 19, 16).lerp_to_gamma(Color32::from_rgb(38, 35, 29), hover)));
-    if hover > 0.0 {
-        let warm = Color32::from_rgba_unmultiplied(232, 178, 84, (30.0 * hover) as u8);
-        let lit = Rect::from_min_max(slot.min + vec2(1.0, 1.0), pos2(slot.min.x + slot.width() * 0.62, slot.max.y - 1.0));
-        w::gradient_h(painter, lit, warm, Color32::TRANSPARENT);
-    }
-    slot
-}
-
-/// An entry of the title menu (as `ta_ui::panel::menu_entry_beacon` draws one): a dark slot in a
-/// steel rim, a lamp that lights when it is pointed at or focused, the label sliding right,
-/// `detail` a second, smaller line; with `beacon` the one to start with, its lamp breathing amber,
-/// its rim edged in brass and its line in brass.
-fn title_entry(ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool, compact: bool, beacon: bool) -> Response {
-    let (label, detail) = (t(label), detail.map(t));
-    let height = match (detail.is_some(), compact) {
-        (true, false) => 62.0,
-        (false, false) => 48.0,
-        (true, true) => 50.0,
-        (false, true) => 38.0,
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), if enabled { Sense::click() } else { Sense::hover() });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-    w::reveal_focus(ui, &response);
-    if response.clicked() {
-        sound::play(ui.ctx(), UiSound::BigButton);
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    // (Keyboard focus lights an entry up like the pointer does.)
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && (response.hovered() || response.has_focus()), 0.12);
-    let down = enabled && response.is_pointer_button_down_on();
-    let slot = title_slot(ui, rect, hover);
-    let painter = ui.painter();
-    let lamp = pos2(slot.min.x + 15.0, rect.center().y);
-    let lamp_size = if compact { 3.5 } else { 4.0 };
-    if beacon {
-        let time = ui.input(|i| i.time);
-        let pulse = 0.55 + 0.45 * (time * 2.2).sin() as f32;
-        painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(2), Stroke::new(1.5, AMBER.gamma_multiply(0.55 + 0.45 * pulse)), StrokeKind::Inside);
-        painter.add(ta_ui::metal::lamp(lamp, lamp_size, AMBER, if down { 1.0 } else { pulse.max(hover) }));
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
-    } else {
-        painter.add(ta_ui::metal::lamp(lamp, lamp_size, GREEN, if down { 1.0 } else { hover * 0.9 }));
-    }
-    let text_color = if !enabled { STEEL_DIM } else { TEXT_BRIGHT.lerp_to_gamma(Color32::from_rgb(255, 246, 206), hover) };
-    let x = slot.min.x + 32.0 + 6.0 * hover;
-    // (Up to the chevron; longer words shrink, then are cut short.)
-    let room = slot.max.x - 40.0 - x;
-    let sink = if down { 1.0 } else { 0.0 };
-    let title = w::fitted_galley(ui, |size| RichText::new(label).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(2.0)), if compact { 21.0 } else { 25.0 }, room, 0.7);
-    let title_y = if detail.is_some() { rect.min.y + if compact { 6.0 } else { 9.0 } } else { rect.center().y - title.size().y / 2.0 };
-    ta_ui::metal::embossed(painter, pos2(x, title_y + sink).round(), title, text_color);
-    if let Some(detail) = detail {
-        let line = w::fitted_galley(ui, |size| RichText::new(detail).font(body(size)), if compact { 11.5 } else { 12.5 }, room, 0.8);
-        let tone = if !enabled { STEEL_DIM } else if beacon { AMBER_BRIGHT } else { STEEL.lerp_to_gamma(TEXT, hover * 0.6) };
-        painter.galley(pos2(x + 1.0, rect.max.y - if compact { 7.0 } else { 10.0 } - line.size().y + sink).round(), line, tone);
-    }
-    if enabled {
-        // A chevron on the right, brass when pointed at.
-        let c = pos2(rect.max.x - 22.0 + 4.0 * hover, rect.center().y);
-        let chevron = STEEL_DIM.lerp_to_gamma(AMBER_BRIGHT, hover);
-        let points = |d: f32| vec![pos2(c.x - 4.0 + d, c.y - 7.0 + d), pos2(c.x + 3.0 + d, c.y + d), pos2(c.x - 4.0 + d, c.y + 7.0 + d)];
-        painter.add(Shape::line(points(1.0), Stroke::new(2.5, Color32::from_black_alpha(170))));
-        painter.add(Shape::line(points(0.0), Stroke::new(2.2, chevron)));
-    }
-    w::focus_ring(ui, &response, rect);
-    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
-}
-
-/// The last entry of one of the title menu's groups, TA's "previous menu" (as
-/// `ta_ui::panel::menu_back_entry` draws it): the same slot as [`title_entry`], lower, its
-/// chevron on the left pointing back and its label in steel.
-fn title_back_entry(ui: &mut Ui, label: &str, compact: bool) -> Response {
-    let label = t(label);
-    let height = if compact { 34.0 } else { 40.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    w::reveal_focus(ui, &response);
-    if response.clicked() {
-        sound::play(ui.ctx(), UiSound::Back);
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), 0.12);
-    let slot = title_slot(ui, rect, hover);
-    let painter = ui.painter();
-    // The chevron where the other entries have their lamp, moving back when pointed at.
-    let c = pos2(slot.min.x + 16.0 - 3.0 * hover, rect.center().y);
-    let chevron = STEEL.lerp_to_gamma(AMBER_BRIGHT, hover);
-    let points = |d: f32| vec![pos2(c.x + 3.0 + d, c.y - 6.0 + d), pos2(c.x - 3.0 + d, c.y + d), pos2(c.x + 3.0 + d, c.y + 6.0 + d)];
-    painter.add(Shape::line(points(1.0), Stroke::new(2.4, Color32::from_black_alpha(170))));
-    painter.add(Shape::line(points(0.0), Stroke::new(2.1, chevron)));
-    let x = slot.min.x + 32.0 + 4.0 * hover;
-    let title = w::fitted_galley(ui, |size| RichText::new(label).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(2.0)), if compact { 17.0 } else { 19.0 }, slot.max.x - 16.0 - x, 0.7);
-    let color = STEEL.lerp_to_gamma(TEXT_BRIGHT, hover);
-    ta_ui::metal::embossed(painter, pos2(x, rect.center().y - title.size().y / 2.0).round(), title, color);
-    w::focus_ring(ui, &response, rect);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+/// `ui`'s painter, `by` as strong.
+fn faded(ui: &Ui, by: f32) -> egui::Painter {
+    let mut painter = ui.painter().clone();
+    painter.multiply_opacity(by);
+    painter
 }
 
 pub struct Menu {
@@ -584,18 +468,17 @@ pub struct Menu {
     shown: Page,
     /// A page has just come into view: its list scrolls to the entry chosen (once).
     reveal: bool,
-    /// The title menu: the frame it was last drawn (none: its entries are to build up afresh), and
-    /// when it came into view (they build up from then).
+    /// The title menu: the frame it was last drawn (none: its plates are to come in afresh), and
+    /// when it came into view (they come in from then).
     title_pass: Option<u64>,
     title_since: f64,
-    /// The title menu's height last frame, and when last shown in full (whether every entry
-    /// keeps the line under its name).
-    title_menu_height: f32,
-    title_full_height: f32,
-    /// What the title menu lists, and where its entries slide in from (the side the player
-    /// went: the right going into a group, the left coming back).
+    /// What the title menu lists.
     pub title_menu: TitleMenu,
-    title_from: f32,
+    /// Which of its plates had the keyboard's focus last frame, and whether the focus moved last (else
+    /// the pointer did): which of the two the title speaks of.
+    title_keys: (Option<usize>, bool),
+    /// The menus stand on the wall (`MenuBackdrop::Wall`), not over a picture: said each frame.
+    pub wall: bool,
     /// Saved games or replays: which the records page lists.
     records_kind: crate::replay::RecordKind,
     /// A gamepad is in use (the title's footer says how it works the menus).
@@ -621,8 +504,8 @@ pub struct Menu {
     timeline: crate::timeline::Timeline,
     /// What the film behind the menu shows this frame (`backdrop.rs`), when one plays.
     pub film: Option<crate::backdrop::Showing>,
-    /// How far the title screen is in (0..1): back from a page, its lockup, menu and footer come
-    /// in as the page goes.
+    /// How far the title screen is in (0..1): back from a page, its logo, menu and foot come in as
+    /// the page goes.
     title_fade: f32,
     /// The name coming in from the loading screen's sky.
     landing: Option<Landing>,
@@ -644,26 +527,24 @@ fn film_bars(ui: &Ui, screen: Rect, watch: f32) {
     painter.rect_filled(Rect::from_min_max(pos2(screen.min.x, screen.max.y - height), screen.max), 0.0, black);
 }
 
-/// The film's caption at the window's foot, on the right: the world's name in brass capitals,
-/// a rule before it, over the moment, rising a little as it fades in (`alpha`), on the title's own
-/// shade (`panel::vignette`); lower while the film plays on its own (`watch`), in the bar under
-/// the picture, the footer gone.
-fn film_caption(ui: &Ui, screen: Rect, world: &str, moment: &str, alpha: f32, watch: f32) {
+/// The film's caption on the right, its last line ending at `foot`: the world's name in cream capitals,
+/// a rule before it, over the moment, rising a little as it fades in (`alpha`).
+fn film_caption(ui: &Ui, screen: Rect, world: &str, moment: &str, alpha: f32, foot: f32) {
     let still = ta_ui::motion::still(ui.ctx());
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(alpha.clamp(0.0, 1.0));
-    let name = w::galley(ui, RichText::new(world.to_uppercase()).font(display(15.0)).extra_letter_spacing(ta_ui::i18n::tracking(4.0)));
+    let name = w::galley(ui, RichText::new(world.to_uppercase()).font(display(15.0)));
     let line = w::galley(ui, RichText::new(moment).font(body(13.5)));
     let right = screen.max.x - 26.0;
     let rise = if still { 0.0 } else { (1.0 - alpha) * 6.0 };
-    let foot = screen.max.y - egui::lerp(52.0..=30.0, watch.clamp(0.0, 1.0)) + rise;
+    let foot = foot + rise;
     let line_at = pos2((right - line.size().x).round(), (foot - line.size().y).round());
     let name_at = pos2((right - name.size().x).round(), (line_at.y - name.size().y - 1.0).round());
     let rule_at = pos2(name_at.x - 38.0, name_at.y + name.size().y * 0.5 - 1.5).round();
     let rule = Rect::from_min_size(rule_at, vec2(28.0, 3.0));
-    painter.rect_filled(rule.expand(1.0), CornerRadius::same(1), ta_ui::metal::STEEL_EDGE);
-    painter.add(ta_ui::metal::vgrad(rule, AMBER_BRIGHT, AMBER_DIM));
-    ta_ui::metal::outlined(&painter, name_at, name, AMBER);
+    painter.rect_filled(rule.expand(1.0), CornerRadius::ZERO, ta_ui::metal::STEEL_EDGE);
+    painter.add(ta_ui::metal::vgrad(rule, CREAM, CREAM_DIM));
+    ta_ui::metal::outlined(&painter, name_at, name, CREAM);
     ta_ui::metal::outlined(&painter, line_at, line, TEXT);
 }
 
@@ -679,98 +560,68 @@ fn film_hint_with(ui: &Ui, screen: Rect, words: &str, alpha: f32) {
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(alpha.clamp(0.0, 1.0));
     let text = w::galley(ui, RichText::new(words).font(body(12.5)));
-    let at = pos2(screen.min.x + TITLE_LEFT, (screen.max.y - 30.0 - text.size().y).round());
+    let at = pos2(screen.min.x + HINT_LEFT, (screen.max.y - 30.0 - text.size().y).round());
     ta_ui::metal::outlined(&painter, at, text, STEEL);
 }
 
-/// The lockup's shine: once every this many seconds (the first this long after the title comes
-/// into view), a band of light this long crossing the name.
-const SHINE_EVERY: f32 = 12.0;
-const SHINE_FIRST: f32 = 2.5;
-const SHINE_LENGTH: f32 = 1.6;
-
-/// A soft band of light leaning a little, `t` (0..1) of the way across `name` (drawn at `at`), as
-/// light catches polished metal: the name drawn again in white through narrow clips, brightest in
-/// the band's middle, on the steel's own letters only.
-fn shine(painter: &egui::Painter, at: egui::Pos2, name: &std::sync::Arc<egui::Galley>, t: f32) {
-    const ACROSS: usize = 12;
-    const DOWN: usize = 4;
-    let rect = Rect::from_min_size(at, name.size());
-    let width = rect.height() * 0.7;
-    let middle = rect.min.x - width + (rect.width() + 2.0 * width) * t;
-    let (strip, row) = (width / ACROSS as f32, rect.height() / DOWN as f32);
-    for r in 0..DOWN {
-        // (Leaning right: higher rows a little further on.)
-        let lean = (DOWN as f32 / 2.0 - r as f32 - 0.5) * row * 0.35;
-        for i in 0..ACROSS {
-            let u = (i as f32 + 0.5) / ACROSS as f32 * 2.0 - 1.0;
-            let a = (1.0 - u * u).powi(2);
-            let x = middle + lean + u * width * 0.5 - strip * 0.5;
-            let clip = Rect::from_min_max(pos2(x, rect.min.y + r as f32 * row), pos2(x + strip + 0.5, rect.min.y + (r + 1) as f32 * row + 0.5));
-            painter.with_clip_rect(clip.intersect(painter.clip_rect())).galley_with_override_text_color(at, name.clone(), Color32::from_white_alpha((a * 170.0) as u8));
-        }
-    }
-}
-
-/// The version line at the end of the title's footer: the version in steel and the build's
-/// commit after it, dimmer, straight on the battle (no box: it is small print, not a control).
-struct VersionLine {
-    version: std::sync::Arc<egui::Galley>,
-    commit: Option<std::sync::Arc<egui::Galley>>,
-}
-
-impl VersionLine {
-    /// Between the version and the commit.
-    const GAP: f32 = 6.0;
-
-    fn new(ui: &Ui) -> VersionLine {
-        let label = crate::version_label();
-        let (version, commit) = match label.split_once(" (") {
-            Some((v, c)) => (v.to_string(), Some(c.trim_end_matches(')').to_string())),
-            None => (label.clone(), None),
-        };
-        VersionLine {
-            version: w::galley(ui, RichText::new(format!("v{version}")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6))),
-            commit: commit.map(|c| w::galley(ui, RichText::new(c).font(body(11.0)))),
-        }
-    }
-
-    fn width(&self) -> f32 {
-        14.0 + self.version.size().x + self.commit.as_ref().map_or(0.0, |c| Self::GAP + c.size().x)
-    }
-}
-
-/// What the title's footer says of the mods that are on, `names` as they load, in the player's
+/// What the title's foot says of the mods that are on, `names` as they load, in the player's
 /// language: all of them where that `fits`, else the first ones and how many more there are,
 /// else only how many are on.
-fn mods_plate(names: &[&str], fits: impl Fn(&str) -> bool) -> String {
+fn mods_line(names: &[&str], fits: impl Fn(&str) -> bool) -> String {
     let count = names.len();
-    let plate = |names: &str| tf("MOD · {names}", &[("names", &ta_ui::i18n::upper(names))]);
-    let all = plate(&names.join(", "));
+    let all = match names {
+        [name] => tf("1 mod on: {name}", &[("name", name)]),
+        _ => tf("{n} mods on: {names}", &[("n", &count), ("names", &names.join(", "))]),
+    };
     if fits(&all) {
         return all;
     }
-    let first = |shown: usize| plate(&tf("{names} and {count} more", &[("names", &names[..shown].join(", ")), ("count", &(count - shown))]));
+    let first = |shown: usize| tf("{n} mods on: {names} and {more} more", &[("n", &count), ("names", &names[..shown].join(", ")), ("more", &(count - shown))]);
     (1..count).map(first).take_while(|words| fits(words)).last()
-        .unwrap_or_else(|| ta_ui::i18n::upper(&if count == 1 { t("1 mod on").to_string() } else { tf("{n} mods on", &[("n", &count)]) }))
+        .unwrap_or_else(|| if count == 1 { t("1 mod on").to_string() } else { tf("{n} mods on", &[("n", &count)]) })
 }
 
-/// Draws the version line, laid out as `line`, and tells what it is for when pointed at.
-fn version_line(ui: &mut Ui, line: VersionLine) -> Response {
-    let (width, gap) = (line.width(), VersionLine::GAP);
-    let VersionLine { version, commit } = line;
-    let height = version.size().y.max(commit.as_ref().map_or(0.0, |c| c.size().y));
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height + 2.0), Sense::hover());
-    let painter = ui.painter();
-    // (A thin seam between the links before it and the line.)
-    painter.vline(rect.min.x + 3.0, (rect.min.y + 3.0)..=(rect.max.y - 3.0), Stroke::new(1.0, STEEL_DIM.gamma_multiply(0.5)));
-    let version_at = pos2(rect.min.x + 14.0, rect.center().y - version.size().y / 2.0).round();
-    let after = version_at.x + version.size().x + gap;
-    ta_ui::metal::outlined(painter, version_at, version, STEEL);
-    if let Some(commit) = commit {
-        ta_ui::metal::outlined(painter, pos2(after, rect.center().y - commit.size().y / 2.0).round(), commit, STEEL_DIM);
+/// The line in the middle of the title's foot: the version and the build it is, and the mods that are on, round `middle`
+/// where the `room` lets it be, as much of it as there is room for (the build goes first, then the mods' names).
+fn foot_line(ui: &mut Ui, room: Rect, middle: f32, scale: f32, opacity: f32) {
+    const APART: f32 = 18.0;
+    const NEAR: f32 = 7.0;
+    let font = body((14.0 * scale).max(11.5));
+    let set = |words: &str| w::galley(ui, RichText::new(words).font(font.clone()));
+    let label = crate::version_label();
+    let (version, build) = label.split_once(" (").map_or((label.as_str(), None), |(version, build)| (version, Some(build.trim_end_matches(')'))));
+    let version = set(&tf("Version {version}", &[("version", &version)]));
+    let problem = crate::mod_problem();
+    let warning = problem.as_ref().map_or(0.0, |_| APART + w::tag_width(ui, t("MODS NOT LOADED")));
+    let names: Vec<&str> = crate::mod_names().iter().map(|name| ta_ui::i18n::td(name)).collect();
+    let all = if names.is_empty() { 0.0 } else { APART + set(&mods_line(&names, |_| true)).size().x };
+    let build = build.map(&set).filter(|build| version.size().x + NEAR + build.size().x + all + warning <= room.width());
+    let left = room.width() - version.size().x - build.as_ref().map_or(0.0, |build| NEAR + build.size().x) - warning - APART;
+    let mods = (!names.is_empty()).then(|| set(&mods_line(&names, |words| set(words).size().x <= left))).filter(|mods| mods.size().x <= left);
+    let wide = room.width() - left - APART + mods.as_ref().map_or(0.0, |mods| APART + mods.size().x);
+    if wide > room.width() {
+        return;
     }
-    response.on_hover_text(t("The version of TA Reborn and the build it was made from: give both when reporting a problem"))
+    let about = t("The version of TA Reborn and the build it was made from: give both when reporting a problem");
+    let mut x = (middle - wide * 0.5).clamp(room.min.x, room.max.x - wide);
+    let painter = faded(ui, opacity);
+    let pieces = [(Some(version), 0.0, STEEL, about.to_owned()), (build, NEAR, STEEL_DIM, about.to_owned()), (mods, APART, STEEL, names.join("\n"))];
+    for (k, (words, before, colour, about)) in pieces.into_iter().enumerate() {
+        let Some(words) = words else { continue };
+        x += before;
+        let rect = Rect::from_min_size(pos2(x, room.center().y - words.size().y * 0.5).round(), words.size());
+        x += words.size().x;
+        let response = ui.interact(rect, ui.id().with(("title's foot", k)), Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, words.text()));
+        ta_ui::metal::outlined(&painter, rect.min, words, colour);
+        response.on_hover_text(about);
+    }
+    if let Some(problem) = problem {
+        let rect = Rect::from_x_y_ranges(x + APART..=x + warning + 1.0, room.y_range());
+        let mut place = ui.new_child(egui::UiBuilder::new().id_salt("mods not loaded").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        place.multiply_opacity(opacity);
+        w::tag(&mut place, t("MODS NOT LOADED"), RED).on_hover_text(tf("The mods that are on could not be loaded together, so this is the original game: {problem}. Put it right in the launcher's load order.", &[("problem", &problem)]));
+    }
 }
 
 /// The numerals of the acts.
@@ -786,7 +637,7 @@ fn roman(n: usize) -> String {
     out
 }
 
-/// The card between acts, on the black: the act's number in brass, the world's name in steel, the
+/// The card between acts, on the black: the act's number, the world's name in worn cream metal, the
 /// moment under it.
 fn chapter_card(ui: &Ui, screen: Rect, chapter: &crate::credits_show::Chapter) {
     let mut painter = ui.painter().clone();
@@ -795,18 +646,18 @@ fn chapter_card(ui: &Ui, screen: Rect, chapter: &crate::credits_show::Chapter) {
     let rise = if still { 0.0 } else { (1.0 - chapter.alpha) * 10.0 };
     let middle = screen.center().x;
     let top = screen.min.y + screen.height() * 0.4 + rise;
-    let number = w::galley(ui, RichText::new(roman(chapter.number)).font(display(26.0)).extra_letter_spacing(ta_ui::i18n::tracking(8.0)));
+    let number = w::galley(ui, RichText::new(roman(chapter.number)).font(display(26.0)));
     let world = painter.layout_no_wrap(chapter.world.to_uppercase(), display(if screen.height() < 700.0 { 40.0 } else { 56.0 }), Color32::WHITE);
     let moment = w::galley(ui, RichText::new(t(chapter.moment)).font(body(18.0)));
     let number_at = pos2((middle - number.size().x / 2.0).round(), top.round());
-    ta_ui::metal::outlined(&painter, number_at, number, AMBER);
+    ta_ui::metal::outlined(&painter, number_at, number, CREAM);
     let rule = Rect::from_center_size(pos2(middle, top + 44.0), vec2(56.0, 3.0));
-    painter.rect_filled(rule.expand(1.0), CornerRadius::same(1), ta_ui::metal::STEEL_EDGE);
-    painter.add(ta_ui::metal::vgrad(rule, AMBER_BRIGHT, AMBER_DIM));
+    painter.rect_filled(rule.expand(1.0), CornerRadius::ZERO, ta_ui::metal::STEEL_EDGE);
+    painter.add(ta_ui::metal::vgrad(rule, CREAM, CREAM_DIM));
     let (name_top, name_foot) = ta_ui::metal::cap_band(&world);
     let at = pos2((middle - world.size().x / 2.0).round(), (top + 66.0 - name_top).round());
     let name_height = name_foot - name_top;
-    ta_ui::metal::chrome(&painter, at, world);
+    ta_ui::metal::embossed(&painter, at, world, CREAM_BRIGHT);
     ta_ui::metal::outlined(&painter, pos2((middle - moment.size().x / 2.0).round(), (top + 66.0 + name_height + 24.0).round()), moment, TEXT);
 }
 
@@ -815,14 +666,14 @@ fn credits_disclaimer(ui: &Ui, screen: Rect, text: Option<&str>, alpha: f32) {
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(alpha.clamp(0.0, 1.0));
     let width = (screen.width() - 160.0).clamp(320.0, 820.0);
-    let first = painter.layout(t("TA Reborn needs your own copy of Total Annihilation to play.").to_string(), strong(24.0), AMBER_BRIGHT, width);
+    let first = painter.layout(t("TA Reborn needs your own copy of Total Annihilation to play.").to_string(), strong(24.0), CREAM_BRIGHT, width);
     let second = text.map(|text| painter.layout(text.to_string(), body(18.5), TEXT_BRIGHT, width));
     let height = first.size().y + second.as_ref().map_or(0.0, |s| s.size().y + 8.0);
     let top = screen.max.y - 84.0 - height;
     let panel = Rect::from_min_size(pos2(screen.center().x - width / 2.0 - 26.0, top - 16.0), vec2(width + 52.0, height + 32.0));
     painter.add(panel::scrim(panel));
     let first_height = first.size().y;
-    painter.galley(pos2(screen.center().x - first.size().x / 2.0, top), first, AMBER_BRIGHT);
+    painter.galley(pos2(screen.center().x - first.size().x / 2.0, top), first, CREAM_BRIGHT);
     if let Some(second) = second {
         painter.galley(pos2(screen.center().x - second.size().x / 2.0, top + first_height + 8.0), second, TEXT_BRIGHT);
     }
@@ -833,11 +684,11 @@ fn credits_last_word(ui: &Ui, screen: Rect, alpha: f32) {
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(alpha.clamp(0.0, 1.0));
     let thanks = painter.layout_no_wrap(t("Thank you for playing.").to_string(), body(24.0), TEXT_BRIGHT);
-    let nice = painter.layout_no_wrap(t("Have a nice day.").to_string(), strong(18.0), AMBER);
+    let nice = painter.layout_no_wrap(t("Have a nice day.").to_string(), strong(18.0), CREAM);
     let top = screen.center().y - 34.0;
     let thanks_height = thanks.size().y;
     painter.galley(pos2(screen.center().x - thanks.size().x / 2.0, top), thanks, TEXT_BRIGHT);
-    painter.galley(pos2(screen.center().x - nice.size().x / 2.0, top + thanks_height + 12.0), nice, AMBER);
+    painter.galley(pos2(screen.center().x - nice.size().x / 2.0, top + thanks_height + 12.0), nice, CREAM);
 }
 
 impl Menu {
@@ -881,10 +732,9 @@ impl Menu {
             reveal: false,
             title_pass: None,
             title_since: 0.0,
-            title_menu_height: 0.0,
-            title_full_height: 0.0,
             title_menu: TitleMenu::Main,
-            title_from: -28.0,
+            title_keys: (None, false),
+            wall: true,
             records_kind: crate::replay::RecordKind::Save,
             pad: false,
             records_filter: String::new(),
@@ -945,7 +795,8 @@ impl Menu {
             });
             ui.add_space(8.0);
             if self.records_loading.is_some() {
-                ui.horizontal(|ui| { ui.spinner(); ui.label(t("Reading saved games and replays…")); });
+                ui.label(t("Reading saved games and replays…"));
+                panel::busy_bar(ui);
                 return;
             }
             let kind = self.records_kind;
@@ -961,7 +812,7 @@ impl Menu {
                         let (emblem, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
                         records_emblem(ui.painter(), emblem, save, STEEL_DIM);
                         ui.add_space(10.0);
-                        ui.label(RichText::new(heading).font(strong(14.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
+                        ui.label(RichText::new(heading).font(strong(14.0)).color(STEEL));
                         // (A column of its own: a centred layout's maximum width is no cap.) As
                         // tall as the longer of the two kinds' sentences, so the page keeps its
                         // height when the kind is switched; its lines even.
@@ -973,7 +824,7 @@ impl Menu {
                             w::balanced_label(ui, text(body_text));
                         });
                         ui.add_space(14.0);
-                        let start = ui.add(ActionButton::secondary("START A SKIRMISH").size(210.0, 34.0));
+                        let start = ui.add(ActionButton::secondary("START A SKIRMISH").min_width(210.0).height(34.0));
                         ta_ui::pad::main_control(&start);
                         skirmish |= start.clicked();
                     });
@@ -999,7 +850,7 @@ impl Menu {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let search = w::search_field(ui, &mut self.records_filter, t("Search by name or map…"), 300.0, None);
                 let width = w::combo_width(ui, RecordSort::ALL.iter().map(|s| t(s.label())), 150.0);
-                egui::ComboBox::from_id_salt("records_sort").selected_text(t(self.records_sort.label())).width(width).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("records_sort").selected_text(t(self.records_sort.label())).width(width).show_list(ui, |ui| {
                     for sort in RecordSort::ALL {
                         ui.selectable_value(&mut self.records_sort, sort, t(sort.label()));
                     }
@@ -1051,7 +902,6 @@ impl Menu {
                     panel::list_entry(ui, k, |ui| egui::Frame::new()
                         .fill(PANEL)
                         .stroke(Stroke::new(1.0, if armed { RED.gamma_multiply(0.6) } else { LINE }))
-                        .corner_radius(CornerRadius::same(2))
                         .inner_margin(Margin { left: 8, right: 10, top: 7, bottom: 7 })
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -1081,7 +931,7 @@ impl Menu {
                                     }
                                     ui.label(RichText::new(line).font(body(12.5)).color(STEEL));
                                     if !openable {
-                                        ui.add(egui::Label::new(RichText::new(t("Made by an earlier version of the game: it no longer plays")).font(body(12.5)).color(AMBER)).truncate());
+                                        ui.add(egui::Label::new(RichText::new(t("Made by an earlier version of the game: it no longer plays")).font(body(12.5)).color(WARN)).truncate());
                                     } else if let Some(mods) = &mods_line {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1101,7 +951,7 @@ impl Menu {
                                         }
                                         // (Nor does the bin's double click take back what its first asked.)
                                         let fresh = ta_ui::fresh::just_up(ui.ctx(), egui::Id::new(("record_delete_asked", path)));
-                                        if ui.add(ActionButton::secondary("KEEP").answers(fresh)).clicked() {
+                                        if ui.add(ActionButton::primary("KEEP").answers(fresh)).clicked() {
                                             arm = Some(None);
                                         }
                                     } else {
@@ -1115,7 +965,7 @@ impl Menu {
                                         } else if approximate {
                                             t("Recorded with different game data or an older engine. AI, physics and outcomes may differ.")
                                         } else { "" };
-                                        let opens = ui.add_enabled(openable && self.record_loading.is_none(), button.size(96.0, 32.0));
+                                        let opens = ui.add_enabled(openable && self.record_loading.is_none(), button.min_width(96.0).height(32.0));
                                         ta_ui::pad::main_control(&opens);
                                         if opens.on_disabled_hover_text(t("Made by an earlier version of the game: it no longer plays"))
                                             .on_hover_text(hover).clicked() {
@@ -1153,7 +1003,7 @@ impl Menu {
             let save = self.records_kind == crate::replay::RecordKind::Save;
             let (mut go, mut keep) = (false, false);
             let title = if save { n("DELETE THESE SAVED GAMES?") } else { n("DELETE THESE REPLAYS?") };
-            let asked = panel::modal(&ctx, "records_delete_all", Panel::new(title).width(480.0).exit(Exit::Close).accent(RED), true, |ui| {
+            let asked = panel::modal(&ctx, "records_delete_all", Panel::new(title).width(480.0).exit(Exit::Close).lamps(Lamp::Red), true, |ui| {
                 let count = if save { tf("Saved games to delete: {n}", &[("n", &paths.len())]) } else { tf("Replays to delete: {n}", &[("n", &paths.len())]) };
                 ui.label(RichText::new(count).font(strong(14.0)).color(TEXT_BRIGHT));
                 ui.add_space(4.0);
@@ -1162,7 +1012,7 @@ impl Menu {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     go = ui.add(ActionButton::danger("DELETE")).clicked();
-                    keep = ui.add(ActionButton::secondary("KEEP THEM")).clicked();
+                    keep = ui.add(ActionButton::primary("KEEP THEM")).clicked();
                 });
             });
             if go {
@@ -1344,13 +1194,11 @@ impl Menu {
         self.page = Page::Records;
     }
 
-    /// Shows the title menu with one of its lists: its entries build up again, sliding in from
-    /// the side the player went.
+    /// Shows the title menu with one of its lists, whose plates come in one after another.
     pub fn show_title_menu(&mut self, menu: TitleMenu) {
         if menu != self.title_menu {
-            self.title_from = if menu == TitleMenu::Main { -28.0 } else { 28.0 };
             self.title_menu = menu;
-            // (The build-up starts over at the next frame.)
+            // (From the next frame on.)
             self.title_pass = None;
         }
         self.page = Page::Title;
@@ -1371,6 +1219,11 @@ impl Menu {
     /// How much of what stands round the title menu is there (0..1): it comes in with the name.
     pub fn settled(&self) -> f32 {
         self.landing.as_ref().map_or(1.0, Landing::settled)
+    }
+
+    /// What the title stands on.
+    pub fn ground(&self) -> title::Ground {
+        if self.wall { title::Ground::Wall } else { title::Ground::Picture }
     }
 
     /// The unit encyclopaedia, from the Archives.
@@ -1414,29 +1267,31 @@ impl Menu {
         }
         if let Some(error) = &self.record_error {
             let mut close = false;
-            let response = panel::modal(ui.ctx(), "record_error", Panel::new("SAVED GAMES AND REPLAYS").width(520.0).exit(Exit::Close).accent(RED), true, |ui| {
-                ui.label(error);
+            let response = panel::modal(ui.ctx(), "record_error", Panel::new("SAVED GAMES AND REPLAYS").width(520.0).exit(Exit::Close).lamps(Lamp::Red), true, |ui| {
+                ui.add(egui::Label::new(RichText::new(error.as_str()).color(TEXT)).wrap());
+                ui.add_space(8.0);
                 close = ui.add(ActionButton::primary("CLOSE")).clicked();
             });
             if close || response.exit { self.record_error = None; }
         } else if let Some((title, text)) = &self.failure {
             let mut close = false;
-            let response = panel::modal(ui.ctx(), "menu_failure", Panel::new(title).width(520.0).exit(Exit::Close).accent(RED), true, |ui| {
+            let response = panel::modal(ui.ctx(), "menu_failure", Panel::new(title).width(520.0).exit(Exit::Close).lamps(Lamp::Red), true, |ui| {
                 ui.add(egui::Label::new(RichText::new(text.as_str()).color(TEXT)).wrap());
                 ui.add_space(8.0);
                 close = ui.add(ActionButton::primary("CLOSE")).clicked();
             });
             if close || response.exit { self.failure = None; }
         } else if self.record_loading.is_some() {
-            panel::modal(ui.ctx(), "reading_record", Panel::new("Reading battle…").width(360.0), false, |ui| {
-                ui.horizontal(|ui| { ui.spinner(); ui.label(t("Reading the battle…")); });
+            panel::modal(ui.ctx(), "reading_record", Panel::new(&ta_ui::i18n::upper(t("Reading battle…"))).width(360.0), false, |ui| {
+                ui.label(t("Reading the battle…"));
+                panel::busy_bar(ui);
             });
         }
         // A record made with other mods or game data, asked about before it opens.
         let asked = if self.record_error.is_none() && self.failure.is_none() { self.record_prompt_dialog(ui.ctx(), assets) } else { MenuAction::None };
-        // The battle behind: shaded where the title's menu stands, dimmed behind a page (not the
-        // showroom's world, which is the page's subject; the credits and Conquest's space cover
-        // it), each fading into the other as the page comes in.
+        // A picture behind (the film, a battle, a menu theme's): shaded where the title's menu stands,
+        // dimmed behind a page (not the showroom's world, which is the page's subject; the credits and
+        // Conquest's space cover it), each fading into the other as the page comes in. The wall is as it is.
         let screen = ui.max_rect();
         let ctx = ui.ctx().clone();
         let ease = egui::emath::easing::cubic_out;
@@ -1450,14 +1305,20 @@ impl Menu {
         }
         self.landing.take_if(|l| self.page != Page::Title || l.since >= Landing::WHOLE);
         let settled = self.settled();
-        if title * (1.0 - watch) * settled > 0.0 {
-            panel::vignette(ui.painter(), screen, title * (1.0 - watch) * settled);
+        let ground = self.ground();
+        if ground == title::Ground::Picture {
+            let stands = title * (1.0 - watch) * settled;
+            if stands > 0.0 {
+                title::shade(ui.painter(), screen, &title::Layout::new(screen, ground), stands);
+            }
+            if dim > 0.0 {
+                panel::page_backdrop(ui.painter(), screen, dim);
+            }
         }
-        if dim > 0.0 {
-            panel::page_backdrop(ui.painter(), screen, dim);
-        }
-        // The film's cut from scene to scene, through black (under the menus).
-        if let Some(black) = self.film.as_ref().map(|f| f.black).filter(|&b| b > 0.0) {
+        // The film's cut from scene to scene, through black (under the menus; on the wall as far as the
+        // film has come from behind it).
+        let black = self.film.as_ref().map_or(0.0, |f| f.black) * if ground == title::Ground::Wall { watch } else { 1.0 };
+        if black > 0.0 {
             ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((black * 255.0).round() as u8));
         }
         // A new page slides in from the right going deeper in, from the left coming back.
@@ -1581,7 +1442,7 @@ impl Menu {
                     chapter_card(ui, screen, chapter);
                 }
                 if let Some((world, moment, alpha)) = &s.caption {
-                    film_caption(ui, screen, world, t(moment), *alpha, 0.0);
+                    film_caption(ui, screen, world, t(moment), *alpha, screen.max.y - 52.0);
                 }
                 if s.disclaimer > 0.0 {
                     credits_disclaimer(ui, screen, self.credits_disclaimer.as_deref(), s.disclaimer);
@@ -1595,7 +1456,7 @@ impl Menu {
                 // How far the film has got: a thin line along the window's foot.
                 if s.progress > 0.0 {
                     let line = Rect::from_min_size(pos2(screen.min.x, screen.max.y - 3.0), vec2(screen.width() * s.progress, 3.0));
-                    painter.rect_filled(line, 0.0, AMBER_DIM.gamma_multiply(0.7));
+                    painter.rect_filled(line, 0.0, LIVE_DIM.gamma_multiply(0.7));
                 }
                 if s.buttons {
                     let again = egui::Area::new(egui::Id::new("credits_again")).anchor(Align2::CENTER_BOTTOM, [0.0, -56.0]).show(ui.ctx(), |ui| ui.add(ActionButton::secondary("FROM THE TOP")).clicked()).inner;
@@ -1619,7 +1480,8 @@ impl Menu {
 
     fn title(&mut self, ui: &mut egui::Ui, assets: &Assets, progress: &ta_config::CampaignProgress, game: &crate::game::Game) -> MenuAction {
         let mut action = MenuAction::None;
-        let screen = ui.max_rect();
+        let (screen, ctx, ground) = (ui.max_rect(), ui.ctx().clone(), self.ground());
+        let layout = title::Layout::new(screen, ground);
         // The film playing on its own: the menu stepped aside (`shown` of it left), black bars
         // above and below the picture, its caption in the lower one.
         let film = self.film.clone();
@@ -1629,10 +1491,14 @@ impl Menu {
         if watch > 0.0 {
             film_bars(ui, screen, watch);
         }
-        // Short windows get a smaller lockup and menu (so they never meet).
-        let compact = screen.height() < 1000.0;
         if let Some((world, moment, alpha)) = film.as_ref().and_then(|f| f.caption.as_ref()) {
-            film_caption(ui, screen, world, moment, *alpha, watch);
+            // (Behind the menu it stands over the plates; from behind the wall it comes with the film.)
+            let in_the_bar = screen.max.y - 30.0;
+            let (alpha, foot) = match ground {
+                title::Ground::Wall => (alpha * watch, in_the_bar),
+                title::Ground::Picture => (*alpha, egui::lerp(layout.words.min.y - 14.0 * layout.scale..=in_the_bar, watch.clamp(0.0, 1.0))),
+            };
+            film_caption(ui, screen, world, moment, alpha, foot);
         }
         if let Some(film) = film.as_ref().filter(|f| f.hint > 0.0) {
             film_hint(ui, screen, film.leaves, film.hint);
@@ -1643,122 +1509,121 @@ impl Menu {
             self.title_pass = None;
             return action;
         }
-        // (Back from a page, the lockup and the menu come in as the page goes, with the shade
-        // behind them.)
-        let fade = self.title_fade;
-        // Title lockup, top left over the live battle: the name in polished steel, as TA's logo is;
-        // "REBORN" in brass under it. From the loading screen's sky it comes there by itself first.
-        let mut faded = ui.painter().clone();
-        faded.multiply_opacity(shown * fade);
-        let painter = &faded;
-        let lockup = Lockup::new(ui.ctx(), screen);
-        let at = lockup.corner(screen);
-        let landing = self.landing.as_ref();
-        if !landing.is_some_and(|l| Lockup::fly(ui.ctx(), screen, l.since, l.sky.light(screen), shown)) {
-            lockup.paint(painter, at);
+        // (Back from a page, the logo and the menu come in as the page goes.)
+        let (fade, settled) = (shown * self.title_fade, self.settled());
+        title::steelwork(&faded(ui, fade * settled), screen, &layout);
+        // The name on its plate; from the loading screen's sky it comes to its place by itself first.
+        let landing = self.landing.as_ref().map(|l| (l.since, l.sky.light(screen)));
+        let (plate, made_for) = match landing {
+            Some((since, _)) => (title::between(screen, layout.plate, since), title::made_for(screen)),
+            None => (layout.plate, layout.plate.width()),
+        };
+        let ready = ta_ui::logo::great_ready(&ctx, made_for);
+        // (There from the first where its pictures came with it from the loading screen.)
+        let there = ctx.animate_bool_with_time(egui::Id::new("title_logo"), ready, 0.3);
+        let moving = !ta_ui::motion::still(&ctx);
+        if ready {
+            let built = ta_ui::logo::Built { share: 1.0, time: moving.then(|| ui.input(|i| i.time).rem_euclid(3_600.0) as f32) };
+            let (light, night) = landing.map_or((title::Light { sun: screen.center(), dawn: 1.0 }, 0.0), |(since, light)| {
+                (light, 1.0 - ta_ui::motion::in_out_cubic(ta_ui::motion::clamp01(since / title::FLIGHT)))
+            });
+            let painter = faded(ui, fade * there);
+            title::skyborne(&painter, plate, made_for, built, light, night);
+            ta_ui::seasonal::logo_great(&painter, plate);
         }
-        // Now and then a soft band of light sweeps across the steel, as light catches polished
-        // metal turned a little (none with reduced motion).
-        if !ta_ui::motion::still(ui.ctx()) {
-            let since = (ui.input(|i| i.time) - self.title_since) as f32 - SHINE_FIRST;
-            if since >= 0.0 && since.rem_euclid(SHINE_EVERY) < SHINE_LENGTH {
-                shine(painter, at, lockup.name(), egui::emath::easing::cubic_in_out(since.rem_euclid(SHINE_EVERY) / SHINE_LENGTH));
-            }
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        if moving || !ready {
+            ta_ui::motion::next_frame(&ctx, std::time::Duration::from_millis(33));
         }
 
-        // The entries build up one after another whenever the menu comes into view, or shows
-        // another of its lists.
-        let pass = ui.ctx().cumulative_pass_nr();
+        // The plates come in one after another whenever the menu comes into view, or shows another of
+        // its lists.
+        let pass = ctx.cumulative_pass_nr();
         if self.title_pass.is_none_or(|last| last + 1 < pass) {
             // (After the name, when that is on its way here.)
-            self.title_since = ui.input(|i| i.time) + landing.map_or(0.0, |_| Landing::ENTRIES as f64);
+            self.title_since = ui.input(|i| i.time) + if landing.is_some() { f64::from(Landing::ENTRIES) } else { 0.0 };
         }
-        let settled = landing.map_or(1.0, Landing::settled);
         self.title_pass = Some(pass);
-        // The menu stands a little below the title, its first entry in the same place whatever
-        // it lists; when every entry's line under its name would reach too low, only the
-        // essential ones keep theirs.
-        let foot = screen.max.y - if compact { 44.0 } else { 64.0 };
-        let top = lockup.foot(at) + if compact { 24.0 } else { 44.0 };
-        let dense = self.title_full_height > foot - top;
-        let mut items = MenuItems { since: self.title_since, from: vec2(self.title_from, 0.0), compact, dense, count: 0, first: None };
-        let gap = if dense { 4.0 } else { 12.0 };
-        // Escape (or a click on the group's name) goes back from a group to the main entries.
+        // Escape goes back from a group to the main plates.
         if self.title_menu != TitleMenu::Main && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            sound::play(ui.ctx(), UiSound::Back);
+            sound::play(&ctx, UiSound::Back);
             self.show_title_menu(TitleMenu::Main);
         }
-        // (The newest saved game: Continue picks it up, and a player with one is no newcomer.)
+        // (The newest saved game: CONTINUE picks it up, and a player with one is no newcomer.)
         self.refresh_latest_save(assets);
         let list = self.title_menu;
-        let menu = egui::Area::new(egui::Id::new("title_menu")).anchor(Align2::LEFT_TOP, [TITLE_LEFT, top - screen.min.y]).show(ui.ctx(), |ui| {
+        let turned = ta_ui::fresh::turned(&ctx, egui::Id::new("title_menu"), egui::Id::new(("title_menu", list)));
+        let mut items = MenuItems::new(layout, self.title_since, turned);
+        let own = ui.scope(|ui| {
             ta_ui::pad::list_on(ui.ctx(), ui.layer_id(), egui::Id::new(list));
-            ui.multiply_opacity(shown * fade);
-            ui.set_width(title_width(compact));
-            ui.spacing_mut().item_spacing.y = if compact { 5.0 } else { 6.0 };
-            // (Each list's entries are its own: the keyboard's focus comes back to the one that
+            ui.multiply_opacity(fade);
+            // (Each list's plates are its own: the keyboard's focus comes back to the one that
             // opened the other.)
-            ui.push_id(list, |ui| match list {
-                TitleMenu::Main => self.main_entries(ui, &mut items, gap, assets, progress, &mut action),
-                TitleMenu::SinglePlayer => self.single_player_entries(ui, &mut items, gap, assets, progress),
-                TitleMenu::Extras => self.extras_entries(ui, &mut items, gap, game, &mut action),
-            });
-            // The arrow keys start on the first entry when nothing has the keyboard (then
-            // move between entries; Enter picks one).
-            let arrows = ui.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp));
-            if arrows && ui.ctx().memory(|m| m.focused().is_none()) && let Some(first) = &items.first {
-                first.request_focus();
-            }
-            // (With a gamepad they are on it as the menu comes up.)
+            let own = ui.push_id(list, |ui| match list {
+                TitleMenu::Main => self.main_entries(ui, &mut items, assets, progress, &mut action),
+                TitleMenu::SinglePlayer => self.single_player_entries(ui, &mut items, assets, progress),
+                TitleMenu::Extras => self.extras_entries(ui, &mut items, game, &mut action),
+            }).inner;
             if let Some(first) = &items.first {
+                // The arrow keys start on the first plate when nothing has the keyboard (then move
+                // between them; Enter picks one).
+                let arrows = [egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::ArrowLeft, egui::Key::ArrowRight];
+                if ui.input(|i| arrows.into_iter().any(|key| i.key_pressed(key))) && ui.ctx().memory(|m| m.focused().is_none()) {
+                    first.request_focus();
+                }
+                // (With a gamepad they are on it as the menu comes up.)
                 ta_ui::pad::main_control(first);
             }
-        });
-        let height = menu.response.rect.height();
-        if (height - self.title_menu_height).abs() > 0.5 {
-            self.title_menu_height = height;
-            if !dense {
-                self.title_full_height = height;
-            }
-            ui.ctx().request_repaint();
+            own
+        }).inner;
+        // Over the plates: of the one looked at, by the pointer or the keyboard, whichever moved last; else
+        // the list's own.
+        let focus = items.focused.as_ref().map(|(place, _)| *place);
+        if focus != self.title_keys.0 {
+            self.title_keys = (focus, focus.is_some());
         }
-        // The footer: the film's WATCH, the jukebox and the version, in the corner the title's
-        // shade darkens, the words rimmed in black, so they read over whatever passes behind.
-        let pad = self.pad;
-        egui::Area::new(egui::Id::new("title_footer")).anchor(Align2::RIGHT_BOTTOM, [-24.0, -18.0]).show(ui.ctx(), |ui| {
-            ui.multiply_opacity(shown * fade * settled);
-            let there = settled >= 0.5;
-            ui.horizontal(|ui| {
-                if pad {
-                    // (A gamepad in use: how it works the menus.)
-                    ui.label(RichText::new(t("D-pad: move · A: choose · B: back")).font(strong(12.0)).color(STEEL));
-                    ui.add_space(10.0);
-                }
-                if film.is_some() && w::footer_link_with(ui, ta_ui::i18n::n("Watch"), w::FooterGlyph::Play).on_hover_text(ta_ui::i18n::t("The menu steps aside and the film plays on its own; any key, click or move brings the menu back")).clicked() && there {
-                    action = MenuAction::Watch;
-                }
-                ui.add_space(6.0);
-                if w::footer_link(ui, ta_ui::i18n::n("Jukebox")).on_hover_text(ta_ui::i18n::t("Jukebox: TA's music and your own")).clicked() && there {
-                    action = MenuAction::Jukebox;
-                }
-                ui.add_space(6.0);
-                let version = VersionLine::new(ui);
-                if !crate::mod_names().is_empty() {
-                    let names: Vec<&str> = crate::mod_names().iter().map(|name| ta_ui::i18n::td(name)).collect();
-                    // (No further left than the menu's column, however many are on: pointed at,
-                    // it tells them all.)
-                    let taken = ui.cursor().left() - ui.min_rect().left() + ui.spacing().item_spacing.x + version.width();
-                    let room = screen.width() - 24.0 - title_column_right(screen.height()) - taken;
-                    let words = mods_plate(&names, |words| w::tag_width(ui, words) <= room);
-                    w::tag_words(ui, &words, AMBER).on_hover_text(names.join("\n"));
-                }
-                if let Some(problem) = crate::mod_problem() {
-                    w::tag(ui, t("MODS NOT LOADED"), RED).on_hover_text(tf("The mods that are on could not be loaded together, so this is the original game: {problem}. Put it right in the launcher's load order.", &[("problem", &problem)]));
-                }
-                version_line(ui, version);
-            });
-        });
+        if ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+            self.title_keys.1 = false;
+        }
+        let (pointed, focused) = (items.pointed.take(), items.focused.take().map(|(_, said)| said));
+        let looked_at = if self.title_keys.1 { focused.or(pointed) } else { pointed.or(focused) };
+        if let Some((name, line)) = looked_at.or(own) {
+            title::say(ui, &faded(ui, fade * settled), &layout, &name, &line);
+        }
+
+        // Along the foot: the film's WATCH on the left, the jukebox on the right, the version and the mods
+        // that are on between them (where a group has its way back).
+        let there = settled >= 0.5;
+        let margin = (24.0 * layout.scale).max(12.0);
+        let ends = Rect::from_x_y_ranges(screen.min.x + margin..=screen.max.x - margin, layout.foot.y_range());
+        let mut end = |id: &str, layout: egui::Layout| {
+            let mut end = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(ends).layout(layout.with_cross_align(egui::Align::Center)));
+            end.multiply_opacity(fade * settled);
+            end
+        };
+        let mut left = end("title_left", egui::Layout::left_to_right(egui::Align::Center));
+        let mut right = end("title_right", egui::Layout::right_to_left(egui::Align::Center));
+        if film.is_some() && w::footer_link_with(&mut left, n("Watch"), w::FooterGlyph::Play).on_hover_text(t("The menu steps aside and the film plays on its own; any key, click or move brings the menu back")).clicked() && there {
+            action = MenuAction::Watch;
+        }
+        if w::footer_link(&mut right, n("Jukebox")).on_hover_text(t("Jukebox: TA's music and your own")).clicked() && there {
+            action = MenuAction::Jukebox;
+        }
+        if self.pad {
+            // (A gamepad in use: how it works the menus, where there is room beside the middle.)
+            let words = w::galley(&right, RichText::new(t("D-pad: move · A: choose · B: back")).font(strong(12.0)));
+            let room = ends.width() * 0.5 - (90.0 * layout.scale).max(64.0) - 16.0;
+            if right.min_rect().width() + 16.0 + words.size().x <= room {
+                right.add_space(10.0);
+                let (rect, _) = right.allocate_exact_size(words.size(), Sense::hover());
+                ta_ui::metal::outlined(right.painter(), rect.min, words, STEEL);
+            }
+        }
+        if list == TitleMenu::Main {
+            // (Clear of the conduits, which come down either side of the plates.)
+            let rows = (layout.entries[0].min.x, layout.entries[title::ACROSS - 1].max.x);
+            let room = Rect::from_x_y_ranges((left.min_rect().max.x + 16.0).max(rows.0)..=(right.min_rect().min.x - 16.0).min(rows.1), layout.foot.y_range());
+            foot_line(ui, room, screen.center().x, layout.scale, fade * settled);
+        }
         action
     }
 
@@ -1767,55 +1632,60 @@ impl Menu {
         progress.tutorials.is_empty() && progress.completed.values().all(|&n| n == 0) && progress.scenarios.is_empty() && self.latest_save.is_none()
     }
 
-    /// The main entries: the way back into the war (the newest saved game, the campaign's next
-    /// mission, a newcomer's first lesson: `way_back`), playing alone or with others, the extras,
-    /// the options, and leaving.
-    fn main_entries(&mut self, ui: &mut Ui, items: &mut MenuItems, gap: f32, assets: &Assets, progress: &ta_config::CampaignProgress, action: &mut MenuAction) {
-        let back = self.way_back(assets, progress);
-        // (Its place kept while the saved games are looked at, a moment.)
-        if back.is_some() || !self.saves_known {
-            let clicked = items.way_back(ui, assets, back.as_ref()).clicked();
-            ui.add_space(gap * 0.5);
-            if clicked && let Some(back) = back {
-                *action = self.go_back(back.way, assets, progress);
-            }
-        }
+    /// The main plates: playing alone, the way back into the war (the newest saved game, the campaign's next
+    /// mission, a newcomer's first lesson: `way_back`), the extras; playing with others, leaving, the
+    /// options. Returns what is said while none of them is looked at: where the way back leads.
+    fn main_entries(&mut self, ui: &mut Ui, items: &mut MenuItems, assets: &Assets, progress: &ta_config::CampaignProgress, action: &mut MenuAction) -> Option<Said> {
         if items.menu_item(ui, "SINGLE PLAYER", Some(t("Skirmish · campaign · Conquest · scenarios")), true).clicked() {
             self.show_title_menu(TitleMenu::SinglePlayer);
         }
-        if items.menu_item(ui, "MULTIPLAYER", None, true).clicked() {
-            sound::play(ui.ctx(), UiSound::Multiplayer);
-            self.page = Page::Multiplayer;
-        }
+        let back = self.way_back(assets, progress);
+        // (Its place kept while the saved games are looked at, a moment.)
+        let said = if back.is_some() || !self.saves_known {
+            let said = back.as_ref().map(|back| (back.name.clone(), back.line.clone()));
+            if items.way_back(ui, back.as_ref()).clicked() && let Some(back) = back {
+                *action = self.go_back(back.way, assets, progress);
+            }
+            said
+        } else {
+            let line = self.skirmish_line(assets);
+            if items.menu_item(ui, "SKIRMISH", Some(&line), true).clicked() {
+                sound::play(ui.ctx(), UiSound::Skirmish);
+                self.page = Page::Skirmish;
+            }
+            Some((t("SKIRMISH").to_owned(), line))
+        };
         if items.menu_item(ui, "EXTRAS", Some(t("Units · the galactic war · replays · map editor")), true).clicked() {
             self.show_title_menu(TitleMenu::Extras);
         }
-        if items.menu_item(ui, "OPTIONS", None, true).clicked() {
-            sound::play(ui.ctx(), UiSound::Options);
-            *action = MenuAction::Options;
+        if items.menu_item(ui, "MULTIPLAYER", Some(t("Host a battle or join one over the network")), true).clicked() {
+            sound::play(ui.ctx(), UiSound::Multiplayer);
+            self.page = Page::Multiplayer;
         }
-        ui.add_space(gap);
-        if items.menu_item(ui, "QUIT", None, true).clicked() {
+        if items.menu_item(ui, "QUIT", Some(t("Back to your desktop")), true).clicked() {
             sound::play(ui.ctx(), UiSound::Exit);
             *action = MenuAction::Quit;
         }
+        if items.menu_item(ui, "OPTIONS", Some(t("Graphics, sound, keys, and how the game plays")), true).clicked() {
+            sound::play(ui.ctx(), UiSound::Options);
+            *action = MenuAction::Options;
+        }
+        said
     }
 
-    /// Playing alone: a skirmish, the campaigns, Conquest, the scenarios, the tutorial, and the
-    /// saved games.
-    fn single_player_entries(&mut self, ui: &mut Ui, items: &mut MenuItems, gap: f32, assets: &Assets, progress: &ta_config::CampaignProgress) {
-        if items.group_heading(ui, "SINGLE PLAYER").clicked() {
-            self.show_title_menu(TitleMenu::Main);
-            return;
-        }
-        // The last one's battlefield, or what there is.
+    /// What is said of a skirmish: the last one's battlefield, or what there is.
+    fn skirmish_line(&self, assets: &Assets) -> String {
         let maps = assets.selectable_maps.len();
         let fought = self.fought.as_ref().and_then(|map| assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case(map)));
-        let skirmish = match fought {
+        match fought {
             Some(m) => tf("Last fought on {map} · {n} maps", &[("map", &m.title), ("n", &maps)]),
             None => tf("{n} maps, against up to 9 computer players", &[("n", &maps)]),
-        };
-        if items.menu_item(ui, "SKIRMISH", Some(&skirmish), true).clicked() {
+        }
+    }
+
+    /// Playing alone: a skirmish, the campaigns, Conquest; the scenarios, the tutorial, the saved games.
+    fn single_player_entries(&mut self, ui: &mut Ui, items: &mut MenuItems, assets: &Assets, progress: &ta_config::CampaignProgress) -> Option<Said> {
+        if items.menu_item(ui, "SKIRMISH", Some(&self.skirmish_line(assets)), true).clicked() {
             sound::play(ui.ctx(), UiSound::Skirmish);
             self.page = Page::Skirmish;
         }
@@ -1857,23 +1727,18 @@ impl Menu {
         if items.menu_item_beacon(ui, "TUTORIAL", Some(&detail), true, newcomer).clicked() {
             self.page = Page::Tutorial;
         }
-        ui.add_space(gap);
-        if items.menu_item(ui, "LOAD GAME", None, true).clicked() {
+        if items.menu_item(ui, "LOAD GAME", Some(t("Take up a battle where you saved it")), true).clicked() {
             self.open_records(crate::replay::RecordKind::Save);
         }
-        ui.add_space(gap);
         if items.back(ui).clicked() {
             self.show_title_menu(TitleMenu::Main);
         }
+        Some((t("SINGLE PLAYER").to_owned(), t("Skirmish · campaign · Conquest · scenarios").to_owned()))
     }
 
-    /// The rest: the units in their worlds, the galactic war, replays, the map editor, the
-    /// credits and the intro.
-    fn extras_entries(&mut self, ui: &mut Ui, items: &mut MenuItems, gap: f32, game: &crate::game::Game, action: &mut MenuAction) {
-        if items.group_heading(ui, "EXTRAS").clicked() {
-            self.show_title_menu(TitleMenu::Main);
-            return;
-        }
+    /// The rest: the units in their worlds, the galactic war, replays; the map editor, the credits and the
+    /// intro.
+    fn extras_entries(&mut self, ui: &mut Ui, items: &mut MenuItems, game: &crate::game::Game, action: &mut MenuAction) -> Option<Said> {
         let units = game.sim.types.types.iter().filter(|t| !t.def.side.trim().is_empty() && !t.def.display_name.trim().is_empty()).count();
         if items.menu_item(ui, "UNITS", Some(&tf("{n} units, each in a world of your choosing", &[("n", &units)])), true).clicked() {
             self.open_units();
@@ -1881,22 +1746,22 @@ impl Menu {
         if items.menu_item(ui, "THE GALACTIC WAR", Some(t("The war's chronicle, its archive and its campaigns")), true).clicked() {
             self.page = Page::Timeline;
         }
-        if items.menu_item(ui, "REPLAYS", None, true).clicked() {
+        if items.menu_item(ui, "REPLAYS", Some(t("Your battles again, from any side")), true).clicked() {
             self.open_records(crate::replay::RecordKind::Replay);
         }
-        if items.menu_item(ui, "MAP EDITOR", None, true).clicked() {
+        if items.menu_item(ui, "MAP EDITOR", Some(t("Make a battlefield of your own")), true).clicked() {
             *action = MenuAction::Editor;
         }
-        if items.menu_item(ui, "CREDITS", None, true).clicked() {
+        if items.menu_item(ui, "CREDITS", Some(t("Everyone and everything behind it")), true).clicked() {
             self.page = Page::Credits;
         }
-        if items.menu_item(ui, "WATCH THE INTRO", None, true).clicked() {
+        if items.menu_item(ui, "WATCH THE INTRO", Some(t("The war's beginning, as TA told it")), true).clicked() {
             *action = MenuAction::PlayIntro;
         }
-        ui.add_space(gap);
         if items.back(ui).clicked() {
             self.show_title_menu(TitleMenu::Main);
         }
+        Some((t("EXTRAS").to_owned(), t("Units · the galactic war · replays · map editor").to_owned()))
     }
 
     /// A map at random (not the one chosen) with a start for each player set up, or for two.
@@ -2090,7 +1955,7 @@ pub fn ai_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug +
     });
     let mut changed = levels.inner.on_hover_text(t(crate::setup::DIFFICULTY_HINT)).changed();
     let chosen = *persona;
-    let combo = egui::ComboBox::from_id_salt(id).selected_text(t(persona_name(chosen))).width(persona_width).show_ui(ui, |ui| {
+    let combo = egui::ComboBox::from_id_salt(id).selected_text(t(persona_name(chosen))).width(persona_width).show_list(ui, |ui| {
         for p in Persona::ALL {
             if ui.selectable_label(chosen == p, t(persona_name(p))).on_hover_text(t(persona_hint(p))).clicked() && chosen != p {
                 *persona = p;
@@ -2118,7 +1983,7 @@ pub fn rules_editor(ui: &mut egui::Ui, rules: &mut ta_sim::GameRules, editable: 
     ui.add_enabled_ui(editable, |ui| {
         egui::Grid::new("rules").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
             ui.label(w::caption("STARTING RESOURCES"));
-            egui::ComboBox::from_id_salt("rules_res").selected_text(resources(rules.start_metal, rules.start_energy)).width(width).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("rules_res").selected_text(resources(rules.start_metal, rules.start_energy)).width(width).show_list(ui, |ui| {
                 for (m, e) in [(1000, 1000), (2500, 2500), (5000, 5000), (10000, 10000), (1000, 5000)] {
                     if ui.selectable_label(rules.start_metal == m && rules.start_energy == e, resources(m, e)).clicked() {
                         rules.start_metal = m;
@@ -2133,7 +1998,7 @@ pub fn rules_editor(ui: &mut egui::Ui, rules: &mut ta_sim::GameRules, editable: 
             egui::ComboBox::from_id_salt("rules_los")
                 .selected_text(sight(rules.fog_of_war, rules.true_sight))
                 .width(width)
-                .show_ui(ui, |ui| {
+                .show_list(ui, |ui| {
                     for (fog, true_sight) in [(true, false), (true, true), (false, false)] {
                         let on = rules.fog_of_war == fog && (!fog || rules.true_sight == true_sight);
                         if ui.selectable_label(on, sight(fog, true_sight)).clicked() {
@@ -2147,7 +2012,7 @@ pub fn rules_editor(ui: &mut egui::Ui, rules: &mut ta_sim::GameRules, editable: 
             ui.end_row();
             ui.label(w::caption("MAPPING"));
             ui.add_enabled_ui(rules.fog_of_war, |ui| {
-                egui::ComboBox::from_id_salt("rules_mapping").selected_text(if rules.mapped { t("Mapped") } else { t("Unmapped") }).width(width).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("rules_mapping").selected_text(if rules.mapped { t("Mapped") } else { t("Unmapped") }).width(width).show_list(ui, |ui| {
                     ui.selectable_value(&mut rules.mapped, true, t("Mapped"));
                     ui.selectable_value(&mut rules.mapped, false, t("Unmapped"));
                 })
@@ -2157,25 +2022,25 @@ pub fn rules_editor(ui: &mut egui::Ui, rules: &mut ta_sim::GameRules, editable: 
             });
             ui.end_row();
             ui.label(w::caption("COMMANDER DIES"));
-            egui::ComboBox::from_id_salt("rules_com").selected_text(if rules.commander_ends_game { t("Game ends") } else { t("Game continues") }).width(width).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("rules_com").selected_text(if rules.commander_ends_game { t("Game ends") } else { t("Game continues") }).width(width).show_list(ui, |ui| {
                 ui.selectable_value(&mut rules.commander_ends_game, true, t("Game ends"));
                 ui.selectable_value(&mut rules.commander_ends_game, false, t("Game continues"));
             });
             ui.end_row();
             ui.label(w::caption("START POSITIONS"));
-            egui::ComboBox::from_id_salt("rules_starts").selected_text(if rules.random_starts { t("Random") } else { t("In slot order") }).width(width).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("rules_starts").selected_text(if rules.random_starts { t("Random") } else { t("In slot order") }).width(width).show_list(ui, |ui| {
                 ui.selectable_value(&mut rules.random_starts, false, t("In slot order"));
                 ui.selectable_value(&mut rules.random_starts, true, t("Random"));
             });
             ui.end_row();
             ui.label(w::caption("MOVEMENT"));
-            egui::ComboBox::from_id_salt("rules_traffic").selected_text(if rules.give_way { t("Formations, units give way") } else { t("As in TA (they queue)") }).width(width).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("rules_traffic").selected_text(if rules.give_way { t("Formations, units give way") } else { t("As in TA (they queue)") }).width(width).show_list(ui, |ui| {
                 ui.selectable_value(&mut rules.give_way, true, t("Formations, units give way"));
                 ui.selectable_value(&mut rules.give_way, false, t("As in TA (they queue)"));
             });
             ui.end_row();
             ui.label(w::caption("UNIT LIMIT"));
-            egui::ComboBox::from_id_salt("rules_cap").selected_text(tf("{n} per player", &[("n", &rules.unit_limit)])).width(width).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("rules_cap").selected_text(tf("{n} per player", &[("n", &rules.unit_limit)])).width(width).show_list(ui, |ui| {
                 for n in [250, 500, 1000, 1500, 2500, 5000, 10_000, 20_000] {
                     ui.selectable_value(&mut rules.unit_limit, n, tf("{n} per player", &[("n", &n)]));
                 }
@@ -2322,7 +2187,7 @@ pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bo
             let (screen, at) = (ui.ctx().content_rect(), ui.cursor().top());
             let room = (screen.bottom() - at - 60.0).max(at - screen.top() - 30.0);
             let height = if mods.is_empty() { ui.spacing().combo_height } else { room.max(ui.spacing().combo_height) };
-            egui::ComboBox::from_id_salt("mutators_preset").selected_text(chosen).width(width).height(height).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("mutators_preset").selected_text(chosen).width(width).height(height).show_list(ui, |ui| {
                 for (name, about, preset) in &presets {
                     if ui.selectable_label(*m == *preset, t(name)).on_hover_text(t(about)).clicked() {
                         *m = *preset;
@@ -2346,7 +2211,7 @@ pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bo
             egui::ComboBox::from_id_salt("mutators_resources")
                 .selected_text(quarters(m.resources))
                 .width(width)
-                .show_ui(ui, |ui| {
+                .show_list(ui, |ui| {
                     for q in RESOURCES {
                         ui.selectable_value(&mut m.resources, q, quarters(q));
                     }
@@ -2355,7 +2220,7 @@ pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bo
                 .on_hover_text(t("The metal and energy every extractor, generator and maker brings in, against TA's"));
             ui.end_row();
             ui.label(w::caption("BUILD SPEED"));
-            egui::ComboBox::from_id_salt("mutators_build").selected_text(times(m.build_speed)).width(width).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("mutators_build").selected_text(times(m.build_speed)).width(width).show_list(ui, |ui| {
                 for n in BUILD_SPEEDS {
                     ui.selectable_value(&mut m.build_speed, n, times(n));
                 }
@@ -2365,7 +2230,7 @@ pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bo
             egui::ComboBox::from_id_salt("mutators_tough")
                 .selected_text(quarters(m.toughness))
                 .width(width)
-                .show_ui(ui, |ui| {
+                .show_list(ui, |ui| {
                     for q in TOUGHNESS {
                         ui.selectable_value(&mut m.toughness, q, quarters(q));
                     }
@@ -2377,7 +2242,7 @@ pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bo
             egui::ComboBox::from_id_salt("mutators_rush")
                 .selected_text(minutes(m.no_rush_minutes))
                 .width(width)
-                .show_ui(ui, |ui| {
+                .show_list(ui, |ui| {
                     for n in NO_RUSH {
                         ui.selectable_value(&mut m.no_rush_minutes, n, minutes(n));
                     }
@@ -2481,8 +2346,8 @@ fn record_picture(ui: &mut Ui, assets: &Assets, name: &str, save: bool, alpha: f
         }
         None => records_emblem(ui.painter(), Rect::from_center_size(inside.center(), egui::Vec2::splat(26.0)), save, STEEL_DIM),
     }
-    ui.painter().rect_stroke(rect, CornerRadius::same(1), Stroke::new(1.5, ta_ui::metal::STEEL_EDGE), StrokeKind::Inside);
-    ui.painter().rect_stroke(rect.shrink(0.5), CornerRadius::same(1), Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.5, ta_ui::metal::STEEL_EDGE), StrokeKind::Inside);
+    ui.painter().rect_stroke(rect.shrink(0.5), CornerRadius::ZERO, Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
 }
 
 fn records_emblem(painter: &egui::Painter, rect: Rect, save: bool, color: Color32) {
@@ -2495,13 +2360,13 @@ fn records_emblem(painter: &egui::Painter, rect: Rect, save: bool, color: Color3
             // A disk: its corner cut, the shutter at its top, the label window below.
             painter.add(egui::Shape::convex_polygon(vec![q(8.0, 8.0), q(46.0, 8.0), q(56.0, 18.0), q(56.0, 56.0), q(8.0, 56.0)], color, Stroke::NONE));
             if offset == egui::Vec2::ZERO {
-                painter.rect_filled(Rect::from_min_max(q(18.0, 8.0), q(42.0, 22.0)), CornerRadius::same(1), hollow);
+                painter.rect_filled(Rect::from_min_max(q(18.0, 8.0), q(42.0, 22.0)), CornerRadius::ZERO, hollow);
                 painter.rect_filled(Rect::from_min_max(q(34.0, 10.0), q(39.0, 19.0)), CornerRadius::ZERO, color);
-                painter.rect_filled(Rect::from_min_max(q(16.0, 32.0), q(48.0, 50.0)), CornerRadius::same(2), hollow);
+                painter.rect_filled(Rect::from_min_max(q(16.0, 32.0), q(48.0, 50.0)), CornerRadius::ZERO, hollow);
             }
         } else {
             // A film reel: windows round its hub, the film running off it.
-            painter.rect_filled(Rect::from_min_max(q(29.0, 50.0), q(60.0, 60.0)), CornerRadius::same(1), color);
+            painter.rect_filled(Rect::from_min_max(q(29.0, 50.0), q(60.0, 60.0)), CornerRadius::ZERO, color);
             painter.circle_filled(q(29.0, 29.0), 24.0 * s, color);
             if offset == egui::Vec2::ZERO {
                 painter.circle_filled(q(29.0, 29.0), 4.0 * s, hollow);

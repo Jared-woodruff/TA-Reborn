@@ -3,7 +3,7 @@ use ta_ui::tooltip::TooltipExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use egui::{Align, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Color32, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use ta_config::profiles::{Career, Problem, Profile, ProfileStore, Unreadable};
 use ta_ui::i18n::{grouped, n, t, tf};
 use ta_ui::profiles::{CampaignSummary, CareerData, CareerView, ProfileDraft, ProfileEditor};
@@ -11,6 +11,9 @@ use ta_ui::panel::{Exit, Panel};
 use crate::persist::ConfigStore;
 use crate::theme::*;
 use super::LauncherApp;
+
+/// How wide the six lamps are that show the way to the next level.
+const LEVEL_LAMPS: f32 = 40.0;
 
 /// The parts of the Profile page: the service record's tabs and the commanders of this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -134,13 +137,12 @@ pub(super) struct Profiles {
     /// Every commander's career (and whose could not be read) as the last record had them: shown from
     /// a switch until the new commander's record has come.
     pub(super) known: (BTreeMap<String, Career>, BTreeSet<String>),
+    /// The commander, or the profile that cannot be read, told of beside the list of them (None: the active one).
+    pub(super) looked: Option<String>,
     /// A commander whose profile is to be deleted, once asked.
     pub(super) confirm_delete: Option<String>,
     /// A fresh career, the damaged one set aside: once asked.
     pub(super) confirm_fresh: bool,
-    /// The Profile page is laid out at its own height in a page that scrolls whole (a short
-    /// window, a large interface), its tabs without scrolls of their own.
-    pub(super) natural: bool,
     open_menu: bool,
     /// Notices of achievements the commander's earlier play has earned (an update having
     /// brought them), shown on opening the profile.
@@ -153,7 +155,7 @@ impl Profiles {
             career_file: CareerFile::Unknown, career_stale: false, unlock_due: false, notify_unlocks: false, career_pending: None,
             error: None, list_error: None, editor: None, editing: false, required, save_failed: false, confirm_leave: false, tab: ProfileTab::Overview, open_page: None,
             view: CareerView::default(), details: None, details_stale: false, details_pending: None, details_error: None, known: Default::default(),
-            confirm_delete: None, confirm_fresh: false, natural: false, open_menu: false, toasts: Default::default() };
+            looked: None, confirm_delete: None, confirm_fresh: false, open_menu: false, toasts: Default::default() };
         let result = (|| -> std::io::Result<()> {
             let store = ProfileStore::open(root.clone())?;
             state.store = Some(store.clone());
@@ -351,7 +353,7 @@ impl Profiles {
     /// read, or that it cannot be; in its colour.
     pub(super) fn rank_line(&self) -> (String, egui::Color32) {
         match &self.career_file {
-            CareerFile::Read => (ta_ui::profiles::rank_text(&self.career), AMBER),
+            CareerFile::Read => (ta_ui::profiles::rank_text(&self.career), CREAM),
             CareerFile::Unknown => (t("Loading service record…").to_string(), STEEL),
             CareerFile::Damaged(_) => (t("Service record unreadable").to_string(), RED),
         }
@@ -510,18 +512,18 @@ impl LauncherApp {
         let _ = self.store.flush(&mut self.config);
     }
 
-    /// How wide the profile control is to show the commander's name and rank line whole: their
-    /// picture, the words, and the rank's insignia with the menu's arrow. The header gives it
-    /// this, in the room it has.
+    /// How wide the profile control is to show the commander's name and rank line whole: their picture, the words, the
+    /// lamps for the way to the next level and the menu's arrow, between its bolted ends. The header gives it this, in
+    /// the room it has.
     pub(super) fn profile_widget_width(&self, ui: &Ui) -> f32 {
         let name = self.profiles.active.as_ref().map_or_else(|| t("CHOOSE PROFILE").to_string(), |p| p.name.clone());
-        let mut words = ta_ui::widgets::galley(ui, RichText::new(name).font(strong(13.5))).size().x;
+        let mut words = ta_ui::widgets::galley(ui, RichText::new(name).font(strong(15.0))).size().x;
         // (Not the moment's "Loading service record…": the control would shrink as it is read.)
         if self.profiles.active.is_some() && self.profiles.career_file != CareerFile::Unknown {
-            words = words.max(ta_ui::widgets::galley(ui, RichText::new(self.profiles.rank_line().0).font(body(10.5))).size().x);
+            words = words.max(ta_ui::widgets::galley(ui, RichText::new(self.profiles.rank_line().0).font(body(12.0))).size().x);
         }
         let ranked = self.profiles.active.is_some() && self.profiles.career_file == CareerFile::Read;
-        (56.0 + words + if ranked { 24.0 + 34.0 + 6.0 } else { 24.0 } + 4.0).ceil()
+        (2.0 * ta_ui::metal::slab_inset(vec2(240.0, 52.0)) + 40.0 + 10.0 + words + if ranked { 10.0 + LEVEL_LAMPS } else { 0.0 } + 20.0).ceil()
     }
 
     /// A single compact identity control in the launcher's top-right corner. The
@@ -539,49 +541,53 @@ impl LauncherApp {
         let read = self.profiles.career_file == CareerFile::Read;
         let damaged = matches!(self.profiles.career_file, CareerFile::Damaged(_));
         let response = ui.scope(|ui| {
-            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), egui::Sense::click());
-            let fill = if response.hovered() || response.has_focus() { PANEL_HI } else { BG_DEEP };
-            ui.painter().rect_filled(rect, 5.0, fill);
-            ui.painter().rect_stroke(rect, 5.0, egui::Stroke::new(1.0, if response.hovered() || response.has_focus() { AMBER_DIM } else { LINE }), egui::StrokeKind::Inside);
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ui.available_height().clamp(40.0, 54.0)), egui::Sense::click());
+            let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+            let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), open || response.hovered() || response.has_focus(), 0.12);
+            let down = response.is_pointer_button_down_on();
+            ui.painter().add(ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Plain, hot, down));
             ta_ui::widgets::reveal_focus(ui, &response);
-            let avatar = Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(40.0, 40.0));
+            let inside = rect.shrink2(vec2(ta_ui::metal::slab_inset(rect.size()), 7.0));
+            let avatar = Rect::from_min_size(inside.min, vec2(inside.height(), inside.height()));
             let mut picture = ui.new_child(UiBuilder::new().max_rect(avatar).layout(Layout::top_down(Align::Min)));
             let texture = profile.as_ref().and_then(|profile| {
                 let current = ta_ui::profiles::current(ui.ctx()).filter(|p| p.id == profile.id);
                 self.profiles.picture(current.as_ref().unwrap_or(profile)).and_then(|path| ta_ui::portrait::texture_at(ui.ctx(), path))
             });
-            ta_ui::profiles::avatar_picture(&mut picture, texture.as_ref(), profile.as_ref().map(|p| p.allegiance), 40.0);
-            // (The rank's insignia, before the menu's arrow: once the career is read.)
-            let has_rank = profile.is_some() && read;
-            let insignia_size = 34.0;
-            let right = if has_rank { 24.0 + insignia_size + 6.0 } else { 24.0 };
-            if has_rank {
-                let at = Rect::from_center_size(pos2(rect.max.x - 24.0 - insignia_size / 2.0, rect.center().y), vec2(insignia_size, insignia_size));
-                ta_ui::badges::paint_insignia(ui.ctx(), ui.painter(), at, self.profiles.career.rank().grade);
+            ta_ui::profiles::avatar_picture(&mut picture, texture.as_ref(), profile.as_ref().map(|p| p.allegiance), avatar.width());
+            let ink = |rest: Color32, lit: Color32| if down { ON_LIVE } else { rest.lerp_to_gamma(lit, hot) };
+            let painter = ui.painter();
+            let arrow = pos2(inside.max.x - 5.0, rect.center().y);
+            painter.add(egui::Shape::convex_polygon(vec![arrow + vec2(-4.5, -2.5), arrow + vec2(4.5, -2.5), arrow + vec2(0.0, 3.0)], ink(STEEL, CREAM_BRIGHT), egui::Stroke::NONE));
+            // The way to the next level, in lamps: once the career is read, where the name leaves them the room.
+            let (left, mut right) = (avatar.max.x + 10.0, inside.max.x - 16.0);
+            let named = ta_ui::widgets::galley(ui, RichText::new(&name).font(strong(15.0))).size().x;
+            if profile.is_some() && read && right - left - LEVEL_LAMPS - 10.0 >= named.min(110.0) {
+                let lamps = Rect::from_center_size(pos2(right - LEVEL_LAMPS / 2.0, rect.center().y), vec2(LEVEL_LAMPS, 17.0));
+                let mut works = ta_ui::steel::Works::new(ui.ctx(), 0.86);
+                works.lamps(lamps, 6, self.profiles.career.rank().progress.clamp(0.0, 1.0) * 6.0, ta_ui::steel::Lamp::Green);
+                painter.add(works.done());
+                right = lamps.min.x - 10.0;
             }
-            // (A name over a rank; no profile's call to choose one alone, in the middle.)
-            let text_rect = if profile.is_some() {
-                Rect::from_min_max(rect.min + vec2(56.0, 5.0), rect.max - vec2(right, 5.0))
-            } else {
-                Rect::from_min_max(pos2(rect.min.x + 56.0, rect.center().y - 9.0), pos2(rect.max.x - right, rect.center().y + 10.0))
-            };
-            let mut text = ui.new_child(UiBuilder::new().max_rect(text_rect).layout(Layout::top_down(Align::Min)));
-            text.set_clip_rect(text.clip_rect().intersect(text_rect));
-            text.spacing_mut().item_spacing.y = 1.0;
-            text.add(egui::Label::new(RichText::new(&name).font(strong(13.5)).color(TEXT_BRIGHT)).truncate());
-            if profile.is_some() {
-                // (Too long for the control, the level goes before the title: what is cut is the
-                // title's end, never the level.)
-                let fits = ta_ui::widgets::galley(&text, RichText::new(&rank).font(body(10.5))).size().x <= text_rect.width();
+            // A name over a rank; no profile's call to choose one alone, in the middle.
+            let room = (right - left).max(1.0);
+            let title = ta_ui::widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), 15.0, room, 0.8);
+            let below = profile.is_some().then(|| {
+                // (Too long for the control, the level goes before the title: what is cut is the title's end, never the
+                // level.)
+                let fits = ta_ui::widgets::galley(ui, RichText::new(&rank).font(body(11.0))).size().x <= room;
                 let shown = if fits { rank.clone() } else { self.profiles.rank_line_cut() };
-                text.add(egui::Label::new(RichText::new(shown).font(body(10.5)).color(rank_color)).truncate());
-                if read {
-                    let bar = Rect::from_min_size(pos2(text_rect.min.x, rect.max.y - 10.0), vec2(text_rect.width(), 5.0));
-                    ta_ui::profiles::paint_xp_track(&text, bar, self.profiles.career.rank().progress);
-                }
+                ta_ui::widgets::fitted_galley(ui, |size| RichText::new(&shown).font(body(size)), 12.0, room, 0.9)
+            });
+            let tall = title.size().y + below.as_ref().map_or(0.0, |below| below.size().y);
+            let top = (rect.center().y - tall / 2.0).round();
+            let under = pos2(left, top + title.size().y);
+            if down {
+                painter.galley_with_override_text_color(pos2(left, top), title, ON_LIVE);
+            } else {
+                ta_ui::metal::outlined(painter, pos2(left, top), title, CREAM.lerp_to_gamma(CREAM_BRIGHT, hot));
             }
-            let c = pos2(rect.max.x - 12.0, rect.center().y);
-            ui.painter().add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, -2.0), c + vec2(3.5, -2.0), c + vec2(0.0, 2.0)], STEEL, egui::Stroke::NONE));
+            if let Some(below) = below { painter.galley_with_override_text_color(under, below, if down { ON_LIVE } else { rank_color }); }
             ta_ui::widgets::focus_ring(ui, &response, rect);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), format!("{}: {name}, {rank}", t("PLAYER PROFILE"))));
             response
@@ -613,7 +619,7 @@ impl LauncherApp {
                 // NEW PROFILE and EDIT PROFILE side by side where their words fit.)
                 let short = ui.ctx().content_rect().height() < 720.0;
                 let half = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
-                let fits = |label: &str| ta_ui::widgets::galley(ui, RichText::new(t(label)).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 24.0 <= half;
+                let fits = |label: &str| ta_ui::widgets::galley(ui, RichText::new(t(label)).font(strong(13.5))).size().x + 24.0 <= half;
                 let paired = short && profile.is_some() && fits("NEW PROFILE") && fits("EDIT PROFILE");
                 // The profiles' actions stay in sight under the dossier and the list (which scroll
                 // where they do not fit): their rows of buttons, 30 points and a gap each, and a rule.
@@ -632,7 +638,7 @@ impl LauncherApp {
                                     ta_ui::profiles::rank_insignia(ui, &self.profiles.career, 48.0);
                                     ui.vertical(|ui| {
                                         ui.add(egui::Label::new(RichText::new(&name).font(strong(19.0)).color(TEXT_BRIGHT)).wrap());
-                                        ui.add(egui::Label::new(RichText::new(&rank).color(AMBER)).wrap());
+                                        ui.add(egui::Label::new(RichText::new(&rank).color(CREAM)).wrap());
                                         ui.add(egui::Label::new(RichText::new(ta_ui::profiles::next_rank_text(&self.profiles.career.rank())).small().color(STEEL)).wrap());
                                     });
                                 });
@@ -673,7 +679,7 @@ impl LauncherApp {
                         }
                         ui.label(ta_ui::widgets::caption("PLAYING ON THIS DEVICE"));
                         if let Some(error) = &self.profiles.list_error {
-                            ui.add(egui::Label::new(RichText::new(tf("The profiles' folder could not be read: {error}", &[("error", &ta_ui::profiles::first_line(error))])).color(AMBER).size(12.0)).wrap());
+                            ui.add(egui::Label::new(RichText::new(tf("The profiles' folder could not be read: {error}", &[("error", &ta_ui::profiles::first_line(error))])).color(WARN).size(12.0)).wrap());
                         }
                         // (Profiles that cannot be read: where they are shown, with what to do.)
                         let unreadable = match self.profiles.unreadable.len() {
@@ -682,7 +688,7 @@ impl LauncherApp {
                             count => Some(tf("{count} profiles on this device cannot be read: MANAGE PROFILES shows them, with what to do.", &[("count", &count)])),
                         };
                         if let Some(text) = unreadable {
-                            ui.add(egui::Label::new(RichText::new(text).color(AMBER).size(12.0)).wrap());
+                            ui.add(egui::Label::new(RichText::new(text).color(WARN).size(12.0)).wrap());
                         }
                         if let Some(reason) = &blocked { ui.add(egui::Label::new(RichText::new(*reason).color(STEEL).size(12.0)).wrap()); }
                         for entry in &self.profiles.list {
@@ -750,7 +756,7 @@ impl LauncherApp {
     /// The question before the profile editor's changes are dropped, over it.
     fn leave_editor_dialog(&mut self, ctx: &egui::Context) {
         let width = (ctx.content_rect().width() - 76.0).clamp(180.0, 400.0);
-        let panel = Panel::new("UNSAVED CHANGES").width(width).max_height((ctx.content_rect().height() - 24.0).max(120.0)).exit(Exit::Close).accent(AMBER);
+        let panel = Panel::new("UNSAVED CHANGES").lamps(ta_ui::steel::Lamp::Amber).width(width).max_height((ctx.content_rect().height() - 24.0).max(120.0)).exit(Exit::Close);
         let (mut discard, mut keep) = (false, false);
         let response = ta_ui::panel::modal(ctx, "commander_leave", panel, true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -759,7 +765,7 @@ impl LauncherApp {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 // (What cannot be undone first, the way out last, as in every question.)
                 discard = ui.add(ta_ui::widgets::ActionButton::danger("DISCARD CHANGES")).clicked();
-                keep = ui.add(ta_ui::widgets::ActionButton::secondary("KEEP EDITING")).clicked();
+                keep = ui.add(ta_ui::widgets::ActionButton::primary("KEEP EDITING")).clicked();
             });
         });
         if discard { self.profiles.editor = None; }
@@ -783,7 +789,7 @@ impl LauncherApp {
     }
 
     pub(super) fn save_profile(&mut self, draft: ProfileDraft) {
-        if let Some(why) = self.profile_blocked() { self.notify(why.to_string(), AMBER); return; }
+        if let Some(why) = self.profile_blocked() { self.notify(why.to_string(), WARN); return; }
         // (What the store refuses is said in the player's language; a file out of reach in its own words.)
         let failed = |error: std::io::Error| store_error(&error, n("Could not save the profile: {error}"));
         let result = (|| -> Result<String, String> {
@@ -817,8 +823,8 @@ impl LauncherApp {
     }
 
     pub(crate) fn switch_profile(&mut self, id: &str) -> bool {
-        if let Some(why) = self.profile_blocked() { self.notify(why.to_string(), AMBER); return false; }
-        let relieved = self.profiles.active.as_ref().map(|p| (self.profiles.known_career(&p.id).map(|career| career.rank().grade), p.name.clone()));
+        if let Some(why) = self.profile_blocked() { self.notify(why.to_string(), WARN); return false; }
+        let relieved = self.profiles.active.as_ref().and_then(|p| self.profiles.known_career(&p.id).map(|career| career.rank().grade));
         let result = (|| -> Result<(), String> {
             self.store.flush(&mut self.config)?;
             self.sync_profile_name();
@@ -861,16 +867,13 @@ impl LauncherApp {
             return false;
         }
         // (Seen where it happens: on the plate at the head of the page.)
-        if self.page == super::Page::Profile && matches!(self.profiles.tab, ProfileTab::Overview | ProfileTab::Commanders) {
-            let (insignia, name) = relieved.unwrap_or_default();
-            self.plate.hand_over(insignia, name);
-        }
+        if self.page == super::Page::Profile { self.plate.hand_over(relieved); }
         self.profiles.refresh();
         self.battles = crate::battles::Battles::scan(&self.profiles.data_dir(self.store.dir()), ta_config::pictures_dir());
         self.debriefs.forget();
         self.forget_mod_changes();
         self.settings_view = ta_ui::settings::SettingsView::default();
-        self.confirm_reset = false;
+        self.confirm_reset = None;
         self.rescan();
         self.refresh_mods();
         self.skins.shutdown();
@@ -937,18 +940,18 @@ impl LauncherApp {
         let folder = self.profiles.store.as_ref().zip(self.profiles.active.as_ref()).and_then(|(s, p)| s.data_dir(&p.id).ok());
         let blocked = self.profile_blocked();
         let mut start = false;
-        let response = ta_ui::panel::modal(ctx, "launcher_fresh_career", Panel::new("START A FRESH CAREER?").exit(Exit::Close).width(width).max_height(max_height).accent(RED), true, |ui| {
+        let response = ta_ui::panel::modal(ctx, "launcher_fresh_career", Panel::new("START A FRESH CAREER?").exit(Exit::Close).width(width).max_height(max_height).lamps(ta_ui::steel::Lamp::Red), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.add(egui::Label::new(RichText::new(t("Your service record cannot be read. It is set aside in your profile folder (renamed career.damaged-…, with the pictures of your achievements): nothing is deleted, and it can be put back if it is ever repaired."))
                 .color(TEXT)).wrap());
             ui.add(egui::Label::new(RichText::new(t("Your career then starts again from Recruit: rank, XP, achievements and match history begin anew. Your settings, saved games, replays and campaign progress stay as they are."))
                 .color(TEXT)).wrap());
             if let Some(folder) = &folder { ui.add(egui::Label::new(RichText::new(folder.display().to_string()).font(mono(12.0)).color(STEEL)).wrap()); }
-            if let Some(why) = blocked { ui.add(egui::Label::new(RichText::new(why).color(AMBER).size(12.0)).wrap()); }
+            if let Some(why) = blocked { ui.add(egui::Label::new(RichText::new(why).color(WARN).size(12.0)).wrap()); }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 start = ui.add_enabled(blocked.is_none(), ta_ui::widgets::ActionButton::danger("START A FRESH CAREER")).clicked();
-                if ui.add(ta_ui::widgets::ActionButton::secondary("CANCEL")).clicked() { self.profiles.confirm_fresh = false; }
+                if ui.add(ta_ui::widgets::ActionButton::primary("CANCEL")).clicked() { self.profiles.confirm_fresh = false; }
             });
         });
         if start {
@@ -961,10 +964,10 @@ impl LauncherApp {
 
     /// The damaged career set aside (kept in the profile's folder) and a fresh one begun.
     pub(super) fn start_fresh_career(&mut self) {
-        if let Some(why) = self.profile_blocked() { self.notify(why.to_string(), AMBER); return; }
+        if let Some(why) = self.profile_blocked() { self.notify(why.to_string(), WARN); return; }
         let (Some(store), Some(id)) = (self.profiles.store.clone(), self.profiles.active.as_ref().map(|p| p.id.clone())) else { return };
         match store.set_aside_career(&id) {
-            Ok(Some(file)) => self.notify(tf("Your damaged service record is kept in your profile folder as {file}: a fresh career begins.", &[("file", &file)]), AMBER),
+            Ok(Some(file)) => self.notify(tf("Your damaged service record is kept in your profile folder as {file}: a fresh career begins.", &[("file", &file)]), WARN),
             Ok(None) => self.notify(t("Your service record can be read again: it is left as it is."), GREEN),
             Err(error) => {
                 log::warn!("could not set the career of profile {id} aside: {error}");
@@ -1445,8 +1448,8 @@ mod tests {
     }
 
     /// The Profile page's tabs stay in sight as its lists scroll under them; in a very short window, or at a
-    /// large interface scale, it scrolls whole, its lists running on in it rather than in short scrolls of
-    /// their own. In either the medals are come to down to the last kind of them.
+    /// large interface scale, it scrolls whole, its lists as tall in it as they need. In either the wheel over the
+    /// medals comes down to the last kind of them, the tabs in sight.
     #[test]
     fn a_short_profile_page_scrolls_whole_with_its_lists_at_their_own_height() {
         use eframe::App as _;
@@ -1463,8 +1466,7 @@ mod tests {
         app.config.gameplay.reduced_motion = true;
         let last = ta_ui::badges::category_label(ta_config::achievements::ALL.last().unwrap().category);
         // (The smallest window, a short one, the launcher's own size; a large interface.)
-        for (points, scale, natural, motto) in [(vec2(940.0, 600.0), 1.0, false, true), (vec2(1120.0, 700.0), 1.0, false, true),
-            (vec2(1120.0, 720.0), 1.0, false, true), (vec2(1120.0, 700.0) / 1.75, 1.75, true, false)] {
+        for (points, scale, whole) in [(vec2(940.0, 600.0), 1.0, false), (vec2(1120.0, 700.0), 1.0, false), (vec2(1120.0, 720.0), 1.0, false), (vec2(1120.0, 700.0) / 1.75, 1.75, true)] {
             app.config.gameplay.ui_scale = scale;
             let ctx = egui::Context::default();
             ta_ui::theme::install(&ctx);
@@ -1472,8 +1474,13 @@ mod tests {
             let mut frame = eframe::Frame::_new_kittest();
             app.profiles.show_page(ProfileTab::Overview);
             app.capture_scroll = None;
+            let turn = std::cell::Cell::new(false);
             let mut run = |app: &mut LauncherApp, wanted: &str| {
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), points)), ..Default::default() };
+                // (The pointer over the list, wherever the page has it.)
+                let over = pos2(points.x * 0.38, points.y * 0.7);
+                let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -60.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE };
+                let events = if turn.get() { vec![egui::Event::PointerMoved(over), wheel] } else { Vec::new() };
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), points)), events, ..Default::default() };
                 let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
                 output.textures_delta.clear();
                 output.shapes.iter().any(|s| shown(&s.shape, s.clip_rect, wanted))
@@ -1486,18 +1493,16 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert!(app.profiles.details.is_some());
-            assert_eq!(app.profiles.natural, natural, "{points:?} at {scale}: whether the page scrolls whole");
-            assert_eq!(run(&mut app, "\u{201c}Hold the line\u{201d}"), motto, "{points:?} at {scale}: whether the plate has the room for the motto");
+            let plan = crate::app::FramePlan::new(egui::Rect::from_min_size(egui::Pos2::ZERO, points), crate::app::compact_layout(points));
+            let sight = crate::app::page_bounds(crate::app::Page::Profile, plan.page, plan.compact).height();
+            assert_eq!(crate::library::needed(&ctx, crate::app::Page::Profile) > sight, whole, "{points:?} at {scale}: whether the page scrolls whole");
+            assert!(run(&mut app, "\u{201c}Hold the line\u{201d}"), "{points:?} at {scale}: the plate has the room for the motto");
             app.profiles.show_page(ProfileTab::Achievements);
-            assert!((0..3).fold(false, |_, _| run(&mut app, "MATCH HISTORY")), "{points:?} at {scale}: the tabs");
+            assert!((0..3).fold(false, |_, _| run(&mut app, "OVERVIEW")), "{points:?} at {scale}: the tabs");
             assert!(!run(&mut app, last), "{points:?} at {scale}: more of them than fit");
-            // (A screen at a time: the last kind may have more of them than a short window shows under its name.)
-            let come_to = |app: &mut LauncherApp, run: &mut dyn FnMut(&mut LauncherApp, &str) -> bool| (1..60).any(|step| {
-                app.capture_scroll = Some(step as f32 * 100.0);
-                (0..2).fold(false, |_, _| run(app, last))
-            });
-            assert!(come_to(&mut app, &mut run), "{points:?} at {scale}: the last of them");
-            assert_eq!(run(&mut app, "MATCH HISTORY"), !natural, "{points:?} at {scale}: the tabs above them");
+            turn.set(true);
+            assert!((0..600).any(|_| run(&mut app, last)), "{points:?} at {scale}: the last of them");
+            assert!(run(&mut app, "OVERVIEW"), "{points:?} at {scale}: the tabs above them");
         }
         app.skins.shutdown();
         drop(app);
@@ -1510,9 +1515,9 @@ mod tests {
     fn a_change_to_the_mods_is_not_undone_for_another_commander() {
         use crate::app::Action;
         let (root, mut app, _, _, second) = launcher("mods_handover");
-        app.notify_with("Off", AMBER, "UNDO", Action::UseModOrder(vec!["theirs".into()]));
-        app.notify_with("Saved over", AMBER, "UNDO", Action::PutBackModSet(ta_config::ModSet { name: "Theirs".into(), mods: Vec::new() }));
-        app.notify_with("Look here", AMBER, "SHOW", Action::ShowModsWithErrors);
+        app.notify_with("Off", WARN, "UNDO", Action::UseModOrder(vec!["theirs".into()]));
+        app.notify_with("Saved over", WARN, "UNDO", Action::PutBackModSet(ta_config::ModSet { name: "Theirs".into(), mods: Vec::new() }));
+        app.notify_with("Look here", WARN, "SHOW", Action::ShowModsWithErrors);
         app.mod_library.order.undo.push(vec!["theirs".into()]);
         app.mod_library.order.seen = (10, Vec::new());
         assert!(app.switch_profile(&second.id));
@@ -1574,7 +1579,7 @@ mod tests {
         assert!(!app.profiles.record_read(), "(a picture taken waits too)");
         send.send(DetailsRead::Campaigns(Ok(vec![campaign("Arm Campaign")]))).unwrap();
         let shown = words(&mut app);
-        assert!(shown.iter().any(|w| w == "Arm Campaign") && !shown.iter().any(|w| w == LOADING), "{shown:?}");
+        assert!(shown.iter().any(|w| w == "ARM CAMPAIGN") && !shown.iter().any(|w| w == LOADING), "{shown:?}");
         assert!(app.profiles.record_read());
         // Opened again, twice while it is read: the record stays, and the read goes on.
         let (send, receive) = std::sync::mpsc::channel();
@@ -1582,11 +1587,11 @@ mod tests {
         app.profiles.refresh();
         app.profiles.refresh();
         let shown = words(&mut app);
-        assert!(shown.iter().any(|w| w == "Arm Campaign") && !shown.iter().any(|w| w == LOADING), "{shown:?}");
+        assert!(shown.iter().any(|w| w == "ARM CAMPAIGN") && !shown.iter().any(|w| w == LOADING), "{shown:?}");
         send.send(record(2)).expect("the read under way goes on");
         let shown = words(&mut app);
         assert_eq!(kills(&app), Some(2));
-        assert!(shown.iter().any(|w| w == "Arm Campaign"), "the campaigns there were, until the new ones come: {shown:?}");
+        assert!(shown.iter().any(|w| w == "ARM CAMPAIGN"), "the campaigns there were, until the new ones come: {shown:?}");
         send.send(DetailsRead::Campaigns(Ok(vec![campaign("Core Campaign")]))).unwrap();
         app.profiles.poll_details();
         assert!(app.profiles.details.as_ref().is_some_and(|d| d.record.campaigns[0].title == "Core Campaign"));
@@ -1746,7 +1751,7 @@ mod tests {
             launcher.app.profiles.show_page(tab);
             // (What it shows is asked for as it is drawn: the medals struck, the record read.)
             launcher.settle();
-            launcher.until(|launcher| launcher.app.profiles.details.is_some() && launcher.app.foundry.idle());
+            launcher.until(|launcher| launcher.app.profiles.details.is_some() && launcher.app.foundry.idle(&launcher.ctx));
             assert_eq!(launcher.rests(), Ok(()), "{tab:?}");
         }
         launcher.done();
@@ -1831,53 +1836,68 @@ mod tests {
         (launcher, store, made)
     }
 
-    /// With the keys every commander of the device is come to, in sight or not, each button once and
-    /// brought into view: SWITCH TO (the active one's EDIT), then DELETE; Down goes from one to the next.
-    /// (Those out of sight had no buttons: of ten the fourth was the last the keys came to, and Enter then
-    /// asked to delete the fifth, which was not on the screen.) No two buttons are called the same.
+    /// A commander's row in the list.
+    fn row<'a>(launcher: &'a Driven, name: &str) -> Option<&'a crate::app::driven::Spoken> {
+        launcher.spoken.iter().find(|c| c.role == egui::accesskit::Role::Button && c.name.starts_with(&format!("{name} · ")))
+    }
+
+    /// With the keys every commander of the device is come to, in sight or not, each once and brought into view;
+    /// Down and Up go from one to the next. Enter has the one they are on chosen, and Tab goes on from the last of
+    /// them to what can be done with that one: SWITCH TO (EDIT PROFILE for the active one), then DELETE. (Those out
+    /// of sight had no buttons: of ten the fourth was the last the keys came to, and Enter then asked to delete the
+    /// fifth, which was not on the screen.) No two buttons are called the same.
     #[test]
     fn the_keys_come_to_every_commander() {
-        let names = ["Alder", "Bracken", "Cinder", "Dunmore", "Ember", "Foxglove", "Garnet", "Hollis", "Ironwood", "Juniper"];
-        let (mut launcher, _, _) = commanders("keys_commanders", &names);
-        let active = launcher.app.commander().unwrap();
-        let stops: Vec<String> = launcher.app.profiles.list.iter()
-            .flat_map(|entry| [if entry.id == active { "EDIT" } else { "SWITCH TO" }, "DELETE"].map(|label| format!("{label}, {}", entry.name))).collect();
-        assert_eq!(stops.len(), 20);
-        let called: Vec<&str> = launcher.spoken.iter().filter(|c| c.role == egui::accesskit::Role::Button).map(|c| &*c.name).collect();
-        assert_eq!(called.iter().collect::<BTreeSet<_>>().len(), called.len(), "{called:?}");
+        let (mut launcher, _, _) = commanders("keys_commanders", &["Alder", "Bracken", "Cinder", "Dunmore", "Ember", "Foxglove", "Garnet", "Hollis", "Ironwood", "Juniper"]);
+        let active = launcher.app.profiles.active.as_ref().unwrap().name.clone();
+        let names: Vec<String> = launcher.app.profiles.list.iter().map(|entry| entry.name.clone()).collect();
+        assert_eq!(names.len(), 10);
         // (All of its row: the list shows none that its edge cuts.)
-        let in_sight = |launcher: &Driven, name: &str| {
-            let at = launcher.named(name).unwrap().rect;
-            let row = launcher.spoken.iter().find(|c| c.role == egui::accesskit::Role::Label && (c.rect.height() - 68.0).abs() < 0.5 && c.rect.contains_rect(at)).expect("its row").rect;
-            launcher.words.iter().any(|word| at.contains_rect(word.rect) && word.view.contains_rect(row.shrink(0.5)))
-        };
-        assert!(!in_sight(&launcher, &stops[19]), "more of them than the page shows at once");
-        launcher.focus_on(&stops[0]);
-        for stop in &stops[1..] {
+        let in_sight = |launcher: &Driven, name: &str| row(launcher, name).is_some_and(|row| row.seen.contains_rect(row.rect.shrink(0.5)));
+        let on = |launcher: &Driven, name: &str| launcher.focused().is_some_and(|spoken| spoken.starts_with(&format!("{name} · ")));
+        assert!(!in_sight(&launcher, &names[9]), "more of them than the page shows at once");
+        let first = row(&launcher, &names[0]).unwrap().name.clone();
+        launcher.focus_on(&first);
+        for name in &names[1..] {
             launcher.press(Key::Tab);
-            assert_eq!(launcher.focused().as_ref(), Some(stop));
-            assert!(in_sight(&launcher, stop), "{stop}: brought into view");
+            assert!(on(&launcher, name), "Tab to {name}: {:?}", launcher.focused());
+            assert!(in_sight(&launcher, name), "{name}: brought into view");
         }
-        launcher.focus_on(&stops[0]);
-        let ways = stops.iter().step_by(2).skip(1).map(|stop| (Key::ArrowDown, stop)).chain(stops.iter().step_by(2).rev().skip(1).map(|stop| (Key::ArrowUp, stop)));
-        for (way, stop) in ways {
+        let ways = names.iter().rev().skip(1).map(|name| (Key::ArrowUp, name)).chain(names.iter().skip(1).map(|name| (Key::ArrowDown, name)));
+        for (way, name) in ways {
             launcher.press(way);
-            assert_eq!(launcher.focused().as_ref(), Some(stop), "{way:?}");
-            assert!(in_sight(&launcher, stop), "{way:?} to {stop}: brought into view");
+            assert!(on(&launcher, name), "{way:?} to {name}: {:?}", launcher.focused());
+            assert!(in_sight(&launcher, name), "{way:?} to {name}: brought into view");
+            launcher.tap(Key::Enter);
+            assert!(on(&launcher, name), "chosen, {name} keeps the keys: {:?}", launcher.focused());
+            let does = if *name == active { "EDIT PROFILE" } else { "SWITCH TO" };
+            assert!(launcher.named(&format!("{does}, {name}")).is_some() && launcher.named(&format!("DELETE, {name}")).is_some(), "what can be done is with {name}");
+            let called: Vec<&str> = launcher.spoken.iter().filter(|c| c.role == egui::accesskit::Role::Button).map(|c| &*c.name).collect();
+            assert_eq!(called.iter().collect::<BTreeSet<_>>().len(), called.len(), "{called:?}");
         }
+        for button in ["SWITCH TO", "DELETE"] {
+            launcher.press(Key::Tab);
+            // (What scrolls takes the keys on the way, for the arrows to turn it.)
+            if launcher.focused().is_some_and(|on| on.starts_with("Scroll content")) { launcher.press(Key::Tab); }
+            assert_eq!(launcher.focused(), Some(format!("{button}, {}", names[9])));
+        }
+        assert_eq!(launcher.app.profiles.active.as_ref().unwrap().name, active, "chosen to look at, none is switched to");
         launcher.done();
     }
 
     /// From a switch until the new commander's record has come, nothing moves under the pointer: SWITCH TO
     /// double clicked chooses that commander, and no other. (The head shrank to "Loading service record…",
     /// every row jumped by one and a bit, and the second click chose the commander after.) Nor does it press
-    /// the EDIT that comes in its place.
+    /// the EDIT PROFILE that comes in its place.
     #[test]
     fn a_double_click_on_switch_to_chooses_one_commander() {
         let names = ["Alder", "Bracken", "Cinder", "Dunmore", "Ember"];
         let (mut launcher, _, _) = commanders("double_switch", &names);
-        let places = |launcher: &Driven| names.map(|name| launcher.named(&format!("DELETE, {name}")).unwrap().rect.min.y);
+        let to = row(&launcher, "Bracken").unwrap().rect.center();
+        launcher.click_at(to);
+        let places = |launcher: &Driven| (names.map(|name| row(launcher, name).map(|row| row.rect)), launcher.named("DELETE, Bracken").unwrap().rect);
         let before = places(&launcher);
+        assert!(before.0.iter().flatten().count() > 2, "{before:?}");
         let at = launcher.named("SWITCH TO, Bracken").unwrap().rect.center();
         launcher.click_at(at);
         assert_eq!(places(&launcher), before);
@@ -1894,7 +1914,7 @@ mod tests {
         });
         launcher.settle();
         assert_eq!(places(&launcher), before, "and once it has come");
-        // (Half a second after it came up, EDIT is a button like any other.)
+        // (Half a second after it came up, EDIT PROFILE is a button like any other.)
         launcher.wait(0.6);
         launcher.click_at(at);
         assert!(launcher.app.profiles.editor.is_some());
@@ -2047,11 +2067,14 @@ mod tests {
         replay
     }
 
-    /// SHOW ALL on the overview lies where the battles come up: the second click of a double click on it is not for
-    /// the one that is under the pointer then. A moment later a click there watches it.
+    /// With no room for anything beside the list a press on a battle watches it, and SHOW ALL on the overview lies
+    /// where the battles come up: the second click of a double click on it is not for the one that is under the
+    /// pointer then. A moment later a click there watches it.
     #[test]
     fn the_double_click_that_led_to_the_battles_watches_none() {
-        let (mut launcher, store, made) = Driven::new("history_double", &["First"], vec2(1120.0, 720.0));
+        // (The smallest window with a large interface.)
+        let (mut launcher, store, made) = Driven::new("history_double", &["First"], vec2(940.0, 600.0));
+        launcher.app.config.gameplay.ui_scale = 1.25;
         for _ in 0..12 {
             let fought = ta_config::profiles::new_id();
             long_career(&store, &made[0].id, &fought);
@@ -2095,7 +2118,7 @@ mod tests {
         launcher.until(|launcher| launcher.app.profiles.details.is_some());
         launcher.settle();
         let strips = |launcher: &Driven| {
-            let mut strips: Vec<(String, Rect, bool)> = launcher.spoken.iter().filter(|control| control.name.starts_with("Battlefield ")).map(|control| (control.name.clone(), control.rect, control.focused)).collect();
+            let mut strips: Vec<(String, Rect, bool)> = launcher.spoken.iter().filter(|control| control.role != egui::accesskit::Role::Label && control.name.starts_with("Battlefield ")).map(|control| (control.name.clone(), control.rect, control.focused)).collect();
             strips.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
             strips
         };
@@ -2104,7 +2127,7 @@ mod tests {
         let focus = egui::accesskit::ActionRequest { action: egui::accesskit::Action::Focus, target_tree: egui::accesskit::TreeId::ROOT, target_node: id, data: None };
         launcher.frame(vec![egui::Event::AccessKitActionRequest(focus)]);
         launcher.settle();
-        let view = launcher.words.iter().find(|word| first.0.starts_with(&word.text) && !word.text.is_empty()).expect("its name").view;
+        let view = launcher.words.iter().find(|word| first.0.to_uppercase().starts_with(&word.text) && !word.text.is_empty() && first.1.contains_rect(word.rect)).expect("its name").view;
         let mut been = std::collections::BTreeSet::new();
         for k in 0..FOUGHT {
             let shown = strips(&launcher);
@@ -2127,10 +2150,12 @@ mod tests {
         launcher.done();
     }
 
-    /// A match in the history whose replay is still in the profile's folder is watched with a press on its
-    /// strip, which starts the game on that replay (as the Play page's WATCH does); one without is only read.
+    /// A match in the history whose replay is still in the profile's folder is watched, which starts the game on that
+    /// replay (as the Play page's WATCH does): chosen with a press on its row, with WATCH beside the list; where there
+    /// is no room for that, with the press itself. One without is only told of: its WATCH does nothing.
     #[test]
     fn a_match_in_the_history_with_its_replay_can_be_watched() {
+        use egui::accesskit::Role;
         let (root, mut app, profiles, first, _) = launcher("history_watch");
         let (watched, other) = (ta_config::profiles::new_id(), ta_config::profiles::new_id());
         long_career(&profiles, &first.id, &watched);
@@ -2140,41 +2165,60 @@ mod tests {
         app.profiles.show_page(ProfileTab::History);
         app.profiles.tab = ProfileTab::History;
         app.page = super::super::Page::Profile;
-        let ctx = egui::Context::default();
-        ta_ui::theme::install(&ctx);
-        ctx.enable_accesskit();
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 1600.0));
-        // (What the page says to a screen reader: each control's role, its name and its middle.)
-        let run = |app: &mut LauncherApp, events: Vec<egui::Event>| {
-            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.profile_page(ui));
-            output.textures_delta.clear();
-            let tree = output.platform_output.accesskit_update.take().unwrap();
-            tree.nodes.iter().filter_map(|(_, node)| {
-                let (at, name) = (node.bounds()?, node.label().or(node.value())?);
-                Some((node.role(), name.to_owned(), pos2((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0)))
-            }).collect::<Vec<_>>()
-        };
-        let start = std::time::Instant::now();
-        while app.profiles.details.is_none() && app.profiles.details_error.is_none() && start.elapsed().as_secs() < 60 {
-            run(&mut app, Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        for (width, beside) in [(1280.0, true), (740.0, false)] {
+            let ctx = egui::Context::default();
+            ta_ui::theme::install(&ctx);
+            ctx.enable_accesskit();
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 1000.0));
+            // (What the page says to a screen reader: each control's name, its middle and whether it does nothing now.)
+            let run = |app: &mut LauncherApp, events: Vec<egui::Event>| {
+                let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.profile_page(ui));
+                output.textures_delta.clear();
+                let tree = output.platform_output.accesskit_update.take().unwrap();
+                tree.nodes.iter().filter(|(_, node)| node.role() == Role::Button).filter_map(|(_, node)| {
+                    let (at, name) = (node.bounds()?, node.label().or(node.value())?);
+                    Some((name.to_owned(), pos2((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0), node.is_disabled()))
+                }).collect::<Vec<_>>()
+            };
+            let press = |app: &mut LauncherApp, at: egui::Pos2| {
+                run(app, vec![egui::Event::PointerMoved(at)]);
+                for pressed in [true, false] {
+                    run(app, vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
+                }
+                run(app, Vec::new())
+            };
+            let start = std::time::Instant::now();
+            while app.profiles.details.is_none() && app.profiles.details_error.is_none() && start.elapsed().as_secs() < 60 {
+                run(&mut app, Vec::new());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(app.profiles.details.as_ref().map(|d| d.record.replays.len()), Some(1), "{:?}", app.profiles.details_error);
+            // (What has only just come up takes no click.)
+            for _ in 0..36 { run(&mut app, Vec::new()); }
+            let said = run(&mut app, Vec::new());
+            let (watches, mut tells): (Vec<_>, Vec<_>) = said.iter().filter(|(name, ..)| name.contains("Coast To Coast")).partition(|(name, ..)| name.starts_with("WATCH · "));
+            assert_eq!((watches.len(), tells.len()), if beside { (0, 2) } else { (1, 1) }, "{width}: {said:?}");
+            // (From the top down.)
+            tells.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+            app.actions.clear();
+            let on_the_replay = |app: &LauncherApp| app.actions.iter().any(|action| matches!(action, super::super::Action::PlayWith(args) if args.len() == 2 && args[0] == "--replay" && args[1] == replay.as_os_str()));
+            // The one without its replay: a press starts nothing.
+            for (_, row, _) in &tells {
+                let said = press(&mut app, *row);
+                assert!(app.actions.is_empty(), "{width}: told of, no more: {:?}", app.actions);
+                if !beside { continue; }
+                let (_, watch, off) = said.iter().find(|(name, ..)| name == "WATCH").expect("WATCH beside the list");
+                let has = app.profiles.details.as_ref().unwrap().record.history[usize::from(*row != tells[0].1)].id == watched;
+                assert_eq!(*off, !has, "WATCH is for the one that has its replay");
+                press(&mut app, *watch);
+                assert_eq!(on_the_replay(&app), has, "the game started on the replay: {:?}", app.actions);
+                app.actions.clear();
+            }
+            if let Some((_, row, _)) = watches.first() {
+                press(&mut app, *row);
+                assert!(on_the_replay(&app), "the game started on the replay: {:?}", app.actions);
+            }
         }
-        assert_eq!(app.profiles.details.as_ref().map(|d| d.record.replays.len()), Some(1), "{:?}", app.profiles.details_error);
-        let said = run(&mut app, Vec::new());
-        let of = |role: egui::accesskit::Role| said.iter().filter(|(r, name, _)| *r == role && name.contains("Coast To Coast")).collect::<Vec<_>>();
-        let (watch, read) = (of(egui::accesskit::Role::Button), of(egui::accesskit::Role::Label));
-        assert_eq!((watch.len(), read.len()), (1, 1), "the match with its replay is there to press, the other to read: {said:?}");
-        assert!(watch[0].1.starts_with("WATCH"), "{watch:?}");
-        let watch = [watch[0].2];
-        // (What has only just come up takes no click.)
-        for _ in 0..36 { run(&mut app, Vec::new()); }
-        app.actions.clear();
-        run(&mut app, vec![egui::Event::PointerMoved(watch[0])]);
-        for pressed in [true, false] {
-            run(&mut app, vec![egui::Event::PointerButton { pos: watch[0], button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
-        }
-        assert!(app.actions.iter().any(|action| matches!(action, super::super::Action::PlayWith(args) if args.len() == 2 && args[0] == "--replay" && args[1] == replay.as_os_str())),
-            "the game started on the replay: {:?}", app.actions);
         app.skins.shutdown();
         drop(app);
         let _ = std::fs::remove_dir_all(root);

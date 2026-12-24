@@ -122,15 +122,7 @@ fn land(ui: &egui::Ui, screen: Rect, picture: Option<&Picture>) {
 
 /// The emblem, `size` points across, centred at `centre`.
 fn emblem(ui: &egui::Ui, centre: egui::Pos2, size: f32) {
-    let ctx = ui.ctx().clone();
-    let id = egui::Id::new("companion_emblem");
-    let emblem = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
-        let image = egui::ColorImage::from_rgba_unmultiplied([128, 128], &ta_ui::icon::emblem_rgba(128));
-        let texture = ctx.load_texture("companion_emblem", image, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
-        texture
-    });
-    ui.painter().image(emblem.id(), Rect::from_center_size(centre, vec2(size, size)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    ta_ui::widgets::paint_emblem(ui.painter(), Rect::from_center_size(centre, vec2(size, size)));
 }
 
 /// Points: round a card's plate, inside it, and between its parts.
@@ -194,7 +186,7 @@ fn menu_card(ui: &mut egui::Ui, screen: Rect, key: &str, filling: &str, every_ba
         y += emblem_size + 10.0;
     }
     let title_height = title.size().y;
-    p.galley(pos2(x - title.size().x / 2.0, y), title, pal().accent);
+    metal::embossed(&p, pos2(x - title.size().x / 2.0, y), title, pal().accent);
     y += title_height + 6.0;
     let words_height = words.size().y;
     p.galley(pos2(x - words.size().x / 2.0, y), words, pal().text);
@@ -218,8 +210,8 @@ fn menu_card(ui: &mut egui::Ui, screen: Rect, key: &str, filling: &str, every_ba
     label(key_label, &mut row);
     if let Some(cap) = cap {
         let cap_rect = Rect::from_min_size(pos2(left, row + (lines[0] - 24.0) / 2.0), vec2(cap_width - 8.0, 24.0));
-        p.add(metal::slab(ui.ctx(), cap_rect, metal::Slab::Steel, 0.0, false));
-        metal::slab_text(&p, cap_rect.center(), cap, true, pal().button_text, false);
+        p.add(metal::slab(ui.ctx(), cap_rect, metal::Slab::Plate, 0.0, false));
+        metal::slab_text(&p, cap_rect.center(), cap, crate::hud_skin::plate_ink(true, 0.0), false);
     }
     p.galley(pos2(left + cap_width, row + (lines[0] - key_line.size().y) / 2.0), key_line, pal().text);
     row += lines[0] + 14.0;
@@ -254,8 +246,8 @@ fn page_sketch(p: &Painter, rect: Rect) {
         (Rect::from_min_max(pos2(right, split + gap / 2.0), pos2(right + column, body.bottom())), t("EVENTS")),
     ];
     for (plate, name) in plates {
-        p.rect_filled(plate, 2.0, pal().panel_hi.gamma_multiply(0.55));
-        p.rect_stroke(plate, 2.0, egui::Stroke::new(1.0, pal().line), egui::StrokeKind::Inside);
+        p.rect_filled(plate, 0.0, pal().panel_hi.gamma_multiply(0.55));
+        p.rect_stroke(plate, 0.0, egui::Stroke::new(1.0, pal().line), egui::StrokeKind::Inside);
         if !name.is_empty() {
             let galley = p.layout(name.to_string(), strong(9.5), pal().steel, plate.width() - 6.0);
             p.galley(pos2(plate.center().x - galley.size().x / 2.0, plate.center().y - galley.size().y / 2.0), galley, pal().steel);
@@ -264,10 +256,10 @@ fn page_sketch(p: &Painter, rect: Rect) {
     // (On the map: a few of yours and a few of theirs, and the view's footprint over yours.)
     let at = |u: f32, v: f32| map.min + vec2(map.width() * u, map.height() * v);
     for (u, v) in [(0.18, 0.2), (0.26, 0.16), (0.22, 0.3), (0.3, 0.26), (0.14, 0.34)] {
-        p.rect_filled(Rect::from_center_size(at(u, v), vec2(3.5, 3.5)), 0.5, Color32::from_rgb(70, 110, 230));
+        p.rect_filled(Rect::from_center_size(at(u, v), vec2(3.5, 3.5)), 0.0, Color32::from_rgb(70, 110, 230));
     }
     for (u, v) in [(0.78, 0.76), (0.84, 0.7), (0.72, 0.84), (0.86, 0.82)] {
-        p.rect_filled(Rect::from_center_size(at(u, v), vec2(3.5, 3.5)), 0.5, Color32::from_rgb(220, 60, 50));
+        p.rect_filled(Rect::from_center_size(at(u, v), vec2(3.5, 3.5)), 0.0, Color32::from_rgb(220, 60, 50));
     }
     let view = [at(0.08, 0.08), at(0.44, 0.08), at(0.4, 0.42), at(0.12, 0.42)];
     p.add(egui::Shape::closed_line(view.to_vec(), egui::Stroke::new(1.0, Color32::from_white_alpha(150))));

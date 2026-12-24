@@ -1,32 +1,33 @@
 //! The page with no game found: the first thing a new player sees. TA Reborn plays the player's own copy of
 //! Total Annihilation and has none of its pictures to show before that is there, so the page is the world the
-//! war goes on over, from orbit, by night (`crate::orbit`): over its stars what is wanted, in a sentence, and
-//! on its night side the doors: the two shops, and the folder the game is in already. The sun stays under the
-//! limb. It stirs as a door is pointed at, and the game's folder held over the window brings out its first
-//! glint.
+//! war goes on over, from orbit, by night (`crate::orbit`), in one great frame: over its stars what is wanted,
+//! in a sentence, and in the frame's lowest bays the doors: the two shops, and the folder the game is in
+//! already. The sun stays under the limb. It stirs as a door is pointed at, and the game's folder held over
+//! the window brings out its first glint.
 //!
-//! Once the game is found, picked, dropped or by itself (`crate::detect::Seeker`), the sun comes up, what was
-//! found is counted off, and the eye goes down to the land on the Play page's banner. This page's frame is
-//! that banner's: it draws in to the banner's height as the land rises in it, and the ways into the game come
-//! up under it. Seen once, by whoever is at the window, and over at a key or a click; a first start with the
-//! game there already opens with it, once the commander is made. With reduced motion the page is simply there.
+//! Once the game is found, picked, dropped or by itself (`crate::detect::Seeker`), the doors go down out of the
+//! frame, the sun comes up, what was found is counted off, and the eye goes down to the land on the Play page's
+//! great screen. This page's frame is that screen's: it draws in to its place as the land rises in it, and the
+//! rest of the page comes in round it. Seen once, by whoever is at the window, and over at a key or a click; a
+//! first start with the game there already opens with it, once the commander is made. With reduced motion the
+//! page is simply there.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::emath::GuiRounding as _;
-use egui::{Align, Color32, Context, CornerRadius, Id, Layout, Painter, Rect, RichText, Sense, Shadow, Shape, Stroke, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Align, Color32, Context, Id, Layout, Painter, Rect, RichText, Sense, Shape, Stroke, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_render::orbit::Shot;
-use ta_ui::i18n::{n, t, tf, tracking};
+use ta_ui::i18n::{n, t, tf};
+use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::{metal, motion};
 use ta_vfs::install::{self, InstallError, InstallSource, TaInstall};
 
-use super::play::{HERO_PIPE, banner_line, banner_state};
-use super::posters::{Framed, GAP};
 use super::{deck, path_label, wrapped};
-use crate::app::{Action, LauncherApp};
+use crate::app::{Action, FramePlan, LauncherApp};
 use crate::detect::{self, Picked, Seeker, Sight};
+use crate::library::screen::{WASH, by, level_with};
 use crate::orbit::Orbit;
 use crate::theme::*;
 use crate::widgets::{self, Glyph, Mark};
@@ -50,7 +51,9 @@ const RINGS: f32 = 0.95;
 const RISEN: f32 = 2.1;
 const DIVES: f32 = 2.7;
 const OVER: f32 = 3.6;
-/// How long the page's frame then takes to draw in to the banner's height.
+/// How long the doors take to go down as the game is found.
+const GOES: f32 = 0.28;
+/// How long the page's frame then takes to draw in to the great screen's place.
 const LANDS: f32 = 0.85;
 /// How long the page waits for its world before the sun rises without it (seconds).
 const PATIENCE: f64 = 1.8;
@@ -79,8 +82,6 @@ pub(crate) struct Start {
     pub(crate) captured: Option<f32>,
     pub(crate) captured_over: Option<PathBuf>,
     pub(crate) captured_coming: bool,
-    /// How much taller than its own height the banner is yet, as it takes over from the page.
-    pub(super) taller: f32,
 }
 
 /// The moment the game is found.
@@ -92,8 +93,8 @@ enum Moment {
     /// Found. `said`: since when the page has said so, and `goes`: since when the sun has been rising, as
     /// somebody is at the window to see it, with where it rose from (all in egui's time); `rang`: it was heard.
     Found { said: Option<f64>, goes: Option<(f64, f32)>, rang: bool },
-    /// The banner has taken over since then, its frame this tall at first, the last of the sky in it.
-    Lands { since: f64, from: f32, sky: Option<TextureHandle> },
+    /// The great screen has taken over since then, its frame this wide and tall at first, the last of the sky in it.
+    Lands { since: f64, from: Vec2, sky: Option<TextureHandle> },
 }
 
 /// A folder held over the window.
@@ -103,18 +104,22 @@ struct Held {
     game: Result<(), Vec<String>>,
 }
 
-/// The banner as this page hands over to it.
+/// The great screen as this page hands over to it.
 pub(super) struct Landing {
     /// How far it has come (0 to 1).
     k: f32,
+    across: f32,
     from: f32,
     sky: Option<TextureHandle>,
 }
 
 impl Landing {
-    /// How much taller than its own height, `own`, the banner is yet.
-    pub(super) fn taller(&self, own: f32) -> f32 {
-        ((self.from - own).max(0.0) * (1.0 - motion::in_out_cubic(self.k))).round()
+    /// Where the great screen's frame is, on its way from the whole of the first screen (its upper left at `at`) to its
+    /// `own` place.
+    pub(super) fn frame(&self, at: egui::Pos2, own: Rect) -> Rect {
+        let k = motion::in_out_cubic(self.k);
+        let whole = Rect::from_min_size(at, vec2(self.across, self.from));
+        Rect::from_min_max(whole.min + (own.min - whole.min) * k, whole.max + (own.max - whole.max) * k)
     }
 
     /// How far its words and buttons have come in.
@@ -137,7 +142,7 @@ impl Start {
         self.moment = if reduced { Moment::None } else { Moment::Found { said: None, goes: None, rang: false } };
     }
 
-    /// Whether the page shows that the game was found (or is about to): the banner waits.
+    /// Whether the page shows that the game was found (or is about to): the Play page waits.
     pub(crate) fn tells(&self) -> bool {
         self.captured.is_some() || matches!(self.moment, Moment::Found { .. })
     }
@@ -151,7 +156,7 @@ impl Start {
         }
     }
 
-    /// The banner's way down from this page, as long as it takes.
+    /// The great screen's way down from this page, as long as it takes.
     pub(super) fn landing(&mut self, ctx: &Context) -> Option<Landing> {
         let Moment::Lands { since, from, sky } = &self.moment else { return None };
         let k = motion::progress(ctx.input(|i| i.time), *since, LANDS);
@@ -160,10 +165,10 @@ impl Start {
             return None;
         }
         ctx.request_repaint();
-        Some(Landing { k, from: *from, sky: sky.clone() })
+        Some(Landing { k, across: from.x, from: from.y, sky: sky.clone() })
     }
 
-    /// Since when the banner has been there (egui's time), as the page hands over to it.
+    /// Since when the great screen has been there (egui's time), as the page hands over to it.
     pub(super) fn landed(&self) -> Option<f64> {
         if let Moment::Lands { since, .. } = self.moment { Some(since) } else { None }
     }
@@ -184,7 +189,7 @@ enum Sign {
     Found,
 }
 
-/// A way to the game: a plate of dark glass over the world, pressed as a whole, but for the strip along its
+/// A way to the game: a bay of the frame, dark glass over the world, pressed as a whole, but for the strip along its
 /// foot, which is a press of its own.
 #[derive(Clone, Debug)]
 struct Door {
@@ -197,8 +202,8 @@ struct Door {
     action: Action,
     /// It leads out of the launcher.
     away: bool,
-    /// The way on: framed in brass.
-    brass: bool,
+    /// The way on: a light behind it.
+    leads: bool,
     below: Option<Below>,
 }
 
@@ -221,7 +226,7 @@ fn doors(invalid: bool, other: Option<InstallSource>) -> Vec<Door> {
         tip: n(r"Pick the folder that contains totala1.hpi, such as C:\GOG Games\Total Annihilation, or Total Annihilation in Steam's steamapps\common folder."),
         action: Action::BrowseInstall,
         away: false,
-        brass: false,
+        leads: false,
         below: Some(Below { label: n("LOOK AGAIN"), tip: n("Look for the game again (F5)"), action: Action::Rescan }),
     };
     if let Some(source) = other.filter(|_| invalid) {
@@ -233,7 +238,7 @@ fn doors(invalid: bool, other: Option<InstallSource>) -> Vec<Door> {
             tip: n("Go back to automatic detection"),
             action: Action::UseAutoDetect,
             away: false,
-            brass: true,
+            leads: true,
             below: None,
         };
         return vec![found, folder];
@@ -246,7 +251,7 @@ fn doors(invalid: bool, other: Option<InstallSource>) -> Vec<Door> {
         tip: n("Total Annihilation: Commander Pack, from GOG.com or Steam: the base game plus The Core Contingency and Battle Tactics."),
         action: Action::OpenUrl(store.into()),
         away: true,
-        brass: !invalid,
+        leads: !invalid,
         below: Some(Below { label: n("ALREADY BOUGHT? INSTALL IT"), tip, action: open }),
     };
     let shops = [
@@ -255,7 +260,7 @@ fn doors(invalid: bool, other: Option<InstallSource>) -> Vec<Door> {
     ];
     if invalid {
         let forget = Below { label: n("FORGET THIS FOLDER"), tip: n("Go back to automatic detection"), action: Action::UseAutoDetect };
-        std::iter::once(Door { brass: true, below: Some(forget), ..folder }).chain(shops).collect()
+        std::iter::once(Door { leads: true, below: Some(forget), ..folder }).chain(shops).collect()
     } else {
         shops.into_iter().chain([folder]).collect()
     }
@@ -264,52 +269,52 @@ fn doors(invalid: bool, other: Option<InstallSource>) -> Vec<Door> {
 /// How the page stands in its window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Plan {
-    /// The frame's height, and how far inside it the words and the doors stand.
+    /// The frame's height, and how far inside it the words stand.
     tall: f32,
     inset: Vec2,
     /// The doors in a row, or one under another; each so large, the strip along its foot so high.
     row: bool,
     door: Vec2,
     strip: f32,
-    /// There is the room for the line under the doors.
-    foot: bool,
+    /// There is the room for the line over the doors.
+    line: bool,
 }
 
 impl Plan {
     /// The narrowest a door is in a row of them.
-    const NARROWEST: f32 = 150.0;
-    /// The line under the doors, with the space over it.
-    const FOOT: f32 = 28.0;
+    const NARROWEST: f32 = 170.0;
+    /// The line over the doors, with the space under it.
+    const LINE: f32 = 28.0;
 
-    /// For a page `width` across, `page` of it in sight, `words` tall over so many `doors`: the frame fills
-    /// what is in sight, no taller than suits its width, and never less than what stands in it.
-    fn of(width: f32, page: f32, words: f32, doors: usize) -> Plan {
-        let across = metal::pipe_inset(HERO_PIPE) + if page < 430.0 { space::M } else { space::XL };
-        let inset = vec2(across, across - if page < 430.0 { space::XS } else { space::S });
-        let (count, room) = (doors.max(1) as f32, width - 2.0 * inset.x);
-        let each = ((room - GAP * (count - 1.0)) / count).floor();
-        let row = each >= Self::NARROWEST;
-        let strip = if page < 330.0 { 24.0 } else { 27.0 };
+    /// For a page `width` across, `page` of it in sight, `words` tall over so many `doors`, its frame of `weight`: it
+    /// fills what is in sight, no taller than suits its width, and never less than what stands in it.
+    fn of(width: f32, page: f32, words: f32, doors: usize, weight: f32) -> Plan {
+        let low = page < 430.0;
+        let inset = vec2(steel::half(weight) + if low { space::M } else { space::XL }, steel::half(weight) + if low { space::S } else { space::L });
+        let count = doors.max(1) as f32;
+        let row = width / count >= Self::NARROWEST;
+        let strip = if page < 330.0 { 24.0 } else { 28.0 };
         let door = if row {
-            let plate = if page < 330.0 { 50.0 } else if page < 430.0 { 58.0 } else { 74.0 + ((each - 240.0) * 0.12).clamp(0.0, 20.0) };
-            vec2(each.min(540.0), (plate + strip).round())
+            let plate = if page < 330.0 { 50.0 } else if low { 60.0 } else { 78.0 + ((width / count - 240.0) * 0.12).clamp(0.0, 20.0) };
+            vec2(width / count, (plate + strip + steel::half(weight)).round())
         } else {
-            vec2(room.floor(), 46.0 + strip)
+            vec2(width, 48.0 + strip)
         };
-        let foot = page >= 330.0 || !row;
-        let least = words + space::L + if row { door.y } else { count * door.y + (count - 1.0) * space::S } + if foot { Self::FOOT } else { 0.0 } + 2.0 * inset.y;
-        Plan { tall: page.min(width * 0.66).max(least).round(), inset, row, door, strip, foot }
+        let line = page >= 330.0 || !row;
+        let least = inset.y + words + space::L + if line { Self::LINE } else { 0.0 } + if row { door.y } else { count * door.y };
+        Plan { tall: page.min(width * 0.66).max(least).round(), inset, row, door, strip, line }
     }
 
-    /// Where the doors stand, in a frame whose words and doors have `content` to stand in.
-    fn doors(&self, content: Rect, count: usize) -> Vec<Rect> {
-        let foot = content.max.y - if self.foot { Self::FOOT } else { 0.0 };
-        (0..count)
-            .map(|k| {
-                let at = if self.row { pos2(content.min.x + k as f32 * (self.door.x + GAP), foot - self.door.y) } else { pos2(content.min.x, foot - (count - k) as f32 * (self.door.y + space::S) + space::S) };
-                Rect::from_min_size(at.round_ui(), self.door)
-            })
-            .collect()
+    /// How much of the frame's foot so many doors take.
+    fn taken(&self, count: usize) -> f32 { if self.row { self.door.y } else { count as f32 * self.door.y } }
+
+    /// Where the doors stand in the `frame` (the line its conduits run along).
+    fn doors(&self, frame: Rect, count: usize) -> Vec<Rect> {
+        let top = frame.max.y - self.taken(count);
+        (0..count).map(|k| {
+            let by = if self.row { vec2(k as f32 * self.door.x, 0.0) } else { vec2(0.0, k as f32 * self.door.y) };
+            Rect::from_min_size(pos2(frame.min.x, top) + by, self.door).round_ui()
+        }).collect()
     }
 }
 
@@ -330,11 +335,13 @@ impl LauncherApp {
         let doors = if install.is_some() { Vec::new() } else { doors(invalid.is_some(), other.as_ref().map(|(_, source)| *source)) };
         let measured = Id::new(("launcher_start_words", install.is_some()));
         let words: f32 = ctx.data(|d| d.get_temp(measured)).unwrap_or(0.0);
-        let plan = Plan::of(width, page, words, if install.is_some() { self.start.doors.len().max(3) } else { doors.len() });
-        let (rect, _) = ui.allocate_exact_size(vec2(width, plan.tall), Sense::hover());
+        let weight = FramePlan::of(&ctx).weight();
+        let plan = Plan::of(width, page, words, if install.is_some() { self.start.doors.len().max(3) } else { doors.len() }, weight);
+        let rect = ui.allocate_exact_size(vec2(width, plan.tall), Sense::hover()).0.round_ui();
         let painter = ui.painter().clone();
-        painter.add(metal::plate(&ctx, rect, PANEL));
-        let inside = rect.shrink(HERO_PIPE + 2.0);
+        let mut glass = Works::new(&ctx, weight);
+        glass.of(rect.expand(steel::reach(weight))).glass(rect, PANEL);
+        painter.add(glass.done());
         let content = rect.shrink2(plan.inset);
 
         // How far things have come: since the game was found, and since the sun began to rise.
@@ -346,17 +353,18 @@ impl LauncherApp {
         };
         let dive = motion::in_out_cubic((goes - DIVES) / (OVER - DIVES));
         let sun = self.rising(&ctx, install.is_some(), goes);
-        let sky = painter.with_clip_rect(inside);
-        let there = self.paint_world(ui, &sky, inside, sun, dive);
+        let sky = painter.with_clip_rect(painter.clip_rect().intersect(rect));
+        let there = self.paint_world(ui, &sky, rect, sun, dive);
         let ground = sky.add(Shape::Noop);
-        sky.add(deck::eaves(inside));
-        painter.add(metal::pipe_frame(rect, HERO_PIPE));
+        let mut works = Works::new(&ctx, weight);
+        works.of(rect.expand(steel::reach(weight))).shade_inside(rect, 16.0 * weight, 0.8);
+        painter.add(works.done());
 
         // What is wanted, over the stars; or what was found.
         let lines = if width < 620.0 { content.width() } else { (width * 0.5).clamp(400.0, 640.0).min(content.width()) };
         let mut column = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
         column.set_max_width(lines);
-        let title = (30.0 + 20.0 * ((plan.tall - 260.0) / 300.0)).clamp(28.0, 50.0);
+        let title = (28.0 + 18.0 * ((plan.tall - 260.0) / 300.0)).clamp(26.0, 46.0);
         let laid = match install {
             Some(install) => {
                 column.multiply_opacity(motion::smooth((said - 0.1) / 0.3) * (1.0 - motion::smooth((goes - DIVES) / 0.35)));
@@ -368,16 +376,19 @@ impl LauncherApp {
             ctx.data_mut(|d| d.insert_temp(measured, laid.height()));
             ctx.request_repaint();
         }
-        sky.set(ground, over_the_stars(inside, laid));
+        sky.set(ground, over_the_stars(rect, laid));
 
         if let Some(install) = install {
-            self.leaving_doors(ui, said, plan.strip);
-            let foot = content.max.y - if plan.foot { Plan::FOOT } else { 0.0 };
-            counted_off(ui, Rect::from_min_max(pos2(content.min.x, foot - plan.door.y), pos2(content.max.x, foot)), install, goes, dive);
-            self.tell_on(ui, goes, there, rect, plan.tall);
+            self.leaving_doors(ui, said, &plan, rect, weight);
+            counted_off(ui, content.with_min_y(content.center().y), install, goes, dive);
         } else {
-            self.the_doors(ui, &doors, &plan, content);
+            self.the_doors(ui, &doors, &plan, rect, weight);
         }
+        // (The frame over all of it: a door goes down behind its lower conduit.)
+        let mut works = Works::new(&ctx, weight);
+        works.frame(rect.expand(steel::reach(weight)));
+        ui.painter().add(works.done());
+        if install.is_some() { self.tell_on(ui, goes, there, rect); }
     }
 
     /// The room a new version's card takes under the frame, as it was measured the frame before.
@@ -388,10 +399,12 @@ impl LauncherApp {
     /// The card of a new version, under the frame.
     pub(super) fn start_card(&mut self, ui: &mut Ui) {
         let top = ui.cursor().top();
-        super::play::gap(ui, space::XL);
-        let before = ui.cursor().top();
-        self.update_card(ui);
-        let took = if ui.cursor().top() > before + 1.0 { ui.cursor().top() - top } else { 0.0 };
+        // (Nothing at all without one: the page fits its room to the point.)
+        if self.update_stands() {
+            super::play::gap(ui, space::XL);
+            self.update_card(ui);
+        }
+        let took = ui.cursor().top() - top;
         let id = Id::new("launcher_start_card");
         if (ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) - took).abs() > 0.5 {
             ui.ctx().data_mut(|d| d.insert_temp(id, took));
@@ -477,10 +490,10 @@ impl LauncherApp {
         let coming = held.is_none() && self.coming();
         let (colour, status, heading) = match (&held, invalid) {
             (Some((_, Ok(()))), _) => (GREEN, t("TOTAL ANNIHILATION FOUND"), t("DROP IT HERE")),
-            (Some((_, Err(_))), _) => (AMBER, t("NOT THE GAME'S FOLDER"), t("TOTAL ANNIHILATION REQUIRED")),
+            (Some((_, Err(_))), _) => (WARN, t("NOT THE GAME'S FOLDER"), t("TOTAL ANNIHILATION REQUIRED")),
             _ if coming => (GREEN, t("TOTAL ANNIHILATION FOUND"), t("ALMOST THERE")),
             (None, Some(_)) => (RED, t("GAME FOLDER INVALID"), t("GAME FOLDER NOT USABLE")),
-            (None, None) => (AMBER, t("ORIGINAL GAME NOT FOUND"), t("TOTAL ANNIHILATION REQUIRED")),
+            (None, None) => (WARN, t("ORIGINAL GAME NOT FOUND"), t("TOTAL ANNIHILATION REQUIRED")),
         };
         status_line(ui, colour, status);
         const WHY: &str = n("TA Reborn is a new engine for Total Annihilation. It ships none of the original game's content — no units, maps, artwork, sound or music — and plays the data files of your own copy, read in place from its install folder.");
@@ -534,8 +547,8 @@ impl LauncherApp {
             Some(store) => format!("{edition} · {store}"),
             None => edition.to_string(),
         };
-        banner_line(ui, RichText::new(kind).font(body(15.0)), TEXT);
-        banner_line(ui, RichText::new(install.root.display().to_string()).font(mono(12.5)), STEEL);
+        over_the_night(ui, RichText::new(kind).font(body(15.0)), TEXT);
+        over_the_night(ui, RichText::new(install.root.display().to_string()).font(mono(12.5)), STEEL);
     }
 
     /// The commander welcomed, by name once there is one.
@@ -548,19 +561,20 @@ impl LauncherApp {
         }
     }
 
-    /// The doors along the foot of the frame, and under them that the folder can be dropped, and where the
-    /// launcher has looked. They come up one after another as the page opens.
-    fn the_doors(&mut self, ui: &mut Ui, doors: &[Door], plan: &Plan, content: Rect) {
+    /// The doors in the frame's lowest bays, and over them that the folder can be dropped, and where the launcher has
+    /// looked. What is on them comes in one after another as the page opens.
+    fn the_doors(&mut self, ui: &mut Ui, doors: &[Door], plan: &Plan, frame: Rect, weight: f32) {
         // (While a folder is held over the window, or the game is being installed, they are not what it is
         // about.)
         let aside = self.start.held.is_some() || self.coming();
         let away = ui.ctx().animate_bool_with_time(Id::new("launcher_start_doors_away"), aside, if motion::reduced(ui.ctx()) { 0.0 } else { 0.2 });
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
+        let places = plan.doors(frame, doors.len());
+        the_bays(ui, &places, plan, frame, weight, 0.0);
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(frame).layout(Layout::top_down(Align::Min)));
         ui.multiply_opacity(1.0 - 0.65 * away);
         let (mut stirred, mut pressed) = (false, None);
-        let places = plan.doors(content, doors.len());
         for (k, (door, &at)) in doors.iter().zip(&places).enumerate() {
-            let (on, action) = ta_ui::panel::stagger(&mut ui, self.page_since + 0.12, k, 0.07, vec2(0.0, 12.0), |ui| open_door(ui, door, at, plan.strip, k == 0));
+            let (on, action) = ta_ui::panel::stagger(&mut ui, self.page_since + 0.12, k, 0.07, Vec2::ZERO, |ui| open_door(ui, door, at, plan.strip, weight, k == 0));
             stirred |= on;
             pressed = pressed.or(action);
         }
@@ -568,18 +582,20 @@ impl LauncherApp {
             self.start.stirred = stirred;
             ui.ctx().request_repaint();
         }
+        let top = places.first().map_or(frame.max.y, |door| door.min.y);
         self.start.doors = doors.iter().cloned().zip(places).collect();
         if let Some(action) = pressed {
             self.push(action);
         }
-        if plan.foot {
-            self.under_the_doors(&mut ui, Rect::from_min_max(pos2(content.min.x, content.max.y - 20.0), content.max));
+        if plan.line {
+            let foot = top - 7.0;
+            self.over_the_doors(&mut ui, Rect::from_min_max(pos2(frame.min.x + plan.inset.x, foot - 20.0), pos2(frame.max.x - plan.inset.x, foot)));
         }
     }
 
-    /// The line at the foot of the frame, `at` there: the folder can be dropped anywhere, and where the
-    /// launcher has looked for the game (a list of its own, opened from there).
-    fn under_the_doors(&mut self, ui: &mut Ui, at: Rect) {
+    /// The line over the doors, `at` there: the folder can be dropped anywhere, and where the launcher has looked for
+    /// the game (a list of its own, opened from there).
+    fn over_the_doors(&mut self, ui: &mut Ui, at: Rect) {
         let mut row = ui.new_child(UiBuilder::new().max_rect(at).layout(Layout::right_to_left(Align::Center)));
         if let Err(InstallError::NotFound { searched }) = &self.detection.result {
             let label = tf("SEARCHED {n} LOCATIONS", &[("n", &searched.len())]);
@@ -596,28 +612,31 @@ impl LauncherApp {
             row.add_space(space::L);
         }
         row.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            banner_line(ui, RichText::new(t("Or drop the game's folder on this window.")), legible(STEEL, INSET, 4.5));
+            over_the_night(ui, RichText::new(t("Or drop the game's folder on this window.")).font(body(13.5)), TEXT);
         });
     }
 
-    /// The doors as they stood, going as the game is found: down, and out.
-    fn leaving_doors(&mut self, ui: &mut Ui, said: f32, strip: f32) {
-        let gone = motion::in_cubic(said / 0.28);
+    /// The doors as they stood, going as the game is found: down, behind the frame's lower conduit.
+    fn leaving_doors(&mut self, ui: &mut Ui, said: f32, plan: &Plan, frame: Rect, weight: f32) {
+        let gone = motion::in_cubic(said / GOES);
         if gone >= 1.0 {
             self.start.doors.clear();
             return;
         }
-        let painter = &mut ui.painter().clone();
+        if self.start.doors.is_empty() { return; }
+        let places: Vec<Rect> = self.start.doors.iter().map(|(_, at)| *at).collect();
+        let down = places.iter().map(|at| frame.max.y - at.min.y).fold(0.0, f32::max) * gone;
+        the_bays(ui, &places, plan, frame, weight, down);
+        let painter = &mut ui.painter().with_clip_rect(ui.clip_rect().intersect(frame));
         painter.multiply_opacity(1.0 - gone);
         for (door, at) in &self.start.doors {
-            let at = at.translate(vec2(0.0, 14.0 * gone));
-            paint_door(ui, painter, door, at, strip, Lit::default());
+            paint_door(ui, painter, door, at.translate(vec2(0.0, down)), plan.strip, weight, Lit::default());
         }
     }
 
     /// The moment goes on: the sun waits for somebody to be at the window, a key or a click ends it, and at
-    /// its end the banner takes over.
-    fn tell_on(&mut self, ui: &Ui, goes: f32, there: bool, frame: Rect, tall: f32) {
+    /// its end the Play page takes over.
+    fn tell_on(&mut self, ui: &Ui, goes: f32, there: bool, frame: Rect) {
         let ctx = ui.ctx();
         let now = ctx.input(|i| i.time);
         // (A film's window need not be in front. And first things first: the commander is made.)
@@ -640,7 +659,7 @@ impl LauncherApp {
         let skipped = goes > SKIPS && now > since && ctx.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, repeat: false, .. } | egui::Event::PointerButton { pressed: true, .. })));
         if goes >= OVER || skipped {
             let sky = self.start.world.as_ref().and_then(|world| world.last()).map(|shown| shown.texture.clone()).or_else(|| self.posters.world(ctx).map(|(dawn, _)| dawn));
-            self.start.moment = Moment::Lands { since: now, from: tall, sky };
+            self.start.moment = Moment::Lands { since: now, from: frame.size(), sky };
             self.start.doors.clear();
             self.land_from(now);
             if let Some(world) = &mut self.start.world {
@@ -716,14 +735,52 @@ impl LauncherApp {
     }
 }
 
-/// A lamp in `colour`, and how things stand.
+/// Lamps in `colour`, and how things stand.
 fn status_line(ui: &mut Ui, colour: Color32, status: &str) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let (lamp, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
-        ui.painter().add(metal::lamp(lamp.center(), 4.0, colour, 1.0));
-        banner_state(ui, status, legible(colour, INSET, 4.5), 0.0);
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let (lamps, _) = ui.allocate_exact_size(vec2(19.0, 18.0), Sense::hover());
+        let mut works = Works::new(ui.ctx(), 1.0);
+        works.lamps(Rect::from_center_size(lamps.center(), vec2(19.0, 14.0)).round_ui(), 3, 3.0, Lamp::of(colour));
+        ui.painter().add(works.done());
+        let words = widgets::fitted_galley(ui, |size| RichText::new(status).font(label(size)), 12.4, (ui.available_width() - 2.0).max(1.0), 0.8);
+        outlined(ui, status, words, CREAM);
     });
+}
+
+/// A line over the night: outlined in black, as what stands on the battlefield is; cut short with "…" where its room ends
+/// (its words whole to a screen reader).
+fn over_the_night(ui: &mut Ui, text: RichText, colour: Color32) -> egui::Response {
+    let words = text.text().to_owned();
+    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), (ui.available_width() - 2.0).max(1.0), egui::TextStyle::Body);
+    outlined(ui, &words, galley, colour)
+}
+
+/// `galley`, which `words` are laid out in, outlined in its place.
+fn outlined(ui: &mut Ui, words: &str, galley: std::sync::Arc<egui::Galley>, colour: Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(2.0, 2.0), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, words));
+    if ui.is_rect_visible(rect) {
+        metal::outlined(ui.painter(), rect.min + vec2(1.0, 1.0), galley, colour);
+    }
+    response
+}
+
+/// The glass of the doors' bays at `places` and the conduits between them, all of it `down` from there, as much as is in
+/// the `frame`. (The night's lights are seen through it.)
+fn the_bays(ui: &Ui, places: &[Rect], plan: &Plan, frame: Rect, weight: f32, down: f32) {
+    let Some(all) = places.iter().copied().reduce(Rect::union).map(|all| all.translate(vec2(0.0, down))) else { return };
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(frame));
+    let mut works = Works::new(ui.ctx(), weight);
+    works.of(all).fill(all, Color32::from_rgba_unmultiplied(PANEL.r(), PANEL.g(), PANEL.b(), 218));
+    for at in places { works.shade_inside(at.translate(vec2(0.0, down)), 13.0 * weight, 0.75); }
+    if plan.row {
+        for at in &places[1..] { works.divider(at.min.x, all.min.y, all.max.y); }
+        works.divider_across(all.min.y, all.min.x, all.max.x);
+    } else {
+        for at in places { works.divider_across(at.min.y + down, all.min.x, all.max.x); }
+    }
+    painter.add(works.done());
 }
 
 /// What `path` lacks to be the game's folder.
@@ -734,8 +791,7 @@ fn not_the_game(ui: &mut Ui, path: &Path, missing: &[String]) {
     });
 }
 
-/// The shade the `words` at the head of the picture in `rect` stand on: the banner's
-/// ([`super::land::shade`]), upside down.
+/// The shade the `words` at the head of the picture in `rect` stand on: [`super::land::shade`], upside down.
 fn over_the_stars(rect: Rect, words: Rect) -> Shape {
     let over = |y: f32| rect.min.y + rect.max.y - y;
     let mut shade = super::land::shade(rect, Rect::from_min_max(pos2(words.min.x, over(words.max.y)), pos2(words.max.x, over(words.min.y))));
@@ -749,10 +805,10 @@ fn over_the_stars(rect: Rect, words: Rect) -> Shape {
     shade
 }
 
-/// What the game was found with, a plate each along the foot of `room`, arriving one after another as the
+/// What the game was found with, a small plate each along the foot of `room`, arriving one after another as the
 /// sun comes up (`goes` seconds since), and gone with the way down (`dive`).
 fn counted_off(ui: &mut Ui, room: Rect, install: &TaInstall, goes: f32, dive: f32) {
-    const TALL: f32 = 30.0;
+    const TALL: f32 = 32.0;
     let parts: Vec<_> = detect::content_items(&install.content).into_iter().filter(|part| part.present).map(|part| widgets::galley(ui, RichText::new(t(part.label)).font(strong(13.0)).color(CREAM))).collect();
     // (As many a row as fit, the last row at the foot.)
     let mut rows: Vec<Vec<(f32, f32)>> = vec![Vec::new()];
@@ -778,17 +834,18 @@ fn counted_off(ui: &mut Ui, room: Rect, install: &TaInstall, goes: f32, dive: f3
         let mut painter = ui.painter().clone();
         painter.multiply_opacity(come * going);
         let at = at.translate(vec2(0.0, 12.0 * (1.0 - come))).round_ui();
-        painter.rect_filled(at, CornerRadius::same(2), Color32::from_black_alpha(150));
-        painter.add(metal::bezel(at.shrink(1.5), 1.5, false));
-        painter.add(metal::lamp(pos2(at.min.x + 15.0, at.center().y), 3.8, GREEN, motion::smooth((since - 0.12) / 0.2)));
-        painter.galley(pos2(at.min.x + 27.0, at.center().y - words.size().y / 2.0), words, CREAM);
+        let mut works = Works::new(ui.ctx(), 0.62);
+        works.of(at).glass(at.shrink(2.0), PANEL);
+        works.slim(at);
+        works.one_lamp(Rect::from_center_size(pos2(at.min.x + 15.0, at.center().y), vec2(5.0, 14.0)).round_ui(), motion::smooth((since - 0.12) / 0.2), Lamp::Green);
+        painter.add(works.done());
+        painter.galley(level_with(&words, at.min.x + 25.0, at.center().y), words, CREAM);
     }
 }
 
-/// How far a door is lit (each 0 to 1): the plate, its own press, and the strip along its foot.
+/// How far a door is lit (each 0 to 1): its own press, and the strip along its foot.
 #[derive(Clone, Copy, Default)]
 struct Lit {
-    plate: f32,
     press: f32,
     strip: f32,
     down: bool,
@@ -796,10 +853,10 @@ struct Lit {
 
 /// A door laid out `at`: whether it is pointed at (or has the keys), and what a press on it asks for.
 /// `first`: where a gamepad's first move goes.
-fn open_door(ui: &mut Ui, door: &Door, at: Rect, strip: f32, first: bool) -> (bool, Option<Action>) {
+fn open_door(ui: &mut Ui, door: &Door, at: Rect, strip: f32, weight: f32, first: bool) -> (bool, Option<Action>) {
     let ctx = ui.ctx().clone();
     let id = Id::new(("launcher_start_door", door.name));
-    let seam = at.max.y - if door.below.is_some() { strip } else { 0.0 };
+    let seam = door.seam(at, strip, weight);
     let press = ui.interact(Rect::from_min_max(at.min, pos2(at.max.x, seam)), id, Sense::click());
     press.widget_info(|| WidgetInfo::labeled(if door.away { WidgetType::Link } else { WidgetType::Button }, ui.is_enabled(), t(door.spoken)));
     if first {
@@ -815,16 +872,16 @@ fn open_door(ui: &mut Ui, door: &Door, at: Rect, strip: f32, first: bool) -> (bo
     let (over, under) = (on(&press), below.as_ref().is_some_and(|(_, response)| on(response)));
     let light = |salt: &str, on: bool| motion::smooth(ctx.animate_bool_with_time(id.with(salt), on, if motion::reduced(&ctx) { 0.0 } else { 0.18 }));
     let lit = Lit {
-        plate: light("plate", over || under),
         press: light("press", over),
         strip: light("strip", under),
         down: press.is_pointer_button_down_on() || below.as_ref().is_some_and(|(_, response)| response.is_pointer_button_down_on()),
     };
-    let stands = paint_door(ui, &ui.painter().clone(), door, at, strip, lit);
-    for (response, rect) in [(Some(&press), Rect::from_min_max(stands.min, pos2(stands.max.x, stands.max.y - (at.max.y - seam)))), (below.as_ref().map(|(_, response)| response), Rect::from_min_max(pos2(stands.min.x, stands.max.y - (at.max.y - seam)), stands.max))] {
+    paint_door(ui, &ui.painter().clone(), door, at, strip, weight, lit);
+    let inside = at.shrink(steel::half(weight));
+    for (response, rect) in [(Some(&press), inside.with_max_y(seam.min(inside.max.y))), (below.as_ref().map(|(_, response)| response), inside.with_min_y(seam))] {
         if let Some(response) = response {
             widgets::reveal_focus(ui, response);
-            widgets::focus_ring(ui, response, rect.shrink(4.0));
+            widgets::focus_ring(ui, response, rect.shrink(2.0));
         }
     }
     if press.clicked() {
@@ -842,63 +899,62 @@ fn open_door(ui: &mut Ui, door: &Door, at: Rect, strip: f32, first: bool) -> (bo
     (over || under, asked)
 }
 
-/// A door painted `at`, or a little over it as it is `lit`; where it stands.
-fn paint_door(ui: &Ui, painter: &Painter, door: &Door, at: Rect, strip: f32, lit: Lit) -> Rect {
-    let ctx = ui.ctx();
-    let lift = if motion::reduced(ctx) { 0.0 } else { 4.0 * lit.plate - if lit.down { 2.0 } else { 0.0 } };
-    let at = at.translate(vec2(0.0, -lift));
-    let shadow = Shadow { offset: [0, (4.0 + 7.0 * lit.plate) as i8], blur: (12.0 + 14.0 * lit.plate) as u8, spread: 0, color: Color32::from_black_alpha((96.0 + 40.0 * lit.plate) as u8) };
-    painter.add(shadow.as_shape(at, CornerRadius::same(3)));
-    // Dark glass, a little light along its upper edge; warm where the pointer is.
-    let inside = at.shrink(4.0);
-    let seam = inside.max.y - if door.below.is_some() { strip - 4.0 } else { 0.0 };
-    let (plate, foot) = (Rect::from_min_max(inside.min, pos2(inside.max.x, seam)), Rect::from_min_max(pos2(inside.min.x, seam), inside.max));
-    painter.rect_filled(inside, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(9, 12, 17, 150));
-    painter.add(metal::vgrad(Rect::from_min_max(plate.min, pos2(plate.max.x, plate.min.y + plate.height() * 0.55)), Color32::from_white_alpha((14.0 + 12.0 * lit.press) as u8), Color32::TRANSPARENT));
-    if lit.press > 0.0 {
-        painter.add(metal::vgrad(plate, Color32::TRANSPARENT, AMBER.gamma_multiply(0.16 * lit.press)));
+impl Door {
+    /// Where the strip along its foot begins, in the bay it has.
+    fn seam(&self, bay: Rect, strip: f32, weight: f32) -> f32 {
+        bay.max.y - if self.below.is_some() { strip + steel::half(weight) } else { 0.0 }
     }
-    if door.below.is_some() {
-        painter.rect_filled(foot, CornerRadius::ZERO, Color32::from_black_alpha(80));
-        if lit.strip > 0.0 {
-            painter.rect_filled(foot, CornerRadius::ZERO, AMBER.gamma_multiply(0.2 * lit.strip));
-        }
-        painter.add(metal::seam(foot.x_range(), seam));
-    }
-    let brass = Framed { at, inside, hot: lit.plate, on: lit.plate > 0.5 }.rim(painter, door.brass);
+}
 
-    // Its sign in a socket, where there is the room beside its name.
-    let mut left = plate.min.x + 14.0;
-    if plate.width() >= 196.0 && plate.height() >= 40.0 {
-        let r = (plate.height() * 0.29).clamp(14.0, 24.0);
-        let c = pos2(left + r, plate.center().y);
-        painter.circle_filled(c, r, Color32::from_black_alpha(140));
-        painter.circle_stroke(c, r, Stroke::new(1.5, Color32::from_white_alpha(46).lerp_to_gamma(AMBER, brass)));
-        paint_sign(painter, door.sign, c, r / 15.0, CREAM.lerp_to_gamma(AMBER_BRIGHT, lit.press));
-        left = c.x + r + 13.0;
+/// A door painted in its `bay`, as far as it is `lit`.
+fn paint_door(ui: &Ui, painter: &Painter, door: &Door, bay: Rect, strip: f32, weight: f32, lit: Lit) {
+    let seam = door.seam(bay, strip, weight);
+    let (plate, foot) = (bay.with_max_y(seam), bay.with_min_y(seam).with_max_y(bay.max.y - if door.below.is_some() { steel::half(weight) } else { 0.0 }));
+    // The way on has a light behind it; what is pointed at is lit from its foot up.
+    let glow = lit.press.max(if door.leads { 0.4 } else { 0.0 });
+    if glow > 0.0 { painter.add(metal::vgrad(plate, WASH.gamma_multiply(0.1 * glow), WASH.gamma_multiply(0.62 * glow))); }
+    if door.below.is_some() {
+        painter.rect_filled(foot, 0.0, Color32::from_black_alpha(90));
+        if lit.strip > 0.0 { painter.add(metal::vgrad(foot, WASH.gamma_multiply(0.2 * lit.strip), WASH.gamma_multiply(0.62 * lit.strip))); }
+        painter.hline(foot.x_range().shrink(steel::half(weight)), seam, Stroke::new(1.0, LINE));
     }
-    let room = plate.max.x - left - if door.away { 30.0 } else { 12.0 };
-    let caption = widgets::fitted_galley(ui, |size| RichText::new(t(door.caption)).font(strong(size)).extra_letter_spacing(tracking(1.2)), 11.0, room, 0.75);
-    let large = if plate.height() >= 64.0 { 25.0 } else { 20.0 };
-    let name = widgets::fitted_galley(ui, |size| RichText::new(t(door.name)).font(display(size)).extra_letter_spacing(tracking(0.8)), large, room, 0.6);
+    let pressed = if lit.down { 1.0 } else { 0.0 };
+
+    // Its sign in a small frame of its own, where there is the room beside its name.
+    let mut left = bay.min.x + steel::half(weight) + by(weight, 11.0, 16.0);
+    if plate.width() >= 200.0 && plate.height() >= 44.0 {
+        let side = (plate.height() * 0.58).clamp(30.0, 48.0).round();
+        let socket = Rect::from_min_size(pos2(left, plate.center().y - side / 2.0), Vec2::splat(side)).round_ui();
+        let mut works = Works::new(ui.ctx(), 0.62);
+        works.glass(socket.shrink(2.0), PANEL.lerp_to_gamma(LIVE_DEEP, glow));
+        works.slim(socket);
+        painter.add(works.done());
+        paint_sign(painter, door.sign, socket.center() + vec2(0.0, pressed), side / 31.0, CREAM.lerp_to_gamma(CREAM_BRIGHT, lit.press));
+        left = socket.max.x + by(weight, 11.0, 15.0);
+    }
+    let room = bay.max.x - steel::half(weight) - left - if door.away { 32.0 } else { 12.0 };
+    let caption = widgets::fitted_galley(ui, |size| RichText::new(t(door.caption)).font(label(size)), by(weight, 10.0, 11.5), room, 0.75);
+    let large = if plate.height() >= 74.0 { 19.0 } else { 16.0 };
+    let name = widgets::fitted_galley(ui, |size| RichText::new(t(door.name)).font(strong(size)), large, room, 0.6);
     // (A capital's accent stays clear of what hangs under the line over it.)
-    let under = caption.size().y + (caption.mesh_bounds.max.y - caption.size().y - name.mesh_bounds.min.y + 2.0).max(0.0);
+    let under = caption.size().y + 1.0 + (caption.mesh_bounds.max.y - caption.size().y - name.mesh_bounds.min.y + 1.0).max(0.0);
     let top = plate.center().y - (under + name.size().y) / 2.0;
-    painter.galley_with_override_text_color(pos2(left, top).round_ui(), caption, STEEL.lerp_to_gamma(CREAM, 0.3 + 0.7 * lit.press));
-    metal::embossed(painter, pos2(left, top + under).round_ui(), name, TEXT_BRIGHT.lerp_to_gamma(AMBER_BRIGHT, if door.brass { 1.0 } else { lit.press }));
+    painter.galley_with_override_text_color(pos2(left, top).round_ui(), caption, STEEL.lerp_to_gamma(CREAM, lit.press));
+    let place = pos2(left, top + under + pressed).round_ui();
+    painter.galley_with_override_text_color(place + vec2(1.0, 1.0), name.clone(), Color32::from_black_alpha(220));
+    painter.galley_with_override_text_color(place, name, CREAM.lerp_to_gamma(CREAM_BRIGHT, glow));
     if door.away {
         // (Out of the launcher: an arrow up and away.)
-        let c = pos2(plate.max.x - 17.0, plate.min.y + 17.0) + vec2(1.5, -1.5) * lit.press;
-        let stroke = Stroke::new(1.6, STEEL.lerp_to_gamma(AMBER_BRIGHT, lit.press));
+        let c = pos2(bay.max.x - steel::half(weight) - 16.0, plate.min.y + steel::half(weight) + 16.0) + vec2(1.5, -1.5) * lit.press;
+        let stroke = Stroke::new(1.6, STEEL.lerp_to_gamma(CREAM_BRIGHT, lit.press));
         painter.line_segment([c + vec2(-4.0, 4.0), c + vec2(4.0, -4.0)], stroke);
         painter.add(Shape::line(vec![c + vec2(-2.0, -4.0), c + vec2(4.0, -4.0), c + vec2(4.0, 2.0)], stroke));
     }
     if let Some(below) = &door.below {
-        let words = widgets::fitted_galley(ui, |size| RichText::new(t(below.label)).font(strong(size)).extra_letter_spacing(tracking(0.8)), 11.0, foot.width() - 16.0, 0.72);
-        let at = pos2(foot.center().x - words.size().x / 2.0, foot.center().y - words.size().y / 2.0).round_ui();
-        painter.galley_with_override_text_color(at, words, STEEL.lerp_to_gamma(CREAM, 0.35).lerp_to_gamma(AMBER_BRIGHT, lit.strip));
+        let words = widgets::fitted_galley(ui, |size| RichText::new(t(below.label)).font(label(size)), 11.0, foot.width() - 2.0 * steel::half(weight) - 14.0, 0.72);
+        let at = level_with(&words, foot.center().x - words.size().x / 2.0, foot.center().y);
+        painter.galley_with_override_text_color(at, words, STEEL.lerp_to_gamma(CREAM, 0.35).lerp_to_gamma(CREAM_BRIGHT, lit.strip));
     }
-    at
 }
 
 /// What a door leads to, `c` its middle (`scale` 1 for a socket 15 points in radius).
@@ -918,15 +974,15 @@ fn paint_sign(painter: &Painter, sign: Sign, c: egui::Pos2, scale: f32, colour: 
 
 /// A link in small capitals over the picture.
 fn small_link(ui: &mut Ui, label: &str) -> egui::Response {
-    let words = widgets::galley(ui, RichText::new(label).font(strong(11.0)).extra_letter_spacing(tracking(1.2)));
+    let words = widgets::galley(ui, RichText::new(label).font(crate::theme::label(11.0)));
     let (rect, response) = ui.allocate_exact_size(words.size() + vec2(4.0, 6.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
     let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), 0.12);
     let at = rect.min + vec2(2.0, 3.0);
     if hot > 0.01 {
-        ui.painter().hline(at.x..=at.x + words.size().x * hot, at.y + words.size().y, Stroke::new(1.0, AMBER.gamma_multiply(0.9)));
+        ui.painter().hline(at.x..=at.x + words.size().x * hot, at.y + words.size().y, Stroke::new(1.0, CREAM.gamma_multiply(0.9)));
     }
-    metal::outlined(ui.painter(), at, words, legible(STEEL, INSET, 4.5).lerp_to_gamma(TEXT_BRIGHT, hot));
+    metal::outlined(ui.painter(), at, words, CREAM.lerp_to_gamma(CREAM_BRIGHT, hot));
     widgets::focus_ring(ui, &response, rect);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -945,10 +1001,10 @@ mod tests {
 
     /// The two shops and the player's own folder where there is no game; with the folder in the settings not
     /// one, another first, and the shops still there, or the game found besides it: that one first, whatever
-    /// else there is. The way on is the one in brass.
+    /// else there is. The way on is the one with a light behind it.
     #[test]
     fn the_doors_are_what_leads_to_the_game() {
-        let told = |doors: Vec<Door>| doors.into_iter().map(|door| (door.name, door.brass, door.below.map(|below| below.label))).collect::<Vec<_>>();
+        let told = |doors: Vec<Door>| doors.into_iter().map(|door| (door.name, door.leads, door.below.map(|below| below.label))).collect::<Vec<_>>();
         assert_eq!(told(doors(false, None)), [("GOG.com", true, Some("ALREADY BOUGHT? INSTALL IT")), ("Steam", true, Some("ALREADY BOUGHT? INSTALL IT")), ("CHOOSE FOLDER…", false, Some("LOOK AGAIN"))]);
         assert_eq!(told(doors(true, None)), [("CHOOSE FOLDER…", true, Some("FORGET THIS FOLDER")), ("GOG.com", false, Some("ALREADY BOUGHT? INSTALL IT")), ("Steam", false, Some("ALREADY BOUGHT? INSTALL IT"))]);
         assert_eq!(told(doors(true, Some(InstallSource::GogRegistry))), [("USE DETECTED INSTALL", true, None), ("CHOOSE FOLDER…", false, Some("LOOK AGAIN"))]);
@@ -1014,7 +1070,7 @@ mod tests {
     }
 
     /// The moment the game is found, on the page it was missing on: seen once, by its commander, from the
-    /// sun's first light to the banner, then the page as it always is. Nothing starts meanwhile, whatever is
+    /// sun's first light to the Play page's great screen, then the page as it always is. Nothing starts meanwhile, whatever is
     /// pressed; a key ends it. With reduced motion, or on another page, the ready page is simply there.
     #[test]
     fn the_moment_the_game_is_found_is_seen_once() {
@@ -1044,10 +1100,10 @@ mod tests {
         launcher.wait(0.8);
         assert!(!launcher.app.start.tells() && launcher.app.start.landed().is_some());
         launcher.frame(Vec::new());
-        assert!(play(&launcher), "the banner has taken over");
+        assert!(play(&launcher), "the Play page has taken over");
         launcher.wait(1.0);
         launcher.settle();
-        assert!(launcher.app.start.landed().is_none() && launcher.app.start.taller == 0.0);
+        assert!(launcher.app.start.landed().is_none());
         nothing_started(&launcher);
         launcher.app.rescan();
         launcher.settle();
@@ -1121,22 +1177,23 @@ mod tests {
     }
 
     /// How the page stands: the doors in a row where each is wide enough for its name, else one under
-    /// another; inside the frame, apart from each other and under the words, whatever the window.
+    /// another; along the frame's foot, side by side and under the words, whatever the window.
     #[test]
     fn the_doors_stand_inside_the_frame() {
         for doors in [2, 3] {
             for width in (300..1900).step_by(40).map(|width| width as f32) {
                 for page in (150..1300).step_by(50).map(|page| page as f32) {
                     for words in [40.0, 130.0, 260.0] {
-                        let plan = Plan::of(width, page, words, doors);
+                        let weight = if width < 700.0 { 0.62 } else { 1.0 };
+                        let plan = Plan::of(width, page, words, doors, weight);
                         let frame = Rect::from_min_size(pos2(10.0, 20.0), vec2(width, plan.tall));
-                        let content = frame.shrink2(plan.inset);
-                        let places = plan.doors(content, doors);
+                        let places = plan.doors(frame, doors);
                         let at = format!("{doors} doors in {width} x {page} under {words}: {plan:?} {places:?}");
                         assert_eq!(plan.row, places.windows(2).all(|pair| pair[0].min.y == pair[1].min.y), "{at}");
-                        assert!(places.iter().all(|door| content.expand(0.5).contains_rect(*door) && door.width() >= Plan::NARROWEST), "{at}");
-                        assert!(places.windows(2).all(|pair| !pair[0].intersects(pair[1])), "{at}");
-                        assert!(places.iter().all(|door| door.min.y >= content.min.y + words + space::M), "{at}");
+                        assert!(places.iter().all(|door| frame.expand(1.0).contains_rect(*door) && door.width() >= Plan::NARROWEST - 1.0), "{at}");
+                        assert!((places[doors - 1].max.y - frame.max.y).abs() <= 1.0, "{at}");
+                        assert!(places.windows(2).all(|pair| !pair[0].shrink(1.0).intersects(pair[1].shrink(1.0))), "{at}");
+                        assert!(places.iter().all(|door| door.min.y >= frame.min.y + plan.inset.y + words + space::M), "{at}");
                         assert!(plan.tall <= page.max(words + 4.0 * 80.0 + 120.0), "{at}");
                     }
                 }

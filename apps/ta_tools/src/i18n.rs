@@ -14,9 +14,9 @@ use anyhow::{Context, Result};
 /// Calls whose string arguments are translated (a `::` entry must match the path's end).
 const TRANSLATING: &[&str] = &[
     "t", "tf", "n", "caption", "card_title", "primary", "secondary", "danger", "pill", "tag", "nav_item", "segmented", "segmented_fill", "Panel::new",
-    "subtitle", "menu_button", "menu_entry", "menu_entry_beacon", "menu_item", "menu_item_beacon", "menu_back_entry", "group_heading", "back_button", "hero_button", "section", "setting", "switch_row",
+    "subtitle", "menu_button", "menu_item", "menu_item_beacon", "back_button", "hero_button", "section", "setting", "switch_row",
     "setting_row", "toggle_row", "volume_row", "glow_title", "shadowed_title", "page_header", "paragraph", "small", "chip", "notify",
-    "message", "t_str", "text_link",
+    "message", "t_str", "text_link", "caption_beside",
 ];
 /// Only the first string argument is the text (the rest are placeholder names).
 const FIRST_ONLY: &[&str] = &["tf"];
@@ -45,6 +45,8 @@ pub fn run(lang_dir: &Path) -> Result<()> {
     let mut sources = String::new();
     for f in &files {
         let text = std::fs::read_to_string(f).with_context(|| f.display().to_string())?;
+        // (A file of tests alone has no words of the interface's.)
+        if text.contains("\n#![cfg(test)]") || f.ends_with("tests.rs") { continue; }
         sources.push_str(&text);
         let strings: Vec<String> = scan(&text).into_iter().filter(|s| seen.insert(s.clone())).collect();
         if !strings.is_empty() {

@@ -3,7 +3,7 @@
 //! recommends, as the launcher's report and the settings' OPTIMISE FOR THIS PC show them: each
 //! setting APPLY changes, before and after.
 
-use egui::{Color32, CornerRadius, RichText, Stroke, Ui, vec2};
+use egui::{RichText, Stroke, Ui, vec2};
 use ta_config::benchmark::Recommendation;
 use ta_config::{Graphics, Preset, Quality, Reflections};
 
@@ -136,7 +136,7 @@ pub fn changes(from: (&Graphics, u32), to: (&Graphics, u32)) -> Vec<Change> {
 /// A heading over a list of changes ("WHAT APPLY CHANGES"): brighter than the settings' names
 /// under it.
 pub fn changes_heading(ui: &mut Ui, title: &str) {
-    ui.label(RichText::new(t(title)).font(strong(12.0)).color(TEXT).extra_letter_spacing(crate::i18n::tracking(1.4)));
+    ui.label(RichText::new(t(title)).font(strong(12.0)).color(TEXT));
 }
 
 /// The changes in rows: each setting's name, then its value before and after; in two columns
@@ -205,6 +205,54 @@ pub struct Optimise<'a> {
     pub undo: Option<(&'a Graphics, u32)>,
     /// Why QUICK RUN cannot be pressed now: a run under way, the game running, an install.
     pub held: Option<&'a str>,
+    /// The latest runs of this computer that measured the levels, and what each effect costs: told beside the settings.
+    pub report: Option<&'a ta_config::benchmark::Report>,
+    pub effects: Option<&'a ta_config::benchmark::Report>,
+}
+
+/// What a full run's effects test measured that the setting `key` costs, in a sentence; None where it measured nothing of
+/// it.
+pub fn cost(report: &ta_config::benchmark::Report, key: &str) -> Option<String> {
+    use ta_config::benchmark::Effect;
+    let effect = match key {
+        "RAY TRACING" => Effect::RayTracing,
+        "WATER REFLECTIONS" => Effect::Reflections,
+        "SHADOWS" => Effect::Shadows,
+        "AMBIENT OCCLUSION" => Effect::AmbientOcclusion,
+        "3D TREES AND ROCKS" => Effect::Trees,
+        "HD SURFACES" => Effect::HdSurfaces,
+        "WEATHER" => Effect::Weather,
+        "HEAT HAZE" => Effect::HeatHaze,
+        "RENDER SCALE" => Effect::RenderScale,
+        _ => return None,
+    };
+    let (_, ms, share) = report.effect_costs().into_iter().find(|(of, ..)| *of == effect)?;
+    Some(tf("{effect} costs {ms} ms ({share}%) at High", &[("effect", &t(effect_label(effect))), ("ms", &format!("{:.1}", ms.max(0.0))), ("share", &format!("{:.0}", share.max(0.0) * 100.0))]))
+}
+
+/// The settings test of a run at the foot of `room`: each level, and how many frames a second it came to on this computer,
+/// `current` the one that is set. How much of the room it took (none where there was no such test, or too little room).
+pub fn levels_at_the_foot(ui: &mut Ui, room: egui::Rect, report: &ta_config::benchmark::Report, current: Preset) -> f32 {
+    use crate::screen::{FACT, Fact};
+    const CAPTION: f32 = 25.0;
+    let tall = CAPTION + report.levels.len() as f32 * FACT;
+    if report.levels.is_empty() || room.height() < tall + 130.0 {
+        return 0.0;
+    }
+    let at = room.with_min_y(room.max.y - tall);
+    ui.painter().add(crate::metal::seam(room.x_range(), at.min.y - 9.0));
+    let mut own = ui.new_child(egui::UiBuilder::new().id_salt("ta_ui::benchmark::levels").max_rect(at).layout(egui::Layout::top_down(egui::Align::Min)));
+    own.spacing_mut().item_spacing.y = 0.0;
+    let words = widgets::fitted_galley(&own, |size| RichText::new(t("MEASURED ON THIS COMPUTER")).font(label(size)).color(STEEL), 12.2, room.width(), 0.7);
+    let (caption, response) = own.allocate_exact_size(vec2(room.width(), CAPTION), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, t("MEASURED ON THIS COMPUTER")));
+    own.painter().galley(caption.min, words, STEEL);
+    let most = report.levels.iter().map(|run| run.stats.fps).fold(ta_config::benchmark::TARGET_FPS, f32::max);
+    let facts: Vec<Fact> = report.levels.iter()
+        .map(|run| Fact::new(run.level.label(), tf("{fps} FPS", &[("fps", &format!("{:.0}", run.stats.fps))])).scale(0.0, run.stats.fps / most).lit(run.level == current))
+        .collect();
+    crate::screen::facts(&mut own, &facts);
+    tall + 18.0
 }
 
 /// What OPTIMISE FOR THIS PC asked its host for.
@@ -222,45 +270,65 @@ pub enum Optimised {
 
 /// OPTIMISE FOR THIS PC: what the latest run of this computer recommends and each setting APPLY
 /// would change in the graphics `g` and the unit limit `limit`; once applied, what UNDO puts
-/// back; without such a run, why, and QUICK RUN. What was pressed.
-pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32) -> Option<Optimised> {
+/// back; without such a run, why, and QUICK RUN. What was pressed. `column`: it is a part of a great screen's list, whose
+/// rows' controls take this much at their end (else a card of its own).
+pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32, column: Option<f32>) -> Option<Optimised> {
     let mut asked = None;
-    let accent = if optimise.recommendation.is_some() { GREEN } else { STEEL };
+    let accent = if optimise.recommendation.is_some() { CREAM_BRIGHT } else { CREAM_DIM };
     let report = |ui: &mut Ui, asked: &mut Option<Optimised>| {
-        let link = ui.link(RichText::new(t("BENCHMARK REPORT")).font(strong(11.5)).extra_letter_spacing(crate::i18n::tracking(1.0)));
+        let link = ui.link(RichText::new(t("BENCHMARK REPORT")).font(strong(11.5)));
         if link.hover_tip(t("The run these settings come of, on the Benchmark page")).clicked() {
             *asked = Some(Optimised::Report);
         }
     };
-    let frame = egui::Frame::new().fill(Color32::from_black_alpha(60)).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(3)).inner_margin(egui::Margin { left: 16, right: 12, top: 10, bottom: 12 });
+    let frame = if column.is_some() { egui::Frame::new() } else {
+        egui::Frame::new().fill(PANEL_HI.gamma_multiply(0.45)).stroke(Stroke::new(1.0, LINE)).inner_margin(egui::Margin { left: 16, right: 12, top: 10, bottom: 12 })
+    };
+    let quick = |ui: &mut Ui, asked: &mut Option<Optimised>| {
+        let quick = ui.add_enabled(optimise.held.is_none(), ActionButton::primary("QUICK RUN"));
+        let quick = match optimise.held {
+            Some(why) => quick.disabled_tip(why),
+            None => quick.hover_tip(t("The benchmark's quick run, about a minute and a half in the game's window: it measures this computer and recommends its settings")),
+        };
+        if quick.clicked() {
+            *asked = Some(Optimised::QuickRun);
+        }
+    };
     let shown = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 6.0;
         let heading = |ui: &mut Ui| {
-            ui.label(RichText::new(t("OPTIMISE FOR THIS PC")).font(strong(13.0)).color(accent).extra_letter_spacing(crate::i18n::tracking(1.4)));
+            ui.label(RichText::new(t("OPTIMISE FOR THIS PC")).font(strong(14.5)).color(accent));
         };
         let Some((rec, words)) = optimise.recommendation else {
-            beside(ui, |ui| {
-                heading(ui);
+            let said = |ui: &mut Ui| {
                 ui.add(egui::Label::new(RichText::new(optimise.none).color(TEXT)).wrap());
                 // (Why it cannot run now, in words: a greyed button takes no keys to say it.)
                 if let Some(why) = optimise.held {
                     ui.add(egui::Label::new(RichText::new(why).color(STEEL)).wrap());
                 }
-            }, |ui| {
-                let quick = ui.add_enabled(optimise.held.is_none(), ActionButton::primary("QUICK RUN"));
-                let quick = match optimise.held {
-                    Some(why) => quick.disabled_tip(why),
-                    None => quick.hover_tip(t("The benchmark's quick run, about a minute and a half in the game's window: it measures this computer and recommends its settings")),
-                };
-                if quick.clicked() {
-                    asked = Some(Optimised::QuickRun);
-                }
-            });
+            };
+            if column.is_some() {
+                // (Its name and its button on a line, as a row's; all it says across the list under them.)
+                ui.horizontal(|ui| {
+                    heading(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| quick(ui, &mut asked));
+                });
+                said(ui);
+            } else {
+                beside(ui, |ui| { heading(ui); said(ui); }, |ui| quick(ui, &mut asked));
+            }
             return;
         };
         let (after, after_limit) = applied(rec, g, limit);
         let pending = changes((g, limit), (&after, after_limit));
+        if pending.is_empty() && optimise.undo.is_none() && column.is_some() {
+            heading(ui);
+            ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(t("Your settings are the ones it recommends.")).color(STEEL)).wrap());
+            report(ui, &mut asked);
+            return;
+        }
         if pending.is_empty() && optimise.undo.is_none() {
             beside(ui, |ui| {
                 heading(ui);
@@ -279,28 +347,34 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
             changes_heading(ui, n("WHAT APPLY CHANGES"));
             changes_list(ui, &pending);
             ui.add_space(2.0);
-            actions(ui, |ui| {
-                if ui.add(ActionButton::primary("APPLY THESE SETTINGS")).hover_tip(t("The next game starts with them; they stay yours to change in Settings")).clicked() {
-                    asked = Some(Optimised::Apply);
+            let apply = || ActionButton::primary("APPLY THESE SETTINGS");
+            let wide = apply().width_in(ui);
+            actions(ui, column.map(|_| wide), &mut asked, report, |ui, asked| {
+                if ui.add(apply()).hover_tip(t("The next game starts with them; they stay yours to change in Settings")).clicked() {
+                    *asked = Some(Optimised::Apply);
                 }
-                report(ui, &mut asked);
             });
         } else if let Some((before, before_limit)) = optimise.undo {
             changes_heading(ui, n("WHAT APPLY CHANGED"));
             changes_list(ui, &changes((before, before_limit), (g, limit)));
             ui.add_space(2.0);
-            actions(ui, |ui| {
-                ui.add_enabled(false, ActionButton::primary("✔ APPLIED"));
-                if ui.add(ActionButton::secondary("UNDO")).hover_tip(t("Your settings back as they were before APPLY")).clicked() {
-                    asked = Some(Optimised::Undo);
+            let (applied, undo) = (|| ActionButton::primary("✔ APPLIED"), || ActionButton::secondary("UNDO"));
+            let wide = applied().width_in(ui) + APART + undo().width_in(ui);
+            actions(ui, column.map(|_| wide), &mut asked, report, |ui, asked| {
+                ui.add_enabled(false, applied());
+                if ui.add(undo()).hover_tip(t("Your settings back as they were before APPLY")).clicked() {
+                    *asked = Some(Optimised::Undo);
                 }
-                report(ui, &mut asked);
             });
         }
     });
-    // (Its colour down its left edge, as the cards' accents are.)
+    // (Three lamps in its corner where there is something to put on.)
     let rect = shown.response.rect;
-    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::ZERO, accent);
+    if optimise.recommendation.is_some() {
+        let mut works = crate::steel::Works::new(ui.ctx(), 1.0);
+        works.lamps(egui::Rect::from_min_size(rect.right_top() + if column.is_some() { vec2(-20.0, 3.0) } else { vec2(-31.0, 11.0) }, vec2(19.0, 14.0)), 3, 3.0, crate::steel::Lamp::Green);
+        ui.painter().add(works.done());
+    }
     asked
 }
 
@@ -310,7 +384,7 @@ fn beside(ui: &mut Ui, words: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui)) {
     let width = ui.available_width();
     if width + 4.0 < crate::settings::SIDE_BY_SIDE {
         words(ui);
-        actions(ui, add);
+        actions(ui, None, &mut (), |_, _| (), |ui, _| add(ui));
         return;
     }
     let controls = crate::settings::control_width(width + 4.0);
@@ -326,19 +400,33 @@ fn beside(ui: &mut Ui, words: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// A row of the card's actions from where the settings' own controls begin (their column,
-/// [`crate::settings::control_width`], where the rows are side by side): a pad's d-pad goes down
+/// Between two buttons of the card.
+const APART: f32 = 12.0;
+
+/// A row of the card's actions, its `buttons` from where the settings' own controls begin (their column,
+/// [`crate::settings::control_width`], where the rows are side by side), its link after them: a pad's d-pad goes down
 /// from them to those controls. (From the card's left edge it went across to the foot of the
-/// categories instead, the nearest thing below it.)
-fn actions(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+/// categories instead, the nearest thing below it.) On a great screen, where they take `wide`, they stand at its rows'
+/// end, and the link under the names.
+fn actions<A>(ui: &mut Ui, wide: Option<f32>, asked: &mut A, link: impl FnOnce(&mut Ui, &mut A), buttons: impl FnOnce(&mut Ui, &mut A)) {
+    if let Some(wide) = wide {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = APART;
+            link(ui, asked);
+            ui.add_space((ui.available_width() - wide - APART).max(0.0));
+            buttons(ui, asked);
+        });
+        return;
+    }
     ui.horizontal_wrapped(|ui| {
         let width = ui.available_width();
         // (The card's margins: its content 4 pt narrower than a row's, 16 pt in where a row's is 12.)
         if width + 4.0 >= crate::settings::SIDE_BY_SIDE {
             ui.add_space((width - crate::settings::control_width(width + 4.0)).max(0.0));
         }
-        ui.spacing_mut().item_spacing.x = 12.0;
-        add(ui);
+        ui.spacing_mut().item_spacing.x = APART;
+        buttons(ui, asked);
+        link(ui, asked);
     });
 }
 
@@ -378,6 +466,41 @@ mod tests {
         assert!(listed.iter().any(|c| c.setting == "UNIT LIMIT" && c.from == "20,000 a player" && c.to == "5,000 a player"), "{listed:?}");
         // Once applied, nothing is left to change.
         assert!(changes((&after, limit), (&after, limit)).is_empty());
+    }
+
+    /// What a setting costs is told where the effects test measured it: one that costs nothing says so, not less.
+    #[test]
+    fn a_settings_cost_is_told_where_it_was_measured() {
+        use ta_config::benchmark::{Effect, EffectRun, Report, Stats};
+        let run = |effect, gpu_ms| EffectRun { effect, stats: Stats { gpu_ms, frame_ms: 20.0, ..Stats::default() } };
+        let report = Report { gpu_timed: true, effects: vec![run(Effect::High, 10.0), run(Effect::RayTracing, 7.5), run(Effect::Weather, 10.4)], ..Report::default() };
+        assert_eq!(cost(&report, "RAY TRACING").as_deref(), Some("Ray tracing costs 2.5 ms (25%) at High"));
+        assert_eq!(cost(&report, "WEATHER").as_deref(), Some("Weather costs 0.0 ms (0%) at High"));
+        for (report, key) in [(&report, "SHADOWS"), (&report, "CAMERA"), (&Report::default(), "RAY TRACING")] {
+            assert_eq!(cost(report, key), None, "{key}");
+        }
+    }
+
+    /// The levels a run measured stand at the foot of the words' screen where those keep their room; a run without them,
+    /// or a low window, has none.
+    #[test]
+    fn the_levels_stand_at_the_foot_where_there_is_room() {
+        use ta_config::benchmark::{LEVELS, LevelRun, Report, Stats};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let measured = Report { levels: LEVELS.iter().zip([240.0, 180.0, 120.0, 70.0]).map(|(level, fps)| LevelRun { level: *level, stats: Stats { fps, ..Stats::default() } }).collect(), ..Report::default() };
+        let took = |report: &Report, height: f32| {
+            let mut took = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| took = levels_at_the_foot(ui, egui::Rect::from_min_size(egui::pos2(40.0, 40.0), vec2(300.0, height)), report, Preset::High));
+            output.textures_delta.clear();
+            let words: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
+            (took, words)
+        };
+        let (tall, words) = took(&measured, 420.0);
+        assert!(tall > 80.0 && tall < 200.0, "{tall}");
+        for said in ["MEASURED ON THIS COMPUTER", "240 FPS", "70 FPS"] { assert!(words.iter().any(|word| word == said), "{said}: {words:?}"); }
+        assert_eq!(took(&measured, 180.0), (0.0, Vec::new()), "no room for them");
+        assert_eq!(took(&Report::default(), 420.0), (0.0, Vec::new()), "nothing measured");
     }
 
     /// Each setting's name stands level with its values, in one column of the list and in two.

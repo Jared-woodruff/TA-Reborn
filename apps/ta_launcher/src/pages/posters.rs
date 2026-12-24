@@ -1,35 +1,23 @@
-//! The Play page's ways into the game as posters: tall pictures side by side, each a window on a
-//! battlefield of its kind (two armies' columns of light over a pair of islands, a chain of worlds, the
-//! night side of one at war), its name along its foot. In a narrow window they are as wide as tall cards,
-//! in two rows.
+//! The pictures of the ways into the game (two armies' columns of light over a pair of islands, a chain of
+//! worlds, the night side of one at war), and of the world from orbit; and the frame that the pages'
+//! pictures stand in.
 //!
 //! The pictures are TA Reborn's own, drawn by its renderers on its own maps and worlds
 //! (`tools/launcher/posters.py`; what each shows, in `posters.toml` beside it). They come in a moment
 //! after the page: they are unpacked on a thread of their own.
 //!
-//! Under the pointer a poster comes forward: it brightens and draws nearer, and what it shows shifts a
-//! little against the pointer, as a view through a window does. Nothing moves with reduced motion, and
-//! nothing by itself.
+//! Under the pointer a picture brightens and draws nearer, and what it shows shifts a little against the
+//! pointer, as a view through a window does. Nothing moves with reduced motion, and nothing by itself.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use egui::text::LayoutJob;
-use egui::{Color32, ColorImage, Context, CornerRadius, Id, Mesh, Pos2, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-use ta_ui::i18n::t;
+use egui::{Color32, ColorImage, Context, CornerRadius, Mesh, Pos2, Rect, Response, RichText, Shape, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, Ui, Vec2, vec2};
 use ta_ui::{metal, motion};
 
 use super::deck::{self, Mode};
 use crate::theme::*;
 use crate::widgets;
 
-/// The space between posters.
-pub(super) const GAP: f32 = 12.0;
-/// The narrowest a poster is in a row of them all: a longer name would have to be lettered too small.
-const NARROWEST: f32 = 122.0;
-/// The least height of a poster in a row of them all.
-pub(super) const LOWEST: f32 = 126.0;
-/// The steel rim round a picture.
-const RIM: f32 = 3.0;
 /// How long a picture takes to come up out of the dark once it is there (seconds).
 const APPEAR: f32 = 0.45;
 
@@ -179,22 +167,8 @@ fn unpack(picture: &[u8]) -> ColorImage {
     }
 }
 
-/// How `count` posters stand across `width`: how many a row, and how large each is; a row of them all no
-/// taller than `tallest`, what the banner over it leaves of the first screen.
-pub(super) fn layout(width: f32, count: usize, tallest: f32) -> (usize, Vec2) {
-    let across = |columns: usize| ((width - GAP * (columns - 1) as f32) / columns as f32).floor().max(1.0);
-    let whole = across(count.max(1));
-    if whole >= NARROWEST {
-        // (As a film's poster is, a little squarer.)
-        return (count, vec2(whole, (whole * 1.3).clamp(LOWEST, tallest.max(LOWEST)).round()));
-    }
-    let columns = if width >= 420.0 { 3 } else { 2 };
-    let wide = across(columns);
-    (columns, vec2(wide, (wide * 0.56).clamp(84.0, 124.0).round()))
-}
-
-/// A picture in its frame, as it stands with the pointer (or the keys) on it or not: a window on what it
-/// shows, which comes nearer and brightens under the pointer and shifts a little against it.
+/// A picture in its frame, as it stands with the pointer (or the keys) on it or not: a window in slim steel on
+/// what it shows, which comes nearer and brightens under the pointer and shifts a little against it.
 pub(super) struct Framed {
     /// Where it stands, and its picture inside the frame.
     pub at: Rect,
@@ -205,26 +179,18 @@ pub(super) struct Framed {
 }
 
 impl Framed {
-    /// The picture at `rect`, risen and lit as far as `response` has it (or as with the pointer on it, with
-    /// `held`: on a button that lies over it), over its shadow.
+    /// How far inside its place the picture is: the steel lies over its edge.
+    pub(super) const EDGE: f32 = 4.0;
+
+    /// The picture at `rect`, lit as far as `response` has it (or as with the pointer on it, with `held`: on a
+    /// button that lies over it).
     pub(super) fn stand(ui: &Ui, rect: Rect, response: &Response, held: bool) -> Framed {
         let ctx = ui.ctx();
-        let (enabled, reduced) = (ui.is_enabled(), motion::reduced(ctx));
-        let on = enabled && (held || response.hovered() || response.has_focus());
-        let hot = ctx.animate_bool_with_time(response.id.with("hot"), on, if reduced { 0.0 } else { 0.2 });
-        let down = enabled && response.is_pointer_button_down_on();
-        let lift = if reduced { 0.0 } else { 4.0 * motion::smooth(hot) } - if down { 2.0 } else { 0.0 };
-        let at = rect.translate(vec2(0.0, -lift));
-        let shadow = Shadow { offset: [0, (4.0 + 7.0 * hot) as i8], blur: (10.0 + 14.0 * hot) as u8, spread: 0, color: Color32::from_black_alpha((120.0 + 50.0 * hot) as u8) };
-        ui.painter().add(shadow.as_shape(at, CornerRadius::same(3)));
-        let inside = at.shrink(RIM + 1.0);
+        let on = ui.is_enabled() && (held || response.hovered() || response.has_focus());
+        let hot = ctx.animate_bool_with_time(response.id.with("hot"), on, if motion::reduced(ctx) { 0.0 } else { 0.2 });
+        let inside = rect.shrink(Self::EDGE);
         ui.painter().rect_filled(inside, 0.0, INSET);
-        Framed { at, inside, hot, on }
-    }
-
-    /// `texture` in the frame, `come` of the way up out of the dark; at rest it has `light` of its light.
-    pub(super) fn show(&self, ui: &Ui, response: &Response, texture: &TextureHandle, come: f32, light: f32) {
-        self.show_in(ui, response, texture, self.inside, 1.0, self.light(come, light));
+        Framed { at: rect, inside, hot, on }
     }
 
     /// The light of a picture in it that has `come` so far up out of the dark, and at rest `light` of its own.
@@ -232,8 +198,8 @@ impl Framed {
         Color32::from_gray((255.0 * come * egui::lerp(light..=1.0, self.hot)) as u8)
     }
 
-    /// [`show`](Self::show) in the part `at` of the frame, by this light, going out toward its right from
-    /// `whole` of its width on (1: not at all).
+    /// `texture` in the part `at` of the frame, by this light ([`light`](Self::light)), going out toward its right
+    /// from `whole` of its width on (1: not at all).
     pub(super) fn show_in(&self, ui: &Ui, response: &Response, texture: &TextureHandle, at: Rect, whole: f32, tint: Color32) {
         let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { leaning(ui, response, at, self.on) };
         let uv = deck::window(texture.size_vec2(), at, 0.95 - 0.07 * motion::smooth(self.hot), lean);
@@ -259,38 +225,40 @@ impl Framed {
         ui.painter().add(Shape::mesh(mesh));
     }
 
-    /// The frame round it: steel, warming to brass under the pointer; brass from the start on what is
-    /// `chosen`. A gleam crosses the picture as the pointer comes. Returns how much brass there is on it.
-    pub(super) fn frame(&self, ui: &Ui, response: &Response, chosen: bool) -> f32 {
-        let ctx = ui.ctx();
-        if ui.is_enabled() && !motion::reduced(ctx) && !motion::still(ctx) {
-            crate::library::gleam(ui, response.id, self.inside, self.on);
-        }
+    /// The frame round it, lit from within on what is `chosen`, and a little under the pointer. Returns how far.
+    pub(super) fn frame(&self, ui: &Ui, _response: &Response, chosen: bool) -> f32 {
         self.rim(ui.painter(), chosen)
+    }
+
+    /// The picture as a bay of a great screen, whose steel lies over its edges: seen inside `edge` of them.
+    pub(super) fn bay(ui: &Ui, rect: Rect, edge: f32, response: &Response, held: bool) -> Framed {
+        Framed { at: rect, inside: rect.shrink(edge), ..Framed::stand(ui, rect, response, held) }
+    }
+
+    /// The shade its frame throws on it, and the light in it.
+    pub(super) fn lit(&self, painter: &egui::Painter, chosen: bool) {
+        painter.add(metal::shade_inside(self.inside, 9.0, 0.7));
+        let lit = if chosen { 1.0 } else { 0.45 * self.hot };
+        if lit > 0.01 {
+            // (A line of light where the glass meets the steel.)
+            painter.rect_stroke(self.inside.shrink(1.0), CornerRadius::ZERO, Stroke::new(3.0, LIVE.gamma_multiply(0.22 * lit)), StrokeKind::Inside);
+            painter.rect_stroke(self.inside.shrink(1.0), CornerRadius::ZERO, Stroke::new(1.25, LIVE_BRIGHT.gamma_multiply(0.9 * lit)), StrokeKind::Inside);
+        }
     }
 
     /// The frame alone.
     pub(super) fn rim(&self, painter: &egui::Painter, chosen: bool) -> f32 {
-        painter.add(metal::bezel(self.inside, RIM, false));
-        let brass = if chosen { 1.0 } else { self.hot };
-        if brass > 0.01 {
-            painter.rect_stroke(self.inside.expand(RIM / 2.0 + 1.0), CornerRadius::same(2), Stroke::new(RIM, AMBER.gamma_multiply(brass)), StrokeKind::Middle);
-            painter.rect_stroke(self.inside.expand(0.5), CornerRadius::ZERO, Stroke::new(1.0, Color32::from_black_alpha((140.0 * brass) as u8)), StrokeKind::Middle);
-        }
-        brass
+        self.lit(painter, chosen);
+        painter.add(metal::pipe_frame(painter.ctx(), self.at, 3.0));
+        if chosen { 1.0 } else { self.hot }
     }
 }
 
-/// Whether a poster `size` across has the room for a line on what it is under its name.
-pub(super) fn tells(size: Vec2) -> bool {
-    size.x >= 172.0 && size.y >= 208.0
-}
-
-/// A poster's name, `large` in `room`: on one line, smaller where that asks for it; one too long for that on two, as
+/// A name under a picture, `large` in `room`: on one line, smaller where that asks for it; one too long for that on two, as
 /// large as the longest of its words lets them be ("GRA WIELOOSOBOWA").
-fn lettered(ui: &Ui, name: &str, large: f32, room: f32) -> std::sync::Arc<egui::Galley> {
+pub(super) fn lettered(ui: &Ui, name: &str, large: f32, room: f32) -> std::sync::Arc<egui::Galley> {
     const LEAST: f32 = 0.7;
-    let set = |words: &str, size: f32| RichText::new(words).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.0));
+    let set = |words: &str, size: f32| RichText::new(words).font(strong(size));
     let line = widgets::fitted_galley(ui, |size| set(name, size), large, room, LEAST);
     if !line.elided || name.split_whitespace().nth(1).is_none() {
         return line;
@@ -300,65 +268,7 @@ fn lettered(ui: &Ui, name: &str, large: f32, room: f32) -> std::sync::Arc<egui::
     if two.rows.len() == 2 { two } else { line }
 }
 
-/// A way into the game as a poster `size` across: its picture, its glyph in the corner, its name along
-/// the foot and, where there is room ([`tells`]), up to three lines on what it is. `label` and `hint` are
-/// translated here. The way to go (`primary`) is framed in brass and has its name on it. Honours
-/// `ui.add_enabled_ui(false, …)`.
-pub(super) fn poster(ui: &mut Ui, posters: &Posters, mode: Mode, label: &str, hint: &str, size: Vec2, primary: bool) -> Response {
-    let enabled = ui.is_enabled();
-    // (By its own name, not its place: TUTORIAL is the first of them for a newcomer, and the last after a battle.)
-    let (_, rect) = ui.allocate_space(size);
-    let response = ui.interact(rect, Id::new(("launcher_poster", mode as u8)), Sense::click());
-    let name = t(label);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
-    widgets::reveal_focus(ui, &response);
-    if response.clicked() {
-        ta_ui::sound::play(ui.ctx(), mode.sound());
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let painter = ui.painter().clone();
-    let framed = Framed::stand(ui, rect, &response, false);
-    let (inside, hot) = (framed.inside, framed.hot);
-    if let Some((texture, come)) = posters.picture(ui.ctx(), mode) {
-        framed.show(ui, &response, texture, come, 0.77);
-    }
-    // Shade at its foot, for its name, and a little in the corner of the glyph.
-    let told = tells(size).then(|| {
-        let mut job = LayoutJob::simple(t(hint).to_string(), body(12.5), TEXT, inside.width() - 24.0);
-        job.wrap.max_rows = 3;
-        job.wrap.break_anywhere = false;
-        ui.painter().layout_job(job)
-    });
-    let large = if size.x >= 190.0 { 18.0 } else if size.x >= 150.0 { 15.5 } else { 14.0 };
-    let title = lettered(ui, name, large, inside.width() - 20.0);
-    let words = title.size().y + told.as_ref().map_or(0.0, |told| 3.0 + told.size().y);
-    painter.add(foot_shade(inside, inside.max.y - words - 14.0));
-    let corner = Rect::from_min_size(inside.min, inside.size() * vec2(1.0, 0.24));
-    painter.add(metal::vgrad(corner, Color32::from_black_alpha(96), Color32::TRANSPARENT));
-    let brass = framed.frame(ui, &response, primary);
-
-    // The glyph in the corner, on dark glass.
-    let radius = if size.x >= 190.0 { 15.0 } else { 12.5 };
-    let glyph = inside.min + Vec2::splat(radius + 8.0);
-    painter.circle_filled(glyph, radius, Color32::from_black_alpha(150));
-    painter.circle_stroke(glyph, radius, Stroke::new(1.0, Color32::from_white_alpha(38).lerp_to_gamma(AMBER, brass)));
-    deck::paint_mode_glyph(&painter, mode, glyph, radius / 19.0, CREAM.lerp_to_gamma(AMBER_BRIGHT, brass));
-
-    // Its name, and what it is.
-    let at = pos2(inside.min.x + 12.0, inside.max.y - 10.0 - words);
-    let ink = if primary { AMBER_BRIGHT } else { CREAM.lerp_to_gamma(TEXT_BRIGHT, hot) };
-    painter.galley_with_override_text_color(at + vec2(1.0, 1.0), title.clone(), Color32::from_black_alpha(220));
-    painter.galley(at, title.clone(), ink);
-    if let Some(told) = told {
-        painter.galley(pos2(at.x, at.y + title.size().y + 3.0), told, TEXT);
-    }
-    widgets::focus_ring(ui, &response, framed.at);
-    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
-}
-
-/// How far the view through a poster leans against the pointer (each axis -1 to 1), easing after it.
+/// How far the view through a picture leans against the pointer (each axis -1 to 1), easing after it.
 pub(super) fn leaning(ui: &Ui, response: &Response, inside: Rect, on: bool) -> Vec2 {
     let key = response.id.with("lean");
     let target = match response.hover_pos().filter(|_| on) {
@@ -454,42 +364,6 @@ mod tests {
             assert!(lettered(ui, "DONAUDAMPFSCHIFFFAHRTSGESELLSCHAFT", 15.5, 104.0).elided);
         });
         output.textures_delta.clear();
-    }
-
-    /// A row of them all where each has the room for its name; else cards, three or two across; and
-    /// never taller than the first screen has room for.
-    #[test]
-    fn the_posters_fit_every_window() {
-        for (width, tallest, columns) in [(1320.0, 290.0, 6), (848.0, 190.0, 6), (848.0, 40.0, 6), (690.0, 128.0, 3), (400.0, 128.0, 2), (2300.0, 570.0, 6)] {
-            let (across, size) = layout(width, 6, tallest);
-            assert_eq!(across, columns, "{width} wide");
-            assert!(across as f32 * size.x + GAP * (across - 1) as f32 <= width, "{width}: {size:?}");
-            assert!(size.y <= tallest.max(LOWEST) && size.y >= 84.0, "{width}: {size:?}");
-        }
-        assert!(tells(layout(1320.0, 6, 290.0).1) && !tells(layout(848.0, 6, 190.0).1));
-    }
-
-    /// Drawn, chosen by a click and by Enter, and read out by name; one that is not available does
-    /// nothing.
-    #[test]
-    fn a_poster_is_a_button() {
-        let ctx = Context::default();
-        crate::theme::install(&ctx);
-        let posters = Posters::default();
-        let run = |enabled: bool, events: Vec<egui::Event>| {
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), events, ..Default::default() };
-            let mut clicked = false;
-            ctx.run_ui(input, |ui| {
-                clicked |= ui.add_enabled_ui(enabled, |ui| poster(ui, &posters, Mode::Skirmish, "SKIRMISH", "Choose a map", vec2(200.0, 250.0), false)).inner.clicked();
-            }).drop_without_applying_deltas();
-            clicked
-        };
-        let press = |pressed: bool| egui::Event::PointerButton { pos: pos2(80.0, 90.0), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        for enabled in [true, false] {
-            run(enabled, vec![egui::Event::PointerMoved(pos2(80.0, 90.0))]);
-            run(enabled, vec![press(true)]);
-            assert_eq!(run(enabled, vec![press(false)]), enabled);
-        }
     }
 
     // ---- Baking them ---------------------------------------------------------------------------

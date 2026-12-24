@@ -1,31 +1,29 @@
 //! The Mods library as a hangar: each mod has a bay of it (`bay.rs`), where the army that stands for it
 //! (`crate::mod_faces`) waits in the dark while it is off, and in the light of its own lamps while it is on:
 //! they come on as its switch is thrown. A mod with a picture of its own, or the catalogue's, has that in the
-//! bay's place, in the same light. The library's cards, the large picture of the mod chosen, the list's rows
-//! and the load order's all show the same bay.
+//! bay's place, in the same light. The library's rows and its cards, the large picture of the mod chosen and
+//! the load order's rows all show the same bay.
 
 use std::time::Duration;
 
 use egui::emath::GuiRounding as _;
-use egui::{Color32, CornerRadius, Id, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, Vec2, WidgetInfo, WidgetText, WidgetType, pos2, vec2};
+use egui::text::LayoutJob;
+use egui::{Color32, Id, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
-use ta_ui::{metal, motion};
+use ta_ui::{metal, motion, steel};
 
 use super::bay::{Bay, Lights};
-use super::{getmods, lathe};
-use super::posters::{self, Framed};
+use super::{getmods, lathe, posters};
 use crate::app::{Action, LauncherApp};
 use crate::library::menu::Icon as MenuIcon;
+use crate::library::screen::{by, heat, level_with, lettered, standing_on, wash, weight};
+use crate::library::{self};
 use crate::mod_faces::{Colours, Stands};
 use crate::mod_library::{self, Item};
 use crate::theme::*;
 use crate::widgets::{self, Glyph};
 
-/// How far over a card's foot the middle of its words is (and of what stands at their right).
-const WORDS: f32 = 29.0;
-/// How tall the strip is that the chosen mod's name has under its picture.
-const PLINTH: f32 = 54.0;
 /// How large the button of what else can be done with it is.
 const MORE: Vec2 = vec2(34.0, 24.0);
 
@@ -52,6 +50,12 @@ impl Seen {
     /// A small one, in a row: nothing of it moves.
     pub(super) fn small(frame: Rect, turn: usize) -> Seen {
         Seen { room: frame.shrink2(frame.size() * vec2(0.05, 0.08)), large: false, on: false, near: 0.0, lean: Vec2::ZERO, turn, lit: None, unmarked: false }
+    }
+
+    /// [`small`](Self::small), as the pointer or the keys on `response` have it, `lit` for them so far (0 to 1).
+    fn looked_at(ui: &Ui, frame: Rect, response: &Response, lit: f32, turn: usize) -> Seen {
+        let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { posters::leaning(ui, response, frame, response.hovered()) };
+        Seen { on: response.hovered() || response.has_focus(), near: motion::smooth(lit), lean, ..Seen::small(frame, turn) }
     }
 }
 
@@ -149,11 +153,11 @@ impl LauncherApp {
         }
     }
 
-    /// What a card has over its picture: a Supreme Commander import's kind and a mod's computer players at
-    /// its upper left (not in the hidden view, whose way back is there), a mark in the corner where a preview
-    /// plays once the pointer rests on it.
-    pub(super) fn mod_marks(&self, ui: &Ui, frame: Rect, item: &Item, shown: Shown) {
-        if !self.mod_library.hidden_view {
+    /// What a mod has over its picture: a Supreme Commander import's kind and a mod's computer players at its upper
+    /// left (`labelled`; not in the hidden view, whose way back is there), a mark in the corner where a preview plays
+    /// once the pointer rests on it.
+    pub(super) fn mod_marks(&self, ui: &Ui, frame: Rect, item: &Item, shown: Shown, labelled: bool) {
+        if labelled && !self.mod_library.hidden_view {
             let computers = mod_library::computer_players(&self.mods, &item.id);
             let tab = self.mods.get(&item.id).and_then(|entry| crate::supcom::import_tab(&entry.info.manifest));
             let label = match tab {
@@ -162,82 +166,54 @@ impl LauncherApp {
                 None if computers > 0 && item.kind(&self.mods) != mod_library::Kind::ComputerPlayer => Some(mod_library::computer_players_word(computers)),
                 None => None,
             };
-            if let Some(label) = label { crate::library::tag(ui, frame.left_top() + vec2(8.0, 15.0), frame.width() - 16.0, label); }
+            if let Some(label) = label { library::tag(ui, frame.left_top() + vec2(10.0, 19.0), frame.width() - 20.0, label); }
         }
         if shown.preview && !shown.moving {
-            let centre = pos2(frame.right() - 18.0, frame.top() + 18.0);
-            ui.painter().circle(centre, 10.5, Color32::from_black_alpha(165), Stroke::new(1.0, STEEL_DIM));
-            widgets::paint_glyph(ui.painter(), Glyph::Play, centre + vec2(1.0, 0.0), 0.58, TEXT_BRIGHT);
+            let plate = Rect::from_center_size(pos2(frame.right() - 20.0, frame.top() + 20.0), Vec2::splat(19.0));
+            ui.painter().rect_filled(plate, 0.0, Color32::from_black_alpha(190));
+            ui.painter().rect_stroke(plate, 0.0, Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
+            widgets::paint_glyph(ui.painter(), Glyph::Play, plate.center() + vec2(1.0, 0.0), 0.5, CREAM_BRIGHT);
         }
     }
 
-    /// The chosen mod's picture, large, in `frame`: its name along the foot under it, who made it, and at
-    /// the top how it fared (its review, or this copy's check). What the player asked of its preview by the
-    /// button on it: play it (true), or stop it.
-    pub(super) fn mod_stage(&self, ui: &mut Ui, frame: Rect, item: &Item, by: &str) -> Option<bool> {
+    /// The chosen mod's picture, large, in `frame`, conduit to conduit; at its upper left how it fared (its
+    /// review, or this copy's check), where nothing beside it tells that (`tells`). What the player asked of its
+    /// preview by the button on it: play it (true), or stop it.
+    pub(super) fn mod_stage(&self, ui: &mut Ui, frame: Rect, item: &Item, tells: bool) -> Option<bool> {
         let ctx = ui.ctx().clone();
         let id = Id::new(("mod_stage", &item.id));
         let response = ui.interact(frame, id, Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, if by.is_empty() { item.name.clone() } else { format!("{}, {by}", item.name) }));
-        let foot = frame.max.y - PLINTH;
-        let over = response.hovered();
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &item.name));
+        let (over, reduced) = (response.hovered(), motion::reduced(&ctx));
         // (It comes up out of the dark as it is chosen, from a step farther off.)
         let since = chosen_since(&ctx, &item.id);
-        let come = if motion::reduced(&ctx) { 1.0 } else { motion::out_cubic(motion::progress(ctx.input(|i| i.time), since, 0.4)) };
+        let come = if reduced { 1.0 } else { motion::out_cubic(motion::progress(ctx.input(|i| i.time), since, 0.4)) };
         if come < 1.0 { ctx.request_repaint(); }
-        let near = ctx.animate_bool_with_time(id.with("near"), over, if motion::reduced(&ctx) { 0.0 } else { 0.35 });
-        let lean = if motion::reduced(&ctx) { Vec2::ZERO } else { posters::leaning(ui, &response, frame, over) };
-        let room = Rect::from_min_max(frame.min + vec2(14.0, 30.0), pos2(frame.max.x - 14.0, foot - 2.0));
-        let room = if self.mods.get(&item.id).is_some() { room } else { room.shrink2(vec2(0.0, 4.0)) };
+        let near = ctx.animate_bool_with_time(id.with("near"), over, if reduced { 0.0 } else { 0.35 });
+        let lean = if reduced { Vec2::ZERO } else { posters::leaning(ui, &response, frame, over) };
+        let room = Rect::from_min_max(frame.min + vec2(14.0, 10.0), pos2(frame.max.x - 14.0, frame.max.y));
         let shown = self.mod_picture(ui, frame, item, &Seen { room, large: true, on: over, near: motion::smooth(near) - 0.8 * (1.0 - come), lean, turn: 0, lit: None, unmarked: false });
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(frame));
         painter.rect_filled(frame, 0.0, Color32::from_black_alpha((215.0 * (1.0 - come)) as u8));
-        painter.add(posters::foot_shade(frame, foot + 4.0));
-        self.mod_coming(ui, frame, foot, &item.id, None);
+        painter.add(metal::shade_inside(frame, 13.0 * weight(&ctx), 0.75));
+        self.mod_coming(ui, frame, frame.max.y, &item.id, None);
+        let corner = Rect::from_min_size(pos2(frame.max.x - 12.0 - MORE.x, frame.min.y + 12.0), MORE);
+        // (In a low picture only what is wrong is told: the rest is in the words under it.)
         let (label, colour) = self.fit_badge(item);
-        getmods::badge(ui, &painter, frame.left_top() + vec2(10.0, 10.0), t(label), colour, egui::Align2::LEFT_TOP);
-
-        // Its icon, where it has one, and its name, as large as fits.
-        let mut left = frame.min.x + 14.0;
-        let icon = self.mods.get(&item.id).and_then(|entry| self.mod_media.borrow_mut().icon(&entry.info));
-        if let Some(icon) = icon {
-            let at = Rect::from_min_size(pos2(left, foot + 7.0), vec2(38.0, 38.0));
-            painter.rect_filled(at.expand(1.0), CornerRadius::same(4), INSET);
-            painter.add(egui::Shape::Rect(egui::epaint::RectShape::filled(at, CornerRadius::same(3), Color32::WHITE).with_texture(icon.id(), getmods::square_uv(&icon))));
-            left += 48.0;
+        if tells && (frame.height() >= 170.0 || colour == WARN || colour == RED) {
+            getmods::badge(ui, &painter, frame.left_top() + vec2(12.0, 12.0), t(label), colour, egui::Align2::LEFT_TOP);
         }
-        let room = (frame.max.x - 14.0 - left).max(1.0);
-        let name = item.name.to_uppercase();
-        let name = widgets::fitted_galley(ui, |size| RichText::new(&name).font(display(size)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0)), 27.0, room, 0.56);
-        let line = line(ui, RichText::new(by).font(strong(12.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(0.5)), room);
-        let words = name.size().y + if by.is_empty() { 0.0 } else { line.size().y };
-        let top = foot + (PLINTH - words) * 0.5 - 1.0;
-        // (Its words come in from the side a moment after it.)
-        let slide = -14.0 * (1.0 - come);
-        let mut painter = painter;
-        painter.multiply_opacity(come);
-        metal::embossed(&painter, pos2(left + slide, top), name.clone(), TEXT_BRIGHT);
-        if !by.is_empty() { painter.galley(pos2(left + slide * 0.6, top + name.size().y), line, AMBER); }
 
         // What else can be done with it, in its corner. (Laid over the picture: what follows goes under that,
         // not under the button.)
-        let corner = Rect::from_min_size(pos2(frame.max.x - 10.0 - MORE.x, frame.min.y + 10.0), MORE);
         let mut corner = ui.new_child(egui::UiBuilder::new().id_salt("mod_stage_more").max_rect(corner));
-        crate::library::head::more_menu(&mut corner, super::mods::mod_menu_id(), &item.id, &item.name, MORE, t("What else can be done with it"));
+        library::head::more_menu(&mut corner, super::mods::mod_menu_id(), &item.id, &item.name, MORE, t("What else can be done with it"));
 
         // Its preview: a button to stop it as it plays (or is read to play), or to play it.
         if !shown.preview || motion::held(&ctx) { return None; }
         let (glyph, label) = if shown.playing { (Glyph::Stop, n("STOP PREVIEW")) } else { (Glyph::Play, n("PLAY PREVIEW")) };
-        let place = Rect::from_min_max(frame.min, pos2(frame.max.x, foot + 4.0));
-        super::mods::banner_button(ui, &ui.painter().with_clip_rect(ui.clip_rect().intersect(frame)), place, Id::new(("mod_preview_button", &item.id)), glyph, label).clicked().then_some(!shown.playing)
+        super::mods::banner_button(ui, &painter, frame, Id::new(("mod_preview_button", &item.id)), glyph, label).clicked().then_some(!shown.playing)
     }
-}
-
-/// How tall the chosen mod's picture stands `width` wide, its name under it, in a pane `height` tall: a
-/// picture twice as wide as it is high, as a mod's own are made, less where that would leave its words too
-/// little; never a mere strip.
-pub(super) fn stage_height(width: f32, height: f32) -> f32 {
-    ((width * 0.5).min(height * 0.52 - PLINTH).max(width * 0.3).max(84.0) + PLINTH).round()
 }
 
 /// Since when the mod `id` has been the one on the stage (egui's time).
@@ -257,95 +233,131 @@ fn chosen_since(ctx: &egui::Context, id: &str) -> f64 {
     })
 }
 
-fn line(ui: &Ui, text: RichText, room: f32) -> std::sync::Arc<egui::Galley> {
-    WidgetText::from(text).into_galley(ui, Some(TextWrapMode::Truncate), room.max(1.0), TextStyle::Body)
-}
-
-/// A mod's card: its name and a line under it, along the foot of its picture.
-pub(super) struct WallCard<'a> {
+/// What a mod's card or its row says.
+pub(super) struct Words<'a> {
     pub name: &'a str,
-    /// The line, its parts (a dot between them) by what they are worth.
+    /// A row's, beside its name: what it is, or how it stands.
+    pub caption: &'a str,
+    /// A card's, its parts (a dot between them) by what they are worth; a row's, a sentence, on two lines at most.
     pub line: &'a str,
-    pub ink: Color32,
+    /// The colour of what is wrong with it, or is under way.
+    pub ink: Option<Color32>,
     pub spoken: &'a str,
     pub chosen: bool,
-    /// Whether it is on: its name is lit.
-    pub on: bool,
+    /// It cannot be used as it is.
+    pub dim: bool,
     /// What is kept clear at the right of its words, for its switch or what it takes to get it.
-    pub room: f32,
+    pub keep: f32,
     pub turn: usize,
 }
 
-/// A card at `rect`: `picture` paints what is in it. Its response, and where it stands (it rises under the
-/// pointer), for what lies on it.
-pub(super) fn card(ui: &mut Ui, id: Id, rect: Rect, card: &WallCard<'_>, picture: impl FnOnce(&Ui, Rect, &Seen)) -> (Response, Rect) {
-    let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), card.chosen, card.spoken));
-    widgets::reveal_focus(ui, &response);
-    if response.clicked() && !card.chosen { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
-    if !ui.is_rect_visible(rect) { return (response, rect); }
-    let framed = Framed::stand(ui, rect, &response, ui.rect_contains_pointer(rect));
-    let inside = framed.inside;
-    let room = inside.width() - 20.0 - card.room;
-    let name = widgets::fitted_galley(ui, |size| RichText::new(card.name).font(strong(size)), 14.5, room, 0.86);
-    let detail = |words: &str| line(ui, RichText::new(words).font(body(11.5)).color(card.ink), room);
-    // (What there is no room for is left out part by part, the last first, before a word is cut short.)
-    let (mut words, mut detail_line) = (card.line, detail(card.line));
-    while detail_line.elided && let Some((kept, _)) = words.rsplit_once(" · ") { (words, detail_line) = (kept, detail(kept)); }
-    // (And the one that is left is a little smaller before that.)
-    let detail = if detail_line.elided { widgets::fitted_galley(ui, |size| RichText::new(words).font(body(size)).color(card.ink), 11.5, room, 0.84) } else { detail_line };
-    let words = name.size().y + 1.0 + detail.size().y;
-    let top = rect_foot(framed.at) - words * 0.5;
-    let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { posters::leaning(ui, &response, inside, framed.on) };
-    let seen = Seen { room: Rect::from_min_max(inside.min + vec2(9.0, 8.0), pos2(inside.max.x - 9.0, top - 6.0)), large: false, on: framed.on, near: motion::smooth(framed.hot), lean, turn: card.turn, lit: None, unmarked: false };
-    picture(ui, inside, &seen);
-    ui.painter().add(shade(inside, top));
-    let brass = framed.frame(ui, &response, card.chosen);
-    let at = pos2(inside.min.x + 10.0, top);
-    let painter = ui.painter();
-    let ink = if card.chosen { AMBER_BRIGHT } else if card.on { TEXT_BRIGHT } else { TEXT.lerp_to_gamma(TEXT_BRIGHT, brass) };
-    painter.galley_with_override_text_color(at + vec2(1.0, 1.0), name.clone(), Color32::from_black_alpha(220));
-    painter.galley_with_override_text_color(at, name.clone(), ink);
-    painter.galley_with_override_text_color(at + vec2(1.0, name.size().y + 2.0), detail.clone(), Color32::from_black_alpha(200));
-    painter.galley(at + vec2(0.0, name.size().y + 1.0), detail, card.ink);
-    widgets::focus_ring(ui, &response, framed.at);
-    (response.on_hover_cursor(egui::CursorIcon::PointingHand), framed.at)
+/// A mod's bay at `rect`, its picture `well` tall over its words: `picture` paints what is in it. Its response, and
+/// where its picture is.
+pub(super) fn card(ui: &mut Ui, id: Id, rect: Rect, well: f32, words: &Words<'_>, picture: impl FnOnce(&Ui, Rect, &Seen)) -> (Response, Rect) {
+    let card = library::Card { title: words.name, detail: words.line, ink: words.ink, selected: words.chosen, dim: words.dim, spoken: words.spoken, keep: words.keep, ..Default::default() };
+    let response = library::card_seen(ui, id, rect, well, card, |ui, frame, response, lit| picture(ui, frame, &Seen::looked_at(ui, frame, response, lit, words.turn)));
+    (response, rect.with_max_y(rect.min.y + well))
 }
 
-/// Where the middle of the words of a card at `at` is, down the page.
-fn rect_foot(at: Rect) -> f32 { at.max.y - WORDS }
+/// How wide a row's picture is, by the row's height.
+const PICTURE: f32 = 1.45;
 
-/// Where on a card at `at` its switch stands, its middle: `wide` across, right of its words.
-pub(super) fn card_control(at: Rect, wide: f32) -> egui::Pos2 { pos2(at.right() - 13.0 - wide * 0.5, rect_foot(at)) }
+/// A mod's row at `rect`: its picture at the left from bar to bar, then its name, what it is and a sentence on it.
+/// Its response, and where its picture is.
+pub(super) fn row(ui: &mut Ui, id: Id, rect: Rect, words: &Words<'_>, picture: impl FnOnce(&Ui, Rect, &Seen)) -> (Response, Rect) {
+    let frame = rect.with_max_x((rect.min.x + rect.height() * PICTURE).min(rect.center().x).round());
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), words.chosen, words.spoken));
+    widgets::reveal_focus(ui, &response);
+    if response.clicked() && !words.chosen { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
+    if !ui.is_rect_visible(rect) { return (response, frame); }
+    let k = weight(ui.ctx());
+    let lit = heat(ui, &response);
+    let shown = lit.max(if words.chosen { 1.0 } else { 0.0 });
+    let on = if words.chosen { 1.0 } else { 0.42 * lit };
+    if on > 0.01 { ui.painter().add(wash(rect.with_min_x(frame.max.x), on)); }
+    picture(ui, frame, &Seen::looked_at(ui, frame, &response, lit, words.turn));
+    library::dimmed(ui, frame, shown, words.dim);
+    ui.painter().add(metal::shade_inside(frame, 13.0 * k, 0.8));
 
-/// The middle of what is seen of the picture on a card at `at`, over its words.
-pub(super) fn card_middle(at: Rect) -> egui::Pos2 { pos2(at.center().x, (at.min.y + rect_foot(at) - 20.0) * 0.5) }
+    let (left, tall) = (frame.max.x + by(k, 12.0, 18.0), rect.height());
+    let room = (rect.max.x - by(k, 10.0, 14.0) - words.keep - left).max(1.0);
+    let name = words.name.to_uppercase();
+    let caption = widgets::galley(ui, RichText::new(words.caption).font(label(by(k, 11.4, 12.4))));
+    // (What is wrong with it, or is under way, keeps its room beside the name; what it merely is gives way to that.)
+    let beside = if words.caption.is_empty() { 0.0 } else { caption.size().x + 12.0 };
+    let name_room = if words.ink.is_some() { (room - beside).max(room * 0.5) } else { room };
+    let name = widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), by(k, 15.0, 17.0), name_room, 0.8);
+    let line = rect.min.y + tall * 0.25;
+    let after = left + name.size().x + 12.0;
+    let left_over = left + room - after;
+    lettered(ui, level_with(&name, left, line), name, library::named(shown, words.dim));
+    let ink = words.ink.unwrap_or(if words.dim { STEEL_DIM } else { CREAM_DIM });
+    let set = |room: f32| widgets::fitted_galley(ui, |size| RichText::new(words.caption).font(label(size)), by(k, 11.4, 12.4), room.max(1.0), 0.8);
+    // (Beside the name where there is room for all of it; else what is wrong with it is said over its sentence, never cut
+    // off.)
+    let mut over = false;
+    if beside > 0.0 {
+        let fitted = if beside - 12.0 <= left_over { caption } else { set(left_over) };
+        over = fitted.elided && words.ink.is_some() && tall >= 58.0;
+        if !fitted.elided || words.ink.is_some() && !over {
+            ui.painter().galley_with_override_text_color(level_with(&fitted, after, line), fitted, ink);
+        }
+    }
+    let mut sentence = LayoutJob::simple(words.line.to_string(), body(by(k, 12.6, 14.2)), Color32::PLACEHOLDER, room);
+    sentence.wrap.max_rows = if tall >= 58.0 && !over { 2 } else { 1 };
+    let sentence = ui.painter().layout_job(sentence);
+    let mut from = rect.min.y + tall * 0.53;
+    if over {
+        let caption = set(room);
+        ui.painter().galley_with_override_text_color(standing_on(&caption, left, from), caption, ink);
+        from += sentence.size().y;
+    }
+    ui.painter().galley_with_override_text_color(standing_on(&sentence, left, from), sentence, library::said(shown, words.dim));
+    widgets::focus_ring(ui, &response, rect.shrink(steel::rib_half(k) + 3.0));
+    (response.on_hover_cursor(egui::CursorIcon::PointingHand), frame)
+}
+
+/// Where what is done with a mod stands on its card or its row `rect`, its middle: `wide` across, at the right of its
+/// words, its `picture` beside them or over them.
+pub(super) fn control(rect: Rect, picture: Rect, wide: f32, weight: f32) -> Pos2 {
+    if picture.max.x < rect.max.x - 1.0 {
+        pos2(rect.right() - by(weight, 10.0, 14.0) - wide * 0.5, rect.center().y)
+    } else {
+        pos2(rect.right() - by(weight, 10.0, 16.0) - wide * 0.5, (picture.max.y + rect.max.y) * 0.5)
+    }
+}
 
 /// What gets a mod that is not installed, on a button at the right of its card's words: how much it downloads;
 /// an arrow out, to its creators' website, where only they hand it out; a cross while it is on its way.
 pub(super) struct ToGet {
     way: Way,
     words: Option<std::sync::Arc<egui::Galley>>,
-    pub wide: f32,
+    size: Vec2,
 }
+
+/// How wide its picture is, and how far its words are from that.
+const ICON: Vec2 = vec2(14.0, 6.0);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Way { Download, Website, Cancel }
 
 impl ToGet {
-    /// `under_way`: an install of it is.
-    pub(super) fn of(ui: &Ui, item: &Item, under_way: bool) -> Option<ToGet> {
+    /// `under_way`: an install of it is; `tall`: as high as the switches of the mods that are in.
+    pub(super) fn of(ui: &Ui, item: &Item, under_way: bool, tall: f32) -> Option<ToGet> {
         let entry = item.catalogue?;
         let file = entry.file.filter(|file| file.can_download());
         let way = if under_way { Way::Cancel } else if file.is_some() { Way::Download } else { Way::Website };
-        let words = file.filter(|_| !under_way).map(|file| widgets::galley(ui, RichText::new(getmods::megabytes(file.bytes)).font(strong(11.5)).color(Color32::PLACEHOLDER)));
-        let wide = words.as_ref().map_or(26.0, |words| words.size().x + 31.0).ceil();
-        Some(ToGet { way, words, wide })
+        let words = file.filter(|_| !under_way).map(|file| widgets::galley(ui, RichText::new(getmods::megabytes(file.bytes)).font(strong(if tall >= 26.0 { 13.5 } else { 12.0 }))));
+        let wide = words.as_ref().map_or(ICON.x, |words| ICON.x + ICON.y + words.size().x) + 2.0 * (metal::slab_inset(vec2(f32::INFINITY, tall)) + 2.0);
+        Some(ToGet { way, words, size: vec2(wide.ceil(), tall) })
     }
 
-    /// The button, on the card at `at`: whether it was pressed. `wait`: why nothing is downloaded now, if so.
-    pub(super) fn button(&self, ui: &mut Ui, at: Rect, item: &Item, wait: Option<&str>) -> bool {
-        let rect = Rect::from_center_size(card_control(at, self.wide), vec2(self.wide, 24.0)).round_ui();
+    pub(super) fn wide(&self) -> f32 { self.size.x }
+
+    /// The button, its middle at `centre`: whether it was pressed. `wait`: why nothing is downloaded now, if so.
+    pub(super) fn button(&self, ui: &mut Ui, centre: Pos2, item: &Item, wait: Option<&str>) -> bool {
+        let rect = Rect::from_center_size(centre, self.size).round_ui();
         let why = wait.filter(|_| self.way == Way::Download);
         let response = ui.interact(rect, Id::new(("mod_get", &item.id)), if why.is_none() { Sense::click() } else { Sense::hover() });
         let entry = item.catalogue;
@@ -355,19 +367,15 @@ impl ToGet {
         widgets::reveal_focus(ui, &response);
         if ui.is_rect_visible(rect) {
             let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), why.is_none() && (response.hovered() || response.has_focus()), if motion::reduced(ui.ctx()) { 0.0 } else { 0.12 });
-            let down = response.is_pointer_button_down_on();
-            let painter = ui.painter();
-            // (A dark plate till it is pointed at, then the brass of what is there to be pressed.)
-            painter.rect_filled(rect, 3.0, Color32::from_black_alpha(150));
-            painter.rect_stroke(rect, 3.0, Stroke::new(1.0, STEEL_DIM.gamma_multiply(0.9)), StrokeKind::Inside);
-            let brass = metal::Slab::Brass;
-            if hot > 0.5 { painter.add(metal::slab(ui.ctx(), rect.shrink(1.0), brass, hot, down)); }
-            let ink = if hot > 0.5 { brass.text(hot) } else if why.is_some() { STEEL_DIM } else { TEXT };
-            let middle = rect.center() + vec2(0.0, if down { 1.0 } else { 0.0 });
+            let down = why.is_none() && response.is_pointer_button_down_on();
+            let (painter, plain) = (ui.painter(), metal::Slab::Plain);
+            painter.add(if why.is_some() { metal::slab_off(ui.ctx(), rect, plain) } else { metal::slab(ui.ctx(), rect, plain, hot, down) });
+            let ink = if down { ON_LIVE } else if why.is_some() { STEEL_DIM } else { plain.text(hot) };
             let icon = match self.way { Way::Download => MenuIcon::Download, Way::Website => MenuIcon::Web, Way::Cancel => MenuIcon::Cancel };
-            let mark = if self.words.is_some() { pos2(rect.left() + 13.0, middle.y) } else { middle };
-            crate::library::menu::paint_icon(painter, icon, mark, ink);
-            if let Some(words) = &self.words { painter.galley_with_override_text_color(pos2(rect.left() + 23.0, middle.y - words.size().y * 0.5).round_ui(), words.clone(), ink); }
+            let across = self.words.as_ref().map_or(ICON.x, |words| ICON.x + ICON.y + words.size().x);
+            let left = rect.center().x - across * 0.5;
+            library::menu::paint_icon(painter, icon, pos2(left + ICON.x * 0.5, rect.center().y), ink);
+            if let Some(words) = &self.words { painter.galley_with_override_text_color(level_with(words, left + ICON.x + ICON.y, rect.center().y), words.clone(), ink); }
             widgets::focus_ring(ui, &response, rect);
         }
         let response = match (why, self.way, entry) {
@@ -386,29 +394,10 @@ impl ToGet {
     }
 }
 
-/// The shade a card's words stand on, whole from `top` down: hardly any of it above them, where those pictured
-/// have their feet.
-fn shade(rect: Rect, top: f32) -> egui::Shape {
-    const RISE: f32 = 16.0;
-    let mut mesh = egui::Mesh::default();
-    let stops = [(top - RISE, 0.0), (top - RISE * 0.5, 0.34), (top, 0.80), (top + 6.0, 0.90), (rect.max.y, 0.95)];
-    for (k, (y, share)) in stops.into_iter().enumerate() {
-        let colour = Color32::from_rgba_unmultiplied(6, 7, 10, (255.0 * share) as u8);
-        mesh.colored_vertex(pos2(rect.min.x, y.max(rect.min.y)), colour);
-        mesh.colored_vertex(pos2(rect.max.x, y.max(rect.min.y)), colour);
-        if k > 0 {
-            let a = 2 * (k as u32 - 1);
-            mesh.add_triangle(a, a + 1, a + 2);
-            mesh.add_triangle(a + 1, a + 3, a + 2);
-        }
-    }
-    egui::Shape::mesh(mesh)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Pos2, Shape};
+    use egui::Shape;
 
     fn words(shape: &Shape, into: &mut Vec<String>) {
         match shape {
@@ -433,8 +422,8 @@ mod tests {
         for step in 0..60 {
             let wide = 300.0 - step as f32 * 4.0;
             let mut output = ctx.run_ui(input(Vec::new()), |ui| {
-                let shown = WallCard { name: "Frontier", line: parts[2], ink: STEEL, spoken: "", chosen: false, on: true, room: 0.0, turn: 0 };
-                card(ui, Id::new("card"), Rect::from_min_size(pos2(10.0, 10.0), vec2(wide, 110.0)), &shown, |_, _, _| {});
+                let shown = Words { name: "Frontier", caption: "", line: parts[2], ink: None, spoken: "", chosen: false, dim: false, keep: 0.0, turn: 0 };
+                card(ui, Id::new("card"), Rect::from_min_size(pos2(10.0, 10.0), vec2(wide, 170.0)), 110.0, &shown, |_, _, _| {});
             });
             output.textures_delta.clear();
             let mut found = Vec::new();
@@ -446,6 +435,42 @@ mod tests {
         assert!(seen[3..].iter().all(|line| line.ends_with('…') && !line.contains('·')), "then only who made it, cut: {seen:?}");
     }
 
+    /// A row's picture is at its left from bar to bar, and what is done with its mod at its right end, clear of the
+    /// words; a card's is under its picture. What a mod waits for is said beside its name however long that is; what it
+    /// merely is, where there is room for it.
+    #[test]
+    fn a_rows_words_keep_clear_of_what_is_done_with_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let long = "The Extraordinarily Thorough Balance Overhaul: Community League Edition";
+        for (name, ink, caption, said) in [("Frontier", None, "UNITS", true), (long, None, "COMPUTER PLAYER", false), (long, Some(RED), "UPDATE FAILED", true)] {
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(520.0, 100.0));
+            let keep = 120.0;
+            let mut picture = Rect::NOTHING;
+            let mut output = ctx.run_ui(input(Vec::new()), |ui| {
+                let shown = Words { name, caption, line: "A few words on it, long enough for a second line of them, and then for some more than that.", ink, spoken: "", chosen: true, dim: false, keep, turn: 0 };
+                picture = row(ui, Id::new("row"), rect, &shown, |_, _, _| {}).1;
+            });
+            output.textures_delta.clear();
+            assert_eq!((picture.min, picture.max.y), (rect.min, rect.max.y), "from bar to bar");
+            let spot = control(rect, picture, keep - 8.0, 0.62);
+            assert!((spot.y - rect.center().y).abs() < 0.5 && spot.x + (keep - 8.0) * 0.5 < rect.max.x - 5.0, "at its right end: {spot:?}");
+            fn texts(shape: &Shape, into: &mut Vec<(String, Rect)>) {
+                match shape {
+                    Shape::Text(text) => into.push((text.galley.job.text.clone(), Rect::from_min_size(text.pos, text.galley.size()))),
+                    Shape::Vec(shapes) => for shape in shapes { texts(shape, into); },
+                    _ => {}
+                }
+            }
+            let mut all = Vec::new();
+            for shape in &output.shapes { texts(&shape.shape, &mut all); }
+            assert!(all.iter().all(|(_, at)| at.min.x > picture.max.x && at.max.x < spot.x - (keep - 8.0) * 0.5 + 1.0), "{all:?} against {spot:?}");
+            assert_eq!(all.iter().any(|(words, _)| words == caption), said, "{caption} beside {name}: {all:?}");
+        }
+        let (card, picture) = (Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 160.0)), Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 110.0)));
+        assert_eq!(control(card, picture, 60.0, 0.62), pos2(160.0, 135.0));
+    }
+
     /// The button on a card that is not installed: a click downloads the mod, or gives up its download, or
     /// opens the page of one only its creators hand out; nothing where downloads wait.
     #[test]
@@ -454,18 +479,14 @@ mod tests {
         crate::theme::install(&ctx);
         let none = crate::modlist::ModList::scan(Vec::new(), &[]);
         let item = |id: &str| Item::of(&none, id).expect("in the catalogue");
-        let at = Rect::from_min_size(pos2(20.0, 20.0), vec2(220.0, 110.0));
+        let spot = pos2(200.0, 90.0);
         let press = |item: &Item, under_way: bool, wait: Option<&str>| {
-            // (Where it stands goes by how wide its words are.)
-            let mut wide = 0.0;
-            ctx.run_ui(input(Vec::new()), |ui| wide = ToGet::of(ui, item, under_way).unwrap().wide).drop_without_applying_deltas();
-            let spot = card_control(at, wide);
             let button = |pressed| egui::Event::PointerButton { pos: spot, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             let mut got = None;
             for events in [vec![egui::Event::PointerMoved(spot)], vec![button(true)], vec![button(false)]] {
                 ctx.run_ui(input(events), |ui| {
-                    let get = ToGet::of(ui, item, under_way).unwrap();
-                    if get.button(ui, at, item, wait) { got = get.action(item); }
+                    let get = ToGet::of(ui, item, under_way, 24.0).unwrap();
+                    if get.button(ui, spot, item, wait) { got = get.action(item); }
                 }).drop_without_applying_deltas();
             }
             got

@@ -136,7 +136,7 @@ impl Editor {
                     im.preview = Some(ui.ctx().load_texture("editor-import-preview", preview(p, 300), egui::TextureOptions::LINEAR));
                 }
                 let (rect, _) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 3.0, egui::Color32::from_black_alpha(120));
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(120));
                 match &im.preview {
                     Some(tex) => {
                         let size = tex.size_vec2();
@@ -206,7 +206,7 @@ impl Editor {
                             .font(body(12.0)).color(STEEL)).wrap());
                     }
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut im.dither, RichText::new(t("Dither")).color(TEXT));
+                        check_words(ui, &mut im.dither, t("Dither"));
                         ui.label(RichText::new(t("mixes TA's colours for smoother shades")).font(body(12.0)).color(STEEL_DIM));
                     });
                     let (aw, ah) = if im.what == ImportAs::Brush { im.brush_tiles() } else { (tw, th) };

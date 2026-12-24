@@ -230,9 +230,9 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
     let (title, colour) = match (outcome, mission.is_some()) {
         // (An endless siege always ends in defeat: how long it lasted is the thing.)
         _ if endless => (n("OVERRUN"), RED),
-        (Outcome::Victory, false) => (n("VICTORY"), AMBER),
+        (Outcome::Victory, false) => (n("VICTORY"), CREAM_BRIGHT),
         (Outcome::Defeat, false) => (n("DEFEAT"), RED),
-        (Outcome::Victory, true) => (n("MISSION ACCOMPLISHED"), AMBER),
+        (Outcome::Victory, true) => (n("MISSION ACCOMPLISHED"), CREAM_BRIGHT),
         (Outcome::Defeat, true) => (n("MISSION FAILED"), RED),
     };
     let screen = ctx.content_rect();
@@ -280,7 +280,8 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
         let lift = TSTransform::from_translation(vec2(0.0, 24.0 * (1.0 - rise)));
         ui.with_visual_transform(lift, |ui| {
             let room = screen.bottom() - margin - ui.cursor().top();
-            let page = Panel::new("").width(width - 48.0).max_height(room.max(220.0)).accent(colour);
+            let lamps = if won { ta_ui::steel::Lamp::Green } else { ta_ui::steel::Lamp::Red };
+            let page = Panel::new("").width(width - 48.0).max_height(room.max(220.0)).lamps(lamps);
             let response = page.show_with_footer(ui, 40.0, |ui| debrief(ui, game, best_pic, t, fit), |ui| footer(ui, &ways, outcome));
             choice = response.inner.1;
         });
@@ -392,7 +393,7 @@ fn banner(ui: &mut egui::Ui, game: &Game, title: &'static str, colour: Color32, 
         }
         // (Computer players who played with a bonus: which, and how much.)
         if let Some(who) = game.setup.bonus_words() {
-            said = said.union(shadowed(ui, w::caption(&tf("COMPUTER BONUS · {who}", &[("who", &upper(&who))])).color(AMBER_BRIGHT)));
+            said = said.union(shadowed(ui, w::caption(&tf("COMPUTER BONUS · {who}", &[("who", &upper(&who))])).color(CREAM)));
         }
         if game.cheated() {
             said = said.union(shadowed(ui, w::caption("CHEATS USED").color(RED)));
@@ -427,7 +428,7 @@ fn captions(game: &Game) -> Vec<(String, Color32)> {
     let endless = game.scenario.as_ref().is_some_and(|s| s.kind == crate::scenario::Kind::Endless);
     let won = game.outcome == Some(Outcome::Victory);
     match &game.scenario {
-        Some(s) if endless => vec![(tf("{title} · HELD OUT FOR {clock}", &[("title", &upper(crate::scenario::words(&s.id, &s.title))), ("clock", &time)]), AMBER_BRIGHT)],
+        Some(s) if endless => vec![(tf("{title} · HELD OUT FOR {clock}", &[("title", &upper(crate::scenario::words(&s.id, &s.title))), ("clock", &time)]), CREAM_BRIGHT)],
         Some(s) => vec![(tf("{title} · BATTLE TIME {clock}", &[("title", &upper(crate::scenario::words(&s.id, &s.title))), ("clock", &time)]), STEEL)],
         // A Conquest battle: the system taken or holding out, and where its report is.
         None if let Some(cs) = &game.setup.conquest => {
@@ -441,10 +442,10 @@ fn captions(game: &Game) -> Vec<(String, Color32)> {
             };
             // (One that was decided before, played on from an older save: no report comes of it.)
             let report = match game.conquest_standing.after() {
-                Some(past) => (t(past).to_string(), AMBER),
+                Some(past) => (t(past).to_string(), WARN),
                 None => (t("Continue the conquest for the battle's report.").to_string(), STEEL),
             };
-            vec![(caption, if won { AMBER_BRIGHT } else { TEXT }), report]
+            vec![(caption, if won { CREAM_BRIGHT } else { TEXT }), report]
         }
         None if game.setup.mission.is_some() => vec![(tf("BATTLE TIME {clock}", &[("clock", &time)]), STEEL)],
         None => vec![(tf("{title} · BATTLE TIME {clock}", &[("title", &upper(&game.map_title)), ("clock", &time)]), STEEL)],
@@ -485,7 +486,7 @@ fn summarise(game: &Game, outcome: Outcome) -> Summary {
     let colour_of = |player: u8| players.get(player as usize).map_or(STEEL, |p| crate::palette::team_color(p.color));
     let mut moments = Vec::new();
     if let Some(tick) = chronicle.first_blood {
-        moments.push(Moment { tick, text: t("First blood").to_string(), colour: AMBER });
+        moments.push(Moment { tick, text: t("First blood").to_string(), colour: CREAM });
     }
     for m in &chronicle.commanders {
         let text = if m.player == me { t("You lost your Commander").to_string() } else { tf("{player} lost their Commander", &[("player", &game.player_label(m.player))]) };
@@ -511,7 +512,7 @@ fn summarise(game: &Game, outcome: Outcome) -> Summary {
         (Outcome::Victory, true) => n("MISSION ACCOMPLISHED"),
         (Outcome::Defeat, true) => n("MISSION FAILED"),
     };
-    moments.push(Moment { tick: sim.tick, text: t(end).to_string(), colour: if outcome == Outcome::Victory && !endless { AMBER_BRIGHT } else { RED } });
+    moments.push(Moment { tick: sim.tick, text: t(end).to_string(), colour: if outcome == Outcome::Victory && !endless { CREAM_BRIGHT } else { RED } });
     Summary { players: players.clone(), finals: crate::stats::finals(game), figures, best, moments, verdict: verdict(game, outcome) }
 }
 
@@ -624,7 +625,6 @@ fn card(ui: &mut egui::Ui, caption: &str, compact: bool, least: f32, add: impl F
     egui::Frame::new()
         .fill(INSET)
         .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(3)
         .inner_margin(if compact { egui::Margin::symmetric(10, 6) } else { egui::Margin::symmetric(12, 10) })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -639,7 +639,7 @@ fn card(ui: &mut egui::Ui, caption: &str, compact: bool, least: f32, add: impl F
 }
 
 /// The player's figures, a card each in a row (two rows where narrow), `k` of the way to their
-/// values; the best of every player's in brass.
+/// values; the best of every player's in green.
 fn figures(ui: &mut egui::Ui, figures: &[Figure], k: f32, fit: Fit) {
     let compact = fit.compact;
     let gap = 8.0;
@@ -656,16 +656,16 @@ fn figures(ui: &mut egui::Ui, figures: &[Figure], k: f32, fit: Fit) {
                 let w = if i + 1 == across { width - (across as f32 - 1.0) * (each + gap) } else { each };
                 let (rect, response) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
                 let p = ui.painter();
-                p.rect(rect, CornerRadius::same(3), INSET, Stroke::new(1.0, LINE), StrokeKind::Inside);
+                p.rect(rect, CornerRadius::ZERO, INSET, Stroke::new(1.0, LINE), StrokeKind::Inside);
                 // (One line, smaller where a translation runs over, and cut short where it still
                 // does, whole on hover: a table's caption may break in two.)
                 let words = t(f.caption).replace('\n', " ");
-                let caption = w::fitted_galley(ui, |size| RichText::new(&words).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2 * size / 11.5)).color(STEEL), 11.5, w - 20.0, 0.78);
+                let caption = w::fitted_galley(ui, |size| RichText::new(&words).font(strong(size)).color(STEEL), 11.5, w - 20.0, 0.78);
                 let cut = caption.elided;
                 p.galley(rect.min + vec2(10.0, if compact { 5.0 } else { 8.0 }), caption, STEEL);
                 let response = if cut { response.on_hover_text(words) } else { response };
                 let value = (f.write)(f.value * k as f64);
-                let colour = if f.lead { AMBER_BRIGHT } else { TEXT_BRIGHT };
+                let colour = if f.lead { GREEN } else { TEXT_BRIGHT };
                 let size = if compact { 20.0 } else { 28.0 };
                 let galley = ui.painter().layout_no_wrap(value, display(size), colour);
                 let at = pos2(rect.min.x + 10.0, rect.max.y - if compact { 4.0 } else { 6.0 } - galley.size().y);
@@ -703,7 +703,7 @@ fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<Uni
                 ui.spacing_mut().item_spacing.y = if compact { 1.0 } else { 3.0 };
                 ui.add(egui::Label::new(RichText::new(td(&ty.def.display_name)).font(strong(if compact { 15.0 } else { 17.0 })).color(TEXT_BRIGHT)).wrap());
                 let kills = if best.kills == 1 { t("1 kill").to_string() } else { tf("{n} kills", &[("n", &best.kills)]) };
-                ui.label(RichText::new(kills).font(strong(if compact { 13.5 } else { 15.0 })).color(AMBER_BRIGHT));
+                ui.label(RichText::new(kills).font(strong(if compact { 13.5 } else { 15.0 })).color(CREAM_BRIGHT));
                 let fate = if best.alive { t("Still standing") } else { t("Destroyed in the battle") };
                 ui.label(RichText::new(fate).font(body(12.5)).color(if best.alive { GREEN } else { STEEL }));
             });
@@ -721,7 +721,7 @@ fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool, least: f32
         for (m, time) in moments.iter().zip(times) {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(widest + 12.0, 20.0), Sense::hover());
-                ui.painter().rect(rect, CornerRadius::same(2), Color32::from_black_alpha(110), Stroke::new(1.0, m.colour.gamma_multiply(0.6)), StrokeKind::Inside);
+                ui.painter().rect(rect, CornerRadius::ZERO, Color32::from_black_alpha(110), Stroke::new(1.0, m.colour.gamma_multiply(0.6)), StrokeKind::Inside);
                 ui.painter().galley(rect.center() - time.size() / 2.0, time, CREAM);
                 ui.add(egui::Label::new(RichText::new(&m.text).font(body(13.5)).color(TEXT_BRIGHT)).wrap());
             });
@@ -729,8 +729,8 @@ fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool, least: f32
     })
 }
 
-/// What next: the battle's highlights on the left; the way home, and the next step in brass,
-/// on the right.
+/// What next: the battle's highlights on the left; the way home, and the next step alight, on
+/// the right.
 fn footer(ui: &mut egui::Ui, ways: &Ways, outcome: Outcome) -> Option<Choice> {
     let mut choice = None;
     ui.horizontal(|ui| {

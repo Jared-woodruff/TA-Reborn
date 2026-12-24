@@ -11,7 +11,7 @@
 //! glass itself). The unit's state is on the console's screens (`draw_instruments`), or, where no
 //! console is in view, on panels along the picture's foot (`Layout`): never both.
 //!
-//! The look is TA's own: gunmetal, bolts, amber lamps and green phosphor, not a hologram.
+//! The look is TA's own: gunmetal, bolts, lamps and green phosphor, not a hologram.
 //!
 //! What the displays read (`data`: the unit's hull, rank, speed, heading and attitude, the weather
 //! and the ground), the kit they are drawn with (`kit`) and the pages they show (`pages`, the
@@ -38,7 +38,7 @@ use ta_ui::i18n::{n, t, td, tf, upper};
 
 use crate::game::Game;
 use crate::perspective::{Cockpit, Perspective, WeaponState, ZOOMS};
-use crate::theme::{AMBER, AMBER_BRIGHT, AMBER_DIM, GREEN, RED, STEEL, STEEL_DIM, TEXT, mono};
+use crate::theme::{CREAM, CREAM_BRIGHT, CREAM_DIM, ENERGY_INK, GREEN, LIVE, METAL_INK, RED, STEEL, STEEL_DIM, TEXT, mono};
 
 /// The phosphor of the cockpit's screens.
 pub(crate) const PHOSPHOR: Color32 = Color32::from_rgb(150, 236, 118);
@@ -126,12 +126,12 @@ fn lettering(rect: Rect) -> f32 {
 /// The tag that says the player is driving the unit (E): on a plate like the keys', its top
 /// centred on `at`, `scale` times its size at 1080 lines. Returns the room it takes.
 fn control_tag(painter: &Painter, at: Pos2, scale: f32, alpha: f32) -> Rect {
-    let galley = painter.layout_no_wrap(t("IN CONTROL").to_string(), mono(14.0 * scale), AMBER_BRIGHT);
+    let galley = painter.layout_no_wrap(t("IN CONTROL").to_string(), mono(14.0 * scale), CREAM_BRIGHT);
     let pad = vec2(9.0, 4.0) * scale;
     let chip = Rect::from_min_size(at - vec2(galley.size().x / 2.0 + pad.x, 0.0), galley.size() + 2.0 * pad);
-    painter.rect_filled(chip, 3.0 * scale, Color32::from_black_alpha((165.0 * alpha) as u8));
-    painter.rect_stroke(chip, 3.0 * scale, egui::Stroke::new(scale.max(1.0), fade(AMBER, 0.55 * alpha)), egui::StrokeKind::Inside);
-    painter.galley(chip.min + pad, galley, fade(AMBER_BRIGHT, alpha));
+    painter.rect_filled(chip, 0.0, Color32::from_black_alpha((165.0 * alpha) as u8));
+    painter.rect_stroke(chip, 0.0, egui::Stroke::new(scale.max(1.0), fade(LIVE, 0.55 * alpha)), egui::StrokeKind::Inside);
+    painter.galley(chip.min + pad, galley, fade(CREAM_BRIGHT, alpha));
     chip
 }
 
@@ -152,7 +152,7 @@ fn accent(side: &str) -> Color32 {
     } else if side.eq_ignore_ascii_case("CORE") {
         Color32::from_rgb(206, 72, 52)
     } else {
-        AMBER
+        STEEL
     }
 }
 
@@ -291,7 +291,7 @@ pub fn draw(p: &Perspective, ctx: &egui::Context, game: &Game, camera: &Camera, 
     // The magnification, at the upper left of the sight (the range finder stands at its right).
     if p.zoom > 0 && !p.chase {
         let at = view.rect.center() + vec2(-pen.s(118.0), -pen.s(64.0));
-        room.push(projected(&world, at, Align2::RIGHT_CENTER, format!("×{:.1}", ZOOMS[p.zoom]), mono(pen.s(15.0)), fade(if p.cockpit.flies() { PHOSPHOR } else { AMBER_BRIGHT }, on * 0.85)));
+        room.push(projected(&world, at, Align2::RIGHT_CENTER, format!("×{:.1}", ZOOMS[p.zoom]), mono(pen.s(15.0)), fade(if p.cockpit.flies() { PHOSPHOR } else { CREAM_BRIGHT }, on * 0.85)));
     }
     let target = sight::bracket(&pen, &view, &window, p, game, now, &room);
     if let Some((mark, since)) = &p.hud.destroyed {
@@ -619,7 +619,7 @@ fn glass_status(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         // Its number on a tag, lit while it is ready (and as it fires).
         let tag = Rect::from_center_size(pos2(g.left() + name_px * 0.42, mid), vec2(name_px * 0.84, name_px * 0.95));
         let lit = w.ready || fired || starved;
-        painter.rect_filled(tag, mm(0.8), fade(colour, if lit { 0.95 } else { 0.4 }));
+        painter.rect_filled(tag, 0.0, fade(colour, if lit { 0.95 } else { 0.4 }));
         painter.text(tag.center(), Align2::CENTER_CENTER, format!("{}", i + 1), mono(name_px * 0.8), Color32::from_rgb(10, 18, 8));
         // Its state in a word at the right; its name in what room is left.
         let state = w.word();
@@ -761,7 +761,7 @@ fn glass_radar(painter: &Painter, r: Rect, p: &Perspective, game: &Game, now: f6
         painter.line_segment([c + d * rad, c + d * (rad - mm(if k % 3 == 0 { 3.5 } else { 2.0 }))], Stroke::new(mm(0.45), fade(PHOSPHOR, 0.6)));
     }
     let north = vec2(-s, co);
-    painter.text(c + north * (rad - mm(8.5)), Align2::CENTER_CENTER, t("N"), mono(mm(7.5)), AMBER);
+    painter.text(c + north * (rad - mm(8.5)), Align2::CENTER_CENTER, t("N"), mono(mm(7.5)), CREAM);
     // The sweep and its afterglow.
     sweep(painter, c, rad, p.hud.sweep, mm(0.7), 1.0);
     let Some(me) = game.sim.unit(p.unit) else { return };
@@ -785,7 +785,7 @@ fn glass_radar(painter: &Painter, r: Rect, p: &Perspective, game: &Game, now: f6
         let enemy = game.sim.is_enemy(me.owner, u.owner);
         // (Radar alone: a blip, no more.)
         if game.seen(u) == Seen::Radar {
-            painter.circle_filled(q, mm(1.8), fade(AMBER_DIM, 0.9));
+            painter.circle_filled(q, mm(1.8), fade(CREAM_DIM, 0.9));
             continue;
         }
         let colour = if enemy { RED } else { PHOSPHOR };
@@ -796,7 +796,7 @@ fn glass_radar(painter: &Painter, r: Rect, p: &Perspective, game: &Game, now: f6
             painter.circle_filled(q, if enemy { mm(2.4) } else { mm(1.8) }, colour);
         }
         if target == Some(u.id) {
-            painter.circle_stroke(q, mm(3.6), Stroke::new(mm(0.5), AMBER_BRIGHT));
+            painter.circle_stroke(q, mm(3.6), Stroke::new(mm(0.5), CREAM_BRIGHT));
         }
         // (Firing at the unit: a ring swelling round it, as the threats' chevrons pulse.)
         if enemy && u.weapons.iter().any(|w| w.target == Some(ta_sim::Target::Unit(p.unit))) {
@@ -808,7 +808,7 @@ fn glass_radar(painter: &Painter, r: Rect, p: &Perspective, game: &Game, now: f6
     let h = me.heading as f32 * std::f32::consts::TAU / 65536.0 - look;
     let dir = vec2(-h.sin(), -h.cos());
     let side = vec2(-dir.y, dir.x);
-    painter.add(Shape::convex_polygon(vec![c + dir * mm(4.0), c - dir * mm(2.0) + side * mm(2.4), c - dir * mm(2.0) - side * mm(2.4)], AMBER_BRIGHT, Stroke::NONE));
+    painter.add(Shape::convex_polygon(vec![c + dir * mm(4.0), c - dir * mm(2.0) + side * mm(2.4), c - dir * mm(2.0) - side * mm(2.4)], CREAM_BRIGHT, Stroke::NONE));
     // (How far its rim reaches, in metres.)
     painter.text(pos2(c.x, c.y + rad * 0.82), Align2::CENTER_CENTER, format!("{} {}", metres(range).round() as i32, t("M")), mono(mm(5.4)), fade(PHOSPHOR, 0.6));
 }
@@ -837,8 +837,8 @@ fn glass_compass(painter: &Painter, r: Rect, p: &Perspective, game: &Game) {
     let readout = (g.height() * 1.45).max(mm(20.0));
     let tape = Rect::from_min_max(g.min, pos2(g.right() - readout - mm(3.0), g.bottom()));
     let box_rect = Rect::from_min_max(pos2(g.right() - readout, g.top()), g.max);
-    painter.rect_stroke(box_rect, 0.0, Stroke::new(mm(0.5), fade(AMBER, 0.8)), egui::StrokeKind::Inside);
-    painter.text(box_rect.center(), Align2::CENTER_CENTER, format!("{:03}", look.round() as i32 % 360), mono(g.height() * 0.62), AMBER_BRIGHT);
+    painter.rect_stroke(box_rect, 0.0, Stroke::new(mm(0.5), fade(CREAM, 0.8)), egui::StrokeKind::Inside);
+    painter.text(box_rect.center(), Align2::CENTER_CENTER, format!("{:03}", look.round() as i32 % 360), mono(g.height() * 0.62), CREAM_BRIGHT);
     // (Labelled every ten degrees, each label a bearing's first two figures, with room between
     // them.)
     let span = 56.0;
@@ -850,7 +850,7 @@ fn glass_compass(painter: &Painter, r: Rect, p: &Perspective, game: &Game) {
         let x = at(deg as f32);
         if d % 5 == 0 {
             let major = d % 10 == 0;
-            painter.line_segment([pos2(x, tape.top()), pos2(x, tape.top() + tape.height() * if major { 0.32 } else { 0.18 })], Stroke::new(mm(if major { 0.7 } else { 0.45 }), fade(AMBER, 0.85)));
+            painter.line_segment([pos2(x, tape.top()), pos2(x, tape.top() + tape.height() * if major { 0.32 } else { 0.18 })], Stroke::new(mm(if major { 0.7 } else { 0.45 }), fade(CREAM, 0.85)));
             if major {
                 let label = match d {
                     0 => t("N").to_string(),
@@ -859,14 +859,14 @@ fn glass_compass(painter: &Painter, r: Rect, p: &Perspective, game: &Game) {
                     270 => t("W").to_string(),
                     _ => format!("{:02}", d / 10),
                 };
-                painter.text(pos2(x, tape.top() + tape.height() * 0.68), Align2::CENTER_CENTER, label, mono(tape.height() * 0.5), AMBER);
+                painter.text(pos2(x, tape.top() + tape.height() * 0.68), Align2::CENTER_CENTER, label, mono(tape.height() * 0.5), CREAM);
             }
         }
         deg += 1;
     }
     // The lubber line: where the view looks, down from the top edge over the ticks.
-    painter.line_segment([pos2(cx, tape.top()), pos2(cx, tape.top() + tape.height() * 0.4)], Stroke::new(mm(0.9), AMBER_BRIGHT));
-    painter.add(Shape::convex_polygon(vec![pos2(cx, tape.top() + mm(2.4)), pos2(cx - mm(2.0), tape.top()), pos2(cx + mm(2.0), tape.top())], AMBER_BRIGHT, Stroke::NONE));
+    painter.line_segment([pos2(cx, tape.top()), pos2(cx, tape.top() + tape.height() * 0.4)], Stroke::new(mm(0.9), CREAM_BRIGHT));
+    painter.add(Shape::convex_polygon(vec![pos2(cx, tape.top() + mm(2.4)), pos2(cx - mm(2.0), tape.top()), pos2(cx + mm(2.0), tape.top())], CREAM_BRIGHT, Stroke::NONE));
     // The hull's heading (walkers turn to where they are told to go), and the target's bearing.
     let Some(u) = game.sim.unit(p.unit) else { return };
     let h = u.heading as f32 * std::f32::consts::TAU / 65536.0;
@@ -893,8 +893,8 @@ fn glass_economy(painter: &Painter, r: Rect, game: &Game, owner: u8) {
     let e = &pl.economy;
     let g = glass_inside(r);
     let rows = [
-        (t("ENERGY"), e.energy.to_f32(), e.energy_capacity.to_f32(), e.energy_income.to_f32(), e.energy_wanted.to_f32(), AMBER),
-        (t("METAL"), e.metal.to_f32(), e.metal_capacity.to_f32(), e.metal_income.to_f32(), e.metal_wanted.to_f32(), Color32::from_gray(215)),
+        (t("ENERGY"), e.energy.to_f32(), e.energy_capacity.to_f32(), e.energy_income.to_f32(), e.energy_wanted.to_f32(), ENERGY_INK),
+        (t("METAL"), e.metal.to_f32(), e.metal_capacity.to_f32(), e.metal_income.to_f32(), e.metal_wanted.to_f32(), METAL_INK),
     ];
     let row_h = g.height() / 2.0;
     for (i, (label, have, max, income, expense, colour)) in rows.iter().enumerate() {
@@ -1151,7 +1151,7 @@ fn magnified_sight(painter: &Painter, rect: Rect, on: f32) {
         }
         let x = c.x + k as f32 * r * 0.08;
         let h = if k % 5 == 0 { 12.0 } else { 6.0 } * u;
-        painter.line_segment([pos2(x, c.y + 18.0 * u), pos2(x, c.y + 18.0 * u + h)], Stroke::new((1.2 * u).max(1.0), fade(AMBER, on * 0.9)));
+        painter.line_segment([pos2(x, c.y + 18.0 * u), pos2(x, c.y + 18.0 * u + h)], Stroke::new((1.2 * u).max(1.0), fade(CREAM, on * 0.9)));
     }
 }
 
@@ -1280,13 +1280,13 @@ fn frame(painter: &Painter, rect: Rect, p: &Perspective, seat: f32, trim: Color3
     let lamp_y = top_y - 34.0 * u;
     if lamp_y > rect.top() + 6.0 * u {
         let strip = Rect::from_center_size(pos2(rect.center().x, top_y - 16.0 * u), vec2(rect.width() * 0.16, 5.0 * u));
-        painter.rect_filled(strip, u, fade(trim, on * 0.9));
+        painter.rect_filled(strip, 0.0, fade(trim, on * 0.9));
         hazard(painter, Rect::from_center_size(strip.center() + vec2(-strip.width() * 0.5 - 30.0 * u, 0.0), vec2(44.0, 7.0) * u), on);
         hazard(painter, Rect::from_center_size(strip.center() + vec2(strip.width() * 0.5 + 30.0 * u, 0.0), vec2(44.0, 7.0) * u), on);
         let hurt = p.hud.health < 0.35;
         let blink = p.reduced_flashes || (now * 4.0).fract() < 0.5;
         // (Power, systems, hull, weapons.)
-        for (k, (label, colour)) in [(n("PWR"), GREEN), (n("SYS"), GREEN), (n("HULL"), if hurt { RED } else { GREEN }), (n("WPN"), AMBER)].iter().enumerate() {
+        for (k, (label, colour)) in [(n("PWR"), GREEN), (n("SYS"), GREEN), (n("HULL"), if hurt { RED } else { GREEN }), (n("WPN"), GREEN)].iter().enumerate() {
             let x = rect.center().x + (k as f32 - 1.5) * 64.0 * u;
             let lit = if k == 2 && hurt { blink } else { true };
             lamp(painter, pos2(x - 16.0 * u, lamp_y), 4.5 * u, *colour, lit, on);
@@ -1345,9 +1345,9 @@ fn periscope_marks(painter: &Painter, c: Pos2, pts: &[Pos2], on: f32, p: &Perspe
         let len = if k % 6 == 0 { 16.0 } else { 7.0 } * u;
         let (s, co) = a.sin_cos();
         let from = r + 4.0 * u;
-        painter.line_segment([pos2(c.x + co * from, c.y + s * from), pos2(c.x + co * (from + len), c.y + s * (from + len))], Stroke::new((1.3 * u).max(1.0), fade(AMBER_DIM, on)));
+        painter.line_segment([pos2(c.x + co * from, c.y + s * from), pos2(c.x + co * (from + len), c.y + s * (from + len))], Stroke::new((1.3 * u).max(1.0), fade(CREAM_DIM, on)));
         if k % 6 == 0 {
-            painter.text(pos2(c.x + co * (r + 34.0 * u), c.y + s * (r + 34.0 * u)), Align2::CENTER_CENTER, format!("{:03}", deg as i32), mono(11.0 * u), fade(AMBER, on));
+            painter.text(pos2(c.x + co * (r + 34.0 * u), c.y + s * (r + 34.0 * u)), Align2::CENTER_CENTER, format!("{:03}", deg as i32), mono(11.0 * u), fade(CREAM, on));
         }
     }
     painter.line_segment([pos2(c.x - r, c.y), pos2(c.x + r, c.y)], Stroke::new(u.max(1.0), Color32::from_black_alpha((160.0 * on) as u8)));
@@ -1444,9 +1444,9 @@ fn compass(painter: &Painter, view: &View, p: &Perspective, game: &Game, on: f32
     let share = if behind || p.model.is_none() { crate::perspective::TAPE_WIDTH } else { p.cockpit.tape_width() };
     let width = foot_band(view.rect).width() * share;
     let cx = view.rect.center().x;
-    let colour = if p.cockpit.flies() { PHOSPHOR } else { AMBER };
+    let colour = if p.cockpit.flies() { PHOSPHOR } else { CREAM };
     let span = 80.0 * share / crate::perspective::TAPE_WIDTH;
-    painter.rect_filled(Rect::from_center_size(pos2(cx, top + 16.0 * k), vec2(width + 20.0 * k, 42.0 * k)), 4.0 * k, Color32::from_black_alpha((140.0 * on) as u8));
+    painter.rect_filled(Rect::from_center_size(pos2(cx, top + 16.0 * k), vec2(width + 20.0 * k, 42.0 * k)), 0.0, Color32::from_black_alpha((140.0 * on) as u8));
     // (A tick every 5°, on whole fives: the labels go on the tens, each a bearing's first two
     // figures.)
     let mut deg = ((look - span * 0.5) / 5.0).ceil() as i32 * 5;
@@ -1468,7 +1468,7 @@ fn compass(painter: &Painter, view: &View, p: &Perspective, game: &Game, on: f32
         }
         deg += 5;
     }
-    painter.add(Shape::convex_polygon(vec![pos2(cx, top + 37.0 * k), pos2(cx - 8.0 * k, top + 47.0 * k), pos2(cx + 8.0 * k, top + 47.0 * k)], fade(AMBER_BRIGHT, on), Stroke::NONE));
+    painter.add(Shape::convex_polygon(vec![pos2(cx, top + 37.0 * k), pos2(cx - 8.0 * k, top + 47.0 * k), pos2(cx + 8.0 * k, top + 47.0 * k)], fade(CREAM_BRIGHT, on), Stroke::NONE));
     // The hull's heading on the tape.
     if let Some(u) = game.sim.unit(p.unit)
         && !p.cockpit.flies()
@@ -1578,9 +1578,9 @@ fn screen(painter: &Painter, r: Rect, on: f32, bare: bool) -> Rect {
     if bare {
         return r.shrink(r.height() * 0.04);
     }
-    painter.rect_filled(r.expand(5.0), 4.0, fade(METAL_DEEP, on));
-    painter.rect_stroke(r.expand(5.0), 4.0, Stroke::new(1.2, fade(METAL_LIT, on * 0.8)), egui::StrokeKind::Inside);
-    painter.rect_filled(r, 2.0, fade(SCREEN, on));
+    painter.rect_filled(r.expand(5.0), 0.0, fade(METAL_DEEP, on));
+    painter.rect_stroke(r.expand(5.0), 0.0, Stroke::new(1.2, fade(METAL_LIT, on * 0.8)), egui::StrokeKind::Inside);
+    painter.rect_filled(r, 0.0, fade(SCREEN, on));
     let mut y = r.top() + 1.0;
     while y < r.bottom() {
         painter.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, Color32::from_black_alpha((50.0 * on) as u8)));
@@ -1655,9 +1655,9 @@ fn attitude(painter: &Painter, r: Rect, p: &Perspective, on: f32, bare: bool) {
         let m = mid + vec2(s, co) * (k * rad * 0.2);
         painter.line_segment([m - horizon_dir * rad * 0.18, m + horizon_dir * rad * 0.18], Stroke::new(1.0, fade(Color32::from_gray(210), on)));
     }
-    painter.line_segment([c + vec2(-rad * 0.5, 0.0), c + vec2(-rad * 0.15, 0.0)], Stroke::new(2.4, fade(AMBER_BRIGHT, on)));
-    painter.line_segment([c + vec2(rad * 0.15, 0.0), c + vec2(rad * 0.5, 0.0)], Stroke::new(2.4, fade(AMBER_BRIGHT, on)));
-    painter.circle_filled(c, 2.5, fade(AMBER_BRIGHT, on));
+    painter.line_segment([c + vec2(-rad * 0.5, 0.0), c + vec2(-rad * 0.15, 0.0)], Stroke::new(2.4, fade(CREAM_BRIGHT, on)));
+    painter.line_segment([c + vec2(rad * 0.15, 0.0), c + vec2(rad * 0.5, 0.0)], Stroke::new(2.4, fade(CREAM_BRIGHT, on)));
+    painter.circle_filled(c, 2.5, fade(CREAM_BRIGHT, on));
 }
 
 /// The Commander's economy (its side's): energy (the D-gun draws on it) and metal, as bars
@@ -1669,15 +1669,15 @@ fn economy(painter: &Painter, r: Rect, game: &Game, owner: u8, on: f32) {
     }
     let e = &pl.economy;
     let k = (r.height() / 80.0).clamp(0.6, 1.5);
-    let rows = [(t("ENERGY"), e.energy.to_f32(), e.energy_capacity.to_f32(), AMBER), (t("METAL"), e.metal.to_f32(), e.metal_capacity.to_f32(), Color32::from_gray(210))];
+    let rows = [(t("ENERGY"), e.energy.to_f32(), e.energy_capacity.to_f32(), ENERGY_INK), (t("METAL"), e.metal.to_f32(), e.metal_capacity.to_f32(), METAL_INK)];
     for (i, (label, have, max, colour)) in rows.iter().enumerate() {
         let y = r.top() + 6.0 * k + i as f32 * r.height() * 0.48;
         painter.text(pos2(r.left() + 6.0 * k, y), Align2::LEFT_TOP, *label, mono(13.0 * k), fade(PHOSPHOR, on));
         painter.text(pos2(r.right() - 6.0 * k, y), Align2::RIGHT_TOP, format!("{:.0}", have), mono(13.0 * k), fade(*colour, on));
         let bar = Rect::from_min_size(pos2(r.left() + 6.0 * k, y + 18.0 * k), vec2(r.width() - 12.0 * k, 8.0 * k));
-        painter.rect_filled(bar, 1.0, fade(PHOSPHOR_DIM, on * 0.5));
+        painter.rect_filled(bar, 0.0, fade(PHOSPHOR_DIM, on * 0.5));
         let frac = (have / max.max(1.0)).clamp(0.0, 1.0);
-        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height())), 1.0, fade(*colour, on));
+        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height())), 0.0, fade(*colour, on));
     }
 }
 
@@ -1749,8 +1749,8 @@ fn status_panel(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         painter.galley(pos2(glass.center().x, top), galley, fade(on_screen(colour), on));
         if let Some(done) = bar {
             let bar = Rect::from_min_size(pos2(glass.left() + 8.0 * k, below + 6.0 * k), vec2(glass.width() - 16.0 * k, 7.0 * k));
-            painter.rect_filled(bar, 1.5, fade(PHOSPHOR_DIM, on * 0.5));
-            painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * done.clamp(0.0, 1.0), bar.height())), 1.5, fade(GREEN, on));
+            painter.rect_filled(bar, 0.0, fade(PHOSPHOR_DIM, on * 0.5));
+            painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * done.clamp(0.0, 1.0), bar.height())), 0.0, fade(GREEN, on));
         }
         return;
     }
@@ -1764,7 +1764,7 @@ fn status_panel(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         let [colour, title] = w.colours(now, p.hud.refused, p.reduced_flashes);
         // Its number on a tag (the one beside its arc round the reticle), lit while it is ready.
         let tag = Rect::from_center_size(pos2(glass.left() + 10.0 * k, y + 9.0 * k), vec2(14.0 * k, 16.0 * k));
-        painter.rect_filled(tag, 2.0 * k, fade(colour, on * if w.ready || fired || starved { 0.95 } else { 0.4 }));
+        painter.rect_filled(tag, 0.0, fade(colour, on * if w.ready || fired || starved { 0.95 } else { 0.4 }));
         painter.text(tag.center(), Align2::CENTER_CENTER, format!("{}", i + 1), mono(12.0 * k), fade(Color32::from_rgb(10, 18, 8), on));
         // Its state in a word; its name in what room is left.
         let state = w.word();
@@ -1773,8 +1773,8 @@ fn status_panel(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         painter.text(pos2(glass.left() + 24.0 * k, y), Align2::LEFT_TOP, label, mono(15.0 * k), fade(title, on));
         painter.text(pos2(glass.right() - 2.0, y + 2.0 * k), Align2::RIGHT_TOP, state, mono(12.0 * k), fade(colour, on));
         let bar = Rect::from_min_size(pos2(glass.left() + 24.0 * k, y + 24.0 * k), vec2(glass.width() - 30.0 * k, 7.0 * k));
-        painter.rect_filled(bar, 1.5, fade(PHOSPHOR_DIM, on * 0.5));
-        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * w.filled(), bar.height())), 1.5, fade(colour, on));
+        painter.rect_filled(bar, 0.0, fade(PHOSPHOR_DIM, on * 0.5));
+        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * w.filled(), bar.height())), 0.0, fade(colour, on));
         // Its reach (metres) and its reload, where the row has room for them.
         if row > 46.0 * k {
             let range = metres(w.range).round() as i32;
@@ -1790,7 +1790,7 @@ fn status_panel(painter: &Painter, r: Rect, p: &Perspective, game: &Game, rd: &R
         }
     }
     if rd.stockpile > 0 || weapons.iter().any(|w| w.stockpile) {
-        painter.text(pos2(glass.right() - 2.0, glass.bottom() - 2.0), Align2::RIGHT_BOTTOM, tf("MISSILES {n}", &[("n", &rd.stockpile)]), mono(14.0 * k.min(1.0)), fade(AMBER, on));
+        painter.text(pos2(glass.right() - 2.0, glass.bottom() - 2.0), Align2::RIGHT_BOTTOM, tf("MISSILES {n}", &[("n", &rd.stockpile)]), mono(14.0 * k.min(1.0)), fade(CREAM, on));
     }
 }
 
@@ -1836,7 +1836,7 @@ fn radar(painter: &Painter, r: Rect, p: &Perspective, game: &Game, on: f32, bare
         let enemy = game.sim.is_enemy(me.owner, u.owner);
         // (Radar alone: a blip, no more.)
         if game.seen(u) == Seen::Radar {
-            painter.circle_filled(q, 2.6, fade(AMBER_DIM, on * 0.9));
+            painter.circle_filled(q, 2.6, fade(CREAM_DIM, on * 0.9));
             continue;
         }
         let colour = if enemy { RED } else { PHOSPHOR };
@@ -1849,7 +1849,7 @@ fn radar(painter: &Painter, r: Rect, p: &Perspective, game: &Game, on: f32, bare
     }
     // The hull's heading.
     let h = me.heading as f32 * std::f32::consts::TAU / 65536.0 - look;
-    painter.add(Shape::convex_polygon(vec![c + vec2(-h.sin(), -h.cos()) * 7.0, c + vec2(-(h + 2.5).sin(), -(h + 2.5).cos()) * 5.0, c + vec2(-(h - 2.5).sin(), -(h - 2.5).cos()) * 5.0], fade(AMBER_BRIGHT, on), Stroke::NONE));
+    painter.add(Shape::convex_polygon(vec![c + vec2(-h.sin(), -h.cos()) * 7.0, c + vec2(-(h + 2.5).sin(), -(h + 2.5).cos()) * 5.0, c + vec2(-(h - 2.5).sin(), -(h - 2.5).cos()) * 5.0], fade(CREAM_BRIGHT, on), Stroke::NONE));
 }
 
 /// A radar's sweep round `c` out to `rad`, its beam at `beam` (radians): the beam, and behind it
@@ -2015,15 +2015,15 @@ fn hints(painter: &Painter, rect: Rect, p: &Perspective, since: f32, game: &Game
         }
     };
     let card = Rect::from_min_size(pos2(left, top), size);
-    painter.rect_filled(card, 4.0 * u, Color32::from_black_alpha((185.0 * a) as u8));
-    painter.rect_stroke(card, 4.0 * u, egui::Stroke::new(u.max(1.0), fade(AMBER, 0.5 * a)), egui::StrokeKind::Inside);
-    painter.galley(card.min + pad, heading, fade(AMBER_BRIGHT, a));
+    painter.rect_filled(card, 0.0, Color32::from_black_alpha((185.0 * a) as u8));
+    painter.rect_stroke(card, 0.0, egui::Stroke::new(u.max(1.0), fade(STEEL, 0.5 * a)), egui::StrokeKind::Inside);
+    painter.galley(card.min + pad, heading, fade(CREAM_BRIGHT, a));
     let mut y = card.top() + pad.y + 8.0 * u + line;
     for (i, (what, keys)) in laid.into_iter().enumerate() {
         let k = (coming * 4.0 - i as f32 * 0.2).clamp(0.0, 1.0).min(coming) * going;
         let mid = y + line * 0.5;
         painter.galley(pos2(card.left() + pad.x, mid - what.size().y / 2.0), what, fade(PHOSPHOR, 0.85 * k));
-        painter.galley(pos2(card.right() - pad.x - keys.size().x, mid - keys.size().y / 2.0), keys, fade(AMBER_BRIGHT, k));
+        painter.galley(pos2(card.right() - pad.x - keys.size().x, mid - keys.size().y / 2.0), keys, fade(CREAM_BRIGHT, k));
         y += line;
     }
     Some(card)
@@ -2117,7 +2117,7 @@ fn lost_signal(painter: &Painter, rect: Rect, age: f32, now: f64, staying: f32) 
         let u = lettering(rect);
         let galley = painter.layout_no_wrap(t("SIGNAL LOST").to_string(), FontId::new(34.0 * u, egui::FontFamily::Name(crate::theme::STRONG_FAMILY.into())), RED);
         let plate = Rect::from_center_size(rect.center(), galley.size() + vec2(140.0, 24.0) * u);
-        painter.rect_filled(plate, 3.0 * u, Color32::from_black_alpha((200.0 * k) as u8));
+        painter.rect_filled(plate, 0.0, Color32::from_black_alpha((200.0 * k) as u8));
         painter.galley(plate.center() - galley.size() * 0.5, galley, fade(RED, k));
     }
 }
@@ -2159,7 +2159,7 @@ fn plated(painter: &Painter, at: Pos2, align: Align2, text: String, font: FontId
     let galley = painter.layout_no_wrap(text.clone(), font.clone(), colour);
     let k = font.size / 18.0;
     let r = align.anchor_size(at, galley.size()).expand2(vec2(7.0, 3.0) * k);
-    painter.rect_filled(r, 3.0 * k, Color32::from_black_alpha((colour.a() as f32 * 0.6) as u8));
+    painter.rect_filled(r, 0.0, Color32::from_black_alpha((colour.a() as f32 * 0.6) as u8));
     painter.text(at, align, text, font, colour);
 }
 

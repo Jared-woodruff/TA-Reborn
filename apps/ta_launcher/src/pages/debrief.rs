@@ -1,4 +1,4 @@
-//! The banner's word as the player comes back from the game: the last battle fought to its end in it, as
+//! What the Play page tells as the player comes back from the game: the last battle fought to its end in it, as
 //! the commander's service record keeps it (won or lost, where, how long, what it came to and earned),
 //! how many there were, and the battle's replay to watch. What a battle fought to its end leaves among
 //! the saved games is nothing to go on with, either: CONTINUE passes over it.
@@ -21,8 +21,7 @@ use crate::app::LauncherApp;
 use crate::battles::{self, Record};
 use crate::widgets;
 
-/// How long after the banner's words come its numbers begin to count up, and how long they take
-/// (seconds).
+/// How long after it is told its numbers begin to count up, and how long they take (seconds).
 const COUNT_FROM: f32 = 0.25;
 const COUNTS: f32 = 1.1;
 
@@ -54,6 +53,11 @@ impl Debrief {
         })
     }
 
+    /// What the whole run of the game came to, where more than one battle was fought in it.
+    pub fn run_words(&self) -> Option<String> {
+        (self.fought > 1).then(|| tf("{n} battles this time · {won} won · +{xp} XP in all", &[("n", &self.fought), ("won", &self.won), ("xp", &grouped(self.xp))]))
+    }
+
     /// When the battle ended.
     pub fn ended(&self) -> SystemTime {
         UNIX_EPOCH.checked_add(Duration::from_secs(self.battle.updated_at)).unwrap_or(UNIX_EPOCH)
@@ -62,8 +66,8 @@ impl Debrief {
     /// How it came out, in a word, and the colour of that.
     pub fn outcome(&self) -> (&'static str, Color32) {
         match (self.battle.context.mode, self.battle.counters.won) {
-            (MatchMode::Tutorial, true) => (t("LESSON COMPLETE"), AMBER),
-            (_, true) => (t("VICTORY"), AMBER),
+            (MatchMode::Tutorial, true) => (t("LESSON COMPLETE"), LIVE),
+            (_, true) => (t("VICTORY"), LIVE),
             (_, false) => (t("DEFEAT"), RED),
         }
     }
@@ -257,62 +261,90 @@ impl Debriefs {
     }
 }
 
+/// One of the figures of a battle: what it counts, how many, the sign before them, its colour and how wide it is.
+struct Figure {
+    name: &'static str,
+    of: u64,
+    sign: &'static str,
+    colour: Color32,
+    wide: f32,
+}
+
+impl Figure {
+    /// Between two of them.
+    const GAP: f32 = 30.0;
+
+    fn number(&self, ui: &Ui, of: u64, colour: Color32) -> std::sync::Arc<egui::Galley> {
+        ui.painter().layout_no_wrap(format!("{}{}", self.sign, grouped(of)), display(27.0), colour)
+    }
+
+    fn label(&self, ui: &Ui) -> std::sync::Arc<egui::Galley> {
+        widgets::galley(ui, RichText::new(t(self.name)).font(label(10.5)).color(STEEL))
+    }
+
+    /// All of `figures` in a row.
+    fn across(figures: &[Figure]) -> f32 {
+        figures.iter().map(|figure| figure.wide).sum::<f32>() + Self::GAP * figures.len().saturating_sub(1) as f32
+    }
+}
+
 impl LauncherApp {
-    /// What the battle came to, under the banner's title: its numbers, counting up as they come (a way to
-    /// the player's battles in the service record), and what the whole run came to when there were more.
-    pub(super) fn debrief_words(&mut self, ui: &mut Ui, behind: Color32) {
-        let Some(debrief) = self.debriefs.shown().cloned() else { return };
+    /// The figures of the battle just fought that have the room, most to say first.
+    fn figures(&self, ui: &Ui, room: f32) -> Vec<Figure> {
+        let Some(debrief) = self.debriefs.shown() else { return Vec::new() };
+        let c = &debrief.battle.counters;
+        let numbers = [(n("KILLS"), c.kills, "", TEXT_BRIGHT), (n("LOST"), c.losses, "", TEXT_BRIGHT), (n("BUILT"), c.units_built, "", TEXT_BRIGHT), (n("XP"), debrief.battle.earned_xp, "+", LIVE_BRIGHT)];
+        let mut figures: Vec<Figure> = numbers.into_iter()
+            // (One that earned nothing, for its cheats, says nothing of it.)
+            .filter(|(name, of, ..)| *name != "XP" || *of > 0)
+            .map(|(name, of, sign, colour)| {
+                let mut figure = Figure { name, of, sign, colour, wide: 0.0 };
+                figure.wide = figure.number(ui, of, colour).size().x.max(figure.label(ui).size().x);
+                figure
+            }).collect();
+        for spare in ["BUILT", "LOST"] {
+            if Figure::across(&figures) > room { figures.retain(|figure| figure.name != spare); }
+        }
+        figures
+    }
+
+    /// How wide they are, with `room` for them.
+    pub(super) fn figures_width(&self, ui: &Ui, room: f32) -> f32 {
+        Figure::across(&self.figures(ui, room)).min(room)
+    }
+
+    /// What the battle came to: its numbers, counting up as they come, a way to the player's battles in the service
+    /// record.
+    pub(super) fn debrief_figures(&mut self, ui: &mut Ui) {
         let now = ui.input(|i| i.time);
         let counted = self.debriefs.counted(now);
         let counted = if self.capture.is_some() || motion::still(ui.ctx()) { 1.0 } else { counted };
         if counted < 1.0 {
             ui.ctx().request_repaint();
         }
-        let c = &debrief.battle.counters;
-        // (The fuller they are told the better; with less room, those that say most.)
-        let mut numbers = vec![(n("KILLS"), c.kills, "", TEXT_BRIGHT), (n("LOST"), c.losses, "", TEXT_BRIGHT), (n("BUILT"), c.units_built, "", TEXT_BRIGHT), (n("XP"), debrief.battle.earned_xp, "+", AMBER)];
-        // (One that earned nothing, for its cheats, says nothing of it.)
-        numbers.retain(|(name, of, ..)| *name != "XP" || *of > 0);
-        const GAP: f32 = 30.0;
-        let figure = |ui: &Ui, words: String, colour| ui.painter().layout_no_wrap(words, display(27.0), colour);
-        let label = |ui: &Ui, words: &str| widgets::galley(ui, RichText::new(t(words)).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)).color(legible(STEEL, behind, 4.5)));
-        let widths = |ui: &Ui, numbers: &[(&str, u64, &str, Color32)]| numbers.iter()
-            .map(|(name, of, sign, colour)| figure(ui, format!("{sign}{}", grouped(*of)), *colour).size().x.max(label(ui, name).size().x)).collect::<Vec<f32>>();
-        let whole = |widths: &[f32]| widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
-        let mut across = widths(ui, &numbers);
-        for spare in ["BUILT", "LOST"] {
-            if whole(&across) > ui.available_width() {
-                numbers.retain(|(name, ..)| *name != spare);
-                across = widths(ui, &numbers);
-            }
-        }
-        let (rect, response) = ui.allocate_exact_size(vec2(whole(&across).min(ui.available_width()), 46.0), Sense::click());
-        let said = numbers.iter().map(|(name, of, sign, _)| format!("{} {sign}{}", t(name), grouped(*of))).collect::<Vec<_>>().join(" · ");
+        let figures = self.figures(ui, ui.available_width());
+        let (rect, response) = ui.allocate_exact_size(vec2(Figure::across(&figures).min(ui.available_width()), super::ready::FIGURES), Sense::click());
+        let said = figures.iter().map(|figure| format!("{} {}{}", t(figure.name), figure.sign, grouped(figure.of))).collect::<Vec<_>>().join(" · ");
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &said));
         widgets::reveal_focus(ui, &response);
         let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), 0.12);
         let mut left = rect.left();
-        for (k, ((name, of, sign, colour), width)) in numbers.iter().zip(&across).enumerate() {
+        for (k, figure) in figures.iter().enumerate() {
             if k > 0 {
-                let x = left - GAP / 2.0;
-                ui.painter().vline(x, rect.top() + 6.0..=rect.bottom() - 6.0, egui::Stroke::new(1.0, Color32::from_white_alpha(38)));
+                ui.painter().vline(left - Figure::GAP / 2.0, rect.top() + 6.0..=rect.bottom() - 6.0, egui::Stroke::new(1.0, LINE));
             }
-            let shown = figure(ui, format!("{sign}{}", grouped((*of as f64 * counted as f64).round() as u64)), Color32::PLACEHOLDER);
+            let shown = figure.number(ui, (figure.of as f64 * counted as f64).round() as u64, Color32::PLACEHOLDER);
             let at = pos2(left, rect.top());
             ui.painter().galley(at + vec2(0.0, 1.5), shown.clone(), Color32::from_black_alpha(190));
-            ui.painter().galley(at, shown, colour.lerp_to_gamma(Color32::WHITE, 0.35 * hot));
-            let name = label(ui, name);
+            ui.painter().galley(at, shown, figure.colour.lerp_to_gamma(Color32::WHITE, 0.35 * hot));
+            let name = figure.label(ui);
             ui.painter().galley(pos2(left, rect.bottom() - name.size().y), name, STEEL);
-            left += width + GAP;
+            left += figure.wide + Figure::GAP;
         }
         widgets::focus_ring(ui, &response, rect.expand(4.0));
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Your battles, in your service record")).clicked() {
             ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
             self.show_battles_fought();
-        }
-        if debrief.fought > 1 {
-            let words = tf("{n} battles this time · {won} won · +{xp} XP in all", &[("n", &debrief.fought), ("won", &debrief.won), ("xp", &grouped(debrief.xp))]);
-            ui.add(egui::Label::new(RichText::new(words).font(body(13.0)).color(legible(CREAM, behind, 4.5))).truncate());
         }
     }
 }

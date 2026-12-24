@@ -281,6 +281,13 @@ pub(crate) fn list_of(ctx: &egui::Context, whole: Id, controls: &[(Id, egui::Rec
     });
 }
 
+/// The list being laid out has a row to a setting, one under the other, its controls at the rows' ends (said each
+/// pass): up and down go from row to row, not past one whose control lies to the side of the way to a wider one
+/// beyond it.
+pub(crate) fn by_rows(ctx: &egui::Context) {
+    ctx.with_plugin(|kept: &mut KeepFocus| kept.by_rows = true);
+}
+
 /// A control that had the keyboard's focus, and the layer it is on.
 type Stop = (Id, LayerId);
 
@@ -305,6 +312,8 @@ struct KeepFocus {
     turned: Option<egui::Vec2>,
     lists: Vec<Id>,
     round: Vec<(Id, egui::Rect)>,
+    /// That list goes by its rows ([`by_rows`]).
+    by_rows: bool,
     /// A control to scroll into view; the one an arrow key moved the focus to ([`arrived`]).
     reveal: Option<Id>,
     arrived: Option<Id>,
@@ -355,11 +364,23 @@ impl egui::Plugin for KeepFocus {
     fn on_begin_pass(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx();
         self.arrived = None;
-        let (lists, round) = (std::mem::take(&mut self.lists), std::mem::take(&mut self.round));
+        let (lists, round, by_rows) = (std::mem::take(&mut self.lists), std::mem::take(&mut self.round), std::mem::take(&mut self.by_rows));
         let (Some(way), Some(&(was, _))) = (self.turned.take(), self.way.last()) else { return };
         let Some(id) = ctx.memory(|m| m.focused()) else { return };
         // (Along a slider and in words typed the arrows are theirs.)
         if id == was && (way.y == 0.0 || ctx.text_edit_focused()) {
+            return;
+        }
+        let from = round.iter().find(|(its, _)| *its == was).filter(|_| by_rows && way.y != 0.0);
+        // (A field takes the arrows for itself: a number typed beside its slider would keep them.)
+        let field = |id: Id| ctx.viewport(|v| v.prev_pass.widgets.get(id).is_some_and(|w| w.sense.senses_click() && w.sense.senses_drag()));
+        if let Some(next) = from.and_then(|&(_, from)| next_row(from, &round, way, field)) {
+            if next == id {
+                self.arrived = Some(id);
+            } else {
+                self.reveal = Some(next);
+                ctx.memory_mut(|m| m.request_focus(next));
+            }
             return;
         }
         // (Up a list row by row: what stands over it lies nearer to the first row in sight than the one gone
@@ -594,6 +615,16 @@ fn beyond(from: egui::Rect, controls: impl Iterator<Item = (Id, egui::Rect)>, wa
         .map(|(_, id)| id)
 }
 
+/// Of a list's `controls` the one of the next row over (`way` up) or under (down) the one at `from`: the nearest that way,
+/// and of those beside it the least far to the side, a `field` only where there is nothing else.
+fn next_row(from: egui::Rect, controls: &[(Id, egui::Rect)], way: egui::Vec2, field: impl Fn(Id) -> bool) -> Option<Id> {
+    let on = |rect: &egui::Rect| if way.y > 0.0 { rect.min.y - from.max.y } else { from.min.y - rect.max.y };
+    let row = controls.iter().filter(|(_, rect)| on(rect) >= -1.0).min_by(|a, b| on(&a.1).total_cmp(&on(&b.1)))?.1;
+    let beside = controls.iter().filter(|(_, rect)| on(rect) >= -1.0 && rect.y_range().intersection(row.y_range()).span() >= 0.5 * rect.height().min(row.height()));
+    let how_far = |id: Id, rect: &egui::Rect| (field(id), (rect.min.x - from.max.x).max(from.min.x - rect.max.x).max(0.0), (rect.center().x - from.center().x).abs());
+    beside.map(|&(id, rect)| (how_far(id, &rect), id)).min_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))).map(|(_, id)| id)
+}
+
 /// The request that scrolls every scroll area round the control `id` until it is in view, as a
 /// screen reader's does (egui takes it as the control is laid out).
 pub fn scroll_into_view(id: Id) -> Event {
@@ -648,6 +679,29 @@ mod tests {
 
     fn keys(events: &[Event]) -> Vec<(Key, bool)> {
         events.iter().filter_map(|e| match e { Event::Key { key, pressed, .. } => Some((*key, *pressed)), _ => None }).collect()
+    }
+
+    /// Down a list of settings: from a slider to the switch at the end of the next row, not to the wider control beyond
+    /// it; from a switch to the slider of the row after it, not into the number beside that; along a row's segments to
+    /// the one that is straight on; out of the list from its last row.
+    #[test]
+    fn the_arrows_go_from_row_to_row() {
+        let at = |x: f32, y: f32, wide: f32| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(wide, 28.0));
+        let named = |k: u64| Id::new(k);
+        let (slider, number, switch, second, its_number) = (named(1), named(2), named(3), named(4), named(5));
+        let segments = [named(6), named(7), named(8)];
+        let mut controls = vec![(slider, at(700.0, 100.0, 250.0)), (number, at(980.0, 100.0, 90.0)), (switch, at(980.0, 142.0, 90.0)), (second, at(700.0, 184.0, 250.0)), (its_number, at(980.0, 184.0, 90.0))];
+        controls.extend(segments.iter().enumerate().map(|(k, &id)| (id, at(700.0 + 125.0 * k as f32, 226.0, 120.0))));
+        let field = |id: Id| id == number || id == its_number;
+        let go = |from: Id, way: egui::Vec2| next_row(controls.iter().find(|(id, _)| *id == from).unwrap().1, &controls, way, field);
+        assert_eq!(go(slider, egui::Vec2::DOWN), Some(switch));
+        assert_eq!(go(switch, egui::Vec2::DOWN), Some(second));
+        assert_eq!(go(switch, egui::Vec2::UP), Some(slider));
+        assert_eq!(go(second, egui::Vec2::UP), Some(switch));
+        assert_eq!(go(segments[1], egui::Vec2::UP), Some(second));
+        assert_eq!((go(slider, egui::Vec2::UP), go(segments[0], egui::Vec2::DOWN)), (None, None));
+        // (A field alone in its row is come to as anything else is.)
+        assert_eq!(next_row(at(700.0, 100.0, 250.0), &[(number, at(980.0, 142.0, 90.0))], egui::Vec2::DOWN, field), Some(number));
     }
 
     #[test]

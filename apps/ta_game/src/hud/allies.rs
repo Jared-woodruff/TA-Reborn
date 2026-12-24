@@ -15,6 +15,8 @@ use crate::theme::pal;
 const CARD: f32 = 196.0;
 const CARD_GAP: f32 = 6.0;
 const MORE: f32 = 20.0;
+/// How far the cards reach in from the screen's right edge: the gap there, their margins and their edges.
+const CARDS_REACH: f32 = CARD + 12.0 + 20.0 + 3.0;
 
 /// Which of the allies' cards stand in `room` points, each `height` high: all of them in their order
 /// where they fit, else as many as do with the line for the rest under them, those under attack
@@ -76,14 +78,14 @@ impl Hud {
                 alarm |= attacked.is_some();
                 let pulse = if ta_ui::motion::reduced_flashes(ctx) { 0.6 } else { 0.5 + 0.5 * (clock * 6.0).sin() };
                 let edge = if attacked.is_some() { Color32::from_rgb(255, 70, 50).gamma_multiply(0.4 + 0.6 * pulse) } else { Color32::from_white_alpha(30) };
-                let frame = egui::Frame::new().fill(Color32::from_black_alpha(170)).stroke(Stroke::new(if attacked.is_some() { 1.5 } else { 1.0 }, edge)).corner_radius(CornerRadius::same(2)).inner_margin(egui::Margin { left: 10, right: 10, top: 5, bottom: 5 });
+                let frame = egui::Frame::new().fill(Color32::from_black_alpha(170)).stroke(Stroke::new(if attacked.is_some() { 1.5 } else { 1.0 }, edge)).inner_margin(egui::Margin { left: 10, right: 10, top: 5, bottom: 5 });
                 let card = frame.show(ui, |ui| {
                     ui.set_width(CARD);
                     ui.spacing_mut().item_spacing.y = 1.0;
                     ui.horizontal(|ui| {
                         let (chip, _) = ui.allocate_exact_size(EVec2::new(10.0, 10.0), egui::Sense::hover());
-                        ui.painter().rect_filled(chip, 2.0, colour);
-                        let name = egui::Label::new(RichText::new(game.player_label(a)).font(crate::theme::strong(13.0)).color(Color32::WHITE)).truncate();
+                        ui.painter().rect_filled(chip, 0.0, colour);
+                        let name = egui::Label::new(RichText::new(game.player_label(a)).font(crate::theme::strong(13.0)).color(pal().text_bright)).truncate();
                         if attacked.is_some() {
                             // The alarm at the right first, then the name, cut short in the room it
                             // leaves (put after the name, the alarm lay over one too long for both:
@@ -102,13 +104,13 @@ impl Hud {
                         Some((health, _)) => tf("ARMY {army} · COMMANDER {health}%", &[("army", &worth), ("health", &((health * 100.0).round() as i32))]),
                         None => tf("ARMY {army}", &[("army", &worth)]),
                     };
-                    ui.label(RichText::new(line).font(crate::theme::strong(10.5)).color(pal().steel).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
+                    ui.label(RichText::new(line).font(crate::theme::strong(10.5)).color(pal().steel));
                     // (The bar's place is kept once the Commander is gone: the cards are all one height.)
                     let (bar, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 3.0), egui::Sense::hover());
                     if let Some((health, _)) = commander[a as usize] {
-                        ui.painter().rect_filled(bar, 1.0, Color32::from_white_alpha(25));
-                        let tone = if health > 0.5 { pal().good } else if health > 0.25 { pal().accent } else { pal().bad };
-                        ui.painter().rect_filled(Rect::from_min_size(bar.min, EVec2::new(bar.width() * health, bar.height())), 1.0, tone);
+                        ui.painter().rect_filled(bar, 0.0, Color32::from_white_alpha(25));
+                        let tone = if health > 0.5 { pal().good } else if health > 0.25 { crate::theme::caution() } else { pal().bad };
+                        ui.painter().rect_filled(Rect::from_min_size(bar.min, EVec2::new(bar.width() * health, bar.height())), 0.0, tone);
                     }
                 });
                 ctx.data_mut(|d| d.insert_temp(height_id, card.response.rect.height()));
@@ -123,9 +125,9 @@ impl Hud {
             }
             let rest: Vec<u8> = allies.iter().copied().filter(|a| !shown.contains(a)).collect();
             if !rest.is_empty() {
-                let words = ta_ui::widgets::galley(ui, RichText::new(tf("+{n} MORE", &[("n", &rest.len())])).font(crate::theme::strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
+                let words = ta_ui::widgets::galley(ui, RichText::new(tf("+{n} MORE", &[("n", &rest.len())])).font(crate::theme::strong(10.5)));
                 let (rect, response) = ui.allocate_exact_size(EVec2::new(CARD + 20.0, MORE), egui::Sense::hover());
-                ui.painter().rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(170));
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(170));
                 ui.painter().galley(rect.center() - words.size() / 2.0, words, pal().steel);
                 response.on_hover_ui(|ui| {
                     for a in rest {
@@ -157,7 +159,9 @@ impl Hud {
         let screen = ctx.content_rect();
         let under = clear.top + clear.right_top + 12.0;
         let tall = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("share_panel_height"))).unwrap_or(330.0);
-        let beside = self.minimap_rect.filter(|_| !self.classic).map_or(0.0, |m| screen.right() - m.left());
+        // (And clear of the allies' cards under the minimap, which are the wider in a small window: the panel lay
+        // over their names.)
+        let beside = self.minimap_rect.filter(|_| !self.classic).map_or(0.0, |m| (screen.right() - m.left()).max(CARDS_REACH));
         let (right, top) = if beside == 0.0 || under + tall <= screen.height() - clear.bottom { (14.0, under) } else { (beside + 14.0, clear.top + 12.0) };
         let shown = egui::Area::new(egui::Id::new("share_panel")).anchor(egui::Align2::RIGHT_TOP, [-right, top]).order(egui::Order::Foreground).show(ctx, |ui| {
             let subtitle = game.keys.tip(n("WITH YOUR ALLIES · {key} CLOSES"), "share");
@@ -171,9 +175,10 @@ impl Hud {
                 ui.label(RichText::new(t("SPARE RESOURCES GO TO YOUR ALLIES")).font(crate::theme::strong(11.0)).color(pal().steel));
                 ui.horizontal(|ui| {
                     let keep = |k: Option<ta_sim::Fx>| k.map(|k| tf(" (above {n})", &[("n", &format!("{:.0}", k.to_f32()))])).unwrap_or_default();
-                    ui.checkbox(&mut s.metal, format!("{}{}", t("Metal"), keep(s.keep_metal)))
+                    crate::theme::check_words(ui, &mut s.metal, &format!("{}{}", t("Metal"), keep(s.keep_metal)))
                         .on_hover_text(t("What your storage cannot hold goes to allies with room (+setsharemetal N shares everything above N)"));
-                    ui.checkbox(&mut s.energy, format!("{}{}", t("Energy"), keep(s.keep_energy)))
+                    ui.add_space(8.0);
+                    crate::theme::check_words(ui, &mut s.energy, &format!("{}{}", t("Energy"), keep(s.keep_energy)))
                         .on_hover_text(t("What your storage cannot hold goes to allies with room (+setshareenergy N shares everything above N)"));
                 });
                 if s != before {
@@ -213,7 +218,7 @@ pub(crate) fn share_menu(ui: &mut egui::Ui, game: &Game) -> Option<Gift> {
     if let [only] = allies[..] {
         ui.horizontal(|ui| {
             let (chip, _) = ui.allocate_exact_size(EVec2::splat(10.0), egui::Sense::hover());
-            ui.painter().rect_filled(chip, 2.0, colour(only));
+            ui.painter().rect_filled(chip, 0.0, colour(only));
             ui.add(egui::Label::new(RichText::new(format!("{} · {}", game.player_label(only), side(only))).strong()).truncate());
         });
     } else {
@@ -252,23 +257,23 @@ pub(crate) fn share_menu(ui: &mut egui::Ui, game: &Game) -> Option<Gift> {
 }
 
 /// An ally to pick: their colour, their name and, where there is room for it whole, their side (else in
-/// its tip), pressed in while they are the one.
+/// its tip), its glass alight while they are the one.
 fn ally_button(ui: &mut egui::Ui, name: &str, side: &str, colour: Color32, chosen: bool, size: EVec2) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, chosen, name));
-    let hot = response.hovered() || response.has_focus();
+    let (hot, down) = (response.hovered() || response.has_focus(), response.is_pointer_button_down_on());
     let painter = ui.painter();
-    painter.add(ta_ui::metal::slab(ui.ctx(), rect, if chosen { ta_ui::metal::Slab::Steel } else { ta_ui::metal::Slab::Slot }, if hot { 1.0 } else { 0.0 }, chosen));
-    painter.rect_filled(Rect::from_min_size(rect.min + EVec2::new(3.0, 4.0), EVec2::new(4.0, rect.height() - 8.0)), 1.0, colour);
-    let ink = if chosen { pal().text_bright } else { pal().text };
-    let room = rect.width() - 20.0;
+    painter.add(ta_ui::metal::slab_slim(ui.ctx(), rect, if chosen { ta_ui::metal::Slab::Main } else { ta_ui::metal::Slab::Plain }, if hot { 1.0 } else { 0.0 }, down));
+    painter.rect_filled(Rect::from_min_size(rect.min + EVec2::new(5.0, 5.0), EVec2::new(4.0, rect.height() - 10.0)), 0.0, colour);
+    let ink = if down { pal().on_live } else if chosen { pal().text_bright } else { pal().text };
+    let room = rect.width() - 21.0;
     let named = || egui::text::LayoutJob::single_section(name.to_string(), egui::TextFormat::simple(crate::theme::strong(12.5), ink));
     let mut both = named();
-    both.append(side, 7.0, egui::TextFormat::simple(crate::theme::strong(10.5), if chosen { pal().text } else { pal().steel }));
+    both.append(side, 7.0, egui::TextFormat::simple(crate::theme::strong(10.5), if down { pal().on_live } else if chosen { pal().text } else { pal().steel }));
     let words = painter.layout_job(both);
     let whole = words.size().x <= room;
     let words = if whole { words } else { painter.layout_job(egui::text::LayoutJob { wrap: egui::text::TextWrapping::truncate_at_width(room), ..named() }) };
-    painter.galley(egui::pos2(rect.left() + 13.0, rect.center().y - words.size().y / 2.0), words, ink);
+    painter.galley(egui::pos2(rect.left() + 14.0, rect.center().y - words.size().y / 2.0), words, ink);
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if whole { response } else { response.on_hover_text(format!("{name} · {side}")) }
 }

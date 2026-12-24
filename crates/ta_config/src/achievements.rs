@@ -1,9 +1,10 @@
 //! Local, deterministic achievement conditions evaluated from eligible career deltas.
 //! Stable IDs are persisted; names and descriptions are translated by the shared UI.
 //!
-//! Each achievement's badge is a cell of `crates/ta_ui/badges/achievements.png`, in the order
-//! of [`ALL`]: `python tools/profiles/badges.py` draws them from this file (its `badge` names
-//! the glyph, its tier the metal), so it is run again after the list changes.
+//! Each achievement's medal is struck by the program (`ta_ui::mint`): its tier is the metal and the
+//! shape of the frame, its category the field, and its `badge` names the glyph on it, one of
+//! `crates/ta_ui/dies/dies.png`: `python tools/profiles/badges.py` cuts those from this file, so it
+//! is run again after a glyph is added.
 use crate::profiles::{Career, MatchMode, ModeStats};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -66,7 +67,7 @@ pub struct Achievement {
     pub description: &'static str,
     pub category: Category,
     pub tier: Tier,
-    /// The glyph `tools/profiles/badges.py` draws on its badge.
+    /// The glyph on its medal (drawn by `tools/profiles/badges.py`).
     pub badge: &'static str,
     pub target: u64,
     /// Kept secret until earned: the list shows that there is one, not what it asks.
@@ -180,7 +181,7 @@ const fn hidden(id: &'static str, name: &'static str, description: &'static str,
 }
 
 // This catalogue is also read directly by ta-tools i18n (names and descriptions), by
-// tools/profiles/badges.py (the badges) and by tools/profiles/export_achievements.py (the
+// tools/profiles/badges.py (the glyphs) and by tools/profiles/export_achievements.py (the
 // reference): one achievement a line, in this form.
 pub const ALL: &[Achievement] = &[
     a("campaign_missions_1", "First Orders", "Win a campaign mission.", C::Campaign, T::Bronze, "flag", 1, Missions { hard: false }),

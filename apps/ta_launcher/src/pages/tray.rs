@@ -1,6 +1,6 @@
 //! What is under way, all of it in one place: the mods coming in, files dropped on the window, maps and
-//! Supreme Commander's parts being made, the check of the mods, the launcher's own update. One chip in the
-//! footer stands for it, with the whole queue's share. It opens a tray that comes up out of the footer: a row
+//! Supreme Commander's parts being made, the check of the mods, the launcher's own update. The bar of lights in
+//! the footer stands for it, with the whole queue's share. It opens a tray that comes up over the footer: a row
 //! for each, in the order they were asked for, its picture built from the ground up as it comes in
 //! (`lathe.rs`), what it is at and how long that takes still, what comes next, and PLAY once it is in.
 //!
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use egui::text::LayoutJob;
-use egui::{Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Order, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Align, Color32, CornerRadius, FontId, Id, Layout, Order, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::sound::UiSound;
 use ta_ui::tooltip::TooltipExt as _;
@@ -22,6 +22,7 @@ use super::mod_wall::Seen;
 use super::{getmods, lathe};
 use crate::app::{Action, LauncherApp, ModsTab, Page, page_icon};
 use crate::getmods::Stage;
+use crate::library::screen;
 use crate::mod_library::Item;
 use crate::supcom::{self, Tab};
 use crate::theme::*;
@@ -38,11 +39,15 @@ const WHY: usize = 8;
 /// How tall what is asked of a row is, and how far under its words where it stands under them.
 const ASKED: f32 = 28.0;
 const UNDER: f32 = 6.0;
-const GAP: f32 = 6.0;
+/// Between a row's name and the line under it, whose capitals may have marks over them.
+const LINES: f32 = 2.0;
+const GAP: f32 = 1.0;
 const FOOT: f32 = 34.0;
-/// Its margin at its sides, and a row's picture.
+/// Its margin at its sides, where its steel ends and its rows begin, and a row's picture, so far in from there.
 const SIDE: f32 = 12.0;
+const EDGE: f32 = 5.0;
 const PICTURE: Vec2 = vec2(112.0, 60.0);
+const PICTURE_AT: f32 = 7.0;
 /// How much of the window it takes at most, down the page: the rest of its rows scroll.
 const MOST: f32 = 0.64;
 /// How long one that came up by itself stays once all of it is in (seconds).
@@ -50,9 +55,10 @@ const STAYS: f64 = 7.0;
 /// How long a page's own work (its maps or skins looked for) goes on before it is worth telling (seconds):
 /// most of it is over as the page opens.
 const WORTH: f64 = 0.6;
-/// How long the chip's rail is, and how wide its words may be.
-const CHIP_RAIL: f32 = 92.0;
-const CHIP_WORDS: f32 = 190.0;
+/// How wide the words beside the footer's bar may be.
+const CHIP_WORDS: f32 = 230.0;
+/// How much room the arrow after them takes.
+const CHIP_ARROW: f32 = 12.0;
 
 /// Something under way.
 #[derive(Clone, Debug, PartialEq)]
@@ -162,14 +168,14 @@ impl Tray {
     }
 }
 
-/// What the footer's chip says, and how wide that is.
+/// What is said beside the footer's bar, and how wide that is.
 struct ChipSays {
     words: String,
     text: std::sync::Arc<egui::Galley>,
     share: Option<f32>,
-    percent: Option<String>,
+    percent: Option<std::sync::Arc<egui::Galley>>,
     working: bool,
-    rail: bool,
+    failed: bool,
     width: f32,
 }
 
@@ -386,7 +392,7 @@ impl LauncherApp {
             else { self.notify_with(text, GREEN, n("SHOW"), Action::ShowMod(id.clone())); }
         } else if !there.is_empty() {
             let said: Vec<String> = there.iter().filter(|(_, besides)| !besides.is_empty()).map(|(id, besides)| format!("{}\n{}", self.mod_name(id), besides.join("\n"))).collect();
-            for text in said { self.notify(text, AMBER); }
+            for text in said { self.notify(text, WARN); }
             // (It stays until the player has seen to it.)
             (self.tray.open, self.tray.by_itself, self.tray.keys, self.tray.fought) = (true, false, false, true);
             ta_ui::sound::play(ctx, UiSound::Done);
@@ -394,16 +400,16 @@ impl LauncherApp {
         ctx.request_repaint();
     }
 
-    /// Whether anything is under way for the footer's chip.
+    /// Whether anything is under way for the footer to tell of.
     pub(crate) fn has_loads(&self) -> bool { self.tray.going() > 0 || self.tray.showing }
 
-    /// What the footer's chip says of all that is under way, in at most `most` across: where that is little its
-    /// rail goes first, then its words are cut. None with nothing under way.
+    /// What the footer says of all that is under way, in at most `most` across. None with nothing under way.
     fn chip_says(&self, ui: &Ui, most: f32) -> Option<ChipSays> {
         if !self.has_loads() { return None; }
         let going: Vec<Load> = self.tray.loads.iter().filter(|load| load.over.is_none()).cloned().collect();
+        let failed = going.is_empty() && self.tray.loads.iter().any(|load| matches!(self.stands(&load.key), Some(At::Failed(_))));
         let words = match going.as_slice() {
-            [] if self.tray.loads.iter().any(|load| matches!(self.stands(&load.key), Some(At::Failed(_)))) => t("INSTALL FAILED").to_string(),
+            [] if failed => t("INSTALL FAILED").to_string(),
             [] => t("ALL IN").to_string(),
             [Load { key: Key::Check, .. }] => t("VALIDATING MODS…").to_string(),
             [Load { key: Key::Update, .. }] => tf("UPDATING TO v{version}", &[("version", &self.download.as_ref().map_or("", |download| download.version.as_str()))]),
@@ -415,56 +421,50 @@ impl LauncherApp {
         let share = self.tray.share();
         let ready = !going.is_empty() && going.iter().all(|load| self.stands(&load.key) == Some(At::Ready));
         let working = !going.is_empty() && !ready;
-        let percent = share.filter(|_| working).map(|share| format!("{:.0}%", (share * 100.0).floor()));
+        let percent = share.filter(|_| working).map(|share| widgets::galley(ui, RichText::new(format!("{:.0}%", (share * 100.0).floor())).font(value(13.0))));
 
-        // (The lamp before them, the figure and the arrow after.)
-        let around = 22.0 + if percent.is_some() { 48.0 } else { 0.0 } + 26.0;
-        let text = widgets::fitted_letters(ui, |size| RichText::new(&words).font(strong(size)).color(Color32::PLACEHOLDER), 10.5, 0.8, (most - around).clamp(36.0, CHIP_WORDS), 0.86);
-        let width = around + text.size().x;
-        let rail = CHIP_RAIL + if percent.is_some() { 4.0 } else { 8.0 };
-        let has_rail = working && width + rail <= most;
-        Some(ChipSays { words, text, share, percent, working, rail: has_rail, width: (width + if has_rail { rail } else { 0.0 }).ceil() })
+        // (The figure and the arrow after them.)
+        let around = percent.as_ref().map_or(0.0, |percent| percent.size().x + 9.0) + CHIP_ARROW;
+        let text = widgets::fitted_galley(ui, |size| RichText::new(&words).font(strong(size)), 12.5, (most - around).clamp(30.0, CHIP_WORDS), 0.84);
+        let width = (around + text.size().x).ceil();
+        Some(ChipSays { words, text, share, percent, working, failed, width })
     }
 
-    /// How wide the chip is where it has all the room it wants; 0 with nothing under way.
+    /// How wide the footer's words for it are where they have all the room they want; 0 with nothing under way.
     pub(crate) fn tray_chip_width(&self, ui: &Ui) -> f32 { self.chip_says(ui, f32::INFINITY).map_or(0.0, |says| says.width) }
 
-    /// The footer's chip for all that is under way: one thing by its name, several by how many; the rail and the
-    /// figure are the whole queue's. It opens the tray, and closes it. At most `most` across.
-    pub(crate) fn tray_chip(&mut self, ui: &mut Ui, most: f32) {
-        let Some(ChipSays { words, text, share, percent, working, rail, width }) = self.chip_says(ui, most) else { self.tray.chip = None; return };
+    /// The footer's `bar` of lights with all that is under way (where there is room for one), and in `room` beside it what
+    /// that is: one thing by its name, several by how many, and the whole queue's figure. It opens the tray, and closes
+    /// it. Where its words end.
+    pub(crate) fn tray_chip(&mut self, ui: &mut Ui, bar: Option<Rect>, room: Rect) -> f32 {
+        let Some(ChipSays { words, text, share, percent, working, failed, width }) = self.chip_says(ui, room.width()) else { self.tray.chip = None; return room.min.x };
         let ctx = ui.ctx().clone();
-        let (_, rect) = ui.allocate_space(vec2(width, 24.0));
+        let said = Rect::from_min_size(pos2(room.min.x, room.center().y - 12.0), vec2(width, 24.0));
+        let rect = bar.map_or(said, |bar| bar.union(said));
         let response = ui.interact(rect, Id::new("launcher_tray_chip"), Sense::click());
-        let spoken = match &percent { Some(percent) => format!("{words} · {percent}"), None => words.clone() };
+        let spoken = match &percent { Some(percent) => format!("{words} · {}", percent.text()), None => words.clone() };
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &spoken));
         ctx.accesskit_node_builder(response.id, |node| node.set_expanded(self.tray.open));
         if ui.is_rect_visible(rect) {
-            // (It comes up into the footer as the first of it is asked for.)
-            let now = ui.input(|i| i.time);
-            let come = if motion::reduced(&ctx) { 1.0 } else { motion::out_cubic(motion::progress(now, self.tray.since, 0.3)) };
+            if let Some(bar) = bar { ta_ui::progress::great(ui.painter(), bar, if working { share } else { Some(1.0) }, ta_ui::progress::Burn::Working); }
+            // (They come up as the first of it is asked for.)
+            let come = if motion::reduced(&ctx) { 1.0 } else { motion::out_cubic(motion::progress(ui.input(|i| i.time), self.tray.since, 0.3)) };
             if come < 1.0 { ctx.request_repaint(); }
             let mut painter = ui.painter().clone();
             painter.multiply_opacity(come);
-            let rect = rect.translate(vec2(0.0, 16.0 * (1.0 - come)));
             let hot = response.hovered() || response.has_focus() || self.tray.open;
-            let colour = if working { AMBER } else { GREEN };
-            painter.add(metal::well(rect, if hot { PANEL_HI } else { INSET }));
-            painter.rect_stroke(rect, 2.0, Stroke::new(1.0, colour.gamma_multiply(if hot { 0.6 } else { 0.3 })), StrokeKind::Inside);
-            painter.add(metal::lamp(pos2(rect.left() + 11.0, rect.center().y), 3.2, colour, 1.0));
-            painter.galley_with_override_text_color(pos2(rect.left() + 22.0, rect.center().y - text.size().y / 2.0), text.clone(), if hot { TEXT_BRIGHT } else { colour });
-            let mut x = rect.left() + 22.0 + text.size().x + 8.0;
-            if rail {
-                let rail = Rect::from_min_size(pos2(x, rect.center().y - 5.0), vec2(CHIP_RAIL, 10.0));
-                ta_ui::progress::paint(ui, rail, share, true);
-                x = rail.right() + 8.0;
-            }
-            if let Some(percent) = &percent { painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, percent, strong(10.5), TEXT_BRIGHT); }
+            let ink = if failed { RED } else if hot { CREAM_BRIGHT } else { CREAM };
+            let mut x = said.min.x;
+            let middle = said.center().y;
+            let mut say = |galley: &std::sync::Arc<egui::Galley>, ink: Color32| {
+                metal::outlined(&painter, pos2(x, middle - galley.size().y / 2.0).round(), galley.clone(), ink);
+                x += galley.size().x + 9.0;
+            };
+            say(&text, ink);
+            if let Some(percent) = &percent { say(percent, LIVE_BRIGHT); }
             // (Which way the tray goes.)
-            let middle = pos2(rect.right() - 13.0, rect.center().y);
-            let up = if self.tray.open { -1.0 } else { 1.0 };
-            painter.line(vec![middle + vec2(-4.0, 2.0 * up), middle - vec2(0.0, 2.0 * up), middle + vec2(4.0, 2.0 * up)], Stroke::new(1.5, if hot { AMBER_BRIGHT } else { STEEL }));
-            widgets::focus_ring(ui, &response, rect);
+            widgets::paint_glyph(&painter, if self.tray.open { Glyph::Down } else { Glyph::Up }, pos2(x + 3.0, middle), 0.8, if hot { CREAM_BRIGHT } else { STEEL_DIM });
+            widgets::focus_ring(ui, &response, rect.expand(1.0));
         }
         self.tray.chip = Some((response.id, rect));
         let lines: Vec<String> = if self.tray.open { Vec::new() } else { self.tray.loads.iter().map(|load| self.load_line(load)).collect() };
@@ -479,6 +479,7 @@ impl LauncherApp {
             }
             ctx.request_repaint();
         }
+        said.max.x
     }
 
     /// One of them in a line: its name and how far it has come.
@@ -509,8 +510,7 @@ impl LauncherApp {
         }
     }
 
-    /// The tray, where it is up: its foot on the `floor` (the footer's pipe, which it comes up from behind), its
-    /// left side at `left`.
+    /// The tray, where it is up: its foot on the `floor`, just over the footer's bar, its left side at `left`.
     pub(crate) fn tray_ui(&mut self, ctx: &egui::Context, left: f32, floor: f32) {
         let id = Id::new("launcher_tray");
         let up = motion::glide(ctx, id, if self.tray.open { 1.0 } else { 0.0 }, 0.26);
@@ -527,7 +527,7 @@ impl LauncherApp {
         let foot = self.tray_foot();
         let under = if foot.is_some() { FOOT } else { SIDE };
         let width = WIDTH.min(screen.max.x - left - 8.0).max(1.0);
-        let heights = self.row_heights(ctx, &loads, width - 2.0 * SIDE);
+        let heights = self.row_heights(ctx, &loads, width - 2.0 * EDGE);
         let list = heights.iter().sum::<f32>() + GAP * heights.len().saturating_sub(1) as f32;
         let shown = list.min((screen.height() * MOST - HEAD - under).max(ROW)).round();
         // (Taller as more is asked for, shorter as it goes; as it comes up, as tall as it is.)
@@ -535,31 +535,34 @@ impl LauncherApp {
         if !was { motion::glide_at(ctx, tall, HEAD + shown + under); }
         let tall = motion::glide(ctx, tall, HEAD + shown + under, 0.18);
         let size = vec2(width, tall);
-        let rect = Rect::from_min_size(pos2(left, floor - size.y + (1.0 - up) * (size.y + 10.0)), size);
+        let rect = Rect::from_min_size(pos2(left, floor - size.y + (1.0 - up) * 18.0), size);
         self.tray.at = Some(rect);
         let lone = loads.iter().filter(|load| matches!(self.stands(&load.key), Some(At::In { .. }))).count() < 2;
         let mut asked = None;
         egui::Area::new(id).order(Order::Middle).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
-            // (Below the floor it is out of sight: behind the footer.)
-            ui.set_clip_rect(Rect::from_min_max(screen.min, pos2(screen.max.x, floor)));
+            ui.set_clip_rect(screen);
+            ui.multiply_opacity(up);
             ui.allocate_space(rect.size());
             self.tray_plate(ui, rect);
             if let Some(words) = &foot {
                 let line = Rect::from_min_max(pos2(rect.min.x + SIDE, rect.max.y - FOOT), pos2(rect.max.x - SIDE, rect.max.y));
                 ui.painter().add(metal::seam(line.x_range(), line.min.y + 7.0));
                 let middle = line.min.y + 7.0 + (line.height() - 7.0) * 0.5;
-                widgets::paint_glyph(ui.painter(), Glyph::Play, pos2(line.min.x + 7.0, middle), 0.5, AMBER);
+                widgets::paint_glyph(ui.painter(), Glyph::Play, pos2(line.min.x + 7.0, middle), 0.5, LIVE);
                 let words = widgets::fitted_galley(ui, |size| RichText::new(words).font(body(size)).color(STEEL), 11.5, line.width() - 20.0, 0.86);
                 ui.painter().galley(pos2(line.min.x + 19.0, middle - words.size().y * 0.5), words, STEEL);
             }
-            let rows = Rect::from_min_size(rect.min + vec2(SIDE, HEAD), vec2(rect.width() - 2.0 * SIDE, shown.max(1.0)));
+            let rows = Rect::from_min_size(rect.min + vec2(EDGE, HEAD), vec2(rect.width() - 2.0 * EDGE, shown.max(1.0)));
             let mut inner = ui.new_child(UiBuilder::new().id_salt("tray_rows").max_rect(rows));
-            inner.set_clip_rect(ui.clip_rect().intersect(rect.shrink2(vec2(2.0, 0.0))));
+            inner.set_clip_rect(ui.clip_rect().intersect(rect.shrink2(vec2(EDGE, 0.0))));
             egui::ScrollArea::vertical().id_salt("tray_scroll").auto_shrink([false, false]).max_height(shown).show(&mut inner, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 let mut before: Option<&Key> = None;
                 for (at, (load, tall)) in loads.iter().zip(&heights).enumerate() {
-                    if at > 0 { ui.add_space(GAP); }
+                    if at > 0 {
+                        let (seam, _) = ui.allocate_exact_size(vec2(ui.available_width(), GAP), Sense::hover());
+                        ui.painter().add(metal::seam(seam.x_range(), seam.min.y));
+                    }
                     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), *tall), Sense::hover());
                     let focus = at == 0 && std::mem::take(&mut self.tray.focus);
                     if let Some(what) = self.tray_row(ui, row, load, before, lone, focus) { asked = Some(what); }
@@ -591,7 +594,7 @@ impl LauncherApp {
     /// beside it there is room for a line or two of it.
     fn why_it_failed(&self, ui: &Ui, key: &Key, why: &str, width: f32) -> (std::sync::Arc<egui::Galley>, bool) {
         // (Its picture before them, and the cross that puts it away after.)
-        let room = width - (4.0 + PICTURE.x + 12.0) - (10.0 + 26.0 + 8.0);
+        let room = width - (PICTURE_AT + PICTURE.x + 12.0) - (10.0 + 26.0 + 8.0);
         let set = |room: f32| lines(ui, why, body(11.5), room, WHY);
         if !matches!(key, Key::Mod(id) if self.install_again(id).is_some()) { return (set(room), false); }
         let beside = set(room - ActionButton::secondary(n("TRY AGAIN")).height(ASKED).width_in(ui) - 8.0);
@@ -607,7 +610,7 @@ impl LauncherApp {
             let ui: &Ui = measure.get_or_insert_with(|| Ui::new(ctx.clone(), Id::new("launcher_tray_measure"), UiBuilder::new().max_rect(ctx.content_rect()).invisible()));
             let (why, under) = self.why_it_failed(ui, &load.key, &why, width);
             let name = lines(ui, "M", strong(14.0), width, 1);
-            (name.size().y + 1.0 + why.size().y + if under { UNDER + ASKED } else { 0.0 } + 16.0).max(ROW).round()
+            (name.size().y + LINES + why.size().y + if under { UNDER + ASKED } else { 0.0 } + 16.0).max(ROW).round()
         }).collect()
     }
 
@@ -615,17 +618,16 @@ impl LauncherApp {
     fn tray_plate(&self, ui: &Ui, rect: Rect) {
         let ctx = ui.ctx();
         let painter = ui.painter();
-        painter.add(egui::Shadow { offset: [0, 4], blur: 24, spread: 0, color: Color32::from_black_alpha(190) }.as_shape(rect, CornerRadius::same(3)));
+        painter.add(egui::Shadow { offset: [0, 6], blur: 26, spread: 2, color: Color32::from_black_alpha(215) }.as_shape(rect, CornerRadius::ZERO));
         painter.add(metal::riveted_plate(ctx, rect, PANEL, 0.0));
-        painter.add(metal::vgrad(Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + HEAD)), Color32::from_white_alpha(10), Color32::TRANSPARENT));
-        painter.add(metal::vgrad(Rect::from_min_max(rect.min + vec2(1.0, 1.0), pos2(rect.max.x - 1.0, rect.min.y + 3.0)), AMBER, AMBER_DIM));
         let going = self.tray.going();
         let failed = self.tray.loads.iter().any(|load| matches!(self.stands(&load.key), Some(At::Failed(_))));
         let title = if self.tray.fought { n("ARRIVED WHILE YOU WERE FIGHTING") } else if going > 0 { n("UNDER WAY") } else if failed { n("INSTALL FAILED") } else { n("ALL IN") };
-        widgets::card_title_at(ui, painter, rect.min + vec2(SIDE + 4.0, 12.0), title);
+        widgets::card_title_at(ui, painter, rect.min + vec2(SIDE, 12.0), title);
+        painter.add(metal::seam((rect.min.x + EDGE..=rect.max.x - EDGE).into(), rect.min.y + HEAD - 1.0));
         if let Some(left) = self.time_left_in_all() {
-            let left = widgets::galley(ui, RichText::new(left).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(0.4)));
-            ui.painter().galley(pos2(rect.max.x - SIDE - 6.0 - left.size().x, rect.min.y + 13.0), left, AMBER);
+            let left = widgets::galley(ui, RichText::new(left).font(strong(11.5)).color(CREAM));
+            ui.painter().galley(pos2(rect.max.x - SIDE - left.size().x, rect.min.y + 13.0), left, CREAM);
         }
     }
 
@@ -683,14 +685,15 @@ impl LauncherApp {
         if shows && std::mem::take(&mut focus) { response.request_focus(); }
         widgets::reveal_focus(ui, &response);
 
-        let hot = shows && (response.hovered() || response.has_focus());
-        ui.painter().add(metal::well(rect, if hot { PANEL_HI } else { INSET }));
-        ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, if matches!(stands, At::Failed(_)) { RED.gamma_multiply(0.6) } else if hot { AMBER_DIM } else { LINE }), StrokeKind::Inside);
+        // Green under the pointer; a red edge on what went wrong.
+        let lit = if shows { screen::heat(ui, &response) } else { 0.0 };
+        if lit > 0.0 { ui.painter().add(screen::wash(rect, lit)); }
+        if matches!(stands, At::Failed(_)) { ui.painter().rect_filled(rect.with_max_x(rect.min.x + 3.0), CornerRadius::ZERO, RED); }
 
         // Its picture, built as far as it has come.
-        let frame = Rect::from_min_size(pos2(rect.min.x + 4.0, (rect.center().y - PICTURE.y * 0.5).round()), PICTURE);
+        let frame = Rect::from_min_size(pos2(rect.min.x + PICTURE_AT, (rect.center().y - PICTURE.y * 0.5).round()), PICTURE);
         self.load_picture(ui, frame, load, &stands);
-        ui.painter().rect_stroke(frame, 1.0, Stroke::new(1.0, metal::STEEL_EDGE), StrokeKind::Outside);
+        ui.painter().rect_stroke(frame, CornerRadius::ZERO, Stroke::new(1.0, metal::STEEL_EDGE), StrokeKind::Outside);
 
         // What can be done with it, at its right. (The keys go to the first of it where the row leads nowhere.)
         let failed = match &stands { At::Failed(why) => Some(self.why_it_failed(ui, &load.key, why, rect.width())), _ => None };
@@ -706,9 +709,9 @@ impl LauncherApp {
             if std::mem::take(&mut focus) { cross.request_focus(); }
             cross.clicked()
         };
-        let button = |ui: &mut Ui, right: &mut f32, label: &str, brass: bool, held: Option<&str>| {
+        let button = |ui: &mut Ui, right: &mut f32, label: &str, main: bool, held: Option<&str>| {
             let at = Rect::from_min_max(pos2(frame.max.x, rect.min.y), pos2(*right, rect.max.y));
-            let button = if brass { ActionButton::primary(label) } else { ActionButton::secondary(label) };
+            let button = if main { ActionButton::primary(label) } else { ActionButton::secondary(label) };
             let button = ui.new_child(UiBuilder::new().max_rect(at).layout(Layout::right_to_left(Align::Center)).id_salt(label)).add_enabled(held.is_none(), button.height(ASKED));
             *right = button.rect.min.x - 8.0;
             match held { Some(why) => button.disabled_tip(why), None => button }.clicked()
@@ -734,19 +737,19 @@ impl LauncherApp {
         // Its name, how far it has come, what it is at, and the rail.
         let left = frame.max.x + 12.0;
         let room = (right - left).max(1.0);
-        let percent = percent.map(|percent| widgets::galley(ui, RichText::new(percent).font(strong(12.5)).color(AMBER_BRIGHT)));
+        let percent = percent.map(|percent| widgets::galley(ui, RichText::new(percent).font(strong(12.5)).color(CREAM_BRIGHT)));
         let name_room = room - percent.as_ref().map_or(0.0, |percent| percent.size().x + 8.0);
         let name = widgets::fitted_galley(ui, |size| RichText::new(name).font(strong(size)).color(TEXT_BRIGHT), 14.0, name_room, 0.86);
         let rail = matches!(&stands, At::Working(..));
         // (A state in capitals is lettered as such; what counts, or tells, in the page's own words.)
         let state = !line.contains(|c: char| c.is_lowercase() || c.is_ascii_digit()) && line.contains(char::is_uppercase);
         let words = match failed { Some((why, _)) => why, None => lines(ui, &line, if state { strong(10.0) } else { body(11.5) }, room, 1) };
-        let tall = name.size().y + 1.0 + words.size().y + if rail { 6.0 + 9.0 } else if again_under.is_some() { UNDER + ASKED } else { 0.0 };
+        let tall = name.size().y + LINES + words.size().y + if rail { 6.0 + 9.0 } else if again_under.is_some() { UNDER + ASKED } else { 0.0 };
         let top = (rect.center().y - tall * 0.5).round();
         let painter = ui.painter();
         metal::embossed(painter, pos2(left, top), name.clone(), TEXT_BRIGHT);
-        if let Some(percent) = percent { painter.galley(pos2(left + room - percent.size().x, top + 1.0), percent, AMBER_BRIGHT); }
-        let under = top + name.size().y + 1.0;
+        if let Some(percent) = percent { painter.galley(pos2(left + room - percent.size().x, top + 1.0), percent, CREAM_BRIGHT); }
+        let under = top + name.size().y + LINES;
         let cut = words.elided;
         painter.galley(pos2(left, under), words.clone(), ink);
         if rail && let At::Working(share, _) = &stands {
@@ -813,10 +816,10 @@ impl LauncherApp {
             None => {
                 let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(frame));
                 painter.add(metal::vgrad(frame, BG_DEEP, PANEL));
-                widgets::soft_glow(&painter, frame.center(), 8.0, 44.0, AMBER.gamma_multiply(0.16));
+                widgets::soft_glow(&painter, frame.center(), 8.0, 44.0, LIVE.gamma_multiply(0.16));
                 match &load.key {
                     Key::Update => widgets::paint_emblem(&painter, Rect::from_center_size(frame.center(), Vec2::splat(46.0))),
-                    key => widgets::paint_nav_icon(&painter, page_icon(page_of(key)), Rect::from_center_size(frame.center(), Vec2::splat(30.0)), AMBER),
+                    key => widgets::paint_nav_icon(&painter, page_icon(page_of(key)), Rect::from_center_size(frame.center(), Vec2::splat(30.0)), CREAM),
                 }
             }
         }

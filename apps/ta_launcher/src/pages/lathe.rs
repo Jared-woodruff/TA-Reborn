@@ -7,8 +7,11 @@
 use std::time::Duration;
 
 use egui::{Color32, Rect, Shape, Stroke, Ui, pos2, vec2};
-use ta_ui::progress::{NANO, SPARK};
 use ta_ui::{metal, motion};
+
+/// The nanolathe's light, and its sparks'.
+const NANO: Color32 = Color32::from_rgb(110, 246, 96);
+const SPARK: Color32 = Color32::from_rgb(222, 255, 190);
 
 /// How long a picture shines once all of it has come (seconds).
 const SHINES: f32 = 0.55;
