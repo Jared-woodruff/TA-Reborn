@@ -1821,8 +1821,8 @@ fn graphics(ui: &mut Ui, rows: &mut Rows, g: &mut Graphics, host: &Host) -> bool
     setting_row(ui, rows, "CAMERA", camera, "view perspective classic 3d oblique top down original 1997", |ui| {
         widgets::segmented_fill(ui, &mut g.camera, &[(CameraStyle::Modern, n("MODERN 3D")), (CameraStyle::Classic, n("CLASSIC TOP-DOWN"))]);
     });
-    const STYLES: [(ArtStyle, &str); 2] = [(ArtStyle::Classic, n("ENHANCED CLASSIC")), (ArtStyle::Reborn, n("REBORN"))];
-    setting_row(ui, rows, "UNIT STYLE", "Enhanced Classic keeps TA's own models and paint, smoothed and with finer edges; Reborn rebuilds them with armour plates, bolts, road wheels and repainted metal", "reborn enhanced classic art style models textures units buildings paint", |ui| {
+    const STYLES: [(ArtStyle, &str); 2] = [(ArtStyle::Reborn, n("REBORN")), (ArtStyle::Classic, n("ENHANCED CLASSIC"))];
+    setting_row(ui, rows, "UNIT STYLE", "Reborn paints TA's units anew: worn, matte paint over cold steel, true curves and real road wheels; Enhanced Classic keeps TA's own paint, smoothed and with finer edges", "reborn enhanced classic art style models textures units buildings paint", |ui| {
         widgets::segmented_fill(ui, &mut g.unit_style, &STYLES);
     });
     setting_row(ui, rows, "WORLD STYLE", "Enhanced Classic shows the maps as TA painted them; Reborn lays grass, rock, sand and snow in fine detail over that paint and gives each world colours of its own", "reborn enhanced classic art style worlds maps ground terrain trees palette grade", |ui| {
@@ -2558,7 +2558,7 @@ mod tests {
             let mut host = host();
             host.in_game = in_game;
             let mut config = Config::default();
-            (config.graphics.unit_style, config.graphics.world_style) = (ArtStyle::Reborn, ArtStyle::Classic);
+            (config.graphics.unit_style, config.graphics.world_style) = (ArtStyle::Classic, ArtStyle::Reborn);
             let before = config.clone();
             let mut view = SettingsView { search: "art style".into(), ..Default::default() };
             let (changes, texts) = frame(&mut view, &mut config, &host);
@@ -2570,7 +2570,7 @@ mod tests {
             // (Each with both choices, the default first.)
             for row in [&texts[units..worlds], &texts[worlds..]] {
                 let choice = |words: &str| row.iter().position(|t| t == words).unwrap_or_else(|| panic!("no {words}: {row:?}"));
-                assert!(choice("ENHANCED CLASSIC") < choice("REBORN"), "{row:?}");
+                assert!(choice("REBORN") < choice("ENHANCED CLASSIC"), "{row:?}");
             }
         }
     }

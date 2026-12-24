@@ -143,6 +143,162 @@ fn smooth_all(faces: &mut [SourceFace], only: Option<&[bool]>) -> usize {
     changed
 }
 
+/// A dome's facets at the least, how many folds each has with the next on average, and the cosine
+/// of how far they turn; a ring's facets at the least, the cosine of how far they turn, and how
+/// wide each may be (model units) where it folds by more than [`FINE`]: an octagonal hub is round,
+/// a building's octagonal foot is not.
+const DOME: usize = 12;
+const DOME_FOLDS: f32 = 1.4;
+const DOME_TURN: f32 = -0.17;
+const RING: usize = 8;
+const RING_TURN: f32 = -0.8;
+const RING_WIDE: f32 = 3.5;
+const FINE: f32 = 0.79;
+
+/// The folds between a piece's faces, given as `curves` takes them: two faces that meet shallowly
+/// along an edge they share, the edge, and the cosine between their normals. (Two faces, or, where
+/// a shell of TA's one-sided faces has its inside added, two and the two behind them: each folds
+/// into the one it meets shallowly, and into no other. No hashing: the same on every run.)
+fn folds(faces: &[(&[Vec3], Vec3)]) -> Vec<(usize, usize, (Key, Key), f32)> {
+    let mut edges: Vec<((Key, Key), usize)> = Vec::with_capacity(faces.len() * 4);
+    for (f, (corners, _)) in faces.iter().enumerate() {
+        edges.extend((0..corners.len()).map(|i| (edge(corners[i], corners[(i + 1) % corners.len()]), f)));
+    }
+    edges.sort_unstable();
+    let mut out = Vec::new();
+    for same in edges.chunk_by(|a, b| a.0 == b.0).filter(|same| same.len() <= 4) {
+        let meets = |i: usize, j: usize| {
+            let (a, b) = (same[i].1, same[j].1);
+            a != b && faces[a].1.dot(faces[b].1) >= SHALLOW
+        };
+        for i in 0..same.len() {
+            let Some(j) = (i + 1..same.len()).find(|&j| meets(i, j)) else { continue };
+            if [i, j].iter().any(|&one| (0..same.len()).filter(|&other| other != one && meets(one, other)).count() != 1) {
+                continue;
+            }
+            let (a, b) = (same[i].1, same[j].1);
+            out.push((a, b, same[i].0, faces[a].1.dot(faces[b].1)));
+        }
+    }
+    out
+}
+
+/// Gives each corner of a model's curves one normal, for Reborn's rounding of them close up: the
+/// mean of the facets' that fold into one another there, the same for them all. (`smooth_normals`,
+/// by which the shapes as TA drew them are lit, takes for each facet those within 45 degrees of its
+/// own alone: where four facets of a coarse globe meet, each had another mean, and all its edges
+/// showed.) Where the facets turn too far from their mean to share it, at a cone's tip, they keep
+/// their own. `pieces`: each one's faces, which of them are of a curve (`curves`), and its place in
+/// the model at rest: a globe can be two half globes.
+pub(super) fn round_normals(pieces: &mut [(&mut Vec<SourceFace>, &[bool], Vec3)]) {
+    let all: Vec<(usize, usize)> = pieces.iter().enumerate().flat_map(|(pi, (_, curves, _))| (0..curves.len()).filter(|&f| curves[f]).map(move |f| (pi, f))).collect();
+    let corners: Vec<Vec<Vec3>> = all.iter().map(|&(pi, f)| pieces[pi].0[f].vertices.iter().map(|v| position(v) + pieces[pi].2).collect()).collect();
+    let shape: Vec<(&[Vec3], Vec3)> = corners.iter().zip(&all).map(|(c, &(pi, f))| (&c[..], pieces[pi].0[f].normal)).collect();
+    // At each corner, which facets fold into which.
+    let mut meeting: BTreeMap<Key, Vec<(usize, usize)>> = BTreeMap::new();
+    for (a, b, ends, _) in folds(&shape) {
+        for at in [ends.0, ends.1] {
+            meeting.entry(at).or_default().push((a, b));
+        }
+    }
+    for (at, pairs) in meeting {
+        let mut left: BTreeSet<usize> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+        while let Some(first) = left.pop_first() {
+            let mut fan = vec![first];
+            let mut k = 0;
+            while k < fan.len() {
+                for &(a, b) in &pairs {
+                    let next = if a == fan[k] { b } else if b == fan[k] { a } else { continue };
+                    if left.remove(&next) {
+                        fan.push(next);
+                    }
+                }
+                k += 1;
+            }
+            // (Each counts by its angle at the corner and its size, as in `smooth_all`.)
+            let mine: Vec<(usize, usize)> = fan.iter().filter_map(|&f| corners[f].iter().position(|&p| key(p) == at).map(|v| (f, v))).collect();
+            let sum: Vec3 = mine
+                .iter()
+                .map(|&(f, v)| {
+                    let (c, (pi, face)) = (&corners[f], all[f]);
+                    let before = (c[(v + c.len() - 1) % c.len()] - c[v]).normalize_or_zero();
+                    let after = (c[(v + 1) % c.len()] - c[v]).normalize_or_zero();
+                    shape[f].1 * before.dot(after).clamp(-1.0, 1.0).acos() * face_area(&pieces[pi].0[face]).sqrt()
+                })
+                .sum();
+            let mean = sum.normalize_or_zero();
+            if mine.iter().all(|&(f, _)| shape[f].1.dot(mean) >= SHALLOW) {
+                for (f, v) in mine {
+                    let (pi, face) = all[f];
+                    let normal = &mut pieces[pi].0[face].vertices[v].normal;
+                    *normal = [(mean.x * 127.0).round() as i8, (mean.y * 127.0).round() as i8, (mean.z * 127.0).round() as i8, normal[3]];
+                }
+            }
+        }
+    }
+}
+
+/// Which of a piece's faces are of a curve TA drew with facets (a dome, a globe, a barrel, a
+/// drum), and which are flat plates: a run of faces meeting shallowly is a curve where it closes
+/// on itself, a dome's mesh of [`DOME`] facets or a ring of [`RING`], turning most of the way
+/// round; a hull's sides, a turret's, a bomber's back fold just as shallowly from plate to plate,
+/// and are no curve. (Enhanced Classic smooths across them all; Reborn, the curves alone.) `faces`:
+/// each one's corners and normal, those added to make a form whole among them: half a barrel of
+/// TA's and its other half are a barrel.
+pub(super) fn curves(faces: &[(&[Vec3], Vec3)]) -> Vec<bool> {
+    let mut out = vec![false; faces.len()];
+    if faces.len() < RING || faces.len() > 4096 {
+        return out;
+    }
+    let mut parent: Vec<usize> = (0..faces.len()).collect();
+    fn root(parent: &mut [usize], mut k: usize) -> usize {
+        while parent[k] != k {
+            parent[k] = parent[parent[k]];
+            k = parent[k];
+        }
+        k
+    }
+    let folds = folds(faces);
+    for &(a, b, ..) in &folds {
+        let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+        parent[rb] = ra;
+    }
+    // Each run's faces and folds; how many faces each face joins.
+    let mut runs: BTreeMap<usize, (Vec<usize>, Vec<f32>)> = BTreeMap::new();
+    for f in 0..faces.len() {
+        runs.entry(root(&mut parent, f)).or_default().0.push(f);
+    }
+    let mut joins = vec![0usize; faces.len()];
+    for &(a, b, _, cos) in &folds {
+        runs.entry(root(&mut parent, a)).or_default().1.push(cos);
+        joins[a] += 1;
+        joins[b] += 1;
+    }
+    for (members, mut folds) in runs.into_values() {
+        if members.len() < RING || folds.len() < members.len() {
+            continue;
+        }
+        let turn = members.iter().enumerate().flat_map(|(k, &a)| members[k + 1..].iter().map(move |&b| (a, b))).map(|(a, b)| faces[a].1.dot(faces[b].1)).fold(1.0f32, f32::min);
+        let dome = members.len() >= DOME && folds.len() as f32 >= members.len() as f32 * DOME_FOLDS && turn <= DOME_TURN;
+        // (Two halves of one flat facet fold by nothing: no fold to judge by.)
+        folds.retain(|&cos| cos < 0.9998);
+        folds.sort_by(f32::total_cmp);
+        let fine = folds.get(folds.len() / 2).is_some_and(|&cos| cos >= FINE);
+        // (A facet's width: its shortest side.)
+        let wide = |f: usize| {
+            let c = faces[f].0;
+            (0..c.len()).map(|k| c[k].distance(c[(k + 1) % c.len()])).fold(f32::MAX, f32::min)
+        };
+        let ring = turn <= RING_TURN && members.iter().all(|&f| joins[f] >= 2) && (fine || members.iter().all(|&f| wide(f) <= RING_WIDE));
+        if dome || ring {
+            for f in members {
+                out[f] = true;
+            }
+        }
+    }
+    out
+}
+
 /// TA shaded some curved parts by hand, each facet in its own shade of a palette ramp (a fusion
 /// reactor's globe, a dish's back): lit by Reborn as well, they would show every facet. The faces
 /// in TA's palette colours (`colour`) joined smoothly (as `smooth_normals` joins them, three or
@@ -232,4 +388,113 @@ pub(super) fn even_hand_shading(pieces: &mut [(&mut Vec<SourceFace>, Vec3)], col
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn normal(c: &[Vec3]) -> Vec3 {
+        (c[1] - c[0]).cross(c[2] - c[0]).normalize()
+    }
+
+    /// The side of a drum of `n` facets (`round` of them drawn), `r` wide and `h` long.
+    fn drum(n: usize, round: usize, r: f32, h: f32) -> Vec<Vec<Vec3>> {
+        let at = |k: usize, y: f32| {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU;
+            Vec3::new(a.cos() * r, y, a.sin() * r)
+        };
+        (0..round).map(|k| vec![at(k, 0.0), at(k, h), at(k + 1, h), at(k + 1, 0.0)]).collect()
+    }
+
+    fn of_a_curve(faces: &[Vec<Vec3>]) -> Vec<bool> {
+        let faces: Vec<(&[Vec3], Vec3)> = faces.iter().map(|c| (&c[..], normal(c))).collect();
+        curves(&faces)
+    }
+
+    /// Curves are what closes on itself: a barrel, a wheel, a dome; a building's broad foot of
+    /// many sides is as many walls, half a drum a hull's bent plate, a roof of two slopes two plates.
+    #[test]
+    fn a_barrel_is_a_curve_and_a_hull_is_not() {
+        assert_eq!(of_a_curve(&drum(12, 12, 6.0, 20.0)), [true; 12]);
+        assert_eq!(of_a_curve(&drum(9, 9, 2.0, 12.0)), [true; 9], "a thin barrel of nine sides");
+        assert_eq!(of_a_curve(&drum(9, 9, 24.0, 10.0)), [false; 9], "a building's foot of nine");
+        // (Eight sides fold by 45 degrees: plates, as they are to Enhanced Classic.)
+        assert_eq!(of_a_curve(&drum(8, 8, 2.0, 12.0)), [false; 8]);
+        assert_eq!(of_a_curve(&drum(12, 6, 6.0, 20.0)), [false; 6], "half a drum");
+        let ridge = [Vec3::new(0.0, 3.0, 0.0), Vec3::new(0.0, 3.0, 20.0)];
+        let roof = [vec![ridge[0], ridge[1], Vec3::new(10.0, 0.0, 20.0), Vec3::new(10.0, 0.0, 0.0)], vec![ridge[1], ridge[0], Vec3::new(-10.0, 0.0, 0.0), Vec3::new(-10.0, 0.0, 20.0)]];
+        assert_eq!(of_a_curve(&roof), [false; 2]);
+        // A dome: rings of facets up to its top.
+        let (rings, n) = (4, 12);
+        let at = |ring: usize, k: usize| {
+            let (up, a) = (ring as f32 / rings as f32 * std::f32::consts::FRAC_PI_2, k as f32 / n as f32 * std::f32::consts::TAU);
+            Vec3::new(a.cos() * up.cos(), up.sin(), a.sin() * up.cos()) * 20.0
+        };
+        let dome: Vec<Vec<Vec3>> = (0..rings)
+            .flat_map(|ring| (0..n).map(move |k| (ring, k)))
+            .map(|(ring, k)| if ring + 1 == rings { vec![at(ring, k), Vec3::Y * 20.0, at(ring, k + 1)] } else { vec![at(ring, k), at(ring + 1, k), at(ring + 1, k + 1), at(ring, k + 1)] })
+            .collect();
+        assert!(of_a_curve(&dome).iter().all(|&c| c));
+        // (And with the inside added that making it whole gives it: four faces to an edge.)
+        let both: Vec<Vec<Vec3>> = dome.iter().cloned().chain(dome.iter().map(|c| c.iter().rev().copied().collect())).collect();
+        assert!(of_a_curve(&both).iter().all(|&c| c), "a dome seen from inside too");
+        // (Two crossed plates share an edge as well: no curve of them.)
+        let cross = |k: usize| { let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_2).sin_cos(); vec![Vec3::ZERO, Vec3::Y * 9.0, Vec3::new(c * 9.0, 9.0, s * 9.0), Vec3::new(c * 9.0, 0.0, s * 9.0)] };
+        assert_eq!(of_a_curve(&(0..8).map(|k| cross(k % 4)).collect::<Vec<_>>()), [false; 8]);
+    }
+
+    /// A globe in rings of eight facets, as coarse as the Core fusion reactor's and as it is in two
+    /// pieces: four facets meet at a corner, the two across it more than 45 degrees apart. Rounded
+    /// close up, all have one normal there, straight out; by `smooth_normals` each had its own, and
+    /// showed its edges. A wall keeps its own; so do a cone's sides at its tip, too far apart there
+    /// to share one.
+    #[test]
+    fn a_coarse_globes_facets_share_one_normal_at_each_corner() {
+        let source = |c: &Vec<Vec3>| SourceFace {
+            vertices: c.iter().map(|p| ModelVertex { pos: p.to_array(), normal: [1, 2, 3, 64], ..bytemuck::Zeroable::zeroed() }).collect(),
+            normal: normal(c),
+            late: false,
+        };
+        let rings = [-57.0f32, -29.0, 0.0, 29.0, 57.0, 90.0];
+        let at = |ring: usize, k: usize| {
+            let ((up, out), a) = (rings[ring].to_radians().sin_cos(), (k % 8) as f32 / 8.0 * std::f32::consts::TAU);
+            if ring == 5 { Vec3::Y * 20.0 } else { Vec3::new(a.cos() * out, up, a.sin() * out) * 20.0 }
+        };
+        let globe: Vec<Vec<Vec3>> = (0..5)
+            .flat_map(|ring| (0..8).map(move |k| (ring, k)))
+            .map(|(ring, k)| if ring == 4 { vec![at(4, k), at(5, k), at(4, k + 1)] } else { vec![at(ring, k), at(ring + 1, k), at(ring + 1, k + 1), at(ring, k + 1)] })
+            .collect();
+        assert!(of_a_curve(&globe).iter().all(|&c| c));
+        // (The lower half where it stands, a wall beside it; the upper one moved to its own origin.)
+        let wall = vec![Vec3::new(40.0, 0.0, 0.0), Vec3::new(40.0, 9.0, 0.0), Vec3::new(40.0, 9.0, 9.0), Vec3::new(40.0, 0.0, 9.0)];
+        let place = Vec3::new(3.0, 7.0, -2.0);
+        let mut lower: Vec<SourceFace> = globe[..16].iter().chain([&wall]).map(source).collect();
+        let mut upper: Vec<SourceFace> = globe[16..].iter().map(|c| source(&c.iter().map(|&p| p - place).collect())).collect();
+        let curved: Vec<bool> = (0..17).map(|f| f < 16).collect();
+        round_normals(&mut [(&mut lower, &curved[..], Vec3::ZERO), (&mut upper, &[true; 24][..], place)]);
+        assert!(lower[16].vertices.iter().all(|v| v.normal == [1, 2, 3, 64]));
+        let round: Vec<[i8; 4]> = lower[..16].iter().chain(&upper).flat_map(|f| f.vertices.iter().map(|v| v.normal)).collect();
+        let mut lit: Vec<SourceFace> = globe.iter().map(source).collect();
+        smooth_normals(&mut lit);
+        let lit: Vec<[i8; 4]> = lit.iter().flat_map(|f| f.vertices.iter().map(|v| v.normal)).collect();
+        let corners: Vec<Vec3> = globe.iter().flatten().copied().collect();
+        let mut apart = 0;
+        for (&p, &n) in corners.iter().zip(&round) {
+            for other in (0..corners.len()).filter(|&o| key(corners[o]) == key(p)) {
+                assert_eq!(round[other], n, "at {p}");
+                apart += usize::from(lit[other] != lit[corners.iter().position(|&q| key(q) == key(p)).unwrap()]);
+            }
+            // (Round its open bottom the facets are all on one side.)
+            let out = Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32).normalize();
+            assert!(p.y < -16.0 || out.dot(p.normalize()) > 0.99, "{out} at {p}");
+            assert_eq!(n[3], 64, "its roughness stays");
+        }
+        assert!(apart > 0, "what the shared ones are for");
+        let mut cone: Vec<SourceFace> = drum(12, 12, 4.0, 1.0).iter().map(|c| source(&vec![c[0], Vec3::Y * 30.0, c[3]])).collect();
+        round_normals(&mut [(&mut cone, &[true; 12][..], Vec3::ZERO)]);
+        for side in &cone {
+            assert_eq!([0, 1, 2].map(|v| side.vertices[v].normal == [1, 2, 3, 64]), [false, true, false]);
+        }
+    }
 }

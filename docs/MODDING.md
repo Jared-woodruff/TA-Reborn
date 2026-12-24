@@ -1754,7 +1754,7 @@ Supreme Commander's units are painted so. The format is in [FORMATS.md](FORMATS.
   model drawn as itself a moment before stays so down to 42 (no swapping back and forth as the
   camera shakes or a walker bobs). Its own surface names its paint, which may be smaller than the
   near model's: while that is being read, the near model is drawn in its place.
-- Models with surfaces take no skins, liveries or Reborn's plates and bolts: their paint is their
+- Models with surfaces take no skins, liveries or Reborn's wear and plates: their paint is their
   own, in either art style. Enhanced Classic lights it as Supreme Commander does (the specular
   map's green a broad, cool sheen); Reborn finishes it as it finishes TA's paint (greys without
   their cast, painted highlights on a shoulder, matte paint as glossy as the green is round about,

@@ -887,8 +887,8 @@ pub enum ArtStyle {
 }
 
 impl ArtStyle {
-    /// How units and buildings come: in TA's own paint, until Reborn's are painted anew.
-    pub const UNITS: ArtStyle = ArtStyle::Classic;
+    /// How units and buildings come.
+    pub const UNITS: ArtStyle = ArtStyle::Reborn;
     /// How worlds come.
     pub const WORLDS: ArtStyle = ArtStyle::Reborn;
 
@@ -2814,10 +2814,10 @@ mod tests {
     }
 
     #[test]
-    fn units_come_in_tas_paint_on_reborns_worlds() {
+    fn units_and_worlds_come_as_reborns() {
         for text in ["", "[graphics]\n", "[graphics]\ncamera = \"Classic\"\nhd_surfaces = false\npreset = \"Low\"\n"] {
             let config: Config = toml::from_str(text).unwrap();
-            assert_eq!((config.graphics.unit_style, config.graphics.world_style), (ArtStyle::Classic, ArtStyle::Reborn));
+            assert_eq!((config.graphics.unit_style, config.graphics.world_style), (ArtStyle::Reborn, ArtStyle::Reborn));
         }
     }
 
@@ -2827,7 +2827,7 @@ mod tests {
         use ArtStyle::{Classic, Reborn};
         let dir = std::env::temp_dir().join(format!("ta_art_style_{}", std::process::id()));
         let path = dir.join(CONFIG_FILE);
-        for (unit_style, world_style, written) in [(Classic, Reborn, [None, None]), (Reborn, Reborn, [Some("reborn"), None]), (Classic, Classic, [None, Some("classic")]), (Reborn, Classic, [Some("reborn"), Some("classic")])] {
+        for (unit_style, world_style, written) in [(Reborn, Reborn, [None, None]), (Classic, Reborn, [Some("classic"), None]), (Reborn, Classic, [None, Some("classic")]), (Classic, Classic, [Some("classic"), Some("classic")])] {
             let config = Config {
                 graphics: Graphics { unit_style, world_style, camera: CameraStyle::Classic, hd_surfaces: false, ..Default::default() },
                 ..Default::default()
@@ -2849,17 +2849,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ta_old_art_style_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(CONFIG_FILE);
-        for (old, world) in [("reborn", Reborn), ("classic", Classic)] {
+        for (old, style) in [("reborn", Reborn), ("classic", Classic)] {
             let text = format!("[graphics]\nart_style = \"{old}\"\nmsaa = 8\nsomething_newer = 3\n");
             std::fs::write(&path, &text).unwrap();
             let mut config = Config::try_load_from(&path).unwrap();
-            assert_eq!((config.graphics.unit_style, config.graphics.world_style, config.graphics.old_art_style), (Classic, world, None), "{old}");
+            assert_eq!((config.graphics.unit_style, config.graphics.world_style, config.graphics.old_art_style), (style, style, None), "{old}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "reading it writes nothing");
             config.save_keeping_launcher(&path).unwrap();
             let file: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             assert!(file["graphics"].get("art_style").is_none(), "{file:?}");
             assert_eq!(file["graphics"]["something_newer"].as_integer(), Some(3), "what this version does not know stays");
-            assert_eq!(Config::try_load_from(&path).unwrap().graphics.world_style, world, "{old}");
+            let read = Config::try_load_from(&path).unwrap().graphics;
+            assert_eq!((read.unit_style, read.world_style), (style, style), "{old}");
             // Chosen anew, both ways, in the game and in the launcher.
             for launcher in [false, true] {
                 for (unit_style, world_style) in [(Reborn, Classic), (Classic, Reborn)] {

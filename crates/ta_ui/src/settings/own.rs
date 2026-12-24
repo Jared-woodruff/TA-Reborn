@@ -222,7 +222,7 @@ mod tests {
         config.gameplay.coach = Coach::Off;
         config.gameplay.order_button = OrderButton::Left;
         config.graphics.shadows = Quality::Low;
-        config.graphics.unit_style = ArtStyle::Reborn;
+        config.graphics.unit_style = ArtStyle::Classic;
         config.graphics.width = 1280;
         config.audio.effects = 0.25;
         config.keys.set("attack", "Z");

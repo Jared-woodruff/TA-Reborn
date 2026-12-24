@@ -1123,7 +1123,7 @@ pub(super) fn pattern_label(pattern: Pattern) -> &'static str {
 pub(super) fn description(entry: &Entry) -> String {
     if !entry.builtin { return entry.description.clone(); }
     match entry.id.as_str() {
-        "reborn" => t("TA's designs rebuilt in detail: armour plates, bolts and road wheels on every unit, its paint redrawn crisp and clean.").into(),
+        "reborn" => t("TA's designs as they would stand in the field: worn, matte paint over cold steel, crisp lines, and real road wheels in the tracks.").into(),
         "builtin:heritage" => t("TA as it was: its own shapes and paint as TA drew them, battle-worn, chipped and grimy.").into(),
         "christmas" => t("Evergreen and festive red with snowflakes and gold trim.").into(),
         "builtin:halloween" => t("Witching purple and black splinters, trimmed in pumpkin orange.").into(),

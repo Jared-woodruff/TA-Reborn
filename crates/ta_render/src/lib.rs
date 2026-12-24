@@ -2766,7 +2766,8 @@ impl Renderer {
                     [u[1], u[2]]
                 },
                 wetness: self.lighting.wetness,
-                model_reflections: self.lighting.hd_surfaces > 0.0,
+                // (Reborn's own steel is too dull to mirror them: unit.wgsl's `matte`.)
+                model_reflections: self.lighting.hd_surfaces > 0.0 && (!self.units_reborn || self.models.as_ref().is_some_and(|m| m.library.any_surfaced())),
             };
             if let Some(m) = &self.models {
                 rt.trace(device, &self.gpu.queue, &mut encoder, m, &view, rt_ts.as_ref());

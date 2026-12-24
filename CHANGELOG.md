@@ -42,11 +42,14 @@
   does, or to give it to the action waiting for one. A volume is heard as you set it.
 
 ### Changed
-- Units and buildings come in Enhanced Classic: TA's own models and paint, smoothed and with finer
-  edges. Reborn's armour-plated units are being painted anew. Until then they are a setting away:
-  Options, GRAPHICS, UNIT STYLE. The ground, its trees and each world's colours have a setting of
-  their own, WORLD STYLE, and stay as they were. If you had chosen Enhanced Classic for everything
-  before, both stay with it.
+- Reborn's units and buildings are painted anew. The raised plates, seams and bolts are gone: TA's
+  own shapes stand in worn, matte paint over cold steel, bare at the edges, scratched and stained,
+  with soot at their exhausts and dust about their tracks. Camouflage has sharp patches where it was
+  a blur, and domes, globes and barrels are truly round. Their models take a fifth of the graphics
+  memory they did.
+- Units and worlds have a style each: UNIT STYLE and WORLD STYLE (Options, GRAPHICS) take the place
+  of ART STYLE, so TA's own units can stand on Reborn's ground, or the other way round. If you had
+  chosen Enhanced Classic, both stay with it.
 - A new loading screen. As a battle loads, its map lies on the war room's table and rises into
   relief: night falls over it, a column of light stands at each start, and each side's light runs
   out over the land until the sides meet. Then the camera flies down to your start and the battle

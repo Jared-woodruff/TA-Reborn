@@ -128,8 +128,8 @@ pub struct Livery {
     /// 0 (as painted) to 1.
     #[serde(default, skip_serializing_if = "is_zero", serialize_with = "tidy")]
     pub fade: f32,
-    /// On TA's own shapes and paint as TA drew them (its models without Reborn's kit of plates,
-    /// bolts and road wheels; its textures' crisp texels and their painted light) rather than
+    /// On TA's own shapes and paint as TA drew them (its models without Reborn's plates and road
+    /// wheels; its textures' crisp texels and their painted light) rather than
     /// TA Reborn's; the same in the Enhanced Classic style, which shows TA's anyway.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub original: bool,

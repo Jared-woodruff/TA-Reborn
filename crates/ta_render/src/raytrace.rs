@@ -14,8 +14,9 @@
 //!   two rays through the disc of the sun (or the moon) for its shadow, two short ones over the
 //!   hemisphere above it for its ambient occlusion, one towards the point light that lights it
 //!   most (explosions, fires, lasers throw shadows), and on models and wet ground a mirror ray
-//!   whose hit is shaded from the model's own texture. Two passes of a depth-aware blur make
-//!   smooth shade of the shadows and occlusion, stored with the pixel's depth.
+//!   whose hit is shaded from the model's own texture (Reborn's dull steel takes none). Two
+//!   passes of a depth-aware blur make smooth shade of the shadows and occlusion, stored with
+//!   the pixel's depth.
 //! * The terrain and model shaders use the results where their fragment is the surface they were
 //!   traced for (`rt_visibility` and `rt_reflection` in rt_on.wgsl); elsewhere (trees, water,
 //!   effects, silhouette edges) the shadow map and the contact occlusion as before. The
@@ -89,7 +90,7 @@ pub(crate) struct TraceView<'a> {
     pub ground_scale: [f32; 2],
     /// How wet the ground is (0..1): wet ground is traced for its reflections.
     pub wetness: f32,
-    /// Models are traced for their reflections (HD surfaces).
+    /// Models are traced for their reflections (HD surfaces, where any of them mirrors).
     pub model_reflections: bool,
 }
 
@@ -705,15 +706,18 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 "#
         );
-        let input: [[f32; 6]; 6] = [
+        // (The last: a flat face that is no track, its plane's bits where a track's rate would be.)
+        let plane = f32::from_bits(0x3F_FFFF);
+        let input: [[f32; 6]; 7] = [
             [0.2, 0.7, 0.125, -8.0, 10.0, 0.25],
             [0.2, 0.7, 0.125, 8.0, 10.0, 0.25],
             [0.2, 0.7, 0.125, 0.0, -2.0, 0.0],
             [0.2, 0.7, 0.125, 0.0, 0.0, 0.0],
             [1.0, 0.7, 0.0, 8.0, 10.0, 0.25],
             [0.2, 0.7, 0.125, 0.0, 8.0, 0.0],
+            [1.0, 0.7, plane, 8.0, 10.0, 0.25],
         ];
-        let expected = [[0.7, 0.7], [0.2, 0.7], [0.95, 0.7], [0.2, 0.7], [1.0, 0.7], [0.2, 0.7]];
+        let expected = [[0.7, 0.7], [0.2, 0.7], [0.95, 0.7], [0.2, 0.7], [1.0, 0.7], [0.2, 0.7], [1.0, 0.7]];
         let input = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: Some("tread fixture"), contents: bytemuck::cast_slice(&input), usage: wgpu::BufferUsages::STORAGE });
         let bytes = std::mem::size_of_val(&expected) as u64;
         let output = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
