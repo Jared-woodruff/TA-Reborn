@@ -1205,13 +1205,20 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   (`TerrainShadow::heights_changed_in`, its compute pass dispatched over a part of the map).
   Many at once (a game loaded or caught up) are drawn as the one rectangle round them all.
   About 0.15 ms of CPU a pad; 426 at once in 2 ms.
-* **Art styles** (`graphics.art_style`, `ta_config::ArtStyle`): Reborn is the default;
-  Enhanced Classic saves as `classic`. The shared graphics setting is independent of
-  Modern/Classic camera and quality presets, and applies to units, buildings, ground and
-  foliage. `TA_ART_STYLE=reborn|classic` is a capture override. `Renderer::set_art_style`
-  selects the model path; `Frame::ao.w` carries 1 for Reborn and 0 for Enhanced Classic
-  to raster shaders, and the ray-light grid's packed flags carry the same choice. This
-  changes visual geometry and shading, not simulation data or map layout.
+* **Art styles** (`ta_config::ArtStyle`), one for the models and one for the world:
+  `graphics.unit_style` (units, buildings, wrecks; Enhanced Classic by default, `classic`) and
+  `graphics.world_style` (ground, foliage, the colour grade; Reborn by default). Each is written
+  to the settings only when it is not the default, so that a later version's default reaches
+  whoever never chose; the one `graphics.art_style` of 1.1.6 and before is taken apart when it is
+  read (`Graphics::part_styles`: Enhanced Classic stays for both, Reborn gives way to the
+  defaults) and gone with the next save. They are independent of the Modern/Classic camera and
+  of the quality presets. `TA_ART_STYLE=<both>` or `<units>,<world>` (`reborn` or `classic`) is a
+  capture override. `Renderer::set_art_style(units, world)` selects the model path;
+  `Frame::ao_map.w` carries the models' style to the raster shaders (1 Reborn, 0 Enhanced
+  Classic) and the ray-light grid's packed flags to the ray tracing one, `Frame::ao.w` the
+  world's. This changes visual geometry and shading, not simulation data or map layout. The
+  launcher's pictures of units (the skins' turntables and thumbnails, the mods' faces) follow
+  the units' style; the benchmark draws both as the game comes.
 * **HD surfaces** (`Lighting::hd_surfaces`, setting `graphics.hd_surfaces`; both
   cameras): once the art is magnified, the ground is sampled with a Catmull-Rom spline through
   the 4×4 art pixels (a quarter blended with a B-spline, overshoot clamped), so the dithered

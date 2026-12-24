@@ -80,9 +80,10 @@ pub struct Slot {
 }
 
 /// What a preview shows: the game's data (`source`, as of the library's `revision`), the skin
-/// (an id at its files' `version`, or the editor's at its `textures` revision) and the units.
+/// (an id at its files' `version`, or the editor's at its `textures` revision) and the units, in
+/// Reborn's style or TA's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Key { source: String, root: PathBuf, skin: String, revision: u64, textures: u64, version: u64, units: [String; 2] }
+struct Key { source: String, root: PathBuf, skin: String, revision: u64, textures: u64, version: u64, units: [String; 2], reborn: bool }
 
 impl Key {
     /// The game's data it is made from.
@@ -248,7 +249,7 @@ impl Preview {
             Paint::Saved { id, name, version } => (id, Painting::Saved, None, 0, version, name),
             Paint::Editing { pack, serial, revision: textures, livery, name } => (format!("<editing:{serial}>"), Painting::Editing { pack, livery: livery.clone() }, livery, textures, 0, name),
         };
-        let key = Key { source, root, skin, revision, textures, version, units: units.clone() };
+        let key = Key { source, root, skin, revision, textures, version, units: units.clone(), reborn: reference.reborn };
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
         let still = held || motion::still(&ctx);
@@ -414,7 +415,7 @@ impl Preview {
     /// could not be.
     #[allow(clippy::too_many_arguments)]
     pub fn thumbnail(&mut self, ctx: &egui::Context, id: &str, version: u64, revision: u64, root: PathBuf, reference: &Reference, cache: PathBuf) -> (Option<TextureHandle>, bool) {
-        let key = format!("{id}#{version}#{revision}");
+        let key = format!("{id}#{version}#{}#{revision}", style(reference.reborn));
         if let Some((texture, used)) = self.thumbs.get_mut(&key) {
             *used = Instant::now();
             return (Some(texture.clone()), false);
@@ -787,6 +788,7 @@ impl State {
         let fresh = self.dress(request, shared)?;
         anyhow::ensure!(!shared.stop.load(Ordering::Relaxed), "preview closed");
         let (Some((_, source)), Some(studio)) = (&self.source, &mut self.studio) else { unreachable!("made above") };
+        studio.set_art_style(request.key.reborn);
         let started = Instant::now();
         let picture = on_device(|| studio.shop(&request.shot, (request.size[0] as u32, request.size[1] as u32), request.fine))?;
         let took = (!fresh).then(|| started.elapsed());
@@ -854,7 +856,7 @@ impl State {
         let pack = load_skin(&thumb.skin, &thumb.root)?;
         let source_key = source_key(&thumb.reference);
         // (The skin by its content: one replaced under the same id is another.)
-        let content = thumb_key(&source_key, &pack);
+        let content = thumb_key(&source_key, &pack, thumb.reference.reborn);
         let file = crate::library::cache_file(&thumb.cache, &content);
         if let Some(cached) = crate::library::read_cached(&file) {
             // (Used: kept the longer.)
@@ -875,6 +877,7 @@ impl State {
             on_device(|| studio.set_skin(&source.gafs, &source.palette, &pack, &models))?;
             self.loaded = Some(Loaded::Thumb(content));
         }
+        studio.set_art_style(thumb.reference.reborn);
         // (Each turned its own way: one picture of each unit at each turn, the one wanted kept.)
         let yours = on_device(|| studio.render(THUMB_YAWS[0], THUMB_SIDE))?;
         let theirs = on_device(|| studio.render(THUMB_YAWS[1], THUMB_SIDE))?;
@@ -947,8 +950,11 @@ fn prune_cache(dir: &Path, now: SystemTime) -> usize {
     removed
 }
 
-/// What a thumbnail is made of: the game's data, and the skin's manifest and images.
-fn thumb_key(source: &str, pack: &ta_skins::Pack) -> String {
+/// The units' style, for what a picture is known by.
+fn style(reborn: bool) -> &'static str { if reborn { "reborn" } else { "classic" } }
+
+/// What a thumbnail is made of: the game's data, the skin's manifest and images, and the units' style.
+fn thumb_key(source: &str, pack: &ta_skins::Pack, reborn: bool) -> String {
     use sha2::{Digest, Sha256};
     let mut images = Sha256::new();
     for (name, image) in &pack.images {
@@ -956,7 +962,7 @@ fn thumb_key(source: &str, pack: &ta_skins::Pack) -> String {
         images.update(image.width().to_le_bytes());
         images.update(image.as_raw());
     }
-    format!("{source}|skin thumbnail 3|{}|{:x}", toml::to_string(&pack.manifest).unwrap_or_default(), images.finalize())
+    format!("{source}|skin thumbnail 4|{}|{}|{:x}", style(reborn), toml::to_string(&pack.manifest).unwrap_or_default(), images.finalize())
 }
 
 /// Under each unit of a thumbnail: a pool of warm light on the well, brightest just under its
@@ -1123,7 +1129,7 @@ mod tests {
             let shared = Arc::new(Shared::default());
             let mut preview = Preview::default();
             preview.shared = Some(shared.clone());
-            let reference = Reference { game_dir: Some("game".into()), enabled: Vec::new(), available: Vec::new() };
+            let reference = Reference { game_dir: Some("game".into()), ..Default::default() };
             Stage { ctx, preview, shared, reference, time: 0.0, spoken: Vec::new(), tall: 0.0 }
         }
 
@@ -1549,7 +1555,7 @@ mod tests {
             let (folder, aside) = (mods.join("held"), mods.join(".held.old"));
             ta_vfs::package::rename_patiently(&folder, &aside).and_then(|()| ta_vfs::package::rename_patiently(&aside, &folder))
         };
-        let reference = Reference { game_dir: Some(game), enabled: vec!["held".into()], available: ta_vfs::mods::scan(&mods).0 };
+        let reference = Reference { game_dir: Some(game), enabled: vec!["held".into()], available: ta_vfs::mods::scan(&mods).0, reborn: false };
         let shared = Shared::default();
         let source = load_source(&reference, &shared).unwrap();
         assert_eq!(source.choices.len(), 2, "the mod's units are read");
@@ -1628,7 +1634,7 @@ mod tests {
     }
     #[test]
     fn preview_source_key_includes_install_mod_order_and_mod_path() {
-        let mut r = Reference { game_dir: Some("one".into()), enabled: vec!["a".into(), "b".into()], available: Vec::new() };
+        let mut r = Reference { game_dir: Some("one".into()), enabled: vec!["a".into(), "b".into()], ..Default::default() };
         let first = source_key(&r);
         r.game_dir = Some("two".into()); assert_ne!(first, source_key(&r));
         let second = source_key(&r); r.enabled.reverse(); assert_ne!(second, source_key(&r));
@@ -1637,8 +1643,8 @@ mod tests {
     fn new_selection_replaces_pending_preview_instead_of_growing_a_queue() {
         let shared = Shared::default();
         for i in 0..1000 {
-            *shared.request.lock().unwrap() = Some(Request { key: Key { source: "same".into(), root: PathBuf::new(), skin: i.to_string(), revision: 0, textures: 0, version: 0, units: Default::default() },
-                reference: Reference { game_dir: None, enabled: Vec::new(), available: Vec::new() }, shot: Shot::default(), size: [8, 8], fine: 1, wake: None, paint: Painting::Saved });
+            *shared.request.lock().unwrap() = Some(Request { key: Key { source: "same".into(), root: PathBuf::new(), skin: i.to_string(), revision: 0, textures: 0, version: 0, units: Default::default(), reborn: false },
+                reference: Reference::default(), shot: Shot::default(), size: [8, 8], fine: 1, wake: None, paint: Painting::Saved });
         }
         assert_eq!(shared.request.lock().unwrap().as_ref().unwrap().key.skin, "999");
     }
@@ -1683,9 +1689,10 @@ mod tests {
         assert!(outline(&ta_render::preview::PreviewImage { size: THUMB_SIDE, rgba: vec![0; side * side * 4] }).is_none(), "an empty picture has no outline");
         let pack = ta_skins::load("builtin:navy", std::path::Path::new("unused")).unwrap();
         let other = ta_skins::load("builtin:urban", std::path::Path::new("unused")).unwrap();
-        assert_ne!(thumb_key("game", &pack), thumb_key("game", &other));
-        assert_ne!(thumb_key("game", &pack), thumb_key("modded", &pack), "another game's data, another picture");
-        assert_eq!(thumb_key("game", &pack), thumb_key("game", &pack));
+        assert_ne!(thumb_key("game", &pack, false), thumb_key("game", &other, false));
+        assert_ne!(thumb_key("game", &pack, false), thumb_key("modded", &pack, false), "another game's data, another picture");
+        assert_ne!(thumb_key("game", &pack, false), thumb_key("game", &pack, true), "the units in another style, another picture");
+        assert_eq!(thumb_key("game", &pack, true), thumb_key("game", &pack, true));
     }
     #[test]
     #[ignore = "requires a GPU and the locally installed original game"]
@@ -1693,7 +1700,7 @@ mod tests {
         let game_dir = std::env::var_os("TA_REBORN_GAME_DIR").map(PathBuf::from)
             .unwrap_or_else(|| "C:/GOG Games/Total Annihilation".into());
         let shared = Shared::default();
-        let source = load_source(&Reference { game_dir: Some(game_dir), enabled: Vec::new(), available: Vec::new() }, &shared).unwrap();
+        let source = load_source(&Reference { game_dir: Some(game_dir), ..Default::default() }, &shared).unwrap();
         let mut studio = ta_render::preview::UnitStudio::new().unwrap();
         for id in ta_skins::builtin_ids() {
             let pack = ta_skins::load(id, std::path::Path::new(".")).unwrap();
@@ -1720,14 +1727,14 @@ mod tests {
 
     /// The kinds of units on their turntables, posed as the page has them, to look at: `TA_SHOP_OUT=<dir>` for the
     /// pictures, `TA_SHOP_SKINS=reborn,builtin:desert,surprise:7` (thrown with one die, in turn, from that number), `TA_SHOP_SIZE=724x620`,
-    /// `TA_SHOP_UNITS=ARMPW+CORAK,...`. A skin with no images goes on over the last at the cost of a picture,
+    /// `TA_SHOP_UNITS=ARMPW+CORAK,...`, `TA_SHOP_STYLE=classic|reborn`. A skin with no images goes on over the last at the cost of a picture,
     /// whatever the units.
     #[test]
     #[ignore = "requires a GPU and the locally installed original game"]
     fn installed_units_on_the_turntables() {
         let game_dir = std::env::var_os("TA_REBORN_GAME_DIR").map(PathBuf::from).unwrap_or_else(|| "C:/GOG Games/Total Annihilation".into());
         let word = |name: &str, or: &str| std::env::var(name).unwrap_or_else(|_| or.into());
-        let reference = Reference { game_dir: Some(game_dir), enabled: Vec::new(), available: Vec::new() };
+        let reference = Reference { game_dir: Some(game_dir), reborn: word("TA_SHOP_STYLE", "classic") == "reborn", ..Default::default() };
         let size = word("TA_SHOP_SIZE", "724x620").split_once('x').map(|(w, h)| [w.parse().unwrap(), h.parse().unwrap()]).unwrap();
         let kinds: Vec<[String; 2]> = match std::env::var("TA_SHOP_UNITS") {
             Ok(units) => units.split(',').map(|pair| { let (arm, core) = pair.split_once('+').unwrap(); [arm.into(), core.into()] }).collect(),
@@ -1737,7 +1744,7 @@ mod tests {
         for units in kinds {
             let mut die = crate::skins::surprise::Die::default();
             for id in word("TA_SHOP_SKINS", "reborn,builtin:desert,builtin:tiger").split(',') {
-                let key = Key { source: source_key(&reference), root: PathBuf::from("."), skin: id.into(), revision: 0, textures: 0, version: 0, units: units.clone() };
+                let key = Key { source: source_key(&reference), root: PathBuf::from("."), skin: id.into(), revision: 0, textures: 0, version: 0, units: units.clone(), reborn: reference.reborn };
                 let paint = match id.strip_prefix("surprise:").map(|seed| die.throw(seed.parse().unwrap(), |_| false)) {
                     Some(drawn) => {
                         println!("{id}: {}", drawn.name);

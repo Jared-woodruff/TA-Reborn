@@ -378,7 +378,7 @@ mod tests {
     }
 
     fn key(skin: &str, unit: &str) -> Key {
-        Key { source: "game".into(), root: Default::default(), skin: skin.into(), revision: 0, textures: 0, version: 0, units: [unit.into(), String::new()] }
+        Key { source: "game".into(), root: Default::default(), skin: skin.into(), revision: 0, textures: 0, version: 0, units: [unit.into(), String::new()], reborn: false }
     }
 
     /// The last picture stays under the next until that has come over it whole; going down the list the coats

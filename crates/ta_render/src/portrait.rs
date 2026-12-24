@@ -113,7 +113,7 @@ impl PortraitStudio {
     /// Draws a portrait; none without the models, or for a model with nothing to see. (Call it
     /// between frames, before the frame's models are prepared: it draws with their buffers.)
     pub fn render(&mut self, renderer: &mut Renderer, request: &PortraitRequest) -> Option<wgpu::Texture> {
-        let settings = StudioSettings { samples: renderer.msaa_samples(), art_reborn: renderer.art_style_reborn,
+        let settings = StudioSettings { samples: renderer.msaa_samples(), art_reborn: renderer.units_reborn,
             colour_blind: renderer.colour_blind, hd: renderer.lighting.hd_surfaces.clamp(0.0, 1.0), exposure: renderer.post.settings.exposure, frame_scale: 1.0 };
         let Renderer { gpu, models, frame_layout, shadow_dummy, shadow_sampler, light_buffer, light_grid_buffer, los, los_sampler, occlusion, cloud_shadows, terrain_shadow, ray_tracing, .. } = renderer;
         let models = models.as_mut()?;
@@ -345,7 +345,8 @@ pub(crate) fn studio_uniform(view_proj: Mat4, eye: Vec3, light: Vec3, size: u32,
     u.sky_zenith = [0.42, 0.53, 0.68, 0.0];
     // The sky in what mirrors it (no sun's disc, still clouds), its far plane far.
     u.sky = [0.0, 0.0, 1.0e6, 1.0];
-    u.ao = [0.0, 0.0, 0.0, if art_reborn { 1.0 } else { 0.0 }];
+    let style = if art_reborn { 1.0 } else { 0.0 };
+    (u.ao[3], u.ao_map[3]) = (style, style);
     u.detail = [hd, hd, 0.0, if colour_blind { 1.0 } else { 0.0 }];
     u.daylight = [1.0, 1.0, 1.0, 0.0];
     u.celestial = [light.x, light.y, light.z, 0.0];

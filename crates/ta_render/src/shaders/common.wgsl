@@ -60,10 +60,11 @@ struct Frame {
     inv_view_proj: mat4x4<f32>,
     // Ambient occlusion (perspective camera only, see occlusion.rs): x = strength of the
     // terrain's baked occlusion, y = 1 when the contact occlusion map is drawn, z = strength of
-    // the darkening of models and trees near the ground; w = art style (1 Reborn, 0 Enhanced Classic)
+    // the darkening of models and trees near the ground; w = the world's art style (1 Reborn, 0
+    // Enhanced Classic)
     ao: vec4<f32>,
-    // The contact occlusion map: xy = world xz of its minimum corner, z = 1 / its world size,
-    // w = unused
+    // The contact occlusion map: xy = world xz of its minimum corner, z = 1 / its world size;
+    // w = the models' art style (1 Reborn, 0 Enhanced Classic)
     ao_map: vec4<f32>,
     // Cloud shadows (perspective camera with the sky, see clouds.rs): x = strength (0 = off),
     // y = scale of the map's compressed mapping, zw = its centre (world xz, plane y = 0)

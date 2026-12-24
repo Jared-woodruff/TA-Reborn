@@ -151,11 +151,13 @@ pub enum Operation {
 
 /// Installation metadata is copied to the worker. The generated reference contains names,
 /// never the player's game art.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Reference {
     pub game_dir: Option<PathBuf>,
     pub enabled: Vec<String>,
     pub available: Vec<ta_vfs::mods::ModInfo>,
+    /// Whether the units are drawn in Reborn's style, as the game draws them.
+    pub reborn: bool,
 }
 
 impl Operation {
@@ -765,7 +767,7 @@ mod tests {
         let editor = library.editor.as_mut().unwrap();
         editor.assign(None, crate::skin_editor::EVERY, RgbaImage::from_pixel(64, 64, image::Rgba([200, 200, 210, 255])), 0.0);
         let pack = editor.pack();
-        let reference = Reference { game_dir: None, enabled: Vec::new(), available: Vec::new() };
+        let reference = Reference::default();
         library.start(source.clone(), Operation::Add { pack, reference });
         finish(&mut library);
         assert!(!library.feedback.as_ref().unwrap().error, "{}", library.feedback.as_ref().unwrap().message);
@@ -836,7 +838,7 @@ mod tests {
         dir
     }
 
-    fn no_reference() -> Reference { Reference { game_dir: None, enabled: Vec::new(), available: Vec::new() } }
+    fn no_reference() -> Reference { Reference::default() }
 
     /// Looking at the library again, or saving a skin, reads no game data again: the revision the
     /// previews' game data is keyed by stays; a skin whose files changed has a new version.

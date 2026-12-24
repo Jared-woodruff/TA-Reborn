@@ -213,8 +213,10 @@ mod tests {
                     drop(swap);
                 });
             }
+            // (On a busy computer they may miss each other thousands of times: until they have met, too.)
+            let enough = || games.load(Ordering::SeqCst) >= 2000 && swaps.load(Ordering::SeqCst) >= 2000 && refused.load(Ordering::SeqCst) > 0;
             let until = Instant::now() + Duration::from_secs(20);
-            while (games.load(Ordering::SeqCst) < 2000 || swaps.load(Ordering::SeqCst) < 2000) && Instant::now() < until {
+            while !enough() && Instant::now() < until {
                 let Some(start) = gate.start() else { continue };
                 assert_eq!(swapping.load(Ordering::SeqCst), 0, "no start within a swap");
                 playing.store(true, Ordering::SeqCst);

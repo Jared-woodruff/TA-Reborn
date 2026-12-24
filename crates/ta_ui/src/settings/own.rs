@@ -108,7 +108,8 @@ settings! {
     }
     Graphics {
         "CAMERA": graphics.camera;
-        "ART STYLE": graphics.art_style;
+        "UNIT STYLE": graphics.unit_style;
+        "WORLD STYLE": graphics.world_style;
         "ANTIALIASING": graphics.msaa;
         "RENDER SCALE": graphics.render_scale;
         "SHADOWS": graphics.shadows;
@@ -221,13 +222,13 @@ mod tests {
         config.gameplay.coach = Coach::Off;
         config.gameplay.order_button = OrderButton::Left;
         config.graphics.shadows = Quality::Low;
-        config.graphics.art_style = ArtStyle::Classic;
+        config.graphics.unit_style = ArtStyle::Reborn;
         config.graphics.width = 1280;
         config.audio.effects = 0.25;
         config.keys.set("attack", "Z");
         config.keys.set("chat", "Enter");
         let changed = Changed::of(&config, &came, true, true);
-        assert_eq!(changed.names(), ["COACH", "GIVE ORDERS WITH", "ART STYLE", "SHADOWS", "RESOLUTION", "SOUND EFFECTS", "attack"]);
+        assert_eq!(changed.names(), ["COACH", "GIVE ORDERS WITH", "UNIT STYLE", "SHADOWS", "RESOLUTION", "SOUND EFFECTS", "attack"]);
         assert_eq!((changed.count_in(Category::Controls), changed.count_in(Category::Graphics), changed.count_in(Category::Launcher)), (2, 2, 0));
         put_back("SHADOWS", &mut config, &came);
         let changed = Changed::of(&config, &came, true, true);

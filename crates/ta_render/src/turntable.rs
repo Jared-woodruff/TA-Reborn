@@ -324,11 +324,12 @@ impl Shop {
             ground: (ground, ground_layout), finish: (finish, finish_layout), smooth, sized: None }
     }
 
-    /// Draws the shop with `exhibits` (one or two) as `shot` has it, `size` pixels across and high, each made of
-    /// `fine` times `fine`: into the texture handed back, once what `encoder` holds is submitted.
+    /// Draws the shop with `exhibits` (one or two), Reborn's or TA's own, as `shot` has it, `size` pixels across
+    /// and high, each made of `fine` times `fine`: into the texture handed back, once what `encoder` holds is
+    /// submitted.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, models: &mut ModelRenderer,
-        exhibits: &[Exhibit], shot: &Shot, size: (u32, u32), fine: u32) -> &wgpu::Texture {
+        reborn: bool, exhibits: &[Exhibit], shot: &Shot, size: (u32, u32), fine: u32) -> &wgpu::Texture {
         let size = (size.0.clamp(8, 4096), size.1.clamp(8, 4096));
         let fine = fine.clamp(1, 2);
         if self.sized.as_ref().is_none_or(|sized| sized.size != size || sized.fine != fine) {
@@ -338,12 +339,12 @@ impl Shop {
         let hall = Hall::new(size.0 as f32 / size.1 as f32);
         let stands = hall.stands(shot.round);
         let view = hall.view(shot.pitch, shot.tall);
-        self.write(queue, &hall, &view, &stands, exhibits.len(), shot, (size.0 * fine, size.1 * fine), fine);
+        self.write(queue, &hall, &view, &stands, exhibits.len(), shot, (size.0 * fine, size.1 * fine), fine, reborn);
 
         // The units, each on its disc.
         let posed: Vec<Vec<Mat4>> = exhibits.iter().zip(stands).zip(shot.turned)
             .map(|((exhibit, stand), turned)| { let at = exhibit.set.at(stand, turned); exhibit.pieces.iter().map(|piece| at * *piece).collect() }).collect();
-        models.set_art_style(true);
+        models.set_art_style(reborn);
         models.prepare(device, queue, exhibits.iter().zip(&posed).enumerate().map(|(i, (exhibit, pieces))| DrawInstance {
             model: exhibit.model, pieces, team: i.min(1) as u32, flags: if exhibit.ground { crate::model::FLAG_ABOVE_GROUND } else { 0 },
             build: 1.0, damage: 0.0, piece: None, travel: [0.0; 2], playing: crate::model::PLAYING_ALL, key: 0,
@@ -404,7 +405,7 @@ impl Shop {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn write(&self, queue: &wgpu::Queue, hall: &Hall, view: &View, stands: &[Vec2; 2], shown: usize, shot: &Shot, pixels: (u32, u32), fine: u32) {
+    fn write(&self, queue: &wgpu::Queue, hall: &Hall, view: &View, stands: &[Vec2; 2], shown: usize, shot: &Shot, pixels: (u32, u32), fine: u32, reborn: bool) {
         let between = (stands[0] + stands[1]) * 0.5;
         let light = key_light();
         // What the shadows and the shade are looked for in: both discs, wherever they are on their way round.
@@ -421,7 +422,7 @@ impl Shop {
         // (From straight below: across the picture is x, down it z, and the nearest what is lowest.)
         let below = Mat4::from_cols_array(&[1.0 / half, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0 / reach, 0.0, 0.0, -1.0 / half, 0.0, 0.0, -between.x / half, between.y / half, 0.0, 1.0]);
 
-        let mut scene = portrait::studio_uniform(view.seen, view.eye, light, pixels.0, true, false, 1.0);
+        let mut scene = portrait::studio_uniform(view.seen, view.eye, light, pixels.0, reborn, false, 1.0);
         scene.screen = [pixels.0 as f32, pixels.1 as f32, 1.0, 1.0];
         scene.sun_dir[3] = 1.5;
         scene.sun_color = [1.0, 0.955, 0.875, 0.0];
@@ -433,7 +434,7 @@ impl Shop {
         scene.shadow_soft = [0.07, 26.0, far, texel];
         scene.terrain_shadow = [0.0, 0.0, 0.0, 0.75];
         scene.ao = [0.0, 1.0, 0.9, 1.0];
-        scene.ao_map = [between.x - half, between.y - half, 1.0 / side, 0.0];
+        scene.ao_map = [between.x - half, between.y - half, 1.0 / side, if reborn { 1.0 } else { 0.0 }];
         scene.light_grid_origin = [between.x - 1000.0, between.y - 1000.0, 1.0 / 2000.0, 0.0];
         scene.light_grid_dims = [1, 1, 3, 0];
         let mut mirrored = scene;
