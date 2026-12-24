@@ -346,7 +346,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   the gun (never back over the Commander's side, where its builders stand), and hits the
   features in its way as its blast would (trees catch fire by its `firestarter`, 70 for the
   D-gun, the rest are destroyed, a wreck heap and all); meeting the ground or the water it runs
-  on along it, to the end of its flight (its `weapontimer`, 4 s for the D-gun).
+  on along it, to the end of its range (`WeaponType::ends_at_range`: 240 px for the D-gun, as in TA, whose
+  `weapontimer` of 4 s would take it 800), or of its `weapontimer` with `noautorange=1`.
   Aiming never kills a script's aim: the script's own `signal` ends the last one when a new
   one starts, and some guard a step from it (see FORMATS.md). A new aim is asked for only
   once the last has answered (else after three seconds): after every shot, when the target

@@ -91,6 +91,33 @@ fn the_commander_keeps_its_dgun_for_manual_fire() {
     assert!(sim.unit(target).is_none_or(|u| u.dead || u.health < sim.unit_type(u).max_health), "the laser should have fired");
 }
 
+/// TA's own D-gun: its ball is gone some 240 px from the Commander (measured in the original game:
+/// its front no farther than 255 from the Commander's middle), whichever side's.
+#[test]
+fn the_commanders_dgun_goes_as_far_as_in_ta() {
+    for side in ["ARMCOM", "CORCOM"] {
+        for aim in [60, 150, 230] {
+            let Some(mut sim) = sim_on("Painted Desert") else {
+                eprintln!("TA install not found; skipping");
+                return;
+            };
+            let com = sim.types.id(side).unwrap();
+            let from = FxVec3::from_ints(2000, 0, 1500);
+            let c = sim.spawn_unit(com, 0, from, 16384, true).unwrap();
+            sim.step(&[Command::Order { player: 0, units: vec![c], order: Order::ManualFire(Target::Ground(FxVec3::from_ints(2000 + aim, 0, 1500))), queue: false }]);
+            let mut out = 0.0f32;
+            for _ in 0..300 {
+                sim.step(&[]);
+                for p in &sim.projectiles {
+                    out = out.max((p.pos - from).length_xz().to_f32());
+                }
+            }
+            assert!((225.0..262.0).contains(&out), "{side}'s, aimed {aim} px off, went {out}");
+            println!("{side} aim {aim}: {out}");
+        }
+    }
+}
+
 /// A scenario's wave of Shadows bombs the player's base. TA's bombs fire on order only
 /// (`commandfire=1`) and a wave's units only attack-move, so the Shadows flew over the base,
 /// circled and never dropped a bomb; a wave's unit whose every weapon fires on order now goes for
