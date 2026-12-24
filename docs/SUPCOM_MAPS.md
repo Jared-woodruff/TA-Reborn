@@ -27,12 +27,19 @@ The import was an experimental feature (Settings, LAUNCHER: ENABLE EXPERIMENTAL 
   offers both stores' pages, CHOOSE FOLDER… and LOOK AGAIN. The import checks first that
   the disk has room for them (the maps the pack holds are kept by linking their files, not
   copying them; where they cannot be linked, the mods folder on another drive than the
-  launcher's settings, their size is counted again on each drive they are copied to), and goes
+  launcher's settings, their size is counted again on each drive they are copied to, and the whole
+  pack's once more on a drive without links) and that the mods folder can be written, and goes
   on with the dialog closed: the launcher's footer shows how far it has
   got, and a click there opens the dialog again. STOP AFTER THIS MAP ends it once the map in hand
   is made; a map that cannot be written (the disk full) ends it there, said against that map;
   closing the launcher asks first, then ends it at once, the map in hand left out; an update of
-  the launcher waits for it. Each way the maps made become the map pack **Supreme Commander maps**
+  the launcher waits for it. The pack is put in the mods folder once its first map is made, again
+  about every minute as it grows, and at the end (`make_pack`): a power cut or a crash half way
+  costs a minute's maps, not twenty minutes'. (On another drive than the launcher's settings each
+  time copies the pack: without the room for that, it is put there at the end alone.) Refused there
+  (a program has the pack's files open),
+  it is tried again after the next map; the third time in a row ends the import. Each way the maps
+  made become the map pack **Supreme Commander maps**
   (`map-pack-supreme-commander`), turned on, in the map library and in skirmish: made again where
   the launcher finds it (a copy kept in the extra mods folder there; none behind a copy in TA
   Reborn's program folder), and in place of another mod of that id only once the player agrees.

@@ -274,6 +274,18 @@ pub fn drawn_textures(model: &Model3do) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+/// The corners of the faces a model is drawn by, each with its piece and in the renderer's axes (from the
+/// piece's own origin): not the plate a unit is picked by, nor a piece that only marks an effect.
+pub fn drawn_corners(model: &Model3do) -> impl Iterator<Item = (usize, Vec3)> + '_ {
+    model.pieces.iter().enumerate().filter(|(_, piece)| !is_effect_piece(&piece.name)).flat_map(|(at, piece)| {
+        piece.primitives.iter().enumerate()
+            .filter(move |&(i, prim)| Some(i) != piece.selection_primitive && prim.indices.len() >= 3)
+            .flat_map(|(_, prim)| prim.indices.iter())
+            .filter_map(move |&i| piece.vertices.get(i as usize))
+            .map(move |&[x, y, z]| (at, Vec3::new(x as f32, y as f32, -z as f32) / 65536.0))
+    })
+}
+
 /// The models' paint made apart from the graphics card (on another thread, while the graphics
 /// start, say): all that [`TextureLibrary`] holds but its textures, which
 /// [`TextureLibrary::from_paint`] makes and fills.
@@ -1940,7 +1952,7 @@ impl ModelLibrary {
         self.detail_stats.get(&original).copied()
     }
 
-    fn upload(&mut self, device: &wgpu::Device) {
+    pub(crate) fn upload(&mut self, device: &wgpu::Device) {
         if !self.dirty || self.vertices.is_empty() {
             return;
         }
@@ -3216,6 +3228,33 @@ impl ModelRenderer {
             paint_asked: Vec::new(),
             paint_frame: 0,
         }
+    }
+
+    /// The renderer of other models, in `textures`, with nothing left of its own but its pipelines (a preview's, going
+    /// from one pair of units to the next: they take many times as long to make as the models). `Err`, the textures
+    /// back, where they were made for paint laid out otherwise.
+    pub(crate) fn for_others(self, device: &wgpu::Device, textures: TextureLibrary) -> Result<Self, Box<TextureLibrary>> {
+        if self.textures.second_bank != textures.second_bank {
+            return Err(Box::new(textures));
+        }
+        let surfaces = surfaced::SurfaceTextures::new(device);
+        let bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &textures, &surfaces, &self.sampler);
+        Ok(ModelRenderer {
+            library: ModelLibrary { blas_input: self.library.blas_input, ..Default::default() },
+            textures,
+            surfaces,
+            art_style_reborn: true,
+            matrices: Vec::new(),
+            instances: Vec::new(),
+            batches: Vec::new(),
+            whole_groups: batching::InstanceGroups::default(),
+            bind_group,
+            occluder_roots: Vec::new(),
+            far_last: Default::default(),
+            paint_asked: Vec::new(),
+            paint_frame: 0,
+            ..self
+        })
     }
 
     fn make_matrix_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {

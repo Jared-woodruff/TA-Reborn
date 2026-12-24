@@ -14,7 +14,10 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use egui::{Color32, ColorImage, Rgba, TextureFilter, TextureHandle, TextureOptions};
 use ta_formats::image::Palette;
 use ta_formats::tnt::TntMap;
-use ta_vfs::Vfs;
+use ta_vfs::mods::ModInfo;
+
+use crate::fields::{self, Field, Files};
+use crate::modlist::ModList;
 
 /// The map's picture is drawn this many pixels along its longer side, then cut to the band of
 /// it most worth showing: `BAND` times as wide as high (the banner, wider still, shows part of
@@ -42,11 +45,27 @@ pub struct Shown {
     pub map: String,
     pub source: Source,
     pub picture: Backdrop,
+    /// Its land in relief as the banner had it at the last start, and where that is kept
+    /// ([`crate::relief`]).
+    pub kept: Option<TextureHandle>,
+    pub file: Option<PathBuf>,
+    /// Its land, to be read for its relief.
+    pub land: crate::relief::Source,
     /// When it came (egui's time): it fades in over what the banner showed before.
     pub since: f64,
 }
 
-type Made = Option<(String, Source, Picture)>;
+/// A map's picture made ready, with the one kept of its relief.
+struct Found {
+    map: String,
+    source: Source,
+    picture: Picture,
+    kept: Option<ColorImage>,
+    file: PathBuf,
+    land: crate::relief::Source,
+}
+
+type Made = Option<Found>;
 
 /// How many of a picture's texels, along each side, go into one of its soft copy's.
 const SOFT: usize = 4;
@@ -82,7 +101,8 @@ impl Picture {
     /// Its two copies as textures (named after `name`), to draw it with.
     pub fn load(self, ctx: &egui::Context, name: &str) -> Backdrop {
         Backdrop {
-            sharp: ctx.load_texture(name, self.sharp, TextureOptions::LINEAR),
+            // (Mipmapped: a photo is on the page small as well.)
+            sharp: ctx.load_texture(name, self.sharp, TextureOptions { mipmap_mode: Some(TextureFilter::Linear), ..TextureOptions::LINEAR }),
             soft: ctx.load_texture(format!("{name}-soft"), self.soft, TextureOptions::LINEAR),
             light: self.light,
         }
@@ -220,28 +240,31 @@ pub struct Hero {
     /// What the picture was last asked for (the install, the record, the day).
     asked: Option<String>,
     job: Option<Receiver<Made>>,
+    /// The last battle's map was asked for and is not here, by this look through the mods
+    /// ([`ModList::look`]): it may be by another.
+    missed: Option<u64>,
     pub shown: Option<Shown>,
 }
 
 impl Hero {
-    /// Asks for the banner's picture: for the install at `root`, the newest battle's record
-    /// title `last` and the day `today` (days since 1970), kept in `cache`. Asked again only
-    /// when one of them changes.
-    pub fn want(&mut self, root: Option<&Path>, last: Option<&str>, cache: PathBuf, today: u64) {
-        let key = format!("{root:?}|{last:?}|{today}");
-        if self.asked.as_deref() == Some(key.as_str()) {
+    /// Asks for the banner's picture: for the install at `root`, the battlefield `last` fought on (which may
+    /// be one of the `mods`') and the day `today` (days since 1970; a `newcomer`'s map is one for a first
+    /// battle), kept in `cache`. Asked again only when one of them changes.
+    pub fn want(&mut self, root: Option<&Path>, last: Option<&Field>, mods: &ModList, cache: PathBuf, today: u64, newcomer: bool) {
+        let key = format!("{root:?}|{last:?}|{today}|{newcomer}");
+        if self.asked.as_deref() == Some(key.as_str()) && self.missed.is_none_or(|look| look == mods.look) {
             return;
         }
         self.asked = Some(key);
-        self.job = None;
+        (self.job, self.missed) = (None, last.map(|_| mods.look));
         let Some(root) = root.map(Path::to_path_buf) else {
             self.shown = None;
             return;
         };
-        let last = last.map(str::to_string);
+        let last = last.map(|field| (field.map.clone(), field.packs(mods)));
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new().name("launcher banner".into()).spawn(move || {
-            let made = make(&root, last.as_deref(), ta_vfs::builtin_dir().as_deref(), &cache, today);
+            let made = make(&root, last, ta_vfs::builtin_dir().as_deref(), &cache, today, newcomer);
             let _ = tx.send(made);
         });
         match spawned {
@@ -256,8 +279,16 @@ impl Hero {
         match rx.try_recv() {
             Ok(made) => {
                 self.job = None;
+                self.missed = self.missed.filter(|_| made.as_ref().is_none_or(|found| found.source != Source::LastBattle));
+                // (Looked for again, and the same: it stays as it stands.)
+                if made.as_ref().zip(self.shown.as_ref()).is_some_and(|(found, shown)| (&found.land.key, found.source) == (&shown.land.key, shown.source)) {
+                    return false;
+                }
                 let since = ctx.input(|i| i.time);
-                self.shown = made.map(|(map, source, picture)| Shown { map, source, picture: picture.load(ctx, "launcher-banner-map"), since });
+                self.shown = made.map(|Found { map, source, picture, kept, file, land }| {
+                    let kept = kept.map(|kept| ctx.load_texture("launcher-banner-land", kept, TextureOptions::LINEAR));
+                    Shown { map, source, picture: picture.load(ctx, "launcher-banner-map"), kept, file: Some(file), land, since }
+                });
                 true
             }
             Err(TryRecvError::Empty) => {
@@ -294,6 +325,11 @@ impl Worlds {
     /// Asks for the pictures of `maps` in the install at `root`, kept in `cache` (again only
     /// when these change).
     pub fn want(&mut self, root: Option<&Path>, maps: &[&str], cache: PathBuf) {
+        self.want_fields(root, &maps.iter().map(|map| Field::own(*map)).collect::<Vec<_>>(), None, cache);
+    }
+
+    /// [`Self::want`] of battlefields, which may be among the `mods`' maps.
+    pub fn want_fields(&mut self, root: Option<&Path>, maps: &[Field], mods: Option<&ModList>, cache: PathBuf) {
         let key = format!("{root:?}|{maps:?}");
         if self.asked.as_deref() == Some(key.as_str()) {
             return;
@@ -302,7 +338,7 @@ impl Worlds {
         self.job = None;
         self.pictures.clear();
         let Some(root) = root.map(Path::to_path_buf) else { return };
-        let maps: Vec<String> = maps.iter().map(|m| m.to_string()).collect();
+        let maps: Vec<(String, Vec<ModInfo>)> = maps.iter().map(|field| (field.map.clone(), mods.map_or_else(Vec::new, |mods| field.packs(mods)))).collect();
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new().name("launcher worlds".into()).spawn(move || {
             let _ = tx.send(make_worlds(&root, &maps, ta_vfs::builtin_dir().as_deref(), &cache));
@@ -348,20 +384,26 @@ impl Worlds {
 /// picture, whole, once it is drawn.
 #[derive(Default)]
 pub struct Day {
-    /// TA Reborn's map for a day, as last looked up: again only on another day.
-    looked_up: Option<(u64, Option<String>)>,
+    /// TA Reborn's map for a day (and a newcomer, or not), as last looked up: again only on another day.
+    looked_up: Option<((u64, bool), Option<String>)>,
     /// Its name; none without an install to play it with, or without TA Reborn's maps.
     pub map: Option<String>,
     worlds: Worlds,
 }
 
 impl Day {
+    /// Whether it is known which map it is (or that there is none).
+    pub fn known(&self) -> bool {
+        self.looked_up.is_some()
+    }
+
     /// The map of the day `today` (days since 1970) for the install at `root`, drawn once there is
     /// a `cache` to keep its picture in. `banner`, what the banner shows: the day's map there is
-    /// the day's here (it passes over a world that is mostly void: [`make`]).
-    pub fn want(&mut self, root: Option<&Path>, banner: Option<&Shown>, cache: Option<PathBuf>, today: u64) {
-        if self.looked_up.as_ref().is_none_or(|(day, _)| *day != today) {
-            self.looked_up = Some((today, ta_vfs::builtin_dir().and_then(|dir| map_of_the_day(&dir, today))));
+    /// the day's here (it passes over a world that is mostly void: [`make`]). A `newcomer`'s is one
+    /// for a first battle.
+    pub fn want(&mut self, root: Option<&Path>, banner: Option<&Shown>, cache: Option<PathBuf>, today: u64, newcomer: bool) {
+        if self.looked_up.as_ref().is_none_or(|(day, _)| *day != (today, newcomer)) {
+            self.looked_up = Some(((today, newcomer), ta_vfs::builtin_dir().and_then(|dir| map_of_the_day(&dir, today, newcomer))));
         }
         let shown = banner.filter(|shown| shown.source == Source::OfTheDay).map(|shown| &shown.map);
         let map = shown.or_else(|| self.looked_up.as_ref().and_then(|(_, map)| map.as_ref())).filter(|_| root.is_some());
@@ -390,41 +432,42 @@ impl Day {
     }
 }
 
-/// The pictures of `maps` found in the install (and TA Reborn's own maps), from the cache or
-/// drawn and kept there; those that cannot be drawn are left out.
-fn make_worlds(root: &Path, maps: &[String], builtin: Option<&Path>, cache: &Path) -> Vec<(String, ColorImage)> {
-    let key = |map: &str| format!("world|{}|{}|{}|{WORLD_SIDE}|v{VERSION}", root.display(), map.to_lowercase(), stamp(builtin, map));
-    let mut opened: Option<(Vfs, Palette)> = None;
+/// The pictures of `maps` found in the install (and TA Reborn's own maps, and those of the mods with each),
+/// from the cache or drawn and kept there; those that cannot be drawn are left out.
+fn make_worlds(root: &Path, maps: &[(String, Vec<ModInfo>)], builtin: Option<&Path>, cache: &Path) -> Vec<(String, ColorImage)> {
+    let mut files = Files::new(root, builtin.map(Path::to_path_buf));
     let mut made = Vec::new();
-    for map in maps {
-        let file = crate::library::cache_file(cache, &key(map));
-        if let Some(image) = crate::library::read_cached(&file) {
+    for (map, packs) in maps {
+        let kept: Vec<PathBuf> = fields::stamps(builtin, map, packs).iter()
+            .map(|stamp| crate::library::cache_file(cache, &format!("world|{}|{}|{stamp}|{WORLD_SIDE}|v{VERSION}", root.display(), map.to_lowercase()))).collect();
+        if let Some(image) = kept.iter().find_map(|file| crate::library::read_cached(file)) {
             made.push((map.clone(), image));
             continue;
         }
-        if opened.is_none() {
-            let mut vfs = Vfs::new();
-            if let Err(e) = vfs.mount_game_dir(root, "base") {
-                log::warn!("the worlds' pictures: {e}");
+        let (terrain, palette, modded) = match painted(&mut files, map, packs) {
+            Ok(Some(found)) => found,
+            Ok(None) => continue,
+            Err(error) => {
+                log::warn!("the worlds' pictures: {error:#}");
                 return made;
             }
-            if let Some(dir) = builtin && let Err(e) = vfs.mount_mod_dir(dir, ta_vfs::BUILTIN_LAYER) {
-                log::warn!("the worlds' pictures: {e}");
-            }
-            let Some(palette) = vfs.read_opt("palettes/palette.pal").and_then(|bytes| Palette::parse(&bytes).ok()) else { return made };
-            opened = Some((vfs, palette));
-        }
-        let Some((vfs, palette)) = &opened else { return made };
-        let Some(terrain) = vfs.read_opt(&format!("maps/{map}.tnt")).and_then(|bytes| TntMap::parse(&bytes).ok()) else { continue };
-        let picture = ta_render::map_preview::render(&terrain, palette, WORLD_SIDE);
+        };
+        let picture = ta_render::map_preview::render(&terrain, &palette, WORLD_SIDE);
         if picture.width == 0 || picture.height == 0 {
             continue;
         }
         let image = ColorImage::from_rgba_unmultiplied([picture.width, picture.height], &picture.rgba);
-        crate::library::write_cached(&file, &image);
+        crate::library::write_cached(&kept[usize::from(modded)], &image);
         made.push((map.clone(), image));
     }
     made
+}
+
+/// The map `map` of `files`, or of the mods `packs`, with what it is painted in, and whether it is a mod's:
+/// read whole, and let go of before it is drawn.
+fn painted(files: &mut Files, map: &str, packs: &[ModInfo]) -> anyhow::Result<Option<(TntMap, Palette, bool)>> {
+    let read = files.read(map, packs, |vfs, modded| Some((vfs.read_opt(&format!("maps/{map}.tnt"))?, vfs.read_opt("palettes/palette.pal")?, modded)))?;
+    Ok(read.flatten().and_then(|(terrain, palette, modded)| Some((TntMap::parse(&terrain).ok()?, Palette::parse(&palette).ok()?, modded))))
 }
 
 /// The days since 1970 (the map of the day changes at midnight UTC).
@@ -441,33 +484,44 @@ pub fn map_of_record(title: &str) -> Option<String> {
     (!map.is_empty() && !map.contains(['/', '\\', ':'])).then(|| map.to_string())
 }
 
-/// TA Reborn's map for `today`: its own maps in turn, a day each.
-pub fn map_of_the_day(builtin: &Path, today: u64) -> Option<String> {
+/// TA Reborn's maps for a first battle: small ones for two, on dry land.
+const FIRST_BATTLES: [&str; 3] = ["Mossvale", "Sunscar Dunes", "Embergate"];
+
+/// TA Reborn's map for `today`: its own maps in turn, a day each; a `newcomer`'s of those for a first battle.
+pub fn map_of_the_day(builtin: &Path, today: u64, newcomer: bool) -> Option<String> {
     let mut maps: Vec<String> = std::fs::read_dir(builtin.join("maps")).ok()?.flatten()
         .filter_map(|entry| {
             let path = entry.path();
             path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tnt")).then(|| path.file_stem()?.to_str().map(str::to_string)).flatten()
         })
         .collect();
+    if newcomer {
+        maps.retain(|map| FIRST_BATTLES.iter().any(|first| first.eq_ignore_ascii_case(map)));
+    }
     maps.sort_by_key(|m| m.to_lowercase());
     (!maps.is_empty()).then(|| maps[(today % maps.len() as u64) as usize].clone())
 }
 
-/// What a picture is cached by: the install, the map (and, for one of TA Reborn's own, its file's
-/// size and time: an update that redraws a map draws its picture again), and how pictures are
-/// drawn.
-fn cache_key(root: &Path, map: &str, builtin: Option<&Path>) -> String {
-    format!("banner|{}|{}|{}|{SIDE}|v{VERSION}", root.display(), map.to_lowercase(), stamp(builtin, map))
+/// What a picture is cached by: the install, the map with its `stamp` (for one of TA Reborn's own its file's
+/// size and time, for a mod's its files': an update that redraws a map draws its picture again:
+/// [`fields::stamps`]), and how pictures are drawn.
+fn cache_key(root: &Path, map: &str, stamp: &str) -> String {
+    format!("banner|{}|{}|{stamp}|{SIDE}|v{VERSION}", root.display(), map.to_lowercase())
 }
 
 /// A built-in map's file's size and time ("" for a map of the install's, which do not change),
 /// its name matched as TA's are, whatever its case.
-fn stamp(builtin: Option<&Path>, map: &str) -> String {
+pub(crate) fn stamp(builtin: Option<&Path>, map: &str) -> String {
     let file = builtin.and_then(|dir| std::fs::read_dir(dir.join("maps")).ok()).and_then(|entries| entries.flatten().find(|entry| {
         let path = entry.path();
         path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tnt")) && path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(map))
     }));
-    file.and_then(|entry| entry.metadata().ok()).map_or(String::new(), |meta| {
+    file.map_or(String::new(), |entry| size_and_time(&entry.path()))
+}
+
+/// A file's size and when it was last written ("" when it is not there).
+pub(crate) fn size_and_time(file: &Path) -> String {
+    std::fs::metadata(file).map_or(String::new(), |meta| {
         let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
         format!("{}@{time}", meta.len())
     })
@@ -475,54 +529,53 @@ fn stamp(builtin: Option<&Path>, map: &str) -> String {
 
 /// The banner's picture: the newest battle's map, else the map of the day; read from the
 /// cache when it was made before, else drawn and kept there.
-fn make(root: &Path, last: Option<&str>, builtin: Option<&Path>, cache: &Path, today: u64) -> Made {
+fn make(root: &Path, last: Option<(String, Vec<ModInfo>)>, builtin: Option<&Path>, cache: &Path, today: u64, newcomer: bool) -> Made {
     let mut choices = Vec::new();
     // (`TA_BANNER_MAP=<map>`: that map, for captures and films.)
     if let Some(map) = std::env::var("TA_BANNER_MAP").ok().filter(|m| !m.trim().is_empty()) {
-        choices.push((map.trim().to_string(), Source::OfTheDay));
+        choices.push((map.trim().to_string(), Vec::new(), Source::OfTheDay));
     }
-    if let Some(map) = last.and_then(map_of_record) {
-        choices.push((map, Source::LastBattle));
+    if let Some((map, packs)) = last {
+        choices.push((map, packs, Source::LastBattle));
     }
     // (A world of asteroids is mostly void: the next day's map stands in.)
     for day in today..today + 3 {
-        if let Some(map) = builtin.and_then(|dir| map_of_the_day(dir, day)) && !choices.iter().any(|(m, _): &(String, Source)| *m == map) {
-            choices.push((map, Source::OfTheDay));
+        if let Some(map) = builtin.and_then(|dir| map_of_the_day(dir, day, newcomer)) && !choices.iter().any(|(known, ..)| *known == map) {
+            choices.push((map, Vec::new(), Source::OfTheDay));
         }
     }
     // (The install's archives are opened only when a picture has to be drawn.)
-    let mut opened: Option<(Vfs, Palette)> = None;
-    for (map, source) in choices {
-        let file = crate::library::cache_file(cache, &cache_key(root, &map, builtin));
-        if let Some(image) = crate::library::read_cached(&file) {
-            return Some((map, source, Picture::new(image, map_light)));
+    let mut files = Files::new(root, builtin.map(Path::to_path_buf));
+    for (map, packs, source) in choices {
+        let stamps = fields::stamps(builtin, &map, &packs);
+        let kept: Vec<PathBuf> = stamps.iter().map(|stamp| crate::library::cache_file(cache, &cache_key(root, &map, stamp))).collect();
+        let found = |modded: bool, image| {
+            let file = crate::library::cache_file(cache, &format!("relief|{}|{}|{}|v{}", root.display(), map.to_lowercase(), stamps[usize::from(modded)], crate::relief::LOOKS));
+            let land = crate::relief::Source::installed(root, builtin.map(Path::to_path_buf), &map, if modded { packs.clone() } else { Vec::new() });
+            Some(Found { map: map.clone(), source, picture: Picture::new(image, map_light), kept: crate::library::read_cached(&file), file, land })
+        };
+        if let Some((k, image)) = kept.iter().enumerate().find_map(|(k, file)| Some((k, crate::library::read_cached(file)?))) {
+            return found(k > 0, image);
         }
         // (A map found mostly void before is not drawn again to find it so.)
-        let void = file.with_extension("void");
-        if void.is_file() {
+        if kept.iter().any(|file| file.with_extension("void").is_file()) {
             continue;
         }
-        if opened.is_none() {
-            let mut vfs = Vfs::new();
-            if let Err(e) = vfs.mount_game_dir(root, "base") {
-                log::warn!("the banner's picture: {e}");
+        let (terrain, palette, modded) = match painted(&mut files, &map, &packs) {
+            Ok(Some(read)) => read,
+            Ok(None) => continue,
+            Err(error) => {
+                log::warn!("the banner's picture: {error:#}");
                 return None;
             }
-            if let Some(dir) = builtin && let Err(e) = vfs.mount_mod_dir(dir, ta_vfs::BUILTIN_LAYER) {
-                log::warn!("the banner's picture: {e}");
-            }
-            let palette = vfs.read_opt("palettes/palette.pal").and_then(|bytes| Palette::parse(&bytes).ok())?;
-            opened = Some((vfs, palette));
-        }
-        let Some((vfs, palette)) = &opened else { return None };
-        let Some(bytes) = vfs.read_opt(&format!("maps/{map}.tnt")) else { continue };
-        let Ok(terrain) = TntMap::parse(&bytes) else { continue };
-        let picture = ta_render::map_preview::render(&terrain, palette, SIDE);
+        };
+        let picture = ta_render::map_preview::render(&terrain, &palette, SIDE);
+        let file = &kept[usize::from(modded)];
         let Some((band, dark)) = best_band(&picture.rgba, picture.width, picture.height) else { continue };
         if dark > MOST_DARK {
             log::info!("the banner: {map} is {:.0}% void at best, passed over", dark * 100.0);
             if std::fs::create_dir_all(cache).is_ok() {
-                let _ = std::fs::write(&void, b"");
+                let _ = std::fs::write(file.with_extension("void"), b"");
             }
             continue;
         }
@@ -532,8 +585,8 @@ fn make(root: &Path, last: Option<&str>, builtin: Option<&Path>, cache: &Path, t
             rgba.extend_from_slice(&picture.rgba[(y * picture.width + x0) * 4..(y * picture.width + x1) * 4]);
         }
         let image = ColorImage::from_rgba_unmultiplied([x1 - x0, y1 - y0], &rgba);
-        crate::library::write_cached(&file, &image);
-        return Some((map, source, Picture::new(image, map_light)));
+        crate::library::write_cached(file, &image);
+        return found(modded, image);
     }
     None
 }
@@ -598,12 +651,51 @@ mod tests {
     fn removing_the_install_discards_pending_banner_artwork() {
         let (send, receive) = channel();
         let mut hero = Hero { job: Some(receive), ..Default::default() };
-        hero.want(None, None, PathBuf::new(), 0);
+        hero.want(None, None, &ModList::scan(Vec::new(), &[]), PathBuf::new(), 0, false);
         assert!(!hero.loading(), "a removed install must not keep its old reader active");
         let picture = Picture::new(ColorImage::filled([1, 1], Color32::GREEN), map_light);
-        assert!(send.send(Some(("Old map".into(), Source::LastBattle, picture))).is_err());
+        assert!(send.send(Some(Found { map: "Old map".into(), source: Source::LastBattle, picture, kept: None, file: PathBuf::new(), land: crate::relief::Source::installed(Path::new(""), None, "Old map", Vec::new()) })).is_err());
         assert!(!hero.poll(&egui::Context::default()));
         assert!(hero.shown.is_none());
+    }
+
+    /// The last battle's map may be one of its mods': it is drawn once and kept, found again from what was
+    /// kept, and looked for again when the mods were looked through anew (a mod put back, or installed since).
+    #[test]
+    fn a_battle_on_a_mods_map_has_its_banner() {
+        let folder = std::env::temp_dir().join(format!("ta_launcher_banner_of_a_mod_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (game, mods, cache) = (folder.join("game"), folder.join("mods"), folder.join("cache"));
+        std::fs::create_dir_all(game.join("palettes")).unwrap();
+        std::fs::write(game.join("palettes/palette.pal"), [90u8; 1024]).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        let look = || ModList::scan(vec![crate::modlist::ModFolder { label: "test", path: mods.clone(), exists: true }], &[]);
+        let field = Field { map: "Marsh".into(), mods: vec!["gone".into(), "pack".into()] };
+        let ctx = egui::Context::default();
+        let mut hero = Hero::default();
+        let see = |hero: &mut Hero, list: &ModList| {
+            hero.want(Some(&game), Some(&field), list, cache.clone(), 0, false);
+            let asked = hero.loading();
+            crate::relief::tests::until("the banner", || { hero.poll(&ctx); !hero.loading() });
+            asked
+        };
+        // (Its pack is not here: no map of the last battle's, and it is not asked for each frame.)
+        let without = look();
+        assert!(see(&mut hero, &without) && hero.shown.as_ref().is_none_or(|shown| shown.source != Source::LastBattle));
+        assert!(!see(&mut hero, &without));
+        let pack = crate::fields::tests::map_pack(&mods, "pack", &["Marsh"], true);
+        let with = look();
+        assert!(see(&mut hero, &with), "looked for again among the mods as they are now");
+        let shown = hero.shown.as_ref().expect("the pack's map");
+        assert_eq!((shown.map.as_str(), shown.source), ("Marsh", Source::LastBattle));
+        assert!(!see(&mut hero, &look()), "found: no other look for mods asks for it again");
+        std::fs::rename(&pack.path, folder.join("moved")).expect("held open by nobody");
+        // (Kept: another start has it from the disk, as long as the mod is here to tell which map it is.)
+        std::fs::rename(folder.join("moved"), &pack.path).unwrap();
+        std::fs::remove_dir_all(game.join("palettes")).unwrap();
+        let mut again = Hero::default();
+        assert!(see(&mut again, &look()) && again.shown.is_some_and(|shown| shown.map == "Marsh"));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -694,16 +786,16 @@ mod tests {
     fn the_days_map_is_the_banners_where_the_banner_shows_it() {
         let ctx = egui::Context::default();
         let root = Path::new("C:/Games/TA");
-        let shown = |map: &str, source| Shown { map: map.into(), source, picture: Picture::new(ColorImage::filled([1, 1], Color32::GREEN), map_light).load(&ctx, "test"), since: 0.0 };
-        let mut day = Day { looked_up: Some((7, Some("Sapphire Reach".into()))), ..Default::default() };
-        day.want(Some(root), None, None, 7);
+        let shown = |map: &str, source| Shown { map: map.into(), source, picture: Picture::new(ColorImage::filled([1, 1], Color32::GREEN), map_light).load(&ctx, "test"), kept: None, file: None, land: crate::relief::Source::installed(root, None, map, Vec::new()), since: 0.0 };
+        let mut day = Day { looked_up: Some(((7, false), Some("Sapphire Reach".into()))), ..Default::default() };
+        day.want(Some(root), None, None, 7, false);
         assert_eq!(day.map.as_deref(), Some("Sapphire Reach"));
-        day.want(Some(root), Some(&shown("Coast To Coast", Source::LastBattle)), None, 7);
+        day.want(Some(root), Some(&shown("Coast To Coast", Source::LastBattle)), None, 7, false);
         assert_eq!(day.map.as_deref(), Some("Sapphire Reach"), "the last battle's map is not the day's");
-        day.want(Some(root), Some(&shown("Highland Rift", Source::OfTheDay)), None, 7);
+        day.want(Some(root), Some(&shown("Highland Rift", Source::OfTheDay)), None, 7, false);
         assert_eq!(day.map.as_deref(), Some("Highland Rift"));
         assert!(!day.loading() && day.picture().is_none());
-        day.want(None, None, None, 7);
+        day.want(None, None, None, 7, false);
         assert_eq!(day.map, None, "no install, no battle");
     }
 
@@ -751,12 +843,13 @@ mod tests {
         std::fs::create_dir_all(dir.join("maps")).unwrap();
         std::fs::write(dir.join("maps/Sapphire Reach.tnt"), b"first").unwrap();
         let root = Path::new("C:/Games/TA");
-        let before = cache_key(root, "Sapphire Reach", Some(&dir));
-        assert_eq!(before, cache_key(root, "SAPPHIRE REACH", Some(&dir)), "as the scenes name it, the same picture");
+        let key = |map: &str, builtin: Option<&Path>| cache_key(root, map, &stamp(builtin, map));
+        let before = key("Sapphire Reach", Some(&dir));
+        assert_eq!(before, key("SAPPHIRE REACH", Some(&dir)), "as the scenes name it, the same picture");
         std::fs::write(dir.join("maps/Sapphire Reach.tnt"), b"redrawn, longer").unwrap();
-        assert_ne!(before, cache_key(root, "Sapphire Reach", Some(&dir)));
+        assert_ne!(before, key("Sapphire Reach", Some(&dir)));
         // (A map of the install's has no stamp: its key stands.)
-        assert_eq!(cache_key(root, "Coast To Coast", Some(&dir)), cache_key(root, "Coast To Coast", None));
+        assert_eq!(key("Coast To Coast", Some(&dir)), key("Coast To Coast", None));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -768,9 +861,25 @@ mod tests {
         for name in ["Bravo.tnt", "alpha.tnt", "Charlie.TNT", "notes.txt"] {
             std::fs::write(dir.join("maps").join(name), b"").unwrap();
         }
-        let days: Vec<String> = (0..4).map(|day| map_of_the_day(&dir, 300 + day).unwrap()).collect();
+        let days: Vec<String> = (0..4).map(|day| map_of_the_day(&dir, 300 + day, false).unwrap()).collect();
         assert_eq!(days, ["alpha", "Bravo", "Charlie", "alpha"]);
-        assert_eq!(map_of_the_day(&dir.join("missing"), 1), None);
+        assert_eq!(map_of_the_day(&dir.join("missing"), 1, false), None);
+        assert_eq!(map_of_the_day(&dir, 1, true), None, "none of these is for a first battle");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A newcomer's map of the day is one for a first battle: each of them is there, and for two.
+    #[test]
+    fn a_newcomers_map_of_the_day_suits_a_first_battle() {
+        let Some(dir) = ta_vfs::builtin_dir() else { return };
+        let mut days: Vec<String> = (0..FIRST_BATTLES.len() as u64).map(|day| map_of_the_day(&dir, 300 + day, true).unwrap()).collect();
+        days.sort();
+        let mut all = FIRST_BATTLES.map(str::to_string);
+        all.sort();
+        assert_eq!(days, all, "each in its turn");
+        for map in FIRST_BATTLES {
+            let about = std::fs::read_to_string(dir.join("maps").join(format!("{map}.ota"))).unwrap();
+            assert!(about.contains("numplayers=2;"), "{map}");
+        }
     }
 }

@@ -899,3 +899,20 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | NO {name} / OTHER VERSION OF {name} (under a person's seat, as SEM O MAPA, OUTRA VERSÃO DO MAPA) | SEM {name} / OUTRA VERSÃO DE {name}; in the list: "{name}: sem {mod}" |
 | remove them (the people listed, after the mods) | remova-as, after "essas pessoas" ("remova-os" would read as the mods) |
 | choose how hard it plays and how (difficulty and persona) | escolha a dificuldade e o estilo de jogo dele |
+
+## O inicializador redesenhado e a tela de carregamento (2026-12: `library/head.rs`, `pages/finder.rs`, `pages/loadouts.rs`, `pages/mod_order.rs`, `pages/tray.rs`, `pages/score.rs`, `pages/skins.rs`, `skin_surprise.rs`, `pages/start.rs`, `ta_ui/src/settings.rs`)
+
+| English | pt-BR |
+|---|---|
+| HIDDEN, under FILTERS / what to do (the search: an action) | OCULTOS, dentro de FILTROS / uma ação |
+| USE THIS SET / FORGET / ALL SETS · {n} (about 110 points of room) | USAR CONJUNTO / ESQUECER / VER TODOS · {n} |
+| wins over {name} / gives way to {name} (the load order) | vence {name} / perde para {name} |
+| {n} out of reach (mods of the extra folder, any number) / CANNOT BE REACHED (the folder) | fora de alcance: {n} / INACESSÍVEL |
+| UNDER WAY / Up next / ALL IN / goes in (downloads and installs) | EM ANDAMENTO / A seguir / TUDO PRONTO / será instalado |
+| ARRIVED WHILE YOU WERE FIGHTING (over one mod or several) | O QUE CHEGOU ENQUANTO VOCÊ LUTAVA (nothing to agree with a count) |
+| Made (one key for a map and for a whole part of the import) / Being made / Not made | Concluído / Em criação / Não criado |
+| how it came (a setting) / CHANGED / {count} changed | original ("Voltar ao original") / ALTERADAS / alteradas: {count} |
+| card (a score as a picture) / BEST YET / {n} to go (a score, a count or a time) | cartão / RECORDE / Falta: {n} |
+| drawn by lot / SURPRISE / ANOTHER / Put it away (a skin) | sorteado / SURPRESA / OUTRA / Descartar |
+| the surprise skins, named for their colours: Bracken / Outback / Garnet / Claret / Paddock / Gunmetal | Folha seca / Sertão / Rubi (granada is a grenade) / Bordô / Verde-inglês / Grafite |
+| WELCOME, {name} / WELCOME BACK, {name} (no gender known) | BOAS-VINDAS, {name} / OLÁ DE NOVO, {name} |

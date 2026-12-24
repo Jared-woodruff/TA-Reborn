@@ -75,11 +75,15 @@ impl LauncherApp {
             };
             Some((player.id.clone(), player_name(manifest, player).to_string(), why))
         }).collect();
-        let held = if self.detection.install().is_none() { Some(t("Find your Total Annihilation install on the Play page first.").to_string()) }
-            else if self.game_running() { Some(t("The game is running.").to_string()) }
-            else if let Some(why) = self.start_waits_for() { Some(t(why).to_string()) }
-            else { self.switch_blocked(id) };
-        (players, held)
+        (players, self.play_held(id))
+    }
+
+    /// Why the game cannot start with the mod `id` on, where it cannot: said on the buttons that would.
+    pub(super) fn play_held(&self, id: &str) -> Option<String> {
+        if self.detection.install().is_none() { Some(t("Find your Total Annihilation install on the Play page first.").to_string()) }
+        else if self.game_running() { Some(t("The game is running.").to_string()) }
+        else if let Some(why) = self.start_waits_for() { Some(t(why).to_string()) }
+        else { self.switch_blocked(id) }
     }
 
     /// PLAY AGAINST IT on the details' heading, for a mod that brings computer players the game

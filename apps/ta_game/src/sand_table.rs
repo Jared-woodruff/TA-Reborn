@@ -18,18 +18,18 @@
 //!
 //! [`window`] shows a part of a map's ground close to, filling a card: the way back into a battle on
 //! the title screen, the battle a pause stands in.
+//!
+//! As a battle starts its loading screen takes the table over from the page ([`take_up`]): the map
+//! goes on from where it stood there (`loading/scene.rs`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 
 use egui::{Color32, Context, CursorIcon, Id, Rect, Sense, TextureId, Vec2, vec2};
-use ta_formats::gaf::Gaf;
-use ta_formats::tnt::{CELL_SIZE, TntMap};
-use ta_render::Fluid;
-use ta_render::sand_table::{self as table, Ground, Growth, Laid, Near, Pose, SandTable, Sight};
+use ta_render::sand_table::{self as table, Ground, Laid, Near, Pose, SandTable, Shot, Sight, Stance, Touch};
 use ta_ui::motion;
 
-use crate::features::{Kind, Painting, kind_of};
+use crate::loading::world::Work;
 use crate::map_preview::{self, Picture, Placed};
 use crate::setup::Assets;
 
@@ -42,13 +42,8 @@ const RISE: f32 = 0.42;
 const TIP_OVER: f32 = 0.62;
 /// How long a table's first picture takes to come over the flat one.
 const FADE: f32 = 0.16;
-/// A whole sway, out to both sides and back (seconds).
-const SWAY: f64 = 26.0;
 /// Clear round the slab, for the page's markers at the map's edge.
 const MARGIN: f32 = 20.0;
-/// How far a point's drag turns the table and tips it (radians).
-const TURN: f32 = 0.0085;
-const TIP: f32 = 0.0055;
 /// How long a table no page shows any more is kept (a page going out is drawn a moment longer,
 /// from its last picture), and how many maps' grounds are, the last shown.
 const KEEP: f64 = 1.0;
@@ -95,6 +90,7 @@ struct Slot {
     /// The frame it was last shown in: when, where it was seen from, its flat picture, and its
     /// size in pixels; whether it is still to be drawn for it.
     seen: f64,
+    rect: Rect,
     sight: Sight,
     flat: Picture,
     pixels: (u32, u32),
@@ -112,100 +108,6 @@ struct Slot {
 enum Lying {
     Ground(String),
     Card(TextureId),
-}
-
-/// How a table stands: how the player has turned and tipped it, and its sway.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Stance {
-    turn: f32,
-    tip: f32,
-    /// Turning and tipping on after it was let go (radians a second).
-    spin: Vec2,
-    /// Being set straight (a double click).
-    straightening: bool,
-    /// How far its sway has eased to a stop (1: it holds still), and the sway's own time.
-    calm: f32,
-    sway: f64,
-    /// The time its water has moved for.
-    clock: f64,
-}
-
-/// What the pointer did to a table this frame.
-#[derive(Clone, Copy, Debug, Default)]
-struct Touch {
-    /// Dragged this far (points), or held still.
-    drag: Option<Vec2>,
-    /// Let go, moving so fast (points a second).
-    let_go: Option<Vec2>,
-    /// The pointer rests on it, or on something the page put on it.
-    over: bool,
-    straighten: bool,
-}
-
-impl Default for Stance {
-    fn default() -> Self {
-        Stance { turn: 0.0, tip: table::TIP, spin: Vec2::ZERO, straightening: false, calm: 0.0, sway: 0.0, clock: 0.0 }
-    }
-}
-
-impl Stance {
-    /// `dt` seconds on, with what the pointer did; `still`: nothing moves by itself.
-    fn step(&mut self, dt: f32, touch: Touch, still: bool) {
-        if let Some(by) = touch.drag {
-            self.turn_by(by);
-            (self.spin, self.straightening) = (Vec2::ZERO, false);
-        } else if let Some(speed) = touch.let_go.filter(|_| !still) {
-            // (No faster than a turn and a half a second, and not at all from a hand at rest.)
-            self.spin = if speed.length() < 40.0 { Vec2::ZERO } else { speed.clamp(vec2(-1100.0, -500.0), vec2(1100.0, 500.0)) };
-        }
-        if touch.straighten {
-            (self.spin, self.straightening) = (Vec2::ZERO, true);
-        }
-        if self.straightening {
-            // (The short way round.)
-            self.turn = (self.turn + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-            let k = if still { 1.0 } else { 1.0 - (-dt * 9.0).exp() };
-            self.turn -= self.turn * k;
-            self.tip += (table::TIP - self.tip) * k;
-            if self.turn.abs() < 1e-3 && (self.tip - table::TIP).abs() < 1e-3 {
-                (self.turn, self.tip, self.straightening) = (0.0, table::TIP, false);
-            }
-        }
-        if self.spin != Vec2::ZERO {
-            self.turn_by(self.spin * dt);
-            self.spin *= (-dt * 4.2).exp();
-            if self.spin.length() < 3.0 {
-                self.spin = Vec2::ZERO;
-            }
-        }
-        // Held still under the pointer, taken up again once it has gone.
-        let calm = if touch.over || touch.drag.is_some() { 1.0 } else { 0.0 };
-        self.calm += (calm - self.calm) * (1.0 - (-dt * if calm > 0.5 { 6.0 } else { 1.6 }).exp());
-        if !still {
-            self.sway += (dt * (1.0 - self.calm)) as f64;
-            self.clock += dt as f64;
-        }
-    }
-
-    fn turn_by(&mut self, by: Vec2) {
-        self.turn += by.x * TURN;
-        self.tip = (self.tip + by.y * TIP).clamp(table::TIPS.0, table::TIPS.1);
-    }
-
-    /// Whether it moves by itself.
-    fn moves(&self) -> bool {
-        self.straightening || self.spin != Vec2::ZERO
-    }
-
-    /// How it stands, tipped over so far from straight above (`tipped`, 0..1), its ground risen so
-    /// far.
-    fn pose(&self, tipped: f32, rise: f32) -> Pose {
-        let tip = motion::lerp(table::FROM_ABOVE, self.tip, tipped);
-        let sway = table::sway(tip) * (std::f64::consts::TAU * self.sway / SWAY).sin() as f32;
-        // (Turned as far as it is tipped: from straight above it is its flat picture, north up.)
-        let turn = self.turn * tipped;
-        Pose { turn: turn + sway, framed: turn, tip, rise, near: None }
-    }
 }
 
 fn tables(ctx: &Context) -> Arc<Mutex<Tables>> {
@@ -282,8 +184,8 @@ pub fn show(ui: &mut egui::Ui, assets: &Assets, id: &str, name: &str, frame: Rec
         let dt = (now - slot.seen).clamp(0.0, 0.1) as f32;
         let over = ui.rect_contains_pointer(rect);
         let touch = Touch {
-            drag: (response.dragged() && !response.drag_started()).then(|| response.drag_delta()),
-            let_go: response.drag_stopped().then(|| ctx.input(|i| i.pointer.velocity())),
+            drag: (response.dragged() && !response.drag_started()).then(|| response.drag_delta().into()),
+            let_go: response.drag_stopped().then(|| ctx.input(|i| i.pointer.velocity()).into()),
             over,
             straighten: response.double_clicked(),
         };
@@ -304,8 +206,7 @@ pub fn show(ui: &mut egui::Ui, assets: &Assets, id: &str, name: &str, frame: Rec
     };
     let scale = ctx.pixels_per_point();
     slot.pixels = ((rect.width() * scale).round().clamp(1.0, 4096.0) as u32, (rect.height() * scale).round().clamp(1.0, 4096.0) as u32);
-    slot.flat = picture;
-    slot.asked = true;
+    (slot.rect, slot.flat, slot.asked) = (rect, picture, true);
     // (The next frame: while it is on its way, and for its sway and its water.)
     let coming = slot.texture.as_ref().is_none_or(|t| motion::progress(now, t.2, FADE) < 1.0) || slot.ground.is_none();
     if coming || tipped < 1.0 || rise < 1.0 || slot.stance.moves() {
@@ -409,7 +310,7 @@ pub fn window(ui: &egui::Ui, assets: &Assets, id: &str, name: &str, rect: Rect, 
                 slot.sight = Sight::of(ground, slot.pose, size, 0.0);
                 let scale = ctx.pixels_per_point();
                 slot.pixels = ((rect.width() * scale).round().clamp(1.0, 4096.0) as u32, (rect.height() * scale).round().clamp(1.0, 4096.0) as u32);
-                slot.asked = true;
+                (slot.rect, slot.asked) = (rect, true);
                 sight = Some(slot.sight.clone());
             }
             slot.flat = picture.clone();
@@ -468,68 +369,101 @@ impl Tables {
     }
 }
 
-/// Reads a map's ground on a worker.
+/// Reads a map's ground on a thread of its own. (Not on rayon's: a battle may be loading there, and a worker
+/// waiting for a part of that would take this up meanwhile, all of it, and the battle wait for it.)
 fn read(ctx: &Context, assets: &Assets, map: &str) -> Reading {
     let (send, coming) = mpsc::channel();
     let (vfs, data, repaint) = (assets.vfs.clone(), assets.data.clone(), ctx.clone());
     // (What its OTA says of its sea: a campaign's map is not among the skirmish's.)
     let told = assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(map)).map(|m| (m.info.lava_world, m.info.water_does_damage));
     let name = map.to_string();
-    rayon::spawn(move || {
-        let Some(map) = vfs.read_opt(&format!("maps/{name}.tnt")).and_then(|b| TntMap::parse(&b).ok()) else { return };
-        let (lava, acid) = told.or_else(|| {
-            let ota = vfs.read_opt(&format!("maps/{name}.ota"))?;
-            let info = ta_data::MapInfo::from_ota(&ta_formats::tdf::parse_bytes(&ota));
-            Some((info.lava_world, info.water_does_damage))
-        }).unwrap_or_default();
-        // (As a battle has it: see `Game::start`.)
-        let fluid = |painted: Fluid| match painted {
-            Fluid::Water if lava => Fluid::Lava,
-            Fluid::Water if acid => Fluid::Acid,
-            painted => painted,
-        };
-        let ground = Ground::read(&map, &data.palette, fluid, &growth(&map, &data, &vfs));
+    let reading = std::thread::Builder::new().name("table's ground".into()).stack_size(16 << 20).spawn(move || {
+        let since = std::time::Instant::now();
+        let Some(ground) = ta_relief::read(&vfs, &data, &name, told) else { return };
+        log::debug!("the ground of {name} for the table in {:.0?}", since.elapsed());
         if send.send(ground).is_ok() {
             repaint.request_repaint();
         }
     });
+    if let Err(e) = reading {
+        log::warn!("no thread to read {map}'s ground for the table: {e}");
+    }
     Reading::Reading(coming)
 }
 
-/// The trees and rocks standing on `map`, each kind told by its painting as the battle's 3D ones
-/// are, in its painting's colours.
-fn growth(map: &TntMap, data: &ta_data::GameData, vfs: &ta_vfs::Vfs) -> Vec<Growth> {
-    let mut gafs: HashMap<String, Option<Gaf>> = HashMap::new();
-    let mut looks = |name: &String| -> Option<(Growth, (u32, u32))> {
-        let def = &data.features[data.feature_id(name)?];
-        if def.is_metal_deposit() || def.geothermal || def.filename.is_empty() {
+/// A battle's map on the table, handed over to its loading screen: the table and the ground, as far
+/// as they are there yet, and where the page it was started from showed them.
+pub struct TakenUp {
+    maker: Maker,
+    ground: Reading,
+    /// It on the card already.
+    pub laid: Option<Laid>,
+    pub from: Option<Stood>,
+}
+
+/// Where a page's table stood in its last picture: in which part of the window (points), seen how,
+/// its ground risen so far, and the time its water had moved for.
+#[derive(Clone, Copy, Debug)]
+pub struct Stood {
+    pub rect: Rect,
+    pub shot: Shot,
+    pub rise: f32,
+    pub clock: f32,
+}
+
+/// Takes the table up from the interface's pages for a battle on `map`: from the page it was started
+/// from, where it stood in the last frame, or its pipelines and its ground begun for it. With it the
+/// work of making those, where whoever loads the battle is to do it ([`begin`]). None where there is no
+/// table (the graphics card refused one, `TA_SAND_TABLE_OFF`).
+pub fn take_up(ctx: &Context, device: &wgpu::Device, assets: &Assets, map: &str) -> Option<(TakenUp, Option<Work>)> {
+    let shared = tables(ctx);
+    let mut tables = lock(&shared);
+    if tables.refused || std::env::var_os("TA_SAND_TABLE_OFF").is_some() {
+        return None;
+    }
+    let key = map.to_ascii_lowercase();
+    let now = ctx.input(|i| i.time);
+    // (The largest in the last frame: a dialog's rather than the page's under it, more often than not.)
+    let stood = tables.slots.values_mut().filter(|s| s.map == key && s.ground.is_some() && s.texture.is_some() && now - s.seen < 1e-3);
+    let slot = stood.max_by(|a, b| a.rect.area().total_cmp(&b.rect.area()));
+    let (from, laid) = slot.map_or((None, None), |slot| {
+        let laid = slot.laid.take().filter(|(lying, _)| matches!(lying, Lying::Ground(_))).map(|l| l.1);
+        slot.drawn = None;
+        (Some(Stood { rect: slot.rect, shot: slot.sight.shot(), rise: slot.sight.rise(), clock: (slot.stance.clock % 3600.0) as f32 }), laid)
+    });
+    let ground = match tables.grounds.iter().position(|(k, _)| *k == key) {
+        Some(i) => tables.grounds.remove(i).1,
+        None => read(ctx, assets, map),
+    };
+    let mut maker = std::mem::take(&mut tables.maker);
+    let work = match begin(ctx, device, &mut maker) {
+        Ok(work) => work,
+        Err(e) => {
+            log::warn!("no sand table for the battle's loading screen: {e:#}");
+            tables.refused = true;
             return None;
         }
-        let file = def.filename.to_ascii_lowercase();
-        let gaf = gafs.entry(file).or_insert_with_key(|file| vfs.read_opt(&format!("anims/{file}.gaf")).and_then(|b| Gaf::parse(&b).ok())).as_ref()?;
-        let p = gaf.entry(&def.seq_name)?.frames.first().and_then(|f| Painting::of(f, &data.palette))?;
-        // (How it comes to a point, how much of its painted height it stands, and its colour.)
-        let (point, tall, colour) = match kind_of(def, &p, None)? {
-            Kind::Conifer | Kind::Tropical | Kind::JungleTall => (1.0, 0.85, p.crown_lit),
-            Kind::Broadleaf | Kind::JungleCanopy | Kind::Tuber => (0.5, 0.75, p.crown_lit),
-            Kind::Bush | Kind::Fern => (0.5, 0.45, p.crown_lit),
-            Kind::Spire | Kind::Pillar | Kind::Hoodoos | Kind::Shards | Kind::Crystal | Kind::Node => (0.8, 0.9, p.all_lit),
-            Kind::Boulder | Kind::Ice | Kind::Gasbag | Kind::Dome | Kind::Optimizer => (0.0, 0.6, p.all_lit),
-            _ => return None,
-        };
-        Some((Growth { at: [0.0; 2], across: p.width, high: p.above.max(6.0) * tall, colour, point }, (def.footprint_x, def.footprint_z)))
     };
-    let kinds: Vec<Option<(Growth, (u32, u32))>> = map.feature_names.iter().map(&mut looks).collect();
-    let cell = CELL_SIZE as f32;
-    map.features
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &f)| {
-            let (look, (w, h)) = kinds.get(f as usize).copied().flatten()?;
-            let (x, z) = ((i as u32 % map.width) as f32, (i as u32 / map.width) as f32);
-            Some(Growth { at: [(x + w as f32 / 2.0) * cell, (z + h as f32 / 2.0) * cell], ..look })
-        })
-        .collect()
+    Some((TakenUp { maker, ground, laid, from }, work))
+}
+
+impl TakenUp {
+    /// The table and the ground, once both are there; an error when they are not to be had.
+    pub fn there(&mut self, ctx: &Context, device: &wgpu::Device) -> anyhow::Result<Option<(&mut SandTable, Arc<Ground>)>> {
+        if let Reading::Reading(coming) = &self.ground {
+            match coming.try_recv() {
+                Ok(ground) => self.ground = Reading::Read(Arc::new(ground)),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.ground = Reading::Unread,
+            }
+        }
+        let table = make(ctx, device, &mut self.maker)?;
+        match &self.ground {
+            Reading::Read(ground) => Ok(table.map(|table| (table, ground.clone()))),
+            Reading::Reading(_) => Ok(None),
+            Reading::Unread => anyhow::bail!("its ground could not be read"),
+        }
+    }
 }
 
 /// Forgets map `name`'s ground (the map editor saved a new version of it).
@@ -588,20 +522,30 @@ pub fn draw(ctx: &Context, device: &wgpu::Device, queue: &wgpu::Queue, interface
     }
 }
 
-/// The table's pipelines, once they are made: on a thread of their own where the graphics allow.
+/// Has the table's pipelines made, unless they are: on a thread of their own where the graphics allow;
+/// else (Direct3D 12's compiler makes one thing at a time) the work of making them comes back, for the
+/// thread that makes the rest to do. It takes a second or more: not the window's, which would stand still.
+fn begin(ctx: &Context, device: &wgpu::Device, maker: &mut Maker) -> anyhow::Result<Option<Work>> {
+    let Maker::None = maker else { return Ok(None) };
+    let (send, made) = mpsc::channel();
+    let (device, repaint) = (device.clone(), ctx.clone());
+    let work = move || {
+        let _ = send.send(SandTable::new(&device));
+        repaint.request_repaint();
+    };
+    *maker = Maker::Making(made);
+    if !table::may_be_made_aside() {
+        return Ok(Some(Box::new(work)));
+    }
+    std::thread::Builder::new().name("sand table".into()).stack_size(16 << 20).spawn(work)?;
+    Ok(None)
+}
+
+/// The table's pipelines, once they are made ([`begin`]; for a page's table right here, where that asks
+/// for it).
 fn make<'a>(ctx: &Context, device: &wgpu::Device, maker: &'a mut Maker) -> anyhow::Result<Option<&'a mut SandTable>> {
-    if let Maker::None = maker {
-        if table::may_be_made_aside() {
-            let (send, made) = mpsc::channel();
-            let (device, repaint) = (device.clone(), ctx.clone());
-            std::thread::Builder::new().name("sand table".into()).stack_size(16 << 20).spawn(move || {
-                let _ = send.send(SandTable::new(&device));
-                repaint.request_repaint();
-            })?;
-            *maker = Maker::Making(made);
-        } else {
-            *maker = Maker::Made(SandTable::new(device)?);
-        }
+    if let Some(work) = begin(ctx, device, maker)? {
+        work();
     }
     if let Maker::Making(coming) = maker {
         match coming.try_recv() {
@@ -619,7 +563,7 @@ fn make<'a>(ctx: &Context, device: &wgpu::Device, maker: &'a mut Maker) -> anyho
 impl Slot {
     /// A table with map `map` on it from `now`, its flat picture for a start.
     fn new(map: &str, now: f64, flat: &Picture, pose: Pose, sight: Sight) -> Slot {
-        Slot { map: map.to_string(), since: now, ground: None, tipped: None, stance: Stance::default(), seen: now, sight, flat: flat.clone(), pixels: (1, 1), asked: false, texture: None, laid: None, drawn: None, pose }
+        Slot { map: map.to_string(), since: now, ground: None, tipped: None, stance: Stance::default(), seen: now, rect: Rect::NOTHING, sight, flat: flat.clone(), pixels: (1, 1), asked: false, texture: None, laid: None, drawn: None, pose }
     }
 
     /// Draws its picture for the frame just laid out (as it was if nothing has changed).
@@ -658,7 +602,7 @@ impl Slot {
         }
         let Some((_, target, _)) = &self.texture else { return Ok(()) };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sand table") });
-        table.draw(device, queue, &mut encoder, laid, &self.sight, target, (self.stance.clock % 3600.0) as f32, None)?;
+        table.draw(device, queue, &mut encoder, laid, &self.sight, None, target, (self.stance.clock % 3600.0) as f32, None)?;
         queue.submit([encoder.finish()]);
         self.drawn = Some(as_drawn);
         ctx.request_repaint();
@@ -670,35 +614,6 @@ impl Slot {
 mod tests {
     use super::*;
 
-    const DT: f32 = 1.0 / 60.0;
-
-    /// Dragging turns and tips it no further than it goes; let go in motion it turns on and comes
-    /// to rest; a double click sets it straight, the short way round.
-    #[test]
-    fn the_pointer_turns_and_tips_it() {
-        let mut s = Stance::default();
-        s.step(DT, Touch { drag: Some(vec2(100.0, 0.0)), over: true, ..Touch::default() }, false);
-        assert!((s.turn - 100.0 * TURN).abs() < 1e-6 && s.tip == table::TIP);
-        for _ in 0..50 {
-            s.step(DT, Touch { drag: Some(vec2(0.0, 40.0)), over: true, ..Touch::default() }, false);
-        }
-        assert_eq!(s.tip, table::TIPS.1, "no further than nearly straight above");
-        let at = s.turn;
-        s.step(DT, Touch { let_go: Some(vec2(600.0, 0.0)), over: true, ..Touch::default() }, false);
-        assert!(s.moves() && s.turn > at);
-        for _ in 0..300 {
-            s.step(DT, Touch::default(), false);
-        }
-        assert!(!s.moves() && s.turn > at + 0.5, "come to rest further round: {}", s.turn - at);
-        s.turn = 3.0 * std::f32::consts::PI + 0.4;
-        s.step(DT, Touch { straighten: true, ..Touch::default() }, false);
-        assert!(s.turn < 0.0, "the short way: {}", s.turn);
-        for _ in 0..300 {
-            s.step(DT, Touch::default(), false);
-        }
-        assert_eq!((s.turn, s.tip, s.moves()), (0.0, table::TIP, false));
-    }
-
     /// A frame is as tall as its map asks, but never taller than wide nor too low to turn it in.
     #[test]
     fn a_frame_is_as_tall_as_its_map_asks() {
@@ -707,42 +622,6 @@ mod tests {
         assert!(tall[0] == 192.0 && tall[2] > 220.0 && tall[2] < 320.0 && tall[4] == 320.0, "{tall:?}");
         // (No room to speak of, as on a page's first frame: still a frame.)
         assert!(height_for(0.0, 1.0) >= 0.0 && height_for(12.0, 1.0) <= 12.0);
-    }
-
-    /// It sways by itself, comes to a stop under the pointer, and never moves by itself with
-    /// reduced motion (nor turns on after a drag).
-    #[test]
-    fn it_holds_still_under_the_pointer_and_with_reduced_motion() {
-        let mut s = Stance::default();
-        for _ in 0..240 {
-            s.step(DT, Touch::default(), false);
-        }
-        let swayed = s.pose(1.0, 1.0);
-        assert!(swayed.turn != swayed.framed && (swayed.turn - swayed.framed).abs() <= table::sway(table::TIP) + 1e-6);
-        for _ in 0..120 {
-            s.step(DT, Touch { over: true, ..Touch::default() }, false);
-        }
-        let held = s.pose(1.0, 1.0).turn;
-        s.step(DT, Touch { over: true, ..Touch::default() }, false);
-        assert!((s.pose(1.0, 1.0).turn - held).abs() < 1e-5, "still under the pointer");
-        let mut calm = Stance::default();
-        for _ in 0..240 {
-            calm.step(DT, Touch { let_go: Some(vec2(900.0, 0.0)), ..Touch::default() }, true);
-        }
-        assert_eq!((calm.pose(1.0, 1.0).turn, calm.clock, calm.moves()), (0.0, 0.0, false));
-        calm.step(DT, Touch { drag: Some(vec2(10.0, 0.0)), ..Touch::default() }, true);
-        assert!(calm.turn > 0.0, "it can still be turned by hand");
-        calm.step(DT, Touch { straighten: true, ..Touch::default() }, true);
-        assert_eq!(calm.turn, 0.0, "straight at once");
-    }
-
-    /// Before it is tipped it is the flat picture's own view: north up, from straight above,
-    /// whatever the player had turned it to and however long it has swayed.
-    #[test]
-    fn it_begins_as_the_flat_picture() {
-        let s = Stance { turn: 1.0, sway: 5.0, ..Stance::default() };
-        assert_eq!(s.pose(0.0, 0.0), Pose { tip: table::FROM_ABOVE, rise: 0.0, ..Pose::default() });
-        assert_eq!(s.pose(1.0, 1.0).tip, table::TIP);
     }
 
     /// Where nobody draws the tables (the companion's window, a test), a page shows the flat

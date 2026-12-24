@@ -3465,9 +3465,11 @@ at = [10, 20]
             eprintln!("TA install not found; skipping");
             return;
         };
-        for shot in crate::backdrop::SHOTS {
-            let name = format!("{}/{}", shot.world, shot.id);
-            let stage = Stage::parse(shot.scene.1).unwrap();
+        // (And a skin's scene, for a commander of either side.)
+        let mut cores = Stage::parse(crate::backdrop::IN_A_SKIN.scene.1).unwrap();
+        crate::backdrop::change_sides(&mut cores);
+        let scenes = crate::backdrop::SHOTS.iter().chain([&crate::backdrop::IN_A_SKIN]).map(|shot| (format!("{}/{}", shot.world, shot.id), Stage::parse(shot.scene.1).unwrap()));
+        for (name, stage) in scenes.chain([("the Core's skin".to_string(), cores)]) {
             let missing: Vec<&str> = stage.units.iter().map(|u| u.kind.as_str()).filter(|k| assets.types.id(k).is_none()).collect();
             assert!(missing.is_empty(), "{name}: not in the game: {missing:?}");
             let mut sim = battle(&assets, &stage);

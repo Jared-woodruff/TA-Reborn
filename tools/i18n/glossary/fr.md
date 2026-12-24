@@ -670,7 +670,7 @@ no-break spaces; the launcher's own lines (`modlist.rs`, `mods.rs`) keep straigh
 | plates (the HUD's, a theme's picture behind them) / the side's own metal plates | plaques / les plaques métalliques propres au camp |
 | line spacing / its letters show at {percent}% of their size | hauteur de ligne, interligne / ses lettres s’affichent à {percent} % de leur taille |
 | one frame in {stride} (a preview played with fewer of its frames) / choppier | une sur {stride} / plus saccadé |
-| TURN OFF {name} (a mod, beside ENABLE {name}) / STOP PREVIEW (beside PLAY PREVIEW) | DÉSACTIVER {name} / ARRÊTER L'APERÇU |
+| TURN OFF {name} (a mod, beside TURN ON {name}) / STOP PREVIEW (beside PLAY PREVIEW) | DÉSACTIVER {name} / ARRÊTER L'APERÇU |
 
 ## États de service endommagés, profils illisibles et touches du lanceur (`app/profile_page.rs`, `app/profiles.rs`, `pages/play.rs`, `app/polish.rs`)
 
@@ -1009,3 +1009,18 @@ no-break spaces, as the lobby's and the launcher's other strings.
 | seat other computer players | choisissez d'autres joueurs ordinateur |
 | COMES WITH TA REBORN (tag, also after "{kind} ·") / Comes with TA Reborn (a mod's folder) | INCLUS DANS TA REBORN / Inclus dans TA Reborn (inclus: masculine singular and plural alike, after JOUEURS ORDINATEUR · as after MOD ·) |
 | This mod comes with TA Reborn and is updated with it / if you would rather not have it | Ce mod est inclus dans TA Reborn et mis à jour avec lui / si vous préférez vous en passer |
+
+## Le lanceur redessiné et l'écran de chargement (`library/head.rs`, `pages/finder.rs`, `pages/loadouts.rs`, `pages/mod_order.rs`, `pages/score.rs`, `pages/skins.rs`, `pages/tray.rs`, `ta_ui/src/settings.rs`)
+
+| English | Français |
+|---|---|
+| HIDDEN, under FILTERS | MASQUÉS, sous FILTRES |
+| Search mods / skins… / battles… (a library's or a list's own box) | Chercher des mods / des apparences… / des batailles… |
+| out of reach (mods in the extra folder) / CANNOT BE REACHED (the folder itself) | hors d'atteinte / INACCESSIBLE |
+| {n} not installed (may be 1) | {n} à installer |
+| wins over {name} / gives way to {name} (load order) | l'emporte sur {name} / cède devant {name} |
+| THE RUN / BEST YET / the card (a benchmark's score as a picture) | CE PASSAGE / RECORD / la fiche (never la carte: a map) |
+| SURPRISE / ANOTHER (a skin drawn by lot) | SURPRISE / UNE AUTRE |
+| UNDER WAY / ALL IN / Up next (downloads and installs) | EN COURS / TOUT EST PRÊT / Suivant |
+| Made (one key for a map and for a whole part of the import) | Terminé (agrees with neither) |
+| back to how it came / as it came / CHANGED (settings) | revenus à leur état d'origine / dans leur état d'origine / MODIFIÉS |

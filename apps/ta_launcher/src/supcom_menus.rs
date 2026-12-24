@@ -208,7 +208,7 @@ impl Menus {
     /// Whether a capture may take its picture: the look looked for, a capture's imported (or,
     /// with `TA_SUPCOM_SHOT_IMPORTING=1`, while it is).
     pub fn capture_ready(&self) -> bool {
-        let during = std::env::var_os("TA_SUPCOM_SHOT_IMPORTING").is_some_and(|v| v == "1");
+        let during = crate::supcom::shot_importing().is_some();
         !self.scanning() && !self.auto_start && (during || !self.importing())
     }
 
@@ -323,8 +323,9 @@ fn find(copies: Vec<Install>, picked: Option<&Path>, held: Option<&Path>) -> (Fo
 /// of the one there: when there is room on the disk for it. Nothing is installed when stopped
 /// before all is made.
 fn import(game: &Install, store_dir: &Path, place: &Place, progress: &Arc<Mutex<Progress>>, ending: &Ending) -> Result<Outcome> {
-    let work_root = store_dir.join("cache").join("menus-imports");
+    let work_root = store_dir.join("cache").join(crate::maps::working_folders::MENUS);
     crate::supcom::enough_room(&[&work_root, &place.into], SIZE)?;
+    crate::supcom::can_be_written(&place.into)?;
     let files = Files::own(game).context(t("Supreme Commander: Forged Alliance's interface could not be read."))?;
     let sounds = ta_vfs::install::find_dir_ci(&game.root, "sounds");
     let work = crate::maps::Workspace::new(&work_root)?;

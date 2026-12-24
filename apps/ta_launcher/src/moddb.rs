@@ -147,6 +147,8 @@ pub struct Transfer {
     pub path: PathBuf,
     limit: u64,
     errors: Option<std::thread::JoinHandle<Vec<u8>>>,
+    /// See [`Transfer::useless`].
+    useless: bool,
 }
 
 /// Stops a transfer from elsewhere (the launcher closing).
@@ -167,17 +169,29 @@ impl Stopper {
 impl Transfer {
     /// Starts downloading `url` into `to` (the start page as the referrer, as a browser has).
     /// Stalls of a minute end it.
-    pub fn start(url: &str, referer: &str, to: &Path, limit: u64) -> Result<Transfer, String> {
-        Self::start_with_policy(url, referer, to, crate::http::Policy::Web, limit)
+    pub(crate) fn start_with_policy(url: &str, referer: &str, to: &Path, policy: crate::http::Policy, limit: u64) -> Result<Transfer, String> {
+        let _ = std::fs::remove_file(to);
+        Self::run(url, referer, to, policy, limit, &[])
     }
 
-    pub(crate) fn start_with_policy(url: &str, referer: &str, to: &Path, policy: crate::http::Policy, limit: u64) -> Result<Transfer, String> {
+    /// [`Transfer::start_with_policy`], going on from what of the file is in `to` already.
+    pub(crate) fn go_on(url: &str, referer: &str, to: &Path, policy: crate::http::Policy, limit: u64) -> Result<Transfer, String> {
+        Self::run(url, referer, to, policy, limit, &["--continue-at", "-"])
+    }
+
+    /// A page or feed into `to`, given half a minute, as [`fetch_text`] fetches one.
+    pub(crate) fn page(url: &str, referer: &str, to: &Path) -> Result<Transfer, String> {
+        let _ = std::fs::remove_file(to);
+        Self::run(url, referer, to, crate::http::Policy::Web, crate::http::METADATA_LIMIT as u64, &["--max-time", "30"])
+    }
+
+    fn run(url: &str, referer: &str, to: &Path, policy: crate::http::Policy, limit: u64, how: &[&str]) -> Result<Transfer, String> {
         let url = crate::http::address(url, policy)?;
         if let Some(dir) = to.parent() {
             std::fs::create_dir_all(dir).map_err(|e| tf("Could not create {path}: {error}", &[("path", &dir.display()), ("error", &e)]))?;
         }
-        let _ = std::fs::remove_file(to);
         let mut child = crate::http::curl(policy)
+            .args(how)
             .arg("--max-filesize")
             .arg(limit.to_string())
             .arg("--connect-timeout")
@@ -200,7 +214,7 @@ impl Transfer {
             })?;
         let errors = child.stderr.take().expect("piped errors");
         let errors = Some(std::thread::spawn(move || crate::http::diagnostics(errors)));
-        Ok(Transfer { child: Arc::new(Mutex::new(Some(child))), path: to.to_path_buf(), limit, errors })
+        Ok(Transfer { child: Arc::new(Mutex::new(Some(child))), path: to.to_path_buf(), limit, errors, useless: false })
     }
 
     /// What stops it from another thread.
@@ -219,6 +233,7 @@ impl Transfer {
         // Also bound chunked/unknown-length responses while they are being written.
         if self.received() > self.limit {
             self.stopper().stop();
+            self.useless = true;
             return Some(Err(t("The download exceeded its expected size.").into()));
         }
         let Ok(mut guard) = self.child.lock() else { return Some(Err(t("stopped").into())) };
@@ -228,7 +243,10 @@ impl Transfer {
             Ok(Some(status)) if status.success() => Some(Ok(())),
             Ok(Some(status)) => {
                 let errors = self.errors.take().and_then(|reader| reader.join().ok()).unwrap_or_default();
-                Some(Err(crate::http::failure(status.code(), &first_line(&errors), &self.path.display().to_string())))
+                let said = first_line(&errors);
+                // (The server sends no file from its middle, or has none that long.)
+                self.useless = matches!(status.code(), Some(33 | 36)) || (status.code() == Some(22) && crate::http::http_status(&said) == Some(416));
+                Some(Err(crate::http::failure(status.code(), &said, &self.path.display().to_string())))
             }
             Err(e) => {
                 log::warn!("download into {}: {e}", self.path.display());
@@ -237,7 +255,14 @@ impl Transfer {
         }
     }
 
+    /// Whether what is in the file cannot be gone on with ([`Transfer::go_on`]): it is more than
+    /// there should be, or the server cannot send the rest of it.
+    pub(crate) fn useless(&self) -> bool {
+        self.useless
+    }
+
     /// Stops it and deletes what came.
+    #[cfg(test)]
     pub fn cancel(self) {
         self.stopper().stop();
         let _ = std::fs::remove_file(&self.path);

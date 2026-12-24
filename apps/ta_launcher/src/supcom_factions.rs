@@ -278,7 +278,7 @@ impl Factions {
     /// Whether a capture may take its picture: the units looked for, a capture's factions
     /// imported (or, with `TA_SUPCOM_SHOT_IMPORTING=1`, while they are).
     pub fn capture_ready(&self) -> bool {
-        let during = std::env::var_os("TA_SUPCOM_SHOT_IMPORTING").is_some_and(|v| v == "1");
+        let during = crate::supcom::shot_importing().is_some();
         !self.scanning() && self.auto_start.is_none() && (during || !self.importing())
     }
 
@@ -483,8 +483,9 @@ fn ta_palette(ta_root: &Path) -> Option<Palette> {
 /// before every unit is made.
 #[allow(clippy::too_many_arguments)]
 fn import(game: &Install, sides: &BTreeSet<String>, ta_root: Option<&Path>, store_dir: &Path, place: &Place, needed: u64, progress: &Arc<Mutex<Progress>>, ending: &Ending) -> Result<Outcome> {
-    let work_root = store_dir.join("cache").join("faction-imports");
+    let work_root = store_dir.join("cache").join(crate::maps::working_folders::FACTIONS);
     crate::supcom::enough_room(&[&work_root, &place.into], needed)?;
+    crate::supcom::can_be_written(&place.into)?;
     let palette = ta_root.and_then(ta_palette);
     let files = Files::own(game).context(t("Supreme Commander: Forged Alliance's units could not be read."))?;
     let units: Vec<UnitBlueprint> = unit::catalogue(&files)?.into_iter().filter(|u| u.playable() && sides.contains(made_units::side(&u.faction))).collect();

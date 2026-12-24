@@ -655,7 +655,7 @@ manifest key is {key} 항목, and mod.toml takes a noun before a particle that d
 | a later TA Reborn / older TA Reborns / a slip of the pen | 더 새로운 TA Reborn / 이전 버전의 TA Reborn / 오타 |
 | need each other in a circle / nest more than 64 deep (dependencies) | 순환하며 서로를 필요로 하다 / 64단계보다 깊게 중첩 (의존 관계) |
 | plates (the HUD's, panel_texture tiled on them; beside 패널, the panels' colour) / the side's own metal plates | 판 (판에 깔린 이미지) / 진영 고유의 금속판 |
-| TURN OFF {name} / STOP PREVIEW (beside ENABLE {name}, PLAY PREVIEW) | {name} 끄기 / 미리 보기 정지 |
+| TURN OFF {name} / STOP PREVIEW (beside TURN ON {name}, PLAY PREVIEW) | {name} 끄기 / 미리 보기 정지 |
 
 ## The launcher's QA fixes: a damaged service record, unreadable profiles, skins, errors (`profile_page.rs`, `profiles.rs`, `play.rs`, `skins.rs`, `http.rs`, `widgets.rs`)
 
@@ -962,3 +962,17 @@ is TA Reborn에 기본으로 포함된 모드. Seating a computer player (the ho
 | seat another computer player (the host) | 다른 컴퓨터 플레이어를 배치하다 |
 | COMES WITH TA REBORN (tag) / Comes with TA Reborn (folder label) | TA REBORN 기본 포함 / TA Reborn 기본 포함 |
 | turn it off instead (of removing it) | 제거하는 대신 끄세요 |
+
+## The launcher's redesign (2026-12)
+
+{n} to go takes no counter ({n} 남음): points, counts and times all come there.
+
+| English | 한국어 |
+|---|---|
+| what to do (in the launcher's search) | 실행할 작업 |
+| USE THIS SET / the mod set {name} is on / FORGET, Forgotten | 이 세트 적용 / '{name}' 모드 세트를 적용했습니다 / 지우기, 지워짐 |
+| out of reach, CANNOT BE REACHED (a mod's folder) / {n} not installed | 접근 불가 / 미설치 {n}개 |
+| wins over {name} / gives way to {name} (mods that change one file) | {name}보다 우선 / {name}에 양보 |
+| UNDER WAY / Up next / ALL IN / arrived while you were fighting | 진행 중 / 다음 차례 / 모두 완료 / 전투하는 동안 설치됨 |
+| SURPRISE (a livery drawn by lot) / ANOTHER / Put it away | 무작위 / 다시 뽑기 / 버리기 (the button SURPRISE ME stays 운에 맡기기) |
+| card (a benchmark run as a picture) / BEST YET / CHANGED (the settings' list) / how it came | 카드 / 최고 기록 / 변경한 설정 / 처음 상태 |

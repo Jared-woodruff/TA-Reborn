@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use ta_formats::image::Palette;
@@ -36,22 +37,32 @@ pub const PACK_ID: &str = "map-pack-supreme-commander";
 /// name also tells a pack an import made from another mod of its id.
 pub(crate) const PACK_NAME: &str = n("Supreme Commander maps");
 const PACK_DESCRIPTION: &str = n("Maps of Supreme Commander: Forged Alliance, made into TA maps from your own copy of the game.");
-/// What SUPREME COMMANDER… opens, as its button on the Mods and Maps pages says it.
-pub const BUTTON_TIP: &str = n("Make Supreme Commander: Forged Alliance's maps, factions, soundtrack and look for the menus from your own copy of the game (GOG's or Steam's).");
+/// What SUPREME COMMANDER… opens, as the menus of the Mods and Maps pages' heads say it.
+pub const BUTTON_NOTE: &str = n("Bring in its maps, factions, music and menus, made from your own copy of the game.");
 /// What a tab says of a mod an older TA Reborn made.
 pub const OUTDATED: &str = n("Made by an older TA Reborn: import it again to update it.");
 /// The pack's tags, as the factions' mod has its own (the library's filters and search find it by
 /// them).
 const PACK_TAGS: [&str; 2] = ["maps", "supreme commander"];
-/// A map's picture in the list is made at most this many pixels a side (the game's are 256,
-/// shown 56 points across).
-const PREVIEW_SIDE: u32 = 128;
+/// A map's picture is made at most this many pixels a side: the game's own, shown in the list and, as its map is
+/// made, up to 400 points across.
+const PREVIEW_SIDE: u32 = 256;
+/// The same in a folder of more maps than [`MANY`], a player's vault of hundreds: all of them are held as
+/// pixels while the dialog is open.
+const PREVIEW_SMALLER: u32 = 128;
+const MANY: usize = 120;
 /// The largest picture of a map read for the list, a side: a player's map may hold one of any
 /// size, and one larger is left out (no picture), never decoded.
 const PREVIEW_LARGEST: u32 = 2048;
 /// The room an import leaves free on the disk beyond what it makes (its working files, the
 /// manifest, the disk's own needs).
 const SPARE_BYTES: u64 = 64_000_000;
+/// How often the pack is put in the mods folder while its maps are made: what a power cut or a
+/// crash costs at most, in place of twenty minutes' maps. (Never more than a tenth of the time.)
+const PLACED_EVERY: Duration = Duration::from_secs(60);
+/// How many times in a row the pack may be refused its place in the mods folder before the import
+/// ends there: where it is refused for good, after the first few maps, not after the last.
+const REFUSALS: u32 = 3;
 /// The file in the launcher's settings folder (every commander's) that keeps the game's folder as
 /// the player chose it, and that the Mods page offered the import's wizard.
 const CHOICE_FILE: &str = "supcom.toml";
@@ -242,6 +253,11 @@ pub struct Progress {
     pub current: String,
     /// The share of the current map painted (the maps' only).
     pub share: f32,
+    /// Those of the maps before it that could not be made, by their place among them (the maps' only).
+    pub failed: Vec<usize>,
+    /// The pack is in the mods folder with its first maps, more to come (told once,
+    /// [`Import::take_placed`]; the maps' only).
+    placed: bool,
 }
 
 impl Progress {
@@ -266,7 +282,7 @@ pub struct Outcome {
     pub failed: Vec<(String, String)>,
     pub stopped: bool,
     /// Why the import ended before its last map, the maps made installed all the same (a map
-    /// could not be written: the disk full).
+    /// could not be written: the disk full; the pack with the last ones was refused its place).
     pub cut_short: Option<String>,
     /// Why nothing was installed, when nothing was.
     pub error: Option<String>,
@@ -729,6 +745,13 @@ pub(crate) fn enough_room(paths: &[&Path], needed: u64) -> Result<()> {
     Ok(())
 }
 
+/// Fails, saying why, when nothing can be written in the mods folder `into` (its drive gone, a
+/// folder that is not the player's to change): before an import makes anything.
+pub(crate) fn can_be_written(into: &Path) -> Result<()> {
+    let probe = into.join(format!(".import-{}", std::process::id()));
+    std::fs::create_dir_all(into).and_then(|()| std::fs::write(&probe, [])).and_then(|()| std::fs::remove_file(&probe)).with_context(|| into.display().to_string())
+}
+
 /// A size as the dialog tells it: in gigabytes with a decimal from one, else in whole megabytes
 /// (at least 1), the decimal point as the language in use writes it.
 pub fn size_text(bytes: u64) -> String {
@@ -906,9 +929,16 @@ pub struct Import {
     /// game's own not imported yet are chosen for the player ([`first_choice`]); after that what
     /// the player chose, none at all if so (until the pack is removed: chosen afresh then).
     pub chosen: Option<BTreeSet<PathBuf>>,
+    /// What the maps' list shows: those whose name (size, players) has this in it.
+    pub query: String,
     job: Option<Job<Outcome>>,
+    /// The maps of the import under way (their folders), in the order they are made, and since when.
+    making: Vec<PathBuf>,
+    began: Option<Instant>,
     pub progress: Arc<Mutex<Progress>>,
     pub outcome: Option<Outcome>,
+    /// The pack was turned on as the first maps of the last import went in ([`Import::take_placed`]).
+    turned_on: bool,
     /// The last import ended while the dialog showed the factions' tab: said there until this
     /// tab is shown.
     pub unseen: bool,
@@ -959,6 +989,22 @@ impl Import {
 
     pub fn importing(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// The maps of the import under way, by their folders, in the order they are made: the one in hand is
+    /// [`Progress::done`]'s.
+    pub fn making(&self) -> &[PathBuf] {
+        if self.importing() { &self.making } else { &[] }
+    }
+
+    /// About how long the maps still to be made take, in seconds, while an import is under way.
+    pub fn time_left(&self) -> Option<u64> {
+        let found = self.look.found.as_ref()?;
+        let began = self.began.filter(|_| self.importing())?;
+        let each: Vec<u64> = self.making.iter().map(|folder| found.maps.iter().find(|e| &e.folder == folder).map_or(25, |e| time_estimate(&[e]))).collect();
+        let (done, share) = { let progress = self.progress.lock().unwrap(); (progress.done, progress.share) };
+        let made = each.iter().take(done).sum::<u64>() as f64 + each.get(done).copied().unwrap_or(0) as f64 * f64::from(share.clamp(0.0, 1.0));
+        Some(time_left(made, each.iter().sum::<u64>() as f64, began.elapsed()))
     }
 
     /// STOP AFTER THIS MAP was pressed: the import ends once the map in hand is made.
@@ -1155,6 +1201,7 @@ impl Import {
         self.open = false;
         self.folder_error = None;
         self.confirm_replace = None;
+        self.query.clear();
         self.look.let_go();
         self.factions.look.let_go();
         self.music.look.let_go();
@@ -1187,10 +1234,37 @@ impl Import {
         }
     }
 
-    /// Chooses every map listed (`on`), or none.
-    pub fn choose_all(&mut self, on: bool) {
-        let all = || self.look.found.iter().flat_map(|found| found.maps.iter().map(|e| e.folder.clone())).collect();
-        self.chosen = Some(if on { all() } else { BTreeSet::new() });
+    /// Chooses the maps found that `which` takes, and no other.
+    #[cfg(test)]
+    pub fn choose_every(&mut self, which: impl Fn(&Entry) -> bool) {
+        let maps = self.look.found.iter().flat_map(|found| found.maps.iter());
+        self.chosen = Some(maps.filter(|e| which(e)).map(|e| e.folder.clone()).collect());
+    }
+
+    /// Chooses, of the maps `shown` (by their place in the list), those `which` takes, and none else of them;
+    /// the maps not shown stay as they were.
+    pub fn choose_shown(&mut self, shown: &[usize], which: impl Fn(&Entry) -> bool) {
+        let Some(found) = self.look.found.clone() else { return };
+        for entry in shown.iter().filter_map(|&at| found.maps.get(at)) {
+            self.choose(&entry.folder, which(entry));
+        }
+    }
+
+    /// The maps the list shows, by their place in it: every one, or those the search finds by their name, size or
+    /// players, the best match first ([`crate::library::nearness`]).
+    pub fn listed(&self) -> Vec<usize> {
+        let Some(found) = &self.look.found else { return Vec::new() };
+        let query = self.query.trim().to_lowercase();
+        if query.is_empty() {
+            return (0..found.maps.len()).collect();
+        }
+        let mut listed: Vec<(u8, usize)> = found.maps.iter().enumerate().filter_map(|(at, entry)| {
+            let name = entry.scenario.name.to_lowercase();
+            let answers = name.contains(&query) || facts(entry).to_lowercase().contains(&query);
+            answers.then(|| (crate::library::nearness(&name, &query), at))
+        }).collect();
+        listed.sort();
+        listed.into_iter().map(|(_, at)| at).collect()
     }
 
     /// The picture of the map in `folder` as a texture, made from its pixels the first time it is
@@ -1266,7 +1340,9 @@ impl Import {
         let own = found.own_folders.clone();
         *self.progress.lock().unwrap() = Progress { total: maps.len(), ..Default::default() };
         let progress = self.progress.clone();
-        self.outcome = None;
+        (self.outcome, self.turned_on) = (None, false);
+        self.making = maps.iter().map(|(folder, _, _)| folder.clone()).collect();
+        self.began = Some(Instant::now());
         let job = Job::spawn("supcom import", self.progress.clone(), move |ending| {
             import(&game, &own, &maps, &ta_root, &store_dir, &place, needed, &progress, ending).unwrap_or_else(|e| Outcome { error: Some(error_text(&e)), ..Default::default() })
         });
@@ -1294,7 +1370,7 @@ impl Import {
     /// page's offer), a capture's maps imported (or, with `TA_SUPCOM_SHOT_IMPORTING=1`, while they
     /// are), the wizard at its step.
     pub fn capture_ready(&self) -> bool {
-        let during = std::env::var_os("TA_SUPCOM_SHOT_IMPORTING").is_some_and(|v| v == "1");
+        let during = shot_importing().is_some();
         let dialog = !self.open || (!self.scanning() && self.checking.is_none() && self.auto_start.is_none() && (during || !self.importing()) && self.factions.capture_ready() && self.music.capture_ready() && self.menus.capture_ready() && self.wizard.capture_ready());
         // (The Mods page's offer, once the game is looked for.)
         dialog && !self.offer.seeking()
@@ -1313,6 +1389,21 @@ impl Import {
         if let Some(job) = &self.job {
             job.abandon();
         }
+    }
+
+    /// Whether the import under way has put the pack in the mods folder with its first maps: once,
+    /// for the pack to be turned on. (The rest are made for minutes more: were the launcher or the
+    /// computer to stop before the last, those in place are in the library and in skirmish.)
+    pub fn take_placed(&mut self) -> bool {
+        let placed = self.job.is_some() && std::mem::take(&mut self.progress.lock().unwrap().placed);
+        self.turned_on |= placed;
+        placed
+    }
+
+    /// Whether the pack is still to be turned on as the import ends: once is enough, and the player may have
+    /// turned it off since its first maps went in.
+    pub fn to_turn_on(&self) -> bool {
+        !self.turned_on
     }
 
     /// Takes in what the workers found and made; `Some` when an import has ended (the pack
@@ -1392,6 +1483,8 @@ impl Import {
     pub fn pretend_importing(&mut self, made: &[&str]) {
         let made: Vec<String> = made.iter().map(|m| m.to_string()).collect();
         self.progress.lock().unwrap().phase = Phase::Making;
+        self.making = self.look.found.iter().flat_map(|found| &found.maps).filter(|e| self.is_chosen(&e.folder)).map(|e| e.folder.clone()).collect();
+        self.began = Some(Instant::now());
         let job = Job::spawn("pretend import", self.progress.clone(), move |ending| {
             while !ending.stop.load(Ordering::Relaxed) {
                 std::thread::sleep(std::time::Duration::from_millis(2));
@@ -1399,6 +1492,13 @@ impl Import {
             Outcome { imported: made.clone(), made, stopped: true, ..Default::default() }
         });
         self.job = Some(job.unwrap());
+    }
+
+    /// The import under way ([`Import::pretend_importing`]) has put its first maps in place: for
+    /// tests.
+    #[cfg(test)]
+    pub fn pretend_placed(&mut self) {
+        self.progress.lock().unwrap().placed = true;
     }
 
     /// An import under way that comes to `outcome` at once: for tests.
@@ -1478,6 +1578,7 @@ fn find(copies: Vec<Install>, own_folders: Vec<PathBuf>, own_hint: Option<PathBu
         };
         let mut folders: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
         folders.sort();
+        let side = if folders.len() > MANY { PREVIEW_SMALLER } else { PREVIEW_SIDE };
         for folder in folders {
             let scenario = match map::read_scenario(&folder) {
                 Ok(scenario) => scenario,
@@ -1492,7 +1593,7 @@ fn find(copies: Vec<Install>, own_folders: Vec<PathBuf>, own_hint: Option<PathBu
             if !scenario.skirmish() || !seen.insert(scenario.folder.to_ascii_lowercase()) {
                 continue;
             }
-            if let Some(preview) = preview_of(&folder) {
+            if let Some(preview) = preview_of(&folder, side) {
                 previews.insert(folder.clone(), preview);
             }
             let state = match made.get(&scenario.folder.to_ascii_lowercase()) {
@@ -1532,15 +1633,15 @@ fn made_by(maps: &Path) -> BTreeMap<String, u32> {
 
 /// The game's picture of the map in `folder`, made small for the list: none where it has none, or
 /// one too large to read (a player's map may hold any size: it is not decoded).
-fn preview_of(folder: &Path) -> Option<egui::ColorImage> {
+fn preview_of(folder: &Path, side: u32) -> Option<egui::ColorImage> {
     let (_, _, dds) = ta_supcom::scmap::ScMap::read_preview(&scmap_of(folder)?).ok()?;
     let header = ta_supcom::dds::Header::parse(&dds).ok()?;
     // (Its first level bounded: a smaller one missing, that is the one decoded.)
     if header.width.max(header.height) > PREVIEW_LARGEST {
         return None;
     }
-    let image = ta_supcom::dds::decode(&dds, header.level_for(PREVIEW_SIDE)).ok()?;
-    (image.rgba.len() == image.width as usize * image.height as usize).then(|| shrink(&image, PREVIEW_SIDE))
+    let image = ta_supcom::dds::decode(&dds, header.level_for(side)).ok()?;
+    (image.rgba.len() == image.width as usize * image.height as usize).then(|| shrink(&image, side))
 }
 
 /// `image` made at most `side` pixels along its longer side (each pixel the mean of those it
@@ -1595,17 +1696,24 @@ struct MadeMap {
 }
 
 /// Makes `maps` (folder, the player's own, name) into TA maps and installs the pack where `place`
-/// says, the maps already in it kept, those made again replaced: when there is room on the disk
-/// for `needed` bytes.
+/// says, as its maps are made, the maps already in it kept, those made again replaced: when there
+/// is room on the disk for `needed` bytes.
 #[allow(clippy::too_many_arguments)]
 fn import(game: &Install, own: &[PathBuf], maps: &[(PathBuf, bool, String)], ta_root: &Path, store_dir: &Path, place: &Place, needed: u64, progress: &Arc<Mutex<Progress>>, ending: &Ending) -> Result<Outcome> {
-    let work = crate::maps::Workspace::new(&store_dir.join("cache").join("map-imports"))?;
+    let work = crate::maps::Workspace::new(&store_dir.join("cache").join(crate::maps::working_folders::MAPS))?;
     // (Another mod of the pack's id, replaced as the player agreed, leaves nothing in it.)
     let existing = place.copy.as_ref().filter(|c| c.ours && c.blocks().is_none()).map(|c| c.path.clone());
     // (The pack's maps kept are linked into the new one where the disk allows it, taking no room:
     // what the maps chosen take. Else they take theirs on each disk they are copied to.)
     let kept = existing.as_deref().map_or(0, |pack| copied_size(&pack.join("maps"), &work.0));
-    enough_room(&[&work.0, &place.into], needed + kept)?;
+    // (What is put in place is linked in the work folder first: on a disk without links, once more.)
+    let offered = if links(&work.0, &work.0) { 0 } else { needed + kept };
+    enough_room(&[&work.0, &place.into], needed + kept + offered)?;
+    can_be_written(&place.into)?;
+    // (The pack is put in place as it grows, for next to nothing where its files are linked. Where
+    // each time copies them all, only with room for them twice over, the last time's kept free.)
+    let grows = links(&work.0, &place.into) || enough_room(&[&place.into], 2 * needed + kept + offered).is_ok();
+    let due = |last: Option<(Duration, Duration)>| grows && last.is_none_or(|(since, took)| since >= PLACED_EVERY.max(10 * took));
     // TA's own features and palette: from the original game alone, as every player has it.
     let mut vfs = ta_vfs::Vfs::new();
     vfs.mount_game_dir(ta_root, "base").context(t("Total Annihilation's own data could not be read."))?;
@@ -1621,7 +1729,7 @@ fn import(game: &Install, own: &[PathBuf], maps: &[(PathBuf, bool, String)], ta_
     let game_maps = game.maps();
     // (A map whose folder is gone, from the game's maps and the player's own, cannot be made again.)
     let remakeable = |source: &str| std::iter::once(game_maps.as_path()).chain(own.iter().map(PathBuf::as_path)).any(|dir| ta_vfs::install::find_dir_ci(dir, source).is_some());
-    make_pack(&work.0, existing.as_deref(), maps, &mut convert, &remakeable, progress, ending, |payload, manifest| {
+    make_pack(&work.0, existing.as_deref(), maps, &mut convert, &remakeable, progress, ending, &due, &mut |payload, manifest| {
         // (Its banner, the launcher's picture of it: the game's pictures of the maps it holds.)
         let mut manifest = manifest.clone();
         if let Some(png) = pack_banner(&payload.join("maps"), &game_maps, own, Some(&files)) {
@@ -1629,8 +1737,7 @@ fn import(game: &Install, own: &[PathBuf], maps: &[(PathBuf, bool, String)], ta_
             std::fs::write(payload.join(ta_supcom::banner::PATH), png)?;
             manifest.media.banner = ta_supcom::banner::PATH.into();
         }
-        ta_vfs::package::install_made(payload, &manifest, &into)?;
-        Ok(())
+        Ok(ta_vfs::package::install_made(payload, &manifest, &into)?)
     })
 }
 
@@ -1649,13 +1756,51 @@ pub(crate) fn pack_banner(maps: &Path, game_maps: &Path, own: &[PathBuf], files:
     ta_supcom::banner::maps(&previews, files)
 }
 
+/// The pack as an import puts it in the mods folder: again and again, as its maps are made.
+#[derive(Default)]
+struct Placing {
+    /// Its folder there now (until the import first puts it in place, the pack installed before).
+    pack: Option<PathBuf>,
+    /// The maps made that are not in it yet, by name.
+    waiting: Vec<String>,
+    /// When this import last put it in place, and how long that took.
+    last: Option<(Instant, Duration)>,
+    /// How many times in a row it has been refused its place, and why the last time.
+    refused: u32,
+    why: Option<anyhow::Error>,
+}
+
+impl Placing {
+    /// Puts the pack in place as it is now (`install`). Refused (a program has the old one open,
+    /// the disk is full), the one there stays, and the maps made wait for the next time.
+    fn put(&mut self, install: impl FnOnce() -> Result<PathBuf>) {
+        let begun = Instant::now();
+        match install() {
+            Ok(pack) => *self = Placing { pack: Some(pack), last: Some((Instant::now(), begun.elapsed())), ..Default::default() },
+            Err(e) => {
+                self.refused += 1;
+                log::warn!("the maps made could not be put in the mods folder (tried {} times running): {}", self.refused, error_text(&e));
+                self.why = Some(e);
+            }
+        }
+    }
+}
+
 /// The pack made in `work`: the maps of `existing` (the pack installed) kept, linked rather than
 /// copied where the disk allows it, and `maps` made by `convert` (`None`: the import abandoned)
-/// written beside them, a map made again in place of its older self; then installed (`install`,
-/// given the folder made and its manifest) when any map was made. A map that cannot be written
-/// (the disk full) is said against it, and ends the making there: the maps made so far are
-/// installed all the same. `remakeable` says whether the map made from a source folder (by its
-/// name, in lower case) can be made again: the pack's version leaves out those that cannot.
+/// written beside them, a map made again in place of its older self.
+///
+/// It is installed (`install`, given a folder with what the pack holds, to take, and its manifest;
+/// the folder it is in then) after a map whenever `due` (given how long ago it last was and how long
+/// that took; `None` before the first time), and at the end: whatever stops the import half way, the
+/// maps made before the last time are kept. Refused, it is tried again after the next map; the third
+/// time in a row ends the import, the maps not in place said against each (none in place at all: an
+/// error).
+///
+/// A map that cannot be written (the disk full) is said against it, and ends the making there: the
+/// maps made so far are installed all the same. `remakeable` says whether the map made from a
+/// source folder (by its name, in lower case) can be made again: the pack's version leaves out
+/// those that cannot.
 #[allow(clippy::too_many_arguments)]
 fn make_pack(
     work: &Path,
@@ -1665,21 +1810,30 @@ fn make_pack(
     remakeable: &dyn Fn(&str) -> bool,
     progress: &Mutex<Progress>,
     ending: &Ending,
-    install: impl FnOnce(&Path, &ModManifest) -> Result<()>,
+    due: &dyn Fn(Option<(Duration, Duration)>) -> bool,
+    install: &mut dyn FnMut(&Path, &ModManifest) -> Result<PathBuf>,
 ) -> Result<Outcome> {
-    let payload = work.join("payload");
-    let maps_out = payload.join("maps");
+    let maps_out = work.join("payload").join("maps");
     std::fs::create_dir_all(&maps_out)?;
     // The maps the pack has, kept (those made again are replaced).
-    if let Some(pack) = existing
-        && let Ok(entries) = std::fs::read_dir(pack.join("maps"))
-    {
-        for e in entries.flatten() {
-            if e.path().is_file() {
-                link_or_copy(&e.path(), &maps_out.join(e.file_name())).with_context(|| e.path().display().to_string())?;
-            }
-        }
+    if let Some(pack) = existing {
+        keep_maps(&pack.join("maps"), &maps_out)?;
     }
+    // (What is installed is taken: a folder of its own each time, its files linked, so that they
+    // stay here for the next.)
+    let mut put = || -> Result<PathBuf> {
+        let offered = work.join("offered");
+        let _ = std::fs::remove_dir_all(&offered);
+        std::fs::create_dir_all(offered.join("maps"))?;
+        keep_maps(&maps_out, &offered.join("maps"))?;
+        // (The pack's version is its oldest map's converter's: one made by an older converter than
+        // this TA Reborn's is offered as an update. Not one whose folder is gone: no update could make
+        // it again, and UPDATE would be offered for good.)
+        let version = made_by(&maps_out).into_iter().filter(|(source, _)| remakeable(source)).map(|(_, version)| version).min().unwrap_or(convert::VERSION);
+        let manifest = ModManifest { id: PACK_ID.into(), name: PACK_NAME.into(), version: version.to_string(), requires_reborn: env!("CARGO_PKG_VERSION").into(), description: PACK_DESCRIPTION.into(), tags: PACK_TAGS.map(String::from).to_vec(), ..Default::default() };
+        install(&offered, &manifest)
+    };
+    let mut placing = Placing { pack: existing.map(Path::to_path_buf), ..Default::default() };
     progress.lock().unwrap().phase = Phase::Making;
     let mut outcome = Outcome::default();
     for (i, (folder, players_own, name)) in maps.iter().enumerate() {
@@ -1689,6 +1843,9 @@ fn make_pack(
         }
         {
             let mut p = progress.lock().unwrap();
+            if outcome.failed.len() > p.failed.len() {
+                p.failed.push(i.saturating_sub(1));
+            }
             p.done = i;
             p.current = name.clone();
             p.share = 0.0;
@@ -1704,7 +1861,7 @@ fn make_pack(
                 // as the pack installed has it, if the new one is not written whole.)
                 let older = remove_made_from(&maps_out, &m_source(folder));
                 let restore = |maps_out: &Path| {
-                    if let Some(pack) = existing {
+                    if let Some(pack) = &placing.pack {
                         for stem in &older {
                             restore_map_files(&pack.join("maps"), maps_out, stem);
                         }
@@ -1720,6 +1877,7 @@ fn make_pack(
                     Ok(()) => {
                         outcome.imported.push(map.title);
                         outcome.made.push(m_source(folder));
+                        placing.waiting.push(name.clone());
                     }
                     Err(e) => {
                         // (The disk full, most likely: what this map wrote goes and its older
@@ -1736,6 +1894,18 @@ fn make_pack(
             // (The converter's own words, about the map's files, in ours.)
             Err(e) => outcome.failed.push((name.clone(), tf("It could not be made into a TA map: {why}", &[("why", &error_text(&e))]))),
         }
+        // (The last map's is the end's own, below.)
+        let now = placing.refused > 0 || due(placing.last.map(|(at, took)| (at.elapsed(), took)));
+        if now && i + 1 < maps.len() && !placing.waiting.is_empty() {
+            let first = placing.last.is_none();
+            placing.put(&mut put);
+            if first && placing.last.is_some() {
+                progress.lock().unwrap().placed = true;
+            }
+            if placing.refused == REFUSALS {
+                break;
+            }
+        }
     }
     progress.lock().unwrap().done = outcome.imported.len() + outcome.failed.len();
     if outcome.imported.is_empty() {
@@ -1743,13 +1913,33 @@ fn make_pack(
     }
     // (STOP asked for from now changes nothing: the maps made are installed either way.)
     progress.lock().unwrap().phase = Phase::Installing;
-    // (The pack's version is its oldest map's converter's: one made by an older converter than
-    // this TA Reborn's is offered as an update. Not one whose folder is gone: no update could make
-    // it again, and UPDATE would be offered for good.)
-    let version = made_by(&maps_out).into_iter().filter(|(source, _)| remakeable(source)).map(|(_, version)| version).min().unwrap_or(convert::VERSION);
-    let manifest = ModManifest { id: PACK_ID.into(), name: PACK_NAME.into(), version: version.to_string(), requires_reborn: env!("CARGO_PKG_VERSION").into(), description: PACK_DESCRIPTION.into(), tags: PACK_TAGS.map(String::from).to_vec(), ..Default::default() };
-    install(&payload, &manifest)?;
+    while !placing.waiting.is_empty() && placing.refused < REFUSALS {
+        placing.put(&mut put);
+    }
+    // (Refused for good: those not in place are lost, and stay chosen for another try.)
+    if let Some(e) = placing.why.take() {
+        if placing.last.is_none() {
+            return Err(e);
+        }
+        let why = error_text(&e);
+        let kept = outcome.imported.len() - placing.waiting.len();
+        outcome.imported.truncate(kept);
+        outcome.made.truncate(kept);
+        outcome.failed.extend(placing.waiting.drain(..).map(|name| (name, tf("It could not be written: {why}", &[("why", &why)]))));
+        outcome.cut_short.get_or_insert(why);
+    }
     Ok(outcome)
+}
+
+/// Puts the files of the maps folder `from` in `to` too ([`link_or_copy`]).
+fn keep_maps(from: &Path, to: &Path) -> Result<()> {
+    let Ok(entries) = std::fs::read_dir(from) else { return Ok(()) };
+    for e in entries.flatten() {
+        if e.path().is_file() {
+            link_or_copy(&e.path(), &to.join(e.file_name())).with_context(|| e.path().display().to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// The room the pack's maps kept (the files of `maps`) take again as an import copies them, where
@@ -1767,6 +1957,18 @@ fn copied_size(maps: &Path, work: &Path) -> u64 {
         return 0;
     }
     files.iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).sum()
+}
+
+/// Whether files of the folder `from` can have a second name in `to` ([`link_or_copy`]): the two on
+/// one disk, one that has links.
+fn links(from: &Path, to: &Path) -> bool {
+    let probe = format!(".link-probe-{}", std::process::id());
+    let (file, second) = (from.join(&probe), to.join(format!("{probe}-2")));
+    let linked = std::fs::write(&file, []).and_then(|()| std::fs::hard_link(&file, &second)).is_ok();
+    for left in [second, file] {
+        let _ = std::fs::remove_file(left);
+    }
+    linked
 }
 
 /// `to` as a second name of the file `from` (on the same disk, it takes no room), else a copy.
@@ -1887,6 +2089,13 @@ pub fn size_estimate(entries: &[&Entry]) -> u64 {
     }).sum()
 }
 
+/// The share of an import a capture waits for before it takes its picture (`TA_SUPCOM_SHOT_IMPORTING=0.6`, or `1`
+/// to take it as soon as the import is under way), and a film before it starts; None: once it has ended.
+pub fn shot_importing() -> Option<f32> {
+    let share = std::env::var("TA_SUPCOM_SHOT_IMPORTING").ok()?.trim().parse::<f32>().ok().filter(|share| *share > 0.0)?;
+    Some(if share < 1.0 { share } else { 0.0 })
+}
+
 /// About how long the maps take to make on a fast computer, in seconds, by their size: measured on
 /// a 32-thread desktop, where the game's 54 take about 20 minutes, a 5 km map seconds and an 81 km
 /// one about a minute.
@@ -1900,12 +2109,32 @@ pub fn time_estimate(entries: &[&Entry]) -> u64 {
     }).sum()
 }
 
+/// About how long what is left of an import takes, in seconds: `made` of `all` is done by the estimates' seconds
+/// ([`time_estimate`]: a fast computer's), and that `took` so long. The estimate alone until enough is made to
+/// tell this computer's pace by.
+pub fn time_left(made: f64, all: f64, took: Duration) -> u64 {
+    const ENOUGH: f64 = 8.0;
+    let took = took.as_secs_f64();
+    let pace = if made >= ENOUGH && took >= ENOUGH { (took / made).clamp(0.1, 30.0) } else { (took / ENOUGH).clamp(1.0, 30.0) };
+    ((all - made).max(0.0) * pace).round() as u64
+}
+
 /// A time to make as the dialog says it: under a minute, about a minute, about 20 minutes.
 pub fn time_text(seconds: u64) -> String {
     match (seconds + 30) / 60 {
         0 => t("under a minute").to_string(),
         1 => t("about a minute").to_string(),
         minutes => tf("about {n} minutes", &[("n", &minutes)]),
+    }
+}
+
+/// What a map of the list is, in a few words: its size, its players, and whether it is the player's own.
+pub fn facts(entry: &Entry) -> String {
+    let (size, players) = (km(&entry.scenario), entry.scenario.armies.len());
+    if entry.players_own {
+        tf("{size} · {n} players · your own map", &[("size", &size), ("n", &players)])
+    } else {
+        tf("{size} · {n} players", &[("size", &size), ("n", &players)])
     }
 }
 
@@ -1918,6 +2147,24 @@ pub fn km(scenario: &Scenario) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is left of an import by the pace so far: the estimate's own at first, this computer's once enough is
+    /// made to tell it, never more than there is to do at that pace, and nothing at the end.
+    #[test]
+    fn what_is_left_goes_by_the_pace_so_far() {
+        let seconds = Duration::from_secs;
+        assert_eq!(time_left(0.0, 1200.0, seconds(0)), 1200, "the estimate");
+        assert_eq!(time_left(2.0, 1200.0, seconds(3)), 1198, "too soon to tell");
+        assert_eq!(time_left(300.0, 1200.0, seconds(300)), 900, "as fast as the estimate");
+        assert_eq!(time_left(300.0, 1200.0, seconds(600)), 1800, "half as fast");
+        assert_eq!(time_left(300.0, 1200.0, seconds(150)), 450, "twice as fast");
+        assert!(time_left(1.0, 1200.0, seconds(40)) > 4000, "a slow computer shows before its first map is made");
+        assert_eq!(time_left(1200.0, 1200.0, seconds(900)), 0);
+        assert_eq!(time_left(1300.0, 1200.0, seconds(900)), 0);
+        // (No leap as the pace takes over from the estimate.)
+        let (before, after) = (time_left(7.99, 1200.0, seconds(20)), time_left(8.01, 1200.0, seconds(20)));
+        assert!(before.abs_diff(after) < 10, "{before} then {after}");
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ta-supcom-{name}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
@@ -2106,7 +2353,7 @@ mod tests {
         import.pretend_found(found(&gog, [State::Imported, State::Imported, State::Outdated]), Previews::new());
         import.poll(&ctx);
         assert_eq!(chosen(&import), ["C:/Game/maps/SCMP_003"]);
-        import.choose_all(false);
+        import.choose_every(|_| false);
         import.pretend_found(found(&gog, [State::Imported, State::Imported, State::Imported]), Previews::new());
         import.poll(&ctx);
         assert!(chosen(&import).is_empty(), "none chosen is the player's choice too");
@@ -2114,7 +2361,7 @@ mod tests {
         import.pretend_found(found(&gog, [State::New, State::New, State::New]), Previews::new());
         import.poll(&ctx);
         assert_eq!(chosen(&import), ["C:/Game/maps/SCMP_001", "C:/Game/maps/SCMP_002", "C:/Game/maps/SCMP_003"]);
-        import.choose_all(true);
+        import.choose_every(|_| true);
         assert_eq!(chosen(&import).len(), 4);
         // Another copy of the game, the pack holding some of its maps: none more chosen for the
         // player (twenty minutes of work behind one button); with none in the pack, all of them.
@@ -2169,13 +2416,15 @@ mod tests {
             f
         };
         let game = map_file("SCMP_001", 256, 256, false);
-        let preview = preview_of(&game).expect("the game's picture");
-        assert_eq!(preview.size, [128, 128]);
-        assert_eq!((preview.pixels[0], preview.pixels[127]), (egui::Color32::WHITE, egui::Color32::BLACK), "opaque, halves kept");
+        let preview = preview_of(&game, PREVIEW_SIDE).expect("the game's picture");
+        assert_eq!(preview.size, [256, 256]);
+        assert_eq!((preview.pixels[0], preview.pixels[255]), (egui::Color32::WHITE, egui::Color32::BLACK), "opaque, halves kept");
+        let smaller = preview_of(&game, PREVIEW_SMALLER).expect("the same, of many");
+        assert_eq!((smaller.size, smaller.pixels[0], smaller.pixels[127]), ([128, 128], egui::Color32::WHITE, egui::Color32::BLACK));
         let wide = map_file("wide.v0001", 64, 16, false);
-        assert_eq!(preview_of(&wide).unwrap().size, [64, 16], "a small picture is not made larger");
+        assert_eq!(preview_of(&wide, PREVIEW_SIDE).unwrap().size, [64, 16], "a small picture is not made larger");
         let huge = map_file("huge.v0001", 4096, 2048, true);
-        assert!(preview_of(&huge).is_none(), "a picture far larger than the list's is not decoded");
+        assert!(preview_of(&huge, PREVIEW_SIDE).is_none(), "a picture far larger than the list's is not decoded");
         // Uploaded once, and its pixels let go of; all let go of when the dialog closes.
         let ctx = egui::Context::default();
         let mut import = Import { open: true, ..Default::default() };
@@ -2310,17 +2559,17 @@ mod tests {
         let stems = |folder: &Path| match m_source(folder).as_str() { "scmp_001" => "Again (SC)", "scmp_002" => "Second (SC)", _ => "Third (SC)" };
         let progress = Mutex::new(Progress::default());
         let installed = std::cell::RefCell::new(None::<(Vec<String>, String)>);
-        let install = |payload: &Path, manifest: &ModManifest| {
+        let mut install = |payload: &Path, manifest: &ModManifest| {
             let mut files: Vec<String> = std::fs::read_dir(payload.join("maps")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
             files.sort();
             *installed.borrow_mut() = Some((files, manifest.version.clone()));
-            Ok::<(), anyhow::Error>(())
+            Ok::<PathBuf, anyhow::Error>(pack.clone())
         };
         // The third map cannot be written: its features' file has a folder in its place.
         let work = dir.join("work-full");
         std::fs::create_dir_all(work.join("payload/maps/Third (SC).features")).unwrap();
         let mut convert = |folder: &Path, _: bool| Some(Ok::<_, anyhow::Error>(made(stems(folder), &m_source(folder))));
-        let outcome = make_pack(&work, Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), install).unwrap();
+        let outcome = make_pack(&work, Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), &|_| true, &mut install).unwrap();
         assert_eq!(outcome.imported, ["Again (SC)", "Second (SC)"]);
         assert_eq!(outcome.failed.len(), 1);
         assert!(outcome.failed[0].0 == "SCMP_003" && outcome.failed[0].1.starts_with("It could not be written: "), "{:?}", outcome.failed);
@@ -2328,8 +2577,8 @@ mod tests {
         let (files, version) = installed.borrow_mut().take().expect("the maps made are installed");
         assert_eq!(
             files,
-            ["Again (SC).features", "Again (SC).ota", "Again (SC).tnt", "Kept (SC).ota", "Kept (SC).tnt", "Second (SC).features", "Second (SC).ota", "Second (SC).tnt", "Third (SC).features", "Third (SC).ota", "Third (SC).tnt"],
-            "the third map's new files gone (its folder in the way is not one), its older version back"
+            ["Again (SC).features", "Again (SC).ota", "Again (SC).tnt", "Kept (SC).ota", "Kept (SC).tnt", "Second (SC).features", "Second (SC).ota", "Second (SC).tnt", "Third (SC).ota", "Third (SC).tnt"],
+            "the third map's new files gone, its older version back"
         );
         assert_eq!(std::fs::read(work.join("payload/maps/Third (SC).tnt")).unwrap(), b"old third tnt", "the map that could not be written keeps the version the pack had");
         assert_eq!(std::fs::read(pack.join("maps/Third (SC).tnt")).unwrap(), b"old third tnt");
@@ -2343,15 +2592,126 @@ mod tests {
             calls += 1;
             (calls == 1).then(|| Ok::<_, anyhow::Error>(made(stems(folder), &m_source(folder))))
         };
-        let outcome = make_pack(&dir.join("work-closing"), Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), install).unwrap();
+        let outcome = make_pack(&dir.join("work-closing"), Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), &|_| true, &mut install).unwrap();
         assert!(outcome.stopped && outcome.imported == ["Again (SC)"]);
         assert!(installed.borrow().is_some());
         // Nothing made: nothing installed.
         *installed.borrow_mut() = None;
         let mut convert = |_: &Path, _: bool| Some(Err::<MadeMap, _>(anyhow::anyhow!("bad")));
-        let outcome = make_pack(&dir.join("work-none"), None, &maps, &mut convert, &|_| true, &progress, &Ending::default(), install).unwrap();
+        let outcome = make_pack(&dir.join("work-none"), None, &maps, &mut convert, &|_| true, &progress, &Ending::default(), &|_| true, &mut install).unwrap();
         assert!(outcome.imported.is_empty() && outcome.failed.len() == 3 && outcome.went() == Went::Badly);
         assert!(installed.borrow().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Maps for an import to make: those of the source folders `sources`, each named as its folder.
+    fn to_make(sources: &[&str]) -> Vec<(PathBuf, bool, String)> {
+        sources.iter().map(|f| (PathBuf::from(format!("C:/Game/maps/{f}")), false, f.to_string())).collect()
+    }
+
+    /// The maps a pack's folder holds, by their terrain's file, in order.
+    fn holds(pack: &Path) -> Vec<String> {
+        let mut maps: Vec<String> = std::fs::read_dir(pack.join("maps")).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter_map(|name| name.strip_suffix(" (SC).tnt").map(str::to_string)).collect();
+        maps.sort();
+        maps
+    }
+
+    /// The pack is in the mods folder from its first map on (told once, to be turned on), and grows
+    /// there as its maps are made: what stops the import later (here the pack refused its place at
+    /// the last, as when a program has it open) leaves the maps in place, only those made since
+    /// said not to be; and another import makes those alone.
+    #[test]
+    fn the_pack_grows_in_the_mods_folder_as_its_maps_are_made() {
+        let dir = temp("grow");
+        let mods = dir.join("mods");
+        let maps = to_make(&["SCMP_001", "SCMP_002", "SCMP_003", "SCMP_004"]);
+        let progress = Mutex::new(Progress::default());
+        let (mut converted, mut grew, mut placed) = (Vec::new(), Vec::new(), Vec::new());
+        let mut convert = |folder: &Path, _: bool| {
+            converted.push(m_source(folder));
+            placed.push(std::mem::take(&mut progress.lock().unwrap().placed));
+            Some(Ok::<_, anyhow::Error>(made(&format!("{} (SC)", m_source(folder)), &m_source(folder))))
+        };
+        let mut install = |offered: &Path, manifest: &ModManifest| {
+            if grew.len() == 3 {
+                anyhow::bail!("in use");
+            }
+            let pack = ta_vfs::package::install_made(offered, manifest, &mods)?;
+            grew.push(holds(&mods.join(PACK_ID)));
+            Ok(pack)
+        };
+        let outcome = make_pack(&dir.join("work"), None, &maps, &mut convert, &|_| true, &progress, &Ending::default(), &|_| true, &mut install).unwrap();
+        assert_eq!(grew, [vec!["scmp_001"], vec!["scmp_001", "scmp_002"], vec!["scmp_001", "scmp_002", "scmp_003"]], "map by map");
+        assert_eq!(outcome.made, ["scmp_001", "scmp_002", "scmp_003"]);
+        assert_eq!(outcome.failed, [("SCMP_004".to_string(), "It could not be written: in use".to_string())]);
+        assert!(outcome.cut_short.as_deref() == Some("in use") && outcome.went() == Went::Partly);
+        assert_eq!(holds(&mods.join(PACK_ID)), ["scmp_001", "scmp_002", "scmp_003"], "those in place stay");
+        // The rest, another time.
+        let pack = mods.join(PACK_ID);
+        let mut install = |offered: &Path, manifest: &ModManifest| Ok(ta_vfs::package::install_made(offered, manifest, &mods)?);
+        let outcome = make_pack(&dir.join("work-rest"), Some(&pack), &maps[3..], &mut convert, &|_| true, &progress, &Ending::default(), &|_| true, &mut install).unwrap();
+        assert_eq!(outcome.made, ["scmp_004"]);
+        assert_eq!(holds(&pack), ["scmp_001", "scmp_002", "scmp_003", "scmp_004"]);
+        assert_eq!(converted, ["scmp_001", "scmp_002", "scmp_003", "scmp_004", "scmp_004"], "none in place is made again");
+        assert_eq!(placed, [false, true, false, false, false], "told once, before the second map is made");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A pack refused its place in the mods folder again and again ends the import after its first
+    /// maps, saying why, not after the last of them. Refused once, it is in place with the next map;
+    /// and where it is not due between, with the first and the last. Without the room to copy it there
+    /// more than once it is put there at the end alone.
+    #[test]
+    fn a_pack_refused_its_place_for_good_ends_the_import_early() {
+        let dir = temp("refused");
+        let maps = to_make(&["SCMP_001", "SCMP_002", "SCMP_003", "SCMP_004", "SCMP_005", "SCMP_006"]);
+        let progress = Mutex::new(Progress::default());
+        let mut converted = 0;
+        let mut convert = |folder: &Path, _: bool| {
+            converted += 1;
+            Some(Ok::<_, anyhow::Error>(made(&format!("{} (SC)", m_source(folder)), &m_source(folder))))
+        };
+        let refused = make_pack(&dir.join("work"), None, &maps, &mut convert, &|_| true, &progress, &Ending::default(), &|_| true, &mut |_, _| anyhow::bail!("in use"));
+        assert_eq!(error_text(&refused.unwrap_err()), "in use");
+        let (mut asked, mut held) = (0, Vec::new());
+        let mut install = |offered: &Path, _: &ModManifest| {
+            asked += 1;
+            if asked == 1 {
+                anyhow::bail!("in use for a moment");
+            }
+            held.push(holds(offered).len());
+            Ok(dir.join("pack"))
+        };
+        let outcome = make_pack(&dir.join("work-again"), None, &maps, &mut convert, &|_| true, &progress, &Ending::default(), &|last| last.is_none(), &mut install).unwrap();
+        assert!(outcome.imported.len() == 6 && outcome.failed.is_empty() && outcome.cut_short.is_none(), "{outcome:?}");
+        assert_eq!(held, [2, 6], "with the second map, then at the end");
+        let mut held = Vec::new();
+        let mut install = |offered: &Path, _: &ModManifest| {
+            held.push(holds(offered).len());
+            Ok(dir.join("pack"))
+        };
+        make_pack(&dir.join("work-tight"), None, &maps, &mut convert, &|_| true, &progress, &Ending::default(), &|_| false, &mut install).unwrap();
+        assert_eq!(held, [6]);
+        assert_eq!(converted, 3 + 6 + 6);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A mods folder nothing can be written in (here a file has its name) refuses an import before
+    /// anything is made; one that can be is made where it is missing, and nothing is left in it.
+    #[test]
+    fn an_import_needs_a_mods_folder_it_can_write() {
+        let dir = temp("write");
+        let into = dir.join("not made yet").join("mods");
+        can_be_written(&into).unwrap();
+        assert!(std::fs::read_dir(&into).unwrap().next().is_none());
+        std::fs::write(dir.join("a file"), b"").unwrap();
+        let refused = error_text(&can_be_written(&dir.join("a file")).unwrap_err());
+        assert!(refused.starts_with(&dir.join("a file").display().to_string()), "{refused}");
+        // (And whether what it makes is linked there, or copied, is found out as cleanly.)
+        assert!(!links(&into, &dir.join("a file")));
+        links(&dir, &into);
+        assert!(std::fs::read_dir(&into).unwrap().next().is_none() && std::fs::read_dir(&dir).unwrap().count() == 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2369,16 +2729,16 @@ mod tests {
         let maps = vec![(PathBuf::from("C:/Game/maps/SCMP_002"), false, "SCMP_002".to_string())];
         let progress = Mutex::new(Progress::default());
         let installed = std::cell::RefCell::new(None::<Vec<String>>);
-        let install = |payload: &Path, _: &ModManifest| {
+        let mut install = |payload: &Path, _: &ModManifest| {
             let mut files: Vec<String> = std::fs::read_dir(payload.join("maps")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
             files.sort();
             *installed.borrow_mut() = Some(files);
-            Ok::<(), anyhow::Error>(())
+            Ok::<PathBuf, anyhow::Error>(pack.clone())
         };
         // (Made again, it would take the other map's name.)
         let mut convert = |folder: &Path, _: bool| Some(Ok::<_, anyhow::Error>(made("Kept (SC)", &m_source(folder))));
         let work = dir.join("work");
-        let outcome = make_pack(&work, Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), install).unwrap();
+        let outcome = make_pack(&work, Some(&pack), &maps, &mut convert, &|_| true, &progress, &Ending::default(), &|_| true, &mut install).unwrap();
         assert!(outcome.imported.is_empty() && outcome.failed.len() == 1, "{:?}", outcome.failed);
         assert!(outcome.failed[0].1.starts_with("Another map in the pack has the file name"), "{:?}", outcome.failed);
         assert!(installed.borrow().is_none(), "nothing made, nothing installed");
@@ -2434,14 +2794,14 @@ mod tests {
         let maps = vec![(PathBuf::from("C:/Game/maps/SCMP_001"), false, "SCMP_001".to_string())];
         let progress = Mutex::new(Progress::default());
         let version = std::cell::RefCell::new(String::new());
-        let install = |_: &Path, manifest: &ModManifest| {
+        let mut install = |_: &Path, manifest: &ModManifest| {
             *version.borrow_mut() = manifest.version.clone();
-            Ok::<(), anyhow::Error>(())
+            Ok::<PathBuf, anyhow::Error>(pack.clone())
         };
         let mut convert = |folder: &Path, _: bool| Some(Ok::<_, anyhow::Error>(made("Again (SC)", &m_source(folder))));
         for (gone, expected) in [(false, "0".to_string()), (true, convert::VERSION.to_string())] {
             let remakeable = |source: &str| !(gone && source == "scmp_009");
-            make_pack(&dir.join(format!("work-{gone}")), Some(&pack), &maps, &mut convert, &remakeable, &progress, &Ending::default(), install).unwrap();
+            make_pack(&dir.join(format!("work-{gone}")), Some(&pack), &maps, &mut convert, &remakeable, &progress, &Ending::default(), &|_| true, &mut install).unwrap();
             assert_eq!(*version.borrow(), expected, "its folder gone: {gone}");
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -2532,7 +2892,7 @@ mod tests {
         let list = || ModList::scan(vec![ModFolder { label: ta_vfs::mods::USER_FOLDER_LABEL, path: dir.clone(), exists: true }], &[]);
         let updates = |list: &ModList| {
             let status = |_: &str| crate::validation::ValidationStatus::Unknown;
-            let facts = Facts { mods: list, enabled: &[], status: &status, hidden: &[] };
+            let facts = Facts { mods: list, enabled: &[], status: &status, hidden: &[], rolled_back: &Default::default() };
             let mut library = Library::default();
             library.filter = Filter::Updates;
             library.visible(&facts).into_iter().map(|item| item.id).filter(|id| id == PACK_ID || id == crate::supcom_factions::MOD_ID).collect::<Vec<_>>()

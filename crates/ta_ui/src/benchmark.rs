@@ -236,14 +236,18 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
     let shown = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 6.0;
-        ui.label(RichText::new(t("OPTIMISE FOR THIS PC")).font(strong(13.0)).color(accent).extra_letter_spacing(crate::i18n::tracking(1.4)));
+        let heading = |ui: &mut Ui| {
+            ui.label(RichText::new(t("OPTIMISE FOR THIS PC")).font(strong(13.0)).color(accent).extra_letter_spacing(crate::i18n::tracking(1.4)));
+        };
         let Some((rec, words)) = optimise.recommendation else {
-            ui.add(egui::Label::new(RichText::new(optimise.none).color(TEXT)).wrap());
-            // (Why it cannot run now, in words: a greyed button takes no keys to say it.)
-            if let Some(why) = optimise.held {
-                ui.add(egui::Label::new(RichText::new(why).color(STEEL)).wrap());
-            }
-            actions(ui, |ui| {
+            beside(ui, |ui| {
+                heading(ui);
+                ui.add(egui::Label::new(RichText::new(optimise.none).color(TEXT)).wrap());
+                // (Why it cannot run now, in words: a greyed button takes no keys to say it.)
+                if let Some(why) = optimise.held {
+                    ui.add(egui::Label::new(RichText::new(why).color(STEEL)).wrap());
+                }
+            }, |ui| {
                 let quick = ui.add_enabled(optimise.held.is_none(), ActionButton::primary("QUICK RUN"));
                 let quick = match optimise.held {
                     Some(why) => quick.disabled_tip(why),
@@ -255,9 +259,22 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
             });
             return;
         };
-        ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
         let (after, after_limit) = applied(rec, g, limit);
         let pending = changes((g, limit), (&after, after_limit));
+        if pending.is_empty() && optimise.undo.is_none() {
+            beside(ui, |ui| {
+                heading(ui);
+                ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
+            }, |ui| {
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(RichText::new(t("Your settings are the ones it recommends.")).color(STEEL)).wrap());
+                    report(ui, &mut asked);
+                });
+            });
+            return;
+        }
+        heading(ui);
+        ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
         if !pending.is_empty() {
             changes_heading(ui, n("WHAT APPLY CHANGES"));
             changes_list(ui, &pending);
@@ -279,17 +296,34 @@ pub fn optimise_card(ui: &mut Ui, optimise: &Optimise, g: &Graphics, limit: u32)
                 }
                 report(ui, &mut asked);
             });
-        } else {
-            actions(ui, |ui| {
-                ui.label(RichText::new(t("Your settings are the ones it recommends.")).color(STEEL));
-                report(ui, &mut asked);
-            });
         }
     });
     // (Its colour down its left edge, as the cards' accents are.)
     let rect = shown.response.rect;
     ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::ZERO, accent);
     asked
+}
+
+/// The card's `words` with its action at their right, where the settings' own controls begin ([`actions`]), or
+/// under them where the rows are not side by side.
+fn beside(ui: &mut Ui, words: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui)) {
+    let width = ui.available_width();
+    if width + 4.0 < crate::settings::SIDE_BY_SIDE {
+        words(ui);
+        actions(ui, add);
+        return;
+    }
+    let controls = crate::settings::control_width(width + 4.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.allocate_ui_with_layout(vec2(width - controls - 16.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(width - controls - 16.0);
+            words(ui);
+        });
+        ui.add_space(16.0);
+        ui.spacing_mut().item_spacing.x = 12.0;
+        add(ui);
+    });
 }
 
 /// A row of the card's actions from where the settings' own controls begin (their column,

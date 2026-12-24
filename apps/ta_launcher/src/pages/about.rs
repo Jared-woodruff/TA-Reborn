@@ -1,14 +1,14 @@
-//! The About page, made to be enjoyed: the nameplate (the emblem being built by two nano-lathes on
-//! a drawing board, the name with the version and the build stamped under it, and where this
-//! version stands, with the way to a new one); the ways out to the web as tiles; the credits as a
-//! roll of plaques, roles over names, with the game's own credits film a click away; the project
-//! in three facts; the licences as three certificates; and the updates' settings beside the
-//! launcher's files and folders and this computer (copied for a report in one click).
+//! The About page. At its head the emblem stands before the sun as it comes over the world (`dawn.rs`), with the
+//! game's name, the version and the build stamped under it, and the ways on: the credits' film, the website, the
+//! source; on the strip along its foot, where this version stands, with the way to a new one. Under it a tab
+//! each: the credits as a roll of plaques, roles over names; the project in three facts; the licences as three
+//! certificates; and the updates' settings beside this computer (copied for a report in one click) and the
+//! launcher's files and folders.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use egui::{Align, Color32, Layout, Rangef, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Align, Color32, Layout, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, WidgetInfo, WidgetType, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::metal;
 use ta_ui::panel::{setting, switch_row};
@@ -16,6 +16,7 @@ use ta_ui::tooltip::TooltipExt as _;
 use ta_vfs::install;
 
 use super::about_art::{self, Mark, Plaque};
+use super::dawn::{self, Dawn, Places};
 use super::wrapped;
 use crate::app::{Action, LauncherApp};
 use crate::launch;
@@ -23,133 +24,83 @@ use crate::theme::*;
 use crate::update::UpdateState;
 use crate::widgets::{self, ActionButton};
 
-/// The nameplate's pipe frame (the Play page's banner's).
-const PLATE_PIPE: f32 = 4.0;
 /// Between the page's parts, and between the tiles of one.
-const PART_GAP: f32 = space::XL;
+const APART: f32 = 12.0;
 const TILE_GAP: f32 = space::M;
-/// The nameplate's updates, in a well at its right in a wide window: how wide.
-const UPDATES_WIDTH: f32 = 290.0;
-/// How tall a plaque of the credits is, and a tile of the links.
-const PLAQUE_HEIGHT: f32 = 88.0;
-const LINK_HEIGHT: f32 = 54.0;
+/// How tall a plaque of the credits is.
+const PLAQUE_HEIGHT: f32 = 84.0;
+
+/// What is told under the head, a tab each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Part {
+    #[default]
+    Credits,
+    Project,
+    Legal,
+    Computer,
+}
+
+/// What the page keeps from one frame to the next.
+#[derive(Default)]
+pub(crate) struct About {
+    dawn: Dawn,
+    part: Part,
+}
 
 impl LauncherApp {
     pub(crate) fn about_page(&mut self, ui: &mut Ui) {
-        // (The parts come in a moment after the nameplate, as the Play page's do.)
         let since = self.page_since;
-        let part = |ui: &mut Ui, index: usize, add: &mut dyn FnMut(&mut Ui)| ta_ui::panel::stagger(ui, since + 0.04, index, 0.05, vec2(0.0, 8.0), add);
-        self.nameplate(ui);
-        ui.add_space(space::L);
-        part(ui, 0, &mut |ui| self.web_links(ui));
-        ui.add_space(PART_GAP);
-        part(ui, 1, &mut |ui| self.credits_roll(ui, since));
-        ui.add_space(PART_GAP);
-        part(ui, 2, &mut |ui| project_facts(ui));
-        ui.add_space(PART_GAP);
-        part(ui, 3, &mut |ui| self.licences(ui));
-        ui.add_space(PART_GAP);
-        part(ui, 4, &mut |ui| self.service(ui));
+        // (What there is of the page in sight at first, down to where it fades at its foot.)
+        let view = ui.clip_rect().height() - crate::app::page_margin(crate::app::compact_layout(ui.ctx().content_rect().size())) - super::play::PAGE_FADES;
+        self.about_head(ui, view);
+        ui.add_space(APART - ui.spacing().item_spacing.y);
+        let tabs = [(Part::Credits, n("CREDITS")), (Part::Project, n("THE PROJECT")), (Part::Legal, n("LEGAL")), (Part::Computer, n("THIS COMPUTER"))];
+        widgets::segmented_fill(ui, &mut self.about.part, &tabs);
+        ui.add_space(APART - ui.spacing().item_spacing.y);
+        let part = self.about.part;
+        ui.push_id(part as usize, |ui| match part {
+            Part::Credits => self.credits_roll(ui, since),
+            Part::Project => project_facts(ui),
+            Part::Legal => self.licences(ui),
+            Part::Computer => self.service(ui),
+        });
     }
 
-    // ---- The nameplate ---------------------------------------------------------------------
+    // ---- The head --------------------------------------------------------------------------
 
-    /// The nameplate: on a drawing board, the emblem being built by two nano-lathes in its gauge
-    /// ring; the name, what it is, and the version, the build and the licence stamped under it;
-    /// and where this version stands (WHAT'S NEW and CHECK NOW, or the way to a new one) in a well
-    /// at its right, or under the words in a narrower window. In a very narrow one the emblem
-    /// stands over the words, unless the window is short too (a large interface scale): then it
-    /// stands smaller beside them, and the page's parts come into sight sooner.
-    fn nameplate(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let short = ui.clip_rect().height() < 460.0;
-        let side = width >= 780.0;
-        let art_left = width >= 520.0 || (short && width >= 360.0);
-        let scale = if width >= 1080.0 { 0.78 } else if side { 0.68 } else if short { 0.46 } else if art_left { 0.6 } else { 0.54 };
-        let reach = ta_ui::loading::EMBLEM_AT_WORK_REACH * scale;
-        let art = 2.0 * reach;
-        let inset = metal::pipe_inset(PLATE_PIPE) + space::L;
-        // The words' height the frame before (the plate is made to hold them, the words set in
-        // the middle of the emblem's height).
-        let measured = ui.id().with(("about_nameplate", side, art_left));
-        let words_height: f32 = ui.ctx().data(|d| d.get_temp(measured)).unwrap_or(art);
-        let body = if art_left { words_height.max(art) } else { art + space::M + words_height };
-        let (rect, _) = ui.allocate_exact_size(vec2(width, body + 2.0 * inset), Sense::hover());
+    /// The head, on a page `view` tall: the emblem before the sun, the words beside it, and the strip.
+    fn about_head(&mut self, ui: &mut Ui, view: f32) {
         let ctx = ui.ctx().clone();
-        let inside = rect.shrink(PLATE_PIPE + 2.0);
-        // (Beside the words and the updates, in the middle of them; over the updates under the
-        // words, by the words.)
-        let centre = if art_left { pos2(rect.min.x + inset + reach, rect.min.y + inset + if side { body / 2.0 } else { reach + space::S }) } else { pos2(rect.center().x, rect.min.y + inset + reach) };
-        // Its ground: the plate, the drawing board laid out round the emblem, the emblem at work.
-        let painter = ui.painter().clone();
-        painter.add(metal::plate(&ctx, rect, PANEL));
-        let board = painter.with_clip_rect(painter.clip_rect().intersect(inside));
-        about_art::drawing_board(&board, inside, Some((centre, reach * 0.82)));
-        ta_ui::loading::paint_emblem_at_work(&board, centre, scale, self.ambient, ta_ui::motion::still(&ctx));
-        ta_ui::motion::next_frame(&ctx, std::time::Duration::from_millis(33));
-        // The words, beside the emblem (or under it).
-        let content = if art_left {
-            Rect::from_min_max(pos2(rect.min.x + inset + art + space::XL, rect.min.y + inset), pos2(rect.max.x - inset, rect.max.y - inset))
-        } else {
-            Rect::from_min_max(pos2(rect.min.x + inset, rect.min.y + inset + art + space::M), pos2(rect.max.x - inset, rect.max.y - inset))
-        };
-        let mut words = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
-        if art_left && side {
-            words.add_space(((body - words_height) / 2.0).max(0.0));
-        }
-        let top = words.cursor().min.y;
-        let well = words.painter().add(Shape::Noop);
-        let updates = if side {
-            words.horizontal_top(|ui| {
-                let room = (ui.available_width() - UPDATES_WIDTH - space::XXL).max(160.0);
-                ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
-                    ui.set_width(room);
-                    self.nameplate_words(ui);
-                });
-                ui.add_space(space::XXL - ui.spacing().item_spacing.x);
-                ui.allocate_ui_with_layout(vec2(UPDATES_WIDTH, 0.0), Layout::top_down(Align::Min), |ui| {
-                    ui.set_width(UPDATES_WIDTH);
-                    self.nameplate_updates(ui);
-                })
-                .response
-                .rect
-            })
-            .inner
-        } else {
-            self.nameplate_words(&mut words);
-            words.add_space(space::L);
-            words.scope(|ui| self.nameplate_updates(ui)).response.rect
-        };
-        if side {
-            // (The updates in a well of their own, as tall as the words beside them.)
-            let words_bottom = words.min_rect().max.y;
-            let r = Rect::from_min_max(pos2(updates.min.x - space::M, top - space::S), pos2(updates.max.x + space::M, updates.max.y.max(words_bottom) + space::S));
-            words.painter().set(well, metal::well(r, Color32::from_black_alpha(80)));
-        }
-        let height = words.min_rect().max.y - top;
-        if (height - words_height).abs() > 0.5 {
-            ctx.data_mut(|d| d.insert_temp(measured, height));
-            ctx.request_repaint();
-        }
-        painter.add(metal::pipe_frame(rect, PLATE_PIPE));
+        let world = self.posters.world(&ctx);
+        let mut dawn = std::mem::take(&mut self.about.dawn);
+        let places = dawn.show(ui, &mut self.foundry, world.as_ref(), view, self.capture.is_some());
+        let mut words = ui.new_child(UiBuilder::new().id_salt("about_words").max_rect(places.words.translate(vec2(-10.0 * (1.0 - places.come), 0.0))).layout(Layout::top_down(Align::Min)));
+        words.multiply_opacity(places.come);
+        self.head_words(&mut words, &places, view < 380.0);
+        let mut strip = ui.new_child(UiBuilder::new().id_salt("about_strip").max_rect(places.strip).layout(Layout::top_down(Align::Min)));
+        self.head_updates(&mut strip);
+        dawn.took(&ctx, words.min_rect().height(), strip.min_rect().height());
+        self.about.dawn = dawn;
     }
 
-    /// The nameplate's words: the page's name, the game's as the loading screen sets it, what it
-    /// is, and the version, the build and the licence stamped under them.
-    fn nameplate_words(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new(t("ABOUT")).font(strong(12.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(2.4)));
-        let size = if ui.available_width() >= 420.0 { 40.0 } else { 32.0 };
-        let title = widgets::fitted_galley(ui, |s| RichText::new(t("TOTAL ANNIHILATION")).font(display(s)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)), size, ui.available_width(), 0.55);
+    /// The head's words: the game's name in the steel of its title screen, what it is, the version, the build and
+    /// the licence stamped under them, and the ways on. `short`: on a page with little height.
+    fn head_words(&mut self, ui: &mut Ui, places: &Places, short: bool) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let room = ui.available_width();
+        let title = widgets::fitted_galley(ui, |s| RichText::new(t("TOTAL ANNIHILATION")).font(display(s)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)), places.title, room, 0.5);
         let (at, name) = ui.allocate_exact_size(title.size(), Sense::hover());
         name.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, "Total Annihilation Reborn"));
-        metal::embossed(ui.painter(), at.min, title, TEXT_BRIGHT);
-        ui.add_space(-6.0);
-        let reborn = widgets::fitted_galley(ui, |s| RichText::new(t("REBORN")).font(display(s)).extra_letter_spacing(ta_ui::i18n::tracking(7.0)), size * 0.68, ui.available_width(), 0.6);
+        dawn::lettering(ui.painter(), at.min, title, places);
+        ui.add_space(-0.10 * places.title);
+        let reborn = widgets::fitted_galley(ui, |s| RichText::new(t("REBORN")).font(display(s)).extra_letter_spacing(ta_ui::i18n::tracking(0.22 * s)), places.title * 0.62, room, 0.6);
         let (at, _) = ui.allocate_exact_size(reborn.size(), Sense::hover());
-        metal::embossed(ui.painter(), at.min, reborn, AMBER);
-        ui.add_space(space::XS);
-        widgets::pretty_label(ui, RichText::new(t("An unofficial reimplementation of Total Annihilation")).font(body(14.5)).color(TEXT));
-        ui.add_space(space::S);
+        metal::outlined(ui.painter(), at.min, reborn, AMBER);
+        if !short {
+            ui.add_space(space::XS);
+            widgets::pretty_label(ui, RichText::new(t("An unofficial reimplementation of Total Annihilation")).font(body(15.0)).color(TEXT_BRIGHT));
+        }
+        ui.add_space(space::S + 2.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             // (The version as it is written everywhere: "v1.0.9".)
@@ -158,13 +109,49 @@ impl LauncherApp {
             if !commit.is_empty() {
                 stamp(ui, &tf("BUILD {commit}", &[("commit", &commit)]), STEEL);
             }
-            stamp(ui, "GPL-3.0-or-later", STEEL);
+            if !short {
+                stamp(ui, "GPL-3.0-or-later", STEEL);
+            }
+        });
+        ui.add_space(space::M + 2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            self.watch_the_credits(ui);
+            for (label, url) in [(n("WEBSITE"), crate::app::WEBSITE_URL), (n("SOURCE CODE"), crate::app::PROJECT_URL)] {
+                self.way_out(ui, label, url);
+            }
         });
     }
 
-    /// Where this version stands: a lamp and its words, and the way on: WHAT'S NEW and CHECK NOW,
-    /// or the way to a new version (the Play page's controls).
-    fn nameplate_updates(&mut self, ui: &mut Ui) {
+    /// The game's own credits, a film: the thing to do here, unless a new version waits.
+    fn watch_the_credits(&mut self, ui: &mut Ui) {
+        if self.detection.install().is_none() {
+            return;
+        }
+        let waits = matches!(self.update, UpdateState::Available(_));
+        let button = if waits { ActionButton::secondary("WATCH THE CREDITS") } else { ActionButton::primary("WATCH THE CREDITS") };
+        let running = self.game_running();
+        let button = ui.add_enabled(!running, button.height(34.0));
+        let button = if running {
+            button.disabled_tip(t("The game is running. Close it to launch again."))
+        } else {
+            button.hover_tip(t("Opens the game on its credits: every team, TA's and TA Reborn's, filmed in battle to their song"))
+        };
+        if button.clicked() {
+            self.push(Action::PlayWith(vec!["--open".into(), "credits".into()]));
+        }
+    }
+
+    /// A way out to the web, its address in its hint.
+    fn way_out(&mut self, ui: &mut Ui, label: &str, url: &str) {
+        if ui.add(ActionButton::secondary(label).height(34.0).about(&address(url))).hover_tip(url).clicked() {
+            self.push(Action::OpenUrl(url.into()));
+        }
+    }
+
+    /// Where this version stands: a lamp and its words, and the way on: WHAT'S NEW and CHECK NOW, or the way to a
+    /// new version (the Play page's controls).
+    fn head_updates(&mut self, ui: &mut Ui) {
         let available = match &self.update {
             UpdateState::Available(r) => Some(r.clone()),
             _ => None,
@@ -178,66 +165,46 @@ impl LauncherApp {
             UpdateState::Checking(_) => AMBER,
             _ => STEEL,
         };
+        let says = if offline && available.is_none() { t("Offline mode: online update checks are paused for this session.").to_string() } else { self.update.describe() };
+        let (news, check) = (ActionButton::secondary("WHAT'S NEW"), ActionButton::secondary("CHECK NOW"));
+        let buttons = news.width_in(ui) + check.width_in(ui) + 2.0 * space::S;
+        let beside = available.is_none() && ui.available_width() - buttons >= 240.0;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (lamp, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
-            ui.painter().add(metal::lamp(lamp.center(), 4.0, colour, if colour == STEEL { 0.35 } else { 1.0 }));
-            ui.label(RichText::new(t("UPDATES")).font(strong(12.0)).color(if colour == STEEL { STEEL } else { colour }).extra_letter_spacing(ta_ui::i18n::tracking(2.0)));
-        });
-        ui.add_space(2.0);
-        if offline && available.is_none() {
-            wrapped(ui, t("Offline mode: online update checks are paused for this session."), STEEL);
-        } else {
-            wrapped(ui, &self.update.describe(), if colour == STEEL { STEEL } else { TEXT });
-        }
-        if let Some(r) = &available
-            && r.title_says_more()
-        {
-            wrapped(ui, &r.title, TEXT_BRIGHT);
-        }
-        ui.add_space(space::S);
-        if let Some(r) = &available {
-            self.update_controls(ui, r);
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                if ui.add(ActionButton::secondary("WHAT'S NEW")).hover_tip(t("Everything this version brings")).clicked() {
-                    self.open_whats_new();
-                }
-                let checking = matches!(self.update, UpdateState::Checking(_));
-                let source = !self.config.updates.url.trim().is_empty() || !crate::update::DEFAULT_SOURCE.is_empty();
-                if ui.add_enabled(!offline && source && !checking && self.download.is_none(), ActionButton::secondary("CHECK NOW")).clicked() {
-                    self.push(Action::CheckUpdates);
+            ui.spacing_mut().item_spacing.x = space::S;
+            let (lamp, _) = ui.allocate_exact_size(vec2(16.0, 32.0), Sense::hover());
+            ui.painter().add(metal::lamp(lamp.center(), 4.5, colour, if colour == STEEL { 0.35 } else { 1.0 }));
+            let room = ui.available_width() - if beside { buttons } else { 0.0 };
+            ui.allocate_ui_with_layout(vec2(room, 32.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(room);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(t("UPDATES")).font(strong(11.5)).color(if colour == STEEL { STEEL } else { colour }).extra_letter_spacing(ta_ui::i18n::tracking(2.0)));
+                wrapped(ui, &says, if colour == STEEL { STEEL } else { TEXT });
+                if let Some(r) = available.as_ref().filter(|r| r.title_says_more()) {
+                    wrapped(ui, &r.title, TEXT_BRIGHT);
                 }
             });
+            if beside {
+                self.news_and_check(ui, news, check, offline);
+            }
+        });
+        if let Some(r) = &available {
+            ui.add_space(space::S);
+            self.update_controls(ui, r);
+        } else if !beside {
+            ui.add_space(space::S);
+            let (news, check) = (ActionButton::secondary("WHAT'S NEW"), ActionButton::secondary("CHECK NOW"));
+            ui.horizontal_wrapped(|ui| self.news_and_check(ui, news, check, offline));
         }
     }
 
-    // ---- The web --------------------------------------------------------------------------
-
-    /// The ways out to the web: the website, the source, and the original game's stores, as
-    /// tiles (four across, two in a narrower window, one in the narrowest).
-    fn web_links(&mut self, ui: &mut Ui) {
-        let tiles = [
-            (Mark::Globe, n("WEBSITE"), crate::app::WEBSITE_URL),
-            (Mark::Source, n("SOURCE CODE"), crate::app::PROJECT_URL),
-            (Mark::Store, "GOG", install::GOG_STORE_URL),
-            (Mark::Store, "STEAM", install::STEAM_STORE_URL),
-        ];
-        let width = ui.available_width();
-        let across = if width >= 760.0 { 4 } else if width >= 360.0 { 2 } else { 1 };
-        let size = vec2(((width - TILE_GAP * (across - 1) as f32) / across as f32).floor(), LINK_HEIGHT);
-        for (k, row) in tiles.chunks(across).enumerate() {
-            if k > 0 {
-                ui.add_space(TILE_GAP - ui.spacing().item_spacing.y);
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = TILE_GAP;
-                for &(mark, label, url) in row {
-                    if about_art::link_tile(ui, mark, label, &address(url), size).hover_tip(url).clicked() {
-                        self.push(Action::OpenUrl(url.into()));
-                    }
-                }
-            });
+    fn news_and_check(&mut self, ui: &mut Ui, news: ActionButton, check: ActionButton, offline: bool) {
+        if ui.add(news).hover_tip(t("Everything this version brings")).clicked() {
+            self.open_whats_new();
+        }
+        let checking = matches!(self.update, UpdateState::Checking(_));
+        let source = !self.config.updates.url.trim().is_empty() || !crate::update::DEFAULT_SOURCE.is_empty();
+        if ui.add_enabled(!offline && source && !checking && self.download.is_none(), check).clicked() {
+            self.push(Action::CheckUpdates);
         }
     }
 
@@ -245,28 +212,10 @@ impl LauncherApp {
 
     /// The credits as a roll of plaques, roles over names: TA Reborn's team (a role's names on
     /// one plaque; the project lead's page a click away), its music, and the game it plays; each
-    /// built in by a nano-lathe as it first comes into sight. Over them, the way to the game's own
-    /// credits film (every team, TA's and TA Reborn's, in battle and to its song); under them what
-    /// it is built with, and thanks.
+    /// built in by a nano-lathe as it first comes into sight. Under them what it is built with,
+    /// and thanks.
     fn credits_roll(&mut self, ui: &mut Ui, since: f64) {
         use ta_ui::credits::{BAND, PROJECT_LEAD_URL, SONG, TEAM};
-        let installed = self.detection.install().is_some();
-        let running = self.game_running();
-        let mut watch = false;
-        section_heading(ui, n("CREDITS"), |ui| {
-            if installed {
-                let button = ui.add_enabled(!running, ActionButton::secondary("WATCH THE CREDITS").height(28.0));
-                let button = if running {
-                    button.disabled_tip(t("The game is running. Close it to launch again."))
-                } else {
-                    button.hover_tip(t("Opens the game on its credits: every team, TA's and TA Reborn's, filmed in battle to their song"))
-                };
-                watch = button.clicked();
-            }
-        });
-        if watch {
-            self.push(Action::PlayWith(vec!["--open".into(), "credits".into()]));
-        }
         let page = PROJECT_LEAD_URL.trim_start_matches("https://");
         let song = format!("\u{201c}{SONG}\u{201d}");
         let original = t("Total Annihilation — Cavedog Entertainment, 1997. The game's credits (main menu) roll its teams, read from your install");
@@ -305,13 +254,13 @@ impl LauncherApp {
             spoken: format!("{}: {original}", t("ORIGINAL GAME")),
             tip: Some(original),
         });
-        // (Three across where each is wide enough for its names at their size, else two, else one.)
+        // (Three across where each is wide enough for its names, else two, else one.)
         let width = ui.available_width();
-        let across = (1..=3).rev().find(|&k| (width - TILE_GAP * (k - 1) as f32) / k as f32 >= if k == 1 { 0.0 } else { 330.0 }).unwrap_or(1);
+        let across = (1..=3).rev().find(|&k| (width - TILE_GAP * (k - 1) as f32) / k as f32 >= if k == 1 { 0.0 } else { 268.0 }).unwrap_or(1);
         let size = vec2(((width - TILE_GAP * (across - 1) as f32) / across as f32).floor(), PLAQUE_HEIGHT);
         // (Every plaque's names one size: the largest at which the longest fits.)
         let widest = plaques.iter().flat_map(|p| &p.names).map(|name| widgets::galley(ui, RichText::new(*name).font(strong(17.0))).size().x).fold(1.0, f32::max);
-        let name_size = (17.0 * (about_art::plaque_room(size.x) / widest)).clamp(13.0, 17.0);
+        let name_size = (17.0 * (about_art::plaque_room(size.x) / widest)).clamp(13.5, 17.0);
         let mut open_page = false;
         for (r, row) in plaques.chunks(across).enumerate() {
             if r > 0 {
@@ -352,33 +301,45 @@ impl LauncherApp {
 
     /// The licences as three certificates side by side (one over another in a narrow window): TA
     /// Reborn's own (GPL-3.0-or-later; the licence and the third-party notices the package ships,
-    /// when they are there), Total Annihilation's owners', and that no asset of the game is in it.
+    /// when they are there), Total Annihilation's owners', and that no asset of the game is in it
+    /// (with where the game is sold).
     fn licences(&mut self, ui: &mut Ui) {
-        section_heading(ui, n("LEGAL"), |_| {});
-        let (licence, notices) = legal_files(&launch::app_dir().unwrap_or_default());
+        let [licence, notices] = shipped_documents();
         let statements = [
             (Mark::Licence, n("FREE SOFTWARE"), n("TA Reborn is free software under the GNU General Public License, version 3 or any later version: you may share and change it on its terms. It comes with no warranty. The open-source libraries it is built with keep their own licences, listed in THIRD-PARTY-NOTICES.txt.")),
             (Mark::Seal, n("TOTAL ANNIHILATION"), n("Total Annihilation is © its respective owners. TA Reborn is an unofficial, non-commercial fan project; it is not affiliated with or endorsed by the owners of Total Annihilation.")),
             (Mark::Disc, n("NO ORIGINAL ASSETS"), n("This project contains no original game assets — no units, maps, artwork, sound, music or video. It requires a legitimately owned copy of the game, such as \"Total Annihilation: Commander Pack\" from GOG.com or Steam.")),
         ];
         let across = if ui.available_width() >= 720.0 { 3 } else { 1 };
-        let mut open = None;
+        let (mut open, mut go) = (None, None);
         even_rows(ui, "about_certificates", statements.len(), across, |i, ui, least| {
             let (mark, title, text) = statements[i];
             certificate(ui, mark, title, text, least, |ui| {
-                if i == 0 && (licence.is_file() || notices.is_file()) {
+                if i == 0 && (licence.is_some() || notices.is_some()) {
                     ui.add_space(space::S);
                     ui.horizontal_wrapped(|ui| {
-                        if licence.is_file() && ui.add(ActionButton::secondary("LICENCE")).hover_tip(licence.display().to_string()).clicked() {
-                            open = Some(licence.clone());
+                        for (label, file) in [(n("LICENCE"), licence), (n("THIRD-PARTY NOTICES"), notices)] {
+                            if let Some(file) = file && ui.add(ActionButton::secondary(label)).hover_tip(file.display().to_string()).clicked() {
+                                open = Some(file.clone());
+                            }
                         }
-                        if notices.is_file() && ui.add(ActionButton::secondary("THIRD-PARTY NOTICES")).hover_tip(notices.display().to_string()).clicked() {
-                            open = Some(notices.clone());
+                    });
+                }
+                if i == 2 {
+                    ui.add_space(space::S);
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, url) in [("GOG", install::GOG_STORE_URL), ("STEAM", install::STEAM_STORE_URL)] {
+                            if ui.add(ActionButton::secondary(label).about(&address(url))).hover_tip(url).clicked() {
+                                go = Some(url);
+                            }
                         }
                     });
                 }
             })
         });
+        if let Some(url) = go {
+            self.push(Action::OpenUrl(url.into()));
+        }
         if let Some(path) = open {
             self.push(Action::OpenPath(path));
         }
@@ -461,7 +422,7 @@ impl LauncherApp {
                 }
                 let mut row = ui.new_child(UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), vec2(width, block)))
                     .layout(Layout::right_to_left(Align::Center)));
-                if row.add(ActionButton::secondary("OPEN").height(OPEN_HEIGHT)).hover_tip(folder.display().to_string()).clicked() {
+                if row.add(ActionButton::secondary("OPEN").height(OPEN_HEIGHT).about(t(label))).hover_tip(folder.display().to_string()).clicked() {
                     self.push(Action::OpenFolder(folder.clone()));
                 }
                 row.add_space(space::M);
@@ -507,7 +468,7 @@ impl LauncherApp {
 
     /// What a bug report wants to know, in English (it is for the project): the version, this
     /// computer, the game's data, the settings that matter and the mods in use.
-    fn system_report(&self, computer: Option<&ta_config::hardware::Hardware>) -> String {
+    pub(super) fn system_report(&self, computer: Option<&ta_config::hardware::Hardware>) -> String {
         let gb = |mb: u64| format!("{:.0} GB", mb as f64 / 1024.0);
         let mut lines = vec![format!("TA Reborn {}", crate::version_label()), format!("System: {} {}", std::env::consts::OS, std::env::consts::ARCH)];
         if let Some(hw) = computer {
@@ -549,34 +510,13 @@ impl LauncherApp {
 
 // ---- The parts' pieces ----------------------------------------------------------------------
 
-/// A part's heading: its title in cream capitals after a rivet (as a card's), and a pipe running
-/// on from it to what `right` adds at the far end (a button), or to the edge.
-fn section_heading(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
-    let width = ui.available_width();
-    let row = Rect::from_min_size(ui.cursor().min, vec2(width, 30.0));
-    let mut left = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::top_down(Align::Min)));
-    left.add_space(7.0);
-    widgets::card_title(&mut left, title);
-    let title_end = left.min_rect().max.x;
-    let mut end = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
-    right(&mut end);
-    let used = end.min_rect();
-    let rule_end = if used.width() > 1.0 { used.min.x - space::M } else { row.max.x };
-    let start = title_end + space::M;
-    if rule_end > start + 16.0 {
-        ui.painter().add(metal::pipe_rule(Rangef::new(start, rule_end), row.min.y + 15.0, 2.0, None));
-    }
-    ui.allocate_exact_size(vec2(width, row.height()), Sense::hover());
-    ui.add_space(space::S);
-}
-
-/// A word stamped on the nameplate: engraved letters in a recessed slot.
+/// A word stamped on the head: engraved letters in a recessed slot.
 fn stamp(ui: &mut Ui, text: &str, colour: Color32) {
     let galley = widgets::galley(ui, RichText::new(text).font(strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 16.0, 22.0), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
     let painter = ui.painter();
-    painter.add(metal::well(rect, Color32::from_black_alpha(90)));
+    painter.add(metal::well(rect, Color32::from_black_alpha(150)));
     painter.rect_stroke(rect, 2.0, Stroke::new(1.0, colour.gamma_multiply(0.35)), egui::StrokeKind::Inside);
     metal::embossed(painter, (rect.center() - galley.size() / 2.0).round(), galley, colour);
 }
@@ -584,7 +524,6 @@ fn stamp(ui: &mut Ui, text: &str, colour: Color32) {
 /// The project in three facts, side by side (one over another in a narrow window): written anew,
 /// what modern hardware allows, and the player's own copy, as it was.
 fn project_facts(ui: &mut Ui) {
-    section_heading(ui, n("THE PROJECT"), |_| {});
     let facts = [
         (Mark::Nib, n("WRITTEN ANEW"), n("A clean-room reimplementation of the Total Annihilation engine, written from scratch in Rust, that keeps the 1997 classic's rules and content.")),
         (Mark::Chip, n("BUILT FOR TODAY"), n("High resolutions, a free perspective camera, dynamic lighting, larger armies and first-class mod support.")),
@@ -707,6 +646,13 @@ pub(crate) fn computer(ctx: &egui::Context) -> Option<&'static ta_config::hardwa
     None
 }
 
+/// The licence and the third-party notices this copy came with, where it did: looked for once (they
+/// neither come nor go while it runs).
+fn shipped_documents() -> &'static [Option<PathBuf>; 2] {
+    static FOUND: OnceLock<[Option<PathBuf>; 2]> = OnceLock::new();
+    FOUND.get_or_init(|| <[PathBuf; 2]>::from(legal_files(&launch::app_dir().unwrap_or_default())).map(|file| file.is_file().then_some(file)))
+}
+
 /// Legal documents are package resources: beside portable binaries, or in a macOS
 /// bundle's Resources directory. Resolve from the executable, independent of cwd.
 fn legal_files(app_dir: &Path) -> (PathBuf, PathBuf) {
@@ -780,54 +726,74 @@ mod tests {
     }
 
     /// Everything the page offers is there at each of the launcher's window sizes, by the name a
-    /// screen reader gives it, and inside the window: the ways out (the website, the source, the
-    /// stores), the credits as credited (the team's lines, the project lead's page, the music, the
-    /// original game), the updates' buttons and setting, the files' folders and the report. What
-    /// can be pressed, the keys reach (Tab) and press.
+    /// screen reader gives it, and inside the window: the ways out (the website, the source) and
+    /// the updates' buttons at its head whatever tab is under it, and on their tabs the credits as
+    /// credited (the team's lines, the project lead's page, the music, the original game), the
+    /// facts, the certificates with the stores, the updates' setting, the files' folders and the
+    /// report. What can be pressed, the keys reach (Tab) and press.
     #[test]
     fn the_about_page_offers_everything_by_name_at_every_size() {
         let (ctx, mut app, dir) = about_launcher("names");
         app.skins.shutdown();
         app.config.gameplay.reduced_motion = true;
         let team = ta_ui::credits::contributors();
+        let mut head = vec!["Total Annihilation Reborn", "WEBSITE", "SOURCE CODE", "WHAT'S NEW", "CHECK NOW", "CREDITS", "THE PROJECT", "LEGAL", "THIS COMPUTER"];
+        if app.detection.install().is_some() {
+            head.push("WATCH THE CREDITS");
+        }
+        let lead = format!("{}, github.com/Jared-woodruff", team[0]);
+        let voices = format!("{}; {}", team[3], team[4]);
+        let on: [(Part, Vec<&str>, Vec<&str>); 4] = [
+            (Part::Credits, vec![&lead, &team[1], &team[2], &voices, "MUSIC: Hadal Static, \u{201c}The War Reborn\u{201d}", "ORIGINAL GAME"], vec![&team[0]]),
+            (Part::Project, vec!["WRITTEN ANEW", "BUILT FOR TODAY", "YOUR COPY, UNTOUCHED"], vec![]),
+            (Part::Legal, vec!["FREE SOFTWARE", "TOTAL ANNIHILATION", "NO ORIGINAL ASSETS", "GOG, gog.com", "STEAM, store.steampowered.com"], vec!["GOG", "STEAM"]),
+            (Part::Computer, vec!["CHECK FOR UPDATES", "COPY SYSTEM INFO", "OPEN"], vec!["COPY SYSTEM INFO", "OPEN"]),
+        ];
         for size in [vec2(940.0, 600.0), vec2(1120.0, 720.0), vec2(1600.0, 900.0), vec2(480.0, 720.0)] {
-            let nodes = spoken(&ctx, &mut app, size, 4);
-            let find = |name: &str| nodes.iter().find(|(label, _, _)| label.as_str() == name || label.starts_with(&format!("{name}:")) || label.starts_with(&format!("{name},")));
-            let mut wanted: Vec<String> = ["WEBSITE: ta-reborn.com", "SOURCE CODE", "GOG: gog.com", "STEAM: store.steampowered.com", "WHAT'S NEW", "CHECK NOW", "CHECK FOR UPDATES", "COPY SYSTEM INFO", "OPEN", "Total Annihilation Reborn"]
-                .into_iter()
-                .map(String::from)
-                .collect();
-            wanted.push(format!("{}, github.com/Jared-woodruff", team[0]));
-            wanted.extend(team[1..3].iter().cloned());
-            wanted.push(format!("{}; {}", team[3], team[4]));
-            wanted.push("MUSIC: Hadal Static, \u{201c}The War Reborn\u{201d}".into());
-            wanted.push("ORIGINAL GAME".into());
-            if app.detection.install().is_some() {
-                wanted.push("WATCH THE CREDITS".into());
-            }
-            for name in &wanted {
-                let (_, at, _) = find(name).unwrap_or_else(|| panic!("{size:?}: nothing named {name:?} in {:?}", nodes.iter().map(|n| &n.0).collect::<Vec<_>>()));
-                assert!(at.x1 <= size.x as f64 + 0.5 && at.x0 >= -0.5, "{size:?}: {name:?} runs out of the window: {at:?}");
-            }
-            for name in ["WEBSITE", "SOURCE CODE", "GOG", "STEAM", team[0].as_str(), "WHAT'S NEW", "COPY SYSTEM INFO", "OPEN"] {
-                assert!(find(name).is_some_and(|n| n.2), "{size:?}: {name:?} can be reached and pressed with the keys");
+            for (part, there, pressed) in &on {
+                app.about.part = *part;
+                let nodes = spoken(&ctx, &mut app, size, 4);
+                let find = |name: &str| nodes.iter().find(|(label, _, _)| label.as_str() == name || label.starts_with(&format!("{name}:")) || label.starts_with(&format!("{name},")));
+                for name in head.iter().chain(there) {
+                    let (_, at, _) = find(name).unwrap_or_else(|| panic!("{size:?}, {part:?}: nothing named {name:?} in {:?}", nodes.iter().map(|n| &n.0).collect::<Vec<_>>()));
+                    assert!(at.x1 <= size.x as f64 + 0.5 && at.x0 >= -0.5, "{size:?}, {part:?}: {name:?} runs out of the window: {at:?}");
+                }
+                for name in ["WEBSITE", "SOURCE CODE", "WHAT'S NEW"].iter().chain(pressed) {
+                    assert!(find(name).is_some_and(|n| n.2), "{size:?}, {part:?}: {name:?} can be reached and pressed with the keys");
+                }
             }
         }
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The parts' headings are translated: `section_heading` is not among the calls the language
-    /// template's extractor reads (`ta-tools i18n`), so each title is marked with `n`.
+    /// The day breaks once at the page's head; once it has, nothing there asks for frames until the
+    /// pointer comes.
     #[test]
-    fn every_parts_heading_is_marked_for_translation() {
-        let call = ["section_heading", "(ui, "].concat();
-        let source = include_str!("about.rs");
-        let titles: Vec<&str> = source.split(call.as_str()).skip(1).map(|rest| rest.split(',').next().unwrap_or_default()).collect();
-        assert!(titles.len() >= 3, "{titles:?}");
-        for title in titles {
-            assert!(title.starts_with("n(\""), "a heading the template would miss: {title}");
+    fn the_head_rests_once_the_day_has_broken() {
+        let (ctx, mut app, dir) = about_launcher("head");
+        app.skins.shutdown();
+        let frame = |app: &mut LauncherApp, now: f64| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1120.0, 720.0))), time: Some(now), ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| {
+                let mut page = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 720.0))));
+                app.about_head(&mut page, 560.0);
+            });
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        assert!(frame(&mut app, 0.0) < std::time::Duration::from_millis(50), "it comes");
+        // (Its picture and the emblem are made on threads of their own.)
+        let start = std::time::Instant::now();
+        while app.posters.loading() || !app.foundry.stands(crate::foundry::Piece::Emblem) {
+            assert!(start.elapsed().as_secs() < 30, "they never come");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            frame(&mut app, 0.1);
         }
+        let late = (1..60).map(|k| frame(&mut app, 0.1 + k as f64 * 0.1)).last();
+        assert!(late.is_some_and(|delay| delay > std::time::Duration::from_secs(1)), "{late:?}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The system report says what a bug report needs: the version, the game's data, the

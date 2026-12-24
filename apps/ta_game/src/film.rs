@@ -1357,6 +1357,8 @@ mod tests {
         let (output, _) = page_frame(&window, &mut film, Vec::new());
         let at = output.shapes.iter().find_map(|s| text_center(&s.shape, "CANCEL")).expect("the cancel button is visible");
         output.drop_without_applying_deltas();
+        // (A red button takes no click in its first half second.)
+        for _ in 0..36 { page_frame(&window, &mut film, Vec::new()).0.drop_without_applying_deltas(); }
         for pressed in [true, false] {
             // Export frames carry no real pointer input and use the video's own dimensions.
             for _ in 0..3 {

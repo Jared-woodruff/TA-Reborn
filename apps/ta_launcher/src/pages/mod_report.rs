@@ -437,6 +437,8 @@ fn count_lamp(ui: &mut Ui, label: &str, count: usize, color: Color32, large: boo
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let words = format!("{} {}", t(label), grouped(count as u64));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &words));
+    // (Whole at a list's edge or not at all, the plate it has under the pointer counted in.)
+    ta_ui::scroll::keep_together(ui, rect.expand(2.0));
     let painter = ui.painter();
     if large { painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, if response.hovered() { 1.0 } else { 0.0 }, false)); }
     else if response.hovered() { painter.rect_filled(rect.expand(2.0), CornerRadius::same(2), Color32::from_white_alpha(8)); }
@@ -781,6 +783,8 @@ fn group_header(ui: &mut Ui, group: Group, count: usize, folded: bool) -> egui::
     let text = widgets::galley(ui, RichText::new(&title).font(strong(12.5)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, !folded, &title));
+    // (As one at the list's edge, the plate it has under the pointer or not.)
+    ta_ui::scroll::keep_together(ui, rect);
     let painter = ui.painter();
     if response.hovered() { painter.rect_filled(rect, CornerRadius::same(2), Color32::from_white_alpha(6)); }
     // A chevron, down while open.

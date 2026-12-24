@@ -218,22 +218,25 @@ impl AchievementsView {
         let earned = a.is_unlocked(career);
         let secret = a.hidden && !earned;
         let mut action = None;
+        // (Backspace goes back too: not one typed, in a field or in a dialog over the page.)
+        let back = ui.is_enabled() && ui.memory(|m| m.is_above_modal_layer(ui.layer_id())) && !ui.ctx().text_edit_focused() && ui.input(|i| i.key_pressed(egui::Key::Backspace));
         ui.horizontal(|ui| {
-            if ui.add(widgets::ActionButton::secondary("BACK").height(28.0)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
+            if ui.add(widgets::ActionButton::secondary("BACK").height(28.0)).clicked() || back {
                 self.selected = None;
             }
             ui.label(RichText::new(t(badges::category_label(a.category))).font(strong(11.5)).color(STEEL));
             // (An earned achievement can be shown on the profile, up to five.)
             if earned {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let shown = record.showcase.iter().any(|id| id == a.id);
-                    let full = record.showcase.len() >= ta_config::profiles::MAX_SHOWCASE;
+                    let on_show = achievements::on_show(record.showcase, career);
+                    let shown = on_show.iter().any(|other| other.id == a.id);
+                    let full = on_show.len() >= ta_config::profiles::MAX_SHOWCASE;
                     let label = if shown { n("REMOVE FROM YOUR PROFILE") } else { n("SHOW ON YOUR PROFILE") };
                     let button = ui.add_enabled(shown || !full, widgets::ActionButton::secondary(label).height(28.0))
                         .on_disabled_hover_text(t("Your profile shows up to five achievements: remove one first."));
                     if button.clicked() {
-                        let mut list = record.showcase.to_vec();
-                        if shown { list.retain(|id| id != a.id); } else { list.push(a.id.to_string()); }
+                        let mut list: Vec<String> = on_show.iter().filter(|other| other.id != a.id).map(|other| other.id.to_string()).collect();
+                        if !shown { list.push(a.id.to_string()); }
                         action = Some(super::CareerAction::Showcase(list));
                     }
                 });
@@ -315,7 +318,7 @@ impl AchievementsView {
 }
 
 /// An achievement's name and description as shown: a secret not yet earned keeps them.
-fn shown_text(a: &Achievement, earned: bool) -> (String, String) {
+pub fn shown_text(a: &Achievement, earned: bool) -> (String, String) {
     if a.hidden && !earned {
         (t("Secret achievement").to_string(), t("Keep playing to discover it.").to_string())
     } else {
@@ -336,7 +339,7 @@ fn drop_down<T: PartialEq + Copy>(ui: &mut Ui, id: &str, value: &mut T, options:
     let width = widgets::combo_width(ui, options.iter().map(|(_, l)| t(l)), 90.0).min(ui.available_width());
     let shown = options.iter().find(|(o, _)| o == value).map_or("", |(_, l)| *l);
     let mut changed = false;
-    egui::ComboBox::from_id_salt(id).width(width).selected_text(t(shown)).show_ui(ui, |ui| {
+    let list = egui::ComboBox::from_id_salt(id).width(width).selected_text(t(shown)).show_ui(ui, |ui| {
         for (option, label) in options {
             if ui.selectable_label(*value == *option, t(label)).clicked() && *value != *option {
                 *value = *option;
@@ -344,6 +347,8 @@ fn drop_down<T: PartialEq + Copy>(ui: &mut Ui, id: &str, value: &mut T, options:
             }
         }
     });
+    // (For a screen reader: by the choices it holds, there being no caption by it.)
+    widgets::name_field(&list.response, &options.iter().map(|(_, label)| t(label)).collect::<Vec<_>>().join(", "));
     if changed { crate::sound::play(ui.ctx(), crate::sound::UiSound::Toggle); }
 }
 
@@ -455,12 +460,21 @@ fn card(ui: &mut Ui, a: &'static Achievement, career: &Career, width: f32) -> eg
 }
 
 /// "37 / 100", with hours for the achievements of time.
-fn progress_text(a: &Achievement, value: u64) -> String {
+pub fn progress_text(a: &Achievement, value: u64) -> String {
     if a.counts_seconds() {
         tf("{done} / {total} h", &[("done", &grouped(value / 3600)), ("total", &grouped(a.target / 3600))])
     } else {
         format!("{} / {}", grouped(value), grouped(a.target))
     }
+}
+
+/// The battle an achievement was earned in, and how far into it, where that is known.
+pub fn moment_text(a: &Achievement, career: &Career) -> Option<String> {
+    let u = career.unlocks.get(a.id).filter(|u| !u.map.is_empty() && !u.earlier)?;
+    let clock = format!("{}:{:02}", u.battle_seconds / 60, u.battle_seconds % 60);
+    let mode = t(super::career::mode_label(u.mode));
+    Some(if u.mode == MatchMode::Unknown { tf("On {map}, {clock} into the battle", &[("map", &u.map), ("clock", &clock)]) }
+        else { tf("{mode} on {map}, {clock} into the battle", &[("mode", &mode), ("map", &u.map), ("clock", &clock)]) })
 }
 
 /// Earned, and when; or how far along.
@@ -483,12 +497,7 @@ const PICTURE_LEAST: f32 = 150.0;
 fn moment(ui: &mut Ui, a: &Achievement, record: &Record, fit: Option<f32>) {
     let unlock = record.career.unlocks.get(a.id);
     ui.label(widgets::caption("THE MOMENT"));
-    if let Some(u) = unlock.filter(|u| !u.map.is_empty() && !u.earlier) {
-        let minutes = u.battle_seconds / 60;
-        let clock = format!("{}:{:02}", minutes, u.battle_seconds % 60);
-        let mode = t(super::career::mode_label(u.mode));
-        let line = if u.mode == MatchMode::Unknown { tf("On {map}, {clock} into the battle", &[("map", &u.map), ("clock", &clock)]) }
-            else { tf("{mode} on {map}, {clock} into the battle", &[("mode", &mode), ("map", &u.map), ("clock", &clock)]) };
+    if let Some(line) = moment_text(a, record.career) {
         ui.add(egui::Label::new(RichText::new(line).color(TEXT)).wrap());
     }
     let picture = record.folder.filter(|_| record.pictures.contains(a.id)).map(|dir| dir.join(format!("{}.jpg", a.id)));
@@ -575,6 +584,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(said, "the failed picture is said");
         assert!(delay > std::time::Duration::from_secs(1), "nothing is left loading: {delay:?}");
+    }
+
+    /// Backspace leaves an achievement's page; not one typed into a dialog over it, whose field has the keys
+    /// or not (the page had closed behind the profile's editor).
+    #[test]
+    fn backspace_in_a_dialog_leaves_the_page_under_it() {
+        let (career, pictures) = (Career::default(), BTreeSet::new());
+        let record = Record { career: &career, showcase: &[], pictures: &pictures, folder: None };
+        let mut view = AchievementsView { selected: Some("career_kills_1"), ..Default::default() };
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::motion::set_reduced(&ctx, true);
+        let mut name = String::from("Commander");
+        let mut frame = |view: &mut AchievementsView, dialog: bool, typing: bool, back: bool| {
+            let events = if back { vec![egui::Event::Key { key: egui::Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }] } else { Vec::new() };
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                view.show(ui, &record);
+                if dialog {
+                    egui::Modal::new(egui::Id::new("over")).show(ui.ctx(), |ui| {
+                        let field = ui.text_edit_singleline(&mut name);
+                        if typing { field.request_focus(); } else { field.surrender_focus(); }
+                    });
+                }
+            }).drop_without_applying_deltas();
+            view.selected
+        };
+        for typing in [true, false] {
+            for _ in 0..3 { frame(&mut view, true, typing, false); }
+            assert_eq!(frame(&mut view, true, typing, true), Some("career_kills_1"), "typing: {typing}");
+        }
+        for _ in 0..3 { frame(&mut view, false, false, false); }
+        assert_eq!(frame(&mut view, false, false, true), None, "the page's own Backspace");
     }
 
     #[test]

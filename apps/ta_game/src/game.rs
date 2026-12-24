@@ -16,6 +16,7 @@ use winit::keyboard::KeyCode;
 pub(crate) use ahead::AiCopy;
 use crate::battle_history::Topic;
 use crate::input::{DRAG_THRESHOLD, Input, MouseButtonId};
+use crate::loading::steps::{Step, reached};
 use crate::scene::Scene;
 use crate::setup::{Assets, Controller, GameSetup};
 
@@ -861,6 +862,7 @@ impl Game {
     pub fn new(assets: &Assets, renderer: &mut Renderer, setup: &GameSetup) -> Result<Game> {
         setup.validate()?;
         let t0 = std::time::Instant::now();
+        reached(Step::Battle);
         let vfs = assets.vfs.as_ref();
         let map_name = &setup.map;
         let map_path = format!("maps/{map_name}.tnt");
@@ -892,22 +894,8 @@ impl Game {
             None => None,
         };
         let schema = info.schemas.get(schema_index).cloned().unwrap_or_default();
-        let mut starts: Vec<FxVec3> = schema.start_positions.iter().map(|&(_, x, z)| FxVec3::new(Fx::from_f32(x), Fx::ZERO, Fx::from_f32(z))).collect();
-        // Maps with fewer start positions than players (single-player maps): give the
-        // others the spot farthest from everyone placed so far, never a shared one.
         let (w, h) = (map.width_px() as i64, map.height_px() as i64);
-        let spots: Vec<FxVec3> = [(1, 1), (3, 3), (3, 1), (1, 3), (2, 1), (2, 3), (1, 2), (3, 2), (2, 2)]
-            .iter()
-            .map(|&(a, b)| FxVec3::from_ints(w * a / 4, 0, h * b / 4))
-            .collect();
-        while starts.len() < setup.players.len().max(1) {
-            let far = spots
-                .iter()
-                .copied()
-                .max_by_key(|s| starts.iter().map(|t| (*s - *t).xz().length_sq_raw()).min().unwrap_or(i128::MAX))
-                .unwrap_or(FxVec3::ZERO);
-            starts.push(far);
-        }
+        let mut starts = crate::setup::start_places(&schema, setup.players.len(), (w, h));
         // A scenario says where its forces stand, in words the map's size and start positions
         // give meaning to.
         let ground = crate::scenario::Ground { size: (w as f32, h as f32), starts: starts.iter().map(|p| (p.x.to_f32(), p.z.to_f32())).collect() };
@@ -944,6 +932,7 @@ impl Game {
             .collect();
         // (A map bigger than the graphics card's textures: said so, instead of a black battle.)
         renderer.map_fits(&map).map_err(anyhow::Error::msg)?;
+        reached(Step::Read);
 
         // (The game's features and this map's own alone: their numbers the same for every player.)
         let mut sim = Sim::new(assets.types.clone(), assets.data.for_map(vfs, map_name), &map, &info, schema_index, &players, setup.seed);
@@ -1025,6 +1014,7 @@ impl Game {
         }
         // All fallible setup is complete. Until this point the renderer still belongs
         // to the previous scene, so an invalid scenario can return safely to its menu.
+        reached(Step::Set);
         renderer.load_map(&map, &assets.data.palette);
         // (TA Reborn's own maps were drawn without TA's hatching.)
         let painted_by_ta = !info.reborn_art && vfs.origin(&map_path).is_none_or(|o| o.layer != ta_vfs::BUILTIN_LAYER);
@@ -1043,13 +1033,16 @@ impl Game {
         };
         renderer.sprites.reset_atlas();
         renderer.set_ore(ore_w, ore_h, &ore);
+        reached(Step::Ground);
         let mut scene = Scene::default();
         // (The last battle's units' paint let go: this one's is read as they are first drawn.)
         renderer.release_surface_paint();
         scene.preload_models(&sim, renderer, &|p| vfs.read_opt(p));
         Scene::read_surfaces_from(renderer, assets.vfs.clone());
         scene.after_tick(&sim);
+        reached(Step::Units);
         let features = crate::features::FeatureView::new(vfs, renderer, &sim);
+        reached(Step::Features);
         let mut effects = crate::effects::Effects::new(vfs, renderer, &sim);
         effects.measure_hulls(&sim, &scene);
         effects.measure_feet(&sim, &scene);
@@ -1119,6 +1112,7 @@ impl Game {
         } else {
             Vec::new()
         };
+        reached(Step::Ready);
         log::info!("game on '{}' ready in {:.0} ms", map_name, t0.elapsed().as_secs_f64() * 1000.0);
         Ok(Game {
             undeployed_conquest_veterans,
@@ -3953,23 +3947,7 @@ impl Game {
 
     /// [`Game::player_label`] as the battle was set up, whoever its personas are.
     fn player_as_set_up(&self, i: u8) -> String {
-        match self.setup.players.get(i as usize) {
-            _ if !self.spectator && i == self.local_player => ta_ui::i18n::t("You").to_string(),
-            Some(s) if !s.name.is_empty() => s.name.clone(),
-            Some(crate::setup::SlotSetup { controller: crate::setup::Controller::Ai(d, persona, _), .. }) => {
-                let level = crate::setup::level_words(*d, self.setup.bonus_of(i as usize));
-                if *persona == ta_ai::Persona::Balanced {
-                    ta_ui::i18n::tf("Reborn AI ({level})", &[("level", &level)])
-                } else {
-                    ta_ui::i18n::tf("Reborn AI ({level}, {persona})", &[("level", &level), ("persona", &ta_ui::i18n::t(crate::setup::persona_name(*persona)))])
-                }
-            }
-            // (A mod's computer player: its name, with its bonus: "TA42 AI", "TA42 AI +50%".)
-            Some(crate::setup::SlotSetup { controller: crate::setup::Controller::ModAi(m), .. }) => {
-                crate::mod_ai::level_words(m, self.setup.bonus_of(i as usize))
-            }
-            _ => ta_ui::i18n::tf("Player {n}", &[("n", &(i + 1))]),
-        }
+        self.setup.player_name(i as usize, (!self.spectator).then_some(self.local_player as usize))
     }
 
     /// Whether the interface may show a player's economy and army: our own and our allies',

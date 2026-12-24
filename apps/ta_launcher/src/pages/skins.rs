@@ -1,19 +1,20 @@
 //! The skins library: every skin (the built-ins and yours) as cards with pictures of units
-//! wearing it (or a list's rows), to search and filter; the armies' skins above them; the chosen
-//! skin's details beside them (in their place on a narrow page): its preview turning, the
-//! armies it can dress and what can be done with it; a right-click on a card or a row (or
-//! Shift+F10) opens what can be done with that skin. The editor takes the page
-//! (`skin_editor.rs`).
+//! wearing it (or a list's rows), to search and filter; the chosen skin beside them (in their place
+//! on a narrow page): its units large on the paint shop's turntable, the armies it can dress and what
+//! each of them wears now; a right-click on a card or a row (or Shift+F10) opens what can be done with
+//! that skin. The editor takes the page (`skin_editor.rs`).
 
-use egui::{Align, Color32, Id, Layout, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::emath::GuiRounding as _;
+use egui::{Align, Color32, CursorIcon, Id, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use ta_skins::{Entry, Pattern};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
 
 use crate::app::{Action, LauncherApp};
+use crate::library::head::{self, Count, Head, Went};
 use crate::library::menu::{self, Icon, Menu};
 use crate::library::{self, Card};
-use crate::skins::{Ask, Filter, View};
+use crate::skins::{Ask, Filter, Subjects, Surprising, View};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
@@ -21,15 +22,53 @@ use crate::widgets::{self, ActionButton};
 const SPLIT: f32 = 760.0;
 /// A card's picture well, over its width.
 const WELL: f32 = 0.6;
+/// The room the details keep under the units for the name, what dresses the armies and what they wear; where that
+/// leaves the units little, for all but the last, which is scrolled to.
+const SKIN_WORDS: f32 = 252.0;
+const SKIN_BUTTONS: f32 = 192.0;
+/// The widest a card grows on a page with the room to show every skin at once.
+const LARGE: f32 = 300.0;
+
+/// The details' buttons: how far apart, how high the brass one and the steel ones, and how wide those with a mark
+/// in place of a word.
+const GAP: f32 = 8.0;
+const TALL: f32 = 40.0;
+const LOW: f32 = 30.0;
+const ALL_ELSE: f32 = 34.0;
+
+fn skins_head_id() -> Id {
+    Id::new("skins_head")
+}
 
 fn skin_menu_id() -> Id {
     Id::new("skin_library_menu")
 }
 
+/// The chosen skin's menu in its details: all that has no button of its own there.
+fn skin_more_id() -> Id {
+    Id::new("skin_details_menu")
+}
+
+/// The skins as cards, or as the rows of a list, `width` across: on a large page the cards are as large as still
+/// shows all `count` of them in its `height`.
+fn skin_layout(view: View, width: f32, height: f32, count: usize) -> library::Layout {
+    const GAP: f32 = 12.0;
+    if view == View::List { return library::rows(width, 58.0, 0.0); }
+    let across = |least: f32| library::layout(width, least, WELL, 50.0, GAP);
+    let mut grid = across(library::card_least(width, 150.0));
+    while grid.columns > 1 {
+        let larger = across((width + GAP) / (grid.columns - 1) as f32 - GAP - 0.01);
+        let rows = count.div_ceil(larger.columns.max(1)) as f32;
+        if larger.card.x > LARGE || rows * (larger.card.y + GAP) > height { break; }
+        grid = larger;
+    }
+    grid
+}
+
 /// What a skin's context menu does: open its details (in the library's place on a narrow page),
 /// what its buttons do, or ask before removing it.
 #[derive(Clone, Debug)]
-enum SkinChoice {
+pub(super) enum SkinChoice {
     Details,
     Do(Action),
     Remove,
@@ -41,79 +80,130 @@ impl LauncherApp {
             self.skin_editor_page(ui);
             return;
         }
-        let short = ui.available_height() < 600.0;
-        self.skins_header(ui, short);
-        if let Some(status) = self.skins.status() { widgets::busy_line(ui, t(status)); }
-        self.skins_feedback(ui);
-        if !self.skins.catalog.entries.iter().any(|entry| entry.id == self.skins.browser.inspecting)
-            && let Some(first) = self.skins.catalog.entries.first() { self.skins.browser.inspecting = first.id.clone(); }
+        // (A skin removed gives way to the one that has its place in the library now, the keys its
+        // card had with it; and a page that showed its details goes back to the library.)
+        if !self.skins.catalog.entries.is_empty() && !self.skins.catalog.entries.iter().any(|entry| entry.id == self.skins.browser.inspecting) {
+            let keys = ui.memory(|memory| memory.focused()) == Some(skin_card_id(&self.skins.browser.inspecting));
+            let visible = self.matching_skins();
+            let next = visible.get(self.skins.browser.place).or(visible.last()).map_or(0, |index| *index);
+            self.skins.browser.inspecting = self.skins.catalog.entries[next].id.clone();
+            self.skins.browser.details_open = false;
+            if keys { ui.memory_mut(|memory| memory.request_focus(skin_card_id(&self.skins.browser.inspecting))); }
+        }
+        self.skins.drop_left_draft();
         let wide = ui.available_width() >= SPLIT;
         // (A wide page shows the details beside the library: a skin opened there stays so.)
         if wide { self.skins.browser.details_open = false; }
-        if !wide && self.skins.browser.details_open {
-            let back = ta_ui::panel::back_button(ui, "ALL SKINS").clicked();
+        let details = !wide && self.skins.browser.details_open;
+        let (went, back) = self.skins_head(ui, details);
+        widgets::passing(ui, |ui| self.skins_feedback(ui));
+        if details {
             let escape = self.search_shortcuts_allowed(ui) && ui.memory(|memory| memory.focused().is_none())
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             if back || escape {
-                self.skins.browser.details_open = false;
+                (self.skins.browser.details_open, self.skins.browser.draft) = (false, None);
                 self.skins.browser.reveal = Some(self.skins.browser.inspecting.clone());
+                // (The keys go back to the skin's card, drawn again next frame.)
+                ui.memory_mut(|memory| memory.request_focus(skin_card_id(&self.skins.browser.inspecting)));
             }
-            ui.add_space(space::S);
-            self.skin_details(ui, ui.available_height());
+            library::needs(ui, crate::app::Page::Skins, 240.0);
+            self.skin_details(ui, ui.available_height(), true);
+            self.skin_menu(ui, wide);
             return;
         }
-        self.skin_armies(ui);
-        self.skins_toolbar(ui);
+        // (Beside the library Escape puts a surprise away.)
+        if self.skins.browser.draft.is_some() && self.search_shortcuts_allowed(ui) && ui.memory(|memory| memory.focused().is_none())
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.skins.browser.draft = None;
+        }
         let visible = self.matching_skins();
+        self.skins_searched(ui, went, &visible, wide);
+        let details = library::details_width(ui.available_width());
+        let gap = space::L;
+        let library = if wide { (ui.available_width() - details - gap).max(1.0) } else { ui.available_width() };
+        library::needs(ui, crate::app::Page::Skins, library::least_under(skin_layout(self.skins.browser.view, library::grid_width(library), 0.0, 0)));
         let height = ui.available_height().max(1.0);
         if wide {
-            let details = library::details_width(ui.available_width());
-            let gap = space::L;
-            let library = (ui.available_width() - details - gap).max(1.0);
             let top = ui.cursor().min;
             let left = Rect::from_min_size(top, vec2(library, height));
             let right = Rect::from_min_size(pos2(top.x + library + gap, top.y), vec2(details, height));
+            // (Right, off the last column, goes on to dressing your units in the skin; left, from there, back to it.)
+            let leads = self.skins.browser.draft.is_none() && !self.skins.busy() && self.config.graphics.unit_skin != self.skins.browser.inspecting;
+            if leads { library::leads_on(ui); }
             ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(Layout::top_down(Align::Min)), |ui| self.skin_library(ui, &visible, height));
+            if library::gone_on(ui) { self.skins.browser.to_use = true; }
             // (Nothing beside a library that shows none: not the skin chosen before, which the
             // search left out. It is chosen still, for when the search is cleared.)
-            if !visible.is_empty() {
-                ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(Layout::top_down(Align::Min)), |ui| self.skin_details(ui, height));
+            if !visible.is_empty() || self.skins.browser.draft.is_some() {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(Layout::top_down(Align::Min)), |ui| self.skin_details(ui, height, false));
+                let listed = || visible.iter().any(|index| self.skins.catalog.entries[*index].id == self.skins.browser.inspecting).then(|| skin_card_id(&self.skins.browser.inspecting));
+                if library::goes_back(ui, right, listed) { self.skins.browser.reveal = Some(self.skins.browser.inspecting.clone()); }
             }
             ui.allocate_rect(left.union(right), Sense::hover());
         } else {
             self.skin_library(ui, &visible, height);
         }
+        // (As the library left it: a card the keys came to is the one looked at now.)
+        if let Some(at) = visible.iter().position(|index| self.skins.catalog.entries[*index].id == self.skins.browser.inspecting) { self.skins.browser.place = at; }
         self.skin_menu(ui, wide);
     }
 
-    /// The skin menu while it is open: built from the skin as it is now, what it says done.
+    /// Where the keys go from the search: Down, to the first skin it found; Enter, to dressing your units
+    /// in the one that is meant, so that a name, Enter and Enter are all it takes.
+    fn skins_searched(&mut self, ui: &Ui, went: Option<Went>, visible: &[usize], wide: bool) {
+        let Some(went) = went else { return };
+        let entries = &self.skins.catalog.entries;
+        let query = self.skins.browser.query.trim().to_lowercase();
+        let first = match went {
+            // (The one named that, or that begins so, before one that only has it in its words.)
+            Went::Enter => visible.iter().min_by_key(|index| library::nearness(&skin_name(&entries[**index]).to_lowercase(), &query)),
+            Went::Down => visible.first(),
+        };
+        let Some(id) = first.map(|index| entries[*index].id.clone()) else { return };
+        self.skins.browser.look_at(id.clone());
+        self.skins.browser.reveal = Some(id.clone());
+        if went == Went::Enter && self.config.graphics.unit_skin != id {
+            self.skins.browser.to_use = true;
+            self.skins.browser.details_open = !wide;
+        } else {
+            ui.memory_mut(|memory| memory.request_focus(skin_card_id(&id)));
+        }
+    }
+
+    /// The skin menu while it is open, a card's or the details': built from the skin as it is now, what it says
+    /// done.
     fn skin_menu(&mut self, ui: &Ui, wide: bool) {
         let ctx = ui.ctx().clone();
-        let Some(id) = menu::target(&ctx, skin_menu_id()) else { return };
-        let Some(entry) = self.skins.catalog.entries.iter().find(|entry| entry.id == id).cloned() else {
-            menu::close(&ctx, skin_menu_id());
-            return;
-        };
-        let entries = self.skin_menu_entries(&entry, wide);
-        match menu::show(ui, skin_menu_id(), &entries) {
-            Some(SkinChoice::Details) => self.skins.browser.details_open = true,
-            Some(SkinChoice::Do(action)) => self.push(action),
-            Some(SkinChoice::Remove) => self.skins.ask = Some(Ask::Delete(entry.id.clone())),
-            None => {}
+        for menu_id in [skin_menu_id(), skin_more_id()] {
+            let Some(id) = menu::target(&ctx, menu_id) else { continue };
+            let Some(entry) = self.skins.catalog.entries.iter().find(|entry| entry.id == id).cloned() else {
+                menu::close(&ctx, menu_id);
+                continue;
+            };
+            let entries = if menu_id == skin_more_id() {
+                // (Its name and what dresses the armies stand right beside it.)
+                let mut menu = Menu::bare();
+                self.skin_menu_rest(&mut menu, &entry);
+                menu
+            } else { self.skin_menu_entries(&entry, wide) };
+            match menu::show(ui, menu_id, &entries) {
+                Some(SkinChoice::Details) => self.skins.browser.details_open = true,
+                Some(SkinChoice::Do(action)) => self.push(action),
+                Some(SkinChoice::Remove) => self.skins.ask = Some(Ask::Delete(entry.id.clone())),
+                None => {}
+            }
         }
     }
 
     /// What can be done with a skin, as its details offer it: dress your units or the enemy's in
-    /// it; change it (a built-in's copy, or your own), share it; its folder; remove it (your own).
+    /// it, see it in battle; change it (a built-in's copy, or your own), share it; its folder; remove it (your own).
     /// What cannot apply to it is left out (a built-in has no folder and stays); what cannot be
     /// done now says why.
-    fn skin_menu_entries(&self, entry: &Entry, wide: bool) -> Menu<SkinChoice> {
-        let name = builtin_name(&entry.id).unwrap_or_else(|| entry.name.clone());
+    pub(super) fn skin_menu_entries(&self, entry: &Entry, wide: bool) -> Menu<SkinChoice> {
         let own = self.config.graphics.unit_skin == entry.id;
         let enemy = self.config.graphics.enemy_skin() == entry.id;
-        let armies = match (own, enemy) { (true, true) => t("Both armies"), (true, false) => t("Yours"), (false, true) => t("Enemy"), _ => "" };
-        let caption = [card_detail(entry).as_str(), armies].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-        let mut menu = Menu::new(name, caption);
+        let caption = [card_detail(entry).as_str(), armies(own, enemy)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+        let mut menu = Menu::new(skin_name(entry), caption);
         if !wide {
             menu.add(n("VIEW DETAILS"), Icon::Details, SkinChoice::Details).keys("Enter");
             menu.rule();
@@ -123,7 +213,18 @@ impl LauncherApp {
             .unless(own.then(|| t("Your units wear it now.")).or(busy));
         menu.add(n("USE FOR ENEMIES"), Icon::Lamp(AMBER, enemy), SkinChoice::Do(Action::SelectEnemySkin(entry.id.clone())))
             .unless(enemy.then(|| t("The enemy's units wear it now.")).or(busy));
+        if self.detection.install().is_some() {
+            menu.add(n("SEE IT IN BATTLE"), Icon::Play, SkinChoice::Do(Action::PlayWith(self.skin_battle_args(&entry.id))))
+                .unless(self.game_running().then(|| t("The game is running. Close it to launch again.")));
+        }
         menu.rule();
+        self.skin_menu_rest(&mut menu, entry);
+        menu
+    }
+
+    /// What else a skin's menu holds, after the armies.
+    fn skin_menu_rest(&self, menu: &mut Menu<SkinChoice>, entry: &Entry) {
+        let busy = self.skins.busy().then(|| t("Wait for the skin being read or saved."));
         if entry.builtin {
             menu.add(n("CUSTOMIZE"), Icon::Copy, SkinChoice::Do(Action::CustomizeSkin(entry.id.clone()))).unless(busy);
         } else {
@@ -137,35 +238,59 @@ impl LauncherApp {
             menu.rule();
             menu.add(n("REMOVE"), Icon::Remove, SkinChoice::Remove).danger().unless(busy);
         }
-        menu
     }
 
-    /// The page's title, and what it does to the library as a whole: import a skin, make a new
-    /// one, look again.
-    fn skins_header(&mut self, ui: &mut Ui, short: bool) {
-        let idle = !self.skins.busy();
-        let busy = t("Wait for the skin being read or saved.");
-        super::library_header(ui, n("UNIT SKINS"), n("Browse your collection, preview the finish and outfit each army."), short,
-            &["IMPORT SKIN…", "NEW SKIN", "RESCAN", "OPEN SKINS FOLDER"], |ui, height| {
-            if ui.add_enabled(idle, ActionButton::primary("IMPORT SKIN…").height(height)).hover_tip(t("Add a skin someone shared (a .taskin file). You can also drop one on this page.")).disabled_tip(busy).clicked() {
-                self.push(Action::BrowseSkin);
-            }
-            if ui.add_enabled(idle, ActionButton::secondary("NEW SKIN").height(height)).hover_tip(t("Paint a skin of your own in the editor")).disabled_tip(busy).clicked() {
-                self.push(Action::NewSkin);
-            }
-            if ui.add_enabled(idle, ActionButton::secondary("RESCAN").height(height)).hover_tip(t("Look for new or changed skins (F5)")).disabled_tip(busy).clicked() {
-                self.push(Action::RescanSkins);
-            }
-            if ui.add(ActionButton::secondary("OPEN SKINS FOLDER").height(height)).hover_tip(t("Where your skins are kept")).clicked() {
-                self.push(Action::OpenFolder(self.store.dir().join("skins")));
-            }
-        });
+    /// The page's head: its name and how many skins it lists, the search, which of them, how they show;
+    /// NEW SKIN, and the rest of what is done to the collection as a whole in the menu after it. With a skin's
+    /// `details` in the library's place (a narrow page), the way back to it in the name's. Where the keys went
+    /// from the search, and whether the way back was taken.
+    fn skins_head(&mut self, ui: &mut Ui, details: bool) -> (Option<Went>, bool) {
+        let busy = self.skins.busy().then(|| t("Wait for the skin being read or saved."));
+        let (shown, total) = (self.matching_skins().len(), self.skins.catalog.entries.len());
+        let mut menu = Menu::bare();
+        menu.add(n("SURPRISE ME"), Icon::Dice, Action::SurpriseSkin(Surprising::Throw)).keys("R").note(t("Colours, pattern and finish drawn by lot, to keep or throw again"));
+        menu.rule();
+        menu.add(n("IMPORT SKIN…"), Icon::File, Action::BrowseSkin).note(t("Add a skin someone shared (a .taskin file). You can also drop one on this page.")).unless(busy);
+        menu.rule();
+        menu.add(n("RESCAN"), Icon::Again, Action::RescanSkins).keys("F5").note(t("Look for new or changed skins")).unless(busy);
+        menu.add(n("OPEN SKINS FOLDER"), Icon::Folder, Action::OpenFolder(self.store.dir().join("skins"))).note(t("Where your skins are kept"));
+        let count = Count::of(shown, total, tf("{n} of {total} skins", &[("n", &shown), ("total", &total)])).working(self.skins.status().map(t));
+        let (mut back, back_width) = (false, ta_ui::panel::back_button_width(ui, "ALL SKINS"));
+        let mut draw_back = |ui: &mut Ui| back = ta_ui::panel::back_button(ui, "ALL SKINS").clicked();
+        let lead = if details { head::Lead::Own { width: back_width, draw: &mut draw_back } }
+            else { head::Lead::Title { title: n("UNIT SKINS"), about: n("Browse your collection, preview the finish and outfit each army."), count: Some(count) } };
+        // (The skins of one's own: words of their own, not the jukebox's YOURS, "your music".)
+        const FILTERS: [Filter; 3] = [Filter::All, Filter::Builtin, Filter::Custom];
+        const NAMES: [&str; 3] = [n("ALL"), n("BUILT IN"), n("YOUR SKINS")];
+        let mut filter = FILTERS.iter().position(|filter| *filter == self.skins.browser.filter).unwrap_or(0);
+        let mut list = self.skins.browser.view == View::List;
+        let shortcuts = self.search_shortcuts_allowed(ui);
+        let asked = Head {
+            id: skins_head_id(), lead, menu, filters: None, order: None,
+            dice: (!details).then(|| head::Die { label: n("SURPRISE ME"), tip: t("Colours, pattern and finish drawn by lot, to keep or throw again") }),
+            search: (!details).then(|| head::Search { query: &mut self.skins.browser.query, id: skin_search_id(), hint: t("Search skins…"), about: t("Search skins or creators…"), shortcuts }),
+            choice: (!details).then_some(head::Choice { at: &mut filter, names: &NAMES }),
+            list: (!details).then_some(&mut list),
+            main: Some(head::Main { label: n("NEW SKIN"), short: "", why_not: busy, lit: false, tip: t("Paint a skin of your own in the editor") }),
+        }.show(ui);
+        self.skins.browser.filter = FILTERS[filter.min(FILTERS.len() - 1)];
+        self.skins.browser.view = if list { View::List } else { View::Grid };
+        if asked.main { self.push(Action::NewSkin); }
+        // R throws the die too (not while a field is typed in).
+        let key = shortcuts && (!details || self.skins.browser.draft.is_some()) && !ui.ctx().text_edit_focused()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::R));
+        if key || matches!(asked.chosen, Some(Action::SurpriseSkin(_))) { head::throw(ui.ctx(), skins_head_id()); }
+        if key || asked.dice { self.push(Action::SurpriseSkin(Surprising::Throw)); }
+        if let Some(action) = asked.chosen { self.push(action); }
+        ui.add_space(space::S - ui.spacing().item_spacing.y);
+        (asked.went, back)
     }
 
     /// What an import, an export or a save came to (until dismissed): a skin just imported or
-    /// saved offered to either army.
+    /// saved offered to either army. (That an army wears another is seen: on its button, on its card and under
+    /// them. With a game running, which goes on in the old, it is said.)
     fn skins_feedback(&mut self, ui: &mut Ui) {
-        let Some(feedback) = &self.skins.feedback else { return };
+        let Some(feedback) = self.skins.feedback.as_ref().filter(|feedback| !feedback.worn || self.game_running()) else { return };
         let (message, warning, path, error, skin) = (feedback.message.clone(), feedback.warning.clone(), feedback.path.clone(), feedback.error, feedback.skin.clone());
         ui.horizontal_top(|ui| {
             let link = widgets::galley(ui, RichText::new(t("DISMISS")).font(strong(11.5))).size().x + 16.0;
@@ -195,92 +320,6 @@ impl LauncherApp {
             if !own && ui.add_enabled_ui(idle, |ui| widgets::text_link(ui, "USE FOR YOUR UNITS")).inner.clicked() { self.push(Action::SelectSkin(id.to_string())); }
             if !enemy && ui.add_enabled_ui(idle, |ui| widgets::text_link(ui, "USE FOR ENEMIES")).inner.clicked() { self.push(Action::SelectEnemySkin(id.to_string())); }
         });
-    }
-
-    /// The armies' skins (click one to see it), and whether the enemy's follows yours.
-    fn skin_armies(&mut self, ui: &mut Ui) {
-        let sides = [(n("YOURS AND ALLIES"), self.config.graphics.unit_skin.clone(), GREEN), (n("ENEMY UNITS"), self.config.graphics.enemy_skin().to_owned(), AMBER)];
-        let mut inspect = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-            for (title, id, colour) in &sides {
-                let name = selected_name(&self.skins.catalog, id);
-                let available = self.skins.catalog.entries.iter().any(|entry| entry.id == *id);
-                ui.label(widgets::caption(title));
-                let (rect, response) = ui.allocate_exact_size(vec2(widgets::galley(ui, RichText::new(&name).font(strong(13.5))).size().x + 28.0, 26.0), Sense::click());
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, available, format!("{}: {name}", t(title))));
-                if ui.is_rect_visible(rect) {
-                    let painter = ui.painter();
-                    ta_ui::panel::row_state(painter, rect, false, response.hovered() && available);
-                    // (Edged as a button: a click shows that skin.)
-                    painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, if response.hovered() && available { LINE_HI } else { LINE }), egui::StrokeKind::Inside);
-                    painter.add(ta_ui::metal::lamp(pos2(rect.left() + 10.0, rect.center().y), 3.4, *colour, 1.0));
-                    painter.text(pos2(rect.left() + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, &name, strong(13.5), if available { TEXT_BRIGHT } else { STEEL });
-                }
-                widgets::focus_ring(ui, &response, rect);
-                if available && response.hover_tip(t("Preview this skin")).clicked() { inspect = Some(id.clone()); }
-                ui.add_space(space::S);
-            }
-            let mut linked = self.config.graphics.enemy_unit_skin.is_empty();
-            // The box and its words go on together: on a line of their own when they do not fit
-            // after the skins (squeezed into what was left of the line, the words stood in a
-            // column a letter wide, and the page below them went out of reach).
-            let words = widgets::galley(ui, RichText::new(t("Use the same skin for both sides"))).size().x;
-            if ui.available_size_before_wrap().x < 20.0 + ui.spacing().item_spacing.x + words {
-                ui.end_row();
-            }
-            let changed = ui.add_enabled_ui(!self.skins.busy(), |ui| {
-                let mut changed = widgets::check_box_named(ui, &mut linked, "Use the same skin for both sides").changed();
-                let label = ui.add(egui::Label::new(RichText::new(t("Use the same skin for both sides")).color(TEXT)).sense(Sense::click()));
-                if label.clicked() { linked = !linked; changed = true; }
-                changed
-            }).inner;
-            if changed {
-                self.push(Action::SelectEnemySkin(if linked { String::new() } else { self.config.graphics.unit_skin.clone() }));
-            }
-        });
-        if let Some(id) = inspect {
-            self.skins.browser.inspecting = id.clone();
-            self.skins.browser.reveal = Some(id);
-        }
-        if !self.skins.busy() && [self.config.graphics.unit_skin.as_str(), self.config.graphics.enemy_skin()].iter()
-            .any(|id| !self.skins.catalog.entries.iter().any(|entry| entry.id == *id)) && !self.skins.catalog.entries.is_empty() {
-            super::wrapped(ui, t("A selected skin is unavailable. That side will use Reborn until you choose an available skin."), AMBER);
-        }
-        ui.add_space(space::S);
-    }
-
-    /// The search, the filters and the view, and how many skins they leave: one row reaching the
-    /// page's edge where they fit (the search widening to fill it, the count at its right end).
-    fn skins_toolbar(&mut self, ui: &mut Ui) {
-        let shortcuts = self.search_shortcuts_allowed(ui);
-        let width = ui.available_width();
-        // (The skins of one's own: words of their own, not the jukebox's YOURS, "your music".)
-        let filters = [(Filter::All, n("ALL")), (Filter::Builtin, n("BUILT IN")), (Filter::Custom, n("YOUR SKINS"))];
-        let views = [(View::Grid, n("CARDS")), (View::List, n("LIST"))];
-        let hint = t("Search skins or creators…");
-        let shown = self.matching_skins().len();
-        let total = self.skins.catalog.entries.len();
-        let count = RichText::new(tf("{n} of {total} skins", &[("n", &shown), ("total", &total)])).color(STEEL).size(12.0);
-        // (As wide as it is with every skin shown: the count changing never moves the row.)
-        let count_room = widgets::galley(ui, RichText::new(tf("{n} of {total} skins", &[("n", &total), ("total", &total)])).size(12.0)).size().x + 4.0;
-        let narrow = width < 720.0;
-        let tools = [
-            if narrow { library::Tool::new(width) } else { library::Tool::new(220.0).grow(library::Grow::Up(380.0)) },
-            { let (least, most) = library::segmented_width(ui, &filters.map(|(_, label)| label)); library::Tool::new(least).grow(library::Grow::Up(most)) },
-            { let (least, most) = library::segmented_width(ui, &views.map(|(_, label)| label)); library::Tool::new(least).grow(library::Grow::Up(most)) },
-            library::Tool::new(count_room).right(),
-        ];
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            library::toolbar(ui, &tools, 8.0, |ui, at, room| match at {
-                0 => { library::search(ui, &mut self.skins.browser.query, skin_search_id(), hint, room, shortcuts); }
-                1 => { ui.allocate_ui(vec2(room, widgets::CONTROL_HEIGHT), |ui| widgets::segmented_fill(ui, &mut self.skins.browser.filter, &filters)); }
-                2 => { ui.allocate_ui(vec2(room, widgets::CONTROL_HEIGHT), |ui| widgets::segmented_fill(ui, &mut self.skins.browser.view, &views)); }
-                _ => { ui.allocate_ui_with_layout(vec2(room, widgets::CONTROL_HEIGHT), Layout::right_to_left(Align::Center), |ui| ui.add(egui::Label::new(count.clone()).extend())); }
-            });
-        });
-        ui.add_space(space::S);
     }
 
     pub(super) fn matching_skins(&self) -> Vec<usize> {
@@ -326,10 +365,7 @@ impl LauncherApp {
         let reveal = self.skins.browser.reveal.take().and_then(|id| visible.iter().position(|index| self.skins.catalog.entries[*index].id == id));
         let width = library::grid_width(ui.available_width());
         let view = self.skins.browser.view;
-        let layout = match view {
-            View::Grid => library::layout(width, library::card_least(width, 150.0), WELL, 50.0, 12.0),
-            View::List => library::rows(width, 58.0, 0.0),
-        };
+        let layout = skin_layout(view, width, height, self.skins.catalog.entries.len());
         let well = ((layout.card.x - 12.0) * WELL).round();
         let reference = self.skin_reference();
         let (root, cache, revision) = (self.store.dir().join("skins"), library::cache_dir(&self.store.dir(), "skins"), self.skins.preview_revision);
@@ -347,7 +383,7 @@ impl LauncherApp {
         let (mut chosen, mut opened, mut focused, mut asked) = (None, false, None, None);
         library::grid(ui, Id::new("skin_library_grid"), visible.len(), layout, height, reveal, |ui, at, rect| {
             let entry = &entries[visible[at]];
-            let name = builtin_name(&entry.id).unwrap_or_else(|| entry.name.clone());
+            let name = skin_name(entry);
             let detail = card_detail(entry);
             let (livery, source) = if wide {
                 let livery = if entry.livery.is_some() { livery_fact(entry) } else { String::new() };
@@ -356,13 +392,12 @@ impl LauncherApp {
             let words = if wide { description(entry) } else { String::new() };
             let line = if !wide { detail.clone() } else if !words.is_empty() { words } else if entry.builtin { detail.clone() } else { String::new() };
             let lamps: Vec<Color32> = [(own == entry.id, GREEN), (enemy == entry.id, AMBER)].into_iter().filter_map(|(on, colour)| on.then_some(colour)).collect();
-            let armies = match (own == entry.id, enemy == entry.id) {
-                (true, true) => t("Both armies"), (true, false) => t("Yours"), (false, true) => t("Enemy"), _ => "",
-            };
+            let armies = armies(own == entry.id, enemy == entry.id);
+            let worn = ta_ui::i18n::upper(armies);
             let spoken = [name.as_str(), detail.as_str(), armies].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ");
-            let card = Card { title: &name, detail: &line, lamps: &lamps, star: false, selected: entry.id == browser.inspecting, spoken: &spoken, ribbon: None };
+            let card = Card { title: &name, detail: &line, lamps: &lamps, star: false, selected: entry.id == browser.inspecting && browser.draft.is_none(), spoken: &spoken, ribbon: (!worn.is_empty()).then_some(worn.as_str()) };
             let columns = [library::Column { text: &livery, width: LIVERY_COLUMN }, library::Column { text: &source, width: SOURCE_COLUMN }];
-            let id = Id::new(("skin_card", &entry.id));
+            let id = skin_card_id(&entry.id);
             let (picture, failed) = if ui.is_rect_visible(rect) {
                 browser.preview.thumbnail(&ctx, &entry.id, entry.version, revision, root.clone(), &reference, cache.clone())
             } else { (None, false) };
@@ -390,157 +425,312 @@ impl LauncherApp {
                 // gained focus for it: the card that has them is followed instead.)
                 if browser.focused.as_ref() != Some(&entry.id) { response.scroll_to_me(None); }
                 focused = Some(entry.id.clone());
-                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) { opened = true; }
+                // (Enter goes on to dressing your units in it, as from the search.)
+                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                    chosen = Some(entry.id.clone());
+                    (opened, browser.to_use) = (true, true);
+                }
             }
             let tip = if armies.is_empty() { format!("{name}\n{detail}") } else { format!("{name}\n{detail} · {armies}") };
             response.hover_tip(tip)
         });
         if focused != browser.focused {
-            if let Some(id) = &focused { browser.inspecting = id.clone(); }
+            if let Some(id) = &focused { browser.look_at(id.clone()); }
             browser.focused = focused;
         }
-        if let Some(id) = chosen { browser.inspecting = id; }
+        if let Some(id) = chosen { browser.look_at(id); }
         if opened { browser.details_open = true; }
         // A right-click (or Shift+F10) chooses the skin and opens what can be done with it.
         if let Some((id, at, from)) = asked {
-            browser.inspecting = id.clone();
+            browser.look_at(id.clone());
             menu::open(ui.ctx(), skin_menu_id(), &id, at, from);
         }
     }
 
-    /// The chosen skin: its preview turning first (on the units chosen over it), then its name,
-    /// the armies it can dress and what can be done with it, its words and what it is made of.
-    fn skin_details(&mut self, ui: &mut Ui, height: f32) {
-        let Some(entry) = self.skins.catalog.entries.iter().find(|entry| entry.id == self.skins.browser.inspecting).cloned() else {
+    /// The chosen skin, or the surprise drawn in its place: its units on their turntable, its name, what dresses
+    /// the armies in it, what they wear now, and its words. A pane of its own beside the library, the same from one
+    /// skin to the next; `alone` in the library's place, on a page low and wide the units at the left and the rest
+    /// beside them.
+    fn skin_details(&mut self, ui: &mut Ui, height: f32, alone: bool) {
+        let draft = self.skins.browser.draft.as_ref().map(crate::skins::Draft::entry);
+        let Some(entry) = draft.or_else(|| self.skins.catalog.entries.iter().find(|entry| entry.id == self.skins.browser.inspecting).cloned()) else {
             if !self.skins.catalog.entries.is_empty() { super::wrapped(ui, t("Choose a skin to see it here."), STEEL); }
             return;
         };
-        let mut area = egui::ScrollArea::vertical().id_salt(("skin_details", &entry.id)).max_height(height.max(1.0)).min_scrolled_height(0.0).auto_shrink([false, false]);
-        if let Some(offset) = self.capture_scroll { area = area.vertical_scroll_offset(offset); }
-        ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| widgets::card(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            let reference = self.skin_reference();
-            // (As tall as leaves the name and the buttons in view under it.)
-            let preview_height = (height - 250.0).min(height * 0.5 - 20.0).clamp(150.0, 340.0);
-            // (What units it is shown on, over the picture: a tank by default, as on the cards.)
-            let options: Vec<_> = crate::skins::Subjects::ALL.iter().map(|s| (*s, s.label())).collect();
-            widgets::segmented_fill(ui, &mut self.skins.browser.subjects, &options).hover_tip(t("Show the skin on other units"));
-            let units = self.skins.browser.subjects.units();
-            let paint = crate::skins::preview::Paint::Saved { id: entry.id.clone(), name: builtin_name(&entry.id).unwrap_or_else(|| entry.name.clone()), version: entry.version };
-            self.skins.browser.preview.show(ui, reference, self.store.dir().join("skins"), paint, self.skins.preview_revision, &units, preview_height);
-            ui.add_space(space::S);
-            self.skin_heading(ui, &entry);
-            ui.add_space(space::XS);
-            self.skin_actions(ui, &entry);
-            ui.add_space(space::S);
-            super::wrapped(ui, &description(&entry), TEXT);
-            self.skin_facts(ui, &entry);
-            if !self.skins.catalog.errors.is_empty() {
-                ui.add_space(space::S);
-                egui::CollapsingHeader::new(RichText::new(tf("{n} skins need attention", &[("n", &self.skins.catalog.errors.len())])).color(RED)).show(ui, |ui| {
-                    for problem in &self.skins.catalog.errors { super::wrapped(ui, &crate::skins::problem_text(problem), RED); }
+        let (id, offset) = (Id::new(("skin_details", &entry.id)), self.capture_scroll);
+        let width = ui.available_width();
+        if alone && width >= 560.0 {
+            let gap = space::L;
+            let left = ((width - gap) * 0.54).floor();
+            let top = ui.cursor().min;
+            self.skin_stand(ui, &entry, Rect::from_min_size(top, vec2(left, height.min(left * 0.9).floor())));
+            let right = Rect::from_min_size(pos2(top.x + left + gap, top.y), vec2(width - left - gap, height));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(Layout::top_down(Align::Min)), |ui| {
+                let mut area = egui::ScrollArea::vertical().id_salt((id, "beside")).max_height(height).min_scrolled_height(0.0).auto_shrink([false, false]);
+                if let Some(offset) = offset { area = area.vertical_scroll_offset(offset); }
+                ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    self.skin_words(ui, &entry, alone);
                 });
-            }
-            ui.add_space(space::XS);
-            ui.add(egui::Label::new(RichText::new(t("Applies when you next launch the game or benchmark.")).small().color(STEEL)).wrap());
-        }));
+            });
+            ui.allocate_rect(Rect::from_min_size(top, vec2(width, height)), Sense::hover());
+        } else {
+            let under = if height - SKIN_WORDS >= height * 0.44 { SKIN_WORDS } else { SKIN_BUTTONS };
+            let tall = (width * 0.86).min(height - under).max(120.0).floor();
+            // (What is drawn in the pane is two parts of the page: the units, then the words.)
+            let this = std::cell::RefCell::new(self);
+            library::pane(ui, id, height, tall, offset,
+                |ui, rect| this.borrow_mut().skin_stand(ui, &entry, rect),
+                |ui| this.borrow_mut().skin_words(ui, &entry, alone));
+        }
     }
 
-    /// The details' title, whose it is, and the armies it can dress: what an army wears now a
-    /// badge, what it could a button; the two share a row where they fit.
-    fn skin_heading(&mut self, ui: &mut Ui, entry: &Entry) {
+    /// Two units in the skin, in `rect`, on their turntables, and over them the kinds of units there are to see it
+    /// on.
+    fn skin_stand(&mut self, ui: &mut Ui, entry: &Entry, rect: Rect) {
+        let reference = self.skin_reference();
+        let units = self.skins.browser.subjects.asked();
+        use crate::skins::preview::Paint;
+        let paint = match &self.skins.browser.draft {
+            Some(draft) => Paint::Editing { pack: draft.pack.clone(), serial: draft.serial, revision: 0, livery: entry.livery.clone(), name: entry.name.clone() },
+            None => Paint::Saved { id: entry.id.clone(), name: skin_name(entry), version: entry.version },
+        };
+        let held = self.capture.is_some();
+        // (Not of a surprise: the game finds it among the skins once it is kept.)
+        let battle = self.skins.browser.draft.is_none() && self.detection.install().is_some();
+        let plate = if battle { battle_plate(ui, rect.width()) } else { 0.0 };
+        self.skins.browser.preview.aside = if battle { plate + 12.0 } else { 0.0 };
+        self.skins.browser.preview.show(ui, rect, reference, self.store.dir().join("skins"), paint, self.skins.preview_revision, &units, held);
+        let mut subjects = self.skins.browser.subjects;
+        kinds(ui, rect.min + vec2(12.0, 12.0), &mut subjects);
+        self.skins.browser.subjects = subjects;
+        if battle {
+            let centre = pos2(rect.right() - 12.0 - plate * 0.5, rect.bottom() - crate::skins::preview::Preview::FOOT);
+            self.skin_battle(ui, entry, Rect::from_center_size(centre, vec2(plate, KIND.y)));
+        }
+    }
+
+    /// SEE IT IN BATTLE, at the picture's foot beside the unit's name: the game on a battle staged for it.
+    fn skin_battle(&mut self, ui: &mut Ui, entry: &Entry, plate: Rect) {
+        let running = self.game_running();
+        let response = in_battle(ui, plate, !running);
+        let response = if running { response.hover_tip(t("The game is running. Close it to launch again.")) } else {
+            response.on_hover_cursor(CursorIcon::PointingHand).hover_tip(t("The game opens on a battle with your units in this skin. Esc or a click there comes back here."))
+        };
+        if response.clicked() { self.push(Action::PlayWith(self.skin_battle_args(&entry.id))); }
+    }
+
+    /// What starts the game on that battle: the skin, on the units of the commander's side.
+    fn skin_battle_args(&self, id: &str) -> Vec<std::ffi::OsString> { ["--skin-in-battle", id, "--side", self.allegiance().label()].map(Into::into).to_vec() }
+
+    /// All the details say of a skin and offer to do with it, under its units (or beside them; `alone`: they
+    /// have taken the library's place).
+    fn skin_words(&mut self, ui: &mut Ui, entry: &Entry, alone: bool) {
+        let drawn = self.skins.browser.draft.is_some();
+        ui.horizontal(|ui| {
+            let tag = if drawn { Some((n("SURPRISE"), AMBER)) } else if entry.builtin { Some((n("BUILT IN"), STEEL)) } else { None };
+            let mark = tag.map_or(0.0, |(words, _)| tag_width(ui, words) + space::S);
+            let room = (ui.available_width() - mark).max(1.0);
+            let title = ui.allocate_ui_with_layout(vec2(room, 30.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_width(room);
+                widgets::fitted_title(ui, &skin_name(entry), 26.0, TEXT_BRIGHT)
+            }).inner;
+            // (Each that is drawn is said: nothing else tells of it.)
+            if drawn { ui.ctx().accesskit_node_builder(title.id, |node| node.set_live(egui::accesskit::Live::Polite)); }
+            if let Some((words, colour)) = tag { widgets::tag(ui, words, colour); }
+        });
+        // What it is painted in: its colours, then its pattern in a word (and whose it is).
+        ui.horizontal(|ui| {
+            ui.set_height(18.0);
+            ui.spacing_mut().item_spacing.x = space::S;
+            if let Some(livery) = entry.livery.as_ref().filter(|livery| livery.coverage > 0.0) { swatches(ui, livery); }
+            ui.add(egui::Label::new(RichText::new(painted_in(entry)).font(body(14.0)).color(STEEL)).truncate());
+        });
+        ui.add_space(space::S);
+        if drawn { self.skin_drawn(ui, alone); } else { self.skin_wearing(ui, entry, alone); }
+        ui.add_space(space::S);
+        self.skin_armies(ui);
+        let words = description(entry);
+        if !words.is_empty() {
+            ui.add_space(space::XS);
+            super::wrapped(ui, &words, TEXT);
+        }
+        // (What of it was made by hand, where any of it was.)
+        let made = [(entry.texture_count, n("IMAGES")), (entry.unit_count, n("UNITS OF THEIR OWN"))];
+        if made.iter().any(|(count, _)| *count > 0) {
+            ui.add_space(space::XS);
+            let width = ((ui.available_width() - space::M) / 2.0).floor().max(1.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::M;
+                for (count, caption) in made { library::fact(ui, width, caption, &count.to_string()); }
+            });
+        }
+        if !self.skins.catalog.errors.is_empty() {
+            ui.add_space(space::S);
+            egui::CollapsingHeader::new(RichText::new(tf("{n} skins need attention", &[("n", &self.skins.catalog.errors.len())])).color(RED)).show(ui, |ui| {
+                for problem in &self.skins.catalog.errors { super::wrapped(ui, &crate::skins::problem_text(problem), RED); }
+            });
+        }
+    }
+
+    /// What dresses the armies in a skin: USE FOR YOUR UNITS, under it USE FOR ENEMIES, CUSTOMIZE where there is
+    /// the room, and the menu of all else. Where an army wears it already a lit mark stands in its button's
+    /// place, so that nothing moves from one skin to the next. `alone`: the details have only just taken the
+    /// library's place, and the second click of the double click on the skin's card there does nothing here.
+    fn skin_wearing(&mut self, ui: &mut Ui, entry: &Entry, alone: bool) {
         let own = self.config.graphics.unit_skin == entry.id;
         let enemy = self.config.graphics.enemy_skin() == entry.id;
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::Label::new(RichText::new(builtin_name(&entry.id).unwrap_or_else(|| entry.name.clone())).font(display(24.0)).color(TEXT_BRIGHT)).wrap());
-            if entry.builtin { widgets::tag(ui, "BUILT IN", STEEL); }
-        });
-        if !entry.builtin && !entry.author.is_empty() { ui.label(RichText::new(tf("By {author}", &[("author", &entry.author)])).small().color(STEEL)); }
-        let idle = !self.skins.busy();
-        if own && enemy {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                widgets::tag(ui, "USED FOR YOUR UNITS", GREEN);
-                widgets::tag(ui, "USED FOR ENEMIES", AMBER);
-            });
-            return;
-        }
-        // (A badge where it is worn, a button where it is not: the buttons share the row.)
-        const GAP: f32 = 8.0;
-        const TALL: f32 = 34.0;
-        let width = ui.available_width();
-        let natural = |ui: &Ui, label: &str| widgets::galley(ui, RichText::new(t(label)).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0;
-        let badge = |ui: &Ui, label: &str| widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 12.0;
-        let first = if own { badge(ui, "USED FOR YOUR UNITS") } else { natural(ui, "USE FOR YOUR UNITS") };
-        let second = if enemy { badge(ui, "USED FOR ENEMIES") } else { natural(ui, "USE FOR ENEMIES") };
-        let paired = first + GAP + second <= width;
-        let buttons = usize::from(!own) + usize::from(!enemy);
-        let spare = if paired { (width - first - GAP - second) / buttons as f32 } else { 0.0 };
-        let yours = |this: &mut Self, ui: &mut Ui, room: f32| {
-            if own { widgets::tag(ui, "USED FOR YOUR UNITS", GREEN); }
-            else if ui.add_enabled(idle, ActionButton::primary("USE FOR YOUR UNITS").size(room, TALL)).clicked() { this.push(Action::SelectSkin(entry.id.clone())); }
-        };
-        let theirs = |this: &mut Self, ui: &mut Ui, room: f32| {
-            if enemy { widgets::tag(ui, "USED FOR ENEMIES", AMBER); }
-            else if ui.add_enabled(idle, ActionButton::secondary("USE FOR ENEMIES").size(room, TALL)).clicked() { this.push(Action::SelectEnemySkin(entry.id.clone())); }
-        };
-        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-        if paired {
-            ui.horizontal(|ui| {
-                yours(self, ui, first + spare);
-                theirs(self, ui, second + spare);
-            });
-        } else {
-            yours(self, ui, width);
-            theirs(self, ui, width);
-        }
-    }
-
-    /// What a skin is made of: its livery's pattern and colours, its own images.
-    fn skin_facts(&self, ui: &mut Ui, entry: &Entry) {
-        let facts = [(n("LIVERY"), livery_fact(entry)), (n("IMAGES"), entry.texture_count.to_string()), (n("UNITS OF THEIR OWN"), entry.unit_count.to_string())];
-        let width = ui.available_width();
-        let columns = if width >= 330.0 { 3 } else { 2 };
-        let gap = space::M;
-        let cell = ((width - gap * (columns - 1) as f32) / columns as f32).floor().max(1.0);
-        for row in facts.chunks(columns) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (caption, value) in row { library::fact(ui, cell, caption, value); }
-            });
-        }
-        if let Some(livery) = entry.livery.as_ref().filter(|livery| livery.coverage > 0.0) {
-            swatches(ui, livery);
-        }
-    }
-
-    /// What can be done with a skin: a built-in copied to make one's own, one's own edited,
-    /// shared or removed.
-    fn skin_actions(&mut self, ui: &mut Ui, entry: &Entry) {
         let idle = !self.skins.busy();
         let busy = t("Wait for the skin being read or saved.");
-        // (One brass button a pane: while USE FOR YOUR UNITS is offered above, changing the skin
-        // is the second thing to do.)
-        let worn = self.config.graphics.unit_skin == entry.id;
-        let change = |label| if worn { ActionButton::primary(label) } else { ActionButton::secondary(label) };
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            if entry.builtin {
-                if ui.add_enabled(idle, change("CUSTOMIZE")).hover_tip(t("Make a copy of your own to change in the editor")).disabled_tip(busy).clicked() {
-                    self.push(Action::CustomizeSkin(entry.id.clone()));
+        let when = t("Applies when you next launch the game or benchmark.");
+        // (Nor the second of a double click on a surprise's KEEP THIS SKIN, whose place this takes.)
+        let fresh = ta_ui::fresh::just_up(ui.ctx(), Id::new("skin_wearing")) | (alone && ta_ui::fresh::just_up(ui.ctx(), Id::new("skin_details_alone")));
+        let fresh = library::clicked_early(ui.ctx(), fresh);
+        // (The keys come only where they are sent to it now: a skin chosen later takes them nowhere.)
+        let to_use = std::mem::take(&mut self.skins.browser.to_use);
+        // (A mark takes the pressed button's place: with the keys, they go back to the skin's card.)
+        let to_card = |ui: &Ui, button: &egui::Response| if !alone && button.has_focus() {
+            ui.memory_mut(|memory| memory.request_focus(skin_card_id(&entry.id)));
+        };
+        let width = ui.available_width();
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        if own {
+            worn(ui, vec2(width, TALL), n("USED FOR YOUR UNITS"), GREEN, t("Your units wear it now."));
+        } else {
+            let button = ui.add_enabled(idle, ActionButton::primary("USE FOR YOUR UNITS").size(width, TALL).answers(fresh));
+            if to_use && idle { button.request_focus(); }
+            let button = button.hover_tip(when).disabled_tip(busy);
+            if button.clicked() {
+                to_card(ui, &button);
+                self.push(Action::SelectSkin(entry.id.clone()));
+            }
+        }
+        ui.horizontal(|ui| {
+            let (change, tip) = if entry.builtin { (n("CUSTOMIZE"), t("Make a copy of your own to change in the editor")) } else { (n("EDIT"), t("Change this skin in the editor")) };
+            let change_width = ActionButton::secondary(change).height(LOW).width_in(ui);
+            let least = if enemy { worn_width(ui, n("USED FOR ENEMIES")) } else { ActionButton::secondary("USE FOR ENEMIES").height(LOW).width_in(ui) };
+            let changes = least + change_width + ALL_ELSE + 2.0 * GAP <= width;
+            let room = width - ALL_ELSE - GAP - if changes { change_width + GAP } else { 0.0 };
+            if enemy {
+                worn(ui, vec2(room, LOW), n("USED FOR ENEMIES"), AMBER, t("The enemy's units wear it now."));
+            } else {
+                let button = ui.add_enabled(idle, ActionButton::secondary("USE FOR ENEMIES").size(room, LOW).answers(fresh)).hover_tip(when).disabled_tip(busy);
+                if button.clicked() {
+                    to_card(ui, &button);
+                    self.push(Action::SelectEnemySkin(entry.id.clone()));
                 }
-            } else if ui.add_enabled(idle, change("EDIT")).hover_tip(t("Change this skin in the editor")).disabled_tip(busy).clicked() {
-                self.push(Action::EditSkin(entry.id.clone()));
             }
-            if ui.add_enabled(idle, ActionButton::secondary("EXPORT…")).hover_tip(t("Save it as a .taskin file to share")).disabled_tip(busy).clicked() {
-                self.push(Action::ExportSkin(entry.id.clone()));
+            if changes && ui.add_enabled(idle, ActionButton::secondary(change).size(change_width, LOW)).hover_tip(tip).disabled_tip(busy).clicked() {
+                self.push(if entry.builtin { Action::CustomizeSkin(entry.id.clone()) } else { Action::EditSkin(entry.id.clone()) });
             }
-            if !entry.builtin && ui.add_enabled(idle, ActionButton::danger("REMOVE")).hover_tip(t("Move this skin to the Recycle Bin")).disabled_tip(busy).clicked() {
-                self.skins.ask = Some(Ask::Delete(entry.id.clone()));
+            head::more_menu(ui, skin_more_id(), &entry.id, &entry.name, vec2(ALL_ELSE, LOW), t("Change it, share it, find its files"));
+        });
+    }
+
+    /// What becomes of a surprise: KEEP THIS SKIN puts it among them, and what dresses the armies comes in that
+    /// button's place; ANOTHER draws again; it may go to the editor first; the cross puts it away.
+    fn skin_drawn(&mut self, ui: &mut Ui, alone: bool) {
+        let idle = !self.skins.busy();
+        let busy = t("Wait for the skin being read or saved.");
+        let fresh = library::clicked_early(ui.ctx(), alone && ta_ui::fresh::just_up(ui.ctx(), Id::new("skin_details_alone")));
+        let width = ui.available_width();
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        if idle { self.skins.browser.to_use = false; }
+        // (The same buttons for each that is drawn: the keys stay on ANOTHER from one to the next.)
+        ui.scope_builder(egui::UiBuilder::new().id(Id::new("skin_drawn")), |ui| {
+        let keep = ui.add_enabled(idle, ActionButton::primary("KEEP THIS SKIN").size(width, TALL).answers(fresh)).hover_tip(t("Put it among your skins")).disabled_tip(busy);
+        if keep.clicked() {
+            // (With the keys, they go on to what stands in its place then.)
+            self.skins.browser.to_use = keep.has_focus();
+            self.push(Action::SurpriseSkin(Surprising::Keep));
+        }
+        ui.horizontal(|ui| {
+            let change = ActionButton::secondary("EDIT").height(LOW).width_in(ui);
+            let room = width - change - ALL_ELSE - 2.0 * GAP;
+            if ui.add_enabled(idle, ActionButton::secondary("ANOTHER").size(room, LOW)).disabled_tip(busy).clicked() {
+                head::throw(ui.ctx(), skins_head_id());
+                self.push(Action::SurpriseSkin(Surprising::Throw));
+            }
+            if ui.add_enabled(idle, ActionButton::secondary("EDIT").size(change, LOW)).hover_tip(t("Change this skin in the editor")).disabled_tip(busy).clicked() {
+                self.push(Action::SurpriseSkin(Surprising::Change));
+            }
+            let away = widgets::glyph_button(ui, widgets::Glyph::Close, vec2(ALL_ELSE, LOW), widgets::Tone::Secondary, idle);
+            ui.ctx().accesskit_node_builder(away.id, |node| node.set_label(t("Put it away")));
+            if away.hover_tip(t("Put it away")).clicked() {
+                (self.skins.browser.draft, self.skins.browser.details_open) = (None, false);
+                // (The keys go back to the card of the skin that shows in its place.)
+                let card = skin_card_id(&self.skins.browser.inspecting);
+                ui.memory_mut(|memory| if memory.focused().is_some() { memory.request_focus(card) });
             }
         });
-        if let Some(path) = &entry.path && widgets::text_link(ui, "OPEN SKIN FOLDER").hover_tip(path.display().to_string()).clicked() {
-            self.push(Action::OpenPath(path.clone()));
+        });
+    }
+
+    /// A surprise: drawn by lot as `author`'s (on a narrow page it takes the library's place), kept, or taken to the
+    /// editor.
+    pub(crate) fn surprise_skin(&mut self, what: Surprising, author: String) {
+        if self.skins.busy() { return; }
+        if what == Surprising::Throw {
+            self.skins.throw(crate::maps::random(usize::MAX) as u64, author);
+            self.skins.browser.details_open = true;
+            return;
+        }
+        let Some(pack) = self.skins.browser.draft.as_ref().map(|draft| draft.pack.to_pack()) else { return };
+        if what == Surprising::Change { self.open_skin_editor(pack); return; }
+        let reference = self.skin_reference();
+        self.skins.start(self.store.dir().join("skins"), crate::skins::Operation::Add { pack, reference });
+    }
+
+    /// What each army wears, side by side (a click shows that skin), a chain between them: closed while the
+    /// enemy's follows yours. (The same controls whichever skin is on show: they keep the keys as they change it.)
+    fn skin_armies(&mut self, ui: &mut Ui) {
+        const HIGH: f32 = 46.0;
+        const CHAIN: f32 = 32.0;
+        let linked = self.config.graphics.enemy_unit_skin.is_empty();
+        let idle = !self.skins.busy();
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HIGH), Sense::hover());
+        ui.painter().add(ta_ui::metal::well(rect, INSET));
+        let half = ((rect.width() - CHAIN) / 2.0).floor();
+        let sides = [(n("YOURS AND ALLIES"), self.config.graphics.unit_skin.clone(), GREEN, rect.left()), (n("ENEMY UNITS"), self.config.graphics.enemy_skin().to_owned(), AMBER, rect.right() - half)];
+        let mut show = None;
+        for (title, id, colour, left) in sides {
+            let at = Rect::from_min_size(pos2(left, rect.top()), vec2(half, HIGH)).shrink(3.0);
+            let name = selected_name(&self.skins.catalog, &id);
+            let there = self.skins.catalog.entries.iter().any(|entry| entry.id == id);
+            let response = ui.interact(at, Id::new(("skin_army", title)), if there { Sense::click() } else { Sense::hover() });
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, there, format!("{}: {name}", t(title))));
+            let lit = there && response.hovered();
+            if lit { ui.painter().rect_filled(at, 2.0, PANEL_HI.gamma_multiply(0.6)); }
+            let caption = |size: f32| RichText::new(t(title)).font(strong(size)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(size / 10.5));
+            let caption = widgets::fitted_galley(ui, caption, 10.5, at.width() - 12.0, 0.8);
+            ui.painter().galley(pos2(at.left() + 7.0, at.top() + 10.0 - caption.size().y * 0.5).round_ui(), caption, STEEL);
+            let ink = if !there { STEEL } else if lit { AMBER_BRIGHT } else { TEXT_BRIGHT };
+            let worn = egui::WidgetText::from(RichText::new(&name).font(strong(14.0)).color(ink)).into_galley(ui, Some(egui::TextWrapMode::Truncate), at.width() - 30.0, egui::TextStyle::Body);
+            let foot = at.bottom() - 11.0;
+            ui.painter().add(ta_ui::metal::lamp(pos2(at.left() + 11.0, foot), 3.4, colour, if there { 1.0 } else { 0.25 }));
+            ui.painter().galley(pos2(at.left() + 21.0, foot - worn.size().y / 2.0).round(), worn, ink);
+            widgets::focus_ring(ui, &response, at);
+            if there && response.on_hover_cursor(CursorIcon::PointingHand).hover_tip(t("Preview this skin")).clicked() { show = Some(id); }
+        }
+        // The chain between them.
+        let at = Rect::from_center_size(pos2(rect.left() + half + (rect.width() - 2.0 * half) / 2.0, rect.center().y), vec2(CHAIN - 4.0, HIGH - 12.0));
+        let words = t("Use the same skin for both sides");
+        let response = ui.interact(at, Id::new("skin_armies_chain"), if idle { Sense::click() } else { Sense::hover() });
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, idle, linked, words));
+        chain(ui, at.center(), linked, response.hovered() && idle);
+        widgets::focus_ring(ui, &response, at);
+        let response = if idle { response.on_hover_cursor(CursorIcon::PointingHand).hover_tip(words) } else { response.hover_tip(t("Wait for the skin being read or saved.")) };
+        if response.clicked() {
+            ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
+            self.push(Action::SelectEnemySkin(if linked { self.config.graphics.unit_skin.clone() } else { String::new() }));
+        }
+        if let Some(id) = show {
+            self.skins.browser.look_at(id.clone());
+            self.skins.browser.reveal = Some(id);
+        }
+        if !self.skins.busy() && !self.skins.catalog.entries.is_empty() && [self.config.graphics.unit_skin.as_str(), self.config.graphics.enemy_skin()].iter()
+            .any(|id| !self.skins.catalog.entries.iter().any(|entry| entry.id == *id)) {
+            super::wrapped(ui, t("A selected skin is unavailable. That side will use Reborn until you choose an available skin."), AMBER);
         }
     }
 
@@ -703,6 +893,190 @@ impl LauncherApp {
 
 pub(super) fn skin_search_id() -> egui::Id { egui::Id::new("launcher_skin_search") }
 
+/// The widget of the card (or list row) of the skin `id`.
+fn skin_card_id(id: &str) -> Id { Id::new(("skin_card", id)) }
+
+/// A skin's name, a built-in's in the interface's language.
+pub(super) fn skin_name(entry: &Entry) -> String { builtin_name(&entry.id).unwrap_or_else(|| entry.name.clone()) }
+
+/// The armies that wear a skin, in a word or two; nothing where none does.
+pub(super) fn armies(own: bool, enemy: bool) -> &'static str {
+    match (own, enemy) { (true, true) => t("Both armies"), (true, false) => t("Your army"), (false, true) => t("Enemy"), _ => "" }
+}
+
+/// What a skin is painted in, in a line beside its colours: a built-in as its card says it, else its pattern and
+/// who painted it.
+fn painted_in(entry: &Entry) -> String {
+    if entry.builtin { return card_detail(entry); }
+    let pattern = entry.livery.as_ref().filter(|livery| livery.coverage > 0.0).map(|livery| t(pattern_label(livery.pattern)).to_string());
+    pattern.into_iter().chain([card_detail(entry)]).collect::<Vec<_>>().join(" · ")
+}
+
+/// How wide a [`widgets::tag`] of `label` is.
+fn tag_width(ui: &Ui, label: &str) -> f32 {
+    widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 12.0
+}
+
+/// What a [`worn`] mark takes besides its words: its lamp, and the room at either end.
+const WORN_REST: f32 = 34.0;
+
+fn worn_words(label: &str) -> RichText { RichText::new(t(label)).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)) }
+
+/// The least a [`worn`] mark of `label` is wide.
+fn worn_width(ui: &Ui, label: &str) -> f32 { widgets::galley(ui, worn_words(label)).size().x.ceil() + WORN_REST }
+
+/// A lit mark in a button's place, `size` large: that an army wears it is so already (`label`, to translate; `tip`
+/// translated).
+fn worn(ui: &mut Ui, size: Vec2, label: &str, colour: Color32, tip: &str) {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, t(label)));
+    let painter = ui.painter();
+    painter.add(ta_ui::metal::well(rect, INSET));
+    painter.rect_stroke(rect, 2.0, Stroke::new(1.0, colour.gamma_multiply(0.35)), StrokeKind::Inside);
+    let words = egui::WidgetText::from(worn_words(label).color(colour)).into_galley(ui, Some(egui::TextWrapMode::Truncate), (size.x - WORN_REST).max(1.0), egui::TextStyle::Body);
+    let left = rect.center().x - (words.size().x + 18.0) / 2.0;
+    painter.add(ta_ui::metal::lamp(pos2(left + 4.0, rect.center().y), 4.0, colour, 1.0));
+    painter.galley(pos2(left + 18.0, rect.center().y - words.size().y / 2.0).round(), words, colour);
+    response.hover_tip(tip);
+}
+
+/// One of the kinds in their rack.
+const KIND: Vec2 = vec2(34.0, 27.0);
+
+pub(super) fn skin_battle_id() -> Id { Id::new("skin_in_battle") }
+
+fn battle_words() -> RichText { RichText::new(t("SEE IT IN BATTLE")).font(strong(12.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.1)) }
+
+/// What its plate's words are from its left edge (its mark before them), and what is behind them.
+const BATTLE_WORDS: (f32, f32) = (31.0, 11.0);
+
+/// How wide SEE IT IN BATTLE is at the foot of a picture `wide`: its words with its mark, or the mark alone where the
+/// unit's name would have next to nothing left.
+fn battle_plate(ui: &Ui, wide: f32) -> f32 {
+    const NAME: f32 = 104.0;
+    let whole = (BATTLE_WORDS.0 + widgets::galley(ui, battle_words()).size().x + BATTLE_WORDS.1).ceil();
+    if whole <= wide - 3.0 * 12.0 - NAME { whole } else { KIND.x }
+}
+
+/// SEE IT IN BATTLE in `rect`, a plate over the picture as the kinds' rack is ([`battle_plate`]).
+fn in_battle(ui: &mut Ui, rect: Rect, enabled: bool) -> egui::Response {
+    let rect = rect.round_ui();
+    let said = rect.width() > KIND.x + 1.0;
+    let response = ui.ctx().read_response(skin_battle_id());
+    let lit = enabled && response.is_some_and(|response| response.hovered() || response.has_focus());
+    let ink = if !enabled { STEEL_DIM } else if lit { TEXT_BRIGHT } else { TEXT };
+    let response = ui.interact(rect, skin_battle_id(), if enabled { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, t("SEE IT IN BATTLE")));
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, Color32::from_black_alpha(165));
+    painter.rect_stroke(rect, 3.0, Stroke::new(1.0, if lit { AMBER } else if enabled { AMBER.gamma_multiply(0.45) } else { Color32::from_white_alpha(16) }), StrokeKind::Inside);
+    let mark = pos2(rect.left() + if said { 17.0 } else { rect.width() * 0.5 }, rect.center().y);
+    widgets::paint_nav_icon(painter, widgets::NavIcon::Gameplay, Rect::from_center_size(mark, vec2(16.0, 16.0)), if !enabled { STEEL_DIM } else if lit { AMBER_BRIGHT } else { AMBER });
+    if said {
+        let words = widgets::galley(ui, battle_words().color(ink));
+        painter.galley(pos2(rect.left() + BATTLE_WORDS.0, rect.center().y - words.size().y * 0.5).round_ui(), words, ink);
+    }
+    widgets::focus_ring(ui, &response, rect.shrink(1.0));
+    response
+}
+
+/// The kinds of units there are to see a skin on, from `at` on: a rack of small silhouettes over the picture, the
+/// one on the turntables lit.
+fn kinds(ui: &mut Ui, at: Pos2, chosen: &mut Subjects) {
+    let rack = Rect::from_min_size(at, vec2(KIND.x * Subjects::ALL.len() as f32, KIND.y)).round_ui();
+    let painter = ui.painter().clone();
+    painter.rect_filled(rack, 3.0, Color32::from_black_alpha(165));
+    painter.rect_stroke(rack, 3.0, Stroke::new(1.0, Color32::from_white_alpha(16)), StrokeKind::Inside);
+    for (i, kind) in Subjects::ALL.into_iter().enumerate() {
+        let rect = Rect::from_min_size(rack.min + vec2(KIND.x * i as f32, 0.0), KIND);
+        let response = ui.interact(rect, Id::new("skin_kinds").with(i), Sense::click());
+        let set = *chosen == kind;
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, set, t(kind.label())));
+        if response.clicked() && !set {
+            *chosen = kind;
+            ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
+        }
+        let lit = ta_ui::motion::glide(ui.ctx(), response.id.with("lit"), if set { 1.0 } else { 0.0 }, 0.16);
+        let ink = if response.hovered() || response.has_focus() { TEXT_BRIGHT } else { STEEL }.lerp_to_gamma(AMBER_BRIGHT, lit);
+        painter.rect_filled(Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 2.0), vec2(18.0 * lit, 2.0)), 1.0, AMBER.gamma_multiply(lit));
+        silhouette(&painter, kind, rect.center() - vec2(0.0, 1.0), ink);
+        widgets::focus_ring(ui, &response, rect.shrink(3.0));
+        response.on_hover_cursor(CursorIcon::PointingHand).hover_tip(t(kind.label()));
+    }
+}
+
+/// A kind of unit's silhouette, 22 points wide round `at`: a tank and a kbot from the side and the front, a
+/// Commander's star, an aircraft from above, a factory.
+fn silhouette(painter: &egui::Painter, kind: Subjects, at: Pos2, ink: Color32) {
+    let part = |points: &[(f32, f32)]| { painter.add(Shape::convex_polygon(points.iter().map(|&(x, y)| at + vec2(x, y)).collect(), ink, Stroke::NONE)); };
+    let block = |x0: f32, y0: f32, x1: f32, y1: f32| part(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
+    let hole = |x: f32, y: f32, r: f32| { painter.circle_filled(at + vec2(x, y), r, Color32::from_rgb(12, 12, 11)); };
+    match kind {
+        Subjects::Tanks => {
+            part(&[(-10.5, 3.4), (-8.6, 1.4), (8.6, 1.4), (10.5, 3.4), (8.6, 6.6), (-8.6, 6.6)]);
+            for x in [-6.6, -2.2, 2.2, 6.6] { hole(x, 4.0, 1.15); }
+            part(&[(-8.8, 0.8), (-7.0, -1.8), (6.4, -1.8), (9.6, 0.8)]);
+            part(&[(-5.0, -2.4), (-3.8, -5.8), (2.2, -5.8), (3.8, -2.4)]);
+            block(3.0, -5.0, 11.0, -3.4);
+        }
+        Subjects::Kbots => {
+            block(-1.9, -8.6, 1.9, -6.6);
+            part(&[(-5.0, -6.2), (5.0, -6.2), (3.6, 0.4), (-3.6, 0.4)]);
+            for side in [-1.0f32, 1.0] {
+                let (x0, x1) = if side < 0.0 { (-9.0, -5.9) } else { (5.9, 9.0) };
+                block(x0, -6.4, x1, 1.4);
+                let (x0, x1) = if side < 0.0 { (-3.9, -1.0) } else { (1.0, 3.9) };
+                block(x0, 1.2, x1, 6.0);
+                let (x0, x1) = if side < 0.0 { (-5.2, -0.9) } else { (0.9, 5.2) };
+                block(x0, 5.6, x1, 7.8);
+            }
+        }
+        Subjects::Commanders => {
+            let point = |k: usize| {
+                let (r, a) = (if k % 2 == 0 { 9.0 } else { 3.9 }, k as f32 * std::f32::consts::PI / 5.0);
+                at + vec2(a.sin() * r, 0.6 - a.cos() * r)
+            };
+            let mut star = egui::Mesh::default();
+            star.colored_vertex(at + vec2(0.0, 0.6), ink);
+            for k in 0..10 { star.colored_vertex(point(k), ink); }
+            for k in 0..10u32 { star.add_triangle(0, k + 1, (k + 1) % 10 + 1); }
+            painter.add(Shape::mesh(star));
+            // (Its edge again as a line, which is drawn smooth.)
+            painter.add(Shape::closed_line((0..10).map(point).collect(), Stroke::new(1.0, ink)));
+        }
+        Subjects::Aircraft => {
+            part(&[(0.0, -9.0), (1.7, -4.0), (1.7, 5.6), (0.0, 7.6), (-1.7, 5.6), (-1.7, -4.0)]);
+            for side in [-1.0f32, 1.0] {
+                let mut wing = [(1.7, -2.6), (10.6, 3.6), (10.6, 5.0), (1.7, 3.4)].map(|(x, y)| (x * side, y));
+                let mut tail = [(1.7, 4.6), (5.0, 7.0), (5.0, 8.0), (1.0, 7.2)].map(|(x, y)| (x * side, y));
+                if side < 0.0 { wing.reverse(); tail.reverse(); }
+                part(&wing);
+                part(&tail);
+            }
+        }
+        Subjects::Buildings => {
+            for x in [-9.6, -3.2, 3.2] { part(&[(x, -5.6), (x + 6.4, -1.6), (x, -1.6)]); }
+            block(-9.6, -1.4, 9.6, 7.2);
+            painter.rect_filled(Rect::from_min_max(at + vec2(-2.6, 2.0), at + vec2(2.6, 7.2)), 0.0, Color32::from_rgb(12, 12, 11));
+            for x in [-6.4, 6.4] { painter.rect_filled(Rect::from_center_size(at + vec2(x, 1.6), vec2(3.0, 1.6)), 0.0, Color32::from_rgb(12, 12, 11)); }
+        }
+    }
+}
+
+/// Two links of a chain at `at`: through each other and of brass while what stands either side of it goes
+/// together, else apart and of steel.
+fn chain(ui: &Ui, at: egui::Pos2, closed: bool, lit: bool) {
+    let shut = ta_ui::motion::glide(ui.ctx(), ui.id().with("chain_shut"), if closed { 1.0 } else { 0.0 }, 0.18);
+    let size = vec2(12.0, 8.0);
+    let apart = egui::lerp(8.0..=4.2, shut);
+    let ink = if lit { AMBER_BRIGHT } else { STEEL_DIM.lerp_to_gamma(AMBER, shut) };
+    for side in [-1.0, 1.0] {
+        let link = Rect::from_center_size(at + vec2(side * apart, 0.0), size);
+        ui.painter().rect_stroke(link.translate(vec2(0.0, 1.0)), 4.0, Stroke::new(2.0, Color32::from_black_alpha(140)), StrokeKind::Middle);
+        ui.painter().rect_stroke(link, 4.0, Stroke::new(2.0, ink), StrokeKind::Middle);
+    }
+}
+
 /// A skin's livery in a word or two: its pattern, TA's originals, TA's own colours, or none.
 fn livery_fact(entry: &Entry) -> String {
     match entry.livery.as_ref() {
@@ -714,7 +1088,7 @@ fn livery_fact(entry: &Entry) -> String {
 }
 
 /// A card's line under its name: whose it is, or what its livery is.
-fn card_detail(entry: &Entry) -> String {
+pub(super) fn card_detail(entry: &Entry) -> String {
     if entry.builtin {
         return match entry.livery.as_ref() {
             Some(livery) if livery.coverage > 0.0 => t(pattern_label(livery.pattern)).to_string(),
@@ -742,7 +1116,7 @@ pub(super) fn pattern_label(pattern: Pattern) -> &'static str {
     }
 }
 
-fn description(entry: &Entry) -> String {
+pub(super) fn description(entry: &Entry) -> String {
     if !entry.builtin { return entry.description.clone(); }
     match entry.id.as_str() {
         "reborn" => t("TA's designs rebuilt in detail: armour plates, bolts and road wheels on every unit, its paint redrawn crisp and clean.").into(),
@@ -802,7 +1176,10 @@ pub(super) fn swatches(ui: &mut Ui, livery: &ta_skins::Livery) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Page;
+    use crate::app::driven::Driven;
     use clap::Parser;
+    use egui::{Event, Key};
 
     fn app(name: &str) -> (std::path::PathBuf, egui::Context, LauncherApp) {
         let folder = std::env::temp_dir().join(format!("ta_skin_page_{name}_{}", std::process::id()));
@@ -829,6 +1206,53 @@ mod tests {
         let mut labels = String::new();
         for shape in &output.shapes { text(&shape.shape, &mut labels); }
         labels
+    }
+
+    /// SEE IT IN BATTLE starts the game on the skin's battle, its army of the commander's side: with a game to
+    /// start, and a skin the game can find. Its words are there in the window as it opens; where they have no room
+    /// beside the unit's name its mark stands alone.
+    #[test]
+    fn a_skin_is_seen_in_battle_from_its_picture() {
+        let (folder, ctx, mut app) = app("in_battle");
+        app.skins.catalog = ta_skins::list(&folder.join("skins"));
+        app.skins.browser.look_at("builtin:tiger".into());
+        for _ in 0..2 { render(&ctx, &mut app, 1200.0, 800.0, Vec::new()); }
+        assert!(ctx.read_response(skin_battle_id()).is_none(), "no game to see it in");
+        let game = folder.join("fake_game");
+        std::fs::create_dir_all(&game).unwrap();
+        for file in ta_vfs::install::REQUIRED_FILES { std::fs::write(game.join(file), b"").unwrap(); }
+        app.detection = crate::detect::detect(Some(&game), true);
+        let words = render(&ctx, &mut app, 1200.0, 800.0, Vec::new());
+        assert!(words.contains("SEE IT IN BATTLE"), "{words}");
+        // (The page's room in the smallest window, and in the one it opens in.)
+        for size in [(860.0, 480.0), (863.0, 597.0)] {
+            let words = render(&ctx, &mut app, size.0, size.1, Vec::new());
+            assert!(words.contains("SEE IT IN BATTLE"), "{size:?}: {words}");
+        }
+        // (Twice: the page is laid out by what it measured the pass before.)
+        for _ in 0..2 { render(&ctx, &mut app, 1200.0, 800.0, Vec::new()); }
+        let rect = ctx.read_response(skin_battle_id()).expect("it is in the picture").rect;
+        assert!(rect.height() >= 24.0 && rect.width() > 80.0, "{rect:?}");
+        let press = |pressed| vec![Event::PointerMoved(rect.center()), Event::PointerButton { pos: rect.center(), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }];
+        app.actions.clear();
+        for events in [press(true), press(false)] { render(&ctx, &mut app, 1200.0, 800.0, events); }
+        let started = app.actions.drain(..).find_map(|action| match action { Action::PlayWith(args) => Some(args), _ => None }).expect("the game starts");
+        assert_eq!(started, ["--skin-in-battle", "builtin:tiger", "--side", "ARM"]);
+        // (In the skin's own page, however low: its words, off the kinds; narrower than any window, or with words
+        // twice as long, the mark alone.)
+        app.skins.browser.details_open = true;
+        for (size, said) in [((420.0, 300.0), true), ((300.0, 300.0), false)] {
+            for _ in 0..3 { render(&ctx, &mut app, size.0, size.1, Vec::new()); }
+            let plate = ctx.read_response(skin_battle_id()).expect("still there").rect;
+            let last = ctx.read_response(Id::new("skin_kinds").with(Subjects::ALL.len() - 1)).expect("the kinds").rect;
+            assert!(!plate.intersects(last) && plate.right() < size.0 && (plate.width() > 80.0) == said, "{size:?}: {plate:?} over {last:?}");
+        }
+        // A surprise is nothing the game could find yet.
+        app.surprise_skin(Surprising::Throw, "Kestrel".into());
+        for _ in 0..2 { render(&ctx, &mut app, 1200.0, 800.0, Vec::new()); }
+        assert!(ctx.read_response(skin_battle_id()).is_none());
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// However wide the page, "Use the same skin for both sides" goes on whole, after the armies'
@@ -864,10 +1288,9 @@ mod tests {
         assert!(labels.contains("Burnt orange slashed with black stripes."), "the chosen skin's details beside them");
         assert!(labels.contains("CUSTOMIZE") && !labels.contains("DELETE"), "a built-in is copied, not deleted");
         assert!(labels.contains("Rebuilt in detail") && labels.contains("TA as it was"), "Reborn and Heritage say how they differ");
-        assert!(labels.contains("COMMANDERS") && labels.contains("AIRCRAFT"), "the preview's units to choose");
         app.skins.browser.query = "tiger".into();
         let labels = render(&ctx, &mut app, 1280.0, 800.0, Vec::new());
-        assert!(labels.contains("1 of 19 skins"));
+        assert!(labels.contains("1 / 19"), "how many are left, by the page's name");
         assert!(!labels.contains("Woodlands\n"));
         assert_eq!(app.config.graphics.unit_skin, "builtin:desert");
         assert_eq!(app.config.graphics.enemy_skin(), "builtin:navy");
@@ -875,12 +1298,352 @@ mod tests {
         app.skins.browser.query.clear();
         app.skins.browser.details_open = true;
         let labels = render(&ctx, &mut app, 600.0, 760.0, Vec::new());
-        assert!(labels.contains("ALL SKINS") && labels.contains("CUSTOMIZE"));
+        assert!(labels.contains("ALL SKINS") && labels.contains("USE FOR YOUR UNITS") && !labels.contains("Woodlands"), "{labels}");
         let escape = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         render(&ctx, &mut app, 600.0, 760.0, vec![escape]);
         assert!(!app.skins.browser.details_open);
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn driven(name: &str, pixels: Vec2) -> Driven {
+        let (mut player, _, _) = Driven::new(name, &["First"], pixels);
+        player.app.open_page(Page::Skins);
+        player.until(|player| !player.app.skins.busy() && !player.app.skins.catalog.entries.is_empty());
+        player.settle();
+        player
+    }
+
+    /// Whether the details say this name (large, at their top).
+    fn titled(player: &Driven, name: &str) -> bool { player.words.iter().any(|word| word.text == name && word.rect.height() > 24.0) }
+
+    /// A skin's name, Enter and Enter are all it takes to dress your units in it. A name that begins so is
+    /// meant before one that only has it in its words, and one that finds nothing sends the keys nowhere.
+    #[test]
+    fn a_name_and_two_enters_dress_your_units() {
+        let mut player = driven("skins_two_enters", vec2(1120.0, 720.0));
+        assert_eq!(player.app.config.graphics.unit_skin, "reborn");
+        let search = "Search skins…";
+        player.focus_on(search);
+        player.frame(vec![Event::Text("no such skin".into())]);
+        player.tap(Key::Enter);
+        assert_eq!(player.focused().as_deref(), Some(search));
+        player.app.skins.browser.query.clear();
+        // ("ur": Urban, not Australia, which has it in its words before it in the library.)
+        player.frame(vec![Event::Text("ur".into())]);
+        player.settle();
+        assert!(player.named("Urban, Digital").is_some(), "{:?}", player.spoken.iter().map(|control| &control.name).collect::<Vec<_>>());
+        player.tap(Key::Enter);
+        assert!(titled(&player, "Urban"));
+        assert_eq!((player.focused().as_deref(), player.app.config.graphics.unit_skin.as_str()), (Some("USE FOR YOUR UNITS"), "reborn"), "nothing is changed by looking");
+        player.tap(Key::Enter);
+        player.until(|player| player.app.config.graphics.unit_skin == "builtin:urban");
+        player.settle();
+        assert!(player.says("USED FOR YOUR UNITS") && player.named("YOURS AND ALLIES: Urban").is_some() && player.named("ENEMY UNITS: Urban").is_some(), "both armies, the chain closed");
+        assert!(player.named("Urban, Digital, Both armies").is_some(), "and its card says so");
+        // The chain opened: the enemy keeps it, whatever yours wear next.
+        player.click("Use the same skin for both sides");
+        player.until(|player| player.app.config.graphics.enemy_unit_skin == "builtin:urban");
+        player.app.skins.browser.query.clear();
+        player.settle();
+        player.bring("Desert, Blotches");
+        player.click("Desert, Blotches");
+        player.settle();
+        player.click("USE FOR YOUR UNITS");
+        player.until(|player| player.app.config.graphics.unit_skin == "builtin:desert");
+        player.settle();
+        assert_eq!(player.app.config.graphics.enemy_skin(), "builtin:urban");
+        assert!(player.named("ENEMY UNITS: Urban").is_some() && player.named("USE FOR ENEMIES").is_some());
+        // From what one army wears to the other's with the keys, which stay on what they press.
+        for (army, skin) in [("ENEMY UNITS: Urban", "Urban"), ("YOURS AND ALLIES: Desert", "Desert")] {
+            player.focus_on(army);
+            player.tap(Key::Enter);
+            player.settle();
+            assert!(titled(&player, skin), "{army}");
+            assert_eq!(player.focused().as_deref(), Some(army));
+        }
+        player.done();
+    }
+
+    /// Enter on a skin's card, or Right off the last column, goes on to dressing your units in it, whatever stands
+    /// level with the card, and Left from there back to it (not to the card level with the button, which would be
+    /// the one chosen then). Once they wear it the keys are on its card again, to go on from.
+    #[test]
+    fn enter_and_right_lead_to_wearing_a_skin_and_left_back_to_it() {
+        let mut player = driven("skins_right_and_left", vec2(1120.0, 720.0));
+        let wear = "USE FOR YOUR UNITS";
+        for (card, name) in [("Heritage, TA as it was", "Heritage"), ("Halloween, Splinter", "Halloween")] {
+            for way in [Key::ArrowRight, Key::Enter] {
+                player.focus_on(card);
+                player.settle();
+                player.tap(way);
+                player.settle();
+                assert_eq!(player.focused().as_deref(), Some(wear), "{way:?} from {card}");
+                assert!(titled(&player, name));
+                player.tap(Key::ArrowLeft);
+                player.settle();
+                assert_eq!(player.focused().as_deref(), Some(card), "and back");
+                assert!(titled(&player, name), "it is still the one chosen");
+            }
+        }
+        player.tap(Key::Enter);
+        player.tap(Key::Enter);
+        player.until(|player| player.app.config.graphics.unit_skin == "builtin:halloween");
+        player.settle();
+        assert_eq!(player.focused().as_deref(), Some("Halloween, Splinter, Both armies"));
+        // (Worn already, there is nothing to go on to: Right goes where it did.)
+        player.tap(Key::ArrowUp);
+        player.settle();
+        assert_eq!(player.focused().as_deref(), Some("Heritage, TA as it was"));
+        player.done();
+    }
+
+    /// A skin put on is seen, not said: nothing on the page moves for it. With a game running, which goes on in the
+    /// skin it began with, it is said.
+    #[test]
+    fn a_skin_put_on_moves_nothing() {
+        let mut player = driven("skins_put_on", vec2(1120.0, 720.0));
+        let foot = |player: &Driven, own: &str| player.named(&format!("YOURS AND ALLIES: {own}")).map(|control| control.rect.top());
+        player.focus_on("Halloween, Splinter");
+        player.settle();
+        let stood = foot(&player, "Reborn");
+        assert!(stood.is_some());
+        // (Not a double click's second: the button has been there for a while.)
+        player.wait(1.0);
+        player.click("USE FOR YOUR UNITS");
+        player.until(|player| player.app.config.graphics.unit_skin == "builtin:halloween");
+        player.settle();
+        let said = "Your units wear Halloween from the next game or benchmark.";
+        assert!(foot(&player, "Halloween") == stood && !player.says(said));
+        player.app.show("running");
+        player.settle();
+        assert!(player.says(said), "the game goes on in the old one");
+        player.done();
+    }
+
+    /// The kinds of units there are to see a skin on, over its picture: each by its name, one of them set.
+    #[test]
+    fn the_kinds_of_units_are_chosen_over_the_picture() {
+        let mut player = driven("skins_kinds", vec2(1120.0, 720.0));
+        for kind in Subjects::ALL {
+            let at = player.named(kind.label()).unwrap_or_else(|| panic!("{kind:?}")).rect;
+            assert!(at.width() >= 24.0 && at.height() >= 24.0, "{kind:?}: {at:?}");
+            player.click(kind.label());
+            assert_eq!(player.app.skins.browser.subjects, kind);
+        }
+        player.done();
+    }
+
+    /// A surprise stands in the details until it is kept (it is one of your skins then, and what dresses the
+    /// armies has KEEP THIS SKIN's place, which the second of a double click does not press), thrown again, put away, or
+    /// left for another skin.
+    #[test]
+    fn a_surprise_is_thrown_kept_and_left() {
+        let mut player = driven("skins_surprise", vec2(1120.0, 720.0));
+        let drawn = |player: &Driven| player.app.skins.browser.draft.as_ref().map(|draft| draft.entry().name);
+        let cards = player.app.skins.catalog.entries.len();
+        player.click("SURPRISE ME");
+        player.settle();
+        let first = drawn(&player).expect("one is thrown");
+        assert!(titled(&player, &first) && player.says("SURPRISE") && player.named("USE FOR YOUR UNITS").is_none());
+        // R throws again, and so does ANOTHER.
+        player.tap(Key::R);
+        let second = drawn(&player).unwrap();
+        player.click("ANOTHER");
+        player.settle();
+        let third = drawn(&player).unwrap();
+        assert!(first != second && second != third && titled(&player, &third), "{first}, {second}, {third}");
+        // With the keys, as often as one likes: they stay on it.
+        player.focus_on("ANOTHER");
+        for n in 0..3 {
+            let before = drawn(&player).unwrap();
+            player.tap(Key::Enter);
+            player.settle();
+            assert!(drawn(&player).is_some_and(|now| now != before), "{n}: another is drawn");
+            assert_eq!(player.focused().as_deref(), Some("ANOTHER"), "{n}");
+        }
+        // Left for a skin of the library, by Escape, or by its cross.
+        let away: [fn(&mut Driven); 3] = [|player| player.click("Heritage, TA as it was"), |player| player.tap(Key::Escape), |player| player.click("Put it away")];
+        for (n, put_away) in away.into_iter().enumerate() {
+            put_away(&mut player);
+            player.settle();
+            assert!(drawn(&player).is_none() && titled(&player, "Heritage") && player.named("KEEP THIS SKIN").is_none(), "{n}");
+            player.ctx.memory_mut(|memory| if let Some(focused) = memory.focused() { memory.surrender_focus(focused) });
+            player.tap(Key::R);
+            assert!(drawn(&player).is_some());
+        }
+        assert_eq!(player.app.skins.catalog.entries.len(), cards, "none of them was kept");
+        // Kept.
+        let name = drawn(&player).unwrap();
+        let keep = player.named("KEEP THIS SKIN").unwrap().rect.center();
+        player.click_at(keep);
+        player.until(|player| !player.app.skins.busy());
+        player.frame(Vec::new());
+        player.click_at(keep);
+        player.settle();
+        let entry = player.app.skins.catalog.entries.iter().find(|entry| entry.name == name).expect("it is one of your skins").clone();
+        assert!(!entry.builtin && entry.author == "First" && entry.livery.is_some() && entry.path.as_ref().is_some_and(|path| path.is_dir()), "{entry:?}");
+        assert_eq!((player.app.skins.catalog.entries.len(), player.app.skins.browser.inspecting.as_str()), (cards + 1, entry.id.as_str()));
+        assert!(titled(&player, &name) && drawn(&player).is_none() && player.app.skins.feedback.is_none());
+        assert_eq!(player.app.config.graphics.unit_skin, "reborn", "nor worn at the same press");
+        assert_eq!(player.named("USE FOR YOUR UNITS").unwrap().rect.center().round(), keep.round(), "what dresses the armies in it stands there");
+        // With the keys, they go on to it.
+        player.tap(Key::R);
+        player.focus_on("KEEP THIS SKIN");
+        player.tap(Key::Enter);
+        player.until(|player| !player.app.skins.busy());
+        player.settle();
+        assert_eq!((player.focused().as_deref(), player.app.skins.catalog.entries.len()), (Some("USE FOR YOUR UNITS"), cards + 2));
+        player.done();
+    }
+
+    /// Taken to the editor and left there unsaved, a surprise stands in the details as it did; saved, it is the
+    /// chosen skin. On a narrow page it takes the library's place, and the way back leaves it.
+    #[test]
+    fn a_surprise_goes_through_the_editor_and_shows_on_a_narrow_page() {
+        let mut player = driven("skins_surprise_editor", vec2(1120.0, 720.0));
+        player.tap(Key::R);
+        let name = player.app.skins.browser.draft.as_ref().unwrap().entry().name;
+        player.click("EDIT");
+        player.settle();
+        assert!(player.app.skins.editor.as_ref().is_some_and(|editor| editor.manifest.name == name));
+        let before = player.app.skins.editor.as_ref().unwrap().manifest.livery.clone();
+        player.click("SURPRISE ME");
+        assert_ne!(player.app.skins.editor.as_ref().unwrap().manifest.livery, before);
+        player.click("UNDO");
+        assert_eq!(player.app.skins.editor.as_ref().unwrap().manifest.livery, before, "a throw is one step to undo");
+        player.app.skins.editor = None;
+        player.settle();
+        assert!(titled(&player, &name) && player.named("KEEP THIS SKIN").is_some());
+        player.pixels = vec2(700.0, 760.0);
+        player.settle();
+        player.app.skins.browser.draft = None;
+        player.settle();
+        assert!(player.named("ALL SKINS").is_none(), "the library");
+        // (By its key: where the head has little room the die is in its menu.)
+        player.tap(Key::R);
+        player.settle();
+        assert!(player.named("ALL SKINS").is_some() && player.named("KEEP THIS SKIN").is_some());
+        player.click("ALL SKINS");
+        player.settle();
+        assert!(player.app.skins.browser.draft.is_none() && player.named("ALL SKINS").is_none(), "the library again");
+        player.done();
+    }
+
+    /// In the editor the keys stay on what they press through what it changes: on UNDO, as the state beside it goes
+    /// from unsaved to saved and back; on + COLOUR for as long as there is room for another, then on the cross that
+    /// takes one away, until there is one left.
+    #[test]
+    fn the_editors_keys_stay_on_what_they_press() {
+        let mut player = driven("skins_editor_keys", vec2(1600.0, 900.0));
+        // (A skin of one's own: opened, it is saved.)
+        player.tap(Key::R);
+        player.click("KEEP THIS SKIN");
+        player.until(|player| !player.app.skins.busy());
+        player.settle();
+        player.click("EDIT");
+        player.until(|player| player.app.skins.editor.is_some());
+        player.settle();
+        assert!(player.says("Saved"));
+        for _ in 0..2 {
+            player.click("SURPRISE ME");
+            player.wait(2.0);
+        }
+        player.focus_on("UNDO");
+        for saved in [false, true] {
+            player.tap(Key::Enter);
+            assert_eq!((player.says("Saved"), player.focused().as_deref()), (saved, Some("UNDO")));
+        }
+        player.focus_on("REDO");
+        for more in [true, false] {
+            player.tap(Key::Enter);
+            assert_eq!((player.says("Unsaved changes"), player.focused().as_deref()), (true, Some("REDO")), "more to do again: {more}");
+        }
+        let colours = |player: &Driven| player.app.skins.editor.as_ref().and_then(|editor| editor.manifest.livery.as_ref()).map_or(0, |livery| livery.colours.len());
+        let (more, fewer) = ("+ COLOUR", "Take the last colour away");
+        while colours(&player) > 1 {
+            player.bring(fewer);
+            player.click(fewer);
+        }
+        player.focus_on(more);
+        for (count, on) in [(2, more), (3, fewer), (2, fewer), (1, more), (2, more)] {
+            player.tap(Key::Enter);
+            assert_eq!((colours(&player), player.focused().as_deref()), (count, Some(on)));
+        }
+        player.done();
+    }
+
+    /// A skin whose changes are not saved is never replaced unasked: whatever opens another in the editor, or goes
+    /// to one in the library, asks first. KEEP EDITING forgets what was asked for; it goes on once the changes are
+    /// let go of, or saved.
+    #[test]
+    fn changes_not_saved_are_asked_about_before_another_skin_takes_their_place() {
+        let mut player = driven("skins_at_risk", vec2(1120.0, 720.0));
+        let change = |player: &mut Driven| {
+            player.app.skins.browser.draft = None;
+            player.settle();
+            player.tap(Key::R);
+            player.click("EDIT");
+            player.settle();
+            player.click("SURPRISE ME");
+            player.settle();
+            assert!(player.app.skins.editor.as_ref().is_some_and(|editor| editor.changed()));
+        };
+        let edited = |player: &Driven| player.app.skins.editor.as_ref().map(|editor| editor.manifest.name.clone());
+        let asks = |player: &mut Driven, next: &Action| {
+            player.app.push(next.clone());
+            player.settle();
+            assert_eq!(player.app.skins.ask, Some(Ask::Leave), "{next:?}");
+            player.wait(0.6);
+        };
+        // (A button of the question, not the editor's of the same name under it.)
+        let answer = |player: &mut Driven, name: &str| {
+            let over = player.named("KEEP EDITING").expect("the question").layer;
+            let at = player.spoken.iter().find(|control| control.name == name && control.layer == over).unwrap_or_else(|| panic!("{name}")).rect.center();
+            player.click_at(at);
+            player.settle();
+        };
+        let tiger = Action::GoTo(crate::pages::Place::Skin("builtin:tiger".into()), String::new());
+        let others = [Action::NewSkin, Action::CustomizeSkin("builtin:desert".into()), tiger.clone()];
+        change(&mut player);
+        let mine = edited(&player);
+        for next in &others {
+            asks(&mut player, next);
+            assert_eq!(edited(&player), mine, "{next:?}: untouched meanwhile");
+            answer(&mut player, "KEEP EDITING");
+            assert!(player.app.skins.ask.is_none() && player.app.skins.then.is_none(), "{next:?}: forgotten");
+            assert_eq!(edited(&player), mine);
+        }
+        // Let go of, what was asked for goes on.
+        for next in &others {
+            asks(&mut player, next);
+            answer(&mut player, "DISCARD CHANGES");
+            if matches!(next, Action::GoTo(..)) {
+                assert!(player.app.skins.editor.is_none() && player.app.skins.browser.inspecting == "builtin:tiger", "it is shown in the library");
+            } else {
+                player.until(|player| player.app.skins.editor.as_ref().is_some_and(|editor| !editor.changed()));
+                assert_ne!(edited(&player), mine, "{next:?}");
+            }
+            player.app.skins.editor = None;
+            player.settle();
+            change(&mut player);
+        }
+        // Saved, too, once it has a name; the name not given, the player stays in the editor.
+        let next = Action::CustomizeSkin("builtin:desert".into());
+        let mine = edited(&player);
+        asks(&mut player, &next);
+        answer(&mut player, "SAVE");
+        assert!(matches!(player.app.skins.ask, Some(Ask::SaveAs(_))), "{:?}", player.app.skins.ask);
+        player.click("CANCEL");
+        player.settle();
+        assert!(player.app.skins.ask.is_none() && player.app.skins.then.is_none() && edited(&player) == mine);
+        asks(&mut player, &next);
+        answer(&mut player, "SAVE");
+        player.frame(vec![Event::Text("Saved first".into())]);
+        player.tap(Key::Enter);
+        player.until(|player| edited(player).is_some_and(|name| name.starts_with("Desert")));
+        assert!(player.app.skins.catalog.entries.iter().any(|entry| entry.name == "Saved first"), "{:?}", player.app.skins.catalog.entries.iter().map(|entry| &entry.name).collect::<Vec<_>>());
+        player.done();
     }
 
     /// A skin's menu, from a right-click or Shift+F10 on its card: what its details offer (to
@@ -908,7 +1671,8 @@ mod tests {
             for shape in &output.shapes { walk(&shape.shape, &mut texts); }
             texts
         };
-        let find = |texts: &[(String, Rect)], label: &str| texts.iter().find(|(text, _)| text == label).map(|(_, rect)| *rect);
+        // (The menu's, painted over the details that say the same.)
+        let find = |texts: &[(String, Rect)], label: &str| texts.iter().rfind(|(text, _)| text == label).map(|(_, rect)| *rect);
         frame(&mut app, Vec::new());
         frame(&mut app, Vec::new());
         let desert = ctx.read_response(Id::new(("skin_card", "builtin:desert"))).expect("the Desert card").rect;
@@ -1163,6 +1927,62 @@ mod tests {
         let save_as = shown.iter().find(|(text, _)| text == "SAVE AS…").expect("SAVE AS…").1.center();
         for events in click(save_as) { frame_with_dialogs(&ctx, &mut app, events); }
         assert_eq!(app.skins.ask, Some(Ask::SaveAs("Desert copy 2".into())));
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Up goes to the card above from any row, not past the rows between to the page's controls; a
+    /// skin removed gives its place, and the keys its card had, to the next (the last to the one
+    /// before), the details it showed on a narrow page to the library.
+    #[test]
+    fn up_goes_to_the_card_above_and_a_skin_removed_gives_way_to_the_next() {
+        let (folder, ctx, mut app) = app("up_and_removed");
+        app.skins.catalog.entries = (0..24).map(|i| Entry { id: format!("skin-{i:02}"), name: format!("Skin {i:02}"),
+            author: String::new(), description: String::new(), builtin: false, path: None, livery: None, texture_count: 1, unit_count: 0, version: 0 }).collect();
+        app.skins.browser.inspecting = "skin-00".into();
+        let id = |at: usize| skin_card_id(&format!("skin-{at:02}"));
+        for _ in 0..3 { render(&ctx, &mut app, 1280.0, 900.0, Vec::new()); }
+        let top = |at: usize| ctx.read_response(id(at)).map(|card| card.rect.top());
+        let across = (0..24).take_while(|at| top(*at) == top(0)).count();
+        assert!((2..=6).contains(&across), "{across} cards in a row");
+        let from = 2 * across + 1;
+        app.skins.browser.reveal = Some(format!("skin-{from:02}"));
+        ctx.memory_mut(|memory| memory.request_focus(id(from)));
+        for _ in 0..3 { render(&ctx, &mut app, 1280.0, 900.0, Vec::new()); }
+        let press = |app: &mut LauncherApp, key: egui::Key| {
+            for pressed in [true, false] {
+                render(&ctx, app, 1280.0, 900.0, vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }]);
+            }
+            (0..24).find(|at| ctx.memory(|memory| memory.focused()) == Some(id(*at)))
+        };
+        for to in [across + 1, 1] {
+            assert_eq!(press(&mut app, egui::Key::ArrowUp), Some(to));
+        }
+        // (Out of the list. And from the search field down to what it found, a card: not nowhere, and
+        // not to the list as a whole.)
+        assert_eq!(press(&mut app, egui::Key::ArrowUp), None);
+        ctx.memory_mut(|memory| memory.request_focus(skin_search_id()));
+        // (The list comes to rest at its top.)
+        for _ in 0..40 { render(&ctx, &mut app, 1280.0, 900.0, Vec::new()); }
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(skin_search_id()));
+        while press(&mut app, egui::Key::ArrowDown).is_none_or(|at| at >= across) {
+            let over = ctx.memory(|memory| memory.focused()).filter(|on| *on != skin_search_id()).and_then(|on| ctx.read_response(on)).expect("on from the field").rect;
+            assert!(over.bottom() <= top(0).unwrap(), "{over:?} is over the list, {:?}", top(0));
+        }
+        ctx.memory_mut(|memory| memory.request_focus(id(1)));
+        render(&ctx, &mut app, 1280.0, 900.0, Vec::new());
+        app.skins.catalog.entries.retain(|entry| entry.id != "skin-01");
+        for _ in 0..2 { render(&ctx, &mut app, 1280.0, 900.0, Vec::new()); }
+        assert_eq!(app.skins.browser.inspecting, "skin-02");
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(id(2)));
+        app.skins.browser.inspecting = "skin-23".into();
+        render(&ctx, &mut app, 600.0, 760.0, Vec::new());
+        app.skins.browser.details_open = true;
+        render(&ctx, &mut app, 600.0, 760.0, Vec::new());
+        assert!(app.skins.browser.details_open);
+        app.skins.catalog.entries.retain(|entry| entry.id != "skin-23");
+        render(&ctx, &mut app, 600.0, 760.0, Vec::new());
+        assert_eq!((app.skins.browser.inspecting.as_str(), app.skins.browser.details_open), ("skin-22", false));
         drop(app);
         let _ = std::fs::remove_dir_all(folder);
     }

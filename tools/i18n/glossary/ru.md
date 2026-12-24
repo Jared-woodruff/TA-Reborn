@@ -877,3 +877,21 @@ Mods that come with TA Reborn and its own computer player (2026-12: `setup.rs`, 
 | the mod a computer player here comes with / the mods these computer players come with | мод {name}, нужный компьютерному игроку в лобби (одному из компьютерных игроков этой битвы) / моды этих компьютерных игроков |
 | a person's status in the lobby (as the map's) | "{person}: нет мода {name}…", "{name}: другая версия мода {mod}", "{person}: моды компьютерных игроков есть"; tags НЕТ {name} / ДРУГАЯ ВЕРСИЯ {name} / ПРОВЕРКА КОМПЬЮТЕРНЫХ ИГРОКОВ… |
 | the host seats another computer player | хост выберет другого компьютерного игрока |
+
+## The launcher redrawn and the loading screens (2026-12: `pages/tray.rs`, `pages/loadouts.rs`, `pages/score/share.rs`, `pages/skins.rs`, `skin_surprise.rs`, `pages/finder/found.rs`)
+
+An entry of a menu named in a sentence is пункт «…» в меню выше. A command that opens a folder is named by the
+folder (ПАПКА СОХРАНЕНИЙ), so that the search finds it by its first words. A surprise livery is a noun with a
+number after it ("Косатка 42").
+
+| English | Русский |
+|---|---|
+| FILTERS / MORE… / PAGES / CHANGED (settings) | ФИЛЬТРЫ / ЕЩЁ… / СТРАНИЦЫ / ИЗМЕНЁННЫЕ |
+| UNDER WAY / WAITING ITS TURN / Up next / ALL IN (downloads and installs) | В РАБОТЕ / В ОЧЕРЕДИ / На очереди / ВСЁ ГОТОВО |
+| out of reach (with the extra folder) / {n} not installed (a set's card: little room) | недоступно / Не хватает: {n} |
+| wins over {name} / gives way to {name} (load order) | побеждает {name} / уступает {name} |
+| THE RUN / card (a run as a picture) / SHOW IT OFF / BEST YET | ПРОГОН / карточка / ПОХВАСТАТЬСЯ / РЕКОРД |
+| SURPRISE / drawn by lot / ANOTHER / finish (a livery's) | СЮРПРИЗ / случайные (цвета, узор и отделка) / ДРУГОЙ / отделка |
+| NOT IMPORTED (maps, a button's short name) | НЕДОСТАЮЩИЕ |
+| how it came (a setting / the game without mods) | исходное значение / в исходном виде |
+| DEPLOYING (the PLAY button) / A LONGER START | РАЗВЁРТЫВАНИЕ / ДОЛГИЙ ЗАПУСК |

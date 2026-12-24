@@ -195,7 +195,7 @@ fn progress_row(ui: &mut Ui, rank: &Rank) {
 
 /// The achievements the profile shows (those it has earned).
 fn showcased(profile: &Profile, data: &CareerData) -> Vec<&'static Achievement> {
-    profile.showcase.iter().filter_map(|id| achievements::find(id)).filter(|a| a.is_unlocked(&data.career)).collect()
+    achievements::on_show(&profile.showcase, &data.career)
 }
 
 /// The showcase's badges `gap` apart, each a click away from its page.

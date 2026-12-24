@@ -10,16 +10,19 @@
 //! [`settings`] the settings screen the game and the launcher share; [`keys`] the game's keys
 //! as they are named, and the wait for a new one; [`sound`] the
 //! interface sounds widgets ask for; [`motion`] whether idle animations run or hold still;
-//! [`zoom`] keeps the pointer where it is as the interface's scale changes.
+//! [`fresh`] keeps a double click's second click from what the first brought up; [`zoom`] keeps
+//! the pointer where it is as the interface's scale changes.
 
 pub mod badges;
 pub mod benchmark;
 pub mod credits;
 pub mod faction;
+pub mod fresh;
 pub mod i18n;
 pub mod icon;
 pub mod keys;
 pub mod loading;
+pub mod lockup;
 pub mod metal;
 pub mod motion;
 pub mod pad;

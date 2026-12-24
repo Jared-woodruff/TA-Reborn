@@ -284,7 +284,7 @@ others. A mod's manifest can name:
   resolve: update TA Reborn, or turn the mod off. Its card shows a red lamp.
 
 When the order cannot be resolved, the problem takes the place of the effective order, with what
-puts it right: **ENABLE name** for a dependency installed but off, **GET name** for one the
+puts it right: **TURN ON name** for a dependency installed but off, **GET name** for one the
 catalogue can download, **SHOW name** for one its card says how to get (its website, a file you
 have), **INSTALL FROM FILE…** for one the catalogue does not know, and **TURN OFF name** for the mod
 that needs it, for a mod that needs a
@@ -299,7 +299,7 @@ mod out: the game starts without mods, and its title screen says why.
 | "X cannot be on with Y" | X's manifest says the two break each other: turn one of them off (**TURN OFF X** or **TURN OFF Y**). |
 | "X needs TA Reborn 1.0.7 or later" | Update TA Reborn (the launcher's Play page offers updates), or turn X off (**TURN OFF X**). |
 | "X is on, but its manifest … does not read: …" | Fix its `mod.toml` ([troubleshooting](#troubleshooting)). |
-| "X needs Y, which is not on" | Turn Y on (**ENABLE Y**), or turn X off (**TURN OFF X**). |
+| "X needs Y, which is not on" | Turn Y on (**TURN ON Y**), or turn X off (**TURN OFF X**). |
 | "X needs Y, which is not installed" | Install Y (**GET Y** where the catalogue has it), or turn X off (**TURN OFF X**). |
 | "These mods each need another loaded before them: …" | Their `depends` make a circle: one of the mods is wrong. |
 | "These mods need one another more than 64 deep: …" | A chain of dependencies too long: one of the mods is wrong. |
@@ -482,7 +482,7 @@ shows who lacks it.
 | Installed mods (the user folder) | `%APPDATA%\TA Reborn\mods\` | `~/.config/ta-reborn/mods/` |
 | The check's reports | `%APPDATA%\TA Reborn\cache\mod-validation\` | `…/cache/mod-validation/` |
 | Catalogue pictures, downloads and unpacking | `%APPDATA%\TA Reborn\cache\moddb\` | `…/cache/moddb/` |
-| Logs | `%APPDATA%\TA Reborn\logs\launcher.log` and `game.log` | `…/logs/` |
+| Logs | `%APPDATA%\TA Reborn\logs\launcher.log` (`launcher-previous.log`, the time before) and `game.log` | `…/logs/` |
 
 Each commander profile has settings of its own, so its own load order, hidden mods and extra
 folder; installed mods are shared by all of them. The settings' `[mods]` section:

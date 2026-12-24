@@ -56,7 +56,7 @@ pub struct PortraitStudio {
     finish_layout: wgpu::BindGroupLayout,
     /// Scratch targets of the last size drawn (twice the picture's): the scene's colour
     /// (multisampled as the battle's), its depth, and the colour resolved.
-    targets: Option<(u32, Target, Target, Option<Target>)>,
+    targets: Option<([u32; 2], Target, Target, Option<Target>)>,
 }
 
 impl PortraitStudio {
@@ -143,7 +143,7 @@ impl PortraitStudio {
         frame: &wgpu::BindGroup, request: &PortraitRequest, settings: StudioSettings) -> Option<wgpu::Texture> {
         let size = request.size.clamp(8, 1024);
         let inner = size * 2;
-        let StudioSettings { samples, art_reborn, colour_blind, hd, exposure, frame_scale } = settings;
+        let StudioSettings { art_reborn, colour_blind, hd, frame_scale, .. } = settings;
         // (Framed by what is above the ground of a unit standing on land.)
         let points: Vec<Vec3> = models.library.corners(request.model)
             .filter_map(|(piece, p)| request.pieces.get(piece as usize).filter(|m| **m != Mat4::ZERO).map(|m| m.transform_point3(p)))
@@ -155,39 +155,44 @@ impl PortraitStudio {
         let scale = frame_scale.clamp(0.5, 1.0);
         let view_proj = Mat4::from_scale(Vec3::new(scale, scale, 1.0)) * view_proj;
         let u = studio_uniform(view_proj, eye, light, inner, art_reborn, colour_blind, hd);
-        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&u));
+        let instance = DrawInstance {
+            model: request.model,
+            pieces: request.pieces,
+            team: request.team,
+            flags: if request.ground { crate::model::FLAG_ABOVE_GROUND } else { 0 },
+            build: 1.0,
+            damage: 0.0,
+            piece: None,
+            travel: [0.0; 2],
+            playing: crate::model::PLAYING_ALL,
+            key: 0,
+        };
+        self.picture(device, queue, models, frame, &u, [instance], [size, size], settings)
+    }
+
+    /// A picture `size` pixels across of `instances`, seen and lit as `u` says (its `screen` twice the
+    /// picture's size): a portrait's one model, or several standing together (`crate::parade`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn picture<'a>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, models: &mut ModelRenderer, frame: &wgpu::BindGroup,
+        u: &FrameUniform, instances: impl IntoIterator<Item = DrawInstance<'a>>, size: [u32; 2], settings: StudioSettings) -> Option<wgpu::Texture> {
+        let StudioSettings { samples, art_reborn, exposure, .. } = settings;
+        let inner = size.map(|side| side * 2);
+        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(u));
         models.set_art_style(art_reborn);
-        models.prepare(
-            device,
-            queue,
-            [DrawInstance {
-                model: request.model,
-                pieces: request.pieces,
-                team: request.team,
-                flags: if request.ground { crate::model::FLAG_ABOVE_GROUND } else { 0 },
-                build: 1.0,
-                damage: 0.0,
-                piece: None,
-                travel: [0.0; 2],
-                playing: crate::model::PLAYING_ALL,
-                key: 0,
-            }],
-            None,
-            false,
-        );
+        models.prepare(device, queue, instances, None, false);
         // (Drawn once and kept: in its paint, not in its colours on average for want of it yet.)
         models.wait_for_paint(device, queue);
         if self.targets.as_ref().is_none_or(|t| t.0 != inner) {
             let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-            let color = Target::new(device, "portrait colour", inner, inner, util::HDR_FORMAT, samples, usage);
-            let depth = Target::new(device, "portrait depth", inner, inner, util::DEPTH_FORMAT, samples, wgpu::TextureUsages::RENDER_ATTACHMENT);
-            let resolve = (samples > 1).then(|| Target::new(device, "portrait resolve", inner, inner, util::HDR_FORMAT, 1, usage));
+            let color = Target::new(device, "portrait colour", inner[0], inner[1], util::HDR_FORMAT, samples, usage);
+            let depth = Target::new(device, "portrait depth", inner[0], inner[1], util::DEPTH_FORMAT, samples, wgpu::TextureUsages::RENDER_ATTACHMENT);
+            let resolve = (samples > 1).then(|| Target::new(device, "portrait resolve", inner[0], inner[1], util::HDR_FORMAT, 1, usage));
             self.targets = Some((inner, color, depth, resolve));
         }
         let (_, color, depth, resolve) = self.targets.as_ref()?;
         let picture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("portrait"),
-            size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -275,7 +280,27 @@ fn frame_model(corners: &[Vec3]) -> Option<(Mat4, Vec3, Vec3)> {
     let right = forward.cross(Vec3::Y).normalize();
     let up = right.cross(forward);
     let tan = (FOV.to_radians() * 0.5).tan();
-    let (half_x, half_y) = (tan * (1.0 - MARGIN), tan * (1.0 - MARGIN - LIFT));
+    let (mut target, distance) = fit(corners, to_eye, glam::Vec2::new(tan * (1.0 - MARGIN), tan * (1.0 - MARGIN - LIFT)));
+    // Standing over the middle of the picture.
+    target -= up * (LIFT * tan * distance);
+    let eye = target - forward * distance;
+    let reach = corners.iter().map(|&c| (c - eye).length()).fold(0.0f32, f32::max);
+    let near = (distance - reach * 1.2).max(distance * 0.05).max(0.5);
+    let far = distance + reach * 1.2;
+    let view = glam::camera::rh::view::look_at_mat4(eye, target, Vec3::Y);
+    let proj = glam::camera::rh::proj::directx::perspective(FOV.to_radians(), 1.0, near, far);
+    // The key light over the viewer's left shoulder, high.
+    let light = (up * 0.9 - right * 0.75 + to_eye * 0.55).normalize();
+    (distance.is_finite()).then_some((proj * view, eye, light))
+}
+
+/// What a camera looking against `to_eye` looks at, and from how far, so that all of `corners` are within `half` of
+/// its picture's middle (the tangents of the angles across and up), as far from one side as from the other.
+pub(crate) fn fit(corners: &[Vec3], to_eye: Vec3, half: glam::Vec2) -> (Vec3, f32) {
+    let (lo, hi) = corners.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+    let forward = -to_eye;
+    let right = forward.cross(Vec3::Y).normalize();
+    let up = right.cross(forward);
     // Far enough back that every corner is in the picture, then the picture centred on them.
     let mut target = (lo + hi) * 0.5;
     let mut distance = 1.0f32;
@@ -285,7 +310,7 @@ fn frame_model(corners: &[Vec3]) -> Option<(Mat4, Vec3, Vec3)> {
             .map(|&c| {
                 let p = c - target;
                 let depth = p.dot(forward);
-                (p.dot(right).abs() / half_x - depth).max(p.dot(up).abs() / half_y - depth)
+                (p.dot(right).abs() / half.x - depth).max(p.dot(up).abs() / half.y - depth)
             })
             .fold(1.0f32, f32::max);
         // Centre the corners' extent on the view.
@@ -300,21 +325,11 @@ fn frame_model(corners: &[Vec3]) -> Option<(Mat4, Vec3, Vec3)> {
         let mid = (lo + hi) * 0.5;
         target += (right * mid.x + up * mid.y) * distance;
     }
-    // Standing over the middle of the picture.
-    target -= up * (LIFT * tan * distance);
-    let eye = target - forward * distance;
-    let reach = corners.iter().map(|&c| (c - eye).length()).fold(0.0f32, f32::max);
-    let near = (distance - reach * 1.2).max(distance * 0.05).max(0.5);
-    let far = distance + reach * 1.2;
-    let view = glam::camera::rh::view::look_at_mat4(eye, target, Vec3::Y);
-    let proj = glam::camera::rh::proj::directx::perspective(FOV.to_radians(), 1.0, near, far);
-    // The key light over the viewer's left shoulder, high.
-    let light = (up * 0.9 - right * 0.75 + to_eye * 0.55).normalize();
-    (distance.is_finite()).then_some((proj * view, eye, light))
+    (target, distance)
 }
 
 /// The studio's frame: the view, the key light and the sky's light; nothing of the battle.
-fn studio_uniform(view_proj: Mat4, eye: Vec3, light: Vec3, size: u32, art_reborn: bool, colour_blind: bool, hd: f32) -> FrameUniform {
+pub(crate) fn studio_uniform(view_proj: Mat4, eye: Vec3, light: Vec3, size: u32, art_reborn: bool, colour_blind: bool, hd: f32) -> FrameUniform {
     let mut u = FrameUniform::zeroed();
     u.view_proj = view_proj.to_cols_array_2d();
     u.inv_view_proj = view_proj.inverse().to_cols_array_2d();

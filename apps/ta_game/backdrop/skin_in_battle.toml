@@ -1,0 +1,188 @@
+# A unit skin in battle (apps/ta_game/src/backdrop.rs, `Plan::skin`; the game's --skin-in-battle,
+# the launcher's SEE IT IN BATTLE): Mirage Basin in the late afternoon. A Commander walks up to the
+# camera with his army behind him, past it on both sides, and into a Core raid; the camera goes
+# back before him, turns as they pass and follows over their shoulders, one take. Side 0 wears the
+# skin, side 1 the enemy's; for a Core commander the sides change over (`backdrop::CORE_CAST`).
+# With reduced motion the last key's view is held, past the scene's end: the whole army coming up
+# to the camera. (Play it alone: --demo stage, TA_STAGE=<this file>, TA_SKIN, TA_ENEMY_SKIN.)
+map = "Mirage Basin"
+time = [[0, 16.35], [27, 16.60]]
+seed = 21
+missing = "skip"
+
+# (The Commander stands in the enemy's fire: he and his are there at the end of it.)
+[[player]]
+index = 0
+invulnerable = true
+
+[[clear]]
+at = [6913, 7214]
+radius = 1300
+
+# The column, heading 250 (west by south): the Commander, two Stumpies at his sides, Bulldogs, Zeuses
+# and Merls behind.
+[[unit]]
+type = "ARMCOM"
+side = 0
+at = [7205, 7139]
+heading = 250
+label = "lead"
+
+[[unit]]
+type = "ARMSTUMP"
+side = 0
+at = [7239, 7086]
+heading = 250
+label = "first"
+count = 2
+spacing = [140, 60]
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [7327, 7063]
+heading = 250
+label = "tanks"
+count = 4
+spacing = [68, 70]
+
+[[unit]]
+type = "ARMZEUS"
+side = 0
+at = [7397, 7037]
+heading = 250
+label = "kbots"
+count = 4
+spacing = [58, 60]
+
+[[unit]]
+type = "ARMMERL"
+side = 0
+at = [7477, 7008]
+heading = 250
+label = "last"
+count = 2
+spacing = [100, 70]
+
+# The raid, coming to meet it: Raiders, Goliaths and Thuds.
+[[unit]]
+type = "CORRAID"
+side = 1
+at = [6246, 7456]
+heading = 70
+label = "raiders"
+count = 4
+spacing = [92, 60]
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [6152, 7491]
+heading = 70
+label = "goliaths"
+count = 2
+spacing = [150, 60]
+
+[[unit]]
+type = "CORTHUD"
+side = 1
+at = [6077, 7518]
+heading = 70
+label = "thuds"
+count = 4
+spacing = [70, 60]
+
+[[order]]
+t = 0.2
+units = ["lead", "first", "tanks", "kbots", "last"]
+do = "move"
+at = [6791, 7258]
+formation = true
+
+[[order]]
+t = 1.0
+units = ["raiders", "goliaths", "thuds"]
+do = "move"
+at = [6706, 7289]
+formation = true
+
+# The lines in range of each other: the D-gun, twice.
+[[order]]
+t = 15.5
+units = "lead"
+do = "dgun"
+target = "goliaths"
+
+[[order]]
+t = 19.0
+units = "lead"
+do = "dgun"
+target = "raiders"
+
+# Back before the Commander, low.
+[[camera.key]]
+t = 0
+eye = [7115, 7136]
+height = 8
+track = "lead"
+look_height = 21
+fov = 42
+
+[[camera.key]]
+t = 5.5
+eye = [6982, 7186]
+height = 9
+track = "lead"
+look_height = 19
+fov = 42
+
+# He goes by; the tanks and the kbots come past on both sides.
+[[camera.key]]
+t = 8.5
+eye = [6949, 7201]
+height = 12
+look = [7084, 7156]
+look_height = 14
+fov = 44
+
+[[camera.key]]
+t = 11
+eye = [6943, 7203]
+height = 15
+look = [7030, 7214]
+look_height = 12
+fov = 46
+
+# Round with them, and over their shoulders into the fight.
+[[camera.key]]
+t = 13.5
+eye = [6921, 7211]
+height = 20
+look = [6805, 7296]
+look_height = 16
+fov = 46
+
+[[camera.key]]
+t = 18
+eye = [6892, 7221]
+height = 23
+look = [6693, 7311]
+look_height = 12
+fov = 42
+
+[[camera.key]]
+t = 27
+eye = [6864, 7231]
+height = 27
+look = [6652, 7315]
+look_height = 10
+fov = 38
+
+# The view held with reduced motion (`backdrop::SKIN_HELD`).
+[[camera.key]]
+t = 90
+eye = [6641, 7110]
+height = 70
+look = [6960, 7197]
+look_height = 8
+fov = 40

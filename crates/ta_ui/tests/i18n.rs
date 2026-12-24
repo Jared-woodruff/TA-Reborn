@@ -4,7 +4,7 @@
 //! language's or the pseudo-language's while it ran ("[2 / 10 h]" for "2 / 10 h"). One test,
 //! its cases in order, for the same reason.
 
-use ta_ui::i18n::{PSEUDO_CODE, language, languages, set_language, t, tf};
+use ta_ui::i18n::{PSEUDO_CODE, generation, language, languages, set_language, t, tf};
 
 #[test]
 fn languages_translate_and_fall_back_to_english() {
@@ -24,6 +24,15 @@ fn languages_translate_and_fall_back_to_english() {
     assert_eq!(t("EMPTY"), "EMPTY");
     assert_eq!(tf("{n} units", &[("n", &12)]), "12 Einheiten");
     assert_eq!(language(), "xx");
+
+    // Set again as it was, nothing has changed, nor is a word of it kept twice; with other words, it has.
+    let (now, word) = (generation(), t("SKIRMISH").as_ptr());
+    assert!(now > 0);
+    set_language("xx", &dirs).unwrap();
+    assert_eq!((generation(), t("SKIRMISH").as_ptr()), (now, word));
+    std::fs::write(dir.join("xx.toml"), "[language]\nname = \"Test\"\n[strings]\n\"SKIRMISH\" = \"PLÄNKELEI\"\n").unwrap();
+    set_language("xx", &dirs).unwrap();
+    assert!(generation() > now && t("SKIRMISH") == "PLÄNKELEI");
 
     set_language(PSEUDO_CODE, &dirs).unwrap();
     assert_eq!(t("CAMPAIGN"), "[CÁMPÁÍGN]");

@@ -3,38 +3,29 @@
 //! battles) and the commanders of this device, to switch between, edit, delete or add to.
 //! What it shows is read off the interface's thread when the page is shown.
 
-use egui::{Align, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use ta_config::profiles::{Career, Profile, Unreadable};
-use ta_ui::i18n::{grouped, n, t, tf};
+use egui::{Align, Layout, RichText, Ui, UiBuilder};
+use ta_config::profiles::Profile;
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
 use ta_ui::tooltip::TooltipExt as _;
-use ta_ui::profiles::{CareerAction, CareerData, CareerTab, HeroSize};
+use ta_ui::profiles::{CareerAction, CareerData, CareerTab};
 
 use super::LauncherApp;
 use super::profiles::{CareerFile, Details, DetailsFailed, DetailsRead, ProfileTab};
+use crate::pages::{Asked, Who, roster};
+use crate::pages::roster::{Rank, RowAction, UnreadableAction, unreadable_profiles};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
-/// What a commander's row in the Commanders tab asks for.
-enum RowAction { Switch, Edit, Delete }
-
-/// What a row of a profile that cannot be read asks for.
-#[derive(Clone, Copy)]
-enum UnreadableAction { Open, Remove }
-
-/// A commander's rank as their row shows it: their career's, or that it is not read yet, or that
-/// it cannot be.
-#[derive(Clone, Copy)]
-enum Rank<'a> { Of(&'a Career), Unknown, Unreadable }
-
 impl LauncherApp {
     /// Why profiles cannot be switched, edited or deleted now, if they cannot.
-    pub(super) fn profile_blocked(&self) -> Option<&'static str> {
+    pub(crate) fn profile_blocked(&self) -> Option<&'static str> {
         if self.game_running() {
             Some(t("Close the game first: commanders are switched between games."))
         } else if self.installer.busy() {
             Some(t("Wait for the mod being installed"))
-        } else if self.maps.busy() {
+        } else if self.maps.importing() {
+            // (A look through the maps, which writes nothing, is begun again for the next commander.)
             Some(t("Wait for the maps being imported"))
         } else if self.supcom.importing() {
             // (What a Supreme Commander import makes is turned on for the commander who asked for
@@ -46,73 +37,122 @@ impl LauncherApp {
             Some(t("Wait for the Supreme Commander music being made, then try again."))
         } else if self.supcom.menus.importing() {
             Some(t("Wait for the Supreme Commander menus being made, then try again."))
-        } else if self.skins.busy() {
+        } else if self.skins.working() {
+            // (Every switch begins a look through the skins: were it waited for, the rows would go down a
+            // line and up again under the pointer.)
             Some(t("Wait for the current skin operation to finish, then try again."))
         } else if self.skins.editor.as_ref().is_some_and(|e| e.changed()) {
             Some(t("Save or close the skin you are editing first"))
         } else { None }
     }
 
+    /// Whether the active commander's record is read, or cannot be.
+    #[cfg(test)]
+    pub(super) fn profile_read(&self) -> bool {
+        self.profiles.active.is_none() || self.profiles.details.is_some() || self.profiles.details_error.is_some()
+    }
+
     pub(super) fn profile_page(&mut self, ui: &mut Ui) {
+        self.take_in_pictures(ui.ctx());
         let Some(profile) = self.profiles.active.clone() else {
             self.no_profile(ui);
             return;
         };
         self.load_profile_details(ui.ctx());
         self.profiles.poll_details();
-        // (In a page that scrolls whole, a short window or a large interface, the tabs are laid out
-        // at their own height, without scrolls of their own; where it is shortest, the head is at
-        // its most compact.)
+        // (In a page that scrolls whole, a short window or a large interface, everything is laid out at its
+        // own height, without scrolls of its own.)
         let natural = self.profiles.natural;
-        let short = natural || ui.available_height() < 600.0;
-        let roomy = !natural && ui.available_height() >= 640.0 && ui.available_width() >= 720.0;
-        let compact = ui.available_height() < 500.0;
-        // The heading, and what can be done with the profile.
-        let blocked = self.profile_blocked();
-        crate::pages::library_header(ui, n("PROFILE"), n("Your service record, your achievements and the commanders who play on this device."), short,
-            &["EDIT PROFILE", "OPEN PROFILE FOLDER"], |ui, height| {
-            let edit = ui.add_enabled(blocked.is_none(), ActionButton::primary("EDIT PROFILE").height(height));
-            let edit = match blocked { Some(why) => edit.disabled_tip(why), None => edit.hover_tip(t("Change your name, motto, allegiance or picture")) };
-            if edit.clicked() { self.profiles.edit(true); }
-            if ui.add(ActionButton::secondary("OPEN PROFILE FOLDER").height(height)).hover_tip(t("Where this profile's settings, saved games, replays and pictures are kept")).clicked()
-                && let Some(dir) = self.profiles.store.as_ref().and_then(|s| s.data_dir(&profile.id).ok()) {
-                self.push(super::Action::OpenFolder(dir));
+        let tall = if natural { 420.0 } else { ui.available_height() };
+        let tab = self.profile_tabs(ui);
+        let sight = if natural { tall } else { ui.available_height() };
+        match tab {
+            // (These two have the commander's plate at their head, and scroll as one with it.)
+            ProfileTab::Overview | ProfileTab::Commanders => {
+                let whole = |ui: &mut Ui, app: &mut Self| {
+                    let top = ui.cursor().min.y;
+                    app.profile_plate(ui, &profile, tall);
+                    ui.add_space(space::S);
+                    if tab == ProfileTab::Commanders { app.commanders(ui) } else { app.record(ui, &profile, tab, true, sight - (ui.cursor().min.y - top)) }
+                };
+                if natural {
+                    whole(ui, self);
+                } else {
+                    let area = self.record_scroll(ui, if tab == ProfileTab::Commanders { "commanders" } else { "overview" });
+                    ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| whole(ui, self));
+                }
             }
+            _ => {
+                if let CareerFile::Damaged(error) = self.profiles.career_file.clone() {
+                    self.career_problem(ui, &error);
+                }
+                self.record_problem(ui);
+                self.record(ui, &profile, tab, natural, sight);
+            }
+        }
+    }
+
+    /// The page's heading and its tabs, in one row (the tabs alone where the two do not fit).
+    fn profile_tabs(&mut self, ui: &mut Ui) -> ProfileTab {
+        let mut tab = self.profiles.tab;
+        crate::pages::page_head(ui, n("PROFILE"), |ui| {
+            widgets::segmented_fill(ui, &mut tab, &[(ProfileTab::Overview, n("OVERVIEW")), (ProfileTab::Achievements, n("ACHIEVEMENTS")),
+                (ProfileTab::Campaign, n("CAMPAIGN")), (ProfileTab::History, n("MATCH HISTORY")), (ProfileTab::Commanders, n("COMMANDERS"))]);
         });
-        // The head: the commander, or why they are not there yet.
-        let mut open = None;
-        let mut retry = false;
+        self.profiles.tab = tab;
+        tab
+    }
+
+    /// The commander's plate, by what is known of them until their record is read; or what is wrong with it.
+    fn profile_plate(&mut self, ui: &mut Ui, profile: &Profile, tall: f32) {
         if let CareerFile::Damaged(error) = self.profiles.career_file.clone() {
             self.career_problem(ui, &error);
-        } else {
-            match (&self.profiles.details, &self.profiles.details_error) {
-                (Some(details), _) => {
-                    let size = if compact { HeroSize::Compact } else if roomy { HeroSize::Large } else { HeroSize::Normal };
-                    widgets::card(ui, |ui| open = ta_ui::profiles::hero(ui, &profile, &details.record, size));
-                }
-                (None, Some(error)) => {
-                    widgets::card(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(tf("Could not load profile: {error}", &[("error", &ta_ui::profiles::first_line(error))])).color(RED)).wrap());
-                        retry = ui.add(ActionButton::secondary("TRY AGAIN")).clicked();
-                    });
-                }
-                (None, None) => record_loading(ui),
-            }
-        }
-        if retry { self.profiles.details_error = None; }
-        if let Some(id) = open {
-            self.profiles.view.achievement(id);
-            self.profiles.tab = ProfileTab::Achievements;
-        }
-        let mut tab = self.profiles.tab;
-        widgets::segmented_fill(ui, &mut tab, &[(ProfileTab::Overview, n("OVERVIEW")), (ProfileTab::Achievements, n("ACHIEVEMENTS")),
-            (ProfileTab::Campaign, n("CAMPAIGN")), (ProfileTab::History, n("MATCH HISTORY")), (ProfileTab::Commanders, n("COMMANDERS"))]);
-        self.profiles.tab = tab;
-        // (The commanders can be switched to, or deleted, whatever became of this one's record.)
-        if tab == ProfileTab::Commanders {
-            self.commanders(ui);
             return;
         }
+        let career = self.profiles.details.as_ref().map(|details| &details.record.career).or_else(|| self.profiles.known_career(&profile.id)).cloned();
+        let portrait = self.profiles.picture(profile).and_then(|path| ta_ui::portrait::texture_at(ui.ctx(), path));
+        let ground = self.home_ground(ui.ctx(), career.as_ref());
+        let who = Who { profile, career: career.as_ref(), portrait, ground, blocked: self.profile_blocked() };
+        let asked = self.plate.show(ui, &mut self.foundry, &who, tall, self.capture.is_some());
+        self.record_problem(ui);
+        self.record_asked(profile, asked);
+    }
+
+    /// Why the record could not be read, where it could not, and another try.
+    fn record_problem(&mut self, ui: &mut Ui) {
+        let (None, Some(error)) = (&self.profiles.details, &self.profiles.details_error) else { return };
+        let mut retry = false;
+        widgets::card(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(tf("Could not load profile: {error}", &[("error", &ta_ui::profiles::first_line(error))])).color(RED)).wrap());
+            retry = ui.add(ActionButton::secondary("TRY AGAIN")).clicked();
+        });
+        if retry { self.profiles.details_error = None; }
+    }
+
+    /// Does what the player `asked` for in the service record of `profile`.
+    fn record_asked(&mut self, profile: &Profile, asked: Option<Asked>) {
+        match asked {
+            Some(Asked::Edit) => self.profiles.edit(true),
+            Some(Asked::Folder) => if let Some(dir) = self.profiles.store.as_ref().and_then(|s| s.data_dir(&profile.id).ok()) {
+                self.push(super::Action::OpenFolder(dir));
+            },
+            Some(Asked::Battles) => self.profiles.tab = ProfileTab::History,
+            Some(Asked::Achievements) => self.profiles.tab = ProfileTab::Achievements,
+            Some(Asked::Achievement(index)) => if let Some(a) = ta_config::achievements::ALL.get(index) {
+                self.profiles.view.achievement(a.id);
+                self.profiles.tab = ProfileTab::Achievements;
+            },
+            Some(Asked::Showcase(list)) => self.set_showcase(&list),
+            Some(Asked::Watch(path)) => self.watch_replay(&path),
+            Some(Asked::Picture(path)) => self.push(super::Action::OpenPath(path)),
+            Some(Asked::Play(args)) => self.push(super::Action::PlayWith(args)),
+            None => {}
+        }
+    }
+
+    /// The part of the service record the `tab` shows, once it is read; `natural`: at its own height, with no
+    /// scroll of its own. `room`: how much of the page's height is left for what is in sight at first.
+    fn record(&mut self, ui: &mut Ui, profile: &Profile, tab: ProfileTab, natural: bool, room: f32) {
         self.profiles.view.tab = match tab {
             ProfileTab::Achievements => CareerTab::Achievements,
             ProfileTab::Campaign => CareerTab::Campaign,
@@ -120,19 +160,34 @@ impl LauncherApp {
             _ => CareerTab::Overview,
         };
         self.profiles.view.natural = natural;
+        // (One asked for from elsewhere: a notice, the plate, a capture.)
+        if tab == ProfileTab::Achievements && let Some(a) = self.profiles.view.take_achievement().and_then(ta_config::achievements::find) {
+            self.case.choose(a.index());
+        }
         // (Its cards lie on the page's backdrop: cut at the scroll's edges as a page's are.)
         self.profiles.view.backdrop = Some(BG);
-        let Some(details) = &self.profiles.details else { return };
-        // (The campaigns come after the rest of it.)
-        if tab == ProfileTab::Campaign && !details.campaigns_read() {
-            record_loading(ui);
+        // (Out of its place while it is drawn: what is drawn of it asks the launcher for pictures.)
+        let Some(details) = self.profiles.details.take() else {
+            if self.profiles.details_error.is_none() && !matches!(self.profiles.career_file, CareerFile::Damaged(_)) { record_loading(ui); }
             return;
-        }
-        match self.profiles.view.body(ui, &profile, &details.record) {
-            Some(CareerAction::Showcase(list)) => self.set_showcase(&list),
-            Some(CareerAction::Watch(path)) => self.watch_replay(&path),
-            None => {}
-        }
+        };
+        let asked = match tab {
+            ProfileTab::Overview => self.overview(ui, &details.record, room),
+            ProfileTab::Achievements => self.medals(ui, profile, &details.record, natural),
+            ProfileTab::History => self.annals(ui, &details.record, details.read(), natural),
+            // (The campaigns come after the rest of it.)
+            ProfileTab::Campaign if !details.campaigns_read() => {
+                record_loading(ui);
+                None
+            }
+            ProfileTab::Campaign => self.campaigns(ui, &details.record, natural),
+            _ => self.profiles.view.body(ui, profile, &details.record).map(|action| match action {
+                CareerAction::Showcase(list) => Asked::Showcase(list),
+                CareerAction::Watch(path) => Asked::Watch(path),
+            }),
+        };
+        self.profiles.details = Some(details);
+        self.record_asked(profile, asked);
     }
 
     /// WATCH on a match in the history: its replay, asked about first when it was made with other
@@ -179,86 +234,38 @@ impl LauncherApp {
         if retry { self.profiles.reread_career(); }
     }
 
-    /// No profile chosen: an invitation to make one, and what a commander's record holds (the
-    /// ranks to rise through, the achievements to earn, a place of one's own on the device).
+    /// No profile chosen: an invitation to make one, and what a commander's record holds; with this device's
+    /// profiles that cannot be read, and what can be done with them.
     fn no_profile(&mut self, ui: &mut Ui) {
-        // (Headed as the page is with a commander: what the page is, before what it asks for.)
-        let short = self.profiles.natural || ui.available_height() < 600.0;
-        crate::pages::library_header(ui, n("PROFILE"), n("Your service record, your achievements and the commanders who play on this device."), short, &[], |_, _| {});
-        widgets::card(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(t("Create your commander profile")).font(strong(20.0)).color(TEXT_BRIGHT)).wrap());
-            ui.add(egui::Label::new(RichText::new(t("Your profile keeps your settings, saves and career separate from other players on this device."))
-                .color(STEEL)).wrap());
-            if let Some(error) = &self.profiles.error {
-                ui.add(egui::Label::new(RichText::new(tf("Could not load profile: {error}", &[("error", &ta_ui::profiles::first_line(error))])).color(AMBER)).wrap());
+        crate::pages::page_head(ui, n("PROFILE"), |_| {});
+        let whole = |ui: &mut Ui, app: &mut Self| {
+            let world = app.posters.world(ui.ctx());
+            let error = app.profiles.error.as_ref().map(|error| tf("Could not load profile: {error}", &[("error", &ta_ui::profiles::first_line(error))]));
+            if roster::invitation(ui, world, error.as_deref(), app.profile_blocked()) {
+                app.profiles.edit(false);
             }
-            ui.add_space(4.0);
-            let create = ui.add_enabled(self.profile_blocked().is_none(), ActionButton::primary("CREATE PROFILE").height(36.0));
-            let create = match self.profile_blocked() { Some(why) => create.disabled_tip(why), None => create };
-            if create.clicked() {
-                self.profiles.edit(false);
+            if !app.profiles.unreadable.is_empty() {
+                ui.add_space(space::M);
+                let picked = unreadable_profiles(ui, &app.profiles.unreadable, app.profile_blocked());
+                app.unreadable_picked(picked);
             }
-        });
-        ui.add_space(8.0);
-        // (Profiles of this device that cannot be read: what can be done with them.)
-        if !self.profiles.unreadable.is_empty() {
-            let picked = unreadable_profiles(ui, &self.profiles.unreadable, self.profile_blocked());
-            self.unreadable_picked(picked);
-            ui.add_space(8.0);
-        }
-        let ranks = ta_config::profiles::RANKS.len();
-        let achievements = ta_config::achievements::ALL.len();
-        let columns = if ui.available_width() >= 760.0 { 3 } else { 1 };
-        let tiles: [(&str, String, u8); 3] = [
-            (n("RISE THROUGH THE RANKS"), tf("Every battle earns experience: {n} ranks from Recruit to Commander, each with its insignia.", &[("n", &ranks)]), 0),
-            (n("EARN ACHIEVEMENTS"), tf("{n} feats of the campaigns, skirmishes, multiplayer and battle, in bronze, silver, gold and platinum.", &[("n", &achievements)]), 1),
-            (n("A PLACE OF YOUR OWN"), t("Each commander keeps their own settings, saved games, replays and photos, and their own match history.").to_string(), 2),
-        ];
-        // (Side by side where there is room, each as wide as the others; else one under another.)
-        let tile = |ui: &mut Ui, title: &str, text: &str, picture: u8| {
-            widgets::card(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.set_min_height(if columns > 1 { 170.0 } else { 0.0 });
-                // Its pictures: insignia from the first rank up, four badges, or the two sides'
-                // commanders' frames.
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    match picture {
-                        0 => {
-                            for grade in [0, ranks / 4, ranks / 2, ranks * 3 / 4, ranks - 1] {
-                                ta_ui::badges::insignia(ui, grade, 40.0);
-                            }
-                        }
-                        1 => {
-                            for a in ta_config::achievements::ALL.iter().step_by((achievements / 4).max(1)).take(4) {
-                                ta_ui::badges::badge(ui, a, 40.0, ta_ui::badges::Look::Earned);
-                            }
-                        }
-                        _ => {
-                            for side in [ta_config::profiles::Allegiance::Arm, ta_config::profiles::Allegiance::Core] {
-                                let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(ui.cursor().min, vec2(40.0, 40.0))));
-                                ta_ui::profiles::avatar_picture(&mut child, None, Some(side), 40.0);
-                                ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-                            }
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                ui.label(RichText::new(t(title)).font(strong(13.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
-                ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
-            });
+            ui.add_space(space::M);
+            roster::promises(ui);
         };
-        if columns > 1 {
-            ui.columns(columns, |cols| {
-                for (col, (title, text, picture)) in cols.iter_mut().zip(tiles) {
-                    tile(col, title, &text, picture);
-                }
-            });
+        if self.profiles.natural {
+            whole(ui, self);
         } else {
-            for (title, text, picture) in tiles {
-                tile(ui, title, &text, picture);
-                ui.add_space(8.0);
-            }
+            let area = self.record_scroll(ui, "no_profile");
+            ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| whole(ui, self));
+        }
+    }
+
+    /// The scroll of a part of the record, down to the page's foot (a capture's, as far down as it asks for).
+    pub(crate) fn record_scroll(&self, ui: &Ui, part: &str) -> egui::ScrollArea {
+        let area = egui::ScrollArea::vertical().id_salt(("record", part)).max_height(ui.available_height()).auto_shrink([false, false]);
+        match self.capture_scroll {
+            Some(offset) => area.vertical_scroll_offset(offset),
+            None => area,
         }
     }
 
@@ -315,7 +322,9 @@ impl LauncherApp {
                 game.install.map_err(|e| e.to_string())?;
                 game.mods.map_err(|e| e.to_string())?;
                 Ok(ta_data::mission::campaigns(&game.vfs).into_iter().map(|c|
-                    ta_ui::profiles::CampaignSummary { id: c.id, title: c.title, missions: c.missions.into_iter().map(|m| m.name).collect() }).collect())
+                    ta_ui::profiles::CampaignSummary { id: c.id, title: c.title,
+                        maps: c.missions.iter().map(|m| m.file.rsplit_once('.').map_or(m.file.as_str(), |(stem, _)| stem).to_string()).collect(),
+                        missions: c.missions.into_iter().map(|m| m.name).collect() }).collect())
             });
             tell(DetailsRead::Campaigns(campaigns));
         });
@@ -354,25 +363,39 @@ impl LauncherApp {
             (true, true) => Some(t("The only profile cannot be deleted: create another first.")),
             (true, false) => Some(t("Create another profile first: the other profiles on this device cannot be read, so none can take over.")),
         };
+        // (Chosen, a commander has EDIT where SWITCH TO was: not for the second click of a double click.)
+        let place = egui::Id::new("profile_commanders");
+        let fresh = ta_ui::fresh::turned(ui.ctx(), place, place.with(&active));
         let mut chosen = None;
+        // (The lands of those in sight.)
+        let careers = self.profiles.details.as_ref().map_or(&self.profiles.known.0, |d| &d.careers);
+        let (top, sight) = (ui.cursor().min.y, ui.clip_rect());
+        let in_sight = |k: usize| sight.y_range().intersects(egui::Rangef::from(top + k as f32 * (roster::ROW + roster::APART)..=top + (k + 1) as f32 * (roster::ROW + roster::APART)));
+        let lands: Vec<String> = list.iter().enumerate().filter(|(k, _)| in_sight(*k)).filter_map(|(_, entry)| careers.get(&entry.id).and_then(roster::homeland)).map(str::to_string).collect();
+        self.want_lands(ui.ctx(), lands);
+        let (foundry, stills) = (&mut self.foundry, &self.stills);
         let mut rows = |ui: &mut Ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.spacing_mut().item_spacing.y = roster::APART;
             for entry in &list {
                 let is_active = active.as_deref() == Some(entry.id.as_str());
                 let details = self.profiles.details.as_ref();
-                let career = details.and_then(|d| d.careers.get(&entry.id)).cloned()
-                    .or_else(|| (is_active && self.profiles.career_file == CareerFile::Read).then(|| self.profiles.career.clone()));
-                let unreadable = details.is_some_and(|d| d.unreadable.contains(&entry.id))
+                let career = details.map_or(&self.profiles.known.0, |d| &d.careers).get(&entry.id)
+                    .or_else(|| (is_active && self.profiles.career_file == CareerFile::Read).then_some(&self.profiles.career));
+                let unreadable = details.map_or(&self.profiles.known.1, |d| &d.unreadable).contains(&entry.id)
                     || (is_active && matches!(self.profiles.career_file, CareerFile::Damaged(_)));
-                let texture = self.profiles.store.as_ref().filter(|_| entry.has_avatar)
-                    .and_then(|s| s.avatar_path(&entry.id).ok()).and_then(|path| ta_ui::portrait::texture_at(ui.ctx(), &path));
-                let rank = if unreadable { Rank::Unreadable } else { career.as_ref().map_or(Rank::Unknown, Rank::Of) };
-                if let Some(action) = commander_row(ui, entry, rank, texture.as_ref(), is_active, blocked, only) {
+                let rank = if unreadable { Rank::Unreadable } else { career.map_or(Rank::Unknown, Rank::Of) };
+                let picture = self.profiles.picture(entry);
+                // (A row's buttons are known by whose they are, not by their place among the rows made:
+                // the keyboard's focus stays with its commander as the list goes by.)
+                let place = UiBuilder::new().id(ui.id().with(("commander", &entry.id)));
+                let land = career.and_then(roster::homeland).and_then(|map| crate::pages::land_of(ui.ctx(), stills, map));
+                let row = roster::Row { entry, rank, picture, land, active: is_active, blocked, only, fresh };
+                if let Some(action) = ui.scope_builder(place, |ui| roster::commander_row(ui, foundry, &row)).inner {
                     chosen = Some((entry.id.clone(), action));
                 }
             }
         };
-        // (Those that cannot be read after them; in a page that scrolls whole, all run on in it.)
+        // (Those that cannot be read after them.)
         let unreadable = &self.profiles.unreadable;
         let mut picked = None;
         let mut all = |ui: &mut Ui| {
@@ -382,12 +405,7 @@ impl LauncherApp {
                 picked = unreadable_profiles(ui, unreadable, blocked);
             }
         };
-        if self.profiles.natural {
-            all(ui);
-        } else {
-            let area = egui::ScrollArea::vertical().id_salt("profile_commanders").max_height(ui.available_height().max(96.0)).auto_shrink([false, false]);
-            ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, all);
-        }
+        all(ui);
         match chosen {
             Some((id, RowAction::Switch)) => { self.switch_profile(&id); }
             Some((_, RowAction::Edit)) => self.profiles.edit(true),
@@ -484,171 +502,4 @@ fn record_loading(ui: &mut Ui) {
         ui.label(RichText::new(t("Loading service record…")).color(STEEL));
         ta_ui::panel::busy_bar(ui);
     });
-}
-
-/// One commander of this device: their picture, name, motto and rank; their insignia, and
-/// switching to them (or, the active one, editing), and deleting them.
-fn commander_row(ui: &mut Ui, entry: &Profile, career: Rank, texture: Option<&egui::TextureHandle>, active: bool,
-    blocked: Option<&'static str>, only: Option<&'static str>) -> Option<RowAction> {
-    let height = 68.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let (rank, rank_color) = match career {
-        Rank::Of(career) => (ta_ui::profiles::rank_text(career), AMBER),
-        Rank::Unknown => (String::new(), AMBER),
-        Rank::Unreadable => (t("Service record unreadable").to_string(), RED),
-    };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, if rank.is_empty() { entry.name.clone() } else { format!("{}, {rank}", entry.name) }));
-    if !ui.is_rect_visible(rect) { return None; }
-    ui.painter().rect_filled(rect, 4.0, if active { AMBER_DEEP } else { BG_DEEP });
-    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, if active { AMBER_DIM } else { LINE }), StrokeKind::Inside);
-    // The buttons and the insignia, from the right; what is left is the commander's.
-    let mut action = None;
-    let mut right = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
-    right.spacing_mut().item_spacing.x = 8.0;
-    let delete = right.add_enabled(blocked.is_none() && only.is_none(), ActionButton::secondary("DELETE").height(30.0));
-    let delete = match (blocked, only) {
-        (Some(why), _) | (None, Some(why)) => delete.disabled_tip(why),
-        (None, None) => delete.hover_tip(t("Move this profile to the Recycle Bin")),
-    };
-    if delete.clicked() { action = Some(RowAction::Delete); }
-    if active {
-        let edit = right.add_enabled(blocked.is_none(), ActionButton::secondary("EDIT").height(30.0));
-        let edit = match blocked { Some(why) => edit.disabled_tip(why), None => edit.hover_tip(t("Change your name, motto, allegiance or picture")) };
-        if edit.clicked() { action = Some(RowAction::Edit); }
-    } else {
-        let switch = right.add_enabled(blocked.is_none(), ActionButton::primary("SWITCH TO").height(30.0));
-        let switch = match blocked { Some(why) => switch.disabled_tip(why), None => switch.hover_tip(t("Play as this commander, with their settings, saves and career")) };
-        if switch.clicked() { action = Some(RowAction::Switch); }
-    }
-    right.add_space(6.0);
-    if let Rank::Of(career) = career {
-        ta_ui::badges::insignia(&mut right, career.rank().grade, 44.0);
-    }
-    let text_right = right.min_rect().min.x - 12.0;
-    let avatar = Rect::from_min_size(pos2(rect.min.x + 10.0, rect.center().y - 25.0), vec2(50.0, 50.0));
-    let mut picture = ui.new_child(UiBuilder::new().max_rect(avatar));
-    ta_ui::profiles::avatar_picture(&mut picture, texture, Some(entry.allegiance), 50.0);
-    // The name (and, the active one, its tag), the motto, the rank: a line each, centred.
-    let left = avatar.max.x + 12.0;
-    let width = (text_right - left).max(40.0);
-    let line = |text: String, font: egui::FontId, color: egui::Color32, italics: bool| {
-        let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat { font_id: font, color, italics, ..Default::default() });
-        job.wrap.max_width = width;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('\u{2026}');
-        ui.painter().layout_job(job)
-    };
-    let name = line(entry.name.clone(), strong(15.0), TEXT_BRIGHT, false);
-    let motto = (!entry.motto.is_empty()).then(|| line(format!("\u{201c}{}\u{201d}", entry.motto), body(12.5), CREAM, true));
-    let facts = {
-        let mut job = egui::text::LayoutJob::default();
-        let allegiance = tf("{faction} allegiance", &[("faction", &entry.allegiance.label())]);
-        // (The rank and the XP once the career is read; that it cannot be, when it cannot.)
-        let rest = match career {
-            Rank::Of(career) => format!(" \u{b7} {allegiance} \u{b7} {}", tf("{xp} career XP", &[("xp", &grouped(career.total_xp()))])),
-            Rank::Unreadable => format!(" \u{b7} {allegiance}"),
-            Rank::Unknown => allegiance,
-        };
-        job.append(&rank, 0.0, egui::TextFormat { font_id: strong(12.5), color: rank_color, ..Default::default() });
-        job.append(&rest, 0.0, egui::TextFormat { font_id: body(12.0), color: STEEL, ..Default::default() });
-        job.wrap.max_width = width;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('\u{2026}');
-        ui.painter().layout_job(job)
-    };
-    let gap = 3.0;
-    let total = name.size().y + motto.as_ref().map_or(0.0, |m| m.size().y + gap) + gap + facts.size().y;
-    let mut y = rect.center().y - total / 2.0;
-    let name_width = name.size().x;
-    let name_height = name.size().y;
-    ui.painter().galley(pos2(left, y), name, TEXT_BRIGHT);
-    if active {
-        // (The tag beside the name, where it fits.)
-        let tag = widgets::galley(ui, RichText::new(t("ACTIVE PROFILE")).font(strong(10.5)));
-        let tag_rect = Rect::from_min_size(pos2(left + name_width + 10.0, y + (name_height - 18.0) / 2.0), vec2(tag.size().x + 14.0, 18.0));
-        if tag_rect.max.x <= text_right {
-            let mut slot = ui.new_child(UiBuilder::new().max_rect(tag_rect.expand2(vec2(4.0, 2.0))).layout(Layout::left_to_right(Align::Center)));
-            widgets::tag(&mut slot, n("ACTIVE PROFILE"), AMBER);
-        }
-    }
-    y += name_height + gap;
-    if let Some(motto) = motto {
-        let h = motto.size().y;
-        ui.painter().galley(pos2(left, y), motto, CREAM);
-        y += h + gap;
-    }
-    ui.painter().galley(pos2(left, y), facts, AMBER);
-    action
-}
-
-/// This device's profiles that cannot be read: what they are, a row each with its folder, and
-/// what can be done with them. Returns the one asked about, its folder, and what was asked.
-fn unreadable_profiles(ui: &mut Ui, list: &[Unreadable], blocked: Option<&'static str>) -> Option<(String, std::path::PathBuf, UnreadableAction)> {
-    ui.label(widgets::caption("PROFILES THAT CANNOT BE READ"));
-    ui.add(egui::Label::new(RichText::new(t("Their files are damaged, or from a newer version of TA Reborn. They are left as they are: repair them in their folders, or move them to the Recycle Bin."))
-        .color(STEEL).size(12.0)).wrap());
-    let mut picked = None;
-    ui.spacing_mut().item_spacing.y = 6.0;
-    for entry in list {
-        if let Some(action) = unreadable_row(ui, entry, blocked) {
-            picked = Some((entry.id.clone(), entry.folder.clone(), action));
-        }
-    }
-    picked
-}
-
-/// A profile that cannot be read: the emblem, what it is, its folder and why (on hover); opening
-/// the folder, and moving it to the Recycle Bin.
-fn unreadable_row(ui: &mut Ui, entry: &Unreadable, blocked: Option<&'static str>) -> Option<UnreadableAction> {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
-    let folder = entry.folder.display().to_string();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{}, {folder}", t("A profile that cannot be read"))));
-    if !ui.is_rect_visible(rect) { return None; }
-    ui.painter().rect_filled(rect, 4.0, BG_DEEP);
-    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, RED.gamma_multiply(0.5)), StrokeKind::Inside);
-    let mut action = None;
-    let mut right = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
-    right.spacing_mut().item_spacing.x = 8.0;
-    let remove = right.add_enabled(blocked.is_none(), ActionButton::secondary("MOVE TO RECYCLE BIN").height(30.0));
-    let remove = match blocked { Some(why) => remove.disabled_tip(why), None => remove.hover_tip(t("Move this profile to the Recycle Bin")) };
-    if remove.clicked() { action = Some(UnreadableAction::Remove); }
-    if right.add(ActionButton::secondary("OPEN FOLDER").height(30.0)).hover_tip(t("Its folder: repair its files there, or take what is in it")).clicked() {
-        action = Some(UnreadableAction::Open);
-    }
-    let text_right = right.min_rect().min.x - 12.0;
-    let avatar = Rect::from_min_size(pos2(rect.min.x + 10.0, rect.center().y - 25.0), vec2(50.0, 50.0));
-    let mut picture = ui.new_child(UiBuilder::new().max_rect(avatar));
-    ta_ui::profiles::avatar_picture(&mut picture, None, None, 50.0);
-    let left = avatar.max.x + 12.0;
-    let width = (text_right - left).max(40.0);
-    let line = |text: String, font: egui::FontId, color: egui::Color32| {
-        let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat { font_id: font, color, ..Default::default() });
-        job.wrap.max_width = width;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('\u{2026}');
-        ui.painter().layout_job(job)
-    };
-    let title = line(t("A profile that cannot be read").to_string(), strong(15.0), TEXT_BRIGHT);
-    // (Its folder whole where it fits, else its end: where it is, the folder's own name.)
-    let mut path = line(folder.clone(), mono(11.5), STEEL);
-    if path.size().x >= width - 1.0 {
-        let end: Vec<_> = entry.folder.components().rev().take(2).collect();
-        let end: std::path::PathBuf = end.into_iter().rev().collect();
-        path = line(format!("\u{2026}{}{}", std::path::MAIN_SEPARATOR, end.display()), mono(11.5), STEEL);
-    }
-    let reason = line(ta_ui::profiles::first_line(&entry.error), body(12.0), STEEL_DIM);
-    let gap = 3.0;
-    let mut y = rect.center().y - (title.size().y + path.size().y + reason.size().y + 2.0 * gap) / 2.0;
-    for (galley, color) in [(title, TEXT_BRIGHT), (path, STEEL), (reason, STEEL_DIM)] {
-        let h = galley.size().y;
-        ui.painter().galley(pos2(left, y), galley, color);
-        y += h + gap;
-    }
-    // (Where it is and the whole of why, on hover of the row.)
-    let _ = ui.interact(Rect::from_min_max(rect.min, pos2(text_right, rect.max.y)), ui.id().with(("unreadable_profile", &entry.id)), Sense::hover())
-        .hover_tip(format!("{folder}\n{}", entry.error));
-    action
 }

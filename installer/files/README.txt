@@ -105,7 +105,7 @@ whether to delete them as well; unless you answer Yes, they stay in place:
   saves\, replays\    Saved games and replays.
   mods\               Your personal mods.
   logs\game.log       Output of the last game session (useful for bug reports).
-  logs\launcher.log   The same for the launcher.
+  logs\launcher.log   The same for the launcher (launcher-previous.log: the time before).
   logs\crash.txt      What went wrong, if the game ever crashes (launcher-crash.txt for
                       the launcher). Please include it, with the version shown in the
                       corner of the main menu, when you report a problem.

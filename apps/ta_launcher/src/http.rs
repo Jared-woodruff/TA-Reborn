@@ -85,7 +85,7 @@ pub(crate) fn failure(code: Option<i32>, detail: &str, what: &str) -> String {
 }
 
 /// The HTTP status in curl's "The requested URL returned error: 404".
-fn http_status(detail: &str) -> Option<u16> {
+pub(crate) fn http_status(detail: &str) -> Option<u16> {
     let (_, status) = detail.rsplit_once("error: ")?;
     status.trim().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }

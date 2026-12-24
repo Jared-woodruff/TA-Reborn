@@ -24,6 +24,10 @@ pub fn app_dir() -> Option<PathBuf> {
 
 /// Where the game executable is expected.
 pub fn game_exe() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(program) = stand_in::GAME.with_borrow(Clone::clone) {
+        return Some(program);
+    }
     app_dir().map(|dir| dir.join(GAME_EXE))
 }
 
@@ -378,6 +382,34 @@ pub fn crash_report(log_dir: &Path, since: SystemTime) -> Option<Crash> {
     let replay = read_end(&report, true, 4 << 10).lines().rev()
         .find_map(|line| line.trim().strip_prefix("the battle's replay was kept: ").map(|path| PathBuf::from(path.trim())));
     Some(Crash { report, message, replay })
+}
+
+/// A program in the game's place, for tests of all that a start does (none is built beside them).
+#[cfg(test)]
+pub(crate) mod stand_in {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local!(pub(super) static GAME: RefCell<Option<PathBuf>> = const { RefCell::new(None) });
+
+    /// This thread's starts run one of the system's programs from here on, which takes whatever
+    /// it is given and ends at once: `well`, or with an error.
+    pub(crate) fn game_that_ends(well: bool) {
+        let program = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join(if well { "cmd.exe" } else { "where.exe" })
+        } else {
+            let name = if well { "true" } else { "false" };
+            ["/bin", "/usr/bin"].iter().map(|dir| PathBuf::from(dir).join(name)).find(|program| program.is_file()).unwrap()
+        };
+        GAME.set(Some(program));
+    }
+
+    /// One that runs until it is ended ([`super::GameState::end`]), as if it had just been started.
+    pub(crate) fn game_running() -> super::GameState {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) { ("ping", &["-n", "60", "127.0.0.1"]) } else { ("sleep", &["60"]) };
+        let child = std::process::Command::new(program).args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        super::GameState::Running { child, since: std::time::Instant::now(), started: std::time::SystemTime::now(), log: None, api: None }
+    }
 }
 
 #[cfg(test)]

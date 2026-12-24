@@ -11,6 +11,9 @@ drawn SS times over and brought down. The interface greys a badge not earned its
 
     python tools/profiles/badges.py [--out crates/ta_ui/badges] [--preview <dir>] [--only id,id]
     python tools/profiles/badges.py --ranks [--preview <dir>]    (the rank insignia, ranks.png)
+    python tools/profiles/badges.py --dies    (the shapes both are made of, apps/ta_launcher/dies: the
+                                               launcher strikes its large pieces from them itself, to light
+                                               them as they turn, `apps/ta_launcher/src/foundry.rs`)
 
 Needs numpy, Pillow and resvg (https://github.com/linebender/resvg) on the PATH; then `oxipng -o 3`
 the atlas.
@@ -207,6 +210,34 @@ def glyph(name):
         s += poly([(21, 43), (29, 43), (28, 54), (20, 54)]) + poly([(35, 43), (43, 43), (44, 54), (36, 54)])
         s += rect(14, 53, 16, 6, 2) + rect(34, 53, 16, 6, 2)
         return masked(s, black(rect(28, 8.5, 8, 2.8, 1.2)))
+    if name == "kbot":
+        # (The benchmark's classes, on the launcher's dies alone: a light kbot, its guns at its sides.)
+        s = rect(26.5, 7, 11, 9, 2.5) + poly([(20, 18), (44, 18), (40, 35), (24, 35)]) + rect(26, 35, 12, 4, 1)
+        s += poly([(24, 39), (31, 39), (29, 55), (22, 55)]) + poly([(33, 39), (40, 39), (42, 55), (35, 55)]) + rect(17, 54, 13, 5, 1.5) + rect(34, 54, 13, 5, 1.5)
+        for x in (7, 46):
+            s += rect(x, 19, 11, 17, 2.5) + rect(x + 1.2, 35, 3.4, 13, 1.2) + rect(x + 6.4, 35, 3.4, 13, 1.2)
+        return masked(s, black(rect(28.5, 10, 7, 2.6, 1)))
+    if name == "howitzer":
+        # (A kbot with a mortar standing on each shoulder.)
+        s = rect(27, 17, 10, 8, 2.5) + poly([(21, 27), (43, 27), (41, 42), (23, 42)]) + rect(25, 42, 14, 4, 1)
+        holes = rect(29, 20, 6, 2.5, 1)
+        for x in (13, 51):
+            s += rect(x - 7, 26, 14, 12, 2) + rect(x - 5, 9, 10, 18, 1) + rect(x - 6.8, 5, 13.6, 7, 1.5) + rect(x - 4, 38, 8, 7, 1.5)
+            holes += rect(x - 6.8, 13.2, 13.6, 1.7, 0) + rect(x - 7, 23.4, 14, 1.6, 0) + rect(x - 3.6, 7, 7.2, 2.6, 1.3)
+        for x, dx in ((25, -3), (39, 3)):
+            s += poly([(x - 5, 46), (x + 5, 46), (x + dx + 5, 56), (x + dx - 5, 56)]) + rect(x + dx - 7.5, 54, 15, 5.5, 1.6)
+        return masked(s, black(holes))
+    if name == "tank":
+        wheels = "".join(circle(14 + 9 * k, 48.5, 2.9) for k in range(5))
+        s = masked(rect(5, 41, 54, 15, 7.5), black(wheels)) + poly([(8, 38.5), (13, 31), (52, 31), (57, 38.5)])
+        return s + path("M17,29 C17,21 21,17 28,17 L37,17 C41,17 43,20 43,24 L43,29 Z") + rect(40, 20.5, 20, 4.2, 1.2) + rect(56, 18.8, 6, 7.6, 1.5) + rect(24, 12.5, 9, 4.5, 1.5)
+    if name == "juggernaut":
+        # (A heavy tank head on, its gun at whoever looks.)
+        treads = "".join(rect(x, y, 13, 2, 0) for x in (4, 47) for y in (31, 37, 43, 49))
+        s = masked(rect(5, 25, 11, 33, 3) + rect(48, 25, 11, 33, 3), black(treads))
+        s += masked(poly([(18, 37), (46, 37), (46, 53), (40, 57), (24, 57), (18, 53)]), black(rect(22, 45, 6, 2.6, 1) + rect(36, 45, 6, 2.6, 1)))
+        turret = poly([(20, 13), (44, 13), (51, 25), (48, 35), (16, 35), (13, 25)]) + rect(37, 7, 7, 6, 1.5)
+        return s + masked(turret, black(circle(32, 24, 9.4))) + ring(32, 24, 6, 3.6)
     if name == "knight":
         horse = path("M18,52 L46,52 L46,47 L42,45 C40,38 45,33 46,25 C47,15 40,8 30,8 L28,3 L23,10 C17,13 13,20 12,26 "
                      "C11,30 13,33 16,33 C19,33 22,31 25,29 C27,35 21,39 20,46 L18,48 Z")
@@ -715,6 +746,70 @@ class Insignia:
         return out
 
 
+# ---------------------------------------------------------------------------------------------
+# The dies: the shapes the badges and insignia are made of, a coverage each
+# ---------------------------------------------------------------------------------------------
+
+DIE = 256       # a die's pixels
+DIE_COLS = 12   # dies a row
+
+
+def dies(canvas, glyphs):
+    """Every shape a medal or an insignia is struck from, by its name."""
+    shield, disc = f'<path d="{SHIELD}" fill="white"/>', circle(CX, CY, R_RIM)
+    s = GLYPH
+    shapes = [
+        ("shield_edge", shield, 1.6), ("shield_laurel_edge", shield + laurel(), 1.6), ("shield", shield, 0),
+        ("shield_field", f'<path d="{SHIELD_FIELD}" fill="white"/>', 0), ("shield_gem", circle(64, 63, 4.2), 0), ("laurel", laurel(), 0),
+        ("disc_edge", disc, 1.6), ("disc_laurel_edge", disc + laurel(), 1.6), ("disc_crest_edge", disc + laurel() + crest(), 1.6),
+        ("disc", disc, 0), ("field", circle(CX, CY, R_FIELD), 0), ("beads", beads(), 0), ("gems", gems(), 0), ("crest", crest(), 0),
+        ("crest_gem", circle(CX, CY - R_RIM + 1.5, 2.6), 0),
+    ]
+    shapes += [(f"rank {grade}", insignia(grade)[3], 0) for grade in range(len(RANK_TITLES))]
+    shapes += [(name, f'<g transform="translate({CX - 32 * s:.3f} {CY - 32 * s:.3f}) scale({s})">{glyph(name)}</g>', 0) for name in glyphs]
+    return [(name, canvas.mask(shape, grow=grow)) for name, shape, grow in shapes]
+
+
+def emblem(canvas):
+    """The game's emblem, which the launcher casts large (`foundry.rs`'s `Piece::Emblem`): its rim, its field,
+    the rivets with what they sit in, and the chevrons, as `tools/branding/emblem.py` draws them on 1024."""
+    k = 112.0 / 1016.0
+    at = lambda x, y: (64 + (x - 512) * k, 64 + (y - 512) * k)
+    corners = lambda r, turn=0.0: [(512 + r * math.cos(math.radians(60 * i - 90 + turn)), 512 + r * math.sin(math.radians(60 * i - 90 + turn))) for i in range(6)]
+    outline = lambda points: "M" + " L".join(f"{x:.3f},{y:.3f}" for x, y in (at(*p) for p in points)) + " Z"
+    chevrons = [outline([(512, y), (732, y + 180), (732, y + 276), (512, y + 96), (292, y + 276), (292, y + 180)]) for y in (255, 425)]
+    whole = path(outline(corners(496)))
+    shapes = [
+        ("emblem_edge", whole, 1.4),
+        ("emblem_field", path(outline(corners(424))), 0),
+        ("emblem_rim", f'<path d="{outline(corners(496))} {outline(corners(418))}" fill="white" fill-rule="evenodd"/>', 0),
+        ("emblem_sockets", "".join(circle(*at(*p), 16.5 * k) for p in corners(457)), 0),
+        ("emblem_rivets", "".join(circle(*at(*p), 11.5 * k) for p in corners(457)), 0),
+        ("emblem_chevrons", "".join(path(d) for d in chevrons), 0),
+    ]
+    return [(name, canvas.mask(shape, grow=grow)) for name, shape, grow in shapes]
+
+
+# What stands on the medals of the benchmark's classes (`foundry.rs`'s `CLASSES`; the last two are badges').
+CLASSES = ["kbot", "howitzer", "tank", "juggernaut", "helmet", "giant"]
+
+
+def write_dies(canvas, folder):
+    glyphs = sorted({a["badge"] for a in catalogue()} | {"question"})
+    glyphs += [name for name in CLASSES if name not in glyphs]
+    struck = dies(canvas, glyphs) + emblem(canvas)
+    rows = (len(struck) + DIE_COLS - 1) // DIE_COLS
+    atlas = Image.new("L", (DIE_COLS * DIE, rows * DIE), 0)
+    for i, (_, mask) in enumerate(struck):
+        cell = Image.fromarray((np.clip(mask, 0, 1) * 255 + 0.5).astype(np.uint8)).resize((DIE, DIE), Image.BOX)
+        atlas.paste(cell, ((i % DIE_COLS) * DIE, (i // DIE_COLS) * DIE))
+    os.makedirs(folder, exist_ok=True)
+    atlas.save(os.path.join(folder, "dies.png"), optimize=True)
+    with open(os.path.join(folder, "dies.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(name for name, _ in struck) + "\n")
+    print(f"{folder}: {len(struck)} dies, {atlas.size[0]}x{atlas.size[1]}")
+
+
 def to_image(arr, size):
     data = (np.clip(arr, 0, 1) * 255 + 0.5).astype(np.uint8)
     img = Image.frombytes("RGBa", (PX, PX), data.tobytes())
@@ -748,10 +843,15 @@ def main():
     parser.add_argument("--preview")
     parser.add_argument("--only", help="draw only these achievements (no atlas), for a preview")
     parser.add_argument("--ranks", action="store_true", help="draw the rank insignia (ranks.png) instead")
+    parser.add_argument("--dies", action="store_true", help="draw the dies the launcher strikes its large pieces from instead")
     args = parser.parse_args()
     resvg = shutil.which("resvg")
     if not resvg:
         raise SystemExit("resvg is not on the PATH")
+    if args.dies:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_dies(Canvas(resvg, tmp), os.path.join(ROOT, "apps", "ta_launcher", "dies"))
+        return
     if args.ranks:
         with tempfile.TemporaryDirectory() as tmp:
             drawn = Insignia(Canvas(resvg, tmp))

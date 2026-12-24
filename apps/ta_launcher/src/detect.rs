@@ -1,6 +1,9 @@
 //! Locating the original game: a UI-oriented wrapper around [`ta_vfs::install`].
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant, SystemTime};
 
 use ta_vfs::install::{self, Content, InstallError, InstallSource, TaInstall};
 
@@ -94,6 +97,125 @@ fn find_in_children(dir: &Path) -> Option<PathBuf> {
         .collect();
     children.sort();
     children.into_iter().find(|child| install::validate(child).is_ok())
+}
+
+/// Looks for the game now and again while it is missing, on a thread of its own: installed meanwhile, or its
+/// drive there again, it is found by itself. A copy still being made is none yet, only on its way.
+pub struct Seeker {
+    /// Asks for a look now; dropped with this, the thread ends.
+    now: Sender<()>,
+    told: Receiver<Sight>,
+    sight: Sight,
+}
+
+/// What it sees of the game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sight {
+    #[default]
+    Nothing,
+    /// Its files are there, and more of them are coming: an installer is at work.
+    Coming,
+    /// All of it.
+    Found,
+}
+
+/// How often it looks: at first, after ten minutes, and after an hour (a drive asleep is woken by a look).
+const LOOKS: [(Duration, Duration); 3] = [
+    (Duration::from_secs(600), Duration::from_secs(4)),
+    (Duration::from_secs(3600), Duration::from_secs(15)),
+    (Duration::MAX, Duration::from_secs(60)),
+];
+/// A copy is whole once its files have stood still so long, or none of them was made or written that lately.
+const STANDS: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(15));
+
+/// What stands in the game's folder: each file with its size and time, and the last time one was made or
+/// written (none where the disk does not say when a file was made).
+type Listing = (Vec<(OsString, u64, Option<SystemTime>)>, Option<SystemTime>);
+
+/// What a look at `now` makes of the game's folder and the files in it (none: no game), after what the `last`
+/// one saw and since when it has stood just so: each file that comes or grows begins that anew.
+fn made_of(there: Option<(PathBuf, Listing)>, last: &mut Option<(PathBuf, Listing, Instant)>, stands: (Duration, Duration), now: Instant) -> Sight {
+    *last = there.map(|(root, files)| match last.take() {
+        Some((was, had, stood)) if was == root && had == files => (root, files, stood),
+        _ => (root, files, now),
+    });
+    let Some((_, (_, lately), stood)) = last else { return Sight::Nothing };
+    let old = lately.is_some_and(|time| SystemTime::now().duration_since(time).is_ok_and(|age| age >= stands.1));
+    if old || now.duration_since(*stood) >= stands.0 { Sight::Found } else { Sight::Coming }
+}
+
+impl Seeker {
+    /// Looks for the game in the folder the settings have (`configured`) and, unless one was found besides it
+    /// already (`other`), wherever the launcher looks by itself; `wake` is drawn again as what it sees changes.
+    pub fn start(configured: Option<PathBuf>, other: bool, wake: egui::Context) -> Option<Seeker> {
+        Self::every(LOOKS, STANDS, wake, move || {
+            let there = configured.as_deref().filter(|dir| install::validate(dir).is_ok()).map(Path::to_path_buf);
+            there.or_else(|| if other { None } else { install::discover(None).ok().map(|found| found.root) })
+        })
+    }
+
+    fn every(looks: [(Duration, Duration); 3], stands: (Duration, Duration), wake: egui::Context, look: impl Fn() -> Option<PathBuf> + Send + 'static) -> Option<Seeker> {
+        let ((now, asked), (tell, told)) = (channel::<()>(), channel());
+        let looks_for_it = move || {
+            let since = Instant::now();
+            let mut last = None;
+            loop {
+                let wait = if last.is_some() { stands.0 / 3 } else { looks.iter().find(|(until, _)| since.elapsed() < *until).map_or(looks[2].1, |(_, wait)| *wait) };
+                if matches!(asked.recv_timeout(wait), Err(RecvTimeoutError::Disconnected)) {
+                    return;
+                }
+                let before = last.is_some();
+                let there = look().map(|root| (listing(&root), root)).map(|(files, root)| (root, files));
+                let sight = made_of(there, &mut last, stands, Instant::now());
+                if (before || sight != Sight::Nothing) && tell.send(sight).is_ok() {
+                    wake.request_repaint();
+                }
+                if sight == Sight::Found {
+                    return;
+                }
+            }
+        };
+        match std::thread::Builder::new().name("looks for the game".into()).spawn(looks_for_it) {
+            Ok(_) => Some(Seeker { now, told, sight: Sight::Nothing }),
+            Err(error) => {
+                log::warn!("the game is not looked for by itself: {error}");
+                None
+            }
+        }
+    }
+
+    /// Looks now, whenever it was going to: somebody is back at the window.
+    pub fn look_now(&self) {
+        let _ = self.now.send(());
+    }
+
+    /// What it sees of the game now.
+    pub fn sees(&mut self) -> Sight {
+        self.sight = self.told.try_iter().last().unwrap_or(self.sight);
+        self.sight
+    }
+}
+
+/// The files of the game in `root` as they are now.
+fn listing(root: &Path) -> Listing {
+    let mut files = Vec::new();
+    let mut lately = Some(SystemTime::UNIX_EPOCH);
+    for folder in [root.to_path_buf(), root.join("music"), root.join("data")] {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            // (Asked of the file itself: on Windows its folder has the size it had when it was last closed,
+            // not that of one an installer is writing.)
+            if let Ok(meta) = std::fs::metadata(&path)
+                && meta.is_file()
+            {
+                let written = meta.modified().ok();
+                lately = lately.zip(meta.created().ok().zip(written)).map(|(last, (made, written))| last.max(made).max(written));
+                files.push((path.into_os_string(), meta.len(), written));
+            }
+        }
+    }
+    files.sort_unstable();
+    (files, lately)
 }
 
 /// Where the folder picker starts: the usual GOG or Steam install parents, if present.
@@ -203,6 +325,96 @@ mod tests {
         let (text, color) = rescan_notice(&Detection { result: Ok(found), suggestion: None });
         assert_eq!(color, crate::theme::GREEN);
         assert!(text.starts_with("Found Total Annihilation in"), "{text}");
+    }
+
+    /// Frames of a page that has the seeker, until it sees `what`.
+    fn until(seeker: &mut Seeker, what: Sight) {
+        let since = Instant::now();
+        while seeker.sees() != what {
+            assert!(since.elapsed() < Duration::from_secs(20), "{:?} is all it sees", seeker.sight);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A copy is whole once its files have stood still for a while: another file, one grown longer, another
+    /// folder or a game gone in between begin that anew. One that has long been there is whole at once.
+    #[test]
+    fn a_copy_still_being_made_is_only_coming() {
+        let files = |sizes: &[u64], lately| -> Listing { (sizes.iter().enumerate().map(|(n, size)| (format!("totala{n}.hpi").into(), *size, None)).collect(), lately) };
+        let (start, mut last) = (Instant::now(), None);
+        let mut look = |seconds: u64, there: Option<(&str, &[u64])>| made_of(there.map(|(folder, sizes)| (folder.into(), files(sizes, None))), &mut last, STANDS, start + Duration::from_secs(seconds));
+        for (seconds, there, sight) in [
+            (0, None, Sight::Nothing),
+            (4, Some(("TA", &[7][..])), Sight::Coming),
+            (9, Some(("TA", &[7])), Sight::Coming),
+            (11, Some(("TA", &[7, 0])), Sight::Coming),
+            (16, Some(("TA", &[7, 90])), Sight::Coming),
+            (21, Some(("TA", &[7, 90])), Sight::Coming),
+            (22, Some(("Elsewhere", &[7, 90])), Sight::Coming),
+            (27, Some(("Elsewhere", &[7, 90])), Sight::Coming),
+            (28, None, Sight::Nothing),
+            (29, Some(("Elsewhere", &[7, 90])), Sight::Coming),
+            (34, Some(("Elsewhere", &[7, 90])), Sight::Coming),
+            (35, Some(("Elsewhere", &[7, 90])), Sight::Found),
+        ] {
+            assert_eq!(look(seconds, there), sight, "after {seconds} s");
+        }
+        for (age, sight) in [(STANDS.1, Sight::Found), (STANDS.1 / 2, Sight::Coming)] {
+            assert_eq!(made_of(Some(("TA".into(), files(&[7], Some(SystemTime::now() - age)))), &mut None, STANDS, start), sight, "written {age:?} ago");
+        }
+    }
+
+    /// The game is found by itself as it is installed: on its way as soon as the files it is known by are
+    /// there, and whole once they stand still. Gone again before that, it is looked for further.
+    #[test]
+    fn the_game_is_found_once_it_has_been_copied_whole() {
+        let root = temp_dir("seeker");
+        let game = root.join("Total Annihilation");
+        let hour = Duration::from_secs(3600);
+        let seeks = |stands| {
+            let there = game.clone();
+            Seeker::every([(Duration::MAX, Duration::from_millis(5)); 3], (stands, hour), egui::Context::default(), move || install::validate(&there).is_ok().then(|| there.clone())).unwrap()
+        };
+        let mut seeker = seeks(hour);
+        std::thread::sleep(Duration::from_millis(40));
+        assert_eq!(seeker.sees(), Sight::Nothing);
+        fake_install(&game);
+        until(&mut seeker, Sight::Coming);
+        std::fs::remove_dir_all(&game).unwrap();
+        seeker.look_now();
+        until(&mut seeker, Sight::Nothing);
+        fake_install(&game);
+        until(&mut seeker, Sight::Coming);
+        until(&mut seeks(Duration::from_millis(20)), Sight::Found);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A game that was there before (its drive is back) is found at the first look, and asked to look now the
+    /// seeker does; let go of, its thread ends.
+    #[test]
+    fn a_game_that_stands_there_is_found_at_once_and_the_seeker_ends() {
+        let root = temp_dir("seeker_there");
+        fake_install(&root);
+        let (seldom, here) = ([(Duration::MAX, Duration::from_secs(3600)); 3], root.clone());
+        let mut seeker = Seeker::every(seldom, (Duration::from_secs(3600), Duration::ZERO), egui::Context::default(), move || Some(here.clone())).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(seeker.sees(), Sight::Nothing, "in an hour");
+        seeker.look_now();
+        until(&mut seeker, Sight::Found);
+
+        let held = std::sync::Arc::new(());
+        let holds = held.clone();
+        let seeker = Seeker::every(seldom, STANDS, egui::Context::default(), move || {
+            let _ = &holds;
+            None
+        });
+        drop(seeker);
+        let since = Instant::now();
+        while std::sync::Arc::strong_count(&held) > 1 {
+            assert!(since.elapsed() < Duration::from_secs(20), "it looks on");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

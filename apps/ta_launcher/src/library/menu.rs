@@ -61,6 +61,16 @@ pub enum Icon {
     /// Out of a tray: shared.
     Export,
     Remove,
+    /// One of several, of which the ticked one is chosen: the order.
+    Chosen(bool),
+    /// Made new.
+    New,
+    /// Looked through again.
+    Again,
+    /// Another game's worlds: Supreme Commander's.
+    Planet,
+    /// Chosen by chance.
+    Dice,
 }
 
 /// How an entry stands out: the page's main action in brass, removal in rust red.
@@ -76,6 +86,7 @@ pub struct Entry<A> {
     label: String,
     icon: Icon,
     keys: Option<&'static str>,
+    note: Option<String>,
     why_not: Option<String>,
     tone: Tone,
     action: A,
@@ -85,6 +96,12 @@ impl<A> Entry<A> {
     /// The key that does the same on the page ("Enter", "F").
     pub fn keys(&mut self, keys: &'static str) -> &mut Self {
         self.keys = Some(keys);
+        self
+    }
+
+    /// What it does (translated), under its name: for what its name alone does not say.
+    pub fn note(&mut self, note: &str) -> &mut Self {
+        self.note = Some(note.to_string());
         self
     }
 
@@ -110,6 +127,28 @@ impl<A> Entry<A> {
     pub fn enabled(&self) -> bool {
         self.why_not.is_none()
     }
+
+    /// Its name as it is shown; why it cannot be chosen now; its mark; whether it is the page's main action;
+    /// what it does. (The box for everything offers the same things.)
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn why_not(&self) -> Option<&str> {
+        self.why_not.as_deref()
+    }
+
+    pub fn icon(&self) -> Icon {
+        self.icon
+    }
+
+    pub fn is_main(&self) -> bool {
+        self.tone == Tone::Main
+    }
+
+    pub fn action(&self) -> &A {
+        &self.action
+    }
 }
 
 enum Line<A> {
@@ -130,6 +169,11 @@ impl<A: Clone> Menu<A> {
         Self { title: title.into(), caption: caption.into(), lines: Vec::new() }
     }
 
+    /// A menu with no heading: one that hangs under the button it came from.
+    pub fn bare() -> Self {
+        Self { title: String::new(), caption: String::new(), lines: Vec::new() }
+    }
+
     /// An entry named `label` (English, translated here, shown in capitals as the launcher's
     /// buttons are).
     pub fn add(&mut self, label: &str, icon: Icon, action: A) -> &mut Entry<A> {
@@ -138,7 +182,7 @@ impl<A: Clone> Menu<A> {
 
     /// An entry whose name is already translated (one with a figure in it: "GET · 120 MB").
     pub fn add_text(&mut self, label: String, icon: Icon, action: A) -> &mut Entry<A> {
-        self.lines.push(Line::Entry(Entry { label: ta_ui::i18n::upper(&label), icon, keys: None, why_not: None, tone: Tone::Plain, action }));
+        self.lines.push(Line::Entry(Entry { label: ta_ui::i18n::upper(&label), icon, keys: None, note: None, why_not: None, tone: Tone::Plain, action }));
         match self.lines.last_mut() {
             Some(Line::Entry(entry)) => entry,
             _ => unreachable!("an entry was just added"),
@@ -176,7 +220,11 @@ impl<A: Clone> Menu<A> {
             TEXT_X + label + keys + PAD + 6.0
         }).fold(heading, f32::max);
         let room = (ui.ctx().content_rect().width() - 24.0).max(160.0);
-        widest.clamp(MIN_WIDTH.min(room), MAX_WIDTH.min(room)).ceil()
+        // (Under a button of one or two words, no wider than its entries want; with notes under
+        // them, wide enough for those to keep to two lines.)
+        let least = if self.lines.iter().any(|line| matches!(line, Line::Entry(entry) if entry.note.is_some())) { NOTED_WIDTH }
+            else if self.title.is_empty() { BARE_WIDTH } else { MIN_WIDTH };
+        widest.clamp(least.min(room), MAX_WIDTH.min(room)).ceil()
     }
 }
 
@@ -187,6 +235,8 @@ const ROW: f32 = 30.0;
 const ICON_X: f32 = 22.0;
 const TEXT_X: f32 = 40.0;
 const MIN_WIDTH: f32 = 220.0;
+const BARE_WIDTH: f32 = 150.0;
+const NOTED_WIDTH: f32 = 300.0;
 const MAX_WIDTH: f32 = 340.0;
 
 fn label_text(label: &str) -> RichText {
@@ -202,6 +252,9 @@ fn keys_text(keys: &str) -> RichText {
 struct Opened {
     target: String,
     at: Pos2,
+    /// The button it hangs under, and whether it ends with that at the right (else it begins with
+    /// it at the left).
+    under: Option<(Rect, bool)>,
     /// Each opening is a popup of its own (egui keeps a popup's place from its last frame).
     serial: u64,
     /// The frame it opened in (the click that opened it is not one outside it).
@@ -219,13 +272,23 @@ fn popup_id(menu: Id, serial: u64) -> Id {
 /// Opens the menu `menu` (one a page) for `target` at `at`; `from`: the widget it was opened
 /// from with the keys.
 pub fn open(ctx: &Context, menu: Id, target: &str, at: Pos2, from: Option<Id>) {
+    open_at(ctx, menu, target, at, None, from);
+}
+
+/// Opens the menu `menu` for `target` under the button at `rect`, ending with it at its right where
+/// `right`; `from`: the button, where it was pressed with the keys.
+pub fn open_under(ctx: &Context, menu: Id, target: &str, rect: Rect, right: bool, from: Option<Id>) {
+    open_at(ctx, menu, target, rect.left_bottom(), Some((rect, right)), from);
+}
+
+fn open_at(ctx: &Context, menu: Id, target: &str, at: Pos2, under: Option<(Rect, bool)>, from: Option<Id>) {
     let serial = ctx.data_mut(|d| {
         let serial = d.get_temp_mut_or_default::<u64>(Id::new("library_menu_serial"));
         *serial += 1;
         *serial
     });
     let frame = ctx.cumulative_frame_nr();
-    ctx.data_mut(|d| d.insert_temp(menu, Opened { target: target.to_string(), at, serial, frame, from, focus_first: from.is_some() }));
+    ctx.data_mut(|d| d.insert_temp(menu, Opened { target: target.to_string(), at, under, serial, frame, from, focus_first: from.is_some() }));
     egui::Popup::open_id(ctx, popup_id(menu, serial));
     sound::play(ctx, UiSound::Toggle);
 }
@@ -293,12 +356,17 @@ pub fn show<A: Clone>(ui: &Ui, id: Id, menu: &Menu<A>) -> Option<A> {
     let width = menu.width(ui);
     let mut chosen = None;
     let mut focused_first = false;
-    let shown = egui::Popup::new(popup, ctx.clone(), opened.at, ui.layer_id())
+    let (anchor, align, gap) = match opened.under {
+        Some((rect, right)) => (egui::PopupAnchor::ParentRect(rect), if right { egui::RectAlign::BOTTOM_END } else { egui::RectAlign::BOTTOM_START }, 5.0),
+        None => (opened.at.into(), egui::RectAlign::BOTTOM_START, 2.0),
+    };
+    let shown = egui::Popup::new(popup, ctx.clone(), anchor, ui.layer_id())
         .kind(egui::PopupKind::Menu)
         .open_memory(None::<egui::SetOpenCommand>)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(Frame::NONE)
-        .gap(2.0)
+        .align(align)
+        .gap(gap)
         .width(width)
         .layout(Layout::top_down(Align::Min))
         .show(|ui| {
@@ -354,13 +422,16 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
     let line = |text: &str, font: egui::FontId| egui::WidgetText::from(RichText::new(text).font(font)).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
     let title = line(&menu.title, strong(13.5));
     let caption = (!menu.caption.is_empty()).then(|| line(&menu.caption, body(11.5)));
-    let heading = 9.0 + title.size().y + caption.as_ref().map_or(0.0, |c| c.size().y + 1.0) + 8.0;
+    let bare = menu.title.is_empty();
+    let heading = if bare { 3.0 } else { 9.0 + title.size().y + caption.as_ref().map_or(0.0, |c| c.size().y + 1.0) + 8.0 };
     let (head, _) = ui.allocate_exact_size(vec2(width, heading), Sense::hover());
-    ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0), title.clone(), TEXT_BRIGHT);
-    if let Some(caption) = caption {
-        ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0 + title.size().y + 1.0), caption, STEEL);
+    if !bare {
+        ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0), title.clone(), TEXT_BRIGHT);
+        if let Some(caption) = caption {
+            ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0 + title.size().y + 1.0), caption, STEEL);
+        }
+        ui.painter().add(metal::seam(head.x_range().shrink(6.0), head.bottom() - 0.5));
     }
-    ui.painter().add(metal::seam(head.x_range().shrink(6.0), head.bottom() - 0.5));
     ui.add_space(4.0);
     // The keys: from entry to entry (those that can be chosen), never out of the menu.
     let ids: Vec<Id> = (0..menu.lines.len()).map(|at| ui.id().with(("entry", at))).collect();
@@ -456,12 +527,14 @@ fn keys(ui: &Ui, enabled: &[Id], focus_first: bool) {
 /// by the keys.
 fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool) -> Option<bool> {
     let enabled = entry.enabled();
-    let why = entry.why_not.as_ref().filter(|_| say_why).map(|why| widgets::wrapped_galley(ui, RichText::new(why).font(body(11.0)), (width - TEXT_X - PAD).max(1.0)));
+    // (Why not, before what it is for: that is asked of it first.)
+    let under = entry.why_not.as_ref().filter(|_| say_why).or(entry.note.as_ref().filter(|_| enabled));
+    let why = under.map(|why| widgets::wrapped_galley(ui, RichText::new(why).font(body(11.5)), (width - TEXT_X - PAD).max(1.0)));
     let height = ROW + why.as_ref().map_or(0.0, |why| why.size().y + 3.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let response = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &entry.label));
-    if let Some(why) = &entry.why_not {
+    if let Some(why) = entry.why_not.as_ref().or(entry.note.as_ref()) {
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(why.as_str()));
     }
     widgets::reveal_focus(ui, &response);
@@ -619,6 +692,32 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, colour: Color32)
             painter.add(Shape::line(vec![p(-3.6, -2.6), p(0.0, -6.2), p(3.6, -2.6)], stroke));
         }
         Icon::Remove => glyph(widgets::Glyph::Trash, 0.85),
+        Icon::Chosen(chosen) => if chosen { glyph(widgets::Glyph::Tick, 0.85) },
+        Icon::New => {
+            painter.line_segment([p(-5.0, 0.0), p(5.0, 0.0)], Stroke::new(1.8, colour));
+            painter.line_segment([p(0.0, -5.0), p(0.0, 5.0)], Stroke::new(1.8, colour));
+        }
+        Icon::Again => {
+            // Most of a circle, an arrow at its end.
+            let round: Vec<Pos2> = (0..=20).map(|i| {
+                let angle = -0.5 + 5.0 * i as f32 / 20.0;
+                c + vec2(angle.cos(), angle.sin()) * 5.2
+            }).collect();
+            let (tip, way) = (round[0], vec2(0.48, -0.88));
+            painter.add(Shape::line(round, stroke));
+            painter.add(Shape::convex_polygon(vec![tip + way * 3.6, tip + vec2(way.y, -way.x) * 3.0, tip - vec2(way.y, -way.x) * 3.0], colour, Stroke::NONE));
+        }
+        Icon::Planet => {
+            painter.circle_filled(c, 3.6, colour);
+            // (Its ring, broken where it passes behind.)
+            let ring = |from: f32, to: f32| -> Vec<Pos2> { (0..=14).map(|i| {
+                let angle = from + (to - from) * i as f32 / 14.0;
+                let (x, y) = (angle.cos() * 7.0, angle.sin() * 2.2);
+                p(x * 0.93 + y * 0.36, y * 0.93 - x * 0.36)
+            }).collect() };
+            painter.add(Shape::line(ring(-0.55, std::f32::consts::PI + 0.55), Stroke::new(1.3, colour)));
+        }
+        Icon::Dice => super::head::dice(painter, c, 0.0, 4, colour),
     }
 }
 

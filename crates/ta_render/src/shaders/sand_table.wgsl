@@ -24,6 +24,24 @@ struct Table {
     body: vec4<f32>,
     // The ground's colour along the cut (rgb, linear), and the highest height (a).
     earth: vec4<f32>,
+    // A battle gathering on it (the loading screen's; all zeros in the menus): how far its light has
+    // come over the map (x, 0..1), how far the lamp is down (y, 0..1), how strong the columns of light
+    // at its starts stand (z, 0..1) and how many starts there are (w).
+    war: vec4<f32>,
+    // How far a start's light has to go at the most (x, table units), how far the wave of light is that
+    // crosses the map once all of it is lit (y, 0..1; 0 none), and how high the columns stand (z) and
+    // how thick (w, 1 as over a whole map).
+    wave: vec4<f32>,
+    // The battle's fog of war, as the table is left for the battle: how far the light has drawn in to
+    // what the player's side sees (x, 0..1; 0 none), what the slab is across and along of the fog's
+    // picture (yz); and the place it draws in to (`home`, xyz) and how far off the furthest place is
+    // from there (w).
+    fog: vec4<f32>,
+    home: vec4<f32>,
+    // Each start: its foot on the slab (xyz), and how much brighter than the others it is (w); and its
+    // colour (rgb, linear).
+    starts: array<vec4<f32>, 10>,
+    colours: array<vec4<f32>, 10>,
 };
 
 @group(0) @binding(0) var<uniform> table: Table;
@@ -33,6 +51,8 @@ struct Table {
 // The map's art from above, unlit.
 @group(0) @binding(3) var picture: texture_2d<f32>;
 @group(0) @binding(4) var picture_sampler: sampler;
+// The battle's fog of war over the whole map: in sight (x) and explored (y).
+@group(0) @binding(5) var fog_picture: texture_2d<f32>;
 
 const LAMP = vec3<f32>(1.62, 1.50, 1.28);
 const ROOM = vec3<f32>(0.30, 0.34, 0.42);
@@ -115,6 +135,141 @@ fn bed(paint: vec3<f32>, deep: f32) -> vec3<f32> {
     return mix(quiet, table.body.rgb * 0.8, murk * 0.55) * mix(1.0, 0.66, murk);
 }
 
+// ---- A battle gathering --------------------------------------------------------------------
+
+// What is left of the lamp's light with it down: a moonlit room.
+const NIGHT = vec3<f32>(0.046, 0.070, 0.122);
+// The light's front reaches this much further than the ground's furthest place, and this ragged.
+const RAGGED = 0.11;
+
+struct Gathered {
+    // What of the lamp's light is here, the light that falls here from the fronts and the columns, and
+    // what burns.
+    lamp: vec3<f32>,
+    falls: vec3<f32>,
+    burns: vec3<f32>,
+    // How far it is still in the dark (0..1), which start is nearest, how far off it is, and the colour
+    // of the light here (its player's, running into another's where their lands meet).
+    dark: f32,
+    who: i32,
+    near: f32,
+    colour: vec3<f32>,
+};
+
+// How far the front of the light is past a place `near` off its start (table units; under 0: still to
+// come). Even as it leaves the column, ragged once it is well on its way.
+fn past_it(p: vec2<f32>, near: f32) -> f32 {
+    let ragged = (noise(p * 6.5) - 0.5) * RAGGED * 1.5 + (noise(p * 21.0 + 5.0) - 0.5) * RAGGED * 0.5;
+    return table.war.x * (table.wave.x + RAGGED + 0.05) - 0.03 - near - ragged * smoothstep(0.0, 0.35, near);
+}
+
+// The light at `p` on the table as a battle gathers there: night, but where a start's light has come.
+fn gathered(p: vec2<f32>, normal: vec3<f32>) -> Gathered {
+    var out = Gathered(vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0, 1e3, vec3<f32>(0.0));
+    let night = table.war.y;
+    if (night <= 0.0) {
+        return out;
+    }
+    var next = 1e3;
+    var mixed = vec4<f32>(0.0);
+    for (var k = 0; k < i32(table.war.w); k++) {
+        let d = distance(p, table.starts[k].xz);
+        mixed += vec4<f32>(table.colours[k].rgb, 1.0) * exp(-d * 13.0);
+        if (d < out.near) {
+            next = out.near;
+            out.near = d;
+            out.who = k;
+        } else {
+            next = min(next, d);
+        }
+    }
+    let near = out.near;
+    let start = table.starts[out.who];
+    let own = table.colours[out.who].rgb;
+    out.colour = mixed.rgb / max(mixed.a, 1e-30);
+    let colour = out.colour;
+    let time = table.eye.w;
+    let past = past_it(p, near);
+    let lit = smoothstep(0.0, 0.035, past);
+    out.dark = (1.0 - lit) * night;
+    out.lamp = mix(vec3<f32>(1.0), NIGHT, out.dark);
+    // The front: thrown ahead of it onto the slopes that face it, dying away behind it, itself burning
+    // white and in its player's colour. It is out once it has nowhere left to go.
+    let burning = night * smoothstep(0.0, 0.04, table.war.x) * (1.0 - smoothstep(0.965, 1.0, table.war.x));
+    let toward = normalize(vec3<f32>(start.x - p.x, 0.10 + 0.5 * near * 0.2, start.z - p.y));
+    let facing = max(dot(normal, toward), 0.0);
+    let ahead = max(-past, 0.0);
+    let behind = max(past, 0.0);
+    out.falls = colour * burning * (facing * exp(-ahead * 9.0) * (1.0 - lit) * 1.9 + exp(-behind * 5.5) * lit * 0.85);
+    let fire = 0.45 + 1.1 * noise(p * 52.0 + vec2<f32>(time * 0.7, -time * 1.5));
+    let edge = exp(-past * past * 30000.0);
+    let glow = exp(-abs(past) * 48.0);
+    out.burns = burning * fire * (mix(colour, vec3<f32>(1.0, 0.97, 0.90), 0.62) * edge * 2.8 + colour * glow * 0.50);
+    // Where two fronts have met they burn on along the line between them.
+    let apart = (next - near) * 0.5 + (noise(p * 34.0) - 0.5) * 0.012;
+    out.burns += burning * fire * mix(colour, vec3<f32>(1.0, 0.95, 0.86), 0.5) * exp(-apart * apart * 26000.0) * exp(-behind * 7.0) * lit * 1.9;
+    // A column's light round its foot, and the rings it sends out.
+    let column = table.war.z * night * start.w;
+    let beat = fract(time * 0.42 + f32(out.who) * 0.37);
+    let off = near / max(table.wave.w, 1e-3);
+    let ring = (off - 0.012 - beat * 0.15) / 0.0038;
+    out.falls += own * column * (exp(-off * off * 210.0) * 2.6 + exp(-off * 9.0) * 0.22);
+    out.burns += own * column * exp(-ring * ring) * (1.0 - beat) * (1.0 - beat) * 1.3;
+    // All of it lit: a wave of light runs out over it.
+    if (table.wave.y > 0.0) {
+        let crest = (near - table.wave.y * (table.wave.x + 0.35)) / 0.085;
+        out.falls += vec3<f32>(1.0, 0.94, 0.82) * exp(-crest * crest) * (1.0 - table.wave.y) * 1.5;
+    }
+    return out;
+}
+
+// How much of the light the dark has left at `p` as it comes in from the map's far ends, its edge a ragged
+// one, whatever is in sight there (1 all of it; 0 once the light has drawn in).
+fn undarkened(p: vec2<f32>) -> f32 {
+    if (table.fog.x <= 0.0) {
+        return 1.0;
+    }
+    let left = 1.0 - table.fog.x;
+    let edge = 0.03 + 0.22 * left;
+    let ragged = (noise(p * 14.0) - 0.5) * edge * 0.8;
+    return 1.0 - smoothstep(-edge, edge, distance(p, table.home.xz) + ragged - left * left * (table.home.w + 0.3) + edge * 0.9);
+}
+
+// The battle's fog of war on the land at `p`: how much of the light there is left (x: 1 all of it) and how
+// well the place is known (y). (What the land lies on is in nobody's sight: `undarkened` alone.)
+fn fog_at(p: vec2<f32>) -> vec2<f32> {
+    if (table.fog.x <= 0.0) {
+        return vec2<f32>(1.0);
+    }
+    let uv = clamp(p / table.size.xy * 0.5 + 0.5, vec2<f32>(0.0), vec2<f32>(1.0)) * table.fog.yz;
+    let s = smoothstep(vec2<f32>(0.06), vec2<f32>(0.94), textureSampleLevel(fog_picture, field_sampler, uv, 0.0).xy);
+    return vec2<f32>(max(s.x, undarkened(p)), max(s.x, s.y));
+}
+
+// What the fog leaves of `c` where it is `fog` ([`fog_at`]): as the battle draws it (`fog_of_war` in
+// common.wgsl), its colours drained.
+fn fogged(c: vec3<f32>, fog: vec2<f32>) -> vec3<f32> {
+    let grey = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let drained = mix(c, grey * vec3<f32>(0.92, 0.98, 1.10), mix(0.88, 0.5, fog.y));
+    return mix(drained * mix(0.24, 0.46, fog.y), c, fog.x);
+}
+
+// The ground mapped ahead of the light: its squares coming up one after another, `texel` a pixel's size
+// there.
+fn mapped(p: vec2<f32>, g: Gathered, texel: f32) -> vec3<f32> {
+    let side = 0.0625;
+    let cell = floor(p / side);
+    let own = hash(cell + 31.0);
+    let start = table.starts[g.who];
+    let reach = table.war.x * (table.wave.x + 0.60) - 0.05 - distance((cell + 0.5) * side, start.xz) - own * 0.30;
+    let up = smoothstep(0.0, 0.02, reach) * g.dark;
+    let inside = fract(p / side);
+    let to_line = min(min(inside.x, 1.0 - inside.x), min(inside.y, 1.0 - inside.y)) * side;
+    let rim = clamp((0.0022 - to_line) / max(texel, 1e-5) + 0.5, 0.0, 1.0) * min(1.0, 0.0030 / max(texel, 1e-5));
+    let flash = exp(-max(reach, 0.0) * 16.0);
+    return g.colour * up * (rim * (0.10 + 0.55 * flash) + 0.012 + 0.16 * flash * own);
+}
+
 // ---- The ground ----------------------------------------------------------------------------
 
 struct Ground {
@@ -158,9 +313,10 @@ fn fs_ground(in: Ground) -> @location(0) vec4<f32> {
     let normal = normalize(vec3<f32>(f.y, 1.0, f.z) * vec3<f32>(up, 1.0, up));
     let sky = mix(1.0, f.w, up);
     let lit = max(dot(normal, table.lamp.xyz), 0.0) * mix(1.0, in.about.z, up);
-    var light = LAMP * lit + ROOM * (0.55 + 0.45 * normal.y) * sky;
+    let g = gathered(in.place.xz, normal);
+    var light = (LAMP * lit + ROOM * (0.55 + 0.45 * normal.y) * sky) * g.lamp;
     // (Ground facing the lit slopes takes some of their light back.)
-    light += LAMP * 0.10 * sky;
+    light += LAMP * 0.10 * sky * g.lamp + g.falls * (0.4 + 0.6 * sky);
     var c = paint * light;
     let sea = table.sea.x;
     let kind = table.sea.y;
@@ -178,12 +334,17 @@ fn fs_ground(in: Ground) -> @location(0) vec4<f32> {
     if (table.body.a > 0.0 && in.about.x > sea * step(0.5, kind)) {
         let line = 1.0 - clamp(abs(fract(steps - 0.5) - 0.5) / max(width, 1e-4), 0.0, 1.0);
         let apart = 1.0 - smoothstep(0.16, 0.42, width);
-        c = mix(c, c * 0.55 + vec3<f32>(0.030, 0.027, 0.018), line * apart * 0.38 * up);
+        c = mix(c, c * 0.55 + vec3<f32>(0.030, 0.027, 0.018) * g.lamp, line * apart * 0.38 * up);
+        // (In the dark they are what the staff's map is read by.)
+        c += vec3<f32>(0.026, 0.078, 0.112) * line * apart * g.dark;
+    }
+    if (table.war.y > 0.0) {
+        c += mapped(in.place.xz, g, max(fwidth(in.place.x) + fwidth(in.place.z), 1e-5) * 0.7) + g.burns;
     }
     // The cut's edge catches the lamp.
     let rim = min(min(in.uv.x, 1.0 - in.uv.x) * table.size.x, min(in.uv.y, 1.0 - in.uv.y) * table.size.y) * 2.0;
-    c += (paint * 0.5 + 0.03) * (1.0 - smoothstep(0.0, 0.010, rim)) * up;
-    return shown(c, in.position);
+    c += (paint * 0.5 + 0.03) * (1.0 - smoothstep(0.0, 0.010, rim)) * up * g.lamp;
+    return shown(fogged(c, fog_at(in.place.xz)), in.position);
 }
 
 // ---- The cut sides -------------------------------------------------------------------------
@@ -275,8 +436,9 @@ fn fs_side(in: Side) -> @location(0) vec4<f32> {
     }
     let lit = max(dot(in.normal, table.lamp.xyz), 0.0);
     let foot = smoothstep(0.0, 0.16, in.place.y);
-    let light = LAMP * (lit * 1.05 + 0.26) + ROOM * 0.9;
-    return shown(c * light * (0.42 + 0.58 * foot), in.position);
+    let g = gathered(in.place.xz + vec2<f32>(-0.22, 0.16) * in.place.y, in.normal);
+    let light = (LAMP * (lit * 1.05 + 0.26) + ROOM * 0.9) * g.lamp + g.falls * exp(-deep * 7.0);
+    return shown(fogged(c * light * (0.42 + 0.58 * foot) + g.burns * exp(-deep * 46.0), fog_at(in.place.xz)), in.position);
 }
 
 // ---- The sea -------------------------------------------------------------------------------
@@ -303,17 +465,28 @@ fn vs_sea(@builtin(vertex_index) index: u32) -> Sea {
     return out;
 }
 
-// The swell's slope: small waves in a few directions, drifting.
-fn swell(p: vec2<f32>, time: f32) -> vec2<f32> {
+// The swell's slope: small waves in a few directions, drifting; from near by (`near` 1) finer ones on
+// them.
+fn swell(p: vec2<f32>, time: f32, near: f32) -> vec2<f32> {
     let a = noise(p * 26.0 + vec2<f32>(time * 0.55, time * 0.21)) - noise(p * 26.0 + vec2<f32>(time * 0.55 + 0.35, time * 0.21));
     let b = noise(p * 26.0 + vec2<f32>(-time * 0.33, time * 0.47) + 40.0) - noise(p * 26.0 + vec2<f32>(-time * 0.33, time * 0.47 + 0.35) + 40.0);
     let c = noise(p * 61.0 - vec2<f32>(time * 0.7, time * 0.4)) - noise(p * 61.0 - vec2<f32>(time * 0.7 + 0.35, time * 0.4));
     let d = noise(p * 61.0 - vec2<f32>(time * 0.2, -time * 0.6) + 17.0) - noise(p * 61.0 - vec2<f32>(time * 0.2, -time * 0.6 + 0.35) + 17.0);
-    return vec2<f32>(a + c * 0.6, b + d * 0.6);
+    let wide = vec2<f32>(a + c * 0.6, b + d * 0.6);
+    if (near <= 0.0) {
+        return wide;
+    }
+    let q = p * 210.0 + vec2<f32>(time * 0.9, -time * 0.6);
+    let r = p * 520.0 - vec2<f32>(time * 1.3, time * 1.1);
+    let here = noise(q) + noise(r) * 0.6;
+    let fine = vec2<f32>(here - noise(q + vec2<f32>(0.35, 0.0)) - noise(r + vec2<f32>(0.35, 0.0)) * 0.6, here - noise(q + vec2<f32>(0.0, 0.35)) - noise(r + vec2<f32>(0.0, 0.35)) * 0.6);
+    return mix(wide, wide * 0.30 + fine * 0.62, near);
 }
 
 @fragment
 fn fs_sea(in: Sea) -> @location(0) vec4<f32> {
+    let close = 1.0 - smoothstep(0.0007, 0.0026, fwidth(in.place.x) + fwidth(in.place.z));
+    let fog = fog_at(in.place.xz);
     let deep = table.sea.x - field_at(in.uv).x;
     let shore = smoothstep(0.0, 2.5, deep);
     let time = table.eye.w;
@@ -326,10 +499,10 @@ fn fs_sea(in: Sea) -> @location(0) vec4<f32> {
         let crust = noise(p * 1.6 + warp * 1.4) * 0.65 + noise(p * 4.6 - warp) * 0.35;
         let crack = 1.0 - smoothstep(0.0, 0.16, abs(crust - 0.5));
         let glow = body * (0.75 + 2.6 * crack * crack) * (0.86 + 0.14 * sin(time * 0.9 + in.place.x * 4.0));
-        let melt = shown(glow, in.position);
+        let melt = shown(fogged(glow + gathered(in.place.xz, vec3<f32>(0.0, 1.0, 0.0)).burns, fog), in.position);
         return vec4<f32>(melt.rgb * shore * 0.80, shore * 0.80);
     }
-    let slope = swell(in.place.xz, time) * 0.42;
+    let slope = swell(in.place.xz, time, close) * 0.42;
     let normal = normalize(vec3<f32>(slope.x, 1.0, slope.y));
     let half_way = normalize(table.lamp.xyz + to_eye);
     let glint = pow(max(dot(normal, half_way), 0.0), 190.0) * 2.4 + pow(max(dot(normal, half_way), 0.0), 26.0) * 0.16;
@@ -337,16 +510,17 @@ fn fs_sea(in: Sea) -> @location(0) vec4<f32> {
     let fresnel = 0.03 + 0.97 * pow(1.0 - facing, 5.0);
     let murk = 1.0 - exp(-deep / 34.0);
     let acid = step(1.5, table.sea.y);
-    var c = body * (1.5 + 0.8 * dot(normal, table.lamp.xyz)) * mix(1.0, 1.5, acid);
-    c += ROOM * fresnel * 1.6;
+    let g = gathered(in.place.xz, normal);
+    var c = body * (1.5 + 0.8 * dot(normal, table.lamp.xyz)) * mix(1.0, 1.5, acid) * g.lamp;
+    c += ROOM * fresnel * 1.6 * g.lamp + g.falls * (body * 1.6 + 0.030) + g.burns * 0.8;
     // Froth where it laps at the shore.
     let lap = noise(in.place.xz * 42.0 + vec2<f32>(time * 0.25, -time * 0.18));
     let froth = (1.0 - smoothstep(0.6, 4.6 + 3.0 * lap, deep)) * smoothstep(0.0, 0.8, deep) * (0.35 + 0.65 * lap);
-    c = mix(c, vec3<f32>(0.62, 0.66, 0.66), froth * 0.55 * (1.0 - 0.5 * acid));
+    c = mix(c, vec3<f32>(0.62, 0.66, 0.66) * g.lamp, froth * 0.55 * (1.0 - 0.5 * acid));
     let cover = clamp(mix(0.22, 0.66, murk) + fresnel * 0.5 + froth * 0.35 + acid * 0.12, 0.0, 0.94) * shore;
-    let e = shown(c, in.position).rgb;
+    let e = shown(fogged(c, fog), in.position).rgb;
     // (The lamp's glints are added over whatever shows through.)
-    return vec4<f32>(e * cover + LAMP * glint * 0.42 * shore, cover);
+    return vec4<f32>(e * cover + LAMP * glint * mix(0.42, 0.20, close) * shore * g.lamp * fog.x, cover);
 }
 
 @vertex
@@ -361,19 +535,20 @@ fn fs_sea_side(in: Side) -> @location(0) vec4<f32> {
     if (dot(in.normal, table.eye.xyz - in.place) < 0.0 && table.sea.y < 2.5) {
         // The far sides, seen through the surface: as the bed goes on, so that no edge shows.
         let paint = textureSampleLevel(picture, picture_sampler, clamp(in.uv, vec2<f32>(0.004), vec2<f32>(0.996)), 3.0).rgb;
-        return shown(bed(paint, deep) * (LAMP * table.lamp.y + ROOM * 0.8), in.position);
+        return shown(fogged(bed(paint, deep) * (LAMP * table.lamp.y + ROOM * 0.8) * gathered(in.place.xz, vec3<f32>(0.0, 1.0, 0.0)).lamp, fog_at(in.place.xz)), in.position);
     }
     let lit = 0.55 + 0.9 * max(dot(in.normal, table.lamp.xyz), 0.0);
     if (table.sea.y > 2.5) {
         let c = body * (1.9 * exp(-deep / 26.0) + 0.55) * (0.8 + 0.4 * noise(in.place.xy * 40.0 + in.place.z * 40.0));
-        return vec4<f32>(shown(c, in.position).rgb * 0.94, 0.94);
+        return vec4<f32>(shown(fogged(c, fog_at(in.place.xz)), in.position).rgb * 0.94, 0.94);
     }
     // Lit from above through the water, dimmer with depth; a bright line along the surface.
     let light = exp(-deep / 46.0);
-    var c = body * (0.8 + 2.4 * light) * lit + ROOM * 0.10 * light;
-    c += vec3<f32>(0.32, 0.40, 0.42) * exp(-deep / 1.7);
+    let g = gathered(in.place.xz + vec2<f32>(-0.22, 0.16) * in.place.y, in.normal);
+    var c = (body * (0.8 + 2.4 * light) * lit + ROOM * 0.10 * light) * g.lamp;
+    c += vec3<f32>(0.32, 0.40, 0.42) * exp(-deep / 1.7) * g.lamp + (body * 2.0 + 0.02) * g.falls * light;
     let cover = 0.86;
-    return vec4<f32>(shown(c, in.position).rgb * cover, cover);
+    return vec4<f32>(shown(fogged(c, fog_at(in.place.xz)), in.position).rgb * cover, cover);
 }
 
 // ---- What grows and stands on it -----------------------------------------------------------
@@ -430,7 +605,8 @@ fn vs_growth(@builtin(vertex_index) index: u32, growth: Growth) -> Grown {
     let leaf = mix(growth.colour.rgb, vec3<f32>(1.02, 1.05, 0.52) * grey, 0.55 * step(0.25, point)) * mix(0.72, 1.12, fract(own * 37.0));
     var out: Grown;
     out.position = table.view * vec4<f32>(p, 1.0);
-    out.colour = leaf * (LAMP * lit * 1.15 + ROOM * 0.9 * f.w) * shade;
+    let g = gathered(flat_place, normal);
+    out.colour = fogged(leaf * ((LAMP * lit * 1.15 + ROOM * 0.9 * f.w) * g.lamp + g.falls) * shade + g.burns * 0.35 * high, fog_at(flat_place));
     return out;
 }
 
@@ -500,8 +676,10 @@ fn fs_box(in: Boxed) -> @location(0) vec4<f32> {
     // The edges worn bright.
     let edge = min(in.span.x - abs(in.face.x), in.span.y - abs(in.face.y));
     let worn = 1.0 - smoothstep(0.0, 0.006, edge);
-    let light = LAMP * (lit + 0.16) + ROOM * 0.7;
-    var out_light = c * light + c * LAMP * shine * 1.6 + c * worn * (0.9 + 1.2 * lit);
+    // (It stays in the dark: the ground alone is lit.)
+    let room = mix(vec3<f32>(1.0), NIGHT * 1.7, table.war.y);
+    let light = (LAMP * (lit + 0.16) + ROOM * 0.7) * room + gathered(in.place.xz, in.normal).falls * 0.8;
+    var out_light = c * light + c * LAMP * shine * 1.6 * room + c * worn * (0.9 + 1.2 * lit) * room;
     if (brass) {
         // A bolt in the middle of each corner plate.
         let r = length(in.face);
@@ -510,7 +688,7 @@ fn fs_box(in: Boxed) -> @location(0) vec4<f32> {
         out_light = mix(out_light, vec3<f32>(0.30, 0.29, 0.26) * light * (0.8 + 24.0 * max(-in.face.x - in.face.y, 0.0)), head * step(0.5, in.normal.y));
         out_light *= 1.0 - 0.75 * ring * step(0.5, in.normal.y);
     }
-    return shown(out_light, in.position);
+    return shown(out_light * undarkened(in.place.xz), in.position);
 }
 
 // ---- The plate it turns on -----------------------------------------------------------------
@@ -587,5 +765,109 @@ fn fs_plate(in: Plate) -> @location(0) vec4<f32> {
     c *= 1.0 - 0.62 * (1.0 - smoothstep(-0.10, 0.12, shade));
     // (The picture's own edges fall into the dark of the page's wells.)
     c *= 1.0 - 0.75 * smoothstep(1.5, 3.4, r);
-    return shown(c, in.position);
+    if (table.war.y > 0.0) {
+        // The lamp down: its squares and its bearings glow, and the columns' colours lie on it.
+        c *= mix(vec3<f32>(1.0), NIGHT * 2.4, table.war.y);
+        let glow = (grid * 0.50 + tick * 1.5 + line(r - plate, 0.008, round_texel)) * on_plate * exp(-r * 0.55);
+        c += vec3<f32>(0.018, 0.052, 0.075) * glow * table.war.y * (1.0 - 0.8 * exp(-max(near, 0.0) * 9.0));
+        for (var k = 0; k < i32(table.war.w); k++) {
+            let d = distance(p, table.starts[k].xz);
+            c += table.colours[k].rgb * table.war.z * table.war.y * (0.018 + 0.05 * turned * on_plate) * exp(-d * d * 1.3);
+        }
+    }
+    return shown(c * undarkened(p), in.position);
+}
+
+// ---- The columns of light over a battle's starts, and the embers its fronts throw up ----------
+
+struct Column {
+    @builtin(position) position: vec4<f32>,
+    // How far across it off its middle (x) and up it (y), in table units as over a whole map.
+    @location(0) at: vec2<f32>,
+    @location(1) @interpolate(flat) who: u32,
+    // How strong it stands.
+    @location(2) @interpolate(flat) strong: f32,
+};
+
+const COLUMN_WIDE = 0.16;
+
+@vertex
+fn vs_column(@builtin(vertex_index) index: u32, @builtin(instance_index) who: u32) -> Column {
+    let corners = array<vec2<f32>, 6>(vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0));
+    var corner = corners;
+    let c = corner[index % 6u];
+    let start = table.starts[who].xyz;
+    // (It stands upright, its face to the viewer.)
+    let to_eye = normalize(table.eye.xz - start.xz + vec2<f32>(1e-4, 0.0));
+    let thick = max(table.wave.w, 1e-3);
+    let p = start + vec3<f32>(to_eye.y, 0.0, -to_eye.x) * c.x * COLUMN_WIDE * thick + vec3<f32>(0.0, c.y * table.wave.z, 0.0);
+    var out: Column;
+    out.position = table.view * vec4<f32>(p, 1.0);
+    out.at = vec2<f32>(c.x * COLUMN_WIDE, c.y * table.wave.z / thick);
+    out.who = who;
+    out.strong = table.war.z * table.starts[who].w * fog_at(start.xz).x;
+    return out;
+}
+
+@fragment
+fn fs_column(in: Column) -> @location(0) vec4<f32> {
+    let x = abs(in.at.x);
+    let high = in.at.y;
+    let up = high * table.wave.w / table.wave.z;
+    let time = table.eye.w;
+    let own = f32(in.who) * 7.31;
+    let colour = table.colours[in.who].rgb;
+    // Threads of light running down it, a white core in a sheath of its colour.
+    let threads = 0.55 + 0.9 * noise(vec2<f32>(in.at.x * 150.0 + own, high * 5.2 + time * 1.7)) * noise(vec2<f32>(in.at.x * 60.0 - own, high * 17.0 + time * 3.1));
+    // (It opens as it meets the ground.)
+    let open = 1.0 + 1.6 * exp(-high * 52.0);
+    let core = exp(-x * x / (0.0000220 * open));
+    let sheath = exp(-x / (0.0110 * open)) * threads;
+    let air = exp(-x / (0.040 * open)) * 0.15;
+    // (Its glow in the air comes off the foot at a slant: the ground, lit round it, cuts none of it off.)
+    let clear = smoothstep(0.0, 1.0, high / (x * 1.5 + 0.004));
+    let fade = pow(max(1.0 - up, 0.0), 1.6) * clear * smoothstep(COLUMN_WIDE, COLUMN_WIDE * 0.6, x);
+    let light = (mix(colour, vec3<f32>(1.0), 0.78) * core * 1.15 + colour * (sheath * 0.62 + air)) * fade * in.strong;
+    return vec4<f32>(1.0 - exp(-light * 1.6), 0.0);
+}
+
+struct Ember {
+    @builtin(position) position: vec4<f32>,
+    @location(0) at: vec2<f32>,
+    @location(1) colour: vec3<f32>,
+};
+
+@vertex
+fn vs_ember(@builtin(vertex_index) index: u32, @builtin(instance_index) ember: u32) -> Ember {
+    let corners = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0));
+    var corner = corners;
+    let c = corner[index % 6u];
+    let seed = vec2<f32>(f32(ember) * 0.7317, f32(ember % 97u) * 1.913);
+    let uv = vec2<f32>(hash(seed), hash(seed + 41.0));
+    let p = across(uv);
+    let g = gathered(p, vec3<f32>(0.0, 1.0, 0.0));
+    let own = hash(seed + 83.0);
+    // Thrown up as the front passes it, and out a little way behind it.
+    let age = past_it(p, g.near) / (0.10 + 0.24 * own);
+    let alive = step(0.0, age) * step(age, 1.0) * table.war.y * (1.0 - smoothstep(0.985, 1.0, table.war.x));
+    let time = table.eye.w;
+    let rise = (1.0 - (1.0 - age) * (1.0 - age)) * (0.05 + 0.15 * own * own);
+    let ground = stands(max(field_at(uv).x, select(-1e6, table.sea.x, table.sea.y > 0.5)), 1.0);
+    let sway = vec2<f32>(sin(time * (1.3 + own) + own * 40.0), cos(time * (1.1 + own * 0.7) + own * 17.0)) * 0.012 * age;
+    let middle = vec3<f32>(p.x + sway.x, ground + rise, p.y + sway.y);
+    let to_eye = normalize(table.eye.xyz - middle);
+    let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), to_eye));
+    let over = cross(to_eye, right);
+    let size = mix(0.0040, 0.0014, age) * (0.6 + 0.8 * own) * alive;
+    var out: Ember;
+    out.position = table.view * vec4<f32>(middle + (right * c.x + over * c.y) * size, 1.0);
+    out.at = c;
+    out.colour = mix(vec3<f32>(1.0, 0.95, 0.85), table.colours[g.who].rgb, clamp(age * 1.5, 0.0, 1.0)) * (1.0 - age) * (0.7 + 0.5 * sin(time * 9.0 + own * 60.0));
+    return out;
+}
+
+@fragment
+fn fs_ember(in: Ember) -> @location(0) vec4<f32> {
+    let glow = exp(-dot(in.at, in.at) * 3.2);
+    return vec4<f32>(in.colour * glow, 0.0);
 }

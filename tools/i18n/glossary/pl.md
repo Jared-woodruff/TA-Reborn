@@ -966,3 +966,20 @@ gra Reborn AI”). A lobby's lines on a person without a computer player's mod f
 | the host seats another computer player | gospodarz wybierze innego gracza komputerowego (as „gospodarz nie wybierze innej mapy”) |
 | comes with TA Reborn (a mod; the folder label beside Folder programu) / COMES WITH TA REBORN (tag) | dołączony do TA Reborn (m.: agrees with mod and folder) / DOŁĄCZONY DO TA REBORN |
 | updated with it (with TA Reborn) | „aktualizuje się razem z grą” |
+
+## The launcher and the loading screen (2026-12: `pages/tray.rs`, `pages/loadouts.rs`, `pages/score/share.rs`, `pages/skins.rs`, `skin_surprise.rs`, `ta_ui` `settings.rs`)
+
+The surprise skins are named for their colours, not word for word (Garnet is „Rubin”: „Granat” is a grenade
+and navy blue as well). A mod's state agrees with mod (m.): „Zaktualizowany”, „Gotowy”, „Następny”.
+
+| English | Polski |
+|---|---|
+| UNDER WAY / ALL IN / WAITING ITS TURN / arrived while you were fighting (downloads and installs) | W TOKU / GOTOWE / CZEKA W KOLEJCE / dotarł podczas bitwy |
+| FILTERS (the library's button) / HIDDEN, under FILTERS | FILTRY / UKRYTE, pod przyciskiem FILTRY |
+| out of reach, CANNOT BE REACHED (a mod whose folder is away) / {n} not installed (of a mod set) | niedostępny, NIEDOSTĘPNY / Brakuje: {n} |
+| wins over {name} / gives way to {name} (load order) | wygrywa z modem {name} / ustępuje modowi {name} |
+| how it came, as it came (a setting) / CHANGED | wartość fabryczna, ustawienia fabryczne / ZMIENIONE |
+| card (a benchmark run as a picture) / SHOW IT OFF / THE RUN / BEST YET | karta / POCHWAL SIĘ / POMIAR / REKORD |
+| drawn by lot / Surprise (a tile) / SURPRISE (the skin's tag, beside WBUDOWANA) / ANOTHER | losowy / Niespodzianka / LOSOWA / LOSUJ DALEJ |
+| what to do (the search: an action) / straight into battle | polecenie / od razu do bitwy |
+| DEPLOYING (the PLAY button while the game starts) / A LONGER START | ROZMIESZCZANIE (as ROZMIESZCZANIE DOWÓDCY) / DŁUŻSZY START |

@@ -1,7 +1,6 @@
-//! The About page's art: the nameplate's drawing board, the marks on the credits' plaques and the
-//! other tiles (original line drawings, as the Play page's are), a plaque or a tile as it is drawn
-//! (a mark in its well, a stamped role or a title, the names), and a plate built in by a
-//! nano-lathe as it first comes into sight.
+//! The About page's art: the marks on the credits' plaques and the certificates (original line
+//! drawings, as the Play page's are), a plaque as it is drawn (a mark in its well, a stamped role,
+//! the names), and a plate built in by a nano-lathe as it first comes into sight.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -14,41 +13,6 @@ use crate::widgets;
 
 /// The nano-lathe's green (the loading screen's).
 const NANO: Color32 = Color32::from_rgb(120, 236, 98);
-
-// ---- The drawing board -----------------------------------------------------------------------
-
-/// The nameplate's ground: a drawing board's grid in faint brass, every fourth line a little
-/// stronger, and the construction lines of the emblem being built at `art` (its gauge's centre and
-/// radius): a cross through it and two circles, as a draughtsman lays them out.
-pub(super) fn drawing_board(painter: &Painter, rect: Rect, art: Option<(Pos2, f32)>) {
-    let p = painter.with_clip_rect(painter.clip_rect().intersect(rect));
-    let line = |a: u8| Color32::from_rgba_unmultiplied(216, 180, 86, a);
-    let step = 24.0;
-    let (mut k, mut x) = (1, rect.min.x + step);
-    while x < rect.max.x {
-        p.vline(x.round() + 0.5, rect.y_range(), Stroke::new(1.0, line(if k % 4 == 0 { 15 } else { 7 })));
-        x += step;
-        k += 1;
-    }
-    let (mut k, mut y) = (1, rect.min.y + step);
-    while y < rect.max.y {
-        p.hline(rect.x_range(), y.round() + 0.5, Stroke::new(1.0, line(if k % 4 == 0 { 15 } else { 7 })));
-        y += step;
-        k += 1;
-    }
-    if let Some((c, r)) = art {
-        let faint = Stroke::new(1.0, line(34));
-        p.hline((c.x - r * 1.5)..=(c.x + r * 1.5), c.y, faint);
-        p.vline(c.x, (c.y - r * 1.25)..=(c.y + r * 1.25), faint);
-        p.circle_stroke(c, r * 1.32, Stroke::new(1.0, line(22)));
-        // (Ticks where the circle crosses its axes, as on a drawing.)
-        for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-            let at = c + vec2(dx, dy) * r * 1.32;
-            let across = vec2(dy, dx) * 4.0;
-            p.line_segment([at - across, at + across], Stroke::new(1.0, line(60)));
-        }
-    }
-}
 
 // ---- The marks -------------------------------------------------------------------------------
 
@@ -67,12 +31,6 @@ pub(super) enum Mark {
     Music,
     /// The original game: its disc, as it came in 1997.
     Disc,
-    /// The website: a globe.
-    Globe,
-    /// The source: a branch of commits.
-    Source,
-    /// A store: a shopping bag.
-    Store,
     /// Free software: a licence, a page with its corner turned down.
     Licence,
     /// Owned by others: a copyright seal.
@@ -147,43 +105,6 @@ pub(super) fn paint_mark(painter: &Painter, mark: Mark, c: Pos2, scale: f32, col
             // A gleam across its face.
             painter.add(Shape::line(arc(c, 6.6, -2.5, -1.35), thin));
             painter.add(Shape::line(arc(c, 6.6, 0.64, 1.79), Stroke::new(thin.width, colour.gamma_multiply(0.55))));
-        }
-        Mark::Globe => {
-            painter.circle_stroke(c, 9.5 * scale, line);
-            painter.line_segment([p(-9.5, 0.0), p(9.5, 0.0)], thin);
-            for y in [-5.0f32, 5.0] {
-                let half = (9.5f32 * 9.5 - y * y).sqrt();
-                painter.line_segment([p(-half, y), p(half, y)], thin);
-            }
-            let meridian: Vec<Pos2> = (0..=32).map(|k| {
-                let a = k as f32 / 32.0 * TAU;
-                p(4.2 * a.cos(), 9.5 * a.sin())
-            }).collect();
-            painter.add(Shape::closed_line(meridian, thin));
-        }
-        Mark::Source => {
-            let (top, bottom, side) = (p(-5.0, -7.5), p(-5.0, 7.5), p(5.5, -3.5));
-            painter.line_segment([top, bottom], line);
-            let curve: Vec<Pos2> = (0..=16).map(|k| {
-                let t = k as f32 / 16.0;
-                let a = pos2(5.5, -1.0);
-                let (b, d) = (pos2(5.5, 3.0), pos2(-5.0, 3.5));
-                let q = |u: f32, v: f32| u + (v - u) * t;
-                let (x1, y1) = (q(a.x, b.x), q(a.y, b.y));
-                let (x2, y2) = (q(b.x, d.x), q(b.y, d.y));
-                p(q(x1, x2), q(y1, y2))
-            }).collect();
-            painter.add(Shape::line(curve, line));
-            for node in [top, bottom, side] {
-                painter.circle_filled(node, 3.0 * scale, INSET);
-                painter.circle_stroke(node, 3.0 * scale, line);
-            }
-        }
-        Mark::Store => {
-            let body = vec![p(-8.0, -3.0), p(8.0, -3.0), p(7.0, 9.0), p(-7.0, 9.0)];
-            painter.add(Shape::closed_line(body, line));
-            painter.add(Shape::line(arc(p(0.0, -3.0), 4.6, PI, TAU), line));
-            painter.line_segment([p(-3.5, 2.5), p(3.5, 2.5)], thin);
         }
         Mark::Licence => {
             painter.add(Shape::closed_line(vec![p(-7.5, -9.5), p(4.0, -9.5), p(7.5, -6.0), p(7.5, 9.5), p(-7.5, 9.5)], line));
@@ -405,60 +326,4 @@ pub(super) fn plaque(ui: &mut Ui, plaque: &Plaque, size: Vec2, name_size: f32, b
     } else {
         response
     }
-}
-
-/// A way out of the launcher as a tile (the website, the source, the stores): its mark in a well,
-/// its name and its address under it; it rises and lights under the pointer, as the Play page's
-/// tiles do. `label` is translated here; `address` is not. Honours `ui.add_enabled_ui(false, …)`.
-pub(super) fn link_tile(ui: &mut Ui, mark: Mark, label: &str, address: &str, size: Vec2) -> Response {
-    let enabled = ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let name = ta_ui::i18n::t(label);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, enabled, format!("{name}: {address}")));
-    widgets::reveal_focus(ui, &response);
-    if response.clicked() {
-        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let ctx = ui.ctx().clone();
-    let hot = ctx.animate_bool_with_time(response.id.with("hot"), enabled && (response.hovered() || response.has_focus()), 0.14);
-    let down = enabled && response.is_pointer_button_down_on();
-    let lift = if ta_ui::motion::reduced(&ctx) { 0.0 } else { 2.0 * hot } - if down { 1.0 } else { 0.0 };
-    let r = rect.translate(vec2(0.0, -lift));
-    let painter = ui.painter().clone();
-    painter.add(Shadow { offset: [0, (3.0 + 4.0 * hot) as i8], blur: (8.0 + 10.0 * hot) as u8, spread: 0, color: Color32::from_black_alpha((105.0 + 50.0 * hot) as u8) }.as_shape(r, CornerRadius::same(3)));
-    painter.add(metal::slab(&ctx, r, Slab::Steel, hot, down));
-    if enabled && !ta_ui::motion::reduced(&ctx) && !ta_ui::motion::still(&ctx) {
-        crate::library::gleam(ui, response.id, r.shrink(2.0), response.hovered() || response.has_focus());
-    }
-    let well_r = (r.height() * 0.3).clamp(12.0, 17.0);
-    let well = pos2(r.min.x + 10.0 + well_r, r.center().y);
-    mark_well(&painter, mark, well, well_r, hot);
-    let left = well.x + well_r + 11.0;
-    let room = (r.max.x - left - 10.0).max(1.0);
-    let title = widgets::fitted_galley(ui, |s| RichText::new(name).font(strong(s)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)), 14.0, room, 0.72);
-    // (An address too long for the tile keeps its site and its last part: "github.com/…/TA-Reborn".)
-    let fits = |text: &str| painter.layout_no_wrap(text.to_string(), body(12.0), Color32::WHITE).size().x <= room;
-    let shown = match address.split_once('/') {
-        Some((site, path)) if !fits(address) => {
-            let last = path.rsplit('/').next().unwrap_or(path);
-            let short = format!("{site}/…/{last}");
-            if fits(&short) { short } else { site.to_string() }
-        }
-        _ => address.to_string(),
-    };
-    let mut job = LayoutJob::simple(shown, body(12.0), Color32::WHITE, room);
-    job.wrap.max_rows = 1;
-    let under = painter.layout_job(job);
-    let height = title.size().y + 2.0 + under.size().y;
-    let y = r.center().y - height / 2.0 + if down { 1.0 } else { 0.0 };
-    metal::slab_text(&painter, pos2(left + title.size().x / 2.0, y + title.size().y / 2.0), title.clone(), true, Slab::Steel.text(hot), down);
-    let at = pos2(left, y + title.size().y + 2.0).round();
-    // (Light on the gunmetal, a dark edge under it, as the lettering is.)
-    painter.galley_with_override_text_color(at + vec2(0.0, 1.0), under.clone(), Color32::from_black_alpha(170));
-    painter.galley_with_override_text_color(at, under, Color32::from_rgb(222, 218, 198).lerp_to_gamma(Color32::WHITE, 0.3 * hot));
-    widgets::focus_ring(ui, &response, r);
-    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }

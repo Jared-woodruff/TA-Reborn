@@ -4459,6 +4459,7 @@ dependencies = [
  "ta_formats",
  "ta_mp4",
  "ta_net",
+ "ta_relief",
  "ta_render",
  "ta_sim",
  "ta_skins",
@@ -4497,6 +4498,7 @@ dependencies = [
  "ta_config",
  "ta_data",
  "ta_formats",
+ "ta_relief",
  "ta_render",
  "ta_sim",
  "ta_skins",
@@ -4539,6 +4541,16 @@ dependencies = [
  "ta_data",
  "ta_formats",
  "ta_sim",
+ "ta_vfs",
+]
+
+[[package]]
+name = "ta_relief"
+version = "1.1.6"
+dependencies = [
+ "ta_data",
+ "ta_formats",
+ "ta_render",
  "ta_vfs",
 ]
 

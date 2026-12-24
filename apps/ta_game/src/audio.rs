@@ -875,6 +875,17 @@ impl GameAudio {
         }
     }
 
+    /// A volume just set in the options, heard: the effects' (and the master's) on a shot, the voices' on a
+    /// unit's answer. (The music plays on, and is heard by itself.)
+    pub fn hear(&mut self, volume: ta_ui::settings::Volume) {
+        use ta_ui::settings::Volume;
+        match volume {
+            Volume::Master | Volume::Effects => self.engine.hear(ta_audio::Bus::Effects),
+            Volume::Voices => self.engine.hear(ta_audio::Bus::Voice),
+            Volume::Music | Volume::Launcher => return,
+        };
+    }
+
     /// Plays a briefing's narration (VFS path) on the voice bus, replacing any playing one: the
     /// music falls silent under it, and so does the menu's film (`briefing_speaking`).
     pub fn play_briefing(&mut self, path: &str) {

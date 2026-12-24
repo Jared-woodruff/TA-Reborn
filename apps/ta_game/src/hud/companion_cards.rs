@@ -1,17 +1,20 @@
 //! The companion screen's cards: what its page shows in place of the battle's map and intel, on
 //! the backdrop of dark plates the loading screens have. Outside a battle (the menus, the map
 //! editor), what will be there: a sketch of the page's plates, its key, the display it fills and
-//! whether every battle opens it. While a battle loads, the battle's map and name and the stage of
-//! loading the battle's window shows (as that never invents a share of the work done, nor does
-//! this). While a saved game catches up with its battle, its map and how far along, the figure
-//! the battle's window shows: the battle being played through then is the record's, every
-//! player's figures in it, none of which the page may show.
+//! whether every battle opens it. While a battle loads, what the loading screen in the battle's
+//! window tells of it: its map and who starts where, what kind of battle it is and who fights, and how
+//! far the loading is (where that screen has no share of the work done to tell, nor has this). While a
+//! saved game catches up with its battle, its map and how far along, the figure the battle's window
+//! shows: the battle being played through then is the record's, every player's figures in it, none of
+//! which the page may show.
 
 use egui::{Align2, Color32, Painter, Rect, pos2, vec2};
 use ta_ui::i18n::{t, tf, upper};
+use ta_ui::loading::battle::{BattleCard, Side, Tag, who_fights, who_fights_height};
 use ta_ui::metal;
 
 use crate::game::Game;
+use crate::loading::told::Place;
 use crate::map_preview::Picture;
 use crate::theme::*;
 
@@ -24,9 +27,10 @@ pub enum CompanionView<'a> {
     /// as the player knows it ("" a window beside the battle); `every_battle`, whether battles
     /// open it (the setting).
     Menu { key: &'a str, display: &'a str, every_battle: bool },
-    /// A battle loading: its name (`title`), its map's picture, and the stage of loading the
-    /// battle's window shows (`stage`).
-    Loading { title: &'a str, stage: &'a str, picture: Option<&'a Picture> },
+    /// A battle loading: its name (`title`), what the loading screen tells of it and how far that is
+    /// (0..1; none where it tells of none), its map's picture and who starts where on it (as the
+    /// loading screen tells it), and the stage of loading the battle's window shows (`stage`).
+    Loading { title: &'a str, told: Option<(&'a BattleCard, f32)>, stage: &'a str, picture: Option<&'a Picture>, starts: &'a [Place] },
 }
 
 impl CompanionView<'_> {
@@ -50,19 +54,24 @@ pub(super) fn card(ui: &mut egui::Ui, screen: Rect, view: CompanionView, game: &
             backdrop(ui, screen);
             menu_card(ui, screen, key, filling, every_battle);
         }
-        CompanionView::Loading { title, stage, picture } => {
+        CompanionView::Loading { title, told, stage, picture, starts } => {
             backdrop(ui, screen);
-            let lines = Lines { heading: stage, title, words: "", done: None, clock: String::new() };
+            land(ui, screen, picture);
+            let lines = match told {
+                Some((card, come)) => Lines { heading: &card.kind, title: &card.name, about: &card.about, teams: &card.teams, starts, done: Some(come), foot: stage.to_string(), ..Default::default() },
+                None => Lines { heading: stage, title, ..Default::default() },
+            };
             battle_card(ui, screen, picture, &lines, time);
         }
         CompanionView::Battle => {
             let Some(done) = catching_up(game) else { return false };
             backdrop(ui, screen);
             let picture = crate::map_preview::picture_of(ui.ctx(), &game.setup.map, &game.map, &game.sim.data.palette, 640.0);
+            land(ui, screen, picture.as_ref());
             let title = game.mission.as_ref().filter(|m| !m.name.is_empty()).map_or_else(|| game.map_title.clone(), |m| crate::campaign::mission_title(&m.name));
             let end = game.playback.as_ref().map_or(game.sim.tick, |p| p.end_tick);
             let clock = tf("{time} of {length}", &[("time", &clock(game.sim.tick)), ("length", &clock(end))]);
-            let lines = Lines { heading: t("LOADING SAVED GAME"), title: &title, words: t("The saved battle is played through to where it was saved"), done: Some(done), clock };
+            let lines = Lines { heading: t("LOADING SAVED GAME"), title: &title, words: t("The saved battle is played through to where it was saved"), done: Some(done), figure: true, foot: clock, ..Default::default() };
             battle_card(ui, screen, picture.as_ref(), &lines, time);
         }
     }
@@ -95,6 +104,20 @@ fn clock(tick: u64) -> String {
 /// The screen behind a card: TA Reborn's dark plates, as the loading screens have them.
 fn backdrop(ui: &egui::Ui, screen: Rect) {
     ui.painter().add(metal::backdrop(ui.ctx(), screen, pal().bg_deep));
+}
+
+/// The land a card's battle is fought on over the whole of `screen`, dimmed, once its `picture` is there.
+fn land(ui: &egui::Ui, screen: Rect, picture: Option<&Picture>) {
+    let there = ui.ctx().animate_bool_with_time(egui::Id::new("companion_land"), picture.is_some(), 0.4);
+    if let Some(picture) = picture {
+        let part = picture.filling(screen.width() / screen.height().max(1.0));
+        ui.painter().image(picture.texture.id(), screen, part, Color32::from_gray(50).gamma_multiply(there));
+        // (Darker towards its head and its foot.)
+        let dark = |most: f32| Color32::from_black_alpha((most * there) as u8);
+        let (head, foot) = (screen.top() + screen.height() * 0.36, screen.bottom() - screen.height() * 0.36);
+        ui.painter().add(metal::vgrad(Rect::from_min_max(screen.min, pos2(screen.right(), head)), dark(150.0), dark(0.0)));
+        ui.painter().add(metal::vgrad(Rect::from_min_max(pos2(screen.left(), foot), screen.max), dark(0.0), dark(170.0)));
+    }
 }
 
 /// The emblem, `size` points across, centred at `centre`.
@@ -250,15 +273,25 @@ fn page_sketch(p: &Painter, rect: Rect) {
     p.add(egui::Shape::closed_line(view.to_vec(), egui::Stroke::new(1.0, Color32::from_white_alpha(150))));
 }
 
-/// What a battle's card says: a heading over the battle's name, words under it, how far along
-/// (none: work of unknown length, as the battle's window shows it) and the battle's clock.
+/// What a battle's card says: a heading over the battle's name, the land it is fought on (`about`) and
+/// words under it, who fights and where they start, how far along (none: work of unknown length, as the
+/// battle's window shows it), as a `figure` too, and a line at its foot: the stage of loading, or the
+/// battle's clock.
+#[derive(Default)]
 struct Lines<'a> {
     heading: &'a str,
     title: &'a str,
+    about: &'a str,
     words: &'a str,
+    teams: &'a [Vec<Side>],
+    starts: &'a [Place],
     done: Option<f32>,
-    clock: String,
+    figure: bool,
+    foot: String,
 }
+
+/// How large a card's list of those who fight is, to the loading screen's.
+const FIGHTERS: f32 = 0.74;
 
 /// Where a battle's card puts its map's picture in `room` beside the words (`text`, their size) or
 /// over them, whichever leaves the picture (its shape `aspect`, width over height) the larger:
@@ -275,6 +308,28 @@ fn picture_place(room: egui::Vec2, aspect: f32, text: egui::Vec2) -> (egui::Vec2
     if over.x * over.y > beside.x * beside.y * 1.15 { (over, true) } else { (beside, false) }
 }
 
+/// Who starts where on a battle's map: a light in their colour, the player's own the largest, a pale one
+/// where anybody may; and their names over them, no wider than it is.
+fn starts(p: &Painter, screen: Rect, placed: &crate::map_preview::Placed, places: &[Place]) {
+    let mut names = Vec::new();
+    // (The player's own is the first: over the others.)
+    for place in places.iter().rev() {
+        let at = placed.at(place.at.0, place.at.1);
+        let (colour, size) = match &place.whose {
+            Some((colour, _)) => (*colour, if place.own { 1.35 } else { 1.0 }),
+            None => (Color32::from_gray(190), 0.8),
+        };
+        ta_ui::widgets::soft_glow(p, at, 3.0 * size, 17.0 * size, colour.gamma_multiply(0.6));
+        p.circle_filled(at, 6.5 * size, Color32::from_black_alpha(190));
+        p.circle_stroke(at, 5.0 * size, egui::Stroke::new(1.8, colour));
+        p.circle_filled(at, 2.0 * size, colour.lerp_to_gamma(Color32::WHITE, 0.6));
+        if let Some((_, name)) = &place.whose {
+            names.push(Tag { at: at - vec2(0.0, 8.0 * size), colour, name: name.clone(), shown: 1.0 });
+        }
+    }
+    ta_ui::loading::battle::names(p, screen, Rect::from_x_y_ranges(placed.rect.x_range(), screen.y_range()), FIGHTERS, &names);
+}
+
 /// A battle's card (loading, or a saved game catching up): its map's picture in its bezel beside
 /// what it says or over it (`picture_place`), the rail of how far along under the words.
 fn battle_card(ui: &mut egui::Ui, screen: Rect, picture: Option<&Picture>, lines: &Lines, time: f64) {
@@ -283,12 +338,29 @@ fn battle_card(ui: &mut egui::Ui, screen: Rect, picture: Option<&Picture>, lines
     let width = room.width().min(900.0);
     let text_width = (width * 0.5).clamp(220.0_f32.min(width), 420.0);
     let heading = p.layout(upper(lines.heading), strong(13.0), pal().accent, text_width);
-    let title = p.layout(lines.title.to_string(), display(30.0), pal().text_bright, text_width);
+    let title = p.layout(upper(lines.title), display(30.0), pal().text_bright, text_width);
+    let about = p.layout(lines.about.to_string(), strong(12.5), pal().text, text_width);
     let words = p.layout(lines.words.to_string(), body(14.0), pal().text, text_width);
+    let foot = p.layout(lines.foot.clone(), strong(12.5), pal().steel, text_width);
     let rail_height = 14.0;
-    let text_height = heading.size().y + 6.0 + title.size().y + 10.0 + if lines.words.is_empty() { 0.0 } else { words.size().y + 14.0 } + rail_height + if lines.clock.is_empty() { 0.0 } else { 28.0 };
-    // The picture as large as the room leaves it (its shape the map's).
-    let aspect = picture.map_or(1.0, Picture::aspect).clamp(0.25, 4.0);
+    let part = |galley: &egui::Galley, after: f32| if galley.text().is_empty() { 0.0 } else { galley.size().y + after };
+    let said = part(&heading, 6.0) + part(&title, 8.0) + part(&about, 14.0) + part(&words, 14.0) + rail_height + if lines.foot.is_empty() { 0.0 } else { 8.0 + foot.size().y };
+    // (As many of those who fight as there is room for beside the rest.)
+    let fighters = match who_fights_height(FIGHTERS, lines.teams) {
+        none if none <= 0.0 => 0.0,
+        all => all.min((room.height() - said - 18.0).max(0.0)),
+    };
+    let text_height = said + if fighters > 0.0 { fighters + 18.0 } else { 0.0 };
+    // The picture as large as the room leaves it, its shape the map's (which its place takes on as it
+    // comes: until then it has the last one's).
+    let ctx = ui.ctx().clone();
+    let there = ctx.animate_bool_with_time(egui::Id::new("companion_picture"), picture.is_some(), 0.35);
+    let aspect = ctx.data_mut(|d| {
+        let last = d.get_temp_mut_or(egui::Id::new("companion_shape"), 1.0f32);
+        *last = picture.map_or(*last, Picture::aspect).clamp(0.25, 4.0);
+        *last
+    });
+    let aspect = ta_ui::motion::glide(&ctx, egui::Id::new("companion_shape"), aspect, 0.3);
     let (picture_size, stacked) = picture_place(vec2(width, room.height()), aspect, vec2(text_width, text_height));
     let (picture_rect, text_left, text_top) = if stacked {
         let total = picture_size.y + GAP + text_height;
@@ -301,39 +373,44 @@ fn battle_card(ui: &mut egui::Ui, screen: Rect, picture: Option<&Picture>, lines
         let rect = Rect::from_min_size(pos2(left, room.center().y - picture_size.y / 2.0), picture_size);
         (rect, rect.right() + GAP + 8.0, room.center().y - text_height / 2.0)
     };
-    match picture {
-        Some(picture) => {
-            crate::map_preview::show(&p, picture, picture_rect.expand(5.0));
-        }
-        // (The map not read yet, or not at all: the emblem in a well where it goes.)
-        None => {
-            p.add(metal::well(picture_rect, pal().inset));
-            emblem(ui, picture_rect.center(), picture_rect.width().min(picture_rect.height()).min(96.0));
-        }
+    // (The map not read yet, or not at all: the emblem in a well where it goes.)
+    if picture.is_none() || there < 1.0 {
+        p.add(metal::well(picture_rect, pal().inset));
+        emblem(ui, picture_rect.center(), picture_rect.width().min(picture_rect.height()).min(96.0));
+    }
+    if let Some(picture) = picture {
+        let mut over = p.clone();
+        over.multiply_opacity(there);
+        let placed = crate::map_preview::show(&over, picture, picture_rect.expand(5.0));
+        starts(&over, screen, &placed, lines.starts);
     }
     let mut y = text_top;
-    let place = |galley: std::sync::Arc<egui::Galley>, y: &mut f32, after: f32| {
-        let height = galley.size().y;
-        p.galley(pos2(text_left, *y), galley, pal().text);
-        *y += height + after;
+    let mut place = |galley: std::sync::Arc<egui::Galley>, colour: Color32, after: f32| {
+        let (at, tall) = (pos2(text_left, y), part(&galley, after));
+        if tall > 0.0 {
+            metal::embossed(&p, at, galley, colour);
+        }
+        y += tall;
     };
-    place(heading, &mut y, 6.0);
-    place(title, &mut y, 10.0);
-    if !lines.words.is_empty() {
-        place(words, &mut y, 14.0);
+    place(heading, pal().accent, 6.0);
+    place(title, pal().text_bright, 8.0);
+    place(about, pal().text, 14.0);
+    place(words, pal().text, 14.0);
+    if fighters > 0.0 {
+        who_fights(&p, Rect::from_min_size(pos2(text_left, y), vec2(text_width, fighters + 0.5)), FIGHTERS, lines.teams);
+        y += fighters + 18.0;
     }
     // How far along: the battle's window's rail and figure; a rail at work where the share is
     // not known.
-    let figure = lines.done.map(|done| format!("{:.0}%", ta_ui::progress::fraction(done) * 100.0));
+    let figure = lines.done.filter(|_| lines.figure).map(|done| format!("{:.0}%", ta_ui::progress::fraction(done) * 100.0));
     let figure_width = if figure.is_some() { 52.0 } else { 0.0 };
     let rail = Rect::from_min_size(pos2(text_left, y), vec2((text_width - figure_width).max(60.0), rail_height));
     ta_ui::progress::paint_at(&p, rail, lines.done, true, time);
     if let Some(figure) = figure {
         p.text(pos2(text_left + text_width, rail.center().y), Align2::RIGHT_CENTER, figure, strong(15.0), pal().text_bright);
     }
-    y = rail.bottom() + 10.0;
-    if !lines.clock.is_empty() {
-        p.text(pos2(text_left, y), Align2::LEFT_TOP, &lines.clock, strong(12.5), pal().steel);
+    if !lines.foot.is_empty() {
+        metal::embossed(&p, pos2(text_left, rail.bottom() + 8.0), foot, pal().steel);
     }
 }
 
@@ -360,17 +437,29 @@ mod tests {
         // one still, a window made tiny at the interface's least zoom, keeps it on the screen too.)
         for size in [vec2(1067.0, 600.0), vec2(1433.0, 600.0), vec2(1024.0, 819.0), vec2(1024.0, 1820.0), vec2(1000.0, 583.0), vec2(667.0, 500.0), vec2(640.0, 400.0)] {
             let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
-            for card in 0..4 {
+            let side = |k: usize| Side { colour: Color32::RED, name: format!("Commander {k} of the Northern Line"), about: "Core".into(), you: k == 0 };
+            let ten: Vec<Vec<Side>> = (0..2).map(|team| (0..5).map(|k| side(team * 5 + k)).collect()).collect();
+            // (Its map there, somebody in its corners.)
+            let picture = Picture { texture: ctx.load_texture("a land", egui::ColorImage::filled([4, 4], Color32::GREEN), egui::TextureOptions::LINEAR), area: (4096.0, 4096.0) };
+            let whose = Some((Color32::RED, "Commander of the Northern Line".to_string()));
+            let starts = [(80.0, 80.0, true), (4000.0, 120.0, false), (2048.0, 4010.0, false)].map(|(x, z, own)| Place { at: (x, z), whose: whose.clone(), own });
+            for card in 0..5 {
                 let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
                 let mut output = ctx.run_ui(raw, |ui| match card {
                     0 => menu_card(ui, screen, "Alt+C", "Display 2 · 2560 × 1440", true),
                     1 => menu_card(ui, screen, "Ctrl+Shift+F12", "", false),
-                    2 => battle_card(ui, screen, None, &Lines { heading: "Preparing battlefield", title: long, words: "", done: None, clock: String::new() }, 3.0),
-                    _ => battle_card(ui, screen, None, &Lines { heading: "LOADING SAVED GAME", title: "Metal Heck", words: long, done: Some(0.85), clock: "04:15 of 05:00".into() }, 3.0),
+                    2 => battle_card(ui, screen, None, &Lines { heading: "Preparing battlefield", title: long, ..Default::default() }, 3.0),
+                    3 => battle_card(ui, screen, Some(&picture), &Lines { heading: "Skirmish", title: long, about: "Green Planet · 16 × 16 · Wind 0–3,000", teams: &ten, starts: &starts, done: Some(0.4), foot: "Preparing battlefield".into(), ..Default::default() }, 3.0),
+                    _ => battle_card(ui, screen, None, &Lines { heading: "LOADING SAVED GAME", title: "Metal Heck", words: long, done: Some(0.85), figure: true, foot: "04:15 of 05:00".into(), ..Default::default() }, 3.0),
                 });
                 output.textures_delta.clear();
                 for shape in &output.shapes {
-                    let r = shape.shape.visual_bounding_rect();
+                    let mut r = shape.shape.visual_bounding_rect();
+                    // (What is kept to a part of the screen, as a rail's plates are to the rail, shows no more
+                    // than that part.)
+                    if shape.clip_rect != screen && screen.contains_rect(shape.clip_rect) {
+                        r = r.intersect(shape.clip_rect);
+                    }
                     assert!(!r.is_positive() || screen.expand(2.0).contains_rect(r), "card {card} on {size:?}: {r:?}");
                 }
             }

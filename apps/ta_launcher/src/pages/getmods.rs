@@ -1,6 +1,6 @@
-//! The Mods library's parts for the catalogue's mods: a mod's controls (GET, UPDATE, PLAY, its
-//! switch, an import, its pages, its check, removal), its release details, its picture or a
-//! plate of its own, the badge on it, progress rails and the celebration of an install.
+//! The Mods library's parts for the catalogue's mods: what is done with one (GET, UPDATE, PLAY, its
+//! switch, an import, its check), its pages and downloads, its release details, its picture, the mark
+//! of one that has none, the badge on it, progress rails and the celebration of an install.
 
 use ta_ui::tooltip::TooltipExt as _;
 use egui::{Align, Align2, Color32, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
@@ -21,7 +21,6 @@ pub(super) enum CardAction {
     TurnOff,
     FromFile,
     Open(String),
-    Remove,
     Info,
     /// Puts away the reason the last install (or update) failed.
     Dismiss,
@@ -30,22 +29,68 @@ pub(super) enum CardAction {
 /// How long the celebration of a finished install lasts.
 pub(super) const CELEBRATION: f32 = 2.2;
 
-/// An install's progress as a rail shows it: how far (when that is known) and what is going on.
-pub(super) fn stage_progress(stage: &Stage) -> (Option<f32>, String) {
-    match stage {
-        Stage::Queued => (None, t("WAITING FOR THE ONE BEFORE").to_string()),
-        Stage::Connecting => (None, t("CONNECTING…").to_string()),
+/// An install's progress as a rail shows it: how far it has come as a whole ([`share`]; `own`, from a file of
+/// the player's own) and what is going on.
+pub(super) fn stage_progress(stage: &Stage, own: bool) -> (Option<f32>, String) {
+    let words = match stage {
+        Stage::Queued => t("WAITING ITS TURN").to_string(),
+        Stage::Connecting => t("CONNECTING…").to_string(),
         Stage::Downloading { got, total, since } => {
             let secs = since.elapsed().as_secs_f32();
-            let left = if *got > 0 && secs > 1.0 { ((*total - (*got).min(*total)) as f32 * secs / *got as f32).round() } else { f32::NAN };
             let mut text = format!("{} / {}", megabytes(*got), megabytes(*total));
-            if left.is_finite() { text.push_str(&format!("  ·  {}", tf("{s} s left", &[("s", &left)]))); }
-            (Some(*got as f32 / (*total).max(1) as f32), text)
+            if *got > 0 && secs > 1.0 { text.push_str(&format!("  ·  {}", time_left((*total - (*got).min(*total)) as f32 * secs / *got as f32))); }
+            text
         }
-        Stage::Checking => (None, t("CHECKING THE FILE…").to_string()),
-        Stage::Copying { got, total } => (Some(*got as f32 / (*total).max(1) as f32), tf("Copying {done} / {total}", &[("done", &megabytes(*got)), ("total", &megabytes(*total))])),
-        Stage::Unpacking => (None, t("UNPACKING AND INSTALLING…").to_string()),
-        Stage::Done { .. } | Stage::Cancelled | Stage::Failed(_) | Stage::Replaces { .. } => (None, String::new()),
+        Stage::Checking => t("CHECKING THE FILE…").to_string(),
+        Stage::Copying { got, total } => tf("Copying {done} / {total}", &[("done", &megabytes(*got)), ("total", &megabytes(*total))]),
+        Stage::Unpacking => t("UNPACKING AND INSTALLING…").to_string(),
+        Stage::Sorting { .. } => t("LOOKING THROUGH ITS FILES…").to_string(),
+        Stage::Waiting => t("READY · IT INSTALLS WHEN THE GAME CLOSES").to_string(),
+        Stage::Cancelling => t("CANCELLING…").to_string(),
+        Stage::Done { .. } | Stage::Cancelled | Stage::Failed(_) | Stage::Asked => String::new(),
+    };
+    (share(stage, own), words)
+}
+
+/// How far an install has come as a whole (0 to 1): each of its steps has its part of it, by how long it takes,
+/// so that nothing goes back from one step to the next. Most of it is the download; of a file of the player's
+/// `own`, the unpacking. None: it is being called off, or over without a mod.
+pub(crate) fn share(stage: &Stage, own: bool) -> Option<f32> {
+    let part = |from: f32, to: f32, done: f64| from + (to - from) * done.clamp(0.0, 1.0) as f32;
+    let bytes = |got: u64, total: u64| got as f64 / total.max(1) as f64;
+    let (checking, unpacking, sorting) = if own { (0.04, 0.12, 0.60) } else { (0.90, 0.92, 0.95) };
+    Some(match stage {
+        Stage::Queued => 0.0,
+        Stage::Connecting => 0.01,
+        Stage::Downloading { got, total, .. } => part(0.01, checking, bytes(*got, *total)),
+        Stage::Copying { got, total } => part(0.01, 0.99, bytes(*got, *total)),
+        Stage::Checking => checking,
+        Stage::Unpacking => unpacking,
+        Stage::Sorting { looked, total } => part(sorting, 0.99, bytes(*looked as u64, *total as u64)),
+        Stage::Waiting | Stage::Done { .. } => 1.0,
+        Stage::Cancelling | Stage::Cancelled | Stage::Failed(_) | Stage::Asked => return None,
+    })
+}
+
+/// How long something still takes, as a rail says it: in seconds, minutes or hours, whichever is
+/// read at a glance.
+pub(super) fn time_left(seconds: f32) -> String {
+    match seconds.round() as u64 {
+        seconds @ 0..90 => tf("{s} s left", &[("s", &seconds)]),
+        seconds @ 90..7200 => tf("{n} min left", &[("n", &seconds.div_ceil(60))]),
+        seconds => tf("{n} h left", &[("n", &seconds.div_ceil(3600))]),
+    }
+}
+
+/// GET's label, or UPDATE's (`update`): how much it downloads, `kept` of it here already from a
+/// download that broke off or was cancelled.
+fn download_label(update: bool, bytes: u64, kept: Option<u64>) -> String {
+    let size = megabytes(bytes.saturating_sub(kept.unwrap_or(0)));
+    match (update, kept) {
+        (false, None) => tf("GET · {size}", &[("size", &size)]),
+        (true, None) => tf("UPDATE · {size}", &[("size", &size)]),
+        (false, Some(_)) => tf("GET · {size} left", &[("size", &size)]),
+        (true, Some(_)) => tf("UPDATE · {size} left", &[("size", &size)]),
     }
 }
 
@@ -67,29 +112,30 @@ pub(super) fn release_details(ui: &mut Ui, entry: &Entry) {
 /// not in the catalogue are, and MOD INFO.
 pub(super) const BUTTON_HEIGHT: f32 = 28.0;
 
-/// A catalogue mod's controls, one flow of buttons wrapping where the pane is narrow (so that
-/// they never share the progress rail's room): first what to do with it (get, update or play it,
-/// its switch, or install it from a file), then where it comes from (its pages, its download
-/// links), its check, and last its removal. (One flow, not a row for each kind: on a pane as
-/// short as the default window's, a row of their own pushed MOD INFO and REMOVE out of sight.)
-/// `wait` is why the catalogue's downloads wait (offline, ModDB not answering), if they do;
-/// `blocked`, why the mod cannot be removed now (the game running, installs at work), if it
-/// cannot; `held`, why an installed mod cannot be updated now (the game running); `running`, the
-/// game runs (PLAY waits for it: pressed, it would start nothing).
+/// What is done with a catalogue mod, in one flow of buttons (wrapping where the pane is narrow): first, in
+/// brass, the one thing most came for (get it, update it, play it; its creators' website, where only they
+/// hand it out), then its switch and its check. An install under way has its rail over them, one that
+/// failed the reason, over the buttons that try again.
+/// `stage`: where an install of it is, and whether that is from a file of the player's own.
+/// `wait` is why the catalogue's downloads wait (offline, ModDB not answering), if they do; `held`, why an
+/// installed mod is not updated here (its copy is the game's own); `running`, the game runs (PLAY waits
+/// for it: pressed, it would start nothing. An update does not: it goes in once the game has closed);
+/// `kept`, how much of its download is here from one that broke off.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&str>, enabled: bool, stage: Option<&Stage>, wait: Option<&str>, running: bool, blocked: Option<&str>, held: Option<&str>) -> Option<CardAction> {
+pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&str>, enabled: bool, stage: Option<(&Stage, bool)>, wait: Option<&str>, running: bool, held: Option<&str>, kept: Option<u64>) -> Option<CardAction> {
     let mut action = None;
-    let manual = entry.fit == Fit::Unverified || entry.file.is_some_and(|file| !file.can_download());
-    let active = stage.filter(|s| s.active());
-    if let Some(stage) = active {
-        let (fraction, label) = stage_progress(stage);
+    let manual = is_manual(entry);
+    let active = stage.filter(|(stage, _)| stage.active());
+    if let Some((stage, own)) = active {
+        let (fraction, label) = stage_progress(stage, own);
         let (_, cancel) = progress_with_cross(ui, None, fraction, &label);
         if cancel.hover_tip(t("Cancel")).clicked() { action = Some(CardAction::Cancel); }
     }
     // (A failed install says why where its rail was, over the buttons that try again: under them
     // it was out of sight, below the details' fold. Its cross where the rail's was: the mod is as
     // it was before.)
-    if let Some(Stage::Failed(why)) = stage {
+    let failed = matches!(stage, Some((Stage::Failed(_), _)));
+    if let Some((Stage::Failed(why), _)) = stage {
         ui.horizontal_top(|ui| {
             let room = rail_width(ui);
             ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
@@ -110,13 +156,12 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
         }
         if active.is_none() && entry.can_import() {
             match (installed, entry.file) {
-                // (Over an older copy, never the release over a newer one; and over one of unknown
-                // version, as its menu offers it: one added from Total Annihilation's folder may be
-                // this release or a later one, so the badge and UPDATE ALL count it waiting for
-                // nothing, but it can be replaced by the tested release here.)
-                (Some(version), Some(file)) if file.can_download() && crate::mod_library::update(entry, Some(version)).is_some() => {
+                // (Over an older copy, never the release over a newer one. One of unknown version, added
+                // from Total Annihilation's folder, may be this release or a later one: it plays, and
+                // its menu offers the tested release over it.)
+                (Some(version), Some(file)) if known(version) && file.can_download() && crate::mod_library::update(entry, Some(version)).is_some() => {
                     let why = wait.or(held);
-                    if ui.add_enabled(why.is_none(), ActionButton::primary(&tf("UPDATE · {size}", &[("size", &megabytes(file.bytes))])).height(BUTTON_HEIGHT))
+                    if ui.add_enabled(why.is_none(), ActionButton::primary(&download_label(true, file.bytes, kept)).height(BUTTON_HEIGHT))
                         .disabled_tip(why.unwrap_or_default()).clicked() { action = Some(CardAction::Get); }
                     if ui.add_enabled(!running, ActionButton::secondary("PLAY").height(BUTTON_HEIGHT)).disabled_tip(t("The game is running.")).clicked() { action = Some(CardAction::Play); }
                     // (An older copy is on or off all the same: its switch beside the update.)
@@ -128,7 +173,7 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
                     if let Some(turned) = switch(ui, entry.name, enabled) { action = Some(turned); }
                 }
                 (None, Some(file)) if file.can_download() => {
-                    let get = ui.add_enabled(wait.is_none(), ActionButton::primary(&tf("GET · {size}", &[("size", &megabytes(file.bytes))])).height(BUTTON_HEIGHT));
+                    let get = ui.add_enabled(wait.is_none(), ActionButton::primary(&download_label(false, file.bytes, kept)).height(BUTTON_HEIGHT));
                     let get = match wait {
                         Some(why) => get.disabled_tip(why),
                         None => get.hover_tip(tf("Download {file} from {source} and install it", &[("file", &file.name), ("source", &entry.source_name())])),
@@ -137,27 +182,50 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
                 }
                 _ => {}
             }
-            // Unpinned project releases stay importable for future updates; tested releases
-            // retain their exact version and checksum checks in the installer. (A button as the
-            // others are, named as the page's own: a link loose among buttons read as an aside.)
-            if entry.file.is_none_or(|file| installed != Some(file.version)) && (installed.is_none() || held.is_none())
+            // A file of the player's own: beside the website it comes from, over a copy known to be older than
+            // the release only that hands out, and where a download failed or cannot be had now; else in the
+            // menu. (Unpinned project releases stay importable for future updates; tested releases retain
+            // their exact version and checksum checks in the installer.)
+            let older = installed.is_some_and(known) && crate::mod_library::update(entry, installed).is_some();
+            let way_in = failed || manual && older || installed.is_none() && (manual || wait.is_some());
+            if way_in && entry.file.is_none_or(|file| installed != Some(file.version)) && (installed.is_none() || held.is_none())
                 && ui.add(ActionButton::secondary("INSTALL FROM FILE…").height(BUTTON_HEIGHT))
                     .hover_tip(tf("Install {file} from your computer", &[("file", &entry.file.map_or(entry.name, |file| file.name))])).clicked()
             {
                 action = Some(CardAction::FromFile);
             }
         }
-        let website_label = if entry.project.is_none() && entry.moddb().is_some() { n("MODDB ↗") } else { n("WEBSITE ↗") };
-        if (!manual || installed.is_some()) && ui.add(ActionButton::secondary(website_label).height(BUTTON_HEIGHT)).hover_tip(entry.page()).clicked() { action = Some(CardAction::Open(entry.page())); }
+        if super::mod_report::info_button(ui).clicked() { action = Some(CardAction::Info); }
+    });
+    action
+}
+
+/// Whether a copy's version is known (one added from Total Annihilation's folder has none).
+pub(super) fn known(version: &str) -> bool { !matches!(version.trim(), "" | "unverified") }
+
+/// Whether only its creators hand out a catalogue mod: the launcher cannot download it.
+fn is_manual(entry: &Entry) -> bool { entry.fit == Fit::Unverified || entry.file.is_some_and(|file| !file.can_download()) }
+
+/// A catalogue mod's pages (its creators', where the button over the page does not lead there already; the
+/// host of the tested release) and where its files are to be had by hand: a row of links.
+pub(super) fn links_ui(ui: &mut Ui, entry: &'static Entry, installed: bool) -> Option<CardAction> {
+    let mut action = None;
+    let manual = is_manual(entry);
+    let link = |ui: &mut Ui, label: &str| {
+        let response = ui.link(RichText::new(t(label)).font(strong(12.0)).color(AMBER));
+        widgets::reveal_focus(ui, &response);
+        response
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(14.0, 6.0);
+        let website = if entry.project.is_none() && entry.moddb().is_some() { n("MODDB ↗") } else { n("WEBSITE ↗") };
+        if (!manual || installed) && link(ui, website).hover_tip(entry.page()).clicked() { action = Some(CardAction::Open(entry.page())); }
         // Keep the tested release's host credited without replacing the creator's page.
-        if entry.project.is_some() && entry.moddb().is_some()
-            && ui.add(ActionButton::secondary("MODDB ↗").height(BUTTON_HEIGHT)).hover_tip(entry.source_page()).clicked()
-        {
+        if entry.project.is_some() && entry.moddb().is_some() && link(ui, "MODDB ↗").hover_tip(entry.source_page()).clicked() {
             action = Some(CardAction::Open(entry.source_page()));
         }
         if !manual && (entry.file.is_some_and(|file| matches!(file.download, Download::Direct(_))) || !entry.links.is_empty()) {
-            // (A button as the others are, its menu under it.)
-            let links = ui.add(ActionButton::secondary("DOWNLOAD LINKS").height(BUTTON_HEIGHT));
+            let links = link(ui, n("DOWNLOAD LINKS"));
             egui::Popup::menu(&links).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::emath::RectAlign::BOTTOM_START).show(|ui| {
                 if let Some(catalogue::File { download: Download::Direct(urls), .. }) = entry.file {
                     for (index, url) in urls.iter().enumerate() {
@@ -181,14 +249,6 @@ pub(super) fn footer_ui(ui: &mut Ui, entry: &'static Entry, installed: Option<&s
                     }
                 }
             });
-        }
-        if super::mod_report::info_button(ui).clicked() { action = Some(CardAction::Info); }
-        // (REMOVE, as a mod not in the catalogue has it: a word, not a lone glyph.)
-        if installed.is_some() {
-            let why = if active.is_some() { Some(t("Wait for the installs to finish.")) } else { blocked };
-            let remove = ui.add_enabled(why.is_none(), ActionButton::secondary("REMOVE").height(BUTTON_HEIGHT));
-            let remove = match why { Some(why) => remove.disabled_tip(why), None => remove.hover_tip(t("Remove this mod (to the Recycle Bin)")) };
-            if remove.clicked() { action = Some(CardAction::Remove); }
         }
     });
     action
@@ -217,222 +277,69 @@ pub(super) fn switch_and_word(ui: &mut Ui, enabled: bool, height: f32, toggle: i
     }).inner
 }
 
+/// How much a download is, its unit and its decimal point as the language in use writes them.
 pub(super) fn megabytes(bytes: u64) -> String {
     let mb = bytes as f64 / (1024.0 * 1024.0);
-    if mb < 10.0 { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") }
+    tf("{size} MB", &[("size", &if mb < 10.0 { crate::supcom::one_decimal(mb) } else { format!("{mb:.0}") })])
 }
 
-/// What a mod without a picture shows in its place: a plate of its own ([`paint_plate`]).
+/// What the mark of a mod without a picture is made of ([`paint_mark`]).
 pub(super) struct Plate<'a> {
-    /// Its id: its plate's colour and pattern, the same every time.
-    pub id: &'a str,
     /// Its name, for its initials.
     pub name: &'a str,
-    /// What kind of mod it is: its badge's shape, and the word stencilled in its corner.
+    /// What kind of mod it is: its badge's shape.
     pub kind: crate::mod_library::Kind,
-    /// Its own icon, struck in the badge's place where it has one.
+    /// Its own icon, in the badge's place where it has one.
     pub icon: Option<&'a TextureHandle>,
 }
 
-/// A mod's picture, cropped to fill (zooming in a little under the pointer; a `bundled`
-/// banner fitted whole instead); without one (before it has come, offline, or a mod of the
-/// player's own), its [`Plate`].
-pub(super) fn paint_picture(painter: &egui::Painter, rect: Rect, texture: Option<&TextureHandle>, bundled: bool, hover: f32, plate: &Plate<'_>) {
-    match texture {
-        Some(texture) => {
-            let size = texture.size_vec2();
-            if bundled {
-                // Composed banners need every ship visible, even in a narrow spotlight.
-                // Fit the full illustration and keep hover zoom from clipping its subjects.
-                let scale = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
-                let fitted = Rect::from_center_size(rect.center(), size * scale);
-                painter.rect_filled(rect, 0.0, INSET);
-                painter.image(texture.id(), fitted, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-            } else {
-                let (want, have) = (rect.width() / rect.height(), size.x / size.y.max(1.0));
-                let (mut u, mut v) = (1.0, 1.0);
-                if have > want {
-                    u = want / have;
-                } else {
-                    v = have / want;
-                }
-                let zoom = 1.0 - 0.04 * hover;
-                let (u, v) = (u * zoom, v * zoom);
-                let uv = Rect::from_min_max(pos2((1.0 - u) / 2.0, (1.0 - v) / 2.0), pos2((1.0 + u) / 2.0, (1.0 + v) / 2.0));
-                painter.image(texture.id(), rect, uv, Color32::WHITE);
-            }
-            // Darker towards the edges, so the badges read.
-            widgets::gradient_v(painter, Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 44.0)), Color32::from_black_alpha(150), Color32::TRANSPARENT);
-            widgets::gradient_v(painter, Rect::from_min_max(pos2(rect.min.x, rect.max.y - 44.0), rect.max), Color32::TRANSPARENT, Color32::from_black_alpha(130));
-        }
-        None => paint_plate(painter, rect, plate, hover),
+/// A mod's picture filling `rect` (cropped to it, its middle as near as may be to that of the `clear` part of
+/// it, where no words lie), or shown `whole` in it, in bars where it is shaped otherwise: nearer by a little as
+/// the pointer comes (`near`, 0 to 1), leaning with it (`lean`, each axis -1 to 1), in the light `tint` gives it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_picture(painter: &egui::Painter, rect: Rect, clear: Rect, texture: &TextureHandle, whole: bool, lean: egui::Vec2, near: f32, tint: Color32) {
+    let size = texture.size_vec2();
+    painter.rect_filled(rect, 0.0, INSET);
+    if whole {
+        // (Composed for its frame: every bit of it is shown, whatever the pointer does.)
+        let scale = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
+        painter.image(texture.id(), Rect::from_center_size(rect.center(), size * scale), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
+    } else {
+        let zoom = 0.97 - 0.06 * near;
+        let seen = super::deck::window(size, rect, zoom, egui::Vec2::ZERO);
+        let (off, room) = ((rect.center().y - clear.center().y) / rect.height().max(1.0) * seen.height(), (1.0 - seen.height()) * 0.5);
+        let pan = vec2(lean.x, if room > 0.001 { off / room } else { 0.0 } + lean.y * 0.5);
+        painter.image(texture.id(), rect, super::deck::window(size, rect, zoom, pan), tint);
     }
 }
 
-/// The colours a mod's plate is tinted in, one chosen by its id.
-const PLATE_HUES: [Color32; 6] = [Color32::from_rgb(70, 92, 120), Color32::from_rgb(112, 74, 52), Color32::from_rgb(70, 104, 70), Color32::from_rgb(104, 64, 96), Color32::from_rgb(110, 98, 58), Color32::from_rgb(60, 98, 104)];
-
-/// The patterns pressed into a mod's plate, one chosen by its id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pattern {
-    /// A honeycomb.
-    Hexes,
-    /// Diagonal hatching.
-    Hatching,
-    /// Rings round the middle, as a radar's, and a cross through it.
-    Rings,
-    /// Ribs across, as a heat sink's.
-    Ribs,
-    /// Tread plate.
-    Tread,
-    /// Contour lines, as a map's.
-    Contours,
-}
-
-impl Pattern {
-    const ALL: [Pattern; 6] = [Pattern::Hexes, Pattern::Hatching, Pattern::Rings, Pattern::Ribs, Pattern::Tread, Pattern::Contours];
-}
-
-/// A plate of a mod's own, for a mod without a picture: dark metal in a colour of the mod's, a
-/// pattern pressed into it (the mod's own, of six), lit over the middle, where its mark is
-/// struck: its icon where it has one, else its initials in a steel badge shaped by its kind.
-/// Its kind is stencilled along its foot where there is room. Never its name: the card's
-/// caption and the details' heading give that, once.
-pub(super) fn paint_plate(painter: &egui::Painter, rect: Rect, plate: &Plate<'_>, hover: f32) {
-    let (tint, pattern, hash) = plate_look(plate.id);
-    painter.add(metal::vgrad(rect, tint.lerp_to_gamma(Color32::BLACK, 0.55), Color32::from_rgb(12, 12, 10)));
-    painter.add(metal::grime_over(painter.ctx(), rect, 1.0));
-    paint_pattern(painter, rect, pattern, hash);
-    // The light over the middle, where the mark is; the sides and the foot in shade.
-    let centre = rect.center();
-    // (The mark coming forward a little under the pointer, as a picture zooms in.)
-    let side = badge_side(rect) * (1.0 + 0.04 * hover);
-    for (grow, alpha) in [(2.2, 6), (1.6, 7), (1.15, 8)] {
-        painter.circle_filled(centre, side * grow * 0.5, Color32::from_white_alpha(alpha));
+/// The mark of a mod that has no picture, `side` large round `centre`: its icon in a steel bezel where it
+/// has one, else its initials in a badge shaped by its kind, a light of the mod's colour (`hue`) behind it as
+/// far as it is `lit`. Never its name: the words beside it give that, once.
+pub(super) fn paint_mark(painter: &egui::Painter, centre: Pos2, side: f32, plate: &Plate<'_>, hue: [f32; 3], lit: f32) {
+    let [r, g, b] = hue.map(|c| (c * 255.0) as u8);
+    let hue = Color32::from_rgb(r, g, b);
+    for (grow, share) in [(2.3, 0.030), (1.75, 0.045), (1.3, 0.07)] {
+        painter.circle_filled(centre, side * grow * 0.5, hue.gamma_multiply(share * lit));
     }
-    widgets::gradient_h(painter, Rect::from_min_max(rect.min, pos2(rect.min.x + rect.width() * 0.22, rect.max.y)), Color32::from_black_alpha(90), Color32::TRANSPARENT);
-    widgets::gradient_h(painter, Rect::from_min_max(pos2(rect.max.x - rect.width() * 0.22, rect.min.y), rect.max), Color32::TRANSPARENT, Color32::from_black_alpha(60));
-    widgets::gradient_v(painter, Rect::from_min_max(pos2(rect.min.x, rect.max.y - 50.0), rect.max), Color32::TRANSPARENT, Color32::from_black_alpha(120));
     match plate.icon {
-        // Its own icon, in a steel bezel.
         Some(icon) => {
             let at = Rect::from_center_size(centre, vec2(side, side) * 0.9);
             painter.rect_filled(at.translate(vec2(2.0, 3.0)), CornerRadius::same(3), Color32::from_black_alpha(130));
             painter.add(egui::Shape::Rect(egui::epaint::RectShape::filled(at, CornerRadius::same(2), Color32::WHITE).with_texture(icon.id(), square_uv(icon))));
             painter.add(metal::bezel(at, (side * 0.045).clamp(2.0, 5.0), side >= 60.0));
         }
-        None => paint_badge(painter, centre, side, plate.kind, tint, &initials(plate.name)),
-    }
-    // Its kind, stencilled along the foot where the plate is tall enough to read it.
-    if rect.height() >= 90.0 {
-        let mut job = egui::text::LayoutJob::default();
-        job.append(&ta_ui::i18n::upper(t(plate.kind.label())), 0.0, egui::TextFormat {
-            font_id: strong(10.5), color: STEEL, extra_letter_spacing: ta_ui::i18n::tracking(1.6), ..Default::default()
-        });
-        let galley = painter.layout_job(job);
-        if galley.size().x <= rect.width() - 24.0 {
-            metal::outlined(painter, pos2(rect.min.x + 12.0, rect.max.y - 9.0 - galley.size().y), galley, STEEL);
+        None => {
+            paint_badge(painter, centre, side, plate.kind, hue.lerp_to_gamma(Color32::from_gray(90), 0.35 * (1.0 - lit)), &initials(plate.name));
+            // (A tube of its colour round the well, lit as far as the bay is.)
+            let tube: Vec<Pos2> = badge_outline(plate.kind).0.iter().map(|p| centre + *p * side * 0.4).collect();
+            let bright = hue.lerp_to_gamma(Color32::WHITE, 0.35);
+            for (wide, share) in [(side * 0.16, 0.10), (side * 0.085, 0.20)] {
+                painter.add(Shape::closed_line(tube.clone(), Stroke::new(wide, hue.gamma_multiply(share * lit))));
+            }
+            painter.add(Shape::closed_line(tube, Stroke::new((side * 0.026).max(1.2), Color32::from_gray(58).lerp_to_gamma(bright, lit))));
         }
     }
-}
-
-/// A plate's colour and pattern, from the mod's id: the same every time, each from bits of its
-/// own so that the two vary apart. With the id's hash, which places the pattern's hills.
-fn plate_look(id: &str) -> (Color32, Pattern, u32) {
-    let hash = id.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-    (PLATE_HUES[hash as usize % PLATE_HUES.len()], Pattern::ALL[(hash >> 8) as usize % Pattern::ALL.len()], hash)
-}
-
-/// How large a plate's badge (or icon) is.
-fn badge_side(rect: Rect) -> f32 {
-    (rect.height() * 0.58).clamp(24.0, 132.0).min(rect.width() * 0.6)
-}
-
-/// A pattern pressed into a plate: each line a groove, dark, its lower lip catching the light
-/// (a tread plate's bars raised instead). Scaled by the plate's height: a list's row has it as a
-/// card has it, smaller.
-fn paint_pattern(painter: &egui::Painter, rect: Rect, pattern: Pattern, hash: u32) {
-    let u = (rect.height() / 6.0).max(6.0);
-    let dark = Stroke::new(1.0, Color32::from_black_alpha(80));
-    let lit = Stroke::new(1.0, Color32::from_white_alpha(13));
-    let mut shapes = Vec::new();
-    let groove = |shapes: &mut Vec<Shape>, points: Vec<Pos2>| {
-        shapes.push(Shape::line(points.iter().map(|p| *p + vec2(0.0, 1.0)).collect(), lit));
-        shapes.push(Shape::line(points, dark));
-    };
-    match pattern {
-        Pattern::Hexes => {
-            // Each cell's three upper edges: its neighbours' make the rest.
-            let r = u * 1.2;
-            let (w, h) = (r * 3f32.sqrt(), r * 1.5);
-            for j in -1..=(rect.height() / h).ceil() as i32 {
-                for i in -1..=(rect.width() / w).ceil() as i32 {
-                    let c = pos2(rect.min.x + i as f32 * w + if j.rem_euclid(2) == 1 { w / 2.0 } else { 0.0 }, rect.min.y + j as f32 * h);
-                    let corner = |k: f32| {
-                        let a = (60.0 * k - 90.0f32).to_radians();
-                        c + vec2(a.cos(), a.sin()) * r
-                    };
-                    groove(&mut shapes, vec![corner(5.0), corner(0.0), corner(1.0), corner(2.0)]);
-                }
-            }
-        }
-        Pattern::Hatching => {
-            let step = u * 0.7;
-            let n = ((rect.width() + rect.height()) / step).ceil() as i32;
-            for k in 0..=n {
-                let x = rect.min.x - rect.height() + k as f32 * step;
-                groove(&mut shapes, vec![pos2(x, rect.max.y), pos2(x + rect.height(), rect.min.y)]);
-            }
-        }
-        Pattern::Rings => {
-            let c = rect.center();
-            let reach = (rect.width().hypot(rect.height())) / 2.0;
-            let mut radius = u * 1.4;
-            while radius < reach {
-                shapes.push(Shape::circle_stroke(c + vec2(0.0, 1.0), radius, lit));
-                shapes.push(Shape::circle_stroke(c, radius, dark));
-                radius += u * 0.85;
-            }
-            groove(&mut shapes, vec![pos2(rect.min.x, c.y), pos2(rect.max.x, c.y)]);
-            groove(&mut shapes, vec![pos2(c.x, rect.min.y), pos2(c.x, rect.max.y)]);
-        }
-        Pattern::Ribs => {
-            let step = u * 0.45;
-            let mut y = rect.min.y + step;
-            while y < rect.max.y {
-                groove(&mut shapes, vec![pos2(rect.min.x, y), pos2(rect.max.x, y)]);
-                y += step;
-            }
-        }
-        Pattern::Tread => {
-            // Raised bars, each turned against its neighbours': lit along the top, a shadow under.
-            let step = u * 0.9;
-            for j in 0..(rect.height() / step).ceil() as i32 {
-                for i in 0..(rect.width() / step).ceil() as i32 {
-                    let c = pos2(rect.min.x + (i as f32 + 0.5) * step, rect.min.y + (j as f32 + 0.5) * step);
-                    let d = if (i + j) % 2 == 0 { vec2(0.26, -0.26) } else { vec2(0.26, 0.26) } * step;
-                    shapes.push(Shape::line_segment([c - d + vec2(0.0, 1.5), c + d + vec2(0.0, 1.5)], Stroke::new(1.5, Color32::from_black_alpha(90))));
-                    shapes.push(Shape::line_segment([c - d, c + d], Stroke::new(1.5, Color32::from_white_alpha(14))));
-                }
-            }
-        }
-        Pattern::Contours => {
-            // The hills where the mod's id puts them.
-            let phase = (hash >> 16) as f32 / 65536.0 * std::f32::consts::TAU;
-            let step = u * 0.6;
-            let lines = (rect.height() / step).ceil() as i32 + 1;
-            for k in 0..lines {
-                let y = rect.min.y + k as f32 * step;
-                let points = (0..=32).map(|n| {
-                    let t = n as f32 / 32.0;
-                    let wave = (t * 7.5 + phase + k as f32 * 0.35).sin() + 0.5 * (t * 15.0 + phase * 1.7).sin();
-                    pos2(rect.min.x + t * rect.width(), y + wave * step * 0.45)
-                }).collect();
-                groove(&mut shapes, points);
-            }
-        }
-    }
-    painter.add(Shape::Vec(shapes));
 }
 
 /// A badge's outline as its kind shapes it, round its middle, about 1 across from the middle to
@@ -560,6 +467,8 @@ pub(super) fn initials(name: &str) -> String {
 pub(super) fn row_width(ui: &mut Ui, key: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) -> f32 {
     let far = Rect::from_min_size(pos2(-1.0e5, -1.0e5), vec2(ui.available_width().max(1.0), ui.available_height().max(1.0)));
     let mut sizer = ui.new_child(egui::UiBuilder::new().id_salt(key).max_rect(far).sizing_pass().invisible().layout(egui::Layout::left_to_right(egui::Align::Center)));
+    // (Nor for a screen reader, which would name each of them twice.)
+    ui.ctx().accesskit_node_builder(sizer.unique_id(), |node| node.set_hidden());
     add(&mut sizer);
     sizer.min_rect().width()
 }
@@ -601,7 +510,8 @@ pub(super) fn progress(ui: &mut Ui, width: f32, fraction: Option<f32>, label: &s
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), label));
     let response = response.hover_tip(label);
     let rail = Rect::from_min_max(pos2(rect.left(), rect.top() + RAIL_TOP), rect.max);
-    ta_ui::progress::paint(ui, rail, fraction, true);
+    // (What has not begun waits: nobody works on it.)
+    ta_ui::progress::paint(ui, rail, fraction, fraction != Some(0.0));
     let text = egui::WidgetText::from(RichText::new(label).font(strong(12.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)))
         .into_galley(ui, Some(egui::TextWrapMode::Truncate), (width - 12.0).max(1.0), egui::TextStyle::Body);
     // Keep the readable value clear of the moving construction head at every
@@ -675,6 +585,13 @@ mod tests {
         }
     }
 
+    /// A catalogue mod's buttons and its links, as its details have them.
+    #[allow(clippy::too_many_arguments)]
+    fn controls(ui: &mut Ui, entry: &'static Entry, installed: Option<&str>, enabled: bool, stage: Option<&Stage>, wait: Option<&str>, running: bool, kept: Option<u64>) -> Option<CardAction> {
+        let done = footer_ui(ui, entry, installed, enabled, stage.map(|stage| (stage, false)), wait, running, None, kept);
+        done.or(links_ui(ui, entry, installed.is_some()))
+    }
+
     #[test]
     fn failed_mod_updates_keep_their_error_and_manual_import_visible() {
         let ctx = egui::Context::default();
@@ -684,7 +601,7 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
             let mut bounds = Rect::NOTHING;
             let mut output = ctx.run_ui(input, |ui| {
-                footer_ui(ui, entry, installed, false, Some(&Stage::Failed("Connection interrupted".into())), None, false, None, None);
+                controls(ui, entry, installed, false, Some(&Stage::Failed("Connection interrupted".into())), None, false, None);
                 bounds = ui.min_rect();
             });
             output.textures_delta.clear();
@@ -704,6 +621,28 @@ mod tests {
             let at = |words: &str| output.shapes.iter().find_map(|shape| top(&shape.shape, words)).unwrap_or_else(|| panic!("{words} shown"));
             assert!(at("Connection interrupted") < at("INSTALL FROM FILE…"), "a failure's reason comes before the buttons that try again");
         }
+    }
+
+    /// A rail tells the time left in what is read at a glance, and GET what is still to come of a
+    /// download that broke off.
+    #[test]
+    fn time_and_size_left_are_told_at_a_glance() {
+        for (seconds, words) in [(0.2, "0 s left"), (89.0, "89 s left"), (90.0, "2 min left"), (4380.0, "73 min left"), (7199.0, "120 min left"), (7200.0, "2 h left"), (50_000.0, "14 h left")] {
+            assert_eq!(time_left(seconds), words);
+        }
+        const MB: u64 = 1024 * 1024;
+        assert_eq!(download_label(false, 241 * MB, None), "GET · 241 MB");
+        assert_eq!(download_label(false, 241 * MB, Some(229 * MB)), "GET · 12 MB left");
+        assert_eq!(download_label(true, 241 * MB, Some(233 * MB)), "UPDATE · 8.0 MB left");
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let entry = catalogue::get("totalmayhem").unwrap();
+        let bytes = entry.file.unwrap().bytes;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| { controls(ui, entry, None, false, None, None, false, Some(bytes - 3 * MB)); });
+        output.textures_delta.clear();
+        let mut text = String::new();
+        for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
+        assert!(text.contains("GET · 3.0 MB left"), "{text}");
     }
 
     #[test]
@@ -728,20 +667,20 @@ mod tests {
             let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
             let mut bounds = Rect::NOTHING;
             let mut output = ctx.run_ui(input(), |ui| {
-                footer_ui(ui, entry, None, false, None, None, false, None, None);
+                controls(ui, entry, None, false, None, None, false, None);
                 bounds = ui.min_rect();
             });
             output.textures_delta.clear();
             let mut text = String::new();
             for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
-            assert!(text.contains("GET ·") && text.contains("INSTALL FROM FILE…"), "project links retain download and import controls");
+            assert!(text.contains("GET ·"), "beside what gets it");
             assert!(bounds.max.x <= 301.0, "project and provider controls wrap within compact cards: {bounds:?}");
             let at = output.shapes.iter().find_map(|shape| text_center(&shape.shape, label)).expect("link is visible");
             let mut action = None;
             for pressed in [true, false] {
                 let mut raw = input();
                 raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
-                ctx.run_ui(raw, |ui| { action = footer_ui(ui, entry, None, false, None, None, false, None, None); }).drop_without_applying_deltas();
+                ctx.run_ui(raw, |ui| { action = controls(ui, entry, None, false, None, None, false, None); }).drop_without_applying_deltas();
             }
             assert!(matches!(action, Some(CardAction::Open(ref url)) if url == &expected), "{label} opens its own page");
         }
@@ -763,14 +702,14 @@ mod tests {
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
             let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-            let mut output = ctx.run_ui(input(), |ui| { footer_ui(ui, entry, Some(entry.release().version), true, None, None, running, None, None); });
+            let mut output = ctx.run_ui(input(), |ui| { controls(ui, entry, Some(entry.release().version), true, None, None, running, None); });
             output.textures_delta.clear();
             let at = output.shapes.iter().find_map(|shape| centre(&shape.shape, "PLAY")).expect("PLAY is shown");
             let mut action = None;
             for pressed in [true, false] {
                 let mut raw = input();
                 raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
-                ctx.run_ui(raw, |ui| { action = action.take().or(footer_ui(ui, entry, Some(entry.release().version), true, None, None, running, None, None)); }).drop_without_applying_deltas();
+                ctx.run_ui(raw, |ui| { action = action.take().or(controls(ui, entry, Some(entry.release().version), true, None, None, running, None)); }).drop_without_applying_deltas();
             }
             assert_eq!(matches!(action, Some(CardAction::Play)), !running, "the game running: {running}");
         }
@@ -786,7 +725,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
                 let mut bounds = Rect::NOTHING;
                 let mut output = ctx.run_ui(input, |ui| {
-                    footer_ui(ui, entry, installed, false, None, (!online).then_some("The launcher is offline."), false, None, None);
+                    controls(ui, entry, installed, false, None, (!online).then_some("The launcher is offline."), false, None);
                     bounds = ui.min_rect();
                 });
                 output.textures_delta.clear();
@@ -813,13 +752,14 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
                 let mut bounds = Rect::NOTHING;
                 let mut output = ctx.run_ui(input, |ui| {
-                    footer_ui(ui, entry, installed, true, None, (!online).then_some("The launcher is offline."), false, None, None);
+                    controls(ui, entry, installed, true, None, (!online).then_some("The launcher is offline."), false, None);
                     bounds = ui.min_rect();
                 });
                 output.textures_delta.clear();
                 let mut text = String::new();
                 for shape in output.shapes { collect_text(&shape.shape, &mut text); }
-                assert!(text.contains("WEBSITE") && text.contains("INSTALL FROM FILE…"));
+                assert!(text.contains("WEBSITE"));
+                assert_eq!(text.contains("INSTALL FROM FILE…"), installed.is_none(), "the way in, till it is in (then in its menu)");
                 assert_eq!(text.contains("PLAY"), installed.is_some());
                 assert_eq!(text.lines().any(|line| line == "ON"), installed.is_some(), "installed imports retain the enabled control");
                 for unwanted in ["GET ·", "UPDATE ·", "MODDB", "DOWNLOAD LINKS"] {
@@ -850,7 +790,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 700.0))), ..Default::default() };
-        let mut output = ctx.run_ui(input(), |ui| { footer_ui(ui, entry, Some("0.9"), true, None, None, false, None, None); });
+        let mut output = ctx.run_ui(input(), |ui| { controls(ui, entry, Some("0.9"), true, None, None, false, None); });
         output.textures_delta.clear();
         let mut text = String::new();
         for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
@@ -862,22 +802,23 @@ mod tests {
         for pressed in [true, false] {
             let mut raw = input();
             raw.events = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
-            ctx.run_ui(raw, |ui| { action = action.take().or(footer_ui(ui, entry, Some("0.9"), true, None, None, false, None, None)); }).drop_without_applying_deltas();
+            ctx.run_ui(raw, |ui| { action = action.take().or(controls(ui, entry, Some("0.9"), true, None, None, false, None)); }).drop_without_applying_deltas();
         }
         assert!(matches!(action, Some(CardAction::TurnOff)), "turned off by its switch");
     }
 
-    /// The card offers UPDATE only for an older copy than the catalogue's release: never to put
-    /// the release over a newer copy, nor over the same written with a "v".
+    /// The details offer UPDATE only for an older copy than the catalogue's release: never to put
+    /// the release over a newer copy, nor over the same written with a "v"; nor before PLAY over one
+    /// of unknown version, which may be either.
     #[test]
     fn update_is_offered_only_over_an_older_copy() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let entry = catalogue::get("totalmayhem").unwrap();
         let file = entry.file.unwrap();
-        for (installed, offered) in [("0.9", true), (&*format!("v{}", file.version), false), ("99.0.0", false)] {
+        for (installed, offered) in [("0.9", true), (&*format!("v{}", file.version), false), ("99.0.0", false), ("unverified", false)] {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| { footer_ui(ui, entry, Some(installed), true, None, None, false, None, None); });
+            let mut output = ctx.run_ui(input, |ui| { controls(ui, entry, Some(installed), true, None, None, false, None); });
             output.textures_delta.clear();
             let mut text = String::new();
             for shape in output.shapes { collect_text(&shape.shape, &mut text); }
@@ -887,10 +828,37 @@ mod tests {
 
     #[test]
     fn install_stages_read_the_same_everywhere() {
-        let (fraction, label) = stage_progress(&Stage::Copying { got: 1 << 20, total: 4 << 20 });
-        assert_eq!((fraction, label.as_str()), (Some(0.25), "Copying 1.0 MB / 4.0 MB"));
-        assert_eq!(stage_progress(&Stage::Queued), (None, "WAITING FOR THE ONE BEFORE".to_string()));
-        assert!(stage_progress(&Stage::Failed("x".into())).1.is_empty());
+        let (fraction, label) = stage_progress(&Stage::Copying { got: 1 << 20, total: 4 << 20 }, true);
+        assert_eq!(label, "Copying 1.0 MB / 4.0 MB");
+        assert!(fraction.is_some_and(|share| (share - 0.255).abs() < 1e-3), "{fraction:?}");
+        assert_eq!(stage_progress(&Stage::Queued, false), (Some(0.0), "WAITING ITS TURN".to_string()), "nothing of it has come");
+        assert!(stage_progress(&Stage::Failed("x".into()), false).1.is_empty());
+    }
+
+    /// An install's share of all it has to do goes on from step to step, from nothing to all of it, and never
+    /// back: downloaded from the catalogue, or from a file of the player's own.
+    #[test]
+    fn an_installs_share_never_goes_back() {
+        let since = std::time::Instant::now();
+        let steps = |own: bool| {
+            let mut steps = vec![Stage::Queued];
+            if !own {
+                steps.push(Stage::Connecting);
+                steps.extend((0..=4).map(|k| Stage::Downloading { got: k * 25, total: 100, since }));
+            }
+            steps.extend([Stage::Checking, Stage::Unpacking]);
+            steps.extend((0..=4).map(|k| Stage::Sorting { looked: k * 25, total: 100 }));
+            steps.extend([Stage::Waiting, Stage::Done { units: 1, maps: 0, id: "x".into() }]);
+            steps
+        };
+        for own in [false, true] {
+            let shares: Vec<f32> = steps(own).iter().map(|stage| share(stage, own).expect("known at every step")).collect();
+            assert!(shares.windows(2).all(|two| two[1] >= two[0]), "{shares:?}");
+            assert_eq!((shares[0], *shares.last().unwrap()), (0.0, 1.0));
+        }
+        // (An empty size told by a site divides nothing by nothing.)
+        assert!(share(&Stage::Downloading { got: 0, total: 0, since }, false).is_some_and(|share| share.is_finite()));
+        assert_eq!(share(&Stage::Cancelling, false), None);
     }
 
     #[test]
@@ -952,10 +920,9 @@ mod tests {
         }).collect()
     }
 
-    /// A catalogue mod's actions are one flow of buttons at one height (as a mod's not in the
-    /// catalogue are): each goes on to the next row only when the row it would follow on has no
-    /// room for it (a row for each kind of action pushed MOD INFO and REMOVE below the details'
-    /// fold at the default window's size), and REMOVE comes last.
+    /// A catalogue mod's actions are one flow of a few buttons at one height (as a mod's not in the
+    /// catalogue are), each on to the next row only when the row it would follow on has no room for it,
+    /// what most came for the first of them.
     #[test]
     fn a_mods_actions_are_one_flow_at_one_height() {
         let ctx = egui::Context::default();
@@ -972,11 +939,11 @@ mod tests {
                 footer_ui(ui, entry, version, true, None, None, false, None, None);
             });
             output.textures_delta.clear();
-            let labels: &[&str] = if installed { &["PLAY", "WEBSITE ↗", "MOD INFO", "REMOVE"] } else { &["WEBSITE ↗", "MOD INFO"] };
+            let first = match (installed, id) { (true, _) => "PLAY", (false, "escalation") => "WEBSITE ↗", _ => "GET · " };
             let mut buttons: Vec<(String, Rect)> = spoken(&mut output).into_iter()
-                .filter(|(name, _)| labels.contains(&name.as_str()) || name.starts_with("GET ·") || name == "INSTALL FROM FILE…" || name == "MODDB ↗")
+                .filter(|(name, _)| name.starts_with(first) || ["INSTALL FROM FILE…", "MOD INFO"].contains(&name.as_str()))
                 .collect();
-            for label in labels { assert!(buttons.iter().any(|(name, _)| name == label), "{id}: {label} shown: {buttons:?}"); }
+            assert!(buttons.iter().any(|(name, _)| name == "MOD INFO"), "{id}: MOD INFO shown: {buttons:?}");
             for (name, rect) in &buttons { assert!((rect.height() - BUTTON_HEIGHT).abs() < 0.5, "{id}: {name} as tall as the others: {rect:?}"); }
             buttons.sort_by(|a, b| (a.1.top(), a.1.left()).partial_cmp(&(b.1.top(), b.1.left())).unwrap());
             for pair in buttons.windows(2) {
@@ -985,14 +952,13 @@ mod tests {
                     assert!(a.right() + 8.0 + b.width() > right + 0.5, "{id}: {after} had room after {before} on its row: {buttons:?}");
                 }
             }
-            if installed { assert_eq!(buttons.last().map(|(name, _)| name.as_str()), Some("REMOVE"), "{id}: REMOVE last: {buttons:?}"); }
+            assert!(buttons[0].0.starts_with(first) && buttons.last().unwrap().0 == "MOD INFO", "{id}: what most came for first: {buttons:?}");
         }
     }
 
-    /// A release with download links of its own offers them on a button as the others are (not
-    /// egui's own, shorter one), its menu opening under it.
+    /// A release with download links of its own offers them all, in a menu opening under its link.
     #[test]
-    fn download_links_are_a_button_as_the_others_are() {
+    fn download_links_open_under_their_link() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         ctx.enable_accesskit();
@@ -1001,13 +967,12 @@ mod tests {
         let entry: &'static Entry = Box::leak(Box::new(Entry { file: Some(file), ..*base }));
         let frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 700.0))), events, ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| { footer_ui(ui, entry, None, false, None, None, false, None, None); });
+            let mut output = ctx.run_ui(input, |ui| { controls(ui, entry, None, false, None, None, false, None); });
             output.textures_delta.clear();
             spoken(&mut output)
         };
         let shown = frame(Vec::new());
         let links = shown.iter().find(|(name, _)| name == "DOWNLOAD LINKS").map(|(_, rect)| *rect).expect("DOWNLOAD LINKS shown");
-        assert!((links.height() - BUTTON_HEIGHT).abs() < 0.5, "as tall as the others: {links:?}");
         let at = links.center();
         frame(vec![egui::Event::PointerMoved(at)]);
         for pressed in [true, false] {
@@ -1015,15 +980,15 @@ mod tests {
         }
         let shown = frame(Vec::new());
         let main = shown.iter().find(|(name, _)| name == "Main download").map(|(_, rect)| *rect).unwrap_or_else(|| panic!("its menu open: {shown:?}"));
-        assert!(main.top() >= links.bottom() - 0.5, "under the button: {main:?} {links:?}");
+        assert!(main.top() >= links.bottom() - 0.5, "under it: {main:?} {links:?}");
         assert!(shown.iter().any(|(name, _)| name == "Backup download"), "every link offered");
     }
 
-    /// A plate's initials: one letter a word that counts, up to three (a first TA does not); one
+    /// A mark's initials: one letter a word that counts, up to three (a first TA does not); one
     /// word, the whole of an abbreviation, else its first three letters. Every catalogue mod's
     /// apart from the others'.
     #[test]
-    fn a_plates_initials_read_as_the_names_do() {
+    fn a_marks_initials_read_as_the_names_do() {
         for (name, want) in [("Total Mayhem", "TM"), ("TA: Escalation", "ESC"), ("TA: Enhanced", "ENH"), ("TA Frenzy", "FRE"), ("The Secret Forces", "SF"),
             ("Talon", "TAL"), ("CZTA", "CZTA"), ("TA", "TA"), ("The Extraordinarily Thorough Balance Overhaul: Community League Edition", "ETB"),
             ("my units", "MU"), ("ship-hulls", "SH"), ("The", "THE"), ("", ""), ("Überkrieg", "ÜBE"), ("戦争", "戦争")] {
@@ -1035,36 +1000,22 @@ mod tests {
         }
     }
 
-    /// A mod without a picture shows its initials on its plate, never its name (the caption under
-    /// a card and the heading of the details give it), and its kind where the plate is tall
-    /// enough: every kind's badge, on every pattern.
+    /// A mod without a picture shows its initials in its mark, never its name (the words beside it give
+    /// that), every kind's.
     #[test]
-    fn a_plate_shows_initials_and_kind_but_never_the_name() {
+    fn a_mark_shows_initials_never_the_name() {
         use crate::mod_library::Kind;
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        for (rect, kind_shown) in [(Rect::from_min_size(pos2(10.0, 10.0), vec2(330.0, 165.0)), true), (Rect::from_min_size(pos2(10.0, 10.0), vec2(104.0, 58.0)), false)] {
+        for side in [18.0, 58.0, 132.0] {
             for kind in [Kind::Overhaul, Kind::NewRace, Kind::Conversion, Kind::MapPack, Kind::Archive, Kind::Mod, Kind::ComputerPlayer] {
-                // (Ids enough for every pattern.)
-                let ids: Vec<String> = (0..60).map(|n| format!("mod-{n}")).collect();
-                let mut patterns = Vec::new();
-                for id in &ids {
-                    let pattern = plate_look(id).1;
-                    if patterns.contains(&pattern) { continue; }
-                    patterns.push(pattern);
-                    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), ..Default::default() };
-                    let mut output = ctx.run_ui(input, |ui| {
-                        let painter = ui.painter().with_clip_rect(rect);
-                        paint_picture(&painter, rect, None, false, 0.0, &Plate { id, name: "Naval Additions", kind, icon: None });
-                    });
-                    output.textures_delta.clear();
-                    let mut text = String::new();
-                    for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
-                    assert!(text.lines().any(|line| line == "NA"), "{kind:?} {id}: its initials: {text}");
-                    assert!(!text.to_uppercase().contains("NAVAL"), "{kind:?} {id}: never its name: {text}");
-                    assert_eq!(text.contains(&ta_ui::i18n::upper(t(kind.label()))), kind_shown, "{kind:?} at {rect:?}: {text}");
-                }
-                assert_eq!(patterns.len(), Pattern::ALL.len(), "every pattern tried");
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| paint_mark(ui.painter(), pos2(200.0, 150.0), side, &Plate { name: "Naval Additions", kind, icon: None }, [1.0, 0.6, 0.2], 1.0));
+                output.textures_delta.clear();
+                let mut text = String::new();
+                for shape in &output.shapes { collect_text(&shape.shape, &mut text); }
+                assert!(text.lines().any(|line| line == "NA"), "{kind:?}: its initials: {text}");
+                assert!(!text.to_uppercase().contains("NAVAL"), "{kind:?}: never its name: {text}");
             }
         }
     }

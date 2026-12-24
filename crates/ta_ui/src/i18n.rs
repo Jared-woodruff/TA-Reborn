@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, RwLock};
 
+#[derive(PartialEq)]
 struct Catalog {
     code: String,
     strings: HashMap<String, &'static str>,
@@ -81,7 +82,7 @@ pub fn td(text: &str) -> &str {
 /// Mods that are archives give none (their folder is not one).
 pub fn set_data_sources(folders: Vec<PathBuf>) {
     *DATA_SOURCES.lock().unwrap_or_else(|e| e.into_inner()) = folders;
-    reload_data();
+    reload_data(true);
 }
 
 /// Goes up each time the data's translations change (with the language, or the mods in play):
@@ -90,8 +91,9 @@ pub fn data_generation() -> u32 {
     DATA_GENERATION.load(Ordering::Relaxed)
 }
 
-/// Reads the mods' translations into the language in use again.
-fn reload_data() {
+/// Reads the mods' translations into the language in use again: a change (`turned`: the language's, or the
+/// mods' in play), or else only where they come out otherwise than they were.
+fn reload_data(turned: bool) {
     let code = language();
     let folders = DATA_SOURCES.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let strings = if code.is_empty() || code == PSEUDO_CODE || folders.is_empty() {
@@ -104,16 +106,20 @@ fn reload_data() {
         (!merged.is_empty()).then(|| merged.into_iter().map(|(english, translation)| (english, kept(&translation))).collect::<HashMap<_, _>>())
     };
     let active = strings.is_some();
+    let mut changed = turned;
     if let Ok(mut guard) = DATA.write() {
+        changed |= *guard != strings;
         *guard = strings;
     }
     DATA_ACTIVE.store(active, Ordering::Relaxed);
-    DATA_GENERATION.fetch_add(1, Ordering::Relaxed);
+    if changed {
+        DATA_GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
-/// A translation of the game's data, kept for the program's life ([`td`] hands it out), once
-/// however often it is read: reading the same files again (another language and back, the mods
-/// mounted again) keeps nothing more.
+/// A translation, kept for the program's life ([`t`] and [`td`] hand it out), once however often it
+/// is read: reading the same files again (another language and back, the mods mounted again) keeps
+/// nothing more.
 fn kept(text: &str) -> &'static str {
     static KEPT: Mutex<Option<std::collections::HashSet<&'static str>>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -214,7 +220,7 @@ pub fn language() -> String {
     CATALOG.read().ok().and_then(|g| g.as_ref().map(|c| c.code.clone())).unwrap_or_default()
 }
 
-/// Goes up each time the language is set.
+/// Goes up each time the language changes, and as it is first set (0: it was not yet).
 pub fn generation() -> u32 {
     GENERATION.load(Ordering::Relaxed)
 }
@@ -385,7 +391,7 @@ fn parse(text: &str) -> Result<HashMap<String, &'static str>, String> {
     let Some(strings) = table.get("strings").and_then(|s| s.as_table()) else { return Ok(HashMap::new()) };
     Ok(strings
         .iter()
-        .filter_map(|(k, v)| v.as_str().filter(|v| !v.trim().is_empty()).map(|v| (k.clone(), &*Box::leak(v.to_string().into_boxed_str()))))
+        .filter_map(|(k, v)| v.as_str().filter(|v| !v.trim().is_empty()).map(|v| (k.clone(), kept(v))))
         .collect())
 }
 
@@ -403,8 +409,9 @@ pub fn picker(ui: &mut egui::Ui, id: &str, code: &mut String, languages: &[(Stri
             }
         }
     });
+    let list = crate::widgets::named_by_row(list.response);
     // (A list's row, as the interface's others sound.)
-    if changed || list.response.clicked() {
+    if changed || list.clicked() {
         crate::sound::play(ui.ctx(), crate::sound::UiSound::Toggle);
     }
     changed
@@ -445,13 +452,20 @@ fn pseudo_text(text: &str) -> String {
 fn install(catalog: Option<Catalog>) {
     let active = catalog.is_some();
     CJK.store(catalog.as_ref().is_some_and(|c| is_cjk(&c.code)), Ordering::Relaxed);
+    let mut changed = true;
     if let Ok(mut guard) = CATALOG.write() {
+        changed = *guard != catalog;
         *guard = catalog;
     }
     ACTIVE.store(active, Ordering::Relaxed);
-    GENERATION.fetch_add(1, Ordering::Relaxed);
+    // (Set again as it was, as after every battle, nothing that follows it has anything to do anew. The first
+    // counts whatever it is.)
+    changed |= generation() == 0;
+    if changed {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
     // (The data's translations follow the language at once: the mods' files for it.)
-    reload_data();
+    reload_data(changed);
 }
 
 #[cfg(test)]

@@ -419,6 +419,8 @@ pub struct AudioEngine {
     silent_reason: Option<String>,
     /// The device failed; re-opening is retried every `REOPEN_INTERVAL` seconds.
     device_lost: bool,
+    /// Nothing to play for now ([`suspend`](Self::suspend)): the output is stopped, or not opened yet.
+    suspended: bool,
     clock: f64,
     next_reopen: f64,
     rng: Rng,
@@ -426,6 +428,8 @@ pub struct AudioEngine {
     /// played last (by its group: `norepeat`).
     sets: Arc<SoundSets>,
     last_variant: HashMap<u32, usize>,
+    /// What a volume was heard on last ([`AudioEngine::hear`]): how many have been, and that one.
+    heard: (usize, SoundHandle),
 }
 
 impl std::fmt::Debug for AudioEngine {
@@ -459,6 +463,16 @@ impl AudioEngine {
             }
         }
         Ok(engine)
+    }
+
+    /// [`new`](Self::new), but its device is opened only as the engine is first
+    /// [`resume`](Self::resume)d.
+    pub fn new_suspended(settings: AudioSettings, bank: Arc<SoundBank>) -> AudioEngine {
+        let mut engine = AudioEngine::build(settings, bank, MusicConfig::load_user());
+        engine.silent_reason = Some("audio suspended".into());
+        engine.device_lost = true;
+        engine.suspended = true;
+        engine
     }
 
     /// An engine that plays nothing.
@@ -497,20 +511,53 @@ impl AudioEngine {
             backend: None,
             silent_reason: None,
             device_lost: false,
+            suspended: false,
             clock: 0.0,
             next_reopen: 0.0,
             rng: Rng::from_time(),
             sets: Arc::new(SoundSets::default()),
             last_variant: HashMap::new(),
+            heard: (0, SoundHandle::NONE),
         }
     }
 
     /// Mixes the next `out.len() / 2` stereo frames (offline engines only; others get silence).
     pub fn render_offline(&mut self, out: &mut [f32]) {
         match &mut self.backend {
-            Some(Active { output: Output::Offline(mixer), .. }) => mixer.render(out, 2),
+            Some(Active { output: Output::Offline(mixer), .. }) if !self.suspended => mixer.render(out, 2),
             _ => out.fill(0.0),
         }
+    }
+
+    /// Stops the output, for as long as there is nothing to play: for a stream that runs, on
+    /// silence too, the system keeps the computer from going to sleep. What plays holds still, what
+    /// is asked for waits, and a lost device is not looked for, until [`resume`](Self::resume).
+    pub fn suspend(&mut self) {
+        if !std::mem::replace(&mut self.suspended, true)
+            && let Some(Active { output: Output::Device(device), .. }) = &self.backend
+        {
+            device.pause();
+        }
+    }
+
+    /// Goes on after [`suspend`](Self::suspend), from where it was; the device is opened now when
+    /// it was not yet ([`new_suspended`](Self::new_suspended)), or was lost meanwhile.
+    pub fn resume(&mut self) {
+        self.resume_with(|settings| Active::open(settings, None));
+    }
+
+    fn resume_with(&mut self, open: impl FnOnce(&AudioSettings) -> Result<Active>) {
+        if !std::mem::replace(&mut self.suspended, false) {
+            return;
+        }
+        if let Some(Active { output: Output::Device(device), .. }) = &self.backend {
+            device.play();
+        }
+        self.recover_output_with(open);
+    }
+
+    pub fn is_suspended(&self) -> bool {
+        self.suspended
     }
 
     pub fn is_silent(&self) -> bool {
@@ -626,6 +673,28 @@ impl AudioEngine {
     /// Spoken sound (unit responses, narration) on the voice bus.
     pub fn play_voice(&mut self, name: &str, volume: f32) -> SoundHandle {
         self.play(name, PlayParams::voice(volume))
+    }
+
+    /// A volume being set, heard: one of TA's sounds on `bus`, another each time, in place of the one before
+    /// where that still plays: a shot or a blast on the effects', what a unit answers with on the voices'. (A
+    /// total conversion's files may lack some of them.)
+    pub fn hear(&mut self, bus: Bus) -> SoundHandle {
+        const SHOTS: [&str; 5] = ["cannhvy1", "lasrhvy3", "rockhvy1", "disigun1", "xplolrg1"];
+        const ANSWERS: [&str; 5] = ["kcarmsel", "tcorsel", "kbarmsel", "krogsel1", "tarmsel"];
+        let (sounds, params) = match bus {
+            Bus::Voice => (ANSWERS, PlayParams::voice(1.0)),
+            _ => (SHOTS, PlayParams::default().priority(Priority::High).kind(SoundKind::Interface)),
+        };
+        self.stop(self.heard.1);
+        for _ in 0..sounds.len() {
+            let name = sounds[self.heard.0 % sounds.len()];
+            self.heard.0 += 1;
+            if self.bank.get(name).is_some() {
+                self.heard.1 = self.play(name, params);
+                return self.heard.1;
+            }
+        }
+        SoundHandle::NONE
     }
 
     /// Positional effect at a world position.
@@ -817,8 +886,12 @@ impl AudioEngine {
     }
 
     /// Advances the engine by `dt` seconds: processes finished sounds, re-spatialises sounds
-    /// for the current listener, sequences music, and recovers from a lost device.
+    /// for the current listener, sequences music, and recovers from a lost device. Nothing moves
+    /// on while the engine is suspended.
     pub fn update(&mut self, dt: f32) {
+        if self.suspended {
+            return;
+        }
         let dt = if dt.is_finite() { dt.clamp(0.0, 1.0) as f64 } else { 0.0 };
         self.clock += dt;
         self.recover_output();
@@ -907,6 +980,9 @@ impl AudioEngine {
     }
 
     fn recover_output_with(&mut self, open: impl FnOnce(&AudioSettings) -> Result<Active>) {
+        if self.suspended {
+            return;
+        }
         let failed = matches!(
             &self.backend,
             Some(Active { output: Output::Device(d), .. }) if d.failed.load(Ordering::Acquire)
@@ -928,7 +1004,7 @@ impl AudioEngine {
         match open(&self.settings) {
             Ok(active) => {
                 if let Output::Device(d) = &active.output {
-                    log::info!("audio output re-opened: {}", d.info);
+                    log::info!("audio output opened: {}", d.info);
                 }
                 self.voices.reset_output(active.sample_rate);
                 self.backend = Some(active);
@@ -1244,6 +1320,50 @@ mod tests {
         e.recover_output_with(|settings| Active::open(settings, Some(RATE)));
         assert!(!e.is_silent() && !e.device_lost && e.silent_reason().is_none());
         assert!(!e.play_ui("click", 1.0).is_none());
+    }
+
+    /// Suspended, everything holds still (what plays, and what is asked for meanwhile), and goes
+    /// on from there once resumed.
+    #[test]
+    fn a_suspended_engine_holds_still_and_goes_on_from_there() {
+        let mut e = engine();
+        let drone = e.play("boom", PlayParams::ui(0.2).looping(true));
+        assert!(rms(&render(&mut e, 0.1)) > 0.0);
+        e.suspend();
+        assert!(e.is_suspended() && !e.is_silent());
+        let click = e.play_ui("click", 1.0);
+        assert_eq!(rms(&render(&mut e, 0.5)), 0.0, "its output is stopped");
+        assert!(e.is_playing(drone) && e.is_playing(click), "neither has ended");
+        e.stop(drone);
+        e.resume();
+        assert!(rms(&render(&mut e, 0.05)) > 0.0, "the click waited to be heard");
+        render(&mut e, 0.5);
+        assert!(!e.is_playing(drone) && !e.is_playing(click));
+        assert_eq!(e.stats().sounds, 0);
+    }
+
+    /// A device is opened only for an engine that is not suspended: at its first
+    /// [`AudioEngine::resume`], once, and none is looked for in place of a lost one before.
+    #[test]
+    fn a_suspended_engine_opens_no_device() {
+        let bank = engine().bank().clone();
+        let mut e = AudioEngine::new_suspended(AudioSettings::default(), bank);
+        assert!(e.is_suspended() && e.is_silent());
+        e.clock += 10.0 * REOPEN_INTERVAL;
+        e.recover_output_with(|_| panic!("suspended: no device is opened"));
+        e.resume_with(|settings| Active::open(settings, Some(RATE)));
+        assert!(!e.is_suspended() && !e.is_silent() && e.silent_reason().is_none());
+        assert!(!e.play_ui("click", 1.0).is_none(), "heard at once");
+        e.suspend();
+        e.resume_with(|_| panic!("it has its device"));
+        // Lost while it was suspended: looked for as it resumes.
+        e.suspend();
+        e.backend = None;
+        e.output_unavailable("headset disconnected".into());
+        e.clock += REOPEN_INTERVAL;
+        e.recover_output_with(|_| panic!("suspended: no device is opened again"));
+        e.resume_with(|settings| Active::open(settings, Some(RATE)));
+        assert!(!e.is_silent());
     }
 
     #[test]

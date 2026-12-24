@@ -2,19 +2,20 @@
 //! dropped on the window, keyboard shortcuts, the window's size kept, and the dialog asking
 //! whether to remove a mod.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use egui::{Color32, CornerRadius, Id, Key, LayerId, Modifiers, Order, RichText, Stroke};
-use ta_ui::i18n::{t, tf};
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
 use ta_ui::tooltip::TooltipExt as _;
 
-use super::{Action, LauncherApp, Page};
-use crate::battles::Battles;
-use crate::getmods::Stage;
+use super::{Action, LauncherApp, ModsTab, Notice, Page};
+use crate::getmods::{Brought, Question, Source, Stage, Terms, Unpacked};
 use crate::pages::version_shown;
-use crate::update::Step;
+use crate::update::{Step, UpdateState};
 
 /// What a downloaded update waits for before Setup runs ([`LauncherApp::update_waits_for`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,11 +79,14 @@ use crate::widgets::ActionButton;
 
 impl LauncherApp {
     /// The game has ended: the settings it may have changed (its options) taken in rather than
-    /// overwritten, the launcher back up if it went down for the game, and the player's
-    /// battles looked at again (a new save, a replay, a photo).
+    /// overwritten, the launcher back up if it went down for the game, the player's battles looked
+    /// at again (a new save, a replay, a photo), and the player told where it went wrong.
     pub(super) fn game_ended(&mut self, ctx: &egui::Context) {
         self.after_launch = None;
         self.launching = None;
+        self.debriefs.dismiss();
+        self.confirm_end_game = false;
+        self.keep_notices(|notice| !notice.with_game);
         if let Err(error) = self.store.reload_after_game(&mut self.config) {
             self.notify(error, RED);
         }
@@ -98,12 +102,22 @@ impl LauncherApp {
         // (A game changes no mod but the map editor's own, which it saves as a new one or
         // over its old self: only what changed is checked again.)
         self.refresh_mods();
+        if let Some(before) = self.order_before_battle.take().filter(|before| *before != self.config.mods.enabled) {
+            let text = n("Your mods were changed for the battle.");
+            let offer = Notice { held: true, action: Some((n("UNDO"), Action::UseModOrder(before))), ..Notice::new(text, AMBER) };
+            // (Before what was said of them as the battle began, SAVE AS SET…: beside it, not after.)
+            if let Some(said) = self.notice.replace(offer) { self.notices.push_front(said); }
+        }
         self.rescan_skins();
         // (The battle just fought counts in the maps' order by when they were last played.)
         self.maps.forget_history();
         self.profiles.refresh();
         self.sync_profile_name();
-        self.battles = Battles::scan(&self.profiles.data_dir(self.store.dir()), ta_config::pictures_dir());
+        self.battles.after_game(&self.profiles.data_dir(self.store.dir()), ta_config::pictures_dir());
+        // (What it came to, for the Play page to tell: from when the game that has just ended began. One that was
+        // followed is not the launcher's own before it, whose end is still known.)
+        let began = self.followed_since.take().or(match &self.game { crate::launch::GameState::Exited { started, .. } => Some(*started), _ => None });
+        self.look_at_battles(Some(began.unwrap_or_else(std::time::SystemTime::now)));
         // A benchmark's report: shown; none: why.
         let game = &self.game;
         let why_not = || match game {
@@ -118,6 +132,14 @@ impl LauncherApp {
                 self.game = crate::launch::GameState::Idle;
             }
             self.page = Page::Benchmark;
+        } else if let Some(outcome) = self.outcome() {
+            // It went wrong: told on the Play page, with the ways back in, wherever it was started
+            // from. (Not from under a dialog, nor out of the skin editor: a notice leads there.)
+            if self.page != Page::Play && (self.dialog_open() || self.page == Page::Skins && self.skins.editor.is_some()) {
+                self.notify_with(outcome, RED, n("SHOW"), Action::ShowOutcome);
+            } else {
+                self.show_outcome();
+            }
         }
     }
 
@@ -146,11 +168,56 @@ impl LauncherApp {
         })
     }
 
+    /// Whether the new version is on its way: its setup downloading, being checked or ready, or
+    /// asked for once more, the source being asked first.
+    pub(crate) fn update_coming(&self) -> bool {
+        self.update_go && self.update_again.is_some() || self.download.as_ref().is_some_and(|d| !matches!(d.step, Step::Failed(_)))
+    }
+
+    /// What the source says when it is asked again with a new version on offer: the version it
+    /// names now is the one on offer (another than before is said though that was put away), one
+    /// taken back is offered no more, and without an answer the offer stands. An update that was
+    /// asked for goes on with that.
+    pub(super) fn take_update_again(&mut self, ctx: &egui::Context) {
+        let Some(again) = &mut self.update_again else { return };
+        again.poll();
+        if matches!(again, UpdateState::Checking(_)) {
+            ctx.request_repaint_after(Duration::from_millis(250));
+            return;
+        }
+        let Some(answer) = self.update_again.take() else { return };
+        ctx.request_repaint();
+        // (Its setup on the way meanwhile: it goes on.)
+        if self.update_coming() { return; }
+        match answer {
+            UpdateState::Available(release) => {
+                if let UpdateState::Available(offered) = &self.update
+                    && *offered != release
+                {
+                    // (What failed before was not this one.)
+                    if offered.version != release.version { self.update_hidden = false; }
+                    self.download = None;
+                    self.update_error = None;
+                }
+                self.update = UpdateState::Available(release);
+            }
+            UpdateState::UpToDate | UpdateState::Unpublished => {
+                self.update = answer;
+                self.download = None;
+                self.update_error = None;
+            }
+            _ => {}
+        }
+        if std::mem::take(&mut self.update_go) {
+            if matches!(self.update, UpdateState::Available(_)) { self.start_update(); } else { self.notify(self.update.describe(), AMBER); }
+        }
+    }
+
     /// The new version on its way: its news taken in, and once its setup is checked and was
     /// asked for, the setup run and the launcher closed for it (not while the game runs or a mod
     /// is being installed: it waits for them, [`Self::update_waits_for`]).
     pub(super) fn updates(&mut self, ctx: &egui::Context) {
-        if self.autoupdate && matches!(self.update, crate::update::UpdateState::Available(_)) {
+        if self.autoupdate && matches!(self.update, UpdateState::Available(_)) {
             self.autoupdate = false;
             self.start_update();
         }
@@ -161,6 +228,8 @@ impl LauncherApp {
         }
         match &download.step {
             Step::Downloading { .. } | Step::Checking => ctx.request_repaint_after(Duration::from_millis(150)),
+            // (Another try is the player's to ask for.)
+            Step::Failed(_) => self.update_go = false,
             Step::Ready(_) if self.update_go && waits_for.is_none() => {
                 self.update_go = false;
                 // Setup closes/replaces this process. Do not rely on on_exit,
@@ -212,63 +281,87 @@ impl LauncherApp {
         });
     }
 
+    /// An install's name as the player knows it (`key`: the mod's id as it was asked for).
+    pub(crate) fn install_name(&self, key: &str) -> String {
+        self.installer.packages.get(key).cloned().unwrap_or_else(|| self.mod_name(key))
+    }
+
+    /// Whether what becomes of the install asked for as `key` is said where the player is looking:
+    /// on the tray, while it is up; on the details of the mod chosen, in the library; over the load
+    /// order that needs it.
+    fn install_in_sight(&self, key: &str) -> bool {
+        self.tray.tells() || self.page == Page::Mods && !self.installer.packages.contains_key(key)
+            && (self.mods_tab == ModsTab::Library && self.mod_library.selected == key && self.mod_library.details_shown
+                || self.mods_tab == ModsTab::LoadOrder && self.order_tells_of(key))
+    }
+
     /// Whatever the page: the installs' news taken in, and those finished found (the mods
     /// rescanned), a catalogue mod turned on, and celebrated.
     pub(super) fn installs(&mut self, ctx: &egui::Context) {
         if self.installer.poll() {
             ctx.request_repaint();
         }
-        if self.installer.busy() {
-            ctx.request_repaint_after(Duration::from_millis(120));
+        // (One that waits for the game to close moves nothing until it has.)
+        if self.installer.moving() || (self.installer.busy() && !self.game_running()) {
+            ctx.request_repaint_after(Duration::from_millis(if self.game_running() { 500 } else { 120 }));
         }
-        let now = ctx.input(|i| i.time);
         for key in std::mem::take(&mut self.installer.failed) {
-            // (On the Mods page the failure is on its card or in its row.)
-            if self.page != Page::Mods && let Some(Stage::Failed(why)) = self.installer.stages.get(&key) {
-                let name = crate::catalogue::get(&key).map(|entry| entry.name.to_string()).or_else(|| self.installer.packages.get(&key).cloned()).unwrap_or_else(|| key.clone());
-                self.notify(tf("Could not install {name}: {error}", &[("name", &name), ("error", why)]), RED);
+            if !self.install_in_sight(&key) && let Some(Stage::Failed(why)) = self.installer.stages.get(&key) {
+                let text = tf("Could not install {name}: {error}", &[("name", &self.install_name(&key)), ("error", why)]);
+                // (Asked for again from there, but while nothing can be downloaded.)
+                match self.install_again(&key) {
+                    Some((again, None)) => self.notify_with(text, RED, n("TRY AGAIN"), again),
+                    _ => self.notify(text, RED),
+                }
             }
         }
-        // A package that turned out to be an installed mod of another id (its own manifest
-        // names it): asked about as a package of that id is, nothing installed meanwhile.
-        for (key, path) in std::mem::take(&mut self.installer.replaces) {
-            let Some(Stage::Replaces { id, name }) = self.installer.stages.remove(&key) else { continue };
-            self.installer.packages.remove(&key);
-            let source = crate::getmods::Source::Package { path, id, name };
-            if let Some(why) = self.mods.not_updated_here(source.id()) {
+        // An install that stopped to ask: a package that turned out to be an installed mod of
+        // another id (its own manifest names it), asked about as a package of that id is; or one
+        // with archives that do not read. Nothing is installed meanwhile, and its row goes.
+        for question in std::mem::take(&mut self.installer.questions) {
+            if question.damaged.is_empty() && let Some(why) = self.mods.not_updated_here(question.id()) {
                 self.notify(why, AMBER);
+                question.let_go();
             } else {
-                self.ask_to_replace(source);
+                self.ask_to_replace(question);
             }
+        }
+        let asked: Vec<String> = self.installer.stages.iter().filter(|(_, stage)| **stage == Stage::Asked).map(|(key, _)| key.clone()).collect();
+        for key in asked {
+            self.installer.stages.remove(&key);
+            self.installer.packages.remove(&key);
         }
         for key in std::mem::take(&mut self.installer.finished) {
-            // (Installed when it was asked for: an update. A package over a copy of its id, kept.)
+            // (Installed when it was asked for: an update.)
             let updated = self.updates_requested.remove(&key);
-            let replaced = self.mods.get(&key).is_some();
-            self.refresh_mods();
+            let brought = self.installer.brought.remove(&key).unwrap_or_default();
             let (units, maps, id) = match self.installer.stages.get(&key) {
                 Some(Stage::Done { units, maps, id }) => (*units, *maps, id.clone()),
                 _ => (0, 0, key.clone()),
             };
-            match crate::catalogue::get(&key).filter(|_| !self.installer.packages.contains_key(&key)) {
-                // An update keeps the mod on or off as it was (the next game is the one chosen); the
-                // version it replaced is kept, to roll back to.
-                Some(entry) if updated => {
-                    let text = tf("{name} is updated: {units} units, {maps} maps", &[("name", &entry.name), ("units", &units), ("maps", &maps)]);
-                    if self.mods.previous.contains_key(&id) {
-                        self.notify_with(text, GREEN, ta_ui::i18n::n("ROLL BACK"), Action::RollBack(id.clone()));
-                    } else {
-                        self.notify(text, GREEN);
-                    }
-                }
+            let ids: Vec<String> = std::iter::once(id.clone()).chain(brought.with.iter().map(|(id, _)| id.clone())).collect();
+            if updated || brought.replaced { self.tray.updated(&key); }
+            // (Asked for since it was rolled back: no version of it is one left any more.)
+            for id in &ids { self.config.mods.rolled_back.remove(id); }
+            if let Some(file) = self.installer.from.remove(&key) { self.note_download(&file, ids); }
+            self.refresh_mods();
+            // (What to press next, where there is something; and what was turned off for it.)
+            let mut next = None;
+            let mut in_place = None;
+            let what = crate::pages::listed(&crate::mod_library::counted(units as u64, maps as u64));
+            let text = match crate::catalogue::get(&key).filter(|_| !self.installer.packages.contains_key(&key)) {
+                // An update keeps the mod on or off as it was (the next game is the one chosen).
+                Some(entry) if updated => with_what(n("{name} is updated: {what}"), n("{name} is updated"), entry.name, &what),
                 Some(entry) => {
                     // (The other conversions off, with the mods on that need them.)
-                    let off = self.mods.play_conversion(&mut self.config.mods.enabled, &mut self.mod_library.places, entry.id);
+                    let off = self.mods.play_conversion(&mut self.config.mods.enabled, &mut self.config.mods.places, entry.id);
                     let off: Vec<String> = off.iter().map(|id| self.mod_name(id)).collect();
+                    if self.detection.install().is_some() && !self.game_running() { next = Some((n("PLAY"), Action::PlayMod(id.clone()))); }
                     if off.is_empty() {
-                        self.notify(tf("{name} is installed and on: {units} units, {maps} maps", &[("name", &entry.name), ("units", &units), ("maps", &maps)]), GREEN);
+                        with_what(n("{name} is installed and on: {what}"), n("{name} is installed, and on."), entry.name, &what)
                     } else {
-                        self.notify(tf("{name} is installed and on in place of {others}: {units} units, {maps} maps", &[("name", &entry.name), ("others", &crate::pages::listed(&off)), ("units", &units), ("maps", &maps)]), GREEN);
+                        in_place = Some(tf("It is on in place of {others}.", &[("others", &crate::pages::listed(&off))]));
+                        tf("{name} is installed and on in place of {others}.", &[("name", &entry.name), ("others", &crate::pages::listed(&off))])
                     }
                 }
                 None => {
@@ -279,8 +372,10 @@ impl LauncherApp {
                     let computers: Vec<String> = self.mods.get(&id).filter(|m| m.computer_players_only)
                         .map(|m| m.info.manifest.computer_players.iter().map(|player| crate::pages::player_name(&m.info.manifest, player).to_string()).collect()).unwrap_or_default();
                     let on = self.config.mods.enabled.contains(&id);
-                    let message = if classic {
-                        tf("{name} is installed: turn it on to play with it", &[("name", &name)])
+                    if !on { next = Some((n("TURN ON"), Action::EnableMod(id.clone()))); }
+                    if classic {
+                        if on { tf("{name} is installed, and on.", &[("name", &name)]) }
+                            else { tf("{name} is installed: turn it on to play with it", &[("name", &name)]) }
                     } else if let [player] = computers.as_slice() {
                         if on { tf("{name} is installed: {player}, a computer player to choose for any computer's seat.", &[("name", &name), ("player", player)]) }
                             else { tf("{name} is installed: {player}, a computer player to choose for any computer's seat once the mod is on.", &[("name", &name), ("player", player)]) }
@@ -289,23 +384,51 @@ impl LauncherApp {
                         if on { tf("{name} is installed: {players}, computer players to choose for any computer's seat.", &[("name", &name), ("players", &players)]) }
                             else { tf("{name} is installed: {players}, computer players to choose for any computer's seat once the mod is on.", &[("name", &name), ("players", &players)]) }
                     } else {
-                        tf("{name} is installed: {units} units, {maps} maps. Turn it on to play with it.", &[("name", &name), ("units", &units), ("maps", &maps)])
-                    };
-                    // (Over a copy installed before: kept, to roll back to. A computer player's mod
-                    // off: turned on from here.)
-                    if replaced && self.mods.previous.contains_key(&id) {
-                        self.notify_with(message, GREEN, ta_ui::i18n::n("ROLL BACK"), Action::RollBack(id.clone()));
-                    } else if !computers.is_empty() && !on {
-                        self.notify_with(message, GREEN, ta_ui::i18n::n("TURN ON"), Action::EnableMod(id.clone()));
-                    } else {
-                        self.notify(message, GREEN);
+                        let (with, without) = if brought.replaced { (n("{name} is updated: {what}"), n("{name} is updated")) }
+                            else if on { (n("{name} is installed and on: {what}"), n("{name} is installed, and on.")) }
+                            else { (n("{name} is installed: {what}. Turn it on to play with it."), n("{name} is installed: turn it on to play with it")) };
+                        with_what(with, without, &name, &what)
                     }
                 }
+            };
+            // The mod is the one chosen as the library opens, where it is not on show and lists it.
+            // On show, it is as the player has it: what they read, search and scroll to stays, and
+            // the card of the mod that came in glows where it is, once they see it.
+            let library = self.page == Page::Mods && self.mods_tab == ModsTab::Library;
+            let chosen = self.mod_library.selected == id;
+            if (!library || chosen) && self.visible_mods().iter().any(|item| item.id == id) { self.mod_library.choose(&id); }
+            // (The version it replaced is kept, to roll back to.)
+            if (updated || brought.replaced) && self.mods.previous.contains_key(&id) {
+                next = Some((n("ROLL BACK"), Action::RollBack(id.clone())));
+            } else if next.is_none() && !(library && chosen) {
+                next = Some((n("SHOW"), Action::ShowMod(id.clone())));
             }
-            // (The mod installed chosen in the library, and brought into view.)
-            self.reveal_mod(&id);
-            self.celebrate = Some((id, now));
+            let besides: Vec<String> = in_place.into_iter().chain(brought_words(&brought)).collect();
+            // (Come in while the game was played: told of once it is over. On the tray, its row says it
+            // is in, and has its PLAY: a notice only for what else there is to say.)
+            let later = self.came_in_while_playing(&key, &id, &besides);
+            if !later && (!self.tray.tells() || !besides.is_empty()) {
+                let text = std::iter::once(text).chain(brought_words(&brought)).collect::<Vec<_>>().join("\n");
+                let colour = if brought.damaged.is_empty() { GREEN } else { AMBER };
+                match next {
+                    Some((label, action)) => self.notify_with(text, colour, label, action),
+                    None => self.notify(text, colour),
+                }
+            }
+            self.celebrate = Some((id, None));
         }
+    }
+
+    /// A mod's download installed from where it lies in a mods folder is done with: noted, so that it
+    /// is no problem of the folder's from now on, nor offered to be installed again.
+    fn note_download(&mut self, file: &Path, mods: Vec<String>) {
+        let same = |a: &Path, b: &Path| a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+        let (Some(within), Some(name)) = (file.parent(), file.file_name()) else { return };
+        let Some(folder) = self.mods.folders.iter().find(|folder| folder.exists && same(&folder.path, within)) else { return };
+        let path = folder.path.join(name);
+        let downloads = &mut self.config.mods.downloads;
+        downloads.retain(|done| done.path != path && done.path.is_file());
+        downloads.extend(ta_config::InstalledDownload::of(&path, mods));
     }
 
     /// Files dropped on the window: a saved game is continued, a replay watched, a skin pack added
@@ -355,14 +478,18 @@ impl LauncherApp {
     /// A file dropped on the window that is not a battle, a skin pack or the game's folder: what it
     /// holds looked at on a thread of its own, then it goes where that belongs ([`Self::route_drops`]).
     fn look_at_drop(&mut self, ctx: &egui::Context, path: PathBuf) {
+        // (Dropped again while it is looked at: it is on its way.)
+        if self.drops.iter().any(|look| look.path == path) { return; }
         let (tell, told) = std::sync::mpsc::channel();
-        let (cache, wake, looked) = (self.store.dir().join("cache").join("drop-looks"), ctx.clone(), path.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (cache, wake, looked, stopped) = (self.store.dir().join("cache").join("drop-looks"), ctx.clone(), path.clone(), stop.clone());
         let started = std::thread::Builder::new().name("dropped file".into()).spawn(move || {
-            let _ = tell.send(dropped_kind(&looked, &cache));
+            let _ = tell.send(dropped_kind(&looked, &cache, &|| stopped.load(Ordering::Relaxed)));
             wake.request_repaint();
         });
         match started {
-            Ok(_) => self.drops.push((path, told)),
+            // (On the tray in the next frame.)
+            Ok(_) => { self.drops.push(Look { path, told, stop }); ctx.request_repaint(); }
             // (Not looked at: installed as a mod, as every file was before they were told apart.)
             Err(_) => self.push(Action::InstallPackage(path)),
         }
@@ -373,19 +500,20 @@ impl LauncherApp {
     fn route_drops(&mut self, ctx: &egui::Context) {
         if self.drops.is_empty() { return; }
         let mut ready = Vec::new();
-        self.drops.retain(|(path, told)| match told.try_recv() {
-            Ok(kind) => { ready.push((path.clone(), kind)); false }
+        self.drops.retain(|look| match look.told.try_recv() {
+            Ok((kind, unpacked)) => { ready.push((look.path.clone(), kind, unpacked)); false }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => { ready.push((path.clone(), Dropped::Mod)); false }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => { ready.push((look.path.clone(), Dropped::Mod, None)); false }
         });
-        for (path, kind) in ready {
+        for (path, kind, unpacked) in ready {
             log::info!("dropped {}: {kind:?}", path.display());
             match kind {
                 Dropped::Maps => {
                     self.page = Page::Maps;
                     self.push(Action::Maps(crate::maps::Action::Import(path)));
                 }
-                Dropped::Mod => self.push(Action::InstallPackage(path)),
+                // (What was unpacked to look inside goes on to the install.)
+                Dropped::Mod => self.install_package(&path, Terms { unpacked, ..Terms::default() }),
             }
         }
         if !self.drops.is_empty() { ctx.request_repaint_after(Duration::from_millis(100)); }
@@ -401,10 +529,15 @@ impl LauncherApp {
     /// the whole window too (they are only opened from the page). (Each a modal of its own: not
     /// one of egui's popups, which `modal_open` sees as well.)
     pub(crate) fn question_open(&self) -> bool {
+        self.finder.open || self.asking()
+    }
+
+    /// One that is not the box for everything, which any of them takes the place of.
+    pub(crate) fn asking(&self) -> bool {
         self.profiles.dialog_open() || self.show_shortcuts || self.whats_new.is_some()
             || self.confirm_uninstall.is_some() || self.confirm_roll_back.is_some() || !self.confirm_replace.is_empty() || self.mod_validation.selected.is_some() || self.turn_on_prompt.is_some() || self.battle_prompt.is_some() || self.show_mod_folders || self.confirm_clear_extra || self.mod_set_dialog.is_some()
             || self.confirm_close || self.confirm_end_game || self.show_progress
-            || self.skins.ask.is_some() || self.supcom.open
+            || self.skins.ask.is_some() || self.supcom.open || self.bench.sharing()
     }
 
     pub(crate) fn modal_open(&self, ctx: &egui::Context) -> bool {
@@ -436,7 +569,9 @@ impl LauncherApp {
         let screen = raw.screen_rect.map_or_else(|| ctx.content_rect().size(), |r| r.size());
         let time = raw.time.unwrap_or_else(|| ctx.input(|i| i.time));
         let focused = ctx.memory(|m| m.focused());
-        let frame = pad.state.frame(&readings, time, mouse, moved, screen, focused, first, ctx.text_edit_focused(), self.config.gameplay.gamepad_deadzone, self.config.gameplay.gamepad_sensitivity);
+        // (In the box for everything up and down go through what was found, not out of the field.)
+        let typing = ctx.text_edit_focused() && !self.finder.open;
+        let frame = pad.state.frame(&readings, time, mouse, moved, screen, focused, first, typing, self.config.gameplay.gamepad_deadzone, self.config.gameplay.gamepad_sensitivity);
         raw.events.extend(frame.events);
         self.pad_pages += frame.pages;
         if let Some(at) = frame.cursor {
@@ -447,10 +582,9 @@ impl LauncherApp {
         }
     }
 
-    /// Keys: Ctrl+1 to Ctrl+8 the rail's pages in order, Enter plays (on the Play page), F5 looks
-    /// again (the game, mods, skins, maps or profile of the page shown). Not while typing, while a dialog
-    /// is open, a key is awaited for an action (Settings, Controls) or a control has the
-    /// keyboard's focus.
+    /// Keys: Ctrl+1 to Ctrl+8 the rail's pages in order, Enter plays (on the Play page, while nothing
+    /// has the keyboard's focus), F5 looks again (the game, mods, skins, maps or profile of the page
+    /// shown). Not while a dialog is open or a key is awaited for an action (Settings, Controls).
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let setting_a_key = self.page == Page::Settings && self.settings_view.capturing();
         // (A pad's bumpers, here as Ctrl+1 to Ctrl+8 are: not under a dialog.)
@@ -477,10 +611,15 @@ impl LauncherApp {
             ta_ui::sound::play(ctx, ta_ui::sound::UiSound::Tab);
             self.open_page(page);
         }
-        if ctx.egui_wants_keyboard_input() { return; }
+        // (F5 whatever has the focus: it types nothing, and after a search, or for a player on the keys,
+        // something always has it.)
         let focused = ctx.memory(|m| m.focused().is_some());
+        let telling = self.page == Page::Play && self.start.tells();
         let (enter, f5) = ctx.input_mut(|i| {
-            let enter = !focused && i.consume_key(Modifiers::NONE, Key::Enter);
+            // (As it goes down, not as it repeats: one still held from a dialog's answer starts nothing.)
+            let pressed = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, repeat: false, .. }));
+            // (While the page shows that the game was found, a key goes on from there: left to it.)
+            let enter = !focused && pressed && !telling && i.consume_key(Modifiers::NONE, Key::Enter);
             (enter, i.consume_key(Modifiers::NONE, Key::F5))
         });
         if enter && self.page == Page::Play && self.detection.install().is_some() && !self.game_running() {
@@ -539,7 +678,7 @@ impl LauncherApp {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                let blocked = self.removal_blocked();
+                let blocked = self.removal_blocked_for(&id);
                 remove = ui.add_enabled(blocked.is_none(), ActionButton::danger("REMOVE")).disabled_tip(blocked.unwrap_or_default()).clicked();
                 if ui.add(ActionButton::secondary("KEEP")).clicked() {
                     self.confirm_uninstall = None;
@@ -586,32 +725,39 @@ impl LauncherApp {
         }
     }
 
-    /// The question before a package the player brought takes the place of the installed mod of
-    /// its id: the first of those waiting, the next asked once it is answered.
+    /// The question asked now answered no: nothing is installed.
+    fn put_question_away(&mut self) {
+        if let Some(question) = self.confirm_replace.pop_front() { question.let_go(); }
+    }
+
+    /// The question before an install goes on: whether a package the player brought takes the place
+    /// of the installed mod of its id, or goes in without what of it does not read. The first of
+    /// those waiting, the next asked once it is answered.
     pub(super) fn replace_dialog(&mut self, ctx: &egui::Context) {
-        let Some(source) = self.confirm_replace.front().cloned() else { return };
-        if let crate::getmods::Source::Release(entry, path) = source {
-            return self.release_dialog(ctx, entry, path);
+        let Some(question) = self.confirm_replace.front().cloned() else { return };
+        if !question.damaged.is_empty() {
+            return self.damaged_dialog(ctx, question);
         }
-        let Some(entry) = self.mods.get(source.id()) else {
+        if let Source::Release(entry, path) = &question.source {
+            return self.release_dialog(ctx, entry, path.clone(), question.terms);
+        }
+        let Some(entry) = self.mods.get(question.id()) else {
             // (No longer installed: nothing in its way.)
             self.confirm_replace.pop_front();
-            self.installer.start(source);
+            self.installer.start_with(question.source, question.terms);
             return;
         };
         let (name, version, path) = (entry.info.manifest.name.clone(), version_shown(&entry.info.manifest.version), entry.info.path.clone());
-        let file = match &source {
-            crate::getmods::Source::Package { path, .. } | crate::getmods::Source::Classic { path, .. } => path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()),
-            _ => String::new(),
-        };
+        let file = question.source.path().and_then(|path| path.file_name()).map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let title = tf("REPLACE {name}?", &[("name", &name.to_uppercase())]);
-        let mut replace = false;
+        let blocked = self.installer.at_work_on(question.id()).then(|| t("Wait for the mod being installed"));
+        let (mut replace, mut keep) = (false, false);
         let response = ta_ui::panel::modal(ctx, "launcher_replace", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             // (A package is installed as an update is, the version it replaces set aside; an archive
             // of TA's takes the other's place.)
             let args: [(&str, &dyn std::fmt::Display); 3] = [("file", &file), ("name", &name), ("version", &version)];
-            let text = if matches!(source, crate::getmods::Source::Package { .. }) {
+            let text = if matches!(question.source, Source::Package { .. }) {
                 tf("{file} would take the place of the {name} installed now (version {version}), which is kept to roll back to.", &args)
             } else {
                 tf("{file} would take the place of the {name} installed now (version {version}): its files would be removed.", &args)
@@ -621,21 +767,48 @@ impl LauncherApp {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                replace = ui.add_enabled(!self.game_running() && !self.installer.busy(), ActionButton::danger("REPLACE")).clicked();
-                if ui.add(ActionButton::secondary("KEEP")).clicked() {
-                    self.confirm_replace.pop_front();
-                }
+                replace = ui.add_enabled(blocked.is_none(), ActionButton::danger("REPLACE")).disabled_tip(blocked.unwrap_or_default()).clicked();
+                keep = ui.add(ActionButton::secondary("KEEP")).clicked();
             });
         });
         if replace {
             self.confirm_replace.pop_front();
-            if !self.game_holds_mods(Some(source.id())) {
-                // (Where the copy it replaces is: the extra folder's in the extra folder.)
-                let into = self.mods.update_folder(source.id());
-                self.installer.start_into(source, into);
+            // (Where the copy it replaces is: the extra folder's in the extra folder.)
+            let into = self.mods.update_folder(question.id());
+            self.installer.start_with(question.source, Terms { into, ..question.terms });
+        } else if keep || response.exit {
+            self.put_question_away();
+        }
+    }
+
+    /// The question before a package goes in without the archives of it that do not read: most
+    /// likely a download cut short, whose mod would lack all they hold.
+    fn damaged_dialog(&mut self, ctx: &egui::Context, question: Question) {
+        let name = self.mods.get(question.id()).map_or_else(|| question.source.name().to_string(), |entry| crate::supcom::mod_name(&entry.info.manifest).to_string());
+        let file = question.source.path().and_then(|path| path.file_name()).map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
+        let title = tf("INSTALL {name}?", &[("name", &ta_ui::i18n::upper(&name))]);
+        let blocked = self.installer.at_work_on(question.id()).then(|| t("Wait for the mod being installed"));
+        let (mut go, mut cancel) = (false, false);
+        let response = ta_ui::panel::modal(ctx, "launcher_damaged", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let line = |ui: &mut egui::Ui, text: String, colour| { ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap()); };
+            line(ui, tf("Damaged in {file}: {archives}.", &[("file", &file), ("archives", &few(&question.damaged))]), AMBER);
+            line(ui, t("The download may be incomplete: get the file again, then install it. What is whole can be installed as it is, but the mod would lack the rest.").to_string(), TEXT);
+            if let Some(path) = question.source.path() {
+                ui.add(egui::Label::new(RichText::new(path.display().to_string()).font(mono(12.0)).color(STEEL)).wrap());
             }
-        } else if response.exit {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+                go = ui.add_enabled(blocked.is_none(), ActionButton::danger("INSTALL WHAT IS THERE")).disabled_tip(blocked.unwrap_or_default()).clicked();
+                cancel = ui.add(ActionButton::secondary("CANCEL")).clicked();
+            });
+        });
+        if go {
             self.confirm_replace.pop_front();
+            self.installer.start_with(question.source, Terms { as_it_is: true, ..question.terms });
+        } else if cancel || response.exit {
+            self.put_question_away();
         }
     }
 
@@ -643,13 +816,16 @@ impl LauncherApp {
     /// player brought, a newer one from its site most likely) installs as that mod: as its update
     /// where it is installed (on or off as it is), else as its install; or, where the file only
     /// looked like one of the mod's, as a mod of its own.
-    fn release_dialog(&mut self, ctx: &egui::Context, entry: &'static crate::catalogue::Entry, path: PathBuf) {
+    fn release_dialog(&mut self, ctx: &egui::Context, entry: &'static crate::catalogue::Entry, path: PathBuf, terms: Terms) {
         let installed = self.mods.get(entry.id).map(|m| version_shown(&m.info.manifest.version));
         let file = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let name = entry.name;
         let title = if installed.is_some() { tf("UPDATE {name}?", &[("name", &name.to_uppercase())]) } else { tf("INSTALL {name}?", &[("name", &name.to_uppercase())]) };
         let (mut go, mut own, mut cancel) = (false, false, false);
-        let busy = self.game_running() || self.installer.busy();
+        let stem = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+        let own_id = ta_vfs::mods::package_id(&stem);
+        let blocked = |id: &str| self.installer.at_work_on(id).then(|| t("Wait for the mod being installed"));
+        let (blocked, own_blocked) = (blocked(entry.id), own_id.as_deref().and_then(blocked));
         let response = ta_ui::panel::modal(ctx, "launcher_release", Panel::new(&title).exit(Exit::Close).width((ctx.content_rect().width() - 80.0).clamp(1.0, 560.0)).max_height((ctx.content_rect().height() - 24.0).max(1.0)).accent(AMBER), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let tried = match entry.file {
@@ -665,31 +841,29 @@ impl LauncherApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
                 let label = if installed.is_some() { ta_ui::i18n::n("UPDATE") } else { ta_ui::i18n::n("INSTALL") };
-                go = ui.add_enabled(!busy, ActionButton::primary(label)).clicked();
-                own = ui.add_enabled(!busy, ActionButton::secondary("AS A MOD OF ITS OWN")).hover_tip(tf("Install {file} as a mod by itself, beside {name}", &[("file", &file), ("name", &name)])).clicked();
+                go = ui.add_enabled(blocked.is_none(), ActionButton::primary(label)).disabled_tip(blocked.unwrap_or_default()).clicked();
+                own = ui.add_enabled(own_blocked.is_none(), ActionButton::secondary("AS A MOD OF ITS OWN")).hover_tip(tf("Install {file} as a mod by itself, beside {name}", &[("file", &file), ("name", &name)]))
+                    .disabled_tip(own_blocked.unwrap_or_default()).clicked();
                 cancel = ui.add(ActionButton::secondary("CANCEL")).clicked();
             });
         });
         if go {
             self.confirm_replace.pop_front();
-            if !self.game_holds_mods(Some(entry.id)) {
-                // (An update keeps the mod on or off; a first install turns it on, as GET does.)
-                if installed.is_some() { self.updates_requested.insert(entry.id.to_string()); } else { self.updates_requested.remove(entry.id); }
-                let into = self.mods.update_folder(entry.id);
-                self.installer.start_into(crate::getmods::Source::Release(entry, path), into);
-            }
+            // (An update keeps the mod on or off; a first install turns it on, as GET does.)
+            if installed.is_some() { self.updates_requested.insert(entry.id.to_string()); } else { self.updates_requested.remove(entry.id); }
+            let into = self.mods.update_folder(entry.id);
+            self.installer.start_with(Source::Release(entry, path), Terms { into, ..terms });
         } else if own {
             self.confirm_replace.pop_front();
-            let stem = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-            match ta_vfs::mods::package_id(&stem) {
+            match own_id {
                 Some(id) => {
-                    let source = crate::getmods::Source::Package { path, id, name: stem.trim().to_string() };
-                    if self.mods.get(source.id()).is_some() { self.ask_to_replace(source); } else { self.installer.start(source); }
+                    let source = Source::Package { path, id, name: stem.trim().to_string() };
+                    if self.mods.get(source.id()).is_some() { self.ask_to_replace(Question { terms, ..Question::from(source) }); } else { self.installer.start_with(source, terms); }
                 }
                 None => self.notify(tf("{path} has no name to install it by", &[("path", &path.display())]), RED),
             }
         } else if cancel || response.exit {
-            self.confirm_replace.pop_front();
+            self.put_question_away();
         }
     }
 
@@ -718,12 +892,14 @@ impl LauncherApp {
         }
         let screen = ctx.content_rect();
         let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("launcher_drop_target")));
-        painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(225));
         let rim = screen.shrink(12.0);
         let time = ctx.input(|i| i.time) as f32;
         let still = ta_ui::motion::still(ctx) || self.config.gameplay.reduced_flashes;
         let glow = if still { 1.0 } else { 0.7 + 0.3 * (time * 4.0).sin() };
         if !still { ctx.request_repaint(); }
+        // (A folder over the page with no game found: that page says what it is.)
+        let answered = self.start.answers && self.page == Page::Play;
+        if !answered { painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(225)); }
         // The rim: dashes along each side, brass, breathing.
         let dash = Stroke::new(2.0, AMBER.gamma_multiply(glow));
         let step = 22.0;
@@ -741,6 +917,7 @@ impl LauncherApp {
             }
             y += step;
         }
+        if answered { return; }
         // The plate in the middle: a lamp, the words, what each kind of file does (whatever the
         // page: a file goes where what it holds belongs).
         let lines = [
@@ -788,6 +965,47 @@ fn drop_line(line: &str) -> (String, Option<String>) {
         }
         None => (line.to_string(), None),
     }
+}
+
+/// A sentence about a mod with what it brought (its units and maps, counted), or the one without where it brought
+/// neither.
+fn with_what(with: &'static str, without: &'static str, name: &str, what: &str) -> String {
+    if what.is_empty() { tf(without, &[("name", &name)]) } else { tf(with, &[("name", &name), ("what", &what)]) }
+}
+
+/// What to tell of an install besides its mod: the package's other mods that came in with it, and
+/// what of it was left out.
+fn brought_words(brought: &Brought) -> Vec<String> {
+    let mut words = Vec::new();
+    if !brought.with.is_empty() {
+        let names: Vec<String> = brought.with.iter().map(|(_, name)| name.clone()).collect();
+        words.push(tf("With it, from the same package: {mods}.", &[("mods", &few(&names))]));
+    }
+    if !brought.damaged.is_empty() { words.push(tf("Damaged, and left out: {files}.", &[("files", &few(&brought.damaged))])); }
+    if !brought.extras.is_empty() { words.push(tf("In the package, but not installed: {files}.", &[("files", &few(&brought.extras))])); }
+    words
+}
+
+/// Names listed for a notice: of more than four, the first three, the others counted.
+fn few(names: &[String]) -> String {
+    if names.len() <= 4 { return crate::pages::listed(names); }
+    tf("{names} and {count} more", &[("names", &names[..3].join(", ")), ("count", &(names.len() - 3))])
+}
+
+/// A file dropped on the window being looked at, on a thread of its own, to go where what it holds
+/// belongs ([`LauncherApp::route_drops`]). Let go of, the look stops.
+pub(crate) struct Look {
+    path: PathBuf,
+    told: std::sync::mpsc::Receiver<(Dropped, Option<Arc<Unpacked>>)>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Look {
+    pub(crate) fn path(&self) -> &Path { &self.path }
+}
+
+impl Drop for Look {
+    fn drop(&mut self) { self.stop.store(true, Ordering::Relaxed); }
 }
 
 /// What a file dropped on the window holds, as it is routed ([`LauncherApp::dropped_files`]).
@@ -854,45 +1072,38 @@ const LOOK_INSIDE: u64 = 256 << 20;
 /// What a file dropped on the window is ([`Dropped`]): a TA archive is opened; a package's listing
 /// is read, and where it holds TA archives and none of the game's data beside them, it is unpacked
 /// into a working folder under `cache` (a package no bigger than [`LOOK_INSIDE`]) and those
-/// archives opened. A folder is a mod.
-fn dropped_kind(path: &std::path::Path, cache: &std::path::Path) -> Dropped {
+/// archives opened: a mod's comes back unpacked, for the install to go on with. A folder is a mod.
+fn dropped_kind(path: &std::path::Path, cache: &std::path::Path, stopped: &dyn Fn() -> bool) -> (Dropped, Option<Arc<Unpacked>>) {
     use ta_vfs::package::Unpacker;
-    if path.is_dir() { return Dropped::Mod; }
+    let told = |kind| (kind, None);
+    if path.is_dir() { return told(Dropped::Mod); }
     let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     if ta_vfs::ARCHIVE_EXTENSIONS.contains(&extension.as_str()) {
-        return if archive_holds_maps(path) == Some(true) { Dropped::Maps } else { Dropped::Mod };
+        return told(if archive_holds_maps(path) == Some(true) { Dropped::Maps } else { Dropped::Mod });
     }
-    if !ta_vfs::PACKAGE_EXTENSIONS.contains(&extension.as_str()) { return Dropped::Mod; }
-    let Some(unpacker) = Unpacker::find() else { return Dropped::Mod };
-    let Ok(paths) = unpacker.list(path) else { return Dropped::Mod };
+    if !ta_vfs::PACKAGE_EXTENSIONS.contains(&extension.as_str()) { return told(Dropped::Mod); }
+    let Some(unpacker) = Unpacker::find() else { return told(Dropped::Mod) };
+    let Ok(paths) = unpacker.list(path) else { return told(Dropped::Mod) };
     match listed_kind(&paths) {
-        Listed::Maps => Dropped::Maps,
-        Listed::Mod => Dropped::Mod,
+        Listed::Maps => told(Dropped::Maps),
+        Listed::Mod => told(Dropped::Mod),
         Listed::Archives => {
-            if std::fs::metadata(path).map_or(true, |meta| meta.len() > LOOK_INSIDE) { return Dropped::Mod; }
-            static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let work = cache.join(format!("look-{}-{}", std::process::id(), SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-            let unpacked = work.join("content");
-            let kind = match unpacker.unpack(path, &unpacked) {
-                Ok(()) => {
-                    let mut found = Vec::new();
-                    let mut pending = vec![unpacked.clone()];
-                    while let Some(dir) = pending.pop() {
-                        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                            let file = entry.path();
-                            if entry.file_type().is_ok_and(|kind| kind.is_dir()) { pending.push(file); }
-                            else if ta_vfs::is_archive_name(&file) { found.push(file); }
-                        }
-                    }
-                    // (Every archive maps alone, and a map among them; an empty placeholder or one
-                    // that does not open makes it a mod's.)
-                    let all = !found.is_empty() && found.iter().all(|archive| archive_holds_maps(archive) == Some(true));
-                    if all { Dropped::Maps } else { Dropped::Mod }
+            // (A release tested here is a mod: the install checks it before it unpacks it.)
+            if std::fs::metadata(path).map_or(true, |meta| meta.len() > LOOK_INSIDE) || crate::getmods::catalogue_release(path).is_some() { return told(Dropped::Mod); }
+            let Ok(unpacked) = Unpacked::new(path, cache, "look", stopped) else { return told(Dropped::Mod) };
+            let mut found = Vec::new();
+            let mut pending = vec![unpacked.content()];
+            while let Some(dir) = pending.pop() {
+                for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    let file = entry.path();
+                    if entry.file_type().is_ok_and(|kind| kind.is_dir()) { pending.push(file); }
+                    else if ta_vfs::is_archive_name(&file) { found.push(file); }
                 }
-                Err(_) => Dropped::Mod,
-            };
-            let _ = std::fs::remove_dir_all(&work);
-            kind
+            }
+            // (Every archive maps alone, and a map among them; an empty placeholder or one
+            // that does not open makes it a mod's.)
+            let all = !found.is_empty() && found.iter().all(|archive| !stopped() && archive_holds_maps(archive) == Some(true));
+            if all { told(Dropped::Maps) } else { (Dropped::Mod, Some(Arc::new(unpacked))) }
         }
     }
 }
@@ -947,19 +1158,67 @@ mod tests {
         std::fs::write(dir.join("Moon.ufo"), &maps).unwrap();
         std::fs::write(dir.join("Army.ufo"), &units).unwrap();
         std::fs::write(dir.join("Broken.ufo"), b"not an archive").unwrap();
-        assert_eq!(dropped_kind(&dir.join("Moon.ufo"), &cache), Dropped::Maps);
-        assert_eq!(dropped_kind(&dir.join("Army.ufo"), &cache), Dropped::Mod);
-        assert_eq!(dropped_kind(&dir.join("Broken.ufo"), &cache), Dropped::Mod);
-        assert_eq!(dropped_kind(&dir, &cache), Dropped::Mod, "a folder is a mod");
+        let kind = |file: &str| dropped_kind(&dir.join(file), &cache, &|| false).0;
+        assert_eq!(kind("Moon.ufo"), Dropped::Maps);
+        assert_eq!(kind("Army.ufo"), Dropped::Mod);
+        assert_eq!(kind("Broken.ufo"), Dropped::Mod);
+        assert_eq!(kind(""), Dropped::Mod, "a folder is a mod");
         if ta_vfs::package::Unpacker::find().is_some() {
             std::fs::write(dir.join("loose.zip"), ta_vfs::test_archive::zip(&[("Moon/maps/moon.tnt", b"terrain"), ("Moon/maps/moon.ota", b"{}")])).unwrap();
             std::fs::write(dir.join("packed.zip"), ta_vfs::test_archive::zip(&[("Moon.ufo", &maps), ("readme.txt", b"a map")])).unwrap();
             std::fs::write(dir.join("army.zip"), ta_vfs::test_archive::zip(&[("Army.ufo", &units)])).unwrap();
-            assert_eq!(dropped_kind(&dir.join("loose.zip"), &cache), Dropped::Maps);
-            assert_eq!(dropped_kind(&dir.join("packed.zip"), &cache), Dropped::Maps, "its archive holds maps alone");
-            assert_eq!(dropped_kind(&dir.join("army.zip"), &cache), Dropped::Mod);
+            assert_eq!(kind("loose.zip"), Dropped::Maps);
+            assert_eq!(kind("packed.zip"), Dropped::Maps, "its archive holds maps alone");
+            // (A mod's comes back as it was unpacked, for the install to go on with.)
+            let (kind, unpacked) = dropped_kind(&dir.join("army.zip"), &cache, &|| false);
+            assert_eq!(kind, Dropped::Mod);
+            let unpacked = unpacked.expect("unpacked to look inside");
+            assert!(unpacked.content().join("Army.ufo").is_file());
+            drop(unpacked);
             assert!(std::fs::read_dir(&cache).map_or(true, |mut entries| entries.next().is_none()), "nothing left of the look inside");
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What a package held besides its mod is said with it: its other mods, installed too; what was
+    /// left out, the first few by name; in amber where some of it was damaged.
+    #[test]
+    fn a_finished_install_says_what_was_left_out() {
+        use clap::Parser;
+        let dir = std::env::temp_dir().join(format!("ta_launcher_left_out_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("mods/alpha/units")).unwrap();
+        std::fs::write(dir.join("mods/alpha/mod.toml"), "id = \"alpha\"\nname = \"Alpha Tanks\"\n").unwrap();
+        let ctx = egui::Context::default();
+        let config = dir.join("config.toml");
+        let args = crate::Args::parse_from(["ta-launcher", "--offline", "--pretend-missing", "--config", config.to_str().unwrap()]);
+        let mut app = LauncherApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), args);
+        app.skins.shutdown();
+        app.config.mods.enabled = vec!["alpha".into()];
+        app.installer.packages.insert("alpha".into(), "Three Mods.zip".into());
+        let mut said = |brought: Brought| {
+            app.installer.brought.insert("alpha".into(), brought);
+            app.installer.stages.insert("alpha".into(), Stage::Done { units: 3, maps: 1, id: "alpha".into() });
+            app.installer.finished.push("alpha".into());
+            app.notice = None;
+            app.notices.clear();
+            app.installs(&ctx);
+            let notice = app.notice.take().or_else(|| app.notices.pop_front()).expect("told");
+            (notice.text.lines().map(str::to_string).collect::<Vec<_>>(), notice.color)
+        };
+        assert_eq!(said(Brought::default()), (paths(&["Alpha Tanks is installed and on: 3 units and 1 map"]), GREEN));
+        let (lines, colour) = said(Brought {
+            with: vec![("bravo".into(), "Bravo Tanks".into()), ("charlie".into(), "Charlie Ships".into())],
+            extras: paths(&["Optional/one.ufo", "Optional/two.ufo", "Optional/three.ufo", "Optional/four.ufo", "Optional/five.ufo"]),
+            ..Default::default()
+        });
+        assert_eq!(lines, ["Alpha Tanks is installed and on: 3 units and 1 map", "With it, from the same package: Bravo Tanks and Charlie Ships.",
+            "In the package, but not installed: Optional/one.ufo, Optional/two.ufo, Optional/three.ufo and 2 more."]);
+        assert_eq!(colour, GREEN, "nothing wrong with it");
+        let (lines, colour) = said(Brought { damaged: paths(&["alpha.ufo"]), ..Default::default() });
+        assert_eq!(lines[1..], ["Damaged, and left out: alpha.ufo."]);
+        assert_eq!(colour, AMBER, "not all is well");
+        drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

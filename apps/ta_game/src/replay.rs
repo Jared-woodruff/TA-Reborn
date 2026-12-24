@@ -428,6 +428,34 @@ const LATEST_SAVE_CACHE_LIMIT: usize = 64;
 pub struct LatestSaveCache {
     asset_hash: Option<u64>,
     entries: Vec<LatestSaveEntry>,
+    /// The commander's battles fought to their end, as their service record told of them when it was
+    /// last written (whose it is, and that file's time and length).
+    finished: Option<((String, std::time::SystemTime, u64), ta_ui::profiles::Finished)>,
+}
+
+impl LatestSaveCache {
+    /// The commander's battles fought to their end, read again once their service record has changed.
+    fn finished(&mut self) -> ta_ui::profiles::Finished {
+        let look = || {
+            let id = ta_config::profiles::current_profile_id()?;
+            let store = ta_config::profiles::ProfileStore::open(ta_config::config_dir()).ok()?;
+            let (written, length) = store.career_stamp(&id)?;
+            Some((store, (id, written, length)))
+        };
+        let Some((store, stamp)) = look() else { return Default::default() };
+        if let Some((_, finished)) = self.finished.as_ref().filter(|(read, _)| *read == stamp) {
+            return finished.clone();
+        }
+        let finished = match store.history(&stamp.0) {
+            Ok(history) => ta_ui::profiles::Finished::of(&history),
+            Err(error) => {
+                log::warn!("the battles fought: {error}");
+                Default::default()
+            }
+        };
+        self.finished = Some((stamp, finished.clone()));
+        finished
+    }
 }
 
 #[derive(Clone)]
@@ -664,12 +692,16 @@ impl Record {
         files
     }
 
+    /// The newest saved game there is to go on with.
     pub fn latest_save(assets: &crate::setup::Assets, cache: &mut LatestSaveCache) -> Option<(PathBuf, std::time::SystemTime, SaveCard)> {
-        Self::latest_save_in(Self::files(RecordKind::Save), cache, assets.data_hash,
+        // (Not one of a battle since fought to its end: there is nothing in it to go on with.)
+        let finished = cache.finished();
+        let files = Self::files(RecordKind::Save).into_iter().filter(|(path, _)| !finished.over(path));
+        Self::latest_save_in(files, cache, assets.data_hash,
             |record| record.validate(assets.expected_record_hash(record.version, &record.setup)).is_ok())
     }
 
-    fn latest_save_in(files: Vec<(PathBuf, std::time::SystemTime)>, cache: &mut LatestSaveCache, asset_hash: u64, compatible: impl Fn(&Record) -> bool) -> Option<(PathBuf, std::time::SystemTime, SaveCard)> {
+    fn latest_save_in(files: impl IntoIterator<Item = (PathBuf, std::time::SystemTime)>, cache: &mut LatestSaveCache, asset_hash: u64, compatible: impl Fn(&Record) -> bool) -> Option<(PathBuf, std::time::SystemTime, SaveCard)> {
         // The global identity includes every scoped map/rules hash. A newly enabled mod
         // or changed map must invalidate both accepted and rejected cached candidates.
         if cache.asset_hash != Some(asset_hash) {
@@ -776,6 +808,14 @@ mod tests {
         assert_eq!(Record::latest_save_in(files, &mut cache, 123, |_| panic!("unchanged candidates use cached validation")).unwrap(), selected);
         assert!(Record::latest_save_in(Vec::new(), &mut cache, 123, |_| true).is_none());
         assert!(cache.entries.is_empty(), "removed files do not remain in the cache");
+        // (Files that are passed over are not looked into: the filter is asked of those before the first
+        // that can be gone on with, and of no more.)
+        let asked = std::cell::Cell::new(0);
+        let two = [valid.clone(), dir.join("another.tasav")].map(|path| (path, time));
+        std::fs::copy(&valid, &two[1].0).unwrap();
+        let selected = Record::latest_save_in(two.into_iter().filter(|_| asked.replace(asked.get() + 1) == 1), &mut cache, 123, |_| true).unwrap();
+        assert!(selected.0.ends_with("another.tasav") && asked.get() == 2);
+        std::fs::remove_file(selected.0).unwrap();
 
         replay.write_in(&dir, "replay").unwrap();
         std::fs::create_dir(dir.join("directory.tasav")).unwrap();

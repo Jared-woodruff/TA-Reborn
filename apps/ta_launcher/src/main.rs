@@ -15,35 +15,48 @@ mod cursor;
 mod catalogue;
 mod detect;
 mod film;
+mod foundry;
+mod gate;
 mod getmods;
 mod hero;
 mod http;
 mod icon;
 mod instance;
+mod jump_list;
 mod launch;
 mod library;
 mod moddb;
 mod modlist;
 mod music_control;
 mod experimental;
+mod fields;
 mod native_crash;
 mod maps;
+mod matching;
+mod mod_faces;
 mod mod_library;
 mod mod_media;
 mod mod_words;
 mod news;
+mod orbit;
 mod pad;
 mod pages;
+mod raster;
+mod relief;
 mod supcom;
 mod supcom_banners;
 mod supcom_factions;
 mod supcom_menus;
 mod supcom_music;
 mod supcom_wizard;
+mod taskbar;
 mod persist;
 mod theme;
+mod shares;
+mod sliding;
 mod sounds;
 mod soundtracks;
+mod stills;
 mod skins;
 mod skin_patterns;
 mod skin_editor;
@@ -100,6 +113,11 @@ pub struct Args {
     /// needs. With a launcher running already, that one shows it.
     #[arg(long = "mod", value_name = "ID")]
     pub show_mod: Option<String>,
+    /// Go straight on with a battle: the newest saved game, the last skirmish again, or a quick
+    /// battle on the map of the day (the taskbar button's menu on Windows). With a launcher
+    /// running already, that one does.
+    #[arg(long, value_name = "WHAT", value_enum)]
+    pub go: Option<jump_list::Go>,
     /// Stay off the network: the mods page shows only what is cached (tests).
     #[arg(long, hide = true)]
     pub offline: bool,
@@ -151,6 +169,14 @@ fn crashes_launcher(thread: Option<&str>) -> bool {
     thread == Some("main")
 }
 
+/// The launcher's log, begun anew in the logs' folder `dir`. The one before it is kept beside it:
+/// a launcher that went wrong is started again before its log is looked for.
+fn new_log(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let log = dir.join("launcher.log");
+    let _ = std::fs::rename(&log, dir.join("launcher-previous.log"));
+    std::fs::File::create(log)
+}
+
 /// Log lines to stderr and to the launcher's log file.
 struct Tee(std::fs::File);
 
@@ -169,18 +195,23 @@ impl std::io::Write for Tee {
 fn main() {
     let args = Args::parse();
     let unattended = args.screenshot.is_some() || args.film.is_some();
+    if unattended {
+        relief::unattended();
+    }
     // One launcher at a time (not for captures and tests, nor with settings of their own): a
     // second brings the first to the front and goes, before it opens the log (the first's); a mod
-    // it was asked to show (`--mod`), left for the first to show.
+    // it was asked to show (`--mod`) or a battle to go on with (`--go`), left for the first.
     let single = args.config.is_none() && !unattended;
     if single && let Some(id) = &args.show_mod {
-        instance::ask_for_mod(id);
+        instance::ask(&instance::Request::Mod(id.clone()));
+    } else if single && let Some(way) = args.go {
+        instance::ask(&instance::Request::Go(way));
     }
     let instance = match single.then(instance::claim) {
         Some(instance::Claim::Another) => return,
         Some(instance::Claim::First(instance)) => {
-            // (The first: it shows the mod itself.)
-            let _ = instance::take_mod_request();
+            // (The first: it does so itself.)
+            let _ = instance::take_request();
             Some(instance)
         }
         None => None,
@@ -195,7 +226,7 @@ fn main() {
     let config_path = std::path::absolute(&config_path).unwrap_or(config_path);
     let log_dir = config_path.parent().map(|d| d.join("logs")).unwrap_or_else(|| PathBuf::from("logs"));
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,symphonia=error"));
-    if let Ok(file) = std::fs::create_dir_all(&log_dir).and_then(|_| std::fs::File::create(log_dir.join("launcher.log"))) {
+    if let Ok(file) = std::fs::create_dir_all(&log_dir).and_then(|_| new_log(&log_dir)) {
         logger.target(env_logger::Target::Pipe(Box::new(Tee(file))));
     }
     logger.init();
@@ -341,6 +372,21 @@ mod tests {
         assert!(!worker.join().unwrap(), "a named worker");
         let unnamed = std::thread::spawn(|| crashes_launcher(std::thread::current().name()));
         assert!(!unnamed.join().unwrap(), "an unnamed worker (the skin preview's)");
+    }
+
+    /// A launcher started again keeps the log of the one before it, which a player looks for only
+    /// once something went wrong (it was emptied as they looked).
+    #[test]
+    fn the_log_before_is_kept() {
+        let dir = std::env::temp_dir().join(format!("ta_launcher_logs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        for (run, before) in [("first", None), ("second", Some("first")), ("third", Some("second"))] {
+            std::io::Write::write_all(&mut new_log(&dir).unwrap(), run.as_bytes()).unwrap();
+            assert_eq!((read("launcher.log").as_deref(), read("launcher-previous.log").as_deref()), (Some(run), before));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

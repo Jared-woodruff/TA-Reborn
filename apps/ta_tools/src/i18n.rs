@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 const TRANSLATING: &[&str] = &[
     "t", "tf", "n", "caption", "card_title", "primary", "secondary", "danger", "pill", "tag", "nav_item", "segmented", "segmented_fill", "Panel::new",
     "subtitle", "menu_button", "menu_entry", "menu_entry_beacon", "menu_item", "menu_item_beacon", "menu_back_entry", "group_heading", "back_button", "hero_button", "section", "setting", "switch_row",
-    "setting_row", "toggle_row", "glow_title", "shadowed_title", "page_header", "paragraph", "small", "chip", "notify",
+    "setting_row", "toggle_row", "volume_row", "glow_title", "shadowed_title", "page_header", "paragraph", "small", "chip", "notify",
     "message", "t_str", "text_link",
 ];
 /// Only the first string argument is the text (the rest are placeholder names).
@@ -42,8 +42,10 @@ pub fn run(lang_dir: &Path) -> Result<()> {
     // (file, strings in order of appearance), each string once.
     let mut seen = std::collections::HashSet::new();
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    let mut sources = String::new();
     for f in &files {
         let text = std::fs::read_to_string(f).with_context(|| f.display().to_string())?;
+        sources.push_str(&text);
         let strings: Vec<String> = scan(&text).into_iter().filter(|s| seen.insert(s.clone())).collect();
         if !strings.is_empty() {
             let rel = f.strip_prefix(&root).unwrap_or(f).to_string_lossy().replace('\\', "/");
@@ -96,6 +98,7 @@ pub fn run(lang_dir: &Path) -> Result<()> {
     println!("{total} strings from {} files -> {}", groups.len(), lang_dir.join("template.toml").display());
 
     // Languages: new strings added (empty), translations kept, unused ones listed last.
+    let mut lost = std::collections::BTreeSet::new();
     for entry in std::fs::read_dir(lang_dir)?.flatten() {
         let path = entry.path();
         if path.extension().and_then(|x| x.to_str()) != Some("toml") || path.file_stem().and_then(|s| s.to_str()) == Some("template") {
@@ -111,8 +114,18 @@ pub fn run(lang_dir: &Path) -> Result<()> {
         let done = groups.iter().flat_map(|g| &g.1).filter(|s| old.get(*s).is_some_and(|v| !v.is_empty())).count();
         std::fs::write(&path, render(&name, &groups, &old))?;
         println!("{}: {done} of {total} translated", path.display());
+        lost.extend(uncollected(old.keys(), &seen, &sources));
+    }
+    for text in lost {
+        println!("still in the sources, but passed to nothing that translates it (mark it with n, or add the call to TRANSLATING): {}", quoted(&text));
     }
     Ok(())
+}
+
+/// Those of a language's strings (`old`) that were not collected (`seen`) though the sources have them still:
+/// passed on through a function this does not know, they would be shown in English from now on.
+fn uncollected<'a>(old: impl Iterator<Item = &'a String>, seen: &std::collections::HashSet<String>, sources: &str) -> Vec<String> {
+    old.filter(|text| !seen.contains(*text) && sources.contains(&quoted(text))).cloned().collect()
 }
 
 /// `s` as a TOML basic string on one line: a key may not span lines (a multi-line string as
@@ -452,7 +465,7 @@ fn raw_literal(src: &str, start: usize) -> Option<(String, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{render, scan};
+    use super::{render, scan, uncollected};
     use std::collections::BTreeMap;
 
     #[test]
@@ -466,6 +479,14 @@ mod tests {
         for s in tricky {
             assert_eq!(strings[s].as_str(), Some(format!("<{s}>").as_str()));
         }
+    }
+
+    #[test]
+    fn a_text_the_sources_still_have_is_told_of_once_it_is_not_collected() {
+        let old = ["MASTER VOLUME", "Say \"hello\"", "LONG GONE", "START"].map(String::from);
+        let sources = r#"a_row(ui, "MASTER VOLUME"); said("Say \"hello\""); t("START");"#;
+        let seen = scan(sources).into_iter().collect();
+        assert_eq!(uncollected(old.iter(), &seen, sources), ["MASTER VOLUME", "Say \"hello\""]);
     }
 
     #[test]

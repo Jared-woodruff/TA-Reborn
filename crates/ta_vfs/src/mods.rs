@@ -605,17 +605,41 @@ pub fn shown_path(path: &Path) -> String {
     }
 }
 
-/// Why the mod `id` is not found, when a scan's `problems` tell: a manifest that does not read,
-/// in a folder of that name (or the only one that does not read). The game and the launcher say
-/// so rather than "not installed".
+/// Why the mod `id` is not found, when a scan's `problems` tell: a manifest that does not read and
+/// is that mod's, by the `id = "..."` it still says, else by its folder's name. The game and the
+/// launcher say so rather than "not installed"; another mod's manifest is never blamed for it (the
+/// player would mend the wrong file).
 pub fn broken_manifest<'a>(id: &str, problems: &'a [ModError]) -> Option<&'a ModError> {
-    let broken: Vec<&ModError> = problems.iter().filter(|p| matches!(p, ModError::Manifest { .. })).collect();
     let folder_id = |path: &Path| {
         let folder = if path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mod.toml")) { path.parent() } else { Some(path) };
         folder.and_then(Path::file_name).map(|n| n.to_string_lossy().to_lowercase())
     };
-    broken.iter().copied().find(|p| matches!(p, ModError::Manifest { path, .. } if folder_id(path).as_deref() == Some(id)))
-        .or_else(|| (broken.len() == 1).then(|| broken[0]))
+    problems.iter().find(|p| matches!(p, ModError::Manifest { path, .. } if written_id(path).or_else(|| folder_id(path)).as_deref() == Some(id)))
+}
+
+/// The id a manifest that does not read says all the same, in lower case: that of its `id = "..."`
+/// line, before its first table.
+fn written_id(manifest: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(manifest).ok()?.take(1 << 20).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    text.lines().map(str::trim).take_while(|line| !line.starts_with('[')).find_map(|line| {
+        let value = line.strip_prefix("id")?.trim_start().strip_prefix('=')?.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let id = value[1..].split(quote).next()?.trim();
+        (!id.is_empty()).then(|| id.to_lowercase())
+    })
+}
+
+/// A manifest's error in one line: where it is, and why (TOML's own words come with an excerpt of
+/// the file between the two, a caret under the place).
+pub fn error_line(message: &str) -> String {
+    let lines: Vec<&str> = message.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    match lines.as_slice() {
+        [first, .., last] if lines[1..].iter().any(|line| line.starts_with('|')) => format!("{first}: {last}"),
+        lines => lines.join(" "),
+    }
 }
 
 /// Scans a mods folder. Invalid manifests are reported, not fatal to the scan.
@@ -2287,13 +2311,30 @@ mod discovery_tests {
         let (found, problems) = scan_folders(std::slice::from_ref(&root));
         assert!(matches!(resolve_load_order(&["mymod".into()], &found), Err(ModError::Missing(_))));
         assert!(matches!(broken_manifest("mymod", &problems), Some(ModError::Manifest { path, .. }) if path.ends_with("mymod/mod.toml")));
-        // (The only one that does not read, whatever its folder is called.)
-        assert!(broken_manifest("other", &problems).is_some());
         std::fs::create_dir_all(root.join("second")).unwrap();
         std::fs::write(root.join("second/mod.toml"), "id = ").unwrap();
         let (_, problems) = scan_folders(std::slice::from_ref(&root));
-        assert!(broken_manifest("other", &problems).is_none(), "two: which one is not known");
-        assert!(broken_manifest("second", &problems).is_some());
+        assert!(broken_manifest("second", &problems).is_some(), "without an id of its own, by its folder");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A mod that is not there is not blamed on another mod's broken manifest, even the only one
+    /// there is; whose a manifest is, is told by the id it still says, whatever its folder is
+    /// called.
+    #[test]
+    fn a_missing_mod_is_not_blamed_on_another_mods_manifest() {
+        let root = temp("broken_other");
+        std::fs::create_dir_all(root.join("Tanks (2)")).unwrap();
+        std::fs::write(root.join("Tanks (2)/mod.toml"), "# A comment\nname = \"Tanks\"\nid = \"Usb-Tanks\" # its id\ndepends = 1.0\n[media]\nid = \"other\"\n").unwrap();
+        let (found, problems) = scan_folders(std::slice::from_ref(&root));
+        assert!(found.is_empty() && problems.len() == 1, "{problems:?}");
+        assert!(broken_manifest("other", &problems).is_none(), "another mod, missing for a reason of its own");
+        assert!(broken_manifest("tanks (2)", &problems).is_none(), "its folder's name is not its id");
+        let Some(ModError::Manifest { message, .. }) = broken_manifest("usb-tanks", &problems) else { panic!("told by its id: {problems:?}") };
+        // (Said in one line, the excerpt of the file left out.)
+        let line = error_line(message);
+        assert!(line.contains("line 4, column 11: ") && line.contains("expected") && !line.contains(['|', '^', '\n']), "{line}");
+        assert_eq!(error_line("mod manifest exceeds 1 MiB"), "mod manifest exceeds 1 MiB");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

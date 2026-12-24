@@ -41,8 +41,10 @@ impl LauncherApp {
         if !same { self.discover_mods(); }
     }
 
-    pub(super) fn maps_tick(&mut self, ctx: &egui::Context) {
+    pub(crate) fn maps_tick(&mut self, ctx: &egui::Context) {
         if self.maps.cache.is_none() { self.maps.cache = Some(crate::library::cache_dir(&self.store.dir(), "maps")); }
+        // (The box for everything shows a few maps: their pictures are made, not all of the library's.)
+        self.maps.only_asked = self.page != Page::Maps;
         self.maps.poll(ctx);
         while let Some(id) = self.maps.take_imported() {
             crate::modlist::set_enabled(&mut self.config.mods.enabled, &id, true);
@@ -55,25 +57,41 @@ impl LauncherApp {
         if self.page != Page::Maps {
             // (Gone to another page before its map was chosen: the options do not open later.)
             self.maps.open_quick_battle = false;
-            return;
+            self.maps.order_anew();
+            // The box for everything finds the maps from any page: read for it as for their own, and once
+            // it is closed their archives let go of again (the maps stay known, and their pictures).
+            if !self.finder.open {
+                if self.finder.maps_read && !self.maps.busy() {
+                    self.finder.maps_read = false;
+                    self.maps.release();
+                }
+                return;
+            }
+        } else {
+            self.finder.maps_read = false;
+            self.maps.want_details();
+            self.maps.load_history(self.profiles.store.clone(), self.profiles.active.as_ref().map(|profile| profile.id.clone()));
         }
-        self.maps.want_details();
-        self.maps.load_history(self.profiles.store.clone(), self.profiles.active.as_ref().map(|profile| profile.id.clone()));
-        // (Not while an install may be replacing a mod's archives: read once it is done.)
-        if self.maps.busy() || self.installer.busy() { return; }
+        // (Not while a mod's files are being moved: read once it is in its place.)
+        if self.maps.busy() || self.installer.publishing() || ta_vfs::package::replacing() { return; }
         let game_dir = self.detection.install().map(|install| install.root.clone());
         let key = format!("{:?}|{:?}|{:?}|{}", game_dir, self.config.mods.enabled,
             self.mods.mods.iter().map(|entry| (&entry.info.path, &entry.info.kind, &entry.info.manifest.id,
                 &entry.info.manifest.version, &entry.info.manifest.depends, &entry.info.manifest.load_after,
                 &entry.info.manifest.rename)).collect::<Vec<_>>(), ta_ui::i18n::generation());
-        if self.maps.loaded_for.as_ref() != Some(&key) || self.maps.needs_scan {
+        // (Let go of, the maps are known still: the box has them read again only for a picture that is not
+        // made yet.)
+        let known = self.page != Page::Maps && self.maps.released() && !self.finder.pictures_wait;
+        if self.maps.loaded_for.as_ref() != Some(&key) || self.maps.needs_scan && !known {
+            self.finder.maps_read = self.page != Page::Maps;
+            self.finder.pictures_wait = false;
             self.maps.loaded_for = Some(key);
             self.maps.scan(Request { game_dir, builtin: ta_vfs::builtin_dir(),
                 mods: self.mods.mods.iter().map(|entry| entry.info.clone()).collect(), enabled: self.config.mods.enabled.clone(),
                 user_mods: Some(self.store.dir().join("mods")) });
         }
         // (A map just imported, or one named, chosen once the maps are looked through.)
-        self.maps.choose_wanted(&self.config.maps);
+        if self.page == Page::Maps { self.maps.choose_wanted(&self.config.maps); }
     }
 
     /// The commander's allegiance: the side their quick battles are fought on (Arm, with no
@@ -87,15 +105,24 @@ impl LauncherApp {
     /// as QUICK BATTLE's ▾ has them, and a seed of its own (drawn now: the battle is then played
     /// out from it, as a replay is).
     pub(crate) fn quick_battle_args(&self, stem: &str, starts: usize) -> Vec<std::ffi::OsString> {
-        let side = self.allegiance().label();
         let quick = &self.config.maps.quick_battle;
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64 ^ u64::from(std::process::id()) << 32);
-        let mut args: Vec<std::ffi::OsString> = ["--map", stem, "--side", side, "--opponents", &quick.opponents_on(starts).to_string(), "--difficulty", quick.level(), "--seed", &seed.to_string()]
-            .into_iter().map(Into::into).collect();
+        let mut args = self.battle_args(stem, quick.opponents_on(starts), quick.level());
         if quick.bonus() > 0 {
             args.extend(["--bonus".into(), quick.bonus().to_string().into()]);
         }
         args
+    }
+
+    /// A newcomer's first battle, on the map `stem`: one opponent, an easy one.
+    pub(crate) fn first_battle_args(&self, stem: &str) -> Vec<std::ffi::OsString> {
+        self.battle_args(stem, 1, "easy")
+    }
+
+    /// A battle on the map `stem` against so many `opponents` of that `level`.
+    fn battle_args(&self, stem: &str, opponents: usize, level: &str) -> Vec<std::ffi::OsString> {
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64 ^ u64::from(std::process::id()) << 32);
+        ["--map", stem, "--side", self.allegiance().label(), "--opponents", &opponents.to_string(), "--difficulty", level, "--seed", &seed.to_string()]
+            .into_iter().map(Into::into).collect()
     }
 
     /// What the game is started with for `action` on a map (a quick battle, its skirmish page,
@@ -103,7 +130,8 @@ impl LauncherApp {
     pub(crate) fn map_launch(&self, action: &Action) -> Option<Vec<std::ffi::OsString>> {
         let key = match action { Action::Edit(key) | Action::Play(key) | Action::Skirmish(key) | Action::Campaign(key) => key, _ => return None };
         let entry = self.maps.catalogue.entries.iter().find(|entry| entry.key == *key)?;
-        if self.maps.busy() { return None; }
+        // (A look through the maps changes none of them.)
+        if self.maps.importing() { return None; }
         let stem = entry.stem.clone();
         match action {
             // (Its campaign's page: the mission played from there.)
@@ -123,7 +151,7 @@ impl LauncherApp {
         match action {
             Action::Rescan => { self.refresh_mods(); self.rescan_maps(); }
             Action::Browse => {
-                if self.maps.busy() || self.installer.busy() || self.game_running() { return; }
+                if self.map_import_blocked().is_some() { return; }
                 // (Several at once: each imported in turn.)
                 if let Some(paths) = rfd::FileDialog::new().set_title(ta_ui::i18n::t("Import map archives"))
                     .add_filter(ta_ui::i18n::t("Map archives"), &["ufo", "hpi", "ccx", "gp3", "gpf", "zip", "7z", "rar"]).set_parent(frame).pick_files() {
@@ -142,7 +170,7 @@ impl LauncherApp {
                 self.maps.import(path, self.store.dir().join("mods"));
             }
             Action::Toggle(key) => {
-                if self.game_running() || self.maps.busy() { return; }
+                if self.game_running() || self.maps.importing() { return; }
                 if let Some(entry) = self.maps.catalogue.entries.iter().find(|entry| entry.key == key)
                     && entry.active && !entry.shadowed && !entry.campaign && entry.players >= 2 {
                     let enabled = !self.config.maps.is_enabled(&entry.layer, &entry.stem);
@@ -159,7 +187,7 @@ impl LauncherApp {
                 if let Some(args) = self.map_launch(&action) { self.play(&args); }
             }
             Action::Surprise => {
-                if self.maps.busy() || self.game_running() { return; }
+                if self.maps.importing() || self.game_running() { return; }
                 if let Some(key) = self.maps.surprise(&self.config.maps) {
                     self.maps_action(Action::Play(key), frame);
                 }
@@ -168,7 +196,7 @@ impl LauncherApp {
                 if self.maps.catalogue.entries.iter().any(|entry| entry.key == key) { self.maps.choose(key, &self.config.maps); }
             }
             Action::New => {
-                if !self.maps.busy() { self.play(&["--editor".into()]); }
+                self.play(&["--editor".into()]);
             }
             Action::Random => self.maps.random_choice(&self.config.maps),
             Action::ManageSource(layer) => {

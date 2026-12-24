@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use ta_config::Graphics;
-use ta_config::benchmark::{Mode, Recommendation, Report, Stats, LEVELS};
+use ta_config::benchmark::{Mode, Recommendation, Report, Stats, LEVELS, pictures_dir};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// Earlier runs kept (the oldest beyond them are deleted as a new one comes).
 const KEPT: usize = 40;
@@ -37,8 +38,13 @@ pub struct Benchmarks {
     /// The settings as they were before the last APPLY, and as it left them: UNDO puts them back
     /// while they are still as it left them (the next change, here or in the game, ends it).
     undo: Option<Undo>,
-    /// The scenes' pictures read so far (none: not there, or not a picture).
-    pictures: std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>,
+    /// The scenes' pictures of the run the page shows; those of a run under way; and one of each of the runs
+    /// in the page's list, small.
+    pub pictures: Pictures,
+    pub coming: Pictures,
+    pub glimpses: Pictures,
+    /// A run that came in since: its page tells it once.
+    pub scored: Option<PathBuf>,
 }
 
 /// The settings APPLY changed (the graphics, the unit limit): as they were, and as it left them.
@@ -110,6 +116,21 @@ impl Benchmarks {
         })
     }
 
+    /// The last run like the one at `index` before it, at the same version, content and size: against it a
+    /// change of driver, settings or computer shows.
+    pub fn before(&self, index: usize) -> Option<&Report> {
+        let (_, run) = self.runs.get(index)?;
+        self.runs[index + 1..].iter().map(|(_, before)| before).find(|before| alike(run, before))
+    }
+
+    /// Whether the run at `index` scored more than every other run like it, of which there is one at least.
+    pub fn best(&self, index: usize) -> bool {
+        let Some((_, run)) = self.runs.get(index) else { return false };
+        let score = run.scores().overall;
+        let mut others = self.runs.iter().enumerate().filter(|(k, (_, other))| *k != index && alike(run, other)).map(|(_, (_, other))| other.scores().overall).peekable();
+        others.peek().is_some() && others.all(|other| other < score)
+    }
+
     /// The run of the report `file`, if it is one of those kept.
     pub fn run(&self, file: &Path) -> Option<&Report> {
         self.runs.iter().find(|(path, _)| path == file).map(|(_, report)| report)
@@ -165,6 +186,8 @@ impl Benchmarks {
                 // A repeated completion must not retain a duplicate that pruning can later
                 // delete from underneath the selected run.
                 self.runs.retain(|(path, _)| path != &file);
+                self.scored = Some(file.clone());
+                self.pictures = std::mem::take(&mut self.coming);
                 self.runs.insert(0, (file, report));
                 self.shown = 0;
                 self.stopped = None;
@@ -188,15 +211,132 @@ impl Benchmarks {
 }
 
 impl Benchmarks {
-    /// The shown run's picture of a part (as its report names it), read once.
-    pub fn picture(&mut self, ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
-        let report = self.report_path()?;
-        let path = ta_config::benchmark::pictures_dir(report).join(name);
-        self.pictures.entry(path.clone()).or_insert_with(|| {
-            let image = crate::library::read_picture(&path, MAX_PICTURE_BYTES)?;
-            Some(ctx.load_texture(path.display().to_string(), image, egui::TextureOptions::LINEAR))
-        }).clone()
+    /// Whether pictures of runs are still on their way.
+    pub fn loading(&self) -> bool {
+        self.pictures.loading() || self.coming.loading() || self.glimpses.loading()
     }
+
+    /// The page with their pictures has been left.
+    pub fn rest(&mut self) {
+        (self.pictures, self.coming, self.glimpses) = Default::default();
+    }
+}
+
+/// Whether two runs' scores say something against each other.
+fn alike(a: &Report, b: &Report) -> bool {
+    a.version == b.version && a.content == b.content && (a.width, a.height) == (b.width, b.height)
+}
+
+/// Pictures that runs took of their scenes: read on a thread of their own, and let go of with the page. Those
+/// of a run under way come one by one, as the game puts them down.
+#[derive(Default)]
+pub struct Pictures {
+    /// Whose they are: a report's file, or the folder of them all.
+    of: PathBuf,
+    /// Each by what it is asked for as, and since when it has been there (egui's time); none for what was no
+    /// picture.
+    read: Vec<(String, Option<(egui::TextureHandle, f64)>)>,
+    /// Those asked for so far.
+    asked: Vec<String>,
+    coming: Option<Receiver<(String, Option<egui::ColorImage>)>>,
+    /// When a run under way was last looked through for more (egui's time).
+    looked: Option<f64>,
+}
+
+impl Pictures {
+    /// Asks for these pictures `of` a run (or of them all), each by a name, no wider than `most`; and takes in
+    /// those that have come. (Each frame of the page that shows them.)
+    pub fn want(&mut self, ctx: &egui::Context, of: &Path, most: u32, pictures: impl IntoIterator<Item = (String, PathBuf)>) {
+        if self.of != of {
+            *self = Pictures { of: of.to_path_buf(), ..Pictures::default() };
+        }
+        self.take_in(ctx);
+        if self.coming.is_some() {
+            return;
+        }
+        let new: Vec<(String, PathBuf)> = pictures.into_iter().filter(|(name, _)| !self.asked.contains(name)).collect();
+        if new.is_empty() {
+            return;
+        }
+        self.asked.extend(new.iter().map(|(name, _)| name.clone()));
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new().name("launcher benchmark pictures".into()).spawn(move || {
+            for (name, path) in new {
+                if tx.send((name, crate::library::read_picture(&path, MAX_PICTURE_BYTES).map(|picture| no_wider(picture, most)))).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        });
+        match spawned {
+            Ok(_) => self.coming = Some(rx),
+            Err(error) => log::warn!("the benchmark's pictures: {error}"),
+        }
+    }
+
+    /// These pictures, each by a name, read here and now.
+    pub fn now(ctx: &egui::Context, pictures: impl IntoIterator<Item = (String, PathBuf)>) -> Pictures {
+        let (tx, rx) = channel();
+        for (name, path) in pictures {
+            let _ = tx.send((name, crate::library::read_picture(&path, MAX_PICTURE_BYTES)));
+        }
+        drop(tx);
+        let mut read = Pictures { coming: Some(rx), ..Pictures::default() };
+        read.take_in(ctx);
+        read
+    }
+
+    /// The pictures the run under way has put down so far, looked for once a second.
+    pub fn look(&mut self, ctx: &egui::Context, file: &Path) {
+        const EVERY: f64 = 1.0;
+        let now = ctx.input(|i| i.time);
+        if self.of == file && self.looked.is_some_and(|looked| now - looked < EVERY) {
+            self.take_in(ctx);
+            return;
+        }
+        // (Not one the game is still writing: it would be taken for none.)
+        let whole = |path: &Path| path.metadata().and_then(|data| data.modified()).is_ok_and(|written| written.elapsed().is_ok_and(|age| age.as_secs_f64() >= EVERY));
+        let there = ta_ui::benchmark::SCENES.iter().map(|scene| (scene.id.to_string(), pictures_dir(file).join(format!("{}.jpg", scene.id)))).filter(|(_, path)| whole(path));
+        self.want(ctx, file, u32::MAX, there);
+        self.looked = Some(now);
+    }
+
+    fn take_in(&mut self, ctx: &egui::Context) {
+        while let Some(rx) = &self.coming {
+            match rx.try_recv() {
+                Ok((name, image)) => {
+                    // (Mipmapped: each is shown at a tenth of its size as well.)
+                    let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+                    let picture = image.map(|image| (ctx.load_texture(format!("benchmark {name}"), image, options), ctx.input(|i| i.time)));
+                    self.read.push((name, picture));
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.coming = None,
+            }
+        }
+    }
+
+    /// The picture asked for as `name`, and since when it has been there (egui's time), once it is.
+    pub fn picture(&self, name: &str) -> Option<(&egui::TextureHandle, f64)> {
+        self.read.iter().find(|(read, _)| read == name)?.1.as_ref().map(|(picture, since)| (picture, *since))
+    }
+
+    /// Whether some are still to come.
+    pub fn loading(&self) -> bool {
+        self.coming.is_some()
+    }
+}
+
+/// `picture`, made smaller where it is wider than `most`.
+fn no_wider(picture: egui::ColorImage, most: u32) -> egui::ColorImage {
+    let [width, height] = picture.size.map(|side| side as u32);
+    if width <= most {
+        return picture;
+    }
+    let Some(pixels) = image::RgbaImage::from_raw(width, height, picture.as_raw().to_vec()) else { return picture };
+    let small = image::imageops::thumbnail(&pixels, most, (height * most / width).max(1));
+    egui::ColorImage::from_rgba_premultiplied([small.width() as usize, small.height() as usize], small.as_raw())
 }
 
 /// A report, if the file holds one.
@@ -251,7 +391,7 @@ fn valid(report: &Report) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ta_config::benchmark::Part;
+    use ta_config::benchmark::{Memory, Part};
 
     fn report(when: u64) -> Report {
         Report { format: 1, when, parts: vec![Part { id: "sapphire".into(), ..Default::default() }], ..Default::default() }
@@ -289,6 +429,114 @@ mod tests {
         assert_eq!(b.report_path(), Some(b.dir.join("benchmark-500.json").as_path()));
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// A run is set against the last one before it that it can be compared with, and is the best yet when it
+    /// beat all of those there are.
+    #[test]
+    fn a_run_is_set_against_those_like_it() {
+        let run = |when: u64, gpu_ms: f32, version: &str, width: u32| {
+            let stats = Stats { frames: 100, fps: 90.0, low1: 60.0, gpu_ms, cpu_ms: 8.0, tick_ms: 15.0, ..Default::default() };
+            (PathBuf::from(format!("{when}.json")), Report {
+                when, version: version.into(), width, height: 1080, reference_scale: 1.0, tested_msaa: 4, gpu_timed: true, reference: stats,
+                memory: Memory { peak_mb: 0, bandwidth_gbs: 39.0, latency_ns: 96.0 },
+                parts: vec![Part { id: "swarm".into(), stats, ..Default::default() }], ..Report::default()
+            })
+        };
+        let runs = vec![run(600, 5.0, "2.0", 1920), run(500, 9.0, "2.0", 1920), run(400, 3.0, "1.9", 1920), run(300, 3.0, "2.0", 2560), run(200, 7.0, "2.0", 1920)];
+        let b = Benchmarks { runs, ..Default::default() };
+        let score = |k: usize| b.runs[k].1.scores().overall;
+        assert!(score(0) > score(4) && score(4) > score(1));
+        assert_eq!((0..5).map(|k| b.before(k).map(|run| run.when)).collect::<Vec<_>>(), [Some(500), Some(200), None, None, None]);
+        assert_eq!((0..5).map(|k| b.best(k)).collect::<Vec<_>>(), [true, false, false, false, false], "one with none to beat is not the best of them");
+        assert!(b.before(9).is_none() && !b.best(9));
+    }
+
+    fn painted(path: &Path, width: u32, colour: [u8; 3]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(width, width * 9 / 16, image::Rgb(colour)).save(path).unwrap();
+    }
+
+    /// Frames of a page that asks for `pictures` until they have all come.
+    fn read_all(ctx: &egui::Context, pictures: &mut Pictures, of: &Path, most: u32, asked: &[(String, PathBuf)]) {
+        let start = std::time::Instant::now();
+        loop {
+            ctx.run_ui(Default::default(), |ui| pictures.want(ui.ctx(), of, most, asked.iter().cloned())).drop_without_applying_deltas();
+            if !pictures.loading() {
+                return;
+            }
+            assert!(start.elapsed().as_secs() < 30, "they never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The scenes' pictures come as they were taken, those in the list no wider than they are shown; what is no
+    /// picture is none, and is not read again; another run's take their place.
+    #[test]
+    fn a_runs_pictures_are_read_once() {
+        let dir = std::env::temp_dir().join(format!("ta_launcher_bench_pictures_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        painted(&dir.join("one").join("sapphire.jpg"), 640, [200, 30, 30]);
+        std::fs::write(dir.join("one").join("winter.jpg"), b"half a pict").unwrap();
+        painted(&dir.join("two").join("sapphire.jpg"), 320, [30, 30, 200]);
+        let asked = |run: &str| ["sapphire", "winter"].map(|scene| (scene.to_string(), dir.join(run).join(format!("{scene}.jpg"))));
+        let ctx = egui::Context::default();
+        let mut pictures = Pictures::default();
+        read_all(&ctx, &mut pictures, &dir.join("one.json"), u32::MAX, &asked("one"));
+        assert_eq!(pictures.picture("sapphire").map(|(picture, _)| picture.size()), Some([640, 360]));
+        assert!(pictures.picture("winter").is_none());
+        std::fs::remove_dir_all(dir.join("one")).unwrap();
+        read_all(&ctx, &mut pictures, &dir.join("one.json"), u32::MAX, &asked("one"));
+        assert!(pictures.picture("sapphire").is_some(), "kept, and not read again");
+        read_all(&ctx, &mut pictures, &dir.join("two.json"), 160, &asked("two"));
+        assert_eq!(pictures.picture("sapphire").map(|(picture, _)| picture.size()), Some([160, 90]));
+        assert_eq!(pictures.read.len(), 2, "the other run's are let go of");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A run under way has its pictures come in as the game puts them down, each once it is whole; when it ends
+    /// they are the run's, which its page is told of once.
+    #[test]
+    fn a_run_under_way_shows_its_pictures_as_they_come() {
+        let dir = std::env::temp_dir().join(format!("ta_launcher_bench_coming_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("benchmarks")).unwrap();
+        let mut b = Benchmarks::scan(&dir);
+        let file = b.dir.join("benchmark-1.json");
+        b.running = Some(file.clone());
+        let written = |scene: &str, ago: u64| {
+            let path = pictures_dir(&file).join(format!("{scene}.jpg"));
+            painted(&path, 64, [90, 90, 90]);
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).unwrap();
+        };
+        let ctx = egui::Context::default();
+        let mut now = 0.0;
+        let mut look = |b: &mut Benchmarks| {
+            now += 2.0;
+            for _ in 0..200 {
+                ctx.run_ui(egui::RawInput { time: Some(now), ..Default::default() }, |ui| b.coming.look(ui.ctx(), &file)).drop_without_applying_deltas();
+                if !b.coming.loading() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        look(&mut b);
+        assert!(b.coming.picture("sapphire").is_none());
+        written("sapphire", 10);
+        written("cockpit", 0);
+        look(&mut b);
+        assert!(b.coming.picture("sapphire").is_some());
+        assert!(b.coming.picture("cockpit").is_none(), "it may be half written yet");
+        written("cockpit", 10);
+        look(&mut b);
+        assert!(b.coming.picture("cockpit").is_some());
+        std::fs::write(&file, serde_json::to_string(&report(500)).unwrap()).unwrap();
+        assert!(b.finished(|| unreachable!()));
+        assert!(b.pictures.picture("sapphire").is_some() && b.coming.picture("sapphire").is_none(), "they stay on the page");
+        assert_eq!(b.scored.take(), Some(file));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A run's settings are this computer's while its graphics card is the one the game last
     /// started on (any, before the game has said) and its version this one. UNDO puts back only
     /// what APPLY set, and only while nothing of it changed since.

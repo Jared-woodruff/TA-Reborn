@@ -915,3 +915,15 @@ Reborn AI and the mods that come with the game (2026-12): TA Reborn's own comput
 | the host seats another computer player | хост вибере іншого комп'ютерного гравця (as "хост не вибере іншу карту") |
 | how hard it plays and how (Reborn AI's difficulty and persona) | складність і стиль гри |
 | comes with TA Reborn (a mod bundled with the game) | входить до складу TA Reborn, оновлюється разом із грою (no gender for TA Reborn); tag and folder label У СКЛАДІ TA REBORN / У складі TA Reborn (beside Тека програми, Тека користувача) |
+
+The launcher's downloads tray, score card, search box and surprise skins (2026-12):
+
+| English | Ukrainian |
+|---|---|
+| THE RUN (the benchmark tab beside THIS COMPUTER and EARLIER RUNS) / its card, "the picture" to copy or save | ЦЕЙ ЗАПУСК / картка (КОПІЮВАТИ КАРТКУ, ЗБЕРЕГТИ КАРТКУ) |
+| out of reach / CANNOT BE REACHED (a mod or a folder, as an unplugged drive) | недоступний / НЕДОСТУПНО |
+| wins over {name} / gives way to {name} (chips of the load order) | має перевагу над {name} / поступається моду {name} (not "перемагає {name}": with an undeclined name it reads either way) |
+| UNDER WAY / ALL IN (the tray) / it goes in | У ПРОЦЕСІ / УСЕ ГОТОВО / встановиться |
+| OPEN … FOLDER (a command of the search box) | ТЕКА … (ТЕКА ЗБЕРЕЖЕНЬ, as ТЕКА СКІНІВ: typing "тека" finds it) |
+| CHANGED (the settings the player changed) / back to how it came | ЗМІНЕНІ / до початкового стану |
+| surprise / drawn by lot / ANOTHER (a random skin; its name has a number after it) | сюрприз / випадкові … / ІНШИЙ ("Папороть 42") |

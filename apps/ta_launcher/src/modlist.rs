@@ -1,11 +1,14 @@
 //! Mod discovery across the launcher's mod folders and editing of the enabled list
 //! (`config.mods.enabled`, in load order: later entries win).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use ta_config::InstalledDownload;
 use ta_ui::i18n::{t, tf};
 use ta_vfs::mods::{self, ModError, ModInfo, ModKind};
 
+pub use ta_config::{ModPlace as Place, ModPlaces as Places};
 pub use ta_vfs::mods::{APP_FOLDER_LABEL, BUNDLED_FOLDER_LABEL, EXTRA_FOLDER_LABEL};
 
 /// A folder scanned for mods.
@@ -61,13 +64,16 @@ pub enum Resolution {
 /// [`Resolution::Err`] says it in words).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Blocker {
+    /// These mods are on and found in none of the folders: all of them, in the load order (or one
+    /// whose manifest does not read, where no other is missing).
+    Gone(Vec<String>),
     /// `module` needs `dependency`, which is off (or installed nowhere).
     Dependency { module: String, dependency: String },
     /// `module` cannot be on with `other`, which is on.
     Conflict { module: String, other: String },
     /// `module` needs a newer TA Reborn than this.
     Newer { module: String },
-    /// Anything else (a mod on that is not installed, dependencies in a circle...).
+    /// Anything else (dependencies in a circle...).
     Other,
 }
 
@@ -97,6 +103,9 @@ pub struct ModList {
     pub previous: std::collections::BTreeMap<String, String>,
     /// The scan's manifests that do not read, as found (a mod "not installed" may be one).
     broken: Vec<ModError>,
+    /// The mods on last found in the extra folder, by id, with their names
+    /// (`ta_config::Mods::in_extra`): one found nowhere now is told by its name.
+    in_extra: BTreeMap<String, String>,
     pub resolution: Resolution,
     /// What keeps [`Self::resolution`] from resolving, where it does not.
     pub blocker: Option<Blocker>,
@@ -104,6 +113,13 @@ pub struct ModList {
     /// languages (its problem is told in it: [`ta_ui::i18n::generation`]).
     resolved_for: Vec<String>,
     resolved_in: u32,
+    /// Resolved since [`Self::resolved_anew`] was last asked.
+    anew: bool,
+    /// The mods' downloads installed from where they lie in a mods folder
+    /// (`ta_config::Mods::downloads`).
+    downloads: Vec<InstalledDownload>,
+    /// Which look through the folders this is: no two are the same one.
+    pub look: u64,
 }
 
 /// The folders to scan: next to the launcher, in the user's config folder, and the optional
@@ -156,7 +172,7 @@ fn problem_words(e: &ModError, broken: &[ModError], name: &dyn Fn(&str) -> Optio
     let named = |id: &str| name(id).unwrap_or_else(|| id.to_string());
     match e {
         ModError::Missing(id) => match mods::broken_manifest(id, broken) {
-            Some(ModError::Manifest { path, message }) => tf("{name} is on, but its manifest {file} does not read: {error}", &[("name", &named(id)), ("file", &mods::shown_path(path)), ("error", &message.trim())]),
+            Some(ModError::Manifest { path, message }) => tf("{name} is on, but its manifest {file} does not read: {error}", &[("name", &named(id)), ("file", &mods::shown_path(path)), ("error", &mods::error_line(message))]),
             _ => tf("{name} is on, but it is not installed", &[("name", &named(id))]),
         },
         // (One installed nowhere has nothing to turn on: it is to be installed, or the mod off.)
@@ -180,6 +196,14 @@ fn problem_words(e: &ModError, broken: &[ModError], name: &dyn Fn(&str) -> Optio
 impl ModList {
     /// Scans `folders` (earlier folders win when two mods share an id).
     pub fn scan(folders: Vec<ModFolder>, enabled: &[String]) -> ModList {
+        ModList::scan_for(folders, &ta_config::Mods { enabled: enabled.to_vec(), ..Default::default() })
+    }
+
+    /// [`ModList::scan`] for the settings `kept`: with the names of the mods on that were last in
+    /// the extra folder (away, they are told by name), and the downloads installed from where they
+    /// lie, which are nothing to tell of.
+    pub fn scan_for(folders: Vec<ModFolder>, kept: &ta_config::Mods) -> ModList {
+        static LOOKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut mods: Vec<ModEntry> = Vec::new();
         let mut problems = Vec::new();
         let mut broken = Vec::new();
@@ -222,6 +246,8 @@ impl ModList {
                 .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| ta_vfs::PACKAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())))
                 .collect();
             found.sort();
+            // (One installed from here is done with, for as long as a mod it brought is there.)
+            found.retain(|path| !kept.downloads.iter().any(|done| done.path == *path && done.mods.iter().any(|id| mods.iter().any(|m| m.id() == id)) && done.still_there()));
             for path in found {
                 let file = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
                 problems.push(tf("{file} is a mod's download, not a mod: install it to play it (MOD FOLDERS… lists it, with INSTALL)", &[("file", &file)]));
@@ -232,14 +258,53 @@ impl ModList {
         let previous = mods.iter().filter(|m| m.info.kind == ModKind::Directory)
             .filter_map(|m| ta_vfs::package::previous_version(&folders[m.folder].path, m.id()).map(|(_, version)| (m.id().to_string(), version)))
             .collect();
-        let mut list = ModList { folders, mods, problems, packages, previous, broken, resolution: Resolution::Ok(Vec::new()), blocker: None, resolved_for: Vec::new(), resolved_in: 0 };
-        list.resolve(enabled);
+        let mut list = ModList { folders, mods, problems, packages, previous, broken, in_extra: kept.in_extra.clone(), resolution: Resolution::Ok(Vec::new()), blocker: None, resolved_for: Vec::new(), resolved_in: 0, anew: false,
+            downloads: kept.downloads.clone(), look: LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) };
+        list.resolve(&kept.enabled);
         list
     }
 
     pub fn get(&self, id: &str) -> Option<&ModEntry> {
         self.mods.iter().find(|m| m.id() == id)
     }
+
+    /// The name of the mod `id`, found or not: its own (a Supreme Commander import's in this
+    /// language), else the one it had when it was last found in the extra folder, else the
+    /// catalogue's, else its id.
+    pub fn name(&self, id: &str) -> String {
+        match self.get(id) {
+            Some(entry) => crate::supcom::mod_name(&entry.info.manifest).to_string(),
+            None => self.in_extra.get(id).cloned().or_else(|| crate::catalogue::get(id).map(|entry| entry.name.to_string())).unwrap_or_else(|| id.to_string()),
+        }
+    }
+
+    /// The extra folder, where it is set and not there: its drive unplugged, its share out of
+    /// reach, or the folder moved.
+    pub fn extra_away(&self) -> Option<&Path> {
+        self.folders.iter().find(|folder| folder.label == EXTRA_FOLDER_LABEL && !folder.exists).map(|folder| folder.path.as_path())
+    }
+
+    /// Which mods on are the extra folder's, by id, with their names, as `ta_config::Mods::in_extra`
+    /// keeps them: those found in it now, and those known to have been in it that are found nowhere.
+    /// The folder away, all that is known; none set, none.
+    pub fn in_extra(&mut self) -> &BTreeMap<String, String> {
+        match self.folders.iter().position(|folder| folder.label == EXTRA_FOLDER_LABEL) {
+            None => self.in_extra.clear(),
+            Some(extra) if self.folders[extra].exists => {
+                let known = std::mem::take(&mut self.in_extra);
+                self.in_extra = self.resolved_for.iter().filter_map(|id| match self.get(id) {
+                    Some(entry) => (entry.folder == extra).then(|| (id.clone(), self.name(id))),
+                    None => known.get(id).map(|name| (id.clone(), name.clone())),
+                }).collect();
+            }
+            Some(_) => {}
+        }
+        &self.in_extra
+    }
+
+    /// Whether the load order was resolved again since this was last asked (another scan, other
+    /// mods on).
+    pub fn resolved_anew(&mut self) -> bool { std::mem::take(&mut self.anew) }
 
     /// What the mod `id` asks of the mods on with it, if it is installed: its manifest's
     /// `depends` and `conflicts` (a record's mods put back keep a mod on only with them,
@@ -333,7 +398,8 @@ impl ModList {
     /// interface's language it scans again: the problems are told in it.
     pub fn refresh(&mut self, enabled: &[String]) {
         if self.resolved_in != ta_ui::i18n::generation() {
-            *self = ModList::scan(std::mem::take(&mut self.folders), enabled);
+            let kept = ta_config::Mods { enabled: enabled.to_vec(), in_extra: std::mem::take(&mut self.in_extra), downloads: std::mem::take(&mut self.downloads), ..Default::default() };
+            *self = ModList::scan_for(std::mem::take(&mut self.folders), &kept);
         } else if self.resolved_for != enabled {
             self.resolve(enabled);
         }
@@ -341,12 +407,50 @@ impl ModList {
 
     fn resolve(&mut self, enabled: &[String]) {
         let infos: Vec<ModInfo> = self.mods.iter().map(|m| m.info.clone()).collect();
+        let gone = self.gone(enabled);
         (self.resolution, self.blocker) = match mods::resolve_load_order(enabled, &infos) {
+            _ if !gone.is_empty() => (Resolution::Err(self.gone_words(&gone)), Some(Blocker::Gone(gone))),
             Ok(order) => (Resolution::Ok(order.iter().map(|m| m.manifest.id.clone()).collect()), None),
             Err(e) => (Resolution::Err(self.describe(&e)), Some(Blocker::of(&e))),
         };
         self.resolved_for = enabled.to_vec();
         self.resolved_in = ta_ui::i18n::generation();
+        self.anew = true;
+    }
+
+    /// The order the game would load `enabled` in; as it stands, where the game could not use it.
+    pub fn loads(&self, enabled: &[String]) -> Vec<String> {
+        let infos: Vec<ModInfo> = self.mods.iter().map(|m| m.info.clone()).collect();
+        mods::resolve_load_order(enabled, &infos).map_or_else(|_| enabled.to_vec(), |order| order.iter().map(|m| m.manifest.id.clone()).collect())
+    }
+
+    /// The mods on that are in none of the folders, all of them (one named after the other, each
+    /// was a fault of its own to put right). One whose manifest does not read is there: told as
+    /// that, once no other is missing.
+    fn gone(&self, enabled: &[String]) -> Vec<String> {
+        let (mut unread, missing): (Vec<String>, Vec<String>) = enabled.iter().filter(|id| self.get(id).is_none()).cloned()
+            .partition(|id| mods::broken_manifest(id, &self.broken).is_some());
+        unread.truncate(1);
+        if missing.is_empty() { unread } else { missing }
+    }
+
+    /// That the mods `gone` are not there, by their names, and why, where they were in an extra
+    /// folder that is away now.
+    fn gone_words(&self, gone: &[String]) -> String {
+        let problem = match gone {
+            [one] => problem_words(&ModError::Missing(one.clone()), &self.broken, &|id| Some(self.name(id))),
+            _ => tf("{n} mods that are on are not there: {mods}", &[("n", &gone.len()), ("mods", &crate::pages::listed(&gone.iter().map(|id| self.name(id)).collect::<Vec<_>>()))]),
+        };
+        match self.extra_away().filter(|_| gone.iter().any(|id| self.may_be_away(id))) {
+            Some(folder) => tf("{problem}. Your extra folder, {folder}, cannot be reached", &[("problem", &problem), ("folder", &folder.display())]),
+            None => problem,
+        }
+    }
+
+    /// Whether the mod `id`, found nowhere, is away with the extra folder: that is not there, and
+    /// the mod was in it (or may have been: settings of a version that did not keep which were).
+    pub fn may_be_away(&self, id: &str) -> bool {
+        self.extra_away().is_some() && self.get(id).is_none() && (self.in_extra.is_empty() || self.in_extra.contains_key(id))
     }
 
     /// A load order's problem in the player's words (and language), the mods by their names.
@@ -478,17 +582,6 @@ pub struct TurnOn {
     pub newer: Option<String>,
 }
 
-/// Where a mod turned off stood in the load order: the mod before it then (None: it was first)
-/// and its place, so that turned on again it goes back there.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub after: Option<String>,
-    pub index: usize,
-}
-
-/// The places of the mods turned off this session, by id.
-pub type Places = std::collections::BTreeMap<String, Place>;
-
 /// Turns `ids` off, each one's place in the load order kept in `places` ([`turn_on_at`]).
 pub fn turn_off(enabled: &mut Vec<String>, ids: &[String], places: &mut Places) {
     for id in ids {
@@ -561,6 +654,10 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn scan_knowing(folders: Vec<ModFolder>, enabled: &[String], in_extra: &BTreeMap<String, String>) -> ModList {
+        ModList::scan_for(folders, &ta_config::Mods { enabled: enabled.to_vec(), in_extra: in_extra.clone(), ..Default::default() })
     }
 
     #[test]
@@ -746,9 +843,92 @@ mod tests {
         list.refresh(&ids(&["future"]));
         assert_eq!(list.blocker, Some(Blocker::Newer { module: "future".into() }));
         list.refresh(&ids(&["gone"]));
-        assert_eq!(list.blocker, Some(Blocker::Other));
+        assert_eq!(list.blocker, Some(Blocker::Gone(ids(&["gone"]))));
         list.refresh(&ids(&["basics", "addon"]));
         assert_eq!((list.blocker.clone(), list.resolution.clone()), (None, Resolution::Ok(ids(&["basics", "addon"]))));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The mods on that are found nowhere are one fault, all of them named (by the names they had in
+    /// the extra folder), with the cause where that folder is away; one whose manifest does not
+    /// read is told as that once no other is missing. What the extra folder holds is known while it
+    /// is there, and stays known while it is away.
+    #[test]
+    fn mods_found_nowhere_are_one_fault_and_the_extra_folder_away_is_its_cause() {
+        let root = std::env::temp_dir().join(format!("ta_launcher_mods_gone_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, extra) = (root.join("user"), root.join("extra"));
+        for (dir, id, name, more) in [(&user, "here", "Here", ""), (&extra, "usb-tanks", "Usb Tanks", ""), (&extra, "usb-ships", "Usb Ships", ""), (&user, "torn", "Torn", "depends = 1.0\n")] {
+            std::fs::create_dir_all(dir.join(id)).unwrap();
+            std::fs::write(dir.join(id).join("mod.toml"), format!("id = \"{id}\"\nname = \"{name}\"\n{more}")).unwrap();
+        }
+        let folders = |away: bool| vec![ModFolder { label: "User folder", path: user.clone(), exists: true }, ModFolder { label: EXTRA_FOLDER_LABEL, path: extra.clone(), exists: !away }];
+        let on = ids(&["usb-ships", "here", "usb-tanks"]);
+        let mut list = ModList::scan(folders(false), &on);
+        assert_eq!(list.resolution, Resolution::Ok(on.clone()));
+        let kept = list.in_extra().clone();
+        assert_eq!(kept.iter().map(|(id, name)| (id.as_str(), name.as_str())).collect::<Vec<_>>(), [("usb-ships", "Usb Ships"), ("usb-tanks", "Usb Tanks")], "the extra folder's alone");
+        // Its drive away: both in one fault, by their names, and where they were.
+        let mut list = scan_knowing(folders(true), &on, &kept);
+        assert_eq!(list.blocker, Some(Blocker::Gone(ids(&["usb-ships", "usb-tanks"]))));
+        assert_eq!(list.resolution, Resolution::Err(format!("2 mods that are on are not there: Usb Ships and Usb Tanks. Your extra folder, {}, cannot be reached", extra.display())));
+        assert_eq!(list.in_extra(), &kept, "known as long as it is away");
+        list.refresh(&ids(&["here", "usb-tanks"]));
+        assert_eq!(list.resolution, Resolution::Err(format!("Usb Tanks is on, but it is not installed. Your extra folder, {}, cannot be reached", extra.display())));
+        // (Settings that never noted which they are: the folder is still the likely cause.)
+        let list = ModList::scan(folders(true), &on);
+        assert!(matches!(&list.resolution, Resolution::Err(e) if e.contains("usb-ships and usb-tanks") && e.contains("cannot be reached")), "{:?}", list.resolution);
+        // A mod known not to be the folder's is not laid to it; with the folder there, no cause is made up.
+        let list = scan_knowing(folders(true), &ids(&["here", "deleted"]), &kept);
+        assert_eq!(list.resolution, Resolution::Err("deleted is on, but it is not installed".into()));
+        let mut list = scan_knowing(folders(false), &ids(&["usb-tanks", "deleted"]), &[("deleted".to_string(), "Deleted Mod".to_string())].into());
+        assert_eq!(list.resolution, Resolution::Err("Deleted Mod is on, but it is not installed".into()), "by the name it had there");
+        assert_eq!(list.in_extra().len(), 2, "still told by it");
+        // A manifest that does not read, beside a missing mod: the missing one first, then that.
+        let mut list = ModList::scan(folders(false), &ids(&["torn", "deleted"]));
+        assert_eq!(list.blocker, Some(Blocker::Gone(ids(&["deleted"]))));
+        list.refresh(&ids(&["torn", "here"]));
+        assert_eq!(list.blocker, Some(Blocker::Gone(ids(&["torn"]))));
+        assert!(matches!(&list.resolution, Resolution::Err(e) if e.contains("does not read")), "{:?}", list.resolution);
+        // No extra folder: nothing is kept of one.
+        let mut list = scan_knowing(vec![ModFolder { label: "User folder", path: user.clone(), exists: true }], &ids(&["here"]), &kept);
+        assert!(list.in_extra().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A mod's download in a mods folder that was installed from there is no problem any more, nor
+    /// offered to be installed, as long as a mod it brought is there and it is still that file; the
+    /// others are.
+    #[test]
+    fn a_download_installed_from_the_mods_folder_is_done_with() {
+        let root = std::env::temp_dir().join(format!("ta_launcher_mods_downloads_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |id: &str| {
+            std::fs::create_dir_all(root.join(id)).unwrap();
+            std::fs::write(root.join(id).join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\n")).unwrap();
+        };
+        write("tanks");
+        let (tanks, ships) = (root.join("Tanks.zip"), root.join("Ships.zip"));
+        for (file, words) in [(&tanks, "tanks, first release"), (&ships, "ships")] { std::fs::write(file, words).unwrap(); }
+        let folders = || vec![ModFolder { label: "User folder", path: root.clone(), exists: true }];
+        let kept = ta_config::Mods { downloads: vec![InstalledDownload::of(&tanks, ids(&["tanks", "more-tanks"])).unwrap()], ..Default::default() };
+        let packages = |list: &ModList| list.packages.iter().map(|(_, path)| path.clone()).collect::<Vec<_>>();
+        assert_eq!(packages(&ModList::scan(folders(), &[])), [ships.clone(), tanks.clone()]);
+        let mut list = ModList::scan_for(folders(), &kept);
+        assert_eq!(packages(&list), [ships.clone()]);
+        assert!(list.problems.len() == 1 && list.problems[0].starts_with("Ships.zip"), "{:?}", list.problems);
+        // (A change of language looks through the folders again: it is still known.)
+        list.resolved_in = list.resolved_in.wrapping_sub(1);
+        list.refresh(&[]);
+        assert_eq!(packages(&list), [ships.clone()]);
+        // Another release put in its place, or its mods gone: one to install again.
+        std::fs::write(&tanks, "tanks, second release").unwrap();
+        assert_eq!(packages(&ModList::scan_for(folders(), &kept)), [ships.clone(), tanks.clone()]);
+        std::fs::write(&tanks, "tanks, first release").unwrap();
+        let kept = ta_config::Mods { downloads: vec![InstalledDownload::of(&tanks, ids(&["tanks"])).unwrap()], ..Default::default() };
+        assert_eq!(packages(&ModList::scan_for(folders(), &kept)), [ships.clone()]);
+        std::fs::remove_dir_all(root.join("tanks")).unwrap();
+        assert_eq!(packages(&ModList::scan_for(folders(), &kept)), [ships, tanks]);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -845,6 +1025,25 @@ name = \"B\"
         std::fs::write(root.join("Game Five").join("game").join("engine.dll"), b"another game's").unwrap();
         assert!(!holds_mod(&root.join("Game Five")), "a game's folder named like TA's is no mod");
         assert!(!holds_mods(&root), "a library of games");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The order the game would load mods in is known for an order that is not the one on: what one asks to
+    /// come after is before it. An order the game could not use stands as it is.
+    #[test]
+    fn the_game_loads_an_order_that_is_not_on_yet_as_its_mods_ask() {
+        let root = std::env::temp_dir().join(format!("ta-modlist-loads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (id, asks) in [("a", "load_after = [\"c\"]\n"), ("b", ""), ("c", ""), ("needs", "depends = [\"nowhere\"]\n")] {
+            std::fs::create_dir_all(root.join(id)).unwrap();
+            std::fs::write(root.join(id).join("mod.toml"), format!("id = \"{id}\"\nname = \"{id}\"\n{asks}")).unwrap();
+        }
+        let list = ModList::scan(vec![ModFolder { label: "User folder", path: root.clone(), exists: true }], &[]);
+        let order = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert_eq!(list.loads(&order(&["b", "c", "a"])), ["b", "c", "a"]);
+        let loads = list.loads(&order(&["a", "b", "c"]));
+        assert!(loads.iter().position(|id| id == "c") < loads.iter().position(|id| id == "a"), "{loads:?}");
+        assert_eq!(list.loads(&order(&["needs", "a"])), ["needs", "a"], "as it stands");
         let _ = std::fs::remove_dir_all(root);
     }
 }
