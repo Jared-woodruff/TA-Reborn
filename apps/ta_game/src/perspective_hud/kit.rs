@@ -190,8 +190,8 @@ impl<'a> Pen<'a> {
 
     /// A dark plate under what is written over the world, its edge a hairline of `edge`.
     pub fn plate(&self, r: Rect, edge: Color32, alpha: f32) {
-        self.painter.rect_filled(r, self.s(2.0), self.shade(alpha));
-        self.painter.rect_stroke(r, self.s(2.0), Stroke::new(self.s(1.0).max(1.0), self.c(edge).gamma_multiply(0.45)), StrokeKind::Inside);
+        self.painter.rect_filled(r, 0.0, self.shade(alpha));
+        self.painter.rect_stroke(r, 0.0, Stroke::new(self.s(1.0).max(1.0), self.c(edge).gamma_multiply(0.45)), StrokeKind::Inside);
     }
 
     /// A bar of `segments` lit up to `frac` (0..1), LED style.

@@ -385,8 +385,10 @@ struct State {
     tour_dir: Option<std::path::PathBuf>,
     tour_step: usize,
     tour_from: u64,
-    /// The interface's clock in a capture at a fixed rate (`TA_CAPTURE_FPS`).
+    /// The interface's clock in a capture at a fixed rate (`TA_CAPTURE_FPS`), and for how many frames in
+    /// a row such a capture has given medals under way time to come.
     capture_clock: f64,
+    medals_awaited: u32,
     /// Whose fog of war the renderer holds (none: no fog), or unknown: to be uploaded again.
     fog_key: Option<Option<u8>>,
     /// Campaign progress (saved to its own file when a mission is won).
@@ -996,11 +998,12 @@ fn prepare_attract(game: &mut Game, film: Option<crate::backdrop::Plan>, status:
     None
 }
 
-/// The menu's backdrop: the film of a world (the one after `last`), its first scene's battle;
-/// or, with the battle of old chosen (or `TA_ATTRACT_MAP` asking for it, or no world able to
-/// play), an AI battle on a map that suits it.
+/// What plays behind the menus: the film of a world (the one after `last`), its first scene's battle,
+/// which waits its turn behind the wall where the menus stand on that; or, with the battle of old
+/// chosen (or `TA_ATTRACT_MAP` asking for it, or no world able to play), an AI battle on a map that
+/// suits it.
 fn backdrop_setup(assets: &Assets, settings: &ta_config::Config, last: Option<&str>, seed: u64) -> (GameSetup, Option<crate::backdrop::Plan>) {
-    if settings.gameplay.menu_backdrop == ta_config::MenuBackdrop::Film
+    if settings.gameplay.menu_backdrop != ta_config::MenuBackdrop::Battle
         && std::env::var_os("TA_ATTRACT_MAP").is_none()
         && let Some(plan) = crate::backdrop::Plan::choose(assets, ta_ui::seasonal::today(&settings.launcher), last, seed)
     {
@@ -1010,6 +1013,13 @@ fn backdrop_setup(assets: &Assets, settings: &ta_config::Config, last: Option<&s
         }
     }
     (attract_setup(assets, seed), None)
+}
+
+/// A film or a battle asked for by its name (`TA_BACKDROP`, `TA_ATTRACT_MAP`, for captures) stands behind the
+/// menus whatever MENU BACKDROP says.
+fn backdrop_asked_for() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| ["TA_BACKDROP", "TA_ATTRACT_MAP"].iter().any(|name| std::env::var_os(name).is_some()))
 }
 
 /// The renderer is lent to a worker only while App routes every event and redraw to
@@ -3050,6 +3060,7 @@ impl State {
             tour_step: 0,
             tour_from: 0,
             capture_clock: 0.0,
+            medals_awaited: 0,
             fog_key: None,
             progress: ta_config::CampaignProgress::load(),
             settings,
@@ -3436,9 +3447,21 @@ impl State {
         self.audio.set_mood(ta_audio::Mood::Briefing);
     }
 
+    /// The menus stand on the wall (MENU BACKDROP): not where a unit is on show, the credits' film plays or a
+    /// skin's scene does, nor behind a menu theme's own pictures.
+    fn on_the_wall(&self) -> bool {
+        self.screen == Screen::Menu && self.showroom.is_none() && self.credits_show.is_none()
+            && self.settings.gameplay.menu_backdrop == ta_config::MenuBackdrop::Wall && !backdrop_asked_for()
+            && !self.menu_look.as_ref().is_some_and(|look| look.covers())
+            && !self.menu_film.as_ref().is_some_and(|film| film.shows_a_skin())
+    }
+
     /// The menus come up from under the world the game started with: the title takes the name from there
-    /// to its corner, and the film begins under the picture.
+    /// to its place, and the film begins under the picture.
     fn menus_from_the_sky(&mut self) {
+        if let Some(arrival) = &self.arrival {
+            arrival.lend_logo(&self.egui.ctx);
+        }
         // (Not for a skin's scene: no title comes up over it.)
         let title = self.screen == Screen::Menu && self.pending.is_none() && self.menu.at_title() && !self.menu_film.as_ref().is_some_and(|f| f.shows_a_skin());
         let sky = self.arrival.as_mut().filter(|a| title && a.under()).and_then(Arrival::give_name);
@@ -5093,16 +5116,12 @@ impl State {
         if self.screen == Screen::Intro || self.showroom.is_some() {
             return None;
         }
-        // (The menus' scale whatever page is up: the film stays where it is behind the options.)
-        let ppp = self.menus_zoom() * self.window.scale_factor() as f32;
         let film = self.menu_film.as_mut()?;
         let viewport = self.camera.viewport;
-        // The title menu's room on the left: the picture's middle halfway along what it leaves.
-        let shift = crate::menu::title_column_right(viewport.y / ppp) * ppp * 0.5;
         let focused = self.window.has_focus() || self.exit_after_screenshot;
         let pointer = (focused && self.input.cursor_inside).then(|| self.input.mouse / viewport.max(Vec2::ONE) * 2.0 - Vec2::ONE);
         let still = self.settings.gameplay.reduced_motion;
-        film.camera(&self.game, &mut self.camera, pointer, shift, still, dt)
+        film.camera(&self.game, &mut self.camera, pointer, still, dt)
     }
 
     /// The title menu left alone a while steps aside and the film plays on its own; any key,
@@ -6537,8 +6556,8 @@ impl State {
                 self.draw_unit_picture();
             }
             Screen::Menu if self.menu_film.is_some() => {
-                // (Behind the menus' theme's pictures, over the whole window, the film's battle
-                // waits: nothing of it is seen, nor heard.)
+                // (Behind the wall, or the menus' theme's pictures, over the whole window, the film's
+                // battle waits: nothing of it is seen, nor heard.)
                 if let Some(film) = self.menu_film.as_mut().filter(|_| !self.menu_pictures_shown) {
                     film.before_update(&mut self.game);
                     self.game.update(dt);
@@ -6552,6 +6571,8 @@ impl State {
                 }
                 self.watch_menu_film(dt);
             }
+            // (So does the battle of old.)
+            Screen::Menu if self.menu_pictures_shown => {}
             Screen::Menu => {
                 if self.attract.warmup > 0 && self.game.spectator {
                     // Normal returns arrive fully prepared by the loading worker. Keep
@@ -6805,7 +6826,9 @@ impl State {
             let fog = sees.map(|(across, along, texels)| ta_render::sand_table::Fog { cells: (across, along), cell: ta_sim::vision::VISION_CELL as f32, texels });
             arrival.wait(self.screen == Screen::Intro && self.intro_room.as_ref().is_some_and(|room| !room.ready && !room.failed()));
             if self.screen == Screen::Menu {
-                arrival.lit(ta_render::orbit::Under::of(self.renderer.daylight(&self.camera).as_ref()));
+                // (The clouds over the wall as they are over a table: what is under them is lit by a lamp.)
+                let table = self.menu.wall;
+                arrival.lit(if table { ta_render::orbit::Under::TABLE } else { ta_render::orbit::Under::of(self.renderer.daylight(&self.camera).as_ref()) });
             }
             arrival.frame(dt, &self.camera, fog, catching_up);
             if arrival.gone() {
@@ -6955,15 +6978,15 @@ impl State {
             self.audio.set_wind(self.game.sim.wind.to_f32(), &self.camera, dt);
         }
         // (The film's battle under the menu's music, quieter behind a page, fading out and in with
-        // each cut; silent while a briefing is read out, as the music is, and behind the menus'
-        // theme's pictures, which hide it.)
+        // each cut; silent while a briefing is read out, as the music is, and behind the wall or the
+        // menus' theme's pictures, which hide it: it comes from behind the wall with its picture.)
         let on_title = self.menu.page == crate::menu::Page::Title && !self.options_open;
         let silent = self.audio.briefing_speaking() || self.menu_pictures_shown;
         let film_level = self
             .menu_film
             .as_ref()
             .filter(|_| self.screen == Screen::Menu && self.showroom.is_none())
-            .map(|f| if silent { 0.0 } else { f.sound_level(&self.game, on_title) });
+            .map(|f| if silent { 0.0 } else { f.sound_level(&self.game, on_title) * if self.menu.wall { self.menu.film.as_ref().map_or(0.0, |f| f.watch) } else { 1.0 } });
         // (Quiet while the EXPORT CLIP dialog's pictures are taken: the battle jumps about behind it.)
         let previews = self.clip_previews.is_some() && self.screen == Screen::Playing;
         self.audio.scene_level = if let Some(level) = self.credits_sound_level().filter(|_| self.screen == Screen::Menu) {
@@ -7081,6 +7104,7 @@ impl State {
         let gpu_kind = gpu_kind(self.renderer.gpu.adapter.get_info().device_type);
         // (A wallpaper the size of the screen the game is on.)
         self.menu.encyclopaedia.screen = native;
+        let wall = self.on_the_wall();
         let before = self.settings.clone();
         let mut changes = ta_ui::settings::Changes::default();
         let settings_view = &mut self.settings_view;
@@ -7156,6 +7180,9 @@ impl State {
         audio.set_in_menus(screen == Screen::Menu || themed_battle);
         let reduced_motion = settings.gameplay.reduced_motion;
         let mut menu_pictures_shown = false;
+        // (How many of the interface's shapes, its first ones, are the wall's.)
+        let mut wall_shapes = 0;
+        menu.wall = wall;
         menu.film = self.menu_film.as_ref().filter(|_| self.showroom.is_none() && !pictures_cover).map(|f| f.showing(game));
         menu.credits = self.credits_show.as_ref().map(|s| s.showing());
         let (now_playing, music_on) = audio.now_playing();
@@ -7204,9 +7231,23 @@ impl State {
                 let painter = ctx.layer_painter(egui::LayerId::background());
                 menu_pictures_shown = look.pictures.paint(&ctx, &painter, ctx.content_rect(), ctx.input(|i| i.time), reduced_motion);
             }
+            // The wall, behind everything of the menus, both sides' signs on it round the title; it goes as
+            // the film steps forward from behind it.
+            let film_watch = menu.film.as_ref().map_or(0.0, |f| f.watch);
+            if wall && film_watch < 1.0 {
+                let ctx = ui.ctx().clone();
+                let title = menu.page == crate::menu::Page::Title && !*options_open;
+                let signs = if reduced_motion { if title { 1.0 } else { 0.0 } } else { ctx.animate_bool_with_time(egui::Id::new("title_signs"), title, ta_ui::panel::PAGE_TIME) };
+                let mut painter = ctx.layer_painter(egui::LayerId::background());
+                painter.multiply_opacity(1.0 - film_watch);
+                ta_ui::title::wall(&painter, ctx.content_rect(), signs);
+                wall_shapes = ctx.graphics(|g| g.get(egui::LayerId::background()).map_or(0, |list| list.next_idx().0));
+                menu_pictures_shown = film_watch <= 0.0;
+            }
             if let Some(editor) = profile_editor {
                 let room = ui.ctx().content_rect();
-                let panel = ta_ui::panel::Panel::new("Create your commander profile")
+                let title = ta_ui::i18n::upper(ta_ui::i18n::t("Create your commander profile"));
+                let panel = ta_ui::panel::Panel::new(&title)
                     .width(460.0_f32.min((room.width() - 56.0).max(180.0)))
                     .max_height((room.height() - 24.0).max(96.0));
                 profile_draft = ta_ui::panel::modal(ui.ctx(), "game_profile_setup", panel, false, |ui| editor.show(ui)).inner;
@@ -7389,77 +7430,36 @@ impl State {
                 }
                 Screen::Editor | Screen::Space => {}
             }
-            // The commander's identity card, on the title screen (`shows_identity_card`).
-            // The jukebox stands under it; where the window is too low for both, the card gives way.
-            let film_watch = menu.film.as_ref().map_or(0.0, |f| f.watch);
+            // The commander's plate, on the title screen (`shows_identity_card`).
+            // The jukebox stands under it; where the window is too low for both, the plate gives way.
             let mut jukebox_top = crate::jukebox::TOP;
             let gives_way = jukebox.open && ui.ctx().content_rect().height() < crate::jukebox::WITH_CARD;
             if screen == Screen::Menu && gives_way {
                 jukebox_top = 14.0;
             } else if screen == Screen::Menu && shows_identity_card(menu.page, *options_open, film_watch) && let Some(profile) = profile {
-                let card = egui::Area::new(egui::Id::new("game_profile_identity"))
-                    .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 14.0))
-                    .show(ui.ctx(), |ui| {
-                        ui.multiply_opacity((1.0 - film_watch) * menu.settled());
-                        // As wide as the rank's line needs ("Warrant Officer · Level 45" and the
-                        // longer titles and languages whole, not cut short), 250 to 340 points:
-                        // the line, the portrait, the insignia's room and the card's margins.
-                        let rank_line = ta_ui::profiles::rank_text(career);
-                        let body = egui::TextStyle::Body.resolve(ui.style());
-                        let line = ui.ctx().fonts_mut(|f| f.layout_no_wrap(rank_line.clone(), body, egui::Color32::WHITE).size().x);
-                        let want = (line + 42.0 + ui.spacing().item_spacing.x * 2.0 + 40.0 + 22.0 + 4.0).clamp(250.0, 340.0);
-                        ui.set_width(want.min((ui.ctx().content_rect().width() - 36.0).max(160.0)));
-                        // (In the title menu's own dark slot in a steel rim, lit when pointed at.)
-                        let slot = ui.painter().add(egui::Shape::Noop);
-                        let card = egui::Frame::new().inner_margin(egui::Margin::symmetric(11, 10)).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ta_ui::profiles::avatar(ui, profile, 42.0);
-                                ui.vertical(|ui| {
-                                    ui.set_width((ui.available_width() - 40.0).max(60.0));
-                                    ui.add(egui::Label::new(egui::RichText::new(&profile.name).strong()).truncate());
-                                    ui.add(egui::Label::new(rank_line).truncate());
-                                });
-                                ta_ui::profiles::rank_insignia(ui, career, 36.0);
-                            });
-                            ta_ui::profiles::xp_progress(ui, career);
-                        });
-                        // (A control of its own: the frame's, which senses nothing by itself, let go of the
-                        // keyboard's focus each time the frame was laid out.)
-                        let response = ui.interact(card.response.rect, card.response.id.with("open"), egui::Sense::click()).on_hover_text(ta_ui::i18n::t("VIEW PROFILE")).on_hover_cursor(egui::CursorIcon::PointingHand);
-                        let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), 0.12);
-                        let rect = card.response.rect;
-                        ui.painter().set(slot, egui::Shape::Vec(vec![
-                            ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Steel, hover * 0.6, false),
-                            ta_ui::metal::well(rect.shrink(3.0), egui::Color32::from_rgb(20, 19, 16).lerp_to_gamma(egui::Color32::from_rgb(38, 35, 29), hover)),
-                        ]));
-                        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), ta_ui::i18n::t("VIEW PROFILE")));
-                        ta_ui::widgets::reveal_focus(ui, &response);
-                        ta_ui::widgets::focus_ring(ui, &response, response.rect);
-                        if response.clicked() { open_career = true; }
-                    });
+                let card = identity_plate(ui.ctx(), profile, career, menu.ground(), (1.0 - film_watch) * menu.settled());
+                if card.inner.clicked() { open_career = true; }
                 jukebox_top = card.response.rect.max.y - ui.ctx().content_rect().min.y + 8.0;
             }
-            // Achievements earned: their notices at the top right (on the title screen, under
-            // the commander's card).
+            // Achievements earned: their notices at the top right (in the menus, under the
+            // commander's plate, or where that would be).
             if !minimal_view && loading.is_none() && matches!(screen, Screen::Menu | Screen::Playing) && !achievement_toasts.is_empty() {
                 let room = if screen == Screen::Playing && !hud_hidden() { hud.notices_room(ui.ctx()) } else {
                     let r = ui.ctx().content_rect();
-                    egui::Rect::from_min_max(egui::pos2(r.min.x, r.min.y + if screen == Screen::Menu { 104.0 } else { 0.0 }), r.max)
+                    egui::Rect::from_min_max(egui::pos2(r.min.x, r.min.y + if screen == Screen::Menu { jukebox_top } else { 0.0 }), r.max)
                 };
                 achievement_toasts.show(ui.ctx(), room);
             }
             if !minimal_view && matches!(screen, Screen::Menu | Screen::Playing) {
                 let music = crate::jukebox::Music { track: now_playing.as_deref(), on: music_on, position: music_position, bands: &music_bands };
-                // (Clear of the title screen's footer, and its shadow.)
-                let bottom = if screen == Screen::Menu { 88.0 } else { 20.0 };
-                // (Right of the title menu's column, in the menus, and clear of the title's lockup.)
+                // (Clear of the title's plates and of what is said over them.)
                 let content = ui.ctx().content_rect();
-                let (left, lockup) = if screen == Screen::Menu {
-                    (crate::menu::title_column_right(content.height()), Some(crate::menu::title_lockup_corner(ui.ctx(), content)))
-                } else {
-                    (14.0, None)
+                let bottom = match screen {
+                    Screen::Menu if menu.page == crate::menu::Page::Title => content.max.y - ta_ui::title::Layout::new(content, menu.ground()).words.min.y + 8.0,
+                    Screen::Menu => 88.0,
+                    _ => 20.0,
                 };
-                jukebox_requests = jukebox.draw(ui.ctx(), &ta_tracks, &jukebox_soundtracks, &music, &music_source, &settings.audio, (jukebox_top, bottom), left, lockup);
+                jukebox_requests = jukebox.draw(ui.ctx(), &ta_tracks, &jukebox_soundtracks, &music, &music_source, &settings.audio, (jukebox_top, bottom), 14.0);
             }
             if dev.visible && !minimal_view {
                 draw_dev_panel(ui.ctx(), dev, lighting, post, camera, game);
@@ -7661,6 +7661,13 @@ impl State {
         #[cfg(target_os = "macos")]
         crate::macos::refresh_cursor_when_due(&self.window);
         let ppp = output.pixels_per_point;
+        // (The wall goes under what is left of the world the game started under: it is drawn before that, the
+        // rest of the interface after it.)
+        let behind = if wall_shapes > 0 && self.arrival.as_ref().is_some_and(Arrival::under) {
+            self.egui.ctx.tessellate(output.shapes[..wall_shapes.min(output.shapes.len())].to_vec(), ppp).len()
+        } else {
+            0
+        };
         let mut prims = self.egui.ctx.tessellate(output.shapes, ppp);
         // (The menus in their theme's colours, and the battle.)
         if (themed_menus || themed_battle) && let Some(look) = self.menu_look.as_mut() {
@@ -8116,25 +8123,19 @@ impl State {
             if ta_render::gpu::unless_short_of_memory(|| egui_renderer.update_buffers(device, queue, encoder, &prims, &sd)).is_none() {
                 return;
             }
-            // (What is left of the world the game started under: between the menus' film and the menus.)
+            // (What is left of the world the game started under: between the menus' wall, or film, and the menus.)
             if let Some(arrival) = under {
+                if behind > 0 {
+                    let mut pass = interface_pass(encoder, view);
+                    egui_renderer.render(&mut pass, &prims[..behind], &sd);
+                    // (Clipped to nothing, they are passed over the second time.)
+                    for wall in &mut prims[..behind] {
+                        wall.clip_rect = egui::Rect::ZERO;
+                    }
+                }
                 arrival.draw(encoder, view);
             }
-            let mut pass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("egui"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                        depth_slice: None,
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                })
-                .forget_lifetime();
+            let mut pass = interface_pass(encoder, view);
             egui_renderer.render(&mut pass, &prims, &sd);
             drop(pass);
             if let Some(arrival) = over {
@@ -8246,6 +8247,7 @@ fn in_game_overlays(
     use crate::theme::*;
     use egui::RichText;
     use ta_ui::panel::{self, Exit, Panel};
+    use ta_ui::steel::Lamp;
     use ta_ui::widgets::{self as w, ActionButton};
     let mut out = None;
     // A dialog's width in the room (its frame takes 48 more, and it keeps 10 from the edges).
@@ -8260,7 +8262,7 @@ fn in_game_overlays(
             // (A Conquest battle that no longer counts: before it is played.)
             if let Some(past) = game.conquest_standing.before().filter(|_| saved) {
                 ui.add_space(10.0);
-                w::pretty_label(ui, RichText::new(ta_ui::i18n::t(past)).color(AMBER));
+                w::pretty_label(ui, RichText::new(ta_ui::i18n::t(past)).color(WARN));
             }
             // A long battle takes a while to play again: a way out of it, Escape too. A saved game
             // is left for the menu it came from; a replay goes on from where it has got to.
@@ -8290,8 +8292,8 @@ fn in_game_overlays(
             ta_ui::i18n::tf("{name} IS BACK IN THE LOBBY", &[("name", &ta_ui::i18n::upper(&host))])
         };
         panel::strip(ctx, "back_to_lobby", egui::Align2::CENTER_TOP, egui::vec2(0.0, 110.0), |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(title).font(strong(15.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+            crate::hud::row_of(ui, crate::hud::BUTTONS, |ui| {
+                ui.label(RichText::new(title).font(strong(15.0)).color(CREAM));
                 ui.add_space(12.0);
                 if ui.add(ActionButton::primary("BACK TO THE LOBBY")).clicked() {
                     out = Some(Transition::ToLobby);
@@ -8316,7 +8318,7 @@ fn in_game_overlays(
         } else {
             ta_ui::i18n::n("THE HOST HAS LEFT THE GAME")
         };
-        let page = Panel::new("CONNECTION LOST").subtitle(subtitle).width(460.0).accent(RED);
+        let page = Panel::new("CONNECTION LOST").subtitle(subtitle).width(460.0).lamps(Lamp::Red);
         panel::modal_within(ctx, "host_lost", page, false, room, |ui| {
             // (A failed link may be the host's: it may have stopped too.)
             let message = if watching && (net.dropped || net.link_failed) {
@@ -8344,9 +8346,12 @@ fn in_game_overlays(
         });
     }
     if game.replay_finished() {
-        panel::strip(ctx, "replay_end", egui::Align2::CENTER_TOP, egui::vec2(0.0, 60.0), |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(ta_ui::i18n::t("END OF REPLAY")).font(display(24.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
+        // (Under the cast's scoreboard, which it lay over.)
+        let board = if game.cast { ctx.memory(|m| m.area_rect(egui::Id::new("cast_scoreboard"))) } else { None };
+        let top = board.map_or(0.0, |r| r.bottom() - ctx.content_rect().top() + 12.0).max(60.0);
+        panel::strip(ctx, "replay_end", egui::Align2::CENTER_TOP, egui::vec2(0.0, top), |ui| {
+            crate::hud::row_of(ui, crate::hud::BUTTONS, |ui| {
+                ta_ui::metal::embossed_label(ui, RichText::new(ta_ui::i18n::t("END OF REPLAY")).font(display(24.0)), TEXT_BRIGHT);
                 ui.add_space(18.0);
                 if game.tally.has_moments() && ui.add_enabled(game.highlights_available(), ActionButton::primary("WATCH HIGHLIGHTS")).on_disabled_hover_text(ta_ui::i18n::t(crate::replay::RECORDING_STOPPED)).clicked() {
                     out = Some(Transition::Highlights);
@@ -8462,6 +8467,7 @@ fn leave_question(ctx: &egui::Context, game: &mut Game, assets: &Assets, leave: 
     use crate::theme::*;
     use egui::RichText;
     use ta_ui::panel::{self, Exit, Panel};
+    use ta_ui::steel::Lamp;
     use ta_ui::widgets::ActionButton;
     use ta_ui::i18n::{n, t, tf};
     let (title, go) = match leave {
@@ -8493,7 +8499,7 @@ fn leave_question(ctx: &egui::Context, game: &mut Game, assets: &Assets, leave: 
     let kept = game.keeps_replay() && game.record.available();
     let saves = game.can_save() && leave != Leave::Restart && game.record.available();
     let mut answer = None;
-    let page = Panel::new(title).width(460.0).exit(Exit::Close).accent(RED);
+    let page = Panel::new(title).width(480.0).exit(Exit::Close).lamps(Lamp::Red);
     let response = panel::modal(ctx, "leave_battle", page, true, |ui| {
         ui.add(egui::Label::new(RichText::new(&lost).color(TEXT)).wrap());
         if kept {
@@ -8508,7 +8514,8 @@ fn leave_question(ctx: &egui::Context, game: &mut Game, assets: &Assets, leave: 
             if ui.add(ActionButton::danger(go)).clicked() {
                 answer = Some(Some(transition()));
             }
-            if ui.add(ActionButton::secondary("STAY")).clicked() {
+            // (Lit where nothing safer is: the battle is not lost by it.)
+            if ui.add(if saves { ActionButton::secondary("STAY") } else { ActionButton::primary("STAY") }).clicked() {
                 answer = Some(None);
             }
         });
@@ -8555,11 +8562,96 @@ fn map_title(game: &Game, assets: &Assets) -> String {
     assets.maps.iter().find(|m| m.name.eq_ignore_ascii_case(&game.setup.map)).map_or_else(|| game.setup.map.clone(), |m| m.title.clone())
 }
 
+/// A pass that draws the interface over what `view` has.
+fn interface_pass(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) -> wgpu::RenderPass<'static> {
+    encoder
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("egui"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+        .forget_lifetime()
+}
+
+/// The commander's plate ([`identity_card`]) in the title's corner, `shown` as far as that (0 to 1). (Smaller in a small
+/// window, as the logo beside it is: it stands over that one's plate.)
+fn identity_plate(ctx: &egui::Context, profile: &ta_config::profiles::Profile, career: &ta_config::profiles::Career, ground: ta_ui::title::Ground, shown: f32) -> egui::InnerResponse<egui::Response> {
+    let scale = ta_ui::title::Layout::new(ctx.content_rect(), ground).scale.clamp(0.72, 1.0);
+    egui::Area::new(egui::Id::new("game_profile_identity")).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 14.0) * scale).show(ctx, |ui| {
+        ui.multiply_opacity(shown);
+        identity_card(ui, profile, career, scale)
+    })
+}
+
+/// The commander's plate on the title screen, as the launcher has it, at `scale`: the portrait, the name over the rank, and
+/// the way to the next one in lamps. It opens the profile.
+fn identity_card(ui: &mut egui::Ui, profile: &ta_config::profiles::Profile, career: &ta_config::profiles::Career, scale: f32) -> egui::Response {
+    use egui::{RichText, pos2, vec2};
+    use ta_ui::theme::{CREAM, CREAM_BRIGHT, ON_LIVE, STEEL, body, strong};
+    use ta_ui::widgets as w;
+    const LAMPS: f32 = 40.0;
+    const WORDS: f32 = 190.0;
+    // What its two rails take of its height, and a little air (`steel::Works::glass_of`).
+    const RAILS: f32 = 14.0;
+    let side = (32.0 * scale).round();
+    let inset = ta_ui::metal::slab_inset(vec2(240.0, 46.0));
+    let around = 2.0 * inset + side + 10.0 + 12.0 + LAMPS;
+    let most = WORDS.min(ui.ctx().content_rect().width() - 36.0 - around).max(40.0);
+    let rank = career.rank();
+    let name = w::fitted_galley(ui, |size| RichText::new(&profile.name).font(strong(size)), (15.0 * scale).max(11.5), most, 0.8);
+    // (Too long, the level goes before the title: what is cut short is the title's end.)
+    let whole = ta_ui::profiles::rank_line(&rank);
+    let small = (12.0 * scale).max(10.0);
+    let line = if w::galley(ui, RichText::new(&whole).font(body(small * 0.92))).size().x <= most { whole } else { ta_ui::profiles::rank_line_level_first(&rank) };
+    let below = w::fitted_galley(ui, |size| RichText::new(&line).font(body(size)), small, most, 0.9);
+    let words = name.size().x.max(below.size().x);
+    // (The words keep a size to be read at: in a small window they need more of its height.)
+    let high = (46.0 * scale).max(name.size().y + below.size().y + RAILS).round();
+    let (rect, response) = ui.allocate_exact_size(vec2((around + words).ceil(), high), egui::Sense::click());
+    w::reveal_focus(ui, &response);
+    let hot = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), 0.12);
+    let down = response.is_pointer_button_down_on();
+    ui.painter().add(ta_ui::metal::slab(ui.ctx(), rect, ta_ui::metal::Slab::Plain, hot, down));
+    let portrait = egui::Rect::from_min_size(pos2(rect.min.x + inset, rect.center().y - side * 0.5), vec2(side, side));
+    let mut picture = ui.new_child(egui::UiBuilder::new().id_salt("portrait").max_rect(portrait));
+    let texture = ta_ui::portrait::texture(picture.ctx());
+    ta_ui::profiles::avatar_picture(&mut picture, texture.as_ref(), Some(profile.allegiance), side);
+    let lamps = egui::Rect::from_center_size(pos2(rect.max.x - inset - LAMPS * 0.5, rect.center().y), vec2(LAMPS, (17.0 * scale).round()));
+    let mut works = ta_ui::steel::Works::new(ui.ctx(), 0.86);
+    works.lamps(lamps, 6, rank.progress.clamp(0.0, 1.0) * 6.0, ta_ui::steel::Lamp::Green);
+    let painter = ui.painter();
+    painter.add(works.done());
+    let left = portrait.max.x + 10.0;
+    // (In the middle by their letters, from the name's top to the rank's foot: a line keeps more room over them than under.
+    // And a point up: the rail over the glass ends in its own shadow, the one under it begins in its light.)
+    let ink = ta_ui::metal::cap_band(&name).0 + name.size().y + ta_ui::metal::cap_band(&below).1;
+    let top = (rect.center().y - 1.0 - ink * 0.5).round();
+    let under = pos2(left, top + name.size().y);
+    if down {
+        painter.galley_with_override_text_color(pos2(left, top), name, ON_LIVE);
+    } else {
+        ta_ui::metal::outlined(painter, pos2(left, top), name, CREAM.lerp_to_gamma(CREAM_BRIGHT, hot));
+    }
+    painter.galley_with_override_text_color(under, below, if down { ON_LIVE } else { STEEL });
+    w::focus_ring(ui, &response, rect);
+    let says = ta_ui::i18n::t("VIEW PROFILE");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), format!("{says}: {}, {line}", profile.name)));
+    response.on_hover_text(format!("{says}\n{}", ta_ui::profiles::progress_text(&rank))).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// The player's frame rate counter: frames a second and a frame's milliseconds, small, at the bottom
 /// right of the battlefield the interface leaves free (`battle_view`, window pixels; without one, the
 /// window's corner), so that it covers none of the interface.
 fn frame_rate_counter(ctx: &egui::Context, meter: &FrameMeter, battle_view: Option<(Vec2, Vec2)>, ppp: f32) {
-    use crate::theme::{STEEL, mono};
+    use crate::theme::{STEEL, value};
     let Some((fps, ms)) = meter.shown else { return };
     let ppp = ppp.max(0.1);
     let corner = battle_view.map_or(ctx.content_rect().right_bottom(), |(_, max)| egui::pos2(max.x / ppp, max.y / ppp));
@@ -8569,8 +8661,8 @@ fn frame_rate_counter(ctx: &egui::Context, meter: &FrameMeter, battle_view: Opti
         .pivot(egui::Align2::RIGHT_BOTTOM)
         .fixed_pos(corner - egui::vec2(8.0, 8.0))
         .show(ctx, |ui| {
-            egui::Frame::new().fill(egui::Color32::from_black_alpha(150)).corner_radius(3).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
-                ui.label(egui::RichText::new(format!("{fps:.0} FPS · {ms:.1} ms")).font(mono(12.0)).color(STEEL));
+            egui::Frame::new().fill(egui::Color32::from_black_alpha(150)).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
+                ui.label(egui::RichText::new(format!("{fps:.0} FPS · {ms:.1} ms")).font(value(12.0)).color(STEEL));
             });
         });
 }
@@ -8583,12 +8675,13 @@ fn draw_dev_panel(
     camera: &Camera,
     game: &Game,
 ) {
+    use ta_ui::widgets::lit_slider;
     egui::Window::new("Developer").default_pos([260.0, 60.0]).default_width(300.0).show(ctx, |ui| {
         ui.label(format!("{:.0} fps · sim tick {:.2} ms · {} units", o.fps, game.last_tick_ms, game.sim.unit_count()));
         ui.label(o.times.summary());
         let p = &o.particles;
         ui.label(format!("GPU particles {} / {} (+{} last frame)", p.live, p.capacity, p.emitted));
-        ui.checkbox(&mut o.gpu_timing, "GPU time per pass");
+        ui.horizontal(|ui| crate::theme::check_words(ui, &mut o.gpu_timing, "GPU time per pass"));
         if o.gpu_timing_on && !o.gpu_times.is_empty() {
             let line: Vec<String> = o.gpu_times.iter().map(|(pass, ms)| format!("{pass} {ms:.2}")).collect();
             ui.label(format!("GPU ms: {}", line.join(" · ")));
@@ -8607,23 +8700,23 @@ fn draw_dev_panel(
             ui.label(format!("cursor ({:.0}, {:.0}, {:.0})", p.x, p.y, p.z));
         }
         ui.collapsing("Lighting", |ui| {
-            let mut changed = ui.add(egui::Slider::new(&mut o.sun_azimuth, -180.0..=180.0).text("sun azimuth")).changed();
-            changed |= ui.add(egui::Slider::new(&mut o.sun_elevation, 5.0..=90.0).text("sun elevation")).changed();
+            let mut changed = lit_slider(ui, egui::Slider::new(&mut o.sun_azimuth, -180.0..=180.0).text("sun azimuth")).changed();
+            changed |= lit_slider(ui, egui::Slider::new(&mut o.sun_elevation, 5.0..=90.0).text("sun elevation")).changed();
             if changed {
                 let (az, el) = (o.sun_azimuth.to_radians(), o.sun_elevation.to_radians());
                 lighting.sun_dir = Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos());
             }
-            ui.add(egui::Slider::new(&mut lighting.sun_intensity, 0.2..=2.0).text("sun intensity"));
-            ui.add(egui::Slider::new(&mut lighting.terrain_relight, 0.0..=1.5).text("terrain relight"));
-            ui.add(egui::Slider::new(&mut lighting.shadow_strength, 0.0..=1.0).text("shadows"));
-            ui.add(egui::Slider::new(&mut lighting.fog_density, 0.0..=0.001).text("fog"));
+            lit_slider(ui, egui::Slider::new(&mut lighting.sun_intensity, 0.2..=2.0).text("sun intensity"));
+            lit_slider(ui, egui::Slider::new(&mut lighting.terrain_relight, 0.0..=1.5).text("terrain relight"));
+            lit_slider(ui, egui::Slider::new(&mut lighting.shadow_strength, 0.0..=1.0).text("shadows"));
+            lit_slider(ui, egui::Slider::new(&mut lighting.fog_density, 0.0..=0.001).text("fog"));
         });
         ui.collapsing("Post", |ui| {
-            ui.add(egui::Slider::new(&mut post.exposure, 0.3..=2.5).text("exposure"));
-            ui.add(egui::Slider::new(&mut post.bloom, 0.0..=1.5).text("bloom"));
-            ui.add(egui::Slider::new(&mut post.bloom_threshold, 0.2..=3.0).text("bloom threshold"));
-            ui.add(egui::Slider::new(&mut post.vignette, 0.0..=0.8).text("vignette"));
-            ui.add(egui::Slider::new(&mut post.saturation, 0.0..=1.6).text("saturation"));
+            lit_slider(ui, egui::Slider::new(&mut post.exposure, 0.3..=2.5).text("exposure"));
+            lit_slider(ui, egui::Slider::new(&mut post.bloom, 0.0..=1.5).text("bloom"));
+            lit_slider(ui, egui::Slider::new(&mut post.bloom_threshold, 0.2..=3.0).text("bloom threshold"));
+            lit_slider(ui, egui::Slider::new(&mut post.vignette, 0.0..=0.8).text("vignette"));
+            lit_slider(ui, egui::Slider::new(&mut post.saturation, 0.0..=1.6).text("saturation"));
         });
         ui.separator();
         let help = game.keys.text("help");
@@ -9979,6 +10072,13 @@ impl State {
     fn capture_time(&mut self, raw: &mut egui::RawInput) {
         raw.focused |= self.exit_after_screenshot;
         if let Some(dt) = self.capture_dt() {
+            // (The medals and rank plates the last frame asked for are struck on other threads. They get
+            // a moment here, or a notice was over in some pictures before its medal came. Only so often in
+            // a row: one that left the page before it was done stays on the list.)
+            self.medals_awaited = if ta_ui::badges::idle(&self.egui.ctx) { 0 } else { self.medals_awaited + 1 };
+            if (1..=20).contains(&self.medals_awaited) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
             self.capture_clock += dt as f64;
             raw.time = Some(self.capture_clock);
             self.renderer.set_animation_time(Some((self.capture_clock % 65536.0) as f32));
@@ -10489,14 +10589,19 @@ fn options_panel(
     let (dirs, languages) = languages();
     let width = panel::fit_width(ctx, 1100.0);
     let compact = ta_ui::settings::compact(width) || ctx.content_rect().height() < 540.0;
-    let host = ta_ui::settings::Host { in_game: true, msaa_running: msaa_started, ray_tracing_running, native, gpu_kind: Some(gpu_kind), languages, language_dirs: dirs, height: (!compact).then(|| panel::fit_height(ctx, 188.0, 332.0, 712.0)), experimental: false, soundtracks, fa_menus, optimise: None, displays };
+    // (As tall as the screen leaves it; on a short one under a lower header, more of its settings in sight.)
+    let fit = crate::page_fit::PageFit::of(ctx, "options", width, (332.0, 712.0));
+    let host = ta_ui::settings::Host { in_game: true, msaa_running: msaa_started, ray_tracing_running, native, gpu_kind: Some(gpu_kind), languages, language_dirs: dirs, height: (!compact).then_some(fit.body), experimental: false, soundtracks, fa_menus, optimise: None, displays };
     // (A dialog: its close cross, Escape or a click outside closes it, the settings saved.)
-    let mut page = Panel::new("OPTIONS").subtitle("CHANGES TAKE EFFECT AT ONCE").width(width).exit(Exit::Close);
+    let mut page = Panel::new("OPTIONS").subtitle("CHANGES TAKE EFFECT AT ONCE").width(width).exit(Exit::Close).low(crate::page_fit::short(ctx));
     if compact {
         page = page.max_height((ctx.content_rect().height() - 20.0).max(160.0));
     }
+    let mut tall = 0.0;
     let response = panel::modal(ctx, "options", page, true, |ui| {
+        let top = ui.cursor().top();
         let c = view.show(ui, settings, &host);
+        tall = ui.min_rect().bottom() - top;
         changes.audio |= c.audio;
         changes.graphics |= c.graphics;
         changes.display |= c.display;
@@ -10506,6 +10611,9 @@ fn options_panel(
         panel::rule(ui);
         ui.label(RichText::new(ta_ui::i18n::t("Mods and the game folder are set in the launcher.")).font(body(12.5)).color(STEEL_DIM));
     });
+    if !compact {
+        fit.drawn(ctx, response.rect.height(), tall);
+    }
     // (Closed: the caller saves the settings, and says so if that fails.)
     response.exit
 }
@@ -10571,8 +10679,9 @@ impl State {
             self.apply_user_music();
         }
         // The menu's backdrop chosen afresh (or the season's look): it comes in behind the menu
-        // at once.
-        let backdrop_changed = before.gameplay.menu_backdrop != self.settings.gameplay.menu_backdrop
+        // at once. (Between the wall and the film there is nothing to load: the film waits behind the wall.)
+        let battle = |of: &ta_config::Config| of.gameplay.menu_backdrop == ta_config::MenuBackdrop::Battle;
+        let backdrop_changed = battle(&before) != battle(&self.settings)
             || before.launcher.seasonal_effects != self.settings.launcher.seasonal_effects
             || before.launcher.seasonal_theme != self.settings.launcher.seasonal_theme;
         if backdrop_changed && self.screen == Screen::Menu && self.showroom.is_none() && self.pending.is_none() {
@@ -11323,6 +11432,49 @@ mod tests {
         }
         assert!(!shows_identity_card(Page::Title, true, 0.0), "under the options");
         assert!(!shows_identity_card(Page::Title, false, 1.0), "the title's film watched");
+    }
+
+    /// Whatever the window, that card stands clear of the great plate under it, on the window, and both its lines lie
+    /// between its rails: for a short name and a long one, in English and in German.
+    #[test]
+    fn the_identity_card_stands_clear_of_the_great_plate() {
+        use egui::{Rect, pos2, vec2};
+        let text = |shapes: &[egui::epaint::ClippedShape]| -> Vec<Rect> {
+            fn each(shape: &egui::Shape, found: &mut Vec<Rect>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| each(shape, found)),
+                    // (Not the black their rims are of.)
+                    egui::Shape::Text(text) if text.override_text_color.is_none_or(|c| (c.r(), c.g(), c.b()) != (0, 0, 0)) => found.push(text.visual_bounding_rect()),
+                    _ => {}
+                }
+            }
+            let mut found = Vec::new();
+            shapes.iter().for_each(|clipped| each(&clipped.shape, &mut found));
+            found
+        };
+        let career = ta_config::profiles::Career { xp: 61_000, ..Default::default() };
+        for name in ["Kestrel", "The Commander of the Seventh"] {
+            let profile = ta_config::profiles::Profile { name: name.into(), ..Default::default() };
+            for (w, h) in [(640.0, 480.0), (940.0, 600.0), (1067.0, 600.0), (1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0), (2560.0, 1440.0), (3440.0, 1440.0)] {
+                let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+                let ctx = egui::Context::default();
+                crate::theme::install_compact(&ctx);
+                let (mut card, mut words) = (Rect::NOTHING, Vec::new());
+                for _ in 0..3 {
+                    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                    let mut output = ctx.run_ui(input, |ui| card = identity_plate(ui.ctx(), &profile, &career, ta_ui::title::Ground::Wall, 1.0).inner.rect);
+                    words = text(&output.shapes);
+                    output.textures_delta.clear();
+                }
+                let plate = ta_ui::title::Layout::new(screen, ta_ui::title::Ground::Wall).plate;
+                assert!(screen.contains_rect(card), "{card:?} in {w} × {h}");
+                assert!(card.bottom() + 3.0 <= plate.top() || card.left() >= plate.right() + 3.0, "{card:?} over the plate at {plate:?} in {w} × {h}");
+                assert_eq!(words.len(), 2, "its name and its rank: {words:?}");
+                let glass = card.shrink2(vec2(14.0, 5.5));
+                assert!(words.iter().all(|line| glass.contains_rect(*line)), "{words:?} in {glass:?}, {name} in {w} × {h}");
+                assert!(!words[0].intersects(words[1]), "{words:?}");
+            }
+        }
     }
 
     /// After a mission the campaign page opens no further than the campaign has got (a victory

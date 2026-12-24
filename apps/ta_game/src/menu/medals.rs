@@ -7,6 +7,7 @@ use egui::{Color32, CornerRadius, Mesh, Painter, Pos2, Rect, Response, RichText,
 use ta_ai::Difficulty;
 use ta_ui::i18n::{n, t};
 use ta_ui::metal::{self, Slab};
+use ta_ui::steel::{Lamp, Works};
 use ta_ui::widgets as w;
 
 use crate::theme::*;
@@ -86,8 +87,8 @@ pub fn small(painter: &Painter, right: Pos2, won: [bool; 3]) -> f32 {
 pub const CHOICE: f32 = 88.0;
 
 /// The difficulties side by side, each under the medal it earns: a click chooses one, the chosen
-/// pressed in with a brass bar as on every row of choices. `won`: each one's record in words (its
-/// best time), if it has one. True when the choice changed.
+/// behind lit glass with its lamps on. `won`: each one's record in words (its best time), if it has
+/// one. True when the choice changed.
 pub fn choice(ui: &mut Ui, value: &mut Difficulty, won: [Option<String>; 3]) -> Response {
     let (rect, mut response) = ui.allocate_exact_size(vec2(ui.available_width(), CHOICE), Sense::hover());
     let across = rect.width() / 3.0;
@@ -113,26 +114,28 @@ pub fn choice(ui: &mut Ui, value: &mut Difficulty, won: [Option<String>; 3]) -> 
         .collect();
     let ctx = ui.ctx();
     let painter = ui.painter();
-    painter.add(metal::slab(ctx, rect, Slab::Slot, 0.0, false));
+    painter.add(metal::slab(ctx, rect, Slab::Field, 0.0, false));
     let chosen = DIFFICULTIES.iter().position(|(d, _)| d == value).unwrap_or(1);
     let along = ta_ui::motion::glide(ctx, response.id.with("chip"), chosen as f32, ta_ui::motion::Pace::of(ctx).glide);
-    let chip = Rect::from_min_size(pos2(rect.min.x + across * along, rect.min.y), vec2(across, CHOICE)).shrink(2.5);
-    painter.add(metal::slab(ctx, chip, Slab::Steel, 0.0, true));
-    painter.add(metal::vgrad(Rect::from_min_max(pos2(chip.min.x + 8.0, chip.max.y - 5.0), pos2(chip.max.x - 8.0, chip.max.y - 3.0)), AMBER_BRIGHT, AMBER_DIM));
+    let chip = Rect::from_min_size(pos2(rect.min.x + across * along, rect.min.y), vec2(across, CHOICE));
+    painter.add(metal::slab_slim(ctx, chip, Slab::Main, 0.0, false));
+    let mut lamps = Works::new(ctx, 1.0);
+    lamps.lamps(Rect::from_min_size(pos2(chip.max.x - 12.0 - 19.0, chip.min.y + 12.0), vec2(19.0, 12.0)), 3, 3.0, Lamp::Green);
+    painter.add(lamps.done());
     for (k, hit) in hits.iter().enumerate() {
         let (plate, lit) = (plate(k), k == chosen);
         if !lit && hit.hovered() {
-            painter.rect_filled(plate.shrink(2.5), CornerRadius::same(1), Color32::from_white_alpha(10));
+            painter.rect_filled(plate.shrink(6.0), CornerRadius::ZERO, Color32::from_white_alpha(10));
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         medal(painter, pos2(plate.center().x, plate.min.y + 30.0), 14.0, k, won[k].is_some());
         let line = |words: &str, size: f32, y: f32, colour: Color32| {
-            let text = w::fitted_galley(ui, |size| RichText::new(words).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.9)), size, plate.width() - 12.0, 0.7);
+            let text = w::fitted_galley(ui, |size| RichText::new(words).font(strong(size)), size, plate.width() - 12.0, 0.7);
             let at = (pos2(plate.center().x, y) - text.size() / 2.0).round();
             painter.galley_with_override_text_color(at + vec2(1.0, 1.0), text.clone(), Color32::from_black_alpha(if lit { 170 } else { 90 }));
             painter.galley_with_override_text_color(at, text, colour);
         };
-        line(t(DIFFICULTIES[k].1), 12.5, plate.min.y + 56.0, if lit { Color32::from_rgb(255, 250, 214) } else if hit.hovered() { TEXT_BRIGHT } else { STEEL });
+        line(t(DIFFICULTIES[k].1), 12.5, plate.min.y + 56.0, if lit { CREAM_BRIGHT } else if hit.hovered() { TEXT_BRIGHT } else { STEEL });
         match &won[k] {
             Some(record) => line(record, 11.5, plate.min.y + 71.0, if lit { CREAM } else { GREEN }),
             None => line("–", 11.5, plate.min.y + 71.0, if lit { STEEL } else { STEEL_DIM }),

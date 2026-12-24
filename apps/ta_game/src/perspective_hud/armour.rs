@@ -17,7 +17,7 @@ use super::sight::Window;
 use super::{PHOSPHOR, View, sight};
 use crate::game::Game;
 use crate::perspective::{Cockpit, Perspective};
-use crate::theme::{AMBER, AMBER_BRIGHT};
+use crate::theme::{CREAM, CREAM_BRIGHT};
 
 /// How far the range finder reaches (world units).
 const REACH: f32 = 2600.0;
@@ -61,7 +61,7 @@ pub(super) fn sight(pen: &Pen, view: &View, window: &Window, p: &Perspective, ga
             Some(r) => format!("{:04}", metres(r).round().min(9999.0) as i32),
             None => "----".to_string(),
         };
-        let figure = pen.text(pos2(label.right() + pen.s(5.0), at.y + pen.s(1.5)), Align2::LEFT_BOTTOM, figure, 18.0, if range.is_some() { AMBER_BRIGHT } else { PHOSPHOR.gamma_multiply(0.6) });
+        let figure = pen.text(pos2(label.right() + pen.s(5.0), at.y + pen.s(1.5)), Align2::LEFT_BOTTOM, figure, 18.0, if range.is_some() { CREAM_BRIGHT } else { PHOSPHOR.gamma_multiply(0.6) });
         let unit = pen.text(pos2(figure.right() + pen.s(3.0), at.y), Align2::LEFT_BOTTOM, t("M"), 13.0, dim);
         room.push(label.union(figure).union(unit));
     }
@@ -88,7 +88,7 @@ fn reticle(pen: &Pen, c: Pos2) {
     for (y, half) in [(36.0, 10.0), (62.0, 7.0), (92.0, 10.0), (122.0, 7.0)] {
         pen.line(c + vec2(-pen.s(half), pen.s(y)), c + vec2(pen.s(half), pen.s(y)), 1.8, col);
     }
-    pen.dot(c, 2.8, AMBER_BRIGHT);
+    pen.dot(c, 2.8, CREAM_BRIGHT);
 }
 
 fn model_outline(pen: &Pen, center: Pos2, p: &Perspective, game: &Game) -> Rect {
@@ -119,7 +119,7 @@ fn model_outline(pen: &Pen, center: Pos2, p: &Perspective, game: &Game) -> Rect 
     }
     let scale = pen.s(34.0) / extent;
     for (points, aimed) in edges {
-        pen.line(center + points[0] * scale, center + points[1] * scale, 0.8, if aimed { AMBER_BRIGHT } else { PHOSPHOR.gamma_multiply(0.8) });
+        pen.line(center + points[0] * scale, center + points[1] * scale, 0.8, if aimed { CREAM_BRIGHT } else { PHOSPHOR.gamma_multiply(0.8) });
     }
     Rect::from_center_size(center, Vec2::splat(pen.s(72.0)))
 }
@@ -130,9 +130,9 @@ fn gun_cue(pen: &Pen, view: &View, p: &Perspective) {
     if let Some(m) = view.project(p.eye + dir * 800.0)
         && view.rect.contains(m)
     {
-        pen.circle(m, 8.0, 1.6, AMBER);
-        pen.line(m + vec2(-pen.s(15.0), 0.0), m + vec2(-pen.s(8.0), 0.0), 1.6, AMBER);
-        pen.line(m + vec2(pen.s(15.0), 0.0), m + vec2(pen.s(8.0), 0.0), 1.6, AMBER);
+        pen.circle(m, 8.0, 1.6, CREAM);
+        pen.line(m + vec2(-pen.s(15.0), 0.0), m + vec2(-pen.s(8.0), 0.0), 1.6, CREAM);
+        pen.line(m + vec2(pen.s(15.0), 0.0), m + vec2(pen.s(8.0), 0.0), 1.6, CREAM);
     }
 }
 
@@ -162,8 +162,8 @@ fn hull(pen: &Pen, c: Pos2, rd: &Readouts, fixed: bool) -> Rect {
     }
     // The turret, and the gun as it points (else along the view).
     let gun = rd.turret.map_or(0.0, |az| az + hull);
-    pen.circle(c, 6.0, 1.6, AMBER);
-    pen.line(c + turned(vec2(0.0, -pen.s(6.0)), gun), c + turned(vec2(0.0, -pen.s(26.0)), gun), 3.0, AMBER_BRIGHT);
+    pen.circle(c, 6.0, 1.6, CREAM);
+    pen.line(c + turned(vec2(0.0, -pen.s(6.0)), gun), c + turned(vec2(0.0, -pen.s(26.0)), gun), 3.0, CREAM_BRIGHT);
     Rect::from_center_size(c, Vec2::splat(pen.s(64.0))).union(Rect::from_center_size(c - vec2(0.0, pen.s(34.0)), Vec2::splat(pen.s(12.0))))
 }
 
@@ -181,12 +181,12 @@ fn director(pen: &Pen, c: Pos2, rd: &Readouts) -> Rect {
     let at = |x: f32, y: f32| c + turned(vec2(pen.s(x), pen.s(y)), hull);
     pen.path(vec![at(0.0, -22.0), at(6.0, -10.0), at(6.0, 16.0), at(3.0, 20.0), at(-3.0, 20.0), at(-6.0, 16.0), at(-6.0, -10.0), at(0.0, -22.0)], 1.5, PHOSPHOR.gamma_multiply(0.85));
     let train = rd.turret.unwrap_or(0.0);
-    pen.line(c, c + turned(vec2(0.0, -pen.s(r - 3.0)), train + hull), 2.6, AMBER_BRIGHT);
-    pen.dot(c, 3.0, AMBER);
+    pen.line(c, c + turned(vec2(0.0, -pen.s(r - 3.0)), train + hull), 2.6, CREAM_BRIGHT);
+    pen.dot(c, 3.0, CREAM);
     // Its bearing off the bow, as a ship gives it: degrees round from the bow to starboard.
     let below = pos2(c.x, c.y + pen.s(r + 13.0));
     let label = pen.text(below - vec2(pen.s(2.0), 0.0), Align2::RIGHT_CENTER, t("BRG"), 11.0, PHOSPHOR.gamma_multiply(0.8));
-    let figure = pen.text(pos2(label.right() + pen.s(6.0), below.y), Align2::LEFT_CENTER, format!("{:03.0}°", train.round().rem_euclid(360.0)), 14.0, AMBER_BRIGHT);
+    let figure = pen.text(pos2(label.right() + pen.s(6.0), below.y), Align2::LEFT_CENTER, format!("{:03.0}°", train.round().rem_euclid(360.0)), 14.0, CREAM_BRIGHT);
     Rect::from_center_size(c, Vec2::splat(pen.s(2.0 * r + 4.0))).union(label).union(figure)
 }
 

@@ -9,23 +9,23 @@ impl LauncherApp {
     /// through the Mods page: an import would install it again, and turn it on.
     pub(crate) fn map_import_blocks_mod_changes(&mut self) -> bool {
         if self.supcom.importing() {
-            self.notify("Wait for the Supreme Commander maps being made, then try again.", AMBER);
+            self.notify("Wait for the Supreme Commander maps being made, then try again.", WARN);
             return true;
         }
         if self.supcom.factions.importing() {
-            self.notify("Wait for the Supreme Commander factions being made, then try again.", AMBER);
+            self.notify("Wait for the Supreme Commander factions being made, then try again.", WARN);
             return true;
         }
         if self.supcom.music.importing() {
-            self.notify("Wait for the Supreme Commander music being made, then try again.", AMBER);
+            self.notify("Wait for the Supreme Commander music being made, then try again.", WARN);
             return true;
         }
         if self.supcom.menus.importing() {
-            self.notify("Wait for the Supreme Commander menus being made, then try again.", AMBER);
+            self.notify("Wait for the Supreme Commander menus being made, then try again.", WARN);
             return true;
         }
         if !self.maps.importing() { return false; }
-        self.notify("Checking and importing maps…", AMBER);
+        self.notify("Checking and importing maps…", WARN);
         true
     }
 
@@ -160,11 +160,11 @@ impl LauncherApp {
             }
             Action::Import(path) => {
                 if self.game_running() {
-                    self.notify("Close the game first: maps cannot be imported while it runs", AMBER);
+                    self.notify("Close the game first: maps cannot be imported while it runs", WARN);
                     return;
                 }
                 if self.installer.busy() {
-                    self.notify("Wait for the mod being installed, then import the maps again", AMBER);
+                    self.notify("Wait for the mod being installed, then import the maps again", WARN);
                     return;
                 }
                 self.maps.import(path, self.store.dir().join("mods"));
@@ -469,7 +469,7 @@ mod tests {
         assert!(text.starts_with("The Supreme Commander map could not be made") && colour == RED, "{text}");
         assert!(!app.config.mods.enabled.iter().any(|id| id == crate::supcom::PACK_ID), "nothing made, nothing turned on");
         let (text, colour) = told(&mut app, Outcome { imported: vec!["Open Palms".into()], made: vec!["scmp_002".into()], failed: failed(), ..Default::default() }).expect("told");
-        assert!(text.contains("but 1 could not be made") && colour == AMBER, "{text}");
+        assert!(text.contains("but 1 could not be made") && colour == WARN, "{text}");
         assert!(app.config.mods.enabled.iter().any(|id| id == crate::supcom::PACK_ID), "the maps made are turned on");
         let (text, colour) = told(&mut app, Outcome { error: Some("There is not enough space on the disk.".into()), ..Default::default() }).expect("told");
         assert!(text.ends_with("There is not enough space on the disk.") && colour == RED, "{text}");

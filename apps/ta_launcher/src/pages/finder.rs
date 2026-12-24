@@ -236,7 +236,7 @@ impl LauncherApp {
         self.finder_pictures(ctx);
         let (act, closed) = shown.inner;
         match act.and_then(|act| self.finder.verbs.get(act).cloned()) {
-            Some(Verb { why_not: Some(why), .. }) => self.notify(why, AMBER),
+            Some(Verb { why_not: Some(why), .. }) => self.notify(why, WARN),
             Some(verb) => {
                 if !verb.stays {
                     self.close_finder();
@@ -416,7 +416,7 @@ impl LauncherApp {
             in_game: false,
             msaa_running: 0,
             ray_tracing_running: false,
-            native: super::settings::native_resolution(ui),
+            native: super::settings::native_resolution(ui.ctx()),
             gpu_kind: super::about::computer(ui.ctx()).and_then(|hw| hw.gpu_kind),
             languages: &self.languages,
             language_dirs: &self.language_dirs,
@@ -570,7 +570,7 @@ impl LauncherApp {
         let painter = ui.painter().clone();
         painter.add(metal::well(rect, BG_DEEP));
         let typed = !self.finder.text.is_empty();
-        widgets::paint_glyph(&painter, widgets::Glyph::Search, pos2(rect.min.x + rect.height() * 0.5 + 2.0, rect.center().y), rect.height() / 32.0, if typed { AMBER_BRIGHT } else { AMBER });
+        widgets::paint_glyph(&painter, widgets::Glyph::Search, pos2(rect.min.x + rect.height() * 0.5 + 2.0, rect.center().y), rect.height() / 32.0, if typed { CREAM_BRIGHT } else { CREAM });
         // The key that closes it, which a click presses.
         let word = t("Esc");
         let width = widgets::galley(ui, RichText::new(word).font(strong(12.0))).size().x + 14.0;
@@ -619,7 +619,7 @@ impl LauncherApp {
             motion::glide_at(&ctx, glide, lines[chosen].y);
         }
         let mut act = None;
-        ta_ui::scroll::show_list(&mut slot, area, Behind::Well, |ui| {
+        ta_ui::scroll::show_list(&mut slot, area, Behind::Well, 0.0, |ui| {
             let (all, _) = ui.allocate_exact_size(vec2(crate::library::grid_width(ui.available_width()), height), Sense::hover());
             let at = |line: &Line| Rect::from_min_size(pos2(all.min.x, all.min.y + line.y), vec2(all.width(), line.height));
             if std::mem::take(&mut self.finder.reveal) {
@@ -681,16 +681,16 @@ impl LauncherApp {
         let frame = Rect::from_min_size(pos2(rect.min.x + 8.0, rect.center().y - plan.picture.y / 2.0), plan.picture).round_ui();
         let still = self.land_of(&hit.what).and_then(|field| self.stills.picture(&field.map).map(|(picture, _)| picture.clone()));
         let shown = still.map_or_else(|| self.shown_of(ui, &hit.what), Shown::Picture);
-        self.paint_shown(ui, frame, &shown, if on { AMBER_BRIGHT } else { STEEL });
-        painter.rect_stroke(frame.expand(0.5), CornerRadius::ZERO, Stroke::new(1.0, if on { AMBER_DIM } else { Color32::from_black_alpha(170) }), StrokeKind::Middle);
+        self.paint_shown(ui, frame, &shown, if on { CREAM_BRIGHT } else { STEEL });
+        painter.rect_stroke(frame.expand(0.5), CornerRadius::ZERO, Stroke::new(1.0, if on { LIVE_DIM } else { Color32::from_black_alpha(170) }), StrokeKind::Middle);
         // What Enter does, where that is not its name already, and the key's sign.
         let x = frame.max.x + space::M;
         let mut right = rect.max.x - space::M;
         if let Some(verb) = verb {
-            let ink = if verb.why_not.is_some() { STEEL_DIM } else { AMBER_BRIGHT };
+            let ink = if verb.why_not.is_some() { STEEL_DIM } else { CREAM_BRIGHT };
             paint_return(&painter, pos2(right - 7.0, rect.center().y), 1.0, ink);
             right -= 14.0 + space::S;
-            let label = widgets::galley(ui, RichText::new(&verb.label).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
+            let label = widgets::galley(ui, RichText::new(&verb.label).font(strong(11.5)));
             if verb.label != ta_ui::i18n::upper(&said.name) && label.size().x < (right - x) * 0.5 {
                 right -= label.size().x;
                 painter.galley_with_override_text_color(pos2(right, rect.center().y - label.size().y / 2.0), label, ink);
@@ -745,7 +745,7 @@ impl LauncherApp {
         if near < 1.0 {
             ctx.request_repaint();
         }
-        let frame = Framed { at: rect, inside: rect.shrink(4.0), hot: 0.0, on: false };
+        let frame = Framed { at: rect, inside: rect.shrink(Framed::EDGE), hot: 0.0, on: false };
         let inside = frame.inside.round_ui();
         ui.painter().rect_filled(inside, 0.0, BG_DEEP);
         const MARGIN: f32 = 14.0;
@@ -756,13 +756,13 @@ impl LauncherApp {
         // Its words: over the picture's foot what it is and its name; under it its figures, why the first thing
         // cannot be done now, and what there is to tell of it, as much as leaves the picture half its width.
         let kind = (said.kind != said.title && !said.kind.is_empty())
-            .then(|| widgets::fitted_galley(ui, |size| RichText::new(&said.kind).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)), 11.5, words.width(), 0.7));
+            .then(|| widgets::fitted_galley(ui, |size| RichText::new(&said.kind).font(strong(size)), 11.5, words.width(), 0.7));
         let title = title_galley(ui, &said.title, words.width());
         let mut room = words.height() + MARGIN - foot - 8.0 - inside.width() * 0.5;
         let mut told = Vec::new();
         let why = verbs.first().and_then(|verb| verb.why_not.as_deref()).unwrap_or_default();
         let indent = if said.lamp.is_some() { 14.0 } else { 0.0 };
-        for (text, size, ink, left, most) in [(said.facts.as_str(), 12.5, CREAM, indent, 2), (why, 13.0, AMBER, 0.0, 2), (said.text.as_str(), 13.0, TEXT, 0.0, 5)] {
+        for (text, size, ink, left, most) in [(said.facts.as_str(), 12.5, CREAM, indent, 2), (why, 13.0, WARN, 0.0, 2), (said.text.as_str(), 13.0, TEXT, 0.0, 5)] {
             let rows = ((room / 17.0).max(0.0) as usize).min(most);
             if text.is_empty() || rows == 0 {
                 continue;
@@ -788,7 +788,7 @@ impl LauncherApp {
         };
         let at = pos2(words.min.x, picture.max.y - title.size().y + 2.0);
         if let Some(kind) = kind {
-            show(pos2(at.x, at.y - kind.size().y), kind, AMBER);
+            show(pos2(at.x, at.y - kind.size().y), kind, CREAM);
         }
         show(at + vec2(1.0, 1.5), title.clone(), Color32::from_black_alpha(200));
         show(at, title.clone(), TEXT_BRIGHT);
@@ -833,7 +833,7 @@ impl LauncherApp {
                     }
                     paint_boss(ui, rect, icon, light);
                 }
-                Shown::Way(mode) => deck::paint_mode_glyph(&painter, mode, rect.center(), 1.6, AMBER),
+                Shown::Way(mode) => deck::paint_mode_glyph(&painter, mode, rect.center(), 1.6, CREAM),
                 Shown::Coming => {
                     let rail = Rect::from_center_size(rect.center(), vec2(rect.width() * 0.4, 6.0)).round_ui();
                     ta_ui::progress::paint(ui, rail, None, true);
@@ -845,7 +845,7 @@ impl LauncherApp {
         }
     }
 
-    /// What can be done, in `rect`: the first in brass across it, with Enter's sign on it, the others under it.
+    /// What can be done, in `rect`: the first lit, across it, with Enter's sign on it, the others under it.
     fn finder_verbs(&mut self, ui: &mut Ui, rect: Rect, verbs: &[Verb]) -> Option<usize> {
         let mut pressed = None;
         for (at, (place, verb)) in verb_places(ui, rect, verbs).into_iter().zip(verbs).enumerate() {
@@ -861,7 +861,7 @@ impl LauncherApp {
         let response = slot.add_enabled(verb.why_not.is_none(), button.size(place.width(), place.height()));
         if at == 0 {
             self.finder.button = verb.why_not.is_none().then_some(response.id);
-            let ink = if verb.why_not.is_some() { STEEL_DIM } else { Slab::Brass.text(0.0) };
+            let ink = if verb.why_not.is_some() { STEEL_DIM } else { Slab::Main.text(0.0) };
             paint_return(slot.painter(), pos2(response.rect.max.x - 20.0, response.rect.center().y), 1.1, ink);
         }
         let key = match at {
@@ -897,7 +897,7 @@ impl LauncherApp {
     /// Nothing answers (or the maps are being read still): said over the world by night.
     fn nothing_found(&mut self, ui: &mut Ui, rect: Rect) {
         let ctx = ui.ctx().clone();
-        let frame = Framed { at: rect, inside: rect.shrink(4.0), hot: 0.0, on: false };
+        let frame = Framed { at: rect, inside: rect.shrink(Framed::EDGE), hot: 0.0, on: false };
         let painter = ui.painter().clone();
         painter.rect_filled(frame.inside, 0.0, BG_DEEP);
         if let Some((world, come)) = self.posters.night(&ctx) {
@@ -925,34 +925,31 @@ impl LauncherApp {
     /// How wide the header's plate for the box is where there is `room` for it: a line to type in, as it seems,
     /// or the glass alone.
     pub(crate) fn finder_plate_width(room: f32, height: f32) -> f32 {
-        if room >= 190.0 { room.min(300.0) } else { height }
+        if room >= 190.0 { room.min(236.0) } else { height }
     }
 
-    /// The box's door in the header: a recessed line with a glass, which opens it, and the key that does.
+    /// The box's door in the header: a button with a glass on it, which opens it, and the key that does.
     pub(crate) fn finder_plate(&mut self, ui: &mut Ui, rect: Rect) {
         let ctx = ui.ctx().clone();
         let response = ui.interact(rect, ui.id().with("finder_plate"), Sense::click());
         let hot = ctx.animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), 0.12);
         let down = response.is_pointer_button_down_on();
         let painter = ui.painter().clone();
-        painter.add(metal::slab(&ctx, rect, Slab::Slot, hot, down));
-        let sunk = if down { 1.0 } else { 0.0 };
+        painter.add(metal::slab(&ctx, rect, Slab::Plain, hot, down));
         let key = crate::app::keys(&ctx, Modifiers::COMMAND, "K");
         let wide = rect.width() > rect.height() * 2.0;
-        let ink = STEEL.lerp_to_gamma(AMBER_BRIGHT, hot);
-        let glass = if wide { pos2(rect.min.x + rect.height() / 2.0 + 1.0, rect.center().y + sunk) } else { rect.center() + vec2(0.0, sunk) };
-        widgets::paint_glyph(&painter, widgets::Glyph::Search, glass, 1.15, ink);
+        let ink = |rest: Color32, lit: Color32| if down { ON_LIVE } else { rest.lerp_to_gamma(lit, hot) };
+        let inset = metal::slab_inset(rect.size());
+        let glass = if wide { pos2(rect.min.x + inset + 9.0, rect.center().y) } else { rect.center() };
+        widgets::paint_glyph(&painter, widgets::Glyph::Search, glass, 1.15, ink(STEEL, CREAM_BRIGHT));
         if wide {
-            // The key as a cap at its end, where the word leaves the room.
-            let cap = widgets::galley(ui, RichText::new(&key).font(strong(11.5)));
             let word = widgets::galley(ui, RichText::new(t("Search")).font(body(14.0)));
-            let x = rect.min.x + rect.height() + 2.0;
-            let at = Rect::from_min_max(pos2(rect.max.x - 10.0 - cap.size().x - 14.0, rect.center().y - 10.5), pos2(rect.max.x - 10.0, rect.center().y + 10.5)).round_ui();
-            painter.galley_with_override_text_color(pos2(x, rect.center().y - word.size().y / 2.0 + sunk), word.clone(), STEEL.lerp_to_gamma(TEXT_BRIGHT, hot));
-            if x + word.size().x + space::M < at.min.x {
-                painter.add(metal::slab(&ctx, at, Slab::Steel, hot, down));
-                metal::slab_text(&painter, at.center() - vec2(0.0, 0.5), cap, true, CREAM, down);
-            }
+            let x = glass.x + 15.0;
+            painter.galley_with_override_text_color(pos2(x, rect.center().y - word.size().y / 2.0).round_ui(), word.clone(), ink(STEEL, TEXT_BRIGHT));
+            // (The key at its end, where the word leaves the room.)
+            let key = widgets::galley(ui, RichText::new(ta_ui::i18n::upper(&key)).font(strong(12.0)));
+            let at = pos2(rect.max.x - inset - 4.0 - key.size().x, rect.center().y - key.size().y / 2.0).round_ui();
+            if x + word.size().x + space::M < at.x { painter.galley_with_override_text_color(at, key, ink(STEEL_DIM, STEEL)); }
         }
         widgets::focus_ring(ui, &response, rect.shrink(2.0));
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t("Search")));
@@ -966,11 +963,11 @@ impl LauncherApp {
 /// A kind's name over its things, a line drawn out from it.
 fn paint_title(ui: &Ui, rect: Rect, title: &str) {
     let painter = ui.painter();
-    let galley = widgets::galley(ui, RichText::new(ta_ui::i18n::upper(t(title))).font(strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+    let galley = widgets::galley(ui, RichText::new(ta_ui::i18n::upper(t(title))).font(strong(11.0)));
     let at = pos2(rect.min.x + 8.0, rect.max.y - galley.size().y - 3.0);
     let end = at.x + galley.size().x + 10.0;
     painter.add(metal::seam(egui::Rangef::new(end, (rect.max.x - 8.0).max(end)), (at.y + galley.size().y / 2.0).round_ui()));
-    painter.galley_with_override_text_color(at, galley, AMBER_DIM.lerp_to_gamma(AMBER, 0.45));
+    painter.galley_with_override_text_color(at, galley, CREAM_DIM.lerp_to_gamma(CREAM, 0.45));
 }
 
 /// `name` on one line `width` wide, the bytes `marks` of it lit.
@@ -980,7 +977,7 @@ fn name_job(name: &str, marks: &[std::ops::Range<usize>], ink: Color32, width: f
     let mut from = 0;
     for mark in marks {
         job.append(&name[from..mark.start], 0.0, format(ink));
-        job.append(&name[mark.clone()], 0.0, format(AMBER_BRIGHT));
+        job.append(&name[mark.clone()], 0.0, format(LIVE_BRIGHT));
         from = mark.end;
     }
     job.append(&name[from..], 0.0, format(ink));
@@ -1037,13 +1034,12 @@ fn paint_boss(ui: &mut Ui, rect: Rect, icon: NavIcon, light: f32) {
     // (A little up from the middle: the words take the foot.)
     let centre = pos2(rect.center().x, rect.min.y + rect.height() * 0.42);
     let boss = Rect::from_center_size(centre, Vec2::splat((rect.height() * 0.34).clamp(44.0, 84.0))).round_ui();
-    widgets::soft_glow(ui.painter(), boss.center(), boss.width() * 0.35, boss.width() * 1.1, AMBER.gamma_multiply(0.20 * light));
-    ui.painter().add(metal::slab(&ctx, boss, Slab::Steel, 0.0, false));
-    ui.painter().add(metal::bezel(boss.shrink(5.0), 2.0, false));
+    widgets::soft_glow(ui.painter(), boss.center(), boss.width() * 0.35, boss.width() * 1.1, LIVE.gamma_multiply(0.20 * light));
+    ui.painter().add(metal::slab(&ctx, boss, Slab::Plain, 0.0, false));
     let scale = boss.width() / 34.0;
     let c = boss.center().to_vec2();
     let near = egui::emath::TSTransform::from_translation(c) * egui::emath::TSTransform::from_scaling(scale) * egui::emath::TSTransform::from_translation(-c);
-    ui.with_visual_transform(near, |ui| widgets::paint_nav_icon(ui.painter(), icon, boss, AMBER_BRIGHT.gamma_multiply(0.4 + 0.6 * light)));
+    ui.with_visual_transform(near, |ui| widgets::paint_nav_icon(ui.painter(), icon, boss, CREAM_BRIGHT.gamma_multiply(0.4 + 0.6 * light)));
 }
 
 /// The foot of a picture going over into `dark`, whole at the foot of `rect`.
@@ -1385,9 +1381,11 @@ mod tests {
                         if !launcher.spoken.iter().any(|c| c.focused && c.id == control.id) {
                             continue;
                         }
+                        // (A slider has the arrows to itself from the frame after it has the keys.)
+                        launcher.frame(Vec::new());
                         launcher.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
                         launcher.frame(Vec::new());
-                        let now = launcher.spoken.iter().find(|c| c.focused).unwrap();
+                        let now = launcher.spoken.iter().find(|c| c.focused).unwrap_or_else(|| panic!("{page:?} at {pixels}: {key:?} from {:?} at {} left nothing with the keys", control.name, control.rect));
                         assert!(now.role == Role::Window || head.contains(&now.id) == head.contains(&control.id), "{page:?} at {pixels}: {key:?} from {:?} at {} went across to {:?}", control.name, control.rect, now.name);
                     }
                 }

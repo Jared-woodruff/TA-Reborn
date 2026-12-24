@@ -149,8 +149,7 @@ Worth trying, even if not all of them land.
 [RELEASING.md](RELEASING.md) has the whole procedure. What the build machines cannot check, having none of
 the game's data:
 
-1. The test suites with the game installed (`cargo test --release --workspace --locked`), once more with
-   `TA_UI_FONT=bundled`, the interface as on Linux and macOS.
+1. The test suites with the game installed (`cargo test --release --workspace --locked`).
 2. The computer players' soak test on a land map (`Sherwood`), a sea map (`Coast To Coast`, with
    `TA_TEST_MINUTES=20`) and a metal world (`Metal Heck`), and every campaign mission.
 3. Pictures of a battle in both cameras and of every page, in English and German, looked at.

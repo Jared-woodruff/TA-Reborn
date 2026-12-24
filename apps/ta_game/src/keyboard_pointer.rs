@@ -191,7 +191,7 @@ pub fn hint(ctx: &egui::Context, view: egui::Rect, keys: &ta_config::Keys) {
         |ui| {
             egui::Frame::new().fill(egui::Color32::from_black_alpha(225)).inner_margin(8.0).show(ui, |ui| {
                 ui.set_max_width(width);
-                ui.add(egui::Label::new(egui::RichText::new(line(n("Keyboard pointer · {keyboard_pointer}: off"))).color(egui::Color32::WHITE)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(line(n("Keyboard pointer · {keyboard_pointer}: off"))).color(crate::theme::TEXT_BRIGHT)).wrap());
                 ui.add(egui::Label::new(line(n("Arrows: pointer · Enter: select · End: order · {help}: help"))).wrap());
             });
         },

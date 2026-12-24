@@ -40,9 +40,9 @@ crates/
   ta_ui         the shared look: palette, fonts, egui style, custom widgets, panel chrome
 installer/      NSIS script + build scripts (requires the GOG install at setup); `licenses/`
                 standard licence texts for the third-party notices
-branding/       TA Reborn's own art, drawn from code: the emblem by
-                `tools/branding/emblem.py` (`emblem.svg` and a PNG per size, a cut of its own
-                up to 32 px; the window icons and the launcher's emblem, `ta_ui::icon`), the
+branding/       TA Reborn's own art, drawn from code: the emblem, modelled with the logo in
+                `tools/branding/render.py` and cut by `tools/branding/emblem.py` (`emblem.svg` and
+                a PNG per size, a cut of its own up to 32 px; the window icons, `ta_ui::icon`), the
                 icon and the installer's pictures from it by `ta-tools brand`; embedded in both
                 executables by their build scripts (`windows_resources.rs`; the commit a
                 build is made from comes from `apps/build_info.rs`)
@@ -113,7 +113,7 @@ completed matches and wins. Cumulative score division preserves progress between
 checkpoints. Rank thresholds are `250 * (level - 1) * level`, with levels 1 through 100,
 counted on `Career::total_xp`: the battles' XP and the achievements' rewards by tier
 (`Tier::reward`, worked out from the unlocks, so nothing more is stored). A title every five
-levels (`RANKS`, 21 with an insignia each, `crates/ta_ui/badges/ranks.png`), and past level
+levels (`RANKS`, 21 with a plate each), and past level
 100 a service star for each `STAR_XP`. `MatchCounters::xp_breakdown` splits a match's XP by
 source for its result's page (`ta_ui::profiles::BattleRecord`).
 Counters saturate; one match awards at most 1,000,000 XP. Match identities are never
@@ -142,10 +142,12 @@ The launcher's Profile page (`apps/ta_launcher/src/app/profile_page.rs`) reads t
 worker, and shows it on pages of its own: the commander's plate (`pages/plate.rs`) and under it
 the last battles and what is within reach (`service.rs`), the case of medals (`medals.rs`), the
 campaigns' roads (`campaigns.rs`), the battles (`annals.rs`) and the commanders (`roster.rs`).
-Their medals and insignia are struck in the launcher (`foundry.rs`): the shapes come as one
-picture of dies (`dies/dies.png`, `tools/profiles/badges.py --dies`), a piece's relief is worked
-out once on a thread of its own, and lighting it is a few sums a pixel, done again only when its
-lamp or the piece has moved. The game's dossier (`CareerWindow`) draws `ta_ui::profiles::hero`
+Medals, rank plates, the benchmark's class medals and the emblem are struck by the program, in the
+launcher and the game alike (`ta_ui::mint`): the devices come as one picture of dies
+(`crates/ta_ui/dies/dies.png`: how far each place lies from a shape's edge, cut by
+`tools/profiles/badges.py`), the frames, the metal and the light are worked out at the size a piece
+is shown at. `ta_ui::badges` keeps pictures of them, made on worker threads; what turns to the
+pointer in the launcher is its relief lit anew (`foundry.rs`). The game's dossier (`CareerWindow`) draws `ta_ui::profiles::hero`
 (the head, sized by `HeroSize`) over the `CareerView`'s tabs.
 `ProfileStore::release` lets go of a profile about to be deleted; the launcher moves its
 folder to the Recycle Bin. `ta_ui::i18n::grouped` groups a number's digits as the language
@@ -3005,8 +3007,24 @@ where the units go (`hud/domain.rs`, below).
   player's own scale (it shows there what it does) and a battle's dialogs the battle's. A changed
   scale is laid out twice (`ta_ui::zoom::settle`), and a page going out keeps the size it had.
   `PageFit` (`page_fit.rs`) gives a page the height its panel leaves.
-* **The title menu's film** (`backdrop.rs`; Settings · Interface · MENU BACKDROP, FILM or
-  BATTLE): behind the title menu a film of short scenes, each staged live on one of TA Reborn's
+* **The title menu** (`menu.rs`; its page `ta_ui::title`): the great logo on the wall, both sides'
+  signs behind it, and under it six plates, three in a row, hung in conduits that run off the window
+  (`title::Layout`: where all of it stands, by the window's size alone). Three lists take turns in the
+  plates: the main one, SINGLE PLAYER's and EXTRAS', the last two with a way back under them (Escape
+  too). The main list's plate in the middle leads on to where the player was (`menu/way_back.rs`:
+  CONTINUE, NEXT MISSION, NEXT BATTLE, DEFEND A SYSTEM, REMATCH or TUTORIAL, its lamps alight; SKIRMISH with
+  nothing to go back to). What the plate the pointer or the keys are on is for is said over them
+  (`title::say`), of the way back while they are on none. A plate that comes in another's place takes no
+  click of the press that brought it (`ta_ui::fresh`). At the foot stand the version, the build and the
+  mods that are on, by name as far as there is room (`foot_line`), WATCH at the left and the jukebox at
+  the right; the commander's plate is at the upper right. MENU BACKDROP (Settings, Interface) says what
+  is behind it: WALL, as it comes; FILM or BATTLE. Over a picture (those two, or a menu theme's own:
+  `title::Ground::Picture`) the logo stands small at the upper left and the plates along the foot, on a
+  shade. The wall is drawn in a pass of its own under everything (`App::wall_shapes`, `interface_pass`),
+  so that the sky the game came from lies over it until it has cleared (`loading/arrival.rs`), and the
+  battlefield under it is neither drawn nor played on meanwhile.
+* **The title menu's film** (`backdrop.rs`): a film of short scenes, each staged live on one of TA
+  Reborn's
   worlds, a world a visit to the menu (`Plan::choose`, `worlds_in_turn`: the one after the
   world shown last; in a season with scenes of its own, Halloween, Christmas, the New Year, the
   launcher's seasonal setting's, its world on the first visit, its scene first, its scenes
@@ -3025,25 +3043,24 @@ where the units go (`hud/domain.rs`, below).
   leaves a narration, the interface and the wind alone), the next scene's cast put down in its
   weather (`Effects::scene_weather`: its rain, else the world's own, timed from the scene's
   start whenever in the battle it comes) with its moon. The camera is the scene's free camera
-  (`StageRun::free_view`), the picture shifted right of the title menu by a lens shift
-  (`Camera::view_offset`, half the room `menu::title_column_right` leaves), its lens focused on
-  what it looks at (a gentle depth of field, `backdrop::lens`), the eye leaning a little
+  (`StageRun::free_view`), its lens focused on what it looks at (a gentle depth of field, `backdrop::lens`), the eye leaning a little
   towards the pointer, still looking at the same place (`lean`); with reduced motion each
   scene holds its first view. The film's battles play under the menu's music
   (`GameAudio::scene_level`, `SOUND_LEVEL` of the effects) and step back only a little behind
   the title menu (`Post::backdrop` at `TITLE_BACKDROP`), fully behind its pages. A caption
-  names the world and the moment as each scene comes up (bottom right, a rule before the
-  world's name). Left alone on the title menu 45 seconds, or with WATCH in its footer, the
-  menu steps aside (it fades out first, the footer and the profile's card with it), black
-  bars come in for 2.39:1, the picture centres and the caption moves into the lower bar, a
-  hint at first how to come back; any key, click, wheel or move of the pointer (after a
+  names the world and the moment as each scene comes up (at the right, over the menu's
+  plates, a rule before the world's name). Left alone on the title menu 45 seconds, or with
+  WATCH at its foot, the menu steps aside (it fades out first, the wall, the foot and the
+  commander's plate with it), black bars come in for 2.39:1 and the caption moves into the
+  lower bar, a hint at first how to come back; any key, click, wheel or move of the pointer (after a
   moment's grace) brings the menu back (`watch_menu_film`). The battle of old plays instead
   (`attract_setup`, fast-forwarded into its fighting) when chosen, or when no world can play
   (its map missing, or a mod without the scenes' units, `prune_missing`). Changing the setting
   on the menu brings the new backdrop in at once (`RestoreMenuBackdrop`). Captures:
   `TA_BACKDROP=<world>/<scene>` (`highlandrift/crossing`; a world alone: its opener),
   `TA_BACKDROP_WATCH=1`, `TA_BACKDROP_DIR=<dir>` (scenes read from a folder, while writing
-  them); `TA_ATTRACT_MAP` plays the battle of old.
+  them); `TA_ATTRACT_MAP` plays the battle of old. (With either named its picture is behind the
+  menu, whatever MENU BACKDROP says.)
 * **Archives** (the title menu; `--open archives`): the unit encyclopaedia and the credits.
   The encyclopaedia (`encyclopaedia.rs`, `--open units`) lists every unit type with a side and
   a name, mods' too, by side and name (filters: side and `Kind` by locomotion and TA's KBOT
@@ -3170,34 +3187,40 @@ where the units go (`hud/domain.rs`, below).
   (what Explorer passes for the file types the installer registers) opens straight away,
   without the intro; one that can't be read (another version's, say) says why in a message
   box and leaves the player at the main menu.
-* **Look** (`ta_ui`, shared with the launcher): Total Annihilation's own, after its
-  screens (the battle room, the load game dialog, the main menu, the in-game buttons):
-  grimy dark metal, steel pipe frames, olive-black wells, gunmetal buttons with cream
-  stencil lettering, green lamps; brass for the main action and focus; Bahnschrift read
-  from the Windows font folder, else Sofia Sans, bundled (below). `theme` holds the palette (`AMBER` and its kin are the
-  brass: the names stayed), the spacing scale (`space`) and the egui style (`install` for
-  the launcher's roomy one; the game's `install_compact` keeps the HUD, tooltips and
-  drop-downs dense). `metal` paints the materials, as shapes so that panels can put them
-  behind contents laid out first (`Painter::set` on a `Shape::Noop`): a generated grime
-  texture that tiles, anchored to the screen, over every `plate`; `backdrop` (TA's tiled
-  plates, browner and bluer, with seams and etched traces); `pipe_frame` (pipes whose ends
-  run past the corners into bolted joints, collars on long runs; `pipe_inset` says where
-  the contents may start), `pipe_rule`, `bezel`, `well`, `seam`; `slab` (gunmetal, brass,
-  rust or a dark slot, bevelled and scuffed; pressed ones light up as TA's do) and
-  `arrow_slab`; `lamp`; and the lettering: `embossed` (outlined and shadowed as TA's
-  titles are), `slab_text` and `chrome` (the title's polished steel, its bands placed from
-  the font's capitals). `widgets` has the buttons, cards (a plate in a thin pipe frame;
-  flagged ones get their top joints plated in the colour and a lit lamp), switches (a gunmetal knob
-  uncovering a green lamp), segmented selectors and the navigation (a lamp lit on the page
-  shown); `panel` the chrome: `Panel` (a plate in a pipe frame; header with an outlined
-  title, subtitle, back or close, over a pipe rule capped by joints in its accent; its contents
-  use the roomy style; with `max_height` its body scrolls, and `show_with_footer` /
-  `modal_with_footer` keep a footer, a dialog's buttons, in sight under it), shown as a `page` over the front end's live battle (which the menu
-  dims behind its pages with `page_backdrop`, lighter than a modal's, crossfading with the
-  title's `vignette`; the renderer grades it down too, `Post::backdrop`) or as a `modal`
-  (dimmed backdrop, input blocked), plus the title menu's entries (dark slots in steel
-  with a lamp), list rows, key caps, the busy bar (lamps lighting in turn) and the big
-  call-to-action button. Every front-end
+* **Look** (`ta_ui`, shared with the launcher): Total Annihilation's own, after its screens (the
+  main menu, the battle room, the load game dialog, the in-game buttons): a near-black wall etched
+  with circuits, screens of dark green glass in thin steel conduits bolted at their corners, buttons
+  of glass between two bolted ends, worn grey-green plates for orders and switches, heavy narrow
+  letters in worn cream metal, green lamps for what is on, chosen or at work and red ones for what
+  is wrong. Nothing is round, nothing is gold, nothing glows without a reason, and no frame stands
+  inside a frame.
+  `theme` holds the palette by what each colour is for (`CREAM` for words, `TEXT` for sentences,
+  `STEEL` for the quieter ones, `LIVE` the green light, `WARN`, `RED`; a `Palette` where a theme has its
+  own), the typeface (Sofia Sans, compiled in, in the five cuts `tools/fonts/sofia_sans.py` makes of it:
+  `body`, `value`, `label`, `strong` and `display`), the spacing scale (`space`) and the egui style
+  (`install` for the launcher's roomy one; the game's `install_compact` keeps the HUD, tooltips and
+  drop-downs dense). `steel` is the steelwork: parts modelled and lit in Blender
+  (`tools/look/steel.py`, the wall and both sides' signs by `wall.py`, packed by `pack.py` into
+  `crates/ta_ui/steel/`), made for each display once, at its own pixels and at the few weights the
+  interface uses, and put up one to one by `Works` in a single mesh: a conduit goes into its fitting
+  without a step at any scale. `metal` puts the materials up by what they are for, as shapes so that
+  panels can paint them behind contents laid out first (`Painter::set` on a `Shape::Noop`): `slab`
+  (`Slab`: a plain button, the main one with green light behind its glass, one that ends or deletes
+  something, a field, an order's plate), `screen`, `bezel`, `seam`, `lamp`; and the lettering,
+  `embossed` and `slab_text`. `screen::Screen` is a great screen in its frame, joined to the next by
+  conduits, its steel lighter in a small window; `logo` the game's name, whole and as far as the
+  nanolathe has built it (`great`) or flat for a header (`tools/branding/logo.py`, `render.py`); `mint`
+  strikes the medals and insignia from their dies at the size they are shown at; `progress` is the row
+  of lights. `specimen` draws them all on sheets, for looking at.
+  `widgets` has the buttons (`ActionButton`), cards, switches, segmented selectors, drop-downs and the
+  navigation (three lamps alight on the page shown); `panel` the chrome: `Panel` (a screen in its
+  frame; a header with the title, a subtitle, lamps where something is wrong or wants seeing to, back
+  or close, over a bar; its contents use the roomy style; with `max_height` its body scrolls, and
+  `show_with_footer` / `modal_with_footer` keep a footer, a dialog's buttons, in sight under it),
+  shown as a `page` over what is behind the menus (which they dim with `page_backdrop`, lighter than
+  a modal's; the renderer grades it down too, `Post::backdrop`) or as a `modal` (dimmed backdrop,
+  input blocked), plus list rows, key caps, the busy bar and the great button a page is for, five
+  lamps in it (`hero_button`). Every front-end
   page (title, skirmish, campaign, records, multiplayer, lobby) and battle dialog (pause,
   options, statistics, controls, victory/defeat) is built from them; `--open <page>`
   (records, multiplayer, options, `options-<category>`, `options-search` with
@@ -5542,23 +5565,19 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   they have every letter of; other text (Cyrillic, Chinese...) is drawn in the interface's
   font at their size (`TaFont::covers`), and TA's own button words ("Options Menu") are
   translated where the template has them.
-* The interface's typeface (`theme::ui_face`): Bahnschrift from Windows'
-  fonts (its weight axis for text at 400 and 600, weight 700 at width 75 for titles), read at
-  runtime, never shipped. Where it is missing (Linux, the Steam Deck, macOS; `TA_UI_FONT=bundled`
-  anywhere) it is Sofia Sans (SIL Open Font License 1.1, `crates/ta_ui/fonts/`, compiled in):
-  Semi Condensed for text at the same weights, Extra Condensed for titles at 700 (as wide as
-  Bahnschrift's condensed bold; Condensed is a sixth wider), at the same sizes: its lines are
-  Bahnschrift's 1.2 em, so the layouts made for Bahnschrift hold, and its text is 3 to 14%
-  narrower, its capitals 8% shorter. (Drawn 4% larger, to match Bahnschrift's lower case, its
-  lines were 4% taller and pushed controls below the fold of small windows; its line height
-  made shorter to match, egui's whole-pixel baselines left capitals a pixel high at some
-  sizes.) Sofia Sans draws Cyrillic in its Bulgarian forms by default and keeps the Russian
-  ones behind its Russian `locl`, which egui's shaping (no language) never asks for: the
-  bundled copy maps those 30 characters to their Russian forms (`tools/fonts/sofia_sans.py`;
-  `fonts/README.md` says what and why). The third-party
-  notices carry its licence (`ta-tools notices`). Photo captions and the credits' letters
-  take the same faces (`ui_face`).
-* Chinese, Japanese and Korean (`theme::cjk_faces`): Bahnschrift has none of them, so the
+* The interface's typeface (`theme::ui_face`) is Sofia Sans (SIL Open Font License 1.1,
+  `crates/ta_ui/fonts/`), compiled in, the same on every system. Five cuts of it, one for each of
+  `theme::Weight`: Semi Condensed for sentences (`Regular`) and values (`Value`), Extra Condensed for
+  captions (`Label`), names and buttons (`Strong`) and titles (`Display`). `tools/fonts/sofia_sans.py`
+  makes them from Google Fonts' files: each one weight; its letters larger than their em, in lines of
+  1.2 em; its capitals set apart as on a machine's plates, in the `kern` feature, so that whatever
+  letters or measures a word has it (`RichText::extra_letter_spacing` is not used for it); the figures
+  of values and labels all as wide as each other. Sofia Sans draws Cyrillic in its Bulgarian forms by
+  default and keeps the Russian ones behind its Russian `locl`, which egui's shaping (no language) never
+  asks for: those 30 characters are mapped to their Russian forms (`fonts/README.md` says what else and
+  why). The third-party notices carry its licence (`ta-tools notices`). Photo captions and the credits'
+  letters take the same faces (`ui_face`).
+* Chinese, Japanese and Korean (`theme::cjk_faces`): Sofia Sans has none of them, so the
   system's own faces follow it in every family, read at runtime (Windows: Microsoft YaHei UI,
   Microsoft JhengHei UI, Yu Gothic UI, Malgun Gothic, regular and bold; elsewhere Noto Sans
   CJK), never shipped: the interface language's first (its bold in the strong and display
@@ -5602,9 +5621,8 @@ own, as `Sounds` has.) The header's music control (`music_control.rs`, beside th
 profile; in the compact header beside the title): the note turns it on and off (lit, three bars
 dancing under it while a track plays; dim and struck through when off), the arrow opens a
 panel with the track playing, the volume and NEXT TRACK. `--show music` shows it as if a
-track played, its panel open. Motion: pages slide in (`page_since`), a brass marker follows the page
-in the menu (`animate_value_with_time`), the PLAY button's gleam (every five seconds), the
-hero's radar (`radar`, redrawn at 30 frames a second), notices sliding in, and the
+track played, its panel open. Motion: pages slide in (`page_since`), the
+lamps of the page shown come on one after another in the rail, notices sliding in, and the
 deployment on PLAY (`paint_launch`, while the game starts: 1.8 s at the least, then until its
 window is in front of the launcher's, which goes down to the taskbar or closes behind it).
 
@@ -5615,9 +5633,9 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   one gone wrong, a mod that is on with errors, else the updates waiting, the benchmark running.
   In a small window (`compact_layout`) a narrow rail of icons (`nav_compact`,
   `ta_ui::widgets::nav_icon_item`: lamps and badges kept, names and keys in tooltips) replaces it,
-  the compact header names the page and carries PLAY beside the profile. The logo (the emblem and
-  TA REBORN, in either header) is the website's link: under the pointer or with the keys it warms
-  to brass and its subtitle reads TA-REBORN.COM ↗; a click or Enter opens https://ta-reborn.com/
+  the compact header names the page and carries PLAY beside the profile. The logo (its flat cut,
+  `ta_ui::logo::flat`; the emblem and TA REBORN in the compact header) is the website's link: under the pointer or with the keys
+  green light comes up behind it and TA-REBORN.COM ↗ stands under it; a click or Enter opens https://ta-reborn.com/
   (`app::WEBSITE_URL`) through `Action::OpenUrl`, as every link opens (`website_link`). The
   project's GitHub page is on About (SOURCE ON GITHUB). Quick start leads a commander yet to finish
   a battle to the tutorial; the recent saves preselect the newest that can still be continued, and
@@ -5679,8 +5697,8 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   (`pages/score.rs`), its class a medal, over the pictures the run took; a run just ended arrives
   on it once, in three seconds. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
   without a graphics card (`raster.rs`: egui's own shapes laid out in a context of its own), so that
-  it is the same from every window. **The About page** opens on the emblem before the sun as it comes
-  over the world (`pages/dawn.rs`).
+  it is the same from every window. **The About page** opens on the great logo, built out of its
+  lattice as the sun comes over the world behind it (`pages/dawn.rs`).
 * **The box for everything** (`pages/finder.rs`; what it finds `pages/finder/found.rs`, how near a
   name comes `matching.rs`): Ctrl+K, Ctrl+F on pages without a search of their own, or the plate in
   the header. It is searched at a key press, not each frame; what can be done with a thing is what
@@ -5694,8 +5712,8 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   place, one taken back is offered no more.
 * **Launcher interaction polish**: static labels cannot be selected; text fields keep
   normal editing and selection. Footer
-  save indicators are vector marks centred on their first text line. Original steel/brass
-  contextual pointers (`cursor.rs`) follow egui hit testing, UI scale, cursor size and
+  save indicators are vector marks centred on their first text line. Original
+  contextual pointers in worn cream and steel (`cursor.rs`) follow egui hit testing, UI scale, cursor size and
   contrast preferences; they only replace the native pointer inside the focused window.
   Interface settings can disable them to retain the operating system's accessibility
   pointer. `TA_CURSOR_PREVIEW=1` displays an artwork sheet for visual QA. Dossier geometry
@@ -5754,8 +5772,8 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   page offers for it, built afresh each frame from what it is now: a vector mark, the action
   in capitals, the page's key for it, and for what cannot be done now the reason under its
   name (what can never apply to it, removal of a built-in skin say, is left out). The plate is
-  the hints' metal, heavier: the item's name and what it is head it, a brass edge along its
-  top; the hovered or focused entry has a brass lead and a warm band (rust red for removal).
+  dark glass in a small steel frame: the item's name and what it is head it; the hovered or focused
+  entry has green light behind it (red for removal).
   While open it is egui's top modal layer: the page under it takes no clicks (a click outside
   only closes it) and no keys; Escape, a click outside or the wheel over the page close it.
   Shift+F10 opens it on the card with the keys, its first entry focused; the Menu key comes as
@@ -5877,10 +5895,10 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   shot covers it, and any key or click cuts it short; one over the network goes on for everybody. A
   saved game catches up under it, the light telling how far it is, with CANCEL in the corner.
   *The game's own start*, and its way back to the menus, has the world from orbit (`world.rs`): the
-  sun comes up as far as the loading has come, and the game's name (`ta_ui::lockup`) is built with it.
-  Loaded, the eye falls into the clouds, and they part on the menu's film (whose camera comes down
-  the last of the way), the intro's room or the battle's table; the title menu takes the name to its
-  corner, and input from its first frame. Out of a battle the eye climbs from the battlefield's last
+  sun comes up as far as the loading has come, and the game's name (`ta_ui::logo`) is built with it, letter by letter.
+  Loaded, the eye falls into the clouds, and they part on the title menu's wall or its film (whose
+  camera comes down the last of the way), the intro's room or the battle's table; the title menu
+  takes the name to its place, and input from its first frame. Out of a battle the eye climbs from the battlefield's last
   picture (`scene::copy`) through the same clouds. With reduced motion, and where the clouds'
   pipeline is not made yet, one picture fades into the other.
   *The bay* (`ta_ui::loading`) is the benchmark's, a menu theme's, and what a graphics card gets that

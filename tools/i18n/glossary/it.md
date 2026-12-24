@@ -983,3 +983,13 @@ The surprise skins are named for their colours, not word for word (Paddock is ra
 | UNDER WAY / ALL IN / goes in / Up next (downloads and installs) | IN CORSO / TUTTO PRONTO / si installa / Prossima in coda |
 | Made (one key for a map and for a whole part of the import) | Fatto (agrees with neither) |
 | as it came / back to how it came / CHANGED (settings) | com'erano in origine / Riporta com'era in origine / MODIFICATE |
+
+## The look of 1997 (December 2026)
+
+| English | Italiano |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | medaglia |
+| wear a medal / take it off (up to five on the profile) | portare, indossare / togliere |
+| the commanders of this device / change commander | comandanti di questo dispositivo / cambiare comandante |
+| the wall (behind the title menu, with both sides' signs) | la parete |
+| win rate / duration (a battle's) | tasso di vittorie / durata |

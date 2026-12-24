@@ -1,36 +1,33 @@
-//! The battles of a career, the Profile page's MATCH HISTORY: each a strip with the land it was fought on
-//! coming up out of the dark at its left, how it came out, what it was and when, and what was destroyed, built
-//! and lost in it. A battle whose replay is still there is watched with a press. Only the lands of the strips
-//! in sight are asked for, and only the strips about them laid out, however long the list.
+//! The battles of a career, the Profile page's BATTLES: each a row with the land it was fought on, what it was and when,
+//! and how it came out; beside them the chosen one, its land large, what was destroyed, built and lost in it, the medals
+//! earned in it, and its replay to watch where that is still there. Only the lands of the rows in sight are asked for,
+//! and only those rows laid out, however long the list. In a page with no room beside the list a press on a row watches
+//! its battle.
 
-use egui::{Color32, FontId, Id, Rect, Response, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2};
-use ta_config::profiles::MatchRecord;
+use std::cell::RefCell;
+
+use egui::{Color32, Id, Rect, RichText, Sense, Ui, Vec2, vec2};
+use ta_config::achievements::{self, Achievement};
+use ta_config::profiles::{Career, MatchRecord};
 use ta_ui::i18n::{grouped, n, t, tf};
 use ta_ui::profiles::{CampaignSummary, CareerData, utc_date};
 use ta_ui::tooltip::TooltipExt as _;
-use ta_ui::{metal, motion};
 
-use super::deck::Mode;
-use super::plate::Asked;
-use super::posters::Framed;
-use super::reels::{self, Glyph};
-use super::service::{called, ended, field, kind, none_yet, when};
+use super::deck::{self, Mode};
+use super::plate::{self, Asked};
+use super::service::{called, ended, field, kind, land_name, none_yet, when};
 use crate::app::LauncherApp;
-use crate::library;
+use crate::foundry;
+use crate::library::screen::{self, Screen, Stand, by};
+use crate::library::{self, Card, Column, Empty, Fact};
 use crate::theme::*;
-use crate::widgets;
+use crate::widgets::ActionButton;
 
-/// How tall a strip is, and the room between two.
-const STRIP: f32 = 88.0;
-const APART: f32 = 9.0;
-/// How much of a strip its picture has, and at most how wide it is.
-const PICTURE: f32 = 0.34;
-const WIDEST: f32 = 420.0;
-/// From how wide a strip its numbers stand in columns.
-const COLUMNS: f32 = 740.0;
-/// How many strips either side of those in sight are laid out with them: a career that has no more is there
-/// whole for the keys and for a screen reader, and one of thousands costs no more than it.
-const ABOUT: usize = 40;
+/// How tall a row is in a small window and in a large one, and how wide its picture is by that.
+const ROW: (f32, f32) = (52.0, 60.0);
+const PICTURE: f32 = 1.75;
+/// How wide a row has the XP a battle earned.
+const XP: f32 = 96.0;
 
 /// Which battles are listed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,8 +68,9 @@ pub(crate) struct Annals {
     listed: Vec<usize>,
     counts: [usize; 3],
     by: Option<By>,
-    /// The strip that has the keys: laid out wherever it is, for them to go on from.
-    held: Option<usize>,
+    /// The battle told of beside the list, by its record's name; and whether it is to be brought into sight.
+    chosen: Option<String>,
+    reach: bool,
 }
 
 /// What the battles were looked through for: which reading of the record, which of them, the words, and the
@@ -86,6 +84,11 @@ struct By {
 }
 
 impl Annals {
+    /// Has the battle of this name told of, in sight among all of them.
+    pub(crate) fn choose(&mut self, id: &str) {
+        *self = Self { chosen: Some(id.to_owned()), reach: true, ..Self::default() };
+    }
+
     /// The battles listed: those chosen that have every word looked for in what is said of them.
     fn of(&self, history: &[MatchRecord], campaigns: &[CampaignSummary]) -> Vec<usize> {
         let words: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
@@ -103,7 +106,6 @@ impl Annals {
         self.counts = Shown::ALL.map(|shown| data.history.iter().filter(|record| shown.takes(record)).count());
         self.listed = self.of(&data.history, &data.campaigns);
         self.by = Some(by);
-        self.held = None;
     }
 }
 
@@ -122,78 +124,101 @@ fn difficulty(record: &MatchRecord) -> Option<String> {
     })
 }
 
+/// The medals earned in the battle of `record`: on its map, while it was fought.
+fn earned_in(record: &MatchRecord, career: &Career) -> Vec<&'static Achievement> {
+    // (The record is written down a moment after the medal is.)
+    const AFTER: u64 = 5;
+    if record.started_at == 0 || record.updated_at < record.started_at { return Vec::new(); }
+    let fought = record.started_at..=record.updated_at.saturating_add(AFTER);
+    achievements::ALL.iter().filter(|a| {
+        let unlock = career.unlocks.get(a.id);
+        career.achievements.get(a.id).is_some_and(|at| fought.contains(at)) && unlock.is_some_and(|unlock| !unlock.earlier && unlock.map == record.context.map)
+    }).collect()
+}
+
 impl LauncherApp {
-    /// The battles of `data`, the `read`th reading of the record; `natural`: in a page that scrolls whole. What
-    /// was asked for.
-    pub(crate) fn annals(&mut self, ui: &mut Ui, data: &CareerData, read: u64, natural: bool) -> Option<Asked> {
+    /// The battles of `data`, the `read`th reading of the record, on the `list`'s screen, its `tools` over it, the chosen one
+    /// where that `stand`s. What was asked for.
+    pub(crate) fn annals(&mut self, ui: &mut Ui, data: &CareerData, read: u64, list: &Screen, stand: Option<&Stand>, tools: Rect) -> Option<Asked> {
         if data.history.is_empty() {
-            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), if natural { 200.0 } else { ui.available_height().min(260.0) }), Sense::hover());
-            none_yet(ui, area, self.posters.picture(ui.ctx(), Mode::Skirmish));
+            list.glass(ui);
+            none_yet(ui, list.path, self.posters.picture(ui.ctx(), Mode::Skirmish));
+            list.steel(ui, |_| {});
+            if let Some(stand) = stand { stand.unlit(ui); }
             return None;
         }
         let shortcuts = self.search_shortcuts_allowed(ui);
         self.annals.look_through(data, read);
-        let counts = self.annals.counts;
-        let labels: Vec<(Shown, String)> = Shown::ALL.into_iter().zip(counts).map(|(shown, count)| (shown, format!("{} {}", t(shown.label()), grouped(count as u64)))).collect();
-        let options: Vec<(Shown, &str)> = labels.iter().map(|(shown, label)| (*shown, label.as_str())).collect();
-        ui.horizontal(|ui| {
-            let room = ui.available_width();
-            let search = (room * 0.34).clamp(120.0, 360.0);
-            ui.allocate_ui(vec2(room - search - ui.spacing().item_spacing.x, widgets::CONTROL_HEIGHT), |ui| widgets::segmented_raw_fill(ui, &mut self.annals.shown, &options));
-            library::search(ui, &mut self.annals.query, annals_search(), t("Search battles…"), ui.available_width(), shortcuts);
+        let options: Vec<(Shown, &str, usize)> = Shown::ALL.into_iter().zip(self.annals.counts).map(|(shown, count)| (shown, t(shown.label()), count)).collect();
+        screen::placed(ui, Id::new("battle_tools"), tools, |ui| {
+            library::sift(ui, &mut self.annals.shown, &options, &mut self.annals.query, annals_search(), t("Search battles…"), shortcuts);
         });
-        ui.add_space(space::XS);
         // (By what has just been typed or chosen, above.)
         self.annals.look_through(data, read);
         if self.annals.listed.is_empty() {
-            if library::no_results(ui, t("No battle matches your search."), true, |_| {}) {
-                self.annals = Annals::default();
+            if library::nothing_in(ui, list, Empty::Search, t("No battle matches your search."), true, |_| {}) {
+                self.annals = Annals { chosen: self.annals.chosen.take(), ..Annals::default() };
             }
+            if let Some(stand) = stand { stand.unlit(ui); }
             return None;
         }
         // (Out of its place while it is drawn: what is drawn of it asks the launcher for pictures.)
         let listed = std::mem::take(&mut self.annals.listed);
-        let mut asked = None;
-        if natural {
-            asked = self.strips(ui, &listed, data);
-        } else {
-            let area = self.record_scroll(ui, "annals");
-            ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| asked = self.strips(ui, &listed, data));
-        }
+        let chosen = self.annals.chosen.as_ref().and_then(|id| listed.iter().position(|place| data.history[*place].id == *id)).unwrap_or(0);
+        let asked = self.battle_rows(ui, &listed, chosen, data, list, stand.is_some());
+        let place = listed[self.annals.chosen.as_ref().and_then(|id| listed.iter().position(|place| data.history[*place].id == *id)).unwrap_or(chosen)];
         self.annals.listed = listed;
-        asked
+        let Some(stand) = stand else { return asked };
+        asked.or(self.told_battle(ui, &data.history[place], data, stand))
     }
 
-    /// The strips of the battles `listed` (their places in the history), one under another.
-    fn strips(&mut self, ui: &mut Ui, listed: &[usize], data: &CareerData) -> Option<Asked> {
-        const PITCH: f32 = STRIP + APART;
-        // (Room over the first for it to rise into.)
-        const RISE: f32 = 5.0;
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), RISE + listed.len() as f32 * PITCH - APART), Sense::hover());
-        let sight = ui.clip_rect();
-        let row = |y: f32| ((y - area.min.y - RISE) / PITCH).max(0.0) as usize;
-        // (And the next one, that is about to come into sight.)
-        let (first, last) = (row(sight.min.y).min(listed.len()), (row(sight.max.y) + 2).min(listed.len()));
-        self.want_fields(ui.ctx(), listed[first.min(last)..last].iter().map(|place| &data.history[*place]));
+    /// The battles `listed` (their places in the history), a row each, the `chosen` of them told of `beside` the list; with
+    /// nothing beside it a press watches the battle.
+    fn battle_rows(&mut self, ui: &mut Ui, listed: &[usize], chosen: usize, data: &CareerData, screen: &Screen, beside: bool) -> Option<Asked> {
+        let high = by(screen.weight, ROW.0, ROW.1).round();
+        let layout = library::bays(screen, &[listed.len()], |width| library::rows(width, high));
+        let reveal = std::mem::take(&mut self.annals.reach).then_some(chosen).or(self.capture_scroll.map(|offset| ((offset / high) as usize).min(listed.len() - 1)));
         // (The page came up under the pointer: the second click of the double click that led here, on SHOW ALL or
         // on a number of the plate, is not for the battle that lies there now.)
         let early = library::clicked_early(ui.ctx(), ta_ui::fresh::just_up(ui.ctx(), Id::new("launcher_annals")));
         let ready = !self.game_running();
-        let mut asked = None;
-        let held = self.annals.held.take();
-        for k in rows(first, last, listed.len(), held) {
+        let (mut asked, mut pressed) = (None, None);
+        let seen = RefCell::new(Vec::new());
+        let this = &*self;
+        library::grid(ui, Id::new("battle_list"), screen, listed.len(), layout, reveal, |ui, k, rect| {
             let record = &data.history[listed[k]];
-            let rect = Rect::from_min_size(area.min + vec2(0.0, RISE + k as f32 * PITCH), vec2(area.width(), STRIP));
+            seen.borrow_mut().push(listed[k]);
             let replay = data.replays.get(&record.id);
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("battle", &record.id)));
-            if !ready && replay.is_some() {
-                child.disable();
-            }
-            let strip = self.strip_of(&mut child, rect, record, &data.campaigns, replay.is_some(), !data.replays.is_empty());
-            if strip.has_focus() {
-                self.annals.held = Some(k);
-            }
-            if strip.clicked() && !early && let Some(path) = replay {
+            let watches = !beside && replay.is_some();
+            let told = Told::of(record, &data.campaigns);
+            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("battle", &record.id)));
+            if watches && !ready { row.disable(); }
+            let selected = beside && k == chosen;
+            // (What fits of what it was and when, the fullest first.)
+            let columns = [Column { text: &told.xp, width: XP }];
+            let across = library::name_room(rect.width(), PICTURE * rect.height(), &columns);
+            let details = told.details.iter().find(|words| row.painter().layout_no_wrap((*words).clone(), body(12.8), Color32::PLACEHOLDER).size().x <= across).or(told.details.last());
+            let details = details.map_or("", String::as_str);
+            let spoken = [Some(told.name.as_str()), Some(told.word), Some(details), Some(told.figures.as_str()), Some(told.xp.as_str())].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+            let spoken = if watches { format!("{} · {spoken}", t("WATCH")) } else { spoken };
+            let lamps = [told.lamp];
+            let card = Card { title: &told.name, detail: details, lamps: if record.counters.finished { &lamps } else { &[] }, selected, spoken: &spoken, ribbon: Some(told.word), ..Default::default() };
+            let (map, way) = field(record);
+            let response = library::picture_row_columns(&mut row, Id::new(("battle_row", &record.id)), rect, PICTURE, card, &columns, |ui, frame| {
+                ui.painter().rect_filled(frame, 0.0, INSET);
+                if let Some((picture, come)) = this.battlefield_of(ui.ctx(), map, way) {
+                    ui.painter().image(picture.id(), frame, deck::window(picture.size_vec2(), frame, 0.94, Vec2::ZERO), Color32::from_gray((255.0 * come) as u8));
+                }
+            });
+            if response.clicked() && !(watches && early) { pressed = Some(k); }
+            if watches { response.hover_tip(t("Watch this battle's replay")).disabled_tip(t("The game is running. Close it to launch again.")) } else { response }
+        });
+        self.want_fields(ui.ctx(), seen.into_inner().into_iter().map(|place| &data.history[place]));
+        if let Some(k) = pressed {
+            let record = &data.history[listed[k]];
+            if beside {
+                self.annals.chosen = Some(record.id.clone());
+            } else if let Some(path) = data.replays.get(&record.id) {
                 ta_ui::sound::play(ui.ctx(), Mode::Skirmish.sound());
                 asked = Some(Asked::Watch(path.clone()));
             }
@@ -201,93 +226,87 @@ impl LauncherApp {
         asked
     }
 
-    /// One battle's strip at `rect`, with a `replay` or without (`replays`: some in the list have one).
-    fn strip_of(&self, ui: &mut Ui, rect: Rect, record: &MatchRecord, campaigns: &[CampaignSummary], replay: bool, replays: bool) -> Response {
-        // (Each takes the keyboard's focus, to be read and gone through; only a replay is there to press.)
-        let response = ui.interact(rect, ui.id().with("strip"), if replay { Sense::click() } else { Sense::focusable_noninteractive() | Sense::hover() });
-        let told = || Told::of(record, campaigns);
-        response.widget_info(|| {
-            let told = told();
-            let said = [Some(told.name), Some(told.word.to_string()), told.details.into_iter().next(), Some(told.figures), Some(told.xp)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            if replay { WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), format!("{} · {said}", t("WATCH"))) } else { WidgetInfo::labeled(WidgetType::Label, true, said) }
-        });
-        widgets::reveal_focus(ui, &response);
-        if ui.is_rect_visible(rect) {
-            self.paint_strip(ui, rect, &response, record, &told(), replay, replays);
+    /// The chosen battle where it `stand`s: its land, what there is to say of it, its replay to watch.
+    fn told_battle(&mut self, ui: &mut Ui, record: &MatchRecord, data: &CareerData, stand: &Stand) -> Option<Asked> {
+        let told = Told::of(record, &data.campaigns);
+        let (map, way) = field(record);
+        self.want_fields(ui.ctx(), [record]);
+        let weight = stand.screen.weight;
+        let asked = RefCell::new(None);
+        let this = RefCell::new(&mut *self);
+        let land = |ui: &mut Ui, rect: Rect| {
+            let this = this.borrow();
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 0.0, INSET);
+            let stance = foundry::follows(ui, Id::new("battle_land"), rect, rect);
+            if let Some((picture, come)) = this.battlefield_of(ui.ctx(), map, way) {
+                let lean = vec2(-stance.right / 0.44, -stance.down / 0.30) * 0.7;
+                painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 0.92, lean), Color32::from_gray((255.0 * come) as u8));
+            }
+            land_name(ui, rect, weight, &told.name, Id::new("battle_land_name"));
+            library::ribbon(ui, rect, told.word);
+        };
+        let words = |ui: &mut Ui| {
+            let mut this = this.borrow_mut();
+            if let Some((main, _)) = stand.among(ui) && let Some(watch) = this.watch_button(ui, main, record, data) {
+                *asked.borrow_mut() = Some(watch);
+            }
+            if !told.what.is_empty() {
+                ui.add(egui::Label::new(RichText::new(&told.what).font(body(by(weight, 13.0, 14.6))).color(TEXT)).wrap());
+            }
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                library::facts(ui, &facts_of(record, &told, &data.career));
+            });
+            let medals = earned_in(record, &data.career);
+            if !medals.is_empty() {
+                ui.add_space(2.0);
+                ui.label(RichText::new(t("Earned in this battle")).font(body(by(weight, 12.0, 13.0))).color(STEEL));
+                let side = by(weight, 38.0, 48.0);
+                let most = ((ui.available_width() / (side + 4.0)) as usize).max(1);
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
+                if let Some(index) = plate::worn(ui, &mut this.foundry, Id::new("battle_medals"), row, &medals[..medals.len().min(most)]) {
+                    *asked.borrow_mut() = Some(Asked::Achievement(index));
+                }
+            }
+        };
+        stand.show(ui, Id::new(("battle_told", &record.id)), None, land, words);
+        let mut asked = asked.into_inner();
+        if let Some((main, _)) = stand.hung {
+            asked = asked.or(self.watch_button(ui, main, record, data));
         }
-        if replay {
-            return response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Watch this battle's replay")).disabled_tip(t("The game is running. Close it to launch again."));
-        }
-        response
+        asked
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn paint_strip(&self, ui: &Ui, rect: Rect, response: &Response, record: &MatchRecord, told: &Told, replay: bool, replays: bool) {
-        let painter = ui.painter();
-        let framed = Framed::stand(ui, rect, response, false);
-        let inside = framed.inside;
-        painter.add(metal::plate(ui.ctx(), inside, PANEL.lerp_to_gamma(PANEL_HI, framed.hot * 0.7)));
-        // The land, coming up out of the plate.
-        let wide = (inside.width() * PICTURE).min(WIDEST).floor();
-        let part = Rect::from_min_size(inside.min, vec2(wide, inside.height()));
-        let (map, way) = field(record);
-        if let Some((picture, come)) = self.battlefield_of(ui.ctx(), map, way) {
-            framed.show_in(ui, response, picture, part, 0.36, framed.light(come, 0.90));
-        }
-        let hot = ui.ctx().animate_bool_with_time(response.id.with("says"), framed.on && replay, if motion::reduced(ui.ctx()) { 0.0 } else { 0.16 });
-        reels::sign(ui, inside, hot, (told.word, Some(told.lamp)), t("WATCH"), Glyph::Watch);
-        // From the right: whether there is a replay, what it earned, and what was done in it.
-        let middle = inside.center().y;
-        let mut right = inside.max.x - 14.0;
-        if replay {
-            Glyph::Watch.paint(painter, pos2(right - 8.0, middle), 0.9, CREAM.lerp_to_gamma(AMBER_BRIGHT, framed.hot));
-        }
-        right -= if replays { 32.0 } else { 4.0 };
-        let (columns, letters) = (inside.width() >= COLUMNS, |words: &str, font: FontId| painter.layout_no_wrap(words.to_string(), font, Color32::PLACEHOLDER));
-        let caption = |words: &str| widgets::galley(ui, RichText::new(words).font(strong(9.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)).color(STEEL));
-        let xp = letters(&told.xp, strong(if columns { 17.0 } else { 14.5 }));
-        painter.galley(pos2(right - xp.size().x, middle - xp.size().y / 2.0), xp.clone(), AMBER);
-        right -= xp.size().x.max(if columns { 92.0 } else { 0.0 }) + 18.0;
-        if columns {
-            let c = &record.counters;
-            for (value, words) in [(c.losses, t("LOST")), (c.units_built, t("BUILT")), (c.kills, t("KILLS"))] {
-                let (value, words) = (letters(&grouped(value), strong(16.0)), caption(words));
-                let wide = value.size().x.max(words.size().x).max(44.0);
-                painter.add(metal::seam_down(right + 9.0, egui::Rangef::new(middle - 17.0, middle + 17.0)));
-                painter.galley(pos2(right - value.size().x, middle - 17.0), value, TEXT_BRIGHT);
-                painter.galley(pos2(right - words.size().x, middle + 6.0), words, STEEL);
-                right -= wide + 20.0;
-            }
-            right += 4.0;
-        }
-        // Its name, what it was and when, between.
-        let left = part.min.x + wide * 0.90;
-        let room = right - left;
-        let name = widgets::fitted_galley(ui, |size| RichText::new(&told.name).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.3)), 17.0, room, 0.78);
-        let details = told.details.iter().map(|words| letters(words, body(12.5))).find(|words| words.size().x <= room);
-        let figures = (!columns).then(|| letters(&told.figures, body(12.0))).filter(|words| words.size().x <= room);
-        let tall = name.size().y + [&details, &figures].into_iter().flatten().map(|line| line.size().y + 2.0).sum::<f32>();
-        let mut y = middle - tall / 2.0;
-        metal::outlined(painter, pos2(left, y), name.clone(), CREAM.lerp_to_gamma(TEXT_BRIGHT, framed.hot));
-        y += name.size().y + 2.0;
-        for (line, colour) in [(details, TEXT), (figures, STEEL)] {
-            if let Some(line) = line {
-                painter.galley(pos2(left, y), line.clone(), colour);
-                y += line.size().y + 2.0;
-            }
-        }
-        framed.frame(ui, response, false);
-        widgets::focus_ring(ui, response, framed.at);
+    /// WATCH at `rect`: the replay of the battle, where there is one.
+    fn watch_button(&mut self, ui: &mut Ui, rect: Rect, record: &MatchRecord, data: &CareerData) -> Option<Asked> {
+        let replay = data.replays.get(&record.id);
+        let why_not = if replay.is_none() { Some(t("There is no replay of this battle.")) } else { self.game_running().then(|| t("The game is running. Close it to launch again.")) };
+        screen::placed(ui, Id::new("battle_watch"), rect, |ui| {
+            let button = ui.add_enabled(why_not.is_none(), ActionButton::primary("WATCH").great(false).size(rect.width(), rect.height()));
+            let button = match why_not { Some(why) => button.disabled_tip(why), None => button.hover_tip(t("Watch this battle's replay")) };
+            if !button.clicked() { return None; }
+            ta_ui::sound::play(ui.ctx(), Mode::Skirmish.sound());
+            replay.map(|path| Asked::Watch(path.clone()))
+        })
     }
 }
 
-/// The strips laid out, of `count`, with those from `first` to `last` in sight: those about them, and the one that
-/// has the keys (`held`) with its neighbours, wherever the wheel has left it; in their order, which the keys go by.
-fn rows(first: usize, last: usize, count: usize, held: Option<usize>) -> impl Iterator<Item = usize> {
-    let about = first.saturating_sub(ABOUT)..(last + ABOUT).min(count);
-    let kept = held.map_or(0..0, |held| held.saturating_sub(1)..(held + 2).min(count));
-    let (before, after) = (kept.start..kept.end.min(about.start), kept.start.max(about.end)..kept.end);
-    before.chain(about).chain(after)
+/// What the record of a battle has in figures, those that say how it was fought measured by the best of the career.
+fn facts_of<'a>(record: &MatchRecord, told: &Told, career: &Career) -> Vec<Fact<'a>> {
+    let c = &record.counters;
+    let best = |key: &str| career.feats.get(key).copied().unwrap_or(0).max(1) as f32;
+    let measured = |caption: &'a str, count: u64, best: f32| Fact::new(caption, grouped(count)).scale(0.0, (count as f32 / best).min(1.0));
+    let mut facts = vec![
+        measured(n("KILLS"), c.kills, best("battle_kills").max(c.kills as f32)),
+        measured(n("BUILT"), c.units_built, best("battle_built").max(c.units_built as f32)),
+        measured(n("LOST"), c.losses, best("battle_built").max(c.losses as f32)),
+    ];
+    if c.units_captured > 0 { facts.push(Fact::new(n("CAPTURED"), grouped(c.units_captured))); }
+    facts.push(Fact::new(n("DURATION"), crate::battles::length(c.played_seconds)));
+    if let Some(day) = &told.day { facts.push(Fact::new(n("DATE"), day.clone())); }
+    facts.push(Fact::new(n("XP"), told.xp.clone()));
+    facts
 }
 
 /// What is said of a battle.
@@ -297,6 +316,9 @@ struct Told {
     lamp: Color32,
     /// What it was and when, the fullest first: the first that fits is said.
     details: Vec<String>,
+    /// What it was, without its length and its day.
+    what: String,
+    day: Option<String>,
     figures: String,
     xp: String,
 }
@@ -320,6 +342,8 @@ impl Told {
             word,
             lamp,
             details,
+            what: line(&[&kind, &side, &hard]),
+            day,
             figures: tf("{kills} destroyed · {built} built · {captured} captured", &[("kills", &grouped(c.kills)), ("built", &grouped(c.units_built)), ("captured", &grouped(c.units_captured))]),
             xp: tf("+{xp} XP", &[("xp", &grouped(record.earned_xp))]),
         }
@@ -358,21 +382,18 @@ mod tests {
         assert!(ids(&annals).is_empty());
     }
 
-    /// Laid out are the strips in sight, those about them, and the one that has the keys with its neighbours: each
-    /// once, in the list's order, which the keys go by.
+    /// The medals told of with a battle are those earned while it was fought, on its map.
     #[test]
-    fn the_strips_about_those_in_sight_are_laid_out_and_the_one_with_the_keys() {
-        let all = |first, last, count, held| rows(first, last, count, held).collect::<Vec<_>>();
-        assert_eq!(all(0, 3, 3, None), [0, 1, 2]);
-        assert_eq!(all(0, 3, 3, Some(2)), [0, 1, 2]);
-        assert_eq!(all(0, 9, 500, None).last(), Some(&(9 + ABOUT - 1)));
-        for held in [None, Some(0), Some(1), Some(58), Some(59), Some(60), Some(61), Some(105), Some(149), Some(150), Some(151), Some(499)] {
-            let laid = all(100, 110, 500, held);
-            assert!(laid.windows(2).all(|two| two[0] < two[1]), "{held:?}: {laid:?}");
-            assert!((100 - ABOUT..110 + ABOUT).all(|k| laid.contains(&k)), "{held:?}");
-            assert!(held.is_none_or(|held| (held.saturating_sub(1)..(held + 2).min(500)).all(|k| laid.contains(&k))), "{held:?}: {laid:?}");
-            assert!(laid.len() <= 10 + 2 * ABOUT + 3);
+    fn a_battle_has_the_medals_earned_in_it() {
+        let record = battle("a", MatchMode::Skirmish, "Highland Rift", true, true);
+        let mut career = Career::default();
+        for (id, at, map, earlier) in [("career_kills_1", 1_709_164_850, "Highland Rift", false), ("career_kills_100", 1_709_164_850, "Mossvale", false), ("battle_kills", 1_709_164_700, "Highland Rift", false), ("career_wins_1", 1_709_164_860, "Highland Rift", true)] {
+            career.achievements.insert(id.into(), at);
+            career.unlocks.insert(id.into(), ta_config::profiles::Unlock { map: map.into(), earlier, ..Default::default() });
         }
+        assert_eq!(earned_in(&record, &career).iter().map(|a| a.id).collect::<Vec<_>>(), ["career_kills_1"]);
+        // A record that does not know when it was fought has none.
+        assert!(earned_in(&MatchRecord { started_at: 0, ..record }, &career).is_empty());
     }
 
     /// What is said of a battle whose record knows little is what it knows.

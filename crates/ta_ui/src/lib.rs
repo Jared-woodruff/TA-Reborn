@@ -1,11 +1,12 @@
-//! TA Reborn's visual identity, shared by the launcher and the game, after Total
-//! Annihilation's own screens: grimy metal plates in steel pipe frames, bevelled gunmetal
-//! buttons, olive-black wells, brass for the main action and focus, green lamps.
+//! TA Reborn's visual identity, shared by the launcher and the game, after Total Annihilation's own screens: a wall of
+//! near-black etched plates, screens of dark green glass in bolted steel conduits, buttons of glass between two bolted
+//! ends, heavy narrow lettering in worn cream, green lamps for what is on.
 //!
-//! [`theme`] holds the palette, the fonts and the egui style; [`metal`] paints the materials
-//! (plates, pipes, bolts, wells, slabs, lamps, embossed titles); [`widgets`] the
-//! custom-painted pieces (buttons, cards, switches, segmented selectors...);
-//! [`panel`] the window chrome for pages and modal dialogs, with their transitions;
+//! [`theme`] holds the palette, the fonts and the egui style; [`steel`] is the steelwork and [`metal`] the materials by
+//! what they are for (buttons, screens, plates, lamps, embossed titles); [`screen`] the great screens a page is built
+//! of; [`logo`] the game's name; [`widgets`] the custom-painted pieces (buttons, cards, switches, segmented
+//! selectors...); [`panel`] the window chrome for pages and modal dialogs, with their transitions; [`title`] the title
+//! menu's page;
 //! [`scroll`] scroll areas with a thumb in sight and their contents fading at a cut edge;
 //! [`settings`] the settings screen the game and the launcher share; [`keys`] the game's keys
 //! as they are named, and the wait for a new one; [`sound`] the
@@ -22,21 +23,28 @@ pub mod i18n;
 pub mod icon;
 pub mod keys;
 pub mod loading;
-pub mod lockup;
 pub mod metal;
+pub mod mint;
 pub mod motion;
 pub mod pad;
 pub mod panel;
 pub mod portrait;
 pub mod profiles;
 pub mod progress;
+pub mod logo;
+pub mod raster;
 pub mod record_mods;
 pub mod recycle;
+pub mod screen;
 pub mod scroll;
 pub mod seasonal;
 pub mod settings;
 pub mod sound;
+#[cfg(test)]
+mod specimen;
+pub mod steel;
 pub mod theme;
+pub mod title;
 pub mod tooltip;
 pub mod widgets;
 pub mod zoom;

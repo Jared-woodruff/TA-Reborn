@@ -2,7 +2,7 @@
 //! the hold of the hill, metal made, the waves); and a skirmish's ceasefire (no rush) while it
 //! lasts.
 
-use egui::{Align2, Color32, CornerRadius, RichText, Vec2 as EVec2};
+use egui::{Align2, RichText, Vec2 as EVec2};
 use ta_ui::i18n::{t, tf};
 
 use super::{Clearance, Hud};
@@ -88,20 +88,16 @@ impl Hud {
             ui.set_width(WIDTH);
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal(|ui| {
-                ui.label(RichText::new(t("CEASEFIRE")).font(strong(13.0)).color(pal().accent_bright).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+                ui.label(RichText::new(t("CEASEFIRE")).font(strong(13.0)).color(pal().accent_bright));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // (The last ten seconds stand out.)
                     let soon = left < 10 * 30;
-                    ui.label(RichText::new(clock(left)).font(mono(14.0)).color(if soon { pal().accent_bright } else { pal().text_bright }));
+                    ui.label(RichText::new(clock(left)).font(value(14.0)).color(if soon { crate::theme::caution() } else { pal().text_bright }));
                 });
             });
             ui.label(RichText::new(t("Weapons do enemies no harm, and nobody builds near an enemy base.")).font(body(12.5)).color(pal().text));
-            let (rect, _) = ui.allocate_exact_size(EVec2::new(WIDTH, 5.0), egui::Sense::hover());
-            let painter = ui.painter();
-            painter.rect_filled(rect, CornerRadius::same(1), pal().inset);
-            let mut fill = rect;
-            fill.set_width(rect.width() * (left as f32 / whole as f32).clamp(0.0, 1.0));
-            painter.rect_filled(fill, CornerRadius::same(1), pal().accent.gamma_multiply(0.85));
+            let (rect, _) = ui.allocate_exact_size(EVec2::new(WIDTH, 6.0), egui::Sense::hover());
+            crate::hud_skin::lights(ui, rect, left as f32 / whole as f32, pal().live);
         });
     }
 
@@ -121,7 +117,7 @@ impl Hud {
             ui.set_width(WIDTH);
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal(|ui| {
-                ui.label(RichText::new(ta_ui::i18n::upper(crate::scenario::words(&run.id, &run.title))).font(strong(13.0)).color(pal().accent_bright).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+                ui.label(RichText::new(ta_ui::i18n::upper(crate::scenario::words(&run.id, &run.title))).font(strong(13.0)).color(pal().accent_bright));
                 ui.label(RichText::new(difficulty).font(strong(11.0)).color(pal().steel));
             });
             for GoalLine { text, value, bar, winning, urgent } in goal_lines(game) {
@@ -134,17 +130,13 @@ impl Hud {
                         ui.add(egui::Label::new(RichText::new(text).font(body(13.0)).color(pal().text_bright)).wrap());
                         if !value.is_empty() {
                             // A clock running out goes red in its last minute.
-                            ui.add(egui::Label::new(RichText::new(value).font(mono(13.0)).color(if urgent { pal().bad } else { pal().text })).wrap());
+                            ui.add(egui::Label::new(RichText::new(value).font(crate::theme::value(13.0)).color(if urgent { pal().bad } else { pal().text })).wrap());
                         }
                     });
                 });
                 if let Some(f) = bar {
-                    let (rect, _) = ui.allocate_exact_size(EVec2::new(WIDTH, 5.0), egui::Sense::hover());
-                    let painter = ui.painter();
-                    painter.rect_filled(rect, CornerRadius::same(1), pal().inset);
-                    let mut fill = rect;
-                    fill.set_width(rect.width() * f.clamp(0.0, 1.0));
-                    painter.rect_filled(fill, CornerRadius::same(1), color.gamma_multiply(0.85));
+                    let (rect, _) = ui.allocate_exact_size(EVec2::new(WIDTH, 6.0), egui::Sense::hover());
+                    crate::hud_skin::lights(ui, rect, f, color);
                 }
             }
             // The waves: how many have come, and when the next one does.
@@ -154,12 +146,12 @@ impl Hud {
                 let next = rules.next_wave().map(|w| w.tick.saturating_sub(now));
                 ui.horizontal(|ui| {
                     let (dot, _) = ui.allocate_exact_size(EVec2::new(8.0, 14.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 3.0, pal().accent);
+                    ui.painter().circle_filled(dot.center(), 3.0, crate::theme::caution());
                     ui.label(RichText::new(text).font(body(13.0)).color(pal().text_bright));
                     if let Some(next) = next {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let soon = next < 10 * 30;
-                            ui.label(RichText::new(tf("next {clock}", &[("clock", &clock(next))])).font(mono(12.5)).color(if soon { pal().accent_bright } else { pal().steel }));
+                            ui.label(RichText::new(tf("next {clock}", &[("clock", &clock(next))])).font(value(12.5)).color(if soon { crate::theme::caution() } else { pal().steel }));
                         });
                     }
                 });
@@ -167,10 +159,10 @@ impl Hud {
             if run.kind == Kind::Endless {
                 ui.horizontal(|ui| {
                     let (dot, _) = ui.allocate_exact_size(EVec2::new(8.0, 14.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 3.0, Color32::from_rgb(120, 180, 230));
+                    ui.painter().circle_filled(dot.center(), 3.0, pal().live);
                     ui.label(RichText::new(t("Held out for")).font(body(13.0)).color(pal().text_bright));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(clock(now)).font(mono(13.0)).color(pal().text));
+                        ui.label(RichText::new(clock(now)).font(value(13.0)).color(pal().text));
                     });
                 });
             }

@@ -7,11 +7,10 @@
 //! for the unit under the pointer: what it is, whose, its health and, ours or an ally's, what it is
 //! doing; a contact on radar is only that.
 
-use egui::{Align, Align2, Color32, Id, LayerId, Layout, Mesh, Order, Pos2, Rect, Sense, Shape, Stroke, UiBuilder, pos2, vec2};
+use egui::{Align, Color32, Id, LayerId, Layout, Mesh, Order, Pos2, Rect, Sense, Shape, Stroke, UiBuilder, pos2, vec2};
 use ta_render::Camera;
 use ta_render::icons::IconShape;
 use ta_ui::i18n::{n, t, td, tf};
-use ta_ui::metal;
 use ta_vfs::Vfs;
 
 use super::Hud;
@@ -41,7 +40,7 @@ impl Hud {
         let room = ui.available_rect_before_wrap();
         let mut inner = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(room.min, vec2(room.width(), room.height() - LEGEND))));
         let drawn = minimap.draw(&mut inner, game, camera, room.width(), room.height() - LEGEND, MapStyle::Companion { watching });
-        ui.painter().add(crate::hud_skin::bezel(drawn, 4.0, true));
+        ui.painter().add(crate::hud_skin::bezel(ui.ctx(), drawn, 4.0, true));
         let strip = Rect::from_min_size(pos2(room.left(), drawn.bottom() + ABOVE_STRIP), vec2(room.width(), STRIP));
         map_strip(ui, strip, game, minimap, watching);
         let lines = Rect::from_min_size(pos2(room.left(), strip.bottom() + ABOVE_LINE), vec2(room.width(), LINE * LINES as f32));
@@ -63,14 +62,14 @@ fn map_strip(ui: &mut egui::Ui, strip: Rect, game: &mut Game, minimap: &mut Mini
     // The layers, from the right: WHOLE MAP while zoomed in, RANGES, SIGHT, METAL.
     let font = strong(10.5);
     let mut right = strip.right();
-    let mut place = |ui: &egui::Ui, label: &str, lamp: bool| {
-        let width = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE).size().x + if lamp { 28.0 } else { 18.0 };
+    let mut place = |ui: &egui::Ui, label: &str| {
+        let width = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE).size().x + 20.0;
         let rect = Rect::from_min_size(pos2(right - width, strip.top() + 1.0), vec2(width, STRIP - 2.0));
         right = rect.left() - 5.0;
         rect
     };
     if minimap.zoomed() {
-        let rect = place(ui, t("WHOLE MAP"), false);
+        let rect = place(ui, t("WHOLE MAP"));
         if switch(ui, rect, "whole", t("WHOLE MAP"), None, t("Back to the whole map (or double-click the map)")) {
             minimap.whole_map();
         }
@@ -82,7 +81,7 @@ fn map_strip(ui: &mut egui::Ui, strip: Rect, game: &mut Game, minimap: &mut Mini
         ("metal", t(crate::overlay::Overlay::Metal.label()), minimap.layers.metal, t(crate::overlay::Overlay::Metal.legend())),
     ];
     for (id, label, on, tip) in layers {
-        let rect = place(ui, label, true);
+        let rect = place(ui, label);
         if switch(ui, rect, id, label, Some(on), tip) {
             match id {
                 "ranges" => minimap.layers.ranges ^= true,
@@ -96,7 +95,9 @@ fn map_strip(ui: &mut egui::Ui, strip: Rect, game: &mut Game, minimap: &mut Mini
     }
     let left = Rect::from_min_max(strip.min, pos2(right - 8.0, strip.bottom()));
     if !game.can_order() {
-        ui.painter().with_clip_rect(left).text(pos2(left.left(), left.center().y), Align2::LEFT_CENTER, t("Drag on the map to select units"), body(11.5), pal().steel_dim);
+        // (Its letters smaller where a longer language would run under the map's switches.)
+        let hint = ta_ui::widgets::fitted_galley(ui, |size| egui::RichText::new(t("Drag on the map to select units")).font(body(size)).color(pal().steel_dim), 11.5, left.width(), 0.75);
+        ui.painter().galley(pos2(left.left(), left.center().y - hint.size().y / 2.0), hint, pal().steel_dim);
         return;
     }
     // The selection's orders: those of the command plate's first row it can give, and STOP.
@@ -126,23 +127,14 @@ fn map_strip(ui: &mut egui::Ui, strip: Rect, game: &mut Game, minimap: &mut Mini
     }
 }
 
-/// A switch on the strip at `rect`: a steel button, its lamp lit while it is on (`on`; none for a
-/// button that is no switch), its name stencilled on it, `tip` on the pointer. True when clicked.
+/// A switch on the strip at `rect`: a worn plate, its lamp lit while it is on (`on`; none for a
+/// button that is no switch), its name on it, `tip` on the pointer. True when clicked.
 fn switch(ui: &mut egui::Ui, rect: Rect, id: &str, label: &str, on: Option<bool>, tip: &str) -> bool {
     let response = ui.interact(rect, ui.id().with(("companion map", id)), Sense::click());
     let hot = if response.hovered() { 1.0 } else { 0.0 };
-    let down = on == Some(true) || response.is_pointer_button_down_on();
-    let dy = if down { 1.0 } else { 0.0 };
     let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, metal::Slab::Steel, hot, down));
-    let mut middle = rect.center().x;
-    if let Some(on) = on {
-        painter.add(metal::lamp(pos2(rect.left() + 10.0, rect.center().y + dy), 2.6, pal().good, if on { 1.0 } else { 0.0 }));
-        middle += 6.0;
-    }
-    let colour = if hot > 0.0 || on == Some(true) { pal().accent_bright } else { pal().button_text };
-    let galley = painter.layout_no_wrap(label.to_string(), strong(10.5), colour);
-    metal::slab_text(painter, pos2(middle, rect.center().y + dy), galley, true, colour, down);
+    let galley = painter.layout_no_wrap(label.to_string(), strong(10.5), Color32::WHITE);
+    crate::hud_skin::switch_plate(painter, rect, galley, on, hot, response.is_pointer_button_down_on());
     if response.clicked() {
         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
     }
@@ -212,9 +204,9 @@ fn legend(ui: &egui::Ui, lines: Rect, game: &Game) {
                 marks::add(&mut mesh, swatch.center(), sprite, 10.5, tint, ppp);
             }
             Key::Shade(shade) => {
-                painter.rect_filled(swatch, 2.0, Color32::from_rgb(150, 140, 118));
-                painter.rect_filled(swatch, 2.0, shade);
-                painter.rect_stroke(swatch, 2.0, Stroke::new(1.0, Color32::from_black_alpha(160)), egui::StrokeKind::Inside);
+                painter.rect_filled(swatch, 0.0, Color32::from_rgb(150, 140, 118));
+                painter.rect_filled(swatch, 0.0, shade);
+                painter.rect_stroke(swatch, 0.0, Stroke::new(1.0, Color32::from_black_alpha(160)), egui::StrokeKind::Inside);
             }
             Key::Line(colour) => {
                 painter.line_segment([swatch.left_center(), swatch.right_center()], Stroke::new(3.2, Color32::from_black_alpha(110)));
@@ -260,11 +252,11 @@ fn card(ui: &egui::Ui, game: &Game, hovered: Hovered) {
     let mouse: Pos2 = ctx.pointer_hover_pos().unwrap_or(hovered.at);
     let bounds = ctx.content_rect();
     if let Mark::Contact { .. } = hovered.mark {
-        super::hover_card(bounds, &painter, mouse, vec![(t("Radar contact").to_string(), Color32::WHITE, 13.0)], None, Vec::new());
+        super::hover_card(bounds, &painter, mouse, vec![(t("Radar contact").to_string(), pal().text_bright, 13.0)], None, Vec::new());
         return;
     }
     let ty = game.sim.unit_type(u);
-    let mut lines = vec![(td(&ty.def.display_name).to_string(), Color32::WHITE, 14.0)];
+    let mut lines = vec![(td(&ty.def.display_name).to_string(), pal().text_bright, 14.0)];
     let owner = game.sim.players.get(u.owner as usize);
     let who = if game.team_markers {
         let marker = crate::team_markers::player(game, u.owner);

@@ -4,6 +4,7 @@
 use egui::{Color32, RichText, Sense, Stroke, pos2, vec2};
 use ta_ui::i18n::{t, tf};
 use ta_ui::panel::{self, Panel};
+use ta_ui::steel::Lamp;
 use ta_ui::widgets::{self as w, ActionButton};
 
 use super::{ConquestPage, galaxy, page_width, rank_name};
@@ -23,7 +24,7 @@ impl ConquestPage {
         // (Closer together in a low window, so that the cards stand whole with their buttons.)
         let low = room.height() < 520.0;
         let (medal, margin) = if low { (40.0, 9.0) } else { (52.0, 12.0) };
-        let page = Panel::new("PROMOTION").subtitle(&subtitle).width(width).max_height(room.height() - if low { 24.0 } else { 40.0 }).accent(AMBER);
+        let page = Panel::new("PROMOTION").subtitle(&subtitle).width(width).max_height(room.height() - if low { 24.0 } else { 40.0 }).lamps(Lamp::Green);
         let response = panel::modal_with_footer(ctx, "conquest_perks", page, true, 38.0, |ui| {
             w::pretty_label(ui, RichText::new(tf("Your Commander has risen to {rank}. Choose a perk it keeps for the rest of the war.", &[("rank", &rank)])).color(TEXT_BRIGHT));
             if c.perks_due() > 1 {
@@ -34,21 +35,29 @@ impl ConquestPage {
             let across = ui.available_width() >= 600.0;
             let gap = 12.0;
             let card_width = if across { (ui.available_width() - 2.0 * gap) / 3.0 } else { ui.available_width() };
+            // (Less its edges.)
+            let inner = card_width - 2.0 * margin - 2.0;
+            let name = |perk: Perk| RichText::new(t(perk.label())).font(strong(14.0)).color(CREAM_BRIGHT);
+            let effect = |perk: Perk| RichText::new(t(perk.effect())).color(TEXT);
+            // Side by side they are as tall as the one with the most to say, their buttons in line.
+            let words = |ui: &egui::Ui, perk: Perk| -> f32 {
+                [name(perk), effect(perk)].map(|text| egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), inner, egui::TextStyle::Body).size().y).iter().sum()
+            };
+            let most = if across { offer.iter().map(|&perk| words(ui, perk)).fold(0.0, f32::max) } else { 0.0 };
             let mut chosen = None;
             let mut card = |ui: &mut egui::Ui, k: usize, perk: Perk| {
                 // (The cards come in one after another as the dialog opens.)
-                panel::list_entry(ui, k, |ui| egui::Frame::new().fill(INSET).stroke(Stroke::new(1.0, LINE_HI)).inner_margin(margin).corner_radius(4).show(ui, |ui| {
-                    // (Less its edges.)
-                    ui.set_width(card_width - 2.0 * margin - 2.0);
+                panel::list_entry(ui, k, |ui| egui::Frame::new().fill(INSET).stroke(Stroke::new(1.0, LINE_HI)).inner_margin(margin).show(ui, |ui| {
+                    ui.set_width(inner);
                     ui.vertical_centered(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(medal, medal), Sense::hover());
-                        ui.painter().circle(rect.center(), medal / 2.0 - 1.0, Color32::from_rgba_unmultiplied(8, 10, 14, 220), Stroke::new(1.5, AMBER_DIM));
+                        ui.painter().circle(rect.center(), medal / 2.0 - 1.0, Color32::from_rgba_unmultiplied(8, 10, 14, 220), Stroke::new(1.5, CREAM_DIM));
                         galaxy::paint_perk(ui.painter(), rect.center(), medal * 0.58, perk);
                         ui.add_space(if low { 2.0 } else { 6.0 });
-                        ui.label(RichText::new(t(perk.label())).font(strong(14.0)).color(AMBER_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+                        ui.label(name(perk));
                         ui.add_space(2.0);
-                        ui.add(egui::Label::new(RichText::new(t(perk.effect())).color(TEXT)).wrap());
-                        ui.add_space(8.0);
+                        ui.add(egui::Label::new(effect(perk)).wrap());
+                        ui.add_space(8.0 + (most - words(ui, perk)).max(0.0));
                         if ui.add(ActionButton::primary("CHOOSE").size((card_width - 48.0).min(180.0), 34.0)).clicked() {
                             chosen = Some(perk);
                         }
@@ -93,7 +102,7 @@ impl ConquestPage {
     pub(super) fn commander_section(&mut self, ui: &mut egui::Ui, c: &Conquest) {
         panel::section(ui, "THE COMMANDER");
         let xp = format!("{:.1}", c.commander_xp.to_f64());
-        w::pretty_label(ui, RichText::new(tf("{rank} · {xp} XP", &[("rank", &rank_name(c.commander_rank())), ("xp", &xp)])).color(AMBER));
+        w::pretty_label(ui, RichText::new(tf("{rank} · {xp} XP", &[("rank", &rank_name(c.commander_rank())), ("xp", &xp)])).color(CREAM));
         if c.perks.is_empty() {
             w::pretty_label(ui, RichText::new(t("Each promotion earns the Commander a perk.")).color(STEEL));
         } else {
@@ -101,7 +110,7 @@ impl ConquestPage {
         }
         if c.perks_due() > 0 && !c.won {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t("A perk to choose")).color(AMBER_BRIGHT));
+                ui.label(RichText::new(t("A perk to choose")).color(CREAM_BRIGHT));
                 if ui.add(ActionButton::primary("CHOOSE").height(28.0)).clicked() {
                     self.perk_later = false;
                 }
@@ -116,10 +125,10 @@ pub(super) fn perk_chips(ui: &mut egui::Ui, perks: &[Perk]) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(12.0, 6.0);
         for &perk in perks {
-            let text = w::galley(ui, RichText::new(t(perk.label())).font(strong(11.0)).color(AMBER_BRIGHT));
+            let text = w::galley(ui, RichText::new(t(perk.label())).font(strong(11.0)).color(CREAM_BRIGHT));
             let (rect, response) = ui.allocate_exact_size(vec2(24.0 + text.size().x, text.size().y.max(20.0)), Sense::hover());
             galaxy::paint_perk(ui.painter(), pos2(rect.min.x + 10.0, rect.center().y), 16.0, perk);
-            ui.painter().galley(pos2(rect.min.x + 24.0, rect.center().y - text.size().y / 2.0), text, AMBER_BRIGHT);
+            ui.painter().galley(pos2(rect.min.x + 24.0, rect.center().y - text.size().y / 2.0), text, CREAM_BRIGHT);
             response.on_hover_text(t(perk.effect()));
         }
     });

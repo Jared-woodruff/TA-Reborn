@@ -301,11 +301,14 @@ impl UnitPic {
     }
 }
 
-fn profile_emblem(ctx: &egui::Context) -> TextureHandle {
-    let key = egui::Id::new("ta_game_profile_emblem");
+/// The game's emblem in place of a picture of the player's own, `size` points across: the cut of it drawn for as many pixels
+/// (small ones are bolder: the large one shrunk to them was a smudge).
+fn profile_emblem(ctx: &egui::Context, size: f32) -> TextureHandle {
+    let px = (size * ctx.pixels_per_point()).round().clamp(16.0, 512.0) as u32;
+    let key = egui::Id::new(("ta_game_profile_emblem", px));
     if let Some(texture) = ctx.data_mut(|data| data.get_temp::<TextureHandle>(key)) { return texture; }
-    let rgba = ta_ui::icon::emblem_rgba(128);
-    let texture = ctx.load_texture("profile-emblem", egui::ColorImage::from_rgba_unmultiplied([128, 128], &rgba), egui::TextureOptions::LINEAR);
+    let rgba = ta_ui::icon::emblem_rgba(px);
+    let texture = ctx.load_texture(format!("profile-emblem-{px}"), egui::ColorImage::from_rgba_unmultiplied([px as usize; 2], &rgba), egui::TextureOptions::LINEAR);
     ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
     texture
 }
@@ -548,7 +551,7 @@ impl Hud {
     pub(crate) fn portrait(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, player: u8, size: f32) -> Option<UnitPic> {
         if player == game.local_player && !game.spectator {
             if let Some(allegiance) = game.profile_allegiance {
-                let own = ta_ui::portrait::texture(ctx).unwrap_or_else(|| profile_emblem(ctx));
+                let own = ta_ui::portrait::texture(ctx).unwrap_or_else(|| profile_emblem(ctx, size));
                 return Some(UnitPic { id: own.id(), portrait: false, allegiance: Some(allegiance) });
             }
             if let Some(own) = ta_ui::portrait::texture(ctx) {
@@ -768,7 +771,7 @@ impl Hud {
                 ui.horizontal(|ui| {
                     let left = ui.cursor().left();
                     ui.label(ta_ui::widgets::caption("REPLAY").color(pal().accent));
-                    let time = ui.painter().layout_no_wrap(format!("{} / {}", clock(game.sim.tick), clock(end)), crate::theme::strong(12.5), pal().text_bright);
+                    let time = ui.painter().layout_no_wrap(format!("{} / {}", clock(game.sim.tick), clock(end)), crate::theme::value(12.5), pal().text_bright);
                     let exports = if narrow { 0.0 } else { 4.0 + 2.0 * 6.0 + self.exports_width() };
                     let width = (wide - (ui.cursor().left() - left) - 6.0 - time.size().x - exports).max(240.0);
                     let scan = game.replay_scan.as_ref().and_then(|s| s.state().lock().ok().map(|s| s.clone()));
@@ -785,7 +788,7 @@ impl Hud {
                     ui.label(egui::RichText::new(ta_ui::i18n::t("Compatibility playback")).font(crate::theme::strong(12.0)).color(pal().accent))
                         .on_hover_text(ta_ui::i18n::t("Recorded with different game data or an older engine. AI, physics and outcomes may differ."));
                 }
-                let controls = ui.horizontal(|ui| {
+                let controls = row_of(ui, TRANSPORT, |ui| {
                     replay_transport(ui, game);
                     ui.add_space(10.0);
                     replay_speeds(ui, game);
@@ -1335,9 +1338,6 @@ impl Hud {
         let close = camera.zoom >= 0.8;
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
         let steady = game.scene.reduced_flashes;
-        // (Square corners on a big selection's bars: rounded ones cost several times as many
-        // vertices, thousands of them a frame.)
-        let round = if selection.len() > 300 { 0.0 } else { 1.0 };
         self.bar_trails.retain(|_, t| clock - t.seen < 2.0);
         // The time left over what is being built fades out as the strategic icons take over.
         self.etas.forget_old(clock);
@@ -1380,8 +1380,8 @@ impl Hud {
                 // Its groups, side by side on a small dark plate at the end of the health bar, as on
                 // the group bar.
                 let badge = Rect::from_min_size(Pos2::new(s.x + w / 2.0 + 2.5, s.y - 10.5), EVec2::new(4.0 + 7.0 * g.count_ones() as f32, 13.0));
-                painter.rect_filled(badge, 2.0 * round, Color32::from_black_alpha(190));
-                painter.rect_stroke(badge, 2.0 * round, Stroke::new(1.0, pal().accent_dim), egui::StrokeKind::Inside);
+                painter.rect_filled(badge, 0.0, Color32::from_black_alpha(190));
+                painter.rect_stroke(badge, 0.0, Stroke::new(1.0, pal().accent_dim), egui::StrokeKind::Inside);
                 for (k, digit) in crate::game::group_digits(g).enumerate() {
                     let at = Pos2::new(badge.left() + 5.5 + 7.0 * k as f32, badge.center().y + 0.5);
                     painter.text(at, egui::Align2::CENTER_CENTER, digit, crate::theme::display(11.0), pal().button_text);
@@ -1395,8 +1395,8 @@ impl Hud {
             if u.capture_progress > ta_sim::Fx::ZERO {
                 let c = u.capture_progress.to_f32().clamp(0.0, 1.0);
                 let cb = Rect::from_min_size(Pos2::new(s.x - w / 2.0, s.y - 12.0), EVec2::new(w, 3.0));
-                painter.rect_filled(cb, 1.0, Color32::from_black_alpha(180));
-                painter.rect_filled(Rect::from_min_size(cb.min, EVec2::new(w * c, 3.0)), 1.0, Color32::from_rgb(200, 120, 255));
+                painter.rect_filled(cb, 0.0, Color32::from_black_alpha(180));
+                painter.rect_filled(Rect::from_min_size(cb.min, EVec2::new(w * c, 3.0)), 0.0, Color32::from_rgb(200, 120, 255));
             }
             let frac = (u.health / u.max_health(t)).to_f32().clamp(0.0, 1.0);
             let bar = Rect::from_min_size(Pos2::new(s.x - w / 2.0, s.y - 6.0), EVec2::new(w, 4.0));
@@ -1422,10 +1422,10 @@ impl Hud {
                 ctx.request_repaint();
             }
             // (In a dark frame: full, a bar was a bare slab of green over the ground.)
-            painter.rect_filled(bar.expand(1.0), 1.5 * round, Color32::from_black_alpha(200));
+            painter.rect_filled(bar.expand(1.0), 0.0, Color32::from_black_alpha(200));
             if trail.shown > frac {
                 let chunk = Rect::from_min_max(Pos2::new(bar.min.x + w * frac, bar.min.y), Pos2::new(bar.min.x + w * trail.shown, bar.max.y));
-                painter.rect_filled(chunk, round, Color32::from_rgb(255, 226, 150));
+                painter.rect_filled(chunk, 0.0, Color32::from_rgb(255, 226, 150));
             }
             // Nearly gone, the red beats (steady with reduced flashes).
             let mut colour = crate::palette::health_color(frac);
@@ -1433,7 +1433,7 @@ impl Hud {
                 colour = colour.gamma_multiply(0.62 + 0.38 * (clock * 5.0).sin().abs());
                 ctx.request_repaint();
             }
-            painter.rect_filled(Rect::from_min_size(bar.min, EVec2::new(w * frac, 4.0)), round, colour);
+            painter.rect_filled(Rect::from_min_size(bar.min, EVec2::new(w * frac, 4.0)), 0.0, colour);
             // Its quarters marked on a long bar.
             if w >= 34.0 {
                 for q in [0.25, 0.5, 0.75] {
@@ -1444,16 +1444,16 @@ impl Hud {
             let since = clock - trail.hit_at;
             if since < HIT_LIGHT && !steady {
                 let a = ((1.0 - since / HIT_LIGHT) * 210.0) as u8;
-                painter.rect_stroke(bar.expand(1.0), 1.5, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 240, 210, a)), egui::StrokeKind::Outside);
+                painter.rect_stroke(bar.expand(1.0), 0.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 240, 210, a)), egui::StrokeKind::Outside);
             }
             // Paralysed: the time it has left, in electric blue over the bar.
             if u.paralyzed_until > now_tick {
                 let left = (u.paralyzed_until - now_tick) as f32 / trail.stun.1 as f32;
                 let sb = Rect::from_min_size(Pos2::new(bar.min.x, bar.min.y - 4.0), EVec2::new(w, 2.0));
-                painter.rect_filled(sb.expand(1.0), 1.0, Color32::from_black_alpha(180));
-                painter.rect_filled(Rect::from_min_size(sb.min, EVec2::new(w * left.clamp(0.0, 1.0), 2.0)), 1.0, Color32::from_rgb(110, 175, 255));
+                painter.rect_filled(sb.expand(1.0), 0.0, Color32::from_black_alpha(180));
+                painter.rect_filled(Rect::from_min_size(sb.min, EVec2::new(w * left.clamp(0.0, 1.0), 2.0)), 0.0, Color32::from_rgb(110, 175, 255));
             }
-            // Veterans: a gold chevron per rank at the bar's left end.
+            // Veterans: a cream chevron per rank at the bar's left end.
             for k in 0..u.rank() {
                 let x = bar.min.x - 7.0 - k as f32 * 5.0;
                 let (y, h) = (bar.center().y, 3.5);
@@ -1463,8 +1463,8 @@ impl Hud {
             if !u.is_complete() {
                 let b = u.build_progress.to_f32().clamp(0.0, 1.0);
                 let bb = Rect::from_min_size(Pos2::new(bar.min.x, bar.min.y + 6.0), EVec2::new(w, 3.0));
-                painter.rect_filled(bb.expand(1.0), 1.5, Color32::from_black_alpha(200));
-                painter.rect_filled(Rect::from_min_size(bb.min, EVec2::new(w * b, 3.0)), 1.0, Color32::from_rgb(80, 200, 255));
+                painter.rect_filled(bb.expand(1.0), 0.0, Color32::from_black_alpha(200));
+                painter.rect_filled(Rect::from_min_size(bb.min, EVec2::new(w * b, 3.0)), 0.0, Color32::from_rgb(80, 200, 255));
                 // The time left, small and dim over the bars, for what we and our allies are
                 // building (not far out, where the strategic icons are, and not in photo mode:
                 // the interface is not drawn there).
@@ -1477,10 +1477,10 @@ impl Hud {
                 }
             }
             if let Some(done) = remaking {
-                // (Amber: work on itself, not a frame's.)
+                // (Cream: work on itself, not a frame's.)
                 let bb = Rect::from_min_size(Pos2::new(bar.min.x, bar.min.y + 6.0), EVec2::new(w, 3.0));
-                painter.rect_filled(bb.expand(1.0), 1.5, Color32::from_black_alpha(200));
-                painter.rect_filled(Rect::from_min_size(bb.min, EVec2::new(w * done, 3.0)), 1.0, Color32::from_rgb(255, 196, 70));
+                painter.rect_filled(bb.expand(1.0), 0.0, Color32::from_black_alpha(200));
+                painter.rect_filled(Rect::from_min_size(bb.min, EVec2::new(w * done, 3.0)), 0.0, pal().accent);
             }
             if selected && !strategic {
                 // On the ground round the unit, as a decal lies (drawn with the scene, so that the
@@ -1553,13 +1553,13 @@ impl Hud {
                 let t = game.sim.unit_type(u);
                 let owner = game.sim.players.get(u.owner as usize);
                 let more = rest >= 1.0;
-                let mut lines = vec![(td(&t.def.display_name).to_string(), Color32::WHITE, 14.0)];
+                let mut lines = vec![(td(&t.def.display_name).to_string(), pal().text_bright, 14.0)];
                 if more && !t.def.description.trim().is_empty() && !t.def.description.trim().eq_ignore_ascii_case(t.def.display_name.trim()) {
-                    lines.push((td(&t.def.description).to_string(), Color32::from_gray(170), 11.0));
+                    lines.push((td(&t.def.description).to_string(), pal().steel, 11.0));
                 }
                 if game.team_markers {
                     let marker = crate::team_markers::player(game, u.owner);
-                    lines.push((format!("{} {} · {}", marker.label(), game.player_label(u.owner), marker.relation.name()), Color32::WHITE, 12.0));
+                    lines.push((format!("{} {} · {}", marker.label(), game.player_label(u.owner), marker.relation.name()), pal().text_bright, 12.0));
                 } else if game.spectator || u.owner != game.local_player {
                     let ally = !game.spectator && game.sim.allied(u.owner, game.local_player);
                     let who = if ally { tf("Ally: {name}", &[("name", &game.player_label(u.owner))]) } else { game.player_label(u.owner).to_string() };
@@ -1588,10 +1588,10 @@ impl Hud {
                     facts.push(tf("ON DUTY · {duty}", &[("duty", &ta_ui::i18n::t(crate::game::duty::label(duty)))]));
                 }
                 if !facts.is_empty() {
-                    lines.push((facts.join("  ·  "), Color32::from_gray(200), 11.0));
+                    lines.push((facts.join("  ·  "), pal().text, 11.0));
                 }
                 if duty.is_some() && let Some(line) = game.duty_line(id) {
-                    lines.push((line, pal().info, 11.0));
+                    lines.push((line, pal().text, 11.0));
                 }
                 // What the buildings beside it give it, and how many it helps (adjacency).
                 if game.may_inspect(u.owner) && u.is_complete() {
@@ -1604,7 +1604,7 @@ impl Hud {
                 let figures = if game.may_inspect(u.owner) && u.is_complete() { figure_rows(&game.sim.unit_flows(u)) } else { Vec::new() };
                 if more {
                     for line in unit_fact_lines(&game.sim, t, if figures.is_empty() { Economy::Type } else { Economy::Storage }) {
-                        lines.push((line, Color32::from_gray(165), 11.0));
+                        lines.push((line, pal().steel, 11.0));
                     }
                 }
                 let health = (u.health / u.max_health(t)).to_f32().clamp(0.0, 1.0);
@@ -1618,7 +1618,7 @@ impl Hud {
                 let def = &game.sim.data.features[feature.def];
                 let left = (1.0 - feature.reclaimed.to_f32()).clamp(0.0, 1.0);
                 let name = if def.description.is_empty() { def.name.clone() } else { td(&def.description).to_string() };
-                let mut lines = vec![(name, Color32::WHITE, 13.0)];
+                let mut lines = vec![(name, pal().text_bright, 13.0)];
                 // (A wreck's metal alone, whatever its file gives: `Sim::reclaim_value`.)
                 let (metal_worth, energy_worth) = game.sim.reclaim_value(feature.def);
                 let (metal, energy) = (format!("{:.0}", metal_worth.to_f64() * left as f64), format!("{:.0}", energy_worth.to_f64() * left as f64));
@@ -1840,8 +1840,8 @@ impl Hud {
             let at = mouse + EVec2::new(14.0, 10.0);
             let galley = painter.layout_no_wrap(ta_ui::i18n::upper(ta_ui::i18n::t(mode.label_for(game))), egui::FontId::proportional(13.0), Color32::BLACK);
             let r = Rect::from_min_size(at, galley.size()).expand2(EVec2::new(5.0, 2.0));
-            painter.rect_filled(r, 2.0, pal().accent);
-            painter.galley(at, galley, Color32::BLACK);
+            painter.rect_filled(r, 0.0, pal().live);
+            painter.galley_with_override_text_color(at, galley, pal().on_live);
         }
     }
 
@@ -1880,7 +1880,7 @@ impl Hud {
         }
         let mut placed: Vec<Rect> = Vec::new();
         for tag in tags {
-            let color = if tag.idle { pal().steel } else { pal().info };
+            let color = if tag.idle { pal().steel } else { pal().live };
             let mut text = ta_ui::i18n::t(crate::game::duty::label(tag.duty)).to_string();
             if tag.count > 1 {
                 text = format!("{text} \u{d7}{}", tag.count);
@@ -1899,7 +1899,7 @@ impl Hud {
                 }
             }
             placed.push(rect);
-            painter.rect_filled(rect, 2.5, Color32::from_black_alpha(155));
+            painter.rect_filled(rect, 0.0, Color32::from_black_alpha(155));
             crate::hud_icons::paint(painter, Rect::from_center_size(Pos2::new(rect.left() + 9.0, rect.center().y), EVec2::splat(11.0)), crate::hud_icons::Glyph::Duty, color);
             painter.galley(Pos2::new(rect.left() + 15.0, rect.center().y - size.y / 2.0), galley, color);
         }
@@ -1943,15 +1943,16 @@ impl Hud {
                 // whole lamp fading in and out (its dark glass alone read as a black ball on the
                 // bar).
                 let s = s - EVec2::new(0.0, 18.0);
-                let color = pal().accent.gamma_multiply(fade);
-                painter.add(ta_ui::metal::faded_lamp(s, 3.5, pal().accent, fade * pulse, fade));
+                let color = crate::theme::caution().gamma_multiply(fade);
                 let text = ta_ui::i18n::t("IDLE");
                 let galley = painter.layout_no_wrap(text.to_string(), crate::theme::strong(10.0), color);
-                let at = s + EVec2::new(7.0, -galley.size().y / 2.0);
-                let plate = Rect::from_min_size(at - EVec2::new(3.0, 1.0), galley.size() + EVec2::new(6.0, 2.0));
-                painter.rect_filled(plate, 2.0, Color32::from_black_alpha((150.0 * fade) as u8));
+                let at = s + EVec2::new(8.0, -galley.size().y / 2.0);
+                // (One dark tag under them both: the lamp's ring half off its edge looked broken.)
+                let plate = Rect::from_min_max(Pos2::new(s.x - 8.0, at.y - 1.0), at + galley.size() + EVec2::new(4.0, 1.0));
+                painter.rect_filled(plate, 0.0, Color32::from_black_alpha((150.0 * fade) as u8));
+                painter.add(ta_ui::metal::faded_lamp(s, 3.5, crate::theme::caution(), fade * pulse, fade));
                 painter.galley(at, galley, color);
-                lamps.push(plate.union(Rect::from_center_size(s, EVec2::splat(7.0))));
+                lamps.push(plate);
                 continue;
             }
             if arrows >= 6 {
@@ -1989,13 +1990,14 @@ impl Hud {
                 // The pointer outside the disc, towards the unit.
                 let tip = centre + dir * 24.0;
                 let side = EVec2::new(-dir.y, dir.x);
-                p.add(egui::Shape::convex_polygon(vec![tip, centre + dir * 15.0 + side * 6.0, centre + dir * 15.0 - side * 6.0], pal().accent_bright.gamma_multiply(fade * pulse), Stroke::NONE));
+                let amber = crate::theme::caution();
+                p.add(egui::Shape::convex_polygon(vec![tip, centre + dir * 15.0 + side * 6.0, centre + dir * 15.0 - side * 6.0], amber.gamma_multiply(fade * pulse), Stroke::NONE));
                 p.circle_filled(centre, 16.0, Color32::from_black_alpha((200.0 * fade) as u8));
                 if let Some(pic) = self.unit_pic(ctx, vfs, game, u.type_id, 24.0) {
                     let r = Rect::from_center_size(centre, EVec2::splat(24.0));
                     pic.paint(p, r, Color32::WHITE.gamma_multiply(fade));
                 }
-                p.circle_stroke(centre, 16.0, Stroke::new(if hot { 2.5 } else { 1.8 }, pal().accent_bright.gamma_multiply(fade * if hot { 1.0 } else { pulse })));
+                p.circle_stroke(centre, 16.0, Stroke::new(if hot { 2.5 } else { 1.8 }, amber.gamma_multiply(fade * if hot { 1.0 } else { pulse })));
                 resp
             });
             let name = crate::chat::unit_label(&game.sim, u.type_id);
@@ -2045,24 +2047,22 @@ impl Hud {
                     let picture = kinds.iter().max_by_key(|&&(k, n)| (n, std::cmp::Reverse(k))).map(|&(k, _)| k);
                     let chosen = units.len() == selection.len() && units.iter().all(|id| selection.contains(id));
                     let (rect, resp) = ui.allocate_exact_size(GROUP, egui::Sense::click());
-                    let hot = if resp.hovered() { 1.0 } else { 0.0 };
+                    let (hot, down) = (if resp.hovered() { 1.0 } else { 0.0 }, resp.is_pointer_button_down_on());
                     let p = ui.painter();
-                    p.add(ta_ui::metal::slab(ctx, rect, ta_ui::metal::Slab::Slot, hot, resp.is_pointer_button_down_on()));
+                    // (The one that is what is selected: its glass alight, and its picture's rim.)
+                    p.add(ta_ui::metal::slab_slim(ctx, rect, if chosen { ta_ui::metal::Slab::Main } else { ta_ui::metal::Slab::Plain }, hot, down));
                     if let Some(pic) = picture.and_then(|k| self.unit_pic(ctx, vfs, game, k, 27.0)) {
                         let r = Rect::from_min_size(rect.min + EVec2::new(4.0, 4.0), EVec2::splat(27.0));
                         pic.paint(p, r, Color32::WHITE);
-                        p.add(pic_frame(r, false));
+                        p.add(pic_frame(r, chosen));
                     }
-                    let digit = if chosen { pal().accent_bright } else { pal().button_text };
-                    p.text(Pos2::new(rect.right() - 6.0, rect.top() + 3.0), egui::Align2::RIGHT_TOP, g.to_string(), crate::theme::display(17.0), digit);
-                    p.text(Pos2::new(rect.right() - 6.0, rect.bottom() - 7.0), egui::Align2::RIGHT_BOTTOM, units.len().to_string(), crate::theme::strong(11.5), pal().text_bright);
+                    let digit = if down { pal().on_live } else if chosen { pal().live_bright } else { pal().button_text };
+                    p.text(Pos2::new(rect.right() - 6.0, rect.top() + 2.5), egui::Align2::RIGHT_TOP, g.to_string(), crate::theme::display(15.0), digit);
+                    p.text(Pos2::new(rect.right() - 6.0, rect.bottom() - 7.5), egui::Align2::RIGHT_BOTTOM, units.len().to_string(), crate::theme::strong(11.5), if down { pal().on_live } else { pal().text_bright });
                     let fraction = if max > 0.0 { (health / max).clamp(0.0, 1.0) } else { 1.0 };
-                    let bar = Rect::from_min_max(Pos2::new(rect.left() + 5.0, rect.bottom() - 5.0), Pos2::new(rect.right() - 5.0, rect.bottom() - 3.0));
+                    let bar = Rect::from_min_max(Pos2::new(rect.left() + 5.0, rect.bottom() - 6.5), Pos2::new(rect.right() - 5.0, rect.bottom() - 4.5));
                     p.rect_filled(bar, CornerRadius::ZERO, Color32::from_black_alpha(160));
                     p.rect_filled(Rect::from_min_size(bar.min, EVec2::new(bar.width() * fraction, bar.height())), CornerRadius::ZERO, hud_skin::health_color(fraction));
-                    if chosen {
-                        p.rect_stroke(rect.shrink(1.0), CornerRadius::same(2), Stroke::new(1.5, pal().accent_bright), egui::StrokeKind::Inside);
-                    }
                     let tip = tf("{group}. Click to select it (Shift adds it), double-click to look at it; Ctrl+click sets it to the units selected now", &[("group", &crate::chat::group_words(*g, units.len()))]);
                     let resp = resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
                     if resp.clicked() {
@@ -2110,7 +2110,7 @@ impl Hud {
         // of the speaker's colour down its left edge and their picture.
         let line_ui = |ui: &mut egui::Ui, line: &crate::chat::ChatLine, fade: f32, plated: bool| {
             let color = line.player.and_then(|p| game.sim.players.get(p as usize)).map_or(if line.from.is_empty() { pal().good } else { pal().accent }, |p| crate::palette::team_color(p.color));
-            let frame = if plated { egui::Frame::new().fill(Color32::from_black_alpha((165.0 * fade) as u8)).corner_radius(2) } else { egui::Frame::new() };
+            let frame = if plated { egui::Frame::new().fill(Color32::from_black_alpha((165.0 * fade) as u8)) } else { egui::Frame::new() };
             let shown = frame.inner_margin(egui::Margin { left: 10, right: 8, top: 3, bottom: 3 }).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -2122,7 +2122,7 @@ impl Hud {
                         if let Some(pic) = picture(line.player) {
                             let (rect, _) = ui.allocate_exact_size(EVec2::splat(20.0), egui::Sense::hover());
                             pic.paint(ui.painter(), rect, Color32::WHITE.gamma_multiply(fade));
-                            ui.painter().rect_stroke(rect, 1.0, Stroke::new(1.0, Color32::from_black_alpha((200.0 * fade) as u8)), egui::StrokeKind::Outside);
+                            ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_black_alpha((200.0 * fade) as u8)), egui::StrokeKind::Outside);
                         }
                         ui.label(egui::RichText::new(&line.from).font(crate::theme::strong(13.0)).color(readable(color).gamma_multiply(fade)));
                         ui.label(egui::RichText::new(&line.text).font(crate::theme::body(13.5)).color(pal().text_bright.gamma_multiply(fade)));
@@ -2130,25 +2130,25 @@ impl Hud {
                 });
             });
             let r = shown.response.rect;
-            ui.painter().rect_filled(Rect::from_min_size(r.min + EVec2::new(0.0, 2.0), EVec2::new(3.0, r.height() - 4.0)), 1.0, color.gamma_multiply(0.9 * fade));
+            ui.painter().rect_filled(Rect::from_min_size(r.min + EVec2::new(0.0, 2.0), EVec2::new(3.0, r.height() - 4.0)), 0.0, color.gamma_multiply(0.9 * fade));
         };
         // Someone typing (the computer players think before they answer).
         let typing_ui = |ui: &mut egui::Ui, name: &str, player: u8| {
             let color = game.sim.players.get(player as usize).map_or(pal().accent, |p| crate::palette::team_color(p.color));
             let dots = ".".repeat(1 + (ctx.input(|i| i.time) * 3.0) as usize % 3);
-            let shown = egui::Frame::new().fill(Color32::from_black_alpha(140)).inner_margin(egui::Margin { left: 10, right: 8, top: 3, bottom: 3 }).corner_radius(2).show(ui, |ui| {
+            let shown = egui::Frame::new().fill(Color32::from_black_alpha(140)).inner_margin(egui::Margin { left: 10, right: 8, top: 3, bottom: 3 }).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if let Some(pic) = picture(Some(player)) {
                         let (rect, _) = ui.allocate_exact_size(EVec2::splat(20.0), egui::Sense::hover());
                         pic.paint(ui.painter(), rect, Color32::from_gray(200));
-                        ui.painter().rect_stroke(rect, 1.0, Stroke::new(1.0, Color32::from_black_alpha(200)), egui::StrokeKind::Outside);
+                        ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_black_alpha(200)), egui::StrokeKind::Outside);
                     }
                     ui.label(egui::RichText::new(format!("{}{dots}", tf("{name} is typing", &[("name", &name)]))).font(crate::theme::body(13.0)).color(pal().steel).italics());
                 });
             });
             let r = shown.response.rect;
-            ui.painter().rect_filled(Rect::from_min_size(r.min + EVec2::new(0.0, 2.0), EVec2::new(3.0, r.height() - 4.0)), 1.0, color.gamma_multiply(0.5));
+            ui.painter().rect_filled(Rect::from_min_size(r.min + EVec2::new(0.0, 2.0), EVec2::new(3.0, r.height() - 4.0)), 0.0, color.gamma_multiply(0.5));
         };
         if !typing_open {
             egui::Area::new(egui::Id::new("chat_log")).anchor(egui::Align2::LEFT_BOTTOM, [clear.left + 16.0, -above]).interactable(false).show(ctx, |ui| {
@@ -2176,7 +2176,7 @@ impl Hud {
             let inner = width - ta_ui::panel::strip_margin().sum().x;
             ui.set_width(inner);
             if !chat_history.is_empty() {
-                egui::Frame::new().fill(pal().inset).corner_radius(2).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                egui::Frame::new().fill(pal().inset).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                     egui::ScrollArea::vertical().max_height(260.0).stick_to_bottom(true).show(ui, |ui| {
                         ui.set_width(inner - 12.0);
                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -2205,7 +2205,7 @@ impl Hud {
                         ui.label(egui::RichText::new(t("Message:")).color(pal().accent));
                     }
                     let hint = if multiplayer { t("A line starting with + is a command (+help)") } else { t("A line starting with + is a command or cheat code (+help)") };
-                    let resp = ui.add(egui::TextEdit::singleline(line).desired_width(ui.available_width()).char_limit(200).hint_text(hint));
+                    let resp = ta_ui::widgets::field(ui, egui::TextEdit::singleline(line).desired_width(ui.available_width()).char_limit(200).hint_text(hint).margin(egui::Margin::symmetric(9, 6)));
                     resp.request_focus();
                     if !fresh && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         send = true;
@@ -2237,7 +2237,7 @@ impl Hud {
             // (In the classic interface, under TA's own PAUSED title.)
             let top = if self.classic { self.classic_hud.paused_title_bottom(ctx.content_rect()) + 6.0 } else { clear.top + 76.0 };
             ta_ui::panel::strip(ctx, "paused", egui::Align2::CENTER_TOP, EVec2::new(clear.center, top), |ui| {
-                ui.label(egui::RichText::new(tf("PAUSED · {key} TO RESUME", &[("key", &key.to_uppercase())])).font(crate::theme::strong(15.0)).color(pal().accent).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+                ui.label(egui::RichText::new(tf("PAUSED · {key} TO RESUME", &[("key", &key.to_uppercase())])).font(crate::theme::strong(15.0)).color(pal().accent));
             });
             return;
         }
@@ -2251,9 +2251,9 @@ impl Hud {
             let may_resume = !game.spectator || game.net.as_ref().is_some_and(|n| n.is_host());
             let mut resume = false;
             let shown = ta_ui::panel::strip(ctx, "net_paused", egui::Align2::CENTER_TOP, EVec2::new(clear.center, top), |ui| {
-                ui.horizontal(|ui| {
+                row_of(ui, if may_resume { BUTTONS } else { 18.0 }, |ui| {
                     let title = by.as_ref().map_or_else(|| t("PAUSED").to_string(), |name| tf("PAUSED BY {name}", &[("name", &name.to_uppercase())]));
-                    ui.label(egui::RichText::new(title).font(crate::theme::strong(15.0)).color(pal().accent).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+                    ui.label(egui::RichText::new(title).font(crate::theme::strong(15.0)).color(pal().accent));
                     if may_resume {
                         ui.add_space(8.0);
                         resume = ui.add(ta_ui::widgets::ActionButton::secondary("RESUME")).on_hover_text(t("Resume the game for everyone")).clicked();
@@ -2274,7 +2274,7 @@ impl Hud {
         let host = net.is_host();
         let mut drop = false;
         ta_ui::panel::strip(ctx, "waiting_drop", egui::Align2::CENTER_TOP, EVec2::new(clear.center, top), |ui| {
-            ui.horizontal(|ui| {
+            row_of(ui, if host { BUTTONS } else { 18.0 }, |ui| {
                 if host {
                     ui.label(egui::RichText::new(tf("{players} still behind.", &[("players", &players)])).color(pal().text));
                     drop = ui.add(ta_ui::widgets::ActionButton::secondary("GO ON WITHOUT THEM")).on_hover_text(t("Close their connection; their units stay on the map, idle")).clicked();
@@ -2300,7 +2300,7 @@ impl Hud {
             if !net.waiting_for.is_empty() {
                 let secs = game.net_wait as u32;
                 let time = format!("{}:{:02}", secs / 60, secs % 60);
-                status.push((ta_ui::i18n::tf("Waiting for {players} · {time}", &[("players", &net.waiting_for.join(", ")), ("time", &time)]), notice_ink(pal().accent)));
+                status.push((ta_ui::i18n::tf("Waiting for {players} · {time}", &[("players", &net.waiting_for.join(", ")), ("time", &time)]), notice_ink(crate::theme::caution())));
                 ctx.request_repaint_after(std::time::Duration::from_millis(250));
             }
         }
@@ -2344,7 +2344,7 @@ impl Hud {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.vertical_centered(|ui| {
                 if let Some(o) = legend {
-                    egui::Frame::new().fill(Color32::from_black_alpha(180)).stroke(Stroke::new(1.0, ta_ui::metal::STEEL_SHADE)).inner_margin(egui::Margin::symmetric(12, 5)).corner_radius(2).show(ui, |ui| {
+                    egui::Frame::new().fill(Color32::from_black_alpha(180)).stroke(Stroke::new(1.0, ta_ui::metal::STEEL_SHADE)).inner_margin(egui::Margin::symmetric(12, 5)).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.add(egui::Label::new(ta_ui::widgets::caption(o.label()).color(notice_ink(pal().accent))).extend());
                             ui.add(egui::Label::new(egui::RichText::new(ta_ui::i18n::t(o.legend())).font(crate::theme::body(12.5)).color(notice_ink(pal().text))).wrap());
@@ -2352,19 +2352,21 @@ impl Hud {
                     });
                 }
                 for (m, c) in &status {
-                    egui::Frame::new().fill(Color32::from_black_alpha(170)).stroke(Stroke::new(1.0, c.gamma_multiply(0.5))).inner_margin(egui::Margin::symmetric(14, 5)).corner_radius(2).show(ui, |ui| {
+                    egui::Frame::new().fill(Color32::from_black_alpha(170)).stroke(Stroke::new(1.0, c.gamma_multiply(0.5))).inner_margin(egui::Margin::symmetric(14, 5)).show(ui, |ui| {
                         ui.add(egui::Label::new(egui::RichText::new(m).color(*c).font(crate::theme::strong(15.0))).wrap());
                     });
                 }
                 // Long notices wrap within the available battlefield, including at larger UI
                 // scales. Framed as the legend is, with their tone's colour along the left edge:
-                // amber to know, green for what was done, red for what went wrong.
+                // steel for the interface's own word, amber for what to watch, green for what was
+                // done, red for what went wrong.
                 for (i, notice) in game.messages.iter().enumerate() {
                     use crate::game::Tone;
                     let fade = notice.secs.min(1.0);
                     // (Red for what went wrong: TA Reborn's light red, or a theme's `bad` made as light.)
                     let (words, edge, rim) = match notice.tone {
-                        Tone::Note => (pal().accent_bright, pal().accent, ta_ui::metal::STEEL_SHADE),
+                        Tone::Note if notice.topic == crate::battle_history::Topic::General => (pal().accent_bright, pal().steel, ta_ui::metal::STEEL_SHADE),
+                        Tone::Note => (pal().accent_bright, crate::theme::caution(), ta_ui::metal::STEEL_SHADE),
                         Tone::Done => (pal().good, pal().good, ta_ui::metal::STEEL_SHADE),
                         Tone::Trouble => (crate::theme::retinted(Color32::from_rgb(255, 132, 112), crate::theme::RED, pal().bad), pal().bad, pal().bad.gamma_multiply(0.55)),
                     };
@@ -2373,12 +2375,11 @@ impl Hud {
                         .fill(Color32::from_black_alpha((170.0 * fade) as u8))
                         .stroke(Stroke::new(1.0, rim.gamma_multiply(fade)))
                         .inner_margin(egui::Margin { left: 14, right: if notice.link.is_some() { 20 + chip.x as i8 } else { 12 }, top: 4, bottom: 4 })
-                        .corner_radius(2)
                         .show(ui, |ui| {
                             ui.add(egui::Label::new(egui::RichText::new(&notice.text).color(words.gamma_multiply(fade)).font(crate::theme::strong(14.0))).wrap());
                         });
                     let r = shown.response.rect;
-                    ui.painter().rect_filled(Rect::from_min_size(r.min + EVec2::new(1.0, 1.0), EVec2::new(3.0, r.height() - 2.0)), 1.0, edge.gamma_multiply(0.9 * fade));
+                    ui.painter().rect_filled(Rect::from_min_size(r.min + EVec2::new(1.0, 1.0), EVec2::new(3.0, r.height() - 2.0)), 0.0, edge.gamma_multiply(0.9 * fade));
                     if let Some(link) = notice.link {
                         crate::hint::paint_chip(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 8.0 - chip.x / 2.0, r.center().y), chip), false, fade);
                         pointing.push((i, r, link, fade));
@@ -2394,7 +2395,7 @@ impl Hud {
             let button = egui::Area::new(egui::Id::new(("notice_link", i))).fixed_pos(r.min).order(egui::Order::Middle).show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(r.size(), egui::Sense::click());
                 if response.hovered() {
-                    ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, pal().accent.gamma_multiply(0.7 * fade)), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, pal().live.gamma_multiply(0.7 * fade)), egui::StrokeKind::Inside);
                     crate::hint::paint_chip(ui.painter(), Rect::from_center_size(Pos2::new(rect.right() - 8.0 - chip.x / 2.0, rect.center().y), chip), true, fade);
                 }
                 response
@@ -2431,10 +2432,10 @@ fn net_words(ui: &egui::Ui, net: &ta_net::Session) -> (std::sync::Arc<egui::Gall
     let worst = net.player_pings().iter().filter(|(p, _)| Some(*p) != host).map(|(_, ms)| *ms).max();
     // (Someone away says so in place of the milliseconds.)
     let (text, colour) = if !net.away.is_empty() {
-        (tf("{n} AWAY", &[("n", &net.away.len())]), pal().accent)
+        (tf("{n} AWAY", &[("n", &net.away.len())]), crate::theme::caution())
     } else {
         match worst {
-            Some(ms) => (ms.to_string(), if net.waiting_for.is_empty() { pal().text } else { pal().accent }),
+            Some(ms) => (ms.to_string(), if net.waiting_for.is_empty() { pal().text } else { crate::theme::caution() }),
             None => ("—".to_string(), pal().steel_dim),
         }
     };
@@ -2497,7 +2498,7 @@ pub(crate) fn players_panel(ctx: &egui::Context, game: &Game, offset: [f32; 2], 
         {
             ta_ui::panel::section(ui, "PLAYERS");
             if game.team_markers {
-                ui.label(egui::RichText::new(crate::team_markers::legend(game)).color(Color32::WHITE));
+                ui.label(egui::RichText::new(crate::team_markers::legend(game)).color(pal().text_bright));
                 ui.add_space(5.0);
             }
             let columns = if net.is_some() { 10 } else { 9 };
@@ -2517,17 +2518,17 @@ pub(crate) fn players_panel(ctx: &egui::Context, game: &Game, offset: [f32; 2], 
                         Some(pic) => {
                             let (r, _) = ui.allocate_exact_size(EVec2::new(28.0, 28.0), egui::Sense::hover());
                             pic.paint(ui.painter(), r, Color32::WHITE);
-                            ui.painter().rect_stroke(r.expand(0.5), 1.0, Stroke::new(1.5, colour), egui::StrokeKind::Outside);
+                            ui.painter().rect_stroke(r.expand(0.5), 0.0, Stroke::new(1.5, colour), egui::StrokeKind::Outside);
                         }
                         None => {
                             let (r, _) = ui.allocate_exact_size(EVec2::new(14.0, 14.0), egui::Sense::hover());
-                            ui.painter().rect_filled(r, 2.0, colour);
+                            ui.painter().rect_filled(r, 0.0, colour);
                         }
                     }
                     let me = !game.spectator && i == game.local_player;
                     let name = if game.team_markers { format!("{} {}", crate::team_markers::player(game, i).label(), game.player_label(i)) } else { game.player_label(i) };
                     let name = egui::RichText::new(name);
-                    ui.label(if me { name.strong().color(pal().accent) } else { name.color(Color32::WHITE) });
+                    ui.label(if me { name.strong().color(pal().accent_bright) } else { name.color(pal().text) });
                     ui.label(td(&p.side));
                     ui.label(format!("{}", p.team + 1));
                     if game.may_inspect(i) {
@@ -2538,7 +2539,7 @@ pub(crate) fn players_panel(ctx: &egui::Context, game: &Game, offset: [f32; 2], 
                         ui.label(p.stats.kills.to_string());
                     } else {
                         for _ in 0..4 {
-                            ui.label(egui::RichText::new("—").color(Color32::from_gray(110)));
+                            ui.label(egui::RichText::new("—").color(pal().steel_dim));
                         }
                     }
                     // (A person's: the host's own and the computers' have none.)
@@ -2551,13 +2552,13 @@ pub(crate) fn players_panel(ctx: &egui::Context, game: &Game, offset: [f32; 2], 
                         let ms = pings.iter().find(|(p, _)| *p == i).map(|(_, ms)| *ms).filter(|_| net.host_player() != Some(i) && link.is_some_and(|(away, _)| away.is_none()));
                         match ms {
                             Some(ms) => ui.label(egui::RichText::new(ta_ui::i18n::tf("{ms} ms", &[("ms", &ms)])).color(crate::lobby::signal::tone(ms))),
-                            None => ui.label(egui::RichText::new("—").color(Color32::from_gray(110))),
+                            None => ui.label(egui::RichText::new("—").color(pal().steel_dim)),
                         };
                     }
                     match link {
                         _ if p.defeated => ta_ui::widgets::tag(ui, "OUT", pal().bad),
-                        Some((Some(secs), _)) => ta_ui::widgets::tag(ui, &ta_ui::i18n::tf("AWAY {time}", &[("time", &format!("{}:{:02}", secs / 60, secs % 60))]), pal().accent),
-                        Some((None, true)) => ta_ui::widgets::tag(ui, "BEHIND", pal().accent),
+                        Some((Some(secs), _)) => ta_ui::widgets::tag(ui, &ta_ui::i18n::tf("AWAY {time}", &[("time", &format!("{}:{:02}", secs / 60, secs % 60))]), crate::theme::caution()),
+                        Some((None, true)) => ta_ui::widgets::tag(ui, "BEHIND", crate::theme::caution()),
                         _ => ta_ui::widgets::tag(ui, "IN", pal().good),
                     };
                     ui.end_row();
@@ -2814,6 +2815,7 @@ pub(crate) fn unit_fact_lines(sim: &ta_sim::Sim, t: &ta_sim::UnitType, economy_p
 /// Picks whose vision a spectator (or replay) shows. A beaten player watching their team fight
 /// on sees what the team sees: they pick whose figures among the team.
 fn vision_picker(ui: &mut egui::Ui, game: &mut Game) {
+    use ta_ui::widgets::ListLook;
     let names: Vec<String> = (0..game.sim.players.len() as u8).map(|i| format!("{} · {}", game.player_label(i), game.sim.players[i as usize].side)).collect();
     let everything = game.sees_everything();
     let current = match game.view_as.and_then(|i| Some((i, names.get(i as usize)?))) {
@@ -2822,7 +2824,7 @@ fn vision_picker(ui: &mut egui::Ui, game: &mut Game) {
         _ => ta_ui::i18n::t("Vision: your team").to_string(),
     };
     let choices: Vec<bool> = (0..names.len()).map(|i| game.may_watch(i as u8)).collect();
-    egui::ComboBox::from_id_salt("replay_vision").selected_text(current).width(190.0).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt("replay_vision").selected_text(current).width(190.0).show_list(ui, |ui| {
         if everything && ui.selectable_label(game.view_as.is_none(), ta_ui::i18n::t("Everything")).clicked() {
             game.view_as = None;
         }
@@ -2934,41 +2936,54 @@ enum Transport {
     Ahead,
 }
 
-/// A transport button: gunmetal with a glyph and a short label ("-30 s"); play and pause
-/// brass, bigger, alone.
+/// How high the row a replay's transport stands in is: as play and pause, its tallest.
+const TRANSPORT: f32 = 30.0;
+/// And one with a line of words before its buttons, as tall as `ActionButton`s are by themselves.
+pub(crate) const BUTTONS: f32 = 32.0;
+
+/// A row `high` from its start, all in it centred. (In egui's own, each thing is centred in the row as
+/// high as those before it made it: a replay's buttons stood each a little lower than the last.)
+pub(crate) fn row_of<R>(ui: &mut egui::Ui, high: f32, contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    ui.allocate_ui_with_layout(EVec2::new(ui.available_width(), high), egui::Layout::left_to_right(egui::Align::Center), contents)
+}
+
+/// A transport button: dark glass with a glyph and a short label ("-30 s"); play and pause alight,
+/// bigger, alone.
 fn transport(ui: &mut egui::Ui, kind: Transport, label: String) -> egui::Response {
     use ta_ui::metal::{self, Slab};
     let main = matches!(kind, Transport::Play | Transport::Pause);
     let galley = (!label.is_empty()).then(|| ui.painter().layout_no_wrap(label, crate::theme::strong(11.0), Color32::WHITE));
     let width = if main { 38.0 } else { galley.as_ref().map_or(0.0, |g| g.size().x) + 30.0 };
-    let (rect, response) = ui.allocate_exact_size(EVec2::new(width, if main { 30.0 } else { 26.0 }), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(EVec2::new(width, if main { TRANSPORT } else { 26.0 }), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let hot = if response.hovered() { 1.0 } else { 0.0 };
         let down = response.is_pointer_button_down_on();
-        let slab = if main { Slab::Brass } else { Slab::Steel };
+        let slab = if main { Slab::Main } else { Slab::Plain };
         let painter = ui.painter();
-        painter.add(metal::slab(ui.ctx(), rect, slab, hot, down));
-        let color = slab.text(hot);
-        let dy = if down { 1.0 } else { 0.0 };
-        let c = if main { rect.center() } else { Pos2::new(rect.left() + 12.0, rect.center().y) } + EVec2::new(0.0, dy);
+        painter.add(metal::slab_slim(ui.ctx(), rect, slab, hot, down));
+        // (Pressed, its glass is alight, and what is on it dark.)
+        let color = if down { pal().on_live } else { slab.text(hot) };
+        let c = if main { rect.center() } else { Pos2::new(rect.left() + 13.0, rect.center().y) };
         let s = if main { 6.0 } else { 4.0 };
         let tri = |c: Pos2, dir: f32| egui::Shape::convex_polygon(vec![Pos2::new(c.x + s * dir, c.y), Pos2::new(c.x - s * 0.8 * dir, c.y - s), Pos2::new(c.x - s * 0.8 * dir, c.y + s)], color, Stroke::NONE);
         let edge = |shape: egui::Shape| {
-            let mut shadow = shape.clone();
-            shadow.translate(EVec2::new(1.0, 1.0));
-            if let egui::Shape::Path(p) = &mut shadow {
-                p.fill = Color32::from_black_alpha(if main { 60 } else { 170 });
-            } else if let egui::Shape::Rect(r) = &mut shadow {
-                r.fill = Color32::from_black_alpha(if main { 60 } else { 170 });
+            if !down {
+                let mut shadow = shape.clone();
+                shadow.translate(EVec2::new(1.0, 1.0));
+                if let egui::Shape::Path(p) = &mut shadow {
+                    p.fill = Color32::from_black_alpha(170);
+                } else if let egui::Shape::Rect(r) = &mut shadow {
+                    r.fill = Color32::from_black_alpha(170);
+                }
+                painter.add(shadow);
             }
-            painter.add(shadow);
             painter.add(shape);
         };
         match kind {
             Transport::Play => edge(tri(c + EVec2::new(1.0, 0.0), 1.0)),
             Transport::Pause => {
                 for dx in [-3.5, 3.5] {
-                    edge(egui::Shape::rect_filled(Rect::from_center_size(c + EVec2::new(dx, 0.0), EVec2::new(4.0, 13.0)), 1.0, color));
+                    edge(egui::Shape::rect_filled(Rect::from_center_size(c + EVec2::new(dx, 0.0), EVec2::new(4.0, 13.0)), 0.0, color));
                 }
             }
             Transport::Back => {
@@ -2981,7 +2996,7 @@ fn transport(ui: &mut egui::Ui, kind: Transport, label: String) -> egui::Respons
             }
         }
         if let Some(g) = galley {
-            ta_ui::metal::slab_text(painter, Pos2::new(rect.right() - 7.0 - g.size().x / 2.0, rect.center().y), g, true, color, down);
+            ta_ui::metal::slab_text(painter, Pos2::new(rect.right() - 8.0 - g.size().x / 2.0, rect.center().y), g, color, down);
         }
     }
     if response.clicked() {
@@ -3032,9 +3047,6 @@ fn follow_switch(ui: &mut egui::Ui, game: &mut Game) {
         .on_hover_text(t("The camera goes where the fighting is; scrolling takes back control"));
 }
 
-/// The replay's timeline, `width` wide: a recessed track filled in brass as far as the battle
-/// has played, a mark every minute (every five on a long battle), and a handle. A click or a
-/// drag returns the tick to go to (a drag when it is let go: going back replays from the start).
 /// The cast's switch: the players head to head, the kills and a directing camera (which it
 /// turns on with it). None for a beaten player watching their team fight on: the cast shows
 /// every player's figures.
@@ -3052,9 +3064,11 @@ fn cast_switch(ui: &mut egui::Ui, game: &mut Game) {
     }
 }
 
-/// The replay's timeline: where it is, a click or a drag to jump; the replay's big moments found
-/// ahead (`scan`) marked over it, a click on one jumping to a few seconds before it, and while
-/// the scan runs, how far it has got along its foot.
+/// The replay's timeline, `width` wide: a recessed track of lights, alight as far as the battle has
+/// played, a mark every minute (every five on a long battle) under it, and a handle. A click or a
+/// drag returns the tick to go to (a drag when it is let go: going back replays from the start). The
+/// replay's big moments found ahead (`scan`) are marked over it, a click on one jumping to a few
+/// seconds before it, and while the scan runs, how far it has got along its foot.
 fn timeline(ui: &mut egui::Ui, tick: u64, end: u64, width: f32, scan: Option<&crate::replay_scan::ScanState>) -> Option<u64> {
     use crate::theme::{pal};
     let (rect, response) = ui.allocate_exact_size(EVec2::new(width, 22.0), egui::Sense::click_and_drag());
@@ -3068,13 +3082,14 @@ fn timeline(ui: &mut egui::Ui, tick: u64, end: u64, width: f32, scan: Option<&cr
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.add(ta_ui::metal::well(track.expand(2.0), pal().inset));
-        let filled = Rect::from_min_max(track.min, Pos2::new(track.left() + track.width() * shown, track.bottom()));
-        painter.add(ta_ui::metal::vgrad(filled, pal().accent_bright, pal().accent_dim));
+        let mut works = ta_ui::steel::Works::new(ui.ctx(), 0.62);
+        works.lights(track, shown, ta_ui::steel::Lamp::Green, 0.0);
+        painter.add(works.done());
         let minutes = end / (30 * 60);
         let every = if minutes > 40 { 10 } else if minutes > 12 { 5 } else { 1 };
         for m in (every..=minutes).step_by(every as usize) {
             let x = track.left() + track.width() * (m * 30 * 60) as f32 / end as f32;
-            painter.vline(x.round() + 0.5, (track.top() - 1.0)..=(track.bottom() + 1.0), Stroke::new(1.0, Color32::from_black_alpha(150)));
+            painter.vline(x.round() + 0.5, (track.bottom() + 2.0)..=(track.bottom() + 5.0), Stroke::new(1.0, pal().steel_dim));
         }
         // Where the pointer would jump to.
         if let Some(h) = response.hover_pos().filter(|_| !dragging) {
@@ -3087,8 +3102,8 @@ fn timeline(ui: &mut egui::Ui, tick: u64, end: u64, width: f32, scan: Option<&cr
         }
         let x = track.left() + track.width() * shown;
         let handle = Rect::from_center_size(Pos2::new(x, rect.center().y), EVec2::new(8.0, 18.0));
-        painter.add(ta_ui::metal::slab(ui.ctx(), handle, ta_ui::metal::Slab::Steel, if response.hovered() || dragging { 1.0 } else { 0.0 }, dragging));
-        painter.hline(handle.x_range().shrink(2.0), handle.center().y, Stroke::new(1.0, pal().accent));
+        painter.add(ta_ui::metal::slab(ui.ctx(), handle, ta_ui::metal::Slab::Plate, if response.hovered() || dragging { 1.0 } else { 0.0 }, dragging));
+        painter.hline(handle.x_range().shrink(2.0), handle.center().y, Stroke::new(1.0, pal().live));
     }
     // The big moments: a mark each over the track, its colour its kind, its size its worth;
     // the one under the pointer named.
@@ -3099,11 +3114,7 @@ fn timeline(ui: &mut egui::Ui, tick: u64, end: u64, width: f32, scan: Option<&cr
         let painter = ui.painter();
         for m in marks {
             let x = mark_x(m);
-            let colour = match m.kind {
-                crate::highlights::MomentKind::Nuke => Color32::from_rgb(255, 96, 70),
-                crate::highlights::MomentKind::Commander => Color32::from_rgb(240, 236, 220),
-                crate::highlights::MomentKind::Battle => pal().accent_bright,
-            };
+            let colour = m.kind.colour();
             let size = (2.5 + (m.worth.max(1.0).log10() - 2.5).clamp(0.0, 2.5) * 1.2) * if hovered.is_some_and(|h| std::ptr::eq(h, m)) { 1.4 } else { 1.0 };
             painter.vline(x, track.y_range(), Stroke::new(1.0, colour.gamma_multiply(0.45)));
             let tip = Pos2::new(x, track.top() - 1.0);
@@ -3134,8 +3145,8 @@ fn timeline(ui: &mut egui::Ui, tick: u64, end: u64, width: f32, scan: Option<&cr
     None
 }
 
-/// A unit's picture as a button: set in the panel with a dark rim, lit brass under the
-/// pointer, pressed in when clicked.
+/// A unit's picture as a button: set in the panel with a dark rim, green under the pointer, pressed
+/// in when clicked.
 fn pic_button(ui: &mut egui::Ui, picture: &UnitPic, size: EVec2) -> egui::Response {
     pic_button_on(ui, picture, size, None)
 }
@@ -3157,19 +3168,19 @@ fn pic_button_on(ui: &mut egui::Ui, picture: &UnitPic, size: EVec2, ground: Opti
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// The rim of a picture in the panel: a dark edge, a light lip below, brass when `hot`.
+/// The rim of a picture in the panel: a dark edge, a light lip below, green light when `hot`.
 fn pic_frame(rect: Rect, hot: bool) -> egui::Shape {
     let mut shapes = vec![
-        egui::Shape::rect_stroke(rect, CornerRadius::same(1), Stroke::new(1.0, Color32::from_black_alpha(220)), egui::StrokeKind::Inside),
+        egui::Shape::rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_black_alpha(220)), egui::StrokeKind::Inside),
         egui::Shape::hline(rect.x_range(), rect.max.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(28))),
     ];
     if hot {
-        shapes.push(egui::Shape::rect_stroke(rect.shrink(1.0), CornerRadius::same(1), Stroke::new(1.5, pal().accent_bright), egui::StrokeKind::Inside));
+        shapes.push(egui::Shape::rect_stroke(rect.shrink(1.0), CornerRadius::ZERO, Stroke::new(1.5, pal().live), egui::StrokeKind::Inside));
     }
     egui::Shape::Vec(shapes)
 }
 
-/// A count over a picture (units queued), in brass lettering outlined in black.
+/// A count over a picture (units queued), in cream lettering outlined in black.
 fn count(ui: &egui::Ui, at: Pos2, align: egui::Align2, n: usize, size: f32) {
     let galley = ui.painter().layout_no_wrap(n.to_string(), crate::theme::display(size), pal().accent_bright);
     let rect = align.anchor_size(at, galley.size());
@@ -3248,7 +3259,7 @@ fn net_job(r: &Figure) -> egui::text::LayoutJob {
     let mut add = |text: &str, font: egui::FontId, color: Color32| job.append(text, 0.0, TextFormat { font_id: font, color, valign: egui::Align::Center, ..Default::default() });
     add(&format!("{}  ", ta_ui::i18n::upper(ta_ui::i18n::t(r.label))), crate::theme::strong(10.5), r.colour);
     let (sign, color) = if net <= -0.05 { ("-", Color32::from_rgb(240, 130, 105)) } else { ("+", pal().good) };
-    add(&format!("{sign}{}", per_second(net.abs())), crate::theme::strong(12.0), color);
+    add(&format!("{sign}{}", per_second(net.abs())), crate::theme::value(12.0), color);
     job
 }
 
@@ -3256,7 +3267,7 @@ fn net_job(r: &Figure) -> egui::text::LayoutJob {
 /// where it does both.
 fn figure_job(r: &Figure) -> egui::text::LayoutJob {
     use egui::text::{LayoutJob, TextFormat};
-    let (caption, figure) = (crate::theme::strong(10.5), crate::theme::strong(12.0));
+    let (caption, figure) = (crate::theme::strong(10.5), crate::theme::value(12.0));
     let mut job = LayoutJob::default();
     let mut add = |text: &str, font: egui::FontId, color: Color32| job.append(text, 0.0, TextFormat { font_id: font, color, valign: egui::Align::Center, ..Default::default() });
     add(&format!("{}   ", ta_ui::i18n::upper(ta_ui::i18n::t(r.label))), caption, r.colour);
@@ -3308,17 +3319,16 @@ impl HoverCard {
         let rows: f32 = figures.iter().map(|g| g.size().y + 2.0).sum::<f32>();
         let height: f32 = lines.iter().map(|g| g.size().y + 1.0).sum::<f32>() + if health.is_some() { Self::GAUGE + 5.0 } else { 0.0 } + if rows > 0.0 { rows + 4.0 } else { 0.0 };
         let mut at = mouse + EVec2::new(18.0, 18.0);
-        at.x = at.x.min(bounds.right() - width - 12.0);
-        at.y = at.y.min(bounds.bottom() - height - 12.0);
-        HoverCard { rect: Rect::from_min_size(at, EVec2::new(width, height)).expand2(EVec2::new(9.0, 7.0)), at, width, lines, health, figures }
+        at.x = at.x.min(bounds.right() - width - 15.0);
+        at.y = at.y.min(bounds.bottom() - height - 13.0);
+        HoverCard { rect: Rect::from_min_size(at, EVec2::new(width, height)).expand2(EVec2::new(12.0, 9.0)), at, width, lines, health, figures }
     }
 
     fn paint(self, painter: &egui::Painter) {
         let HoverCard { rect, at, width, lines, health, figures } = self;
-        painter.add(egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(rect, 2.0));
-        painter.rect_filled(rect.expand(1.0), 3.0, ta_ui::metal::STEEL_EDGE);
-        painter.add(ta_ui::metal::plate(painter.ctx(), rect, pal().panel));
-        painter.hline(rect.x_range().shrink(1.0), rect.min.y + 1.0, Stroke::new(2.0, pal().accent_dim));
+        painter.add(egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(rect, 0.0));
+        // (Glass in a small steel frame, as every hint's.)
+        painter.add(ta_ui::metal::screen(painter.ctx(), rect, 3.0, pal().panel_hi, &[]));
         let mut y = at.y;
         for (i, g) in lines.into_iter().enumerate() {
             let gh = g.size().y;
@@ -3330,7 +3340,7 @@ impl HoverCard {
                 y += 2.0;
                 let bar = Rect::from_min_size(Pos2::new(at.x, y), EVec2::new(width, Self::GAUGE));
                 painter.add(hud_skin::gauge(bar, *share, hud_skin::health_color(*share), 1));
-                ta_ui::metal::slab_text(painter, bar.center(), text.clone(), true, pal().text_bright, false);
+                ta_ui::metal::slab_text(painter, bar.center(), text.clone(), pal().text_bright, false);
                 y += Self::GAUGE + 3.0;
             }
             // The figures right under the name and the gauge: what hovering a building is for.

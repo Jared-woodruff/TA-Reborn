@@ -45,12 +45,12 @@ pub fn detect(configured: Option<&Path>, pretend_missing: bool) -> Detection {
 /// while the folder in the settings still is not one (the page offers it: USE DETECTED INSTALL);
 /// or nothing.
 pub fn rescan_notice(detection: &Detection) -> (String, egui::Color32) {
-    use crate::theme::{AMBER, GREEN, RED};
+    use crate::theme::{WARN, GREEN, RED};
     match (&detection.result, &detection.suggestion) {
         (Ok(install), _) => (ta_ui::i18n::tf("Found Total Annihilation in {path}", &[("path", &install.root.display())]), GREEN),
         (Err(_), Some(found)) => (
             ta_ui::i18n::tf("The folder in your settings still has no Total Annihilation, but there is a copy in {path}: USE DETECTED INSTALL switches to it.", &[("path", &found.root.display())]),
-            AMBER,
+            WARN,
         ),
         (Err(_), None) => (ta_ui::i18n::t("Still no Total Annihilation install found").to_string(), RED),
     }
@@ -318,7 +318,7 @@ mod tests {
         let found = TaInstall { root: PathBuf::from(r"C:\GOG Games\Total Annihilation"), source: InstallSource::GogRegistry, content: Content::default(), store: install::Store::Gog, build: None };
         let invalid = || Err(InstallError::Invalid { path: PathBuf::from(r"D:\Old\TA"), missing: vec!["totala1.hpi".into()] });
         let (text, color) = rescan_notice(&Detection { result: invalid(), suggestion: Some(found.clone()) });
-        assert_eq!(color, crate::theme::AMBER);
+        assert_eq!(color, crate::theme::WARN);
         assert!(text.contains("USE DETECTED INSTALL") && text.contains(r"C:\GOG Games\Total Annihilation") && !text.contains("Still no"), "{text}");
         let (text, color) = rescan_notice(&Detection { result: invalid(), suggestion: None });
         assert_eq!((text.as_str(), color), ("Still no Total Annihilation install found", crate::theme::RED));

@@ -49,14 +49,17 @@ pub fn passing(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     }
 }
 
-/// A quiet link in brass capitals (a folder to open, a search to clear), as the Play page's
-/// folder links are; `label` is translated.
+/// A quiet link in cream capitals, a fine line under it (a folder to open, a search to clear), as the Play page's
+/// links are; `label` is translated.
 pub fn text_link(ui: &mut egui::Ui, label: &str) -> egui::Response {
     // (At the end of a sentence with no room for it, on the next line whole: its words ran on over both.)
     let mode = ui.style().wrap_mode;
     let wraps = ui.layout().main_wrap();
     if wraps { ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); }
-    let link = ui.link(egui::RichText::new(ta_ui::i18n::t(label)).font(crate::theme::strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+    let line = ui.painter().add(egui::Shape::Noop);
+    let link = ui.link(egui::RichText::new(ta_ui::i18n::t(label)).font(crate::theme::strong(11.5)));
+    // (Lit as it is pointed at, by a line of its own colour.)
+    ui.painter().set(line, egui::Shape::hline(link.rect.x_range(), link.rect.max.y - 0.5, egui::Stroke::new(1.0, crate::theme::LINE_HI)));
     if wraps { ui.style_mut().wrap_mode = mode; }
     link
 }

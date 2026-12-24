@@ -65,9 +65,9 @@ pub fn hero(ui: &mut Ui, profile: &Profile, data: &CareerData, size: HeroSize) -
             let name = match size { HeroSize::Large => display(30.0), HeroSize::Normal => display(24.0), HeroSize::Compact => strong(18.0) };
             ui.add(egui::Label::new(RichText::new(&profile.name).font(name).color(TEXT_BRIGHT)).wrap());
             if !profile.motto.is_empty() && !compact {
-                ui.add(egui::Label::new(RichText::new(format!("\u{201c}{}\u{201d}", profile.motto)).font(body(if large { 15.0 } else { 13.5 })).italics().color(CREAM)).wrap());
+                ui.add(egui::Label::new(RichText::new(format!("\u{201c}{}\u{201d}", profile.motto)).font(body(if large { 15.0 } else { 13.5 })).italics().color(STEEL)).wrap());
             }
-            ui.add(egui::Label::new(RichText::new(super::rank_text(career)).font(strong(if compact { 12.0 } else if large { 17.0 } else { 15.0 })).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(super::rank_text(career)).font(strong(if compact { 12.0 } else if large { 17.0 } else { 15.0 })).color(CREAM_BRIGHT)).wrap());
             let mut facts = vec![tf("{faction} allegiance", &[("faction", &profile.allegiance.label())])];
             if profile.created_at > 0 && !compact { facts.push(tf("Serving since {date}", &[("date", &utc_date(profile.created_at))])); }
             if career.played_seconds > 0 { facts.push(tf("{time} played", &[("time", &duration(career.played_seconds))])); }
@@ -131,10 +131,10 @@ pub fn file(ui: &mut Ui, profile: &Profile, data: &CareerData, tall: f32) -> Opt
     ui.add_space(2.0);
     ui.add(egui::Label::new(RichText::new(&profile.name).font(display(if tight { 21.0 } else { 27.0 })).color(TEXT_BRIGHT)).wrap());
     if !profile.motto.is_empty() {
-        ui.add(egui::Label::new(RichText::new(format!("\u{201c}{}\u{201d}", profile.motto)).font(body(13.0)).italics().color(CREAM)).wrap());
+        ui.add(egui::Label::new(RichText::new(format!("\u{201c}{}\u{201d}", profile.motto)).font(body(13.0)).italics().color(STEEL)).wrap());
     }
     // (In one line, a little smaller where the rank's name is long.)
-    let line = |size: f32| RichText::new(super::rank_text(career)).font(strong(size)).color(AMBER);
+    let line = |size: f32| RichText::new(super::rank_text(career)).font(strong(size)).color(CREAM_BRIGHT);
     let fitted = widgets::fitted_galley(ui, line, 15.0, wide, 0.85);
     ui.add(if fitted.elided { egui::Label::new(line(15.0)).wrap() } else { egui::Label::new(fitted) });
     let gap = if tight { 1.0 } else { 7.0 };
@@ -208,7 +208,7 @@ fn badges_row(ui: &mut Ui, shown: &[&'static Achievement], size: f32, gap: f32) 
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t(a.name)));
         widgets::reveal_focus(ui, &response);
         if response.hovered() || response.has_focus() {
-            ui.painter().circle_stroke(rect.center(), size * 0.5, Stroke::new(1.5, AMBER_BRIGHT));
+            ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.5, LIVE_BRIGHT), egui::StrokeKind::Inside);
         }
         badges::paint(ui.ctx(), ui.painter(), rect, a.index(), Look::Earned);
         let response = response.on_hover_ui(|ui| {

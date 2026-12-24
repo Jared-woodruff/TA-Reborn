@@ -890,21 +890,15 @@ fn shown(now: f32, from: f32, to: f32, rise: f32, fall: f32) -> f32 {
     ((now - from) / rise).min((to - now) / fall).clamp(0.0, 1.0)
 }
 
-/// Text laid out on one line, `spacing` between its letters.
-fn line(painter: &egui::Painter, text: &str, font: FontId, colour: Color32, spacing: f32) -> Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::default();
-    job.append(text, 0.0, egui::TextFormat { font_id: font, color: colour, extra_letter_spacing: spacing, ..Default::default() });
-    painter.layout_job(job)
-}
-
-/// [`line`] made smaller (to `least` of its size at most) to fit `room` across.
-pub(crate) fn fitted(painter: &egui::Painter, text: &str, font: FontId, colour: Color32, spacing: f32, room: f32, least: f32) -> Arc<egui::Galley> {
-    let g = line(painter, text, font.clone(), colour, spacing);
+/// Text on one line, made smaller (to `least` of its size at most) to fit `room` across.
+pub(crate) fn fitted(painter: &egui::Painter, text: &str, font: FontId, colour: Color32, room: f32, least: f32) -> Arc<egui::Galley> {
+    let line = |font: FontId| painter.layout_no_wrap(text.to_string(), font, colour);
+    let g = line(font.clone());
     if g.size().x <= room {
         return g;
     }
     let k = (room / g.size().x).max(least);
-    line(painter, text, FontId::new(font.size * k, font.family), colour, spacing * k)
+    line(FontId::new(font.size * k, font.family))
 }
 
 /// A galley drawn with its middle at `centre`, over a soft shadow (to read over the battle).
@@ -922,15 +916,6 @@ fn band(painter: &egui::Painter, rect: Rect, alpha: f32) {
     painter.add(ta_ui::metal::vgrad(Rect::from_x_y_ranges(rect.x_range(), (rect.top() - feather)..=rect.top()), Color32::TRANSPARENT, dark));
     painter.rect_filled(rect, 0.0, dark);
     painter.add(ta_ui::metal::vgrad(Rect::from_x_y_ranges(rect.x_range(), rect.bottom()..=(rect.bottom() + feather)), dark, Color32::TRANSPARENT));
-}
-
-/// A moment's colour.
-fn kind_colour(kind: MomentKind) -> Color32 {
-    match kind {
-        MomentKind::Nuke => Color32::from_rgb(255, 96, 70),
-        MomentKind::Commander => Color32::from_rgb(240, 236, 220),
-        MomentKind::Battle => AMBER_BRIGHT,
-    }
 }
 
 impl ClipLook {
@@ -976,19 +961,19 @@ impl ClipLook {
         let vertical = self.shape == Shape::Vertical;
         let mid = if vertical { screen.top() + screen.height() * 0.36 } else { screen.top() + screen.height() * 0.43 };
         let rise = (1.0 - a) * 14.0 * k;
-        let brand = fitted(p, t("TOTAL ANNIHILATION REBORN"), strong(28.0 * k), AMBER_BRIGHT.gamma_multiply(a), 3.0 * k, room.width(), 0.6);
-        let map = fitted(p, &self.map, display(if vertical { 104.0 } else { 96.0 } * k), TEXT_BRIGHT.gamma_multiply(a), 1.0 * k, room.width(), 0.45);
+        let brand = fitted(p, t("TOTAL ANNIHILATION REBORN"), strong(28.0 * k), CREAM_BRIGHT.gamma_multiply(a), room.width(), 0.6);
+        let map = fitted(p, &self.map, display(if vertical { 104.0 } else { 96.0 } * k), TEXT_BRIGHT.gamma_multiply(a), room.width(), 0.45);
         let players = self.players_line(p, k, room.width(), a);
         let gap = 14.0 * k;
         let height = brand.size().y + map.size().y + players.iter().map(|g| g.size().y).sum::<f32>() + gap * (1 + players.len()) as f32;
         let top = mid - height / 2.0 + rise;
         band(p, Rect::from_x_y_ranges(screen.x_range(), (top - 28.0 * k)..=(top + height + 28.0 * k)), a);
-        // (Brass rules either side of the game's name, drawn out as it comes in.)
+        // (Rules either side of the game's name, drawn out as it comes in.)
         let mut y = top + brand.size().y / 2.0;
         let reach = (room.width() * 0.5 - brand.size().x / 2.0 - 18.0 * k).max(0.0) * a;
         for side in [-1.0f32, 1.0] {
             let inner = screen.center().x + side * (brand.size().x / 2.0 + 18.0 * k);
-            p.hline(inner.min(inner + side * reach)..=inner.max(inner + side * reach), y, Stroke::new(2.0 * k, AMBER.gamma_multiply(0.8 * a)));
+            p.hline(inner.min(inner + side * reach)..=inner.max(inner + side * reach), y, Stroke::new(2.0 * k, CREAM.gamma_multiply(0.8 * a)));
         }
         put(p, pos2(screen.center().x, y), brand.clone(), a);
         y += brand.size().y / 2.0 + gap + map.size().y / 2.0;
@@ -1044,9 +1029,9 @@ impl ClipLook {
         let width = room.width().min(980.0 * k);
         let top = room.top() + 8.0 * k;
         let plate = Rect::from_min_size(pos2(room.center().x - width / 2.0, top), vec2(width, 118.0 * k));
-        p.rect_filled(plate.translate(vec2(0.0, 4.0 * k)).expand(2.0 * k), 10.0 * k, Color32::from_black_alpha((90.0 * a) as u8));
-        p.rect_filled(plate, 8.0 * k, Color32::from_rgba_unmultiplied(16, 15, 13, (215.0 * a) as u8));
-        p.rect_stroke(plate, 8.0 * k, Stroke::new(1.5 * k, LINE_HI.gamma_multiply(a)), StrokeKind::Inside);
+        p.rect_filled(plate.translate(vec2(0.0, 4.0 * k)).expand(2.0 * k), 0.0, Color32::from_black_alpha((90.0 * a) as u8));
+        p.rect_filled(plate, 0.0, Color32::from_rgba_unmultiplied(9, 14, 8, (215.0 * a) as u8));
+        p.rect_stroke(plate, 0.0, Stroke::new(1.5 * k, LINE_HI.gamma_multiply(a)), StrokeKind::Inside);
         let pad = 18.0 * k;
         let row = plate.top() + 36.0 * k;
         let colour = |i: usize| self.players.get(i).map_or(STEEL, |p| p.2);
@@ -1056,14 +1041,14 @@ impl ClipLook {
         if self.players.len() == 2 {
             let name_room = width / 2.0 - pad - 70.0 * k;
             for (i, left) in [(0usize, true), (1, false)] {
-                let name = fitted(p, &self.players[i].0, strong(40.0 * k), colour(i).lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(a), 0.0, name_room, 0.6);
+                let name = fitted(p, &self.players[i].0, strong(40.0 * k), colour(i).lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(a), name_room, 0.6);
                 let x = if left { plate.left() + pad } else { plate.right() - pad - name.size().x };
                 p.galley(pos2(x, row - name.size().y / 2.0), name, Color32::WHITE);
             }
         }
         // Each army's share, side by side.
         let bar = Rect::from_min_max(pos2(plate.left() + pad, plate.top() + 66.0 * k), pos2(plate.right() - pad, plate.top() + 102.0 * k));
-        p.rect_filled(bar, 4.0 * k, INSET.gamma_multiply(a));
+        p.rect_filled(bar, 0.0, INSET.gamma_multiply(a));
         let inner = bar.shrink(3.0 * k);
         let mut x = inner.left();
         for (i, share) in shares.iter().enumerate() {
@@ -1089,13 +1074,13 @@ impl ClipLook {
         let centre_y = if vertical { room.bottom() - room.height() * 0.2 } else { room.bottom() - room.height() * 0.17 };
         let pop = 1.0 + 0.08 * (1.0 - (age / 0.3).clamp(0.0, 1.0));
         let rise = (1.0 - a) * 24.0 * k;
-        let title = fitted(p, t(c.title), display(if vertical { 84.0 } else { 76.0 } * k * pop), TEXT_BRIGHT.gamma_multiply(a), 1.5 * k, room.width() - 40.0 * k, 0.5);
-        let detail = fitted(p, &c.detail, strong(34.0 * k), TEXT.gamma_multiply(a), 0.0, room.width() - 40.0 * k, 0.6);
+        let title = fitted(p, t(c.title), display(if vertical { 84.0 } else { 76.0 } * k * pop), TEXT_BRIGHT.gamma_multiply(a), room.width() - 40.0 * k, 0.5);
+        let detail = fitted(p, &c.detail, strong(34.0 * k), TEXT.gamma_multiply(a), room.width() - 40.0 * k, 0.6);
         let height = title.size().y + detail.size().y + 30.0 * k;
         let width = title.size().x.max(detail.size().x) + 64.0 * k;
         let plate = Rect::from_center_size(pos2(room.center().x, centre_y + rise), vec2(width, height));
-        p.rect_filled(plate, 6.0 * k, Color32::from_black_alpha((175.0 * a) as u8));
-        let accent = kind_colour(c.kind).gamma_multiply(a);
+        p.rect_filled(plate, 0.0, Color32::from_black_alpha((175.0 * a) as u8));
+        let accent = c.kind.colour().gamma_multiply(a);
         p.rect_filled(Rect::from_min_size(plate.left_top(), vec2(plate.width(), 6.0 * k)), 0.0, accent);
         put(p, pos2(plate.center().x, plate.top() + 12.0 * k + title.size().y / 2.0), title.clone(), a);
         put(p, pos2(plate.center().x, plate.bottom() - 12.0 * k - detail.size().y / 2.0), detail, a);
@@ -1106,7 +1091,7 @@ impl ClipLook {
         p.rect_filled(screen, 0.0, Color32::from_black_alpha((190.0 * a) as u8));
         let vertical = self.shape == Shape::Vertical;
         let emblem = if vertical { 220.0 } else { 190.0 } * k;
-        let title = fitted(p, t("TOTAL ANNIHILATION REBORN"), display(if vertical { 76.0 } else { 72.0 } * k), TEXT_BRIGHT.gamma_multiply(a), 2.0 * k, room.width(), 0.5);
+        let title = fitted(p, t("TOTAL ANNIHILATION REBORN"), display(if vertical { 76.0 } else { 72.0 } * k), TEXT_BRIGHT.gamma_multiply(a), room.width(), 0.5);
         let mut job = egui::text::LayoutJob::default();
         job.append(t("An unofficial reimplementation of Total Annihilation"), 0.0, egui::TextFormat { font_id: strong(32.0 * k), color: STEEL.gamma_multiply(a), ..Default::default() });
         job.wrap.max_width = room.width();
@@ -1123,7 +1108,7 @@ impl ClipLook {
         put(p, pos2(screen.center().x, y), title.clone(), a);
         y += title.size().y / 2.0 + gap * 0.6;
         let rule = room.width() * 0.3 * a;
-        p.hline((screen.center().x - rule)..=(screen.center().x + rule), y, Stroke::new(2.0 * k, AMBER.gamma_multiply(0.8 * a)));
+        p.hline((screen.center().x - rule)..=(screen.center().x + rule), y, Stroke::new(2.0 * k, CREAM.gamma_multiply(0.8 * a)));
         y += gap * 0.6;
         // (Its rows centred on where it is put.)
         p.galley(pos2(screen.center().x, y), tagline, Color32::WHITE);

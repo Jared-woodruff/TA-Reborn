@@ -230,7 +230,7 @@ pub fn show(ui: &mut egui::Ui, assets: &Assets, id: &str, name: &str, frame: Rec
     if let Some((texture, ..)) = &slot.texture {
         painter.image(*texture, rect, whole, Color32::WHITE.gamma_multiply(shown));
     }
-    painter.add(ta_ui::metal::bezel(rect, 4.0, true));
+    painter.add(ta_ui::metal::bezel(painter.ctx(), rect, 4.0, true));
     Some(Placed::on_table(rect, slot.flat.area, slot.sight.clone(), motion::smooth(rise), response))
 }
 

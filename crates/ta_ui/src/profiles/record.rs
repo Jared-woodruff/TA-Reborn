@@ -75,7 +75,7 @@ pub fn battle_record(ui: &mut Ui, record: &BattleRecord) {
                 // bar's end, where both fit there as the battle found the rank and left it; else
                 // under the bar.)
                 let line = |ui: &Ui, r: &ta_config::profiles::Rank| (
-                    widgets::galley(ui, RichText::new(super::rank_line(r)).font(strong(17.0)).color(AMBER)),
+                    widgets::galley(ui, RichText::new(super::rank_line(r)).font(strong(17.0)).color(CREAM)),
                     widgets::galley(ui, RichText::new(super::progress_text(r)).font(body(12.0)).color(STEEL)),
                 );
                 let beside = [&first, &last, &rank_shown].into_iter().map(|r| line(ui, r)).all(|(name, far)| name.size().x + 14.0 + far.size().x <= bar);
@@ -86,9 +86,9 @@ pub fn battle_record(ui: &mut Ui, record: &BattleRecord) {
                     // (Their capitals on one line.)
                     let foot = rect.min.y + crate::metal::cap_band(&name).1 - crate::metal::cap_band(&far).1;
                     ui.painter().galley(egui::pos2(rect.max.x - far.size().x, foot.round()), far, STEEL);
-                    ui.painter().galley(rect.min, name, AMBER);
+                    ui.painter().galley(rect.min, name, CREAM);
                 } else {
-                    ui.add(egui::Label::new(RichText::new(super::rank_line(&rank_shown)).font(strong(17.0)).color(AMBER)).wrap());
+                    ui.add(egui::Label::new(RichText::new(super::rank_line(&rank_shown)).font(strong(17.0)).color(CREAM)).wrap());
                 }
                 let (rect, response) = ui.allocate_exact_size(vec2(bar, 12.0), Sense::hover());
                 crate::progress::paint(ui, rect, Some(rank_shown.progress), false);
@@ -108,12 +108,12 @@ pub fn battle_record(ui: &mut Ui, record: &BattleRecord) {
             return;
         }
         let total = record.battle_xp + record.achievement_xp;
-        ui.label(RichText::new(tf("+{xp} XP", &[("xp", &grouped((total as f64 * ease) as u64))])).font(strong(26.0)).color(AMBER_BRIGHT));
+        ui.label(RichText::new(tf("+{xp} XP", &[("xp", &grouped((total as f64 * ease) as u64))])).font(strong(26.0)).color(CREAM_BRIGHT));
         ui.horizontal_wrapped(|ui| {
             // (A battle's five sources on one line beside the rank, in English.)
             ui.spacing_mut().item_spacing.x = 6.0;
             for (label, xp) in record.sources() {
-                widgets::tag(ui, &tf("{source} +{xp}", &[("source", &t(label)), ("xp", &grouped(xp))]), if label == "Achievements" { AMBER } else { STEEL });
+                widgets::tag(ui, &tf("{source} +{xp}", &[("source", &t(label)), ("xp", &grouped(xp))]), if label == "Achievements" { CREAM } else { STEEL });
             }
         });
     };
@@ -175,7 +175,7 @@ pub fn battle_record_line(ui: &mut Ui, record: &BattleRecord) {
         let xp = if record.voided {
             widgets::galley(ui, RichText::new(t("No XP or achievements: cheats were used")).font(strong(14.0)).color(RED))
         } else {
-            widgets::galley(ui, RichText::new(tf("+{xp} XP", &[("xp", &grouped((total as f64 * ease) as u64))])).font(strong(20.0)).color(AMBER_BRIGHT))
+            widgets::galley(ui, RichText::new(tf("+{xp} XP", &[("xp", &grouped((total as f64 * ease) as u64))])).font(strong(20.0)).color(CREAM_BRIGHT))
         };
         let earned: Vec<_> = record.achievements.iter().filter_map(|id| ta_config::achievements::find(id)).collect();
         // (What the insignia, the XP and the badges leave, with the gaps between them.)
@@ -184,13 +184,13 @@ pub fn battle_record_line(ui: &mut Ui, record: &BattleRecord) {
         ui.vertical(|ui| {
             ui.set_width(room.min(420.0));
             let line = if promoted { tf("Promoted: {rank}", &[("rank", &super::rank_line(&last))]) } else { super::rank_line(&rank_shown) };
-            ui.add(egui::Label::new(RichText::new(line).font(strong(14.0)).color(if promoted { GREEN } else { AMBER })).truncate());
+            ui.add(egui::Label::new(RichText::new(line).font(strong(14.0)).color(if promoted { GREEN } else { CREAM })).truncate());
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
             crate::progress::paint(ui, rect, Some(rank_shown.progress), false);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, super::progress_text(&last)));
         });
         let (rect, response) = ui.allocate_exact_size(xp.size(), Sense::hover());
-        ui.painter().galley(rect.min, xp, if record.voided { RED } else { AMBER_BRIGHT });
+        ui.painter().galley(rect.min, xp, if record.voided { RED } else { CREAM_BRIGHT });
         let sources: Vec<String> = record.sources().into_iter().map(|(label, xp)| tf("{source} +{xp}", &[("source", &t(label)), ("xp", &grouped(xp))])).collect();
         if !sources.is_empty() {
             response.on_hover_text(sources.join("

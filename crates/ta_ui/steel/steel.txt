@@ -1,0 +1,27 @@
+# Written by tools/look/pack.py: a part, its cell (x y width height) and its anchor in it, in points.
+scale 4
+bar_h 28 192 180 23 0 7
+bar_v 28 0 22 180 7 0
+bolt 504 168 20 20 9 9
+button 202 74 202 72 6 6
+collar_h 143 164 23 24 7 7
+collar_v 118 164 23 25 7 7
+corner_bl 444 74 50 50 20 20
+corner_br 496 74 50 50 20 20
+corner_tl 88 76 50 50 20 20
+corner_tr 140 76 50 50 20 20
+grip_h 92 128 98 34 6 12
+grip_v 52 0 34 98 12 6
+keeper 92 164 24 26 9 10
+node 192 148 30 31 9 9
+order 202 0 340 72 6 6
+pipe_h 282 168 220 26 0 8
+pipe_v 0 0 26 220 8 0
+ring_d 406 74 36 72 12 4
+ring_l 494 126 44 40 36 13
+ring_r 444 126 48 40 4 13
+rod_h 210 196 120 21 0 6
+sleeve_h 253 148 27 28 8 8
+sleeve_v 224 148 27 29 8 8
+slim 88 0 112 74 6 6
+socket 52 128 38 38 16 16

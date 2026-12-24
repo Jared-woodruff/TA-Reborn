@@ -1,18 +1,3 @@
-shield_edge
-shield_laurel_edge
-shield
-shield_field
-shield_gem
-laurel
-disc_edge
-disc_laurel_edge
-disc_crest_edge
-disc
-field
-beads
-gems
-crest
-crest_gem
 rank 0
 rank 1
 rank 2
@@ -61,7 +46,10 @@ graph
 helmet
 hook
 hourglass
+howitzer
 ingot
+juggernaut
+kbot
 knight
 link
 magnet
@@ -83,18 +71,9 @@ star
 stopwatch
 sword
 swords
+tank
 target
 team
 tower
 trophy
 wrench
-kbot
-howitzer
-tank
-juggernaut
-emblem_edge
-emblem_field
-emblem_rim
-emblem_sockets
-emblem_rivets
-emblem_chevrons

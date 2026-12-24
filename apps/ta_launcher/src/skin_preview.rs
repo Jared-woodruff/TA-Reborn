@@ -240,7 +240,8 @@ impl Preview {
     pub fn slots(&self) -> &[Slot] { &self.slots }
 
     /// `paint` on two units (`units`: Arm's and Core's, empty for the usual examples) on their turntables, in
-    /// `rect`: the one in front turning, and named at its foot. `held`: they stand as they first do (captures).
+    /// `rect`, a part of a screen (whose steel its page draws over it): the one in front turning, and named at its
+    /// foot. `held`: they stand as they first do (captures).
     #[allow(clippy::too_many_arguments)]
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, reference: Reference, root: PathBuf, paint: Paint, revision: u64, units: &[String; 2], held: bool) {
         let source = source_key(&reference);
@@ -254,7 +255,7 @@ impl Preview {
         let now = ctx.input(|i| i.time);
         let still = held || motion::still(&ctx);
         let rect = rect.round_ui();
-        let inner = rect.shrink(4.0);
+        let inner = rect;
         if self.key.as_ref() != Some(&key) {
             // (The last picture stays until this one's is there, which shows the units standing just as they do
             // in that.)
@@ -286,7 +287,9 @@ impl Preview {
             let front = self.stance.front();
             off(1 - front) < off(front).min(1.0)
         });
-        let pointed = !response.dragged() && response.hover_pos().is_some_and(at_other);
+        // (What stops it, in the corner opposite the kinds' rack, level with it: pointed at, the one behind it is not.)
+        let mark = (there && !motion::reduced(&ctx) && !self.pace.stands()).then(|| Rect::from_center_size(egui::pos2(rect.right() - 27.0, rect.top() + 27.0), vec2(28.0, 28.0)));
+        let pointed = !response.dragged() && response.hover_pos().is_some_and(|at| !mark.is_some_and(|mark| mark.contains(at)) && at_other(at));
         let lately = self.changed.is_some_and(|at| now - at < 0.6);
         let mut touch = Touch {
             drag: (response.dragged() && !response.drag_started()).then(|| response.drag_delta()),
@@ -343,25 +346,24 @@ impl Preview {
             let foot = Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - 40.0), inner.max);
             painter.add(ta_ui::metal::vgrad(foot, egui::Color32::TRANSPARENT, egui::Color32::from_black_alpha(150)));
         }
-        painter.add(ta_ui::metal::bezel(inner, 4.0, true));
-        if there && let Some(name) = self.names.get(self.stance.front()) {
-            let mut words = egui::text::LayoutJob::simple(name.clone(), strong(13.0), TEXT, (inner.width() - self.aside - 24.0).max(1.0));
+        painter.add(ta_ui::metal::shade_inside(inner, 13.0, 0.75));
+        // (Not in a picture so low that it would lie on the unit.)
+        if there && inner.height() >= 150.0 && let Some(name) = self.names.get(self.stance.front()) {
+            let mut words = egui::text::LayoutJob::simple(name.clone(), strong(13.0), TEXT, (inner.width() - self.aside - 32.0).max(1.0));
             words.wrap.max_rows = 1;
             words.wrap.break_anywhere = true;
             let words = painter.layout_job(words);
-            painter.galley(egui::pos2(inner.left() + 12.0, rect.bottom() - Self::FOOT - words.size().y * 0.5), words, TEXT);
+            painter.galley(egui::pos2(inner.left() + 16.0, rect.bottom() - Self::FOOT - words.size().y * 0.5), words, TEXT);
         }
-        widgets::focus_ring(ui, &response, inner.shrink(5.0));
-        if there && !motion::reduced(&ctx) && !self.pace.stands() {
-            // (In the corner opposite the kinds' rack, level with it.)
-            let mark = Rect::from_center_size(egui::pos2(rect.right() - 23.0, rect.top() + 25.5), vec2(28.0, 28.0));
+        widgets::focus_ring(ui, &response, inner.shrink(9.0));
+        if let Some(mark) = mark {
             let (glyph, label) = if self.stance.stopped { (widgets::Glyph::Play, t("Rotate preview")) } else { (widgets::Glyph::Stop, t("Pause preview")) };
             let stop = ui.interact(mark, id.with("stop"), egui::Sense::click());
             stop.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
             if stop.clicked() { self.stance.stopped = !self.stance.stopped; }
             let hot = stop.hovered() || stop.has_focus();
-            painter.rect_filled(mark.shrink(3.0), 3.0, egui::Color32::from_black_alpha(if hot { 190 } else { 100 }));
-            widgets::paint_glyph(&painter, glyph, mark.center(), 0.85, if hot { AMBER_BRIGHT } else { STEEL });
+            painter.add(ta_ui::metal::slab_slim(&ctx, mark, ta_ui::metal::Slab::Plain, if hot { 1.0 } else { 0.0 }, stop.is_pointer_button_down_on()));
+            widgets::paint_glyph(&painter, glyph, mark.center(), 0.7, if hot { CREAM_BRIGHT } else { CREAM });
             widgets::focus_ring(ui, &stop, mark.shrink(3.0));
             stop.hover_tip(label);
         }

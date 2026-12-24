@@ -1,16 +1,16 @@
-//! Hints on a plate of the launcher's metal (a brass edge along the top), anchored at the pointer
-//! with room for the themed cursor and viewport-edge fallback; and side hints for a rail's items,
-//! beside the item so that they cover neither it nor its neighbours.
+//! Hints on dark glass in a small steel frame, anchored at the pointer with room for the themed
+//! cursor and viewport-edge fallback; and side hints for a rail's items, beside the item so that
+//! they cover neither it nor its neighbours.
 //!
 //! Where a host turns it on ([`follow_focus`], the launcher), the hints follow the keyboard's
 //! focus too: what the focused control's hints say is kept ([`focus_hint`]) for a line of the
 //! host's own (the launcher's footer), and a disabled control takes the focus all the same
 //! ([`stand_in`]), so that Tab and a pad's d-pad stop on it and that line can say why it is off.
-use egui::{Context, Frame, Id, Margin, RectAlign, Response, Sense, Shape, Stroke, Tooltip, Ui, UiBuilder, WidgetText};
+use egui::{Context, Frame, Id, Margin, RectAlign, Response, Sense, Shape, Tooltip, Ui, UiBuilder, WidgetText};
 
 use crate::{
     metal,
-    theme::{AMBER_DIM, PANEL_HI, TEXT},
+    theme::{PANEL_HI, TEXT},
 };
 
 pub fn set_pointer_clearance(ctx: &Context, points: f32) {
@@ -40,11 +40,11 @@ fn themed<'a>(mut tip: Tooltip<'a>, response: &Response) -> Tooltip<'a> {
     tip
 }
 
-/// A hint's plate round `content`: gunmetal, grimed as the cards are, a brass edge along its
-/// top and a steel rim, over a soft shadow.
+/// A hint's glass round `content`, a little lighter than a panel's, in a small steel frame over a
+/// soft shadow.
 fn plate<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     let background = ui.painter().add(Shape::Noop);
-    let inner = Frame::NONE.inner_margin(Margin { left: 10, right: 10, top: 7, bottom: 7 }).show(ui, |ui| {
+    let inner = Frame::NONE.inner_margin(Margin { left: 13, right: 13, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.visuals_mut().override_text_color = Some(TEXT);
         content(ui)
     });
@@ -53,10 +53,8 @@ fn plate<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     ui.painter().set(
         background,
         Shape::Vec(vec![
-            egui::Shadow { offset: [0, 5], blur: 14, spread: 0, color: egui::Color32::from_black_alpha(170) }.as_shape(rect, 2.0).into(),
-            metal::plate(&ctx, rect, PANEL_HI),
-            Shape::rect_stroke(rect, 2.0, Stroke::new(1.0, metal::STEEL_EDGE), egui::StrokeKind::Inside),
-            Shape::hline(rect.x_range().shrink(1.0), rect.top() + 1.25, Stroke::new(1.5, AMBER_DIM)),
+            egui::Shadow { offset: [0, 5], blur: 14, spread: 0, color: egui::Color32::from_black_alpha(170) }.as_shape(rect, 0.0).into(),
+            metal::screen(&ctx, rect, 3.0, PANEL_HI, &[]),
         ]),
     );
     inner.inner

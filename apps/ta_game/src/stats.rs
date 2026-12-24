@@ -145,8 +145,8 @@ fn instruments(ui: &mut egui::Ui, own: &[StatSample], series: &mut Series) {
     const GAP: f32 = 8.0;
     let all = [
         (Series::Army, n("ARMY VALUE"), TEXT_BRIGHT),
-        (Series::Metal, n("METAL INCOME"), Color32::from_rgb(196, 204, 214)),
-        (Series::Energy, n("ENERGY INCOME"), AMBER),
+        (Series::Metal, n("METAL INCOME"), METAL_INK),
+        (Series::Energy, n("ENERGY INCOME"), ENERGY_INK),
         (Series::Units, n("UNITS"), TEXT_BRIGHT),
     ];
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), TALL), Sense::hover());
@@ -168,12 +168,12 @@ fn instruments(ui: &mut egui::Ui, own: &[StatSample], series: &mut Series) {
         painter.add(ta_ui::metal::well(rect, INSET));
         let inside = rect.shrink(1.5);
         if chosen {
-            w::gradient_v(painter, inside, Color32::from_rgba_unmultiplied(196, 160, 72, 46), Color32::from_rgba_unmultiplied(196, 160, 72, 6));
-            painter.rect_stroke(rect, CornerRadius::same(1), Stroke::new(1.2, AMBER), StrokeKind::Inside);
-            painter.rect_filled(Rect::from_min_max(pos2(rect.min.x + 1.0, rect.max.y - 3.0), pos2(rect.max.x - 1.0, rect.max.y)), CornerRadius::ZERO, AMBER);
+            w::gradient_v(painter, inside, LIVE_DEEP.gamma_multiply(0.95), LIVE_DEEP.gamma_multiply(0.15));
+            painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.2, LIVE), StrokeKind::Inside);
+            painter.rect_filled(Rect::from_min_max(pos2(rect.min.x + 1.0, rect.max.y - 3.0), pos2(rect.max.x - 1.0, rect.max.y)), CornerRadius::ZERO, LIVE);
         } else if response.hovered() || response.has_focus() {
             painter.rect_filled(inside, CornerRadius::ZERO, Color32::from_white_alpha(9));
-            painter.rect_stroke(rect, CornerRadius::same(1), Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
+            painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
         }
         // Its line in little along the foot, behind the figure.
         let run = Rect::from_min_max(pos2(rect.min.x + wide * 0.42, rect.min.y + 24.0), pos2(rect.max.x - 10.0, rect.max.y - 9.0));
@@ -190,7 +190,7 @@ fn instruments(ui: &mut egui::Ui, own: &[StatSample], series: &mut Series) {
             painter.add(egui::Shape::line(points, Stroke::new(1.5, ink)));
             painter.circle_filled(at(last), 2.4, ink);
         }
-        let caption = w::fitted_galley(ui, |size| RichText::new(t(name)).font(strong(size)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(0.1 * size)), 10.5, wide - 20.0, 0.75);
+        let caption = w::fitted_galley(ui, |size| RichText::new(t(name)).font(strong(size)).color(STEEL), 10.5, wide - 20.0, 0.75);
         let painter = ui.painter();
         painter.galley(rect.min + vec2(11.0, 8.0), caption, STEEL);
         let figure = own.last().map_or_else(|| which.figure(0.0), |s| which.figure(which.value(s)));
@@ -262,7 +262,7 @@ pub fn series_picker(ui: &mut egui::Ui, series: &mut Series) {
 
 /// The totals across the whole width (`players`: the battle's, or as they were when it was
 /// decided): each player's name, then the figures in columns of one width, right-aligned under
-/// their captions; the best of each column in brass. Rows `row` high.
+/// their captions; the best of each column bright and heavy. Rows `row` high.
 pub fn table(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], row: f32) {
     let headers = [n("BUILT"), n("LOST"), n("KILLS"), n("METAL MADE"), n("ENERGY MADE"), n("METAL SPENT"), n("ENERGY SPENT")];
     let figures: Vec<[f32; 7]> = players
@@ -321,10 +321,10 @@ pub fn table(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], row: f3
     for (i, p) in players.iter().enumerate() {
         let (rect, _) = ui.allocate_exact_size(vec2(width, row), Sense::hover());
         let painter = ui.painter();
-        // The player's own row lit a little more.
+        // The player's own row lit a little.
         let mine = p.index == game.local_player && !game.spectator;
         if mine {
-            painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(196, 160, 72, 22));
+            painter.rect_filled(rect, CornerRadius::ZERO, LIVE_DEEP.gamma_multiply(0.7));
         } else if i % 2 == 0 {
             painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(6));
         }
@@ -337,7 +337,7 @@ pub fn table(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], row: f3
         for k in 0..headers.len() {
             let right = rect.left() + first + column * (k + 1) as f32 - 8.0;
             let lead = best[k] == Some(figures[i][k]);
-            let color = if lead { AMBER_BRIGHT } else if p.defeated { STEEL } else { TEXT };
+            let color = if lead { CREAM_BRIGHT } else if p.defeated { STEEL } else { TEXT };
             painter.text(Pos2::new(right, rect.center().y), egui::Align2::RIGHT_CENTER, text(p, k), if lead { strong(figure) } else { body(figure) }, color);
         }
     }
@@ -359,7 +359,7 @@ pub fn table(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], row: f3
         let painter = ui.painter();
         let ours = !game.spectator && players.get(game.local_player as usize).is_some_and(|p| p.team == team);
         if ours {
-            painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(196, 160, 72, 14));
+            painter.rect_filled(rect, CornerRadius::ZERO, LIVE_DEEP.gamma_multiply(0.45));
         }
         let count = if members.len() == 1 { t("1 player").to_string() } else { tf("{n} players", &[("n", &members.len())]) };
         let label = ta_ui::i18n::upper(&format!("{} · {count}", tf("Team {n}", &[("n", &(team + 1))])));
@@ -416,7 +416,7 @@ pub fn graph(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], finals:
                 let name = w::galley(ui, RichText::new(player_name(game, p.index as usize)).font(body(12.5)).color(if p.defeated { STEEL } else { TEXT }));
                 let (rect, _) = ui.allocate_exact_size(vec2(18.0 + name.size().x, name.size().y.max(14.0)), Sense::hover());
                 let swatch = egui::Rect::from_center_size(Pos2::new(rect.left() + 6.0, rect.center().y), vec2(12.0, 4.0));
-                ui.painter().rect_filled(swatch, CornerRadius::same(1), crate::palette::team_color(p.color));
+                ui.painter().rect_filled(swatch, CornerRadius::ZERO, crate::palette::team_color(p.color));
                 ui.painter().galley(Pos2::new(rect.left() + 18.0, rect.center().y - name.size().y / 2.0), name, TEXT);
             }
         });
@@ -424,7 +424,7 @@ pub fn graph(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], finals:
     }
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(420.0), if drawn || marks.is_some() { height } else { 64.0 }), Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect(rect, CornerRadius::same(2), INSET, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::ZERO, INSET, Stroke::new(1.0, LINE), StrokeKind::Inside);
     if !drawn {
         // (On a page of its own, the paper it will be drawn on.)
         if marks.is_some() {
@@ -438,7 +438,7 @@ pub fn graph(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], finals:
         }
         let words = w::galley(ui, RichText::new(t("Graphs fill in every 30 seconds")).font(body(13.0)).color(STEEL));
         let at = Rect::from_center_size(rect.center(), words.size());
-        painter.rect_filled(at.expand2(vec2(12.0, 5.0)), CornerRadius::same(2), INSET);
+        painter.rect_filled(at.expand2(vec2(12.0, 5.0)), CornerRadius::ZERO, INSET);
         painter.galley(at.min, words, STEEL);
         return;
     }
@@ -507,14 +507,14 @@ pub fn graph(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], finals:
                 painter.text(Pos2::new(pointer.x, rect.top() + 3.0), egui::Align2::CENTER_TOP, clock(tick as u64), small.clone(), CREAM);
             }
             Some((_, mark)) => {
-                let mut job = egui::text::LayoutJob::single_section(format!("{}  ", clock(mark.tick)), egui::TextFormat::simple(mono(12.0), AMBER));
+                let mut job = egui::text::LayoutJob::single_section(format!("{}  ", clock(mark.tick)), egui::TextFormat::simple(value(12.5), CREAM));
                 job.append(&mark.text, 0.0, egui::TextFormat::simple(body(13.0), mark.colour));
                 job.wrap = egui::text::TextWrapping::truncate_at_width(inner.width() - 16.0);
                 let galley = painter.layout_job(job);
                 let wide = galley.size().x;
                 let left = (at(mark.tick as f32, 0.0).x - wide / 2.0).clamp(inner.left() + 8.0, (inner.right() - 8.0 - wide).max(inner.left() + 8.0));
                 let on = Rect::from_min_size(pos2(left, rect.top() + 6.0), galley.size()).expand2(vec2(8.0, 3.0));
-                painter.rect(on, CornerRadius::same(2), Color32::from_black_alpha(225), Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
+                painter.rect(on, CornerRadius::ZERO, Color32::from_black_alpha(225), Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
                 painter.galley(on.min + vec2(8.0, 3.0), galley, TEXT);
             }
         }
@@ -534,7 +534,7 @@ pub fn graph(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player], finals:
             let (x, align) = if right { (pointer.x - 7.0, egui::Align2::RIGHT_CENTER) } else { (pointer.x + 7.0, egui::Align2::LEFT_CENTER) };
             let galley = painter.layout_no_wrap(series.text(v), strong(12.0), colour);
             let box_rect = align.anchor_size(Pos2::new(x, label_y), galley.size()).expand2(vec2(4.0, 1.0));
-            painter.rect_filled(box_rect, CornerRadius::same(2), Color32::from_black_alpha(190));
+            painter.rect_filled(box_rect, CornerRadius::ZERO, Color32::from_black_alpha(190));
             painter.galley(box_rect.min + vec2(4.0, 1.0), galley, colour);
         }
     }

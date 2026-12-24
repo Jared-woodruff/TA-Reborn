@@ -1,5 +1,5 @@
 //! The lobby's battlefield: the map on its sand table, every player's start a pin with their picture
-//! on it, ringed in their colour, allies' joined; the map's name and what it is; the battle's rules
+//! on it, framed in their colour, allies' joined; the map's name and what it is; the battle's rules
 //! in brief; and, the host's, the battle's name and the address others reach it at. The map takes
 //! what all that leaves of the column. The countdown stands over the table.
 
@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
 use ta_net::{MapStatus, SlotKind};
-use ta_ui::i18n::{n, t, tf, tracking};
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::widgets::{self as w, ActionButton};
 use ta_ui::{metal, motion, panel};
 
@@ -18,7 +18,7 @@ use crate::palette::team_color;
 use crate::setup::{Controller, SlotSetup};
 use crate::theme::*;
 
-/// A player's head on their pin: its radius.
+/// A player's head on their pin: half its width.
 const HEAD: f32 = 13.0;
 /// The least the map is tall.
 const LOW: f32 = 150.0;
@@ -56,7 +56,7 @@ impl NetLobby {
         };
         if let Some(m) = entry {
             let facts = tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)]);
-            let facts = w::fitted_galley(ui, |size| RichText::new(&facts).font(strong(size)).color(AMBER).extra_letter_spacing(tracking(1.0)), 11.0, across, 0.8);
+            let facts = w::fitted_galley(ui, |size| RichText::new(&facts).font(strong(size)).color(CREAM), 11.0, across, 0.8);
             ui.add(egui::Label::new(facts));
         }
         if let Some(why) = missing {
@@ -230,7 +230,8 @@ impl NetLobby {
         ui.horizontal(|ui| {
             ui.spacing_mut().interact_size.y = 26.0;
             ui.label(w::caption("BATTLE NAME"));
-            let field = ui.add_enabled(!v.counting, egui::TextEdit::singleline(&mut self.state.title).char_limit(48).desired_width(ui.available_width()).margin(egui::Margin::symmetric(8, 4)));
+            let edit = egui::TextEdit::singleline(&mut self.state.title).char_limit(48).desired_width(ui.available_width()).margin(egui::Margin::symmetric(9, 4));
+            let field = ui.add_enabled_ui(!v.counting, |ui| w::field(ui, edit)).inner;
             w::name_field(&field, "BATTLE NAME");
             // (It goes out once typed: when the field is left.)
             if field.lost_focus() {
@@ -253,7 +254,7 @@ impl NetLobby {
             ui.add(egui::Label::new(words));
         }
         if matches!(&self.role, Some(Role::Host(h)) if h.locked()) {
-            ui.add(egui::Label::new(RichText::new(t("Players need the battle's password to join.")).font(body(12.0)).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(t("Players need the battle's password to join.")).font(body(12.0)).color(WARN)).wrap());
         }
     }
 
@@ -279,27 +280,24 @@ impl NetLobby {
     }
 }
 
-/// A player's head on the map: their picture (`picture`) in a ring of their colour, the number of
-/// their seat on it; without a picture, the number on a disc of their colour, as on SKIRMISH's map.
-/// `lit`: pointed at, here or on their plate.
+/// A player's head on the map: their picture (`picture`) in a frame of their colour, the number of
+/// their seat on its corner; without a picture, the number on a plate of their colour, as on SKIRMISH's
+/// map. `lit`: pointed at, here or on their plate.
 fn head(painter: &egui::Painter, p: Pos2, colour: Color32, picture: Option<UnitPic>, number: usize, lit: bool) {
     let Some(picture) = picture else { return crate::menu::marker(painter, p, colour, &number.to_string(), lit, false) };
-    painter.circle_filled(p + vec2(0.0, 1.5), HEAD + 3.5, Color32::from_black_alpha(110));
+    let face = Rect::from_center_size(p, Vec2::splat(2.0 * HEAD - 2.0));
+    painter.rect_filled(face.expand(3.5).translate(vec2(0.0, 1.5)), 0.0, Color32::from_black_alpha(110));
     if lit {
-        painter.circle_filled(p, HEAD + 4.5, CREAM);
+        painter.rect_filled(face.expand(5.0), 0.0, CREAM);
     }
-    painter.circle_filled(p, HEAD + 2.8, Color32::from_rgb(12, 12, 11));
-    painter.circle_filled(p, HEAD + 2.0, colour);
+    painter.rect_filled(face.expand(3.0), 0.0, Color32::from_rgb(12, 12, 11));
+    painter.rect_filled(face.expand(2.0), 0.0, colour);
     // (A Commander's portrait has a clear ground.)
-    painter.circle_filled(p, HEAD, Color32::from_rgb(46, 50, 54));
-    let face = Rect::from_center_size(p, Vec2::splat(2.0 * HEAD));
-    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    painter.add(egui::epaint::RectShape::filled(face, CornerRadius::same(HEAD as u8), Color32::WHITE).with_texture(picture.id, whole));
-    // Its number, on the ring's shoulder.
-    let at = p + vec2(HEAD * 0.78, -HEAD * 0.78);
-    let light = colour.r() as f32 * 0.299 + colour.g() as f32 * 0.587 + colour.b() as f32 * 0.114 > 150.0;
-    painter.circle(at, 6.5, colour, Stroke::new(1.3, Color32::from_black_alpha(220)));
-    painter.text(at, Align2::CENTER_CENTER, number.to_string(), strong(9.5), if light { Color32::from_rgb(20, 20, 20) } else { Color32::WHITE });
+    painter.rect_filled(face, 0.0, Color32::from_rgb(46, 50, 54));
+    painter.image(picture.id, face, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    let at = face.right_top() + vec2(-0.5, 0.5);
+    crate::map_preview::plate(painter, at, 6.0, colour);
+    painter.text(at, Align2::CENTER_CENTER, number.to_string(), strong(9.5), crate::map_preview::numeral_on(colour));
 }
 
 /// The table without a map on it: a dark well, the survey's lines faint in it.
@@ -316,7 +314,7 @@ fn empty_table(painter: &egui::Painter, frame: Rect) {
     for k in -down..=down {
         painter.hline(rect.x_range().shrink(2.0), rect.center().y + k as f32 * step, line);
     }
-    painter.add(metal::bezel(rect, 4.0, true));
+    painter.add(metal::bezel(painter.ctx(), rect, 4.0, true));
 }
 
 /// The countdown over the map in `rect`: its light down, the seconds left (`left`) in a ring that
@@ -328,7 +326,7 @@ fn count_over(ui: &Ui, rect: Rect, left: u8, gone: f32) {
     painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(105));
     w::soft_glow(&painter, c, r * 0.5, r * 2.0, Color32::from_black_alpha(150));
     painter.circle(c, r, Color32::from_rgba_unmultiplied(14, 12, 8, 150), Stroke::new(5.0, Color32::from_black_alpha(170)));
-    painter.circle_stroke(c, r, Stroke::new(3.0, AMBER_DIM.gamma_multiply(0.55)));
+    painter.circle_stroke(c, r, Stroke::new(3.0, LIVE_DIM.gamma_multiply(0.55)));
     let from = if still { 0.0 } else { gone };
     let arc: Vec<Pos2> = (0..=72)
         .map(|k| {
@@ -336,9 +334,9 @@ fn count_over(ui: &Ui, rect: Rect, left: u8, gone: f32) {
             c + vec2(a.sin(), -a.cos()) * r
         })
         .collect();
-    painter.add(Shape::line(arc, Stroke::new(3.5, AMBER_BRIGHT)));
+    painter.add(Shape::line(arc, Stroke::new(3.5, LIVE_BRIGHT)));
     // (The number by the middle of its figures, not of its line.)
-    let words = painter.layout_no_wrap(left.to_string(), display((r * 1.25).round()), AMBER_BRIGHT);
+    let words = painter.layout_no_wrap(left.to_string(), display((r * 1.25).round()), CREAM_BRIGHT);
     let (top, foot) = metal::cap_band(&words);
-    metal::embossed(&painter, pos2(c.x - words.size().x / 2.0, c.y - (top + foot) / 2.0), words, AMBER_BRIGHT);
+    metal::embossed(&painter, pos2(c.x - words.size().x / 2.0, c.y - (top + foot) / 2.0), words, CREAM_BRIGHT);
 }

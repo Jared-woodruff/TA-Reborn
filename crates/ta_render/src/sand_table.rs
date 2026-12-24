@@ -1401,7 +1401,7 @@ fn buffer<T: Pod>(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, conte
     made
 }
 
-/// The tray's parts: a steel rail along each side, a brass plate over each corner.
+/// The tray's parts: a steel rail along each side, a bolted plate over each corner.
 const TRAY: usize = 8;
 
 fn tray(half: Vec2) -> [BoxInstance; TRAY] {

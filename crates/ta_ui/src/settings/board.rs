@@ -1,6 +1,6 @@
 //! The keyboard, drawn: which key does what, all at once, at the foot of CONTROLS. A key with something to
-//! do stands up, a line at its foot in the colour of its kind of action, one with nothing to do is a dark
-//! slot; two actions of one place on one key glow. The pointer on a key tells what it does, a click leads to
+//! do is a worn plate, a line at its foot in the colour of its kind of action, one with nothing to do dark
+//! glass; two actions of one place on one key glow. The pointer on a key tells what it does, a click leads to
 //! its row; and while a row waits for a key, a click gives it that one. Ctrl, Alt and Shift, held or clicked,
 //! show what the keys do with them.
 //!
@@ -21,7 +21,7 @@ use crate::widgets;
 
 /// Each kind of action's colour, in the order of [`Keys::GROUPS`]: ORDERS, SELECTING, CONTROL GROUPS, CAMERA,
 /// RIDING IN A UNIT, GAME.
-pub(super) const KINDS: [Color32; 6] = [AMBER, GREEN, SKY, CREAM, Color32::from_rgb(190, 150, 232), Color32::from_rgb(228, 128, 82)];
+pub(super) const KINDS: [Color32; 6] = [Color32::from_rgb(244, 206, 66), GREEN, SKY, CREAM, Color32::from_rgb(190, 150, 232), Color32::from_rgb(236, 124, 72)];
 
 /// The colour of `action`'s kind, and the kind.
 pub(super) fn kind_of(action: &str) -> Option<(&'static str, Color32)> {
@@ -131,6 +131,8 @@ pub(super) struct Board {
     turn: (Option<Chord>, usize),
     /// What is on each key, and the actions that clash, for these bindings (looked up anew as they change).
     known: Option<Known>,
+    /// It lies on a screen of its host's: it draws no well of its own.
+    pub bare: bool,
 }
 
 struct Known {
@@ -201,7 +203,7 @@ impl Board {
         Told { key: chord.key, name: crate::keys::shown(&chord.to_string()), said }
     }
 
-    /// Draws it in `rect` with `keys` on it. `looked`: the action whose row is looked at, its key in brass;
+    /// Draws it in `rect` with `keys` on it. `looked`: the action whose row is looked at, its key in green light;
     /// `waiting`: the action that waits for a key; `pressed`: the key that just went down. What the key under
     /// the pointer (or that one) does, and what a click asks for.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, keys: &Keys, looked: &str, waiting: Option<&'static str>, pressed: Option<&'static str>) -> (Option<Told>, Option<Asked>) {
@@ -215,7 +217,7 @@ impl Board {
         let place = |cap: &Cap| place(rect, pixel, cap);
         let pointer = response.hover_pos();
         let under = pointer.and_then(|p| caps().iter().find(|cap| place(cap).expand(1.0).contains(p)));
-        let brass = keys.chord(looked).filter(|_| waiting.is_none());
+        let shown = keys.chord(looked).filter(|_| waiting.is_none());
         let modifier = |name: &str| ["Ctrl", "Alt", "Shift"].iter().position(|modifier| *modifier == name);
 
         let known = self.known.as_ref().unwrap();
@@ -231,7 +233,9 @@ impl Board {
         });
 
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        painter.add(metal::well(rect, BG_DEEP));
+        if !self.bare {
+            painter.add(metal::well(rect, BG_DEEP));
+        }
         // (F1 to F12 all in one size, between a letter's and a word's.)
         let letters = |cap: &Cap| match cap.legend.len() {
             0 | 1 => (key * 0.46).round().max(9.0),
@@ -243,36 +247,43 @@ impl Board {
             let modifies = modifier(cap.name);
             let here = if cap.name.is_empty() || modifies.is_some() { Vec::new() } else { on(cap.name) };
             let clash = here.iter().any(|(_, action)| known.clashes.contains(&action.0));
-            let lit = brass.is_some_and(|chord| chord.key == cap.name || modifies.is_some_and(|i| [chord.ctrl, chord.alt, chord.shift][i]));
+            let lit = shown.is_some_and(|chord| chord.key == cap.name || modifies.is_some_and(|i| [chord.ctrl, chord.alt, chord.shift][i]));
             let down = modifies.map_or_else(|| self.down.contains(&cap.name), |i| with[i]) || (under.is_some_and(|over| std::ptr::eq(over, cap)) && response.is_pointer_button_down_on() && !cap.name.is_empty());
             // (The light the pointer carries over the metal.)
             let near = pointer.map_or(0.0, |p| (1.0 - at.distance_to_pos(p) / (3.2 * key)).max(0.0));
             let hot = if under.is_some_and(|over| std::ptr::eq(over, cap)) { 1.0 } else { near * near * 0.7 };
-            let slab = if lit { Slab::Brass } else if !here.is_empty() || modifies.is_some() || (cap.name.is_empty() && cap.size.y > 2.0) { Slab::Steel } else { Slab::Slot };
+            let plate = !here.is_empty() || modifies.is_some() || (cap.name.is_empty() && cap.size.y > 2.0);
             if clash {
-                painter.rect_filled(at.expand(2.5), CornerRadius::same(4), AMBER.gamma_multiply(0.30));
+                painter.rect_filled(at.expand(2.5), CornerRadius::ZERO, WARN.gamma_multiply(0.30));
             }
-            painter.add(metal::slab(ui.ctx(), at, slab, hot, down));
-            if clash {
-                painter.rect_stroke(at.shrink(0.5), CornerRadius::same(2), Stroke::new(1.5, AMBER_BRIGHT), StrokeKind::Inside);
+            if plate {
+                painter.add(metal::slab(ui.ctx(), at, Slab::Plate, hot, down));
+            } else {
+                painter.add(metal::vgrad(at, Color32::from_rgb(13, 20, 9).lerp_to_gamma(LIVE_DEEP, 0.7 * hot), Color32::from_rgb(8, 13, 5).lerp_to_gamma(LIVE_DEEP, 0.4 * hot)));
+                painter.rect_stroke(at, CornerRadius::ZERO, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            }
+            if lit {
+                painter.rect_filled(at.shrink(1.0), CornerRadius::ZERO, LIVE_DIM.gamma_multiply(0.55));
+                painter.rect_stroke(at.shrink(0.5), CornerRadius::ZERO, Stroke::new(1.5, LIVE_BRIGHT), StrokeKind::Inside);
+            } else if clash {
+                painter.rect_stroke(at.shrink(0.5), CornerRadius::ZERO, Stroke::new(1.5, WARN), StrokeKind::Inside);
             } else if can_take(cap.name) && !cap.name.is_empty() && modifies.is_none() {
-                painter.rect_stroke(at.shrink(0.5), CornerRadius::same(2), Stroke::new(1.0, AMBER.gamma_multiply(if hot >= 1.0 { 0.9 } else { 0.35 })), StrokeKind::Inside);
+                painter.rect_stroke(at.shrink(0.5), CornerRadius::ZERO, Stroke::new(1.0, LIVE.gamma_multiply(if hot >= 1.0 { 0.9 } else { 0.35 })), StrokeKind::Inside);
             }
             let sunk = if down { 1.0 } else { 0.0 };
             // What is on it.
-            let bright = slab != Slab::Slot;
-            let ink = if lit { slab.text(hot) } else if bright { TEXT_BRIGHT } else { STEEL_DIM.lerp_to_gamma(TEXT, near) };
+            let ink = if lit { CREAM_BRIGHT } else if plate { Slab::Plate.text(hot) } else { STEEL_DIM.lerp_to_gamma(TEXT, near) };
             let lines = !here.is_empty();
             let middle = at.center() + vec2(0.0, sunk - if lines { key * 0.07 } else { 0.0 });
             if let Some(way) = [("Up", vec2(0.0, -1.0)), ("Down", vec2(0.0, 1.0)), ("Left", vec2(-1.0, 0.0)), ("Right", vec2(1.0, 0.0))].iter().find(|(name, _)| *name == cap.name).map(|(_, way)| *way) {
                 let (tip, across) = (way * key * 0.17, way.rot90() * key * 0.17);
                 let arrow = |c: Pos2, colour| egui::Shape::convex_polygon(vec![c + tip, c - tip + across, c - tip - across], colour, Stroke::NONE);
-                painter.add(arrow(middle + vec2(0.0, 1.0), if lit { Color32::from_white_alpha(70) } else { Color32::from_black_alpha(170) }));
+                painter.add(arrow(middle + vec2(0.0, 1.0), Color32::from_black_alpha(170)));
                 painter.add(arrow(middle, ink));
             } else if !cap.legend.is_empty() {
                 let text = painter.layout_no_wrap(cap.legend.to_string(), strong(letters(cap)), ink);
                 let corner = (middle - text.size() / 2.0).round();
-                painter.galley_with_override_text_color(corner + vec2(0.0, 1.0), text.clone(), if lit { Color32::from_white_alpha(70) } else { Color32::from_black_alpha(190) });
+                painter.galley_with_override_text_color(corner + vec2(0.0, 1.0), text.clone(), Color32::from_black_alpha(190));
                 painter.galley(corner, text, ink);
             }
             // Its kinds of action, a line in the colour of each along its foot.
@@ -291,7 +302,7 @@ impl Board {
             }
         }
         if let Some(p) = pointer {
-            widgets::soft_glow(&painter, p, 0.0, 3.6 * key, Color32::from_rgba_premultiplied(30, 24, 13, 0));
+            widgets::soft_glow(&painter, p, 0.0, 3.6 * key, Color32::from_rgba_premultiplied(9, 24, 7, 0));
         }
 
         // What is under the pointer; or the key just pressed.

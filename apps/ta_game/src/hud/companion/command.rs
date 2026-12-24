@@ -9,6 +9,7 @@ use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec
 use glam::Vec3;
 use ta_sim::{Fx, Order, UnitId};
 use ta_ui::i18n::{t, tf};
+use ta_ui::widgets::ActionButton;
 use ta_vfs::Vfs;
 
 use super::layout::{PAD, Plate, Want};
@@ -365,23 +366,22 @@ impl Hud {
                 let picture = kinds.iter().max_by_key(|&&(k, n)| (n, std::cmp::Reverse(k))).map(|&(k, _)| k);
                 let chosen = units.len() == selection.len() && units.iter().all(|id| selection.contains(id));
                 let (rect, response) = ui.allocate_exact_size(SLOT, Sense::click());
-                let hot = if response.hovered() { 1.0 } else { 0.0 };
-                ui.painter().add(ta_ui::metal::slab(&ctx, rect, ta_ui::metal::Slab::Slot, hot, response.is_pointer_button_down_on()));
+                let (hot, down) = (if response.hovered() { 1.0 } else { 0.0 }, response.is_pointer_button_down_on());
+                // (As the battle's own group bar has them.)
+                ui.painter().add(ta_ui::metal::slab_slim(&ctx, rect, if chosen { ta_ui::metal::Slab::Main } else { ta_ui::metal::Slab::Plain }, hot, down));
                 if let Some(pic) = picture.and_then(|k| self.unit_pic(&ctx, vfs, game, k, 26.0)) {
                     let r = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(26.0, 26.0));
                     pic.paint(ui.painter(), r, Color32::WHITE);
-                    ui.painter().add(crate::hud::pic_frame(r, false));
+                    ui.painter().add(crate::hud::pic_frame(r, chosen));
                 }
                 let p = ui.painter();
-                p.text(pos2(rect.right() - 5.0, rect.top() + 2.0), Align2::RIGHT_TOP, g.to_string(), display(15.0), if chosen { pal().accent_bright } else { pal().button_text });
-                p.text(pos2(rect.right() - 5.0, rect.bottom() - 6.0), Align2::RIGHT_BOTTOM, units.len().to_string(), strong(10.5), pal().text_bright);
+                let digit = if down { pal().on_live } else if chosen { pal().live_bright } else { pal().button_text };
+                p.text(pos2(rect.right() - 5.5, rect.top() + 3.0), Align2::RIGHT_TOP, g.to_string(), display(15.0), digit);
+                p.text(pos2(rect.right() - 5.5, rect.bottom() - 6.5), Align2::RIGHT_BOTTOM, units.len().to_string(), strong(10.5), if down { pal().on_live } else { pal().text_bright });
                 let fraction = if most > 0.0 { (health / most).clamp(0.0, 1.0) } else { 1.0 };
-                let bar = Rect::from_min_max(pos2(rect.left() + 4.0, rect.bottom() - 4.0), pos2(rect.right() - 4.0, rect.bottom() - 2.0));
+                let bar = Rect::from_min_max(pos2(rect.left() + 5.0, rect.bottom() - 6.0), pos2(rect.right() - 5.0, rect.bottom() - 4.0));
                 p.rect_filled(bar, 0.0, Color32::from_black_alpha(160));
                 p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * fraction, bar.height())), 0.0, crate::hud_skin::health_color(fraction));
-                if chosen {
-                    p.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, pal().accent_bright), StrokeKind::Inside);
-                }
                 let tip = tf("{group}. Click to select it (Shift adds it), double-click to look at it; Ctrl+click sets it to the units selected now", &[("group", &crate::chat::group_words(*g, units.len()))]);
                 let response = response.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if response.clicked() {
@@ -413,7 +413,7 @@ impl Hud {
         } else {
             let room = super::whole_rows(ui.available_height() - footer - 4.0, census.factories.len(), ROW, 3.0);
             let mut chosen: Option<Vec<UnitId>> = None;
-            let shown = egui::ScrollArea::vertical().id_salt("companion_production").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+            let shown = super::rows_list("companion_production", room).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 let width = ui.available_width();
                 for row in &census.factories {
@@ -467,12 +467,12 @@ impl Hud {
         let clock = ctx.input(|i| i.time) as f32;
         let eta = row.furthest.and_then(|(id, done, pace)| self.etas.of(id, game.sim.tick, done, pace, clock));
         let p = ui.painter();
-        p.rect_filled(rect, 3.0, if response.hovered() { Color32::from_white_alpha(14) } else { Color32::from_black_alpha(60) });
+        p.rect_filled(rect, 0.0, if response.hovered() { Color32::from_white_alpha(14) } else { Color32::from_black_alpha(60) });
         let tile = Rect::from_min_size(rect.min + vec2(2.0, 2.0), vec2(26.0, 26.0));
         match factory {
             Some(pic) => pic.paint(p, tile, Color32::WHITE),
             None => {
-                p.rect_filled(tile, 2.0, pal().inset);
+                p.rect_filled(tile, 0.0, pal().inset);
             }
         }
         let left = tile.right() + 8.0;
@@ -481,7 +481,7 @@ impl Hud {
         match row.doing {
             Doing::Idle | Doing::Upgrading => {
                 // One line: the name, and what it is doing at the right.
-                let (word, tone) = if row.doing == Doing::Idle { (t("IDLE"), pal().accent_bright) } else { (t("UPGRADING"), pal().accent) };
+                let (word, tone) = if row.doing == Doing::Idle { (t("IDLE"), caution()) } else { (t("UPGRADING"), pal().live_bright) };
                 let word = p.layout_no_wrap(word.to_string(), strong(11.5), tone);
                 let x = rect.right() - 8.0 - word.size().x;
                 p.galley(pos2(x, rect.center().y - word.size().y / 2.0), word, tone);
@@ -507,7 +507,7 @@ impl Hud {
                     Some(Eta::Stalled(_)) => (t("STALLED").to_string(), pal().bad),
                     None => (String::new(), pal().steel),
                 };
-                let time = p.layout_no_wrap(time, strong(10.5), tone);
+                let time = p.layout_no_wrap(time, if matches!(eta, Some(Eta::Stalled(_))) { strong(10.5) } else { value(10.5) }, tone);
                 let line = rect.bottom() - 8.0;
                 p.galley(pos2(right - time.size().x, line - time.size().y / 2.0), time.clone(), tone);
                 let bar = Rect::from_min_max(pos2(left, line - 2.0), pos2(right - time.size().x.max(26.0) - 6.0, line + 2.0));
@@ -515,7 +515,7 @@ impl Hud {
                     p.add(ta_ui::metal::well(bar.expand(1.0), pal().inset));
                     let done = row.furthest.map_or(0.0, |f| f.1);
                     let stalled = matches!(eta, Some(Eta::Stalled(_)));
-                    p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * done, bar.height())), 1.0, if stalled { pal().bad } else { pal().good });
+                    p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * done, bar.height())), 0.0, if stalled { pal().bad } else { pal().good });
                 }
             }
         }
@@ -529,17 +529,18 @@ impl Hud {
     }
 }
 
-/// The idle line of a kind (`count` of them): lit, with an arrow, when there are some; true when
-/// clicked (the next of them).
+/// The idle line of a kind (`count` of them): in amber, with an arrow, when there are some; true
+/// when clicked (the next of them).
 fn idle_line(ui: &mut egui::Ui, text: &str, count: usize, tip: &str, width: f32) -> bool {
     let some = count > 0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, FOOTER - 2.0), if some { Sense::click() } else { Sense::hover() });
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, if some && response.hovered() { super::lit_brass(Color32::from_rgb(70, 52, 30)) } else { Color32::from_black_alpha(60) });
+    p.rect_filled(rect, 0.0, Color32::from_black_alpha(60));
+    ta_ui::panel::row_state(p, rect, false, some && response.hovered());
     if some {
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0, pal().accent.gamma_multiply(0.5)), StrokeKind::Inside);
+        p.rect_stroke(rect, 0.0, Stroke::new(1.0, caution().gamma_multiply(0.45)), StrokeKind::Inside);
     }
-    let colour = if some { pal().accent_bright } else { pal().steel };
+    let colour = if some { caution() } else { pal().steel };
     let galley = super::one_line(p, text.to_string(), strong(12.0), colour, rect.width() - 30.0);
     p.galley(pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0), galley, colour);
     if !some {
@@ -563,7 +564,7 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
     let mut give = None;
     // (Whole cards: how many more there are stands beside the heading.)
     let room = super::whole_rows(ui.available_height(), census.allies.len(), ALLY, 4.0);
-    let shown = egui::ScrollArea::vertical().id_salt("companion_allies").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+    let shown = super::rows_list("companion_allies", room).auto_shrink([false, true]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         for ally in &census.allies {
             let Some(player) = game.sim.players.get(ally.player as usize) else { continue };
@@ -572,12 +573,12 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
             let (rect, _) = ui.allocate_exact_size(vec2(width, ALLY), Sense::hover());
             let pulse = if attacked.is_some() { 0.5 + 0.5 * (clock * 6.0).sin() } else { 0.0 };
             let p = ui.painter();
-            p.rect_filled(rect, 3.0, Color32::from_black_alpha(70));
+            p.rect_filled(rect, 0.0, Color32::from_black_alpha(70));
             if attacked.is_some() {
-                p.rect_stroke(rect, 3.0, Stroke::new(1.5, pal().bad.gamma_multiply(0.4 + 0.6 * pulse)), StrokeKind::Inside);
+                p.rect_stroke(rect, 0.0, Stroke::new(1.5, pal().bad.gamma_multiply(0.4 + 0.6 * pulse)), StrokeKind::Inside);
                 ui.ctx().request_repaint();
             }
-            p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(4.0, ALLY - 8.0)), 1.5, colour);
+            p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(4.0, ALLY - 8.0)), 0.0, colour);
             let left = rect.left() + 12.0;
             // Its name, and UNDER ATTACK with LOOK at the right while it is.
             let top = rect.top() + 12.0;
@@ -618,8 +619,8 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
                     p.galley(pos2(left, bar_y - label.size().y / 2.0), label, Color32::WHITE);
                     let bar = Rect::from_min_max(pos2(left + label_w + 8.0, bar_y - 2.0), pos2(rect.right() - 8.0, bar_y + 2.0));
                     if bar.width() > 10.0 {
-                        p.rect_filled(bar, 1.0, Color32::from_white_alpha(25));
-                        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * health, bar.height())), 1.0, crate::hud_skin::health_color(health));
+                        p.rect_filled(bar, 0.0, Color32::from_white_alpha(25));
+                        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * health, bar.height())), 0.0, crate::hud_skin::health_color(health));
                     }
                 }
                 None => {
@@ -630,7 +631,8 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
             let buttons = Rect::from_min_max(pos2(left, bar_y + 9.0), pos2(rect.right() - 8.0, rect.bottom() - 5.0));
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center)));
             row.spacing_mut().item_spacing.x = 6.0;
-            row.menu_button(RichText::new(format!("{} ▾", t("SHARE"))).font(strong(11.0)).color(pal().accent_bright), |ui| {
+            let menu = row.add(ActionButton::secondary(&format!("{} ▾", t("SHARE"))).height(22.0)).on_hover_text(t("Send them metal or energy"));
+            egui::Popup::menu(&menu).show(|ui| {
                 for (m, e) in [(100, 0), (500, 0), (0, 1000), (0, 5000)] {
                     let label = if m > 0 { tf("{n} metal", &[("n", &m)]) } else { tf("{n} energy", &[("n", &e)]) };
                     if ui.button(label).clicked() {
@@ -638,12 +640,10 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
                         ui.close();
                     }
                 }
-            })
-            .response
-            .on_hover_text(t("Send them metal or energy"));
+            });
             let count = game.selection.len();
             let give_label = if count > 0 { tf("GIVE {n}", &[("n", &count)]) } else { t("GIVE").to_string() };
-            let gave = row.add_enabled(count > 0, egui::Button::new(RichText::new(give_label).font(strong(11.0)).color(if count > 0 { pal().accent_bright } else { pal().steel_dim })));
+            let gave = row.add_enabled(count > 0, ActionButton::secondary(&give_label).height(22.0));
             if gave.on_hover_text(t("Give them the selected units (Commanders stay with you)")).on_disabled_hover_text(t("Select units of yours to give them")).clicked() {
                 give = Some(ally.player);
             }

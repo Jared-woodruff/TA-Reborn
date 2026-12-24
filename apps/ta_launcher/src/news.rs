@@ -140,7 +140,7 @@ pub fn show(ui: &mut egui::Ui, text: &str) {
                 ui.horizontal_top(|ui| {
                     ui.add_space(18.0 * depth as f32);
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(RichText::new(if depth == 0 { "•" } else { "◦" }).font(strong(14.0)).color(AMBER));
+                    ui.label(RichText::new(if depth == 0 { "•" } else { "◦" }).font(strong(14.0)).color(CREAM));
                     ui.add(egui::Label::new(RichText::new(text).color(TEXT)).wrap());
                 });
             }
@@ -154,7 +154,7 @@ pub fn show(ui: &mut egui::Ui, text: &str) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add_space(18.0 * depth as f32);
-            ui.label(RichText::new(plain(text).trim_end_matches(':').to_uppercase()).font(strong(12.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+            ui.label(RichText::new(plain(text).trim_end_matches(':').to_uppercase()).font(strong(12.5)).color(CREAM));
         });
     };
     let bold = |s: &str| s.len() > 4 && s.starts_with("**") && s.ends_with("**") && !s[2..s.len() - 2].contains("**");
@@ -165,7 +165,7 @@ pub fn show(ui: &mut egui::Ui, text: &str) {
             flush(ui, &mut block, bullet);
             bullet = None;
             ui.add_space(10.0);
-            ta_ui::metal::embossed_label(ui, RichText::new(plain(heading).to_uppercase()).font(display(20.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)), TEXT_BRIGHT);
+            ta_ui::metal::embossed_label(ui, RichText::new(plain(heading).to_uppercase()).font(display(20.0)), TEXT_BRIGHT);
             ui.add_space(4.0);
         } else if bold(trimmed) {
             flush(ui, &mut block, bullet);

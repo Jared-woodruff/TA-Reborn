@@ -26,7 +26,7 @@ pub(super) fn colour(side: Side) -> Color32 {
     match side {
         Side::Arm => ARM_BLUE,
         Side::Core => CORE_RED,
-        Side::Archive => AMBER,
+        Side::Archive => CREAM,
     }
 }
 
@@ -52,7 +52,7 @@ pub(super) fn draw(ui: &mut egui::Ui, open: &mut usize, telling: &mut Option<f64
         ui.vertical(|ui| {
             ui.set_width(340.0);
             panel::well(ui, |ui| {
-                let area = egui::ScrollArea::vertical().id_salt("archive_list").max_height(height - 4.0).auto_shrink([false, false]);
+                let area = egui::ScrollArea::vertical().id_salt("archive_list").max_height(height - 12.0).auto_shrink([false, false]);
                 ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Well, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (i, d) in DOCUMENTS.iter().enumerate() {
@@ -87,7 +87,7 @@ fn seal(painter: &Painter, c: Pos2, r: f32, side: Side) {
             for k in 0..3 {
                 let y = c.y + (k as f32 - 1.0) * r * 0.32;
                 let half = r * (0.45 - 0.06 * k as f32);
-                painter.line_segment([pos2(c.x - half, y), pos2(c.x + half, y)], Stroke::new(r * 0.16, AMBER_BRIGHT));
+                painter.line_segment([pos2(c.x - half, y), pos2(c.x + half, y)], Stroke::new(r * 0.16, CREAM_BRIGHT));
             }
         }
     }
@@ -120,16 +120,16 @@ fn row(ui: &mut egui::Ui, d: &Document, on: bool) -> egui::Response {
     let painter = ui.painter();
     let color = colour(d.side);
     if on {
-        painter.rect_filled(rect, 0.0, AMBER_DEEP.gamma_multiply(0.8));
-        painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, AMBER);
+        painter.rect_filled(rect, 0.0, LIVE_DEEP.gamma_multiply(0.8));
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, LIVE);
     } else if response.hovered() {
         painter.rect_filled(rect, 0.0, PANEL_HI.gamma_multiply(0.5));
     }
     seal(painter, pos2(rect.min.x + 28.0, rect.min.y + 28.0), 15.0, d.side);
     let head = format!("{}   {}", d.code, t(d.dateline));
-    let head = painter.layout_job(LayoutJob::single_section(head, TextFormat { font_id: strong(10.5), color, extra_letter_spacing: tracking(1.0), ..Default::default() }));
+    let head = painter.layout_no_wrap(head, strong(10.5), color);
     painter.galley(pos2(rect.min.x + 54.0, rect.min.y + 9.0), head, color);
-    painter.galley(pos2(rect.min.x + 54.0, rect.min.y + 26.0), title, if on { AMBER_BRIGHT } else { TEXT_BRIGHT });
+    painter.galley(pos2(rect.min.x + 54.0, rect.min.y + 26.0), title, if on { CREAM_BRIGHT } else { TEXT_BRIGHT });
     painter.line_segment([pos2(rect.min.x + 8.0, rect.max.y - 0.5), pos2(rect.max.x - 8.0, rect.max.y - 0.5)], Stroke::new(1.0, LINE));
     w::focus_ring(ui, &response, rect);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -142,11 +142,11 @@ fn sheet(ui: &mut egui::Ui, d: &Document, telling: &mut Option<f64>, now: f64, h
     let color = colour(d.side);
     {
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 3.0, PAPER);
+        painter.rect_filled(rect, 0.0, PAPER);
         // Old paper: lighter in the middle, the edges worn dark.
         w::soft_glow(&painter, rect.center(), 0.0, rect.width() * 0.6, Color32::from_rgba_unmultiplied(255, 240, 200, 10));
         painter.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 4.0)), 0.0, color);
-        painter.rect_stroke(rect, 3.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
         // Its side's mark under the text, as a watermark.
         let mut mark = painter.clone();
         mark.set_opacity(0.05);
@@ -163,11 +163,11 @@ fn sheet(ui: &mut egui::Ui, d: &Document, telling: &mut Option<f64>, now: f64, h
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - STAMP_ROOM).max(200.0));
             let head = format!("{}   ·   {}", d.code, t(d.dateline));
-            ui.label(egui::RichText::new(head).font(strong(12.0)).color(color).extra_letter_spacing(tracking(1.6)));
+            ui.label(egui::RichText::new(head).font(strong(12.0)).color(color));
             ui.add_space(2.0);
             let title = ui.painter().layout(t(d.title).to_string(), display(26.0), Color32::WHITE, ui.available_width());
             let (r, _) = ui.allocate_exact_size(title.size(), Sense::hover());
-            ta_ui::metal::chrome(ui.painter(), r.min, title);
+            ta_ui::metal::embossed(ui.painter(), r.min, title, CREAM_BRIGHT);
         });
     });
     sheet.add_space(10.0);
@@ -177,7 +177,7 @@ fn sheet(ui: &mut egui::Ui, d: &Document, telling: &mut Option<f64>, now: f64, h
             ui.spacing_mut().item_spacing.x = 0.0;
             let (label, _) = ui.allocate_exact_size(vec2(68.0, 18.0), Sense::hover());
             ui.painter().text(label.left_center(), egui::Align2::LEFT_CENTER, t(field), strong(11.0), STEEL);
-            ui.label(egui::RichText::new(t(value)).font(strong(13.0)).color(TEXT).extra_letter_spacing(tracking(0.8)));
+            ui.label(egui::RichText::new(t(value)).font(strong(13.0)).color(TEXT));
         });
     }
     sheet.add_space(10.0);

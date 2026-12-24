@@ -1,19 +1,16 @@
-//! Visual identity of the launcher and the game, after Total Annihilation's own screens:
-//! grimy brown-black metal, steel pipes and gunmetal plates, olive-black wells, light
-//! stencil-like caps, brass for the main action and focus, TA's green lamps and red for
-//! status. The materials are painted by [`crate::metal`]; this holds the palette, the fonts
-//! and the egui style.
+//! Visual identity of the launcher and the game, after Total Annihilation's own screens: near-black
+//! etched plates, bolted steel conduits, screens of dark green glass, heavy narrow lettering in worn
+//! cream, green lamps for what is on and red ones for what is wrong. The materials are put up by
+//! [`crate::metal`] out of [`crate::steel`]'s parts; this holds the palette, the fonts and the egui style.
 //!
-//! Text uses Bahnschrift, the DIN-style variable font that ships with Windows 10 and later.
-//! It is read from the system font folder at runtime (never embedded or redistributed); its
-//! weight and width axes provide regular, semi-bold and condensed-bold faces from one file.
-//! Where it is missing (Linux, the Steam Deck, macOS) the interface is set in Sofia Sans, a
-//! technical sans of the same kind with Latin, Greek and Cyrillic, bundled under the SIL Open
-//! Font License (`fonts/`): Semi Condensed for text, Extra Condensed for titles, its lines as tall
-//! as Bahnschrift's and its text a little narrower ([`ui_face`]). Chinese, Japanese
-//! and Korean, which both lack, come from the system's fonts (see [`cjk_faces`]). Every
-//! face's capitals are set in the middle of their line (see [`VMetrics::cap_centring`]), so
-//! text centred in a box or beside a lamp, a bullet or an arrow sits level with it.
+//! Text is set in Sofia Sans (Lettersoup; the SIL Open Font License, `fonts/`), compiled in: the same on
+//! every platform. Five cuts of it ([`Weight`]) are made by `tools/fonts/sofia_sans.py`, each as large in
+//! its em and its capitals as far apart as its work wants them: text ([`body`]), values ([`value`]),
+//! names and buttons with the labels under them ([`strong`]) and titles ([`display`]). Its lines are all
+//! 1.2 em high. It has Latin, Greek and Cyrillic; Chinese, Japanese and Korean come from the system's
+//! fonts (see [`cjk_faces`]). Every face's capitals are set in the middle of their line (see
+//! [`VMetrics::cap_centring`]), so text centred in a box or beside a lamp, a bullet or an arrow sits level
+//! with it.
 //!
 //! A battle's HUD alone may be drawn in a mod's interface theme: what is drawn inside [`hud`]
 //! takes the battle's palette ([`set_battle_palette`], through [`pal`]) and, in a context given
@@ -23,9 +20,8 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
-use egui::epaint::text::VariationCoords;
 use ta_data::font::{VMetrics, has_face, vmetrics};
 use egui::style::{HandleShape, Selection, WidgetVisuals, Widgets};
 use egui::{
@@ -35,51 +31,59 @@ use egui::{
 
 // ---- Palette ------------------------------------------------------------------------------
 
-/// Deepest background: header, navigation rail and status bar.
-pub const BG_DEEP: Color32 = Color32::from_rgb(14, 13, 11);
-/// Page background behind the cards.
-pub const BG: Color32 = Color32::from_rgb(20, 19, 16);
-/// Card surface.
-pub const PANEL: Color32 = Color32::from_rgb(31, 30, 26);
-/// Raised surface: hovered rows, the selected navigation item.
-pub const PANEL_HI: Color32 = Color32::from_rgb(44, 42, 36);
-/// Recessed wells (TA's olive-black): text fields, lists, slider rails.
-pub const INSET: Color32 = Color32::from_rgb(13, 14, 9);
-/// Hairlines and card borders.
-pub const LINE: Color32 = Color32::from_rgb(60, 57, 50);
-/// Stronger borders: buttons and inputs.
-pub const LINE_HI: Color32 = Color32::from_rgb(90, 87, 78);
-/// Secondary text (TA's beige-grey labels).
-pub const STEEL: Color32 = Color32::from_rgb(158, 153, 138);
-/// Tertiary text and inactive glyphs.
-pub const STEEL_DIM: Color32 = Color32::from_rgb(124, 119, 106);
+/// The deepest dark: behind everything, and what is empty.
+pub const BG_DEEP: Color32 = Color32::from_rgb(11, 11, 11);
+/// The wall a page hangs on, as it was made ([`crate::steel::wall`]).
+pub const BG: Color32 = Color32::from_rgb(22, 22, 21);
+/// A screen's green-black glass: what words and pictures stand on.
+pub const PANEL: Color32 = Color32::from_rgb(6, 11, 4);
+/// Glass with a light behind it: a row pointed at, the part of a screen that is chosen.
+pub const PANEL_HI: Color32 = Color32::from_rgb(16, 29, 10);
+/// Warm near-black glass: what is written into (fields, lists, notices).
+pub const INSET: Color32 = Color32::from_rgb(13, 11, 5);
+/// Hairlines between what stands on glass.
+pub const LINE: Color32 = Color32::from_rgb(38, 46, 34);
+/// Stronger edges: the cold steel round a small thing.
+pub const LINE_HI: Color32 = Color32::from_rgb(74, 84, 84);
+/// Secondary text: lichen.
+pub const STEEL: Color32 = Color32::from_rgb(158, 162, 120);
+/// Tertiary text, and what cannot be used now.
+pub const STEEL_DIM: Color32 = Color32::from_rgb(118, 122, 86);
 /// Body text.
-pub const TEXT: Color32 = Color32::from_rgb(216, 211, 196);
-/// Headings and emphasised values.
-pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(243, 239, 227);
-/// Primary accent, brass: the main action, focus and selection. (Named for the amber it
-/// was; the names stay so every screen follows the palette.)
-pub const AMBER: Color32 = Color32::from_rgb(216, 180, 86);
-/// Hovered brass.
-pub const AMBER_BRIGHT: Color32 = Color32::from_rgb(242, 210, 124);
-/// Pressed brass and brass hairlines.
-pub const AMBER_DIM: Color32 = Color32::from_rgb(142, 113, 48);
-/// Brass-tinted dark fill for selected and active states.
-pub const AMBER_DEEP: Color32 = Color32::from_rgb(56, 46, 21);
-/// Text drawn on brass.
-pub const ON_AMBER: Color32 = Color32::from_rgb(28, 21, 8);
-/// Success, "present", TA's indicator lamps.
-pub const GREEN: Color32 = Color32::from_rgb(120, 214, 92);
-/// Dark green fill behind success badges.
-pub const GREEN_DEEP: Color32 = Color32::from_rgb(26, 44, 20);
-/// Errors, "missing".
-pub const RED: Color32 = Color32::from_rgb(224, 94, 74);
-/// Dark red fill behind error badges.
-pub const RED_DEEP: Color32 = Color32::from_rgb(58, 23, 18);
-/// Information: replays, radar, allies.
-pub const SKY: Color32 = Color32::from_rgb(104, 184, 232);
-/// TA's button lettering: pale cream (its in-game buttons' stencil caps).
-pub const CREAM: Color32 = Color32::from_rgb(226, 222, 182);
+pub const TEXT: Color32 = Color32::from_rgb(201, 201, 162);
+/// Headings and emphasised words.
+pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(232, 230, 190);
+/// The cream of what names, counts or ranks something: worn letters on a machine.
+pub const CREAM: Color32 = Color32::from_rgb(222, 219, 178);
+/// The same, lit: pointed at, or the one that matters.
+pub const CREAM_BRIGHT: Color32 = Color32::from_rgb(246, 244, 212);
+/// The same, worn away.
+pub const CREAM_DIM: Color32 = Color32::from_rgb(128, 132, 92);
+/// Nanolathe green, for a state and nothing else: on, chosen, busy, the keyboard's.
+pub const LIVE: Color32 = Color32::from_rgb(75, 227, 79);
+/// Its hottest: a lamp's middle, the edge of what has the focus.
+pub const LIVE_BRIGHT: Color32 = Color32::from_rgb(125, 255, 106);
+/// The foot of a green light, and its quieter edges.
+pub const LIVE_DIM: Color32 = Color32::from_rgb(35, 120, 30);
+/// The glass behind what is chosen.
+pub const LIVE_DEEP: Color32 = Color32::from_rgb(28, 58, 16);
+/// Words on full green.
+pub const ON_LIVE: Color32 = Color32::from_rgb(8, 20, 4);
+/// A warning: something to see to, nothing broken.
+pub const WARN: Color32 = Color32::from_rgb(232, 170, 58);
+/// Dark amber behind a warning's badge.
+pub const WARN_DEEP: Color32 = Color32::from_rgb(50, 34, 8);
+/// Success, "present". (A shade from [`LIVE`]: what tells colours apart by their values, as the game's menu themes do,
+/// can leave what is good its own colour and give what is on the theme's.)
+pub const GREEN: Color32 = Color32::from_rgb(75, 227, 80);
+/// Dark green behind success badges.
+pub const GREEN_DEEP: Color32 = Color32::from_rgb(16, 40, 12);
+/// Errors, "missing": problems only.
+pub const RED: Color32 = Color32::from_rgb(244, 90, 68);
+/// Dark red behind error badges.
+pub const RED_DEEP: Color32 = Color32::from_rgb(58, 16, 10);
+/// Information: replays, radar, allies, links (the blue of TA's METAL).
+pub const SKY: Color32 = Color32::from_rgb(126, 166, 236);
 
 // ---- The battle's palette -----------------------------------------------------------------
 
@@ -101,19 +105,24 @@ pub struct Palette {
     pub steel_dim: Color32,
     pub text: Color32,
     pub text_bright: Color32,
-    /// The accent ([`AMBER`]'s brass): titles, selection, the main action, focus.
+    /// The lettering that names and counts things ([`CREAM`]): titles, headings, figures.
     pub accent: Color32,
     pub accent_bright: Color32,
     pub accent_dim: Color32,
-    pub accent_deep: Color32,
-    pub on_accent: Color32,
+    /// What is on, chosen, busy or has the focus ([`LIVE`]), the glass behind it and words on it. (A theme
+    /// has one accent for this and the lettering.)
+    pub live: Color32,
+    pub live_bright: Color32,
+    pub live_dim: Color32,
+    pub live_deep: Color32,
+    pub on_live: Color32,
     /// Health, success, lamps lit ([`GREEN`]); damage, errors ([`RED`]); radar and allies ([`SKY`]).
     pub good: Color32,
     pub good_deep: Color32,
     pub bad: Color32,
     pub bad_deep: Color32,
     pub info: Color32,
-    /// Buttons' stencil lettering ([`CREAM`]).
+    /// Buttons' lettering at rest.
     pub button_text: Color32,
     /// The resource bar's metal and energy.
     pub metal_bar: Color32,
@@ -136,17 +145,18 @@ impl Palette {
     pub const REBORN: Palette = Palette {
         bg_deep: BG_DEEP, bg: BG, panel: PANEL, panel_hi: PANEL_HI, inset: INSET, line: LINE, line_hi: LINE_HI,
         steel: STEEL, steel_dim: STEEL_DIM, text: TEXT, text_bright: TEXT_BRIGHT,
-        accent: AMBER, accent_bright: AMBER_BRIGHT, accent_dim: AMBER_DIM, accent_deep: AMBER_DEEP, on_accent: ON_AMBER,
-        good: GREEN, good_deep: GREEN_DEEP, bad: RED, bad_deep: RED_DEEP, info: SKY, button_text: CREAM,
-        metal_bar: Color32::from_rgb(170, 184, 196), energy_bar: Color32::from_rgb(242, 212, 60),
-        faint_bg: Color32::from_rgb(26, 25, 21), widget: Color32::from_rgb(40, 39, 34), widget_hover: Color32::from_rgb(54, 52, 45), selection: Color32::from_rgb(96, 78, 32),
+        accent: CREAM, accent_bright: CREAM_BRIGHT, accent_dim: CREAM_DIM,
+        live: LIVE, live_bright: LIVE_BRIGHT, live_dim: LIVE_DIM, live_deep: LIVE_DEEP, on_live: ON_LIVE,
+        good: GREEN, good_deep: GREEN_DEEP, bad: RED, bad_deep: RED_DEEP, info: SKY, button_text: Color32::from_rgb(201, 199, 156),
+        metal_bar: Color32::from_rgb(150, 182, 255), energy_bar: Color32::from_rgb(255, 212, 84),
+        faint_bg: Color32::from_rgb(12, 17, 9), widget: Color32::from_rgb(20, 20, 13), widget_hover: Color32::from_rgb(30, 33, 20), selection: Color32::from_rgb(40, 92, 24),
         classic_text: Color32::from_rgb(236, 236, 236), classic_button: Color32::from_rgb(223, 223, 183), classic_dim: Color32::from_rgb(170, 170, 160), classic_pressed: Color32::from_rgb(255, 255, 215),
     };
 
     /// This palette with a theme's colours (`colour` gives each by its key, `None` where the
-    /// theme leaves it): the shades a theme does not give are made from those it does, as
-    /// [`Palette::REBORN`]'s are from its own (`accent` lights `accent_bright` and darkens to
-    /// `accent_dim`, `accent_deep`; `panel` darkens to `bg`, `bg_deep`...).
+    /// theme leaves it): the shades a theme does not give are made from those it does (`accent` lights
+    /// `accent_bright` and darkens to `accent_dim`, and is what is on and chosen too; `panel` lightens to
+    /// `bg`, the ground under its glass, and darkens to `bg_deep`...).
     pub fn themed(self, colour: &dyn Fn(&str) -> Option<Color32>) -> Palette {
         let mut p = self;
         let toward = |c: Color32, to: Color32, t: f32| c.lerp_to_gamma(to, t);
@@ -154,14 +164,15 @@ impl Palette {
         if let Some(accent) = colour("accent") {
             p.accent = accent;
             p.accent_bright = brighter(accent);
-            p.accent_dim = toward(accent, black, 0.36);
-            p.accent_deep = toward(accent, black, 0.74);
-            p.on_accent = toward(accent, black, 0.88);
+            p.accent_dim = toward(accent, black, 0.42);
+            (p.live, p.live_bright, p.live_dim) = (p.accent, p.accent_bright, toward(accent, black, 0.5));
+            p.live_deep = toward(accent, black, 0.74);
+            p.on_live = toward(accent, black, 0.88);
             p.selection = toward(accent, black, 0.56);
         }
         if let Some(text) = colour("text") {
             p.text = text;
-            p.text_bright = toward(text, white, 0.66);
+            p.text_bright = brighter(text);
         }
         if let Some(dim) = colour("dim") {
             p.steel = dim;
@@ -169,7 +180,7 @@ impl Palette {
         }
         if let Some(panel) = colour("panel") {
             p.panel = panel;
-            p.bg = toward(panel, black, 0.35);
+            p.bg = toward(panel, white, 0.07);
             p.bg_deep = toward(panel, black, 0.55);
             p.panel_hi = toward(panel, white, 0.06);
             p.faint_bg = toward(p.bg, panel, 0.55);
@@ -194,6 +205,7 @@ impl Palette {
         }
         let set = |field: &mut Color32, key: &str| if let Some(c) = colour(key) { *field = c; };
         set(&mut p.accent_bright, "accent_bright");
+        set(&mut p.live_bright, "accent_bright");
         set(&mut p.text_bright, "text_bright");
         set(&mut p.info, "info");
         set(&mut p.button_text, "button_text");
@@ -207,8 +219,7 @@ impl Palette {
     }
 }
 
-/// A colour lit as [`AMBER_BRIGHT`] is [`AMBER`]: brighter (value up an eighth) and a little
-/// paler (saturation down a fifth), its hue kept.
+/// A colour lit: brighter (value up an eighth) and a little paler (saturation down a fifth), its hue kept.
 fn brighter(c: Color32) -> Color32 {
     let [r, g, b, a] = c.to_srgba_unmultiplied().map(|v| v as f32 / 255.0);
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
@@ -400,11 +411,8 @@ fn restyled(style: &Style, palette: Palette, hud_font: bool) -> Option<Style> {
     let family = |family: &FontFamily| -> Option<FontFamily> {
         let FontFamily::Name(name) = family else { return None };
         let to = match (hud_font, &**name) {
-            (true, STRONG_FAMILY) => HUD_STRONG_FAMILY,
-            (true, DISPLAY_FAMILY) => HUD_DISPLAY_FAMILY,
-            (false, HUD_STRONG_FAMILY) => STRONG_FAMILY,
-            (false, HUD_DISPLAY_FAMILY) => DISPLAY_FAMILY,
-            _ => return None,
+            (true, name) => FAMILIES.iter().find(|(own, _)| *own == name)?.1,
+            (false, name) => FAMILIES.iter().find(|(_, hud)| *hud == name)?.0,
         };
         Some(FontFamily::Name(to.into()))
     };
@@ -424,7 +432,7 @@ fn restyled(style: &Style, palette: Palette, hud_font: bool) -> Option<Style> {
 /// A colour TA Reborn's own look draws beside its palette's `reborn`, moved as a theme moved that
 /// colour (to `themed`): the colour itself where the theme leaves it, else as much lighter, darker
 /// or tinted, channel by channel. For the interface's fixed shades that go with a palette colour
-/// (the brass of a lit keycap, of the main action's button).
+/// (the light in the glass of what is chosen).
 pub fn retinted(colour: Color32, reborn: Color32, themed: Color32) -> Color32 {
     if reborn == themed {
         return colour;
@@ -436,6 +444,16 @@ pub fn retinted(colour: Color32, reborn: Color32, themed: Color32) -> Color32 {
         ((c * t + f / 2) / f).saturating_sub(1).min(255) as u8
     };
     Color32::from_rgba_unmultiplied(channel(r, from[0], to[0]), channel(g, from[1], to[1]), channel(b, from[2], to[2]), a)
+}
+
+/// A shade of what is on, chosen or busy ([`LIVE`]: the light behind glass, a lamp's) in the palette of what is drawn
+/// now: `reborn` in TA Reborn's own; in a theme's, the theme's own colour for it, as bright or as dark as that. (Not
+/// [`retinted`]: a shade more vivid than `LIVE` would stay green, whatever the theme.)
+pub fn live_shade(reborn: Color32) -> Color32 {
+    let live = pal().live;
+    if live == LIVE { return reborn; }
+    let share = f32::from(reborn.r().max(reborn.g()).max(reborn.b())) / f32::from(LIVE.g());
+    if share <= 1.0 { Color32::BLACK.lerp_to_gamma(live, share) } else { live.lerp_to_gamma(Color32::WHITE, (share - 1.0).min(1.0)) }
 }
 
 /// A colour's relative luminance, as the Web's accessibility guidelines measure it (0 to 1).
@@ -505,30 +523,49 @@ pub mod space {
 
 // ---- Fonts --------------------------------------------------------------------------------
 
-/// Condensed bold family for titles and the Play button.
+/// The families of the interface's text: titles, names and buttons, labels, values. (Its body text is
+/// egui's proportional family.)
 pub const DISPLAY_FAMILY: &str = "ta-display";
-/// Semi-bold family for buttons, labels and navigation.
 pub const STRONG_FAMILY: &str = "ta-strong";
-/// The HUD's own [`STRONG_FAMILY`] and [`DISPLAY_FAMILY`]: their faces behind a themed battle's
-/// font, in a context that has one ([`set_battle_font`]); [`strong`] and [`display`] give them
-/// there inside [`hud`]. TA Reborn's own families never hold a theme's font.
-pub const HUD_STRONG_FAMILY: &str = "ta-hud-strong";
+pub const LABEL_FAMILY: &str = "ta-label";
+pub const VALUE_FAMILY: &str = "ta-value";
+/// The HUD's own of the same: their faces behind a themed battle's font, in a context that has one
+/// ([`set_battle_font`]); [`strong`], [`display`] and [`value`] give them there inside [`hud`]. TA Reborn's
+/// own families never hold a theme's font.
 pub const HUD_DISPLAY_FAMILY: &str = "ta-hud-display";
+pub const HUD_STRONG_FAMILY: &str = "ta-hud-strong";
+pub const HUD_LABEL_FAMILY: &str = "ta-hud-label";
+pub const HUD_VALUE_FAMILY: &str = "ta-hud-value";
+/// Each family of TA Reborn's own, and the HUD's in its place.
+const FAMILIES: [(&str, &str); 4] = [(DISPLAY_FAMILY, HUD_DISPLAY_FAMILY), (STRONG_FAMILY, HUD_STRONG_FAMILY), (LABEL_FAMILY, HUD_LABEL_FAMILY), (VALUE_FAMILY, HUD_VALUE_FAMILY)];
+
+/// The size below which [`strong`] words are set as labels.
+const LABEL_BELOW: f32 = 12.5;
 
 /// Whether the lettering of what is drawn now is the HUD's in a themed battle's font.
 fn hud_lettering() -> bool {
     LOOK.get() == Look::Hud && HUD_FONT.get()
 }
 
-/// Condensed bold display text (inside [`hud`], in a themed battle's font).
-pub fn display(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(if hud_lettering() { HUD_DISPLAY_FAMILY } else { DISPLAY_FAMILY }.into()))
+/// Text of one of TA Reborn's families (inside [`hud`], in a themed battle's font).
+fn lettered(size: f32, family: &'static str) -> FontId {
+    let family = if hud_lettering() { FAMILIES.iter().find(|(own, _)| *own == family).map_or(family, |(_, hud)| hud) } else { family };
+    FontId::new(size, FontFamily::Name(family.into()))
 }
 
-/// Semi-bold text (inside [`hud`], in a themed battle's font).
-pub fn strong(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(if hud_lettering() { HUD_STRONG_FAMILY } else { STRONG_FAMILY }.into()))
-}
+/// Titles and large figures: the heaviest, narrowest letters.
+pub fn display(size: f32) -> FontId { lettered(size, DISPLAY_FAMILY) }
+
+/// Names, buttons, headings: heavy narrow letters. Small ones ([`LABEL_BELOW`]) are set as a machine's
+/// labels are, a little lighter and further apart, which they read better in.
+pub fn strong(size: f32) -> FontId { lettered(size, if size < LABEL_BELOW { LABEL_FAMILY } else { STRONG_FAMILY }) }
+
+/// Captions over a screen or beside a value, as a machine's labels are set, at any size ([`strong`] sets its small ones
+/// so).
+pub fn label(size: f32) -> FontId { lettered(size, LABEL_FAMILY) }
+
+/// Values and choices: what a setting is at, a time, a size, a name in a field.
+pub fn value(size: f32) -> FontId { lettered(size, VALUE_FAMILY) }
 
 /// Regular body text.
 pub fn body(size: f32) -> FontId {
@@ -540,68 +577,60 @@ pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
-/// The weights of the interface's text: [`body`], [`strong`] and [`display`].
+/// The cuts of the interface's typeface: [`body`]'s, [`value`]'s, [`strong`]'s (small, as labels, and
+/// larger) and [`display`]'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
     Regular,
+    Value,
+    Label,
     Strong,
     Display,
 }
 
-/// A face of the interface's typeface: a font file, and the variation coordinates that make the
-/// face of it.
-#[derive(Clone, Copy, Debug)]
-pub struct UiFace {
-    pub bytes: &'static [u8],
-    pub coords: &'static [(&'static [u8; 4], f32)],
+impl Weight {
+    pub const ALL: [Weight; 5] = [Weight::Regular, Weight::Value, Weight::Label, Weight::Strong, Weight::Display];
+
+    /// The name its face is put in under.
+    fn face(self) -> &'static str {
+        match self {
+            Weight::Regular => "ui-regular",
+            Weight::Value => "ui-value",
+            Weight::Label => "ui-label",
+            Weight::Strong => "ui-strong",
+            Weight::Display => "ui-display",
+        }
+    }
 }
 
-/// Sofia Sans (Lettersoup: Botio Nikoltchev and Ani Petrova; the SIL Open Font License 1.1, its
-/// text in `fonts/OFL.txt`) for where Bahnschrift is missing: Semi Condensed for text, Extra
-/// Condensed for titles (as wide as Bahnschrift's condensed bold; Condensed is a sixth wider),
-/// each varying by weight. At the same size its lines are as tall as Bahnschrift's (1.2 em), so
-/// the layouts made for Bahnschrift hold; its text is 3 to 14% narrower, its capitals 8% shorter.
-const SOFIA_SANS_SEMI_CONDENSED: &[u8] = include_bytes!("../fonts/SofiaSansSemiCondensed.ttf");
-const SOFIA_SANS_EXTRA_CONDENSED: &[u8] = include_bytes!("../fonts/SofiaSansExtraCondensed.ttf");
-
-/// The interface's face for `weight`: Bahnschrift at that weight (and, for titles, its condensed
-/// width) where Windows has it and it can be read, else Sofia Sans's file for it at that weight.
-/// `TA_UI_FONT=bundled` takes Sofia Sans anyway, to see the interface as Linux, the Steam Deck and
-/// macOS show it.
-pub fn ui_face(weight: Weight) -> UiFace {
-    face_of(bahnschrift(), weight)
+/// The font file of the interface's typeface for `weight`: Sofia Sans (Lettersoup: Botio Nikoltchev and Ani
+/// Petrova; the SIL Open Font License 1.1, its text in `fonts/OFL.txt`), Semi Condensed for text and values,
+/// Extra Condensed for the rest, cut by `tools/fonts/sofia_sans.py`.
+pub fn ui_face(weight: Weight) -> &'static [u8] {
+    match weight {
+        Weight::Regular => include_bytes!("../fonts/SofiaSans-Text.ttf"),
+        Weight::Value => include_bytes!("../fonts/SofiaSans-Value.ttf"),
+        Weight::Label => include_bytes!("../fonts/SofiaSans-Label.ttf"),
+        Weight::Strong => include_bytes!("../fonts/SofiaSans-Name.ttf"),
+        Weight::Display => include_bytes!("../fonts/SofiaSans-Title.ttf"),
+    }
 }
 
-/// [`ui_face`] with Bahnschrift's bytes, or without it.
-fn face_of(bahnschrift: Option<&'static [u8]>, weight: Weight) -> UiFace {
-    let (bytes, coords): (&'static [u8], &'static [(&'static [u8; 4], f32)]) = match (bahnschrift, weight) {
-        (Some(bytes), Weight::Regular) => (bytes, &[(b"wght", 400.0)]),
-        (Some(bytes), Weight::Strong) => (bytes, &[(b"wght", 600.0)]),
-        (Some(bytes), Weight::Display) => (bytes, &[(b"wght", 700.0), (b"wdth", 75.0)]),
-        (None, Weight::Regular) => (SOFIA_SANS_SEMI_CONDENSED, &[(b"wght", 400.0)]),
-        (None, Weight::Strong) => (SOFIA_SANS_SEMI_CONDENSED, &[(b"wght", 600.0)]),
-        (None, Weight::Display) => (SOFIA_SANS_EXTRA_CONDENSED, &[(b"wght", 700.0)]),
-    };
-    UiFace { bytes, coords }
-}
-
-/// Installs the fonts and the dark style. Returns `true` if Bahnschrift, Windows' font, was
-/// found (else the interface is in Sofia Sans, bundled).
-pub fn install(ctx: &egui::Context) -> bool {
-    let system_font = install_fonts(ctx);
+/// Installs the fonts and the dark style.
+pub fn install(ctx: &egui::Context) {
+    install_fonts(ctx);
     follow_language(ctx);
     crate::zoom::settle(ctx);
     // A single, dark identity regardless of the OS theme.
     ctx.set_theme(Theme::Dark);
     as_reborn(|| ctx.style_mut_of(Theme::Dark, apply_style));
-    system_font
 }
 
 /// Like [`install`], with the dense text and spacing of [`compact`] everywhere (the game:
 /// its HUD, tooltips and drop-down lists); [`crate::panel::Panel`]s switch their contents
 /// back to [`roomy`].
-pub fn install_compact(ctx: &egui::Context) -> bool {
-    let system_font = install_fonts(ctx);
+pub fn install_compact(ctx: &egui::Context) {
+    install_fonts(ctx);
     follow_language(ctx);
     crate::zoom::settle(ctx);
     crate::pad::keep_focus(ctx);
@@ -612,14 +641,11 @@ pub fn install_compact(ctx: &egui::Context) -> bool {
             compact(style);
         })
     });
-    system_font
 }
 
-fn install_fonts(ctx: &egui::Context) -> bool {
-    let bahnschrift = bahnschrift();
+fn install_fonts(ctx: &egui::Context) {
     let battle = battle_font_of(ctx).map(|font| font.face);
-    ctx.set_fonts(definitions(bahnschrift, &crate::i18n::language(), battle.as_ref()));
-    bahnschrift.is_some()
+    ctx.set_fonts(definitions(&crate::i18n::language(), battle.as_ref()));
 }
 
 /// A mod's interface theme's font in a context ([`set_battle_font`]): its file, and the face made
@@ -651,7 +677,7 @@ pub fn font_reads(bytes: &[u8]) -> bool {
 }
 
 /// Sets the font of a mod's interface theme for `ctx`'s HUD (None: the interface's own): first in
-/// the HUD's families ([`HUD_STRONG_FAMILY`], [`HUD_DISPLAY_FAMILY`]), the interface's own faces
+/// the HUD's families ([`HUD_STRONG_FAMILY`] and the others), the interface's own faces
 /// after it for the letters it lacks, so [`hud`]'s titles, numbers and buttons are in it. Only
 /// `ctx` has it (the battle's window; the companion screen follows it, [`follow_fonts`]): another
 /// context, the loading screen's or the cockpit instruments', never does, and TA Reborn's own
@@ -700,11 +726,11 @@ fn put_battle_font(ctx: &egui::Context, font: Option<BattleFont>) {
 
 /// A theme's font as the HUD letters with it: set on the interface's lines, its line as tall as
 /// theirs (egui sets a family's rows by its first face's, and the interface is laid out for its
-/// own: Bahnschrift's 1.2 em, Sofia Sans's the same), and its capitals in the middle of them (as
+/// own 1.2 em), and its capitals in the middle of them (as
 /// the interface's own are, so its letters and those of the faces after it sit level).
 fn battle_face(bytes: &[u8]) -> FontData {
     let own = vmetrics(bytes, 0);
-    let interface = vmetrics(face_of(bahnschrift(), Weight::Strong).bytes, 0);
+    let interface = vmetrics(ui_face(Weight::Strong), 0);
     FontData::from_owned(bytes.to_vec()).tweak(FontTweak {
         scale: line_scale(own, interface),
         y_offset_factor: own.map_or(0.0, |m| m.cap_centring()),
@@ -722,11 +748,10 @@ fn line_scale(own: Option<VMetrics>, interface: Option<VMetrics>) -> f32 {
     }
 }
 
-/// The fonts of the interface in `language`: Bahnschrift's faces (from its bytes, else Sofia
-/// Sans's), egui's own behind them for what they lack, then the system's Chinese, Japanese and
-/// Korean faces, the language's own first. The HUD's families hold the same, behind `battle`, a
-/// themed battle's font ([`battle_face`]), where the context has one.
-fn definitions(bahnschrift: Option<&'static [u8]>, language: &str, battle: Option<&Arc<FontData>>) -> FontDefinitions {
+/// The fonts of the interface in `language`: its own faces, egui's own behind them for what they lack,
+/// then the system's Chinese, Japanese and Korean faces, the language's own first. The HUD's families
+/// hold the same, behind `battle`, a themed battle's font ([`battle_face`]), where the context has one.
+fn definitions(language: &str, battle: Option<&Arc<FontData>>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let mut fallbacks = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     // Hack carries the arrows and geometric shapes (▲ ▼ → ●) that Ubuntu-Light lacks.
@@ -739,7 +764,7 @@ fn definitions(bahnschrift: Option<&'static [u8]>, language: &str, battle: Optio
 
     // (Other scripts' faces are set on the interface font's baseline: egui puts each at its
     // own ascent.)
-    let ui_metrics = vmetrics(face_of(bahnschrift, Weight::Regular).bytes, 0);
+    let ui_metrics = vmetrics(ui_face(Weight::Regular), 0);
     // egui's own faces (the fallbacks for the symbols the interface's lacks, and the monospace)
     // with their capitals in the middle of their lines too: then they are level with it.
     for name in ["Hack", "Ubuntu-Light"] {
@@ -752,25 +777,14 @@ fn definitions(bahnschrift: Option<&'static [u8]>, language: &str, battle: Optio
         }
     }
     // The interface's faces, each with its capitals in the middle of its line.
-    let face = |weight: Weight| {
-        let face = face_of(bahnschrift, weight);
-        let centring = vmetrics(face.bytes, 0).map_or(0.0, |m| m.cap_centring());
-        Arc::new(FontData::from_static(face.bytes).tweak(FontTweak {
-            coords: VariationCoords::new(face.coords.iter().copied()),
-            y_offset_factor: centring,
-            ..Default::default()
-        }))
-    };
-    fonts.font_data.insert("ui-regular".into(), face(Weight::Regular));
-    fonts.font_data.insert("ui-strong".into(), face(Weight::Strong));
-    fonts.font_data.insert("ui-display".into(), face(Weight::Display));
-    if let Some(proportional) = fonts.families.get_mut(&FontFamily::Proportional) {
-        proportional.insert(0, "ui-regular".into());
+    for weight in Weight::ALL {
+        let bytes = ui_face(weight);
+        let y_offset_factor = vmetrics(bytes, 0).map_or(0.0, |m| m.cap_centring());
+        fonts.font_data.insert(weight.face().into(), Arc::new(FontData::from_static(bytes).tweak(FontTweak { y_offset_factor, ..Default::default() })));
     }
-    let mut strong = vec!["ui-strong".to_owned()];
-    let mut display = vec!["ui-display".to_owned()];
-    strong.extend(fallbacks.iter().cloned());
-    display.extend(fallbacks);
+    if let Some(proportional) = fonts.families.get_mut(&FontFamily::Proportional) {
+        proportional.insert(0, Weight::Regular.face().into());
+    }
     // Chinese, Japanese and Korean after them: the interface language's faces first.
     let (regular, bold) = cjk_faces(language, ui_metrics);
     for (name, data) in regular.iter().chain(&bold) {
@@ -782,22 +796,20 @@ fn definitions(bahnschrift: Option<&'static [u8]>, language: &str, battle: Optio
             list.extend(names(&regular));
         }
     }
-    for family in [&mut strong, &mut display] {
-        family.extend(names(&bold));
-        family.extend(names(&regular));
-    }
-    // The HUD's: the same, a themed battle's font before them (they give the letters it lacks).
-    let (mut hud_strong, mut hud_display) = (strong.clone(), display.clone());
+    // Named families must always be bound, or egui panics when they are used. (The HUD's: the same, a
+    // themed battle's font before them; they give the letters it lacks.)
     if let Some(face) = battle {
         fonts.font_data.insert("battle".into(), face.clone());
-        hud_strong.insert(0, "battle".into());
-        hud_display.insert(0, "battle".into());
     }
-    // Named families must always be bound, or egui panics when they are used.
-    fonts.families.insert(FontFamily::Name(STRONG_FAMILY.into()), strong);
-    fonts.families.insert(FontFamily::Name(DISPLAY_FAMILY.into()), display);
-    fonts.families.insert(FontFamily::Name(HUD_STRONG_FAMILY.into()), hud_strong);
-    fonts.families.insert(FontFamily::Name(HUD_DISPLAY_FAMILY.into()), hud_display);
+    for ((own, hud), weight) in FAMILIES.into_iter().zip([Weight::Display, Weight::Strong, Weight::Label, Weight::Value]) {
+        let mut faces = vec![weight.face().to_owned()];
+        faces.extend(fallbacks.iter().cloned());
+        faces.extend(names(&bold));
+        faces.extend(names(&regular));
+        fonts.families.insert(FontFamily::Name(own.into()), faces.clone());
+        if battle.is_some() { faces.insert(0, "battle".into()); }
+        fonts.families.insert(FontFamily::Name(hud.into()), faces);
+    }
     fonts
 }
 
@@ -909,7 +921,7 @@ type Faces = Vec<(String, Arc<FontData>)>;
 /// Font files read so far, by path (none: unreadable).
 type FontFiles = Mutex<Vec<(PathBuf, Option<&'static [u8]>)>>;
 
-/// The faces for the scripts Bahnschrift lacks, from the system's fonts (never shipped):
+/// The faces for the scripts Sofia Sans lacks, from the system's fonts (never shipped):
 /// (regular, bold). The interface language's first, regular and bold, so the characters
 /// Chinese and Japanese share take its shapes; then Chinese and Korean, for names and
 /// chat in them (and the languages' own names in the list of languages).
@@ -954,7 +966,7 @@ fn font_file(path: &Path) -> Option<&'static [u8]> {
     bytes
 }
 
-/// The system's faces for the scripts Bahnschrift lacks (Chinese, Japanese and Korean), as font
+/// The system's faces for the scripts Sofia Sans lacks (Chinese, Japanese and Korean), as font
 /// files and the face in each, the interface language's own first: for text drawn outside the
 /// interface, in the world (the credits' letters, `apps/ta_game/src/world_text.rs`). None when
 /// the system has none.
@@ -971,26 +983,6 @@ pub fn fallback_faces() -> Vec<(&'static [u8], u32)> {
     faces
 }
 
-/// Bahnschrift from the Windows font folder, if present and parseable (and not passed by:
-/// `TA_UI_FONT=bundled`), read once.
-fn bahnschrift() -> Option<&'static [u8]> {
-    static FOUND: OnceLock<Option<&'static [u8]>> = OnceLock::new();
-    *FOUND.get_or_init(|| {
-        if std::env::var_os("TA_UI_FONT").is_some_and(|v| v.eq_ignore_ascii_case("bundled")) {
-            return None;
-        }
-        let bytes = font_file(&windows_fonts().join("bahnschrift.ttf"))?;
-        // egui panics on font data it cannot parse, so only accept a font whose variation axes
-        // can be read — which also proves the weight axis we rely on exists.
-        let has_weight_axis = has_face(bytes, 0) && FontData::from_static(bytes).variation_axes().iter().any(|axis| axis.tag.to_be_bytes() == *b"wght");
-        if !has_weight_axis {
-            log::info!("Bahnschrift unusable; the interface is in Sofia Sans");
-            return None;
-        }
-        Some(bytes)
-    })
-}
-
 // ---- Style --------------------------------------------------------------------------------
 
 fn apply_style(style: &mut Style) {
@@ -1004,7 +996,8 @@ pub fn roomy(style: &mut Style) {
     style.text_styles = [
         (TextStyle::Small, body(12.0)),
         (TextStyle::Body, body(14.5)),
-        (TextStyle::Button, strong(14.0)),
+        // (The entries of lists and menus, what a drop-down shows: egui's "buttons".)
+        (TextStyle::Button, value(14.5)),
         (TextStyle::Heading, display(26.0)),
         (TextStyle::Monospace, mono(12.5)),
     ]
@@ -1031,7 +1024,7 @@ pub fn compact(style: &mut Style) {
     style.text_styles = [
         (TextStyle::Small, body(11.0)),
         (TextStyle::Body, body(13.0)),
-        (TextStyle::Button, strong(12.5)),
+        (TextStyle::Button, value(12.5)),
         (TextStyle::Heading, display(22.0)),
         (TextStyle::Monospace, mono(11.5)),
     ]
@@ -1052,30 +1045,30 @@ pub fn compact(style: &mut Style) {
     spacing.scroll = egui::style::ScrollStyle::default();
 }
 
-/// Custom dark visuals: brown-black metal, square-ish corners, brass focus; in `p`'s colours (TA
+/// Custom dark visuals: glass in thin steel, no round corner, green for what is on; in `p`'s colours (TA
 /// Reborn's own, or a theme's in the HUD).
 fn visuals_of(p: Palette) -> Visuals {
     let mut v = Visuals::dark();
     v.weak_text_color = Some(p.steel);
-    v.hyperlink_color = p.accent_bright;
+    v.hyperlink_color = p.accent;
     v.faint_bg_color = p.faint_bg;
     v.extreme_bg_color = p.inset;
     v.text_edit_bg_color = Some(p.inset);
     v.code_bg_color = p.panel_hi;
-    v.warn_fg_color = p.accent;
+    v.warn_fg_color = WARN;
     v.error_fg_color = p.bad;
 
-    v.window_corner_radius = CornerRadius::same(3);
+    v.window_corner_radius = CornerRadius::ZERO;
     v.window_fill = p.panel;
     v.window_stroke = Stroke::new(1.0, p.line_hi);
     v.window_shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(150) };
-    v.menu_corner_radius = CornerRadius::same(2);
+    v.menu_corner_radius = CornerRadius::ZERO;
     v.popup_shadow = Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(150) };
     v.panel_fill = p.bg;
 
-    v.selection = Selection { bg_fill: p.selection, stroke: Stroke::new(1.0, p.accent) };
+    v.selection = Selection { bg_fill: p.selection, stroke: Stroke::new(1.0, p.live_bright) };
     v.widgets = widgets_of(p);
-    v.text_cursor.stroke = Stroke::new(2.0, p.accent);
+    v.text_cursor.stroke = Stroke::new(2.0, p.live_bright);
     v.slider_trailing_fill = true;
     v.handle_shape = HandleShape::Rect { aspect_ratio: 0.55 };
     v.interact_cursor = Some(CursorIcon::PointingHand);
@@ -1083,12 +1076,11 @@ fn visuals_of(p: Palette) -> Visuals {
 }
 
 fn widgets_of(p: Palette) -> Widgets {
-    let radius = CornerRadius::same(2);
     let visuals = |fill: Color32, border: Color32, text: Color32, text_width: f32| WidgetVisuals {
         bg_fill: fill,
         weak_bg_fill: fill,
         bg_stroke: Stroke::new(1.0, border),
-        corner_radius: radius,
+        corner_radius: CornerRadius::ZERO,
         fg_stroke: Stroke::new(text_width, text),
         expansion: 0.0,
     };
@@ -1096,9 +1088,9 @@ fn widgets_of(p: Palette) -> Widgets {
         // Labels, separators and frames.
         noninteractive: visuals(p.panel, p.line, p.text, 1.0),
         inactive: visuals(p.widget, p.line_hi, p.text, 1.0),
-        hovered: visuals(p.widget_hover, p.accent_dim, p.text_bright, 1.5),
-        active: visuals(p.accent_deep, p.accent, p.accent_bright, 2.0),
-        open: visuals(p.panel_hi, p.accent_dim, p.text_bright, 1.0),
+        hovered: visuals(p.widget_hover, p.steel_dim, p.accent_bright, 1.5),
+        active: visuals(p.live_deep, p.live, p.accent_bright, 2.0),
+        open: visuals(p.panel_hi, p.live_dim, p.text_bright, 1.0),
     }
 }
 
@@ -1106,65 +1098,48 @@ fn widgets_of(p: Palette) -> Widgets {
 mod tests {
     use super::*;
 
-    /// Every face's capitals sit in the middle of their line: Bahnschrift's (where Windows has
-    /// it) and Sofia Sans's.
+    /// Every face's capitals sit in the middle of their line.
     #[test]
     fn capitals_sit_in_the_middle_of_their_line() {
-        for bahnschrift in [bahnschrift(), None] {
-            let ctx = egui::Context::default();
-            install(&ctx);
-            ctx.set_fonts(definitions(bahnschrift, "en", None));
-            ctx.run_ui(Default::default(), |ui| {
-                for font in [display(30.0), strong(12.0), body(14.5)] {
-                    let galley = ui.painter().layout_no_wrap("H".to_owned(), font.clone(), Color32::WHITE);
-                    let glyph = &galley.rows[0].row.glyphs[0];
-                    let ink = galley.rows[0].pos.y + glyph.pos.y + glyph.uv_rect.offset.y + glyph.uv_rect.size.y / 2.0;
-                    assert!((ink - galley.size().y / 2.0).abs() < 0.75, "{font:?} in {bahnschrift:?}: capitals centred at {ink}, the line's middle {}", galley.size().y / 2.0, bahnschrift = bahnschrift.map(|_| "Bahnschrift"));
-                }
-            })
-            .drop_without_applying_deltas();
-        }
+        let ctx = egui::Context::default();
+        install(&ctx);
+        ctx.run_ui(Default::default(), |ui| {
+            for font in [display(30.0), strong(14.0), strong(11.0), value(15.0), body(14.5)] {
+                let galley = ui.painter().layout_no_wrap("H".to_owned(), font.clone(), Color32::WHITE);
+                let glyph = &galley.rows[0].row.glyphs[0];
+                let ink = galley.rows[0].pos.y + glyph.pos.y + glyph.uv_rect.offset.y + glyph.uv_rect.size.y / 2.0;
+                assert!((ink - galley.size().y / 2.0).abs() < 0.75, "{font:?}: capitals centred at {ink}, the line's middle {}", galley.size().y / 2.0);
+            }
+        })
+        .drop_without_applying_deltas();
     }
 
-    /// Without Bahnschrift the interface is in Sofia Sans: its text and titles in their own
-    /// files, its lines as tall as Bahnschrift's 1.2 em and its text no wider (where Windows has
-    /// it to compare, laid out as the interface lays them out), so the layouts made for
-    /// Bahnschrift hold.
+    /// The interface's faces are of one kind: each reads, its lines are 1.2 em high whatever its letters are
+    /// (rows of it and pages laid out for one hold for all), each heavier or narrower than the last. Small
+    /// [`strong`] words are set as labels, the others as names.
     #[test]
-    fn without_bahnschrift_the_interface_is_in_sofia_sans() {
-        // (By their bytes: a debug build may keep two copies of one embedded file, at two places.)
-        assert!(face_of(None, Weight::Regular).bytes == SOFIA_SANS_SEMI_CONDENSED);
-        assert!(face_of(None, Weight::Strong).bytes == SOFIA_SANS_SEMI_CONDENSED);
-        assert!(face_of(None, Weight::Display).bytes == SOFIA_SANS_EXTRA_CONDENSED);
-        for bytes in [SOFIA_SANS_SEMI_CONDENSED, SOFIA_SANS_EXTRA_CONDENSED] {
-            assert!(has_face(bytes, 0));
-            let axes = FontData::from_static(bytes).variation_axes();
-            assert!(axes.iter().any(|axis| axis.tag.to_be_bytes() == *b"wght"), "a weight axis");
-            let line = vmetrics(bytes, 0).unwrap().row();
-            assert!((line - 1.2).abs() < 0.002, "a line {line} em high");
+    fn every_face_sits_on_the_same_lines() {
+        for weight in Weight::ALL {
+            assert!(font_reads(ui_face(weight)), "{weight:?}");
+            let line = vmetrics(ui_face(weight), 0).unwrap().row();
+            assert!((line - 1.2).abs() < 0.002, "{weight:?}: a line {line} em high");
         }
-        let Some(bahnschrift) = bahnschrift() else { return };
-        // As tall and as wide, laid out as the interface lays them out.
-        let size = |bahnschrift: Option<&'static [u8]>, text: &str, font: FontId| {
-            let ctx = egui::Context::default();
-            install(&ctx);
-            ctx.set_fonts(definitions(bahnschrift, "en", None));
-            let mut size = egui::Vec2::ZERO;
-            ctx.run_ui(Default::default(), |ui| size = ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size()).drop_without_applying_deltas();
-            size
-        };
-        for (text, font) in [
-            ("Set up for this computer. They are yours to change in Settings.", body(14.5)),
-            ("Настройки игры, звук и управление", body(14.5)),
-            ("RESTORE DEFAULTS", strong(14.0)),
-            ("SINGLE PLAYER", display(26.0)),
-            ("НАСТРОЙКИ", display(26.0)),
-        ] {
-            let (ours, sofia) = (size(Some(bahnschrift), text, font.clone()), size(None, text, font.clone()));
-            let wide = sofia.x / ours.x;
-            assert!((0.84..=1.0).contains(&wide), "{text:?}: Sofia Sans {:.1} points wide, Bahnschrift {:.1} ({wide:.2})", sofia.x, ours.x);
-            assert!((sofia.y - ours.y).abs() < 0.3, "{text:?}: a line of Sofia Sans {:.2} points high, of Bahnschrift {:.2}", sofia.y, ours.y);
-        }
+        let ctx = egui::Context::default();
+        install(&ctx);
+        ctx.run_ui(Default::default(), |ui| {
+            let size = |text: &str, font: FontId| ui.painter().layout_no_wrap(text.to_owned(), font, Color32::WHITE).size();
+            for text in ["RESTORE DEFAULTS", "SINGLE PLAYER", "НАСТРОЙКИ", "Speicherstände"] {
+                let sizes = [body(20.0), value(20.0), strong(20.0), display(20.0)].map(|font| size(text, font));
+                assert!(sizes.iter().all(|s| (s.y - sizes[0].y).abs() < 0.3), "{text}: {sizes:?}");
+            }
+            // (Capitals further apart as they are smaller: a label's most.)
+            let apart = |font: FontId| (size("HHHHHHHHHH", font.clone()).x - 10.0 * size("H", font.clone()).x) / 9.0 / font.size;
+            let (label, name, title) = (apart(strong(12.0)), apart(strong(24.0)), apart(display(24.0)));
+            assert!(label > name && name > title && title > 0.0, "{label} {name} {title}");
+        })
+        .drop_without_applying_deltas();
+        let family = |font: FontId| font.family.to_string();
+        assert_eq!((family(strong(LABEL_BELOW - 0.5)), family(strong(LABEL_BELOW))), (LABEL_FAMILY.into(), STRONG_FAMILY.into()));
     }
 
     /// Sofia Sans draws Cyrillic as Russian and Ukrainian readers know it: the Bulgarian forms
@@ -1174,9 +1149,9 @@ mod tests {
     fn sofia_sans_draws_cyrillic_in_the_forms_russian_and_ukrainian_use() {
         let ctx = egui::Context::default();
         install(&ctx);
-        ctx.set_fonts(definitions(None, "ru", None));
+        ctx.set_fonts(definitions("ru", None));
         ctx.run_ui(Default::default(), |ui| {
-            for font in [body(40.0), display(40.0)] {
+            for font in [body(40.0), strong(40.0), display(40.0)] {
                 // The ink of a letter: its width and height.
                 let ink = |letter: &str| {
                     let galley = ui.painter().layout_no_wrap(letter.to_owned(), font.clone(), Color32::WHITE);
@@ -1247,9 +1222,9 @@ mod tests {
         assert!(['д', 'ї', 'ґ', 'ł', 'ğ', 'ã', 'ß'].iter().all(|c| letters.contains(c)), "the translations' letters read");
         // (And the letters of every language's own name, and Greek's, for names and chat.)
         letters.extend("ΑαΒβΓγΔδΕεΖζΗηΘθΙιΚκΛλΜμΝνΞξΟοΠπΡρΣσςΤτΥυΦφΧχΨψΩωάέήίόύώ".chars());
-        for (name, font) in [("Sofia Sans Semi Condensed", SOFIA_SANS_SEMI_CONDENSED), ("Sofia Sans Extra Condensed", SOFIA_SANS_EXTRA_CONDENSED)] {
-            let missing: String = letters.iter().filter(|&&c| !maps(font, c)).collect();
-            assert!(missing.is_empty(), "{name} lacks {missing:?}");
+        for weight in Weight::ALL {
+            let missing: String = letters.iter().filter(|&&c| !maps(ui_face(weight), c)).collect();
+            assert!(missing.is_empty(), "{weight:?} lacks {missing:?}");
         }
     }
 
@@ -1281,26 +1256,26 @@ mod tests {
             hud(ui, |ui| {
                 assert!(in_hud());
                 assert_eq!(pal(), battle);
-                assert_eq!(chosen(ui.style()), battle.accent, "the HUD's widgets");
-                assert_eq!(chosen(&ui.ctx().global_style()), battle.accent, "what egui makes in it");
+                assert_eq!(chosen(ui.style()), battle.live_bright, "the HUD's widgets");
+                assert_eq!(chosen(&ui.ctx().global_style()), battle.live_bright, "what egui makes in it");
                 reborn(ui, |ui| {
                     assert_eq!(pal(), Palette::REBORN);
-                    assert_eq!(chosen(ui.style()), AMBER);
-                    assert_eq!(chosen(&ui.ctx().global_style()), AMBER, "a dialog's hints");
+                    assert_eq!(chosen(ui.style()), LIVE_BRIGHT);
+                    assert_eq!(chosen(&ui.ctx().global_style()), LIVE_BRIGHT, "a dialog's hints");
                 });
                 assert_eq!(pal(), battle, "the HUD again after a dialog in it");
-                assert_eq!(chosen(&ui.ctx().global_style()), battle.accent);
+                assert_eq!(chosen(&ui.ctx().global_style()), battle.live_bright);
                 // A panel (a dialog) is TA Reborn's within, wherever it is shown.
                 crate::panel::Panel::new("SHARE").show(ui, |ui| {
                     assert_eq!(pal(), Palette::REBORN);
-                    assert_eq!(chosen(ui.style()), AMBER);
+                    assert_eq!(chosen(ui.style()), LIVE_BRIGHT);
                 });
                 assert_eq!(pal(), battle);
             });
             assert!(!in_hud());
             assert_eq!(pal(), Palette::REBORN);
-            assert_eq!(chosen(ui.style()), AMBER, "the window's own after the HUD");
-            assert_eq!(chosen(&ui.ctx().global_style()), AMBER);
+            assert_eq!(chosen(ui.style()), LIVE_BRIGHT, "the window's own after the HUD");
+            assert_eq!(chosen(&ui.ctx().global_style()), LIVE_BRIGHT);
         })
         .drop_without_applying_deltas();
         set_battle_palette(Palette::REBORN);
@@ -1340,7 +1315,7 @@ mod tests {
         let battle = egui::Context::default();
         install_compact(&battle);
         assert!(!set_battle_font(&battle, Some(Arc::new(b"not a font".to_vec()))), "a font that does not read is refused");
-        assert!(set_battle_font(&battle, Some(Arc::new(SOFIA_SANS_EXTRA_CONDENSED.to_vec()))));
+        assert!(set_battle_font(&battle, Some(Arc::new(ui_face(Weight::Display).to_vec()))));
         let loading = egui::Context::default();
         install_compact(&loading);
         let companion = egui::Context::default();
@@ -1353,6 +1328,7 @@ mod tests {
             assert_eq!(first_face(ctx, DISPLAY_FAMILY), "ui-display", "{name}");
             assert_eq!(first_face(ctx, HUD_STRONG_FAMILY), if has { "battle" } else { "ui-strong" }, "{name}");
             assert_eq!(first_face(ctx, HUD_DISPLAY_FAMILY), if has { "battle" } else { "ui-display" }, "{name}");
+            assert_eq!([LABEL_FAMILY, HUD_LABEL_FAMILY, VALUE_FAMILY, HUD_VALUE_FAMILY].map(|family| first_face(ctx, family)), if has { ["ui-label", "battle", "ui-value", "battle"] } else { ["ui-label", "ui-label", "ui-value", "ui-value"] }, "{name}");
         }
         let family = |font: FontId| match font.family {
             FontFamily::Name(name) => name.to_string(),
@@ -1360,21 +1336,21 @@ mod tests {
         };
         battle
             .run_ui(Default::default(), |ui| {
-                assert_eq!(family(strong(12.0)), STRONG_FAMILY, "outside the HUD");
+                assert_eq!(family(strong(14.0)), STRONG_FAMILY, "outside the HUD");
                 hud(ui, |ui| {
-                    assert_eq!(family(strong(12.0)), HUD_STRONG_FAMILY);
-                    assert_eq!(family(display(20.0)), HUD_DISPLAY_FAMILY);
-                    assert_eq!(family(ui.style().text_styles[&TextStyle::Button].clone()), HUD_STRONG_FAMILY, "egui's buttons");
+                    assert_eq!(family(strong(14.0)), HUD_STRONG_FAMILY);
+                    assert_eq!([strong(11.0), value(14.0), display(20.0)].map(family), [HUD_LABEL_FAMILY, HUD_VALUE_FAMILY, HUD_DISPLAY_FAMILY]);
+                    assert_eq!(family(ui.style().text_styles[&TextStyle::Button].clone()), HUD_VALUE_FAMILY, "egui's lists and menus");
                     assert_eq!(family(ui.style().text_styles[&TextStyle::Body].clone()), "Proportional", "body text stays the interface's");
                     reborn(ui, |ui| {
-                        assert_eq!(family(strong(12.0)), STRONG_FAMILY, "a dialog in the HUD");
-                        assert_eq!(family(ui.style().text_styles[&TextStyle::Button].clone()), STRONG_FAMILY);
+                        assert_eq!(family(strong(14.0)), STRONG_FAMILY, "a dialog in the HUD");
+                        assert_eq!(family(ui.style().text_styles[&TextStyle::Button].clone()), VALUE_FAMILY);
                     });
                 });
-                assert_eq!(family(ui.style().text_styles[&TextStyle::Button].clone()), STRONG_FAMILY);
+                assert_eq!(family(ui.style().text_styles[&TextStyle::Button].clone()), VALUE_FAMILY);
             })
             .drop_without_applying_deltas();
-        loading.run_ui(Default::default(), |ui| hud(ui, |_| assert_eq!(family(strong(12.0)), STRONG_FAMILY, "no theme's font in this context"))).drop_without_applying_deltas();
+        loading.run_ui(Default::default(), |ui| hud(ui, |_| assert_eq!(family(strong(14.0)), STRONG_FAMILY, "no theme's font in this context"))).drop_without_applying_deltas();
         // Put away, and the companion follows.
         assert!(set_battle_font(&battle, None));
         follow_fonts(&companion, &battle);
@@ -1399,11 +1375,11 @@ mod tests {
     /// so the rows laid out for 1.2 em hold, its capitals in the middle of the row.
     #[test]
     fn a_themes_font_is_set_on_the_interfaces_lines() {
-        let tall = line_gapped(SOFIA_SANS_EXTRA_CONDENSED, 0.5);
+        let tall = line_gapped(ui_face(Weight::Display), 0.5);
         let row = vmetrics(&tall, 0).unwrap().row();
         assert!((row - 1.7).abs() < 0.01, "a line {row} em high");
         assert!(font_reads(&tall));
-        let interface = vmetrics(face_of(bahnschrift(), Weight::Strong).bytes, 0);
+        let interface = vmetrics(ui_face(Weight::Strong), 0);
         assert!((line_scale(vmetrics(&tall, 0), interface) - 1.2 / 1.7).abs() < 0.01);
         assert_eq!(line_scale(None, interface), 1.0, "metrics it has not: as it is");
         let ctx = egui::Context::default();
@@ -1427,29 +1403,27 @@ mod tests {
     /// is set to one: [`battle_face`]).
     #[test]
     fn the_interfaces_strong_and_display_faces_have_lines_as_tall() {
-        for bahnschrift in [bahnschrift(), None] {
-            let row = |weight| vmetrics(face_of(bahnschrift, weight).bytes, 0).unwrap().row();
-            assert!((row(Weight::Strong) - row(Weight::Display)).abs() < 0.01);
-        }
+        let row = |weight| vmetrics(ui_face(weight), 0).unwrap().row();
+        assert!((row(Weight::Strong) - row(Weight::Display)).abs() < 0.01);
     }
 
     /// A colour that goes with a palette colour is itself where a theme leaves that colour, to the
     /// unit, channel by channel; and moves with it where a theme moves it.
     #[test]
     fn a_fixed_shade_follows_its_palette_colour() {
-        let brass = Color32::from_rgb(230, 196, 110);
-        assert_eq!(retinted(brass, AMBER, AMBER), brass);
+        let (glass, live) = (Color32::from_rgb(110, 196, 80), Color32::from_rgb(90, 227, 79));
+        assert_eq!(retinted(glass, live, live), glass);
         // (Its arithmetic, not only its shortcut: red and green as they were, only blue moved.)
         for c in 0..=255u8 {
             let colour = Color32::from_rgb(c, 255 - c, 9);
-            let moved = retinted(colour, AMBER, Color32::from_rgb(AMBER.r(), AMBER.g(), 200));
+            let moved = retinted(colour, live, Color32::from_rgb(live.r(), live.g(), 200));
             assert_eq!((moved.r(), moved.g()), (c, 255 - c));
             assert!(moved.b() > 9);
         }
-        let blue = retinted(brass, AMBER, Color32::from_rgb(90, 180, 255));
+        let blue = retinted(glass, live, Color32::from_rgb(60, 150, 255));
         assert!(blue.b() > blue.g() && blue.g() > blue.r(), "{blue:?}");
-        let darker = retinted(brass, AMBER, Color32::from_rgb(108, 90, 43));
-        assert!(darker.r() < brass.r() && darker.g() < brass.g() && darker.b() < brass.b());
+        let darker = retinted(glass, live, Color32::from_rgb(45, 113, 40));
+        assert!(darker.r() < glass.r() && darker.g() < glass.g() && darker.b() < glass.b());
     }
 
     /// What reads on its backdrop is left as it is (TA Reborn's own colours on its dark plates and
@@ -1457,10 +1431,10 @@ mod tests {
     #[test]
     fn legible_colours_read_on_their_backdrop() {
         let frame = Color32::from_rgb(43, 43, 43);
-        for colour in [AMBER_BRIGHT, GREEN, TEXT, Color32::from_rgb(255, 90, 70), Color32::from_rgb(255, 132, 112)] {
+        for colour in [CREAM_BRIGHT, GREEN, TEXT, Color32::from_rgb(255, 90, 70), Color32::from_rgb(255, 132, 112)] {
             assert_eq!(legible(colour, frame, 3.0), colour, "{colour:?}");
         }
-        for colour in [TEXT, STEEL, AMBER, GREEN] {
+        for colour in [TEXT, STEEL, CREAM, GREEN] {
             assert_eq!(legible(colour, PANEL, 4.5), colour, "{colour:?} on TA Reborn's panel");
         }
         let navy = Color32::from_rgb(31, 95, 191);

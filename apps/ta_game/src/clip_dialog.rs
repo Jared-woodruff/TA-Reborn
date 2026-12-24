@@ -14,7 +14,6 @@ use ta_ui::widgets::ActionButton;
 
 use crate::clips::{Candidate, ClipSpec, Shape};
 use crate::film::{ClipChoice, FilmSettings};
-use crate::highlights::MomentKind;
 use crate::theme::*;
 
 /// The dialog's column of labels (points), as the export dialog's.
@@ -143,7 +142,6 @@ fn folder_text(dir: &std::path::Path) -> String {
 
 /// The dialog over a replay `end` ticks long, with its scan (while it looks: how far it has got).
 pub fn dialog(ctx: &egui::Context, d: &mut ClipDialog, end: u64, scan: Option<&crate::replay_scan::ScanState>) -> Answer {
-    use ta_ui::widgets::{check_box_named, segmented};
     d.find(end, scan);
     let row = |ui: &mut egui::Ui, name: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
         ui.horizontal(|ui| {
@@ -166,7 +164,7 @@ pub fn dialog(ctx: &egui::Context, d: &mut ClipDialog, end: u64, scan: Option<&c
     let sound = (d.choices.sounds || d.choices.music).then_some(192_000);
     let folder = folder_text(&crate::clips::clips_dir());
     let about = tf("{width} × {height} · about {size} · saved in {folder}", &[("width", &w), ("height", &h), ("size", &crate::film::size_text(spec.bytes(sound))), ("folder", &folder)]);
-    let panel = ta_ui::panel::Panel::new(t("Export clip")).width(WIDTH).exit(ta_ui::panel::Exit::Close).max_height((ctx.content_rect().height() - 24.0).max(260.0));
+    let panel = ta_ui::panel::Panel::new("EXPORT CLIP").width(WIDTH).exit(ta_ui::panel::Exit::Close).max_height((ctx.content_rect().height() - 24.0).max(260.0));
     let mut export = false;
     let mut cancel = false;
     let response = ta_ui::panel::modal_with_footer(
@@ -178,12 +176,12 @@ pub fn dialog(ctx: &egui::Context, d: &mut ClipDialog, end: u64, scan: Option<&c
         |ui| {
             let mut seconds = d.choices.spec.seconds;
             row(ui, n("LENGTH"), &mut |ui| {
-                segmented(ui, &mut seconds, &[(30, n("30 seconds")), (60, n("60 seconds"))]);
+                choices(ui, &mut seconds, &[(30, n("30 seconds")), (60, n("60 seconds"))]);
             });
             d.choices.spec.seconds = seconds;
             let mut shape = d.choices.spec.shape;
             row(ui, n("SHAPE"), &mut |ui| {
-                segmented(ui, &mut shape, &[(Shape::Vertical, shape_name(Shape::Vertical)), (Shape::Horizontal, shape_name(Shape::Horizontal))]);
+                choices(ui, &mut shape, &[(Shape::Vertical, shape_name(Shape::Vertical)), (Shape::Horizontal, shape_name(Shape::Horizontal))]);
             });
             d.choices.spec.shape = shape;
             note(ui, match shape {
@@ -196,18 +194,14 @@ pub fn dialog(ctx: &egui::Context, d: &mut ClipDialog, end: u64, scan: Option<&c
             cards(ui, d, end, scan);
             ui.add_space(8.0);
             row(ui, n("ON THE PICTURE"), &mut |ui| {
-                check_box_named(ui, &mut d.choices.titles, n("Titles"));
-                ui.label(egui::RichText::new(t("Titles")).font(body(13.5)).color(TEXT));
+                check_words(ui, &mut d.choices.titles, t("Titles"));
                 ui.add_space(10.0);
-                check_box_named(ui, &mut d.choices.scoreboard, n("Scoreboard"));
-                ui.label(egui::RichText::new(t("Scoreboard")).font(body(13.5)).color(TEXT));
+                check_words(ui, &mut d.choices.scoreboard, t("Scoreboard"));
             });
             row(ui, n("SOUND"), &mut |ui| {
-                check_box_named(ui, &mut d.choices.sounds, n("Battle sounds"));
-                ui.label(egui::RichText::new(t("Battle sounds")).font(body(13.5)).color(TEXT));
+                check_words(ui, &mut d.choices.sounds, t("Battle sounds"));
                 ui.add_space(10.0);
-                check_box_named(ui, &mut d.choices.music, n("Music"));
-                ui.label(egui::RichText::new(t("Music")).font(body(13.5)).color(TEXT));
+                check_words(ui, &mut d.choices.music, t("Music"));
             });
             if d.choices.music {
                 note(ui, t("Video sites may mute a clip that has the game's music"));
@@ -300,7 +294,7 @@ fn cards(ui: &mut egui::Ui, d: &mut ClipDialog, end: u64, scan: Option<&crate::r
 #[allow(clippy::too_many_arguments)]
 fn card(ui: &egui::Ui, rect: Rect, picture_h: f32, c: &Candidate, picture: Option<egui::TextureId>, best: bool, chosen: bool, hovered: bool) {
     let p = ui.painter();
-    p.rect_filled(rect, 4.0, if chosen { PANEL_HI } else { PANEL });
+    p.rect_filled(rect, 0.0, if chosen { PANEL_HI } else { PANEL });
     let frame = Rect::from_min_size(rect.min + vec2(5.0, 5.0), vec2(rect.width() - 10.0, picture_h - 10.0));
     p.add(ta_ui::metal::well(frame.expand(2.0), INSET));
     match picture {
@@ -311,27 +305,23 @@ fn card(ui: &egui::Ui, rect: Rect, picture_h: f32, c: &Candidate, picture: Optio
             // (A slow shimmer while the picture is taken.)
             let time = ui.input(|i| i.time) as f32;
             let glow = 0.5 + 0.5 * (time * 2.4 + rect.left() * 0.02).sin();
-            p.rect_filled(frame, 2.0, Color32::from_white_alpha((6.0 + 10.0 * glow) as u8));
+            p.rect_filled(frame, 0.0, Color32::from_white_alpha((6.0 + 10.0 * glow) as u8));
             let words = p.layout(t("Taking a picture…").to_string(), body(12.0), STEEL, frame.width() - 12.0);
             p.galley(frame.center() - words.size() / 2.0, words, STEEL);
         }
     }
     if best {
-        let mark = p.layout_no_wrap(t("BEST").to_string(), strong(11.0), ON_AMBER);
+        let mark = p.layout_no_wrap(t("BEST").to_string(), strong(11.0), ON_LIVE);
         let plate = Rect::from_min_size(frame.min + vec2(6.0, 6.0), mark.size() + vec2(12.0, 6.0));
-        p.rect_filled(plate, 3.0, AMBER_BRIGHT);
-        p.galley(plate.min + vec2(6.0, 3.0), mark, ON_AMBER);
+        p.rect_filled(plate, 0.0, LIVE_BRIGHT);
+        p.galley(plate.min + vec2(6.0, 3.0), mark, ON_LIVE);
     }
     // When, what happens, what it cost.
     let mut y = rect.top() + picture_h + 2.0;
     let room = rect.width() - 12.0;
     for (text, font, colour) in [
         (c.span_text(), strong(12.5), TEXT_BRIGHT),
-        (t(c.title).to_string(), display(15.0), match c.kind {
-            MomentKind::Nuke => Color32::from_rgb(255, 120, 96),
-            MomentKind::Commander => CREAM,
-            MomentKind::Battle => AMBER_BRIGHT,
-        }),
+        (t(c.title).to_string(), display(15.0), c.kind.colour()),
         (c.detail(), body(11.5), STEEL),
     ] {
         let g = p.layout(text, font, colour, room);
@@ -345,8 +335,8 @@ fn card(ui: &egui::Ui, rect: Rect, picture_h: f32, c: &Candidate, picture: Optio
         let points: Vec<egui::Pos2> = c.curve.iter().enumerate().map(|(i, v)| pos2(x(i), graph.bottom() - graph.height() * v.clamp(0.0, 1.0))).collect();
         let mut fill = egui::Mesh::default();
         for (i, pt) in points.iter().enumerate() {
-            fill.colored_vertex(*pt, AMBER.gamma_multiply(0.35));
-            fill.colored_vertex(pos2(pt.x, graph.bottom()), AMBER.gamma_multiply(0.05));
+            fill.colored_vertex(*pt, LIVE.gamma_multiply(0.35));
+            fill.colored_vertex(pos2(pt.x, graph.bottom()), LIVE.gamma_multiply(0.05));
             if i > 0 {
                 let k = (i * 2) as u32;
                 fill.add_triangle(k - 2, k - 1, k);
@@ -354,12 +344,12 @@ fn card(ui: &egui::Ui, rect: Rect, picture_h: f32, c: &Candidate, picture: Optio
             }
         }
         p.add(EShape::mesh(fill));
-        p.add(EShape::line(points, Stroke::new(1.5, AMBER_BRIGHT)));
+        p.add(EShape::line(points, Stroke::new(1.5, LIVE_BRIGHT)));
         let at = ((c.climax.saturating_sub(c.from)) as f32 / (c.to - c.from).max(1) as f32).clamp(0.0, 1.0);
         p.circle_filled(pos2(graph.left() + graph.width() * at, graph.top() + 2.0), 3.0, RED);
     }
-    let edge = if chosen { Stroke::new(2.0, AMBER_BRIGHT) } else if hovered { Stroke::new(1.0, LINE_HI) } else { Stroke::new(1.0, LINE) };
-    p.rect_stroke(rect, 4.0, edge, StrokeKind::Inside);
+    let edge = if chosen { Stroke::new(2.0, LIVE_BRIGHT) } else if hovered { Stroke::new(1.0, LINE_HI) } else { Stroke::new(1.0, LINE) };
+    p.rect_stroke(rect, 0.0, edge, StrokeKind::Inside);
 }
 
 #[cfg(test)]

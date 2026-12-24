@@ -1,20 +1,17 @@
-//! Construction progress: a structure built along the rail, as TA builds. Ahead of the work the
-//! frame's blueprint truss, faint; at the work the nanolathe's green lattice (the hologram TA
-//! draws a unit in before it is metal), the beam streaming into it and sparks thrown back off
-//! it; behind it finished brass plating, riveted. Work of unknown length is a build head
-//! travelling to and fro along a caution-striped rail, nothing pretending to be done.
+//! How far work has come: a row of lights in a small steel frame, coming on one after another from the left, the next
+//! of them breathing while it is worked towards and a brighter one running along those that are on. Work of unknown
+//! length is a few lights going to and fro, nothing pretending to be done.
 //!
-//! Only active work moves, and not when it is complete, off screen or under reduced motion;
-//! career and history meters stay quiet and keep their exact values. Nothing flashes: the
-//! lattice glows steadily and the particles are small.
+//! Only active work moves, and not when it is complete, off screen or under reduced motion; career and history meters
+//! stay quiet and keep their exact values. Nothing flashes.
+use std::f32::consts::TAU;
 use std::time::Duration;
 
-use egui::{Color32, Painter, Rect, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Painter, Rect, Ui};
 
-use crate::{
-    metal, motion,
-    theme::{AMBER, AMBER_BRIGHT, AMBER_DIM, BG_DEEP, LINE_HI},
-};
+use crate::motion;
+use crate::steel::{self, Lamp, Works};
+use crate::theme::LINE_HI;
 
 pub fn fraction(value: f32) -> f32 {
     if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
@@ -29,10 +26,54 @@ pub fn paint(ui: &Ui, rect: Rect, value: Option<f32>, active: bool) {
     paint_at(ui.painter(), rect, value, active, ui.input(|i| i.time));
 }
 
-/// The nanolathe's green, a little softer than a lamp's.
-pub const NANO: Color32 = Color32::from_rgb(132, 226, 104);
-/// The sparks: white-hot to the weld's orange.
-pub const SPARK: Color32 = Color32::from_rgb(255, 222, 150);
+/// The dark the lights stand in.
+const SLOT: Color32 = Color32::from_rgb(4, 7, 3);
+/// A rail at least this high has a steel frame round it; one of this a thin edge.
+const FRAMED: f32 = 13.0;
+const EDGED: f32 = 7.0;
+
+/// Where the lights of a rail over `rect` are.
+fn lights_of(rect: Rect) -> Rect {
+    let high = rect.height();
+    rect.shrink(if high >= FRAMED { 4.5 } else if high >= EDGED { 2.0 } else { 0.0 })
+}
+
+/// A rail's lights over `rect`: as many as `value` says, the next of them half lit while the work is `active`, and all of
+/// them alive while it is `moving` (at `time`, in seconds).
+pub(crate) fn lit(works: &mut Works, rect: Rect, value: Option<f32>, active: bool, moving: bool, time: f64) {
+    // (A clock that wraps slowly enough never to jump visibly.)
+    let t = if moving && time.is_finite() { time.rem_euclid(3_600.0) as f32 } else { 0.0 };
+    match value {
+        Some(done) => {
+            let breath = if moving { 0.5 + 0.5 * (t * TAU / 1.3).sin() } else { 0.5 };
+            works.lights_by(rect, |k, count| {
+                let (k, reached) = (k as f32, done * count as f32);
+                let on = (reached - k).clamp(0.0, 1.0);
+                if !active || done >= 1.0 {
+                    (Lamp::Green, on, 0.0)
+                } else if on < 1.0 {
+                    // The one being worked towards, brighter the nearer it is; those after it are dark.
+                    (Lamp::Green, if k <= reached { on.max(0.14 + 0.24 * breath) } else { 0.0 }, 0.0)
+                } else if moving {
+                    // A light running along those there are.
+                    let run = (t / 1.8).fract() * (reached + 8.0) - 4.0;
+                    (Lamp::Green, 1.0, 0.55 * (1.0 - (k - run).abs() / 3.0).max(0.0))
+                } else {
+                    (Lamp::Green, 1.0, 0.0)
+                }
+            });
+        }
+        None => {
+            // To and fro, slower at either end (in the middle, when nothing moves).
+            let at = if moving { 0.5 - 0.5 * (t * TAU / 2.8).cos() } else { 0.5 };
+            works.lights_by(rect, |k, count| {
+                let wide = (count as f32 * 0.14).clamp(1.5, 7.0);
+                let near = (1.0 - (k as f32 - at * (count - 1) as f32).abs() / wide).clamp(0.0, 1.0);
+                (Lamp::Green, near.sqrt(), 0.4 * near * near)
+            });
+        }
+    }
+}
 
 /// The same rail for full-window loading screens, on their own animation clock.
 pub fn paint_at(painter: &Painter, rect: Rect, value: Option<f32>, active: bool, time: f64) {
@@ -42,281 +83,59 @@ pub fn paint_at(painter: &Painter, rect: Rect, value: Option<f32>, active: bool,
     let ctx = painter.ctx();
     let value = value.map(fraction);
     let moving = active && value.is_none_or(|f| f < 1.0) && !motion::still(ctx);
-    // (A clock that wraps slowly enough never to jump visibly.)
-    let t = if moving && time.is_finite() { time.rem_euclid(3_600.0) as f32 } else { 0.0 };
-    let p = painter.with_clip_rect(painter.clip_rect().intersect(rect));
-    p.add(metal::well(rect, BG_DEEP));
-    p.rect_stroke(rect, 1.0, Stroke::new(1.0, LINE_HI), egui::StrokeKind::Inside);
-    let inner = rect.shrink(if rect.height() >= 12.0 { 2.5 } else { 1.0 });
-    if !inner.is_positive() {
-        return;
+    let framed = rect.height() >= FRAMED && rect.width() >= 24.0;
+    let mut works = Works::new(ctx, 0.62);
+    works.of(rect).fill(if framed { rect.shrink(2.0) } else { rect }, SLOT);
+    lit(&mut works, lights_of(rect), value, active, moving, time);
+    if framed {
+        works.slim(rect);
+    } else if rect.height() >= EDGED {
+        works.border(rect, rect.shrink(1.0), LINE_HI, LINE_HI);
     }
-    let p = p.with_clip_rect(p.clip_rect().intersect(inner));
-    let rail = Rail::new(inner);
-    match value {
-        Some(f) => rail.build(&p, f, active, moving, t),
-        None => rail.busy(&p, moving, t),
-    }
+    painter.add(works.done());
     if moving {
         motion::next_frame(ctx, Duration::from_millis(33));
     }
 }
 
-/// A rail's measures: its inside, its plates' width, and whether it is tall enough for detail
-/// (rivets, the truss, the beam).
-struct Rail {
-    r: Rect,
-    cell: f32,
-    tall: bool,
+/// How a [`great`] bar's lights burn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Burn {
+    /// For work under way: all of them alive.
+    Working,
+    /// Quietly, with nothing under way to tell of.
+    Calm,
 }
 
-impl Rail {
-    fn new(r: Rect) -> Rail {
-        let h = r.height();
-        Rail { r, cell: (h * 1.9).clamp(9.0, 28.0), tall: h >= 7.0 }
-    }
-
-    fn x(&self, f: f32) -> f32 {
-        self.r.left() + self.r.width() * f
-    }
-
-    /// The frame not yet built: a truss of chords and diagonals, faint (`alpha` of the green),
-    /// from `x0` to `x1`; on a thin rail, a dotted line.
-    fn truss(&self, p: &Painter, x0: f32, x1: f32, alpha: f32) {
-        if x1 <= x0 || alpha <= 0.0 {
-            return;
-        }
-        let color = NANO.gamma_multiply(alpha);
-        let (top, bottom) = (self.r.top() + 0.5, self.r.bottom() - 0.5);
-        if !self.tall {
-            let y = self.r.center().y;
-            let mut x = self.r.left() + (x0 - self.r.left()).div_euclid(4.0) * 4.0;
-            while x < x1 {
-                if x >= x0 {
-                    p.hline(x..=(x + 1.5).min(x1), y, Stroke::new(1.0, color));
-                }
-                x += 4.0;
-            }
-            return;
-        }
-        let stroke = Stroke::new(1.0, color);
-        p.hline(x0..=x1, top, stroke);
-        p.hline(x0..=x1, bottom, stroke);
-        // The diagonals on the plates' pitch, so the truss and the plating line up.
-        let half = self.cell / 2.0;
-        let mut k = ((x0 - self.r.left()) / half).floor() as i32;
-        loop {
-            let a = self.r.left() + k as f32 * half;
-            if a >= x1 {
-                break;
-            }
-            let (ya, yb) = if k.rem_euclid(2) == 0 { (bottom, top) } else { (top, bottom) };
-            let seg = [pos2(a, ya), pos2(a + half, yb)];
-            p.line_segment(seg, stroke);
-            if k.rem_euclid(2) == 0 {
-                p.vline(a, top..=bottom, Stroke::new(1.0, color.gamma_multiply(0.6)));
-            }
-            k += 1;
-        }
-    }
-
-    /// Finished plating from `x0` to `x1`: brass, its seams on the plates' pitch, riveted where
-    /// there is room; `alpha` for a plate still forming.
-    fn plating(&self, p: &Painter, x0: f32, x1: f32, alpha: f32) {
-        if x1 <= x0 {
-            return;
-        }
-        let fill = Rect::from_min_max(pos2(x0, self.r.top()), pos2(x1, self.r.bottom()));
-        p.add(metal::vgrad(fill, AMBER_BRIGHT.gamma_multiply(0.9 * alpha), AMBER_DIM.gamma_multiply(alpha)));
-        p.hline(fill.x_range(), fill.top() + 0.5, Stroke::new(1.0, AMBER_BRIGHT.gamma_multiply(alpha)));
-        p.hline(fill.x_range(), fill.bottom() - 0.5, Stroke::new(1.0, Color32::from_black_alpha((110.0 * alpha) as u8)));
-        let plates = p.with_clip_rect(p.clip_rect().intersect(fill));
-        let mut x = self.r.left() + self.cell;
-        while x < x1 {
-            if x > x0 {
-                plates.vline(x, fill.y_range(), Stroke::new(1.5, Color32::from_black_alpha((130.0 * alpha) as u8)));
-                plates.vline(x + 1.25, fill.y_range(), Stroke::new(0.75, Color32::from_white_alpha((50.0 * alpha) as u8)));
-                if self.r.height() >= 11.0 {
-                    for y in [fill.top() + 2.6, fill.bottom() - 2.6] {
-                        let at = pos2(x + 3.2, y);
-                        plates.circle_filled(at + vec2(0.3, 0.4), 1.05, Color32::from_black_alpha((120.0 * alpha) as u8));
-                        plates.circle_filled(at, 0.95, AMBER_BRIGHT.gamma_multiply(alpha));
-                    }
-                }
-            }
-            x += self.cell;
-        }
-    }
-
-    /// The work's edge at `x`: the nanolathe's lattice forming the next plate behind it, its
-    /// glowing face, the lattice reaching on ahead.
-    fn front(&self, p: &Painter, x: f32, glow: f32) {
-        let r = self.r;
-        // The plate forming: green lattice over it, the brass coming through.
-        let forming = (self.cell * 0.9).min(x - r.left()).max(0.0);
-        if forming > 0.5 {
-            let band = Rect::from_min_max(pos2(x - forming, r.top()), pos2(x, r.bottom()));
-            p.add(metal::hgrad(band, NANO.gamma_multiply(0.0), NANO.gamma_multiply(0.28 * glow)));
-        }
-        let ahead = (self.cell * 1.6).min(r.right() - x).max(0.0);
-        if self.tall && ahead > 0.5 {
-            // The lattice ahead of the work, fading as it reaches out.
-            let steps = 6;
-            for i in 0..steps {
-                let a = x + ahead * i as f32 / steps as f32;
-                let b = x + ahead * (i + 1) as f32 / steps as f32;
-                let fade = 1.0 - (i as f32 + 0.5) / steps as f32;
-                self.truss(p, a, b, 0.55 * fade * glow);
-            }
-        }
-        // The face: a soft green glow and its bright edge.
-        p.vline(x, r.y_range(), Stroke::new(if self.tall { 5.0 } else { 3.0 }, NANO.gamma_multiply(0.18 * glow)));
-        p.vline(x, r.y_range(), Stroke::new(if self.tall { 1.6 } else { 1.0 }, NANO.gamma_multiply(0.95 * glow)));
-    }
-
-    /// The nanolathe's beam streaming into the face at `x` from up ahead (a builder off the
-    /// rail), as a faint cone and particles running down it.
-    fn beam(&self, p: &Painter, x: f32, t: f32) {
-        if !self.tall {
-            return;
-        }
-        let r = self.r;
-        let reach = (self.cell * 2.2).min(r.right() - x).max(self.cell * 0.8);
-        let source = pos2(x + reach, r.top() - r.height() * 0.6);
-        p.add(Shape::convex_polygon(
-            vec![source, pos2(x, r.top() + 0.5), pos2(x, r.bottom() - 0.5)],
-            NANO.gamma_multiply(0.07),
-            Stroke::NONE,
-        ));
-        const PARTICLES: usize = 9;
-        for i in 0..PARTICLES {
-            let phase = (t / 0.85 + i as f32 / PARTICLES as f32).fract();
-            let lane = 0.14 + 0.72 * hash(i as u32 * 7 + 3);
-            let end = pos2(x + 0.5, r.top() + r.height() * lane);
-            let at = source + (end - source) * phase;
-            let size = if r.height() >= 12.0 { 1.25 } else { 0.95 };
-            p.circle_filled(at, size, NANO.gamma_multiply(0.25 + 0.75 * phase));
-        }
-    }
-
-    /// Sparks thrown back off the face at `x` over the finished plating, falling as they cool.
-    fn sparks(&self, p: &Painter, x: f32, t: f32) {
-        if !self.tall {
-            return;
-        }
-        let r = self.r;
-        const SPARKS: usize = 6;
-        for i in 0..SPARKS {
-            let life = 0.55 + 0.35 * hash(i as u32 * 13 + 1);
-            let phase = (t / life + hash(i as u32 * 5 + 9)).fract();
-            let speed = self.cell * (0.9 + 0.9 * hash(i as u32 * 11 + 4));
-            let rise = r.height() * (0.15 + 0.35 * hash(i as u32 * 3 + 7));
-            let start = pos2(x - 1.0, r.top() + r.height() * (0.3 + 0.4 * hash(i as u32 * 17 + 2)));
-            let at = start + vec2(-speed * phase, -rise * phase + r.height() * 1.4 * phase * phase);
-            let tail = at + vec2(1.8, -0.6 + r.height() * 0.3 * phase);
-            let cool = 1.0 - phase;
-            let color = lerp(AMBER, SPARK, cool).gamma_multiply(cool.sqrt());
-            p.line_segment([at, tail + vec2(0.6, 0.0)], Stroke::new(1.2, color));
-        }
-    }
-
-    /// Work done to `f` (`active`: going on), the structure built that far: whole plates up to
-    /// the last seam, and the plate the work is on rising from the bottom as the work crosses
-    /// it (TA raises what it builds from the ground up), its lattice above it.
-    fn build(&self, p: &Painter, f: f32, active: bool, moving: bool, t: f32) {
-        let x = self.x(f);
-        self.truss(p, x, self.r.right(), 0.12);
-        if f >= 1.0 || !self.tall {
-            self.plating(p, self.r.left(), x, 1.0);
-            if f >= 1.0 {
-                return;
-            }
-        } else {
-            let seam = self.r.left() + ((x - self.r.left()) / self.cell).floor() * self.cell;
-            self.plating(p, self.r.left(), seam, 1.0);
-            if x > seam {
-                let k = ((x - seam) / self.cell).clamp(0.0, 1.0);
-                let top = self.r.bottom() - self.r.height() * (0.3 + 0.7 * k);
-                let risen = Rect::from_min_max(pos2(seam, top), pos2(x, self.r.bottom()));
-                p.add(metal::vgrad(risen, AMBER_BRIGHT.gamma_multiply(0.9), AMBER_DIM));
-                p.vline(seam, risen.y_range(), Stroke::new(1.5, Color32::from_black_alpha(130)));
-                // The lattice over the rest of the plate, and the line it is being built up to.
-                let above = Rect::from_min_max(pos2(seam, self.r.top()), pos2(x, top));
-                p.rect_filled(above, 0.0, NANO.gamma_multiply(0.12));
-                p.hline(seam..=x, top, Stroke::new(1.0, NANO.gamma_multiply(0.8)));
-            }
-        }
-        if active {
-            // (The face breathes a little while it works: steady light, never a flash.)
-            let glow = if moving { 0.85 + 0.15 * (t * std::f32::consts::TAU / 2.0).sin() } else { 0.85 };
-            self.front(p, x, glow);
-            if moving {
-                self.beam(p, x, t);
-                if f > 0.0 {
-                    self.sparks(p, x, t);
-                }
-            }
-        } else if f > 0.0 {
-            // A quiet meter: where it stands, no work.
-            p.vline(x, self.r.y_range(), Stroke::new(1.0, NANO.gamma_multiply(0.45)));
-        }
-    }
-
-    /// Work of unknown length: the rail striped for a site at work, a build head travelling
-    /// to and fro along it (still, in the middle, when nothing moves).
-    fn busy(&self, p: &Painter, moving: bool, t: f32) {
-        let r = self.r;
-        // The caution stripes, marching slowly.
-        let pitch = (r.height() * 2.0).max(6.0);
-        let drift = if moving { (t * 10.0).rem_euclid(pitch) } else { 0.0 };
-        let mut x = r.left() - pitch * 2.0 + drift;
-        let lean = r.height();
-        while x < r.right() + pitch {
-            p.add(Shape::convex_polygon(
-                vec![pos2(x, r.bottom()), pos2(x + pitch * 0.5, r.bottom()), pos2(x + pitch * 0.5 + lean, r.top()), pos2(x + lean, r.top())],
-                AMBER_DIM.gamma_multiply(0.42),
-                Stroke::NONE,
-            ));
-            x += pitch;
-        }
-        self.truss(p, r.left(), r.right(), 0.10);
-        let sweep = if moving { 0.5 - 0.5 * (t * std::f32::consts::TAU / 3.6).cos() } else { 0.5 };
-        let span = (self.cell * 2.0).min(r.width() * 0.4);
-        let head = r.left() + span + (r.width() - 2.0 * span).max(0.0) * sweep;
-        // A stretch of plating trailing the head, as if it lays it as it goes.
-        let left = (head - span).max(r.left());
-        self.plating(p, left, head, 0.85);
-        self.front(p, head, 0.9);
-        if moving {
-            self.beam(p, head, t);
-            self.sparks(p, head, t);
-        }
-    }
+/// The great bar of lights, for all that a window is at: the lights of [`paint`] between a button's bolted ends.
+pub fn great(painter: &Painter, rect: Rect, value: Option<f32>, burn: Burn) {
+    great_at(painter, rect, value, burn, painter.ctx().input(|i| i.time));
 }
 
-/// A fixed fraction from `i` (the particles' places: the same on every frame).
-fn hash(i: u32) -> f32 {
-    let mut x = i.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2C1B_3C6D);
-    x ^= x >> 12;
-    (x & 0xFFFF) as f32 / 65_535.0
-}
-
-fn lerp(a: Color32, b: Color32, f: f32) -> Color32 {
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * f).round() as u8;
-    Color32::from_rgba_unmultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
-}
-
-/// Where the face of the work stands in `rect` for `value` (tests, and anything drawn beside
-/// the rail that must stay clear of it).
-pub fn front_x(rect: Rect, value: f32) -> f32 {
-    let inner = rect.shrink(if rect.height() >= 12.0 { 2.5 } else { 1.0 });
-    inner.left() + inner.width() * fraction(value)
+/// The same bar for full-window loading screens, on their own animation clock.
+pub fn great_at(painter: &Painter, rect: Rect, value: Option<f32>, burn: Burn, time: f64) {
+    if !rect.is_finite() || !rect.is_positive() || !painter.clip_rect().intersects(rect) { return; }
+    let ctx = painter.ctx();
+    let value = value.map(fraction);
+    let moving = burn == Burn::Working && value.is_none_or(|f| f < 1.0) && !motion::still(ctx);
+    let weight = steel::button_weight(rect.height());
+    let mut works = Works::new(ctx, weight);
+    let glass = works.of(rect).glass_of(rect);
+    works.glass(glass, SLOT);
+    let lights = Rect::from_center_size(glass.center(), egui::vec2(glass.width() - 14.0 * weight, (rect.height() * 0.375).round()));
+    match burn {
+        Burn::Working => lit(&mut works, lights, value, true, moving, time),
+        Burn::Calm => works.lights_by(lights, |_, _| (Lamp::Green, 0.42, 0.0)),
+    }
+    works.button(rect);
+    painter.add(works.done());
+    if moving { motion::next_frame(ctx, Duration::from_millis(33)); }
 }
 
 #[cfg(test)]
 mod tests {
+    use egui::{Shape, pos2, vec2};
+
     use super::*;
 
     #[test]
@@ -357,14 +176,27 @@ mod tests {
         .drop_without_applying_deltas();
     }
 
-    /// The built plating ends exactly at the work's face: a fraction shown is the fraction done.
+    /// Lights are on for as much of the rail as is done, to a light's width; the one being worked towards shows only while
+    /// the work goes on.
     #[test]
-    fn the_plating_stops_at_the_fraction_done() {
+    fn as_many_lights_are_on_as_is_done() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        motion::set_reduced(&ctx, true);
         let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(200.0, 20.0));
-        let inner = rect.shrink(2.5);
-        for f in [0.0, 0.25, 0.5, 0.999, 1.0] {
-            assert!((front_x(rect, f) - (inner.left() + inner.width() * f)).abs() < 1e-4);
+        let inner = lights_of(rect);
+        let lit_to = |done: f32, active: bool, least: u8| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 60.0))), ..Default::default() }, |ui| paint(ui, rect, Some(done), active));
+            out.textures_delta.clear();
+            let meshes = out.shapes.iter().filter_map(|c| match &c.shape { Shape::Mesh(mesh) => Some(mesh), _ => None });
+            let bright = |v: &&egui::epaint::Vertex| v.color.g() >= least && v.color.g() > v.color.r() && v.color.a() == 255;
+            meshes.flat_map(|mesh| mesh.vertices.iter().filter(bright)).map(|v| v.pos.x).fold(inner.min.x, f32::max)
+        };
+        for done in [0.0, 0.25, 0.5, 0.8, 1.0] {
+            let wanted = inner.min.x + inner.width() * done;
+            assert!((lit_to(done, false, 60) - wanted).abs() <= 8.0, "{done}: to {}, not {wanted}", lit_to(done, false, 60));
         }
-        assert_eq!(front_x(rect, f32::NAN), inner.left());
+        assert!(lit_to(0.5, true, 60) > lit_to(0.5, false, 60) + 4.0, "the next one, while it is worked towards");
+        assert_eq!(lit_to(1.0, true, 60), lit_to(1.0, false, 60));
     }
 }

@@ -346,7 +346,7 @@ pub struct War {
 
 /// The look of the pictures kept on disk ([`Reliefs::keep`], [`Still`]): raised when they are drawn
 /// otherwise.
-pub const LOOKS: u32 = 3;
+pub const LOOKS: u32 = 4;
 
 /// A picture of a land to draw once and no more ([`Reliefs::draw_still`]): the land has been read, so that
 /// the worker is not kept from the pages' own.

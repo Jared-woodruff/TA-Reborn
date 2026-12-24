@@ -140,7 +140,7 @@ fn beam(p: &Painter, rect: Rect, work: f32, time: f32) {
         let drift = (chance(i * 19 + 4) - 0.5) * 26.0 * small;
         let at = from + vec2(drift * phase, (-30.0 * phase + 34.0 * phase * phase) * small * (0.6 + 0.7 * chance(i * 23 + 6)));
         let cool = 1.0 - phase;
-        p.line_segment([at, at + vec2(-drift * 0.05, 1.8 * small)], Stroke::new(1.3 * small, AMBER.lerp_to_gamma(Color32::from_rgb(255, 226, 160), cool).gamma_multiply(cool.sqrt())));
+        p.line_segment([at, at + vec2(-drift * 0.05, 1.8 * small)], Stroke::new(1.3 * small, WARN.lerp_to_gamma(Color32::from_rgb(255, 226, 160), cool).gamma_multiply(cool.sqrt())));
     }
 }
 
@@ -293,14 +293,14 @@ impl LauncherApp {
         } else {
             Raised { share: motion::smooth(lit(tile.raised.share > 0.5, 0.35)), working: false }
         };
-        ui.painter().rect_filled(picture, CornerRadius::same(2), Color32::from_black_alpha(150));
+        ui.painter().rect_filled(picture, CornerRadius::ZERO, Color32::from_black_alpha(150));
         raise(ui, picture, raised, |painter, light| art.paint(painter, picture, light));
         if hot {
-            ui.painter().rect_filled(picture, CornerRadius::same(2), Color32::from_white_alpha(12));
+            ui.painter().rect_filled(picture, CornerRadius::ZERO, Color32::from_white_alpha(12));
         }
         let ticked = tile.pick.as_ref().is_some_and(|pick| pick.ticked);
-        let rim = if raised.working { NANO.gamma_multiply(0.8) } else if ticked { AMBER.gamma_multiply(0.85) } else if hot { TEXT.gamma_multiply(0.7) } else { STEEL.gamma_multiply(0.5) };
-        ui.painter().rect_stroke(picture, CornerRadius::same(2), Stroke::new(if ticked || raised.working { 1.5 } else { 1.0 }, rim), StrokeKind::Inside);
+        let rim = if raised.working { NANO.gamma_multiply(0.8) } else if ticked { LIVE.gamma_multiply(0.85) } else if hot { TEXT.gamma_multiply(0.7) } else { STEEL.gamma_multiply(0.5) };
+        ui.painter().rect_stroke(picture, CornerRadius::ZERO, Stroke::new(if ticked || raised.working { 1.5 } else { 1.0 }, rim), StrokeKind::Inside);
         told(ui, id, picture, tile.mark);
         // Its name and words.
         let (_, name, words) = tile_words(ui, tile, whole.width(), said);
@@ -327,7 +327,7 @@ impl LauncherApp {
         let Some(pick) = &tile.pick else { return false };
         // The box in the picture's corner, on a plate that keeps it plain over any picture.
         let at = Rect::from_min_size(picture.min + vec2(9.0, 9.0), vec2(20.0, 20.0));
-        ui.painter().rect_filled(at.expand(4.0), CornerRadius::same(3), Color32::from_black_alpha(150));
+        ui.painter().rect_filled(at.expand(4.0), CornerRadius::ZERO, Color32::from_black_alpha(150));
         let mut child = ui.new_child(egui::UiBuilder::new().id(id.with("box")).max_rect(at));
         let mut on = pick.ticked;
         let boxed = child.add_enabled_ui(pick.held.is_none(), |ui| widgets::check_box_named(ui, &mut on, &pick.spoken)).inner;
@@ -342,7 +342,7 @@ impl LauncherApp {
 /// What stands under a tile's picture, `across` wide, its words as they are `said`: how tall it is, its name, and
 /// its words with their colours.
 fn tile_words(ui: &Ui, tile: &Tile, across: f32, said: Said) -> (f32, std::sync::Arc<egui::Galley>, Vec<(std::sync::Arc<egui::Galley>, Color32)>) {
-    let name = |size: f32| RichText::new(t(tile.tab.label())).font(strong(size)).color(Color32::PLACEHOLDER).extra_letter_spacing(ta_ui::i18n::tracking(1.2));
+    let name = |size: f32| RichText::new(t(tile.tab.label())).font(strong(size)).color(Color32::PLACEHOLDER);
     let name = widgets::fitted_galley(ui, name, NAME, across, 0.7);
     let lines = tile.lines.map_or(said.lines, |lines| lines.min(said.lines));
     let words: Vec<_> = tile.words.iter().take(said.words).filter(|(words, _)| !words.is_empty()).map(|(words, colour)| {
@@ -406,7 +406,7 @@ impl Art {
                         let side = (w.min(h) * 0.78).floor();
                         let at = Rect::from_center_size(cell.center(), vec2(side, side));
                         painter.image(texture.id(), at, WHOLE_PICTURE, light);
-                        painter.rect_stroke(at, CornerRadius::same(1), Stroke::new(1.0, colour.gamma_multiply(0.9) * light), StrokeKind::Outside);
+                        painter.rect_stroke(at, CornerRadius::ZERO, Stroke::new(1.0, colour.gamma_multiply(0.9) * light), StrokeKind::Outside);
                     }
                 }
             }
@@ -469,8 +469,8 @@ fn sound(painter: &Painter, rect: Rect, light: Color32) {
         let reach = (rect.height() * 0.4 * swell * beat).max(1.5);
         let x = left + i as f32 * pitch;
         let colour = SKY.lerp_to_gamma(CREAM, (reach / (rect.height() * 0.4)).clamp(0.0, 1.0) * 0.6) * light;
-        painter.rect_filled(Rect::from_min_max(pos2(x - 2.5 * small, mid - reach - 1.5), pos2(x + 2.5 * small, mid + reach + 1.5)), CornerRadius::same(2), colour.gamma_multiply(0.18));
-        painter.rect_filled(Rect::from_min_max(pos2(x - 1.2 * small, mid - reach), pos2(x + 1.2 * small, mid + reach)), CornerRadius::same(1), colour);
+        painter.rect_filled(Rect::from_min_max(pos2(x - 2.5 * small, mid - reach - 1.5), pos2(x + 2.5 * small, mid + reach + 1.5)), CornerRadius::ZERO, colour.gamma_multiply(0.18));
+        painter.rect_filled(Rect::from_min_max(pos2(x - 1.2 * small, mid - reach), pos2(x + 1.2 * small, mid + reach)), CornerRadius::ZERO, colour);
     }
     painter.hline(rect.x_range().shrink(rim), mid, Stroke::new(1.0, SKY.gamma_multiply(0.45) * light));
     widgets::paint_glyph(painter, Glyph::Speaker, pos2(rect.left() + 10.0 * small + 12.0 * small, rect.bottom() - 10.0 * small - 10.0 * small), small * 0.8, SKY.gamma_multiply(0.8) * light);
@@ -551,7 +551,7 @@ impl LauncherApp {
         let art = Art::Picture(self.supcom.texture(ui.ctx(), &making[at]));
         ui.painter().add(ta_ui::metal::well(large, Color32::BLACK));
         raise(ui, large, raised, |painter, light| art.paint(painter, large, light));
-        ui.painter().add(ta_ui::metal::bezel(large, 4.0, true));
+        ui.painter().add(ta_ui::metal::bezel(ui.ctx(), large, 4.0, true));
         // What is known of it.
         let words = Rect::from_min_max(pos2(large.right() + space::XL, large.top()), pos2(origin.x + room.x, large.bottom()));
         ui.scope_builder(egui::UiBuilder::new().max_rect(words).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
@@ -568,7 +568,7 @@ impl LauncherApp {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(widgets::caption(label));
-                        ui.label(RichText::new(value).font(strong(19.0)).color(AMBER_BRIGHT));
+                        ui.label(RichText::new(value).font(strong(19.0)).color(CREAM_BRIGHT));
                     });
                 };
                 if !alone {

@@ -1,87 +1,92 @@
-//! The head of the About page: the emblem, cast large (`crate::foundry`), stands between whoever looks and the
-//! sun as that comes over the world from orbit, its light breaking round the metal's edge. The pointer leans out
-//! past the emblem, which is near, to the sun, which is far, or behind it; it turns the metal, and brings a lamp
-//! along. The game's name beside it is in the steel of the title screen. Along the foot, a strip of steel for
-//! what the page has to say of this version.
+//! The head of the About page: the great logo (`ta_ui::logo`) stands between whoever looks and the sun as that comes
+//! over the world from orbit, its light breaking past the last letter, which is still being built. The pointer leans
+//! out past the logo, which is near, to the sun, which is far, or behind it, and brings a lamp along. Beside it in the
+//! same frame, on dark glass, is what the page has to say of the game; along the foot, of this version.
 //!
-//! The first time the page is opened the emblem is poured, and the day breaks behind it; a press on it pours it
-//! again. Later it is there. Nothing moves with reduced motion, nor by itself once it has come.
+//! The first time the page is opened the logo is rebuilt out of the nanolathe's lattice, and the day breaks as that
+//! gets to its last letter; a press on it builds it again. Later it is there, a spark flying now and then from what is
+//! never done. With reduced motion nothing moves.
 
-use std::f32::consts::{FRAC_PI_3, PI, TAU};
-use std::sync::Arc;
+use std::f32::consts::{PI, TAU};
+use std::time::Duration;
 
-use egui::{Color32, Galley, Mesh, Painter, Pos2, Rect, Sense, Shape, TextureHandle, Ui, Vec2, pos2, vec2};
-use glam::Vec3;
-use ta_ui::{metal, motion};
+use egui::emath::GuiRounding as _;
+use egui::{Color32, Mesh, Painter, Pos2, Rect, Sense, Shape, TextureHandle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use ta_ui::logo::{self, Built};
+use ta_ui::motion;
+use ta_ui::steel::{self, Works};
 
 use super::deck;
-use crate::foundry::{self, EMBLEM_MOULD, Foundry, Piece, Stance};
+use crate::foundry;
+use crate::library::screen;
 use crate::theme::*;
 
-/// The plate's pipes.
-const PIPE: f32 = 4.0;
 /// Where the sun is on the world's picture: its share of the way across and down.
 const SUN: Vec2 = vec2(0.5813, 0.5516);
-/// How far the view of the sky leans with the pointer, each way (shares of the picture), and how far the emblem
-/// goes the other way, being near (points).
+/// And where it breaks past the logo: parts of that's plate, across and down.
+const BREAKS: Vec2 = vec2(1.017, 0.462);
+/// How far the view of the sky leans with the pointer, each way (shares of the picture), and how far the logo goes the
+/// other way, being near (points).
 const LEAN: f32 = 0.006;
 const NEAR: Vec2 = vec2(15.0, 6.0);
-/// Room for the words beside the emblem from this width of the plate on; else they stand over it.
-const BESIDE: f32 = 440.0;
-/// The emblem's flanks are this far from its middle, in parts of its cell.
-const FLANK: f32 = EMBLEM_MOULD.1 * 0.866;
+/// Room for the words beside the logo from this width on; else they stand under it.
+const BESIDE: f32 = 620.0;
 /// The sun's light, and what the air makes of it.
 const PALE: [f32; 3] = [255.0, 240.0, 212.0];
 const WARM: [f32; 3] = [255.0, 168.0, 78.0];
+/// The nanolathe's, and the lamp's that the pointer brings.
+const NANO: [f32; 3] = [84.0, 255.0, 92.0];
+const LAMP: [f32; 3] = [255.0, 250.0, 236.0];
 
-/// Where everything is on the plate, from its upper left corner.
+/// Where everything is on the head, from its upper left corner. All of it is measured to the line its conduits' middles
+/// run along.
 #[derive(Clone, Debug)]
 struct Plan {
     size: Vec2,
+    /// The words beside the logo, or under it.
+    beside: bool,
+    /// What is seen of the world; the logo's plate before it, and where the sun stands with the pointer elsewhere.
     picture: Rect,
-    words: Rect,
-    /// How large the game's name is lettered there.
-    title: f32,
-    /// The emblem's cell, and where the sun stands behind it with the pointer elsewhere.
-    emblem: Rect,
+    plate: Rect,
     sun: Pos2,
+    /// The glass the words are on, and they on it.
+    bay: Rect,
+    words: Rect,
+    /// The glass along the foot, and what stands on it.
+    foot: Rect,
     strip: Rect,
 }
 
 impl Plan {
-    /// A plate `width` across, its picture as tall as a page `tall` has room for, its words and what is on its
-    /// strip as tall as they were the frame before.
-    fn of(width: f32, tall: f32, words: f32, strip: f32) -> Plan {
-        let inset = metal::pipe_inset(PIPE);
-        let across = (width - 2.0 * inset).max(1.0);
-        let pad = if across >= 760.0 { 28.0 } else { 18.0 };
-        let (high, words, emblem) = if width >= BESIDE {
-            let high = (tall * 0.55).clamp(196.0, (across * 0.44).clamp(196.0, 560.0)).max(words + 2.0 * space::L).round();
-            let cell = (high * 0.92).min(across * 0.34).min(440.0).floor();
-            let middle = pos2(inset + across * 0.765, inset + high * 0.5);
-            let emblem = Rect::from_center_size(middle, Vec2::splat(cell));
-            let top = (middle.y - words / 2.0).max(inset + space::L);
-            (high, Rect::from_min_max(pos2(inset + pad, top.round()), pos2((middle.x - cell * FLANK - 26.0).floor(), inset + high - space::S)), emblem)
-        } else {
-            let cell = (across * 0.52).clamp(120.0, 220.0).floor();
-            let words = Rect::from_min_size(pos2(inset + pad, inset + pad), vec2((across - 2.0 * pad).max(1.0), words.max(1.0)));
-            let emblem = Rect::from_min_size(pos2(inset + (across - cell) / 2.0, words.max.y + space::S), Vec2::splat(cell));
-            (emblem.max.y + space::S - inset, words, emblem)
+    /// A head `width` across on a page `tall`, its words and what is on its strip as tall as they were the frame before.
+    fn of(width: f32, tall: f32, words: f32, strip: f32, weight: f32) -> Plan {
+        let by = |least: f32, most: f32| screen::by(weight, least, most).round();
+        let (pad, inset) = (by(12.0, 26.0), by(14.0, 24.0));
+        // (How far the logo reaches, with what it throws, for each point of its plate's width.)
+        let [_, above, right, below] = logo::plate_around(1.0);
+        let (spread, stands) = (1.0 + right, logo::plate_height(1.0) + above + below);
+        let plate = |room: Rect, across: f32| {
+            let whole = Rect::from_center_size(room.center(), vec2(across * spread, across * stands));
+            Rect::from_min_size(pos2(whole.min.x, whole.min.y + across * above).round(), vec2(across, logo::plate_height(across)))
         };
-        let picture = Rect::from_min_size(pos2(inset, inset), vec2(across, high));
-        let strip = Rect::from_min_size(pos2(inset + space::L, picture.max.y + PIPE + 2.0 + space::S), vec2((across - 2.0 * space::L).max(1.0), strip));
-        Plan {
-            size: vec2(width, strip.max.y + space::S + inset),
-            // (A little out from behind it, above its middle.)
-            sun: emblem.center() + vec2(-emblem.width() * FLANK - 3.0, -emblem.height() * 0.05),
-            title: (words.width() * 0.118).clamp(30.0, 74.0),
-            picture, words, emblem, strip,
-        }
-    }
-
-    /// Where the seam over the strip is.
-    fn seam(&self) -> f32 {
-        self.picture.max.y + PIPE / 2.0 + 1.0
+        let beside = width >= BESIDE;
+        let (picture, plate, bay) = if beside {
+            let high = (tall * 0.56).clamp(200.0, (width * 0.44).clamp(200.0, 560.0)).max(words + 2.0 * inset).round();
+            // (As large as there is height for, the words keeping their room; what is left over is theirs too, up to a measure.)
+            let (least, most) = (by(262.0, 330.0), by(380.0, 460.0));
+            let across = ((high - 2.0 * pad) / stands).min((width - 2.0 * pad - least) / spread).max(1.0).floor();
+            let line = (2.0 * pad + across * spread).max(width - most).round();
+            (Rect::from_min_size(Pos2::ZERO, vec2(width, high)), plate(Rect::from_min_size(Pos2::ZERO, vec2(line, high)), across), Rect::from_min_max(pos2(line, 0.0), pos2(width, high)))
+        } else {
+            let across = ((width - 2.0 * pad) / spread).min((tall * 0.5).max(150.0) / stands).max(1.0).floor();
+            let picture = Rect::from_min_size(Pos2::ZERO, vec2(width, (across * stands + 2.0 * pad).round()));
+            (picture, plate(picture, across), Rect::from_min_size(picture.left_bottom(), vec2(width, words + 2.0 * inset)))
+        };
+        let top = (bay.center().y - words / 2.0).max(bay.min.y + inset).round();
+        let words = Rect::from_min_max(pos2(bay.min.x + inset, top), pos2(bay.max.x - inset, bay.max.y - inset + 1.0));
+        let air = by(8.0, 11.0);
+        let foot = Rect::from_min_size(pos2(0.0, bay.max.y), vec2(width, (strip + 2.0 * air).round()));
+        Plan { size: vec2(width, foot.max.y), beside, picture, sun: plate.min + BREAKS * plate.size(), plate, bay, words, strip: foot.shrink2(vec2(inset, air)), foot }
     }
 }
 
@@ -97,23 +102,23 @@ fn sky(size: Vec2, at: Rect, sun: Pos2, lean: Vec2) -> Rect {
     Rect::from_min_size((SUN - share * seen + lean * LEAN).to_pos2(), seen)
 }
 
-/// How far the day has broken (each 0 to 1): how much of the emblem is poured, and how much light there is.
+/// How far it has come (each 0 to 1): how much of the logo is built, and how much of the day there is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Moment {
-    cast: f32,
+    built: f32,
     day: f32,
 }
 
 impl Moment {
-    const OVER: Moment = Moment { cast: 1.0, day: 1.0 };
+    const OVER: Moment = Moment { built: 1.0, day: 1.0 };
 
-    /// `t` seconds after it began: with the emblem poured (`pours`), the day breaks as that is done.
-    fn of(t: f32, pours: bool) -> Moment {
+    /// `t` seconds after it began: with the logo still to build (`builds`), the day breaks as that gets to its last letter.
+    fn of(t: f32, builds: bool) -> Moment {
         let part = |from: f32, long: f32| motion::clamp01((t - from) / long);
-        if pours {
-            Moment { cast: motion::in_out_cubic(part(0.05, 1.0)), day: motion::smooth(part(0.90, 0.75)) }
+        if builds {
+            Moment { built: motion::in_out_cubic(part(0.15, 1.75)), day: motion::smooth(part(1.45, 0.95)) }
         } else {
-            Moment { cast: 1.0, day: motion::smooth(part(0.0, 0.4)) }
+            Moment { built: 1.0, day: motion::smooth(part(0.0, 0.4)) }
         }
     }
 }
@@ -126,129 +131,132 @@ pub(crate) struct Dawn {
     drawn: u64,
     asked: f64,
     since: Option<f64>,
-    /// The emblem has been poured.
-    poured: bool,
+    /// The logo has been built.
+    built: bool,
+    /// Where the pointer last held its lamp over it.
+    lamp: Pos2,
     /// How tall its words were, and what is on its strip.
     words: f32,
     strip: f32,
 }
 
-/// Where the page's own parts go on the head, and how the light is on them.
+/// Where the page's own parts go on the head.
 pub(super) struct Places {
     pub words: Rect,
-    /// How large the game's name is lettered.
-    pub title: f32,
     pub strip: Rect,
     /// How far the words have come (0 to 1).
     pub come: f32,
-    /// How the lettering is turned to the light (-1 to 1), and how far the day's first light has crossed it, from
-    /// the sun's side (0 to 1; over at both).
-    pub tilt: f32,
-    pub gleam: f32,
 }
 
+/// A picture of the world, and how far it has come up out of the dark.
+type Picture = (TextureHandle, f32);
+
 impl Dawn {
-    /// The head across the room there is, on a page `tall`: all of it but its words and what is on its strip.
-    /// `settled`: as it stands once everything has come (a capture's).
-    pub(super) fn show(&mut self, ui: &mut Ui, foundry: &mut Foundry, world: Option<&(TextureHandle, f32)>, tall: f32, settled: bool) -> Places {
+    /// The head across the room there is, on a page `tall`: all of it but its words and what is on its strip. The world
+    /// `(before the dawn, after it)`; `ambient`: the launcher's clock for what moves by itself. `settled`: as it stands
+    /// once everything has come (a capture's).
+    pub(super) fn show(&mut self, ui: &mut Ui, (night, world): (Option<&Picture>, Option<&Picture>), tall: f32, ambient: f64, settled: bool) -> Places {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
-        let plan = Plan::of(ui.available_width(), tall, self.words, self.strip.max(34.0));
+        let weight = screen::weight(&ctx);
+        let plan = Plan::of(ui.available_width(), tall, self.words, self.strip.max(32.0), weight);
         let (rect, head) = ui.allocate_exact_size(plan.size, Sense::hover());
+        let rect = rect.round_ui();
         let place = |part: Rect| part.translate(rect.min.to_vec2());
-        let moves = !settled && !motion::still(&ctx) && !motion::reduced(&ctx);
+        let still = settled || motion::reduced(&ctx);
+        let moves = !still && !motion::still(&ctx);
 
-        // How far it has come: from when there is something to see on, or from soon at the latest.
+        // How far it has come: from when there is something to see, or from soon at the latest.
         const PATIENCE: f64 = 1.0;
         let frame = ctx.cumulative_frame_nr();
         if self.drawn + 1 < frame || self.drawn == 0 {
             (self.asked, self.since) = (now, None);
         }
         self.drawn = frame;
-        if self.since.is_none() && (now - self.asked > PATIENCE || (world.is_some() && foundry.stands(Piece::Emblem))) {
+        let there = logo::great_ready(&ctx, plan.plate.width()) && night.is_some() && world.is_some();
+        if self.since.is_none() && (there || now - self.asked > PATIENCE) {
             self.since = Some(now);
         }
-        let emblem = place(plan.emblem);
-        if moves && self.poured && ui.interact(emblem.shrink(emblem.width() * 0.1), head.id.with("emblem"), Sense::CLICK).clicked() {
-            (self.poured, self.since) = (false, Some(now));
+        let plate = place(plan.plate);
+        let logo = ui.interact(plate, head.id.with("logo"), Sense::CLICK);
+        logo.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, "Total Annihilation Reborn"));
+        if moves && self.built && logo.clicked() {
+            (self.built, self.since) = (false, Some(now));
             ta_ui::sound::play(&ctx, ta_ui::sound::UiSound::BigButton);
         }
-        let moment = if moves { Moment::of(self.since.map_or(0.0, |since| (now - since) as f32), !self.poured) } else { Moment::OVER };
+        let age = self.since.map_or(0.0, |since| (now - since) as f32);
+        let moment = if moves { Moment::of(age, !self.built) } else { Moment::OVER };
         // (The words are there at once: they wait for nothing.)
         let words = if moves { motion::progress(now, self.asked, 0.25) } else { 1.0 };
         if moment == Moment::OVER {
-            self.poured = true;
+            self.built = true;
         }
+        let places = Places { words: place(plan.words), strip: place(plan.strip), come: motion::out_cubic(words) };
         if moment != Moment::OVER || words < 1.0 {
             ctx.request_repaint();
         }
-        let places = |tilt: f32| Places {
-            words: place(plan.words),
-            title: plan.title,
-            strip: place(plan.strip),
-            come: motion::out_cubic(words),
-            tilt,
-            gleam: if self.poured { 1.0 } else { motion::clamp01((moment.day - 0.15) / 0.85) },
-        };
         if !ui.is_rect_visible(rect) {
-            return places(0.0);
+            return places;
         }
+        if moves { motion::next_frame(&ctx, Duration::from_millis(33)); }
 
-        // The pointer turns the emblem; and the view leans after it, what is near against what is far.
-        let stance = foundry::follows(ui, head.id.with("stance"), emblem, rect);
-        let lean = vec2(stance.right / 0.44, stance.down / 0.30);
-        let near = emblem.translate(-lean * NEAR);
+        // The world: the view leans after the pointer, what is near against what is far.
         let painter = ui.painter().clone();
-        painter.rect_filled(rect.shrink(metal::pipe_inset(PIPE) - 1.0), 0.0, INSET);
+        let frame = rect.expand(steel::reach(weight));
+        let mut works = Works::new(&ctx, weight);
+        works.of(frame).glass(rect, PANEL);
+        painter.add(works.done());
         let picture = place(plan.picture);
         let inside = painter.with_clip_rect(painter.clip_rect().intersect(picture));
-        let mut sun = rect.min + plan.sun.to_vec2();
-        if let Some((texture, come)) = world {
-            let uv = sky(texture.size_vec2(), picture, sun, lean);
-            inside.image(texture.id(), picture, uv, Color32::from_gray((255.0 * come * egui::lerp(0.42..=1.0, moment.day)) as u8));
+        let stance = foundry::follows(ui, head.id.with("stance"), plate, rect);
+        let lean = vec2(stance.right / 0.44, stance.down / 0.30);
+        let near = plate.translate(-lean * NEAR);
+        let rests = place(plan.picture).min + plan.sun.to_vec2();
+        let mut sun = rests;
+        for (shown, tint) in [(night, 1.0), (world, moment.day)] {
+            let Some((texture, come)) = shown.filter(|_| tint > 0.0) else { continue };
+            let uv = sky(texture.size_vec2(), picture, rests, lean);
+            inside.image(texture.id(), picture, uv, Color32::WHITE.gamma_multiply(come * tint));
             sun = picture.min + (SUN.to_pos2() - uv.min) / uv.size() * picture.size();
         }
-        inside.add(deck::shaded(picture, picture.min.x + (plan.words.max.x - plan.picture.min.x) * 0.8, 120));
 
-        // The sun: as bright as there is of it past the emblem's flank, most as it breaks out there.
-        let cell = near.width();
-        let out = motion::smooth(motion::clamp01((near.center().x - cell * FLANK + 9.0 - sun.x) / 18.0));
-        let breaks = if self.poured || motion::reduced_flashes(&ctx) { 0.0 } else { (moment.day * PI).sin() };
-        let power = moment.day * (0.40 + 0.60 * out) * (1.0 + 0.5 * breaks);
-        light(&inside, sun, cell * 1.15, added(WARM, 0.34 * power));
-        light(&inside, sun, cell * 0.44, added(PALE, 0.62 * power));
-        rays(&inside, sun, cell * (0.75 + 0.30 * breaks), added(WARM, 0.42 * power * (0.25 + 0.75 * out)));
-        streak(&inside, sun, picture.width() * 0.46, added(PALE, 0.34 * power * out));
-        // The glow of the metal while it runs.
-        let runs = if moment.cast < 1.0 { (moment.cast * PI).sin() } else { 0.0 };
-        if runs > 0.0 {
-            let level = near.min.y + cell * (EMBLEM_MOULD.0 + EMBLEM_MOULD.1 * (1.0 - 2.0 * moment.cast));
-            light(&inside, pos2(near.center().x, level), cell * 0.62, added([255.0, 126.0, 34.0], 0.40 * runs));
-        }
+        // The sun: as bright as there is of it past the plate's edge, most as it breaks out there.
+        let across = near.width();
+        let out = motion::smooth(motion::clamp01((sun.x - near.max.x + 7.0) / 17.0));
+        let breaks = if self.built || motion::reduced_flashes(&ctx) { 0.0 } else { (moment.day * PI).sin() };
+        let power = moment.day * (0.45 + 0.55 * out) * (1.0 + 0.5 * breaks);
+        light(&inside, sun, across * 0.58, added(WARM, 0.34 * power));
+        light(&inside, sun, across * 0.17, added(PALE, 0.50 * power));
+        rays(&inside, sun, across * (0.42 + 0.16 * breaks), added(WARM, 0.40 * power * (0.25 + 0.75 * out)));
+        streak(&inside, sun, picture.width() * 0.46, added(PALE, 0.30 * power * out));
 
-        // The emblem, its flank toward the sun lit by it, and that light over its edge.
-        let low = Vec3::new(-0.94, -0.16, -0.30) * (moment.day * (0.45 + 0.75 * out));
-        let from_side = if moves && self.poured { self.since.map_or(1.0, |since| motion::out_back(motion::progress(now, since, 0.45), 1.0)) } else { 1.0 };
-        let stance = Stance { right: stance.right - 0.8 * (1.0 - from_side), low, ..stance };
-        foundry.paint(ui, &inside, near, Piece::Emblem, stance, moment.cast, 1.0);
-        // (Poured, it goes dark until the day comes.)
-        let dusk = moment.cast * (1.0 - moment.day);
-        if dusk > 0.0 && foundry.stands(Piece::Emblem) {
-            let seen = foundry::seen_at(near, stance, 0.0);
-            let outline = (0..6).map(|k| seen(Vec2::splat(0.5) + corner(k) * 1.01)).collect();
-            inside.add(Shape::convex_polygon(outline, Color32::from_black_alpha((118.0 * dusk) as u8), egui::Stroke::NONE));
+        // The logo, as far as it is built, the nanolathe's light with it; the day on its metal, and the pointer's lamp.
+        if moment.built < 1.0 {
+            light(&inside, near.min + vec2(logo::front(moment.built), 0.5) * near.size(), across * 0.42, added(NANO, 0.20 * (moment.built * PI).sin()));
         }
-        rim(&inside, near, stance, sun, power);
-        light(&inside, sun, cell * 0.30, added(PALE, 0.34 * power * out));
+        let clock = if moment.built < 1.0 { age } else { ambient as f32 };
+        logo::great(&inside, near, Built { share: moment.built, time: (!still).then_some(clock) }, Color32::WHITE);
+        // (Not so much of the day that the letter still in the lathe's light is lost in it.)
+        logo::light_on(&inside, near, sun, across * 0.55, added(WARM, 0.30 * power));
+        if let Some(pointer) = ctx.pointer_hover_pos().filter(|_| logo.hovered()) { self.lamp = pointer; }
+        let lamp = ctx.animate_bool_with_time(head.id.with("lamp"), moves && logo.hovered(), 0.25);
+        logo::light_on(&inside, near, self.lamp, across * 0.27, added(LAMP, 0.50 * lamp));
+        light(&inside, sun, across * 0.34, added(WARM, 0.07 * power));
+        light(&inside, sun, across * 0.065, added(PALE, 0.26 * power * out));
         inside.add(deck::eaves(picture));
 
-        // The strip along the foot, and the pipes.
-        let path = metal::pipe_frame_path(rect, PIPE);
-        let seam = rect.min.y + plan.seam();
-        painter.add(metal::plate(&ctx, Rect::from_min_max(pos2(path.min.x, seam), path.max), PANEL));
-        painter.add(metal::pipe_frame(rect, PIPE));
-        painter.add(metal::pipe_rule(path.x_range(), seam, PIPE, Some(AMBER.gamma_multiply(0.8))));
-        places(lean.y)
+        // The glass its words are on, and the steel round all of it.
+        let (bay, foot) = (place(plan.bay), place(plan.foot));
+        let mut works = Works::new(&ctx, weight);
+        works.of(frame);
+        works.shade_inside(if plan.beside { picture.with_max_x(bay.min.x) } else { picture }, 16.0 * weight, 0.8);
+        if plan.beside { works.fill(bay, Color32::from_rgba_unmultiplied(PANEL.r(), PANEL.g(), PANEL.b(), 212)); }
+        for glass in [bay, foot] { works.shade_inside(glass, 13.0 * weight, 0.75); }
+        if plan.beside { works.divider(bay.min.x, picture.min.y, picture.max.y); } else { works.divider_across(bay.min.y, rect.min.x, rect.max.x); }
+        works.divider_across(foot.min.y, rect.min.x, rect.max.x);
+        works.frame(frame);
+        painter.add(works.done());
+        places
     }
 
     /// How tall the words and what is on the strip came out: the next frame has room for them.
@@ -257,22 +265,6 @@ impl Dawn {
             (self.words, self.strip) = (words, strip);
             ctx.request_repaint();
         }
-    }
-}
-
-/// The game's name at `pos`, in the title screen's steel: its horizon goes with the light (`places.tilt`), and
-/// the day's first light crosses it from the sun's side.
-pub(super) fn lettering(painter: &Painter, pos: Pos2, name: Arc<Galley>, places: &Places) {
-    metal::chrome_tilted(painter, pos, name.clone(), places.tilt);
-    if places.gleam <= 0.0 || places.gleam >= 1.0 {
-        return;
-    }
-    let at = Rect::from_min_size(pos, name.size());
-    let reach = at.height() * 0.55;
-    let x = egui::lerp(at.max.x + reach..=at.min.x - reach, places.gleam);
-    for (share, bright) in [(1.0, 60), (0.6, 80), (0.25, 150)] {
-        let band = Rect::from_min_max(pos2(x - reach * share, at.min.y - 4.0), pos2(x + reach * share, at.max.y + 4.0));
-        painter.with_clip_rect(painter.clip_rect().intersect(band)).galley_with_override_text_color(pos, name.clone(), Color32::from_white_alpha(bright));
     }
 }
 
@@ -317,7 +309,7 @@ fn rays(painter: &Painter, middle: Pos2, reach: f32, colour: Color32) {
     }
     let mut mesh = Mesh::default();
     for k in 0..RAYS {
-        let own = |salt: u32| ((k * 73 + salt * 151) % 97) as f32 / 96.0;
+        let own = |which: u32| ((k * 73 + which * 151) % 97) as f32 / 96.0;
         let angle = (k as f32 + 0.8 * own(1)) / RAYS as f32 * TAU;
         let (long, wide) = (reach * (0.35 + 0.65 * own(2) * own(2)), 0.012 + 0.026 * own(3));
         let first = mesh.vertices.len() as u32;
@@ -356,71 +348,39 @@ fn streak(painter: &Painter, middle: Pos2, reach: f32, colour: Color32) {
     painter.add(Shape::mesh(mesh));
 }
 
-/// The emblem's corner `k`, from the middle of its cell (in parts of that; the first is its top).
-fn corner(k: usize) -> Vec2 {
-    Vec2::angled(k as f32 * FRAC_PI_3 - PI / 2.0) * EMBLEM_MOULD.1
-}
-
-/// The light of the sun behind the emblem in the cell `at` where it comes round its edge: all round a little, most
-/// next to the sun.
-fn rim(painter: &Painter, at: Rect, stance: Stance, sun: Pos2, power: f32) {
-    if power <= 0.0 {
-        return;
-    }
-    const STEPS: usize = 14;
-    let seen = foundry::seen_at(at, stance, 0.0);
-    let mut mesh = Mesh::default();
-    for k in 0..6 * STEPS {
-        let place = egui::lerp(corner(k / STEPS)..=corner(k / STEPS + 1), (k % STEPS) as f32 / STEPS as f32);
-        let edge = seen(Vec2::splat(0.5) + place);
-        let away = (edge - sun).length() / at.width();
-        let share = power * (0.07 + 0.80 * (-(away / 0.26).powi(2)).exp());
-        for (out, share) in [(0.93, 0.0), (1.0, share), (1.05 + 0.10 * share, 0.0)] {
-            mesh.colored_vertex(seen(Vec2::splat(0.5) + place * out), added(PALE, share));
-        }
-    }
-    let of = |k: usize, ring: usize| ((k % (6 * STEPS)) * 3 + ring) as u32;
-    for k in 0..6 * STEPS {
-        for ring in 0..2 {
-            mesh.add_triangle(of(k, ring), of(k, ring + 1), of(k + 1, ring));
-            mesh.add_triangle(of(k, ring + 1), of(k + 1, ring + 1), of(k + 1, ring));
-        }
-    }
-    painter.add(Shape::mesh(mesh));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// On every width and height of a page the words are clear of the emblem and its light, all of it is on the
-    /// plate, and the sun of the picture stands where the emblem has it, leaning or not.
+    /// On every width and height of a page the words are clear of the logo and what it throws, all of it is in the
+    /// frame, and the sun of the picture stands where the logo has it, leaning or not.
     #[test]
-    fn the_sun_stands_behind_the_emblem_everywhere() {
+    fn the_sun_breaks_past_the_logo_everywhere() {
         let picture = super::super::posters::orbit();
         let size = vec2(picture.size[0] as f32, picture.size[1] as f32);
-        for (width, tall, words, strip) in [(340.0, 420.0, 230.0, 90.0), (430.0, 420.0, 230.0, 90.0), (466.0, 230.0, 200.0, 60.0), (560.0, 240.0, 170.0, 40.0), (671.0, 440.0, 196.0, 40.0), (851.0, 556.0, 224.0, 40.0), (1290.0, 730.0, 260.0, 40.0), (1600.0, 1250.0, 270.0, 120.0)] {
-            let plan = Plan::of(width, tall, words, strip);
+        for (width, tall, words, strip, weight) in [
+            (340.0, 420.0, 230.0, 90.0, 0.62), (430.0, 420.0, 190.0, 90.0, 0.62), (619.0, 420.0, 180.0, 60.0, 0.62), (620.0, 420.0, 200.0, 60.0, 0.62), (671.0, 440.0, 196.0, 40.0, 0.74),
+            (858.0, 424.0, 170.0, 32.0, 0.62), (920.0, 590.0, 200.0, 32.0, 0.86), (1156.0, 680.0, 210.0, 32.0, 1.0), (1290.0, 730.0, 260.0, 40.0, 1.0), (1600.0, 1250.0, 270.0, 120.0, 1.0),
+        ] {
+            let plan = Plan::of(width, tall, words, strip, weight);
             let whole = Rect::from_min_size(Pos2::ZERO, plan.size);
-            for part in [plan.picture, plan.words, plan.emblem, plan.strip] {
-                assert!(whole.contains_rect(part) && part.is_positive(), "{width}x{tall}: {plan:?}");
+            for part in [plan.picture, plan.plate, plan.bay, plan.words, plan.foot, plan.strip] {
+                assert!(whole.expand(0.1).contains_rect(part) && part.is_positive(), "{width}x{tall}: {plan:?}");
             }
-            assert!(plan.picture.contains_rect(plan.emblem) && plan.words.height() >= words - 0.5, "{width}x{tall}: {plan:?}");
-            assert!(plan.strip.min.y > plan.seam() && plan.seam() > plan.picture.max.y);
-            if width >= BESIDE {
-                assert!(plan.words.max.x < plan.sun.x - 18.0 && plan.words.width() > 230.0, "{width}x{tall}: {plan:?}");
-            } else {
-                assert!(plan.words.max.y <= plan.emblem.min.y, "{width}x{tall}: {plan:?}");
-            }
+            let [left, top, right, bottom] = logo::plate_around(plan.plate.width());
+            let logo = Rect::from_min_max(plan.plate.min - vec2(left, top), plan.plate.max + vec2(right, bottom));
+            assert!(plan.picture.contains_rect(logo) && !logo.intersects(plan.bay), "{width}x{tall}: {plan:?}");
+            assert!(plan.plate.width() > 130.0 && plan.words.height() >= words - 0.5 && plan.words.width() >= 230.0 && plan.strip.height() >= strip - 0.5, "{width}x{tall}: {plan:?}");
+            assert!(plan.foot.min.y >= plan.words.max.y && plan.beside == (width >= BESIDE), "{width}x{tall}: {plan:?}");
             for lean in [Vec2::ZERO, vec2(1.0, -1.0), vec2(-1.0, 1.0)] {
                 let uv = sky(size, plan.picture, plan.sun, lean);
                 assert!(Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)).expand(0.0005).contains_rect(uv), "{width}x{tall}, {lean:?}: {uv:?}");
                 let shape = uv.width() * size.x / (uv.height() * size.y) / plan.picture.aspect_ratio();
                 assert!((shape - 1.0).abs() < 0.01, "{width}x{tall}: it is not stretched: {shape}");
                 let sun = plan.picture.min + (SUN.to_pos2() - uv.min) / uv.size() * plan.picture.size();
-                // (Leaning, it comes out from behind the emblem or goes behind it, and no further.)
+                // (Leaning, it comes out from behind the logo or goes behind it, and no further.)
                 let went = (sun - plan.sun).length();
-                assert!(if lean == Vec2::ZERO { went < 0.1 } else { (1.0..16.0).contains(&went) }, "{width}x{tall}, {lean:?}: {sun:?} for {:?}", plan.sun);
+                assert!(if lean == Vec2::ZERO { went < 0.1 } else { (1.0..24.0).contains(&went) }, "{width}x{tall}, {lean:?}: {sun:?} for {:?}", plan.sun);
             }
         }
     }
@@ -441,16 +401,16 @@ mod tests {
         assert!((at - SUN).length() < 0.006, "{:.4}, {:.4}", at.x, at.y);
     }
 
-    /// The day goes one way only, and is over: the first time with the emblem poured before it breaks.
+    /// The day goes one way only, and is over: the first time with the logo built up to its last letter before it breaks.
     #[test]
     fn a_day_breaks_and_is_over() {
-        for pours in [true, false] {
-            let mut last = Moment::of(0.0, pours);
-            assert_eq!(last, Moment { cast: if pours { 0.0 } else { 1.0 }, day: 0.0 });
-            for k in 1..200 {
-                let next = Moment::of(k as f32 * 0.01, pours);
-                assert!(next.cast >= last.cast && next.day >= last.day);
-                assert!(next.day == 0.0 || next.cast > 0.9, "the metal is there before the day");
+        for builds in [true, false] {
+            let mut last = Moment::of(0.0, builds);
+            assert_eq!(last, Moment { built: if builds { 0.0 } else { 1.0 }, day: 0.0 });
+            for k in 1..300 {
+                let next = Moment::of(k as f32 * 0.01, builds);
+                assert!(next.built >= last.built && next.day >= last.day);
+                assert!(next.day == 0.0 || next.built > 0.9, "the metal is there before the day");
                 last = next;
             }
             assert_eq!(last, Moment::OVER);

@@ -8,10 +8,10 @@
 //! whatever the seats, the screen's: they scroll where more than fit.
 
 use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
-use ta_ui::i18n::{n, t, tf, tracking};
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
-use ta_ui::widgets::{self as w, ActionButton};
+use ta_ui::widgets::{self as w, ActionButton, ListLook};
 
 use super::{Menu, MenuAction, Page, Slot, SlotKind, ai_choice, battle_options, mutator_tags, persona_width, settle_colours};
 use crate::palette::team_color;
@@ -26,9 +26,10 @@ const GAP: f32 = 24.0;
 const BODY: (f32, f32) = (480.0, 720.0);
 /// The middle column's width, the map's side: least and most.
 const MIDDLE: (f32, f32) = (300.0, 480.0);
-/// The most the seats' column takes.
-const SEATS: f32 = 640.0;
-/// A start's marker on the map: its radius.
+/// The seats' column's width: least (a computer's level as its three plates, beside its persona and
+/// its bonus, where the screen is wide enough for it) and most.
+const SEATS: (f32, f32) = (496.0, 640.0);
+/// A start's marker on the map: half its width, its dark edge with it.
 const MARKER: f32 = 10.0;
 /// The most a side of a match-up offered at a click (5 V 5: ten players, the most a battle has).
 const MATCH_UPS: usize = 5;
@@ -56,7 +57,8 @@ impl Menu {
         let body = (screen.height() - 24.0 - chrome).clamp(BODY.0, BODY.1).floor();
         let below = ctx.data(|d| d.get_temp::<f32>(kept("below_map"))).unwrap_or(220.0);
         let middle = (body - 30.0 - below).clamp(MIDDLE.0, MIDDLE.1).floor();
-        let width = (screen.width() - 120.0).clamp(1100.0, LIST + 2.0 * GAP + middle + SEATS).floor();
+        let width = (screen.width() - 120.0).clamp(1100.0, LIST + 2.0 * GAP + middle + SEATS.1).floor();
+        let middle = middle.min((width - LIST - 2.0 * GAP - SEATS.0).max(MIDDLE.0));
         let page = Panel::new("SKIRMISH").subtitle("CHOOSE A BATTLEFIELD AND YOUR OPPONENTS").width(width).exit(Exit::Back);
         let reveal = std::mem::take(&mut self.reveal);
         // The seat pointed at last frame, on its card or on the map: the other shows it too.
@@ -217,8 +219,8 @@ impl Menu {
         // (the way back to dealing them).
         let heading = ui.cursor().top();
         panel::section(ui, "BATTLEFIELD");
-        let words = w::galley(ui, RichText::new(t("BATTLEFIELD")).font(strong(13.5)).extra_letter_spacing(tracking(1.6))).size().x;
-        let row = Rect::from_min_max(pos2(ui.max_rect().left() + 32.0 + words, heading), pos2(ui.max_rect().right(), ui.cursor().top() - ui.spacing().item_spacing.y));
+        let words = w::galley(ui, RichText::new(t("BATTLEFIELD")).font(strong(13.5))).size().x;
+        let row = Rect::from_min_max(pos2(ui.max_rect().left() + words + 16.0, heading), pos2(ui.max_rect().right(), ui.cursor().top() - ui.spacing().item_spacing.y));
         let mut word = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
         self.starts_word(&mut word);
         let Some(m) = assets.selectable_maps.get(self.selected_map).cloned() else { return };
@@ -383,13 +385,14 @@ impl Menu {
             && let Some(k) = occupant[from]
         {
             let end = target.map_or(to, |t| at[t]);
-            painter.extend(Shape::dashed_line(&[at[from], end], Stroke::new(2.0, AMBER_BRIGHT), 6.0, 4.0));
+            painter.extend(Shape::dashed_line(&[at[from], end], Stroke::new(2.0, LIVE_BRIGHT), 6.0, 4.0));
             marker(&painter, to, team_color(self.slots[k].color), &(k + 1).to_string(), true, false);
         }
-        // (The one the keys are on: ringed, and told of as a pointer's is.)
+        // (The one the keys are on: framed, and told of as a pointer's is.)
         if let Some(i) = focused {
-            painter.circle_stroke(at[i], MARKER + 6.0, Stroke::new(5.0, Color32::BLACK));
-            painter.circle_stroke(at[i], MARKER + 6.0, Stroke::new(2.0, AMBER_BRIGHT));
+            let frame = Rect::from_center_size(at[i], egui::Vec2::splat(2.0 * MARKER + 9.0));
+            painter.rect_stroke(frame, 0.0, Stroke::new(5.0, Color32::BLACK), StrokeKind::Middle);
+            painter.rect_stroke(frame, 0.0, Stroke::new(2.0, LIVE_BRIGHT), StrokeKind::Middle);
             let words = self.start_words(occupant[i], me, starts.is_some());
             egui::Tooltip::always_open(ctx.clone(), ui.layer_id(), Id::new("skirmish_start_words"), Rect::from_center_size(at[i], egui::Vec2::splat(2.0 * MARKER + 20.0))).show(|ui| ui.label(words));
         }
@@ -463,7 +466,7 @@ impl Menu {
         } else {
             // (With nobody's seat the player's, the starts are only moved about.)
             let hint = if self.slots.iter().any(|s| s.kind == SlotKind::Human) { t("Click a start to begin there") } else { t("Drag a start onto another to swap them") };
-            let words = w::fitted_galley(ui, |size| RichText::new(hint).font(body(size)).color(STEEL_DIM), 12.0, ui.available_width(), 0.82);
+            let words = w::fitted_galley(ui, |size| RichText::new(hint).font(body(size)).color(STEEL_DIM), 12.0, ui.available_width(), 0.7);
             let (rect, response) = ui.allocate_exact_size(words.size(), Sense::hover());
             ui.painter().galley(rect.min, words, STEEL_DIM);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint));
@@ -663,7 +666,7 @@ impl Menu {
                 // Who plays it.
                 let before = slot.kind;
                 let kind_width = widths.kind.min(ui.available_width() - widths.side - widths.team - 26.0 - 3.0 * 8.0).max(96.0);
-                egui::ComboBox::from_id_salt(("kind", k)).selected_text(slot.label()).width(kind_width).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt(("kind", k)).selected_text(slot.label()).width(kind_width).show_list(ui, |ui| {
                     if ui.selectable_label(slot.kind == SlotKind::Human, t("You")).clicked() && slot.kind != SlotKind::Human {
                         slot.kind = SlotKind::Human;
                     }
@@ -686,13 +689,13 @@ impl Menu {
                 }
                 slot.side = slot.side.min(sides.len().saturating_sub(1));
                 if let Some(side) = sides.get(slot.side) {
-                    egui::ComboBox::from_id_salt(("side", k)).selected_text(&side.label).width(widths.side).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt(("side", k)).selected_text(&side.label).width(widths.side).show_list(ui, |ui| {
                         for (i, s) in sides.iter().enumerate() {
                             ui.selectable_value(&mut slot.side, i, &s.label);
                         }
                     });
                 }
-                egui::ComboBox::from_id_salt(("team", k)).selected_text(tf("Team {n}", &[("n", &(slot.team + 1))])).width(widths.team).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt(("team", k)).selected_text(tf("Team {n}", &[("n", &(slot.team + 1))])).width(widths.team).show_list(ui, |ui| {
                     // (As many teams as there can be players: everyone on their own.)
                     for team in 0..10u8 {
                         ui.selectable_value(&mut slot.team, team, tf("Team {n}", &[("n", &(team + 1))]));
@@ -708,16 +711,30 @@ impl Menu {
             // its bonus, under who plays it.
             let indent = 26.0 + 8.0;
             if let Some(mut difficulty) = slot.kind.difficulty() {
+                // (The bonus on a line of its own where the three do not stand side by side, as in a
+                // small window in Russian or Polish: the card grew past its column, and the whole page
+                // was shown smaller for it.)
+                let gap = ui.spacing().item_spacing.x;
+                let levels = w::combo_width(ui, ["EASY", "NORMAL", "HARD"].map(t), 0.0);
+                let beside = indent + levels + gap + widths.persona + gap + widths.bonus <= ui.available_width();
                 ui.horizontal(|ui| {
                     ui.add_space(indent);
-                    let rest = ui.available_width() - widths.bonus - ui.spacing().item_spacing.x;
+                    let rest = ui.available_width() - if beside { widths.bonus + gap } else { 0.0 };
                     ui.allocate_ui_with_layout(vec2(rest, 28.0), Layout::left_to_right(Align::Center), |ui| {
                         if ai_choice(ui, ("skirmish_persona", k), &mut difficulty, &mut slot.persona, widths.persona) {
                             slot.kind = SlotKind::computer(difficulty);
                         }
                     });
-                    bonus_combo(ui, ("skirmish_bonus", k), &mut slot.bonus, widths.bonus);
+                    if beside {
+                        bonus_combo(ui, ("skirmish_bonus", k), &mut slot.bonus, widths.bonus);
+                    }
                 });
+                if !beside {
+                    ui.horizontal(|ui| {
+                        ui.add_space(indent);
+                        bonus_combo(ui, ("skirmish_bonus", k), &mut slot.bonus, widths.bonus);
+                    });
+                }
             }
             // (Its options and then its bonus wrap within the card, as many lines as they take.)
             if slot.kind == SlotKind::ModAi {
@@ -749,9 +766,9 @@ impl Menu {
         ui.painter().set(
             background,
             Shape::Vec(vec![
-                Shape::rect_filled(rect, CornerRadius::same(3), if lit { Color32::from_white_alpha(14) } else { Color32::from_white_alpha(6) }),
-                Shape::rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, edge), StrokeKind::Inside),
-                Shape::rect_filled(Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2(4.0, rect.height() - 2.0)), CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, colour),
+                Shape::rect_filled(rect, CornerRadius::ZERO, if lit { Color32::from_white_alpha(14) } else { Color32::from_white_alpha(6) }),
+                Shape::rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, edge), StrokeKind::Inside),
+                Shape::rect_filled(Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2(4.0, rect.height() - 2.0)), CornerRadius::ZERO, colour),
             ]),
         );
         if pointed && matches!(did, SeatDid::Nothing) {
@@ -864,30 +881,26 @@ fn nearest(at: &[Pos2], p: Pos2, reach: f32) -> Option<usize> {
     at.iter().enumerate().map(|(i, q)| (i, q.distance(p))).filter(|&(_, d)| d <= reach).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
 }
 
-/// A player's start (and a seat's badge): a disc in their colour, their number on it; `lit`
-/// ringed bright (pointed at, or where a drag would put it), `chosen` ringed in brass (a start
+/// A player's start (and a seat's badge): a plate of their colour, their number on it; `lit`
+/// framed bright (pointed at, or where a drag would put it), `chosen` framed in green (a start
 /// the player chose).
 pub(crate) fn marker(painter: &egui::Painter, p: Pos2, fill: Color32, label: &str, lit: bool, chosen: bool) {
-    painter.circle_filled(p + vec2(0.0, 1.5), MARKER + 1.5, Color32::from_black_alpha(100));
+    let plate = crate::map_preview::plate(painter, p, MARKER - 1.0, fill);
     if chosen {
-        painter.circle_stroke(p, MARKER + 3.0, Stroke::new(2.0, AMBER));
+        painter.rect_stroke(plate.expand(1.5), 0.0, Stroke::new(2.0, LIVE), StrokeKind::Outside);
     }
-    painter.circle(p, MARKER, fill, Stroke::new(1.5, Color32::from_black_alpha(220)));
     if lit {
-        painter.circle_stroke(p, MARKER + (if chosen { 5.5 } else { 3.0 }), Stroke::new(2.0, CREAM));
+        painter.rect_stroke(plate.expand(if chosen { 4.0 } else { 1.5 }), 0.0, Stroke::new(2.0, CREAM), StrokeKind::Outside);
     }
-    // (Dark numerals on light colours: white is lost on them.)
-    let light = fill.r() as f32 * 0.299 + fill.g() as f32 * 0.587 + fill.b() as f32 * 0.114 > 150.0;
-    let ink = if light { Color32::from_rgb(20, 20, 20) } else { Color32::WHITE };
-    painter.text(p, egui::Align2::CENTER_CENTER, label, strong(12.0), ink.gamma_multiply(fill.a() as f32 / 255.0));
+    painter.text(p, egui::Align2::CENTER_CENTER, label, strong(12.0), crate::map_preview::numeral_on(fill).gamma_multiply(fill.a() as f32 / 255.0));
 }
 
-/// A start nobody is dealt: a dark ring, a point at its heart.
+/// A start nobody is dealt: a dark frame, a point at its heart.
 pub(crate) fn free_marker(painter: &egui::Painter, p: Pos2, lit: bool) {
     // (No number: the numbers on the map are the players'.)
-    let ring = if lit { CREAM } else { Color32::from_white_alpha(110) };
-    painter.circle(p, MARKER - 3.0, Color32::from_black_alpha(110), Stroke::new(1.5, ring));
-    painter.circle_filled(p, if lit { 3.0 } else { 2.0 }, ring);
+    let edge = if lit { CREAM } else { Color32::from_white_alpha(110) };
+    painter.rect(Rect::from_center_size(p, egui::Vec2::splat(2.0 * MARKER - 7.0)), 0.0, Color32::from_black_alpha(110), Stroke::new(1.5, edge), StrokeKind::Outside);
+    painter.rect_filled(Rect::from_center_size(p, egui::Vec2::splat(if lit { 5.0 } else { 3.0 })), 0.0, edge);
 }
 
 /// "YOU" under the player's own start, its marker of `radius` at `p`.
@@ -895,17 +908,17 @@ pub(crate) fn you_label(painter: &egui::Painter, p: Pos2, radius: f32) {
     let words = painter.layout_no_wrap(t("YOU").to_string(), strong(9.5), CREAM);
     let at = p + vec2(0.0, radius + 4.0 + words.size().y / 2.0);
     let plate = Rect::from_center_size(at, words.size() + vec2(8.0, 2.0));
-    painter.rect_filled(plate, CornerRadius::same(2), Color32::from_black_alpha(170));
+    painter.rect_filled(plate, CornerRadius::ZERO, Color32::from_black_alpha(170));
     painter.galley(plate.center() - words.size() / 2.0, words, CREAM);
 }
 
-/// Words that do something when clicked: amber capitals, underlined under the pointer.
+/// Words that do something when clicked: cream capitals, underlined under the pointer.
 fn text_link(ui: &mut Ui, words: &str) -> egui::Response {
-    let text = RichText::new(t(words)).font(strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.0));
-    let response = ui.add(egui::Label::new(text.clone().color(AMBER)).sense(Sense::click()));
+    let text = RichText::new(t(words)).font(strong(11.0));
+    let response = ui.add(egui::Label::new(text.clone().color(CREAM)).sense(Sense::click()));
     if response.hovered() {
         let rect = response.rect;
-        ui.painter().hline(rect.x_range(), rect.bottom() + 1.0, Stroke::new(1.0, AMBER_BRIGHT));
+        ui.painter().hline(rect.x_range(), rect.bottom() + 1.0, Stroke::new(1.0, CREAM_BRIGHT));
     }
     w::focus_ring(ui, &response, response.rect.expand2(vec2(2.0, 0.0)));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -917,16 +930,16 @@ fn bonus_words(bonus: ta_sim::AiBonus) -> String {
 }
 
 /// A computer player's bonus in a drop-down (a skirmish's seat, where a row of four would not fit
-/// beside its level and persona), in amber when it has one; true when it changed.
+/// beside its level and persona), in green when it has one; true when it changed.
 fn bonus_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, bonus: &mut ta_sim::AiBonus, width: f32) -> bool {
     let mut changed = false;
     let chosen = *bonus;
     let words = RichText::new(bonus_words(chosen));
-    let words = if chosen.any() { words.color(AMBER_BRIGHT) } else { words };
+    let words = if chosen.any() { words.color(LIVE_BRIGHT) } else { words };
     egui::ComboBox::from_id_salt(id)
         .selected_text(words)
         .width(width)
-        .show_ui(ui, |ui| {
+        .show_list(ui, |ui| {
             for b in ta_sim::AiBonus::ALL {
                 if ui.selectable_label(chosen == b, bonus_words(b)).clicked() && chosen != b {
                     *bonus = b;
@@ -965,7 +978,7 @@ pub(crate) fn rules_strip(ui: &mut Ui, id: &str, rules: &ta_sim::GameRules, edit
             for (tag, color) in rules_tags(rules) {
                 w::tag_words(ui, &tag, color);
             }
-            ui.label(RichText::new(if editable { t("CHANGE") } else { t("DETAILS") }).font(strong(11.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+            ui.label(RichText::new(if editable { t("CHANGE") } else { t("DETAILS") }).font(strong(11.0)).color(CREAM));
         });
     });
     let rect = strip.response.rect;
@@ -976,8 +989,8 @@ pub(crate) fn rules_strip(ui: &mut Ui, id: &str, rules: &ta_sim::GameRules, edit
     ui.painter().set(
         background,
         Shape::Vec(vec![
-            Shape::rect_filled(rect, CornerRadius::same(3), if hovered { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(60) }),
-            Shape::rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, if hovered { AMBER_DIM } else { LINE }), StrokeKind::Inside),
+            Shape::rect_filled(rect, CornerRadius::ZERO, if hovered { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(60) }),
+            Shape::rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, if hovered { LIVE_DIM } else { LINE }), StrokeKind::Inside),
         ]),
     );
     w::focus_ring(ui, &response, rect.shrink(3.0));
@@ -1020,7 +1033,7 @@ pub(crate) fn rules_dialog(ctx: &egui::Context, id: &str, subtitle: &str, rules:
 /// What map `m` is, under its name (`across` wide): its world, its size and how many it is for; what
 /// is said of it, two lines at most (the rest under the pointer); its wind, tides and gravity.
 pub(crate) fn map_facts(ui: &mut Ui, m: &crate::setup::MapEntry, across: f32) {
-    ui.label(RichText::new(tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)])).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+    ui.label(RichText::new(tf("{planet} · {size} · UP TO {n} PLAYERS", &[("planet", &m.planet.to_uppercase()), ("size", &m.size), ("n", &m.start_positions)])).font(strong(11.5)).color(CREAM));
     if !m.description.is_empty() {
         let mut words = egui::text::LayoutJob::simple(m.description.clone(), body(13.0), TEXT, across);
         words.wrap.max_rows = 2;
@@ -1046,7 +1059,7 @@ pub(crate) fn map_facts(ui: &mut Ui, m: &crate::setup::MapEntry, across: f32) {
 }
 
 /// The rules in brief, as tags: those that are not a new skirmish's (STANDARD where none is),
-/// then the mutators (in amber).
+/// then the mutators (in cream).
 fn rules_tags(rules: &ta_sim::GameRules) -> Vec<(String, Color32)> {
     let new = ta_sim::GameRules::default();
     let mut tags = Vec::new();
@@ -1075,7 +1088,7 @@ fn rules_tags(rules: &ta_sim::GameRules) -> Vec<(String, Color32)> {
     if rules.unit_limit != new.unit_limit {
         tags.push((tf("{n} UNITS EACH", &[("n", &rules.unit_limit)]), STEEL));
     }
-    tags.extend(mutator_tags(&rules.mutators).into_iter().map(|tag| (tag, AMBER)));
+    tags.extend(mutator_tags(&rules.mutators).into_iter().map(|tag| (tag, CREAM)));
     if tags.is_empty() {
         tags.push((t("STANDARD").to_string(), STEEL));
     }
@@ -1087,10 +1100,10 @@ fn rules_tags(rules: &ta_sim::GameRules) -> Vec<(String, Color32)> {
 /// badges side by side, a VS between each two.
 fn versus(ui: &Ui, rect: Rect, teams: &[Vec<Fighter>], names: bool) {
     let painter = ui.painter();
-    painter.rect(rect, CornerRadius::same(3), Color32::from_black_alpha(70), Stroke::new(1.0, LINE), StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::ZERO, Color32::from_black_alpha(70), Stroke::new(1.0, LINE), StrokeKind::Inside);
     let vs = |at: Pos2, size: f32| {
         painter.text(at + vec2(0.0, 2.0), Align2::CENTER_CENTER, t("VS"), display(size), Color32::from_black_alpha(160));
-        painter.text(at, Align2::CENTER_CENTER, t("VS"), display(size), AMBER_BRIGHT);
+        painter.text(at, Align2::CENTER_CENTER, t("VS"), display(size), CREAM_BRIGHT);
     };
     let entry = |fighter: &Fighter, at: Pos2, room: f32, right: bool| {
         let badge = if right { at + vec2(-MARKER, 0.0) } else { at + vec2(MARKER, 0.0) };
@@ -1210,6 +1223,41 @@ mod tests {
                 assert!(used.height() < 100.0, "{} high in {wide} points", used.height());
             }
         }
+    }
+
+    /// A seat keeps to its column in every language, a computer's bonus on a line of its own where it
+    /// does not stand beside its level and persona: down to the column of the smallest window, and
+    /// that with its scroll bar.
+    #[test]
+    fn a_seat_keeps_to_its_column() {
+        crate::hud::languages::each("menu::skirmish::tests::a_seat_keeps_to_its_column", &crate::hud::languages::ALL, |code| {
+            let assets = super::super::tests::assets();
+            let sides = crate::setup::side_choices(&assets.data);
+            let mut menu = Menu::new(&assets);
+            menu.slots = vec![seat(SlotKind::Human, 0), seat(SlotKind::AiNormal, 1), seat(SlotKind::AiHard, 2)];
+            let ctx = egui::Context::default();
+            ta_ui::theme::install(&ctx);
+            let least = 1100.0 - LIST - 2.0 * GAP - MIDDLE.0;
+            for wide in [least - 24.0, least, SEATS.0, 560.0, SEATS.1] {
+                let mut used = Vec::new();
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    used.clear();
+                    ui.vertical(|ui| {
+                        ui.set_width(wide);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let widths = SeatWidths::new(ui, &sides, &[]);
+                        for k in 0..3 {
+                            used.push(ui.scope(|ui| menu.seat(ui, k, 3, &sides, &[], &widths, false)).response.rect);
+                        }
+                    });
+                })
+                .drop_without_applying_deltas();
+                for (k, card) in used.iter().enumerate() {
+                    assert!(card.width() <= wide + 0.5, "{code}: seat {} is {} of {wide} points", k + 1, card.width());
+                }
+            }
+        });
     }
 
     /// A seat placed on another's start swaps starts with it, both kept; placed on a free start it

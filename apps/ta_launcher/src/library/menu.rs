@@ -1,8 +1,8 @@
 //! The libraries' context menus (Mods, Maps, Skins). A right-click on a card or a list's row
 //! (or Shift+F10, or the Menu key, on the one with the keys) chooses it and opens a plate of what
 //! can be done with it there: the page's own actions for it, a mark before each, what cannot be
-//! done now dimmed with the reason under its name. The plate is the launcher's hints' metal (a
-//! brass edge along its top), heavier: the item's name heads it.
+//! done now dimmed with the reason under its name. The plate is dark glass in a small steel frame, as
+//! the launcher's hints are: the item's name heads it.
 //!
 //! While it is open it is over everything (the page under it takes no clicks and keeps no keys):
 //! Escape, a click outside it or the wheel close it; the arrows, Home, End and Tab go from entry
@@ -15,6 +15,7 @@ use egui::{
 };
 use ta_ui::metal;
 use ta_ui::sound::{self, UiSound};
+use ta_ui::steel::{self, Works};
 use ta_ui::tooltip::TooltipExt as _;
 
 use crate::theme::*;
@@ -37,9 +38,9 @@ pub enum Icon {
     Cancel,
     /// A switch's lamp: lit for what turns on, dark for what turns off.
     Switch(bool),
-    /// A lamp of a colour, lit when it is so now: the armies' skins (green yours, amber the
-    /// enemy's), as their cards' lamps.
-    Lamp(Color32, bool),
+    /// A lamp, lit when it is so now: whether your units wear the skin; and whether the enemy's do.
+    Yours(bool),
+    Enemy(bool),
     Up,
     Down,
     Top,
@@ -61,8 +62,6 @@ pub enum Icon {
     /// Out of a tray: shared.
     Export,
     Remove,
-    /// One of several, of which the ticked one is chosen: the order.
-    Chosen(bool),
     /// Made new.
     New,
     /// Looked through again.
@@ -73,7 +72,7 @@ pub enum Icon {
     Dice,
 }
 
-/// How an entry stands out: the page's main action in brass, removal in rust red.
+/// How an entry stands out: the page's main action in bright letters, removal in red.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
     Plain,
@@ -111,7 +110,7 @@ impl<A> Entry<A> {
         self
     }
 
-    /// The page's main action for the item, in brass.
+    /// The page's main action for the item, in bright letters.
     pub fn main(&mut self) -> &mut Self {
         self.tone = Tone::Main;
         self
@@ -240,7 +239,7 @@ const NOTED_WIDTH: f32 = 300.0;
 const MAX_WIDTH: f32 = 340.0;
 
 fn label_text(label: &str) -> RichText {
-    RichText::new(label).font(strong(12.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6))
+    RichText::new(label).font(strong(12.5))
 }
 
 fn keys_text(keys: &str) -> RichText {
@@ -420,7 +419,7 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
     // The heading: the item's name over what it is.
     let room = width - 2.0 * PAD;
     let line = |text: &str, font: egui::FontId| egui::WidgetText::from(RichText::new(text).font(font)).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-    let title = line(&menu.title, strong(13.5));
+    let title = line(&menu.title.to_uppercase(), strong(14.5));
     let caption = (!menu.caption.is_empty()).then(|| line(&menu.caption, body(11.5)));
     let bare = menu.title.is_empty();
     let heading = if bare { 3.0 } else { 9.0 + title.size().y + caption.as_ref().map_or(0.0, |c| c.size().y + 1.0) + 8.0 };
@@ -430,7 +429,7 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
         if let Some(caption) = caption {
             ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0 + title.size().y + 1.0), caption, STEEL);
         }
-        ui.painter().add(metal::seam(head.x_range().shrink(6.0), head.bottom() - 0.5));
+        ui.painter().hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, LINE));
     }
     ui.add_space(4.0);
     // The keys: from entry to entry (those that can be chosen), never out of the menu.
@@ -447,7 +446,7 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
             Line::Rule if at == last => {}
             Line::Rule => {
                 let (rule, _) = ui.allocate_exact_size(vec2(width, 9.0), Sense::hover());
-                ui.painter().add(metal::seam(rule.x_range().shrink(10.0), rule.center().y));
+                ui.painter().hline(rule.x_range().shrink(PAD), rule.center().y.round() - 0.5, Stroke::new(1.0, LINE));
                 said = None;
             }
             Line::Entry(entry) => {
@@ -462,15 +461,13 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
     ui.add_space(5.0);
     let rect = Rect::from_min_size(top, vec2(width, ui.cursor().min.y - top.y));
     let ctx = ui.ctx().clone();
-    let brass = Rect::from_min_max(rect.min + vec2(1.0, 1.0), pos2(rect.max.x - 1.0, rect.min.y + 3.0));
+    let frame = rect.expand(steel::SLIM_INSET - 1.0);
+    let mut works = Works::new(&ctx, 1.0);
+    works.of(frame).glass(rect.expand(1.0), PANEL);
+    works.slim(frame);
     ui.painter().set(background, Shape::Vec(vec![
-        egui::Shadow { offset: [0, 8], blur: 22, spread: 0, color: Color32::from_black_alpha(170) }.as_shape(rect, 3.0).into(),
-        metal::plate(&ctx, rect, PANEL),
-        // (The heading a shade lighter, as a plate's lit top.)
-        metal::vgrad(Rect::from_min_max(rect.min, pos2(rect.max.x, head.bottom())), Color32::from_white_alpha(9), Color32::TRANSPARENT),
-        Shape::rect_stroke(rect, 3.0, Stroke::new(1.0, metal::STEEL_EDGE), StrokeKind::Inside),
-        Shape::rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.0, Color32::from_white_alpha(8)), StrokeKind::Inside),
-        metal::vgrad(brass, AMBER, AMBER_DIM),
+        egui::Shadow { offset: [3, 8], blur: 22, spread: 0, color: Color32::from_black_alpha(190) }.as_shape(frame, 0.0).into(),
+        works.done(),
     ]));
 }
 
@@ -523,7 +520,7 @@ fn keys(ui: &Ui, enabled: &[Id], focus_first: bool) {
 }
 
 /// One entry: its mark, its name, its key, and (`say_why`) why not when it cannot be chosen; under
-/// the pointer or with the keys, a brass lead and a warm band (red for removal). Chosen: whether
+/// the pointer or with the keys, a lit edge and a green wash (red for removal). Chosen: whether
 /// by the keys.
 fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool) -> Option<bool> {
     let enabled = entry.enabled();
@@ -549,19 +546,19 @@ fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool
         let band = rect.shrink2(vec2(4.0, 1.0));
         let danger = entry.tone == Tone::Danger;
         if hot {
-            let (deep, lead) = if danger { (RED_DEEP, RED) } else { (AMBER_DEEP, AMBER) };
+            let (deep, lead) = if danger { (RED_DEEP, RED) } else { (LIVE_DEEP, LIVE) };
             widgets::gradient_h(painter, band, deep, deep.gamma_multiply(0.15));
-            painter.rect_filled(Rect::from_min_size(band.min, vec2(3.0, band.height())), 1.0, lead);
+            painter.rect_filled(Rect::from_min_size(band.min, vec2(3.0, band.height())), 0.0, lead);
             if response.is_pointer_button_down_on() {
-                painter.rect_filled(band, 2.0, Color32::from_black_alpha(40));
+                painter.rect_filled(band, 0.0, Color32::from_black_alpha(40));
             }
         }
         let tint = match (enabled, entry.tone, hot) {
             (false, ..) => STEEL_DIM,
             (true, Tone::Danger, false) => RED,
             (true, Tone::Danger, true) => Color32::from_rgb(246, 140, 120),
-            (true, Tone::Main, false) => AMBER,
-            (true, Tone::Main, true) | (true, Tone::Plain, true) => AMBER_BRIGHT,
+            (true, Tone::Main, false) => CREAM,
+            (true, Tone::Main, true) | (true, Tone::Plain, true) => CREAM_BRIGHT,
             (true, Tone::Plain, false) => STEEL,
         };
         let middle = rect.top() + ROW / 2.0;
@@ -569,7 +566,7 @@ fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool
         let text = match (enabled, entry.tone, hot) {
             (false, ..) => STEEL_DIM,
             (true, Tone::Danger, _) => tint,
-            (true, Tone::Main, false) => AMBER_BRIGHT,
+            (true, Tone::Main, false) => CREAM_BRIGHT,
             (true, _, true) => TEXT_BRIGHT,
             (true, Tone::Plain, false) => TEXT,
         };
@@ -580,7 +577,7 @@ fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool
         if let Some(keys) = keys {
             // (A key the page answers too, as a small keycap at the right.)
             let cap = Rect::from_min_size(pos2(rect.right() - PAD - keys.size().x - 10.0, middle - 8.0), vec2(keys.size().x + 10.0, 16.0));
-            painter.rect(cap, 2.0, INSET, Stroke::new(1.0, if hot { AMBER_DIM } else { LINE }), StrokeKind::Inside);
+            painter.rect(cap, 0.0, INSET, Stroke::new(1.0, if hot { STEEL_DIM } else { LINE_HI }), StrokeKind::Inside);
             painter.galley_with_override_text_color(cap.center() - keys.size() / 2.0, keys, if enabled { STEEL } else { STEEL_DIM });
         }
         if let Some(why) = why {
@@ -628,8 +625,8 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, colour: Color32)
         Icon::Switch(on) => {
             painter.add(metal::lamp(c, 3.8, GREEN, if on { 1.0 } else { 0.0 }));
         }
-        Icon::Lamp(lamp, lit) => {
-            painter.add(metal::lamp(c, 3.8, lamp, if lit { 1.0 } else { 0.0 }));
+        Icon::Yours(lit) | Icon::Enemy(lit) => {
+            painter.add(metal::lamp(c, 3.8, LIVE, if lit { 1.0 } else { 0.0 }));
         }
         Icon::Up => glyph(widgets::Glyph::Up, 0.8),
         Icon::Down => glyph(widgets::Glyph::Down, 0.8),
@@ -692,7 +689,6 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, colour: Color32)
             painter.add(Shape::line(vec![p(-3.6, -2.6), p(0.0, -6.2), p(3.6, -2.6)], stroke));
         }
         Icon::Remove => glyph(widgets::Glyph::Trash, 0.85),
-        Icon::Chosen(chosen) => if chosen { glyph(widgets::Glyph::Tick, 0.85) },
         Icon::New => {
             painter.line_segment([p(-5.0, 0.0), p(5.0, 0.0)], Stroke::new(1.8, colour));
             painter.line_segment([p(0.0, -5.0), p(0.0, 5.0)], Stroke::new(1.8, colour));
@@ -807,7 +803,7 @@ mod tests {
         frame(Vec::new(), &mut picked);
         let texts = text_of(&frame(Vec::new(), &mut picked));
         let find = |texts: &[(String, Rect)], label: &str| texts.iter().find(|(text, _)| text == label).map(|(_, rect)| *rect);
-        assert!(find(&texts, "Coast To Coast").is_some() && find(&texts, "Not now").is_some(), "the heading and the reason show: {texts:?}");
+        assert!(find(&texts, "COAST TO COAST").is_some() && find(&texts, "Not now").is_some(), "the heading and the reason show: {texts:?}");
         let open_entry = find(&texts, "OPEN").expect("its entries in capitals");
         assert!(open_entry.left() > at.x && open_entry.top() > at.y, "it opens at the pointer, down and to the right: {open_entry:?}");
         // The dimmed entry does nothing; the others are chosen with a click, which closes it.

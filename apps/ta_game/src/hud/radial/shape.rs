@@ -5,7 +5,7 @@
 //!
 //! A sector is cut as a machined plate is: its sides are parallel to the line between it and its
 //! neighbour (so the gap is as wide at the rim as at the hub, not wider), and its corners are
-//! round. Everything here is plain geometry, with no egui context to draw in (the drawing is
+//! square. Everything here is plain geometry, with no egui context to draw in (the drawing is
 //! `paint.rs`), so it is tested for what it should be: whole, inside the ring, and where the
 //! pointer's picking (`radial::pick`) says it is.
 
@@ -35,9 +35,6 @@ pub fn segments(span: f32) -> usize {
     ((span.abs() / STEP).ceil() as usize).clamp(2, 96)
 }
 
-/// How many rows each round corner is cut into.
-const CORNER_ROWS: usize = 3;
-
 /// A sector of the ring: where it lies and how it is cut.
 #[derive(Clone, Copy, Debug)]
 pub struct Sector {
@@ -50,8 +47,6 @@ pub struct Sector {
     pub a1: f32,
     /// How wide the gap between neighbours is (points): the sides run parallel to its middle line.
     pub gap: f32,
-    /// The radius of its four corners (points).
-    pub corner: f32,
 }
 
 /// One row of a sector's grid.
@@ -63,33 +58,15 @@ struct Row {
 }
 
 impl Sector {
-    /// The sector's rows, inner edge first: where the straight sides are, a row at the inner
-    /// and outer edge, and between them the quarter circle of each corner.
-    fn rows(&self) -> Vec<Row> {
-        let depth = (self.r1 - self.r0).max(0.0);
-        let corner = self.corner.clamp(0.0, depth / 2.0);
-        let mut at: Vec<(f32, f32)> = Vec::new();
-        if corner >= 0.75 {
-            // (How far along the radius, and how far in from the side, each step of the arc is.)
-            let arc = |k: usize| {
-                let theta = std::f32::consts::FRAC_PI_2 * k as f32 / CORNER_ROWS as f32;
-                (corner * (1.0 - theta.cos()), corner * (1.0 - theta.sin()))
-            };
-            at.extend((0..=CORNER_ROWS).map(|k| arc(k)).map(|(d, inset)| (self.r0 + d, inset)));
-            at.extend((0..=CORNER_ROWS).rev().map(|k| arc(k)).map(|(d, inset)| (self.r1 - d, inset)));
-        } else {
-            at.extend([(self.r0, 0.0), (self.r1, 0.0)]);
-        }
-        at.dedup_by(|b, a| (b.0 - a.0).abs() < 1e-3 && (b.1 - a.1).abs() < 1e-3);
-        at.into_iter()
-            .map(|(r, inset)| {
-                // (The side is a straight line parallel to the gap's middle one: at radius r the
-                // angle it makes with it is the arcsine of its distance over r.)
-                let delta = ((self.gap / 2.0 + inset) / r.max(1.0)).clamp(0.0, 1.0).asin();
-                let (lo, hi) = (self.a0 + delta, self.a1 - delta);
-                if lo < hi { Row { r, lo, hi } } else { Row { r, lo: (self.a0 + self.a1) / 2.0, hi: (self.a0 + self.a1) / 2.0 } }
-            })
-            .collect()
+    /// The sector's rows: its inner edge and its outer one, between them the straight sides.
+    fn rows(&self) -> [Row; 2] {
+        [self.r0, self.r1].map(|r| {
+            // (The side is a straight line parallel to the gap's middle one: at radius r the
+            // angle it makes with it is the arcsine of its distance over r.)
+            let delta = (self.gap / 2.0 / r.max(1.0)).clamp(0.0, 1.0).asin();
+            let (lo, hi) = (self.a0 + delta, self.a1 - delta);
+            if lo < hi { Row { r, lo, hi } } else { Row { r, lo: (self.a0 + self.a1) / 2.0, hi: (self.a0 + self.a1) / 2.0 } }
+        })
     }
 
     /// Whether the box `b` lies in the sector (of half the ring or less, or a plate on its own),
@@ -191,7 +168,7 @@ impl Tess {
 
     /// A band along the outline, from `offsets.0` to `offsets.1` points out along the normal
     /// (negative: inside), the colours at its two edges from `colour(index along the outline,
-    /// normal)`: a bevel on the inside, a glow or a shadow outside.
+    /// normal)`: a glow or a shadow round the shape.
     pub fn strip(&self, offsets: (f32, f32), colour: impl Fn(usize, Vec2) -> (Color32, Color32)) -> Mesh {
         let p = self.outline_points();
         let normals = self.outline_normals();
@@ -205,6 +182,36 @@ impl Tess {
         for i in 0..n as u32 {
             let (a, b) = (2 * i, 2 * ((i + 1) % n as u32));
             mesh.indices.extend([a, a + 1, b, a + 1, b + 1, b]);
+        }
+        mesh
+    }
+
+    /// A bevel cut into the shape, from `offsets.0` to `offsets.1` points in from its outline, the
+    /// colours at its two edges from `colour(normal)`: as wide at a corner as along a side, each
+    /// side lit by the way it faces itself, up to the line where it meets the next.
+    pub fn bevel(&self, offsets: (f32, f32), colour: impl Fn(Vec2) -> (Color32, Color32)) -> Mesh {
+        let p = self.outline_points();
+        let n = p.len();
+        // (The way each stretch of the outline faces, from its point to the next.)
+        let faces: Vec<Vec2> = (0..n)
+            .map(|i| {
+                let t = p[(i + 1) % n] - p[i];
+                vec2(t.y, -t.x).normalized()
+            })
+            .collect();
+        let mut mesh = Mesh::default();
+        for i in 0..n {
+            for k in [i, (i + 1) % n] {
+                let (before, after) = (faces[(k + n - 1) % n], faces[k]);
+                let along = before.dot(after);
+                // (In from both stretches at once. The small turns of a curve share one light.)
+                let inwards = -(before + after) / (1.0 + along).max(0.5);
+                let (a, b) = colour(if along > 0.9 { (before + after).normalized() } else { faces[i] });
+                mesh.vertices.push(Vertex::untextured(p[k] + inwards * offsets.0, a));
+                mesh.vertices.push(Vertex::untextured(p[k] + inwards * offsets.1, b));
+            }
+            let at = 4 * i as u32;
+            mesh.indices.extend([at, at + 1, at + 2, at + 1, at + 3, at + 2]);
         }
         mesh
     }
@@ -287,10 +294,10 @@ pub fn disc(centre: Pos2, stops: &[(f32, Color32)]) -> Mesh {
 mod tests {
     use super::*;
 
-    fn sector(count: usize, i: usize, gap: f32, corner: f32) -> Sector {
+    fn sector(count: usize, i: usize, gap: f32) -> Sector {
         let step = std::f32::consts::TAU / count as f32;
         let a = i as f32 * step;
-        Sector { centre: pos2(300.0, 300.0), r0: 52.0, r1: 132.0, a0: a - step / 2.0, a1: a + step / 2.0, gap, corner }
+        Sector { centre: pos2(300.0, 300.0), r0: 52.0, r1: 132.0, a0: a - step / 2.0, a1: a + step / 2.0, gap }
     }
 
     /// Every vertex lies inside the ring between the radii, and the triangles are whole and
@@ -299,7 +306,7 @@ mod tests {
     fn a_sector_is_a_whole_grid_inside_the_ring() {
         for count in [1usize, 2, 3, 5, 8, 9, 12] {
             for i in 0..count {
-                let s = sector(count, i, 3.0, 5.0);
+                let s = sector(count, i, 3.0);
                 let t = s.tessellate();
                 assert_eq!(t.points.len(), t.param.len());
                 assert_eq!(t.indices.len() % 3, 0);
@@ -317,7 +324,7 @@ mod tests {
     /// The outline visits each point of the grid's rim once, in a closed loop, and nothing inside.
     #[test]
     fn the_outline_is_the_grids_rim() {
-        let s = sector(8, 3, 3.0, 5.0);
+        let s = sector(8, 3, 3.0);
         let t = s.tessellate();
         let mut seen = t.outline.clone();
         seen.sort_unstable();
@@ -335,7 +342,7 @@ mod tests {
     #[test]
     fn the_normals_point_outwards() {
         for count in [2usize, 5, 9] {
-            let t = sector(count, 1, 3.0, 5.0).tessellate();
+            let t = sector(count, 1, 3.0).tessellate();
             let (points, normals) = (t.outline_points(), t.outline_normals());
             for (p, n) in points.iter().zip(&normals) {
                 assert!(!t.contains(*p + *n * 1.5), "{count}: out of the shape at {p:?}");
@@ -350,7 +357,7 @@ mod tests {
     fn a_sector_holds_what_lies_inside_it() {
         for count in [2usize, 3, 5, 8, 9] {
             for i in 0..count {
-                let s = sector(count, i, 3.0, 0.0);
+                let s = sector(count, i, 3.0);
                 let t = s.tessellate();
                 let middle = polar(s.centre, i as f32 * std::f32::consts::TAU / count as f32, (s.r0 + s.r1) / 2.0);
                 assert!(s.holds(Rect::from_center_size(middle, vec2(20.0, 12.0)), 2.0), "{count}/{i}");
@@ -377,7 +384,7 @@ mod tests {
         for count in 1..=9usize {
             for i in 0..count {
                 let a = crate::radial::angle(i, count);
-                let s = if count == 1 { Sector { a0: a - 3.0, a1: a + 3.0, ..sector(1, 0, 3.0, 5.0) } } else { sector(count, i, 3.0, 5.0) };
+                let s = if count == 1 { Sector { a0: a - 3.0, a1: a + 3.0, ..sector(1, 0, 3.0) } } else { sector(count, i, 3.0) };
                 let t = s.tessellate();
                 let mid = polar(s.centre, a, (s.r0 + s.r1) / 2.0);
                 assert!(t.contains(mid), "{i} of {count}");
@@ -394,40 +401,82 @@ mod tests {
     /// to the line between them, half the gap from it.
     #[test]
     fn the_gap_between_neighbours_does_not_widen_outwards() {
-        let s = sector(8, 0, 4.0, 0.0);
+        let s = sector(8, 0, 4.0);
         let divider = polar(s.centre, s.a1, 1.0) - s.centre;
-        let rows = s.rows();
-        assert_eq!(rows.len(), 2, "square corners: a row at each edge");
-        for row in rows {
+        for row in s.rows() {
             let edge = polar(s.centre, row.hi, row.r) - s.centre;
             let distance = (edge.x * divider.y - edge.y * divider.x).abs();
             assert!((distance - 2.0).abs() < 0.01, "at {}: {distance} from the line between them", row.r);
         }
     }
 
-    /// Round corners cut the plate's corners: less area than the square-cornered one, by about what
-    /// four corners of that radius take.
+    /// A plate's corners are square: its outline turns by about a right angle four times, and elsewhere
+    /// by no more than a step of its curves.
     #[test]
-    fn round_corners_take_the_corners_off() {
-        let square = sector(8, 0, 3.0, 0.0).tessellate();
-        let round = sector(8, 0, 3.0, 5.0).tessellate();
-        let taken = square.area() - round.area();
-        let expected = 4.0 * (1.0 - std::f32::consts::FRAC_PI_4) * 25.0;
-        assert!(taken > 0.0);
-        assert!((taken - expected).abs() < expected * 0.35, "took {taken}, about {expected} expected");
-        // (And the corner is round: the outline has points off the square's corner.)
-        assert!(round.outline.len() > square.outline.len());
+    fn the_corners_are_square() {
+        for count in [2usize, 3, 5, 8, 9, 12] {
+            let p = sector(count, 1, 3.0).tessellate().outline_points();
+            let n = p.len();
+            let turns: Vec<f32> = (0..n)
+                .map(|i| {
+                    let (a, b) = (p[i] - p[(i + n - 1) % n], p[(i + 1) % n] - p[i]);
+                    (a.x * b.y - a.y * b.x).atan2(a.dot(b)).abs()
+                })
+                .collect();
+            let corners: Vec<f32> = turns.iter().copied().filter(|&t| t > STEP + 0.01).collect();
+            assert_eq!(corners.len(), 4, "{count}: {corners:?}");
+            assert!(corners.iter().all(|t| (t - std::f32::consts::FRAC_PI_2).abs() < 0.12), "{count}: {corners:?}");
+        }
     }
 
-    /// A sector too thin for its corners, or too narrow, still comes out whole.
+    /// A bevel is as wide at a corner as along a side, and each side is lit the way it faces itself:
+    /// the light turns at the corner, not somewhere along the side.
+    #[test]
+    fn a_bevel_turns_at_the_corner() {
+        let t = sector(8, 1, 3.0).tessellate();
+        let (p, n) = (t.outline_points(), t.outline.len());
+        let asked = std::cell::RefCell::new(Vec::new());
+        let bevel = t.bevel((0.0, 3.0), |normal| {
+            asked.borrow_mut().push(normal);
+            (Color32::WHITE, Color32::BLACK)
+        });
+        assert!(bevel.is_valid());
+        // How far a point is from the nearest stretch of the outline.
+        let within = |q: Pos2| {
+            (0..n)
+                .map(|i| {
+                    let (a, b) = (p[i], p[(i + 1) % n]);
+                    let along = ((q - a).dot(b - a) / (b - a).length_sq()).clamp(0.0, 1.0);
+                    (q - (a + (b - a) * along)).length()
+                })
+                .fold(f32::MAX, f32::min)
+        };
+        for v in bevel.vertices.iter().filter(|v| v.color == Color32::BLACK) {
+            assert!(t.contains(v.pos), "{:?} is outside the plate", v.pos);
+            assert!((within(v.pos) - 3.0).abs() < 0.05, "{:?}: {} in from the edge", v.pos, within(v.pos));
+        }
+        // (Four vertices a stretch, two at each end: its two straight sides ask for their own way of facing.)
+        let asked = asked.into_inner();
+        let sides: Vec<usize> = (0..n).filter(|&i| (p[(i + 1) % n] - p[i]).length() > 70.0).collect();
+        assert_eq!(sides.len(), 2, "the two sides");
+        for i in sides {
+            let side = p[(i + 1) % n] - p[i];
+            for normal in &asked[2 * i..2 * i + 2] {
+                assert!(normal.dot(side).abs() < 1e-2 && (normal.length() - 1.0).abs() < 1e-3, "{normal:?} is not square to {side:?}");
+            }
+        }
+    }
+
+    /// A sector next to nothing deep, or too narrow for its gap, still comes out whole.
     #[test]
     fn a_thin_sector_does_not_fold() {
-        let thin = Sector { centre: pos2(0.0, 0.0), r0: 50.0, r1: 53.0, a0: 0.0, a1: 0.5, gap: 3.0, corner: 6.0 };
-        let narrow = Sector { centre: pos2(0.0, 0.0), r0: 50.0, r1: 130.0, a0: 0.0, a1: 0.03, gap: 3.0, corner: 5.0 };
+        let thin = Sector { centre: pos2(0.0, 0.0), r0: 50.0, r1: 53.0, a0: 0.0, a1: 0.5, gap: 3.0 };
+        let narrow = Sector { centre: pos2(0.0, 0.0), r0: 50.0, r1: 130.0, a0: 0.0, a1: 0.03, gap: 3.0 };
         for s in [thin, narrow] {
             let t = s.tessellate();
             assert!(t.points.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
             assert!(t.indices.iter().all(|&k| (k as usize) < t.points.len()));
+            assert!(t.bevel((0.0, 2.0), |_| (Color32::WHITE, Color32::BLACK)).vertices.iter().all(|v| v.pos.x.is_finite() && v.pos.y.is_finite()));
         }
     }
 
@@ -455,7 +504,7 @@ mod tests {
     /// A strip along the outline has two vertices to each of its points and closes on itself.
     #[test]
     fn a_strip_closes_round_the_outline() {
-        let t = sector(6, 2, 3.0, 5.0).tessellate();
+        let t = sector(6, 2, 3.0).tessellate();
         let m = t.strip((0.0, -2.0), |_, _| (Color32::WHITE, Color32::TRANSPARENT));
         assert_eq!(m.vertices.len(), 2 * t.outline.len());
         assert_eq!(m.indices.len(), 6 * t.outline.len());

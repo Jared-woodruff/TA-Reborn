@@ -1,6 +1,6 @@
 """Draws the launcher's pointers (original art for TA Reborn): each one in shapes on a grid of units
-(a unit is a point at pointer size 1), every part given its metal (brass, gunmetal, a dark
-recess) and its relief, lit from the top left with a bevel, a specular glint and a polish from
+(a unit is a point at pointer size 1), every part given its metal (worn cream armour, gunmetal, a
+dark recess) and its relief, lit from the top left with a bevel, a specular glint and a polish from
 top to bottom, then the whole outlined in near-black and given a soft shadow so that it reads on
 any background. The pictures are drawn SS times over and brought down to PX pixels a unit.
 
@@ -8,7 +8,7 @@ any background. The pictures are drawn SS times over and brought down to PX pixe
 
 The launcher (`apps/ta_launcher/src/cursor.rs`) loads each picture as one texture with mipmaps
 and puts its hotspot (SPRITES below, the same numbers as `cursor::Sprite`) on the pointer. What
-moves (a lamp breathing, a light running along the brass, a turning cog) it paints itself.
+moves (a lamp breathing, a light running along the cream, a turning cog) it paints itself.
 
 Needs numpy, Pillow and resvg (https://github.com/linebender/resvg) on the PATH.
 """
@@ -27,14 +27,14 @@ SS = 2  # drawn this many times over for the lighting
 
 # Metals: albedo, specular colour, shininess, specular strength.
 METALS = {
-    "brass": ((0.86, 0.64, 0.29), (1.0, 0.93, 0.72), 28.0, 0.70),
-    "brass_dark": ((0.55, 0.38, 0.15), (0.95, 0.80, 0.55), 22.0, 0.45),
-    "gunmetal": ((0.40, 0.41, 0.42), (0.88, 0.91, 0.95), 36.0, 0.55),
-    "steel": ((0.62, 0.63, 0.62), (1.0, 1.0, 1.0), 40.0, 0.65),
+    "cream": ((0.80, 0.79, 0.66), (1.0, 1.0, 0.94), 34.0, 0.55),
+    "cream_dark": ((0.42, 0.42, 0.35), (0.90, 0.90, 0.80), 26.0, 0.40),
+    "gunmetal": ((0.34, 0.38, 0.42), (0.86, 0.93, 1.0), 40.0, 0.60),
+    "steel": ((0.60, 0.64, 0.68), (1.0, 1.0, 1.0), 40.0, 0.65),
     "dark": ((0.085, 0.09, 0.09), (0.55, 0.58, 0.60), 30.0, 0.30),
     "rust": ((0.66, 0.17, 0.11), (1.0, 0.70, 0.60), 26.0, 0.55),
     "glass": ((0.10, 0.17, 0.19), (0.80, 0.95, 1.0), 60.0, 0.85),
-    "green": ((0.34, 0.86, 0.30), (0.85, 1.0, 0.80), 30.0, 0.40),
+    "green": ((0.20, 0.95, 0.22), (0.85, 1.0, 0.80), 30.0, 0.40),
 }
 EDGE = (0.030, 0.034, 0.028)
 LIGHT = np.array([-0.52, -0.72, 0.58])
@@ -108,44 +108,44 @@ def gear(cx, cy, r_out, r_in, teeth, hole):
 # ---------------------------------------------------------------------------------------------
 
 ARROW = [(3.0, 3.0), (3.0, 31.0), (10.0, 24.4), (14.9, 34.6), (19.4, 32.6), (14.6, 22.6), (24.2, 22.6)]
-# (The light running along the arrow's brass, cursor.rs ARROW_GLINT, follows its rim a unit in from
+# (The light running along the arrow's edge, cursor.rs ARROW_GLINT, follows its rim a unit in from
 # these edges; its lamp, ARROW_LAMP, is the green circle below.)
 
 
 def arrow_layers():
     outer = poly(*ARROW)
     return [
-        ([outer], "brass", "raised", 0.9, 0.0),
+        ([outer], "cream", "raised", 0.9, 0.0),
         ([outer], "gunmetal", "raised", 1.1, 2.0),
         ([circle(8.3, 19.6, 1.85)], "dark", "sunk", 0.6, 0.0),
         ([circle(8.3, 19.6, 1.05)], "green", "raised", 0.5, 0.0),
     ]
 
 
-def finger(x0, x1, y0, y1, joints, tip_brass=True):
-    """A finger of plates: gunmetal with dark joints, its tip brass."""
+def finger(x0, x1, y0, y1, joints, tip_cream=True):
+    """A finger of plates: gunmetal with dark joints, its tip cream."""
     r = (x1 - x0) / 2
     layers = [([rect(x0, y0, x1, y1, r)], "gunmetal", "raised", 0.9, 0.0)]
-    if tip_brass:
+    if tip_cream:
         cut = joints[0] if joints else y1
-        layers.append(([rect(x0, y0, x1, cut + r, r)], "brass", "raised", 0.8, 0.45))
+        layers.append(([rect(x0, y0, x1, cut + r, r)], "cream", "raised", 0.8, 0.45))
     for y in joints:
         layers.append(([rect(x0 + 0.5, y - 0.45, x1 - 0.5, y + 0.45, 0.4)], "dark", "sunk", 0.3, 0.0))
     return layers
 
 
 def gauntlet_back(x0, y0, x1, y1, cuff_y0, cuff_y1):
-    """Palm plate with the emblem's hexagon, and the brass cuff with its rivets."""
+    """Palm plate with the emblem's hexagon, and the cream cuff with its rivets."""
     cx, cy = (x0 + x1) / 2, (y0 + min(y1, cuff_y0)) / 2 + 0.4
     hexagon = poly(*[(cx + 3.1 * math.cos(math.radians(60 * i - 90)), cy + 3.1 * math.sin(math.radians(60 * i - 90))) for i in range(6)])
     chevron = poly((cx - 1.7, cy + 0.9), (cx, cy - 0.8), (cx + 1.7, cy + 0.9), (cx + 1.7, cy + 1.9), (cx, cy + 0.2), (cx - 1.7, cy + 1.9))
     return [
         ([rect(x0, y0, x1, y1, 4.0)], "gunmetal", "raised", 1.2, 0.0),
         ([hexagon], "dark", "sunk", 0.5, 0.0),
-        ([hexagon], "brass", "raised", 0.5, 0.75),
+        ([hexagon], "cream", "raised", 0.5, 0.75),
         ([chevron], "dark", "sunk", 0.3, 0.0),
-        ([rect(x0 + 1.2, cuff_y0, x1 - 1.2, cuff_y1, 1.6)], "brass", "raised", 0.8, 0.0),
-        ([rect(x0 + 1.9, cuff_y0 + (cuff_y1 - cuff_y0) / 2 - 0.35, x1 - 1.9, cuff_y0 + (cuff_y1 - cuff_y0) / 2 + 0.35, 0.3)], "brass_dark", "sunk", 0.25, 0.0),
+        ([rect(x0 + 1.2, cuff_y0, x1 - 1.2, cuff_y1, 1.6)], "cream", "raised", 0.8, 0.0),
+        ([rect(x0 + 1.9, cuff_y0 + (cuff_y1 - cuff_y0) / 2 - 0.35, x1 - 1.9, cuff_y0 + (cuff_y1 - cuff_y0) / 2 + 0.35, 0.3)], "cream_dark", "sunk", 0.25, 0.0),
         ([circle(x0 + 3.2, cuff_y0 + 1.5, 0.75), circle(x1 - 3.2, cuff_y0 + 1.5, 0.75)], "steel", "raised", 0.4, 0.0),
     ]
 
@@ -153,10 +153,10 @@ def gauntlet_back(x0, y0, x1, y1, cuff_y0, cuff_y1):
 def hand_point_layers():
     layers = []
     layers += [([capsule(9.6, 25.5, 4.6, 18.8, 4.6)], "gunmetal", "raised", 0.9, 0.0)]
-    layers += [([circle(4.6, 18.8, 2.3)], "brass", "raised", 0.7, 0.4)]
+    layers += [([circle(4.6, 18.8, 2.3)], "cream", "raised", 0.7, 0.4)]
     for x0, x1, y0 in [(16.0, 20.4, 14.2), (20.6, 24.9, 15.4), (25.1, 29.0, 17.2)]:
         layers += [([rect(x0, y0, x1, 24.0, 2.0)], "gunmetal", "raised", 0.8, 0.0),
-                   ([rect(x0, y0, x1, y0 + 3.6, 2.0)], "brass", "raised", 0.6, 0.45)]
+                   ([rect(x0, y0, x1, y0 + 3.6, 2.0)], "cream", "raised", 0.6, 0.45)]
     layers += gauntlet_back(8.8, 20.6, 30.2, 34.0, 32.4, 38.6)
     layers += finger(10.4, 15.6, 2.4, 23.0, [9.0, 15.2])
     layers += [([circle(13.0, 5.2, 0.85)], "green", "raised", 0.4, 0.0)]
@@ -166,7 +166,7 @@ def hand_point_layers():
 def hand_open_layers():
     layers = []
     layers += [([capsule(9.2, 26.5, 3.4, 21.0, 4.4)], "gunmetal", "raised", 0.9, 0.0),
-               ([circle(3.4, 21.0, 2.2)], "brass", "raised", 0.7, 0.4)]
+               ([circle(3.4, 21.0, 2.2)], "cream", "raised", 0.7, 0.4)]
     layers += gauntlet_back(7.6, 18.0, 29.0, 31.4, 29.8, 36.0)
     for x0, x1, y0, joints in [(8.2, 12.6, 6.2, [11.6, 16.2]), (13.0, 17.4, 3.0, [8.8, 13.8]),
                                (17.8, 22.2, 4.0, [9.6, 14.6]), (22.6, 26.6, 7.4, [12.2, 16.6])]:
@@ -179,9 +179,9 @@ def hand_closed_layers():
     layers += gauntlet_back(7.6, 15.0, 29.0, 29.0, 27.6, 33.8)
     for x0, x1 in [(8.4, 13.0), (13.2, 17.8), (18.0, 22.6), (22.8, 27.4)]:
         layers += [([rect(x0, 11.2, x1, 19.4, 2.2)], "gunmetal", "raised", 0.8, 0.0),
-                   ([rect(x0, 11.2, x1, 14.6, 2.2)], "brass", "raised", 0.6, 0.45)]
+                   ([rect(x0, 11.2, x1, 14.6, 2.2)], "cream", "raised", 0.6, 0.45)]
     layers += [([capsule(6.4, 22.0, 15.6, 21.6, 4.4)], "gunmetal", "raised", 0.9, 0.0),
-               ([circle(15.6, 21.6, 2.2)], "brass", "raised", 0.7, 0.4)]
+               ([circle(15.6, 21.6, 2.2)], "cream", "raised", 0.7, 0.4)]
     return layers
 
 
@@ -189,8 +189,8 @@ def ibeam_layers():
     serif = lambda y: path(f"M3.0,{y - 1.3:.2f} Q8.0,{y + 0.6:.2f} 13.0,{y - 1.3:.2f} L13.0,{y + 1.3:.2f} Q8.0,{y + 3.2:.2f} 3.0,{y + 1.3:.2f} Z")
     return [
         ([rect(6.9, 4.0, 9.1, 26.0, 0.6)], "gunmetal", "raised", 0.6, 0.0),
-        ([serif(3.4)], "brass", "raised", 0.7, 0.0),
-        ([rotated(serif(3.4), 180, 8.0, 15.0)], "brass", "raised", 0.7, 0.0),
+        ([serif(3.4)], "cream", "raised", 0.7, 0.0),
+        ([rotated(serif(3.4), 180, 8.0, 15.0)], "cream", "raised", 0.7, 0.0),
     ]
 
 
@@ -198,7 +198,7 @@ def gear_layers(cx=13.0, cy=13.0, s=1.0):
     return [
         ([gear(cx, cy, 11.6 * s, 9.0 * s, 10, 5.4 * s)], "gunmetal", "raised", 0.9 * s, 0.0),
         ([ring(cx, cy, 5.4 * s, 7.4 * s)], "dark", "sunk", 0.5 * s, 0.0),
-        ([ring(cx, cy, 2.4 * s, 5.4 * s)], "brass", "raised", 0.7 * s, 0.0),
+        ([ring(cx, cy, 2.4 * s, 5.4 * s)], "cream", "raised", 0.7 * s, 0.0),
         ([circle(cx, cy, 2.4 * s)], "dark", "sunk", 0.5 * s, 0.0),
     ]
 
@@ -207,8 +207,8 @@ def resize_layers():
     head = lambda tip, base: poly((tip, 8.0), (base, 2.6), (base, 13.4))
     return [
         ([rect(8.0, 6.6, 26.0, 9.4, 0.8)], "gunmetal", "raised", 0.7, 0.0),
-        ([head(1.6, 9.6)], "brass", "raised", 0.8, 0.0),
-        ([head(32.4, 24.4)], "brass", "raised", 0.8, 0.0),
+        ([head(1.6, 9.6)], "cream", "raised", 0.8, 0.0),
+        ([head(32.4, 24.4)], "cream", "raised", 0.8, 0.0),
     ]
 
 
@@ -219,8 +219,8 @@ def move_layers():
         heads.append(rotated(poly((c + 15.4, c), (c + 9.4, c - 5.0), (c + 9.4, c + 5.0)), angle, c, c))
     return [
         ([rect(c - 10.0, c - 1.4, c + 10.0, c + 1.4, 0.6), rect(c - 1.4, c - 10.0, c + 1.4, c + 10.0, 0.6)], "gunmetal", "raised", 0.7, 0.0),
-        (heads, "brass", "raised", 0.8, 0.0),
-        ([circle(c, c, 3.4)], "brass", "raised", 0.8, 0.0),
+        (heads, "cream", "raised", 0.8, 0.0),
+        ([circle(c, c, 3.4)], "cream", "raised", 0.8, 0.0),
         ([circle(c, c, 1.5)], "dark", "sunk", 0.4, 0.0),
     ]
 
@@ -230,7 +230,7 @@ def forbidden_layers():
     return [
         ([ring(c, c, 8.0, 11.8)], "rust", "raised", 1.0, 0.0),
         ([rotated(rect(c - 9.0, c - 1.8, c + 9.0, c + 1.8, 0.8), -45, c, c)], "rust", "raised", 0.9, 0.0),
-        ([ring(c, c, 11.0, 11.8)], "brass", "raised", 0.4, 0.0),
+        ([ring(c, c, 11.0, 11.8)], "cream", "raised", 0.4, 0.0),
     ]
 
 
@@ -238,7 +238,7 @@ def crosshair_layers():
     c = 15.0
     ticks = [rotated(rect(c + 5.2, c - 0.85, c + 13.6, c + 0.85, 0.5), a, c, c) for a in (0, 90, 180, 270)]
     return [
-        ([ring(c, c, 7.9, 9.7)], "brass", "raised", 0.6, 0.0),
+        ([ring(c, c, 7.9, 9.7)], "cream", "raised", 0.6, 0.0),
         (ticks, "gunmetal", "raised", 0.5, 0.0),
         ([circle(c, c, 1.3)], "green", "raised", 0.4, 0.0),
     ]
@@ -250,27 +250,27 @@ def zoom_layers(plus):
     if plus:
         glyph.append(rect(c - 1.0, c - 4.2, c + 1.0, c + 4.2, 0.5))
     return [
-        ([capsule(c + 7.6, c + 7.6, c + 15.4, c + 15.4, 4.6)], "brass", "raised", 0.9, 0.0),
+        ([capsule(c + 7.6, c + 7.6, c + 15.4, c + 15.4, 4.6)], "cream", "raised", 0.9, 0.0),
         ([circle(c, c, 7.4)], "glass", "sunk", 1.2, 0.0),
         ([ring(c, c, 7.4, 10.2)], "gunmetal", "raised", 0.9, 0.0),
-        (glyph, "brass", "raised", 0.5, 0.0),
+        (glyph, "cream", "raised", 0.5, 0.0),
     ]
 
 
 def badge_layers(kind):
-    layers = [([rect(1.0, 1.0, 15.0, 15.0, 2.6)], "brass", "raised", 0.7, 0.0),
+    layers = [([rect(1.0, 1.0, 15.0, 15.0, 2.6)], "cream", "raised", 0.7, 0.0),
               ([rect(1.0, 1.0, 15.0, 15.0, 2.6)], "gunmetal", "raised", 0.8, 1.3)]
     if kind == "copy":
         layers += [([rect(4.0, 4.0, 10.0, 10.0, 1.0)], "dark", "sunk", 0.4, 0.0),
-                   ([rect(6.4, 6.4, 12.4, 12.4, 1.0)], "brass", "raised", 0.5, 0.0)]
+                   ([rect(6.4, 6.4, 12.4, 12.4, 1.0)], "cream", "raised", 0.5, 0.0)]
     elif kind == "alias":
-        layers += [([path("M4.4,12.0 L4.4,8.4 Q4.4,6.0 7.0,6.0 L10.0,6.0", 1.7)], "brass", "raised", 0.5, 0.0),
-                   ([poly((9.2, 3.4), (12.8, 6.0), (9.2, 8.6))], "brass", "raised", 0.5, 0.0)]
+        layers += [([path("M4.4,12.0 L4.4,8.4 Q4.4,6.0 7.0,6.0 L10.0,6.0", 1.7)], "cream", "raised", 0.5, 0.0),
+                   ([poly((9.2, 3.4), (12.8, 6.0), (9.2, 8.6))], "cream", "raised", 0.5, 0.0)]
     elif kind == "menu":
-        layers += [([rect(4.2, y - 0.8, 11.8, y + 0.8, 0.5) for y in (4.8, 8.0, 11.2)], "brass", "raised", 0.4, 0.0)]
+        layers += [([rect(4.2, y - 0.8, 11.8, y + 0.8, 0.5) for y in (4.8, 8.0, 11.2)], "cream", "raised", 0.4, 0.0)]
     elif kind == "help":
-        layers += [([path("M5.6,6.0 Q5.6,3.8 8.0,3.8 Q10.4,3.8 10.4,6.0 Q10.4,7.6 8.0,8.4 L8.0,9.6", 1.8)], "brass", "raised", 0.5, 0.0),
-                   ([circle(8.0, 12.0, 1.1)], "brass", "raised", 0.4, 0.0)]
+        layers += [([path("M5.6,6.0 Q5.6,3.8 8.0,3.8 Q10.4,3.8 10.4,6.0 Q10.4,7.6 8.0,8.4 L8.0,9.6", 1.8)], "cream", "raised", 0.5, 0.0),
+                   ([circle(8.0, 12.0, 1.1)], "cream", "raised", 0.4, 0.0)]
     return layers
 
 

@@ -1024,3 +1024,13 @@ no-break spaces, as the lobby's and the launcher's other strings.
 | UNDER WAY / ALL IN / Up next (downloads and installs) | EN COURS / TOUT EST PRÊT / Suivant |
 | Made (one key for a map and for a whole part of the import) | Terminé (agrees with neither) |
 | back to how it came / as it came / CHANGED (settings) | revenus à leur état d'origine / dans leur état d'origine / MODIFIÉS |
+
+## The look of 1997 (December 2026)
+
+| English | Français |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | médaille |
+| wear a medal / take it off (up to five on the profile) | porter / retirer |
+| the commanders of this device / change commander | commandants de cet appareil / changer de commandant |
+| the wall (behind the title menu, with both sides' signs) | le mur |
+| win rate / duration (a battle's) | taux de victoire / durée |

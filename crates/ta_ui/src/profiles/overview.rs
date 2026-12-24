@@ -9,8 +9,9 @@ use ta_config::achievements;
 use ta_config::profiles::{Allegiance, Career, MatchMode, MatchRecord};
 
 use super::career::{CareerData, duration, mode_label, utc_date};
-use crate::i18n::{grouped, n, t, tf, tracking, upper};
+use crate::i18n::{grouped, n, t, tf, upper};
 use crate::metal;
+use crate::steel::{Lamp, Works};
 use crate::theme::*;
 use crate::widgets;
 
@@ -22,7 +23,7 @@ pub fn xp_shares(career: &Career) -> Vec<(&'static str, Color32, u64)> {
     let built = career.units_built;
     let sources = [
         (n("Kills"), RED, career.kills.saturating_mul(20)),
-        (n("Construction"), AMBER, built.saturating_mul(10).saturating_add(career.buildings_built.min(built).saturating_mul(15))),
+        (n("Construction"), WARN, built.saturating_mul(10).saturating_add(career.buildings_built.min(built).saturating_mul(15))),
         (n("Captures"), SKY, career.units_captured.saturating_mul(30)),
         (n("Economy"), GREEN, career.metal_gathered / 100 + career.energy_gathered / 1000),
         (n("Time played"), STEEL, career.played_seconds / 30 * 5),
@@ -30,7 +31,7 @@ pub fn xp_shares(career: &Career) -> Vec<(&'static str, Color32, u64)> {
     ];
     let battles = shared_out(career.xp, &sources.map(|(_, _, weight)| weight));
     let mut parts: Vec<_> = sources.iter().zip(battles).map(|(&(label, color, _), xp)| (label, color, xp)).collect();
-    parts.push((n("Achievements"), AMBER_BRIGHT, career.achievement_xp()));
+    parts.push((n("Achievements"), LIVE_BRIGHT, career.achievement_xp()));
     parts.into_iter().filter(|(_, _, xp)| *xp > 0).collect()
 }
 
@@ -76,26 +77,64 @@ pub fn overview(ui: &mut Ui, data: &CareerData, short: bool) {
     note(ui, gap);
 }
 
-/// A career's tables alone, on cards: the ways it was fought, its best battles, its favourites and where
-/// its XP came from; for a page that shows the rest of it in its own way.
-pub fn overview_tables(ui: &mut Ui, career: &Career) {
-    let gap = (space::L - ui.spacing().item_spacing.y).max(0.0);
-    pairs(ui, career, gap);
-    ui.add_space(gap);
-    xp_by_source(ui, career, false);
-    note(ui, gap);
+/// A table of a career, for a page that has places of its own for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Table {
+    Modes,
+    Best,
+    Favourites,
+    Factions,
+    Sources,
+}
+
+impl Table {
+    /// What it goes by, not yet translated.
+    pub fn heading(self) -> &'static str {
+        match self {
+            Table::Modes => n("BY MODE"),
+            Table::Best => n("BEST BATTLES"),
+            Table::Favourites => n("FAVOURITE UNITS"),
+            Table::Factions => n("FACTIONS"),
+            Table::Sources => n("XP BY SOURCE"),
+        }
+    }
+
+    /// Whether there is anything to it: where a career's XP came from, once it has some.
+    pub fn holds(self, career: &Career) -> bool {
+        self != Table::Sources || xp_shares(career).iter().any(|(_, _, xp)| *xp > 0)
+    }
+
+    /// What it holds, without its heading.
+    pub fn show(self, ui: &mut Ui, career: &Career) {
+        match self {
+            Table::Modes => by_mode(ui, career),
+            Table::Best => best_battles(ui, career),
+            Table::Favourites => favourite_units(ui, career),
+            Table::Factions => factions(ui, career),
+            Table::Sources => sources(ui, career, false, false),
+        }
+    }
+}
+
+/// What there is to know of all of them, under them.
+pub fn tables_note(ui: &mut Ui) {
+    ui.add(egui::Label::new(RichText::new(t("Favourites reflect time played and units constructed. Older matches keep their earned XP; detailed statistics begin when recorded by this version."))
+        .font(body(12.0)).color(STEEL)).wrap());
 }
 
 fn pairs(ui: &mut Ui, c: &Career, gap: f32) {
-    pair(ui, "modes", gap, &|ui: &mut Ui| by_mode(ui, c), &|ui: &mut Ui| best_battles(ui, c));
+    let table = |ui: &mut Ui, of: Table| {
+        widgets::card_title(ui, of.heading());
+        of.show(ui, c);
+    };
+    pair(ui, "modes", gap, &|ui: &mut Ui| table(ui, Table::Modes), &|ui: &mut Ui| table(ui, Table::Best));
     ui.add_space(gap);
-    pair(ui, "favourites", gap, &|ui: &mut Ui| favourite_units(ui, c), &|ui: &mut Ui| factions(ui, c));
+    pair(ui, "favourites", gap, &|ui: &mut Ui| table(ui, Table::Favourites), &|ui: &mut Ui| table(ui, Table::Factions));
 }
 
 fn note(ui: &mut Ui, gap: f32) {
     ui.add_space(gap);
-    ui.add(egui::Label::new(RichText::new(t("Favourites reflect time played and units constructed. Older matches keep their earned XP; detailed statistics begin when recorded by this version."))
-        .font(body(12.0)).color(STEEL)).wrap());
+    tables_note(ui);
 }
 
 /// A tally's plate: its height, its margin inside, its name's top and its figure's foot from
@@ -104,8 +143,8 @@ const PLATE: (f32, f32, f32, f32, f32) = (78.0, 16.0, 11.0, 13.0, 30.0);
 /// A tally's plate in a short dossier (the game's in a small window).
 const PLATE_SHORT: (f32, f32, f32, f32, f32) = (56.0, 14.0, 7.0, 9.0, 25.0);
 
-/// The tallies, each stamped on a riveted plate: its name above, its figure in TA's square
-/// capitals below, and a note beside the figure (a share won). `short`: lower plates.
+/// The tallies, each on glass in a small steel frame: its name above, its figure in worn metal
+/// below, and a note beside the figure (a share won). `short`: lower ones.
 fn tiles(ui: &mut Ui, short: bool, values: &[(&str, String, String)]) {
     let width = ui.available_width();
     let cols = if width >= 640.0 { values.len() } else if width >= 300.0 { 3.min(values.len()) } else { 2 };
@@ -137,7 +176,7 @@ fn tiles(ui: &mut Ui, short: bool, values: &[(&str, String, String)]) {
                     continue;
                 }
                 // (Shrunk to fit, a name stands on the line the others stand on.)
-                let line = metal::cap_band(&widgets::galley(ui, RichText::new(t(label)).font(strong(11.5)).extra_letter_spacing(tracking(1.2)))).1;
+                let line = metal::cap_band(&widgets::galley(ui, RichText::new(t(label)).font(strong(11.5)))).1;
                 let caption_at = pos2(rect.min.x + inside, rect.min.y + top + line - metal::cap_band(&caption).1);
                 let painter = ui.painter();
                 painter.add(metal::riveted_plate(ui.ctx(), rect, PANEL, 0.0));
@@ -146,11 +185,11 @@ fn tiles(ui: &mut Ui, short: bool, values: &[(&str, String, String)]) {
                 // last line on the same line.)
                 let foot = rect.max.y - under;
                 let (_, cap_foot) = metal::cap_band(&figure);
-                metal::embossed(painter, pos2(rect.min.x + inside, foot - cap_foot), figure, TEXT_BRIGHT);
+                metal::embossed(painter, pos2(rect.min.x + inside, foot - cap_foot), figure, CREAM_BRIGHT);
                 if let Some(aside) = aside {
                     let (_, aside_foot) = metal::cap_band(&aside);
                     let last = aside.rows.last().map_or(0.0, |row| row.pos.y - aside.rows[0].pos.y);
-                    painter.galley(pos2(rect.max.x - inside - aside.size().x, foot - aside_foot - last), aside, AMBER);
+                    painter.galley(pos2(rect.max.x - inside - aside.size().x, foot - aside_foot - last), aside, LIVE_BRIGHT);
                 }
             }
         });
@@ -164,7 +203,7 @@ fn tiles(ui: &mut Ui, short: bool, values: &[(&str, String, String)]) {
 fn tally(ui: &Ui, label: &str, value: &str, note: &str, room: f32, size: f32) -> (Arc<Galley>, Arc<Galley>, Option<Arc<Galley>>) {
     const NAME: f32 = 11.5;
     const LEAST: f32 = 0.75;
-    let name = |size: f32| RichText::new(t(label)).font(strong(size)).color(STEEL).extra_letter_spacing(tracking(1.2));
+    let name = |size: f32| RichText::new(t(label)).font(strong(size)).color(STEEL);
     let caption = if widgets::galley(ui, name(NAME * LEAST)).size().x <= room {
         widgets::fitted_galley(ui, name, NAME, room, LEAST)
     } else {
@@ -172,18 +211,19 @@ fn tally(ui: &Ui, label: &str, value: &str, note: &str, room: f32, size: f32) ->
         let wrapping = egui::text::TextWrapping { max_width: room, max_rows: 2, break_anywhere: false, overflow_character: Some('…') };
         egui::WidgetText::from(name(NAME).line_height(Some(NAME + 1.0))).into_galley_impl(ui.ctx(), ui.style(), wrapping, egui::TextStyle::Body.into(), ui.text_valign())
     };
-    let number = |size: f32| RichText::new(value).font(display(size)).color(TEXT_BRIGHT);
-    let figure = widgets::fitted_galley(ui, number, size, room, 0.6);
+    let number = |size: f32| RichText::new(value).font(display(size)).color(CREAM_BRIGHT);
+    // (Hours and minutes are words as well in some languages: smaller, not cut.)
+    let figure = widgets::fitted_galley(ui, number, size, room, 0.42);
     if note.is_empty() {
         return (caption, figure, None);
     }
     const APART: f32 = 10.0;
-    let line = widgets::galley(ui, RichText::new(note).font(strong(12.5)).color(AMBER));
+    let line = widgets::galley(ui, RichText::new(note).font(strong(12.5)).color(LIVE_BRIGHT));
     let beside = room - figure.size().x - APART;
     if line.size().x <= beside {
         return (caption, figure, Some(line));
     }
-    let stacked = widgets::wrapped_galley(ui, RichText::new(note).font(strong(11.0)).color(AMBER), beside.max(1.0));
+    let stacked = widgets::wrapped_galley(ui, RichText::new(note).font(strong(11.0)).color(LIVE_BRIGHT), beside.max(1.0));
     if stacked.rows.len() <= 2 && !stacked.elided && stacked.size().x <= beside + 0.5 {
         return (caption, figure, Some(stacked));
     }
@@ -193,65 +233,67 @@ fn tally(ui: &Ui, label: &str, value: &str, note: &str, room: f32, size: f32) ->
 /// Where the career's XP came from: a gauge of its sources' shares, and their names under it,
 /// each by a lamp of its colour. Nothing (false) when there is no XP yet.
 fn xp_by_source(ui: &mut Ui, career: &Career, short: bool) -> bool {
-    let shares = xp_shares(career);
-    let total: u64 = shares.iter().map(|(_, _, xp)| *xp).sum();
-    if total == 0 {
+    if !Table::Sources.holds(career) {
         return false;
     }
-    card(ui, |ui| {
-        let text: Vec<String> = shares.iter().map(|(label, _, xp)| match (xp * 100 + total / 2) / total {
-            0 => format!("{} <1%", t(label)),
-            percent => format!("{} {percent}%", t(label)),
-        }).collect();
-        const BAR: f32 = 18.0;
-        let (bar, response) = if short && ui.available_width() >= 420.0 {
-            // (In a short dossier, the heading beside its gauge, its capitals level with the
-            // gauge: a line less, for the cards under it to come into sight.)
-            let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover());
-            let (top, foot) = metal::cap_band(&widgets::galley(ui, RichText::new(t("XP BY SOURCE")).font(strong(13.5)).extra_letter_spacing(tracking(1.6))));
-            let heading = widgets::card_title_at(ui, ui.painter(), pos2(row.min.x, row.center().y - (top + foot) / 2.0), n("XP BY SOURCE"));
-            (Rect::from_min_max(pos2(heading.max.x + space::L, row.min.y), row.max), response)
-        } else {
-            widgets::card_title(ui, n("XP BY SOURCE"));
-            ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover())
-        };
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text.join(", ")));
-        let painter = ui.painter();
-        painter.add(metal::well(bar, INSET));
-        let inner = bar.shrink(2.0);
-        let mut x = inner.min.x;
-        for (k, (_, color, xp)) in shares.iter().enumerate() {
-            let w = inner.width() * *xp as f32 / total as f32;
-            let part = Rect::from_min_max(pos2(x, inner.min.y), pos2((x + w).min(inner.max.x), inner.max.y));
-            if part.width() > 0.0 {
-                // (Each share lit from above, set off from the last by a dark line.)
-                painter.add(metal::vgrad(part, color.gamma_multiply(0.92), color.gamma_multiply(0.55)));
-                painter.hline(part.x_range(), part.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(36)));
-                if k > 0 {
-                    painter.vline(part.min.x, part.y_range(), Stroke::new(1.0, Color32::from_black_alpha(150)));
-                }
-            }
-            x += w;
-        }
-        if !short {
-            ui.add_space(space::XS);
-        }
-        // (On one line, closer together where that keeps the last from a line of its own.)
-        let names: Vec<_> = text.iter().map(|line| widgets::galley(ui, RichText::new(line).font(body(12.5)).color(TEXT))).collect();
-        const APART: f32 = space::M + 2.0;
-        let spare = ui.available_width() - names.iter().map(|name| 13.0 + name.size().x).sum::<f32>();
-        let apart = Some(spare / (names.len() as f32 - 1.0).max(1.0) - 0.1).filter(|room| *room >= 6.0).map_or(APART, |room| room.min(APART));
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(apart, 6.0);
-            ui.spacing_mut().interact_size.y = 0.0;
-            for ((_, color, _), galley) in shares.iter().zip(names) {
-                let (rect, _) = ui.allocate_exact_size(vec2(13.0 + galley.size().x, galley.size().y), Sense::hover());
-                ui.painter().add(metal::lamp(pos2(rect.min.x + 4.5, rect.center().y), 3.5, *color, 0.85));
-                ui.painter().galley(pos2(rect.min.x + 13.0, rect.min.y), galley, TEXT);
-            }
-        });
-    });
+    card(ui, |ui| sources(ui, career, short, true));
     true
+}
+
+/// [`xp_by_source`]'s gauge and names, with its heading (`headed`) or without.
+fn sources(ui: &mut Ui, career: &Career, short: bool, headed: bool) {
+    let shares = xp_shares(career);
+    let total: u64 = shares.iter().map(|(_, _, xp)| *xp).sum::<u64>().max(1);
+    let text: Vec<String> = shares.iter().map(|(label, _, xp)| match (xp * 100 + total / 2) / total {
+        0 => format!("{} <1%", t(label)),
+        percent => format!("{} {percent}%", t(label)),
+    }).collect();
+    const BAR: f32 = 18.0;
+    let (bar, response) = if short && ui.available_width() >= 420.0 {
+        // (In a short dossier, the heading beside its gauge, its capitals level with the
+        // gauge: a line less, for the cards under it to come into sight.)
+        let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover());
+        let (top, foot) = metal::cap_band(&widgets::galley(ui, RichText::new(t("XP BY SOURCE")).font(strong(13.5))));
+        let heading = widgets::card_title_at(ui, ui.painter(), pos2(row.min.x, row.center().y - (top + foot) / 2.0), n("XP BY SOURCE"));
+        (Rect::from_min_max(pos2(heading.max.x + space::L, row.min.y), row.max), response)
+    } else {
+        if headed { widgets::card_title(ui, n("XP BY SOURCE")); }
+        ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover())
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text.join(", ")));
+    let mut works = Works::new(ui.ctx(), 0.62);
+    works.of(bar).fill(bar.shrink(2.0), BG_DEEP);
+    works.lights_by(bar.shrink(4.5), |k, count| {
+        // Each light in the colour of the source its middle falls to, every source with a light to itself.
+        let (mut color, mut seen, mut nearest) = (GREEN, 0, u64::MAX);
+        let at = (2 * k as u64 + 1) * total;
+        for &(_, of, xp) in &shares {
+            let (from, to) = (2 * count as u64 * seen, 2 * count as u64 * (seen + xp));
+            let away = if (from..to).contains(&at) { 0 } else { from.abs_diff(at).min(to.abs_diff(at)) };
+            if away < nearest { (color, nearest) = (of, away); }
+            seen += xp;
+        }
+        (Lamp::Own(color), 1.0, 0.0)
+    });
+    works.slim(bar);
+    ui.painter().add(works.done());
+    if !short {
+        ui.add_space(space::XS);
+    }
+    // (On one line, closer together where that keeps the last from a line of its own.)
+    let names: Vec<_> = text.iter().map(|line| widgets::galley(ui, RichText::new(line).font(body(12.5)).color(TEXT))).collect();
+    const APART: f32 = space::M + 2.0;
+    let spare = ui.available_width() - names.iter().map(|name| 13.0 + name.size().x).sum::<f32>();
+    let apart = Some(spare / (names.len() as f32 - 1.0).max(1.0) - 0.1).filter(|room| *room >= 6.0).map_or(APART, |room| room.min(APART));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(apart, 6.0);
+        ui.spacing_mut().interact_size.y = 0.0;
+        for ((_, color, _), galley) in shares.iter().zip(names) {
+            let (rect, _) = ui.allocate_exact_size(vec2(13.0 + galley.size().x, galley.size().y), Sense::hover());
+            ui.painter().add(metal::lamp(pos2(rect.min.x + 4.5, rect.center().y), 3.5, *color, 0.85));
+            ui.painter().galley(pos2(rect.min.x + 13.0, rect.min.y), galley, TEXT);
+        }
+    });
 }
 
 /// A card of the record, kept whole with its heading at a scroll area's edges
@@ -302,7 +344,7 @@ fn quiet(ui: &mut Ui, text: &str) {
 
 /// A column's heading over figures: small letter-spaced capitals.
 fn column_head(ui: &Ui, text: &str) -> std::sync::Arc<egui::Galley> {
-    widgets::galley(ui, RichText::new(upper(t(text))).font(strong(10.5)).color(STEEL_DIM).extra_letter_spacing(tracking(1.0)))
+    widgets::galley(ui, RichText::new(upper(t(text))).font(strong(10.5)).color(STEEL_DIM))
 }
 
 /// A ledger's row: `height` tall, ruled off from the one above by a seam (not the first).
@@ -316,7 +358,6 @@ fn ledger_row(ui: &mut Ui, first: bool, height: f32, words: String) -> Rect {
 }
 
 fn by_mode(ui: &mut Ui, career: &Career) {
-    widgets::card_title(ui, n("BY MODE"));
     let modes = [MatchMode::Campaign, MatchMode::Skirmish, MatchMode::Multiplayer, MatchMode::Scenario, MatchMode::Conquest, MatchMode::Tutorial];
     let played: Vec<_> = modes.iter().filter_map(|m| career.modes.get(m).filter(|s| s.played_seconds > 0 || s.matches_finished > 0).map(|s| (*m, s))).collect();
     if played.is_empty() {
@@ -353,7 +394,7 @@ fn by_mode(ui: &mut Ui, career: &Career) {
             continue;
         }
         let painter = ui.painter();
-        let name = widgets::fitted_galley(ui, |size| RichText::new(t(mode_label(*mode))).font(strong(size)).color(TEXT_BRIGHT), 14.0, name_room, 0.8);
+        let name = widgets::fitted_galley(ui, |size| RichText::new(t(mode_label(*mode))).font(strong(size)).color(TEXT_BRIGHT), 14.0, name_room, 0.66);
         painter.galley(pos2(rect.min.x, rect.center().y - name.size().y / 2.0), name, TEXT_BRIGHT);
         let colors = [if s.wins > 0 { GREEN } else { STEEL_DIM }, TEXT, STEEL];
         for k in 0..3 {
@@ -364,7 +405,6 @@ fn by_mode(ui: &mut Ui, career: &Career) {
 }
 
 fn best_battles(ui: &mut Ui, career: &Career) {
-    widgets::card_title(ui, n("BEST BATTLES"));
     let feat = |key: &str| career.feats.get(key).copied().unwrap_or(0);
     let rows = [
         (n("Enemies destroyed"), feat("battle_kills"), ""),
@@ -394,36 +434,32 @@ fn best_battles(ui: &mut Ui, career: &Career) {
 }
 
 fn favourite_units(ui: &mut Ui, career: &Career) {
-    widgets::card_title(ui, n("FAVOURITE UNITS"));
     let units = career.units_by_name();
     if units.is_empty() {
         quiet(ui, n("Build units to discover your favourite unit."));
         return;
     }
     let most = units[0].1 as f32;
-    ui.spacing_mut().item_spacing.y = 5.0;
+    ui.spacing_mut().item_spacing.y = 6.0;
     for (name, count) in units.into_iter().take(6) {
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{name}: {}", grouped(count))));
         if !ui.is_rect_visible(rect) {
             continue;
         }
         let painter = ui.painter();
-        // A gauge: a well with a brass bar along it as long as the unit's share of the most made.
-        painter.add(metal::well(rect, INSET));
-        let inner = rect.shrink(2.0);
-        let fill = Rect::from_min_size(inner.min, vec2((inner.width() * (count as f32 / most)).max(3.0), inner.height()));
-        painter.add(metal::vgrad(fill, AMBER_DIM.gamma_multiply(0.62), AMBER_DEEP));
-        painter.hline(fill.x_range(), fill.min.y + 0.5, Stroke::new(1.0, AMBER_DIM.gamma_multiply(0.8)));
-        let number = widgets::galley(ui, RichText::new(grouped(count)).font(strong(12.5)).color(AMBER_BRIGHT));
-        let text = widgets::fitted_galley(ui, |size| RichText::new(name).font(body(size)).color(TEXT_BRIGHT), 12.5, (inner.width() - number.size().x - 24.0).max(30.0), 0.8);
-        painter.galley(pos2(inner.min.x + 8.0, inner.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
-        painter.galley(pos2(inner.max.x - 8.0 - number.size().x, inner.center().y - number.size().y / 2.0), number, AMBER_BRIGHT);
+        // Its name and how many, over as many lights as its share of the most made.
+        let number = widgets::galley(ui, RichText::new(grouped(count)).font(value(13.5)).color(TEXT_BRIGHT));
+        let text = widgets::fitted_galley(ui, |size| RichText::new(name).font(strong(size)).color(CREAM), 13.0, (rect.width() - number.size().x - 16.0).max(30.0), 0.8);
+        painter.galley(pos2(rect.min.x, rect.min.y), text, CREAM);
+        painter.galley(pos2(rect.max.x - number.size().x, rect.min.y - 1.0), number, TEXT_BRIGHT);
+        let mut works = Works::new(ui.ctx(), 0.62);
+        works.lights(Rect::from_min_max(pos2(rect.min.x, rect.max.y - 7.0), rect.max - vec2(0.0, 1.0)), (count as f32 / most).max(0.02), Lamp::Green, 0.0);
+        painter.add(works.done());
     }
 }
 
 fn factions(ui: &mut Ui, career: &Career) {
-    widgets::card_title(ui, n("FACTIONS"));
     let total: u64 = career.faction_usage.values().sum();
     if total == 0 {
         quiet(ui, n("Play a match to discover your favourite faction."));
@@ -443,7 +479,7 @@ fn factions(ui: &mut Ui, career: &Career) {
         let (allegiance, color) = match side.as_str() {
             "ARM" => (Some(Allegiance::Arm), SKY),
             "CORE" => (Some(Allegiance::Core), RED),
-            _ => (None, AMBER),
+            _ => (None, CREAM),
         };
         let painter = ui.painter();
         // The faction's seal (another side's lamp), its name and time played, its share.
@@ -454,7 +490,7 @@ fn factions(ui: &mut Ui, career: &Career) {
         }
         let x = seal.max.x + space::M;
         let figure = widgets::galley(ui, RichText::new(&percent).font(display(22.0)).color(TEXT_BRIGHT));
-        let name = widgets::galley(ui, RichText::new(side.as_str()).font(strong(14.5)).color(color).extra_letter_spacing(tracking(0.8)));
+        let name = widgets::galley(ui, RichText::new(side.as_str()).font(strong(14.5)).color(color));
         let time = widgets::fitted_galley(ui, |size| RichText::new(&played).font(body(size)).color(STEEL), 12.5, (rect.max.x - x - name.size().x - figure.size().x - 30.0).max(30.0), 0.8);
         let line = rect.min.y + 13.0;
         let (_, name_foot) = metal::cap_band(&name);
@@ -464,13 +500,9 @@ fn factions(ui: &mut Ui, career: &Career) {
         painter.galley(pos2(x, line - name_foot + 6.0), name, color);
         painter.galley(pos2(x + name_w + 10.0, line - time_foot + 6.0), time, STEEL);
         metal::embossed(painter, pos2(rect.max.x - figure.size().x - 2.0, line - figure_foot + 6.0), figure, TEXT_BRIGHT);
-        let track = Rect::from_min_max(pos2(x, rect.max.y - 13.0), pos2(rect.max.x, rect.max.y - 5.0));
-        painter.add(metal::well(track, INSET));
-        let inner = track.shrink(1.5);
-        let fill = Rect::from_min_size(inner.min, vec2(inner.width() * share, inner.height()));
-        if fill.width() > 0.5 {
-            painter.add(metal::vgrad(fill, color.gamma_multiply(0.95), color.gamma_multiply(0.55)));
-        }
+        let mut works = Works::new(ui.ctx(), 0.62);
+        works.lights(Rect::from_min_max(pos2(x, rect.max.y - 12.0), pos2(rect.max.x, rect.max.y - 5.0)), share.max(0.01), Lamp::Own(color), 0.0);
+        painter.add(works.done());
     }
 }
 
@@ -488,8 +520,8 @@ fn recent(ui: &mut Ui, history: &[MatchRecord]) {
             let facts = facts.join(" · ");
             let xp = tf("+{xp} XP", &[("xp", &grouped(record.earned_xp))]);
             // (Narrow, the facts go under the place.)
-            let tag = widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(color).extra_letter_spacing(tracking(0.8)));
-            let xp_galley = widgets::galley(ui, RichText::new(&xp).font(strong(13.5)).color(AMBER));
+            let tag = widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(color));
+            let xp_galley = widgets::galley(ui, RichText::new(&xp).font(strong(13.5)).color(CREAM));
             let facts_galley = widgets::galley(ui, RichText::new(&facts).font(body(12.5)).color(STEEL));
             let tag_w = tag.size().x + 12.0;
             let right_w = xp_galley.size().x + 16.0 + facts_galley.size().x;
@@ -503,13 +535,13 @@ fn recent(ui: &mut Ui, history: &[MatchRecord]) {
             let painter = ui.painter();
             let line = Rect::from_min_size(rect.min, vec2(rect.width(), 32.0));
             let chip = Rect::from_min_size(pos2(line.min.x, line.center().y - 9.0), vec2(tag_w, 18.0));
-            painter.rect(chip, 2.0, Color32::from_black_alpha(90), Stroke::new(1.0, color.gamma_multiply(0.4)), egui::StrokeKind::Inside);
+            painter.rect(chip, 0.0, color.gamma_multiply(0.10), Stroke::new(1.0, color.gamma_multiply(0.45)), egui::StrokeKind::Inside);
             painter.galley(chip.center() - tag.size() / 2.0, tag, color);
             let x = chip.max.x + 10.0;
             let room = if two_lines { line.max.x - x - xp_galley.size().x - 12.0 } else { line.max.x - x - right_w - 16.0 };
             let place = widgets::fitted_galley(ui, |size| RichText::new(&place).font(strong(size)).color(TEXT_BRIGHT), 13.5, room.max(40.0), 0.85);
             painter.galley(pos2(x, line.center().y - place.size().y / 2.0), place, TEXT_BRIGHT);
-            painter.galley(pos2(line.max.x - xp_galley.size().x, line.center().y - xp_galley.size().y / 2.0), xp_galley.clone(), AMBER);
+            painter.galley(pos2(line.max.x - xp_galley.size().x, line.center().y - xp_galley.size().y / 2.0), xp_galley.clone(), CREAM);
             if two_lines {
                 painter.galley(pos2(x, line.max.y - 6.0), facts_galley, STEEL);
             } else {
@@ -708,7 +740,7 @@ mod tests {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, texts, plates)),
                 egui::Shape::Text(text) => texts.push((text.galley.text().to_string(), egui::Rect::from_min_size(text.pos, text.galley.size()), text.pos.y + metal::cap_band(&text.galley).0)),
-                egui::Shape::Rect(rect) if rect.fill == PANEL => plates.push(rect.rect),
+                egui::Shape::Mesh(mesh) if crate::steel::coloured(mesh, PANEL).is_some() => plates.extend(crate::steel::made_for(mesh)),
                 _ => {}
             }
         }

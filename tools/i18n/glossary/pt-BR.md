@@ -916,3 +916,13 @@ Mods page (2026-12): the load order is headed by the base game; the mods that ar
 | drawn by lot / SURPRISE / ANOTHER / Put it away (a skin) | sorteado / SURPRESA / OUTRA / Descartar |
 | the surprise skins, named for their colours: Bracken / Outback / Garnet / Claret / Paddock / Gunmetal | Folha seca / Sertão / Rubi (granada is a grenade) / Bordô / Verde-inglês / Grafite |
 | WELCOME, {name} / WELCOME BACK, {name} (no gender known) | BOAS-VINDAS, {name} / OLÁ DE NOVO, {name} |
+
+## The look of 1997 (December 2026)
+
+| English | pt-BR |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | medalha |
+| wear a medal / take it off (up to five on the profile) | usar / tirar |
+| the commanders of this device / change commander | comandantes deste dispositivo / trocar de comandante |
+| the wall (behind the title menu, with both sides' signs) | a parede |
+| win rate / duration (a battle's) | taxa de vitórias / duração |

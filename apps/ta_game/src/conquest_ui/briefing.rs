@@ -36,7 +36,7 @@ impl ConquestPage {
         // (A short window leaves its height to the briefing: less round it, a lower button.)
         let short = room.height() < 560.0;
         let tall = if short { 46.0 } else { 54.0 };
-        let page = Panel::new(&title).subtitle(&subtitle).width(width).max_height(room.height() - if short { 16.0 } else { 40.0 }).exit(Exit::Close).accent(AMBER);
+        let page = Panel::new(&title).subtitle(&subtitle).width(width).max_height(room.height() - if short { 16.0 } else { 40.0 }).exit(Exit::Close);
         let response = panel::modal_with_footer(ctx, "conquest_briefing", page, true, tall, |ui| {
             // The map beside the orders where they fit, no taller than its heading and its legend
             // leave of the room: it stands whole however low the window is, the orders going by it.
@@ -101,7 +101,7 @@ impl ConquestPage {
                     super::perks::perk_chips(ui, &c.perks);
                 }
                 let (metal, energy) = c.bonus();
-                w::pretty_label(ui, RichText::new(tf("+{metal} metal and +{energy} energy at the start", &[("metal", &metal), ("energy", &energy)])).color(AMBER));
+                w::pretty_label(ui, RichText::new(tf("+{metal} metal and +{energy} energy at the start", &[("metal", &metal), ("energy", &energy)])).color(CREAM));
                 if ui.add(ActionButton::secondary("MANAGE VETERANS").height(28.0)).clicked() {
                     page.briefing = None;
                     page.selected = None;
@@ -127,7 +127,7 @@ impl ConquestPage {
             }
             if setup.is_none() {
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(RichText::new(t("This battlefield is unavailable. Enable its map pack, then return to Conquest.")).color(AMBER)).wrap());
+                ui.add(egui::Label::new(RichText::new(t("This battlefield is unavailable. Enable its map pack, then return to Conquest.")).color(WARN)).wrap());
             }
         }, |ui| {
             // LAUNCH BATTLE (or Enter) and BACK, in sight however the briefing scrolls.

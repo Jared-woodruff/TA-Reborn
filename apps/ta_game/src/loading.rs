@@ -176,6 +176,8 @@ impl LoadingHost {
     /// and uploading assets on the worker remains safe.
     pub fn new(window: Arc<Window>, gpu: Gpu, kind: LoadingKind, scale: f32) -> Self {
         let ctx = loading_context(scale);
+        // (The menus have the great logo's pictures from it: `Arrival::lend_logo`.)
+        ta_ui::logo::lend(&ctx);
         let captures = LoadingCaptures::from_env();
         // A transition can begin while the existing window is already unfocused. (Not when its
         // frames are being shot, `TA_LOADING_SHOTS`: a capture's window has no focus, and its
@@ -560,7 +562,7 @@ impl LoadingHost {
                 }
                 // (The bay is a loading's: over what it loaded there is nothing left to show.)
                 None if over_the_game || self.world.is_some() => {}
-                None => self.screen.show_leaving(ctx, &self.status, &self.detail, self.clock, leaving),
+                None => self.screen.show_leaving(ctx, &self.status, &self.detail, Some(filled), self.clock, leaving),
             }
             if let Some(world) = &self.world {
                 world.paint(ctx);
@@ -746,7 +748,7 @@ mod tests {
         use ta_ui::theme::{Palette, Weight};
         let battle = egui::Context::default();
         crate::theme::install_compact(&battle);
-        assert!(ta_ui::theme::set_battle_font(&battle, Some(Arc::new(ta_ui::theme::ui_face(Weight::Display).bytes.to_vec()))));
+        assert!(ta_ui::theme::set_battle_font(&battle, Some(Arc::new(ta_ui::theme::ui_face(Weight::Display).to_vec()))));
         ta_ui::theme::set_battle_palette(Palette::REBORN.themed(&|key| (key == "accent").then_some(egui::Color32::from_rgb(1, 2, 3))));
         let ctx = loading_context(1.0);
         assert!(!ta_ui::theme::has_battle_font(&ctx));
@@ -787,7 +789,7 @@ mod tests {
                 if let egui::Shape::Text(text) = clipped.shape {
                     let rect = text.galley.rect.translate(text.pos.to_vec2());
                     assert!(bounds.contains_rect(rect), "first-frame text outside {pixels:?} at zoom {expected_zoom}/DPI {native_dpi}: {:?}", text.galley.job.text);
-                    status_visible |= text.galley.job.text == "Preparing the next scene";
+                    status_visible |= text.galley.job.text == "PREPARING THE NEXT SCENE";
                 }
             }
             assert!(status_visible, "the first presented frame must already show progress");

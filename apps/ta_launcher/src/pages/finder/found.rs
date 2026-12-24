@@ -254,8 +254,8 @@ impl Wish {
             Icon::Switch(false) => Wish::Off,
             Icon::Download => Wish::Get,
             Icon::Edit | Icon::Copy => Wish::Edit,
-            Icon::Lamp(GREEN, _) => Wish::Yours,
-            Icon::Lamp(..) => Wish::Enemy,
+            Icon::Yours(_) => Wish::Yours,
+            Icon::Enemy(_) => Wish::Enemy,
             Icon::Details => Wish::Details,
             Icon::Star(true) => Wish::Star,
             Icon::Star(false) => Wish::Unstar,
@@ -740,7 +740,7 @@ impl LauncherApp {
                 let name = super::super::builtin_skin_name(id).unwrap_or_else(|| entry.name.clone());
                 let (own, enemy) = (self.config.graphics.unit_skin == *id, self.config.graphics.enemy_skin() == id);
                 let facts = [skins::card_detail(entry).as_str(), skins::armies(own, enemy)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-                let lamp = Some(if enemy && !own { (AMBER, true) } else { (GREEN, own) });
+                let lamp = Some(if enemy && !own { (WARN, true) } else { (GREEN, own) });
                 Said { detail: facts.clone(), kind: t("SKIN").to_string(), title: name.clone(), name, facts, text: skins::description(entry), lamp, there: true }
             }
             What::Battle(reel) => {
@@ -977,7 +977,7 @@ impl LauncherApp {
                 Command::LoadOrder => self.show_load_order(),
                 Command::ModsOff => {
                     let before = self.config.mods.enabled.clone();
-                    self.notify_with(t("Every mod is off"), AMBER, n("UNDO"), Action::UseModOrder(before));
+                    self.notify_with(t("Every mod is off"), WARN, n("UNDO"), Action::UseModOrder(before));
                     self.push(Action::UseModOrder(Vec::new()));
                 }
                 Command::ModFolders => self.show_mod_folders = true,

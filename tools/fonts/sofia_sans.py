@@ -1,216 +1,177 @@
-"""Writes the interface's bundled Sofia Sans (`crates/ta_ui/fonts/`) from Google Fonts' files.
-
-Sofia Sans draws Cyrillic in its Bulgarian forms by default (в, д, и, т like Latin b, g, u, m)
-and keeps the forms Russian and Ukrainian readers know behind the `locl` feature of its Russian
-language system. egui shapes text with no language, so the interface would show the Bulgarian
-forms. This makes the Russian forms the default: each character the Russian `locl` changes is
-mapped straight to the glyph it changes to, in the character map. Nothing else in the font
-changes (its outlines, metrics, kerning and other features stay as they are). The SIL Open Font
-License allows such a change (Sofia Sans reserves no font name); `crates/ta_ui/fonts/README.md`
-says what was changed.
+"""Cuts the interface's typefaces (`crates/ta_ui/fonts/`) from Sofia Sans, Google Fonts' files.
 
     python tools/fonts/sofia_sans.py <folder> crates/ta_ui/fonts
 
 `<folder>` holds `SofiaSansSemiCondensed[wght].ttf` and `SofiaSansExtraCondensed[wght].ttf` from
-github.com/google/fonts (`ofl/sofiasanssemicondensed`, `ofl/sofiasansextracondensed`). Plain
-Python, no packages.
+github.com/google/fonts (`ofl/sofiasanssemicondensed`, `ofl/sofiasansextracondensed`). Needs
+fontTools (`pip install fonttools`). The SIL Open Font License allows all of this (Sofia Sans
+reserves no font name); `crates/ta_ui/fonts/README.md` says what was changed.
+
+Each cut is one weight of one width (CUTS), with
+
+* the Cyrillic of Russian and Ukrainian readers. Sofia Sans draws the Bulgarian forms by default
+  (в, д, и, т like Latin b, g, u, m) and keeps the others behind the `locl` feature of its Russian
+  language system, which the interface's text shaping never asks for: each character that feature
+  changes is mapped straight to the glyph it changes to.
+* the letters set apart as they are on a machine's plates: capitals and figures beside one another
+  ("BATTLE STATIONS"), small letters half as far, the spaces between words with them. It is a lookup of
+  its own in the `kern` feature, which every shaper applies: all that letters a button or measures its
+  words has it without a word about it.
+* its letters larger than their em (the em is made smaller; its lines stay 1.2 em high): narrow letters
+  take the room at a size that a wider typeface took, and grow taller for it.
+* where values and counts are lettered in it, its figures all as wide as its widest one (the typeface keeps
+  such behind its `tnum` feature, set wider apart than they need be): a clock stands still as it runs.
+* no weights, small capitals, fractions or other features that the interface never asks for.
 """
 
-import struct
 import sys
 from pathlib import Path
 
-FONTS = {
-    "SofiaSansSemiCondensed[wght].ttf": "SofiaSansSemiCondensed.ttf",
-    "SofiaSansExtraCondensed[wght].ttf": "SofiaSansExtraCondensed.ttf",
+from fontTools import subset
+from fontTools.otlLib.builder import buildLookup, buildPairPosClassesSubtable, buildValue
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
+
+SEMI, EXTRA = "SofiaSansSemiCondensed[wght].ttf", "SofiaSansExtraCondensed[wght].ttf"
+
+# file: (source, weight, its name, how much larger it is drawn, how far apart capitals stand, how far
+# small letters do; both in thousandths of an em; whether its figures are all equally wide)
+CUTS = {
+    "SofiaSans-Text.ttf": (SEMI, 500, "Semi Condensed Medium", 1.05, 0, 0, False),
+    "SofiaSans-Value.ttf": (SEMI, 660, "Semi Condensed Semi Bold", 1.05, 12, 0, True),
+    "SofiaSans-Label.ttf": (EXTRA, 800, "Extra Condensed Extra Bold", 1.17, 135, 84, True),
+    "SofiaSans-Name.ttf": (EXTRA, 900, "Extra Condensed Black", 1.22, 90, 44, False),
+    "SofiaSans-Title.ttf": (EXTRA, 1000, "Extra Condensed Extra Black", 1.0846, 46, 20, False),
 }
+FIGURES = range(0x30, 0x3A)
+# What stands between capitals and counts as one of them.
+MARKS = "&+-–—/.,:;!?'’‘\"“”()[]…·•×%#@°"
 
 
-class Font:
-    def __init__(self, data: bytes):
-        self.data = data
-        count = self.u16(4)
-        self.order = []
-        self.tables = {}
-        for i in range(count):
-            record = 12 + 16 * i
-            tag = data[record:record + 4]
-            offset, length = self.u32(record + 8), self.u32(record + 12)
-            self.order.append(tag)
-            self.tables[tag] = data[offset:offset + length]
-
-    def u16(self, at: int) -> int:
-        return struct.unpack(">H", self.data[at:at + 2])[0]
-
-    def u32(self, at: int) -> int:
-        return struct.unpack(">I", self.data[at:at + 4])[0]
-
-    def write(self) -> bytes:
-        """The font again, its tables in their order, each on a four-byte boundary, the checksums
-        and head's checksum adjustment made again."""
-        count = len(self.order)
-        power = 1
-        while power * 2 <= count:
-            power *= 2
-        search_range = power * 16
-        header = self.data[:4] + struct.pack(">HHHH", count, search_range, power.bit_length() - 1, count * 16 - search_range)
-        head = bytearray(self.tables[b"head"])
-        head[8:12] = b"\0\0\0\0"
-        self.tables[b"head"] = bytes(head)
-        offset = 12 + 16 * count
-        directory, body = b"", b""
-        # (The directory sorted by tag, as the specification asks; the tables in their order.)
-        placed = {}
-        for tag in self.order:
-            table = self.tables[tag]
-            placed[tag] = (checksum(table), offset + len(body), len(table))
-            body += table + b"\0" * (-len(table) % 4)
-        for tag in sorted(self.order):
-            directory += tag + struct.pack(">III", *placed[tag])
-        font = bytearray(header + directory + body)
-        adjustment = (0xB1B0AFBA - checksum(bytes(font))) & 0xFFFFFFFF
-        head_at = placed[b"head"][1]
-        font[head_at + 8:head_at + 12] = struct.pack(">I", adjustment)
-        return bytes(font)
-
-
-def checksum(table: bytes) -> int:
-    table += b"\0" * (-len(table) % 4)
-    return sum(struct.unpack(f">{len(table) // 4}I", table)) & 0xFFFFFFFF
-
-
-def u16(data: bytes, at: int) -> int:
-    return struct.unpack(">H", data[at:at + 2])[0]
-
-
-def u32(data: bytes, at: int) -> int:
-    return struct.unpack(">I", data[at:at + 4])[0]
-
-
-def coverage(t: bytes, at: int) -> list:
-    if u16(t, at) == 1:
-        return [u16(t, at + 4 + 2 * i) for i in range(u16(t, at + 2))]
-    glyphs = []
-    for i in range(u16(t, at + 2)):
-        glyphs.extend(range(u16(t, at + 4 + 6 * i), u16(t, at + 6 + 6 * i) + 1))
-    return glyphs
-
-
-def single_substitution(t: bytes, at: int) -> dict:
-    glyphs = coverage(t, at + u16(t, at + 2))
-    if u16(t, at) == 1:
-        delta = struct.unpack(">h", t[at + 4:at + 6])[0]
-        return {g: (g + delta) & 0xFFFF for g in glyphs}
-    return {g: u16(t, at + 6 + 2 * i) for i, g in enumerate(glyphs)}
-
-
-def russian_forms(gsub: bytes) -> dict:
+def russian_forms(font):
     """What the `locl` feature of Cyrillic's Russian language system changes: glyph to glyph."""
-    scripts, features, lookups = u16(gsub, 4), u16(gsub, 6), u16(gsub, 8)
-    for i in range(u16(gsub, scripts)):
-        if gsub[scripts + 2 + 6 * i:scripts + 6 + 6 * i] != b"cyrl":
+    gsub = font["GSUB"].table
+    script = next(s.Script for s in gsub.ScriptList.ScriptRecord if s.ScriptTag == "cyrl")
+    russian = next(l.LangSys for l in script.LangSysRecord if l.LangSysTag == "RUS ")
+    forms = {}
+    for i in russian.FeatureIndex:
+        record = gsub.FeatureList.FeatureRecord[i]
+        if record.FeatureTag != "locl":
             continue
-        script = scripts + u16(gsub, scripts + 6 + 6 * i)
-        for j in range(u16(gsub, script + 2)):
-            if gsub[script + 4 + 6 * j:script + 8 + 6 * j] != b"RUS ":
-                continue
-            langsys = script + u16(gsub, script + 8 + 6 * j)
-            mapping = {}
-            for k in range(u16(gsub, langsys + 4)):
-                feature = u16(gsub, langsys + 6 + 2 * k)
-                if gsub[features + 2 + 6 * feature:features + 6 + 6 * feature] != b"locl":
-                    continue
-                table = features + u16(gsub, features + 6 + 6 * feature)
-                for m in range(u16(gsub, table + 2)):
-                    lookup = lookups + u16(gsub, lookups + 2 + 2 * u16(gsub, table + 4 + 2 * m))
-                    kind = u16(gsub, lookup)
-                    for n in range(u16(gsub, lookup + 4)):
-                        sub = lookup + u16(gsub, lookup + 6 + 2 * n)
-                        sub_kind = kind
-                        if kind == 7:
-                            sub_kind = u16(gsub, sub + 2)
-                            sub += u32(gsub, sub + 4)
-                        if sub_kind != 1:
-                            raise SystemExit(f"the Russian locl has a lookup of type {sub_kind}, not a single substitution")
-                        mapping.update(single_substitution(gsub, sub))
-            return mapping
-    raise SystemExit("no Russian language system in Cyrillic")
+        for k in record.Feature.LookupListIndex:
+            for sub in gsub.LookupList.Lookup[k].SubTable:
+                forms.update(getattr(sub, "ExtSubTable", sub).mapping)
+    return forms
 
 
-def read_cmap(cmap: bytes) -> tuple:
-    """The character map's Unicode subtables (each format 4) and what they map: (records, {code: glyph})."""
-    records = [(u16(cmap, 4 + 8 * i), u16(cmap, 6 + 8 * i), u32(cmap, 8 + 8 * i)) for i in range(u16(cmap, 2))]
-    if {(p, e) for p, e, _ in records} != {(0, 3), (3, 1)} or any(u16(cmap, o) != 4 for _, _, o in records):
-        raise SystemExit(f"unexpected character map subtables: {[(p, e, u16(cmap, o)) for p, e, o in records]}")
-    sub = records[0][2]
-    segments = u16(cmap, sub + 6) // 2
-    ends, starts, deltas, offsets = sub + 14, sub + 16 + 2 * segments, sub + 16 + 4 * segments, sub + 16 + 6 * segments
-    chars = {}
-    for i in range(segments):
-        start, end, delta, offset = u16(cmap, starts + 2 * i), u16(cmap, ends + 2 * i), u16(cmap, deltas + 2 * i), u16(cmap, offsets + 2 * i)
-        for c in range(start, end + 1):
-            if c == 0xFFFF:
-                continue
-            if offset == 0:
-                glyph = (c + delta) & 0xFFFF
-            else:
-                glyph = u16(cmap, offsets + 2 * i + offset + 2 * (c - start))
-                glyph = (glyph + delta) & 0xFFFF if glyph else 0
-            if glyph:
-                chars[c] = glyph
-    return records, chars
+def even_forms(font):
+    """What the `tnum` feature changes: each figure to the one that is as wide as the others."""
+    gsub = font["GSUB"].table
+    forms = {}
+    for record in gsub.FeatureList.FeatureRecord:
+        if record.FeatureTag == "tnum":
+            for k in record.Feature.LookupListIndex:
+                for sub in gsub.LookupList.Lookup[k].SubTable:
+                    forms.update(getattr(sub, "ExtSubTable", sub).mapping)
+    return forms
 
 
-def format4(chars: dict) -> bytes:
-    """A format 4 subtable mapping `chars`: a segment for each run of characters whose glyphs
-    follow one another, and the closing 0xFFFF."""
-    segments = []
-    for c in sorted(chars):
-        if segments and c == segments[-1][1] + 1 and chars[c] - c == segments[-1][2]:
-            segments[-1][1] = c
+def stand_even(font, figures, wide):
+    """Sets those figures `wide` across, each in the middle of it."""
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    for name in figures:
+        was, side = hmtx[name]
+        by = round((wide - was) / 2)
+        glyph = glyf[name]
+        if glyph.isComposite():
+            for part in glyph.components:
+                part.x += by
         else:
-            segments.append([c, c, chars[c] - c])
-    segments.append([0xFFFF, 0xFFFF, 1])
-    count = len(segments)
-    power = 1
-    while power * 2 <= count:
-        power *= 2
-    body = struct.pack(f">{count}H", *[end for _, end, _ in segments]) + b"\0\0"
-    body += struct.pack(f">{count}H", *[start for start, _, _ in segments])
-    body += struct.pack(f">{count}H", *[delta & 0xFFFF for _, _, delta in segments])
-    body += struct.pack(f">{count}H", *([0] * count))
-    length = 14 + len(body)
-    if length > 0xFFFF:
-        raise SystemExit("the character map is too large for format 4")
-    return struct.pack(">7H", 4, length, 0, count * 2, power * 2, power.bit_length() - 1, count * 2 - power * 2) + body
+            glyph.coordinates.translate((by, 0))
+        glyph.recalcBounds(glyf)
+        hmtx[name] = (wide, side + by)
 
 
-def standard_cyrillic(font: Font) -> str:
-    """Maps the characters the Russian `locl` changes to its forms; returns them."""
-    forms = russian_forms(font.tables[b"GSUB"])
-    records, chars = read_cmap(font.tables[b"cmap"])
-    changed = {c: forms[g] for c, g in chars.items() if g in forms}
-    chars.update(changed)
-    subtable = format4(chars)
-    cmap = struct.pack(">HH", 0, len(records))
-    for platform, encoding, _ in sorted(records):
-        cmap += struct.pack(">HHI", platform, encoding, 4 + 8 * len(records))
-    font.tables[b"cmap"] = cmap + subtable
-    return "".join(chr(c) for c in sorted(changed))
+def set_apart(font, capitals, small):
+    """Adds the lookup that sets letters apart to the font's `kern`."""
+    cmap = font.getBestCmap()
+
+    def glyphs(chars):
+        return tuple(sorted({cmap[c] for c in chars if c in cmap}))
+
+    upper = glyphs(c for c in cmap if chr(c).isupper() or chr(c).istitle())
+    lower = glyphs(c for c in cmap if chr(c).islower() and cmap[c] not in upper)
+    figures = glyphs(map(ord, "0123456789"))
+    marks = tuple(g for g in glyphs(map(ord, MARKS)))
+    space = glyphs([0x20, 0xA0])
+    pairs = {
+        (upper, upper): 1.0, (upper, figures): 1.0, (figures, upper): 1.0,
+        (upper, marks): .8, (marks, upper): .8,
+        # (The space after a capital as wide as the letters are apart, twice: before the next one it is as it was.)
+        (upper, space): 1.3, (space, upper): .5, (marks, space): .5, (space, marks): .5,
+        (figures, figures): .3, (figures, marks): .3, (marks, figures): .3, (figures, space): .6, (space, figures): .4,
+    }
+    values = {k: (buildValue({"XAdvance": round(v * capitals)}), None) for k, v in pairs.items() if round(v * capitals)}
+    # (Small letters beside each other, beside what is no capital, and the spaces round them.)
+    for k, v in {(lower, lower): 1.0, (upper, lower): .7, (lower, upper): 1.0, (lower, figures): 1.0, (figures, lower): .8,
+                 (lower, marks): .5, (marks, lower): .7, (lower, space): 1.0, (space, lower): .5}.items():
+        if round(v * small):
+            values[k] = (buildValue({"XAdvance": round(v * small)}), None)
+    if not values:
+        return
+    table = buildPairPosClassesSubtable(values, font.getReverseGlyphMap())
+    gpos = font["GPOS"].table
+    gpos.LookupList.Lookup.append(buildLookup([table]))
+    gpos.LookupList.LookupCount = len(gpos.LookupList.Lookup)
+    kerns = [r.Feature for r in gpos.FeatureList.FeatureRecord if r.FeatureTag == "kern"]
+    assert kerns, "no kerning to add to"
+    for feature in kerns:
+        feature.LookupListIndex.append(gpos.LookupList.LookupCount - 1)
+        feature.LookupCount = len(feature.LookupListIndex)
 
 
+def cut(source, weight, name, larger, capitals, small, even):
+    font = TTFont(source, recalcTimestamp=False)
+    forms, figures = russian_forms(font), even_forms(font) if even else {}
+    for table in font["cmap"].tables:
+        if table.isUnicode():
+            table.cmap = {c: forms.get(g, g) for c, g in table.cmap.items()}
+    font = instantiateVariableFont(font, {"wght": weight})
+    if figures:
+        plain = [font.getBestCmap()[c] for c in FIGURES]
+        stand_even(font, [figures[g] for g in plain], max(font["hmtx"][g][0] for g in plain))
+        for table in font["cmap"].tables:
+            if table.isUnicode():
+                table.cmap = {c: figures[g] if c in FIGURES else g for c, g in table.cmap.items()}
+    options = subset.Options()
+    options.layout_features = ["kern", "mark", "mkmk", "ccmp"]
+    options.name_IDs, options.name_languages = ["*"], ["*"]
+    options.notdef_outline = options.recalc_bounds = True
+    options.drop_tables += ["STAT", "DSIG"]
+    keep = subset.Subsetter(options)
+    keep.populate(unicodes=font.getBestCmap())
+    keep.subset(font)
+    set_apart(font, capitals, small)
+    # A smaller em, its lines as tall as they were.
+    em = round(font["head"].unitsPerEm / larger)
+    font["head"].unitsPerEm = em
+    up, down = round(.9 * em), round(.3 * em)
+    font["hhea"].ascent, font["hhea"].descent, font["hhea"].lineGap = up, -down, 0
+    os2 = font["OS/2"]
+    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap, os2.usWinAscent, os2.usWinDescent, os2.usWeightClass = up, -down, 0, up, down, weight
+    for record in font["name"].names:
+        words = {1: f"Sofia Sans {name}", 2: "Regular", 3: f"4.101;TA Reborn;SofiaSans-{weight}", 4: f"Sofia Sans {name}", 6: "SofiaSans-" + name.replace(" ", "")}.get(record.nameID)
+        if words:
+            record.string = words
+    return font
 
-def main() -> None:
-    if len(sys.argv) != 3:
-        raise SystemExit(__doc__)
-    source, out = Path(sys.argv[1]), Path(sys.argv[2])
-    for name, bundled in FONTS.items():
-        font = Font((source / name).read_bytes())
-        changed = standard_cyrillic(font)
-        data = font.write()
-        (out / bundled).write_bytes(data)
-        print(f"{bundled}: {len(changed)} characters in their Russian forms ({changed}), {len(data):,} bytes")
+
+def main():
+    folder, out = map(Path, sys.argv[1:3])
+    for file, (source, *what) in CUTS.items():
+        font = cut(folder / source, *what)
+        font.save(out / file, reorderTables=True)
+        print(f"{file}: {what[1]} at {what[0]}, {len(font.getGlyphOrder())} glyphs, {(out / file).stat().st_size // 1024} KB")
 
 
-if __name__ == "__main__":
-    main()
+main()

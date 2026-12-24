@@ -764,14 +764,14 @@ impl Film {
         let (heading, colour) = match &self.phase {
             Phase::Done(Outcome::Saved { .. }) => (if clip { t("CLIP SAVED") } else { t("VIDEO SAVED") }, GREEN),
             Phase::Done(Outcome::Failed(_)) => (if clip { t("THE CLIP COULD NOT BE MADE") } else { t("THE VIDEO COULD NOT BE MADE") }, RED),
-            _ => (if clip { t("EXPORTING CLIP") } else { t("EXPORTING VIDEO") }, AMBER),
+            _ => (if clip { t("EXPORTING CLIP") } else { t("EXPORTING VIDEO") }, CREAM),
         };
-        ui.label(egui::RichText::new(heading).font(display(26.0)).color(colour));
-        ui.add_space(10.0);
+        ta_ui::widgets::fitted_title(&mut ui, heading, 26.0, colour);
+        ui.add_space(12.0);
         // The film's latest picture.
         let (rect, _) = ui.allocate_exact_size(vec2(picture_width, picture_height), egui::Sense::hover());
         let p = ui.painter();
-        p.add(ta_ui::metal::well(rect.expand(4.0), INSET));
+        p.rect_filled(rect, 0.0, INSET);
         match &self.preview {
             Some(picture) => {
                 p.image(picture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
@@ -780,20 +780,14 @@ impl Film {
                 p.text(rect.center(), Align2::CENTER_CENTER, t("Getting ready…"), body(14.0), STEEL);
             }
         }
-        ui.add_space(14.0);
+        p.add(ta_ui::metal::bezel(p.ctx(), rect, 4.0, true));
+        ui.add_space(16.0);
         // How far it has got.
         let share = match &self.phase {
             Phase::Done(Outcome::Saved { .. }) | Phase::Finishing => 1.0,
             _ => self.frames as f32 / self.total.max(1) as f32,
         };
-        let (bar, _) = ui.allocate_exact_size(vec2(width, 16.0), egui::Sense::hover());
-        let p = ui.painter();
-        p.add(ta_ui::metal::well(bar, INSET));
-        let fill = bar.shrink(2.0);
-        if share > 0.0 {
-            p.add(ta_ui::metal::vgrad(Rect::from_min_size(fill.min, vec2(fill.width() * share.clamp(0.0, 1.0), fill.height())), AMBER_BRIGHT, AMBER.gamma_multiply(0.7)));
-        }
-        p.text(bar.center(), Align2::CENTER_CENTER, format!("{}%", (share * 100.0).floor() as u32), strong(11.5), TEXT_BRIGHT);
+        ta_ui::panel::progress_bar(&mut ui, share, width);
         ui.add_space(8.0);
         // What it is doing, and how long is left.
         let line = |ui: &mut egui::Ui, text: String, colour: Color32| {
@@ -926,7 +920,7 @@ fn card(painter: &egui::Painter, screen: Rect, card: &Card, seconds: f32) {
         .iter()
         .map(|p| {
             let side = painter.layout_no_wrap(p.side.clone(), strong(12.0), STEEL.gamma_multiply(shown));
-            let name = crate::clips::fitted(painter, &p.name, strong(18.0), p.colour.lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(shown), 0.0, room - side.size().x - 6.0, 0.4);
+            let name = crate::clips::fitted(painter, &p.name, strong(18.0), p.colour.lerp_to_gamma(Color32::WHITE, 0.35).gamma_multiply(shown), room - side.size().x - 6.0, 0.4);
             let kind = p.kind.as_ref().map(|kind| painter.layout_no_wrap(kind.clone(), body(11.5), STEEL.gamma_multiply(shown)));
             let line = name.size().x + 6.0 + side.size().x;
             let width = kind.as_ref().map_or(line, |kind| kind.size().x.max(line));
@@ -949,14 +943,14 @@ fn card(painter: &egui::Painter, screen: Rect, card: &Card, seconds: f32) {
     painter.add(ta_ui::metal::vgrad(Rect::from_x_y_ranges(band.x_range(), (band.top() - 40.0)..=band.top()), Color32::TRANSPARENT, dark));
     painter.rect_filled(band, 0.0, dark);
     painter.add(ta_ui::metal::vgrad(Rect::from_x_y_ranges(band.x_range(), band.bottom()..=(band.bottom() + 40.0)), dark, Color32::TRANSPARENT));
-    // (Brass rules drawn out from the middle as it comes in.)
+    // (Rules drawn out from the middle as it comes in.)
     let reach = screen.width() * 0.32 * shown;
     for y in [band.top() + 10.0, band.bottom() - 10.0] {
-        painter.hline((screen.center().x - reach)..=(screen.center().x + reach), y, Stroke::new(1.0, AMBER.gamma_multiply(0.7 * shown)));
+        painter.hline((screen.center().x - reach)..=(screen.center().x + reach), y, Stroke::new(1.0, CREAM.gamma_multiply(0.7 * shown)));
     }
     let rise = (1.0 - shown) * 10.0;
-    painter.text(pos2(screen.center().x, top + 32.0 + rise), Align2::CENTER_CENTER, t("TOTAL ANNIHILATION REBORN"), strong(13.0), AMBER.gamma_multiply(shown));
-    let map = crate::clips::fitted(painter, &card.map, display(44.0), TEXT_BRIGHT.gamma_multiply(shown), 0.0, room, 0.4);
+    painter.text(pos2(screen.center().x, top + 32.0 + rise), Align2::CENTER_CENTER, t("TOTAL ANNIHILATION REBORN"), strong(13.0), CREAM.gamma_multiply(shown));
+    let map = crate::clips::fitted(painter, &card.map, display(44.0), TEXT_BRIGHT.gamma_multiply(shown), room, 0.4);
     painter.galley(pos2(screen.center().x - map.size().x / 2.0, top + 72.0 + rise - map.size().y / 2.0), map, Color32::WHITE);
     // Who fought: a row at a time, each in the middle, "VS" between two players or two teams.
     let versus = |at: egui::Pos2, word: &str| painter.text(at, Align2::CENTER_CENTER, word, strong(14.0), STEEL.gamma_multiply(shown));
@@ -996,19 +990,15 @@ fn caption(painter: &egui::Painter, screen: Rect, m: &Moment, age: f32) {
         return;
     }
     let (title, detail) = crate::highlights::describe(m);
-    let colour = match m.kind {
-        MomentKind::Nuke => Color32::from_rgb(255, 96, 70),
-        MomentKind::Commander => Color32::from_rgb(240, 236, 220),
-        MomentKind::Battle => AMBER_BRIGHT,
-    };
+    let colour = m.kind.colour();
     let title = painter.layout_no_wrap(t(title).to_string(), display(28.0), TEXT_BRIGHT.gamma_multiply(shown));
     let detail = painter.layout_no_wrap(format!("{} · {}", clock(peak(m)), detail), body(15.0), TEXT.gamma_multiply(shown));
     let width = title.size().x.max(detail.size().x) + 44.0;
     let slide = (1.0 - shown) * -40.0;
     let plate = Rect::from_min_size(pos2(screen.left() + 40.0 + slide, screen.bottom() - screen.height() * 0.2 - 70.0), vec2(width, 70.0));
-    painter.add(Shape::rect_filled(plate, 3.0, Color32::from_black_alpha((180.0 * shown) as u8)));
+    painter.add(Shape::rect_filled(plate, 0.0, Color32::from_black_alpha((180.0 * shown) as u8)));
     painter.rect_filled(Rect::from_min_size(plate.min, vec2(5.0, plate.height())), 0.0, colour.gamma_multiply(shown));
-    painter.rect_stroke(plate, 3.0, Stroke::new(1.0, LINE.gamma_multiply(shown)), StrokeKind::Inside);
+    painter.rect_stroke(plate, 0.0, Stroke::new(1.0, LINE.gamma_multiply(shown)), StrokeKind::Inside);
     painter.galley(plate.min + vec2(22.0, 8.0), title, Color32::WHITE);
     painter.galley(plate.min + vec2(22.0, 44.0), detail, Color32::WHITE);
 }
@@ -1083,7 +1073,6 @@ pub enum Answer {
 /// The export dialog over the replay `end` ticks long, now at `now`, with its scan's big
 /// moments (`scan`, while it looks for them: how far it has got).
 pub fn dialog(ctx: &egui::Context, d: &mut FilmDialog, end: u64, now: u64, scan: Option<&crate::replay_scan::ScanState>) -> Answer {
-    use ta_ui::widgets::{check_box_named, segmented};
     let s = &mut d.settings;
     if s.to == 0 || s.to > end || s.from >= s.to {
         (s.from, s.to) = (now.saturating_sub(30 * 30).min(end.saturating_sub(30)), (now + 60 * 30).min(end));
@@ -1108,7 +1097,7 @@ pub fn dialog(ctx: &egui::Context, d: &mut FilmDialog, end: u64, now: u64, scan:
     } else {
         String::new()
     };
-    let panel = ta_ui::panel::Panel::new(t("Export video")).width(560.0).exit(ta_ui::panel::Exit::Close).max_height((ctx.content_rect().height() - 24.0).max(240.0));
+    let panel = ta_ui::panel::Panel::new("EXPORT VIDEO").width(560.0).exit(ta_ui::panel::Exit::Close).max_height((ctx.content_rect().height() - 24.0).max(240.0));
     let mut export = false;
     let mut cancel = false;
     let response = ta_ui::panel::modal_with_footer(
@@ -1119,7 +1108,7 @@ pub fn dialog(ctx: &egui::Context, d: &mut FilmDialog, end: u64, now: u64, scan:
         74.0,
         |ui| {
             row(ui, n("WHAT"), &mut |ui| {
-                segmented(ui, &mut s.span, &[(Span::Whole, n("The whole battle")), (Span::Stretch, n("A stretch of it")), (Span::Moments, n("Its big moments"))]);
+                choices(ui, &mut s.span, &[(Span::Whole, n("The whole battle")), (Span::Stretch, n("A stretch of it")), (Span::Moments, n("Its big moments"))]);
             });
             match s.span {
                 Span::Whole => {}
@@ -1157,14 +1146,14 @@ pub fn dialog(ctx: &egui::Context, d: &mut FilmDialog, end: u64, now: u64, scan:
                 let options: Vec<(usize, &str)> = SIZES.iter().enumerate().map(|(i, z)| (i, z.0)).collect();
                 ta_ui::widgets::segmented_raw(ui, &mut size, &options);
                 ui.add_space(8.0);
-                segmented(ui, &mut s.fps, &[(30, n("30 a second")), (60, n("60 a second"))]);
+                choices(ui, &mut s.fps, &[(30, n("30 a second")), (60, n("60 a second"))]);
             });
             s.size = (SIZES[size].1, SIZES[size].2);
             row(ui, n("QUALITY"), &mut |ui| {
-                segmented(ui, &mut s.quality, &[(Quality::Standard, n("Standard")), (Quality::High, n("High")), (Quality::Best, n("Best"))]);
+                choices(ui, &mut s.quality, &[(Quality::Standard, n("Standard")), (Quality::High, n("High")), (Quality::Best, n("Best"))]);
             });
             row(ui, n("CAMERA"), &mut |ui| {
-                segmented(ui, &mut s.shot, &[(Shot::Director, n("Director")), (Shot::Cinematic, n("Cinematic")), (Shot::AsSet, n("As you set it"))]);
+                choices(ui, &mut s.shot, &[(Shot::Director, n("Director")), (Shot::Cinematic, n("Cinematic")), (Shot::AsSet, n("As you set it"))]);
             });
             ui.horizontal(|ui| {
                 indent(ui);
@@ -1177,18 +1166,14 @@ pub fn dialog(ctx: &egui::Context, d: &mut FilmDialog, end: u64, now: u64, scan:
             });
             ui.add_space(4.0);
             row(ui, n("ON THE PICTURE"), &mut |ui| {
-                check_box_named(ui, &mut s.scoreboard, n("Scoreboard and kill feed"));
-                ui.label(egui::RichText::new(t("Scoreboard and kill feed")).font(body(13.5)).color(TEXT));
+                check_words(ui, &mut s.scoreboard, t("Scoreboard and kill feed"));
                 ui.add_space(10.0);
-                check_box_named(ui, &mut s.titles, n("Titles"));
-                ui.label(egui::RichText::new(t("Titles")).font(body(13.5)).color(TEXT));
+                check_words(ui, &mut s.titles, t("Titles"));
             });
             row(ui, n("SOUND"), &mut |ui| {
-                check_box_named(ui, &mut s.sounds, n("Battle sounds"));
-                ui.label(egui::RichText::new(t("Battle sounds")).font(body(13.5)).color(TEXT));
+                check_words(ui, &mut s.sounds, t("Battle sounds"));
                 ui.add_space(10.0);
-                check_box_named(ui, &mut s.music, n("Music"));
-                ui.label(egui::RichText::new(t("Music")).font(body(13.5)).color(TEXT));
+                check_words(ui, &mut s.music, t("Music"));
             });
         },
         |ui| {
@@ -1241,23 +1226,25 @@ fn stretch_track(ui: &mut egui::Ui, from: &mut u64, to: &mut u64, end: u64, now:
             }
         }
         let p = ui.painter();
-        p.add(ta_ui::metal::well(track, INSET));
-        let chosen = Rect::from_x_y_ranges(x_of(*from)..=x_of(*to), track.y_range().shrink(2.0));
-        p.add(ta_ui::metal::vgrad(chosen, AMBER_BRIGHT, AMBER.gamma_multiply(0.6)));
+        p.add(ta_ui::metal::well(track.expand(1.0), INSET));
+        // (The lights of the stretch: those whose middle is in it.)
+        let chosen = x_of(*from)..=x_of(*to);
+        let mut works = ta_ui::steel::Works::new(ui.ctx(), 0.62);
+        works.lights_by(track.shrink(1.0), |k, count| {
+            let middle = track.left() + track.width() * (k as f32 + 0.5) / count as f32;
+            (ta_ui::steel::Lamp::Green, if chosen.contains(&middle) { 1.0 } else { 0.0 }, 0.0)
+        });
+        p.add(works.done());
         for m in marks {
             let x = x_of(m.start);
-            let colour = match m.kind {
-                MomentKind::Nuke => Color32::from_rgb(255, 96, 70),
-                MomentKind::Commander => Color32::from_rgb(240, 236, 220),
-                MomentKind::Battle => AMBER_BRIGHT,
-            };
+            let colour = m.kind.colour();
             p.add(Shape::convex_polygon(vec![pos2(x - 3.0, track.top() - 7.0), pos2(x + 3.0, track.top() - 7.0), pos2(x, track.top() - 2.0)], colour, Stroke::NONE));
         }
         p.vline(x_of(now), track.y_range().expand(5.0), Stroke::new(1.5, Color32::from_white_alpha(170)));
         for x in [x_of(*from), x_of(*to)] {
-            let handle = Rect::from_center_size(pos2(x, track.center().y), vec2(7.0, 22.0));
-            p.rect_filled(handle, 2.0, TEXT_BRIGHT);
-            p.rect_stroke(handle, 2.0, Stroke::new(1.0, Color32::from_black_alpha(180)), StrokeKind::Outside);
+            let handle = Rect::from_center_size(pos2(x, track.center().y), vec2(8.0, 22.0));
+            p.add(ta_ui::metal::slab(ui.ctx(), handle, ta_ui::metal::Slab::Plate, if response.hovered() || response.dragged() { 1.0 } else { 0.0 }, response.dragged()));
+            p.hline(handle.x_range().shrink(2.0), handle.center().y, Stroke::new(1.0, LIVE));
         }
         response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
     });

@@ -11,7 +11,7 @@ pub fn tone(ms: u16) -> Color32 {
     if ms < 80 {
         GREEN
     } else if ms < 160 {
-        AMBER
+        WARN
     } else {
         RED
     }
@@ -29,6 +29,6 @@ pub fn bars(painter: &Painter, rect: Rect, ms: Option<u16>) {
     for k in 0..3 {
         let h = 5.0 + 3.0 * k as f32;
         let bar = Rect::from_min_size(pos2(rect.min.x + 2.0 + 5.0 * k as f32, rect.center().y + 6.0 - h), vec2(3.0, h));
-        painter.rect_filled(bar, 0.5, if k < lit { tone } else { Color32::from_white_alpha(28) });
+        painter.rect_filled(bar, 0.0, if k < lit { tone } else { Color32::from_white_alpha(28) });
     }
 }

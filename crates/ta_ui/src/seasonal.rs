@@ -139,11 +139,6 @@ const HALLOWEEN_NOTES: &[&str] = &[
     n("The scariest sound in the dark is your energy running out."),
 ];
 
-/// Whether it is a season the game dresses up for, as the last [`begin`] had it.
-pub fn celebrating(ctx: &Context) -> bool {
-    frame(ctx).celebration.is_some()
-}
-
 fn frame(ctx: &Context) -> Frame {
     ctx.data(|d| d.get_temp(frame_id())).unwrap_or_default()
 }
@@ -499,62 +494,90 @@ fn gold_star(painter: &Painter, centre: Pos2, radius: f32, turn: f32) {
     star(painter, centre - vec2(0.3, 0.4), radius * 0.55, 5, Color32::from_rgb(255, 232, 160), turn);
 }
 
-/// A small cap at the outer end of each navigation plate. Its label and hit area are
-/// unchanged, including keyboard focus and screen-reader semantics.
-pub fn navigation(painter: &Painter, rect: Rect) {
+/// The season on the logo's flat cut ([`crate::logo::flat`], its letters over `rect`): a hat hung on its first letter, or
+/// a pair of balloons tied to its last.
+pub fn logo_flat(painter: &Painter, rect: Rect) {
+    let Some(celebration) = frame(painter.ctx()).celebration else { return };
+    // (What the emblem's own hat and balloons are made for, a square of 48 points, as large as they are here.)
+    let size = rect.width() * 0.115;
+    let (x, y) = match celebration {
+        Celebration::NewYear => (rect.right() - size * 0.5, rect.top() + size * 0.1),
+        _ => (rect.left() + size * 0.36, rect.top() - size * 0.27),
+    };
+    logo(painter, Rect::from_min_size(pos2(x - size * 0.5, y), vec2(size, size)));
+}
+
+/// The season on the button of the page `place` down the list of them: snow lying on a part of its upper rail, a gold
+/// star or a pumpkin on some of them. Nothing of it is over the button's words.
+pub fn navigation(painter: &Painter, button: Rect, place: u32) {
+    let (left, right) = (button.left() + 16.0, button.right() - 16.0);
     match frame(painter.ctx()).celebration {
-        Some(Celebration::Christmas) => snow(painter, rect.right() - 40.0, rect.right() - 12.0, rect.top() + 1.0, 2.0, 4, 1.0),
-        Some(Celebration::NewYear) => {
-            let center = pos2(rect.right() - 18.0, rect.top() + 3.5);
-            gold_star(painter, center, 4.4, 0.0);
-            painter.circle_filled(center - vec2(10.0, -1.0), 1.1, CYAN);
-            painter.circle_filled(center + vec2(8.0, 1.5), 0.9, CYAN);
+        Some(Celebration::Christmas) => {
+            let wide = (right - left) * (0.22 + 0.4 * hash(place * 31 + 7));
+            let x = left + (right - left - wide) * hash(place * 17 + 3);
+            snow(painter, x, x + wide, button.top() + 1.5, 4.0, place + 4, 1.0);
         }
-        Some(Celebration::Halloween) => pumpkin(painter, pos2(rect.right() - 18.0, rect.top() + 5.5), 4.2, 0.85, 8.0),
-        None => {}
+        Some(Celebration::NewYear) if place % 2 == 0 => gold_star(painter, pos2(right - 9.0, button.top() + 3.0), 4.4, 0.3 * hash(place + 5)),
+        Some(Celebration::Halloween) if place % 3 == 1 => pumpkin(painter, pos2(right - 10.0, button.top() - 0.5), 4.2, 0.85, 8.0),
+        _ => {}
     }
 }
 
-/// The season on the loading screen's notes plate, while its own notes are shown: snow along
-/// its top and a sprig of holly, gold stars at its corners, or a cobweb in its corner with a
-/// spider let down from the top.
-pub fn plate(painter: &Painter, rect: Rect, scale: f32) {
+/// The season on the great logo ([`crate::logo::great`], its plate at `plate`): a hat hung on the plate's upper left
+/// corner, or a pair of balloons tied to its right one.
+pub fn logo_great(painter: &Painter, plate: Rect) {
+    let Some(celebration) = frame(painter.ctx()).celebration else { return };
+    let size = plate.width() * 0.085;
+    let (x, y) = match celebration {
+        Celebration::NewYear => (plate.right() - size * 0.45, plate.top() + size * 0.1),
+        _ => (plate.left() + size * 0.42, plate.top() - size * 0.22),
+    };
+    logo(painter, Rect::from_min_size(pos2(x - size * 0.5, y), vec2(size, size)));
+}
+
+/// The season on the loading screen's great bar of lights and on the `conduits` at its left and right end (none in a
+/// window without the room for them): snow along its top with a sprig of holly, and lights and icicles on the conduits;
+/// gold ribbon and stars, confetti caught on the steel; or pumpkins, a cobweb in the corner of the conduit and a spider
+/// let down from it.
+pub fn rail(painter: &Painter, rail: Rect, conduits: Option<[Rect; 2]>, scale: f32) {
     let frame = frame(painter.ctx());
+    let Some(celebration) = frame.celebration else { return };
     let time = frame.elapsed as f32;
-    match frame.celebration {
-        Some(Celebration::Christmas) => {
-            // Drifts along the top (from its corner, where the holly is, and on along it).
-            let (left, right) = (rect.left() + 4.0 * scale, rect.right() - 4.0 * scale);
-            snow(painter, left, left + (right - left) * 0.38, rect.top() + 1.0, 2.0 * scale, 7, 1.5 * scale);
-            snow(painter, left + (right - left) * 0.55, right - (right - left) * 0.08, rect.top() + 1.0, 2.0 * scale, 12, 1.2 * scale);
-            holly(painter, rect.left_top() + vec2(17.0, 5.0) * scale, 1.5 * scale);
+    for conduit in conduits.into_iter().flatten() {
+        trim(painter, conduit.left(), conduit.right(), conduit.top(), conduit.height(), 11.0 * scale);
+    }
+    match celebration {
+        Celebration::Christmas => {
+            let (left, right) = (rail.left() + 14.0 * scale, rail.right() - 14.0 * scale);
+            snow(painter, left, left + (right - left) * 0.38, rail.top() + 1.5, 3.0 * scale, 7, 1.5 * scale);
+            snow(painter, left + (right - left) * 0.55, right - (right - left) * 0.04, rail.top() + 1.5, 3.0 * scale, 12, 1.2 * scale);
+            holly(painter, rail.left_top() + vec2(9.0, 2.0) * scale, 1.5 * scale);
         }
-        Some(Celebration::NewYear) => {
-            for (corner, turn) in [(rect.left_top() + vec2(13.0, 13.0) * scale, 0.2), (rect.right_top() + vec2(-13.0, 13.0) * scale, -0.2)] {
-                gold_star(painter, corner, 6.0 * scale, turn);
+        Celebration::NewYear => {
+            for (x, turn) in [(rail.left() + 8.0 * scale, 0.2), (rail.right() - 8.0 * scale, -0.2)] {
+                gold_star(painter, pos2(x, rail.center().y), 6.0 * scale, turn);
             }
-            // Confetti caught on the plate's top edge.
             for k in 0..9u32 {
-                let x = rect.left() + rect.width() * (0.1 + 0.8 * hash(k.wrapping_mul(97).wrapping_add(5)));
+                let x = rail.left() + rail.width() * (0.1 + 0.8 * hash(k.wrapping_mul(97).wrapping_add(5)));
                 let colour = [GOLD, CYAN, ROSE, CREAM][k as usize % 4];
                 let spin = hash(k.wrapping_add(41)) * 3.0;
                 let size = vec2(4.2, 2.0) * scale;
                 let corners = [vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)].map(|c| {
                     let c = c * size * 0.5;
-                    pos2(x, rect.top() + 2.5 * scale) + vec2(c.x * spin.cos() - c.y * spin.sin(), c.x * spin.sin() + c.y * spin.cos())
+                    pos2(x, rail.top() + 1.0 * scale) + vec2(c.x * spin.cos() - c.y * spin.sin(), c.x * spin.sin() + c.y * spin.cos())
                 });
                 painter.add(Shape::convex_polygon(corners.to_vec(), colour, Stroke::NONE));
             }
         }
-        Some(Celebration::Halloween) => {
-            cobweb(painter, rect.left_top() + vec2(5.0, 5.0) * scale, 26.0 * scale);
+        Celebration::Halloween => {
+            let Some([left, right]) = conduits else { return };
+            cobweb(painter, left.left_bottom(), 46.0 * scale);
             // The spider, bobbing on its thread (still with reduced motion: the clock stops).
-            let anchor = rect.right_top() + vec2(-28.0 * scale, 4.0 * scale);
-            let drop = (10.0 + 3.0 * (time * 1.3).sin()) * scale;
+            let anchor = pos2(egui::lerp(right.x_range(), 0.62), right.bottom());
+            let drop = (26.0 + 4.0 * (time * 1.3).sin()) * scale;
             painter.line_segment([anchor, anchor + vec2(0.0, drop)], Stroke::new(0.8, Color32::from_white_alpha(140)));
-            spider(painter, anchor + vec2(0.0, drop + 2.4 * scale), 3.2 * scale);
+            spider(painter, anchor + vec2(0.0, drop + 3.0 * scale), 3.6 * scale);
         }
-        None => {}
     }
 }
 
@@ -1088,7 +1111,7 @@ mod tests {
                 let (top, width) = (200.0, 5.0);
                 let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                     trim(ui.painter(), 0.0, 1600.0, top, width, hang);
-                    navigation(ui.painter(), Rect::from_min_size(pos2(0.0, 300.0), vec2(220.0, 46.0)));
+                    navigation(ui.painter(), Rect::from_min_size(pos2(0.0, 300.0), vec2(220.0, 46.0)), 1);
                 });
                 output.textures_delta.clear();
                 let lowest = output.shapes.iter().filter(|s| s.shape.visual_bounding_rect().max.y < 290.0)

@@ -133,7 +133,7 @@ pub(super) fn figures(painter: &Painter, game: &Game, free: Rect) {
     let mut at = free.left_top() + vec2(12.0, 12.0);
     let width = lines.iter().map(|(l, _)| painter.layout_no_wrap(l.clone(), font.clone(), Color32::WHITE).size().x).fold(0.0, f32::max);
     let height = lines.len() as f32 * 16.0;
-    painter.rect_filled(Rect::from_min_size(at - vec2(6.0, 4.0), vec2(width + 12.0, height + 8.0)), 3.0, Color32::from_black_alpha(160));
+    painter.rect_filled(Rect::from_min_size(at - vec2(6.0, 4.0), vec2(width + 12.0, height + 8.0)), 0.0, Color32::from_black_alpha(160));
     for (line, colour) in lines {
         painter.text(at, Align2::LEFT_TOP, line, font.clone(), colour);
         at.y += 16.0;

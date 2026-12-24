@@ -1,10 +1,10 @@
 //! How the radial menu is painted (its shapes are `shape.rs`; where things go and when is
-//! `hud/radial.rs`). Every plate is a bevelled piece of gunmetal lit from the top left, as the
-//! rest of the interface is: a face shaded like a dome, a grain laid in it, a lit edge above and
-//! a shaded one below, a shadow on what lies under it. What is set is lit amber along its inner
-//! edge, what is under the pointer is brass and risen, what cannot be taken back is rust, what
-//! would do nothing is dull. Round it runs a steel rim with a rivet between the plates and a lamp
-//! where the pointer is; in the middle sits the unit on its seat, with its health round it.
+//! `hud/radial.rs`). Every plate is a bevelled piece of worn grey-green metal lit from the top left, as
+//! the order plates are: a face shaded like a dome, a grain laid in it, a lit edge above and a shaded
+//! one below, a shadow on what lies under it. What is set has a green light along its inner edge, what
+//! is under the pointer is green glass alight and risen, what cannot be taken back is red, what would
+//! do nothing is dull. Round it runs a steel rim with a rivet between the plates and a lamp where the
+//! pointer is; in the middle sits the unit on its seat, with its health round it.
 
 use std::sync::Arc;
 
@@ -60,7 +60,7 @@ pub struct Look {
     pub press: f32,
     /// ... and how far it sinks (0 to 1; none with reduced motion).
     pub sink: f32,
-    /// How refused it is (0 to 1): tinted rust for a moment, whether or not it shakes.
+    /// How refused it is (0 to 1): tinted red for a moment, whether or not it shakes.
     pub warn: f32,
     /// How opaque it is (0 to 1).
     pub alpha: f32,
@@ -80,6 +80,15 @@ impl Look {
     pub const REST: Look = Look { hot: 0.0, press: 0.0, sink: 0.0, warn: 0.0, alpha: 1.0, grow: 1.0, swing: 0.0, lift: 0.0, nudge: 0.0, pop: 0.0 };
 }
 
+/// A shade of what is on: TA Reborn's green light, or a theme's as bright.
+fn lit(r: u8, g: u8, b: u8) -> Color32 {
+    live_shade(Color32::from_rgb(r, g, b))
+}
+
+fn parts(c: Color32) -> [f32; 3] {
+    [f32::from(c.r()), f32::from(c.g()), f32::from(c.b())]
+}
+
 /// The colours a plate is made in: its faces from the hub outwards, unlit and lit, and its inks.
 struct Skin {
     inner: [f32; 3],
@@ -88,10 +97,12 @@ struct Skin {
     lit_outer: [f32; 3],
     /// The glow round it when it is lit.
     glow: [f32; 3],
+    /// The light all over it while it is switched on or set.
+    set: [f32; 3],
     /// The line round it, unlit and lit.
     edge: Color32,
     edge_lit: Color32,
-    /// The lettering on it, unlit and lit (dark on the brass, light on the rust).
+    /// The lettering on it, unlit and lit (dark on the green, light on the red).
     ink: Color32,
     ink_lit: Color32,
     /// Whether the lit face is bright enough for dark lettering.
@@ -103,15 +114,17 @@ impl Skin {
         // (A ring opened from another is a little cooler and darker than the first: one level in.)
         let deep = 1.0 - 0.1 * depth.min(2) as f32;
         let tint = |c: [f32; 3]| [c[0] * deep, c[1] * deep, (c[2] * deep + 2.0 * depth.min(2) as f32).min(255.0)];
+        let set = parts(lit(2, 9, 0));
         if e.disabled {
-            Skin { inner: [26.0, 26.0, 25.0], outer: [40.0, 40.0, 38.0], lit_inner: [34.0, 34.0, 32.0], lit_outer: [50.0, 50.0, 47.0], glow: [90.0, 90.0, 84.0], edge: Color32::from_rgb(34, 33, 30), edge_lit: Color32::from_rgb(74, 72, 66), ink: Color32::from_rgb(122, 120, 110), ink_lit: Color32::from_rgb(150, 147, 134), dark_ink_lit: false }
+            Skin { inner: [24.0, 26.0, 24.0], outer: [38.0, 41.0, 37.0], lit_inner: [31.0, 34.0, 31.0], lit_outer: [47.0, 51.0, 46.0], glow: [84.0, 90.0, 82.0], set, edge: Color32::from_rgb(30, 33, 29), edge_lit: Color32::from_rgb(66, 72, 64), ink: Color32::from_rgb(120, 122, 104), ink_lit: Color32::from_rgb(147, 149, 128), dark_ink_lit: false }
         } else if e.tone == Tone::Danger {
             Skin {
-                inner: [68.0, 27.0, 21.0],
-                outer: [114.0, 46.0, 35.0],
-                lit_inner: [134.0, 48.0, 36.0],
-                lit_outer: [204.0, 80.0, 60.0],
-                glow: [240.0, 90.0, 64.0],
+                inner: [64.0, 20.0, 13.0],
+                outer: [112.0, 38.0, 26.0],
+                lit_inner: [128.0, 36.0, 22.0],
+                lit_outer: [214.0, 70.0, 46.0],
+                glow: [244.0, 90.0, 68.0],
+                set,
                 edge: Color32::from_rgb(40, 14, 10),
                 edge_lit: Color32::from_rgb(255, 150, 120),
                 ink: Color32::from_rgb(250, 226, 212),
@@ -120,15 +133,16 @@ impl Skin {
             }
         } else {
             Skin {
-                inner: tint([24.0, 24.0, 22.0]),
-                outer: tint([76.0, 76.0, 69.0]),
-                lit_inner: [108.0, 78.0, 26.0],
-                lit_outer: [234.0, 192.0, 98.0],
-                glow: [242.0, 200.0, 96.0],
-                edge: Color32::from_rgb(14, 13, 11),
-                edge_lit: pal().accent_bright,
-                ink: pal().button_text,
-                ink_lit: Color32::from_rgb(34, 24, 8),
+                inner: tint([25.0, 29.0, 25.0]),
+                outer: tint([72.0, 80.0, 70.0]),
+                lit_inner: parts(lit(34, 92, 24)),
+                lit_outer: parts(lit(98, 204, 72)),
+                glow: parts(lit(75, 227, 79)),
+                set,
+                edge: Color32::from_rgb(11, 14, 11),
+                edge_lit: pal().live_bright,
+                ink: crate::hud_skin::plate_ink(true, 0.0),
+                ink_lit: pal().on_live,
                 dark_ink_lit: true,
             }
         }
@@ -144,9 +158,10 @@ impl Skin {
             c[k] = unlit + (lit - unlit) * hot;
         }
         if set {
-            // (What is switched on or set is a little warmer all over.)
-            c[0] += 9.0 * (1.0 - hot);
-            c[1] += 5.0 * (1.0 - hot);
+            // (What is switched on or set is a little greener all over.)
+            for (c, light) in c.iter_mut().zip(self.set) {
+                *c += light * (1.0 - hot);
+            }
         }
         // The dome: the side towards the light brighter, the far side darker, less where it is bright already.
         let amp = 15.0 * (1.0 - 0.3 * hot);
@@ -194,7 +209,7 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     let offset = vec2(look.nudge * sp.scale, 0.0);
     let centre = sp.centre + offset;
     let (r0, r1) = (sp.r0 * look.grow - 0.45 * rise, sp.r1 * look.grow + 0.55 * rise);
-    let sector = Sector { centre, r0, r1, a0, a1, gap: (sp.pt(3.2) - 0.9 * rise).max(-sp.pt(4.0)), corner: sp.pt(4.5) };
+    let sector = Sector { centre, r0, r1, a0, a1, gap: (sp.pt(3.2) - 0.9 * rise).max(-sp.pt(4.0)) };
     let tess = sector.tessellate();
 
     // The shadow it casts on what is under it: further off the more it has risen.
@@ -224,8 +239,8 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
 
     // What is set: a lit line along its inner edge.
     if e.lit && !e.disabled {
-        let inner = Sector { r1: r0 + sp.pt(2.4), corner: 0.0, ..sector }.tessellate();
-        let lamp = [150.0, 230.0, 110.0];
+        let inner = Sector { r1: r0 + sp.pt(2.4), ..sector }.tessellate();
+        let lamp = parts(lit(125, 255, 106));
         p.add(Shape::mesh(inner.fill(|_, _, v| glow(lamp, (0.55 - 0.3 * v) * alpha * (1.0 - 0.6 * hot)))));
     }
 
@@ -238,12 +253,12 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
         let dark = (-f).max(0.0).powf(0.8) * 0.62 * soft;
         if light >= dark { Color32::from_white_alpha((255.0 * light * alpha) as u8) } else { Color32::from_black_alpha((255.0 * dark * alpha) as u8) }
     };
-    p.add(Shape::mesh(tess.strip((0.0, -sp.pt(1.3)), |_, n| (chamfer(n, 1.0), chamfer(n, 1.0)))));
-    p.add(Shape::mesh(tess.strip((-sp.pt(1.3), -sp.pt(3.6)), |_, n| (chamfer(n, 0.5), Color32::TRANSPARENT))));
+    p.add(Shape::mesh(tess.bevel((0.0, sp.pt(1.3)), |n| (chamfer(n, 1.0), chamfer(n, 1.0)))));
+    p.add(Shape::mesh(tess.bevel((sp.pt(1.3), sp.pt(3.6)), |n| (chamfer(n, 0.5), Color32::TRANSPARENT))));
     let line = fade(skin.edge, alpha).lerp_to_gamma(fade(skin.edge_lit, alpha), hot);
     p.add(Shape::closed_line(tess.outline_points(), Stroke::new(if hot > 0.5 { 1.6 } else { 1.2 }, line)));
     if look.warn > 0.01 {
-        // A refusal: the plate takes a rust tint for a moment (dimmer for those who asked for no flashes).
+        // A refusal: the plate takes a red tint for a moment (dimmer for those who asked for no flashes).
         let k = look.warn * alpha * if sp.calm { 0.55 } else { 1.0 };
         p.add(Shape::mesh(tess.fill(|_, _, _| Color32::from_rgba_unmultiplied(206, 74, 52, (96.0 * k) as u8))));
     }
@@ -256,7 +271,7 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     let ink = fade(if hot > 0.5 { skin.ink_lit } else { skin.ink }, alpha);
     let ink = if hot > 0.01 && hot <= 0.5 { skin.ink.lerp_to_gamma(skin.ink_lit, hot * 2.0).gamma_multiply(alpha) } else { ink };
     let home = radial::angle(i, count);
-    let rest = Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: home - (a1 - a0) / 2.0, a1: home + (a1 - a0) / 2.0, gap: sp.pt(3.2), corner: 0.0 };
+    let rest = Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: home - (a1 - a0) / 2.0, a1: home + (a1 - a0) / 2.0, gap: sp.pt(3.2) };
     content(p, sp, a, &sector, &rest, e, pic, &skin, hot, alpha, ink, look.pop);
 
     // Its key, on the rim outside; and a lamp where it is set.
@@ -358,7 +373,7 @@ fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &E
         let side = vec2(-out.y, out.x) * sp.pt(4.4);
         let tip = polar(centre, at, r1 - sp.pt(4.2 - 1.2 * hot));
         let foot = tip - out * sp.pt(4.2);
-        let (fill, edge) = if skin.dark_ink_lit && hot > 0.5 { (Color32::from_rgb(40, 28, 8), Color32::from_white_alpha(70)) } else { (pal().accent, Color32::from_black_alpha(170)) };
+        let (fill, edge) = if skin.dark_ink_lit && hot > 0.5 { (pal().on_live, Color32::from_white_alpha(70)) } else { (pal().accent, Color32::from_black_alpha(170)) };
         p.add(Shape::convex_polygon(vec![tip, foot + side, foot - side], fade(fill, alpha), Stroke::new(1.0, fade(edge, alpha))));
     }
     let below = at.y + below + off.max(0.0);
@@ -378,7 +393,7 @@ fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &E
     }
     // On or the setting it has: a lamp on the inner edge.
     if e.lit && !e.disabled {
-        p.add(metal::faded_lamp(polar(centre, a, r0 + sp.pt(7.5)), sp.pt(2.6), pal().good, 1.0, alpha));
+        p.add(metal::faded_lamp(polar(centre, a, r0 + sp.pt(7.5)), sp.pt(2.6), pal().live, 1.0, alpha));
     }
 }
 
@@ -470,15 +485,15 @@ fn outlined(p: &Painter, at: Pos2, galley: Arc<Galley>, ink: Color32, alpha: f32
             p.galley_with_override_text_color(at + vec2(dx, dy), galley.clone(), edge);
         }
     } else {
-        // (Dark letters on brass are engraved: a light edge below.)
+        // (Dark letters on what is alight: a light edge below.)
         p.galley_with_override_text_color(at + vec2(0.0, 1.0), galley.clone(), Color32::from_white_alpha((90.0 * alpha) as u8));
     }
     p.galley_with_override_text_color(at, galley, ink);
 }
 
-/// A die-stamped glyph: a dark edge below it, or on the brass a light one.
-fn stamp(p: &Painter, rect: Rect, glyph: Glyph, ink: Color32, alpha: f32, on_brass: bool) {
-    if on_brass {
+/// A die-stamped glyph: a dark edge below it, or on a plate alight (`dark`) a light one.
+fn stamp(p: &Painter, rect: Rect, glyph: Glyph, ink: Color32, alpha: f32, dark: bool) {
+    if dark {
         hud_icons::paint(p, rect.translate(vec2(0.8, 1.0)), glyph, Color32::from_white_alpha((120.0 * alpha) as u8));
     } else {
         hud_icons::paint(p, rect.translate(vec2(1.0, 1.0)), glyph, Color32::from_black_alpha((180.0 * alpha) as u8));
@@ -497,49 +512,49 @@ fn cost_chip(p: &Painter, top: Pos2, (metal_cost, energy_cost): (f32, f32), alph
     let w = m.size().x + en.size().x + gap + 2.0 * pad;
     let h = m.size().y.max(en.size().y) + sp.pt(1.5);
     let chip = Rect::from_min_size(pos2(top.x - w / 2.0, top.y), vec2(w, h));
-    p.rect_filled(chip.translate(vec2(0.0, 1.0)), 3.0, Color32::from_white_alpha((16.0 * alpha) as u8));
-    p.rect_filled(chip, 3.0, Color32::from_black_alpha((170.0 * alpha) as u8));
-    p.rect_stroke(chip, 3.0, Stroke::new(1.0, Color32::from_black_alpha((210.0 * alpha) as u8)), StrokeKind::Inside);
+    p.rect_filled(chip.translate(vec2(0.0, 1.0)), 0.0, Color32::from_white_alpha((16.0 * alpha) as u8));
+    p.rect_filled(chip, 0.0, Color32::from_black_alpha((170.0 * alpha) as u8));
+    p.rect_stroke(chip, 0.0, Stroke::new(1.0, Color32::from_black_alpha((210.0 * alpha) as u8)), StrokeKind::Inside);
     let y = chip.center().y;
     let x = chip.min.x + pad;
     p.galley_with_override_text_color(pos2(x, y - m.size().y / 2.0), m.clone(), fade(pal().metal_bar, alpha));
     p.galley_with_override_text_color(pos2(x + m.size().x + gap, y - en.size().y / 2.0), en, fade(pal().energy_bar, alpha));
 }
 
-/// A brass roundel with a figure in it (how many are queued): or, for what is not a queue, a steel one.
-fn badge(p: &Painter, c: Pos2, r: f32, text: &str, alpha: f32, brass: bool, sp: &Space) {
+/// A roundel with a figure in it: of cream metal, how many are queued; for what is not a queue, of steel.
+fn badge(p: &Painter, c: Pos2, r: f32, text: &str, alpha: f32, queued: bool, sp: &Space) {
     p.circle_filled(c + vec2(0.7, 1.2), r + 0.6, Color32::from_black_alpha((150.0 * alpha) as u8));
     p.circle_filled(c, r + 1.0, fade(metal::STEEL_EDGE, alpha));
-    let (body, shine) = if brass { (Color32::from_rgb(168, 128, 52), Color32::from_rgb(238, 206, 122)) } else { (Color32::from_rgb(84, 84, 78), Color32::from_rgb(150, 150, 140)) };
+    let (body, shine) = if queued { (Color32::from_rgb(166, 163, 126), Color32::from_rgb(238, 235, 198)) } else { (Color32::from_rgb(76, 83, 87), Color32::from_rgb(142, 150, 155)) };
     p.circle_filled(c, r, fade(body, alpha));
     p.circle_filled(c + vec2(-r * 0.22, -r * 0.28), r * 0.72, fade(shine, 0.55 * alpha));
     p.circle_filled(c + vec2(r * 0.12, r * 0.2), r * 0.62, fade(body, 0.85 * alpha));
-    let ink = if brass { Color32::from_rgb(34, 24, 8) } else { pal().text_bright };
+    let ink = if queued { Color32::from_rgb(20, 22, 10) } else { pal().text_bright };
     let galley = p.layout_no_wrap(text.to_string(), display(sp.text(if text.len() > 2 { 9.5 } else { 11.0 })), ink);
     let at = c - galley.size() / 2.0 + vec2(0.0, 0.5);
-    if brass {
+    if queued {
         p.galley_with_override_text_color(at + vec2(0.0, 0.8), galley.clone(), Color32::from_white_alpha((90.0 * alpha) as u8));
     }
     p.galley_with_override_text_color(at, galley, fade(ink, alpha));
 }
 
 /// A key as a small cap centred at `at` (moved in where a long key would go out of the room the
-/// menu has): sunk into the rim, lit brass with its plate.
+/// menu has): sunk into the rim, alight with its plate.
 pub fn key_cap(p: &Painter, sp: &Space, at: Pos2, key: &str, hot: f32, alpha: f32) {
     let text: String = key.split('+').map(|part| part.trim().to_uppercase()).collect::<Vec<_>>().join(" ");
     if text.chars().count() > 8 {
         return;
     }
-    let ink = Color32::from_rgb(222, 214, 188).lerp_to_gamma(Color32::from_rgb(255, 238, 180), hot);
+    let ink = Color32::from_rgb(222, 218, 186).lerp_to_gamma(pal().live_bright, hot);
     let galley = p.layout_no_wrap(text, strong(sp.text(9.5)), ink);
     // (A lit key swells a little.)
     let mut cap = Rect::from_center_size(at, (galley.size() + vec2(9.0, 3.5) * sp.scale.sqrt()) * (1.0 + 0.1 * hot));
     let room = Rect::from_center_size(sp.centre, EVec2::splat(2.0 * sp.reach()));
     cap = cap.translate(vec2((room.min.x - cap.min.x).max(0.0) - (cap.max.x - room.max.x).max(0.0), (room.min.y - cap.min.y).max(0.0) - (cap.max.y - room.max.y).max(0.0)));
-    p.rect_filled(cap.translate(vec2(0.0, 1.0)), 3.0, Color32::from_white_alpha((18.0 * alpha) as u8));
-    let fill = Color32::from_black_alpha(196).lerp_to_gamma(Color32::from_rgb(78, 58, 20), hot);
-    p.rect_filled(cap, 3.0, fade(fill, alpha));
-    p.rect_stroke(cap, 3.0, Stroke::new(1.0, fade(metal::STEEL_SHADE.lerp_to_gamma(pal().accent_bright, hot), alpha)), StrokeKind::Inside);
+    p.rect_filled(cap.translate(vec2(0.0, 1.0)), 0.0, Color32::from_white_alpha((18.0 * alpha) as u8));
+    let fill = Color32::from_black_alpha(196).lerp_to_gamma(pal().live_deep, hot);
+    p.rect_filled(cap, 0.0, fade(fill, alpha));
+    p.rect_stroke(cap, 0.0, Stroke::new(1.0, fade(metal::STEEL_SHADE.lerp_to_gamma(pal().live_bright, hot), alpha)), StrokeKind::Inside);
     p.hline(cap.shrink2(vec2(3.0, 0.0)).x_range(), cap.min.y + 1.5, Stroke::new(1.0, Color32::from_white_alpha((20.0 * alpha) as u8)));
     p.galley_with_override_text_color(cap.center() - galley.size() / 2.0, galley, fade(ink, alpha));
 }
@@ -576,14 +591,14 @@ fn norm(a: [f32; 3]) -> [f32; 3] {
 fn rivet(p: &Painter, c: Pos2, r: f32, alpha: f32) {
     p.circle_filled(c + vec2(0.5, 0.9), r, Color32::from_black_alpha((150.0 * alpha) as u8));
     p.circle_filled(c, r + 0.6, fade(metal::STEEL_EDGE, alpha));
-    p.circle_filled(c, r, fade(Color32::from_rgb(112, 110, 102), alpha));
+    p.circle_filled(c, r, fade(Color32::from_rgb(106, 114, 120), alpha));
     p.circle_filled(c + vec2(-r * 0.3, -r * 0.32), r * 0.45, Color32::from_white_alpha((150.0 * alpha) as u8));
 }
 
 /// The rim round the plates: a steel tube with a rivet where two plates meet, a lamp over each
 /// plate that is lit (`lamps`: where it reaches round the ring, and how strongly) and a bead of
 /// light riding it to the plate the pointer is on (`bead`: its angle and how bright). `depth` rings
-/// opened from rings add a thin brass band each outside.
+/// opened from rings add a thin band of cream metal each outside.
 pub fn bezel(p: &Painter, sp: &Space, count: usize, lamps: &[(f32, f32, f32)], bead: Option<(f32, f32)>, depth: usize) {
     let (a, s) = (sp.alpha, sp.scale);
     let (r_in, r_out) = (sp.r1 + 2.0 * s, sp.r1 + 7.0 * s);
@@ -596,7 +611,7 @@ pub fn bezel(p: &Painter, sp: &Space, count: usize, lamps: &[(f32, f32, f32)], b
     p.add(Shape::mesh(tube_mesh));
     for k in 1..=depth.min(2) {
         let r = r_out + 3.0 * s * k as f32;
-        p.add(Shape::mesh(shape::ring(sp.centre, (r - 1.0 * s, r + 1.0 * s), (0.0, std::f32::consts::TAU), 2, |ang, w| tube(ang, w, Color32::from_rgb(176, 138, 62)).gamma_multiply(a))));
+        p.add(Shape::mesh(shape::ring(sp.centre, (r - 1.0 * s, r + 1.0 * s), (0.0, std::f32::consts::TAU), 2, |ang, w| tube(ang, w, Color32::from_rgb(150, 150, 118)).gamma_multiply(a))));
     }
     if count > 1 {
         let step = std::f32::consts::TAU / count as f32;
@@ -604,9 +619,10 @@ pub fn bezel(p: &Painter, sp: &Space, count: usize, lamps: &[(f32, f32, f32)], b
             rivet(p, polar(sp.centre, (k as f32 - 0.5) * step, (r_in + r_out) / 2.0), 1.7 * s, a);
         }
     }
+    let light = parts(lit(96, 240, 88));
     for &(lo, hi, strength) in lamps {
         let k = strength * if sp.calm { 0.7 } else { 1.0 } * a;
-        let mesh = shape::ring(sp.centre, (r_in + 1.3 * s, r_out - 1.3 * s), (lo, hi), 4, |_, w| glow([255.0, 214.0, 120.0], k * (1.0 - w * w * 0.8)));
+        let mesh = shape::ring(sp.centre, (r_in + 1.3 * s, r_out - 1.3 * s), (lo, hi), 4, |_, w| glow(light, k * (1.0 - w * w * 0.8)));
         p.add(Shape::mesh(mesh));
     }
     if let Some((angle, strength)) = bead {
@@ -614,11 +630,11 @@ pub fn bezel(p: &Painter, sp: &Space, count: usize, lamps: &[(f32, f32, f32)], b
         let c = polar(sp.centre, angle, (r_in + r_out) / 2.0);
         let k = strength.clamp(0.0, 1.0) * a;
         if !sp.calm {
-            for (reach, light) in [(4.4, 0.10), (3.2, 0.17), (2.2, 0.30)] {
-                p.circle_filled(c, 1.6 * s * reach, glow([255.0, 214.0, 120.0], light * k));
+            for (reach, strength) in [(4.4, 0.10), (3.2, 0.17), (2.2, 0.30)] {
+                p.circle_filled(c, 1.6 * s * reach, glow(light, strength * k));
             }
         }
-        p.circle_filled(c, 2.3 * s, fade(Color32::from_rgb(255, 226, 150), k));
+        p.circle_filled(c, 2.3 * s, fade(pal().live_bright.lerp_to_gamma(Color32::WHITE, 0.25), k));
         p.circle_filled(c + vec2(-0.5, -0.6) * s, 1.1 * s, Color32::from_white_alpha((230.0 * k) as u8));
     }
 }
@@ -632,7 +648,7 @@ pub fn ripple(p: &Painter, sp: &Space, at: Pos2, t: f32) {
     }
     let spread = 1.0 - (1.0 - t).powi(3);
     let fall = (1.0 - t).powi(2);
-    p.circle_stroke(at, sp.pt(7.0 + 44.0 * spread), Stroke::new(sp.text(2.4) * (1.0 - 0.6 * t), glow([255.0, 220.0, 130.0], 0.55 * fall)));
+    p.circle_stroke(at, sp.pt(7.0 + 44.0 * spread), Stroke::new(sp.text(2.4) * (1.0 - 0.6 * t), glow(parts(lit(110, 244, 100)), 0.55 * fall)));
 }
 
 /// The soft shade under the whole ring: darker near it, gone by the time it has a hand's breadth.
@@ -680,8 +696,8 @@ pub fn hub_seat(p: &Painter, sp: &Space, hot: f32) {
     let c = sp.centre;
     p.add(Shape::mesh(shape::ring(c + vec2(0.8, 1.6) * s, (r - 1.0, r + 4.5 * s), (0.0, std::f32::consts::TAU), 1, |_, _| Color32::from_black_alpha((130.0 * a) as u8))));
     p.add(Shape::mesh(shape::ring(c, (r, r + 4.0 * s), (0.0, std::f32::consts::TAU), 5, |ang, w| tube(ang, w, metal::STEEL_BODY).gamma_multiply(a))));
-    let well = Color32::from_rgb(40, 39, 34).lerp_to_gamma(Color32::from_rgb(76, 62, 28), hot);
-    p.add(Shape::mesh(shape::disc(c, &[(0.0, well.gamma_multiply(a)), (r * 0.72, Color32::from_rgb(28, 27, 23).lerp_to_gamma(Color32::from_rgb(52, 42, 18), hot).gamma_multiply(a)), (r, Color32::from_rgb(12, 11, 9).gamma_multiply(a))])));
+    let well = Color32::from_rgb(27, 34, 25).lerp_to_gamma(lit(40, 84, 24), hot);
+    p.add(Shape::mesh(shape::disc(c, &[(0.0, well.gamma_multiply(a)), (r * 0.72, Color32::from_rgb(17, 23, 15).lerp_to_gamma(lit(20, 46, 12), hot).gamma_multiply(a)), (r, Color32::from_rgb(7, 10, 6).gamma_multiply(a))])));
 }
 
 /// What is on the hub's seat: the unit and its health and name, or the way back, and the dots of a
@@ -695,7 +711,7 @@ pub fn hub_face(p: &Painter, sp: &Space, h: &Hub, face_alpha: f32) {
     if let Some(health) = h.health.filter(|_| h.back.is_none()) {
         let (ri, ro) = (r - 6.5 * s, r - 3.2 * s);
         p.add(Shape::mesh(shape::ring(c, (ri, ro), (0.0, std::f32::consts::TAU), 2, |_, w| Color32::from_black_alpha((150.0 * (1.0 - 0.4 * w.abs()) * a) as u8))));
-        let colour = if health > 0.6 { pal().good } else if health > 0.3 { pal().accent } else { pal().bad };
+        let colour = if health > 0.6 { pal().good } else if health > 0.3 { caution() } else { pal().bad };
         if health > 0.004 {
             p.add(Shape::mesh(shape::ring(c, (ri + 0.4, ro - 0.4), (0.0, std::f32::consts::TAU * health), 3, |_, w| {
                 let lift = 1.0 - 0.55 * w.abs();
@@ -711,9 +727,9 @@ pub fn hub_face(p: &Painter, sp: &Space, h: &Hub, face_alpha: f32) {
         let step = std::f32::consts::TAU / parts.max(1) as f32;
         p.add(Shape::mesh(shape::ring(dial, (di - 1.0, dr + 1.0), (0.0, std::f32::consts::TAU), 1, |_, _| Color32::from_black_alpha((190.0 * a) as u8))));
         for k in 0..parts.max(1) {
-            let lit = from == Some(k);
+            let ours = from == Some(k);
             let (lo, hi) = if parts <= 1 { (0.0, std::f32::consts::TAU) } else { (k as f32 * step - step / 2.0 + 0.06, k as f32 * step + step / 2.0 - 0.06) };
-            let (inner, outer) = if lit { (Color32::from_rgb(180, 136, 52), Color32::from_rgb(240, 204, 118)) } else { (Color32::from_rgb(58, 57, 52), Color32::from_rgb(98, 96, 88)) };
+            let (inner, outer) = if ours { (lit(40, 124, 28), lit(112, 224, 92)) } else { (Color32::from_rgb(45, 51, 44), Color32::from_rgb(82, 90, 79)) };
             p.add(Shape::mesh(shape::ring(dial, (di, dr), (lo, hi), 1, |_, w| if w < 0.0 { inner.gamma_multiply(a) } else { outer.gamma_multiply(a) })));
         }
         stamp(p, Rect::from_center_size(dial, EVec2::splat(13.0 * s)), Glyph::Back, fade(pal().button_text, a.min(1.0)), a, false);
@@ -753,7 +769,7 @@ pub fn hub_face(p: &Painter, sp: &Space, h: &Hub, face_alpha: f32) {
                 }
                 _ => now,
             };
-            p.add(metal::faded_lamp(pos2(x0 + spacing * k as f32, y), 1.6 * s, pal().accent, lit, a));
+            p.add(metal::faded_lamp(pos2(x0 + spacing * k as f32, y), 1.6 * s, pal().live, lit, a));
         }
     }
 }
@@ -770,8 +786,8 @@ fn under(p: &Painter, text: &str, size: f32, ink: Color32, room: f32, tops: (f32
 
 // ---- The line of words ---------------------------------------------------------------------
 
-/// What the plate under the ring says, on a plate of its own: its words over a dark ground with a
-/// steel edge and a brass strip. When the words change (`mix`, 0 to 1, is how far the change has
+/// What the plate under the ring says, on a plate of its own: its words over dark glass with a steel
+/// edge and a strip of green light. When the words change (`mix`, 0 to 1, is how far the change has
 /// come) the new words slide up into the plate as the old slide out, and the plate takes the size
 /// of the new on the way; with no words before (or none after) the plate itself comes (or goes).
 /// The words slide `slide` points (at the smallest size) as they change: none with reduced motion,
@@ -804,13 +820,13 @@ pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32
     }
     let top = if over { sp.centre.y - sp.r1 - sp.pt(31.0) - size.y } else { sp.centre.y + sp.r1 + sp.pt(31.0) };
     let rect = Rect::from_min_size(pos2(sp.centre.x - size.x / 2.0, top), size).expand2(vec2(11.0, 5.5));
-    p.rect_filled(rect.translate(vec2(1.0, 2.0)), 4.0, Color32::from_black_alpha((90.0 * a) as u8));
-    p.add(metal::vgrad(rect, Color32::from_rgba_unmultiplied(34, 33, 29, (232.0 * a) as u8), Color32::from_rgba_unmultiplied(16, 15, 13, (238.0 * a) as u8)));
-    p.rect_stroke(rect, 3.0, Stroke::new(1.0, fade(metal::STEEL_SHADE, a)), StrokeKind::Outside);
+    p.rect_filled(rect.translate(vec2(1.0, 2.0)), 0.0, Color32::from_black_alpha((90.0 * a) as u8));
+    p.add(metal::vgrad(rect, Color32::from_rgba_unmultiplied(16, 24, 12, (232.0 * a) as u8), Color32::from_rgba_unmultiplied(7, 11, 5, (238.0 * a) as u8)));
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, fade(metal::STEEL_BODY, a)), StrokeKind::Outside);
     p.hline(rect.shrink2(vec2(3.0, 0.0)).x_range(), rect.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha((24.0 * a) as u8)));
-    // A brass strip down its left edge, as a plate in the deck has.
+    // A strip of green light down its left edge.
     let strip = Rect::from_min_max(rect.min + vec2(0.5, 2.0), pos2(rect.min.x + 3.5, rect.max.y - 2.0));
-    p.add(metal::vgrad(strip, fade(Color32::from_rgb(232, 196, 108), a), fade(Color32::from_rgb(150, 114, 45), a)));
+    p.add(metal::vgrad(strip, fade(pal().live, a), fade(pal().live_dim, a)));
     let words = p.with_clip_rect(rect.shrink(1.0).intersect(p.clip_rect()));
     if let Some(g) = g_prev {
         words.galley(pos2(sp.centre.x - g.size().x / 2.0, top - sp.pt(slide) * e), g, fade(pal().text_bright, sp.alpha * k_prev));
@@ -1018,28 +1034,29 @@ mod tests {
         }
     }
 
-    /// Lit, set, dangerous and dead plates are told apart by their metal: the pointer's light is brass,
-    /// what is set a little warmer, the danger rust and what would do nothing duller than any.
+    /// Lit, set, dangerous and dead plates are told apart by their faces: the pointer's light is green,
+    /// what is set a little greener, the danger red and what would do nothing duller than any.
     #[test]
-    fn a_lit_plate_is_brass_a_set_one_warmer_and_a_disabled_one_dull() {
+    fn a_lit_plate_is_green_a_set_one_greener_and_a_disabled_one_dull() {
         let plain = entry("A", Glyph::Info);
         let mut danger = plain.clone();
         danger.tone = Tone::Danger;
         let mut off = plain.clone();
         off.disabled = true;
         let luma = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-        let steel = Skin::of(&plain, 0);
-        assert!(luma(steel.face(0.5, 1.0, 0.0, false)) > luma(steel.face(0.5, 0.0, 0.0, false)) + 40.0, "lit brass is brighter");
-        let lit = steel.face(0.5, 1.0, 0.0, false);
-        assert!(lit[0] > lit[2] * 1.8, "and it is brass, not grey");
-        let rust = Skin::of(&danger, 0).face(0.5, 0.0, 0.0, false);
-        assert!(rust[0] > rust[1] * 1.8 && rust[0] > rust[2] * 1.8, "danger is rust: {rust:?}");
+        let worn = Skin::of(&plain, 0);
+        assert!(luma(worn.face(0.5, 1.0, 0.0, false)) > luma(worn.face(0.5, 0.0, 0.0, false)) + 40.0, "a plate alight is brighter");
+        let lit = worn.face(0.5, 1.0, 0.0, false);
+        assert!(lit[1] > lit[0] * 1.8 && lit[1] > lit[2] * 1.8, "and it is green, not grey: {lit:?}");
+        let red = Skin::of(&danger, 0).face(0.5, 0.0, 0.0, false);
+        assert!(red[0] > red[1] * 1.8 && red[0] > red[2] * 1.8, "danger is red: {red:?}");
         let dull = Skin::of(&off, 0).face(0.5, 0.0, 0.0, false);
-        assert!(luma(dull) < luma(steel.face(0.5, 0.0, 0.0, false)), "dead is duller than steel");
-        assert!(steel.face(0.5, 0.0, 0.0, true)[0] > steel.face(0.5, 0.0, 0.0, false)[0], "what is set is warmer");
-        assert!(luma(steel.face(0.5, 0.0, 1.0, false)) > luma(steel.face(0.5, 0.0, -1.0, false)), "the dome's lit side is brighter");
+        assert!(luma(dull) < luma(worn.face(0.5, 0.0, 0.0, false)), "dead is duller than a worn plate");
+        let (set, plain_face) = (worn.face(0.5, 0.0, 0.0, true), worn.face(0.5, 0.0, 0.0, false));
+        assert!(set[1] - set[0] > plain_face[1] - plain_face[0] + 4.0, "what is set is greener");
+        assert!(luma(worn.face(0.5, 0.0, 1.0, false)) > luma(worn.face(0.5, 0.0, -1.0, false)), "the dome's lit side is brighter");
         // A ring opened from another is a little darker than the first.
-        assert!(luma(Skin::of(&plain, 2).face(0.5, 0.0, 0.0, false)) < luma(steel.face(0.5, 0.0, 0.0, false)));
+        assert!(luma(Skin::of(&plain, 2).face(0.5, 0.0, 0.0, false)) < luma(worn.face(0.5, 0.0, 0.0, false)));
     }
 
     /// The faces are valid colours at the ends of every range they are asked for.
@@ -1124,7 +1141,7 @@ mod tests {
 
     fn plate_at(sp: &Space, i: usize, count: usize) -> Sector {
         let (a, width) = (radial::angle(i, count), std::f32::consts::TAU / count as f32);
-        Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: a - width / 2.0, a1: a + width / 2.0, gap: sp.pt(3.2), corner: 0.0 }
+        Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: a - width / 2.0, a1: a + width / 2.0, gap: sp.pt(3.2) }
     }
 
     /// A long word takes a smaller size before a second line, and a short one keeps its size.

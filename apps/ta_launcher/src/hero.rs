@@ -1,36 +1,36 @@
-//! The Play banner's picture when the player has no photo of their own: the map of their newest
-//! battle (its title as the game wrote it in the record, "Seven Islands — 2 players"), else one
+//! The picture on the Play page's great screen when the player has no photo of their own: the map of their
+//! newest battle (its title as the game wrote it in the record, "Seven Islands — 2 players"), else one
 //! of TA Reborn's own maps, another each day. It is drawn from the install's own art
 //! (`ta_render::map_preview`, as the Maps page draws its pictures) on a thread of its own and
 //! kept on disk, so a later start shows it at once. Without an install there is no palette to
-//! paint it in, and no picture: the banner keeps its radar. Either way (the map's, or the
-//! player's photo: `battles.rs`) the banner has it twice, as it is and softened ([`Picture`]).
-//! The map of the day has a picture of its own as well, whole and small, for the tile that offers
-//! a battle on it ([`Day`]).
+//! paint it in, and no picture: the screen keeps its radar. (The player's photo: `battles.rs`.)
+//! The map of the day has a picture of its own as well, whole and small, for the bay that offers
+//! a battle on it, and what that says of it ([`Day`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use egui::{Color32, ColorImage, Rgba, TextureFilter, TextureHandle, TextureOptions};
+use egui::{Color32, ColorImage, TextureFilter, TextureHandle, TextureOptions};
 use ta_formats::image::Palette;
 use ta_formats::tnt::TntMap;
+use ta_ui::i18n::tf;
 use ta_vfs::mods::ModInfo;
 
 use crate::fields::{self, Field, Files};
 use crate::modlist::ModList;
 
 /// The map's picture is drawn this many pixels along its longer side, then cut to the band of
-/// it most worth showing: `BAND` times as wide as high (the banner, wider still, shows part of
-/// it, drifting across).
+/// it most worth showing: `BAND` times as wide as high (the great screen shows part of it,
+/// drifting across).
 const SIDE: u32 = 2048;
 const BAND: f32 = 2.6;
 /// A band with more than this share of black (a void between islands, unpainted ground) is
-/// not worth a banner: the next choice is tried.
+/// not worth the great screen: the next choice is tried.
 const MOST_DARK: f32 = 0.4;
 /// Bumped when the pictures are drawn otherwise (those cached are then made again).
 const VERSION: u32 = 3;
 
-/// Where the banner's map came from.
+/// Where the great screen's map came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     /// The map of the player's newest saved game or replay.
@@ -45,13 +45,13 @@ pub struct Shown {
     pub map: String,
     pub source: Source,
     pub picture: Backdrop,
-    /// Its land in relief as the banner had it at the last start, and where that is kept
+    /// Its land in relief as the great screen had it at the last start, and where that is kept
     /// ([`crate::relief`]).
     pub kept: Option<TextureHandle>,
     pub file: Option<PathBuf>,
     /// Its land, to be read for its relief.
     pub land: crate::relief::Source,
-    /// When it came (egui's time): it fades in over what the banner showed before.
+    /// When it came (egui's time): it fades in over what was there before.
     pub since: f64,
 }
 
@@ -67,110 +67,34 @@ struct Found {
 
 type Made = Option<Found>;
 
-/// How many of a picture's texels, along each side, go into one of its soft copy's.
-const SOFT: usize = 4;
-/// The contrast the banner's words have, at the least, with every place of a picture behind them
-/// (4.5 reads well, small as they are; a little over it, for what drawing rounds off).
-const WORDS_CONTRAST: f32 = 4.8;
-/// The light left on a picture behind the words: it stands back from them.
-const CALM: f32 = 0.7;
-
-/// A picture for the banner, made ready on the thread that read it: as it is, for where the
-/// banner leaves it in the clear, to be drawn in its `light` (its colours times that); and for
-/// behind the banner's words, lit already, softened (its shapes, without the detail that would run
-/// into the letters), and its bright places, those alone, dimmed until the words read over them
-/// ([`toned`]).
+/// A picture for the great screen, made ready on the thread that read it: as it is, to be drawn in its `light` (its
+/// colours times that).
 pub struct Picture {
     pub sharp: ColorImage,
-    pub soft: ColorImage,
     pub light: Color32,
 }
 
 impl Picture {
     /// `sharp` made ready, in the light that suits its mean colour ([`map_light`], [`photo_light`]).
     pub fn new(sharp: ColorImage, light: fn([f32; 3]) -> Color32) -> Picture {
-        let mut soft = soften(&sharp);
-        let light = light(mean(&soft));
-        let most = most_behind_words();
-        for texel in &mut soft.pixels {
-            *texel = toned(*texel * light, most);
-        }
-        Picture { sharp, soft, light }
+        Picture { light: light(mean(&sharp)), sharp }
     }
 
-    /// Its two copies as textures (named after `name`), to draw it with.
+    /// It as a texture (named `name`), to draw it with.
     pub fn load(self, ctx: &egui::Context, name: &str) -> Backdrop {
         Backdrop {
             // (Mipmapped: a photo is on the page small as well.)
             sharp: ctx.load_texture(name, self.sharp, TextureOptions { mipmap_mode: Some(TextureFilter::Linear), ..TextureOptions::LINEAR }),
-            soft: ctx.load_texture(format!("{name}-soft"), self.soft, TextureOptions::LINEAR),
             light: self.light,
         }
     }
 }
 
-/// A [`Picture`] as the banner draws it.
+/// A [`Picture`] as the great screen draws it.
 #[derive(Clone)]
 pub struct Backdrop {
     pub sharp: TextureHandle,
-    pub soft: TextureHandle,
     pub light: Color32,
-}
-
-/// `image` as through frosted glass: a texel for each block of [`SOFT`] by [`SOFT`] of its own,
-/// blurred with those round it. (The blocks share the picture out evenly, so the soft copy drawn
-/// over the sharp one lies on it exactly.)
-fn soften(image: &ColorImage) -> ColorImage {
-    let [w, h] = image.size;
-    if w == 0 || h == 0 {
-        return ColorImage::filled([1, 1], Color32::BLACK);
-    }
-    let (sw, sh) = (w.div_ceil(SOFT), h.div_ceil(SOFT));
-    let mut soft = Vec::with_capacity(sw * sh);
-    for sy in 0..sh {
-        let rows = sy * h / sh..(sy + 1) * h / sh;
-        for sx in 0..sw {
-            let across = sx * w / sw..(sx + 1) * w / sw;
-            let mut sum = [0u32; 3];
-            for y in rows.clone() {
-                for p in &image.pixels[y * w + across.start..y * w + across.end] {
-                    for (sum, value) in sum.iter_mut().zip([p.r(), p.g(), p.b()]) { *sum += u32::from(value); }
-                }
-            }
-            let texels = (rows.len() * across.len()).max(1) as f32;
-            soft.push(sum.map(|sum| sum as f32 / texels));
-        }
-    }
-    // (Three times across and down: near enough a Gaussian, some seven of the picture's texels
-    // wide. The lines and specks of the ground go; a coast is a coast still.)
-    for _ in 0..3 {
-        soft = blurred(&soft, sw, sh, |x, y, k| (offset(x, k, sw), y));
-        soft = blurred(&soft, sw, sh, |x, y, k| (x, offset(y, k, sh)));
-    }
-    ColorImage::new([sw, sh], soft.iter().map(|[r, g, b]| Color32::from_rgb(r.round() as u8, g.round() as u8, b.round() as u8)).collect())
-}
-
-/// The place `k` from `at` along a side `length` long, kept on it.
-fn offset(at: usize, k: isize, length: usize) -> usize {
-    at.saturating_add_signed(k).min(length - 1)
-}
-
-/// `texels` (`w` across, `h` down) each mixed with the two on either side of it, at `place` (its
-/// own place and how far along).
-fn blurred(texels: &[[f32; 3]], w: usize, h: usize, place: impl Fn(usize, usize, isize) -> (usize, usize)) -> Vec<[f32; 3]> {
-    const WEIGHTS: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
-    let mut out = Vec::with_capacity(texels.len());
-    for y in 0..h {
-        for x in 0..w {
-            let mut mix = [0.0f32; 3];
-            for (k, weight) in WEIGHTS.iter().enumerate() {
-                let (sx, sy) = place(x, y, k as isize - 2);
-                for (mix, value) in mix.iter_mut().zip(texels[sy * w + sx]) { *mix += value * weight; }
-            }
-            out.push(mix);
-        }
-    }
-    out
 }
 
 /// The mean of a picture's red, green and blue (0 to 1).
@@ -207,32 +131,6 @@ pub fn map_light(mean: [f32; 3]) -> Color32 {
 /// snow a little dimmed.
 pub fn photo_light(mean: [f32; 3]) -> Color32 {
     Color32::from_gray((255.0 * dimmed(mean, 0.6, 0.75)).round() as u8)
-}
-
-/// The most light (relative luminance, 0 to 1) a place behind the banner's words may have for
-/// them to read over it ([`WORDS_CONTRAST`]).
-fn most_behind_words() -> f32 {
-    // (Contrast is (light + 0.05) of the one over that of the other: black has none.)
-    let words = ta_ui::theme::contrast(crate::theme::TEXT, Color32::BLACK) * 0.05;
-    words / WORDS_CONTRAST - 0.05
-}
-
-/// The brightest any place of a picture's soft copy is, whatever the picture (as a grey): what the
-/// banner's words stand on at the worst.
-pub fn brightest_behind_words() -> Color32 {
-    let most = most_behind_words();
-    Color32::from(Rgba::from_rgb(most, most, most))
-}
-
-/// A place of a picture as it stands behind the banner's words: a little back from them
-/// ([`CALM`]), and the brighter it is the nearer to `most` ([`most_behind_words`]), never over it;
-/// its hue kept, and what is dark all but as it was. So a sea keeps its blue beside a white shore,
-/// where a shade over the whole picture, deep enough for the shore, put it out.
-fn toned(colour: Color32, most: f32) -> Color32 {
-    let lit = Rgba::from(colour);
-    let light = (0.2126 * lit.r() + 0.7152 * lit.g() + 0.0722 * lit.b()) * CALM;
-    let share = CALM * if light > 1e-5 { most * (1.0 - (-light / most).exp()) / light } else { 1.0 };
-    Color32::from(Rgba::from_rgb(lit.r() * share, lit.g() * share, lit.b() * share))
 }
 
 #[derive(Default)]
@@ -388,7 +286,49 @@ pub struct Day {
     looked_up: Option<((u64, bool), Option<String>)>,
     /// Its name; none without an install to play it with, or without TA Reborn's maps.
     pub map: Option<String>,
+    /// What there is to say of it, read with it.
+    facts: Option<DayFacts>,
     worlds: Worlds,
+}
+
+/// What the map of the day is like, by its own file.
+struct DayFacts {
+    planet: String,
+    size: Option<(u32, u32)>,
+    players: usize,
+    wind: (u32, u32),
+    tides: u32,
+}
+
+impl DayFacts {
+    fn of(map: &str) -> Option<DayFacts> {
+        let bytes = std::fs::read(ta_vfs::builtin_dir()?.join("maps").join(format!("{map}.ota"))).ok()?;
+        let info = ta_data::MapInfo::from_ota(&ta_formats::tdf::parse_bytes(&bytes));
+        let whole = |value: f64| value.max(0.0).round() as u32;
+        Some(DayFacts {
+            size: crate::maps::typed_size(&info.size),
+            players: info.schemas.first().map_or(0, |schema| schema.start_positions.len()),
+            wind: (whole(info.min_wind / 100.0), whole(info.max_wind / 100.0)),
+            tides: whole(info.tidal_strength),
+            planet: info.planet,
+        })
+    }
+
+    /// A line each: the world and its size, how many it is for, and what its generators would have.
+    fn lines(&self) -> Vec<String> {
+        let size = self.size.map(|(w, h)| format!("{w} × {h}"));
+        let world: Vec<String> = [Some(self.planet.clone()).filter(|planet| !planet.is_empty()), size].into_iter().flatten().collect();
+        let (low, high) = self.wind;
+        let ground = match self.tides {
+            0 => tf("Wind {low} to {high}, no tides", &[("low", &low), ("high", &high)]),
+            tides => tf("Wind {low} to {high}, tides {n}", &[("low", &low), ("high", &high), ("n", &tides)]),
+        };
+        let mut lines = Vec::new();
+        if !world.is_empty() { lines.push(world.join(" · ")); }
+        if self.players >= 2 { lines.push(tf("{n} players", &[("n", &self.players)])); }
+        lines.push(ground);
+        lines
+    }
 }
 
 impl Day {
@@ -409,10 +349,16 @@ impl Day {
         let map = shown.or_else(|| self.looked_up.as_ref().and_then(|(_, map)| map.as_ref())).filter(|_| root.is_some());
         if self.map.as_ref() != map {
             self.map = map.cloned();
+            self.facts = self.map.as_deref().and_then(DayFacts::of);
         }
         if let (Some(map), Some(cache)) = (&self.map, cache) {
             self.worlds.want(root, &[map.as_str()], cache);
         }
+    }
+
+    /// What there is to say of it, a line each.
+    pub fn facts(&self) -> Vec<String> {
+        self.facts.as_ref().map_or_else(Vec::new, DayFacts::lines)
     }
 
     /// Takes in the picture once it is drawn; true when it came.
@@ -708,58 +654,6 @@ mod tests {
         assert!(send.send(vec![("Old map".into(), image)]).is_err());
         assert!(!worlds.poll(&egui::Context::default()));
         assert!(worlds.pictures.is_empty());
-    }
-
-    /// The soft copy of a picture has its colours in their places and none of its detail: a
-    /// chequer of small squares comes out even, and two halves of it keep to their sides; a
-    /// picture smaller than a block, or none at all, has one too.
-    #[test]
-    fn a_pictures_soft_copy_keeps_its_colours_not_its_detail() {
-        let (w, h) = (640, 248);
-        let image = ColorImage::new([w, h], (0..w * h).map(|i| {
-            let (x, y) = (i % w, i / w);
-            if (x / 4 + y / 4) % 2 == 0 { Color32::BLACK } else if x < w / 2 { Color32::from_rgb(200, 0, 0) } else { Color32::from_rgb(0, 0, 200) }
-        }).collect());
-        let soft = soften(&image);
-        let [sw, sh] = soft.size;
-        assert_eq!([sw, sh], [160, 62]);
-        let at = |x: usize, y: usize| soft.pixels[y * sw + x];
-        // (All but its rim, where the squares have none beyond them to even out with.)
-        for y in 8..sh - 8 {
-            for (x, want) in [(12, [100, 0, 0]), (sw - 13, [0, 0, 100])] {
-                let c = at(x, y);
-                assert!([c.r(), c.g(), c.b()].iter().zip(want).all(|(have, want)| have.abs_diff(want) <= 2), "even at {x},{y}: {c:?}");
-            }
-        }
-        assert!(at(sw / 2 - 6, 30).r() > 90 && at(sw / 2 + 5, 30).b() > 90, "each half on its own side of the middle");
-        assert_eq!(soften(&ColorImage::filled([5, 3], Color32::WHITE)), ColorImage::filled([2, 1], Color32::WHITE), "a texel a block, the last ones too");
-        assert_eq!(Picture::new(ColorImage::new([0, 0], Vec::new()), map_light).soft.size, [1, 1]);
-    }
-
-    /// The banner's words read over any place of any picture (small ones too: a contrast of 4.5),
-    /// and only what is too bright for them is dimmed for it: a dark place is as it was but for
-    /// the calm all of it has, a brighter one is never the darker of two, and none loses its hue.
-    #[test]
-    fn the_words_read_over_every_place_of_a_picture() {
-        let words = |behind: Color32| ta_ui::theme::contrast(crate::theme::TEXT, behind);
-        let most = most_behind_words();
-        assert!((4.6..5.0).contains(&words(brightest_behind_words())), "{}", words(brightest_behind_words()));
-        for (r, g, b) in (0..=255u8).step_by(15).flat_map(|r| (0..=255u8).step_by(15).flat_map(move |g| (0..=255u8).step_by(15).map(move |b| (r, g, b)))) {
-            let behind = toned(Color32::from_rgb(r, g, b), most);
-            assert!(words(behind) >= 4.5, "{r},{g},{b}: {behind:?} {}", words(behind));
-        }
-        let greys: Vec<u8> = (0..=255u8).map(|grey| toned(Color32::from_gray(grey), most).r()).collect();
-        assert!(greys.is_sorted() && greys[255] > greys[120] && greys[120] > greys[60], "{greys:?}");
-        let calm = |grey: u8| {
-            let light = CALM * Rgba::from(Color32::from_gray(grey)).r();
-            Color32::from(Rgba::from_rgb(light, light, light))
-        };
-        assert!(greys[50].abs_diff(calm(50).r()) <= 4, "a dark place is left alone: {} for {:?}", greys[50], calm(50));
-        // (A sea stays a sea, however white the shore beside it.)
-        let sea = toned(Color32::from_rgb(30, 70, 150), most);
-        assert!(sea.b() > 100 && sea.b() > 3 * sea.r(), "{sea:?}");
-        let sand = toned(Color32::from_rgb(240, 200, 120), most);
-        assert!(sand.r() > sand.g() && sand.g() > sand.b(), "{sand:?}");
     }
 
     /// A map is shown a little warm, a bright world dimmed: sand in its own gold, a snowfield

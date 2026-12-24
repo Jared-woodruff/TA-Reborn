@@ -197,8 +197,9 @@ Var HeaderBitmap
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "..\branding\installer-welcome.bmp"
 !define MUI_CUSTOMFUNCTION_GUIINIT SetupArtwork
 !define MUI_CUSTOMFUNCTION_UNGUIINIT un.SetupArtwork
-!define MUI_BGCOLOR "11151A"
-!define MUI_TEXTCOLOR "DCE2E8"
+; (The launcher's wall and its lettering, ta_ui::theme: the header picture goes over into the first.)
+!define MUI_BGCOLOR "161615"
+!define MUI_TEXTCOLOR "DEDBB2"
 ; Windows draws a themed check box's text in the theme's own colour, whatever SetCtlColors asks
 ; (NSIS bug #443): the finish page's "Launch" box read black on the dark page. Unthemed, it takes
 ; the light text colour (MUI2 only changes the finish page's check boxes for this).

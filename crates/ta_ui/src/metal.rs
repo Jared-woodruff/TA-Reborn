@@ -1,28 +1,29 @@
-//! Total Annihilation's materials, drawn: the grimy dark metal of its menus, steel pipe
-//! frames with joints and bolts, recessed wells, bevelled gunmetal, brass and rust slabs,
-//! indicator lamps and outlined titles. All of it is painted or generated here (no TA art
-//! is shipped); the look follows TA's own screens (the battle room, the load game dialog,
-//! the main menu's framed slots, the in-game buttons).
+//! The materials of the interface, after Total Annihilation's own screens: the etched wall its pages hang
+//! on, screens of dark green glass in bolted steel conduits, buttons of glass between two bolted ends,
+//! worn grey-green plates for orders and switches, lamps, and titles in worn cream metal. The steel itself
+//! is [`crate::steel`]'s; the glass, the lamps and the lettering are painted here (no TA art is shipped).
 //!
 //! The surfaces are returned as [`Shape`]s, so a panel can paint them behind contents laid
 //! out first (`Painter::set` on a slot reserved with `Shape::Noop`); the text is painted
 //! straight away.
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::sync::{Arc, Weak};
 
-use egui::epaint::CircleShape;
+use egui::epaint::{CircleShape, Vertex};
 use egui::{
     Color32, Context, CornerRadius, Galley, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, RichText, Sense, Shape,
     Stroke, StrokeKind, TextureHandle, TextureId, TextureOptions, TextureWrapMode, Ui, pos2, vec2,
 };
 
+use crate::steel::{self, Piece, SLIM_INSET, Works};
 use crate::theme::*;
 
-/// The steel of the pipes and slabs: its shine, body, shadow and outline.
-pub const STEEL_SHINE: Color32 = Color32::from_rgb(214, 212, 204);
-pub const STEEL_BODY: Color32 = Color32::from_rgb(128, 126, 118);
-pub const STEEL_SHADE: Color32 = Color32::from_rgb(58, 56, 51);
-pub const STEEL_EDGE: Color32 = Color32::from_rgb(16, 15, 13);
+/// Cold steel, where a part of it is painted: its shine, body, shadow and outline.
+pub const STEEL_SHINE: Color32 = Color32::from_rgb(196, 206, 212);
+pub const STEEL_BODY: Color32 = Color32::from_rgb(104, 114, 122);
+pub const STEEL_SHADE: Color32 = Color32::from_rgb(48, 54, 58);
+pub const STEEL_EDGE: Color32 = Color32::from_rgb(7, 8, 8);
 
 // ---- Grime ---------------------------------------------------------------------------------
 
@@ -186,321 +187,165 @@ pub fn hgrad(rect: Rect, left: Color32, right: Color32) -> Shape {
     Shape::mesh(mesh)
 }
 
-// ---- Plates --------------------------------------------------------------------------------
+// ---- Glass ---------------------------------------------------------------------------------
 
-/// A metal plate: `fill` with the grime over it and a faint light along its top edge.
-pub fn plate(ctx: &Context, rect: Rect, fill: Color32) -> Shape {
+/// The shade a frame throws on the glass it holds, over the outer `deep` points of `rect`, `dark` (0 to 1) at its
+/// edges: soft, in three steps, mitred at the corners.
+pub fn shade_inside(rect: Rect, deep: f32, dark: f32) -> Shape {
+    let deep = deep.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    if deep <= 0.0 {
+        return Shape::Noop;
+    }
+    let mut mesh = Mesh::default();
+    let falls = [(0.0, 1.0), (0.3, 0.52), (0.62, 0.16), (1.0, 0.0)];
+    for (inset, share) in falls {
+        let ring = rect.shrink(deep * inset);
+        let colour = Color32::from_black_alpha((255.0 * dark.clamp(0.0, 1.0) * share) as u8);
+        for corner in [ring.left_top(), ring.right_top(), ring.right_bottom(), ring.left_bottom()] {
+            mesh.colored_vertex(corner, colour);
+        }
+    }
+    for ring in 0..falls.len() as u32 - 1 {
+        for k in 0..4 {
+            let (a, b) = (ring * 4 + k, ring * 4 + (k + 1) % 4);
+            mesh.add_triangle(a, b, a + 4);
+            mesh.add_triangle(b, b + 4, a + 4);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
+/// A pane of glass in `fill`, a hairline round it: the ground of what has no frame of its own.
+pub fn plate(_ctx: &Context, rect: Rect, fill: Color32) -> Shape {
     Shape::Vec(vec![
-        Shape::rect_filled(rect, CornerRadius::same(2), fill),
-        grime_over(ctx, rect, 1.0),
-        Shape::hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(10))),
+        Shape::rect_filled(rect, CornerRadius::ZERO, fill),
+        Shape::rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, LINE), StrokeKind::Inside),
     ])
 }
 
-/// A plate with a bevelled edge (lit above and on the left, shaded opposite) and a rivet in
-/// each corner: the lighter frame, for tiles in a grid. `lit` (0 to 1) brightens it.
+/// Glass in `fill` in a small steel frame, a bolt at each corner: a tile in a grid, a small screen. `lit` (0 to 1)
+/// puts a light behind it.
 pub fn riveted_plate(ctx: &Context, rect: Rect, fill: Color32, lit: f32) -> Shape {
-    let mut shapes = vec![Shape::rect_filled(rect.expand(1.0), CornerRadius::same(3), STEEL_EDGE)];
-    shapes.push(plate(ctx, rect, fill.lerp_to_gamma(Color32::WHITE, 0.05 * lit)));
-    shapes.extend(bevel(rect.shrink(0.5), Color32::from_white_alpha((22.0 + 30.0 * lit) as u8), Color32::from_black_alpha(110)));
-    let inset = 7.0;
-    for c in [rect.left_top() + vec2(inset, inset), rect.right_top() + vec2(-inset, inset), rect.left_bottom() + vec2(inset, -inset), rect.right_bottom() + vec2(-inset, -inset)] {
-        shapes.push(rivet(c, 2.4));
+    let mut works = Works::new(ctx, slim_weight(rect));
+    let glass = rect.shrink(SLIM_INSET * works.weight() - 1.0);
+    let lit = lit.clamp(0.0, 1.0);
+    if lit > 0.0 {
+        works.lit_glass(glass, fill.lerp_to_gamma(lit_middle(), 0.75 * lit), fill.lerp_to_gamma(lit_edge(), 0.6 * lit));
+    } else {
+        works.fill(glass, fill);
     }
-    Shape::Vec(shapes)
+    works.shade_inside(glass, 11.0, 0.7);
+    works.of(rect).slim(rect);
+    works.done()
 }
 
-/// Light along the top and left edges of `rect`, shade along the others.
-fn bevel(rect: Rect, light: Color32, shade: Color32) -> [Shape; 4] {
-    [
-        Shape::hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(1.0, light)),
-        Shape::vline(rect.min.x + 0.5, rect.y_range(), Stroke::new(1.0, light.gamma_multiply(0.7))),
-        Shape::hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, shade)),
-        Shape::vline(rect.max.x - 0.5, rect.y_range(), Stroke::new(1.0, shade.gamma_multiply(0.8))),
-    ]
+/// The weight of a small frame round `rect`: lighter where there is little room.
+fn slim_weight(rect: Rect) -> f32 {
+    let short = rect.width().min(rect.height());
+    if short < 24.0 { 0.62 } else if short < 44.0 { 0.74 } else if short < 80.0 { 0.86 } else { 1.0 }
 }
 
-/// The backdrop of a screen: TA's tiled plates of dark metal, some browner, some greyer or
-/// darker (one warm gunmetal: a bluer plate read as a stray patch of another colour), with
-/// seams between them and faint etched traces, all under the grime. Anchored to the screen.
+/// The wall behind a page: see [`steel::wall`].
 pub fn backdrop(ctx: &Context, rect: Rect, base: Color32) -> Shape {
-    const W: f32 = 168.0;
-    const H: f32 = 124.0;
-    let mut shapes = vec![Shape::rect_filled(rect, CornerRadius::ZERO, base)];
-    let (i0, i1) = ((rect.min.x / W).floor() as i32, (rect.max.x / W).ceil() as i32);
-    let (j0, j1) = ((rect.min.y / H).floor() as i32, (rect.max.y / H).ceil() as i32);
-    let etch = Stroke::new(1.0, Color32::from_black_alpha(60));
-    let etch_lit = Stroke::new(1.0, Color32::from_white_alpha(9));
-    for j in j0..j1 {
-        for i in i0..i1 {
-            let whole = Rect::from_min_size(pos2(i as f32 * W, j as f32 * H), vec2(W, H));
-            let tile = whole.intersect(rect);
-            if tile.width() <= 0.0 || tile.height() <= 0.0 {
-                continue;
-            }
-            let h = hash(i, j, 11);
-            let tint = if h < 0.3 {
-                Color32::from_rgba_unmultiplied(84, 58, 30, 30)
-            } else if h < 0.55 {
-                Color32::from_rgba_unmultiplied(44, 42, 38, 24)
-            } else if h < 0.75 {
-                Color32::from_black_alpha(34)
-            } else {
-                Color32::from_rgba_unmultiplied(60, 56, 40, 16)
-            };
-            shapes.push(Shape::rect_filled(tile, CornerRadius::ZERO, tint));
-            // Etched traces: a run along the plate that turns twice, ending in a ring.
-            for k in 0..2 {
-                if hash(i, j, 12 + k) < 0.35 {
-                    continue;
-                }
-                let r = |n: u32| hash(i, j, 20 + 10 * k + n);
-                let start = pos2(whole.min.x + 14.0 + r(0) * (W - 28.0), whole.min.y + 12.0 + r(1) * (H - 24.0));
-                let run = (r(2) - 0.5) * W * 0.9;
-                let drop = (r(3) - 0.5) * H * 0.8;
-                let tail = (r(4) - 0.5) * W * 0.5;
-                let inner = whole.shrink(8.0);
-                let points: Vec<Pos2> = [start, start + vec2(run, 0.0), start + vec2(run, drop), start + vec2(run + tail, drop)]
-                    .iter()
-                    .map(|p| p.clamp(inner.min, inner.max))
-                    .collect();
-                shapes.push(Shape::line(points.iter().map(|p| *p + vec2(1.0, 1.0)).collect(), etch_lit));
-                shapes.push(Shape::circle_stroke(points[3], 2.0, etch));
-                shapes.push(Shape::line(points, etch));
-            }
-            // Seams along the plate's top and left edges.
-            if whole.min.y >= rect.min.y {
-                shapes.push(Shape::hline(tile.x_range(), whole.min.y + 0.5, Stroke::new(1.0, Color32::from_black_alpha(130))));
-                shapes.push(Shape::hline(tile.x_range(), whole.min.y + 1.5, Stroke::new(1.0, Color32::from_white_alpha(10))));
-            }
-            if whole.min.x >= rect.min.x {
-                shapes.push(Shape::vline(whole.min.x + 0.5, tile.y_range(), Stroke::new(1.0, Color32::from_black_alpha(130))));
-                shapes.push(Shape::vline(whole.min.x + 1.5, tile.y_range(), Stroke::new(1.0, Color32::from_white_alpha(8))));
-            }
-        }
-    }
-    shapes.push(grime_over(ctx, rect, 1.0));
-    shapes.extend(backdrop_light(ctx.content_rect(), rect));
-    Shape::Vec(shapes)
+    steel::wall(ctx, rect, base)
 }
 
-/// The light across a screen's backdrop, over the part of it in `rect`: a broad warm light
-/// from above the screen, a little left of its middle, and the screen's edges and corners in
-/// shade. Worked out where the screen is, so the backdrops of a screen's panels (each drawn
-/// on its own) light as one.
-fn backdrop_light(screen: Rect, rect: Rect) -> [Shape; 2] {
-    // (The light, added; the shade, laid over: a grid fine enough for their smooth falls.)
-    const COLUMNS: usize = 16;
-    const ROWS: usize = 12;
-    let cuts = |lo: f32, hi: f32, from: f32, to: f32, n: usize| {
-        let mut at = vec![lo];
-        at.extend((1..n).map(|k| egui::emath::lerp(from..=to, k as f32 / n as f32)).filter(|&x| x > lo + 0.5 && x < hi - 0.5));
-        at.push(hi);
-        at
-    };
-    let xs = cuts(rect.min.x, rect.max.x, screen.min.x, screen.max.x, COLUMNS);
-    let ys = cuts(rect.min.y, rect.max.y, screen.min.y, screen.max.y, ROWS);
-    let (w, h) = (screen.width().max(1.0), screen.height().max(1.0));
-    let smooth = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let (mut light, mut shade) = (Mesh::default(), Mesh::default());
-    for &y in &ys {
-        for &x in &xs {
-            let (u, v) = ((x - screen.min.x) / w, (y - screen.min.y) / h);
-            // From above the screen: as far off as the screen is tall.
-            let d = ((u - 0.4) * w / h).hypot(v + 0.35) / 1.25;
-            let lit = 1.0 - smooth(0.25, 1.0, d);
-            light.colored_vertex(pos2(x, y), Color32::from_rgba_premultiplied((10.0 * lit) as u8, (9.5 * lit) as u8, (8.0 * lit) as u8, 0));
-            // The edges' shade, deepest in the corners.
-            let r = ((u - 0.5) / 0.5).hypot((v - 0.48) / 0.52) / std::f32::consts::SQRT_2;
-            shade.colored_vertex(pos2(x, y), Color32::from_black_alpha((110.0 * smooth(0.35, 1.0, r)) as u8));
-        }
-    }
-    let n = xs.len() as u32;
-    for j in 0..ys.len() as u32 - 1 {
-        for i in 0..n - 1 {
-            let at = j * n + i;
-            for mesh in [&mut light, &mut shade] {
-                mesh.add_triangle(at, at + 1, at + n);
-                mesh.add_triangle(at + 1, at + n + 1, at + n);
-            }
-        }
-    }
-    [Shape::mesh(shade), Shape::mesh(light)]
-}
-
-/// A recessed well (lists, maps, text): dark, shadowed along its top and left, outlined in
-/// black and lit along its lower edge.
+/// A recess for lists, maps and text: glass in `fill`, in the shade of its edges, a hairline round it.
 pub fn well(rect: Rect, fill: Color32) -> Shape {
-    let top = Rect::from_min_size(rect.min, vec2(rect.width(), 8.0_f32.min(rect.height())));
-    let left = Rect::from_min_size(rect.min, vec2(6.0_f32.min(rect.width()), rect.height()));
     Shape::Vec(vec![
-        Shape::rect_filled(rect, CornerRadius::same(2), fill),
-        vgrad(top, Color32::from_black_alpha(130), Color32::TRANSPARENT),
-        hgrad(left, Color32::from_black_alpha(100), Color32::TRANSPARENT),
-        Shape::rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, STEEL_EDGE), StrokeKind::Inside),
-        Shape::hline((rect.min.x + 2.0)..=(rect.max.x - 1.0), rect.max.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(20))),
-        Shape::vline(rect.max.x + 0.5, (rect.min.y + 2.0)..=rect.max.y, Stroke::new(1.0, Color32::from_white_alpha(12))),
+        Shape::rect_filled(rect, CornerRadius::ZERO, fill),
+        shade_inside(rect, 11.0, 0.62),
+        Shape::rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, LINE), StrokeKind::Inside),
     ])
 }
 
-/// An engraved seam across a plate (a rule): a dark line with a light edge below.
+/// The colour of a hairline between two rows on glass.
+const SEAM: Color32 = Color32::from_rgba_premultiplied(19, 24, 14, 40);
+
+/// A hairline across glass: a rule between rows.
 pub fn seam(x: Rangef, y: f32) -> Shape {
-    Shape::Vec(vec![
-        Shape::hline(x, y - 0.5, Stroke::new(1.0, Color32::from_black_alpha(150))),
-        Shape::hline(x, y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(16))),
-    ])
+    Shape::hline(x, y, Stroke::new(1.0, SEAM))
 }
 
-/// An engraved seam down a plate: a dark line with a light edge to its right.
+/// A hairline down glass.
 pub fn seam_down(x: f32, y: Rangef) -> Shape {
-    Shape::Vec(vec![
-        Shape::vline(x - 0.5, y, Stroke::new(1.0, Color32::from_black_alpha(150))),
-        Shape::vline(x + 0.5, y, Stroke::new(1.0, Color32::from_white_alpha(16))),
-    ])
+    Shape::vline(x, y, Stroke::new(1.0, SEAM))
 }
 
-// ---- Pipes and bolts -----------------------------------------------------------------------
+// ---- Conduits and bolts --------------------------------------------------------------------
 
-/// A straight steel pipe from `a` to `b` (horizontal or vertical), `width` thick, lit from
-/// the top left like a cylinder.
-pub fn pipe(a: Pos2, b: Pos2, width: f32) -> Shape {
-    let w = width;
-    let horizontal = (b.y - a.y).abs() < (b.x - a.x).abs();
-    let rect = if horizontal {
-        Rect::from_min_max(pos2(a.x.min(b.x), a.y - w / 2.0), pos2(a.x.max(b.x), a.y + w / 2.0))
-    } else {
-        Rect::from_min_max(pos2(a.x - w / 2.0, a.y.min(b.y)), pos2(a.x + w / 2.0, a.y.max(b.y)))
-    };
-    let mut shapes = vec![Shape::rect_filled(rect.expand(0.8), CornerRadius::same(1), STEEL_EDGE)];
-    if horizontal {
-        let shine = rect.min.y + rect.height() * 0.35;
-        shapes.push(vgrad(Rect::from_min_max(rect.min, pos2(rect.max.x, shine)), STEEL_BODY, STEEL_SHINE));
-        shapes.push(vgrad(Rect::from_min_max(pos2(rect.min.x, shine), rect.max), STEEL_SHINE, STEEL_SHADE));
-    } else {
-        let shine = rect.min.x + rect.width() * 0.35;
-        shapes.push(hgrad(Rect::from_min_max(rect.min, pos2(shine, rect.max.y)), STEEL_BODY, STEEL_SHINE));
-        shapes.push(hgrad(Rect::from_min_max(pos2(shine, rect.min.y), rect.max), STEEL_SHINE, STEEL_SHADE));
+/// A steel conduit from `a` to `b` (level or upright), about `width` thick, its ends cut square.
+pub fn pipe(ctx: &Context, a: Pos2, b: Pos2, width: f32) -> Shape {
+    let mut works = Works::new(ctx, steel::weight_of(width));
+    works.conduit(a, b);
+    works.done()
+}
+
+/// The block where conduits cross, for conduits `width` thick.
+pub fn joint(ctx: &Context, c: Pos2, width: f32) -> Shape {
+    let mut works = Works::new(ctx, steel::weight_of(width));
+    works.put(Piece::Node, c);
+    works.done()
+}
+
+/// Conduits thinner than this are a small frame's flat bars.
+const SLIM: f32 = 4.0;
+
+/// A steel frame inside `rect`: conduits about `width` thick with a bolted fitting at each corner, or, thinner than
+/// [`SLIM`], four flat bars with a bolt where they meet. What it frames begins [`pipe_inset`] in.
+pub fn pipe_frame(ctx: &Context, rect: Rect, width: f32) -> Shape {
+    let mut works = Works::new(ctx, if width < SLIM { slim_weight(rect) } else { steel::weight_of(width) });
+    if width < SLIM { works.of(rect).slim(rect) } else { works.of(rect).frame(rect) }
+    works.done()
+}
+
+/// A screen: glass in `fill` in a [`pipe_frame`], the shade of the frame on it. `rules` are the heights at which a bar
+/// crosses it from side to side, under the frame.
+pub fn screen(ctx: &Context, rect: Rect, width: f32, fill: Color32, rules: &[f32]) -> Shape {
+    if width < SLIM {
+        let glass = rect.shrink(2.0);
+        return Shape::Vec(vec![Shape::rect_filled(glass, CornerRadius::ZERO, fill), shade_inside(glass.shrink(2.0), 12.0, 0.7), pipe_frame(ctx, rect, width)]);
     }
-    Shape::Vec(shapes)
-}
-
-/// A collar around a pipe at `c` (a band a little wider than it).
-fn collar(c: Pos2, horizontal_pipe: bool, w: f32) -> Shape {
-    let (along, across) = (5.0, w + 3.0);
-    let (r, body, edge) = if horizontal_pipe {
-        let r = Rect::from_center_size(c, vec2(along, across));
-        (r, vgrad(r, STEEL_SHINE, STEEL_SHADE), Shape::vline(r.min.x + 1.0, r.y_range(), Stroke::new(1.0, Color32::from_white_alpha(90))))
-    } else {
-        let r = Rect::from_center_size(c, vec2(across, along));
-        (r, hgrad(r, STEEL_SHINE, STEEL_SHADE), Shape::hline(r.x_range(), r.min.y + 1.0, Stroke::new(1.0, Color32::from_white_alpha(90))))
-    };
-    Shape::Vec(vec![Shape::rect_filled(r.expand(0.8), CornerRadius::same(1), STEEL_EDGE), body, edge])
-}
-
-/// A square joint plate where pipes meet or cross, `size` across, with a bolt in it.
-pub fn joint(c: Pos2, size: f32) -> Shape {
-    joint_plated(c, size, Color32::from_rgb(150, 148, 140), Color32::from_rgb(78, 76, 70))
-}
-
-/// A [`joint`] plated in `color` (brass, or red on a warning): an accent on a part that is
-/// hardware, never a level.
-pub fn accent_joint(c: Pos2, size: f32, color: Color32) -> Shape {
-    joint_plated(c, size, color.lerp_to_gamma(Color32::WHITE, 0.25), color.lerp_to_gamma(Color32::BLACK, 0.45))
-}
-
-/// A joint plate shaded from `top` to `bottom`, its bolt steel.
-fn joint_plated(c: Pos2, size: f32, top: Color32, bottom: Color32) -> Shape {
-    let r = Rect::from_center_size(c, vec2(size, size));
-    let mut shapes = vec![Shape::rect_filled(r.expand(1.0), CornerRadius::same(2), STEEL_EDGE), vgrad(r, top, bottom)];
-    shapes.extend(bevel(r, Color32::from_white_alpha(110), Color32::from_black_alpha(120)));
-    shapes.push(bolt(c, size * 0.26));
-    Shape::Vec(shapes)
-}
-
-/// A steel pipe frame inside `rect`: `width` thick, its ends running past the corners where
-/// joint plates hold them, collars along long runs. The frame keeps inside `rect`; its inner
-/// edge is [`pipe_inset`] in from it.
-pub fn pipe_frame(rect: Rect, width: f32) -> Shape {
-    let w = width.max(2.0);
-    let over = (w * 1.1).max(3.0);
-    let path = pipe_frame_path(rect, width);
-    let mut shapes = Vec::new();
-    for x in [path.min.x, path.max.x] {
-        shapes.push(pipe(pos2(x, path.min.y - over), pos2(x, path.max.y + over), w));
+    let mut works = Works::new(ctx, steel::weight_of(width));
+    let path = steel::frame_path(rect, works.weight());
+    works.fill(path, fill);
+    let edges: Vec<f32> = [path.min.y].into_iter().chain(rules.iter().copied()).chain([path.max.y]).collect();
+    for part in edges.windows(2) {
+        works.shade_inside(Rect::from_x_y_ranges(path.x_range(), part[0]..=part[1]), 20.0 * works.weight(), 0.9);
     }
-    for y in [path.min.y, path.max.y] {
-        shapes.push(pipe(pos2(path.min.x - over, y), pos2(path.max.x + over, y), w));
+    for &y in rules {
+        works.divider_across(y, path.min.x, path.max.x);
     }
-    let runs = |length: f32| ((length / 300.0).floor() as usize).min(6);
-    let (nx, ny) = (runs(path.width()), runs(path.height()));
-    for i in 1..=nx {
-        let x = path.min.x + path.width() * i as f32 / (nx + 1) as f32;
-        shapes.push(collar(pos2(x, path.min.y), true, w));
-        shapes.push(collar(pos2(x, path.max.y), true, w));
-    }
-    for i in 1..=ny {
-        let y = path.min.y + path.height() * i as f32 / (ny + 1) as f32;
-        shapes.push(collar(pos2(path.min.x, y), false, w));
-        shapes.push(collar(pos2(path.max.x, y), false, w));
-    }
-    for corner in [path.left_top(), path.right_top(), path.left_bottom(), path.right_bottom()] {
-        shapes.push(joint(corner, pipe_frame_joint(width)));
-    }
-    Shape::Vec(shapes)
+    works.of(rect).frame(rect);
+    works.done()
 }
 
-/// The line a [`pipe_frame`]'s pipes run along: its corners are where its joints sit.
+/// The line a [`pipe_frame`]'s conduits run along: its corners are where its fittings sit.
 pub fn pipe_frame_path(rect: Rect, width: f32) -> Rect {
-    let w = width.max(2.0);
-    rect.shrink((w * 1.1).max(3.0) + w / 2.0)
+    if width < SLIM { rect.shrink(SLIM_INSET * 0.5) } else { steel::frame_path(rect, steel::weight_of(width)) }
 }
 
-/// The size of a [`pipe_frame`]'s corner joints.
-pub fn pipe_frame_joint(width: f32) -> f32 {
-    width.max(2.0) + 6.0
-}
-
-/// How far in from a [`pipe_frame`]'s rect its inner edge is.
+/// How far in from a [`pipe_frame`]'s rect what it frames begins.
 pub fn pipe_inset(width: f32) -> f32 {
-    let w = width.max(2.0);
-    (w * 1.1).max(3.0) + w + 1.0
+    if width < SLIM { SLIM_INSET + 2.0 } else { steel::frame_inset(steel::weight_of(width)) }
 }
 
-/// A horizontal pipe along `x` with a joint at each end: a rule between the parts of a
-/// panel. `accent` plates both joints in that colour, so the rule is capped alike at each
-/// end and nothing along it reads as a level.
-pub fn pipe_rule(x: Rangef, y: f32, width: f32, accent: Option<Color32>) -> Shape {
-    let mut shapes = vec![pipe(pos2(x.min, y), pos2(x.max, y), width)];
-    for c in [pos2(x.min + 2.0, y), pos2(x.max - 2.0, y)] {
-        shapes.push(match accent {
-            Some(color) => accent_joint(c, width + 5.0, color),
-            None => joint(c, width + 5.0),
-        });
+/// A frame round a picture (a map, a briefing, the minimap), about `width` thick just outside `rect`, its shade falling
+/// on the picture's edges as on glass; a bolt at each corner when `bolts`.
+pub fn bezel(ctx: &Context, rect: Rect, width: f32, bolts: bool) -> Shape {
+    let shade = shade_inside(rect, (width * 2.6).clamp(5.0, 12.0), 0.62);
+    if !bolts || width < 3.0 {
+        let line = width.clamp(1.0, 3.0);
+        return Shape::Vec(vec![
+            shade,
+            Shape::rect_stroke(rect, CornerRadius::ZERO, Stroke::new(line, STEEL_SHADE.lerp_to_gamma(STEEL_BODY, 0.45)), StrokeKind::Outside),
+            Shape::rect_stroke(rect.expand(line), CornerRadius::ZERO, Stroke::new(1.0, STEEL_EDGE), StrokeKind::Outside),
+        ]);
     }
-    Shape::Vec(shapes)
-}
-
-/// A steel bezel around a picture (a map, a briefing, the minimap): a raised rim `width`
-/// wide just outside `rect`, riveted at the corners when `rivets`.
-pub fn bezel(rect: Rect, width: f32, rivets: bool) -> Shape {
-    let ring = rect.expand(width / 2.0 + 1.0);
-    let mut shapes = vec![
-        Shape::rect_stroke(ring, CornerRadius::same(2), Stroke::new(width + 2.0, STEEL_EDGE), StrokeKind::Middle),
-        Shape::rect_stroke(ring, CornerRadius::same(2), Stroke::new(width, Color32::from_rgb(92, 90, 84)), StrokeKind::Middle),
-        Shape::hline(ring.x_range(), ring.min.y - width / 2.0 + 0.5, Stroke::new(1.0, Color32::from_white_alpha(80))),
-        Shape::vline(ring.min.x - width / 2.0 + 0.5, ring.y_range(), Stroke::new(1.0, Color32::from_white_alpha(50))),
-        Shape::hline(ring.x_range(), ring.max.y + width / 2.0 - 0.5, Stroke::new(1.0, Color32::from_black_alpha(120))),
-        Shape::rect_stroke(rect.expand(0.5), CornerRadius::ZERO, Stroke::new(1.0, Color32::from_black_alpha(200)), StrokeKind::Middle),
-    ];
-    if rivets {
-        for c in [ring.left_top(), ring.right_top(), ring.left_bottom(), ring.right_bottom()] {
-            shapes.push(rivet(c, (width * 0.45).max(1.8)));
-        }
-    }
-    Shape::Vec(shapes)
+    let mut works = Works::new(ctx, steel::made_at(width / SLIM_INSET));
+    let deep = SLIM_INSET * works.weight();
+    works.slim(rect.expand(deep));
+    Shape::Vec(vec![shade, works.done()])
 }
 
 /// The pin that holds a marker over its place on a map standing in relief: stuck in the ground at `foot`,
@@ -522,23 +367,19 @@ pub fn pin(painter: &egui::Painter, foot: Pos2, head: Pos2, level: f32, risen: f
     painter.add(mark(2.4, colour.lerp_to_gamma(Color32::WHITE, 0.55).gamma_multiply(risen)));
 }
 
-/// A bolt head: a steel disc with a shine, a slot and a shadow.
-pub fn bolt(center: Pos2, radius: f32) -> Shape {
-    let slot = vec2(radius * 0.62, -radius * 0.24);
-    Shape::Vec(vec![
-        Shape::circle_filled(center + vec2(0.6, 0.9), radius, Color32::from_black_alpha(150)),
-        Shape::Circle(CircleShape { center, radius, fill: STEEL_BODY, stroke: Stroke::new(1.0, STEEL_EDGE) }),
-        Shape::circle_filled(center + vec2(-radius * 0.28, -radius * 0.3), radius * 0.45, STEEL_SHINE.gamma_multiply(0.8)),
-        Shape::line_segment([center - slot, center + slot], Stroke::new(1.0, STEEL_SHADE)),
-    ])
+/// A bolt's head about `radius` across half of it, with its shadow.
+pub fn bolt(ctx: &Context, center: Pos2, radius: f32) -> Shape {
+    let mut works = Works::new(ctx, radius / 5.2);
+    works.put(Piece::Bolt, center);
+    works.done()
 }
 
-/// A rivet: a small domed steel head.
+/// A small mark in cold steel (a list's bullet, a head's): a stud.
 pub fn rivet(center: Pos2, radius: f32) -> Shape {
     Shape::Vec(vec![
         Shape::circle_filled(center + vec2(0.5, 0.8), radius, Color32::from_black_alpha(140)),
-        Shape::Circle(CircleShape { center, radius, fill: Color32::from_rgb(98, 96, 88), stroke: Stroke::new(0.8, STEEL_EDGE) }),
-        Shape::circle_filled(center + vec2(-radius * 0.3, -radius * 0.3), radius * 0.4, Color32::from_white_alpha(120)),
+        Shape::Circle(CircleShape { center, radius, fill: STEEL_BODY, stroke: Stroke::new(1.0, STEEL_EDGE) }),
+        Shape::circle_filled(center + vec2(-radius * 0.22, -radius * 0.28), radius * 0.46, STEEL_SHINE.gamma_multiply(0.55)),
     ])
 }
 
@@ -547,145 +388,163 @@ pub fn rivet(center: Pos2, radius: f32) -> Shape {
 /// What a button is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slab {
-    /// Gunmetal with cream lettering: TA's own buttons.
-    Steel,
-    /// Brass with dark lettering, for the main action.
-    Brass,
-    /// Rusted red, for what cannot be undone.
-    Rust,
-    /// A dark slot rimmed in steel (TA's menu slots), for rows of choices.
-    Slot,
+    /// Dark glass between two bolted ends: a button.
+    Plain,
+    /// The same with a green light behind its glass: the main action, and what is chosen.
+    Main,
+    /// A button for what cannot be undone: its glass turns red under the pointer.
+    Danger,
+    /// Warm glass: what is written into or chosen from (a field, a list).
+    Field,
+    /// A worn plate, painted grey-green: an order, a switch, a key.
+    Plate,
 }
 
 impl Slab {
-    /// The colour of text on it (`hot` 0 to 1 when pointed at).
+    /// The colour of the lettering on it (`hot` 0 to 1 when pointed at).
     pub fn text(self, hot: f32) -> Color32 {
-        match self {
-            Slab::Steel => pal().button_text.lerp_to_gamma(Color32::from_rgb(255, 250, 214), hot),
-            // (Dark on TA Reborn's brass; on a theme's accent, whatever reads on it.)
-            Slab::Brass => {
-                let (top, foot) = brass();
-                legible(pal().on_accent, top.lerp_to_gamma(foot, 0.5), 4.5)
-            }
-            Slab::Rust => Color32::from_rgb(250, 226, 212),
-            Slab::Slot => pal().text.lerp_to_gamma(pal().accent_bright, hot),
-        }
-    }
-
-    /// Whether its lettering is light (and so outlined in black, as TA's is).
-    pub fn light_text(self) -> bool {
-        self != Slab::Brass
+        let (rest, lit) = match self {
+            Slab::Plain => (pal().button_text, pal().accent_bright),
+            Slab::Main => (pal().text_bright, pal().accent_bright),
+            Slab::Danger => (pal().button_text, Color32::from_rgb(255, 222, 206)),
+            Slab::Field => (pal().text, pal().text_bright),
+            Slab::Plate => (Color32::from_rgb(233, 230, 192), pal().accent_bright),
+        };
+        rest.lerp_to_gamma(lit, hot.clamp(0.0, 1.0))
     }
 }
 
-/// A button's body, bevelled like TA's (lit along its top and left edges, shaded along the
-/// others, a dark outline, scuffed): `hot` 0 to 1 lights it, `down` presses it in (and, as
-/// TA's do, lights it up).
+/// The dark glass of a button at rest.
+const DARK_GLASS: Color32 = Color32::from_rgb(5, 11, 2);
+
+/// The light behind the glass of what is chosen, at its middle and towards its edges, in the palette of what is drawn
+/// now (a theme's HUD: its accent).
+fn lit_middle() -> Color32 { live_shade(LIVE_DEEP) }
+fn lit_edge() -> Color32 { live_shade(Color32::from_rgb(10, 26, 5)) }
+
+/// A button's body: `hot` (0 to 1) puts a light behind its glass, `down` all of it. Bolted ends and rails where there
+/// is room for them, else a small frame (which a field always has).
 pub fn slab(ctx: &Context, rect: Rect, kind: Slab, hot: f32, down: bool) -> Shape {
-    let r = CornerRadius::same(2);
-    let (top, bottom) = match kind {
-        Slab::Steel => (Color32::from_rgb(102, 103, 98), Color32::from_rgb(58, 59, 55)),
-        Slab::Brass => brass(),
-        Slab::Rust => (Color32::from_rgb(142, 62, 47), Color32::from_rgb(82, 32, 25)),
-        Slab::Slot => (Color32::from_rgb(33, 32, 27), Color32::from_rgb(22, 21, 18)),
+    body(ctx, rect, kind, hot, down, bolted(rect.size()) && kind != Slab::Field, Color32::WHITE)
+}
+
+/// A [`slab`] in a small frame, however large it is.
+pub fn slab_slim(ctx: &Context, rect: Rect, kind: Slab, hot: f32, down: bool) -> Shape {
+    body(ctx, rect, kind, hot, down, false, Color32::WHITE)
+}
+
+/// A [`slab`] that cannot be used now: dark, its steel dulled.
+pub fn slab_off(ctx: &Context, rect: Rect, kind: Slab) -> Shape {
+    let kind = if matches!(kind, Slab::Main | Slab::Danger) { Slab::Plain } else { kind };
+    body(ctx, rect, kind, 0.0, false, bolted(rect.size()) && kind != Slab::Field, Color32::from_gray(if kind == Slab::Plate { 118 } else { 150 }))
+}
+
+/// Whether a button of `size` has bolted ends: tall enough for their bolts, and wide enough for something between them.
+fn bolted(size: egui::Vec2) -> bool {
+    size.y >= 21.0 && size.x >= 2.0 * steel::button_end(steel::button_weight(size.y)) + 24.0
+}
+
+fn body(ctx: &Context, rect: Rect, kind: Slab, hot: f32, down: bool, bolted: bool, tint: Color32) -> Shape {
+    let hot = hot.clamp(0.0, 1.0);
+    if kind == Slab::Plate {
+        return worn_plate(ctx, rect, hot, down, tint);
+    }
+    let (middle, edge) = match (kind, down) {
+        (Slab::Danger, true) => (Color32::from_rgb(214, 66, 40), Color32::from_rgb(104, 22, 12)),
+        (_, true) => (live_shade(Color32::from_rgb(92, 188, 62)), live_shade(Color32::from_rgb(34, 92, 24))),
+        (Slab::Danger, false) => (DARK_GLASS.lerp_to_gamma(Color32::from_rgb(112, 24, 12), hot), DARK_GLASS.lerp_to_gamma(Color32::from_rgb(38, 8, 4), hot)),
+        (Slab::Main, false) => (lit_middle().lerp_to_gamma(live_shade(Color32::from_rgb(48, 96, 28)), hot), lit_edge().lerp_to_gamma(lit_middle(), 0.5 * hot)),
+        (Slab::Field, false) => (INSET.lerp_to_gamma(Color32::from_rgb(34, 29, 14), hot), INSET.lerp_to_gamma(Color32::from_rgb(20, 17, 8), hot)),
+        _ => (DARK_GLASS.lerp_to_gamma(lit_middle(), 0.6 * hot), DARK_GLASS.lerp_to_gamma(lit_edge(), 0.6 * hot)),
     };
-    let lift = if down { 0.2 } else { 0.12 * hot };
-    let (top, bottom) = (top.lerp_to_gamma(Color32::WHITE, lift), bottom.lerp_to_gamma(Color32::WHITE, lift));
-    let body = rect.shrink(0.5);
-    let mut shapes = vec![Shape::rect_filled(rect.expand(1.0), r, STEEL_EDGE), vgrad(body, top, bottom)];
-    if kind == Slab::Slot {
-        // Recessed: shadow at the top, a steel rim, a lit lower lip.
-        shapes.push(vgrad(Rect::from_min_size(body.min, vec2(body.width(), 6.0_f32.min(body.height()))), Color32::from_black_alpha(110), Color32::TRANSPARENT));
-        shapes.push(Shape::rect_stroke(body, r, Stroke::new(1.0, STEEL_SHADE.lerp_to_gamma(pal().accent_dim, hot)), StrokeKind::Inside));
-        shapes.push(Shape::hline((body.min.x + 2.0)..=(body.max.x - 2.0), body.max.y - 1.0, Stroke::new(1.0, Color32::from_white_alpha(16))));
-        return Shape::Vec(shapes);
+    let dark = if down { 0.4 } else if kind == Slab::Main { 0.66 } else { 0.85 };
+    if bolted {
+        let weight = steel::button_weight(rect.height());
+        let mut works = Works::new(ctx, weight);
+        let glass = works.glass_of(rect);
+        works.lit_glass(glass, middle, edge);
+        works.shade_inside(glass, 14.0 * weight, dark);
+        works.of(rect).tint(tint).button(rect);
+        return works.done();
     }
-    // Scuffs and brushing, then the bevel: pressed, the light and shade swap sides.
-    shapes.push(grime_over(ctx, body, if kind == Slab::Brass { 0.5 } else { 0.9 }));
-    let (lit, shade) = (Color32::from_white_alpha(if kind == Slab::Brass { 120 } else { 72 }), Color32::from_black_alpha(120));
-    let (upper, lower) = if down { (shade, lit) } else { (lit, shade) };
-    shapes.extend(bevel(body.shrink(0.5), upper, lower));
-    Shape::Vec(shapes)
+    let mut works = Works::new(ctx, slim_weight(rect));
+    let glass = rect.shrink(SLIM_INSET * works.weight() - 1.0);
+    works.lit_glass(glass, middle, edge);
+    works.shade_inside(glass, 7.0, dark);
+    works.of(rect).tint(tint).slim(rect);
+    works.done()
 }
 
-/// The main action's brass, at its top and its foot: TA Reborn's, or in a theme's HUD the
-/// theme's accent made metal as the brass is made of TA Reborn's ([`retinted`]), its lettering
-/// the accent's too ([`Slab::text`]).
-fn brass() -> (Color32, Color32) {
-    let accent = pal().accent;
-    (retinted(Color32::from_rgb(230, 196, 110), AMBER, accent), retinted(Color32::from_rgb(150, 114, 45), AMBER, accent))
+/// How far in from its left and right a [`slab`]'s lettering may begin: past its bolted ends.
+pub fn slab_inset(size: egui::Vec2) -> f32 {
+    if bolted(size) { steel::button_end(steel::button_weight(size.y)) + 4.0 } else { SLIM_INSET + 1.0 }
 }
 
-/// A gunmetal slab shaped as an arrow plate (TA's previous and next buttons): pointed on the
-/// left when `left`, else on the right.
-pub fn arrow_slab(rect: Rect, left: bool, hot: f32, down: bool) -> Shape {
-    let d = rect.height() * 0.5;
-    let (x0, x1, y0, y1, cy) = (rect.min.x, rect.max.x, rect.min.y, rect.max.y, rect.center().y);
-    let outline: Vec<Pos2> = if left {
-        vec![pos2(x0, cy), pos2(x0 + d, y0), pos2(x1, y0), pos2(x1, y1), pos2(x0 + d, y1)]
-    } else {
-        vec![pos2(x0, y0), pos2(x1 - d, y0), pos2(x1, cy), pos2(x1 - d, y1), pos2(x0, y1)]
-    };
-    let lift = if down { 0.2 } else { 0.12 * hot };
-    let top = Color32::from_rgb(106, 107, 102).lerp_to_gamma(Color32::WHITE, lift);
-    let bottom = Color32::from_rgb(56, 57, 53).lerp_to_gamma(Color32::WHITE, lift);
-    // A fan from the centre, shaded top to bottom.
-    let shade = |p: Pos2| top.lerp_to_gamma(bottom, ((p.y - y0) / (y1 - y0)).clamp(0.0, 1.0));
-    let mut mesh = Mesh::default();
-    let c = rect.center();
-    mesh.colored_vertex(c, shade(c));
-    for p in &outline {
-        mesh.colored_vertex(*p, shade(*p));
+/// A worn plate over `rect`: lighter as it is pointed at, green light on it as it is pressed.
+fn worn_plate(ctx: &Context, rect: Rect, hot: f32, down: bool, tint: Color32) -> Shape {
+    let mut works = Works::new(ctx, steel::button_weight(rect.height()));
+    works.of(rect).tint(tint).plate(rect);
+    let face = rect.shrink(1.0);
+    if down {
+        works.fill(face, live_shade(LIVE).gamma_multiply(0.3));
+    } else if hot > 0.0 {
+        works.fill(face, Color32::from_rgba_premultiplied(26, 28, 18, 0).gamma_multiply(hot));
     }
-    let n = outline.len() as u32;
-    for i in 0..n {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-    }
-    // The outline, then light along the edges of the upper half (they face the light).
-    let lit = Stroke::new(1.0, Color32::from_white_alpha(if down { 24 } else { 84 }));
-    let mut shapes = vec![Shape::convex_polygon(outline.clone(), STEEL_EDGE, Stroke::new(2.0, STEEL_EDGE)), Shape::mesh(mesh)];
-    for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
-        if a.y <= cy + 0.1 && b.y <= cy + 0.1 {
-            shapes.push(Shape::line_segment([*a + vec2(0.0, 1.0), *b + vec2(0.0, 1.0)], lit));
-        }
-    }
-    Shape::Vec(shapes)
+    works.done()
 }
 
-/// A button's lettering, centred on `center` in `color`: light letters outlined in black
-/// (TA's stencil caps), dark ones engraved (a light edge below). Pressed buttons' lettering
-/// sinks a point.
-pub fn slab_text(painter: &Painter, center: Pos2, galley: Arc<Galley>, light: bool, color: Color32, down: bool) {
-    let pos = (center - galley.size() / 2.0 + vec2(0.0, if down { 1.0 } else { 0.0 })).round();
-    if light {
-        for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0)] {
-            painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(190));
-        }
-    } else {
-        painter.galley_with_override_text_color(pos + vec2(0.0, 1.0), galley.clone(), Color32::from_white_alpha(80));
+/// A button's lettering, centred on `center` in `color`, its edge black on the glass. On a button pressed (`down`: its
+/// glass alight) it is dark instead.
+pub fn slab_text(painter: &Painter, center: Pos2, galley: Arc<Galley>, color: Color32, down: bool) {
+    let pos = (center - galley.size() / 2.0).round();
+    if down {
+        painter.galley_with_override_text_color(pos + vec2(0.0, 1.0), galley.clone(), Color32::from_white_alpha(46));
+        painter.galley_with_override_text_color(pos, galley, pal().on_live);
+        return;
+    }
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0)] {
+        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(170));
     }
     painter.galley_with_override_text_color(pos, galley, color);
 }
 
-/// An indicator lamp: dark glass when off, lit and glowing when on (`on` 0 to 1).
+/// An indicator lamp in a steel ring: dark glass when off, alight when on (`on` 0 to 1).
 pub fn lamp(center: Pos2, radius: f32, color: Color32, on: f32) -> Shape {
     faded_lamp(center, radius, color, on, 1.0)
 }
 
-/// A [`lamp`] drawn at `opacity` (0 to 1) as a whole, its rim and glass too: one that comes and
+/// A [`lamp`] drawn at `opacity` (0 to 1) as a whole, its ring and glass too: one that comes and
 /// goes (over the battle) fades in and out rather than showing as a bare dark ball.
 pub fn faded_lamp(center: Pos2, radius: f32, color: Color32, on: f32, opacity: f32) -> Shape {
-    let opacity = opacity.clamp(0.0, 1.0);
-    let mut shapes = vec![Shape::circle_filled(center, radius + 1.5, STEEL_EDGE.gamma_multiply(opacity))];
+    let (on, opacity) = (on.clamp(0.0, 1.0), opacity.clamp(0.0, 1.0));
+    let ring = (radius * 0.34).clamp(1.0, 2.6);
+    let mut shapes = vec![
+        Shape::circle_filled(center + vec2(0.4, 0.9), radius + ring + 0.6, STEEL_EDGE.gamma_multiply(opacity)),
+        disc(center, radius + ring, |p| STEEL_SHINE.lerp_to_gamma(STEEL_SHADE, 0.35 + 0.65 * ((p.x + p.y) * 0.5 + 0.5)).gamma_multiply(opacity)),
+        Shape::circle_filled(center, radius + 0.4, STEEL_EDGE.gamma_multiply(opacity)),
+    ];
+    // (Its glass: brighter above the middle, as a light behind a dome of it.)
+    let (top, foot) = (Color32::from_rgb(20, 44, 16).lerp_to_gamma(color.lerp_to_gamma(Color32::WHITE, 0.32), on), Color32::from_rgb(9, 20, 7).lerp_to_gamma(color.lerp_to_gamma(Color32::BLACK, 0.34), on));
     if on > 0.0 {
-        for (grow, alpha) in [(3.0, 0.07), (2.2, 0.14), (1.6, 0.26)] {
+        for (grow, alpha) in [(2.3, 0.07), (1.7, 0.16)] {
             shapes.push(Shape::circle_filled(center, radius * grow, color.gamma_multiply(alpha * on * opacity)));
         }
     }
-    let glass = Color32::from_rgb(20, 26, 18).lerp_to_gamma(color, 0.15 + 0.85 * on).gamma_multiply(opacity);
-    shapes.push(Shape::Circle(CircleShape { center, radius, fill: glass, stroke: Stroke::new(1.0, Color32::from_black_alpha((160.0 * opacity) as u8)) }));
-    shapes.push(Shape::circle_filled(center + vec2(-radius * 0.3, -radius * 0.35), radius * 0.38, Color32::from_white_alpha(((50.0 + 130.0 * on) * opacity) as u8)));
+    shapes.push(disc(center, radius, |p| top.lerp_to_gamma(foot, ((p.y * 0.8 + p.x * 0.3) * 0.5 + 0.5).clamp(0.0, 1.0)).gamma_multiply(opacity)));
     Shape::Vec(shapes)
+}
+
+/// A disc shaded by where in it a place is (-1 to 1 across and down).
+fn disc(center: Pos2, radius: f32, shade: impl Fn(egui::Vec2) -> Color32) -> Shape {
+    const SIDES: u32 = 20;
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, shade(egui::Vec2::ZERO));
+    for k in 0..SIDES {
+        let (sin, cos) = (std::f32::consts::TAU * k as f32 / SIDES as f32).sin_cos();
+        mesh.colored_vertex(center + vec2(cos, sin) * radius, shade(vec2(cos, sin)));
+        mesh.add_triangle(0, 1 + k, 1 + (k + 1) % SIDES);
+    }
+    Shape::mesh(mesh)
 }
 
 // ---- Lettering -----------------------------------------------------------------------------
@@ -715,13 +574,94 @@ pub fn halo(painter: &Painter, radius: f32, strength: f32, shape: impl Fn(egui::
     painter.add(Shape::Vec(shapes));
 }
 
-/// Text as TA writes its titles: light, outlined in black, with a drop shadow.
+/// A title in worn metal of `color`: blotched and scratched as old paint on steel is, its edge black, its shadow under
+/// it. (Small lettering is worn less, and plain where it would not read.)
 pub fn embossed(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color32) {
-    painter.galley_with_override_text_color(pos + vec2(2.0, 2.5), galley.clone(), Color32::from_black_alpha(140));
-    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(215));
+    painter.galley_with_override_text_color(pos + vec2(2.0, 3.0), galley.clone(), Color32::from_black_alpha(120));
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 2.0), (1.0, 1.0)] {
+        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(200));
     }
-    painter.galley_with_override_text_color(pos, galley, color);
+    match worn(&galley, color) {
+        Some(worn) => painter.galley(pos, worn, color),
+        None => painter.galley_with_override_text_color(pos, galley, color),
+    }
+}
+
+/// The least height of capitals, points, that shows any wear, and that which shows all of it.
+const WORN_FROM: f32 = 9.0;
+const WORN_FULL: f32 = 19.0;
+
+/// `galley` with its letters in worn metal of `color`: each letter's box cut into small squares, their corners lighter
+/// and darker as a noise over the whole of it says. None for lettering too small to show it. The last few are kept: a
+/// title is laid out once and drawn frame after frame.
+fn worn(galley: &Arc<Galley>, color: Color32) -> Option<Arc<Galley>> {
+    const KEPT: usize = 48;
+    const SQUARE: f32 = 2.5;
+    thread_local! {
+        static WORN: RefCell<Vec<(Weak<Galley>, Color32, Arc<Galley>)>> = const { RefCell::new(Vec::new()) };
+    }
+    let (top, foot) = cap_band(galley);
+    let wear = ((foot - top - WORN_FROM) / (WORN_FULL - WORN_FROM)).clamp(0.0, 1.0);
+    if wear <= 0.0 {
+        return None;
+    }
+    if let Some(found) = WORN.with_borrow(|kept| kept.iter().find(|(of, colour, _)| *colour == color && std::ptr::eq(of.as_ptr(), Arc::as_ptr(galley))).map(|(.., made)| made.clone())) {
+        return Some(found);
+    }
+    let light = |x: f32, y: f32| {
+        // (Blotches, broader than they are tall, then finer ones, then grain.)
+        let n = 0.52 * noise(x, y, 26.0, 13.0, 1 << 16, 61) + 0.30 * noise(x, y, 9.0, 6.0, 1 << 16, 62) + 0.18 * noise(x, y, 3.0, 3.0, 1 << 16, 63);
+        let n = ((n - 0.24) / 0.5).clamp(0.0, 1.0);
+        1.0 - wear * 0.40 * (1.0 - n)
+    };
+    let mut made = Galley::clone(galley);
+    (made.num_vertices, made.num_indices) = (0, 0);
+    for placed in &mut made.rows {
+        let mut row = (*placed.row).clone();
+        let (from, letters) = (placed.pos, row.visuals.glyph_vertex_range.clone());
+        let old = std::mem::take(&mut row.visuals.mesh);
+        let mut mesh = Mesh { texture_id: old.texture_id, ..Mesh::default() };
+        for corners in old.vertices[letters].chunks_exact(4) {
+            let [a, b, c, d] = [corners[0], corners[1], corners[2], corners[3]];
+            let cuts = |from: Pos2, to: Pos2| (((to - from).length() / SQUARE).ceil() as u32).clamp(1, 40);
+            let (across, down) = (cuts(a.pos, b.pos), cuts(a.pos, c.pos));
+            let first = mesh.vertices.len() as u32;
+            for j in 0..=down {
+                for i in 0..=across {
+                    let (u, v) = (i as f32 / across as f32, j as f32 / down as f32);
+                    let between = |of: fn(&Vertex) -> Pos2| {
+                        let (upper, lower) = (of(&a).lerp(of(&b), u), of(&c).lerp(of(&d), u));
+                        upper.lerp(lower, v)
+                    };
+                    let pos = between(|v| v.pos);
+                    let k = light(from.x + pos.x + 4096.0, from.y + pos.y + 4096.0);
+                    // (Worn down, it is a little greener than it was.)
+                    let tone = |c: u8, less: f32| (f32::from(c) * (k - less * (1.0 - k))).round().clamp(0.0, 255.0) as u8;
+                    let color = Color32::from_rgba_premultiplied(tone(color.r(), 0.0), tone(color.g(), 0.0), tone(color.b(), 0.16), color.a());
+                    mesh.vertices.push(Vertex { pos, uv: between(|v| v.uv), color });
+                }
+            }
+            for j in 0..down {
+                for i in 0..across {
+                    let at = first + j * (across + 1) + i;
+                    mesh.add_triangle(at, at + 1, at + across + 1);
+                    mesh.add_triangle(at + 1, at + across + 2, at + across + 1);
+                }
+            }
+        }
+        made.num_vertices += mesh.vertices.len();
+        made.num_indices += mesh.indices.len();
+        row.visuals.glyph_index_start = 0;
+        row.visuals.glyph_vertex_range = 0..mesh.vertices.len();
+        row.visuals.mesh = mesh;
+        placed.row = Arc::new(row);
+    }
+    let made = Arc::new(made);
+    WORN.with_borrow_mut(|kept| {
+        if kept.len() >= KEPT { kept.remove(0); }
+        kept.push((Arc::downgrade(galley), color, made.clone()));
+    });
+    Some(made)
 }
 
 /// [`embossed`] text as a label (a heading's, a card's title: a screen reader reads its words).
@@ -739,16 +679,8 @@ pub fn embossed_galley(ui: &mut Ui, galley: Arc<Galley>, color: Color32) -> Resp
     response
 }
 
-/// Small text straight on the battle (a footer's), with a thin dark rim round each letter and
-/// a soft shadow, so it reads over pale ground and passing units.
-pub fn outlined_label(ui: &mut Ui, text: RichText, color: Color32) -> Response {
-    let galley = crate::widgets::galley(ui, text);
-    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(2.0, 2.0), Sense::hover());
-    outlined(ui.painter(), rect.min + vec2(1.0, 1.0), galley, color);
-    response
-}
-
-/// [`outlined_label`]'s lettering at `pos`.
+/// Small letters straight on a picture or a battle, at `pos`: a thin dark rim round each of them and a soft shadow, so
+/// that they read over pale ground and what passes under them.
 pub fn outlined(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color32) {
     painter.galley_with_override_text_color(pos + vec2(0.5, 1.5), galley.clone(), Color32::from_black_alpha(120));
     for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
@@ -757,59 +689,17 @@ pub fn outlined(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color3
     painter.galley_with_override_text_color(pos, galley, color);
 }
 
-/// Text in polished steel (the title screen's lockup, as TA's logo is): bright above, a
-/// bright horizon across the middle of the capitals, dark just below it, lighter at the foot;
-/// outlined and shadowed.
-pub fn chrome(painter: &Painter, pos: Pos2, galley: Arc<Galley>) {
-    chrome_tilted(painter, pos, galley, 0.0);
-}
-
-/// [`chrome`], turned a little up or down (-1 to 1): the horizon it mirrors goes up or down it.
-pub fn chrome_tilted(painter: &Painter, pos: Pos2, galley: Arc<Galley>, tilt: f32) {
-    let rect = Rect::from_min_size(pos, galley.size());
-    painter.galley_with_override_text_color(pos + vec2(2.0, 3.5), galley.clone(), Color32::from_black_alpha(170));
-    for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)] {
-        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(225));
-    }
-    // Down the capitals (0 at their top, 1 at the baseline): the sky fading towards the
-    // horizon, the horizon, then the ground, lightening towards the foot.
-    let shade = |t: f32| -> u8 {
-        let v = if t < 0.45 {
-            252.0 - 40.0 * (t / 0.45)
-        } else if t < 0.5 {
-            255.0
-        } else {
-            100.0 + 80.0 * ((t - 0.5) / 0.5).clamp(0.0, 1.0)
-        };
-        v as u8
-    };
-    // (Turned, the sky and the ground are drawn out and drawn together, the horizon between them.)
-    let horizon = 0.45 + 0.17 * tilt.clamp(-1.0, 1.0);
-    let seen = |t: f32| if t < 0.45 { t / 0.45 * horizon } else if t < 0.5 { horizon + t - 0.45 } else { horizon + 0.05 + (t - 0.5) / 0.5 * (0.95 - horizon) };
-    let (top, base) = cap_band(&galley);
-    let c = base - top;
-    const STEPS: usize = 24;
-    for k in 0..STEPS {
-        let (t0, t1) = (k as f32 / STEPS as f32, (k + 1) as f32 / STEPS as f32);
-        // (The first and last bands reach past the capitals, for the letters that do.)
-        let y0 = if k == 0 { rect.min.y - 4.0 } else { pos.y + top + seen(t0) * c };
-        let y1 = if k + 1 == STEPS { rect.max.y + 4.0 } else { pos.y + top + seen(t1) * c };
-        let v = shade((t0 + t1) / 2.0);
-        let band = painter.with_clip_rect(Rect::from_min_max(pos2(rect.min.x - 4.0, y0), pos2(rect.max.x + 4.0, y1)));
-        band.galley_with_override_text_color(pos, galley.clone(), Color32::from_rgb(v, v, v.saturating_sub(4)));
-    }
-}
-
-/// Where the capitals of a line of text are: the top and the foot of its first letter's ink,
-/// relative to the galley (an estimate when it has no letter). (The ink, not the baseline:
-/// the theme moves the glyphs down in their line.)
+/// Where the capitals of a line of text are: the top and the foot of a letter's ink, relative to the galley (an
+/// estimate when it has no letter): the first of its first line that is flat at both ends, else the first there is (an
+/// O reaches past its line, an É over it). (The ink, not the baseline: the theme moves the glyphs down in their line.)
 pub fn cap_band(galley: &Galley) -> (f32, f32) {
+    const FLAT: &str = "HEFILTKMNXZBDPRAVWY147НИПМКТЕГВРШЛЯЖЫ";
     for placed in &galley.rows {
-        for glyph in &placed.row.glyphs {
-            if glyph.chr.is_alphanumeric() && !glyph.uv_rect.is_nothing() {
-                let top = placed.pos.y + glyph.pos.y + glyph.uv_rect.offset.y;
-                return (top, top + glyph.uv_rect.size.y);
-            }
+        let mut letters = placed.row.glyphs.iter().filter(|glyph| glyph.chr.is_alphanumeric() && !glyph.uv_rect.is_nothing());
+        let first = letters.next();
+        if let Some(glyph) = first.into_iter().chain(letters).find(|glyph| FLAT.contains(glyph.chr)).or(first) {
+            let top = placed.pos.y + glyph.pos.y + glyph.uv_rect.offset.y;
+            return (top, top + glyph.uv_rect.size.y);
         }
     }
     let h = galley.size().y;
@@ -833,33 +723,79 @@ mod tests {
         }
     }
 
+    fn on_a_page<R>(draw: impl FnOnce(&mut Ui) -> R) -> R {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
+        let (mut draw, mut out) = (Some(draw), None);
+        ctx.run_ui(Default::default(), |ui| if let Some(draw) = draw.take() { out = Some(draw(ui)) }).drop_without_applying_deltas();
+        out.unwrap()
+    }
+
+    /// A frame, thick or thin, keeps inside its rect but for its shadow, and says where what it frames begins.
     #[test]
     fn a_pipe_frame_keeps_inside_its_rect() {
         let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(400.0, 300.0));
-        let bounds = pipe_frame(rect, 5.0).visual_bounding_rect();
-        assert!(rect.expand(1.5).contains_rect(bounds), "{bounds:?} in {rect:?}");
-        assert!(pipe_inset(5.0) > 5.0);
+        on_a_page(|ui| {
+            for width in [3.0, 5.0, 6.5, 8.8] {
+                let bounds = pipe_frame(ui.ctx(), rect, width).visual_bounding_rect();
+                assert!(rect.expand2(vec2(17.0, 17.0)).contains_rect(bounds), "{width}: {bounds:?} in {rect:?}");
+                assert!(pipe_inset(width) > width && pipe_frame_path(rect, width).width() < rect.width());
+            }
+        });
     }
 
-    /// The main action's button is TA Reborn's brass, dark-lettered, outside a theme's HUD; in one
-    /// (a theme's accent), made of the accent and lettered in what reads on it, a dark accent too.
+    /// A title's metal is its letters', cut finer: as large and in the same places of the font's picture, worn in
+    /// places and nowhere brighter than it was; drawn again it is the one there is. Small lettering is left plain.
     #[test]
-    fn the_main_actions_brass_is_the_accents() {
-        assert_eq!(brass(), (Color32::from_rgb(230, 196, 110), Color32::from_rgb(150, 114, 45)));
-        assert_eq!(Slab::Brass.text(0.0), ON_AMBER);
-        let ctx = Context::default();
-        crate::theme::install(&ctx);
-        for accent in [Color32::from_rgb(90, 180, 255), Color32::from_rgb(31, 95, 191)] {
+    fn a_titles_metal_is_its_own_letters() {
+        on_a_page(|ui| {
+            let whole = ui.painter().layout_no_wrap("BATTLE STATIONS".to_owned(), display(31.0), Color32::WHITE);
+            let metal = worn(&whole, TEXT_BRIGHT).expect("a title shows its wear");
+            let (plain, cut) = (&whole.rows[0].row.visuals.mesh, &metal.rows[0].row.visuals.mesh);
+            assert!(cut.is_valid() && cut.vertices.len() > 8 * plain.vertices.len());
+            assert_eq!((metal.size(), cut.texture_id), (whole.size(), plain.texture_id));
+            let reach = |mesh: &Mesh| [mesh.calc_bounds(), mesh.vertices.iter().fold(Rect::NOTHING, |all, v| all.union(Rect::from_pos(v.uv)))];
+            for (cut, plain) in reach(cut).into_iter().zip(reach(plain)) {
+                assert!((cut.min - plain.min).length() < 0.01 && (cut.max - plain.max).length() < 0.01, "{cut:?} is not {plain:?}");
+            }
+            let light = |v: &Vertex| u32::from(v.color.r()) + u32::from(v.color.g());
+            let (low, high) = (cut.vertices.iter().map(light).min().unwrap(), cut.vertices.iter().map(light).max().unwrap());
+            let own = u32::from(TEXT_BRIGHT.r()) + u32::from(TEXT_BRIGHT.g());
+            assert!(low < own * 3 / 4 && high > own * 9 / 10 && high <= own, "{low} to {high} of {own}");
+            assert!(Arc::ptr_eq(&metal, &worn(&whole, TEXT_BRIGHT).unwrap()));
+            let small = ui.painter().layout_no_wrap("BATTLE".to_owned(), strong(10.0), Color32::WHITE);
+            assert!(worn(&small, TEXT_BRIGHT).is_none());
+        });
+    }
+
+    /// Buttons keep inside the room they are given but for their shadows, at every size they come in, and their
+    /// lettering reads on their glass, at rest, pointed at and pressed; in a theme's HUD, in its accent, too.
+    #[test]
+    fn a_buttons_lettering_reads_on_it() {
+        let kinds = [Slab::Plain, Slab::Main, Slab::Danger, Slab::Field, Slab::Plate];
+        let look = |ui: &Ui, about: &str| {
+            for kind in kinds {
+                for size in [vec2(18.0, 18.0), vec2(26.0, 26.0), vec2(70.0, 22.0), vec2(120.0, 32.0), vec2(300.0, 58.0)] {
+                    let rect = Rect::from_min_size(pos2(50.0, 60.0), size);
+                    for (hot, down) in [(0.0, false), (1.0, false), (1.0, true)] {
+                        let Shape::Mesh(mesh) = slab(ui.ctx(), rect, kind, hot, down) else { panic!("{about}: {kind:?} is not one mesh") };
+                        assert!(mesh.is_valid() && rect.expand(18.0).contains_rect(mesh.calc_bounds()), "{about}: {kind:?} {size:?}");
+                        assert!(slab_inset(size) * 2.0 < size.x, "{size:?}");
+                    }
+                }
+            }
+            for hot in [0.0, 1.0] {
+                for (kind, glass) in [(Slab::Plain, DARK_GLASS.lerp_to_gamma(lit_middle(), 0.6 * hot)), (Slab::Main, lit_middle()), (Slab::Field, INSET)] {
+                    assert!(contrast(kind.text(hot), glass) >= 4.5, "{about}: {kind:?} at {hot}");
+                }
+            }
+            assert!(contrast(pal().on_live, live_shade(Color32::from_rgb(92, 188, 62))) >= 3.0, "{about}: pressed");
+        };
+        on_a_page(|ui| look(ui, "TA Reborn's"));
+        for accent in [Color32::from_rgb(90, 180, 255), Color32::from_rgb(230, 120, 60)] {
             set_battle_palette(Palette::REBORN.themed(&|key| (key == "accent").then_some(accent)));
-            ctx.run_ui(Default::default(), |ui| {
-                crate::theme::hud(ui, |_| {
-                    let (top, foot) = brass();
-                    assert!(top.b() > top.r() && foot.b() > foot.r(), "{accent:?}: {top:?} to {foot:?}");
-                    assert!(contrast(Slab::Brass.text(0.0), top.lerp_to_gamma(foot, 0.5)) >= 4.5, "{accent:?}: its lettering reads");
-                });
-                assert_eq!(brass().0, Color32::from_rgb(230, 196, 110), "TA Reborn's outside the HUD");
-            })
-            .drop_without_applying_deltas();
+            on_a_page(|ui| crate::theme::hud(ui, |ui| look(ui, "a theme's")));
         }
         set_battle_palette(Palette::REBORN);
     }

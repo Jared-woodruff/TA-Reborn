@@ -1,7 +1,7 @@
-//! YOUR BATTLES: the battles the player last fought as a wall of pictures, each its own battlefield at
-//! dusk (`crate::stills`), the newest first and the largest, with the last photo beside them. A picture
-//! says how things stand there (a saved game to go on with, a battle won or lost), and under the pointer
-//! what a press does. A battle is there once: what is left of it to go on with and its replay are the same
+//! YOUR BATTLES: the battles the player last fought as a wall of screens in one frame, each on its own
+//! battlefield at dusk (`crate::stills`), the newest first and the largest, with the last photo beside them.
+//! A picture says how things stand there (a saved game to go on with, a battle won or lost), and under the
+//! pointer what a press does. A battle is there once: what is left of it to go on with and its replay are the same
 //! picture's, and a saved game whose battle has since been fought to its end is not there at all.
 //!
 //! Under them the ways back into what the player was fighting, those the banner has not got already, and
@@ -14,6 +14,7 @@ use egui::{Align, Color32, CornerRadius, Layout, Rect, Response, RichText, Sense
 use ta_config::profiles::MatchMode;
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
+use ta_ui::steel::{self, Lamp, Piece, Works};
 use ta_ui::{metal, motion};
 
 use super::debrief::{Debriefs, Fought};
@@ -25,12 +26,13 @@ use super::wrapped;
 use crate::app::{Action, LauncherApp};
 use crate::battles::{self, Battles, Record};
 use crate::fields::Field;
+use crate::library::screen::{self, by, level_with};
 use crate::relief::Place;
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
-/// The space between pictures.
-const GAP: f32 = posters::GAP;
+/// The space between pictures: none, a bar of steel lies over the edges of two.
+const GAP: f32 = 0.0;
 /// The narrowest a picture is, and the most of them side by side.
 const NARROWEST: f32 = 188.0;
 const MOST: usize = 6;
@@ -69,7 +71,7 @@ impl Reel {
         match (self.goes_on(), self.fought.as_ref().and_then(|fought| fought.won)) {
             (true, _) if record.autosave => (t("AUTOSAVE"), Some(GREEN)),
             (true, _) => (t("SAVED GAME"), Some(GREEN)),
-            (false, Some(true)) => (t("VICTORY"), Some(AMBER)),
+            (false, Some(true)) => (t("VICTORY"), Some(LIVE)),
             (false, Some(false)) => (t("DEFEAT"), Some(RED)),
             (false, None) => (t("REPLAY"), Some(STEEL)),
         }
@@ -193,6 +195,36 @@ fn wall(width: f32, battles: usize, photo: bool, all: bool) -> Wall {
     wall
 }
 
+/// The bars between the pictures of `wall`, whose corner is at `at`: between two in a row, between two rows, and before
+/// the photo beside both; a node where one ends on another.
+fn bars(works: &mut Works, wall: &Wall, at: egui::Pos2, foot: f32) {
+    let k = works.weight();
+    let shift = at.to_vec2();
+    let edge = wall.photo.filter(|photo| photo.height() > wall.battles[0].height() + 0.5).map_or(f32::INFINITY, |photo| photo.min.x);
+    let right = wall.battles.iter().chain(&wall.photo).map(|rect| rect.max.x).fold(0.0, f32::max);
+    let all: Vec<Rect> = wall.battles.iter().chain(&wall.photo).copied().filter(|rect| rect.min.y < foot).collect();
+    let mut nodes = Vec::new();
+    // Under each row but the last there is to be seen.
+    let mut rows: Vec<f32> = all.iter().map(|rect| rect.min.y).filter(|y| *y > 0.5).collect();
+    rows.sort_by(f32::total_cmp);
+    rows.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+    for y in &rows {
+        // (The photo stands beside the first two of them.)
+        let beside = wall.photo.is_some_and(|photo| photo.max.y > y + 0.5) && edge.is_finite();
+        let end = if beside { edge } else { right };
+        works.rib(pos2(0.0, *y) + shift, pos2(end, *y) + shift);
+        works.put(Piece::FrameCollarH, pos2(7.0 * k, *y) + shift);
+        if beside { nodes.push(pos2(end, *y)); } else { works.put(Piece::FrameCollarH, pos2(end - 7.0 * k, *y) + shift); }
+    }
+    for rect in all.iter().filter(|rect| rect.min.x > 0.5) {
+        works.rib(rect.min + shift, pos2(rect.min.x, rect.max.y) + shift);
+        for (y, inward) in [(rect.min.y, 7.0 * k), (rect.max.y, -7.0 * k)] {
+            if rows.iter().any(|row| (row - y).abs() < 0.5) { nodes.push(pos2(rect.min.x, y)); } else { works.put(Piece::FrameCollarV, pos2(rect.min.x, y + inward) + shift); }
+        }
+    }
+    for node in nodes { works.put(Piece::Node, node + shift); }
+}
+
 /// The battlefield on a photo, by its file's name ("Sapphire Reach 001.png").
 fn photographed(path: &Path) -> String {
     let stem = path.file_stem().map_or(String::new(), |stem| stem.to_string_lossy().into_owned());
@@ -201,35 +233,49 @@ fn photographed(path: &Path) -> String {
 }
 
 /// A picture's sign, at its upper left on dark glass: how things stand, beside its lamp; under the pointer
-/// it turns into what a press does, on brass.
-pub(super) fn sign(ui: &Ui, inside: Rect, hot: f32, stands: (&str, Option<Color32>), does: &str, glyph: Glyph) {
-    let letters = |ui: &Ui, words: &str| widgets::galley(ui, RichText::new(words).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)).color(Color32::PLACEHOLDER));
+/// it turns into what a press does, on glass that is lit.
+fn sign(ui: &Ui, inside: Rect, hot: f32, stands: (&str, Option<Color32>), does: &str, glyph: Glyph) {
+    let letters = |ui: &Ui, words: &str| widgets::galley(ui, RichText::new(words).font(strong(11.0)).color(Color32::PLACEHOLDER));
     let (rest, over) = (letters(ui, stands.0), letters(ui, does));
-    const TALL: f32 = 20.0;
+    const TALL: f32 = 21.0;
     let wide = |words: f32| (words + 27.0).min(inside.width() - 16.0);
     let lit = motion::smooth(hot);
-    let plate = Rect::from_min_size(inside.min + vec2(8.0, 8.0), vec2(egui::lerp(wide(rest.size().x)..=wide(over.size().x), lit), TALL));
+    let plate = Rect::from_min_size(inside.min + vec2(8.0, 8.0), vec2(egui::lerp(wide(rest.size().x)..=wide(over.size().x), lit), TALL)).round_ui();
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(plate));
-    painter.rect_filled(plate, CornerRadius::same(2), Color32::from_black_alpha(176).lerp_to_gamma(AMBER, lit));
-    painter.rect_stroke(plate, CornerRadius::same(2), Stroke::new(1.0, Color32::from_white_alpha(30).lerp_to_gamma(AMBER_BRIGHT, lit)), StrokeKind::Inside);
-    let mark = pos2(plate.min.x + 11.0, plate.center().y);
+    glass_plate(&painter, plate, lit);
+    let mark = pos2(plate.min.x + 10.0, plate.center().y);
     // (One goes before the other comes: the two never show through each other.)
     let (goes, comes) = (1.0 - motion::clamp01(lit * 2.0), motion::clamp01(lit * 2.0 - 1.0));
     if goes > 0.0 {
-        let colour = stands.1.unwrap_or(STEEL_DIM);
-        painter.add(metal::faded_lamp(mark, 3.2, colour, f32::from(stands.1.is_some()), goes));
-        painter.galley(pos2(plate.min.x + 20.0, plate.center().y - rest.size().y / 2.0), rest, CREAM.gamma_multiply(goes));
+        let mut painter = painter.clone();
+        painter.multiply_opacity(goes);
+        lamp(&painter, mark, 11.0, stands.1);
+        painter.galley_with_override_text_color(level_with(&rest, plate.min.x + 19.0, plate.center().y), rest, CREAM);
     }
     if comes > 0.0 {
-        let ink = INSET.gamma_multiply(comes);
+        let ink = CREAM_BRIGHT.gamma_multiply(comes);
         glyph.paint(&painter, mark, 0.62, ink);
-        painter.galley(pos2(plate.min.x + 20.0, plate.center().y - over.size().y / 2.0), over, ink);
+        painter.galley_with_override_text_color(level_with(&over, plate.min.x + 20.0, plate.center().y), over, ink);
     }
+}
+
+/// A small plate of dark glass over a picture, `lit` green (0 to 1).
+fn glass_plate(painter: &egui::Painter, plate: Rect, lit: f32) {
+    painter.rect_filled(plate, CornerRadius::ZERO, Color32::from_black_alpha(190).lerp_to_gamma(Color32::from_rgb(24, 62, 16), lit));
+    painter.rect_stroke(plate, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_white_alpha(34).lerp_to_gamma(LIVE, lit)), StrokeKind::Inside);
+}
+
+/// An upright lamp in the middle of `at`, so `tall`, in `colour` (none: it is out).
+fn lamp(painter: &egui::Painter, at: egui::Pos2, tall: f32, colour: Option<Color32>) {
+    let rect = Rect::from_center_size(at, vec2((tall * 0.42).round(), tall)).round_ui();
+    let mut works = Works::new(painter.ctx(), 1.0);
+    works.of(rect).one_lamp(rect, f32::from(colour.is_some()), colour.map_or(Lamp::Green, Lamp::of));
+    painter.add(works.done());
 }
 
 /// What a press does, drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Glyph {
+enum Glyph {
     /// Go on: a bar, and a triangle from it.
     GoOn,
     /// Watch: a triangle.
@@ -240,7 +286,7 @@ pub(super) enum Glyph {
 
 impl Glyph {
     /// Centred on `c`, `scale` 1 about 15 points across.
-    pub(super) fn paint(self, painter: &egui::Painter, c: egui::Pos2, scale: f32, ink: Color32) {
+    fn paint(self, painter: &egui::Painter, c: egui::Pos2, scale: f32, ink: Color32) {
         let p = |x: f32, y: f32| c + vec2(x, y) * scale;
         let triangle = |left: f32, right: f32| Shape::convex_polygon(vec![p(left, -7.5), p(right, 0.0), p(left, 7.5)], ink, Stroke::NONE);
         match self {
@@ -261,11 +307,12 @@ impl Glyph {
 
 /// A picture's words along its foot, over a shade: its name, what more there is to say of it (the fullest
 /// there is room for of `details`), and a `note` with its lamp.
-pub(super) fn foot(ui: &Ui, inside: Rect, hot: f32, name: &str, details: &[String], note: Option<(&str, Color32)>) {
+fn foot(ui: &Ui, inside: Rect, hot: f32, name: &str, details: &[String], note: Option<(&str, Color32)>) {
     let painter = ui.painter();
     let room = inside.width() - 20.0;
     let large = if inside.width() >= 340.0 { 19.0 } else if inside.width() >= 240.0 { 16.5 } else { 15.0 };
-    let name = widgets::fitted_galley(ui, |size| RichText::new(name).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.4)), large, room, 0.78);
+    // (In capitals, as the maps and the missions are named on every bay.)
+    let name = widgets::fitted_galley(ui, |size| RichText::new(name.to_uppercase()).font(strong(size)), large, room, 0.72);
     let line = |words: &str| painter.layout_no_wrap(words.to_string(), body(12.0), Color32::PLACEHOLDER);
     let details = details.iter().map(|words| line(words)).find(|words| words.size().x <= room);
     let note = note.map(|(words, colour)| (widgets::fitted_galley(ui, |size| RichText::new(words).font(body(size)), 12.0, room - 12.0, 1.0), colour));
@@ -280,8 +327,8 @@ pub(super) fn foot(ui: &Ui, inside: Rect, hot: f32, name: &str, details: &[Strin
         at.y += details.size().y;
     }
     if let Some((words, colour)) = note {
-        painter.add(metal::lamp(pos2(at.x + 3.5, at.y + 1.0 + words.size().y / 2.0), 3.0, colour, 1.0));
-        painter.galley(pos2(at.x + 12.0, at.y + 1.0), words, colour);
+        lamp(painter, pos2(at.x + 2.0, at.y + 1.0 + words.size().y / 2.0), 9.0, Some(colour));
+        painter.galley(pos2(at.x + 10.0, at.y + 1.0), words, colour);
     }
 }
 
@@ -330,15 +377,16 @@ impl LauncherApp {
         let ready = !self.game_running();
         let reels = reels(&self.battles, &self.debriefs);
         let mut chosen = None;
-        widgets::card(ui, |ui| {
-            if reels.is_empty() {
+        if reels.is_empty() {
+            widgets::card(ui, |ui| {
                 widgets::card_title(ui, "YOUR BATTLES");
                 measured(ui, |ui| wrapped(ui, t("Your battles come here: single-player battles save themselves every five minutes, and every battle is recorded as a replay. Continue the last one, or watch it again, with one click."), STEEL));
-            } else {
-                chosen = self.battles_wall(ui, reels, ready);
-            }
+                self.jump_back_in(ui, ready);
+            });
+        } else {
+            chosen = self.battles_wall(ui, reels, ready);
             self.jump_back_in(ui, ready);
-        });
+        }
         match chosen {
             Some(Chosen::GoOn(save)) => self.open_battle(save, "--load"),
             Some(Chosen::Watch(replay)) => self.open_battle(replay, "--replay"),
@@ -358,7 +406,7 @@ impl LauncherApp {
         egui::Id::new(("launcher_whole_wall", &battles.saves_dir))
     }
 
-    /// The pictures under their heading, and what was pressed.
+    /// The pictures in their frame, under their heading on the wall, and what was pressed.
     fn battles_wall(&self, ui: &mut Ui, reels: Vec<Reel>, ready: bool) -> Option<Chosen> {
         let ctx = ui.ctx().clone();
         let photo = self.battles.backdrop.as_ref();
@@ -374,37 +422,57 @@ impl LauncherApp {
         let wall = long.unwrap_or(short);
 
         let mut chosen = None;
+        let k = screen::weight(&ctx);
         ui.horizontal(|ui| {
-            ui.vertical(|ui| widgets::card_title(ui, "YOUR BATTLES"));
+            // (Lettered as START A BATTLE is over the ways in.)
+            let size = by(k, 11.5, 14.5);
+            let (place, response) = ui.allocate_exact_size(vec2((width - 170.0).max(80.0), 18.0), Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, t("YOUR BATTLES")));
+            let words = widgets::fitted_galley(ui, |size| RichText::new(t("YOUR BATTLES")).font(label(size)), size, place.width(), 0.8);
+            metal::outlined(ui.painter(), level_with(&words, place.min.x + 4.0, place.center().y), words, CREAM);
             if more {
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let label = if whole { t("SHOW FEWER").to_string() } else { tf("SHOW ALL {n}", &[("n", &reels.len())]) };
-                    if ui.link(RichText::new(label).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).clicked() {
+                    if ui.link(RichText::new(label).font(strong(11.5))).clicked() {
                         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
                         chosen = Some(Chosen::All(!whole));
                     }
                 });
             }
         });
-        let (area, _) = ui.allocate_exact_size(vec2(width, tall), Sense::hover());
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
-        if tall < wall.height - 0.5 {
-            ui.set_clip_rect(ui.clip_rect().intersect(area.expand2(vec2(24.0, 0.0)).with_min_y(area.min.y - 24.0)));
-        }
-        for (k, (reel, at)) in reels.iter().zip(&wall.battles).enumerate() {
-            if let Some(press) = self.battle_picture(&mut ui, k, reel, at.translate(area.min.to_vec2()).round_ui(), ready) {
-                chosen = Some(press);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let (room, _) = ui.allocate_exact_size(vec2(width, screen::Screen::over(k) + tall), Sense::hover());
+        let frame = screen::of(&ctx, room);
+        frame.glass(ui);
+        let area = frame.path;
+        let mut rings = Vec::new();
+        {
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
+            ui.set_clip_rect(ui.clip_rect().intersect(area));
+            for (k, (reel, at)) in reels.iter().zip(&wall.battles).enumerate() {
+                let (press, ring) = self.battle_picture(&mut ui, k, reel, at.translate(area.min.to_vec2()).round_ui(), ready);
+                rings.extend(ring);
+                if press.is_some() { chosen = press; }
             }
+            if let (Some((path, photo)), Some(at)) = (photo, wall.photo) {
+                let at = at.translate(area.min.to_vec2()).round_ui();
+                let response = photo_picture(&mut ui, &photographed(path), &photo.sharp, at);
+                if response.clicked() { chosen = Some(Chosen::Look); }
+                rings.push((response, at));
+            }
+            let mut works = Works::new(&ctx, k);
+            bars(works.of(area), &wall, area.min, tall);
+            ui.painter().add(works.done());
         }
-        if let (Some((path, photo)), Some(at)) = (photo, wall.photo)
-            && photo_picture(&mut ui, &photographed(path), &photo.sharp, at.translate(area.min.to_vec2()).round_ui()).clicked() {
-            chosen = Some(Chosen::Look);
-        }
+        frame.steel(ui, |_| {});
+        for (response, at) in rings { widgets::focus_ring(ui, &response, at.shrink(steel::half(k))); }
+        ui.add_space(steel::reach(k));
         chosen
     }
 
-    /// A battle's picture at `rect` (its number on the wall `k`), and what was pressed on it.
-    fn battle_picture(&self, ui: &mut Ui, k: usize, reel: &Reel, rect: Rect, ready: bool) -> Option<Chosen> {
+    /// A battle's picture in its bay `rect` (its number on the wall `k`): what was pressed on it, and what the keys go to
+    /// there.
+    fn battle_picture(&self, ui: &mut Ui, k: usize, reel: &Reel, rect: Rect, ready: bool) -> (Option<Chosen>, Vec<(Response, Rect)>) {
         let record = reel.record();
         let (name, details) = reel.words();
         let stands = reel.stands();
@@ -420,7 +488,7 @@ impl LauncherApp {
         widgets::reveal_focus(ui, &response);
         // (Over the picture: its replay, where a press on the rest goes on with it.)
         let watch = reel.replay.as_ref().filter(|replay| reel.goes_on() && replay.playable).map(|replay| {
-            let at = Rect::from_center_size(pos2(rect.max.x - 24.0, rect.min.y + 22.0), Vec2::splat(26.0));
+            let at = Rect::from_center_size(pos2(rect.max.x - 26.0, rect.min.y + 25.0), Vec2::splat(26.0)).round_ui();
             let response = ui.interact(at, ui.id().with("watch"), Sense::click());
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), format!("{} · {name}", t("WATCH"))));
             (replay, response)
@@ -435,29 +503,27 @@ impl LauncherApp {
             chosen = Some(Chosen::Watch((*replay).clone()));
         }
         if !ui.is_rect_visible(rect) {
-            return chosen;
+            return (chosen, Vec::new());
         }
 
         // (Lit as well while the pointer is on its replay's button, but only that says what a press does.)
         let on_watch = watch.as_ref().is_some_and(|(_, response)| response.hovered() || response.has_focus());
-        let framed = Framed::stand(ui, rect, &response, on_watch);
-        let lift = framed.at.min - rect.min;
+        let framed = Framed::bay(ui, rect, steel::half(screen::weight(ui.ctx())), &response, on_watch);
         if let Some((picture, come)) = self.battlefield(ui, reel) {
-            framed.show(ui, &response, picture, come, if record.playable { 0.86 } else { 0.42 });
+            // (Under the steel, as far as its edges.)
+            framed.show_in(ui, &response, picture, rect, 1.0, framed.light(come, if record.playable { 0.86 } else { 0.42 }));
         }
         let note = self.note_of(record);
         let hot = ui.ctx().animate_bool_with_time(response.id.with("says"), framed.on && !on_watch, if motion::reduced(ui.ctx()) { 0.0 } else { 0.16 });
         foot(ui, framed.inside, framed.hot, &name, &details, note.as_ref().map(|(words, colour)| (words.as_str(), *colour)));
+        framed.lit(ui.painter(), false);
         sign(ui, framed.inside, hot, stands, does, glyph);
-        framed.frame(ui, &response, false);
+        let mut rings = vec![(response.clone(), rect)];
         if let Some((_, response)) = &watch {
-            let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), ui.is_enabled() && (response.hovered() || response.has_focus()), 0.12);
-            let at = response.rect.translate(lift);
-            ui.painter().circle(at.center(), 13.0, Color32::from_black_alpha(176).lerp_to_gamma(AMBER, hot), Stroke::new(1.0, Color32::from_white_alpha(56).lerp_to_gamma(AMBER_BRIGHT, hot)));
-            Glyph::Watch.paint(ui.painter(), at.center(), 0.8, CREAM.lerp_to_gamma(INSET, hot));
-            widgets::focus_ring(ui, response, at);
+            glass_plate(ui.painter(), response.rect, screen::heat(ui, response));
+            Glyph::Watch.paint(ui.painter(), response.rect.center(), 0.74, CREAM_BRIGHT);
+            rings.push((response.clone(), response.rect.expand(steel::half(screen::weight(ui.ctx())))));
         }
-        widgets::focus_ring(ui, &response, framed.at);
 
         let tip = if reel.goes_on() { t("Go on with this battle from where it was saved") } else { t("Watch this battle's replay") };
         let tip = if !record.current && record.playable { format!("{tip}\n{}", t(OLDER_REPLAY)) } else { tip.to_string() };
@@ -466,7 +532,7 @@ impl LauncherApp {
         if let Some((_, response)) = watch {
             response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Watch this battle's replay")).disabled_tip(why_not);
         }
-        chosen
+        (chosen, rings)
     }
 
     fn battlefield(&self, ui: &Ui, reel: &Reel) -> Option<(&TextureHandle, f32)> {
@@ -520,7 +586,7 @@ impl LauncherApp {
             return None;
         }
         if !record.current {
-            return Some((t("EARLIER VERSION").to_string(), AMBER));
+            return Some((t("EARLIER VERSION").to_string(), WARN));
         }
         let line = ta_ui::record_mods::summary(&battles::mod_check(record, &self.mods)?)?;
         (line.tone != ta_ui::record_mods::Tone::Fine).then(|| (line.text, line.tone.color()))
@@ -624,12 +690,11 @@ fn photo_picture(ui: &mut Ui, name: &str, picture: &TextureHandle, rect: Rect) -
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let framed = Framed::stand(ui, rect, &response, false);
-    framed.show(ui, &response, picture, 1.0, 0.94);
+    let framed = Framed::bay(ui, rect, steel::half(screen::weight(ui.ctx())), &response, false);
+    framed.show_in(ui, &response, picture, rect, 1.0, framed.light(1.0, 0.94));
     foot(ui, framed.inside, framed.hot, name, &[], None);
+    framed.lit(ui.painter(), false);
     sign(ui, framed.inside, framed.hot, (t("LATEST PHOTO"), Some(CREAM)), t("LOOK AT IT"), Glyph::Look);
-    framed.frame(ui, &response, false);
-    widgets::focus_ring(ui, &response, framed.at);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Your last photo of a battle: press to open it"))
 }
 
@@ -676,7 +741,10 @@ mod tests {
                         let right = pictures.iter().filter(|at| at.min.y == 0.0).map(|at| at.max.x).fold(0.0, f32::max);
                         assert!((right - width).abs() < 0.1, "{told}");
                     }
-                    assert!(short.height <= 2.0 * ROW.1.max(width * 0.12) + GAP, "{short:?}");
+                    // (Two rows at the most, each no taller than a row is or, where they are wide, seven tenths of a
+                    // picture's width.)
+                    let column = width / ((width + GAP) / (NARROWEST + GAP)).floor().clamp(2.0, MOST as f32);
+                    assert!(short.height <= 2.0 * ROW.1.max(column * 0.7).round() + GAP, "{short:?}");
                 }
             }
         }

@@ -1,7 +1,7 @@
 //! The radial context menu's drawing, and the pointer's part in it (see `crate::radial` for what
 //! it offers and `Game::radial_pick` for what a choice does): a ring of bevelled plates of
-//! gunmetal round the point it was opened at, each with its glyph or picture, its word and its
-//! key, the one under the pointer risen in brass, the unit on a seat in the middle with its health
+//! worn metal round the point it was opened at, each with its glyph or picture, its word and its
+//! key, the one under the pointer risen and alight, the unit on a seat in the middle with its health
 //! round it and what the lit choice does under the ring. Its shapes are `radial/shape.rs`, how
 //! they are painted `radial/paint.rs`, and how it moves `crate::radial_motion`: the ring unfolds
 //! plate by plate, the light follows the pointer on springs, a choice is pressed in, a ring opened

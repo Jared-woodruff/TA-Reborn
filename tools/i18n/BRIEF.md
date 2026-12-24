@@ -46,7 +46,7 @@ keys and your translations as the values:
 * `{placeholders}` stay exactly as they are (same name inside the braces, never translated);
   you may move them to where your language needs them.
 * Do not translate: Total Annihilation, TA, TA Reborn, Cavedog, GOG, ModDB, Windows,
-  Bahnschrift, Steam, file extensions (.tarep, .tasav, .toml, .ufo...), chat commands that
+  Sofia Sans, Steam, file extensions (.tarep, .tasav, .toml, .ufo...), chat commands that
   start with `+` (+atm, +cdplay...), environment variable names, URLs, keyboard key names
   (Ctrl, Shift, Alt, Enter, Esc, Tab, Space, Backspace, Delete, F1-F12, PageUp...), and the
   faction names Arm and Core (ARM and CORE in capitals). Unit and map names come from the

@@ -1,46 +1,49 @@
-//! The service record under the commander's plate: their last battles, each on the land it was fought on, and
-//! what is within reach, the achievements with the least missing. The tables of the whole career follow
-//! (`ta_ui::profiles::overview_tables`). And what the match history shares with it: how a battle of the record
-//! is told of.
+//! The overview of a service record: the last battles, each on the land it was fought on, and under them the tables of
+//! the whole career (`ta_ui::profiles::Table`); beside them the land the commander won on most, and what is
+//! nearly earned, the achievements with the least missing. And what the list of battles shares with it: how a battle of
+//! the record is told of.
 
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::{Align, Color32, Context, CornerRadius, Layout, Pos2, Rect, Response, RichText, Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Color32, Context, Id, Rect, Response, RichText, Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_config::achievements::{self, Achievement};
-use ta_config::profiles::{Career, MatchMode, MatchRecord};
+use ta_config::profiles::{Career, MatchMode, MatchRecord, Profile};
 use ta_ui::badges;
 use ta_ui::i18n::{grouped, n, t, tf};
-use ta_ui::profiles::{CampaignSummary, CareerData, achievement_words, duration, mode_label};
+use ta_ui::metal;
+use ta_ui::profiles::{CampaignSummary, CareerData, Table, achievement_words, duration, mode_label};
+use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
-use ta_ui::{metal, motion};
 
-use super::deck::Mode;
+use super::deck::{self, Mode};
 use super::land::Stage;
-use super::plate::{self, Asked};
-use super::posters::{GAP, Framed};
-use super::reels::{self, Glyph};
+use super::plate::{self, Asked, Ground};
+use super::reels;
 use crate::app::LauncherApp;
-use crate::foundry::{Foundry, Piece};
+use crate::foundry::{self, Foundry, Piece};
+use crate::library::screen::{self, Screen, Stand, by, level_with, lettered};
+use crate::library::{self, Card};
 use crate::theme::*;
-use crate::widgets;
+use crate::widgets::{self, ActionButton};
 
-/// How tall the pictures and the achievements beside them stand.
-const BAND: (f32, f32) = (162.0, 250.0);
-/// The least width for the two side by side, and how much of it the pictures have.
-const BESIDE: f32 = 720.0;
-const PICTURES: f32 = 0.62;
-/// How many battles are shown, and how many achievements.
+/// How many battles are shown at most, and how many achievements.
 const LATEST: usize = 3;
 const NEAREST: usize = 3;
-/// How tall an achievement within reach is at least: where three would be lower there are two.
-const REACH: f32 = 56.0;
+/// The least a battle's bay is wide, how tall its picture is by that, and the room its words have under it in a small
+/// window and in a large one.
+const BAY: f32 = 150.0;
+const WELL: f32 = 0.6;
+const WORDS: (f32, f32) = (46.0, 54.0);
+/// How tall a row of what is nearly earned stands, where it has no screen of its own to share.
+const REACH: (f32, f32) = (46.0, 56.0);
 
 // ---- A battle of the record --------------------------------------------------------------------
 
 /// How a battle came out, in a word, and the colour of its lamp.
 pub(super) fn ended(record: &MatchRecord) -> (&'static str, Color32) {
     match (record.counters.won, record.counters.finished) {
-        (true, _) => (t("VICTORY"), AMBER),
+        (true, _) => (t("VICTORY"), LIVE),
         (_, true) => (t("DEFEAT"), RED),
         _ => (t("UNFINISHED"), STEEL),
     }
@@ -108,57 +111,22 @@ pub(super) fn to_go(a: &Achievement, career: &Career) -> String {
     tf("{n} to go", &[("n", &if a.counts_seconds() { duration(left) } else { grouped(left) })])
 }
 
-/// How tall a band standing here is: down to `foot` where that is far enough, and near enough.
-fn band(ui: &Ui, foot: f32) -> f32 {
-    // (Clear of where the page's scroll fades out.)
-    (foot - ui.cursor().min.y - 14.0).clamp(BAND.0, BAND.1).floor()
-}
-
-/// The rects of up to three pictures in `size`: the first the largest, the others one over the other beside
-/// it; under it where the room is narrow.
-fn placed(size: Vec2, count: usize) -> Vec<Rect> {
-    let whole = Rect::from_min_size(Pos2::ZERO, size);
-    if count < 2 {
-        return vec![whole; count];
+/// The way to all there is of what `title` names, in how many words it takes ("SHOW ALL 186"): at the right end of `row`,
+/// its letters' middle at `middle`, where what stands before it ends (`end`) soon enough. Whether it was taken.
+fn show_all(ui: &mut Ui, id: Id, row: egui::Rangef, middle: f32, end: f32, title: &str, count: usize) -> bool {
+    let words = tf("SHOW ALL {n}", &[("n", &grouped(count as u64))]);
+    let galley = widgets::galley(ui, RichText::new(&words).font(strong(11.5)));
+    let left = row.max - galley.size().x;
+    if left < end + 14.0 {
+        return false;
     }
-    if size.x < 340.0 {
-        let (tall, half) = (((size.y - GAP) * 0.58).round(), ((size.x - GAP) / 2.0).floor());
-        let mut rects = vec![Rect::from_min_size(Pos2::ZERO, vec2(size.x, tall))];
-        let (y, high) = (tall + GAP, size.y - tall - GAP);
-        rects.extend(if count == 2 { vec![Rect::from_min_size(pos2(0.0, y), vec2(size.x, high))] } else { vec![Rect::from_min_size(pos2(0.0, y), vec2(half, high)), Rect::from_min_size(pos2(half + GAP, y), vec2(half, high))] });
-        return rects;
+    let at = Rect::from_min_size(level_with(&galley, left, middle), galley.size() + vec2(1.0, 1.0));
+    let link = screen::placed(ui, id, at, |ui| widgets::text_link(ui, &words));
+    link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, format!("{} · {}", t(title), tf("SHOW ALL {n}", &[("n", &count)]))));
+    if link.clicked() {
+        ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
     }
-    let wide = ((size.x - GAP) * if count == 2 { 0.5 } else { 0.58 }).round();
-    let side = Rect::from_min_max(pos2(wide + GAP, 0.0), size.to_pos2());
-    let mut rects = vec![Rect::from_min_size(Pos2::ZERO, vec2(wide, size.y))];
-    if count == 2 {
-        rects.push(side);
-    } else {
-        let half = ((size.y - GAP) / 2.0).floor();
-        rects.push(Rect::from_min_size(side.min, vec2(side.width(), half)));
-        rects.push(Rect::from_min_max(pos2(side.min.x, side.max.y - half), side.max));
-    }
-    rects
-}
-
-/// A part's heading, with a way to all of it at its right. Whether that was taken.
-fn heading(ui: &mut Ui, title: &str, all: Option<usize>) -> bool {
-    let mut taken = false;
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| widgets::card_title(ui, title));
-        if let Some(count) = all {
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                let words = tf("SHOW ALL {n}", &[("n", &grouped(count as u64))]);
-                let link = ui.link(RichText::new(words).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
-                link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, format!("{} · {}", t(title), tf("SHOW ALL {n}", &[("n", &count)]))));
-                if link.clicked() {
-                    ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
-                    taken = true;
-                }
-            });
-        }
-    });
-    taken
+    link.clicked()
 }
 
 impl LauncherApp {
@@ -179,124 +147,245 @@ impl LauncherApp {
         self.stills.want(ctx, root.as_deref(), fields, &self.mods, cache);
     }
 
-    /// The record under the plate, `room` left of the page's height for what is in sight at first. What was
-    /// asked for in it.
-    pub(crate) fn overview(&mut self, ui: &mut Ui, data: &CareerData, room: f32) -> Option<Asked> {
+    /// The overview, on the `list`'s screen and where its land `stand`s; without that, what is nearly earned and the medals
+    /// worn come among the rest. What was asked for in it.
+    pub(crate) fn overview(&mut self, ui: &mut Ui, profile: &Profile, data: &CareerData, list: &Screen, stand: Option<&Stand>) -> Option<Asked> {
         self.want_fields(ui.ctx(), data.history.iter().take(LATEST));
+        let (path, weight) = (list.path, list.weight);
+        // (Clear of the scroll bar's lane, which a bar closes off.)
+        let across = path.width() - library::channel(weight);
         let mut asked = None;
-        let width = ui.available_width();
-        let foot = ui.cursor().min.y + room;
-        if width >= BESIDE {
-            let wide = ((width - widgets::COLUMN_GAP) * PICTURES).floor();
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = widgets::COLUMN_GAP;
-                ui.vertical(|ui| {
-                    ui.set_width(wide);
-                    asked = asked.take().or(self.latest(ui, data, foot));
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(width - wide - widgets::COLUMN_GAP);
-                    asked = asked.take().or(self.within_reach(ui, &data.career, foot));
-                });
-            });
-        } else {
-            asked = asked.or(self.latest(ui, data, foot));
-            ui.add_space(space::M);
-            asked = asked.or(self.within_reach(ui, &data.career, f32::NEG_INFINITY));
+        list.holds(ui, Id::new("profile_overview"), false, self.capture_scroll, |ui| {
+            asked = self.latest(ui, data, list, across);
+            if stand.is_none() {
+                asked = asked.take().or(self.nearly_among(ui, &data.career, list, across)).or(self.worn_among(ui, profile, &data.career, list, across));
+            }
+            tables(ui, &data.career, list, across);
+        });
+        list.steel(ui, |works| works.divider(path.min.x + across, path.min.y, path.max.y));
+        if let Some(stand) = stand {
+            asked = asked.or(self.home(ui, profile, &data.career, stand));
         }
-        ui.add_space(space::L);
-        ta_ui::profiles::overview_tables(ui, &data.career);
         asked
     }
 
-    /// The last battles, each on its land, down to the page's `foot` as it first stands; a press watches it
-    /// again, or tells the rest of it.
-    fn latest(&mut self, ui: &mut Ui, data: &CareerData, foot: f32) -> Option<Asked> {
-        let shown = data.history.len().min(LATEST);
+    /// The last battles, each on its land in a bay of its own; a press watches it again, or tells the rest of it.
+    fn latest(&mut self, ui: &mut Ui, data: &CareerData, screen: &Screen, across: f32) -> Option<Asked> {
+        const TITLE: &str = n("LATEST BATTLES");
+        let weight = screen.weight;
+        let columns = ((across / BAY) as usize).clamp(1, LATEST);
+        let shown = data.history.len().min(columns);
         let mut asked = None;
-        if heading(ui, n("LATEST BATTLES"), (data.history.len() > shown).then_some(data.history.len())) {
+        let (head, _) = ui.allocate_exact_size(vec2(across, library::HEADING), Sense::hover());
+        let end = library::strip(ui, screen, head, TITLE);
+        let row = egui::Rangef::new(head.min.x, head.max.x - screen.inset());
+        if data.history.len() > shown && show_all(ui, Id::new("overview_all_battles"), row, head.center().y, end, TITLE, data.history.len()) {
             asked = Some(Asked::Battles);
         }
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), band(ui, foot)), Sense::hover());
+        let wide = across / columns as f32;
+        let well = (wide * WELL).round();
+        let (row, _) = ui.allocate_exact_size(vec2(across, well + by(weight, WORDS.0, WORDS.1).round()), Sense::hover());
         if shown == 0 {
-            none_yet(ui, area, self.posters.picture(ui.ctx(), Mode::Skirmish));
+            none_yet(ui, row, self.posters.picture(ui.ctx(), Mode::Skirmish));
+            library::rack(ui, screen, row, 1);
             return asked;
         }
-        let ready = !self.game_running();
-        for ((k, record), at) in data.history.iter().take(shown).enumerate().zip(placed(area.size(), shown)) {
-            let replay = data.replays.get(&record.id);
-            let at = Rect::from_min_size(area.min + at.min.to_vec2(), at.size());
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt(("latest", k)));
-            if !ready && replay.is_some() {
-                child.disable();
-            }
-            if self.battle_of(&mut child, at, record, &data.campaigns, replay.is_some()) {
-                asked = Some(replay.map_or(Asked::Battles, |path| Asked::Watch(path.clone())));
+        let edge = |column: usize| (row.min.x + column as f32 * wide).round();
+        for (k, record) in data.history.iter().take(shown).enumerate() {
+            let bay = Rect::from_x_y_ranges(edge(k)..=edge(k + 1), row.y_range());
+            if self.fought(ui, bay, well, k, record, data) {
+                asked = Some(data.replays.get(&record.id).map_or_else(|| Asked::Battle(record.id.clone()), |path| Asked::Watch(path.clone())));
             }
         }
+        library::rack(ui, screen, row, columns);
         asked
     }
 
-    /// One battle's picture at `rect`: whether it was pressed.
-    fn battle_of(&self, ui: &mut Ui, rect: Rect, record: &MatchRecord, campaigns: &[CampaignSummary], replay: bool) -> bool {
+    /// One battle in its `bay`, its land's picture `well` tall: whether it was pressed.
+    fn fought(&self, ui: &mut Ui, bay: Rect, well: f32, k: usize, record: &MatchRecord, data: &CareerData) -> bool {
+        let replay = data.replays.contains_key(&record.id);
+        let mut own = ui.new_child(egui::UiBuilder::new().max_rect(bay).id_salt(("latest", k)));
+        if replay && self.game_running() {
+            own.disable();
+        }
+        let ui = &mut own;
         let (word, lamp) = ended(record);
-        let name = called(record, campaigns);
-        let lasted = [Some(crate::battles::length(record.counters.played_seconds)), when(record).map(crate::battles::age)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        let details = [kind(record).map(|kind| format!("{kind} · {lasted}")), Some(lasted)].into_iter().flatten().collect::<Vec<_>>();
-        let (does, glyph) = if replay { (t("WATCH"), Glyph::Watch) } else { (t("DETAILS"), Glyph::Look) };
+        let name = called(record, &data.campaigns);
         let xp = tf("+{xp} XP", &[("xp", &grouped(record.earned_xp))]);
-        let response = ui.interact(rect, ui.id().with("picture"), Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), format!("{does} · {name} · {} · {word} · {xp}", details[0])));
-        widgets::reveal_focus(ui, &response);
-        let pressed = response.clicked();
-        if pressed {
-            ta_ui::sound::play(ui.ctx(), if replay { Mode::Skirmish.sound() } else { ta_ui::sound::UiSound::Tab });
-        }
-        if ui.is_rect_visible(rect) {
-            let framed = Framed::stand(ui, rect, &response, false);
-            let (map, way) = field(record);
+        let mut details: Vec<String> = [kind(record).map(str::to_string), Some(crate::battles::length(record.counters.played_seconds)), when(record).map(crate::battles::age)].into_iter().flatten().collect();
+        let does = t(if replay { "WATCH" } else { "DETAILS" });
+        let spoken = format!("{does} · {name} · {} · {word} · {xp}", details.join(" · "));
+        details.push(xp);
+        let details = details.join(" · ");
+        let lamps = [lamp];
+        let card = Card {
+            title: &name, detail: &details, lamps: if record.counters.won || record.counters.finished { &lamps } else { &[] }, spoken: &spoken, ribbon: Some(word),
+            sound: Some(if replay { Mode::Skirmish.sound() } else { ta_ui::sound::UiSound::Tab }), ..Default::default()
+        };
+        let (map, way) = field(record);
+        let response = library::card_seen(ui, ui.id().with("picture"), bay, well, card, |ui, frame, _, lit| {
+            ui.painter().rect_filled(frame, 0.0, INSET);
             if let Some((picture, come)) = self.battlefield_of(ui.ctx(), map, way) {
-                framed.show(ui, &response, picture, come, 0.86);
+                let uv = deck::window(picture.size_vec2(), frame, 1.0 - 0.06 * lit, Vec2::ZERO);
+                ui.painter().image(picture.id(), frame, uv, Color32::from_gray((255.0 * come) as u8));
             }
-            let hot = ui.ctx().animate_bool_with_time(response.id.with("says"), framed.on, if motion::reduced(ui.ctx()) { 0.0 } else { 0.16 });
-            reels::foot(ui, framed.inside, framed.hot, &name, &details, None);
-            reels::sign(ui, framed.inside, hot, (word, Some(lamp)), does, glyph);
-            worth(ui, framed.inside, word, &xp);
-            framed.frame(ui, &response, false);
-            widgets::focus_ring(ui, &response, framed.at);
-        }
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        });
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &spoken));
+        let pressed = response.clicked();
         if replay {
             response.hover_tip(t("Watch this battle's replay")).disabled_tip(t("The game is running. Close it to launch again."));
         }
         pressed
     }
 
-    /// The achievements with the least missing, down to the page's `foot` as it first stands: each its medal in
-    /// the ring of how far it has come, its name and what is left of it.
-    fn within_reach(&mut self, ui: &mut Ui, career: &Career, foot: f32) -> Option<Asked> {
+    /// What is chosen for the overview: the land the commander won on most, the medals they wear, and under it what is
+    /// nearly earned.
+    fn home(&mut self, ui: &mut Ui, profile: &Profile, career: &Career, stand: &Stand) -> Option<Asked> {
+        let ground = self.home_ground(ui.ctx(), Some(career));
+        self.plate.model = None;
+        // (The one its picture is of; else, with no picture to be had of any, the one won on most.)
+        let of = ground.as_ref().and_then(|ground| ground.of.clone())
+            .or_else(|| super::roster::homeland(career).map(|map| (map.to_string(), career.map_wins.get(map).copied().unwrap_or_default())));
+        let (asked, offset) = (Cell::new(None), self.capture_scroll);
+        let this = RefCell::new(&mut *self);
+        let land = |ui: &mut Ui, rect: Rect| this.borrow_mut().home_land(ui, rect, ground.as_ref(), of.as_ref().map(|(map, _)| map.as_str()));
+        let words = |ui: &mut Ui| {
+            let this = &mut *this.borrow_mut();
+            if let Some((main, _)) = stand.among(ui) && this.edit_button(ui, main) {
+                asked.set(Some(Asked::Edit));
+            }
+            let said = match &of {
+                Some((_, 1)) => t("Won here once").to_string(),
+                Some((_, wins)) => tf("Won here {n} times", &[("n", &grouped(*wins))]),
+                None => t("The land you win on most will stand here.").to_string(),
+            };
+            ui.add(egui::Label::new(RichText::new(said).font(body(by(stand.screen.weight, 13.0, 14.6))).color(TEXT)).wrap());
+            let shown = plate::showcase(profile, career);
+            if !shown.is_empty() {
+                let most = ta_config::profiles::MAX_SHOWCASE as f32;
+                let side = ((ui.available_width() - 4.0 * (most - 1.0)) / most).min(62.0).floor();
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
+                if let Some(index) = plate::worn(ui, &mut this.foundry, Id::new("overview_worn"), row, &shown) {
+                    asked.set(Some(Asked::Achievement(index)));
+                }
+            }
+        };
+        stand.show(ui, Id::new("profile_home"), offset, land, words);
+        let mut asked = asked.into_inner();
+        if let Some((main, _)) = stand.hung && self.edit_button(ui, main) {
+            asked = Some(Asked::Edit);
+        }
+        if let Some(notice) = &stand.notice {
+            asked = asked.or(self.nearly(ui, career, notice));
+        }
+        asked
+    }
+
+    /// The land won on most in `rect`, on its screen's grid: a model of it that turns as the pointer goes over it, its
+    /// name (`of`) at its foot. The world from orbit for whoever has won on none.
+    fn home_land(&mut self, ui: &mut Ui, rect: Rect, ground: Option<&Ground>, of: Option<&str>) {
+        let painter = ui.painter_at(rect);
+        super::table::grid(&painter, rect);
+        let stance = foundry::follows(ui, Id::new("overview_land"), rect, rect);
+        match ground {
+            Some(ground) if ground.of.is_some() => {
+                let [w, h] = crate::stills::MODEL.map(|side| side as f32);
+                let scale = (rect.width() / w).min(rect.height() / h);
+                let at = Rect::from_center_size(rect.center() - vec2(0.0, (rect.height() - h * scale) * 0.2), vec2(w, h) * scale);
+                self.plate.model = Some((vec2(stance.right, stance.down), crate::relief::pixels(at.size(), ui.ctx().pixels_per_point())));
+                feathered(&painter, ground.picture.id(), at, by(screen::weight(ui.ctx()), 16.0, 26.0), ground.come);
+            }
+            Some(ground) => {
+                let lean = vec2(-stance.right / 0.44, -stance.down / 0.30) * 0.6;
+                painter.image(ground.picture.id(), rect, deck::window(ground.picture.size_vec2(), rect, 0.94, lean), Color32::from_gray((236.0 * ground.come) as u8));
+            }
+            None => {
+                let rail = Rect::from_center_size(rect.center(), vec2((rect.width() * 0.4).clamp(40.0, 140.0), 8.0));
+                ta_ui::progress::paint(ui, rail, None, true);
+            }
+        }
+        let weight = screen::weight(ui.ctx());
+        match of {
+            Some(map) => land_name(ui, rect, weight, map, Id::new("overview_land_name")),
+            None => { painter.add(metal::shade_inside(rect, 13.0 * weight, 0.75)); }
+        }
+    }
+
+    /// EDIT PROFILE at `rect`: whether it was pressed.
+    fn edit_button(&mut self, ui: &mut Ui, rect: Rect) -> bool {
+        let blocked = self.profile_blocked();
+        screen::placed(ui, Id::new("overview_edit"), rect, |ui| {
+            let button = ui.add_enabled(blocked.is_none(), ActionButton::primary("EDIT PROFILE").great(false).size(rect.width(), rect.height()));
+            match blocked { Some(why) => button.disabled_tip(why), None => button.hover_tip(t("Change your name, motto, allegiance or picture")) }.clicked()
+        })
+    }
+
+    /// What is nearly earned, on the `notice`'s warm glass: its name on the wall over it, with the way to all there is
+    /// left.
+    pub(super) fn nearly(&mut self, ui: &mut Ui, career: &Career, notice: &Screen) -> Option<Asked> {
+        let (weight, path) = (notice.weight, notice.path);
+        let middle = path.min.y - steel::reach(weight) - by(weight, 4.5, 5.0);
+        let caption = widgets::fitted_galley(ui, |size| RichText::new(t(NEARLY)).font(label(size)), by(weight, 11.0, 12.4), path.width() * 0.62, 0.8);
+        let end = path.min.x + caption.size().x;
+        lettered(ui, level_with(&caption, path.min.x, middle), caption, STEEL);
         let near = nearest(career, NEAREST);
-        let left = achievements::ALL.iter().filter(|a| !a.is_unlocked(career)).count();
         let mut asked = None;
-        // (More than there may be room for, on a low page.)
-        if heading(ui, n("NEARLY EARNED"), (left > near.len().min(2)).then_some(left)) {
-            asked = Some(Asked::Achievements);
+        if let Some(left) = more_left(career, near.len()) && show_all(ui, Id::new("overview_all_medals"), path.x_range(), middle, end, NEARLY, left) {
+            asked = Some(Asked::ToEarn);
         }
-        let tall = band(ui, foot);
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover());
+        let mut works = Works::new(ui.ctx(), weight);
+        works.of(path.expand(steel::reach(weight))).glass(path, INSET);
+        ui.painter().add(works.done());
+        asked = asked.or(self.within_reach(ui, notice.view(), weight, &near, career));
+        notice.steel(ui, |_| {});
+        asked
+    }
+
+    /// [`Self::nearly`] among the rest of the record on its `screen`, in a page with no column for it.
+    fn nearly_among(&mut self, ui: &mut Ui, career: &Career, screen: &Screen, across: f32) -> Option<Asked> {
+        let (head, _) = ui.allocate_exact_size(vec2(across, library::HEADING), Sense::hover());
+        let end = library::strip(ui, screen, head, NEARLY);
+        let near = nearest(career, NEAREST);
+        let mut asked = None;
+        if let Some(left) = more_left(career, near.len()) && show_all(ui, Id::new("overview_all_medals"), egui::Rangef::new(head.min.x, head.max.x - screen.inset()), head.center().y, end, NEARLY, left) {
+            asked = Some(Asked::ToEarn);
+        }
+        let row = by(screen.weight, REACH.0, REACH.1).round();
+        let (area, _) = ui.allocate_exact_size(vec2(across, row * near.len().max(1) as f32), Sense::hover());
+        asked = asked.or(self.within_reach(ui, area, screen.weight, &near, career));
+        library::rack(ui, screen, area, 1);
+        asked
+    }
+
+    /// The medals worn, in a page with no column for them.
+    fn worn_among(&mut self, ui: &mut Ui, profile: &Profile, career: &Career, screen: &Screen, across: f32) -> Option<Asked> {
+        let shown = plate::showcase(profile, career);
+        if shown.is_empty() {
+            return None;
+        }
+        let (head, _) = ui.allocate_exact_size(vec2(across, library::HEADING), Sense::hover());
+        library::strip(ui, screen, head, n("MEDALS"));
+        let inset = screen.inset();
+        let (area, _) = ui.allocate_exact_size(vec2(across, 58.0 + 2.0 * inset), Sense::hover());
+        let asked = plate::worn(ui, &mut self.foundry, Id::new("overview_worn"), area.shrink(inset), &shown).map(Asked::Achievement);
+        library::rack(ui, screen, area, 1);
+        asked
+    }
+
+    /// The achievements `near` to being earned in `rect`, a row each. The one asked for.
+    fn within_reach(&mut self, ui: &mut Ui, rect: Rect, weight: f32, near: &[&'static Achievement], career: &Career) -> Option<Asked> {
         if near.is_empty() {
-            let words = widgets::wrapped_galley(ui, RichText::new(t("Every achievement is earned.")).font(strong(15.0)).color(AMBER), area.width() - 32.0);
-            ui.painter().add(metal::riveted_plate(ui.ctx(), area, PANEL, 0.0));
-            ui.painter().galley(area.center() - words.size() / 2.0, words, AMBER);
-            return asked;
+            let words = widgets::wrapped_galley(ui, RichText::new(t("Every achievement is earned.")).font(strong(15.0)), rect.width() - 32.0);
+            lettered(ui, rect.center() - words.size() / 2.0, words, CREAM);
+            return None;
         }
-        let high = |count: usize, apart: f32| ((tall - apart * (count - 1) as f32) / count as f32).floor();
-        // (Two in line with the two battles beside them.)
-        let (count, apart) = if high(NEAREST, 8.0) >= REACH { (NEAREST, 8.0) } else { (2, GAP) };
-        let row = high(count, apart);
-        for (k, a) in near.iter().take(count).enumerate() {
-            let rect = Rect::from_min_size(area.min + vec2(0.0, k as f32 * (row + apart)), vec2(area.width(), row));
-            if reach(ui, &mut self.foundry, rect, a, career).clicked() {
+        let tall = rect.height() / near.len() as f32;
+        let mut asked = None;
+        for (k, a) in near.iter().enumerate() {
+            let top = rect.min.y + k as f32 * tall;
+            let row = Rect::from_x_y_ranges(rect.x_range(), top.round()..=(top + tall).round());
+            if k > 0 { ui.painter().add(metal::seam(row.x_range(), row.min.y)); }
+            if reach(ui, &mut self.foundry, row, weight, a, career).clicked() {
                 ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
                 asked = Some(Asked::Achievement(a.index()));
             }
@@ -305,78 +394,120 @@ impl LauncherApp {
     }
 }
 
-/// What a battle earned, on a plate of its own in the picture's corner across from `word`, where there is
-/// room for both.
-fn worth(ui: &Ui, inside: Rect, word: &str, xp: &str) {
-    let letters = |words: &str, size: f32| widgets::galley(ui, RichText::new(words).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)).color(AMBER));
-    let (words, across) = (letters(xp, 12.0), letters(word, 10.5));
-    let plate = Rect::from_min_size(pos2(inside.max.x - 8.0 - words.size().x - 14.0, inside.min.y + 8.0), vec2(words.size().x + 14.0, 20.0));
-    if plate.min.x < inside.min.x + across.size().x + 52.0 {
-        return;
-    }
-    ui.painter().rect_filled(plate, CornerRadius::same(2), Color32::from_black_alpha(176));
-    ui.painter().galley(plate.center() - words.size() / 2.0, words, AMBER);
+/// What the achievements with the least missing go by.
+const NEARLY: &str = n("NEARLY EARNED");
+
+/// How many achievements are still to be earned, where that is more than the `shown` ones.
+fn more_left(career: &Career, shown: usize) -> Option<usize> {
+    Some(achievements::ALL.iter().filter(|a| !a.is_unlocked(career)).count()).filter(|left| *left > shown)
 }
 
-/// An achievement on its way, on a plate of its own at `rect`.
-fn reach(ui: &mut Ui, foundry: &mut Foundry, rect: Rect, a: &'static Achievement, career: &Career) -> Response {
+/// An achievement on its way, in a row at `rect`: its medal, cast as far as it has come; its name and how far it is, and
+/// that as lights under them.
+fn reach(ui: &mut Ui, foundry: &mut Foundry, rect: Rect, weight: f32, a: &'static Achievement, career: &Career) -> Response {
     let (name, asks) = achievement_words(a, false);
-    let missing = to_go(a, career);
+    let done = share(a, career);
     let response = ui.interact(rect, ui.id().with(("reach", a.id)), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{name}: {asks} · {missing}")));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{name}: {asks} · {}", to_go(a, career))));
     widgets::reveal_focus(ui, &response);
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let on = response.hovered() || response.has_focus();
-    let hot = motion::smooth(ui.ctx().animate_bool_with_time(response.id.with("lit"), on, if motion::reduced(ui.ctx()) { 0.0 } else { 0.16 }));
-    let painter = ui.painter().clone();
-    painter.add(metal::riveted_plate(ui.ctx(), rect, PANEL.lerp_to_gamma(PANEL_HI, hot), hot));
-    // The medal, cast as far as it has come.
-    let round = (rect.height() - 4.0).min(66.0);
-    let middle = pos2(rect.min.x + 14.0 + round / 2.0, rect.center().y);
-    plate::medal(ui, foundry, Rect::from_center_size(middle, Vec2::splat(round)), Piece::Medal(a.index()), share(a, career), 1.0, &response);
-    // What is left of it, and what it is worth, at the right; its name and what it asks between. (A name with no
-    // room there goes across, over them, the longest on two lines: what it is worth is left out then where the
-    // plate is low.)
-    let left = middle.x + round / 2.0 + 12.0;
-    let right = rect.max.x - 16.0;
-    let missing = widgets::galley(ui, RichText::new(&missing).font(strong(13.5)).color(AMBER));
-    let worth = widgets::galley(ui, RichText::new(tf("+{xp} XP", &[("xp", &grouped(a.tier.reward()))])).font(body(12.0)).color(STEEL));
-    let titled = |room: f32| widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), 14.5, room, 0.82);
-    let mut title = titled(right - left - missing.size().x.max(worth.size().x) - 12.0);
+    let hot = screen::heat(ui, &response);
+    if hot > 0.01 { ui.painter().add(screen::wash(rect, 0.6 * hot)); }
+    let inset = by(weight, 9.0, 14.0);
+    let side = (rect.height() - by(weight, 8.0, 14.0)).min(by(weight, 34.0, 42.0)).round();
+    let medal = Rect::from_center_size(pos2(rect.min.x + inset + side / 2.0, rect.center().y), Vec2::splat(side));
+    plate::medal(ui, foundry, medal, Piece::Medal(a.index()), done, 1.0, &response);
+    let (left, right) = (medal.max.x + by(weight, 9.0, 13.0), rect.max.x - inset);
+    let figure = widgets::galley(ui, RichText::new(ta_ui::profiles::achievement_progress(a, a.progress(career))).font(value(by(weight, 12.0, 13.2))));
+    let titled = |size: f32, room: f32, least: f32| widgets::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::upper(&name)).font(strong(size)), size, room.max(1.0), least);
+    let mut title = titled(by(weight, 13.0, 14.5), right - left - figure.size().x - 12.0, 0.8);
+    // (A long name goes right across, its figure down beside the lights.)
     let across = title.elided;
-    if across { title = titled(right - left); }
-    if title.elided { title = widgets::wrapped_galley(ui, RichText::new(&name).font(strong(12.0)), right - left); }
-    // (The height there is for the rest: a second line of the name takes of it.)
-    let high = rect.height() - if title.rows.len() > 1 { title.size().y / 2.0 } else { 0.0 };
-    let worth = (!across || high >= 66.0).then_some(worth);
-    let figures = vec2(missing.size().x.max(worth.as_ref().map_or(0.0, |worth| worth.size().x)), missing.size().y + worth.as_ref().map_or(0.0, |worth| 1.0 + worth.size().y));
-    let room = right - left - figures.x - 12.0;
-    let set = |size: f32, rows: usize| {
-        let mut job = egui::text::LayoutJob::simple(asks.clone(), body(size), STEEL, room.max(1.0));
-        job.wrap.max_rows = rows;
-        painter.layout_job(job)
-    };
-    // (Its second line where there is the height for it; and before it is cut a little smaller, on a third.)
-    let rows = if high >= 62.0 { 2 } else { 1 };
-    let mut asks = set(12.0, rows);
-    if asks.elided { asks = set(11.0, if high >= 72.0 { 3 } else { rows }); }
-    let under = if across { asks.size().y.max(figures.y) } else { asks.size().y };
-    let top = rect.center().y - (title.size().y + 1.0 + under) / 2.0;
-    let line = top + title.size().y + 1.0;
-    metal::outlined(&painter, pos2(left, top), title, CREAM.lerp_to_gamma(TEXT_BRIGHT, hot));
-    painter.galley(pos2(left, line), asks, STEEL);
-    let top = if across { line + (under - figures.y) / 2.0 } else { rect.center().y - figures.y / 2.0 };
-    if let Some(worth) = worth { painter.galley(pos2(right - worth.size().x, top + missing.size().y + 1.0), worth, STEEL); }
-    painter.galley(pos2(right - missing.size().x, top), missing, AMBER);
-    widgets::focus_ring(ui, &response, rect);
+    if across { title = titled(by(weight, 12.5, 13.5), right - left, 0.62); }
+    let high = by(weight, 8.0, 10.0);
+    let (cap, foot) = metal::cap_band(&title);
+    let tall = foot - cap;
+    let apart = by(weight, 7.0, 9.0);
+    let top = (rect.center().y - (tall + apart + high) / 2.0).round();
+    let lights = Rect::from_min_max(pos2(left, top + tall + apart), pos2(if across { right - figure.size().x - 10.0 } else { right }, top + tall + apart + high));
+    let beside = if across { lights.center().y } else { top + tall / 2.0 };
+    ui.painter().galley_with_override_text_color(level_with(&figure, right - figure.size().x, beside), figure, TEXT);
+    lettered(ui, screen::standing_on(&title, left, top + tall), title, CREAM.lerp_to_gamma(CREAM_BRIGHT, hot));
+    let mut works = Works::new(ui.ctx(), 1.0);
+    works.lights(lights, done, Lamp::Green, 0.0);
+    ui.painter().add(works.done());
+    widgets::focus_ring(ui, &response, rect.shrink(3.0));
     response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip_ui(|ui| {
-        let (name, asks) = achievement_words(a, false);
-        ui.label(RichText::new(name).font(strong(13.0)).color(badges::tier_color(a.tier)));
-        ui.label(RichText::new(asks).color(TEXT));
-        ui.label(RichText::new(ta_ui::profiles::achievement_progress(a, a.progress(career))).color(STEEL));
+        ui.label(RichText::new(&name).font(strong(13.0)).color(badges::tier_color(a.tier)));
+        ui.label(RichText::new(&asks).color(TEXT));
+        ui.label(RichText::new(to_go(a, career)).color(STEEL));
     })
+}
+
+/// The name of the land pictured in `rect` at its foot, in worn metal over a shade, under an `id` of its own; and the shade
+/// of the frame round the picture.
+pub(super) fn land_name(ui: &Ui, rect: Rect, weight: f32, name: &str, id: Id) {
+    let painter = ui.painter_at(rect);
+    painter.add(metal::shade_inside(rect, 13.0 * weight, 0.75));
+    let (inset, foot) = (by(weight, 10.0, 16.0), by(weight, 10.0, 15.0));
+    let words = name.to_uppercase();
+    let words = widgets::fitted_galley(ui, |size| RichText::new(&words).font(display(size)), screen::title_size(weight), (rect.width() - 2.0 * inset - 6.0).max(1.0), 0.55);
+    painter.add(metal::vgrad(rect.with_min_y(rect.max.y - words.size().y - 2.0 * foot), Color32::TRANSPARENT, Color32::from_black_alpha(190)));
+    let at = screen::standing_on(&words, rect.min.x + inset, rect.max.y - foot);
+    let said = ui.interact(Rect::from_min_size(at, words.size()), id, Sense::hover());
+    said.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, name));
+    metal::embossed(ui.painter(), at, words, TEXT_BRIGHT);
+}
+
+/// The whole `picture` at `rect`, coming up out of what is behind it over so many points at its head and its foot, `come` of
+/// the way there (0 to 1).
+fn feathered(painter: &egui::Painter, picture: egui::TextureId, rect: Rect, edge: f32, come: f32) {
+    let edge = edge.min(rect.height() / 2.0);
+    let mut mesh = egui::Mesh::with_texture(picture);
+    for (y, shows) in [(rect.min.y, 0.0), (rect.min.y + edge, 1.0), (rect.max.y - edge, 1.0), (rect.max.y, 0.0)] {
+        let colour = Color32::WHITE.gamma_multiply(shows * come);
+        let v = (y - rect.min.y) / rect.height();
+        for (x, u) in [(rect.min.x, 0.0), (rect.max.x, 1.0)] {
+            mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, y), uv: pos2(u, v), color: colour });
+        }
+    }
+    for row in 0..3u32 {
+        let at = row * 2;
+        mesh.add_triangle(at, at + 1, at + 2);
+        mesh.add_triangle(at + 1, at + 3, at + 2);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The tables of a career on the `screen`, `across` it: two bays side by side where they have the room, each under its
+/// heading; last where its XP came from.
+fn tables(ui: &mut Ui, career: &Career, screen: &Screen, across: f32) {
+    /// The least a table is wide beside another.
+    const TABLE: f32 = 290.0;
+    let two: &[&[Table]] = &[&[Table::Modes, Table::Best], &[Table::Favourites, Table::Factions], &[Table::Sources]];
+    let one: &[&[Table]] = &[&[Table::Modes], &[Table::Best], &[Table::Favourites], &[Table::Factions], &[Table::Sources]];
+    let (inset, air) = (screen.inset(), by(screen.weight, 8.0, 12.0));
+    for row in if across >= 2.0 * TABLE { two } else { one } {
+        if !row.iter().any(|table| table.holds(career)) { continue; }
+        let (head, _) = ui.allocate_exact_size(vec2(across, library::HEADING), Sense::hover());
+        let wide = across / row.len() as f32;
+        let bay = |k: usize, top: f32, foot: f32| Rect::from_x_y_ranges((head.min.x + k as f32 * wide).round()..=(head.min.x + (k + 1) as f32 * wide).round(), top..=foot);
+        let mut foot = head.max.y;
+        for (k, table) in row.iter().enumerate() {
+            library::strip(ui, screen, bay(k, head.min.y, head.max.y), table.heading());
+            let place = bay(k, head.max.y + air, head.max.y + 4000.0);
+            let mut own = ui.new_child(egui::UiBuilder::new().id_salt(("career_table", table)).max_rect(place.shrink2(vec2(inset, 0.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+            own.spacing_mut().item_spacing.y = 8.0;
+            table.show(&mut own, career);
+            foot = foot.max(own.min_rect().max.y + air);
+        }
+        let (under, _) = ui.allocate_exact_size(vec2(across, (foot - head.max.y).ceil()), Sense::hover());
+        library::rack_under(ui, screen, head.min.y, under, row.len());
+    }
+    let margin = egui::Margin { left: inset as i8, right: (ui.available_width() - across + inset).max(0.0) as i8, top: air as i8, bottom: inset as i8 };
+    egui::Frame::NONE.inner_margin(margin).show(ui, |ui| ta_ui::profiles::tables_note(ui));
 }
 
 /// The battlefield of `map` among the `stills`, once it is there, and how far it has come up out of the dark.
@@ -392,12 +523,12 @@ pub(super) fn none_yet(ui: &Ui, area: Rect, picture: Option<(&egui::TextureHandl
 /// A part of the record that nothing is in yet: what will be, over a dark `picture`.
 pub(super) fn nothing_yet(ui: &Ui, area: Rect, picture: Option<(&egui::TextureHandle, f32)>, title: &str, words: &str) {
     let painter = ui.painter_at(area);
-    painter.rect_filled(area, CornerRadius::same(2), INSET);
+    painter.rect_filled(area, 0.0, INSET);
     if let Some((picture, come)) = picture {
-        let uv = super::deck::window(picture.size_vec2(), area, 0.95, Vec2::ZERO);
-        painter.image(picture.id(), area.shrink(3.0), uv, Color32::from_gray((96.0 * come) as u8));
+        let uv = deck::window(picture.size_vec2(), area, 0.95, Vec2::ZERO);
+        painter.image(picture.id(), area, uv, Color32::from_gray((96.0 * come) as u8));
     }
-    painter.add(metal::bezel(area.shrink(3.0), 2.0, false));
+    painter.add(metal::shade_inside(area, 13.0, 0.75));
     let room = (area.width() - 48.0).min(460.0);
     let title = widgets::wrapped_galley(ui, RichText::new(title).font(strong(17.0)), room);
     let words = widgets::wrapped_galley(ui, RichText::new(words).font(body(13.0)), room);
@@ -433,8 +564,8 @@ mod tests {
         assert!(nearest(&all, 3).len() <= 1);
     }
 
-    /// Whatever an achievement is called, its name stands whole on its plate, on the narrowest there is too, and
-    /// nothing there lies over anything else or runs out of it.
+    /// Whatever an achievement is called, its name stands whole on its row, in the column of the smallest window and of
+    /// larger ones, and across a page with no column; and nothing there lies over anything else or runs out of it.
     #[test]
     fn a_plate_has_room_for_every_name() {
         crate::app::driven::in_languages("pages::service::tests::a_plate_has_room_for_every_name", &["en", "de", "es", "fr", "it", "pl", "pt-BR", "ru", "tr", "uk"], || {
@@ -442,11 +573,10 @@ mod tests {
             crate::theme::install(&ctx);
             let career = Career::default();
             let mut foundry = Foundry::default();
-            let least = BESIDE - ((BESIDE - widgets::COLUMN_GAP) * PICTURES).floor() - widgets::COLUMN_GAP;
-            for size in [vec2(least, REACH), vec2(least, 77.0), vec2(330.0, 62.0), vec2(420.0, 77.0)] {
-                let plate = Rect::from_min_size(pos2(20.0, 20.0), size);
+            for (size, weight) in [(vec2(294.0, 42.0), 0.62), (vec2(293.0, 47.0), 0.74), (vec2(349.0, 56.0), 1.0), (vec2(371.0, REACH.0), 0.62)] {
+                let row = Rect::from_min_size(pos2(20.0, 20.0), size);
                 for a in achievements::ALL.iter().filter(|a| !a.hidden) {
-                    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| { reach(ui, &mut foundry, plate, a, &career); });
+                    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| { reach(ui, &mut foundry, row, weight, a, &career); });
                     output.textures_delta.clear();
                     let mut words: Vec<(String, Rect, bool)> = Vec::new();
                     for clipped in &output.shapes {
@@ -456,10 +586,10 @@ mod tests {
                             if !words.iter().any(|(other, ..)| *other == said) { words.push((said, at, text.galley.elided)); }
                         });
                     }
-                    let (name, _) = achievement_words(a, false);
+                    let name = ta_ui::i18n::upper(&achievement_words(a, false).0);
                     assert!(words.iter().any(|(said, _, cut)| *said == name && !cut), "{size:?}: {name} is cut: {words:?}");
                     for (k, (said, at, _)) in words.iter().enumerate() {
-                        assert!(plate.expand(1.0).contains_rect(*at), "{size:?}: {said} runs out of {name}'s plate: {at:?}");
+                        assert!(row.expand(1.0).contains_rect(*at), "{size:?}: {said} runs out of {name}'s row: {at:?}");
                         assert!(words[k + 1..].iter().all(|(_, other, _)| { let both = at.intersect(*other); both.width() < 1.0 || both.height() < 2.5 }), "{size:?}: over each other: {words:?}");
                     }
                 }
@@ -467,20 +597,41 @@ mod tests {
         });
     }
 
-    /// The pictures keep to their room, clear of each other, the last battle's the largest.
+    /// The last battles stand side by side, the last of them first, each on its land in a bay as wide as the others', as
+    /// many as there is room for: all of them within the page and clear of each other, no words over others.
     #[test]
-    fn the_pictures_have_their_places() {
-        for size in [vec2(520.0, 190.0), vec2(830.0, 250.0), vec2(300.0, 230.0)] {
-            for count in 0..=3 {
-                let rects = placed(size, count);
-                assert_eq!(rects.len(), count);
-                let whole = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
-                assert!(rects.iter().all(|rect| whole.contains_rect(*rect) && rect.width() >= 100.0 && rect.height() >= 70.0), "{size:?} {rects:?}");
-                for (k, a) in rects.iter().enumerate() {
-                    assert!(rects[k + 1..].iter().all(|b| !a.expand(GAP / 2.0 - 0.6).intersects(b.expand(GAP / 2.0 - 0.6))), "{size:?} {rects:?}");
-                    assert!(k == 0 || a.area() <= rects[0].area() + 1.0);
-                }
+    fn the_last_battles_have_their_places() {
+        use crate::app::driven::{Driven, Spoken};
+        use ta_config::profiles::{MatchContext, MatchCounters};
+        for fought in [0, 1, 2, 5] {
+            let (mut launcher, store, made) = Driven::new(&format!("latest_battles_{fought}"), &["First"], vec2(1120.0, 720.0));
+            for k in 0..fought {
+                store.award_match(&made[0].id, &format!("battle-{k}"), &MatchCounters { played_seconds: 900 + k, finished: true, won: k % 2 == 0, ..Default::default() },
+                    &MatchContext { mode: MatchMode::Skirmish, map: format!("Field {k}"), ..Default::default() }).unwrap();
             }
+            launcher.app.show("career");
+            // (From left to right: they are spoken of in no order of the page's.)
+            let bays = |launcher: &Driven| {
+                let mut bays: Vec<Spoken> = launcher.spoken.iter().filter(|control| control.name.starts_with("DETAILS · Field")).cloned().collect();
+                bays.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+                bays
+            };
+            launcher.until(|launcher| if fought == 0 { launcher.says("No matches recorded yet.") } else { !bays(launcher).is_empty() });
+            for size in [vec2(940.0, 600.0), vec2(1120.0, 720.0), vec2(1600.0, 900.0), vec2(700.0, 900.0)] {
+                launcher.pixels = size;
+                launcher.settle();
+                let bays = bays(&launcher);
+                assert_eq!(bays.len(), LATEST.min(fought as usize), "{size:?}");
+                let page = crate::app::FramePlan::new(Rect::from_min_size(egui::Pos2::ZERO, size), crate::app::compact_layout(size)).page;
+                for (k, bay) in bays.iter().enumerate() {
+                    assert!(bay.name.contains(&format!("Field {}", fought as usize - 1 - k)), "{size:?}: the last first: {bays:?}");
+                    assert!(page.contains_rect(bay.rect) && bay.rect.width() >= BAY - 1.0 && bay.rect.height() >= 70.0, "{size:?}: {:?} in {page:?}", bay.rect);
+                    assert!((bay.rect.size() - bays[0].rect.size()).length() < 1.5 && bay.rect.top() == bays[0].rect.top(), "{size:?}: {bays:?}");
+                }
+                assert!(bays.windows(2).all(|two| two[1].rect.left() >= two[0].rect.right() - 0.5), "{size:?}: {bays:?}");
+                assert!(launcher.collisions().is_empty(), "{size:?}: {:?}", launcher.collisions());
+            }
+            launcher.done();
         }
     }
 }

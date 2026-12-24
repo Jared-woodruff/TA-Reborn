@@ -787,7 +787,7 @@ The theme draws the battle's HUD, and only that:
 
 ```toml
 [theme]
-accent = "#5ab4ff"                      # titles, the chosen, the main action (TA Reborn's brass)
+accent = "#5ab4ff"                      # titles, the chosen, the light of lamps and of what is on
 text = "#dfe7ef"
 dim = "#8d9aa8"                         # labels and secondary text
 panel = "#18202b"                       # the panels' metal
@@ -808,16 +808,16 @@ accent = "#ff7a4d"
 
 | Key | What it colours | TA Reborn's own |
 | --- | --- | --- |
-| `accent` | Titles (the side's name on the top bar), the chosen, the main action (its button made of the accent as TA Reborn's is of brass, lettered in whatever reads on it), focus, the deck's tabs, lit keycaps. Its brighter and darker shades are made from it, unless `accent_bright` gives the brighter. | `#d8b456` |
-| `text` | Text; `text_bright` the headings and values (else made from `text`). | `#d8d3c4` |
-| `dim` | Labels and secondary text. | `#9e998a` |
-| `panel` | The panels' metal, where the side has no tiles of its own and no `panel_texture`, and the HUD's floating bars' (the replay bar, the chat, the goals); the background, the raised and the hovered from it, and the wells and lines unless `inset` and `line` give them. | `#1f1e1a` |
-| `inset`, `line` | Wells sunk in the panels (bars, fields); hairlines and borders. | `#0d0e09`, `#3c3932` |
-| `metal`, `energy` | The resource bar's metal and energy. | `#aab8c4`, `#f2d43c` |
-| `good`, `bad`, `info` | Health and lamps lit; damage and warnings; radar and allies. | `#78d65c`, `#e05e4a`, `#68b8e8` |
-| `button_text` | The buttons' stencil lettering. | `#e2deb6` |
+| `accent` | Titles (the side's name on the top bar), the chosen, focus, the deck's tabs, lit keycaps; and the light of the lamps and behind the main action's glass, which is green where a theme gives no accent. Its brighter and darker shades are made from it, unless `accent_bright` gives the brighter. | `#dedbb2`, its light `#4be34f` |
+| `text` | Text; `text_bright` the headings and values (else made from `text`). | `#c9c9a2` |
+| `dim` | Labels and secondary text. | `#9ea278` |
+| `panel` | The panels' metal, where the side has no tiles of its own and no `panel_texture`, and the HUD's floating bars' (the replay bar, the chat, the goals); the background, the raised and the hovered from it, and the wells and lines unless `inset` and `line` give them. | `#060b04` |
+| `inset`, `line` | Wells sunk in the panels (bars, fields); hairlines and borders. | `#0d0b05`, `#262e22` |
+| `metal`, `energy` | The resource bar's metal and energy. | `#96b6ff`, `#ffd454` |
+| `good`, `bad`, `info` | Health and lamps lit; damage and warnings; radar and allies. | `#4be350`, `#f45a44`, `#7ea6ec` |
+| `button_text` | The buttons' lettering. | `#c9c79c` |
 | `panel_texture`, `bar_texture` | Pictures (PNG, JPEG or a GIF's first frame, read by their content, up to 2048 pixels a side and 16 MB) in place of the side's own metal, `bitmaps/<side>guisidetile.pcx` and `<side>guitoptile.pcx`. Made seamless, a few hundred pixels across. | the side's tiles |
-| `font` | A TrueType or OpenType font (up to 16 MB) for the HUD's titles, numbers and buttons; TA Reborn's own gives the letters it lacks. It is set on the HUD's lines: scaled so that a line of it is as tall as one of TA Reborn's (1.2 times the size), its capitals in the middle of it, so a font whose line is taller than its letters looks smaller. Body text stays TA Reborn's. | Bahnschrift, else Sofia Sans |
+| `font` | A TrueType or OpenType font (up to 16 MB) for the HUD's titles, numbers and buttons; TA Reborn's own gives the letters it lacks. It is set on the HUD's lines: scaled so that a line of it is as tall as one of TA Reborn's (1.2 times the size), its capitals in the middle of it, so a font whose line is taller than its letters looks smaller. Body text stays TA Reborn's. | Sofia Sans |
 | `classic.text`, `classic.button_text`, `classic.dim`, `classic.pressed` | The classic HUD's lettering: its text, its buttons', dimmed, a button held down. | TA's |
 
 - Colours are written `#rrggbb` (or `#rgb`, `#rrggbbaa`). Anything left out keeps TA Reborn's

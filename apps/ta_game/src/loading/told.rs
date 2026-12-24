@@ -131,7 +131,7 @@ impl Told {
         let starts = if let Some((start, mission)) = &mission {
             let schema = mission.schemas.iter().find(|s| s.kind.eq_ignore_ascii_case(&start.difficulty)).or(mission.schemas.first());
             let own = me.and_then(|i| setup.players.get(i));
-            Starts::Own(schema.and_then(|s| s.start), own.map_or(crate::theme::AMBER, |p| crate::palette::team_color(p.color)))
+            Starts::Own(schema.and_then(|s| s.start), own.map_or(crate::theme::LIVE, |p| crate::palette::team_color(p.color)))
         } else {
             let own_team = me.and_then(|i| setup.players.get(i)).map(|p| p.team);
             let seats = setup.players.iter().enumerate().filter(|&(i, _)| !matches!(showing, Showing::Lesson(_)) || me == Some(i));

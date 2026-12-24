@@ -1,6 +1,6 @@
-//! The About page. At its head the emblem stands before the sun as it comes over the world (`dawn.rs`), with the
-//! game's name, the version and the build stamped under it, and the ways on: the credits' film, the website, the
-//! source; on the strip along its foot, where this version stands, with the way to a new one. Under it a tab
+//! The About page. At its head the great logo stands before the sun as it comes over the world (`dawn.rs`), beside it
+//! what the game is, its version and its licence, and the ways on: the credits' film, the website, the source; on the
+//! strip along its foot, where this version stands, with the way to a new one. Under it a tab
 //! each: the credits as a roll of plaques, roles over names; the project in three facts; the licences as three
 //! certificates; and the updates' settings beside this computer (copied for a report in one click) and the
 //! launcher's files and folders.
@@ -8,18 +8,20 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use egui::{Align, Color32, Layout, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, WidgetInfo, WidgetType, vec2};
+use egui::{Align, Id, Layout, Rect, RichText, Sense, Shape, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::metal;
 use ta_ui::panel::{setting, switch_row};
+use ta_ui::steel::{Lamp, Piece, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_vfs::install;
 
 use super::about_art::{self, Mark, Plaque};
-use super::dawn::{self, Dawn, Places};
+use super::dawn::Dawn;
 use super::wrapped;
 use crate::app::{Action, LauncherApp};
 use crate::launch;
+use crate::library::{self, Fact, screen};
 use crate::theme::*;
 use crate::update::UpdateState;
 use crate::widgets::{self, ActionButton};
@@ -68,70 +70,68 @@ impl LauncherApp {
 
     // ---- The head --------------------------------------------------------------------------
 
-    /// The head, on a page `view` tall: the emblem before the sun, the words beside it, and the strip.
+    /// The head, on a page `view` tall: the logo before the sun, the words beside it, and the strip.
     fn about_head(&mut self, ui: &mut Ui, view: f32) {
         let ctx = ui.ctx().clone();
-        let world = self.posters.world(&ctx);
+        let (night, world) = (self.posters.night(&ctx), self.posters.world(&ctx));
         let mut dawn = std::mem::take(&mut self.about.dawn);
-        let places = dawn.show(ui, &mut self.foundry, world.as_ref(), view, self.capture.is_some());
-        let mut words = ui.new_child(UiBuilder::new().id_salt("about_words").max_rect(places.words.translate(vec2(-10.0 * (1.0 - places.come), 0.0))).layout(Layout::top_down(Align::Min)));
+        let places = dawn.show(ui, (night.as_ref(), world.as_ref()), view, self.ambient, self.capture.is_some());
+        let mut words = ui.new_child(UiBuilder::new().id_salt("about_words").max_rect(places.words.translate(vec2(10.0 * (1.0 - places.come), 0.0))).layout(Layout::top_down(Align::Min)));
         words.multiply_opacity(places.come);
-        self.head_words(&mut words, &places, view < 380.0);
+        self.head_words(&mut words);
         let mut strip = ui.new_child(UiBuilder::new().id_salt("about_strip").max_rect(places.strip).layout(Layout::top_down(Align::Min)));
         self.head_updates(&mut strip);
         dawn.took(&ctx, words.min_rect().height(), strip.min_rect().height());
         self.about.dawn = dawn;
     }
 
-    /// The head's words: the game's name in the steel of its title screen, what it is, the version, the build and
-    /// the licence stamped under them, and the ways on. `short`: on a page with little height.
-    fn head_words(&mut self, ui: &mut Ui, places: &Places, short: bool) {
+    /// The head's words: what the game is, its version, build and licence, and the ways on.
+    fn head_words(&mut self, ui: &mut Ui) {
+        let weight = screen::weight(ui.ctx());
         ui.spacing_mut().item_spacing.y = 0.0;
-        let room = ui.available_width();
-        let title = widgets::fitted_galley(ui, |s| RichText::new(t("TOTAL ANNIHILATION")).font(display(s)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)), places.title, room, 0.5);
-        let (at, name) = ui.allocate_exact_size(title.size(), Sense::hover());
-        name.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, "Total Annihilation Reborn"));
-        dawn::lettering(ui.painter(), at.min, title, places);
-        ui.add_space(-0.10 * places.title);
-        let reborn = widgets::fitted_galley(ui, |s| RichText::new(t("REBORN")).font(display(s)).extra_letter_spacing(ta_ui::i18n::tracking(0.22 * s)), places.title * 0.62, room, 0.6);
-        let (at, _) = ui.allocate_exact_size(reborn.size(), Sense::hover());
-        metal::outlined(ui.painter(), at.min, reborn, AMBER);
-        if !short {
-            ui.add_space(space::XS);
-            widgets::pretty_label(ui, RichText::new(t("An unofficial reimplementation of Total Annihilation")).font(body(15.0)).color(TEXT_BRIGHT));
+        widgets::pretty_label(ui, RichText::new(t("An unofficial reimplementation of Total Annihilation")).font(body(screen::by(weight, 14.6, 17.4))).color(TEXT_BRIGHT));
+        ui.add_space(screen::by(weight, 8.0, 14.0).round());
+        // (The version as it is written everywhere: "v1.0.9".)
+        let (version, commit) = (crate::update::display_version(env!("CARGO_PKG_VERSION")), env!("TA_BUILD_COMMIT"));
+        let version = if commit.is_empty() { version.to_string() } else { format!("{version} · {}", tf("BUILD {commit}", &[("commit", &commit)])) };
+        library::facts(ui, &[Fact::new(n("VERSION"), version), Fact::new(n("LICENCE"), "GPL-3.0-or-later")]);
+        ui.add_space(screen::by(weight, 12.0, 22.0).round());
+        self.head_ways(ui, weight);
+    }
+
+    /// The ways on: the credits' film over the website and the source, joined by conduits.
+    fn head_ways(&mut self, ui: &mut Ui, weight: f32) {
+        let by = |least: f32, most: f32| screen::by(weight, least, most).round();
+        let (main, low, apart) = (by(34.0, 44.0), by(30.0, 34.0), by(10.0, 18.0));
+        let film = self.detection.install().is_some();
+        let width = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(vec2(width, if film { main + apart } else { 0.0 } + low), Sense::hover());
+        let row = rect.with_min_y(rect.max.y - low);
+        let ways = [(n("WEBSITE"), crate::app::WEBSITE_URL), (n("SOURCE CODE"), crate::app::PROJECT_URL)];
+        let needs = ways.map(|(label, _)| ActionButton::secondary(label).height(low).width_in(ui).ceil());
+        let places = screen::joined(ui, row, &screen::shared(width - screen::between(weight), &needs)[1..]);
+        if film {
+            let over = rect.with_max_y(rect.min.y + main);
+            let mut works = Works::new(ui.ctx(), weight);
+            for at in &places {
+                let x = at.center().x.round();
+                works.conduit(pos2(x, over.max.y - 2.0), pos2(x, at.min.y + 2.0));
+                works.put(Piece::SleeveV, pos2(x, (over.max.y + at.min.y) / 2.0));
+            }
+            ui.painter().add(works.done());
+            screen::placed(ui, Id::new("about_credits"), over, |ui| self.watch_the_credits(ui, over.size()));
         }
-        ui.add_space(space::S + 2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            // (The version as it is written everywhere: "v1.0.9".)
-            stamp(ui, &crate::update::display_version(env!("CARGO_PKG_VERSION")), CREAM);
-            let commit = env!("TA_BUILD_COMMIT");
-            if !commit.is_empty() {
-                stamp(ui, &tf("BUILD {commit}", &[("commit", &commit)]), STEEL);
-            }
-            if !short {
-                stamp(ui, "GPL-3.0-or-later", STEEL);
-            }
-        });
-        ui.add_space(space::M + 2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            self.watch_the_credits(ui);
-            for (label, url) in [(n("WEBSITE"), crate::app::WEBSITE_URL), (n("SOURCE CODE"), crate::app::PROJECT_URL)] {
-                self.way_out(ui, label, url);
-            }
-        });
+        for (at, (label, url)) in places.into_iter().zip(ways) {
+            screen::placed(ui, Id::new(("about_way", label)), at, |ui| self.way_out(ui, label, url, at.size()));
+        }
     }
 
     /// The game's own credits, a film: the thing to do here, unless a new version waits.
-    fn watch_the_credits(&mut self, ui: &mut Ui) {
-        if self.detection.install().is_none() {
-            return;
-        }
+    fn watch_the_credits(&mut self, ui: &mut Ui, size: Vec2) {
         let waits = matches!(self.update, UpdateState::Available(_));
         let button = if waits { ActionButton::secondary("WATCH THE CREDITS") } else { ActionButton::primary("WATCH THE CREDITS") };
         let running = self.game_running();
-        let button = ui.add_enabled(!running, button.height(34.0));
+        let button = ui.add_enabled(!running, button.great(false).size(size.x, size.y));
         let button = if running {
             button.disabled_tip(t("The game is running. Close it to launch again."))
         } else {
@@ -143,13 +143,13 @@ impl LauncherApp {
     }
 
     /// A way out to the web, its address in its hint.
-    fn way_out(&mut self, ui: &mut Ui, label: &str, url: &str) {
-        if ui.add(ActionButton::secondary(label).height(34.0).about(&address(url))).hover_tip(url).clicked() {
+    fn way_out(&mut self, ui: &mut Ui, label: &str, url: &str, size: Vec2) {
+        if ui.add(ActionButton::secondary(label).size(size.x, size.y).about(&address(url))).hover_tip(url).clicked() {
             self.push(Action::OpenUrl(url.into()));
         }
     }
 
-    /// Where this version stands: a lamp and its words, and the way on: WHAT'S NEW and CHECK NOW, or the way to a
+    /// Where this version stands: its lamps and its words, and the way on: WHAT'S NEW and CHECK NOW, or the way to a
     /// new version (the Play page's controls).
     fn head_updates(&mut self, ui: &mut Ui) {
         let available = match &self.update {
@@ -158,11 +158,11 @@ impl LauncherApp {
         };
         let offline = self.offline && !self.config.updates.url.trim_start().starts_with("file:");
         let colour = match &self.update {
-            UpdateState::Available(_) => SKY,
+            UpdateState::Available(_) => LIVE,
             _ if offline => STEEL,
             UpdateState::Failed(_) => RED,
             UpdateState::UpToDate => GREEN,
-            UpdateState::Checking(_) => AMBER,
+            UpdateState::Checking(_) => LIVE,
             _ => STEEL,
         };
         let says = if offline && available.is_none() { t("Offline mode: online update checks are paused for this session.").to_string() } else { self.update.describe() };
@@ -171,13 +171,15 @@ impl LauncherApp {
         let beside = available.is_none() && ui.available_width() - buttons >= 240.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
-            let (lamp, _) = ui.allocate_exact_size(vec2(16.0, 32.0), Sense::hover());
-            ui.painter().add(metal::lamp(lamp.center(), 4.5, colour, if colour == STEEL { 0.35 } else { 1.0 }));
+            let (lamps, _) = ui.allocate_exact_size(vec2(26.0, 32.0), Sense::hover());
+            let mut works = Works::new(ui.ctx(), 1.0);
+            works.lamps(Rect::from_min_size(pos2(lamps.min.x, lamps.center().y - 7.0), vec2(19.0, 14.0)), 3, if colour == STEEL { 0.0 } else { 3.0 }, Lamp::of(colour));
+            ui.painter().add(works.done());
             let room = ui.available_width() - if beside { buttons } else { 0.0 };
             ui.allocate_ui_with_layout(vec2(room, 32.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(room);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(t("UPDATES")).font(strong(11.5)).color(if colour == STEEL { STEEL } else { colour }).extra_letter_spacing(ta_ui::i18n::tracking(2.0)));
+                ui.label(RichText::new(t("UPDATES")).font(strong(11.5)).color(if colour == STEEL { STEEL } else { colour }));
                 wrapped(ui, &says, if colour == STEEL { STEEL } else { TEXT });
                 if let Some(r) = available.as_ref().filter(|r| r.title_says_more()) {
                     wrapped(ui, &r.title, TEXT_BRIGHT);
@@ -381,7 +383,7 @@ impl LauncherApp {
         egui::CollapsingHeader::new(widgets::caption("ADVANCED")).id_salt("updates_advanced").default_open(!self.config.updates.url.is_empty()).show(ui, |ui| {
             setting(ui, "UPDATE SOURCE", Some("A TOML file with version and url, or a GitHub latest-release API address; empty: the build's own"), |ui| {
                 let hint = if crate::update::DEFAULT_SOURCE.is_empty() { t("None set") } else { crate::update::DEFAULT_SOURCE };
-                let field = ui.add(egui::TextEdit::singleline(&mut self.config.updates.url).hint_text(hint).desired_width(ui.available_width().min(460.0)));
+                let field = widgets::field(ui, egui::TextEdit::singleline(&mut self.config.updates.url).hint_text(hint).desired_width(ui.available_width().min(460.0)));
                 // (Asked again once the address is typed.)
                 if field.lost_focus() {
                     self.push(Action::RefreshUpdates);
@@ -510,17 +512,6 @@ impl LauncherApp {
 
 // ---- The parts' pieces ----------------------------------------------------------------------
 
-/// A word stamped on the head: engraved letters in a recessed slot.
-fn stamp(ui: &mut Ui, text: &str, colour: Color32) {
-    let galley = widgets::galley(ui, RichText::new(text).font(strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 16.0, 22.0), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
-    let painter = ui.painter();
-    painter.add(metal::well(rect, Color32::from_black_alpha(150)));
-    painter.rect_stroke(rect, 2.0, Stroke::new(1.0, colour.gamma_multiply(0.35)), egui::StrokeKind::Inside);
-    metal::embossed(painter, (rect.center() - galley.size() / 2.0).round(), galley, colour);
-}
-
 /// The project in three facts, side by side (one over another in a narrow window): written anew,
 /// what modern hardware allows, and the player's own copy, as it was.
 fn project_facts(ui: &mut Ui) {
@@ -548,9 +539,9 @@ fn certificate(ui: &mut Ui, mark: Mark, title: &str, text: &str, least: f32, mor
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::M;
                 let (well, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-                about_art::mark_well(ui.painter(), mark, well.center(), 15.0, 0.0);
+                about_art::mark_plate(ui.painter(), mark, well.center(), 30.0, 0.0);
                 let label = t(title);
-                let galley = widgets::wrapped_galley(ui, RichText::new(label).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.6)), ui.available_width());
+                let galley = widgets::wrapped_galley(ui, RichText::new(label).font(strong(13.5)), ui.available_width());
                 let (at, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, label));
                 metal::embossed(ui.painter(), at.min, galley, CREAM);
@@ -767,8 +758,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The day breaks once at the page's head; once it has, nothing there asks for frames until the
-    /// pointer comes.
+    /// The day breaks once at the page's head; once it has, a spark flies there now and then while the launcher is in
+    /// use, and nothing asks for frames when it is left alone.
     #[test]
     fn the_head_rests_once_the_day_has_broken() {
         let (ctx, mut app, dir) = about_launcher("head");
@@ -783,15 +774,17 @@ mod tests {
             output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
         };
         assert!(frame(&mut app, 0.0) < std::time::Duration::from_millis(50), "it comes");
-        // (Its picture and the emblem are made on threads of their own.)
+        // (Its pictures and the logo's are made on threads of their own.)
         let start = std::time::Instant::now();
-        while app.posters.loading() || !app.foundry.stands(crate::foundry::Piece::Emblem) {
+        while app.posters.loading() || !ta_ui::logo::idle(&ctx) {
             assert!(start.elapsed().as_secs() < 30, "they never come");
             std::thread::sleep(std::time::Duration::from_millis(5));
             frame(&mut app, 0.1);
         }
-        let late = (1..60).map(|k| frame(&mut app, 0.1 + k as f64 * 0.1)).last();
-        assert!(late.is_some_and(|delay| delay > std::time::Duration::from_secs(1)), "{late:?}");
+        let late = (1..60).map(|k| frame(&mut app, 0.1 + k as f64 * 0.1)).last().unwrap();
+        assert!((std::time::Duration::from_millis(20)..std::time::Duration::from_secs(1)).contains(&late), "at its own pace: {late:?}");
+        ta_ui::motion::set_still(&ctx, true);
+        assert!(frame(&mut app, 6.2) > std::time::Duration::from_secs(1), "and left alone it rests");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -44,7 +44,7 @@ impl ConquestPage {
                     if ui.add(ActionButton::primary("RETRY")).clicked() { self.set_deployment_at(c, pending, &crate::conquest::Conquest::path()); }
                     if ui.add(ActionButton::secondary("RELOAD")).clicked() { self.reload(); }
                 });
-                w::pretty_label(ui, RichText::new(t("Save the veteran selection or reload the campaign before attacking.")).color(AMBER));
+                w::pretty_label(ui, RichText::new(t("Save the veteran selection or reload the campaign before attacking.")).color(WARN));
             }
             match self.selected {
                 Some(i) => self.system_panel(ui, assets, portraits, c, i, height),
@@ -68,7 +68,7 @@ impl ConquestPage {
             ui.painter().text(frame.center(), egui::Align2::CENTER_CENTER, "?", display(52.0), STEEL_DIM);
             ui.add_space(6.0);
             if i == c.capital {
-                w::pretty_label(ui, RichText::new(tf("Capture {name}, the enemy capital, to win the campaign.", &[("name", &s.name)])).color(AMBER));
+                w::pretty_label(ui, RichText::new(tf("Capture {name}, the enemy capital, to win the campaign.", &[("name", &s.name)])).color(CREAM));
             }
             w::pretty_label(ui, RichText::new(t("Uncharted: take a system beside it to learn what holds it and what it brings.")).color(TEXT));
             if c.held_count(Reward::Sensors) == 0 {
@@ -105,7 +105,7 @@ impl ConquestPage {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     w::tag(ui, &m.size, STEEL);
                     w::tag(ui, &tf("UP TO {n} PLAYERS", &[("n", &m.start_positions)]), STEEL);
-                    if i == c.capital { w::tag(ui, "CAPITAL", AMBER); }
+                    if i == c.capital { w::tag(ui, "CAPITAL", CREAM); }
                     if i == c.home { w::tag(ui, "HOME", Color32::from_rgb(150, 190, 240)); }
                 });
             }
@@ -153,7 +153,7 @@ impl ConquestPage {
         // The system the enemy strikes from: taking it ends that.
         if let Some(counter) = c.counter.filter(|counter| counter.from == i) {
             ui.add_space(4.0);
-            w::pretty_label(ui, RichText::new(tf("Taking it breaks up the enemy's attack on {system}.", &[("system", &c.systems[counter.system].name)])).color(AMBER));
+            w::pretty_label(ui, RichText::new(tf("Taking it breaks up the enemy's attack on {system}.", &[("system", &c.systems[counter.system].name)])).color(CREAM));
         }
         if let Some(m) = map
             && !m.description.is_empty()
@@ -193,7 +193,7 @@ impl ConquestPage {
             ui.add_space(4.0);
             if c.attackable(i) {
                 if c.setup(i, &assets.maps).is_none() {
-                    ui.add(egui::Label::new(RichText::new(t("This battlefield is unavailable. Enable its map pack, then return to Conquest.")).color(AMBER)).wrap());
+                    ui.add(egui::Label::new(RichText::new(t("This battlefield is unavailable. Enable its map pack, then return to Conquest.")).color(WARN)).wrap());
                 }
             } else if c.won {
                 w::pretty_label(ui, RichText::new(t("The enemy capital has fallen. This campaign is complete.")).color(GREEN));
@@ -217,7 +217,7 @@ impl ConquestPage {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let ready = c.setup(i, &assets.maps).is_some() && self.pending_deployment.is_none();
-            let veterans = (width * 0.34).clamp(110.0, 150.0);
+            let veterans = (width * 0.34).clamp(116.0, 150.0);
             let go = if c.defendable(i) { n("DEFEND") } else { n("ATTACK") };
             if panel::hero_button(ui, go, vec2(width - veterans - 8.0, 54.0), ready).clicked() {
                 self.briefing = Some(i);
@@ -304,7 +304,7 @@ impl ConquestPage {
                 1 => t("The enemy capital is within reach").to_string(),
                 n => tf("Shortest route: {n} battles from your territory to the capital.", &[("n", &n)]),
             };
-            w::pretty_label(ui, RichText::new(route).color(AMBER));
+            w::pretty_label(ui, RichText::new(route).color(CREAM));
             ui.horizontal_wrapped(|ui| {
                 if ui.add(ActionButton::secondary("VIEW CAPITAL")).clicked() { self.selected = Some(c.capital); }
                 let mut route = self.show_route;
@@ -325,7 +325,7 @@ impl ConquestPage {
         if !c.won {
             let milestone = c.next_slot_in().map_or_else(|| t("All transport berths available in this galaxy are unlocked.").to_string(), |n|
                 tf("Secure {n} more systems to unlock another veteran berth.", &[("n", &n)]));
-            w::pretty_label(ui, RichText::new(milestone).color(AMBER));
+            w::pretty_label(ui, RichText::new(milestone).color(CREAM));
         }
         // What the systems held bring.
         ui.add_space(8.0);
@@ -364,7 +364,7 @@ impl ConquestPage {
 
     fn veterans_panel(&mut self, ui: &mut egui::Ui, assets: &Assets, c: &Conquest, portraits: &mut crate::encyclopaedia::Portraits) {
         let selected = c.deployment_indices();
-        w::pretty_label(ui, RichText::new(tf("{selected} / {slots} selected · {reserve} in reserve", &[("selected", &selected.len()), ("slots", &c.slots()), ("reserve", &c.roster.len().saturating_sub(selected.len()))])).color(AMBER));
+        w::pretty_label(ui, RichText::new(tf("{selected} / {slots} selected · {reserve} in reserve", &[("selected", &selected.len()), ("slots", &c.slots()), ("reserve", &c.roster.len().saturating_sub(selected.len()))])).color(CREAM));
         let mode = if c.deployment.is_none() { t("Automatic: the most experienced veterans deploy first.") }
             else { t("Custom selection for the next battle. Automatic selection resumes after the battle.") };
         w::pretty_label(ui, RichText::new(mode).color(STEEL));
@@ -401,7 +401,7 @@ impl ConquestPage {
                                 ui.set_max_width(ui.available_width());
                                 w::pretty_label(ui, RichText::new(&name).color(TEXT_BRIGHT));
                                 let xp = format!("{:.1}", veteran.xp.to_f64());
-                                w::pretty_label(ui, RichText::new(tf("{rank} · {xp} XP", &[("rank", &rank_name(veteran.rank())), ("xp", &xp)])).color(AMBER));
+                                w::pretty_label(ui, RichText::new(tf("{rank} · {xp} XP", &[("rank", &rank_name(veteran.rank())), ("xp", &xp)])).color(CREAM));
                                 let status = if available.is_none() { t("Unavailable in the active game data; stays in reserve.") }
                                     else if selected.contains(&k) { t("Selected for deployment") } else { t("In reserve") };
                                 w::pretty_label(ui, RichText::new(status).color(STEEL));
@@ -416,7 +416,7 @@ impl ConquestPage {
     }
 
     /// A unit's portrait `size` points square (TA's picture of it while the portrait is made),
-    /// its rank in chevrons, dimmed when it stays behind; the Commander's in brass.
+    /// its rank in chevrons, dimmed when it stays behind; the Commander's edged bright.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn veteran_portrait(&mut self, ui: &mut egui::Ui, assets: &Assets, portraits: &mut crate::encyclopaedia::Portraits, veteran: &Veteran, size: f32, reserve: bool, commander: bool) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
@@ -425,14 +425,14 @@ impl ConquestPage {
         if let Some(portrait) = portrait { portrait.paint(ui.painter(), rect, Color32::WHITE); }
         else if let Some(picture) = self.unit_pic(ui.ctx(), assets, &veteran.unit) {
             ui.painter().image(picture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        } else { ui.painter().rect_filled(rect, 2.0, INSET); }
+        } else { ui.painter().rect_filled(rect, 0.0, INSET); }
         if reserve { ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(120)); }
-        let edge = if commander { AMBER } else if reserve { LINE } else { AMBER_DIM };
-        ui.painter().rect_stroke(rect, 1.0, Stroke::new(if commander { 1.6 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+        let edge = if commander { CREAM } else if reserve { LINE } else { CREAM_DIM };
+        ui.painter().rect_stroke(rect, 0.0, Stroke::new(if commander { 1.6 } else { 1.0 }, edge), egui::StrokeKind::Inside);
         let s = size / 44.0;
         for n in 0..veteran.rank() {
             let y = rect.max.y - (6.5 + n as f32 * 5.0) * s;
-            ui.painter().add(Shape::line(vec![pos2(rect.min.x + 5.0 * s, y), pos2(rect.min.x + 8.5 * s, y - 3.0 * s), pos2(rect.min.x + 12.0 * s, y)], Stroke::new(1.8 * s, AMBER)));
+            ui.painter().add(Shape::line(vec![pos2(rect.min.x + 5.0 * s, y), pos2(rect.min.x + 8.5 * s, y - 3.0 * s), pos2(rect.min.x + 12.0 * s, y)], Stroke::new(1.8 * s, CREAM)));
         }
         let name = assets.types.id(&veteran.unit).map_or_else(|| veteran.unit.clone(), |id| td(&assets.types.get(id).def.display_name).to_string());
         response.on_hover_text(tf("{unit} · {rank}", &[("unit", &name), ("rank", &rank_name(veteran.rank()))]))
@@ -460,7 +460,7 @@ impl ConquestPage {
             ui.set_width(full - 16.0);
             ui.horizontal(|ui| {
                 if let Some(heading) = heading {
-                    ui.label(RichText::new(heading).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+                    ui.label(RichText::new(heading).font(strong(10.5)).color(STEEL));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(ActionButton::secondary("SHOW").height(24.0)).clicked() {
@@ -519,7 +519,7 @@ pub(super) fn duration(ticks: u64) -> String {
 /// A box that calls for attention: a red wash and rim round `add`.
 fn alert(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
-    egui::Frame::new().fill(Color32::from_rgba_unmultiplied(120, 24, 18, 64)).stroke(Stroke::new(1.0, RED.gamma_multiply(0.6))).inner_margin(8.0).corner_radius(3).show(ui, |ui| {
+    egui::Frame::new().fill(Color32::from_rgba_unmultiplied(120, 24, 18, 64)).stroke(Stroke::new(1.0, RED.gamma_multiply(0.6))).inner_margin(8.0).show(ui, |ui| {
         ui.set_width(width - 16.0);
         add(ui);
     });
@@ -561,7 +561,7 @@ pub(super) fn reward_row(ui: &mut egui::Ui, assets: &Assets, c: &Conquest, rewar
         galaxy::paint_reward(ui.painter(), rect.center(), 17.0, reward);
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(t(reward.label())).font(strong(12.0)).color(galaxy::reward_color(reward)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+            ui.label(RichText::new(t(reward.label())).font(strong(12.0)).color(galaxy::reward_color(reward)));
             w::pretty_label(ui, RichText::new(reward_effect(assets, c, reward)).color(TEXT));
         });
     });

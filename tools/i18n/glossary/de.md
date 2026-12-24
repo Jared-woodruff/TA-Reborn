@@ -1051,3 +1051,13 @@ surprise skins are named for their colours, not word for word (Paddock is racing
 | Paddock / Dazzle / Dustbowl / Estuary (surprise skins) | Rennstall / Blendwerk / Staubsturm / Wattenmeer |
 | how it came (a setting) / CHANGED | Auslieferungszustand / GEÄNDERT |
 | what to do (the search: an action) / DEPLOYING (the play button) / A LONGER START | Aktion / RÜCKT AUS / LÄNGERER START |
+
+## The look of 1997 (December 2026)
+
+| English | Deutsch |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | Medaille |
+| wear a medal / take it off (up to five on the profile) | tragen, anlegen / ablegen |
+| the commanders of this device / change commander | Kommandanten auf diesem Gerät / Kommandant wechseln |
+| the wall (behind the title menu, with both sides' signs) | die Wand |
+| win rate / duration (a battle's) | Siegquote / Dauer |

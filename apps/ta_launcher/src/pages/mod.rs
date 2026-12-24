@@ -23,9 +23,11 @@ mod mod_wall;
 mod maps;
 mod table;
 pub(crate) use table::MapTable;
-mod plate;
+pub(crate) mod plate;
 pub(crate) use plate::{Asked, Plate, Who};
 mod play;
+mod ready;
+mod ready_plan;
 mod posters;
 pub(crate) use posters::Posters;
 mod tray;
@@ -42,14 +44,15 @@ mod debrief;
 pub(crate) use debrief::Debriefs;
 mod annals;
 pub(crate) use annals::Annals;
+pub(crate) use campaigns::Marches;
 mod campaigns;
 pub(crate) mod roster;
-mod medals;
+pub(crate) mod medals;
 pub(crate) use medals::Case;
 mod service;
 pub(crate) use service::land_of;
 mod settings;
-pub(crate) use settings::Place;
+pub(crate) use settings::{Place, Resetting};
 mod skins;
 mod skin_editor;
 mod supcom;
@@ -83,16 +86,11 @@ pub(crate) fn version_shown(version: &str) -> String {
     if version.trim().is_empty() || version == "unverified" { t("Unknown").to_string() } else { version.to_string() }
 }
 
-/// A page's heading and what it is worked with, in one row: `title`, and beside it the `tools` (a page's
-/// tabs, a search field), which have all the rest of the row. Where that is not enough for them they have the
-/// row to themselves: the rail says which page it is.
-pub(crate) fn page_head(ui: &mut Ui, title: &str, tools: impl FnOnce(&mut Ui)) {
-    page_head_about(ui, title, None, 640.0, tools);
-}
-
-/// [`page_head`] with something to say under the pointer on the title, and tools content with `least` beside it.
+/// A page's heading and what it is worked with, in one row: `title`, with something to say `about` it under the
+/// pointer, and beside it the `tools` (a page's tabs, a search field), which have all the rest of the row. Where that
+/// is less than `least` they have the row to themselves: the rail says which page it is.
 pub(crate) fn page_head_about(ui: &mut Ui, title: &str, about: Option<&str>, least: f32, tools: impl FnOnce(&mut Ui)) {
-    let heading = widgets::galley(ui, RichText::new(t(title)).font(display(26.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.6)).color(TEXT_BRIGHT));
+    let heading = crate::library::head::title_words(ui, t(title));
     let beside = ui.available_width() - heading.size().x - space::XL >= least;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -165,14 +163,18 @@ pub(super) fn note_bar<T>(ui: &mut Ui, lamp: egui::Color32, lead: Option<&str>, 
     // (The buttons measured first, unseen, to leave the words what they do not take.)
     let taken = getmods::row_width(ui, "note_bar_measure", |ui| { buttons(ui); });
     let width = ui.available_width();
-    let (mut at, end) = (26.0, (width - 6.0 - taken - 12.0).max(66.0));
+    let (mut at, end) = (40.0, (width - 8.0 - taken - 12.0).max(66.0));
     // (What it is about, left out where it would take half the line from what is said.)
-    let name = lead.map(|lead| widgets::galley(ui, RichText::new(lead).font(strong(12.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0))))
+    let name = lead.map(|lead| widgets::galley(ui, RichText::new(lead).font(strong(12.0)).color(TEXT_BRIGHT)))
         .filter(|name| name.size().x < (end - at) * 0.5);
     let told = note_words(ui, words, end - at - name.as_ref().map_or(0.0, |name| name.size().x + 12.0));
     let (rect, _) = ui.allocate_exact_size(vec2(width, TALL.max((told.size().y + 10.0).ceil())), egui::Sense::hover());
-    ui.painter().add(ta_ui::metal::well(rect, INSET));
-    ui.painter().add(ta_ui::metal::lamp(egui::pos2(rect.left() + 14.0, rect.center().y), 3.5, lamp, 1.0));
+    let mut works = ta_ui::steel::Works::new(ui.ctx(), 0.86);
+    works.of(rect).glass(rect.shrink(4.0), INSET);
+    works.slim(rect);
+    let lamps = egui::Rect::from_center_size(egui::pos2(rect.left() + 23.0, rect.center().y), vec2(15.0, 13.0));
+    works.lamps(lamps, 3, 3.0, ta_ui::steel::Lamp::of(lamp));
+    ui.painter().add(works.done());
     if let Some(name) = name {
         let width = name.size().x;
         ui.painter().galley(egui::pos2(rect.left() + at, rect.center().y - name.size().y / 2.0).round(), name, TEXT_BRIGHT);
@@ -186,7 +188,7 @@ pub(super) fn note_bar<T>(ui: &mut Ui, lamp: egui::Color32, lead: Option<&str>, 
     let cut = told.elided;
     ui.painter().galley(egui::pos2(at, rect.center().y - told.size().y / 2.0).round(), told, TEXT);
     if cut { response.hover_tip(words); }
-    let place = egui::Rect::from_min_max(egui::pos2(rect.right() - 6.0 - taken, rect.top()), egui::pos2(rect.right() - 6.0, rect.bottom()));
+    let place = egui::Rect::from_min_max(egui::pos2(rect.right() - 8.0 - taken, rect.top()), egui::pos2(rect.right() - 8.0, rect.bottom()));
     let mut own = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::left_to_right(egui::Align::Center)));
     buttons(&mut own)
 }

@@ -63,6 +63,41 @@ fn every_page_is_clear() {
     });
 }
 
+/// In every language each control on every page says its name whole in the window the launcher opens in, and in one as large
+/// as a small screen: the pages on the rail with the one shown among them, the tabs, the buttons, those of a skin drawn by
+/// lot too. (Not the names of things: a map's, a skin's.)
+#[test]
+fn every_control_says_its_name_whole() {
+    super::driven::in_every_language("app::clear::every_control_says_its_name_whole", || {
+        let (mut driven, _, _) = Driven::new("whole_names", &["Commander Alder"], vec2(1120.0, 720.0));
+        driven.with_a_game();
+        let mut short = Vec::new();
+        let mut look = |driven: &mut Driven, at: &str| {
+            for pixels in [vec2(1280.0, 720.0), vec2(1120.0, 720.0)] {
+                driven.pixels = pixels;
+                driven.settle();
+                driven.settle();
+                let named = |words: &str| driven.spoken.iter().any(|control| matches!(control.role, Role::Button | Role::Tab | Role::RadioButton) && control.name.split(',').next() == Some(words));
+                short.extend(driven.words.iter().filter(|word| word.short && word.ink.is_positive() && named(&word.text)).map(|word| format!("{at} at {}x{}: {:?} at {:?}", pixels.x, pixels.y, word.text, word.ink)));
+            }
+        };
+        for page in PAGES {
+            driven.app.open_page(page);
+            driven.settle();
+            driven.until(|driven| driven.read() && !driven.app.maps.busy() && (page != Page::Profile || driven.app.profile_read()));
+            look(&mut driven, &format!("{page:?}"));
+            if page == Page::Skins {
+                driven.app.surprise_skin(crate::skins::Surprising::Throw, "Alder".into());
+                look(&mut driven, "a surprise");
+                assert!(driven.app.skins.browser.draft.is_some());
+            }
+        }
+        short.dedup();
+        assert!(short.is_empty(), "{short:#?}");
+        driven.done();
+    });
+}
+
 /// Every page and dialog of the launcher on a copy of the profile folder `TA_SWEEP_ROOT`, at every size, in
 /// the language `TA_TEST_LANGUAGE` and `TA_LANG` name: what is not clear on them, listed.
 #[test]

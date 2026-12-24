@@ -207,18 +207,18 @@ impl LauncherApp {
         let missing = || t("Waiting for Supreme Commander: Forged Alliance to be found.").to_string();
         match choice {
             Choice::Looking => (vec![(looking(), STEEL)], Some(looking())),
-            Choice::NoGame => (vec![(missing(), AMBER)], Some(missing())),
+            Choice::NoGame => (vec![(missing(), WARN)], Some(missing())),
             Choice::Nothing(words) => (vec![(words.clone(), STEEL)], Some(words.clone())),
-            Choice::Cannot(why) => (vec![(why.clone(), AMBER)], Some(why.clone())),
+            Choice::Cannot(why) => (vec![(why.clone(), WARN)], Some(why.clone())),
             Choice::Make { detail, bytes, seconds, .. } => {
                 if let Some(blocked) = self.part_blocked_for_good(tab) {
-                    return (vec![(detail.clone(), TEXT), (blocked.to_string(), AMBER)], Some(blocked.to_string()));
+                    return (vec![(detail.clone(), TEXT), (blocked.to_string(), WARN)], Some(blocked.to_string()));
                 }
                 let estimate = tf("About {size} on the disk, {time} to make", &[("size", &supcom::size_text(*bytes)), ("time", &supcom::time_text(*seconds))]);
                 let mut lines = vec![(detail.clone(), TEXT), (estimate, STEEL)];
                 // (What it switches in the settings once made, said before it is.)
                 if let Some(switch) = self.part_switches(tab) {
-                    lines.push((switch.to_string(), SKY));
+                    lines.push((switch.to_string(), CREAM));
                 }
                 (lines, None)
             }
@@ -382,7 +382,7 @@ impl LauncherApp {
         let (mut line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
         if let Some((_, left)) = share {
             let mut end = ui.new_child(egui::UiBuilder::new().max_rect(line).layout(egui::Layout::right_to_left(egui::Align::Center)));
-            end.label(RichText::new(supcom::time_text(left)).font(strong(14.0)).color(AMBER_BRIGHT));
+            end.label(RichText::new(supcom::time_text(left)).font(strong(14.0)).color(CREAM_BRIGHT));
             end.label(widgets::caption("TIME LEFT"));
             line.max.x = (end.min_rect().left() - space::L).max(line.left() + 1.0);
         }
@@ -405,7 +405,7 @@ impl LauncherApp {
             Fate::Waiting(_) if stopping => (Raised::DARK, None, left(), None),
             Fate::Waiting(Some(why)) => (Raised::DARK, None, (why.clone(), STEEL), None),
             Fate::Waiting(None) => (Raised::DARK, None, (t("Waiting").to_string(), STEEL), None),
-            Fate::Asking => (Raised::DARK, None, (t("Waiting for your answer: another mod of its id is installed.").to_string(), AMBER), None),
+            Fate::Asking => (Raised::DARK, None, (t("Waiting for your answer: another mod of its id is installed.").to_string(), WARN), None),
             Fate::Making => {
                 let progress = self.supcom.progress_at(tab);
                 (Raised::to(self.part_share(ctx, tab)), None, (progress_words(tab, &progress, self.supcom.stopping_at(tab)), TEXT), Some(2))
@@ -413,7 +413,7 @@ impl LauncherApp {
             Fate::Ended { went, words, .. } => {
                 let (raised, mark) = match went {
                     Went::Well => (Raised::WHOLE, Some((Glyph::Tick, GREEN))),
-                    Went::Partly => (Raised::WHOLE, Some((Glyph::Tick, AMBER))),
+                    Went::Partly => (Raised::WHOLE, Some((Glyph::Tick, WARN))),
                     Went::Badly => (Raised::DARK, Some((Glyph::Close, RED))),
                     Went::Nothing => (Raised::DARK, None),
                 };
@@ -433,14 +433,14 @@ impl LauncherApp {
     /// them).
     fn part_line(&mut self, ui: &mut Ui, part: &Part, stopping: bool) {
         let tab = part.tab;
-        egui::Frame::new().fill(Color32::from_black_alpha(60)).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(3)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        egui::Frame::new().fill(Color32::from_black_alpha(60)).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::ZERO).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 fate_mark(ui, &part.fate);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.label(RichText::new(t(tab.label())).font(strong(14.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+                    ui.label(RichText::new(t(tab.label())).font(strong(14.0)).color(TEXT_BRIGHT));
                     let line = |ui: &mut Ui, words: &str, colour: Color32| {
                         ui.add(egui::Label::new(RichText::new(words).color(colour)).wrap());
                     };
@@ -448,7 +448,7 @@ impl LauncherApp {
                         Fate::Waiting(_) if stopping => line(ui, t("Not made: the import was stopped before it."), STEEL),
                         Fate::Waiting(Some(why)) => line(ui, why, STEEL),
                         Fate::Waiting(None) => line(ui, t("Waiting"), STEEL),
-                        Fate::Asking => line(ui, t("Waiting for your answer: another mod of its id is installed."), AMBER),
+                        Fate::Asking => line(ui, t("Waiting for your answer: another mod of its id is installed."), WARN),
                         Fate::Making => {
                             let progress = self.supcom.progress_at(tab);
                             line(ui, &progress_words(tab, &progress, self.supcom.stopping_at(tab)), TEXT);
@@ -1133,7 +1133,7 @@ impl LauncherApp {
             }
             let named = parts_named(&parts);
             let (words, colour, label, tip) = match kind {
-                Kind::Update => (tf("Made by an older TA Reborn: {parts}.", &[("parts", &named)]), AMBER, n("UPDATE ALL"), t("Makes each of them again from your copy of the game, one after another, as before.")),
+                Kind::Update => (tf("Made by an older TA Reborn: {parts}.", &[("parts", &named)]), WARN, n("UPDATE ALL"), t("Makes each of them again from your copy of the game, one after another, as before.")),
                 _ => (tf("Not imported yet: {parts}.", &[("parts", &named)]), STEEL, n("IMPORT IN ONE GO…"), t("Makes them one after another, each into a mod of its own, turned on once made.")),
             };
             ui.horizontal_wrapped(|ui| {
@@ -1173,7 +1173,7 @@ impl LauncherApp {
             } else {
                 tf("Made by an older TA Reborn: {parts}.", &[("parts", &parts_named(&outdated))])
             };
-            let update = super::note_bar(ui, AMBER, Some(NAME), &words, |ui| {
+            let update = super::note_bar(ui, WARN, Some(NAME), &words, |ui| {
                 let button = ui.add_enabled(!running, ActionButton::secondary("UPDATE ALL").height(24.0));
                 let button = if running { button.disabled_tip(t("Close the game first: it may be using these mods.")) } else { button.hover_tip(t("Makes each of them again from your copy of the game, one after another, as before.")) };
                 if button.clicked() {
@@ -1195,7 +1195,7 @@ impl LauncherApp {
             } else {
                 let running = self.game_running();
                 let words = tf("The import stopped as the launcher closed, before {parts} were made.", &[("parts", &parts_named(&parts))]);
-                let taken = super::note_bar(ui, AMBER, Some(NAME), &words, |ui| {
+                let taken = super::note_bar(ui, WARN, Some(NAME), &words, |ui| {
                     let import = ui.add_enabled(!running, ActionButton::secondary("IMPORT IN ONE GO…").height(24.0));
                     let import = if running { import.disabled_tip(t("Close the game first: it may be using these mods.")) } else { import.hover_tip(t("Makes them one after another, each into a mod of its own, turned on once made.")) };
                     if import.clicked() {
@@ -1219,7 +1219,7 @@ impl LauncherApp {
         if self.supcom.offer.found != Some(true) {
             return;
         }
-        let taken = super::note_bar(ui, SKY, Some(NAME), t("Bring in its maps, factions, music and menus from the copy on this computer."), |ui| {
+        let taken = super::note_bar(ui, LIVE, Some(NAME), t("Bring in its maps, factions, music and menus from the copy on this computer."), |ui| {
             if ui.add(ActionButton::secondary("IMPORT…").height(24.0)).hover_tip(t("Opens the Supreme Commander import: the game found, what to make, and the import, one part after another.")).clicked() {
                 return Some(Action::SupcomOffer(true));
             }
@@ -1256,9 +1256,9 @@ fn steps_row(ui: &mut Ui, kind: Kind, step: Step, brief: bool) {
             if i > 0 {
                 ui.label(RichText::new("›").font(strong(13.0)).color(STEEL_DIM));
             }
-            let colour = if i == at { AMBER_BRIGHT } else if i < at { STEEL } else { STEEL_DIM };
+            let colour = if i == at { CREAM_BRIGHT } else if i < at { STEEL } else { STEEL_DIM };
             let words = if brief && i != at { (i + 1).to_string() } else { format!("{}  {}", i + 1, t(s.label())) };
-            ui.label(RichText::new(words).font(strong(12.0)).color(colour).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+            ui.label(RichText::new(words).font(strong(12.0)).color(colour));
         }
     });
 }
@@ -1272,11 +1272,11 @@ fn fate_mark(ui: &mut Ui, fate: &Fate) {
     };
     match fate {
         Fate::Waiting(_) => lamp(ui, STEEL, 0.0),
-        Fate::Asking | Fate::Making => lamp(ui, AMBER, 1.0),
+        Fate::Asking | Fate::Making => lamp(ui, WARN, 1.0),
         Fate::Ended { went: Went::Well, .. } => {
             widgets::status_mark_named(ui, Mark::Ok, None);
         }
-        Fate::Ended { went: Went::Partly, .. } => lamp(ui, AMBER, 1.0),
+        Fate::Ended { went: Went::Partly, .. } => lamp(ui, WARN, 1.0),
         Fate::Ended { went: Went::Badly, .. } | Fate::Failed(_) => {
             widgets::status_mark_named(ui, Mark::Error, None);
         }
@@ -1590,7 +1590,7 @@ mod tests {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 200.0))), ..Default::default() }, |ui| {
                 ui.set_max_width(width);
                 let top = ui.cursor().top();
-                super::super::note_bar(ui, AMBER, Some("SUPREME COMMANDER"), words, |ui| {
+                super::super::note_bar(ui, WARN, Some("SUPREME COMMANDER"), words, |ui| {
                     let response = ui.add(ActionButton::secondary("UPDATE ALL").height(24.0));
                     if ui.is_visible() { ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("notice_button"), response.rect)); }
                     response.clicked().then_some(())

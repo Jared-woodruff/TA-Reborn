@@ -41,7 +41,6 @@ mod news;
 mod orbit;
 mod pad;
 mod pages;
-mod raster;
 mod relief;
 mod supcom;
 mod supcom_banners;

@@ -305,7 +305,7 @@ impl Went {
     pub fn colour(self) -> egui::Color32 {
         match self {
             Went::Well => crate::theme::GREEN,
-            Went::Partly => crate::theme::AMBER,
+            Went::Partly => crate::theme::WARN,
             Went::Badly => crate::theme::RED,
             Went::Nothing => crate::theme::STEEL,
         }
@@ -2515,7 +2515,7 @@ mod tests {
         let nothing = Outcome { stopped: true, ..Default::default() };
         let full = Outcome { imported: vec!["Open Palms".into(), "Zulu Ridge".into()], failed: failed(), cut_short: Some("There is not enough space on the disk.".into()), ..Default::default() };
         assert_eq!([&well, &partly, &badly, &broken, &nothing, &full].map(Outcome::went), [Went::Well, Went::Partly, Went::Badly, Went::Badly, Went::Nothing, Went::Partly]);
-        assert_eq!(partly.went().colour(), crate::theme::AMBER);
+        assert_eq!(partly.went().colour(), crate::theme::WARN);
         assert!(partly.notice().unwrap().contains("but 1 could not be made"));
         assert_eq!(badly.notice().unwrap(), "The Supreme Commander map could not be made: SUPREME COMMANDER… on the Maps page says why.");
         assert_eq!(badly.summary(), "The map could not be made.");

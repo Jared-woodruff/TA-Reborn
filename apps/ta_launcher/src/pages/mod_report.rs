@@ -175,23 +175,17 @@ impl ReportView {
 pub(super) fn validation_badge(status: &ValidationStatus) -> (&'static str, Color32) {
     match status {
         ValidationStatus::Unknown => (n("NOT CHECKED"), STEEL),
-        ValidationStatus::Queued => (n("CHECK QUEUED"), SKY),
-        ValidationStatus::Checking => (n("CHECKING MOD…"), SKY),
-        ValidationStatus::Stale => (n("RECHECK NEEDED"), AMBER),
+        ValidationStatus::Queued => (n("CHECK QUEUED"), LIVE),
+        ValidationStatus::Checking => (n("CHECKING MOD…"), LIVE),
+        ValidationStatus::Stale => (n("RECHECK NEEDED"), WARN),
         // (The check could not run: not the mod's errors, which are ERRORS FOUND.)
         ValidationStatus::Failed(_) => (n("CHECK FAILED"), RED),
         ValidationStatus::Ready(Status::Errors) => (n("ERRORS FOUND"), RED),
         ValidationStatus::Ready(Status::Clean) => (n("DATA CHECKS PASSED"), GREEN),
-        ValidationStatus::Ready(Status::Issues) => (n("ISSUES FOUND"), AMBER),
-        ValidationStatus::Ready(Status::Incomplete) => (n("CHECK INCOMPLETE"), AMBER),
+        ValidationStatus::Ready(Status::Issues) => (n("ISSUES FOUND"), WARN),
+        ValidationStatus::Ready(Status::Incomplete) => (n("CHECK INCOMPLETE"), WARN),
         ValidationStatus::Ready(Status::Empty) => (n("NOTHING TO CHECK"), STEEL),
     }
-}
-
-/// Both visual and screen-reader users get a labelled button; no font-dependent ⓘ.
-pub(super) fn info_button(ui: &mut Ui) -> egui::Response {
-    let response = ui.add(ActionButton::secondary("MOD INFO").height(super::getmods::BUTTON_HEIGHT).min_width(92.0));
-    response.hover_tip(t("View validation results and known compatibility issues"))
 }
 
 /// A mod's check in brief, for the library's details: its counts that count, each a lamp and a
@@ -202,7 +196,7 @@ pub(super) fn report_brief(ui: &mut Ui, saved: &SavedReport) -> bool {
     let mut open = false;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(10.0, 4.0);
-        for (label, severity, colour) in [(n("ERRORS"), Severity::Error, RED), (n("WARNINGS"), Severity::Warning, AMBER), (n("NOTES"), Severity::Info, SKY)] {
+        for (label, severity, colour) in [(n("ERRORS"), Severity::Error, RED), (n("WARNINGS"), Severity::Warning, WARN), (n("NOTES"), Severity::Info, SKY)] {
             let count = report.counted(severity);
             if count_lamp(ui, label, count, colour, false).clicked() { open = true; }
         }
@@ -300,7 +294,7 @@ fn report_dialog(ctx: &egui::Context, id: &str, name: &str, installed: bool, sta
                 let (label, color) = validation_badge(status);
                 widgets::tag(ui, label, color);
             }
-            if reviewed.is_some_and(|e| e.fit == Fit::Partly) { widgets::tag(ui, "KNOWN GAPS", AMBER); }
+            if reviewed.is_some_and(|e| e.fit == Fit::Partly) { widgets::tag(ui, "KNOWN GAPS", WARN); }
             if !installed { widgets::tag(ui, "NOT INSTALLED", STEEL); }
         };
         let buttons = |ui: &mut Ui| -> (bool, bool) {
@@ -376,7 +370,7 @@ fn report_dialog(ctx: &egui::Context, id: &str, name: &str, installed: bool, sta
 fn copy_report_button(ui: &mut Ui, copied: bool) -> egui::Response {
     // Feedback must not move RUN AGAIN onto a different row in compact translations.
     let width = [t("COPY FULL REPORT"), t("COPIED")].into_iter().map(|label| {
-        widgets::galley(ui, RichText::new(label).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.8))).size().x + 30.0
+        widgets::galley(ui, RichText::new(label).font(strong(13.5))).size().x + 30.0
     }).fold(72.0, f32::max);
     ui.add(ActionButton::secondary(if copied { "COPIED" } else { "COPY FULL REPORT" }).height(30.0).min_width(width))
 }
@@ -395,7 +389,7 @@ fn filters(ui: &mut Ui, id: &str, issues: &[Issue], view: &mut ReportView) {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let shown = &mut view.shown;
         filter_chip(ui, n("ERRORS"), count(Severity::Error), RED, &mut shown.errors).hover_tip(t("Errors in the mod, or caused by it: content the game cannot use"));
-        filter_chip(ui, n("WARNINGS"), count(Severity::Warning), AMBER, &mut shown.warnings).hover_tip(t("Things the game works round, or that show: worth putting right"));
+        filter_chip(ui, n("WARNINGS"), count(Severity::Warning), WARN, &mut shown.warnings).hover_tip(t("Things the game works round, or that show: worth putting right"));
         filter_chip(ui, n("NOTES"), count(Severity::Info), SKY, &mut shown.notes).hover_tip(t("Worth knowing; they do not count against the mod"));
         if inherited > 0 {
             filter_chip(ui, n("INHERITED"), inherited, STEEL, &mut shown.inherited).hover_tip(t("Findings in the original game, Reborn or a dependency that are there without this mod: not its doing"));
@@ -409,7 +403,7 @@ fn filters(ui: &mut Ui, id: &str, issues: &[Issue], view: &mut ReportView) {
 /// A filter: a slot with a lamp lit while its findings show, its name and how many.
 fn filter_chip(ui: &mut Ui, label: &str, count: usize, color: Color32, on: &mut bool) -> egui::Response {
     let words = format!("{}  {}", t(label), grouped(count as u64));
-    let text = widgets::galley(ui, RichText::new(&words).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+    let text = widgets::galley(ui, RichText::new(&words).font(strong(11.5)));
     let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 34.0, 26.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, &words));
     if response.clicked() {
@@ -418,7 +412,7 @@ fn filter_chip(ui: &mut Ui, label: &str, count: usize, color: Color32, on: &mut 
     }
     let hot = if response.hovered() { 1.0 } else { 0.0 };
     let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, hot, false));
+    painter.add(metal::slab(ui.ctx(), rect, Slab::Plate, hot, false));
     painter.add(metal::lamp(pos2(rect.min.x + 13.0, rect.center().y), 3.5, if *on { color } else { STEEL_DIM }, if *on { 1.0 } else { 0.15 }));
     painter.galley(pos2(rect.min.x + 25.0, rect.center().y - text.size().y / 2.0), text, if *on { TEXT_BRIGHT } else { STEEL });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -430,7 +424,7 @@ fn filter_chip(ui: &mut Ui, label: &str, count: usize, color: Color32, on: &mut 
 fn count_lamp(ui: &mut Ui, label: &str, count: usize, color: Color32, large: bool) -> egui::Response {
     let (figure, name) = if large { (display(22.0), strong(11.0)) } else { (strong(14.0), strong(10.5)) };
     let number = widgets::galley(ui, RichText::new(grouped(count as u64)).font(figure).color(if count > 0 { TEXT_BRIGHT } else { STEEL }));
-    let word = widgets::galley(ui, RichText::new(t(label)).font(name).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+    let word = widgets::galley(ui, RichText::new(t(label)).font(name).color(STEEL));
     let lamp = if large { 4.5 } else { 3.5 };
     let width = lamp * 2.0 + 8.0 + word.size().x + 6.0 + number.size().x + if large { 16.0 } else { 4.0 };
     let height = number.size().y.max(word.size().y) + if large { 10.0 } else { 2.0 };
@@ -440,8 +434,8 @@ fn count_lamp(ui: &mut Ui, label: &str, count: usize, color: Color32, large: boo
     // (Whole at a list's edge or not at all, the plate it has under the pointer counted in.)
     ta_ui::scroll::keep_together(ui, rect.expand(2.0));
     let painter = ui.painter();
-    if large { painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, if response.hovered() { 1.0 } else { 0.0 }, false)); }
-    else if response.hovered() { painter.rect_filled(rect.expand(2.0), CornerRadius::same(2), Color32::from_white_alpha(8)); }
+    if large { painter.add(metal::well(rect, if response.hovered() { PANEL_HI } else { INSET })); }
+    else if response.hovered() { painter.rect_filled(rect.expand(2.0), CornerRadius::ZERO, Color32::from_white_alpha(8)); }
     let left = rect.min.x + if large { 8.0 } else { 0.0 };
     painter.add(metal::lamp(pos2(left + lamp, rect.center().y), lamp, if count > 0 { color } else { STEEL_DIM }, if count > 0 { 1.0 } else { 0.15 }));
     let x = left + lamp * 2.0 + 8.0;
@@ -456,7 +450,7 @@ fn count_lamp(ui: &mut Ui, label: &str, count: usize, color: Color32, large: boo
 fn status_note(ui: &mut Ui, installed: bool, status: &ValidationStatus, progress: Option<&(String, Option<f32>)>) {
     match status {
         ValidationStatus::Checking => {
-            wrapped(ui, t("Checking mod files in the background. You can close this report and keep using the launcher."), SKY);
+            wrapped(ui, t("Checking mod files in the background. You can close this report and keep using the launcher."), TEXT);
             match progress {
                 Some((text, Some(fraction))) => {
                     wrapped(ui, text, STEEL);
@@ -468,8 +462,8 @@ fn status_note(ui: &mut Ui, installed: bool, status: &ValidationStatus, progress
             }
             ui.add_space(8.0);
         }
-        ValidationStatus::Queued => wrapped(ui, t("Waiting for background validation."), SKY),
-        ValidationStatus::Stale => wrapped(ui, t("This saved report is out of date. Run validation again for the current files and Reborn version."), AMBER),
+        ValidationStatus::Queued => wrapped(ui, t("Waiting for background validation."), TEXT),
+        ValidationStatus::Stale => wrapped(ui, t("This saved report is out of date. Run validation again for the current files and Reborn version."), WARN),
         ValidationStatus::Failed(error) => wrapped(ui, tf("Validation could not complete: {error}", &[("error", &t(error))]), RED),
         ValidationStatus::Unknown => wrapped(ui, if installed { t("No local check yet. Choose VALIDATE MOD to check this installation.") }
             else { t("Install this mod to validate its files. The project review is available before installation.") }, TEXT),
@@ -511,10 +505,10 @@ fn verdict(ui: &mut Ui, saved: &SavedReport, view: &mut ReportView) {
     let report = &saved.report;
     let (title, words, colour) = match report.status() {
         Status::Errors => (n("Errors to put right"), n("Errors are things the game cannot use as the mod means them, such as a unit's missing weapon or a model that does not read: it does without them. FINDINGS lists each, with how to fix it."), RED),
-        Status::Issues => (n("Warnings to look at"), n("Warnings are things the game works round, or that show in play: worth putting right, though nothing is left out for them. FINDINGS lists each, with how to fix it."), AMBER),
+        Status::Issues => (n("Warnings to look at"), n("Warnings are things the game works round, or that show in play: worth putting right, though nothing is left out for them. FINDINGS lists each, with how to fix it."), WARN),
         Status::Clean => (n("No problems found"), n("Nothing the checks read in the mod's files is missing, broken or out of reach."), GREEN),
         Status::Empty => (n("Nothing for the data checks"), n("The mod holds nothing the data checks read: no units, weapons, features, maps, models, scripts, animations or sounds."), STEEL),
-        Status::Incomplete => (n("The check did not finish"), n("It stopped before it covered every file: FINDINGS says why. What it found so far is listed."), AMBER),
+        Status::Incomplete => (n("The check did not finish"), n("It stopped before it covered every file: FINDINGS says why. What it found so far is listed."), WARN),
     };
     verdict_frame(ui, colour, |ui| {
         ui.add(egui::Label::new(RichText::new(t(title)).font(strong(17.0)).color(TEXT_BRIGHT)).wrap());
@@ -522,7 +516,7 @@ fn verdict(ui: &mut Ui, saved: &SavedReport, view: &mut ReportView) {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             for (label, severity, colour, tip) in [
                 (n("ERRORS"), Severity::Error, RED, n("Errors in the mod, or caused by it: content the game cannot use")),
-                (n("WARNINGS"), Severity::Warning, AMBER, n("Things the game works round, or that show: worth putting right")),
+                (n("WARNINGS"), Severity::Warning, WARN, n("Things the game works round, or that show: worth putting right")),
                 (n("NOTES"), Severity::Info, SKY, n("Worth knowing; they do not count against the mod")),
             ] {
                 if count_lamp(ui, label, report.counted(severity), colour, true).hover_tip(t(tip)).clicked() { view.go_to_findings(Shown::only(severity)); }
@@ -535,20 +529,20 @@ fn verdict(ui: &mut Ui, saved: &SavedReport, view: &mut ReportView) {
 /// A verdict's plate: sunk, `colour`'s bar down its left, `add`'s words in it.
 fn verdict_frame(ui: &mut Ui, colour: Color32, add: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
-    let frame = egui::Frame::new().fill(INSET).inner_margin(Margin { left: 16, right: 12, top: 10, bottom: 10 }).corner_radius(3).show(ui, |ui| {
+    let frame = egui::Frame::new().fill(INSET).inner_margin(Margin { left: 16, right: 12, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 6.0;
         add(ui);
     });
     let rect = frame.response.rect;
-    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 }, colour);
+    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, colour);
 }
 
 /// What the project saw of a reviewed release in play, in a sentence, and its colour.
 fn seen_in_play(entry: &Entry) -> (&'static str, Color32) {
     match entry.fit {
         Fit::Plays => (n("Seen in play: it installs and loads, and the computer players build and fight with it."), GREEN),
-        Fit::Partly => (n("Seen in play: it plays, with the gaps the review lists."), AMBER),
+        Fit::Partly => (n("Seen in play: it plays, with the gaps the review lists."), WARN),
         Fit::Unverified | Fit::NoFile => (n("Gameplay compatibility has not been verified for this release."), STEEL),
     }
 }
@@ -562,12 +556,12 @@ fn holds(ui: &mut Ui, own: &Own) {
         let kinds = [(n("UNITS"), own.units), (n("WEAPONS"), own.weapons), (n("FEATURES"), own.features), (n("MAPS"), own.maps), (n("SOUNDS"), own.sounds), (n("LANGUAGES"), own.translations.len() as u64), (n("COMPUTER PLAYERS"), own.computer_players), (n("FILES CHECKED"), own.files)];
         for (label, count) in kinds.into_iter().filter(|&(label, count)| count > 0 || label == "FILES CHECKED") {
             let figure = widgets::galley(ui, RichText::new(grouped(count)).font(display(22.0)).color(TEXT_BRIGHT));
-            let word = widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+            let word = widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(STEEL));
             let size = vec2(figure.size().x.max(word.size().x) + 24.0, figure.size().y + word.size().y + 12.0);
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{} {}", grouped(count), t(label))));
             let painter = ui.painter();
-            painter.add(metal::slab(ui.ctx(), rect, Slab::Slot, 0.0, false));
+            painter.add(metal::well(rect, INSET));
             painter.galley(pos2(rect.center().x - figure.size().x / 2.0, rect.min.y + 5.0), figure.clone(), TEXT_BRIGHT);
             painter.galley(pos2(rect.center().x - word.size().x / 2.0, rect.min.y + 6.0 + figure.size().y), word, STEEL);
         }
@@ -623,7 +617,7 @@ fn fix_first(ui: &mut Ui, saved: &SavedReport, view: &mut ReportView) {
     section(ui, "FIX FIRST");
     for issue in first {
         ui.add_space(2.0);
-        let colour = match issue.severity { Severity::Error => RED, _ => AMBER };
+        let colour = match issue.severity { Severity::Error => RED, _ => WARN };
         ui.horizontal_top(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::hover());
             ui.painter().add(metal::lamp(rect.center(), 3.5, colour, 1.0));
@@ -684,7 +678,7 @@ fn findings(ui: &mut Ui, installed: bool, status: &ValidationStatus, saved: Opti
         view.fixes.clear();
         view.opened.clear();
     }
-    if !saved.report.complete { wrapped(ui, t("The check did not cover every file. See the findings below before relying on this result."), AMBER); }
+    if !saved.report.complete { wrapped(ui, t("The check did not cover every file. See the findings below before relying on this result."), WARN); }
     // (Clean: nothing that counts, the original game's findings hidden. Every report holds
     // some of those, so "no findings match" would greet every clean mod.)
     if saved.report.complete && !saved.report.issues.iter().any(|i| i.affects_status) && !view.shown.inherited {
@@ -780,17 +774,17 @@ fn scope_label(layer: &str) -> String {
 /// A group's heading: folded or open, its title and how many findings it shows.
 fn group_header(ui: &mut Ui, group: Group, count: usize, folded: bool) -> egui::Response {
     let title = format!("{}  ·  {}", t(group.title()), grouped(count as u64));
-    let text = widgets::galley(ui, RichText::new(&title).font(strong(12.5)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+    let text = widgets::galley(ui, RichText::new(&title).font(strong(12.5)).color(TEXT_BRIGHT));
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, !folded, &title));
     // (As one at the list's edge, the plate it has under the pointer or not.)
     ta_ui::scroll::keep_together(ui, rect);
     let painter = ui.painter();
-    if response.hovered() { painter.rect_filled(rect, CornerRadius::same(2), Color32::from_white_alpha(6)); }
+    if response.hovered() { painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(6)); }
     // A chevron, down while open.
     let c = pos2(rect.min.x + 8.0, rect.center().y);
     let points = if folded { vec![c + vec2(-2.5, -4.5), c + vec2(2.5, 0.0), c + vec2(-2.5, 4.5)] } else { vec![c + vec2(-4.5, -2.5), c + vec2(0.0, 2.5), c + vec2(4.5, -2.5)] };
-    painter.add(egui::Shape::line(points, Stroke::new(1.8, AMBER)));
+    painter.add(egui::Shape::line(points, Stroke::new(1.8, CREAM)));
     // A rule from the title to the edge.
     let rule = rect.min.x + 28.0 + text.size().x;
     painter.galley(pos2(rect.min.x + 20.0, rect.center().y - text.size().y / 2.0), text, TEXT_BRIGHT);
@@ -800,7 +794,7 @@ fn group_header(ui: &mut Ui, group: Group, count: usize, folded: bool) -> egui::
 
 /// A finding's colour: its severity's where it counts, steel where it is inherited.
 fn colour_of(issue: &Issue) -> Color32 {
-    if !issue.affects_status { STEEL } else { match issue.severity { Severity::Error => RED, Severity::Warning => AMBER, Severity::Info => SKY } }
+    if !issue.affects_status { STEEL } else { match issue.severity { Severity::Error => RED, Severity::Warning => WARN, Severity::Info => SKY } }
 }
 
 /// Where a finding is: its file, its line, the archive it came from; its code for searching.
@@ -826,20 +820,20 @@ fn severity_tags(ui: &mut Ui, issue: &Issue) {
 /// HOW TO FIX, or HIDE THE FIX once open: whether it was pressed.
 fn fix_link(ui: &mut Ui, open: bool) -> bool {
     let label = if open { t("HIDE THE FIX") } else { t("HOW TO FIX") };
-    ui.add(egui::Label::new(RichText::new(label).font(strong(11.0)).color(SKY).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).sense(Sense::click()))
+    ui.add(egui::Label::new(RichText::new(label).font(strong(11.0)).color(CREAM)).sense(Sense::click()))
         .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// A card's bar down its left edge, in the finding's colour.
 fn bar(ui: &Ui, rect: egui::Rect, colour: Color32) {
-    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 }, colour);
+    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, colour);
 }
 
 /// One finding: its severity's bar and word with the message, where it is (file, line,
 /// archive) and HOW TO FIX, opened on a click. Returns whether the fix was toggled.
 fn issue_card(ui: &mut Ui, issue: &Issue, open: bool) -> bool {
     let mut toggled = false;
-    let frame = egui::Frame::new().fill(INSET).inner_margin(Margin { left: 14, right: 10, top: 7, bottom: 7 }).corner_radius(3).show(ui, |ui| {
+    let frame = egui::Frame::new().fill(INSET).inner_margin(Margin { left: 14, right: 10, top: 7, bottom: 7 }).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal_wrapped(|ui| {
@@ -851,7 +845,7 @@ fn issue_card(ui: &mut Ui, issue: &Issue, open: bool) -> bool {
             ui.add(egui::Label::new(RichText::new(place(issue)).font(mono(11.5)).color(STEEL_DIM)).wrap());
             if !issue.suggestion.is_empty() && fix_link(ui, open) { toggled = true; }
         });
-        if open && !issue.suggestion.is_empty() { wrapped(ui, t(&issue.suggestion), SKY); }
+        if open && !issue.suggestion.is_empty() { wrapped(ui, t(&issue.suggestion), CREAM); }
     });
     bar(ui, frame.response.rect, colour_of(issue));
     toggled
@@ -863,7 +857,7 @@ fn issue_card(ui: &mut Ui, issue: &Issue, open: bool) -> bool {
 fn family_card(ui: &mut Ui, family: &[(usize, &Issue)], open: bool, all: bool) -> (bool, bool) {
     let first = family[0].1;
     let (mut fix, mut whole) = (false, false);
-    let frame = egui::Frame::new().fill(INSET).inner_margin(Margin { left: 14, right: 10, top: 7, bottom: 7 }).corner_radius(3).show(ui, |ui| {
+    let frame = egui::Frame::new().fill(INSET).inner_margin(Margin { left: 14, right: 10, top: 7, bottom: 7 }).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal_wrapped(|ui| {
@@ -880,12 +874,12 @@ fn family_card(ui: &mut Ui, family: &[(usize, &Issue)], open: bool, all: bool) -
             ui.spacing_mut().item_spacing.x = 14.0;
             if family.len() > FAMILY_PREVIEW {
                 let label = if all { t("SHOW FEWER").to_string() } else { tf("SHOW ALL {n}", &[("n", &grouped(family.len() as u64))]) };
-                if ui.add(egui::Label::new(RichText::new(label).font(strong(11.0)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.0))).sense(Sense::click()))
+                if ui.add(egui::Label::new(RichText::new(label).font(strong(11.0)).color(CREAM)).sense(Sense::click()))
                     .on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { whole = true; }
             }
             if !first.suggestion.is_empty() && fix_link(ui, open) { fix = true; }
         });
-        if open && !first.suggestion.is_empty() { wrapped(ui, t(&first.suggestion), SKY); }
+        if open && !first.suggestion.is_empty() { wrapped(ui, t(&first.suggestion), CREAM); }
     });
     bar(ui, frame.response.rect, colour_of(first));
     (fix, whole)
@@ -898,7 +892,7 @@ fn project_review(ui: &mut Ui, entry: &Entry) {
     let verified = !matches!(entry.fit, Fit::Unverified | Fit::NoFile);
     verdict_frame(ui, colour, |ui| {
         ui.add(egui::Label::new(RichText::new(tf("Reviewed release: {version}", &[("version", &version)])).font(strong(17.0)).color(TEXT_BRIGHT)).wrap());
-        wrapped(ui, t(words), if verified { colour } else { AMBER });
+        wrapped(ui, t(words), if verified { colour } else { WARN });
         if !entry.note.is_empty() {
             wrapped(ui, t(entry.note), TEXT);
         } else if verified && entry.review_issues().is_empty() {
@@ -910,14 +904,14 @@ fn project_review(ui: &mut Ui, entry: &Entry) {
     if !entry.review_issues().is_empty() { section(ui, "KNOWN GAPS"); }
     for issue in entry.review_issues() {
         ui.add_space(6.0);
-        egui::Frame::new().fill(INSET).inner_margin(Margin::same(10)).corner_radius(3).show(ui, |ui| {
+        egui::Frame::new().fill(INSET).inner_margin(Margin::same(10)).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             if issue.inherited { widgets::tag(ui, "INHERITED", STEEL); }
-            ui.add(egui::Label::new(RichText::new(t(issue.title)).font(strong(14.0)).color(if issue.inherited { STEEL } else { AMBER })).wrap());
+            ui.add(egui::Label::new(RichText::new(t(issue.title)).font(strong(14.0)).color(if issue.inherited { STEEL } else { WARN })).wrap());
             ui.add(egui::Label::new(RichText::new(issue.code).font(mono(12.0)).color(STEEL)).wrap());
             ui.add(egui::Label::new(RichText::new(issue.path).font(mono(12.0)).color(STEEL)).wrap());
             wrapped(ui, t(issue.detail), TEXT);
-            wrapped(ui, tf("Suggested action: {action}", &[("action", &t(issue.suggestion))]), SKY);
+            wrapped(ui, tf("Suggested action: {action}", &[("action", &t(issue.suggestion))]), CREAM);
         });
     }
 }

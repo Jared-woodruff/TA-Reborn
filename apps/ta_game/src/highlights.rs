@@ -70,6 +70,18 @@ pub enum MomentKind {
     Commander,
 }
 
+impl MomentKind {
+    /// Its colour wherever a moment is marked or named (over a replay's timeline, in a film's and a
+    /// clip's titles): a nuke's red, a Commander's cream, any other fight's green.
+    pub fn colour(self) -> Color32 {
+        match self {
+            MomentKind::Nuke => Color32::from_rgb(255, 96, 70),
+            MomentKind::Commander => Color32::from_rgb(240, 236, 220),
+            MomentKind::Battle => pal().live_bright,
+        }
+    }
+}
+
 /// One of the battle's decisive moments.
 #[derive(Clone, Debug)]
 pub struct Moment {
@@ -499,11 +511,11 @@ impl Reel {
                 ui.set_opacity(card);
                 ui.vertical_centered(|ui| {
                     let header = tf("HIGHLIGHT {n} OF {count}", &[("n", &(self.index + 1)), ("count", &count)]);
-                    ui.label(RichText::new(header).font(strong(14.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(2.0)));
+                    ui.label(RichText::new(header).font(strong(14.0)).color(STEEL));
                     ui.add_space(6.0);
-                    ta_ui::panel::glow_title(ui, title, 46.0, if m.kind == MomentKind::Battle { AMBER } else { RED });
+                    ta_ui::panel::glow_title(ui, title, 46.0, if m.kind == MomentKind::Battle { CREAM } else { RED });
                     ui.add_space(4.0);
-                    ui.label(RichText::new(format!("{} · {detail}", clock(m.start))).font(strong(15.0)).color(TEXT).extra_letter_spacing(ta_ui::i18n::tracking(0.6)));
+                    ui.label(RichText::new(format!("{} · {detail}", clock(m.start))).font(strong(15.0)).color(TEXT));
                     if let Some(p) = game.catch_up_progress() {
                         ui.add_space(14.0);
                         ta_ui::panel::progress_bar(ui, p, 260.0);
@@ -525,8 +537,8 @@ impl Reel {
             egui::Area::new(Id::new("reel_caption")).anchor(Align2::LEFT_BOTTOM, vec2(28.0, -bar - 18.0)).order(Order::Foreground).interactable(false).show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 ui.set_opacity(1.0 - card);
-                ui.label(RichText::new(tf("HIGHLIGHT {n} OF {count}", &[("n", &(self.index + 1)), ("count", &count)])).font(strong(12.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.6)));
-                ui.label(RichText::new(t(title)).font(display(30.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+                ui.label(RichText::new(tf("HIGHLIGHT {n} OF {count}", &[("n", &(self.index + 1)), ("count", &count)])).font(strong(12.0)).color(STEEL));
+                ta_ui::metal::embossed_label(ui, RichText::new(t(title)).font(display(30.0)), TEXT_BRIGHT);
                 ui.label(RichText::new(format!("{} · {detail}", clock(game.sim.tick))).font(strong(13.0)).color(TEXT));
             });
         }

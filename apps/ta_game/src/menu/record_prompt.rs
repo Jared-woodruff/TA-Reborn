@@ -9,6 +9,7 @@ use ta_config::records::RecordMod;
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::record_mods::{self, Line, Tone};
+use ta_ui::steel::Lamp;
 use ta_ui::widgets::ActionButton;
 
 use super::{Menu, MenuAction};
@@ -65,10 +66,10 @@ impl Menu {
         // (Its map, with the mods on now: without it, it cannot open as it is.)
         let map_here = assets.vfs.exists(&format!("maps/{}.tnt", prompt.record.setup.map));
         let title = if mods_differ { t("MADE WITH OTHER MODS") } else { t("MADE WITH OTHER GAME DATA") };
-        let accent = if lines.iter().any(|l| l.tone == Tone::Bad) { RED } else { AMBER };
+        let lamps = if lines.iter().any(|l| l.tone == Tone::Bad) { Lamp::Red } else { Lamp::Amber };
         let width = (ctx.content_rect().width() - 80.0).clamp(1.0, 620.0);
         let mut choice = None;
-        let response = panel::modal(ctx, "record_mods_prompt", Panel::new(title).width(width).exit(Exit::Close).accent(accent), true, |ui| {
+        let response = panel::modal(ctx, "record_mods_prompt", Panel::new(title).width(width).exit(Exit::Close).lamps(lamps), true, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.add(egui::Label::new(RichText::new(&prompt.record.title).font(strong(15.0)).color(TEXT_BRIGHT)).wrap());
             if !lines.is_empty() {
@@ -88,7 +89,7 @@ impl Menu {
             };
             ui.add(egui::Label::new(RichText::new(why).color(TEXT)).wrap());
             if !map_here {
-                ui.add(egui::Label::new(RichText::new(tf("Its map, {map}, is not installed with the mods on now: it opens only with the mods it was made with.", &[("map", &prompt.record.setup.map)])).color(AMBER)).wrap());
+                ui.add(egui::Label::new(RichText::new(tf("Its map, {map}, is not installed with the mods on now: it opens only with the mods it was made with.", &[("map", &prompt.record.setup.map)])).color(WARN)).wrap());
             }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {

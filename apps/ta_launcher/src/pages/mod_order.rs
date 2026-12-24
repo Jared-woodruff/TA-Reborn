@@ -1,51 +1,52 @@
-//! The Mods page's load order: the mods that are on, a steel plate each, in the order the game loads
-//! them. Each lies over the foot of the one before it, as its files do (where two change the same one,
-//! the later wins), and all of them over the game itself. To drag into place, or move with the keys or
-//! the buttons (`sliding.rs`: the plate in hand follows the pointer, the others slide apart). A plate
+//! The Mods page's load order: the mods that are on, a row each on a great screen, in the order the game loads
+//! them, under the game itself (where two change the same file, the lower one wins). To drag into place, or move
+//! with the keys or the buttons (`sliding.rs`: the row in hand follows the pointer, the others slide apart). A row
 //! says which of the others share files with it, and who wins them; where there is nothing to say, it
 //! says nothing. With the pointer on it, it is joined to theirs; and while one is in hand all of this is
 //! as it would be, were it let go there. What is wrong with the order stands over it, with what puts it
 //! right; under it, which mods the game loads elsewhere than they stand; and at its foot the mods that
 //! are off, to turn on from here. Over them, the mod sets: load orders saved by name, one chosen to make
-//! it the order on (the Play page's banner has the chooser too).
+//! it the order on (the Play page has the chooser too).
 
 use std::collections::BTreeMap;
 
 use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, PointerButton, Pos2, Rangef, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
+use ta_ui::steel::{self, Works};
 use ta_ui::{metal, motion};
 
 use super::{getmods, mod_wall, posters, sentence};
 use crate::app::{Action, LauncherApp, ModsTab};
 use crate::catalogue::Entry;
 use crate::getmods::Stage;
+use crate::library::screen::{self, Screen, wash};
 use crate::mod_library::{self, Pressed, Step, Would};
 use crate::modlist::{self, Blocker, Resolution};
 use crate::shares::Shared;
 use crate::sliding;
 use crate::theme::*;
-use crate::widgets::{self, Glyph, Mark};
+use crate::widgets::{self, Glyph, ListLook as _, Mark};
 
-/// From one plate to the next, in a window no higher than most: six of them and more.
+/// From one row to the next, in a window no higher than most: six of them and more.
 const ROW: f32 = 52.0;
-/// How far a plate goes on, under the next.
-const LAP: f32 = 8.0;
-/// The game's own plate, at the head of the order.
-const BASE_ROW: f32 = 40.0;
-/// Down the left of the plates, where those of mods that share files are joined.
-const LANE: f32 = 16.0;
-/// Across a plate: its grip, its number, its picture ([`words_at`]: and the words).
+/// The game's own row, at the head of the order.
+const BASE_ROW: f32 = 42.0;
+/// Down the left of the rows, where those of mods that share files are joined.
+const LANE: f32 = 20.0;
+/// Across a row: its grip, its number, its picture ([`words_at`]: and the words).
 const GRIP_AT: f32 = LANE + 10.0;
 const NUMBER_AT: f32 = LANE + 26.0;
 const PICTURE_AT: f32 = LANE + 60.0;
 /// At its other end: how far in, its switch, and its four moves before it.
-const END: f32 = 12.0;
-const SWITCH: f32 = 48.0;
+const END: f32 = 14.0;
+const SWITCH: f32 = 66.0;
 const MOVES: f32 = 4.0 * 26.0 + 3.0 * 4.0;
 /// The mods that are off, a tile each: no narrower than this, so high, so far apart.
 const TILE: Vec2 = vec2(236.0, 46.0);
 const APART: f32 = 8.0;
+/// The strip over them.
+const OFF_HEAD: f32 = 34.0;
 /// How long a mod is waited for that was turned on from its tile (it may have been asked about first).
 const COMES: f64 = 1.0;
 /// How long the word on who wins takes to turn over, and what is not about the mod in hand to go dim.
@@ -60,16 +61,16 @@ const SAME_PLACE: f32 = 4.0;
 /// How high a mod moved by a button or the keys goes over the others on its way (1: in hand).
 pub(super) const HOP: f32 = 0.7;
 
-/// How far one plate is from the next in this window: higher where there is room, for their pictures.
+/// How far one row is from the next in this window: higher where there is room, for their pictures.
 fn pitch(ctx: &egui::Context) -> f32 {
     (ROW + (ctx.content_rect().height() - 720.0) * 0.045).round().clamp(ROW, 68.0)
 }
 
-/// How wide the picture is on a plate of a row so wide, and where the words start past it.
+/// How wide the picture is on a row so wide, and where the words start past it.
 fn picture_width(row: f32) -> f32 { ((row - 480.0) * 0.55).round().clamp(84.0, 280.0) }
 fn words_at(row: f32) -> f32 { PICTURE_AT + picture_width(row) + 10.0 }
 
-/// A plate of the order, as it is drawn this frame.
+/// A row of the order, as it is drawn this frame.
 struct Row<'a> {
     id: &'a str,
     /// Its place in the order, of how many; and the one it has while a mod is in hand, were that
@@ -134,7 +135,7 @@ struct Fixes {
 
 impl LauncherApp {
     pub(super) fn load_order_view(&mut self, ui: &mut Ui) {
-        // The mod sets, once there is one. (Before that, the game's plate has the button that saves one.)
+        // The mod sets, once there is one. (Before that, the game's row has the button that saves one.)
         if !self.config.mods.sets.is_empty() {
             self.loadouts(ui);
             ui.add_space(space::S);
@@ -155,8 +156,14 @@ impl LauncherApp {
         let foot = self.order_foot(self.mod_library.order.would.as_ref().map_or(&enabled, |would| &would.on));
         let under = if foot.is_empty() { 0.0 } else { FOOT + space::S + ui.spacing().item_spacing.y };
         let pitch = pitch(&ctx);
-        self.order_needs(ui, ROW * 1.5 + under);
-        let height = (ui.available_height() - under).max(ROW * 1.5);
+        let weight = screen::weight(&ctx);
+        let least = ROW * 1.5 + BASE_ROW + Screen::over(weight) + 2.0 * steel::half(weight);
+        self.order_needs(ui, least + under);
+        let height = (ui.available_height() - under).max(least);
+        let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let list = screen::of(&ctx, room);
+        list.glass(ui);
+        let seen = list.view();
 
         let (pointer, clicked, wheel, dt, now) = ctx.input(|i| (i.pointer.interact_pos().filter(|_| i.pointer.any_down() || i.pointer.any_released()).or(i.pointer.latest_pos()),
             i.pointer.primary_clicked(), i.smooth_scroll_delta().y, i.stable_dt.min(0.1), i.time));
@@ -200,17 +207,18 @@ impl LauncherApp {
         };
         let place: BTreeMap<&str, usize> = order.iter().enumerate().map(|(at, id)| (id.as_str(), at)).collect();
         let whole = self.mod_library.shares.whole(&self.mods, &enabled);
-        let mut area = egui::ScrollArea::vertical().id_salt("mod_load_order").max_height(height).auto_shrink([false, true]);
+        let mut area = egui::ScrollArea::vertical().id_salt("mod_load_order").max_height(seen.height()).min_scrolled_height(seen.height()).auto_shrink([false, false]);
         if let Some(offset) = self.capture_scroll { area = area.vertical_scroll_offset(offset); }
         let mut asked: Vec<(usize, Asked)> = Vec::new();
         let mut actions = Vec::new();
         let mut revealed = false;
-        let mut out = ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| {
+        let mut own = ui.new_child(UiBuilder::new().max_rect(Rect::from_x_y_ranges(list.path.x_range(), seen.y_range())).layout(Layout::top_down(Align::Min)));
+        let mut out = ta_ui::scroll::show_list(&mut own, area, ta_ui::scroll::Behind::Sheet, steel::half(weight), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let shift = self.mod_library.order.rows.all();
             if self.base_plate(ui, shift) { actions.push(Action::SaveModSetAs(enabled.clone())); }
             // (The plates' room at once, each in it where it is drawn: on its way to its place, or in hand.)
-            let (list, _) = ui.allocate_exact_size(vec2(ui.available_width(), enabled.len() as f32 * pitch + LAP), Sense::hover());
+            let (list, _) = ui.allocate_exact_size(vec2(ui.available_width(), enabled.len() as f32 * pitch), Sense::hover());
             let place_of = |at: usize| Rect::from_min_size(pos2(list.left(), list.top() + at as f32 * pitch), vec2(list.width(), pitch));
             let mut over = ui.new_child(UiBuilder::new().max_rect(list));
             // (A mod just turned on from its tile comes from there.)
@@ -246,7 +254,7 @@ impl LauncherApp {
             if let Some(held) = &rows.hand {
                 // (Where it would land: a slot in the list.)
                 let slot = place_of(held.slot);
-                ui.painter().add(metal::well(Rect::from_min_max(pos2(slot.left() + LANE, slot.top() + LAP), slot.max), INSET));
+                ui.painter().add(metal::well(Rect::from_min_max(pos2(slot.left() + LANE, slot.top() + 2.0), slot.max - vec2(2.0, 2.0)), INSET));
             }
             let rects: Vec<Rect> = enabled.iter().enumerate().map(|(at, id)| place_of(at).translate(vec2(0.0, rows.off(id, at)))).collect();
             lane(ui, list.left(), &std::iter::once(list.top() - BASE_ROW * 0.5 + shift).chain(rects.iter().map(|rect| rect.center().y)).collect::<Vec<_>>());
@@ -281,6 +289,8 @@ impl LauncherApp {
             // (The arrows go from mod to mod, on into those off, and along a row to its buttons.)
             order_arrows(ui, enabled.iter().map(|id| Id::new(("load_order_row", id))).zip(rects).collect(), tiles, across);
         });
+
+        list.steel(ui, |_| {});
 
         // What was asked of the rows.
         let mut focus = None;
@@ -329,7 +339,7 @@ impl LauncherApp {
             // (The list runs on at its edges, as far as its last mod, and with the wheel: egui
             // scrolls nothing while something is dragged.)
             let by = run_on(at.y, out.inner_rect.y_range()) * dt - wheel;
-            let end = (BASE_ROW + count as f32 * pitch + LAP - out.inner_rect.height()).clamp(0.0, most).max(offset);
+            let end = (BASE_ROW + count as f32 * pitch - out.inner_rect.height()).clamp(0.0, most).max(offset);
             next = (offset + by).clamp(0.0, end);
         }
         if let Some((from, to, by)) = moved.filter(|(from, to, _)| from != to) {
@@ -430,43 +440,48 @@ impl LauncherApp {
         }
     }
 
-    /// The mod sets' chooser: the sets to make the load order, each with its mods on hover. `compact`: the
-    /// Play page's, there only once a set is saved: the set the order is now by its name (else UNSAVED
-    /// ORDER). Else the one after the sets' cards, which show that: all of them, as wide as its place.
-    pub(crate) fn mod_set_chooser(&mut self, ui: &mut Ui, compact: bool) {
-        let sets = &self.config.mods.sets;
-        if sets.is_empty() && compact { return; }
-        let current = self.config.mods.set_of(&self.config.mods.enabled).map(|set| set.name.clone());
-        let shown = current.clone().unwrap_or_else(|| t("Unsaved order").to_string());
-        let label = t("MOD SET");
-        let mut job = egui::text::LayoutJob::default();
-        let width = if compact {
-            job.append(&format!("{label}  "), 0.0, egui::TextFormat::simple(strong(10.5), STEEL));
-            job.append(&shown, 0.0, egui::TextFormat::simple(body(13.0), if current.is_some() { TEXT } else { STEEL }));
-            widgets::combo_width(ui, std::iter::once(shown.clone()).chain(sets.iter().map(|set| set.name.clone())).map(|name| format!("{label}  {name}")), 140.0)
-        } else {
-            job.append(&tf("ALL SETS · {n}", &[("n", &sets.len())]), 0.0, egui::TextFormat::simple(strong(12.0), TEXT));
-            ui.available_width()
-        };
+    /// The mod set the load order is now, by its name; none where it is not one that was saved.
+    pub(crate) fn mod_set_on(&self) -> Option<String> {
+        self.config.mods.set_of(&self.config.mods.enabled).map(|set| set.name.clone())
+    }
+
+    /// The mod sets to make the load order, each with its mods on hover: the one chosen.
+    fn mod_sets(&self, ui: &mut Ui) -> Option<String> {
+        let (sets, current) = (&self.config.mods.sets, self.mod_set_on());
         let mut chosen = None;
         let names = |ids: &[String]| super::listed(&ids.iter().map(|id| self.mod_name(id)).collect::<Vec<_>>());
-        let response = egui::ComboBox::from_id_salt(("mod_set_chooser", compact)).width(width).wrap_mode(egui::TextWrapMode::Truncate)
+        if sets.is_empty() {
+            ui.label(RichText::new(t("No sets yet: SAVE AS SET… keeps the order on.")).color(STEEL));
+        }
+        for set in sets {
+            let mods = if set.mods.is_empty() { t("No mods").to_string() } else { names(&set.mods) };
+            if ui.selectable_label(current.as_deref() == Some(set.name.as_str()), &set.name).on_hover_text(mods).clicked() && current.as_deref() != Some(set.name.as_str()) {
+                chosen = Some(set.name.clone());
+            }
+        }
+        if chosen.is_some() { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
+        chosen
+    }
+
+    /// The list of them that comes down from a control of the Play page as it is pressed.
+    pub(crate) fn mod_sets_menu(&mut self, control: &egui::Response) {
+        let chosen = egui::Popup::menu(control).align(egui::emath::RectAlign::BOTTOM_END).show(|ui| {
+            ui.set_min_width(200.0);
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| self.mod_sets(ui)).inner
+        });
+        if let Some(name) = chosen.and_then(|menu| menu.inner) { self.push(Action::UseModSet(name)); }
+    }
+
+    /// The mod sets' chooser after the sets' cards, which show which one is on: all of them, as wide as its place.
+    pub(crate) fn mod_set_chooser(&mut self, ui: &mut Ui) {
+        let job = RichText::new(tf("ALL SETS · {n}", &[("n", &self.config.mods.sets.len())])).font(strong(12.0)).color(TEXT);
+        let shown = self.mod_set_on().unwrap_or_else(|| t("Unsaved order").to_string());
+        let menu = egui::ComboBox::from_id_salt("mod_set_chooser").width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate)
             .selected_text(job)
-            .show_ui(ui, |ui| {
-                if sets.is_empty() {
-                    ui.label(RichText::new(t("No sets yet: SAVE AS SET… keeps the order on.")).color(STEEL));
-                }
-                for set in sets {
-                    let mods = if set.mods.is_empty() { t("No mods").to_string() } else { names(&set.mods) };
-                    if ui.selectable_label(current.as_deref() == Some(set.name.as_str()), &set.name).on_hover_text(mods).clicked() && current.as_deref() != Some(set.name.as_str()) {
-                        chosen = Some(set.name.clone());
-                    }
-                }
-            }).response;
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, format!("{label} {shown}")));
-        let response = response.hover_tip(t("Load orders you saved by name: choose one to make it the order on"));
-        if response.changed() || chosen.is_some() { ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle); }
-        if let Some(name) = chosen { self.push(Action::UseModSet(name)); }
+            .show_list(ui, |ui| self.mod_sets(ui));
+        menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, format!("{} {shown}", t("MOD SET"))));
+        menu.response.hover_tip(t("Load orders you saved by name: choose one to make it the order on"));
+        if let Some(name) = menu.inner.flatten() { self.push(Action::UseModSet(name)); }
     }
 
     /// The load order made the set `name`'s ([`Self::turn_to_set`]); said, with UNDO.
@@ -510,7 +525,7 @@ impl LauncherApp {
                 (false, true) => tf("The mod set {name} is on, but for what is no longer installed: {mods}.", &words),
                 (false, false) => tf("The mod set {name} is on, but for what is no longer installed, {mods}, and what needs it: {needing}.", &words),
             };
-            (text, AMBER)
+            (text, WARN)
         })
     }
 
@@ -530,7 +545,7 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.add(egui::Label::new(RichText::new(tf("A mod set keeps a load order by a name: {mods}.", &[("mods", &order)])).color(TEXT)).wrap());
             ui.label(widgets::caption("NAME"));
-            let field = ui.add(egui::TextEdit::singleline(&mut dialog.name).char_limit(ta_config::MOD_SET_NAME).desired_width(ui.available_width().min(360.0)).hint_text(t("Escalation nights, Naval battles…")));
+            let field = widgets::field(ui, egui::TextEdit::singleline(&mut dialog.name).char_limit(ta_config::MOD_SET_NAME).desired_width(ui.available_width().min(360.0)).hint_text(t("Escalation nights, Naval battles…")));
             if std::mem::take(&mut dialog.focus) { field.request_focus(); }
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             let named = !dialog.name.trim().is_empty();
@@ -595,10 +610,10 @@ impl LauncherApp {
             [(_, set)] => tf("The mod set {name} is forgotten: its mods stay as they are.", &[("name", &set.name)]),
             many => tf("The mod sets {names} are forgotten: their mods stay as they are.", &[("names", &super::listed(&many.iter().map(|(_, set)| set.name.clone()).collect::<Vec<_>>()))]),
         };
-        self.notify_with(said, AMBER, n("UNDO"), Action::RestoreModSets(gone));
+        self.notify_with(said, WARN, n("UNDO"), Action::RestoreModSets(gone));
     }
 
-    /// One mod of the order, on its plate: its number, its picture, its name and what matters about it, the
+    /// One mod of the order: its number, its picture, its name and what matters about it, the
     /// others it shares files with, its switch; and its moves, while the pointer or the keys are on it.
     fn load_order_row(&self, ui: &mut Ui, row: &Row<'_>) -> Asked {
         let mut asked = Asked::default();
@@ -632,22 +647,24 @@ impl LauncherApp {
         let looked_at = row.held || row.hand.is_none() && (ui.rect_contains_pointer(rect) || in_keys);
         let lit = motion::glide(&ctx, response.id.with("lit"), if looked_at { 1.0 } else { 0.0 }, DIM);
         let words_at = words_at(rect.width());
-        if ui.is_rect_visible(rect.with_max_y(rect.bottom() + LAP)) {
+        if ui.is_rect_visible(rect) {
             plate(ui, rect, lit, row.lift);
             let painter = ui.painter();
-            for column in 0..2 {
-                for dot in 0..3 {
-                    let at = pos2(rect.left() + GRIP_AT + column as f32 * 5.0, rect.center().y - 6.0 + dot as f32 * 6.0);
-                    painter.circle_filled(at + vec2(0.7, 0.9), 1.7, Color32::from_black_alpha(170));
-                    painter.circle_filled(at, 1.6, STEEL_DIM.lerp_to_gamma(TEXT, lit));
-                }
+            for bar in 0..3 {
+                let at = Rect::from_min_size(pos2(rect.left() + GRIP_AT - 2.0, (rect.center().y - 6.0 + bar as f32 * 5.0).round()), vec2(9.0, 2.0));
+                painter.rect_filled(at.translate(vec2(1.0, 1.0)), CornerRadius::ZERO, Color32::from_black_alpha(190));
+                painter.rect_filled(at, CornerRadius::ZERO, STEEL_DIM.lerp_to_gamma(TEXT, lit));
             }
             let number = widgets::galley(ui, RichText::new(format!("{:02}", row.number + 1)).font(display(21.0)));
             let at = pos2(rect.left() + NUMBER_AT, rect.center().y - number.size().y * 0.5);
             painter.galley_with_override_text_color(at + vec2(1.0, 1.5), number.clone(), Color32::from_black_alpha(190));
-            painter.galley_with_override_text_color(at, number, if row.held { AMBER_BRIGHT } else { AMBER_DIM.lerp_to_gamma(AMBER, lit) });
+            painter.galley_with_override_text_color(at, number, if row.held { CREAM_BRIGHT } else { CREAM_DIM.lerp_to_gamma(CREAM, lit) });
             self.order_picture(ui, row, &response, lit);
-            if row.lift > 0.0 { painter.rect_stroke(whole(rect), CornerRadius::same(2), Stroke::new(1.5, AMBER.gamma_multiply(row.lift)), StrokeKind::Inside); }
+            if row.lift > 0.0 {
+                let mut works = Works::new(&ctx, 0.62);
+                works.of(whole(rect)).tint(Color32::WHITE.gamma_multiply(row.lift.min(1.0))).slim(whole(rect));
+                painter.add(works.done());
+            }
             widgets::focus_ring(ui, &response, Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), rect.max).shrink(3.0));
             if row.hand.is_none() && response.hovered() && !view.finger {
                 ctx.set_cursor_icon(egui::CursorIcon::Grab);
@@ -668,13 +685,13 @@ impl LauncherApp {
             if entry.is_none() { tags.push((t("NOT FOUND").to_string(), RED, None)); }
             else if let Some((label, colour)) = self.check_tells(id) { tags.push((t(label).to_string(), colour, Some(label))); }
             // (Hidden from the library, it loads all the same: said here, where it does.)
-            if self.config.mods.is_hidden(id) { tags.push((super::mods::hidden_label(), AMBER, None)); }
+            if self.config.mods.is_hidden(id) { tags.push((super::mods::hidden_label(), CREAM, None)); }
             if let Some(report) = self.order_words(ui, row, &name, words, tags) {
                 keys(&report, true);
                 if report.clicked() { asked.action = Some(Action::ShowModReport(id.to_string())); }
             }
             if lit > 0.0 && row.hand.is_none() && !view.finger {
-                steel_over(ui, Rect::from_min_max(pos2(end - MOVES - 6.0, rect.top() + 2.0), pos2(end + 4.0, rect.bottom() - 1.0)), 40.0, steel(lit, row.lift), lit);
+                glass_over(ui, Rect::from_min_max(pos2(end - MOVES - 6.0, rect.top() + 1.0), pos2(end + 4.0, rect.bottom() - 1.0)), 40.0, glass(row.lift), lit);
             }
         }
         // The controls at the right. (Their ids are the mod's: the keys on one go with the mod, and not to
@@ -709,7 +726,7 @@ impl LauncherApp {
         // (Over all of it.)
         let veil = motion::glide(&ctx, response.id.with("veil"), if about { 0.0 } else { 1.0 }, DIM);
         if veil > 0.0 && ui.is_rect_visible(rect) {
-            ui.painter().rect_filled(Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), rect.max), CornerRadius::ZERO, BG.gamma_multiply(0.62 * veil));
+            ui.painter().rect_filled(Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), rect.max), CornerRadius::ZERO, PANEL.gamma_multiply(0.62 * veil));
         }
         asked
     }
@@ -735,15 +752,15 @@ impl LauncherApp {
         matches!(status, ValidationStatus::Failed(_) | ValidationStatus::Ready(ta_data::validation::Status::Errors)).then(|| super::mod_report::validation_badge(&status))
     }
 
-    /// A mod's picture along its plate, going over into the steel where the words begin.
+    /// A mod's picture along its row, the glass going on past it where the words begin.
     fn order_picture(&self, ui: &Ui, row: &Row<'_>, response: &Response, lit: f32) {
         let rect = row.rect;
-        // (Clear of the light along the plate's upper edge, whatever the pixels: that goes on over it.)
-        let top = ((rect.top() + 1.0) * ui.pixels_per_point()).ceil() / ui.pixels_per_point();
-        let whole = Rect::from_min_max(pos2(rect.left() + PICTURE_AT, top), pos2(rect.left() + PICTURE_AT + picture_width(rect.width()), rect.bottom() + LAP - 1.0));
-        let frame = whole.with_max_x(whole.right() - 2.0);
+        // (Clear of the line under each row, whatever the pixels.)
+        let ppp = ui.pixels_per_point();
+        let on_pixel = |y: f32| (y * ppp).round() / ppp;
+        let frame = Rect::from_min_max(pos2(rect.left() + PICTURE_AT, on_pixel(rect.top())), pos2(rect.left() + PICTURE_AT + picture_width(rect.width()), on_pixel(rect.bottom() - 1.0)));
         let on = lit > 0.0 && response.hovered() && row.hand.is_none();
-        let room = Rect::from_min_max(frame.min + vec2(4.0, 3.0), pos2(frame.right() - frame.width() * 0.3, rect.bottom() - 2.0));
+        let room = frame.shrink2(vec2(4.0, 3.0));
         if let Some(item) = mod_library::Item::of(&self.mods, row.id) {
             let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { posters::leaning(ui, response, frame, on) };
             self.mod_picture(ui, frame, &item, &mod_wall::Seen { room, large: false, on, near: lit, lean, turn: row.at, lit: None, unmarked: false });
@@ -753,12 +770,10 @@ impl LauncherApp {
             let lights = super::bay::Lights { lamps: motion::lerp(0.20, 0.34, lit), floods: 0.0 };
             self.hangar.paint(ui.painter(), frame, room, &super::bay::Bay { face: None, hue: [1.0, 0.24, 0.16], lights, lean: Vec2::ZERO, near: 0.0 });
         }
-        let melts = (whole.width() * 0.5).min(110.0);
-        steel_over(ui, whole.with_min_x(whole.right() - 3.0), melts, steel(lit, row.lift), 1.0);
+        // (Behind the glass: in the shade at its sides.)
         let painter = ui.painter();
-        // (A window cut in the plate: its edge throws a shadow on what is behind.)
-        painter.add(metal::hgrad(Rect::from_min_max(frame.min, pos2(frame.left() + 7.0, frame.bottom())), Color32::from_black_alpha(150), Color32::TRANSPARENT));
-        painter.vline(frame.left() - 0.5, frame.y_range(), Stroke::new(1.0, Color32::from_white_alpha(20)));
+        painter.add(metal::hgrad(Rect::from_min_max(frame.min, pos2(frame.left() + 8.0, frame.bottom())), Color32::from_black_alpha(150), Color32::TRANSPARENT));
+        painter.add(metal::hgrad(Rect::from_min_max(pos2(frame.right() - 12.0, frame.top()), frame.max), Color32::TRANSPARENT, Color32::from_black_alpha(170)));
     }
 
     /// A row's words: the mod's name, its version, what there is to say of it (`tags`: the words, their
@@ -770,7 +785,7 @@ impl LauncherApp {
         // (Its second line comes in as what it says is known, the first making room.)
         let second = matches!(&row.shared, Shared::Known { over, under } if !over.is_empty() || !under.is_empty()) || row.held;
         let second = motion::glide(&ctx, key, if second { 1.0 } else { 0.0 }, DIM);
-        let tag = |(words, colour, _): &(String, Color32, Option<&'static str>)| widgets::galley(ui, RichText::new(words).font(strong(10.0)).color(*colour).extra_letter_spacing(ta_ui::i18n::tracking(0.8)));
+        let tag = |(words, colour, _): &(String, Color32, Option<&'static str>)| widgets::galley(ui, RichText::new(words).font(strong(10.0)).color(*colour));
         let marks: Vec<_> = tags.iter().map(|one| (tag(one), one.1, one.2)).collect();
         let taken: f32 = marks.iter().map(|(words, ..)| words.size().x + 12.0 + 8.0).sum();
         let beside = self.beside_name(row.id).map(|words| line(ui, &words, body(12.0), STEEL_DIM, 170.0)).filter(|beside| words.width() - taken - beside.size().x > 120.0);
@@ -798,7 +813,7 @@ impl LauncherApp {
         let mut report = None;
         for (words, colour, check) in marks {
             let rect = Rect::from_min_size(pos2(x, top + (title.size().y - 17.0) * 0.5), vec2(words.size().x + 12.0, 17.0));
-            painter.rect(rect, CornerRadius::same(2), Color32::from_black_alpha(110), Stroke::new(1.0, colour.gamma_multiply(0.5)), StrokeKind::Inside);
+            painter.rect(rect, CornerRadius::ZERO, Color32::from_black_alpha(110), Stroke::new(1.0, colour.gamma_multiply(0.5)), StrokeKind::Inside);
             painter.galley(rect.center() - words.size() * 0.5, words.clone(), colour);
             x += rect.width() + 8.0;
             if let Some(label) = check {
@@ -868,7 +883,7 @@ impl LauncherApp {
             if x + wide > at.x + width - if left > 1 { 34.0 } else { 0.0 } {
                 let more = all[k..].iter().map(|&(up, other, n)| tell(up, other, n)).collect::<Vec<_>>().join("\n");
                 let rect = Rect::from_min_size(pos2(x, at.y), vec2(30.0, CHIP));
-                painter.rect_filled(rect, CornerRadius::same(3), Color32::from_black_alpha(90));
+                painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(90));
                 painter.text(rect.center(), Align2::CENTER_CENTER, format!("+{left}"), strong(11.0), STEEL);
                 if row.hand.is_none() { ui.interact(rect, Id::new(("load_order_more", row.id)), Sense::hover()).hover_tip(more); }
                 break;
@@ -880,8 +895,8 @@ impl LauncherApp {
             let rect = Rect::from_min_size(pos2(x, at.y), vec2(wide, CHIP));
             // (Lit up as it turns.)
             let flare = (4.0 * turned * (1.0 - turned)).clamp(0.0, 1.0);
-            painter.rect_filled(rect, CornerRadius::same(3), Color32::from_black_alpha(130));
-            painter.rect(rect, CornerRadius::same(3), colour.gamma_multiply(0.07 + 0.25 * flare), Stroke::new(1.0, colour.gamma_multiply(0.45 + 0.55 * flare)), StrokeKind::Inside);
+            painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(130));
+            painter.rect(rect, CornerRadius::ZERO, colour.gamma_multiply(0.07 + 0.25 * flare), Stroke::new(1.0, colour.gamma_multiply(0.45 + 0.55 * flare)), StrokeKind::Inside);
             let turn = egui::emath::Rot2::from_angle(turned * std::f32::consts::PI);
             let arrow = [vec2(0.0, -4.0), vec2(4.0, 3.0), vec2(-4.0, 3.0)].map(|corner| pos2(rect.left() + 12.0, rect.center().y) + turn * corner);
             painter.add(egui::Shape::convex_polygon(arrow.to_vec(), colour, Stroke::NONE));
@@ -893,17 +908,17 @@ impl LauncherApp {
         }
     }
 
-    /// The game itself, at the head of the order: the plate the others lie on, bolted down, and how the
-    /// order works on it (or that nothing lies on it). `shift` under its place, the list's view having gone
+    /// The game itself, at the head of the order: what the others lie on, and how the order works
+    /// (or that nothing lies on it). `shift` under its place, the list's view having gone
     /// along with a mod. Until a mod set is saved it has the button that saves one: whether that was pressed.
     fn base_plate(&self, ui: &mut Ui, shift: f32) -> bool {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BASE_ROW), Sense::hover());
         let rect = rect.translate(vec2(0.0, shift));
-        if !ui.is_rect_visible(rect.with_max_y(rect.bottom() + LAP)) { return false; }
-        plate(ui, rect, 0.0, 0.0);
-        let whole = Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), rect.max);
-        for x in [whole.left() + 12.0, whole.right() - 12.0] { ui.painter().add(metal::rivet(pos2(x, whole.center().y), 3.6)); }
-        let mut end = whole.right() - 26.0;
+        if !ui.is_rect_visible(rect) { return false; }
+        let whole = rect;
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(90));
+        ui.painter().add(metal::seam(rect.x_range(), rect.bottom() - 1.0));
+        let mut end = whole.right() - END;
         let mut save = false;
         let mods = &self.config.mods;
         let works = if mods.enabled.is_empty() { t("No mods are on: the game plays as it came.") } else { t(LOWER_WINS) };
@@ -914,9 +929,9 @@ impl LauncherApp {
             save = button.clicked();
             end = button.rect.left() - 14.0;
         }
-        let words = Rect::from_min_max(pos2(rect.left() + NUMBER_AT, whole.top()), pos2(end, whole.bottom()));
+        let words = Rect::from_min_max(pos2(rect.left() + GRIP_AT - 2.0, whole.top()), pos2(end, whole.bottom()));
         let mut job = egui::text::LayoutJob::default();
-        job.append(t("Base game"), 0.0, egui::TextFormat::simple(strong(13.0), TEXT));
+        job.append(t("Base game"), 0.0, egui::TextFormat::simple(strong(14.0), CREAM));
         job.append(works, 12.0, egui::TextFormat::simple(body(12.0), STEEL));
         job.wrap = egui::text::TextWrapping { max_width: words.width().max(1.0), max_rows: 2, ..Default::default() };
         let words_laid = ui.painter().layout_job(job);
@@ -937,24 +952,31 @@ impl LauncherApp {
         let off: Vec<&modlist::ModEntry> = self.mods.mods.iter()
             .filter(|entry| !enabled.iter().any(|on| on == entry.id()) && !self.config.mods.is_hidden(entry.id()))
             .collect();
-        ui.add_space(space::L);
         if off.is_empty() {
+            ui.add_space(space::M);
             let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), TILE.y), Sense::hover());
             let rect = Rect::from_min_size(row.min + vec2(LANE, shift), vec2(TILE.x.min(row.width() - LANE), TILE.y));
             let library = super::loadouts::empty_place(ui, rect, Id::new("load_order_library"), t("TO THE LIBRARY"), true);
             if library.clicked() && !deaf { self.mods_tab = ModsTab::Library; }
             return (vec![(library.id, rect)], 1);
         }
-        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-        let head = head.translate(vec2(LANE, shift));
+        // (A strip of its own under the order, as a library's sections have.)
+        ui.add_space(if enabled.is_empty() { 0.0 } else { space::S });
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), OFF_HEAD), Sense::hover());
+        let head = head.translate(vec2(0.0, shift));
         if ui.is_rect_visible(head) {
-            let title = widgets::galley(ui, RichText::new(tf("OFF · {n}", &[("n", &off.len())])).font(strong(12.0)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.5)));
-            let under = line(ui, t("Installed, not loaded: turn one on to add it to the order."), body(12.0), STEEL_DIM, head.width() - LANE - title.size().x - 14.0);
+            let title = widgets::galley(ui, RichText::new(tf("OFF · {n}", &[("n", &off.len())])).font(strong(14.0)));
+            let left = head.left() + GRIP_AT - 2.0;
+            let under = line(ui, t("Installed, not loaded: turn one on to add it to the order."), body(12.5), STEEL, head.right() - END - left - title.size().x - 14.0);
             let painter = ui.painter();
-            painter.galley(pos2(head.left(), head.center().y - title.size().y * 0.5), title.clone(), STEEL);
-            painter.galley(pos2(head.left() + title.size().x + 14.0, head.center().y - under.size().y * 0.5), under, STEEL_DIM);
+            painter.rect_filled(head, CornerRadius::ZERO, Color32::from_black_alpha(90));
+            for y in [head.top(), head.bottom() - 1.0] { painter.add(metal::seam(head.x_range(), y)); }
+            let after = left + title.size().x + 14.0;
+            screen::lettered(ui, screen::level_with(&title, left, head.center().y), title, CREAM);
+            painter.galley(screen::level_with(&under, after, head.center().y), under, STEEL);
         }
-        let width = ui.available_width() - LANE;
+        ui.add_space(APART);
+        let width = ui.available_width() - LANE - END;
         let across = (((width + APART) / (TILE.x + APART)).floor() as usize).max(1);
         let tile = vec2(((width - (across - 1) as f32 * APART) / across as f32).floor(), TILE.y);
         let down = off.len().div_ceil(across);
@@ -995,24 +1017,24 @@ impl LauncherApp {
         if ui.is_rect_visible(rect) {
             let lit = motion::glide(ui.ctx(), tile.id.with("lit"), if may && (tile.hovered() || tile.has_focus()) { 1.0 } else { 0.0 }, DIM);
             let picture = Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2((rect.width() * 0.31).min(120.0), rect.height() - 2.0));
-            let words = Rect::from_min_max(pos2(picture.right() - 4.0, rect.top()), pos2(rect.right() - 30.0, rect.bottom()));
+            let words = Rect::from_min_max(pos2(picture.right() + 10.0, rect.top()), pos2(rect.right() - 30.0, rect.bottom()));
             let painter = ui.painter();
-            let steel = BG.lerp_to_gamma(PANEL_HI, 0.35 + 0.45 * lit);
-            painter.add(metal::plate(ui.ctx(), rect, steel));
+            painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(80));
+            painter.add(wash(rect, lit));
             if let Some(item) = mod_library::Item::of(&self.mods, id) {
-                let room = Rect::from_min_max(picture.min + vec2(3.0, 3.0), pos2(picture.right() - picture.width() * 0.22, picture.bottom() - 3.0));
+                let room = picture.shrink(3.0);
                 self.mod_picture(ui, picture, &item, &mod_wall::Seen { room, large: false, on: false, near: lit, lean: Vec2::ZERO, turn: 0, lit: None, unmarked: false });
             }
-            painter.add(metal::hgrad(picture.with_min_x(picture.right() - picture.width() * 0.45), steel.gamma_multiply(0.0), steel));
-            painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, LINE.lerp_to_gamma(STEEL, 0.6 * lit)), StrokeKind::Inside);
+            painter.add(metal::hgrad(picture.with_min_x(picture.right() - 12.0), Color32::TRANSPARENT, Color32::from_black_alpha(170)));
+            painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, LINE.lerp_to_gamma(STEEL, 0.6 * lit)), StrokeKind::Inside);
             widgets::focus_ring(ui, &tile, rect.shrink(2.0));
             // (What a click does: into the order. One that cannot come on says why under the pointer.)
             let cross = pos2(rect.right() - 17.0, rect.center().y);
             if may {
-                let ink = Stroke::new(2.2, STEEL_DIM.lerp_to_gamma(AMBER_BRIGHT, lit));
+                let ink = Stroke::new(2.2, STEEL_DIM.lerp_to_gamma(LIVE_BRIGHT, lit));
                 for along in [vec2(5.5, 0.0), vec2(0.0, 5.5)] { painter.line_segment([cross - along, cross + along], ink); }
             } else {
-                painter.text(cross, Align2::CENTER_CENTER, "!", strong(15.0), AMBER_DIM);
+                painter.text(cross, Align2::CENTER_CENTER, "!", strong(15.0), WARN);
             }
             let title = widgets::fitted_galley(ui, |size| RichText::new(name).font(strong(size)).color(STEEL.lerp_to_gamma(TEXT_BRIGHT, lit)), 13.5, words.width(), 0.86);
             if title.elided { tip.get_or_insert_with(|| name.to_string()); }
@@ -1090,9 +1112,20 @@ impl LauncherApp {
         matches!(self.mods.resolution, Resolution::Err(_)) && self.order_fixes(&self.config.mods.enabled).get.iter().any(|entry| entry.id == id)
     }
 
-    /// What is wrong with the order, over it, and what puts it right.
+    /// What is wrong with the order, over it, and what puts it right, on a plate with its lamps red.
     fn order_fault(&mut self, ui: &mut Ui, message: &str, enabled: &[String]) {
-        marked_lines(ui, Mark::Error, None, RichText::new(sentence(message)).color(RED));
+        widgets::card_accent(ui, Some(RED), |ui| {
+            ui.scope(|ui| {
+                // (Clear of its lamps.)
+                ui.set_max_width((ui.available_width() - 34.0).max(80.0));
+                marked_lines(ui, Mark::Error, None, RichText::new(sentence(message)).color(RED));
+            });
+            self.order_put_right(ui, enabled);
+        });
+    }
+
+    /// What puts the order right: the mods it asks for, to turn on, to get or to look for.
+    fn order_put_right(&mut self, ui: &mut Ui, enabled: &[String]) {
         let fixes = self.order_fixes(enabled);
         let upper = |name: &str| ta_ui::i18n::upper(name);
         // (A download asked for from here: how far it is, or why it failed, where it was asked for.)
@@ -1175,44 +1208,40 @@ fn run_on(y: f32, view: Rangef) -> f32 {
     (out / NEAR).clamp(-3.0, 3.0) * 320.0
 }
 
-/// The colour of a plate's steel: `lit` by the pointer or the keys, `lift`ed over the others (1: in hand).
-fn steel(lit: f32, lift: f32) -> Color32 { PANEL.lerp_to_gamma(PANEL_HI, (0.3 + 0.6 * lit).max(lift)) }
+/// The glass under a row, `lift`ed over the others (1: in hand).
+fn glass(lift: f32) -> Color32 { PANEL.lerp_to_gamma(PANEL_HI, lift.min(1.0)) }
 
-/// All of the plate that `rect` shows of: right of the lane, and on under the next.
-fn whole(rect: Rect) -> Rect { Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), pos2(rect.right(), rect.bottom() + LAP)) }
+/// All of the row at `rect` that is lifted with it: right of the lane.
+fn whole(rect: Rect) -> Rect { Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), pos2(rect.right() - 4.0, rect.bottom())) }
 
-/// A plate of the order (`rect`: what of it shows), lit along its upper edge, its shadow on the one before
-/// it. Lifted, it is over them all.
+/// What a row of the order lies on: the screen's own glass, green on it as far as it is `lit`, a hairline under it.
+/// Lifted, it is glass of its own over them all, its shadow on theirs.
 fn plate(ui: &Ui, rect: Rect, lit: f32, lift: f32) {
     let painter = ui.painter();
-    let whole = whole(rect);
     if lift > 0.0 {
-        let shadow = egui::Shadow { offset: [0, (10.0 * lift) as i8], blur: (26.0 * lift) as u8, spread: (2.0 * lift) as u8, color: Color32::from_black_alpha((170.0 * lift) as u8) };
-        painter.add(shadow.as_shape(whole, CornerRadius::same(3)));
+        let whole = whole(rect);
+        let shadow = egui::Shadow { offset: [0, (10.0 * lift) as i8], blur: (26.0 * lift) as u8, spread: (2.0 * lift) as u8, color: Color32::from_black_alpha((190.0 * lift) as u8) };
+        painter.add(shadow.as_shape(whole, CornerRadius::ZERO));
+        painter.rect_filled(whole, CornerRadius::ZERO, glass(lift));
+        painter.add(wash(whole, lit.max(lift)));
+        return;
     }
-    painter.add(metal::vgrad(Rect::from_min_max(whole.left_top() - vec2(0.0, 10.0), whole.right_top()), Color32::TRANSPARENT, Color32::from_black_alpha(130)));
-    painter.rect_filled(whole.expand2(vec2(1.0, 0.0)), CornerRadius::same(2), metal::STEEL_EDGE);
-    painter.add(metal::plate(ui.ctx(), whole, steel(lit, lift)));
-    painter.hline(whole.x_range(), whole.top() + 0.5, Stroke::new(1.0, Color32::from_white_alpha((38.0 + 46.0 * lit.max(lift)) as u8)));
-    painter.vline(whole.left() + 0.5, whole.y_range(), Stroke::new(1.0, Color32::from_white_alpha(18)));
-    painter.hline(whole.x_range(), whole.bottom() - 0.5, Stroke::new(1.0, Color32::from_black_alpha(150)));
+    painter.add(wash(Rect::from_min_max(pos2(rect.left() + LANE, rect.top()), rect.max), lit));
+    painter.add(metal::seam(Rangef::new(rect.left() + LANE, rect.right()), rect.bottom() - 1.0));
 }
 
-/// The plate's own steel again over `rect`, its grime and all, as far as `shown`, coming up over `melts`
-/// before it: where a picture on it ends, and under what comes up over the words.
-fn steel_over(ui: &Ui, rect: Rect, melts: f32, steel: Color32, shown: f32) {
-    let steel = steel.gamma_multiply(shown);
+/// `glass` again over `rect`, as far as `shown`, coming up over `melts` before it: under what comes up over the words.
+fn glass_over(ui: &Ui, rect: Rect, melts: f32, glass: Color32, shown: f32) {
+    let glass = glass.gamma_multiply(shown);
     let before = Rect::from_min_max(pos2(rect.left() - melts, rect.top()), rect.left_bottom());
-    let painter = ui.painter();
-    painter.add(metal::hgrad(before, steel.gamma_multiply(0.0), steel));
-    painter.add(metal::hgrad(rect, steel, steel));
-    painter.add(metal::grime_over(ui.ctx(), before.union(rect), shown));
+    ui.painter().add(metal::hgrad(before, glass.gamma_multiply(0.0), glass));
+    ui.painter().add(metal::hgrad(rect, glass, glass));
 }
 
 /// A chip's height, on a row's second line.
 const CHIP: f32 = 18.0;
 
-/// What the mod in hand says of those it shares files with; and how the order works, on the game's plate.
+/// What the mod in hand says of those it shares files with; and how the order works, on the game's row.
 const WINS: &str = n("wins over {name}");
 const YIELDS: &str = n("gives way to {name}");
 const LOWER_WINS: &str = n("Loaded first. Where two mods change the same file, the lower one wins.");
@@ -1222,9 +1251,9 @@ pub(super) const NONE_ON: &str = n("Turn mods on first: a set is the order of th
 /// How far the word on who wins between a mod and another it shares files with has turned over: 0 the mod,
 /// 1 the other; and its colour.
 fn turn_id(id: &str, other: &str) -> Id { Id::new(("load_order_turn", id, other)) }
-fn who_wins(turned: f32) -> Color32 { GREEN.lerp_to_gamma(AMBER, turned) }
+fn who_wins(turned: f32) -> Color32 { GREEN.lerp_to_gamma(WARN, turned) }
 
-/// The groove down the left of the plates, from the game's to the last, a tap from it to each (`taps`: how
+/// The groove down the left of the rows, from the game's to the last, a tap from it to each (`taps`: how
 /// far down): what joins those that share files lights up in it. None where nothing lies on the game's.
 fn lane(ui: &Ui, left: f32, taps: &[f32]) {
     if taps.len() < 2 { return; }
@@ -1236,9 +1265,9 @@ fn lane(ui: &Ui, left: f32, taps: &[f32]) {
     painter.vline(x + 3.0, down, Stroke::new(1.0, Color32::from_white_alpha(16)));
 }
 
-/// The plates of the mods the one at `index` shares files with, joined to it down the lane at their left:
+/// The rows of the mods the one at `index` shares files with, joined to it down the lane at their left:
 /// green to those whose files it replaces (`over`), amber to those replacing its own (`under`), turning
-/// over as its chips do; a light of that colour on their plates.
+/// over as its chips do; a light of that colour on them.
 fn join_shared(ui: &Ui, rows: &[Rect], order: &[String], index: usize, over: &[String], under: &[String]) {
     let (Some(&from), Some(id)) = (rows.get(index), order.get(index)) else { return };
     let painter = ui.painter();
@@ -1257,10 +1286,10 @@ fn join_shared(ui: &Ui, rows: &[Rect], order: &[String], index: usize, over: &[S
         painter.rect_filled(plate.with_max_x(plate.left() + 3.0), CornerRadius::ZERO, *colour);
         painter.vline(x, Rangef::new(from.center().y.min(to.center().y), from.center().y.max(to.center().y)), Stroke::new(2.0, colour.gamma_multiply(0.9)));
     }
-    for (at, colour) in joined.iter().map(|(rect, colour)| (rect.center().y, *colour)).chain(std::iter::once((from.center().y, AMBER_BRIGHT))) {
+    for (at, colour) in joined.iter().map(|(rect, colour)| (rect.center().y, *colour)).chain(std::iter::once((from.center().y, LIVE_BRIGHT))) {
         painter.hline(Rangef::new(x, from.left() + LANE), at, Stroke::new(2.0, colour.gamma_multiply(0.9)));
-        painter.circle_filled(pos2(x, at), 4.2, Color32::from_black_alpha(210));
-        painter.circle_filled(pos2(x, at), 2.8, colour);
+        painter.rect_filled(Rect::from_center_size(pos2(x, at), Vec2::splat(8.0)), CornerRadius::ZERO, Color32::from_black_alpha(210));
+        painter.rect_filled(Rect::from_center_size(pos2(x, at), Vec2::splat(5.0)), CornerRadius::ZERO, colour);
     }
 }
 
@@ -1315,7 +1344,7 @@ pub(super) mod tests {
     }
 
     /// Where a row's ▼ is (its switch right of it, and the button to the bottom), and its words.
-    fn down(row: Rect) -> Pos2 { pos2(row.right() - 115.0, row.center().y) }
+    fn down(row: Rect) -> Pos2 { pos2(row.right() - 135.0, row.center().y) }
     fn words(row: Rect) -> Pos2 { pos2(row.left() + words_at(row.width()) + 20.0, row.center().y) }
 
     fn press(at: Pos2, pressed: bool) -> Event {
@@ -1702,21 +1731,26 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// In a window of 1120 by 720, six plates and the game's are in sight whole in the room there is under
-    /// the page's head and a line of its offers, with the mod sets' cards over them too.
+    /// In a window of 1120 by 720, six plates and the game's are in sight whole, with the mod sets' cards over them too.
     #[test]
     fn six_plates_are_in_sight_in_a_window_of_the_usual_size() {
         let many: Vec<String> = (0..12).map(|at| format!("m{at:02}")).collect();
         let (ctx, mut app, dir) = order_of("in_sight", &many.iter().map(String::as_str).collect::<Vec<_>>());
-        let room = Rect::from_min_size(pos2(250.0, 200.0), vec2(848.0, 452.0));
+        app.mods_tab = ModsTab::LoadOrder;
+        let mut frame = eframe::Frame::_new_kittest();
         for sets in [0, 1, 20] {
             for at in 0..sets { app.config.mods.save_set(&format!("Set {at}"), &ids(&["m00", "m01"])); }
             for _ in 0..4 {
+                use eframe::App as _;
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1120.0, 720.0))), ..Default::default() };
-                let mut output = ctx.run_ui(raw, |ui| { ui.scope_builder(UiBuilder::new().max_rect(room), |ui| app.load_order_view(ui)); });
+                let mut output = ctx.run_ui(raw, |ui| {
+                    app.logic(ui.ctx(), &mut frame);
+                    app.ui(ui, &mut frame);
+                });
                 output.textures_delta.clear();
             }
-            let whole = many.iter().filter(|id| { let plate = row(&ctx, id); plate.top() >= room.top() && plate.bottom() <= room.bottom() }).count();
+            // (What of each the list shows: all of it.)
+            let whole = many.iter().filter(|id| ctx.read_response(Id::new(("load_order_row", id.as_str()))).is_some_and(|plate| plate.interact_rect.contains_rect(plate.rect.shrink(0.5)))).count();
             assert!(whole >= 6, "{whole} plates with {sets} sets, the first at {:?}", row(&ctx, "m00"));
         }
         drop(app);

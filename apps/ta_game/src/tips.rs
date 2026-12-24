@@ -117,8 +117,8 @@ pub fn strip(ctx: &egui::Context, tip: &str, tick: u64, view: egui::Rect) -> Opt
     let rise = (1.0 - ((secs - COMES) / 0.6).clamp(0.0, 1.0)).powi(2) * 10.0;
     let plate = Plate {
         id: "start_tip",
-        lamp: AMBER,
-        foot: AMBER_DIM,
+        lamp: LIVE,
+        foot: LIVE_DIM,
         caption: n("TIP"),
         words: tip,
         linked: false,

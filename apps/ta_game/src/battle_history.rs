@@ -192,7 +192,7 @@ impl HistoryWindow {
 /// A battle log's mark for an empty history: a slate with a time's column and lines of notices.
 fn log_mark(painter: &egui::Painter, rect: egui::Rect, colour: Color32) {
     let slate = rect.shrink2(egui::vec2(3.0, 5.0));
-    painter.rect_stroke(slate, 3.0, egui::Stroke::new(2.0, colour), egui::StrokeKind::Inside);
+    painter.rect_stroke(slate, 0.0, egui::Stroke::new(2.0, colour), egui::StrokeKind::Inside);
     for (k, length) in [0.8, 0.55, 0.7].into_iter().enumerate() {
         let y = slate.min.y + 9.0 + k as f32 * 7.5;
         painter.line_segment([egui::pos2(slate.min.x + 6.0, y), egui::pos2(slate.min.x + 10.0, y)], egui::Stroke::new(2.0, colour));
@@ -222,9 +222,9 @@ fn notice(ui: &mut egui::Ui, entry: &Entry, shaded: bool) -> bool {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             let seconds = entry.tick / 30;
-            ui.add_sized([52.0, 18.0], egui::Label::new(RichText::new(format!("{:02}:{:02}", seconds / 60, seconds % 60)).font(mono(12.5)).color(AMBER)));
+            ui.add_sized([52.0, 18.0], egui::Label::new(RichText::new(format!("{:02}:{:02}", seconds / 60, seconds % 60)).font(value(12.5)).color(CREAM)));
             if entry.repeats > 1 {
-                ui.label(RichText::new(format!("×{}", entry.repeats)).font(strong(12.0)).color(AMBER_BRIGHT));
+                ui.label(RichText::new(format!("×{}", entry.repeats)).font(strong(12.0)).color(CREAM_BRIGHT));
             }
             let chip = crate::hint::chip_size(ui.painter());
             let room = (ui.available_width() - if entry.link.is_some() { chip.x + 8.0 } else { 0.0 }).max(40.0);

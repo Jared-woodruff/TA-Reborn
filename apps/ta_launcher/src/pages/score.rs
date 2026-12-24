@@ -1,11 +1,11 @@
 //! The plate at the head of the Benchmark page: what this computer came to, over the scenes it was measured
 //! on. Its class is a medal that turns to the pointer (`crate::foundry`), with the score beside it and the
-//! three parts of that under them, each on an instrument; along the foot runs the road through the classes,
-//! the medal of the next one a mould in which the metal stands as high as the score has come. The scenes are
-//! the pictures the run took, the one looked at large on the plate, all eight in a row under it.
+//! three parts of that under them, each a row of lights; along the foot runs the road through the classes, lit
+//! as far as the score has come, the medal of the next one built as far as that. The scenes are the pictures the
+//! run took, the one looked at large on the plate, all eight in bays under it.
 //!
-//! A run that has just ended arrives, once: the score climbs, the needles with it, the metal runs from mould
-//! to mould and the medal is struck anew for each class it passes, the scenes light up and go by; it is over
+//! A run that has just ended arrives, once: the score climbs, its lights with it and those of the road from medal
+//! to medal, the medal is struck anew for each class it passes, the scenes light up and go by; it is over
 //! in three seconds, and a click or a key has it over at once. With reduced motion it is there from the start.
 
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use egui::{Color32, Context, CornerRadius, Id, Mesh, Painter, Pos2, Rect, Respon
 use ta_config::benchmark::{Mode, Part, Report, TARGET_FPS, Tier};
 use ta_ui::benchmark::SCENES;
 use ta_ui::i18n::{grouped, n, t, tf};
+use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::{metal, motion, pad};
 
@@ -25,11 +26,14 @@ pub(crate) use share::Share;
 use super::{deck, posters};
 use crate::benchmarks::Pictures;
 use crate::foundry::{self, Foundry, Piece, Stance};
+use crate::library::screen::{self, by};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
-/// The pipes round the plate, as thick as those round the Play page's banner.
-const PIPE: f32 = 4.0;
+/// What lights that are out stand in.
+const SLOT: Color32 = Color32::from_rgb(4, 7, 3);
+/// How high the scales of its three parts stand under the picture, where nothing stands beside that.
+const STRIP: f32 = 54.0;
 /// Narrower than this inside, what is told of the run stands on the picture and not beside it.
 const BESIDE: f32 = 600.0;
 /// The classes of computers, the least first.
@@ -44,7 +48,7 @@ pub(super) fn tier_color(tier: Tier) -> Color32 {
         Tier::Hammer => STEEL,
         Tier::Bulldog => GREEN,
         Tier::Goliath => SKY,
-        Tier::Commander => AMBER,
+        Tier::Commander => CREAM,
         Tier::Krogoth => RED,
     }
 }
@@ -127,20 +131,24 @@ pub(super) enum Asked {
 
 // ---- How it stands ---------------------------------------------------------------------------
 
-/// How large the plate is and where its parts stand, from its corner.
+/// How large the plate is and where its parts stand, from its corner: from the line the conduits round it run along.
 #[derive(Clone, Debug, PartialEq)]
 struct Plan {
     size: Vec2,
+    /// Of its steel.
+    weight: f32,
     /// What is told stands beside the picture (else on it).
     beside: bool,
-    /// The picture of the scene looked at; all of them.
+    /// The picture of the scene looked at; all of them (where there is a `film` of them), a bay each, in so many rows.
     screen: Rect,
+    film: bool,
     scenes: [Rect; 8],
-    /// What is told of the run, the medal in it, and its three instruments.
+    rows: usize,
+    /// What is told of the run, the medal in it, and the scales of its three parts.
     told: Rect,
     medal: Rect,
-    dials: [Rect; 3],
-    /// The road through the classes, on the steel along the foot.
+    scales: [Rect; 3],
+    /// The road through the classes, along the foot.
     road: Rect,
     /// How large the score is written, and its class.
     score: f32,
@@ -149,60 +157,73 @@ struct Plan {
 
 impl Plan {
     /// A plate `width` across, no taller than `tall` where that leaves its parts what they need.
-    fn of(width: f32, tall: f32) -> Plan {
-        let inset = metal::pipe_inset(PIPE);
-        let across = width - 2.0 * inset;
-        let gap = if across >= 1000.0 { 8.0 } else { 6.0 };
-        let road = (across * 0.068).clamp(46.0, 76.0).round();
-        let beside = across >= BESIDE;
+    fn of(width: f32, tall: f32, weight: f32) -> Plan {
+        let edge = steel::half(weight).ceil();
+        let road = (width * 0.064).clamp(46.0, 74.0).round();
+        let beside = width >= BESIDE;
         // The scenes in a row; in two where one would be a stamp.
-        let rows = if across >= 420.0 { 1 } else { 2 };
+        let rows = if width >= 420.0 { 1 } else { 2 };
         let a_row = 8 / rows;
-        let wide = ((across - gap * (a_row + 1) as f32) / a_row as f32).floor();
-        let small = vec2(wide, (wide * 9.0 / 16.0).round());
-        let film = rows as f32 * (small.y + gap) + gap;
-        let foot = road + PIPE + 2.0;
+        let small = vec2(width / a_row as f32, (width / a_row as f32 * 9.0 / 16.0).round());
+        let film = rows as f32 * small.y;
         // The picture: as high as the page has room for, in its own shape, as long as there is room beside it.
-        let (screen, instruments) = if beside {
-            let high = (tall - 2.0 * inset - film - foot).clamp(218.0, 640.0);
-            let wide = (high * 16.0 / 9.0).min((across - 318.0) / 0.86).floor();
+        let screen = if beside {
+            let high = (tall - film - road).clamp(218.0, 640.0);
+            let wide = (high * 16.0 / 9.0).min((width - 318.0) / 0.86).floor();
             let high = high.min((wide * 9.0 / 16.0).max(218.0)).round();
-            (Rect::from_min_size(pos2(inset + across - wide, inset), vec2(wide, high)), 0.0)
+            Rect::from_min_size(pos2(width - wide, 0.0), vec2(wide, high))
         } else {
-            (Rect::from_min_size(pos2(inset, inset), vec2(across, (tall * 0.40).clamp(148.0, 236.0).round())), 84.0)
+            Rect::from_min_size(Pos2::ZERO, vec2(width, (tall * 0.40).clamp(148.0, 236.0).round()))
         };
-        let told = Rect::from_min_max(pos2(inset, inset), pos2(if beside { screen.min.x + screen.width() * 0.14 } else { inset + across * 0.66 }, screen.max.y));
-        let pad = if beside { 16.0 } else { 10.0 };
-        // The instruments under what is told, or under the picture.
-        let dials_high = if beside { (told.height() * 0.32).clamp(78.0, 136.0) } else { instruments };
-        let dials_in = if beside {
-            Rect::from_min_max(pos2(told.min.x + pad * 0.5, told.max.y - dials_high), pos2(told.max.x - pad * 0.5, told.max.y))
+        let strip = if beside { 0.0 } else { STRIP };
+        let told = Rect::from_min_max(pos2(edge, edge), pos2(if beside { screen.min.x + screen.width() * 0.14 } else { edge + width * 0.66 }, screen.max.y - edge));
+        let pad = if beside { by(weight, 12.0, 18.0) } else { 10.0 };
+        // The scales one under another below what is told; or beside each other under the picture.
+        let scales_high = if beside { (told.height() * 0.30).clamp(84.0, 114.0).round() } else { STRIP };
+        let scales = if beside {
+            let each = scales_high / 3.0;
+            std::array::from_fn(|k| Rect::from_min_size(pos2(told.min.x + pad, told.max.y - pad * 0.5 - scales_high + k as f32 * each), vec2(told.width() - pad - 6.0, each - 6.0)))
         } else {
-            Rect::from_min_size(pos2(inset + 4.0, screen.max.y + 4.0), vec2(across - 8.0, dials_high - 4.0))
+            let each = (width - 2.0 * (edge + pad) + 14.0) / 3.0;
+            std::array::from_fn(|k| Rect::from_min_size(pos2(edge + pad + k as f32 * each, screen.max.y + 11.0), vec2(each - 14.0, STRIP - 22.0)))
         };
-        let each = dials_in.width() / 3.0;
-        let dials = std::array::from_fn(|k| Rect::from_min_size(pos2(dials_in.min.x + k as f32 * each, dials_in.min.y), vec2(each, dials_in.height())));
-        let film_top = screen.max.y + instruments + gap;
-        let scenes = std::array::from_fn(|k| Rect::from_min_size(pos2(inset + gap + (k % a_row) as f32 * (small.x + gap), film_top + (k / a_row) as f32 * (small.y + gap)), small));
+        let film_top = screen.max.y + strip;
+        let scenes = std::array::from_fn(|k| Rect::from_min_size(pos2((k % a_row) as f32 * small.x, film_top + (k / a_row) as f32 * small.y), small));
         // The medal under the line over it all.
-        let over = 30.0;
-        let under = if beside { dials_high + 2.0 } else { 8.0 };
+        let over = 28.0;
+        let under = if beside { scales_high + pad * 0.5 + 4.0 } else { 8.0 };
         let medal = (told.height() - over - under).clamp(70.0, 250.0).min(told.width() * 0.46).floor();
         let middle = told.min.y + over + (told.height() - over - under) / 2.0;
         let medal = Rect::from_min_size(pos2(told.min.x + pad - medal * 0.05, middle - medal / 2.0), Vec2::splat(medal));
-        let seam = film_top + film - gap;
-        let road = Rect::from_min_size(pos2(inset, seam + PIPE + 2.0), vec2(across, road));
+        let road = Rect::from_min_size(pos2(edge, film_top + film), vec2(width - 2.0 * edge, road));
         Plan {
-            size: vec2(width, road.max.y + inset),
-            beside, screen, scenes, told, medal, dials, road,
+            size: vec2(width, road.max.y),
+            weight, beside, screen, film: true, scenes, rows, told, medal, scales, road,
             score: (medal.width() * 0.42).clamp(38.0, 88.0),
             class: (medal.width() * 0.18).clamp(16.0, 36.0),
         }
     }
 
-    /// Where the seam over the steel along the foot is, from the plate's top.
-    fn seam(&self) -> f32 {
-        self.road.min.y - PIPE / 2.0 - 1.0
+    /// Its steel, over its pictures: round it all, between its scenes, and over and under them. Its corner at `at`.
+    fn steel(&self, ctx: &Context, at: Pos2) -> Shape {
+        let rect = Rect::from_min_size(at, self.size);
+        let out = rect.expand(steel::reach(self.weight));
+        let place = |part: Rect| part.translate(at.to_vec2());
+        let mut works = Works::new(ctx, self.weight);
+        // (What is told and the picture beside it are one glass: shaded as one.)
+        works.of(out).shade_inside(rect.with_max_y(at.y + self.screen.max.y), 13.0 * self.weight, 0.7);
+        let mut levels = vec![at.y + self.road.min.y];
+        if self.film {
+            for scene in self.scenes { works.shade_inside(place(scene), 10.0 * self.weight, 0.7); }
+            let film = self.scenes.iter().fold(Rect::NOTHING, |all, scene| all | *scene).translate(at.to_vec2());
+            levels.push(film.min.y);
+            if film.min.y > at.y + self.screen.max.y + 1.0 { levels.push(at.y + self.screen.max.y); }
+            if self.rows == 2 { levels.push(film.center().y); }
+            for k in 1..8 / self.rows { works.divider(at.x + self.scenes[k].min.x, film.min.y, film.max.y); }
+        }
+        for y in levels { works.divider_across(y, rect.min.x, rect.max.x); }
+        works.frame(out);
+        works.done()
     }
 }
 
@@ -345,8 +366,12 @@ impl Scoreboard {
     pub(super) fn show(&mut self, ui: &mut Ui, foundry: &mut Foundry, tells: &Tells, seen: &Seen, tall: f32, settled: bool) -> Option<Asked> {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
-        let plan = Plan::of(ui.available_width(), tall);
-        let (rect, plate) = ui.allocate_exact_size(plan.size, Sense::hover());
+        // (Its fittings stand out over it and under it.)
+        let weight = screen::weight(&ctx);
+        let out = steel::reach(weight).ceil();
+        let plan = Plan::of(ui.available_width(), tall - 2.0 * out, weight);
+        let (whole, plate) = ui.allocate_exact_size(plan.size + vec2(0.0, 2.0 * out), Sense::hover());
+        let rect = whole.shrink2(vec2(0.0, out));
         let place = |part: Rect| part.translate(rect.min.to_vec2());
         let moves = !settled && !motion::still(&ctx) && !motion::reduced(&ctx);
         let run = match tells {
@@ -407,28 +432,34 @@ impl Scoreboard {
         let mut asked = None;
 
         // The pictures.
-        painter.rect_filled(rect.shrink(metal::pipe_inset(PIPE) - 1.0), 0.0, INSET);
+        let mut glass = Works::new(&ctx, weight);
+        glass.of(rect.expand(out)).glass(rect, PANEL);
+        painter.add(glass.done());
         let screen = place(plan.screen);
         if self.screen(ui, plate.id, screen, run, seen, &plan, arriving && moment.climbed <= 0.0) {
             let picture = self.looks.and_then(|(k, ..)| part(k)).and_then(|part| part.picture.as_deref());
             asked = run.zip(picture).map(|(run, name)| Asked::Picture(ta_config::benchmark::pictures_dir(run.file).join(name)));
         }
-        for k in 0..8 {
+        let mut marks = [None; 8];
+        for (k, mark) in marks.iter_mut().enumerate() {
             // (As the run arrives they light up one after another.)
             let at = there.iter().position(|&there| there == k);
             let lit = if arriving { at.map_or(0.0, |at| motion::clamp01((moment.lit - at as f32) * 2.0)) } else { 1.0 };
-            let response = self.scene(ui, plate.id, place(plan.scenes[k]), k, part(k), tells, seen, lit);
+            let (response, on) = self.scene(ui, plate.id, place(plan.scenes[k]), k, part(k), tells, seen, lit, weight);
+            *mark = Some((response.id, on));
             if response.hovered() && ctx.input(|i| i.pointer.is_moving()) || response.gained_focus() || response.clicked() {
                 self.look(k, now);
             }
         }
 
-        // The steel along the foot, and the pipes.
-        let path = metal::pipe_frame_path(rect, PIPE);
-        let seam = rect.min.y + plan.seam();
-        painter.add(metal::plate(&ctx, Rect::from_min_max(pos2(path.min.x, seam), path.max), PANEL));
-        painter.add(metal::pipe_frame(rect, PIPE));
-        painter.add(metal::pipe_rule(path.x_range(), seam, PIPE, Some(reached.map_or(STEEL_DIM, |_| tier_color(CLASSES[class])).gamma_multiply(0.8))));
+        // The steel, and on it which of the scenes is looked at, and which has the keys.
+        painter.add(plan.steel(&ctx, rect.min));
+        for (k, mark) in marks.into_iter().enumerate() {
+            let Some((id, on)) = mark else { continue };
+            let bay = place(plan.scenes[k]).shrink(steel::rib_half(weight));
+            if on > 0.01 { painter.rect_stroke(bay, CornerRadius::ZERO, Stroke::new(2.0, LIVE.gamma_multiply(on)), StrokeKind::Inside); }
+            if let Some(response) = ctx.read_response(id) { widgets::focus_ring(ui, &response, bay); }
+        }
 
         // What is told.
         let medal = place(plan.medal);
@@ -466,10 +497,10 @@ impl Scoreboard {
                 words(ui, plate.id, told, medal, run, overall, class, moment, &plan);
                 let sweep = if arriving { moment.climbed } else { motion::out_cubic(come) };
                 let parts = [("gpu", n("GRAPHICS CARD"), scores.gpu, GPU), ("cpu", n("PROCESSOR"), scores.cpu, CPU), ("ram", n("MEMORY"), scores.ram, RAM)];
-                for ((name, title, score, colour), at) in parts.into_iter().zip(plan.dials) {
+                for ((name, title, score, colour), at) in parts.into_iter().zip(plan.scales) {
                     let shown = glide(name, score);
                     let (shown, share) = (if arriving { shown * moment.climbed } else { shown }, dialled(shown) * sweep);
-                    instrument(ui, plate.id.with(name), place(at), t(title), shown, share, colour, &lines_of(run.report, name));
+                    scale(ui, plate.id.with(name), place(at), t(title), shown, share, colour, &lines_of(run.report, name));
                 }
             }
             (Tells::UnderWay { what, how, stops }, ..) => asked = under_way(ui, told, what, how, *stops, &plan).or(asked),
@@ -523,7 +554,7 @@ impl Scoreboard {
         painter.add(metal::vgrad(Rect::from_min_max(screen.min, pos2(screen.max.x, screen.min.y + 26.0)), Color32::from_black_alpha(90), Color32::TRANSPARENT));
         if plan.beside {
             let shade = Rect::from_min_max(screen.min, pos2(screen.min.x + screen.width() * 0.34, screen.max.y));
-            painter.add(fade(shade, INSET));
+            painter.add(fade(shade, PANEL));
         } else {
             painter.add(deck::shaded(screen, screen.min.x + screen.width() * 0.62, 218));
         }
@@ -537,7 +568,7 @@ impl Scoreboard {
                 let low_at = foot - low.size().y;
                 metal::outlined(&painter, pos2(right - low.size().x, low_at), low.clone(), if part.stats.low1 < TARGET_FPS * 0.9 { RED } else { TEXT });
                 let y = low_at - 2.0 - (base - top);
-                metal::outlined(&painter, pos2(right - unit.size().x, y + base - top - metal::cap_band(&unit).1), unit.clone(), AMBER_BRIGHT);
+                metal::outlined(&painter, pos2(right - unit.size().x, y + base - top - metal::cap_band(&unit).1), unit.clone(), CREAM_BRIGHT);
                 let x = right - unit.size().x - 5.0 - figure.size().x;
                 metal::embossed(&painter, pos2(x, y - top), figure, TEXT_BRIGHT);
                 right = x.min(right - low.size().x) - 14.0;
@@ -554,7 +585,7 @@ impl Scoreboard {
         let (right, foot) = if over { (screen.max.x - 14.0, lid) } else { (right, foot) };
         // Its world and its moment: from the left where it is in the clear, else by its figures.
         let left = if plan.beside { clear.min.x } else { clear.min.x.max(right - 190.0) };
-        let title = widgets::fitted_galley(ui, |size| RichText::new(info.title).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2)), if large { 21.0 } else { 16.5 }, right - left, 0.66);
+        let title = widgets::fitted_galley(ui, |size| RichText::new(info.title).font(strong(size)), if large { 21.0 } else { 16.5 }, right - left, 0.66);
         let moment = widgets::fitted_galley(ui, |size| RichText::new(t(scene_moment(k, run))).font(body(size)), if large { 15.0 } else { 13.0 }, right - left, 0.8);
         let y = foot - moment.size().y;
         let x = |wide: f32| if plan.beside { left } else { right - wide };
@@ -563,7 +594,7 @@ impl Scoreboard {
         if opens {
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}, {}: {}", info.title, t(scene_moment(k, run)), t("Open the picture"))));
             widgets::reveal_focus(ui, &response);
-            widgets::focus_ring(ui, &response, clear.shrink(5.0));
+            widgets::focus_ring(ui, &response, clear.shrink(steel::half(plan.weight) + 4.0));
         }
         let response = if opens { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
         let clicked = opens && response.clicked();
@@ -574,9 +605,10 @@ impl Scoreboard {
         clicked
     }
 
-    /// The scene `k` small, in the row of them all, `lit` so far as the run arrives.
+    /// The scene `k` small, in its bay among them all, `lit` so far as the run arrives. How far it is marked as the one
+    /// looked at.
     #[allow(clippy::too_many_arguments)]
-    fn scene(&self, ui: &mut Ui, id: Id, rect: Rect, k: usize, part: Option<&Part>, tells: &Tells, seen: &Seen, lit: f32) -> Response {
+    fn scene(&self, ui: &mut Ui, id: Id, rect: Rect, k: usize, part: Option<&Part>, tells: &Tells, seen: &Seen, lit: f32, weight: f32) -> (Response, f32) {
         let run = if let Tells::Run(run) = tells { Some(run) } else { None };
         let response = ui.interact(rect, id.with(("scene", k)), Sense::click());
         let looked = self.looks.is_some_and(|(at, ..)| at == k);
@@ -593,29 +625,22 @@ impl Scoreboard {
         let ctx = ui.ctx();
         let painter = ui.painter();
         let hot = ctx.animate_bool_with_time(response.id.with("hot"), looked || response.hovered() || response.has_focus(), if motion::reduced(ctx) { 0.0 } else { 0.14 });
-        let inside = rect.shrink(2.0);
-        painter.rect_filled(rect, CornerRadius::same(1), INSET);
         if let Some((picture, light)) = picture_of(ctx, seen, k, part.map(|_| ())) {
             let light = light * egui::lerp(0.74..=1.0, hot) * egui::lerp(0.12..=1.0, lit);
-            painter.image(picture.id(), inside, deck::window(picture.size_vec2(), inside, 1.0 - 0.06 * hot, Vec2::ZERO), Color32::from_gray((255.0 * light) as u8));
+            painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0 - 0.06 * hot, Vec2::ZERO), Color32::from_gray((255.0 * light) as u8));
         }
+        let inside = rect.shrink(steel::rib_half(weight) + 1.0);
         if let Some(part) = part {
             // (A shade in the corner of its figure, and a glow there as it lights up.)
             let figure = painter.layout_no_wrap(format!("{:.0}", part.stats.fps), strong(if rect.width() >= 120.0 { 15.0 } else { 12.5 }), Color32::PLACEHOLDER);
             let foot = Rect::from_min_max(pos2(inside.min.x, inside.max.y - figure.size().y - 5.0), inside.max);
             painter.add(metal::vgrad(foot, Color32::TRANSPARENT, Color32::from_black_alpha((190.0 * lit) as u8)));
-            metal::outlined(painter, pos2(inside.max.x - figure.size().x - 5.0, inside.max.y - figure.size().y - 2.0), figure, (if part.stats.low1 < TARGET_FPS * 0.9 { AMBER_BRIGHT } else { TEXT_BRIGHT }).gamma_multiply(lit));
+            metal::outlined(painter, pos2(inside.max.x - figure.size().x - 5.0, inside.max.y - figure.size().y - 2.0), figure, (if part.stats.low1 < TARGET_FPS * 0.9 { WARN } else { TEXT_BRIGHT }).gamma_multiply(lit));
         }
-        painter.add(metal::bezel(inside, 2.0, false));
-        let brass = if looked { 1.0 } else { hot * 0.6 } * lit;
-        if brass > 0.01 {
-            painter.rect_stroke(inside.expand(1.0), CornerRadius::same(1), Stroke::new(2.0, AMBER.gamma_multiply(brass)), StrokeKind::Middle);
-        }
-        widgets::focus_ring(ui, &response, rect);
         if response.clicked() {
             ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Tab);
         }
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        (response.on_hover_cursor(egui::CursorIcon::PointingHand), if looked { 1.0 } else { hot * 0.6 } * lit)
     }
 
     /// The medal of the class, with the flash it is struck in.
@@ -672,14 +697,14 @@ fn fade(rect: Rect, colour: Color32) -> Shape {
 fn tip(ui: &mut Ui, k: usize, run: Option<&Run>, part: Option<&Part>, opens: bool) {
     let info = &SCENES[k];
     ui.label(RichText::new(format!("{} · {}", info.title, t(scene_moment(k, run)))).font(strong(13.0)).color(TEXT_BRIGHT));
-    ui.label(RichText::new(info.features.map(t).join(" · ")).color(AMBER_BRIGHT));
+    ui.label(RichText::new(info.features.map(t).join(" · ")).color(CREAM_BRIGHT));
     if let Some(part) = part {
         let s = part.stats;
         ui.label(RichText::new(tf("{fps} frames a second · 1% low {low1} · 0.1% low {low01}", &[("fps", &format!("{:.0}", s.fps)), ("low1", &format!("{:.0}", s.low1)), ("low01", &format!("{:.0}", s.low01))])).color(TEXT));
         ui.label(RichText::new(tf("Processor {cpu} ms · graphics card {gpu} ms a frame", &[("cpu", &format!("{:.1}", s.cpu_ms)), ("gpu", &format!("{:.1}", s.gpu_ms))])).color(TEXT));
         ui.label(RichText::new(tf("Simulation {ms} ms a tick · {units} units at most", &[("ms", &format!("{:.2}", s.tick_ms)), ("units", &grouped(u64::from(s.units)))])).color(STEEL));
         if s.hitches > 0 {
-            ui.label(RichText::new(tf("{n} stutters", &[("n", &s.hitches)])).color(AMBER));
+            ui.label(RichText::new(tf("{n} stutters", &[("n", &s.hitches)])).color(WARN));
         }
     } else if run.is_some() {
         ui.label(RichText::new(t("A quick run plays the storm's first seconds and the twenty thousand: a full run plays all eight scenes.")).color(STEEL));
@@ -695,16 +720,16 @@ fn words(ui: &Ui, id: Id, told: Rect, medal: Rect, run: &Run, overall: f32, clas
     let (painter, report) = (ui.painter(), run.report);
     let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(report.when);
     let kind = if report.mode == Mode::Quick { t("QUICK RUN") } else { t("FULL RUN") };
-    let left = told.min.x + if plan.beside { 16.0 } else { 10.0 };
+    let left = plan.scales[0].min.x + told.min.x - plan.told.min.x;
     // (As much of it as there is room for: the version where it is another.)
     let version = (report.version != env!("CARGO_PKG_VERSION")).then(|| format!("V{}", report.version));
     let facts = [Some(kind.to_string()), Some(ta_ui::i18n::upper(&crate::battles::age(when))), Some(format!("{} × {}", report.width, report.height)), version].into_iter().flatten().collect::<Vec<_>>();
-    let line = |facts: &[String]| widgets::galley(ui, RichText::new(facts.join("  ·  ")).font(strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)).color(Color32::PLACEHOLDER));
+    let line = |facts: &[String]| widgets::galley(ui, RichText::new(facts.join("  ·  ")).font(strong(11.0)).color(Color32::PLACEHOLDER));
     let mut shown = facts.len();
     while shown > 1 && line(&facts[..shown]).size().x > told.max.x - left {
         shown -= 1;
     }
-    metal::outlined(painter, pos2(left, told.min.y + 13.0), line(&facts[..shown]), STEEL);
+    metal::outlined(painter, pos2(left, told.min.y + 11.0), line(&facts[..shown]), STEEL);
 
     let x = medal.max.x + medal.width() * if plan.beside { 0.02 } else { -0.02 };
     let room = told.max.x - x - if plan.beside { 4.0 } else { 0.0 };
@@ -716,7 +741,7 @@ fn words(ui: &Ui, id: Id, told: Rect, medal: Rect, run: &Run, overall: f32, clas
         (plan.score * (room / full).min(1.0)).floor()
     };
     let score = widgets::galley(ui, RichText::new(grouped(overall.round().max(0.0) as u64)).font(display(size)));
-    let name = widgets::fitted_galley(ui, |size| RichText::new(tier.name()).font(display(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.6)), plan.class, room, 0.6);
+    let name = widgets::fitted_galley(ui, |size| RichText::new(tier.name()).font(display(size)), plan.class, room, 0.6);
     let since = since(ui, run, room);
     let ((name_top, name_foot), (score_top, score_foot)) = (metal::cap_band(&name), metal::cap_band(&score));
     let (gap, under) = (plan.score * 0.20, plan.score * 0.20);
@@ -737,13 +762,13 @@ fn words(ui: &Ui, id: Id, told: Rect, medal: Rect, run: &Run, overall: f32, clas
         painter.galley_with_override_text_color(pos2(at.x, at.y + (high - change.size().y) / 2.0), change.clone(), colour.gamma_multiply(shown));
         at.x += change.size().x + 8.0;
         if best {
-            // The best yet: a brass plate, stamped on.
-            let words = widgets::galley(ui, RichText::new(t("BEST YET")).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)).color(Color32::PLACEHOLDER));
+            // The best yet: a plate, stamped on.
+            let words = widgets::galley(ui, RichText::new(t("BEST YET")).font(strong(10.5)).color(Color32::PLACEHOLDER));
             let plate = Rect::from_min_size(pos2(at.x, at.y + (high - BADGE) / 2.0), vec2(words.size().x + 14.0, BADGE));
             if shown > 0.0 {
                 let mut shapes = Shape::Vec(vec![
-                    metal::slab(ui.ctx(), plate, metal::Slab::Brass, 0.0, false),
-                    Shape::galley_with_override_text_color(plate.center() - words.size() / 2.0, words, Color32::from_rgb(38, 26, 8)),
+                    metal::slab(ui.ctx(), plate, metal::Slab::Plate, 0.0, false),
+                    Shape::galley_with_override_text_color(plate.center() - words.size() / 2.0, words, CREAM_BRIGHT),
                 ]);
                 let scale = 1.0 + 0.7 * (1.0 - motion::in_cubic(shown));
                 shapes.transform(TSTransform::new(plate.center().to_vec2() * (1.0 - scale), scale));
@@ -774,11 +799,11 @@ fn since(ui: &Ui, run: &Run, room: f32) -> Option<Since> {
     } else if change > 0.0 {
         (format!("▲ {change:.0}%"), GREEN)
     } else {
-        (format!("▼ {:.0}%", -change), AMBER)
+        (format!("▼ {:.0}%", -change), WARN)
     };
     let when = crate::battles::age(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(before.when));
     let change = widgets::fitted_galley(ui, |size| RichText::new(&text).font(strong(size)), 15.0, room, 0.7);
-    let note = widgets::galley(ui, RichText::new(ta_ui::i18n::upper(&tf("SINCE THE RUN {when}", &[("when", &when)]))).font(strong(10.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)).color(Color32::PLACEHOLDER));
+    let note = widgets::galley(ui, RichText::new(ta_ui::i18n::upper(&tf("SINCE THE RUN {when}", &[("when", &when)]))).font(strong(10.0)).color(Color32::PLACEHOLDER));
     Some((change, colour, Some(note), run.best, format!("{} ({when})", tf("The run before scored {score}", &[("score", &grouped(u64::from(was)))]))))
 }
 
@@ -819,28 +844,24 @@ pub(super) fn lines_of(report: &Report, part: &str) -> Vec<String> {
     }
 }
 
-// ---- The instruments -------------------------------------------------------------------------
+// ---- The scales ------------------------------------------------------------------------------
 
-/// Which way on an instrument's face `share` of its scale is (0 at the lower left, 1 at the lower right).
-fn round(share: f32) -> Vec2 {
-    let (sin, cos) = (150.0 + 240.0 * share).to_radians().sin_cos();
-    vec2(cos, sin)
-}
-
-/// An instrument in `cell`, its needle at `share` of the scale, `score` in its window and `name` under it.
+/// A part of the score in `cell`: its `name` and what it came to, over a row of lights, `share` of them on.
 #[allow(clippy::too_many_arguments)]
-fn instrument(ui: &Ui, id: Id, cell: Rect, name: &str, score: f32, share: f32, colour: Color32, lines: &[String]) {
+fn scale(ui: &Ui, id: Id, cell: Rect, name: &str, score: f32, share: f32, colour: Color32, lines: &[String]) {
     let painter = ui.painter();
-    let label = widgets::fitted_galley(ui, |size| RichText::new(name).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)), if cell.height() >= 110.0 { 11.0 } else { 9.5 }, cell.width() - 6.0, 0.66);
-    let radius = ((cell.height() - label.size().y - 3.0) / 2.0).min(cell.width() / 2.0 - 3.0).max(10.0).floor();
-    let c = pos2(cell.center().x.round(), cell.min.y + radius);
-    dial(painter, c, radius, share, colour);
-    let window = painter.layout_no_wrap(grouped(score.round().max(0.0) as u64), strong((radius * 0.36).clamp(11.0, 22.0)), Color32::PLACEHOLDER);
-    metal::outlined(painter, pos2(c.x - window.size().x / 2.0, c.y + radius * 0.30), window, TEXT_BRIGHT);
-    painter.galley_with_override_text_color(pos2(c.x - label.size().x / 2.0, c.y + radius + 2.0), label, STEEL);
-    let response = ui.interact(cell.shrink(2.0), id, Sense::hover());
+    let large = cell.height() >= 30.0;
+    let figure = painter.layout_no_wrap(grouped(score.round().max(0.0) as u64), strong(if large { 17.0 } else { 15.0 }), Color32::PLACEHOLDER);
+    let caption = widgets::fitted_galley(ui, |size| RichText::new(name).font(label(size)), if large { 12.2 } else { 11.0 }, cell.width() - figure.size().x - 10.0, 0.66);
+    let high = (cell.height() * 0.46).clamp(12.0, 16.0).round();
+    let lights = Rect::from_min_max(pos2(cell.min.x, cell.max.y - high), cell.max);
+    let foot = lights.min.y - 4.0;
+    metal::outlined(painter, screen::standing_on(&figure, cell.max.x - figure.size().x, foot), figure, TEXT_BRIGHT);
+    metal::outlined(painter, screen::standing_on(&caption, cell.min.x, foot), caption, STEEL);
+    gauge(painter, lights, share, colour);
+    let response = ui.interact(cell.expand(2.0), id, Sense::hover());
     response.hover_tip_ui(|ui| {
-        ui.label(RichText::new(name).font(strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)).color(colour));
+        ui.label(RichText::new(name).font(strong(11.0)).color(colour));
         for (k, line) in lines.iter().enumerate() {
             ui.label(if k == 0 { RichText::new(line).font(strong(13.5)).color(TEXT_BRIGHT) } else { RichText::new(line).color(TEXT) });
         }
@@ -848,61 +869,25 @@ fn instrument(ui: &Ui, id: Id, cell: Rect, name: &str, score: f32, share: f32, c
     });
 }
 
-/// An instrument's face, its scale lit up to its needle at `share` of it.
-pub(super) fn dial(painter: &Painter, c: Pos2, radius: f32, share: f32, colour: Color32) {
-    let r = radius;
-    // The case: steel, lighter over its upper half, on its shadow.
-    painter.circle_filled(c + vec2(0.0, 1.5), r + 0.5, Color32::from_black_alpha(150));
-    painter.circle_filled(c, r, Color32::from_rgb(104, 101, 93));
-    painter.circle_stroke(c + vec2(0.0, 0.6), r - 1.0, Stroke::new(1.2, Color32::from_rgb(58, 56, 52)));
-    painter.circle_stroke(c - vec2(0.0, 0.4), r - 0.6, Stroke::new(0.9, Color32::from_white_alpha(70)));
-    let face = r - (r * 0.09).max(2.6);
-    painter.circle_filled(c, face, Color32::from_rgb(15, 17, 16));
-    painter.circle_stroke(c + vec2(0.0, 0.8), face - 0.6, Stroke::new(1.4, Color32::from_black_alpha(170)));
-    // The scale: lit as far as the needle, its marks over it.
-    let scale = face - (r * 0.12).max(3.0);
-    let arc = |from: f32, to: f32| (0..=36).map(|k| c + round(from + (to - from) * k as f32 / 36.0) * scale).collect::<Vec<_>>();
-    let line = (r * 0.075).max(2.0);
-    painter.add(Shape::line(arc(0.0, 1.0), Stroke::new(line, Color32::from_rgb(42, 43, 40))));
-    if share > 0.002 {
-        painter.add(Shape::line(arc(0.0, share), Stroke::new(line * 2.6, colour.gamma_multiply(0.16))));
-        painter.add(Shape::line(arc(0.0, share), Stroke::new(line, colour)));
+/// A row of lights in a slim frame, `share` of them on in this `colour`, and over it where the reference computer is.
+pub(super) fn gauge(painter: &Painter, rect: Rect, share: f32, colour: Color32) {
+    let mut works = Works::new(painter.ctx(), 0.62);
+    works.of(rect).fill(rect.shrink(2.0), SLOT);
+    let lights = rect.shrink(steel::SLIM_INSET - 0.5);
+    works.lights(lights, share, if colour == GREEN { Lamp::Green } else { Lamp::Own(colour) }, 0.0);
+    works.slim(rect);
+    painter.add(works.done());
+    let tip = pos2(egui::lerp(lights.x_range(), dialled(10_000.0)), rect.min.y + 1.5);
+    for (off, colour) in [(Vec2::splat(1.0), Color32::from_black_alpha(200)), (Vec2::ZERO, CREAM_BRIGHT)] {
+        painter.add(Shape::convex_polygon([vec2(0.0, 0.0), vec2(-3.6, -5.5), vec2(3.6, -5.5)].map(|corner| tip + corner + off).to_vec(), colour, Stroke::NONE));
     }
-    for (mark, main) in [(500.0, true), (1000.0, true), (2000.0, true), (3000.0, false), (5000.0, true), (7000.0, false), (10_000.0, true), (15_000.0, false), (20_000.0, true), (30_000.0, true)] {
-        if !main && r < 40.0 {
-            continue;
-        }
-        let way = round(dialled(mark));
-        let long = if main { r * 0.13 } else { r * 0.075 };
-        painter.line_segment([c + way * (scale - line * 0.8), c + way * (scale - line * 0.8 - long)], Stroke::new(if main { 1.1 } else { 0.8 }, Color32::from_white_alpha(if main { 120 } else { 70 })));
-    }
-    // The reference computer's mark: a brass wedge from the rim.
-    let (way, tip) = (round(dialled(10_000.0)), scale + line * 0.4);
-    let side = way.rot90() * (r * 0.075).max(2.0);
-    painter.add(Shape::convex_polygon(vec![c + way * tip, c + way * (face + 1.5) + side, c + way * (face + 1.5) - side], AMBER_BRIGHT, Stroke::NONE));
-    // The needle, over its shadow.
-    let way = round(share);
-    let side = way.rot90();
-    let needle = |off: Vec2| {
-        let (tail, end) = (c - way * r * 0.16 + off, c + way * (scale - line) + off);
-        vec![tail + side * r * 0.045, end + side * 0.5, end - side * 0.5, tail - side * r * 0.045]
-    };
-    painter.add(Shape::convex_polygon(needle(vec2(1.0, 2.0)), Color32::from_black_alpha(130), Stroke::NONE));
-    painter.add(Shape::convex_polygon(needle(Vec2::ZERO), Color32::from_rgb(240, 228, 200), Stroke::NONE));
-    painter.add(metal::bolt(c, (r * 0.12).max(3.0)));
-    // (The glass.)
-    let glass: Vec<Pos2> = (0..=14).map(|k| {
-        let (sin, cos) = (200.0 + 70.0 * k as f32 / 14.0f32).to_radians().sin_cos();
-        c + vec2(cos, sin) * (face - 2.0)
-    }).collect();
-    painter.add(Shape::line(glass, Stroke::new(1.0, Color32::from_white_alpha(26))));
 }
 
 // ---- The road --------------------------------------------------------------------------------
 
-/// The classes along `rect`, each its medal: brass laid from one to the next as far as the score is `along`
-/// the road, and the metal of the next one as high in its mould; all of them moulds with no score yet. The
-/// medal that is the `large` one too stands as that does (one piece has one light).
+/// The classes along `rect`, each its medal: lights from one to the next, on as far as the score is `along` the road,
+/// and the next one built as far; none of them begun with no score yet. The medal that is the `large` one too stands
+/// as that does (one piece has one light).
 #[allow(clippy::too_many_arguments)]
 fn road(ui: &Ui, foundry: &mut Foundry, id: Id, rect: Rect, along: Option<f32>, class: Option<usize>, large: Option<(usize, Stance)>, score: Option<u32>) {
     let painter = ui.painter();
@@ -913,33 +898,29 @@ fn road(ui: &Ui, foundry: &mut Foundry, id: Id, rect: Rect, along: Option<f32>, 
     let pad = 6.0;
     let pitch = (rect.width() - 2.0 * pad - side - last) / 5.0;
     let middle = |k: usize| pos2((rect.min.x + pad + side / 2.0 + k as f32 * pitch).round(), rect.center().y.round());
-    // (The gold ones and the last have a laurel round them.)
-    let rim = |k: usize| side * if k < 3 { 0.41 } else { 0.51 };
+    // (The gold ones and the last are the wider.)
+    let rim = |k: usize| side * if k < 3 { 0.43 } else { 0.51 };
+    let mut works = Works::new(ui.ctx(), 1.0);
+    works.of(rect);
     let reached = class.unwrap_or(0);
     for k in 0..6 {
         let at = middle(k);
         let known = class.is_some() && k <= reached;
         // The way on to the next.
         if k < 5 {
-            let y = if named { at.y + 7.0 } else { at.y };
-            let track = Rect::from_min_max(pos2(at.x + rim(k) + 3.0, y - 3.5), pos2(middle(k + 1).x - rim(k + 1) - 3.0, y + 3.5));
-            painter.add(metal::well(track, Color32::from_black_alpha(225)));
+            // (Higher on a low road: what is still to go stands under it.)
+            let y = if named { (at.y + egui::remap_clamp(side, 46.0..=74.0, 0.0..=6.0)).round() } else { at.y };
+            let track = Rect::from_min_max(pos2(at.x + rim(k) + 4.0, y - 4.5), pos2(middle(k + 1).x - rim(k + 1) - 4.0, y + 4.5));
+            works.fill(track, SLOT);
             let gone = along.map_or(0.0, |along| (along - k as f32).clamp(0.0, 1.0));
-            let laid = Rect::from_min_max(track.min + vec2(2.0, 1.5), pos2(egui::lerp(track.min.x + 2.0..=track.max.x - 2.0, gone), track.max.y - 1.5));
-            if gone > 0.0 && laid.width() > 0.5 {
-                painter.add(metal::vgrad(laid, Color32::from_rgb(238, 200, 112), Color32::from_rgb(140, 100, 36)));
-                painter.hline(laid.x_range(), laid.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(110)));
-                if gone < 1.0 {
-                    widgets::soft_glow(painter, pos2(laid.max.x, track.center().y), 1.0, 11.0, AMBER_BRIGHT.gamma_multiply(0.5));
-                }
-            }
+            works.lights(track.shrink(1.5), gone, Lamp::Green, if gone < 1.0 { 0.7 } else { 0.0 });
             if named {
                 let words = name(k, track.width());
                 let (_, foot) = metal::cap_band(&words);
                 metal::outlined(painter, pos2(track.min.x, track.min.y - 5.0 - foot), words, if known { tier_color(CLASSES[k]).lerp_to_gamma(TEXT_BRIGHT, if k == reached { 0.25 } else { 0.0 }) } else { STEEL_DIM });
                 if class == Some(k) && let Some(to) = score.and_then(|score| CLASSES[k].next_at().map(|at| at.saturating_sub(score))) {
                     let words = widgets::fitted_galley(ui, |size| RichText::new(tf("{n} to go", &[("n", &grouped(u64::from(to)))])).font(body(size)), 11.5, track.width(), 0.8);
-                    metal::outlined(painter, pos2(track.min.x, track.max.y + 1.0), words, CREAM);
+                    metal::outlined(painter, pos2(track.min.x, track.max.y + 2.0), words, CREAM);
                 }
             }
         } else if named {
@@ -966,6 +947,7 @@ fn road(ui: &Ui, foundry: &mut Foundry, id: Id, rect: Rect, along: Option<f32>, 
             ui.label(RichText::new(words).color(STEEL));
         });
     }
+    painter.add(works.done());
 }
 
 // ---- With no score yet -----------------------------------------------------------------------
@@ -983,9 +965,11 @@ fn under_way(ui: &mut Ui, told: Rect, what: &str, how: &str, stops: bool, plan: 
     column(ui, told, plan, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let (lamp, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
-            ui.painter().add(metal::lamp(lamp.center(), 4.0, AMBER, on));
-            ui.add(egui::Label::new(RichText::new(what).font(strong(12.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.4))).wrap());
+            let (lamps, _) = ui.allocate_exact_size(vec2(19.0, 14.0), Sense::hover());
+            let mut works = Works::new(ui.ctx(), 1.0);
+            works.of(lamps).lamps(lamps, 3, 3.0 * on, Lamp::Green);
+            ui.painter().add(works.done());
+            ui.add(egui::Label::new(RichText::new(what).font(strong(12.5)).color(CREAM)).wrap());
         });
         widgets::fitted_title(ui, t("MEASURING"), if plan.beside { 34.0 } else { 26.0 }, TEXT_BRIGHT);
         ui.add(egui::Label::new(RichText::new(how).color(TEXT)).wrap());
@@ -1006,7 +990,7 @@ fn under_way(ui: &mut Ui, told: Rect, what: &str, how: &str, stops: bool, plan: 
 fn nothing_yet(ui: &mut Ui, told: Rect, what: &str, why: Option<&str>, plan: &Plan) -> Option<Asked> {
     let mut asked = None;
     column(ui, told, plan, |ui| {
-        let title = widgets::wrapped_galley(ui, RichText::new(t("HOW FAST IS THIS COMPUTER?")).font(display(if plan.beside { 27.0 } else { 21.0 })).extra_letter_spacing(ta_ui::i18n::tracking(1.0)), ui.available_width());
+        let title = widgets::wrapped_galley(ui, RichText::new(t("HOW FAST IS THIS COMPUTER?")).font(display(if plan.beside { 27.0 } else { 21.0 })), ui.available_width());
         metal::embossed_galley(ui, title, TEXT_BRIGHT);
         ui.add(egui::Label::new(RichText::new(what).color(TEXT)).wrap());
         ui.add_space(space::XS);
@@ -1030,7 +1014,7 @@ fn nothing_yet(ui: &mut Ui, told: Rect, what: &str, why: Option<&str>, plan: &Pl
         });
         // (Why they cannot be pressed, in words: a greyed button takes no keys to say it.)
         if let Some(why) = why {
-            ui.add(egui::Label::new(RichText::new(why).font(body(12.5)).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(why).font(body(12.5)).color(WARN)).wrap());
         }
     });
     asked
@@ -1069,24 +1053,29 @@ fn column(ui: &mut Ui, told: Rect, plan: &Plan, add: impl FnOnce(&mut Ui)) {
 mod tests {
     use super::*;
 
-    /// The plate's parts keep clear of each other and inside its pipes at every size a page has for it, and
+    /// The plate's parts keep clear of each other and inside its conduits at every size a page has for it, and
     /// its foot is in sight where there is any height to speak of.
     #[test]
     fn the_plate_fits_every_page() {
-        for (width, tall) in [(1600.0, 1130.0), (1344.0, 592.0), (1100.0, 560.0), (851.0, 412.0), (684.0, 291.0), (640.0, 400.0), (560.0, 330.0), (480.0, 200.0), (400.0, 260.0), (320.0, 260.0)] {
-            let plan = Plan::of(width, tall);
-            let whole = Rect::from_min_size(Pos2::ZERO, plan.size).shrink(metal::pipe_inset(PIPE) - 0.6);
+        for (width, tall, weight) in [(1600.0, 1130.0, 1.0), (1344.0, 592.0, 1.0), (1156.0, 560.0, 1.0), (1100.0, 560.0, 1.0), (851.0, 412.0, 0.74), (684.0, 291.0, 0.62), (640.0, 400.0, 0.62), (560.0, 330.0, 0.62), (480.0, 200.0, 0.62), (400.0, 260.0, 0.62), (320.0, 260.0, 0.62)] {
+            let plan = Plan::of(width, tall, weight);
+            let whole = Rect::from_min_size(Pos2::ZERO, plan.size);
+            let edge = steel::half(weight);
             let scenes = plan.scenes.iter().fold(Rect::NOTHING, |all, scene| all | *scene);
-            for (what, part) in [("picture", plan.screen), ("scenes", scenes), ("told", plan.told), ("medal", plan.medal.shrink(plan.medal.width() * 0.1)), ("road", plan.road)].into_iter().chain(plan.dials.map(|dial| ("dial", dial))) {
-                assert!(whole.contains_rect(part), "{width}x{tall}: the {what} at {part:?} is out of {whole:?}");
+            for (what, part) in [("picture", plan.screen), ("scenes", scenes), ("road", plan.road)] {
+                assert!(whole.expand(0.1).contains_rect(part), "{width}x{tall}: the {what} at {part:?} is out of {whole:?}");
             }
-            assert!(plan.screen.max.y <= scenes.min.y && scenes.max.y <= plan.road.min.y - PIPE, "{width}x{tall}: {plan:?}");
-            assert!(plan.scenes.iter().all(|scene| scene.width() >= 40.0 && scene.height() >= 22.0), "{width}x{tall}: {plan:?}");
+            for (what, part) in [("told", plan.told), ("medal", plan.medal.shrink(plan.medal.width() * 0.1))].into_iter().chain(plan.scales.map(|scale| ("scale", scale))) {
+                assert!(whole.shrink(edge - 0.1).contains_rect(part), "{width}x{tall}: the {what} at {part:?} is under the steel of {whole:?}");
+            }
+            assert!(plan.screen.max.y <= scenes.min.y && scenes.max.y <= plan.road.min.y, "{width}x{tall}: {plan:?}");
+            assert!((scenes.width() - width).abs() < 0.1 && plan.scenes.iter().all(|scene| scene.width() >= 40.0 && scene.height() >= 22.0), "{width}x{tall}: {plan:?}");
             for (k, scene) in plan.scenes.iter().enumerate() {
-                assert!(plan.scenes[..k].iter().all(|other| !other.intersects(*scene)), "{width}x{tall}: two scenes in one place");
+                assert!(plan.scenes[..k].iter().all(|other| !other.intersects(scene.shrink(0.1))), "{width}x{tall}: two scenes in one place");
             }
-            // (The medal and the instruments one under another, with room for the score beside the medal.)
-            assert!(plan.dials.iter().all(|dial| dial.min.y >= plan.medal.max.y - plan.medal.width() * 0.1 && dial.width() >= 86.0), "{width}x{tall}: {plan:?}");
+            // (The medal and the scales one under another, with room for the score beside the medal.)
+            assert!(plan.scales.iter().all(|scale| scale.min.y >= plan.medal.max.y - plan.medal.width() * 0.1 && scale.width() >= 76.0 && scale.height() >= 21.0), "{width}x{tall}: {plan:?}");
+            assert!(plan.scales.iter().all(|scale| scale.max.y <= scenes.min.y - edge), "{width}x{tall}: {plan:?}");
             assert!(plan.told.max.x - plan.medal.max.x >= 90.0, "{width}x{tall}: no room for the score");
             if plan.beside {
                 assert!(plan.size.y <= tall.max(410.0) + 1.0, "{width}x{tall}: {} high", plan.size.y);

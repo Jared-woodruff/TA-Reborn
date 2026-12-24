@@ -1,13 +1,22 @@
 //! Settings page: the settings screen the game's options share (`ta_ui::settings`), editing
 //! `config.toml`. Changes are saved automatically (see [`crate::persist`]).
 
-use ta_ui::tooltip::TooltipExt as _;
-use egui::{Align, Layout, RichText, Ui};
+use egui::{Id, RichText, Ui};
 use crate::app::{Action, LauncherApp, PAGES, Page};
+use crate::library::head::{self, Head, Lead};
+use crate::library::menu::{Icon, Menu};
+use crate::library::{self, screen};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton, caption};
 use ta_ui::i18n::{n, t, tf};
-use ta_ui::settings::Found;
+use ta_ui::settings::{Category, Found, Standing};
+
+/// What the page asks before it goes back to how it came: a category's settings, or every one of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Resetting {
+    Category(Category),
+    All,
+}
 
 /// Where a place the Settings search found leads ([`LauncherApp::search_elsewhere`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -43,60 +52,41 @@ pub(super) fn page_words(page: Page) -> &'static str {
 
 
 impl LauncherApp {
-    pub(crate) fn settings_page(&mut self, ui: &mut Ui) {
-        // (RESET ALL SETTINGS asks anew on a page come back to.)
-        if ta_ui::fresh::anew(ui.ctx(), egui::Id::new("launcher_settings")) {
-            self.confirm_reset = false;
-        }
-        let compact = ta_ui::settings::compact(ui.available_width() - 32.0);
-        // The page's name, the search over all of the settings, and RESET ALL SETTINGS, in one row: the rest of
-        // the window is the settings'. (In a narrow page RESET ALL stands after them, not over the first.)
-        let about = n("Changes save by themselves and apply the next time the game starts. The game's Options show the same settings.");
-        // (Its question takes its room from the search, by how wide it was last.)
-        let asked = egui::Id::new("launcher_reset_settings_width");
-        let controls = ui.data(|d| d.get_temp::<f32>(asked)).unwrap_or(190.0);
-        let mut reset = egui::Rect::NOTHING;
-        super::page_head_about(ui, "SETTINGS", Some(about), 440.0, |ui| {
-            let room = ui.available_width();
-            self.settings_view.search_box(ui, if compact { room } else { (room - controls - space::L).clamp(120.0, 480.0) });
-            if !compact {
-                reset = ui.allocate_space(egui::vec2(ui.available_width(), 32.0)).1;
-            }
-        });
+    /// The settings on the page's own steel: their categories down the wall, a great screen of them, what the one looked
+    /// at does on another. `narrow`: a page with no room for that, all of it one under the other.
+    pub(crate) fn settings_page(&mut self, ui: &mut Ui, narrow: bool) {
+        let (width, weight) = (ui.available_width(), screen::weight(ui.ctx()));
+        let details = library::details_width(width);
+        let aside = (!narrow && ta_ui::settings::stands_beside(ui, width, weight, details)).then_some(details);
+        self.settings_head(ui, aside.is_some());
         widgets::passing(ui, |ui| if let Some(error) = self.store.load_error.clone() {
             self.config_error_card(ui, &error);
+            ui.add_space(space::S);
         });
-        // The settings fill what the window leaves: their card ends above the window's foot by the
-        // column's margin there (the frame's, after a gap), from where it starts in this frame (under the
-        // page's head, and a notice if there is one), its margins as laid out last frame. A point to
-        // spare: a page a sixteenth of a point too tall brought the window's scroll bar, narrowing the page.
-        let card_top = ui.cursor().min.y;
-        let chrome_id = egui::Id::new("launcher_settings_chrome");
-        let chrome = ui.ctx().data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(40.0);
-        let foot = crate::app::page_margin(crate::app::compact_layout(ui.ctx().content_rect().size()));
-        let height = (ui.clip_rect().bottom() - foot - ui.spacing().item_spacing.y - card_top - chrome - 1.0).max(250.0);
+        library::needs(ui, Page::Settings, ta_ui::settings::least(weight, aside.is_some()));
         // (GRAPHICS' OPTIMISE FOR THIS PC: the benchmark's settings for this computer.)
         let optimise = self.optimise_state();
         // (SOUNDTRACK's choices: the soundtracks the mods on bring, Forged Alliance's among them.)
         self.soundtracks.refresh(&self.mods, &self.config.mods.enabled);
+        // (Two units as the settings have them drawn, in the skin they wear, where the game is there to draw them from.)
+        let picture = self.detection.install().is_some() && self.worn_skin().is_some();
         let host = ta_ui::settings::Host {
             in_game: false,
             msaa_running: 0,
             ray_tracing_running: false,
-            native: native_resolution(ui),
+            native: native_resolution(ui.ctx()),
             gpu_kind: super::about::computer(ui.ctx()).and_then(|hw| hw.gpu_kind),
             languages: &self.languages,
             language_dirs: &self.language_dirs,
-            height: (!compact).then_some(height),
+            height: (!narrow).then(|| ui.available_height().max(1.0)),
             experimental: !crate::experimental::Feature::ALL.is_empty(),
             soundtracks: self.soundtracks.names(),
             fa_menus: self.mods.get(ta_supcom::menus::MOD_ID).is_some() && self.config.mods.enabled.iter().any(|id| id == ta_supcom::menus::MOD_ID),
-            optimise: Some(optimise.card()),
+            optimise: Some(optimise.card(&self.benchmarks)),
             // (Which displays there are is the game's to know: COMPANION DISPLAY offers AUTOMATIC
             // and the one chosen here.)
             displays: &[],
         };
-        let enabled = !self.dialog_open();
         // (A name another commander has is said at once by the name's setting: the profile would
         // not take it.)
         self.settings_view.set_taken_names(self.profile_names_taken());
@@ -104,9 +94,14 @@ impl LauncherApp {
         let text = self.settings_view.search_text().to_string();
         let found = self.search_elsewhere(&text);
         self.settings_view.set_found(found.iter().map(|(found, _)| found.clone()).collect());
-        let changes = widgets::card(ui, |ui| {
-            ui.add_enabled_ui(enabled, |ui| self.settings_view.show(ui, &mut self.config, &host)).inner
-        }).inner;
+        if !narrow { self.settings_view.stand(Standing { weight, aside, picture }); }
+        let enabled = !self.dialog_open();
+        let changes = {
+            let (view, config) = (&mut self.settings_view, &mut self.config);
+            let mut add = |ui: &mut Ui| ui.add_enabled_ui(enabled, |ui| view.show(ui, config, &host)).inner;
+            if narrow { widgets::card(ui, add).inner } else { add(ui) }
+        };
+        if let Some(place) = self.settings_view.pictured() { self.settings_picture(ui, &place); }
         self.take_optimised(changes.optimise, &optimise);
         if let Some(volume) = changes.heard {
             self.sounds.hear(ui.ctx(), &self.config.audio, volume);
@@ -114,23 +109,93 @@ impl LauncherApp {
         if let Some((_, place)) = self.settings_view.take_found().and_then(|i| found.into_iter().nth(i)) {
             self.go_to(place, &text);
         }
-        // (RESET ALL SETTINGS last, wherever it stands: the keys go from the search to the settings.)
-        if compact {
-            ui.add_space(space::L);
-            ui.horizontal_wrapped(|ui| self.reset_settings_controls(ui));
-        } else {
-            let mut head = ui.new_child(egui::UiBuilder::new().id_salt("launcher_reset_settings").max_rect(reset).layout(Layout::right_to_left(Align::Center)));
-            self.reset_settings_controls(&mut head);
-            let wide = reset.right() - head.min_rect().left();
-            if (wide - controls).abs() > 0.5 {
-                ui.data_mut(|d| d.insert_temp(asked, wide));
-                ui.ctx().request_discard("the search makes room for the question");
+    }
+
+    /// The page's name, the search over all of the settings, RESTORE DEFAULTS for the category shown, and RESET ALL
+    /// SETTINGS in the menu after it.
+    fn settings_head(&mut self, ui: &mut Ui, beside: bool) {
+        let mut text = self.settings_view.typed().to_string();
+        self.settings_view.leave_restoring();
+        let restorable = self.settings_view.restorable();
+        let mut menu = Menu::bare();
+        menu.add(n("RESET ALL SETTINGS"), Icon::Again, Resetting::All).danger().note(t("Every category back to how it came"));
+        let shortcuts = self.search_shortcuts_allowed(ui);
+        let hint = tf("Search settings  ({key})", &[("key", &ta_ui::keys::named(ui.ctx(), egui::Modifiers::COMMAND, "F"))]);
+        let about = n("Changes save by themselves and apply the next time the game starts. The game's Options show the same settings.");
+        let asked = Head {
+            id: Id::new("settings_head"), beside, menu, choice: None, filters: None, list: None, dice: None,
+            lead: Lead::Title { title: n("SETTINGS"), about, count: None },
+            search: Some(head::Search { query: &mut text, id: ta_ui::settings::search_id(), hint: &hint, about: t("The settings, and the launcher's pages, mods, maps and skins"), shortcuts, among: true }),
+            main: Some(head::Main { label: n("RESTORE DEFAULTS"), short: n("RESTORE"), tip: t("This category's settings back to how they came"), lit: false, on: false, adds: false,
+                why_not: restorable.is_none().then(|| t("Choose a category first")) }),
+        }.show(ui);
+        self.settings_view.searched(ui.ctx(), &text);
+        if asked.went.is_some() { self.settings_view.enter_the_list(); }
+        if asked.main && let Some(category) = restorable { self.confirm_reset = Some(Resetting::Category(category)); }
+        if let Some(all) = asked.chosen { self.confirm_reset = Some(all); }
+        ui.add_space(space::S - ui.spacing().item_spacing.y);
+    }
+
+    /// The skin the player's units wear, among those there are.
+    fn worn_skin(&self) -> Option<&ta_skins::Entry> {
+        self.skins.catalog.entries.iter().find(|entry| entry.id == self.config.graphics.unit_skin)
+    }
+
+    /// Two of the game's units as it draws them with the settings as they are, turning, on the screen `place` over what
+    /// GRAPHICS says.
+    fn settings_picture(&mut self, ui: &mut Ui, place: &screen::Screen) {
+        let Some(paint) = self.worn_skin().map(|entry| crate::skins::preview::Paint::Saved { id: entry.id.clone(), name: super::skins::skin_name(entry), version: entry.version }) else { return };
+        let (reference, units, held) = (self.skin_reference(), self.skins.browser.subjects.asked(), self.capture.is_some());
+        place.glass(ui);
+        self.skins.browser.preview.aside = 0.0;
+        self.skins.browser.preview.show(ui, place.view(), reference, self.store.dir().join("skins"), paint, self.skins.preview_revision, &units, held);
+        place.steel(ui, |_| {});
+    }
+
+    /// Whether the page's picture is there (captures wait for it).
+    pub(crate) fn settings_ready(&self) -> bool {
+        self.settings_view.pictured().is_none() || self.skins.browser.preview.ready()
+    }
+
+    /// Asks before settings go back to how they came.
+    pub(crate) fn reset_dialog(&mut self, ctx: &egui::Context) {
+        use ta_ui::panel::{Exit, Panel};
+        let Some(asked) = self.confirm_reset else { return };
+        let (title, question, kept, yes, no) = match asked {
+            Resetting::Category(category) => (n("RESTORE DEFAULTS"), tf("Restore every {category} setting to its default?", &[("category", &t(category.label()))]), ta_ui::settings::kept(category), n("RESTORE"), n("KEEP")),
+            Resetting::All => (n("RESET ALL SETTINGS"), t("Every category back to how it came").to_string(), t("Game folder and mods are kept."), n("RESET ALL SETTINGS"), n("CANCEL")),
+        };
+        let content = ctx.content_rect();
+        let (width, max_height) = ((content.width() - 80.0).clamp(1.0, 460.0), (content.height() - 24.0).max(1.0));
+        let mut restore = false;
+        let response = ta_ui::panel::modal(ctx, "launcher_reset_settings", Panel::new(title).exit(Exit::Close).width(width).max_height(max_height).lamps(ta_ui::steel::Lamp::Red), true, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.add(egui::Label::new(RichText::new(question).color(TEXT)).wrap());
+            if !kept.is_empty() { ui.add(egui::Label::new(RichText::new(kept).color(STEEL)).wrap()); }
+            ui.add_space(space::XS);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+                restore = ui.add(ActionButton::danger(yes)).clicked();
+                if ui.add(ActionButton::primary(no)).clicked() { self.confirm_reset = None; }
+            });
+        });
+        if restore {
+            self.confirm_reset = None;
+            self.settings_view.put_back();
+            let (native, gpu) = (native_resolution(ctx), super::about::computer(ctx).and_then(|hw| hw.gpu_kind));
+            let before = Box::new(self.config.clone());
+            match asked {
+                Resetting::Category(category) => {
+                    ta_ui::settings::restore_category(category, &mut self.config, native, gpu);
+                    self.notify_with(tf("{category}: every setting is back to how it came", &[("category", &t(category.label()))]), WARN, n("UNDO"), Action::UndoRestore(self.commander(), category, before));
+                }
+                Resetting::All => {
+                    ta_ui::settings::restore_all(&mut self.config, native);
+                    self.notify_with(t("Every setting is back to how it came"), WARN, n("UNDO"), Action::UndoReset(self.commander(), before));
+                }
             }
-        }
-        let measured = ui.min_rect().bottom() - card_top - height;
-        if !compact && (measured - chrome).abs() > 0.5 {
-            ui.ctx().data_mut(|d| d.insert_temp(chrome_id, measured));
-            ui.ctx().request_repaint();
+        } else if response.exit {
+            self.confirm_reset = None;
         }
     }
 
@@ -232,46 +297,9 @@ impl LauncherApp {
         }
     }
 
-    fn reset_settings_controls(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        // (Its question comes up where the button is, and the button where the question was: with the
-        // keys, the focus goes to CANCEL, and back.)
-        let place = egui::Id::new("launcher_reset_settings");
-        if self.confirm_reset {
-            let fresh = ta_ui::fresh::just_up(ui.ctx(), place);
-            // RESET ALL SETTINGS before CANCEL, as in every question of the launcher's (what cannot
-            // be undone first, the way out last): in the heading's row, laid out from the right,
-            // as in the narrow page's, from the left.
-            let order = if ui.layout().prefer_right_to_left() { [false, true] } else { [true, false] };
-            for reset in order {
-                let answer = ui.add(if reset { ActionButton::danger("RESET ALL SETTINGS") } else { ActionButton::secondary("CANCEL").answers(fresh) });
-                if !reset {
-                    ta_ui::pad::takes_over(&answer, place);
-                }
-                if answer.clicked() {
-                    self.confirm_reset = false;
-                    ta_ui::pad::gives_way(&answer, place);
-                    if reset {
-                        let undo = Action::UndoReset(self.commander(), Box::new(self.config.clone()));
-                        ta_ui::settings::restore_all(&mut self.config, native_resolution(ui));
-                        self.notify_with(t("Every setting is back to how it came"), AMBER, n("UNDO"), undo);
-                    }
-                }
-            }
-            ui.label(RichText::new(ta_ui::i18n::t("Game folder and mods are kept.")).color(STEEL));
-        } else {
-            let ask = ui.add(ActionButton::secondary("RESET ALL SETTINGS")).hover_tip(ta_ui::i18n::t("Every category back to how it came"));
-            ta_ui::pad::takes_over(&ask, place);
-            if ask.clicked() {
-                self.confirm_reset = true;
-                ta_ui::pad::gives_way(&ask, place);
-            }
-        }
-    }
-
     fn config_error_card(&mut self, ui: &mut Ui, error: &str) {
         let backup = self.store.backup.clone();
-        widgets::card_accent(ui, Some(AMBER), |ui| {
+        widgets::card_accent(ui, Some(WARN), |ui| {
             widgets::card_title(ui, "SETTINGS FILE COULD NOT BE READ");
             ui.label(
                 RichText::new(match backup {
@@ -292,12 +320,12 @@ impl LauncherApp {
 }
 
 /// The monitor's size in physical pixels, if known.
-pub(super) fn native_resolution(ui: &Ui) -> Option<(u32, u32)> {
-    ui.input(|i| {
+pub(super) fn native_resolution(ctx: &egui::Context) -> Option<(u32, u32)> {
+    let scale = ctx.pixels_per_point();
+    ctx.input(|i| {
         let size = i.viewport().monitor_size?;
         // winit reports monitor_size in zoomed egui points. Both display DPI and
         // the player's interface zoom must be undone to recover physical pixels.
-        let scale = ui.pixels_per_point();
         Some(((size.x * scale).round() as u32, (size.y * scale).round() as u32))
     })
 }
@@ -319,7 +347,7 @@ mod tests {
                     let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
                     viewport.native_pixels_per_point = Some(dpi);
                     viewport.monitor_size = Some(egui::vec2(3840.0, 2160.0) / (zoom * dpi));
-                    ctx.run_ui(input, |ui| native = native_resolution(ui)).drop_without_applying_deltas();
+                    ctx.run_ui(input, |ui| native = native_resolution(ui.ctx())).drop_without_applying_deltas();
                 }
                 assert_eq!(native, Some((3840, 2160)), "zoom {zoom}, display scale {dpi}");
             }
@@ -394,7 +422,7 @@ mod tests {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1120.0, 720.0));
         let mut at = None;
         for frame in 0..3 {
-            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(10.0 + frame as f64), ..Default::default() }, |ui| app.settings_page(ui));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(10.0 + frame as f64), ..Default::default() }, |ui| app.settings_page(ui, false));
             output.textures_delta.clear();
             fn find(shape: &egui::Shape, out: &mut Option<egui::Pos2>) {
                 match shape {
@@ -409,7 +437,7 @@ mod tests {
         let events = [vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }],
             vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]];
         for (frame, events) in events.into_iter().enumerate() {
-            ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(20.0 + frame as f64 * 0.05), events, ..Default::default() }, |ui| app.settings_page(ui)).drop_without_applying_deltas();
+            ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(20.0 + frame as f64 * 0.05), events, ..Default::default() }, |ui| app.settings_page(ui, false)).drop_without_applying_deltas();
         }
         assert_eq!(app.page, Page::Benchmark, "the click goes to the page");
         drop(app);
@@ -417,7 +445,7 @@ mod tests {
     }
 
     /// The page is as wide whichever category is shown, or the search: it fits its window, with no
-    /// scroll bar of the window's to come and go and move RESET ALL SETTINGS and the card's edge.
+    /// scroll bar of the window's to come and go and move RESTORE DEFAULTS and the screen's edge.
     #[test]
     fn the_settings_page_keeps_its_width_whatever_is_shown() {
         use clap::Parser;
@@ -449,7 +477,7 @@ mod tests {
                     });
                     fn find(shape: &egui::Shape, out: &mut Option<f32>) {
                         match shape {
-                            egui::Shape::Text(text) if text.galley.text() == "RESET ALL SETTINGS" => *out = Some(text.galley.rect.translate(text.pos.to_vec2()).max.x),
+                            egui::Shape::Text(text) if text.galley.text() == "RESTORE DEFAULTS" => *out = Some(text.galley.rect.translate(text.pos.to_vec2()).max.x),
                             egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| find(s, out)),
                             _ => {}
                         }
@@ -461,17 +489,16 @@ mod tests {
                 edges.push((shown, right.map(|x| x.round())));
             }
             let first = edges[0].1;
-            assert!(first.is_some(), "{sizes}: RESET ALL SETTINGS shown: {edges:?}");
+            assert!(first.is_some(), "{sizes}: RESTORE DEFAULTS shown: {edges:?}");
             assert!(edges.iter().all(|(_, x)| *x == first), "{sizes}: the same width for every category and the search: {edges:?}");
         }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// RESET ALL SETTINGS double clicked asks, and resets nothing, in the wide page and in the narrow one
-    /// (there the red button lay under the second click); a yes is one once the question has been up for half
-    /// a second, and has an UNDO, for the commander whose settings they are. Left and come back to, the page
-    /// asks nothing.
+    /// RESET ALL SETTINGS, in the head's menu, double clicked asks, and resets nothing, in the wide page and in the
+    /// narrow one, wherever the second click falls; a yes is one once the question has been up for half a second, and
+    /// has an UNDO, for the commander whose settings they are. Put away unanswered, it is asked anew.
     #[test]
     fn a_double_click_on_reset_all_settings_resets_nothing() {
         use crate::app::driven::Driven;
@@ -483,23 +510,30 @@ mod tests {
             launcher.app.open_page(Page::Settings);
             launcher.settle();
             let own = launcher.app.config.clone();
-            // (At the foot of the narrow page.)
             let reset = "RESET ALL SETTINGS";
-            launcher.bring(reset);
-            let at = launcher.named(reset).unwrap().rect.center();
-            launcher.click_at(at);
+            // (Where it was clicked in the menu.)
+            let ask = |launcher: &mut Driven| {
+                launcher.click("MORE");
+                launcher.settle();
+                let at = launcher.named(reset).unwrap_or_else(|| panic!("{pixels:?} at {scale}: in the menu")).rect.center();
+                launcher.click_at(at);
+                at
+            };
+            let at = ask(&mut launcher);
             launcher.wait(0.1);
             launcher.click_at(at);
+            assert!(launcher.named("CANCEL").is_some(), "{pixels:?} at {scale}: asked");
             launcher.click(reset);
             assert_eq!(launcher.app.config, own, "{pixels:?} at {scale}");
             assert!(launcher.named("CANCEL").is_some(), "{pixels:?} at {scale}: still asked");
-            launcher.app.open_page(Page::About);
-            launcher.settle();
-            launcher.app.open_page(Page::Settings);
-            launcher.settle();
-            assert!(launcher.named("CANCEL").is_none(), "{pixels:?} at {scale}: asked anew");
-            launcher.bring(reset);
-            launcher.click(reset);
+            for put_away in [(|launcher| launcher.tap(egui::Key::Escape)) as fn(&mut Driven), |launcher| launcher.click("CANCEL")] {
+                put_away(&mut launcher);
+                launcher.settle();
+                assert!(launcher.named("CANCEL").is_none() && launcher.app.config == own, "{pixels:?} at {scale}: put away");
+                ask(&mut launcher);
+                launcher.click(reset);
+                assert_eq!(launcher.app.config, own, "{pixels:?} at {scale}: asked anew");
+            }
             launcher.wait(0.6);
             launcher.click(reset);
             launcher.settle();
@@ -518,8 +552,8 @@ mod tests {
         }
     }
 
-    /// RESTORE DEFAULTS' question takes its room from the categories: the page stays as tall as it was, with
-    /// no scroll bar of the window's come beside it, and nothing moves under the pointer. In every language.
+    /// RESTORE DEFAULTS asks in a dialog, whole, and nothing on the page moves under it: no scroll bar of the window's
+    /// comes beside it. In every language.
     #[test]
     fn the_question_of_restore_defaults_moves_nothing_beside_it() {
         use crate::app::driven::{Driven, in_every_language};
@@ -529,15 +563,59 @@ mod tests {
             for category in ta_ui::settings::Category::ALL {
                 launcher.app.settings_view.open(category);
                 launcher.settle();
-                let place = |launcher: &Driven| launcher.named(t("RESET ALL SETTINGS")).unwrap().rect;
+                // (A category's name has how many of its settings are changed after it.)
+                let of_the_page = |control: &&crate::app::driven::Spoken| control.layer.is_some_and(|layer| layer.order == egui::Order::Background);
+                let place = |launcher: &Driven| [t("MORE"), t("RESTORE DEFAULTS"), t(category.label())].map(|name| launcher.spoken.iter().filter(of_the_page).find(|control| control.name == name || control.name.starts_with(&format!("{name}, "))).unwrap_or_else(|| panic!("{category:?}: {name}")).rect);
                 let before = place(&launcher);
                 launcher.click(t("RESTORE DEFAULTS"));
                 launcher.settle();
                 assert!(launcher.says(t("KEEP")) && launcher.says(t("RESTORE")), "{category:?}: the question whole");
                 assert_eq!(place(&launcher), before, "{category:?}");
+                launcher.click(t("KEEP"));
+                launcher.settle();
+                assert!(launcher.named(t("KEEP")).is_none() && place(&launcher) == before, "{category:?}: put away");
             }
             launcher.done();
         });
+    }
+
+    /// The switches of the graphics settings that the keys go past, all the way through the list: up it from its last
+    /// setting, or down it from its first.
+    fn gone_past(way: egui::Key) -> Vec<String> {
+        use crate::app::driven::Driven;
+        use egui::accesskit::Role;
+        let (mut launcher, _, _) = Driven::new(&format!("through_the_settings_{way:?}"), &["First"], egui::vec2(1120.0, 720.0));
+        launcher.app.open_page(Page::Settings);
+        launcher.app.settings_view.open(ta_ui::settings::Category::Graphics);
+        launcher.settle();
+        let first = launcher.named("MODERN 3D, CAMERA").expect("the first setting").rect;
+        let head = launcher.ctx.read_response(ta_ui::settings::search_id()).expect("the settings' search").rect;
+        let mut switches: Vec<String> = launcher.spoken.iter().filter(|control| control.role == Role::CheckBox && !control.off && control.rect.left() > first.left()).map(|control| control.name.clone()).collect();
+        assert!(switches.len() > 8, "{switches:?}");
+        launcher.focus_on(if way == egui::Key::ArrowUp { "TIME OF DAY" } else { "MODERN 3D, CAMERA" });
+        for _ in 0..60 {
+            launcher.tap(way);
+            let on = launcher.spoken.iter().find(|control| control.focused && control.role != Role::Window).expect("something has the keys");
+            // (Out of the list, to what stands beside it or in the page's head.)
+            if on.rect.right() < first.left() || on.rect.top() < head.bottom() { break; }
+            switches.retain(|name| *name != on.name);
+        }
+        launcher.done();
+        switches
+    }
+
+    /// Tab through a list of settings comes to every switch of it.
+    #[test]
+    fn tab_comes_to_every_switch_of_the_settings() {
+        assert_eq!(gone_past(egui::Key::Tab), Vec::<String>::new());
+    }
+
+    /// And so do the arrows, down it and up it. (The switches stand at their rows' ends now, where they stood at the left
+    /// of the controls: from a slider, or from the first of a row of choices, none of them lies straight on.)
+    #[test]
+    fn the_arrows_come_to_every_switch_of_the_settings() {
+        let past = [egui::Key::ArrowDown, egui::Key::ArrowUp].map(|way| (way, gone_past(way)));
+        assert!(past.iter().all(|(_, switches)| switches.is_empty()), "{past:?}");
     }
 
     /// Every setting's list is its own where the words of a language leave no room for its choices side by side:

@@ -140,12 +140,12 @@ impl Hud {
         match pic {
             Some(pic) => pic.paint(p, tile, Color32::WHITE),
             None => {
-                p.rect_filled(tile, 2.0, pal().inset);
+                p.rect_filled(tile, 0.0, pal().inset);
             }
         }
         // The figures at the right, as wide as they are; the name in the room they leave.
-        let metal = p.layout_no_wrap(if s.metal >= 0.05 { format!("−{:.1}", s.metal) } else { String::new() }, strong(11.5), pal().metal_bar);
-        let energy = p.layout_no_wrap(if s.energy >= 0.05 { format!("−{:.0}", s.energy) } else { String::new() }, strong(11.5), pal().energy_bar);
+        let metal = p.layout_no_wrap(if s.metal >= 0.05 { format!("−{:.1}", s.metal) } else { String::new() }, value(11.5), pal().metal_bar);
+        let energy = p.layout_no_wrap(if s.energy >= 0.05 { format!("−{:.0}", s.energy) } else { String::new() }, value(11.5), pal().energy_bar);
         let energy_x = rect.right() - energy.size().x.max(34.0);
         let metal_x = energy_x - 8.0 - metal.size().x.max(36.0);
         p.galley(pos2(rect.right() - energy.size().x, rect.center().y - energy.size().y / 2.0), energy, pal().energy_bar);
@@ -210,7 +210,7 @@ impl Hud {
             match pic {
                 Some(pic) => pic.paint(p, tile, Color32::WHITE),
                 None => {
-                    p.rect_filled(tile, 2.0, pal().inset);
+                    p.rect_filled(tile, 0.0, pal().inset);
                 }
             }
             p.add(crate::hud::pic_frame(tile, response.hovered()));
@@ -222,7 +222,7 @@ impl Hud {
                 Some(Eta::Stalled(_)) => ("--:--".to_string(), pal().bad),
                 None => (String::new(), pal().steel),
             };
-            p.text(pos2(tile.center().x, tile.bottom() + 1.0), Align2::CENTER_TOP, time, strong(9.5), tone);
+            p.text(pos2(tile.center().x, tile.bottom() + 1.0), Align2::CENTER_TOP, time, value(9.5), tone);
             let label = crate::chat::unit_label(&game.sim, f.kind);
             let pct = format!("{:.0}", (f.done * 100.0).floor());
             if response.on_hover_text(tf("{name}: {pct}% built. Click to select those building it and look at it", &[("name", &label), ("pct", &pct)])).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -274,7 +274,7 @@ fn battle_chart(ui: &mut egui::Ui, game: &Game, label: &str, colour: Color32, re
         }
     }
     // The battle's time along the foot: its start and now.
-    ui.painter().text(pos2(inner.right(), inner.bottom() - 2.0), Align2::RIGHT_BOTTOM, super::clock(game.sim.tick), strong(9.5), pal().steel);
+    ui.painter().text(pos2(inner.right(), inner.bottom() - 2.0), Align2::RIGHT_BOTTOM, super::clock(game.sim.tick), crate::theme::value(9.5), pal().steel);
     response.on_hover_text(t("The whole battle: income, a reading every thirty seconds; your allies' in their colours. (What was spent is not recorded.)"));
 }
 
@@ -342,7 +342,7 @@ fn stores(ui: &mut egui::Ui, rows: [(&str, &Store, Color32); 2], time: f64) {
     let names: Vec<std::sync::Arc<egui::Galley>> = rows.iter().map(|(name, _, colour)| ta_ui::widgets::galley(ui, ta_ui::widgets::caption(name).color(*colour))).collect();
     let income = |s: &Store| format!("+{:.1}", s.income);
     let spending = |s: &Store| if s.wanted > 0.05 { format!("−{:.1}", s.wanted) } else { "0.0".to_string() };
-    let figure = |text: String| painter.layout_no_wrap(text, strong(12.5), Color32::WHITE).size().x;
+    let figure = |text: String| painter.layout_no_wrap(text, value(12.5), Color32::WHITE).size().x;
     let floor = figure("+00.0".to_string());
     let name_w = names.iter().map(|g| g.size().x).fold(0.0, f32::max);
     let income_w = rows.iter().map(|(_, s, _)| figure(income(s))).fold(floor, f32::max);
@@ -355,29 +355,31 @@ fn stores(ui: &mut egui::Ui, rows: [(&str, &Store, Color32); 2], time: f64) {
         let stalling = s.state == StoreState::Stalling;
         let pulse = (0.55 + 0.45 * (time * 5.0).sin()) as f32;
         if stalling {
-            // (A store run dry while it is spent: the whole row in red, for a glance.)
-            p.rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(120, 24, 16, 90));
-            p.rect_stroke(rect, 3.0, Stroke::new(1.5, pal().bad.gamma_multiply(pulse)), StrokeKind::Inside);
+            // (A store run dry while it is spent: the whole row in red, for a glance, and a little beside it:
+            // its name and its last figure begin and end with the row.)
+            let round = rect.expand2(vec2(5.0, 0.0));
+            p.rect_filled(round, 0.0, Color32::from_rgba_unmultiplied(120, 24, 16, 90));
+            p.rect_stroke(round, 0.0, Stroke::new(1.5, pal().bad.gamma_multiply(pulse)), StrokeKind::Inside);
             ui.ctx().request_repaint();
         }
         p.galley(pos2(rect.left() + 2.0, line - name.size().y / 2.0), name, *colour);
         let gauge = Rect::from_min_size(pos2(rect.left() + name_w + 8.0, line - 8.0), vec2(gauge_w, 16.0));
         let frac = if s.capacity > 0.0 { (s.amount / s.capacity).clamp(0.0, 1.0) } else { 0.0 };
         p.add(hud_skin::gauge(gauge, frac, *colour, 4));
-        let amount = ta_ui::widgets::galley(ui, RichText::new(format!("{:.0}", s.amount)).font(strong(12.0)));
-        metal::slab_text(ui.painter(), gauge.center(), amount, true, pal().text_bright, false);
+        let amount = ta_ui::widgets::galley(ui, RichText::new(format!("{:.0}", s.amount)).font(value(12.0)));
+        metal::slab_text(ui.painter(), gauge.center(), amount, pal().text_bright, false);
         let p = ui.painter();
         // What comes in, and what goes out: the one that wins in its colour (as the top bar).
         let short = s.income < s.wanted - 0.05;
         let income_x = gauge.right() + 8.0 + income_w;
-        p.text(pos2(income_x, line), Align2::RIGHT_CENTER, income(s), strong(12.5), if s.income > 0.05 { pal().good } else { pal().steel });
+        p.text(pos2(income_x, line), Align2::RIGHT_CENTER, income(s), value(12.5), if s.income > 0.05 { pal().good } else { pal().steel });
         let spend = match s.state {
             StoreState::Stalling => pal().bad,
             StoreState::Draining(secs) if secs < 20 => pal().bad,
-            _ if short => pal().accent_bright,
+            _ if short => caution(),
             _ => pal().steel,
         };
-        p.text(pos2(rect.right() - 2.0, line), Align2::RIGHT_CENTER, spending(s), strong(12.5), spend);
+        p.text(pos2(rect.right() - 2.0, line), Align2::RIGHT_CENTER, spending(s), value(12.5), spend);
         // Its warning under the gauge, as large as fits there.
         let warning = match s.state {
             StoreState::Stalling => Some((t("STALLING").to_string(), pal().bad)),
@@ -387,7 +389,7 @@ fn stores(ui: &mut egui::Ui, rows: [(&str, &Store, Color32); 2], time: f64) {
         };
         if let Some((text, tone)) = warning {
             let size = if stalling { 12.5 } else { 10.5 };
-            let galley = ta_ui::widgets::fitted_galley(ui, |size| RichText::new(text.clone()).font(strong(size)).color(tone).extra_letter_spacing(ta_ui::i18n::tracking(0.8)), size, gauge.width(), 0.7);
+            let galley = ta_ui::widgets::fitted_galley(ui, |size| RichText::new(text.clone()).font(strong(size)).color(tone), size, gauge.width(), 0.7);
             ui.painter().with_clip_rect(rect).galley(pos2(gauge.left(), gauge.bottom() + 2.0), galley, tone);
         }
         response.on_hover_text(s.tip());

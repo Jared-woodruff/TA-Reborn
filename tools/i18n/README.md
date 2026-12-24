@@ -28,5 +28,5 @@ and here it is a mod.
 **A new language:** `python tools/i18n/split.py` writes the whole template to
 `scratch/i18n/chunks/chunk_NN.toml` (140 strings each); the translator does every chunk, and
 the language's `name` (in its own words) goes to `merge.py`. The interface's fonts cover
-Latin, Greek and Cyrillic (Bahnschrift) and Chinese, Japanese and Korean (Windows' own);
+Latin, Greek and Cyrillic (Sofia Sans) and Chinese, Japanese and Korean (Windows' own);
 right-to-left and shaped scripts (Arabic, Hindi) are beyond egui for now.

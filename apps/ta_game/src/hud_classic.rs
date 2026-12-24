@@ -16,6 +16,7 @@ use egui::{Color32, Pos2, Rect, Sense, Vec2, pos2, vec2};
 use ta_render::Camera;
 use ta_sim::{Fx, UnitId};
 use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::widgets::ActionButton;
 use ta_vfs::Vfs;
 use winit::keyboard::KeyCode;
 
@@ -643,7 +644,7 @@ impl ClassicHud {
         egui::Area::new(egui::Id::new("classic_share")).fixed_pos(at).order(egui::Order::Foreground).show(&env.ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 gift = crate::hud::share_menu(ui, game);
-                close = ui.button(ta_ui::i18n::t("Close")).clicked();
+                close = ui.add(ActionButton::secondary("CLOSE").height(28.0)).clicked();
             });
         });
         match gift {
@@ -676,7 +677,7 @@ impl ClassicHud {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.label(egui::RichText::new(t("ENHANCEMENTS")).strong());
                 chosen = crate::hud::enhance::list(ui, game, u, ty);
-                close = ui.button(t("Close")).clicked();
+                close = ui.add(ActionButton::secondary("CLOSE").height(28.0)).clicked();
             });
         });
         match chosen {

@@ -1,7 +1,7 @@
 //! The Maps page's chosen map on the war room's table, as the game's own pages lay it there
-//! (`ta_render::sand_table`; `crate::relief` draws it): its flat picture lies on the table, tips over,
-//! and its ground rises out of it. Dragging turns and tips it, a double click sets it straight; left to
-//! itself it sways, its water moving. Each start stands on a pin.
+//! (`ta_render::sand_table`; `crate::relief` draws it), on the grid of a screen's glass: its flat picture lies on the
+//! table, tips over, and its ground rises out of it. Dragging turns and tips it, a double click sets it straight;
+//! left to itself it sways, its water moving. Each start stands on a pin.
 //!
 //! Where there can be no reliefs (`Reliefs::refused`), or none of this map, its flat picture stays.
 
@@ -29,8 +29,6 @@ const TIPS_OVER: f32 = 0.62;
 const RISES: f32 = 0.5;
 /// The room kept round the map, for its pins (points).
 const MARGIN: f32 = 18.0;
-/// The table's height for its width: the same for every map, so that what is under it stays where it is.
-const SHAPE: f32 = 0.68;
 /// A start's marker (points).
 const RADIUS: f32 = 9.0;
 
@@ -54,9 +52,18 @@ pub(super) struct Flat<'a> {
     pub area: Option<(f32, f32)>,
 }
 
-/// How tall the map stands on a page `width` points wide, no more than `tallest`.
-pub(super) fn height_for(width: f32, tallest: f32) -> f32 {
-    (width * SHAPE).min(tallest).max(96.0).floor()
+/// Between the lines of the grid behind the map (points).
+const GRID: f32 = 25.0;
+
+/// The grid of a screen that a land stands on, in `rect` from its middle out.
+pub(super) fn grid(painter: &egui::Painter, rect: Rect) {
+    let line = Stroke::new(1.0, crate::library::screen::WASH.gamma_multiply(0.3));
+    for k in 0..=(rect.width() / GRID / 2.0) as i32 {
+        for x in [rect.center().x - k as f32 * GRID, rect.center().x + k as f32 * GRID] { painter.vline(x.round(), rect.y_range(), line); }
+    }
+    for k in 0..=(rect.height() / GRID / 2.0) as i32 {
+        for y in [rect.center().y - k as f32 * GRID, rect.center().y + k as f32 * GRID] { painter.hline(rect.x_range(), y.round(), line); }
+    }
 }
 
 impl LauncherApp {
@@ -66,12 +73,14 @@ impl LauncherApp {
         self.reliefs.idle() || self.capture.is_none() && self.reliefs.last(Place::Details).is_some_and(|shown| shown.key == self.map_table.map)
     }
 
-    /// `entry`'s map in `rect`: on the table, once its land is read, and till then (or for good) flat.
-    pub(super) fn map_on_table(&mut self, ui: &mut Ui, entry: &Entry, flat: Flat, rect: Rect) {
+    /// `entry`'s map in `rect`, a part of its screen's glass from conduit to conduit: on the table, once its land is
+    /// read, and till then (or for good) flat; over the `band` its name has at the foot.
+    pub(super) fn map_on_table(&mut self, ui: &mut Ui, entry: &Entry, flat: Flat, rect: Rect, band: f32) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
         let rect = rect.round_ui();
-        let inner = rect.shrink(4.0);
+        let edge = ta_ui::steel::half(crate::library::screen::weight(&ctx));
+        let inner = Rect::from_min_max(rect.min + vec2(edge, edge), pos2(rect.max.x - edge, (rect.max.y - band).max(rect.min.y + 48.0))).round_ui();
         if self.map_table.map != entry.picture {
             self.map_table = MapTable { map: entry.picture.clone(), since: now, moved: now, ..MapTable::default() };
         }
@@ -131,8 +140,8 @@ impl LauncherApp {
             motion::next_frame(&ctx, Duration::from_secs_f64(apart));
         }
 
-        let painter = ui.painter_at(rect.expand(2.0));
-        painter.rect_filled(inner, 0.0, Color32::from_rgb(13, 13, 12));
+        let painter = ui.painter_at(rect);
+        grid(&painter, rect);
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         let table = shown.as_ref().filter(|_| !self.reliefs.failed(Place::Details));
         // The flat picture, lying where the table has it seen from straight above.
@@ -157,9 +166,18 @@ impl LauncherApp {
             }
         }
         if let Some(shown) = table {
-            painter.image(shown.texture.id(), inner, whole, Color32::WHITE.gamma_multiply(come));
+            // (Its glass goes over into the screen's under it.)
+            let tint = Color32::WHITE.gamma_multiply(come);
+            let fade = (inner.height() * 0.16).min(44.0);
+            let mut mesh = egui::Mesh::with_texture(shown.texture.id());
+            for (y, colour) in [(inner.min.y, tint), (inner.max.y - fade, tint), (inner.max.y, Color32::TRANSPARENT)] {
+                let v = (y - inner.min.y) / inner.height();
+                for (x, u) in [(inner.min.x, 0.0), (inner.max.x, 1.0)] { mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, y), uv: pos2(u, v), color: colour }); }
+            }
+            for at in [0, 2] { mesh.indices.extend([at, at + 1, at + 2, at + 2, at + 1, at + 3]); }
+            painter.add(egui::Shape::mesh(mesh));
         }
-        painter.add(ta_ui::metal::bezel(inner, 4.0, true));
+        painter.add(ta_ui::metal::shade_inside(rect, 16.0, 0.8));
 
         // The starts, those further off first: on the table or the flat picture, never on nothing.
         let place = Stood { table: table.filter(|_| come > 0.0), above: above.as_ref().filter(|_| flat.texture.is_some()), at: inner };
@@ -167,7 +185,7 @@ impl LauncherApp {
         starts.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
         for (foot, head, slot) in starts {
             if let Some(shown) = place.table {
-                ta_ui::metal::pin(&painter, foot, head, shown.sight.level(), shown.sight.rise(), AMBER);
+                ta_ui::metal::pin(&painter, foot, head, shown.sight.level(), shown.sight.rise(), CREAM);
             }
             start_marker(ui, head, slot);
         }
@@ -206,29 +224,22 @@ impl Stood<'_> {
     }
 }
 
-/// A start position's marker: its slot's number on a dark disc in a brass ring, as TA's
+/// A start position's marker: its slot's number on a small dark plate, a line of steel round it, as TA's
 /// pickers number them.
 pub(super) fn start_marker(ui: &Ui, at: Pos2, slot: usize) {
     let painter = ui.painter();
-    painter.circle_filled(at + vec2(0.0, 1.5), RADIUS + 1.5, Color32::from_black_alpha(120));
-    painter.circle(at, RADIUS, Color32::from_rgb(20, 19, 16), Stroke::new(2.0, AMBER));
-    let number = widgets::galley(ui, RichText::new(slot.to_string()).font(strong(11.5)).color(AMBER_BRIGHT));
-    let size = number.size();
-    painter.galley(at - size * 0.5, number, AMBER_BRIGHT);
+    let number = widgets::galley(ui, RichText::new(slot.to_string()).font(strong(12.0)));
+    let plate = Rect::from_center_size(at, vec2((number.size().x + 9.0).max(RADIUS * 2.0), RADIUS * 2.0 - 2.0)).round_ui();
+    painter.rect_filled(plate.translate(vec2(1.0, 1.5)).expand(1.0), 0.0, Color32::from_black_alpha(130));
+    painter.rect_filled(plate, 0.0, Color32::from_rgb(9, 13, 7));
+    painter.rect_stroke(plate, 0.0, Stroke::new(1.0, CREAM_DIM), StrokeKind::Inside);
+    let place = crate::library::screen::level_with(&number, plate.center().x - number.size().x / 2.0, plate.center().y);
+    painter.galley_with_override_text_color(place, number, CREAM_BRIGHT);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The table is as tall for one map as for the next, never so low that nothing is made out on it, and
-    /// no taller than there is room for.
-    #[test]
-    fn the_table_keeps_its_place() {
-        assert_eq!(height_for(400.0, 600.0), 272.0);
-        assert_eq!(height_for(400.0, 200.0), 200.0);
-        assert_eq!(height_for(100.0, 600.0), 96.0);
-    }
 
     /// A start's marker stands on its place on the flat picture; one off the picture has none.
     #[test]

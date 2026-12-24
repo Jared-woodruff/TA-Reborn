@@ -51,10 +51,10 @@ fn banner(ui: &mut egui::Ui, game: &Game, outcome: Outcome, tick: u64) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 84.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, colour.gamma_multiply(0.12));
-    p.rect_stroke(rect, 3.0, Stroke::new(1.0, colour.gamma_multiply(0.5)), StrokeKind::Inside);
+    p.rect_filled(rect, 0.0, colour.gamma_multiply(0.12));
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, colour.gamma_multiply(0.5)), StrokeKind::Inside);
     let size = if game.setup.mission.is_some() { 28.0 } else { 36.0 };
-    let galley = ta_ui::widgets::fitted_galley(ui, |s| RichText::new(t(word)).font(display(s)).color(colour).extra_letter_spacing(ta_ui::i18n::tracking(2.0)), size, width - 24.0, 0.6);
+    let galley = ta_ui::widgets::fitted_galley(ui, |s| RichText::new(t(word)).font(display(s)).color(colour), size, width - 24.0, 0.6);
     let at = pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 8.0);
     ta_ui::metal::embossed(ui.painter(), at, galley, colour);
     let time = crate::stats::clock(tick);
@@ -68,7 +68,7 @@ fn banner(ui: &mut egui::Ui, game: &Game, outcome: Outcome, tick: u64) {
 }
 
 /// The player's figures among every player's (`players`), a card each across the plate (two rows
-/// where narrow); the best of every player's in brass.
+/// where narrow); the best of every player's in green.
 fn figures(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player]) {
     let me = game.local_player;
     let Some(own) = players.get(me as usize) else { return };
@@ -100,10 +100,10 @@ fn figures(ui: &mut egui::Ui, game: &Game, players: &[ta_sim::Player]) {
         for (k, (caption, value, best)) in row.iter().enumerate() {
             let rect = Rect::from_min_size(pos2(band.left() + k as f32 * (each + gap), band.top()), vec2(each, band.height()));
             let p = ui.painter();
-            p.rect(rect, CornerRadius::same(3), pal().inset, Stroke::new(1.0, pal().line), StrokeKind::Inside);
+            p.rect(rect, CornerRadius::ZERO, pal().inset, Stroke::new(1.0, pal().line), StrokeKind::Inside);
             let words = super::one_line(p, t(caption).to_string(), strong(9.5), pal().steel, each - 12.0);
             p.galley(rect.min + vec2(6.0, 4.0), words, pal().steel);
-            let colour = if *best { pal().accent_bright } else { pal().text_bright };
+            let colour = if *best { pal().live_bright } else { pal().text_bright };
             let galley = p.layout_no_wrap(value.clone(), display(20.0), colour);
             ta_ui::metal::embossed(ui.painter(), pos2(rect.left() + 6.0, rect.bottom() - 3.0 - galley.size().y), galley, colour);
         }

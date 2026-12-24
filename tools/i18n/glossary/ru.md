@@ -895,3 +895,13 @@ number after it ("Косатка 42").
 | NOT IMPORTED (maps, a button's short name) | НЕДОСТАЮЩИЕ |
 | how it came (a setting / the game without mods) | исходное значение / в исходном виде |
 | DEPLOYING (the PLAY button) / A LONGER START | РАЗВЁРТЫВАНИЕ / ДОЛГИЙ ЗАПУСК |
+
+## The look of 1997 (December 2026)
+
+| English | Русский |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | медаль |
+| wear a medal / take it off (up to five on the profile) | надеть / снять |
+| the commanders of this device / change commander | командиры на этом устройстве / сменить командира |
+| the wall (behind the title menu, with both sides' signs) | стена |
+| win rate / duration (a battle's) | доля побед / длительность |

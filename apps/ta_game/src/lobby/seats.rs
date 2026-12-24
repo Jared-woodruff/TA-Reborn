@@ -1,6 +1,6 @@
 //! The lobby's people: a plate a seat, two across. A person's shows their picture, their connection
 //! and whether they are ready; whoever has no picture, and every computer player, stands there as
-//! their Commander in their colour. Two teams stand facing each other across a brass VS, a column
+//! their Commander in their colour. Two teams stand facing each other across a VS, a column
 //! each; more stand in the order of their seats. The plates take the room the screen leaves them:
 //! tall where there are few, a line of words less where there are many, and only then do they
 //! scroll. Who a seat nobody holds waits for, or which computer player sits there and how it plays,
@@ -8,8 +8,8 @@
 
 use egui::{Align, Color32, CornerRadius, Id, Layout, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use ta_net::{Lobby, LobbySlot, SlotKind};
-use ta_ui::i18n::{n, t, td, tf, tracking, upper};
-use ta_ui::widgets::{self as w, ActionButton};
+use ta_ui::i18n::{n, t, td, tf, upper};
+use ta_ui::widgets::{self as w, ActionButton, ListLook};
 use ta_ui::{metal, motion, panel, scroll};
 
 use super::page::{Request, View, computer_mod_tip, computer_mod_words, computer_words, map_tip, map_words, mod_computer, mod_seat, seat_bonus};
@@ -212,7 +212,7 @@ impl NetLobby {
         let words = standing(&self.state, v.max);
         if v.host && !v.counting {
             let width = w::combo_width(ui, [words.as_str()], 72.0);
-            egui::ComboBox::from_id_salt("mp_teams").selected_text(&words).width(width).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("mp_teams").selected_text(&words).width(width).show_list(ui, |ui| {
                 for deal in Deal::ALL {
                     let now = Deal::now(&self.state, v.max) == Some(deal);
                     if ui.add_enabled(deal.fits(&self.state, v.max), egui::Button::selectable(now, t(deal.words()))).on_hover_text(t(deal.hint())).clicked() {
@@ -303,7 +303,8 @@ impl NetLobby {
         self.face(ui, v, i, face);
         let colour = team_color(slot.color);
         if plays {
-            crate::map_preview::start_marker(ui.painter(), face.left_bottom() + vec2(2.0, -3.0), colour, &(i + 1).to_string());
+            // (In the corner of the picture's frame, which it is a part of.)
+            crate::map_preview::start_marker(ui.painter(), face.left_bottom() + vec2(6.0, -6.0), colour, &(i + 1).to_string());
         }
 
         // The lines beside it: who, what is said of them (on the same line where the plate is low),
@@ -335,36 +336,35 @@ impl NetLobby {
     fn face(&mut self, ui: &Ui, v: &View, i: usize, face: Rect) {
         let painter = ui.painter();
         let slot = &self.state.slots[i];
-        let r = CornerRadius::same(2);
-        painter.rect_filled(face.expand(2.0), CornerRadius::same(3), Color32::from_black_alpha(190));
+        painter.rect_filled(face.expand(2.0), CornerRadius::ZERO, Color32::from_black_alpha(190));
         match &slot.kind {
             kind if kind.plays() => {
                 let colour = team_color(slot.color);
                 match v.faces.get(i).copied().flatten() {
                     Some(picture) => picture.paint(painter, face, Color32::WHITE),
                     None => {
-                        painter.rect_filled(face, r, INSET);
+                        painter.rect_filled(face, 0.0, INSET);
                         silhouette(painter, face, colour.gamma_multiply(0.7));
                     }
                 }
-                painter.rect_stroke(face, r, Stroke::new(1.5, colour), StrokeKind::Outside);
+                painter.rect_stroke(face, 0.0, Stroke::new(1.5, colour), StrokeKind::Outside);
                 if kind.computer() {
                     // (A computer player stands there as its Commander: said on its picture.)
                     let words = painter.layout_no_wrap(t("AI").to_string(), strong(9.5), CREAM);
                     let plate = Rect::from_min_size(pos2(face.right() - words.size().x - 7.0, face.bottom() - words.size().y - 1.0), words.size() + vec2(7.0, 1.0));
-                    painter.rect_filled(plate, CornerRadius { nw: 3, ..Default::default() }, Color32::from_black_alpha(205));
+                    painter.rect_filled(plate, CornerRadius::ZERO, Color32::from_black_alpha(205));
                     painter.galley(plate.center() - words.size() / 2.0, words, CREAM);
                 }
             }
             SlotKind::Closed => {
-                painter.rect_filled(face, r, INSET);
+                painter.rect_filled(face, 0.0, INSET);
                 let (c, d) = (face.center(), face.width() * 0.17);
                 for s in [1.0, -1.0] {
                     painter.line_segment([c - vec2(d, d * s), c + vec2(d, d * s)], Stroke::new(1.6, STEEL_DIM));
                 }
             }
             _ => {
-                painter.rect_filled(face, r, INSET);
+                painter.rect_filled(face, 0.0, INSET);
                 silhouette(painter, face, Color32::from_white_alpha(26));
                 painter.extend(Shape::dashed_line(&[face.left_top(), face.right_top(), face.right_bottom(), face.left_bottom(), face.left_top()], Stroke::new(1.0, LINE_HI), 5.0, 4.0));
             }
@@ -381,7 +381,7 @@ impl NetLobby {
         let (name, sub) = match &slot.kind {
             SlotKind::Human { peer, name } => {
                 let alert = self.alert(*peer, name);
-                let ready = if slot.ready { Some((t("READY").to_string(), GREEN, None)) } else { Some((t("NOT READY").to_string(), AMBER, None)) };
+                let ready = if slot.ready { Some((t("READY").to_string(), GREEN, None)) } else { Some((t("NOT READY").to_string(), WARN, None)) };
                 // ("LOBBY HOST": the noun; "HOST" is the connect page's button.)
                 (name.clone(), alert.map(|(words, colour, tip)| (words, colour, Some(tip))).or(if outside { quiet(t("WATCHES: NO ROOM").to_string()) } else if *peer == 0 { quiet(t("LOBBY HOST").to_string()) } else { ready }))
             }
@@ -402,8 +402,8 @@ impl NetLobby {
             ping(&mut line, self.pings.iter().find(|(p, _)| p == peer).map(|(_, ms)| *ms));
         }
         let own = matches!(&slot.kind, SlotKind::Human { peer, .. } if *peer == self.me);
-        let colour = if own { AMBER_BRIGHT } else if slot.kind.plays() { TEXT_BRIGHT } else { STEEL };
-        let tracked = |words: &str, size: f32, colour: Color32| RichText::new(words).font(strong(size)).color(colour).extra_letter_spacing(tracking(0.9));
+        let colour = if own { CREAM_BRIGHT } else if slot.kind.plays() { TEXT_BRIGHT } else { STEEL };
+        let tracked = |words: &str, size: f32, colour: Color32| RichText::new(words).font(strong(size)).color(colour);
         // What is said, at the end of the line where it has none of its own: the name keeps what it
         // needs, or half the line.
         let name_size = if said.is_some() { 16.0 } else { 14.5 };
@@ -476,10 +476,10 @@ impl NetLobby {
         let team_words = |team: u8| if named { tf("Team {n}", &[("n", &(team + 1))]) } else { tf("T{n}", &[("n", &(team + 1))]) };
         let team_width = if v.host { w::combo_width(ui, (0..super::MAX_SLOTS as u8).map(team_words), 50.0) } else { 34.0 };
         let others = v.host && person.is_some() && !own;
-        let rest = 30.0 + 6.0 + team_width + if others { 6.0 + 30.0 } else { 0.0 } + 6.0;
+        let rest = 30.0 + 6.0 + team_width + if others { 6.0 + MORE } else { 0.0 } + 6.0;
         if editable {
             let width = w::combo_width(ui, v.sides.iter().map(|s| s.label.clone()), 70.0).min((at.width() - rest).max(60.0));
-            egui::ComboBox::from_id_salt(("mp_side", i)).selected_text(&label).width(width).truncate().show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(("mp_side", i)).selected_text(&label).width(width).truncate().show_list(ui, |ui| {
                 for s in &v.sides {
                     if ui.selectable_label(slot.side == s.key, &s.label).clicked() {
                         slot.side = s.key.clone();
@@ -499,8 +499,9 @@ impl NetLobby {
                 ui.add(egui::Label::new(RichText::new(&label).font(body(13.0)).color(TEXT)).truncate());
             });
         }
+        let mut high = w::CONTROL_HEIGHT;
         if v.host {
-            egui::ComboBox::from_id_salt(("mp_team", i)).selected_text(team_words(slot.team)).width(team_width).show_ui(ui, |ui| {
+            let teams = egui::ComboBox::from_id_salt(("mp_team", i)).selected_text(team_words(slot.team)).width(team_width).show_list(ui, |ui| {
                 for team in 0..super::MAX_SLOTS as u8 {
                     if ui.selectable_label(slot.team == team, tf("Team {n}", &[("n", &(team + 1))])).clicked() {
                         slot.team = team;
@@ -508,12 +509,20 @@ impl NetLobby {
                     }
                 }
             });
+            high = teams.response.rect.height();
         } else {
             ui.add(egui::Label::new(RichText::new(tf("Team {n}", &[("n", &(slot.team + 1))])).font(body(13.0)).color(TEXT)).truncate());
         }
-        // The host's say over another person: out of the lobby, or to watch.
+        // The host's say over another person: out of the lobby, or to watch. (As high as the list beside it.)
         if let Some(peer) = person.filter(|_| others) {
-            let menu = ui.menu_button(RichText::new("⋯").font(strong(16.0)).color(STEEL), |ui| {
+            let (glass, dots) = ui.allocate_exact_size(vec2(MORE, high), Sense::click());
+            let (hot, down) = (if dots.hovered() { 1.0 } else { 0.0 }, dots.is_pointer_button_down_on());
+            ui.painter().add(metal::slab(ui.ctx(), glass, metal::Slab::Plain, hot, down));
+            let words = ui.painter().layout_no_wrap("⋯".to_string(), strong(16.0), STEEL);
+            metal::slab_text(ui.painter(), glass.center(), words, metal::Slab::Plain.text(hot), down);
+            w::focus_ring(ui, &dots, glass);
+            let dots = dots.on_hover_cursor(egui::CursorIcon::PointingHand);
+            egui::Popup::menu(&dots).show(|ui| {
                 if ui.button(t("Move to the spectators")).clicked() {
                     v.requests.push(Request::Watch(peer, true));
                     ui.close();
@@ -525,7 +534,7 @@ impl NetLobby {
             });
             // (Three dots say nothing to a screen reader.)
             if let SlotKind::Human { name, .. } = &slot.kind {
-                menu.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name}: {}", t("MORE"))));
+                dots.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name}: {}", t("MORE"))));
             }
         }
     }
@@ -618,16 +627,15 @@ impl NetLobby {
         }
     }
 
-    /// Those who watch, their names in a line (ours in amber), each without the battle's map, or
+    /// Those who watch, their names in a line (ours brighter), each without the battle's map, or
     /// without a mod a seated computer player comes with, said so after it.
     fn watchers(&self, ui: &mut Ui) {
         let mut job = egui::text::LayoutJob::default();
-        let caption = egui::TextFormat { extra_letter_spacing: tracking(1.2), ..egui::TextFormat::simple(strong(11.5), STEEL) };
-        job.append(t("SPECTATORS"), 0.0, caption);
+        job.append(t("SPECTATORS"), 0.0, egui::TextFormat::simple(strong(11.5), STEEL));
         let mut tips = Vec::new();
         for (k, (peer, name)) in self.state.spectators.iter().enumerate() {
             job.append(if k > 0 { ", " } else { "  " }, 0.0, egui::TextFormat::simple(body(13.0), TEXT));
-            job.append(name, 0.0, egui::TextFormat::simple(body(13.0), if *peer == self.me { AMBER_BRIGHT } else { TEXT_BRIGHT }));
+            job.append(name, 0.0, egui::TextFormat::simple(body(13.0), if *peer == self.me { CREAM_BRIGHT } else { TEXT }));
             if let Some((words, colour, tip)) = self.alert(*peer, name) {
                 job.append(&format!(" · {words}"), 0.0, egui::TextFormat::simple(strong(10.5), colour));
                 tips.push(tip);
@@ -649,6 +657,9 @@ fn row(ui: &mut Ui, at: Rect, right: bool) -> Ui {
     row
 }
 
+/// How wide the button is that opens the host's say over a person.
+const MORE: f32 = 38.0;
+
 /// Chips in a row that wraps.
 fn chips(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ui.horizontal_wrapped(|ui| {
@@ -660,27 +671,26 @@ fn chips(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 /// A plate: dark glass, its player's colour at its left edge and glowing in from there, a lamp down
 /// its right edge, green once they are ready (`on`, 0 to 1).
 fn backing(painter: &egui::Painter, rect: Rect, slot: &LobbySlot, own: bool, lit: bool, on: f32) {
-    let r = CornerRadius::same(3);
     let inside = rect.shrink(1.0);
     if !slot.kind.plays() {
-        painter.rect_filled(rect, r, Color32::from_black_alpha(if lit { 60 } else { 44 }));
-        painter.rect_stroke(rect, r, Stroke::new(1.0, if lit { LINE_HI } else { LINE }), StrokeKind::Inside);
+        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(if lit { 60 } else { 44 }));
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, if lit { LINE_HI } else { LINE }), StrokeKind::Inside);
         return;
     }
     let colour = team_color(slot.color);
-    painter.rect_filled(rect, r, Color32::from_black_alpha(92));
+    painter.rect_filled(rect, 0.0, Color32::from_black_alpha(92));
     let glow = Rect::from_min_max(inside.min, pos2(motion::lerp(inside.left(), inside.right(), 0.62 + 0.3 * on), inside.bottom()));
     painter.add(metal::hgrad(glow, colour.gamma_multiply(0.20 + 0.18 * on), Color32::TRANSPARENT));
     // (A little light along the top, as on glass.)
     painter.add(metal::vgrad(Rect::from_min_size(inside.min, vec2(inside.width(), inside.height() * 0.45)), Color32::from_white_alpha(if lit { 20 } else { 9 }), Color32::TRANSPARENT));
-    painter.rect_filled(Rect::from_min_size(inside.min, vec2(4.0, inside.height())), CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, colour);
+    painter.rect_filled(Rect::from_min_size(inside.min, vec2(4.0, inside.height())), CornerRadius::ZERO, colour);
     let lamp = Rect::from_min_max(pos2(inside.right() - 4.0, inside.top()), inside.max);
-    painter.rect_filled(lamp, CornerRadius { ne: 2, se: 2, nw: 0, sw: 0 }, Color32::from_rgb(58, 45, 20).lerp_to_gamma(GREEN, on));
+    painter.rect_filled(lamp, CornerRadius::ZERO, Color32::from_rgb(11, 37, 9).lerp_to_gamma(GREEN, on));
     if on > 0.0 {
         painter.add(metal::hgrad(Rect::from_min_max(pos2(lamp.left() - 26.0, inside.top()), pos2(lamp.left(), inside.bottom())), Color32::TRANSPARENT, GREEN.gamma_multiply(0.16 * on)));
     }
-    let edge = if own { AMBER_DIM } else if lit { LINE_HI } else { LINE };
-    painter.rect_stroke(rect, r, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let edge = if own { LIVE_DIM } else if lit { LINE_HI } else { LINE };
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
 }
 
 /// A head and shoulders in `face`.
@@ -699,16 +709,16 @@ fn versus(ui: &Ui, rect: Rect) {
     for (from, to) in [(rect.top() + 2.0, c.y - r - 3.0), (c.y + r + 3.0, rect.bottom() - 2.0)] {
         if to > from {
             painter.vline(c.x, from..=to, Stroke::new(1.0, Color32::from_black_alpha(200)));
-            painter.vline(c.x + 1.0, from..=to, Stroke::new(1.0, AMBER_DIM.gamma_multiply(0.6)));
+            painter.vline(c.x + 1.0, from..=to, Stroke::new(1.0, CREAM_DIM.gamma_multiply(0.6)));
         }
     }
     painter.circle_filled(c + vec2(0.0, 1.5), r + 1.5, Color32::from_black_alpha(130));
-    painter.circle(c, r, Color32::from_rgb(38, 34, 24), Stroke::new(1.6, AMBER_DIM));
+    painter.circle(c, r, Color32::from_rgb(15, 19, 13), Stroke::new(1.6, CREAM_DIM));
     painter.circle_stroke(c, r - 2.5, Stroke::new(1.0, Color32::from_black_alpha(150)));
     let words = w::fitted_galley(ui, |size| RichText::new(t("VS")).font(display(size)), 17.0, 2.0 * r - 8.0, 0.5);
     let at = c - words.size() / 2.0;
     painter.galley_with_override_text_color(at + vec2(0.0, 1.5), words.clone(), Color32::from_black_alpha(190));
-    painter.galley_with_override_text_color(at, words, AMBER_BRIGHT);
+    painter.galley_with_override_text_color(at, words, CREAM_BRIGHT);
 }
 
 /// The place for another seat: its outline, and what a click does.
@@ -718,12 +728,12 @@ fn place_for_more(ui: &mut Ui, rect: Rect) -> Response {
     w::reveal_focus(ui, &response);
     let hot = ui.ctx().animate_bool_with_time(response.id.with("hot"), response.hovered(), 0.12);
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(3), Color32::from_white_alpha((14.0 * hot) as u8));
+    painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha((14.0 * hot) as u8));
     let ring = rect.shrink(1.0);
-    let edge = LINE_HI.lerp_to_gamma(AMBER, hot);
+    let edge = LINE_HI.lerp_to_gamma(LIVE, hot);
     painter.extend(Shape::dashed_line(&[ring.left_top(), ring.right_top(), ring.right_bottom(), ring.left_bottom(), ring.left_top()], Stroke::new(1.0, edge), 6.0, 5.0));
-    let words = w::fitted_galley(ui, |size| RichText::new(t("+ ADD SEAT")).font(strong(size)).extra_letter_spacing(tracking(1.0)), 13.0, rect.width() - 24.0, 0.7);
-    painter.galley_with_override_text_color(rect.center() - words.size() / 2.0, words, STEEL.lerp_to_gamma(AMBER_BRIGHT, hot));
+    let words = w::fitted_galley(ui, |size| RichText::new(t("+ ADD SEAT")).font(strong(size)), 13.0, rect.width() - 24.0, 0.7);
+    painter.galley_with_override_text_color(rect.center() - words.size() / 2.0, words, STEEL.lerp_to_gamma(CREAM_BRIGHT, hot));
     w::focus_ring(ui, &response, rect.shrink(3.0));
     if response.clicked() {
         ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button);
@@ -739,9 +749,9 @@ fn choice_words(ui: &mut Ui, words: RichText) -> Response {
     w::reveal_focus(ui, &response);
     let hot = response.hovered() || egui::Popup::is_id_open(ui.ctx(), response.id);
     if hot {
-        ui.painter().rect_filled(rect.expand2(vec2(4.0, 1.0)), CornerRadius::same(2), Color32::from_white_alpha(16));
+        ui.painter().rect_filled(rect.expand2(vec2(4.0, 1.0)), CornerRadius::ZERO, Color32::from_white_alpha(16));
     }
-    let colour = if hot { AMBER_BRIGHT } else { AMBER };
+    let colour = if hot { CREAM_BRIGHT } else { CREAM };
     ui.painter().galley(pos2(rect.left(), rect.center().y - text.size().y / 2.0), text, TEXT);
     let c = pos2(rect.right() - 6.0, rect.center().y + 1.0);
     ui.painter().add(Shape::convex_polygon(vec![c + vec2(-4.5, -2.5), c + vec2(4.5, -2.5), c + vec2(0.0, 3.0)], colour, Stroke::NONE));
@@ -757,8 +767,10 @@ fn swatch(ui: &mut Ui, colour: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(30.0, 22.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ColorButton, true, t("Click to change colour")));
     w::reveal_focus(ui, &response);
-    let edge = if response.hovered() { AMBER_BRIGHT } else { Color32::from_black_alpha(190) };
-    ui.painter().add(Shape::convex_polygon(w::chamfer(rect, 6.0), colour, Stroke::new(1.2, edge)));
+    // (A bar of it, lit from above, in a frame of its own.)
+    let edge = if response.hovered() { LIVE_BRIGHT } else { LINE_HI };
+    ui.painter().rect(rect, 0.0, BG_DEEP, Stroke::new(1.0, edge), StrokeKind::Inside);
+    ui.painter().add(metal::vgrad(rect.shrink(2.5), colour.lerp_to_gamma(Color32::WHITE, 0.12), colour.lerp_to_gamma(Color32::BLACK, 0.3)));
     w::focus_ring(ui, &response, rect);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

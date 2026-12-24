@@ -2,7 +2,7 @@
 //! (`bitmaps/<side>guisidetile.pcx` and `<side>guitoptile.pcx`, the tiles TA fills wide
 //! screens with), read from the install and tiled behind the command deck's plates and the
 //! resource bar, with bevelled edges; `ta_ui::metal`'s plate when a side (a mod's) has none.
-//! On them: steel bezels around the pictures, gunmetal buttons, recessed bars. The tiles are
+//! On them: steel bezels around the pictures, worn plates to press, recessed bars. The tiles are
 //! quietened as they are read (see [`quieten`]) and drawn smoothly: as TA drew them, a texel to
 //! a pixel, their palette's dithering is metal's grain; enlarged, it showed as coloured specks.
 //! A mod's interface theme's pictures ([`ThemePictures`]) take the tiles' place: decoded once while
@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use egui::{Color32, ColorImage, Context, Rect, Shape, Stroke, TextureHandle, TextureOptions, TextureWrapMode, Vec2, pos2, vec2};
+use egui::{Color32, ColorImage, Context, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, TextureWrapMode, Vec2, pos2, vec2};
 use ta_formats::pcx::PcxImage;
-use ta_ui::metal;
-use crate::theme::pal;
+use ta_ui::metal::{self, Slab};
+use ta_ui::steel::{Lamp, Works};
+use crate::theme::{Palette, pal, retinted};
 use ta_vfs::Vfs;
 
 /// A mod's interface theme's pictures for the side shown (`mod_theme`): behind the modern HUD's
@@ -120,8 +121,8 @@ impl Skin {
     /// corners when `rivets`.
     pub fn deck(&self, ctx: &Context, rect: Rect, rivets: bool) -> Shape {
         let mut shapes = vec![
-            egui::Shadow { offset: [0, 3], blur: 16, spread: 1, color: Color32::from_black_alpha(120) }.as_shape(rect, 3.0).into(),
-            Shape::rect_filled(rect.expand(1.0), egui::CornerRadius::same(3), metal::STEEL_EDGE),
+            egui::Shadow { offset: [0, 3], blur: 16, spread: 1, color: Color32::from_black_alpha(120) }.as_shape(rect, 0.0).into(),
+            Shape::rect_filled(rect.expand(1.0), egui::CornerRadius::ZERO, metal::STEEL_EDGE),
             tiled(ctx, self.side_tile.as_ref(), rect, true),
             Shape::hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(48))),
             Shape::vline(rect.min.x + 0.5, rect.y_range(), Stroke::new(1.0, Color32::from_white_alpha(24))),
@@ -334,9 +335,69 @@ fn tile_bounds(rgba: &[u8], w: usize, h: usize) -> Option<(usize, usize, usize, 
     (x0 != usize::MAX && x1 >= x0 + 7 && y1 >= y0 + 7).then_some((x0, y0, x1, y1))
 }
 
+/// A switch as small as the HUD needs them (`ta_ui::widgets::chip`'s is one height and as wide as
+/// its words): a worn plate over `rect` with `words` on it and, for one that is `on` or off, a lamp
+/// along its foot, alight while it is on. `hot` (0 to 1): pointed at; `down`: pressed.
+pub fn switch_plate(painter: &egui::Painter, rect: Rect, words: Arc<egui::Galley>, on: Option<bool>, hot: f32, down: bool) {
+    let ctx = painter.ctx();
+    painter.add(metal::slab(ctx, rect, Slab::Plate, hot, down));
+    let mut middle = rect.center();
+    if let Some(on) = on {
+        let lamp = Rect::from_min_max(pos2(rect.min.x + 6.0, rect.max.y - 5.0), pos2(rect.max.x - 6.0, rect.max.y - 2.5));
+        let mut works = Works::new(ctx, 1.0);
+        // (The dark slot it is set in.)
+        works.fill(lamp.expand(1.0), Color32::from_black_alpha(150));
+        works.one_lamp(lamp, if on { 1.0 } else { 0.0 }, Lamp::Green);
+        painter.add(works.done());
+        middle.y -= 1.5;
+    }
+    metal::slab_text(painter, middle, words, plate_ink(on != Some(false), hot), false);
+}
+
+/// The lettering of a plate, moved with a theme's buttons' own (`button_text`); quieter on a switch
+/// that is off, as the shared look's switches are. The same while it is pressed: the light on it then
+/// lies under the letters.
+pub fn plate_ink(on: bool, hot: f32) -> Color32 {
+    let rest = Slab::Plate.text(0.0);
+    let ink = if on { Slab::Plate.text(hot) } else { rest.lerp_to_gamma(Color32::BLACK, 0.27).lerp_to_gamma(rest, hot) };
+    retinted(ink, Palette::REBORN.button_text, pal().button_text)
+}
+
+/// A small button in a list's row (LOOK, SEEK) over `rect`, lettered `label` (translated).
+pub fn small_button(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str) -> egui::Response {
+    let response = ui.interact(rect, id, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let (hot, down) = (if response.hovered() { 1.0 } else { 0.0 }, response.is_pointer_button_down_on());
+    let words = ui.painter().layout_no_wrap(label.to_string(), crate::theme::strong(10.5), Color32::WHITE);
+    ui.painter().add(metal::slab(ui.ctx(), rect, Slab::Plate, hot, down));
+    metal::slab_text(ui.painter(), rect.center(), words, plate_ink(true, hot), false);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A clock in large letters, about `centre`; the place it takes. It begins where it would with the
+/// widest figure in every place, so that it does not sway as they change (the large letters' figures
+/// are not all as wide as each other, as a value's are).
+pub fn running(painter: &egui::Painter, centre: Pos2, text: &str, font: &egui::FontId, colour: Color32) -> Rect {
+    let laid = |text: String| painter.layout_no_wrap(text, font.clone(), colour);
+    let widest = ('0'..='9').max_by(|a, b| laid(a.to_string()).size().x.total_cmp(&laid(b.to_string()).size().x)).unwrap_or('0');
+    let most = text.chars().map(|c| if c.is_ascii_digit() { widest } else { c }).collect();
+    let place = egui::Align2::CENTER_CENTER.anchor_size(centre, laid(most).size());
+    painter.galley(place.min, laid(text.to_string()), colour);
+    place
+}
+
+/// How far something is along: lights across `rect`, `share` of them (0 to 1) alight in `colour`.
+pub fn lights(ui: &egui::Ui, rect: Rect, share: f32, colour: Color32) {
+    let mut works = Works::new(ui.ctx(), 0.62);
+    works.of(rect);
+    works.fill(rect.expand(1.0), Color32::from_black_alpha(150));
+    works.lights(rect, share, Lamp::of(colour), 0.0);
+    ui.painter().add(works.done());
+}
+
 /// A steel bezel around a picture (see [`metal::bezel`]).
-pub fn bezel(rect: Rect, width: f32, rivets: bool) -> Shape {
-    metal::bezel(rect, width, rivets)
+pub fn bezel(ctx: &Context, rect: Rect, width: f32, rivets: bool) -> Shape {
+    metal::bezel(ctx, rect, width, rivets)
 }
 
 /// A recessed bar filled to `fraction` in `color` (lighter above, darker below), with a
@@ -345,7 +406,8 @@ pub fn gauge(rect: Rect, fraction: f32, color: Color32, ticks: u32) -> Shape {
     let mut shapes = vec![metal::well(rect, pal().inset)];
     let fill = Rect::from_min_size(rect.min, vec2(rect.width() * fraction.clamp(0.0, 1.0), rect.height())).shrink(2.0);
     if fill.width() > 0.0 {
-        shapes.push(metal::vgrad(fill, color.lerp_to_gamma(Color32::WHITE, 0.25), color.lerp_to_gamma(Color32::BLACK, 0.35)));
+        let [head, foot] = gauge_shades(color);
+        shapes.push(metal::vgrad(fill, head, foot));
         shapes.push(Shape::hline(fill.x_range(), fill.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(70))));
     }
     for k in 1..ticks {
@@ -355,14 +417,22 @@ pub fn gauge(rect: Rect, fraction: f32, color: Color32, ticks: u32) -> Shape {
     Shape::Vec(shapes)
 }
 
+/// The shades a [`gauge`] filled in `color` is in: at its head, and at its foot.
+pub fn gauge_shades(color: Color32) -> [Color32; 2] {
+    [color.lerp_to_gamma(Color32::WHITE, 0.25), color.lerp_to_gamma(Color32::BLACK, 0.35)]
+}
+
+/// The yellow of a health bar at half (it stays, as caution reads in any theme).
+pub const HALF_HEALTH: Color32 = Color32::from_rgb(214, 196, 60);
+
 /// The colour of a health bar at `fraction`: TA's green, through yellow, to red (a theme's `good`
-/// and `bad` at its ends; the yellow between them stays, as caution reads in any theme).
+/// and `bad` at its ends).
 pub fn health_color(fraction: f32) -> Color32 {
     let f = fraction.clamp(0.0, 1.0);
     if f > 0.5 {
-        Color32::from_rgb(214, 196, 60).lerp_to_gamma(pal().good, (f - 0.5) * 2.0)
+        HALF_HEALTH.lerp_to_gamma(pal().good, (f - 0.5) * 2.0)
     } else {
-        pal().bad.lerp_to_gamma(Color32::from_rgb(214, 196, 60), f * 2.0)
+        pal().bad.lerp_to_gamma(HALF_HEALTH, f * 2.0)
     }
 }
 

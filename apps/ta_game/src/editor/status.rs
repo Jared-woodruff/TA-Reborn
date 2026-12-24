@@ -83,11 +83,11 @@ impl Editor {
     pub(super) fn view_bar(&mut self, ctx: &egui::Context, view: ERect) {
         egui::Area::new(egui::Id::new("editor_view_bar")).anchor(Align2::RIGHT_TOP, [-(ctx.content_rect().max.x - view.max.x) - 12.0, view.min.y + 10.0])
             .order(egui::Order::Middle).show(ctx, |ui| {
-            egui::Frame::new().fill(Color32::from_black_alpha(170)).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(3).inner_margin(egui::Margin::same(5)).show(ui, |ui| {
+            egui::Frame::new().fill(Color32::from_black_alpha(170)).stroke(Stroke::new(1.0, LINE_HI)).inner_margin(egui::Margin::same(5)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let toggle = |ui: &mut egui::Ui, label: &str, key: &str, hint: &str, on: &mut bool| {
-                        let response = switch_chip(ui, label, *on).on_hover_text(if key.is_empty() { t(hint).to_string() } else { format!("{} ({key})", t(hint)) });
+                        let response = w::chip(ui, label, *on).on_hover_text(if key.is_empty() { t(hint).to_string() } else { format!("{} ({key})", t(hint)) });
                         if response.clicked() {
                             *on = !*on;
                         }
@@ -98,7 +98,7 @@ impl Editor {
                     toggle(ui, n("STARTS"), "", n("The start positions' numbered markers"), &mut self.layers.starts);
                     toggle(ui, n("BLOCKED"), "", n("Impassable ground, in red: no unit can cross it"), &mut self.layers.blocked);
                     ui.add_space(4.0);
-                    if ui.add(ActionButton::secondary("FRAME MAP").height(22.0).min_width(80.0)).on_hover_text(t("The whole map in view (Home)")).clicked() {
+                    if ui.add(ActionButton::secondary("FRAME MAP").height(26.0).min_width(80.0)).on_hover_text(t("The whole map in view (Home)")).clicked() {
                         self.requests.frame_map = true;
                     }
                 });
@@ -114,12 +114,12 @@ impl Editor {
             return;
         }
         let blocking = problems.iter().any(|p| p.blocking);
-        let color = if blocking { RED } else { AMBER };
+        let color = if blocking { RED } else { WARN };
         let label = tf("PROBLEMS: {n}", &[("n", &problems.len())]);
         let text = w::galley(ui, RichText::new(&label).font(strong(11.5)).color(color));
         let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 26.0, 22.0), Sense::click());
         let p = ui.painter();
-        p.rect(rect, CornerRadius::same(2), if response.hovered() { PANEL_HI } else { INSET }, Stroke::new(1.0, color.gamma_multiply(0.7)), StrokeKind::Inside);
+        p.rect(rect, CornerRadius::ZERO, if response.hovered() { PANEL_HI } else { INSET }, Stroke::new(1.0, color.gamma_multiply(0.7)), StrokeKind::Inside);
         // (A warning triangle before the words.)
         let c = pos2(rect.min.x + 11.0, rect.center().y);
         p.add(Shape::convex_polygon(vec![c + vec2(0.0, -6.0), c + vec2(6.0, 5.0), c + vec2(-6.0, 5.0)], color, Stroke::NONE));
@@ -129,7 +129,7 @@ impl Editor {
         egui::Popup::menu(&response).width(360.0).show(|ui| {
             ui.label(w::caption("WHAT TO PUT RIGHT"));
             for problem in &problems {
-                let color = if problem.blocking { RED } else { AMBER };
+                let color = if problem.blocking { RED } else { WARN };
                 let row = ui.add(egui::Button::new(RichText::new(&problem.text).color(color)).wrap().frame(false));
                 if problem.at.is_some() {
                     let row = row.on_hover_text(t("Show me"));
@@ -159,7 +159,7 @@ impl Editor {
     /// The keys and the mouse's buttons, all of them: the view's as the player has them (it moves as
     /// a battle's does), the editor's own.
     pub(super) fn help_page(&mut self, ctx: &egui::Context, room: ERect, bindings: &ta_config::Keys) {
-        let page = Panel::new("KEYS AND MOUSE").subtitle("EVERYTHING THE EDITOR ANSWERS TO").width(680.0).exit(Exit::Close);
+        let page = Panel::new("KEYS AND MOUSE").subtitle("EVERYTHING THE EDITOR ANSWERS TO").width(680.0).exit(Exit::Close).low(crate::page_fit::low(ctx));
         const SCROLL: &str = "{scroll_up}/{scroll_left}/{scroll_down}/{scroll_right}";
         let scroll = if crate::keys::any_changed(SCROLL, bindings) { SCROLL } else { n("Arrows") };
         let groups: [(&str, &[(&str, &str)]); 4] = [
@@ -200,14 +200,14 @@ impl Editor {
             ui.columns(2, |cols| {
                 for (k, (title, keys)) in groups.iter().enumerate() {
                     let ui = &mut cols[k % 2];
+                    // (Closer where the room is low: shown smaller to fit, the lettering would blur.)
+                    if room.height() < 720.0 {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                    }
                     panel::section(ui, title);
                     for (key, what) in keys.iter().filter(|(key, _)| crate::keys::any_bound(key, bindings)) {
                         ui.horizontal(|ui| {
-                            let key = crate::keys::fill(key, bindings, ta_config::OrderButton::Right);
-                            let cap = w::galley(ui, RichText::new(key).font(strong(11.5)));
-                            let (rect, _) = ui.allocate_exact_size(vec2(cap.size().x.max(18.0) + 12.0, 20.0), Sense::hover());
-                            ui.painter().rect(rect, CornerRadius::same(2), INSET, Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
-                            ui.painter().galley(rect.center() - cap.size() / 2.0, cap, TEXT_BRIGHT);
+                            panel::keycap(ui, &crate::keys::fill(key, bindings, ta_config::OrderButton::Right));
                             ui.add(egui::Label::new(RichText::new(t(what)).font(body(12.5)).color(TEXT)).wrap());
                         });
                     }
@@ -219,19 +219,4 @@ impl Editor {
             self.help = false;
         }
     }
-}
-
-/// A switch in the view's bar: lit when on.
-fn switch_chip(ui: &mut egui::Ui, label: &str, on: bool) -> egui::Response {
-    let text = w::galley(ui, RichText::new(t(label)).font(strong(11.0)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)));
-    let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 30.0, 22.0), Sense::click());
-    let (fill, border, color) = if on { (AMBER_DEEP, AMBER, AMBER_BRIGHT) } else if response.hovered() { (PANEL_HI, AMBER_DIM, TEXT_BRIGHT) } else { (INSET, LINE_HI, STEEL) };
-    let p = ui.painter();
-    p.rect(rect, CornerRadius::same(2), fill, Stroke::new(1.0, border), StrokeKind::Inside);
-    // (A lamp: lit when on.)
-    let lamp = pos2(rect.min.x + 10.0, rect.center().y);
-    p.circle(lamp, 3.5, if on { AMBER_BRIGHT } else { Color32::from_black_alpha(160) }, Stroke::new(1.0, Color32::from_black_alpha(200)));
-    p.galley(pos2(rect.min.x + 19.0, rect.center().y - text.size().y / 2.0), text, color);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, t(label)));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

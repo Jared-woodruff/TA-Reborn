@@ -853,3 +853,13 @@ The launcher's libraries, tray, finder and dice (2026-12: `library/head.rs`, `pa
 | SURPRISE, drawn by lot / ANOTHER / Put it away (a livery by the die; a number follows its name) | 隨機、隨機抽選 / 再抽一次 / 捨棄 |
 | how it came (a setting) / CHANGED / the game as it came (no mods) | 預設值 / 已變更 / 原版 |
 | DEPLOYING (the play button) / the keyboard (drawn on the keys' page) | 部署中 / 鍵盤圖 |
+
+## The look of 1997 (December 2026)
+
+| English | 繁體中文 |
+|---|---|
+| medal (what an achievement earns you; the achievement is what you do) | 勳章 |
+| wear a medal / take it off (up to five on the profile) | 佩戴 / 取下 |
+| the commanders of this device / change commander | 此裝置上的指揮官 / 切換指揮官 |
+| the wall (behind the title menu, with both sides' signs) | 牆 |
+| win rate / duration (a battle's) | 勝率 / 時長 |

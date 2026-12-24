@@ -1,18 +1,20 @@
-//! The case of medals, the Profile page's ACHIEVEMENTS: every achievement there is as the medal it is, on
-//! trays by its kind. Those earned lie in their colours; the others are being cast, each mould with as much
-//! metal in it as the commander has come. A lamp goes with the pointer over the case; the medal under it
-//! comes up, a piece of metal (`crate::foundry`), and its words stand on the plaque beside the case: what it
-//! asks, how far it is or when it was earned, and the picture of that moment. A press keeps it there.
+//! The case of medals, the Profile page's MEDALS: every achievement there is as the medal it is, on one glass by its
+//! kind. Those earned are whole; the others are being made, each as far as the commander has come. Under the pointer a
+//! medal comes up, a piece of metal (`crate::foundry`), and what there is to say of it stands beside the case: what it
+//! asks, how far it is or when it was earned, and behind it the battle as it was at that moment. A press keeps it there.
 //!
-//! Where a page is too narrow for the two side by side the plaque is a strip along the foot of what is in
-//! sight; where it is too short for the case to scroll in it, the case lies in it whole.
+//! In a page with no room for that beside the case it is a strip under it.
 
-use egui::emath::GuiRounding as _;
-use egui::{Align, Color32, CornerRadius, FontId, Id, Painter, Pos2, Rangef, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use egui::{Align, Color32, FontId, Galley, Id, Pos2, Rect, Response, RichText, Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use ta_config::achievements::{self, Achievement, Category, Tier};
 use ta_config::profiles::{Career, MAX_SHOWCASE, Profile};
-use ta_ui::i18n::{grouped, n, t, tf};
+use ta_ui::i18n::{grouped, n, t, tf, upper};
 use ta_ui::profiles::{CareerData, Picture, achievement_moment, achievement_progress, achievement_words, utc_date};
+use ta_ui::steel::{self, Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::{badges, metal, motion};
 
@@ -20,40 +22,30 @@ use super::plate::{self, Asked};
 use super::service::{share, to_go};
 use crate::app::LauncherApp;
 use crate::foundry::{self, Foundry, Piece};
-use crate::library;
+use crate::library::screen::{self, Screen, Stand, by, lettered};
+use crate::library::{self, Empty, Layout, Section};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
-/// How large a medal lies in the case (its cell: the medal and the room for a laurel round it), and the room
-/// round one.
-const MEDAL: (f32, f32) = (76.0, 92.0);
-const APART: f32 = 10.0;
-/// The plaque beside the case: from how wide a page, and how wide it is.
-const BESIDE: f32 = 560.0;
-const PLAQUE: (f32, f32) = (216.0, 316.0);
-/// The smallest medal over the plaque's words: where there is not the height for that, a smaller one stands
-/// beside its name.
-const OVER: f32 = 64.0;
-const BY_ITS_NAME: f32 = 54.0;
-/// How tall the plaque's button is, and what shows how far a medal is cast.
-const BUTTON: f32 = 28.0;
-const TRACK: f32 = 10.0;
-/// How tall it is as a strip along the foot; and where the page's own view is lower than this, so that a row
-/// of medals stays in sight over it.
+/// The least a medal's bay is wide in a small window and in a large one, and how wide the bays get before there are more
+/// of them side by side.
+const BAY: (f32, f32) = (76.0, 86.0);
+const WIDEST: f32 = 124.0;
+/// How much of its bay a medal is across, and the room its name has under it.
+const MEDAL: f32 = 0.83;
+const NAME: (f32, f32) = (45.0, 56.0);
+/// How tall what there is to say of a medal is as a strip under the case, and how tall in a low page.
 const STRIP: f32 = 86.0;
 const LOW_STRIP: f32 = 58.0;
-const LOW: f32 = 330.0;
-/// How far the lamp reaches, and how much light the case has away from it.
-const REACH: f32 = 190.0;
-const DUSK: f32 = 0.66;
+/// How far the light goes that follows the pointer over the case, and how much light the medals have away from it.
+const REACH: f32 = 210.0;
+const DUSK: f32 = 0.74;
 /// How long the case takes to light up as it is opened, and how far that has gone on in a second.
 const LIGHTS: f32 = 0.3;
 const RUNS: f32 = 2200.0;
-/// The lining of a tray.
-const LINING: Color32 = Color32::from_rgb(17, 20, 17);
 
-/// The picture of a medal's moment is read once the plaque has told of the medal for this long: the pointer
-/// passes many on its way to one.
+/// The picture of a medal's moment is read once there has been told of the medal for this long: the pointer passes many
+/// on its way to one.
 const RESTS: f64 = 0.2;
 
 /// Which medals lie in the case.
@@ -94,7 +86,7 @@ struct Medal {
     index: usize,
     a: &'static Achievement,
     earned: bool,
-    /// How much of it is cast (0 to 1): a secret not earned does not tell.
+    /// How much of it is made (0 to 1): a secret not earned does not tell.
     cast: f32,
 }
 
@@ -116,49 +108,29 @@ impl Medal {
     /// Where it stands, in words: when it was earned, or how far it is.
     fn stands(&self, career: &Career) -> Option<String> {
         if self.earned {
-            Some(tf("Earned {date}", &[("date", &utc_date(career.achievements.get(self.a.id).copied().unwrap_or(0)))]))
+            let day = utc_date(career.achievements.get(self.a.id).copied().unwrap_or(0));
+            Some(tf("Earned {date}", &[("date", &day.trim_end_matches(" UTC"))]))
         } else {
             (!self.a.hidden).then(|| achievement_progress(self.a, self.a.progress(career)))
         }
     }
-}
 
-/// A tray of the case: its kind, where it lies, and its medals' places.
-struct Tray {
-    kind: Category,
-    rect: Rect,
-    medals: Vec<(Medal, Rect)>,
-}
-
-/// A tray's name plate over its medals, the room round them, and the room between two trays.
-const HEAD: f32 = 34.0;
-const LIP: f32 = 10.0;
-const BETWEEN: f32 = 12.0;
-
-/// The trays of a case `width` wide, one under another from its top, and how tall they are together.
-fn trays(width: f32, medals: &[Medal]) -> (Vec<Tray>, f32) {
-    let room = width - 2.0 * LIP;
-    let size = if width >= 760.0 { MEDAL.1 } else { MEDAL.0 };
-    let columns = (room / (size + APART)).floor().max(1.0) as usize;
-    let pitch = room / columns as f32;
-    let mut y = 0.0;
-    let mut trays = Vec::new();
-    for kind in Category::ALL {
-        let of: Vec<&Medal> = medals.iter().filter(|medal| medal.a.category == kind).collect();
-        if of.is_empty() {
-            continue;
-        }
-        let rows = of.len().div_ceil(columns);
-        let tall = size + APART;
-        let rect = Rect::from_min_size(pos2(0.0, y), vec2(width, HEAD + rows as f32 * tall + LIP));
-        let medals = of.into_iter().enumerate().map(|(k, medal)| {
-            let middle = pos2(LIP + (k % columns) as f32 * pitch + pitch / 2.0, y + HEAD + (k / columns) as f32 * tall + tall / 2.0);
-            (*medal, Rect::from_center_size(middle, Vec2::splat(size)))
-        }).collect();
-        trays.push(Tray { kind, rect, medals });
-        y = rect.max.y + BETWEEN;
+    /// Its metal and when it was earned, and what it is worth, as they stand under its name.
+    fn worth(&self, career: &Career) -> String {
+        let earned = self.stands(career).filter(|_| self.earned).map(|line| upper(&line));
+        [Some(t(badges::tier_label(self.a.tier)).to_string()), earned, Some(tf("+{xp} XP", &[("xp", &grouped(self.a.tier.reward()))]))].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
-    (trays, (y - BETWEEN).max(0.0))
+}
+
+/// How the medals' bays stand in a `width`.
+fn layout(width: f32, weight: f32) -> Layout {
+    let bays = library::layout(width, (width / 8.2).clamp(by(weight, BAY.0, BAY.1), WIDEST), 0.0, 0.0);
+    Layout { card: vec2(bays.card.x, side_of(bays.card.x) + by(weight, NAME.0, NAME.1).round()), bare: true, ..bays }
+}
+
+/// How large a medal is in a bay so wide.
+fn side_of(across: f32) -> f32 {
+    (across * MEDAL).min(108.0).round()
 }
 
 /// What the case keeps between frames.
@@ -166,14 +138,14 @@ fn trays(width: f32, medals: &[Medal]) -> (Vec<Tray>, f32) {
 pub(crate) struct Case {
     shown: Shown,
     query: String,
-    /// The one whose words stay on the plaque while no other is looked at (its place in the list of them).
+    /// The one that is told of while no other is looked at (its place in the list of them).
     chosen: Option<usize>,
     /// To be brought into sight.
     reach: bool,
     /// The frame it was drawn in last, and when it was opened.
     drawn: u64,
     opened: f64,
-    /// Whose words stand on the plaque, and since when.
+    /// Which is told of, and since when.
     told: Option<(usize, f64)>,
     /// The one looked at last, as long as the pointer is over the case.
     over: Option<usize>,
@@ -184,23 +156,30 @@ pub(super) fn case_search() -> Id {
 }
 
 impl Case {
-    /// Has the words of the achievement at `index` on the plaque, and its medal in sight.
+    /// Has the achievement at `index` told of, and its medal in sight.
     pub(crate) fn choose(&mut self, index: usize) {
         *self = Case { chosen: Some(index), reach: true, drawn: self.drawn, opened: self.opened, ..Case::default() };
     }
 
-    /// The medals that lie in it now: as they are chosen and looked for.
+    /// Has what is still to be earned in it, and no more.
+    pub(crate) fn still_to_earn(&mut self) {
+        (self.shown, self.query) = (Shown::NotEarned, String::new());
+    }
+
+    /// The medals that lie in it now, by their kinds: as they are chosen and looked for.
     fn medals(&self, all: &[Medal]) -> Vec<Medal> {
         let query = self.query.trim().to_lowercase();
-        all.iter().filter(|medal| self.shown.takes(medal) && (query.is_empty() || {
+        let mut lying: Vec<Medal> = all.iter().filter(|medal| self.shown.takes(medal) && (query.is_empty() || {
             let (name, asks) = achievement_words(medal.a, medal.earned);
             name.to_lowercase().contains(&query) || asks.to_lowercase().contains(&query)
-        })).copied().collect()
+        })).copied().collect();
+        lying.sort_by_key(|medal| Category::ALL.iter().position(|kind| *kind == medal.a.category));
+        lying
     }
 }
 
-/// The one on the plaque before any is chosen: the last earned in a battle, the rarest of several; for
-/// whoever has none, the nearest.
+/// The one told of before any is chosen: the last earned in a battle, the rarest of several; for whoever has none, the
+/// nearest.
 fn first(all: &[Medal], career: &Career) -> usize {
     let at = |medal: &&Medal| (!career.unlocks.get(medal.a.id).is_some_and(|unlock| unlock.earlier), career.achievements.get(medal.a.id).copied().unwrap_or(0), medal.a.tier, std::cmp::Reverse(medal.index));
     all.iter().filter(|medal| medal.earned).max_by_key(at)
@@ -208,262 +187,245 @@ fn first(all: &[Medal], career: &Career) -> usize {
         .map_or(0, |medal| medal.index)
 }
 
+/// What a page that shows the case has of its height at least under its `list`: less where that stands beside it.
+pub(crate) fn strip_room(beside: bool, weight: f32) -> f32 {
+    if beside { 0.0 } else { STRIP + strip_gap(weight) }
+}
+
+/// Between the case and the strip under it.
+fn strip_gap(weight: f32) -> f32 {
+    (steel::reach(weight) + 6.0).round()
+}
+
 impl LauncherApp {
-    /// The case; `natural`: in a page that scrolls whole. What was asked for in it.
-    pub(crate) fn medals(&mut self, ui: &mut Ui, profile: &Profile, data: &CareerData, natural: bool) -> Option<Asked> {
+    /// The case on the `list`'s screen, its `tools` over it, what there is to say of one of them where it `stand`s, or under
+    /// the case. What was asked for in it.
+    pub(crate) fn medals(&mut self, ui: &mut Ui, profile: &Profile, data: &CareerData, list: &Screen, stand: Option<&Stand>, tools: Rect) -> Option<Asked> {
         let career = &data.career;
         let all: Vec<Medal> = (0..achievements::ALL.len()).map(|index| Medal::of(index, career)).collect();
         let shortcuts = self.search_shortcuts_allowed(ui);
-        self.case.tools(ui, &all, shortcuts);
-        ui.add_space(space::XS);
+        screen::placed(ui, Id::new("medal_tools"), tools, |ui| self.case.tools(ui, &all, shortcuts));
         let (now, pass) = (ui.input(|i| i.time), ui.ctx().cumulative_pass_nr());
         if pass > self.case.drawn + 2 {
             self.case.opened = now;
         }
         self.case.drawn = pass;
         let lying = self.case.medals(&all);
-        let width = ui.available_width();
-        let beside = width >= BESIDE;
-        let plaque = (width * 0.30).clamp(PLAQUE.0, PLAQUE.1).floor();
-        let wide = if beside { width - plaque - widgets::COLUMN_GAP } else { width };
         let chosen = *self.case.chosen.get_or_insert_with(|| first(&all, career));
-        let top = ui.cursor().min;
+        // (No column for what is told: that is under the case, lower where the case would have no row in sight.)
+        let (mut case, mut strip) = (*list, None);
+        if stand.is_none() {
+            let weight = list.weight;
+            let tall = if list.path.height() - STRIP - strip_gap(weight) < 130.0 { LOW_STRIP } else { STRIP };
+            strip = Some(list.path.expand2(vec2(steel::half(weight), 0.0)).with_min_y(list.path.max.y - tall));
+            case.path.max.y = (list.path.max.y - tall - strip_gap(weight)).max(case.path.min.y + 40.0);
+        }
         let mut looked = None;
-        let mut asked = None;
-        let still = self.capture.is_some();
-        if natural {
-            ui.allocate_ui(vec2(wide, 0.0), |ui| looked = self.case.lay(ui, &mut self.foundry, &lying, career, still));
+        if lying.is_empty() {
+            if library::nothing_in(ui, &case, Empty::Search, t("No achievements match your filters."), true, |_| {}) {
+                (self.case.shown, self.case.query) = (Shown::All, String::new());
+            }
         } else {
-            let tall = ui.available_height() - if beside { 0.0 } else { STRIP + space::S };
-            let area = self.record_scroll(ui, "medals").max_height(tall);
-            ui.allocate_ui(vec2(wide, tall), |ui| {
-                ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Backdrop(BG), |ui| looked = self.case.lay(ui, &mut self.foundry, &lying, career, still));
-            });
+            let offset = self.capture_scroll;
+            looked = self.case.lay(ui, &mut self.foundry, &lying, career, &case, self.capture.is_some(), offset);
         }
         let medal = &all[looked.unwrap_or(chosen).min(all.len() - 1)];
         if self.case.told.is_none_or(|(index, _)| index != medal.index) {
             self.case.told = Some((medal.index, now));
         }
         let since = self.case.told.map_or(0.0, |(_, since)| since);
-        // (In a page that scrolls whole: in what is in sight of it, down to the case's own end.)
-        if natural {
-            ta_ui::scroll::plate_at_foot(ui);
+        match (stand, strip) {
+            (Some(stand), _) => self.told_medal(ui, medal, profile, data, since, stand),
+            (None, Some(rect)) => self.medal_strip(ui, rect, medal, profile, data, since),
+            _ => None,
         }
-        let sight = ui.clip_rect();
-        let end = ui.cursor().min.y;
-        if beside {
-            let left = top.x + wide + widgets::COLUMN_GAP;
-            let (first, last) = if natural { (top.y.max(sight.min.y + 2.0), end.min(sight.max.y - 2.0)) } else { (top.y, ui.max_rect().max.y) };
-            let rect = Rect::from_min_max(pos2(left, first), pos2(left + plaque, last.max(first + 200.0).min(first + 620.0)));
-            asked = asked.or(self.plaque(ui, rect, medal, profile, data, since));
-        } else {
-            let tall = if natural && sight.height() < LOW { LOW_STRIP } else { STRIP };
-            // (On the very edge of what is in sight: nothing of the medals gone by under it shows below it.)
-            let low = if natural { end.min(sight.max.y - tall).max(top.y) } else { end + space::S - ui.spacing().item_spacing.y };
-            let rect = Rect::from_min_size(pos2(top.x, low), vec2(width, tall));
-            asked = asked.or(self.strip(ui, rect, medal, profile, data, since));
-            if natural {
-                ui.add_space(tall + space::S);
+    }
+
+    /// What there is to say of `medal` where it `stand`s, and under that what is nearly earned.
+    fn told_medal(&mut self, ui: &mut Ui, medal: &Medal, profile: &Profile, data: &CareerData, since: f64, stand: &Stand) -> Option<Asked> {
+        let (career, weight) = (&data.career, stand.screen.weight);
+        let picture: Option<PathBuf> = data.picture_folder.as_ref().filter(|_| medal.earned && data.pictures.contains(medal.a.id)).map(|dir| dir.join(format!("{}.jpg", medal.a.id)));
+        let asked = RefCell::new(None);
+        let this = RefCell::new(&mut *self);
+        let stage = |ui: &mut Ui, rect: Rect| {
+            if this.borrow_mut().medal_stage(ui, rect, medal, picture.as_deref(), since, weight) {
+                *asked.borrow_mut() = picture.clone().map(Asked::Picture);
             }
+        };
+        let words = |ui: &mut Ui| {
+            if let Some((main, _)) = stand.among(ui) && let Some(wear) = wear(ui, main, medal, profile, career) {
+                *asked.borrow_mut() = Some(wear);
+            }
+            medal_words(ui, medal, career, weight);
+        };
+        stand.show(ui, Id::new(("medal_told", medal.index)), None, stage, words);
+        let mut asked = asked.into_inner();
+        if let Some((main, _)) = stand.hung {
+            asked = asked.or(wear(ui, main, medal, profile, career));
+        }
+        if let Some(notice) = &stand.notice {
+            asked = asked.or(self.nearly(ui, career, notice));
         }
         asked
     }
 
-    /// What there is to say of `medal`, on the plaque at `rect`.
-    fn plaque(&mut self, ui: &mut Ui, rect: Rect, medal: &Medal, profile: &Profile, data: &CareerData, since: f64) -> Option<Asked> {
-        let career = &data.career;
-        let painter = ui.painter().clone();
-        painter.add(metal::riveted_plate(ui.ctx(), rect, PANEL, 0.0));
-        let inside = rect.shrink2(vec2(16.0, 14.0));
-        let (width, middle) = (inside.width(), inside.center().x);
-        let tint = badges::tier_color(medal.a.tier);
-        let (name, asks) = achievement_words(medal.a, medal.earned);
-        let words = |text: String, font: FontId, colour: Color32, rows: usize| lines(&painter, text, font, colour, width, rows, Align::Center);
-        let name = words(name, strong(18.0), TEXT_BRIGHT, 2);
-        let worth = words(format!("{} · {}", t(badges::tier_label(medal.a.tier)), tf("+{xp} XP", &[("xp", &grouped(medal.a.tier.reward()))])), strong(12.0), tint, 1);
-        let asks = words(asks, body(13.0), TEXT, 4);
-        // Where it stands: when it was earned and where; or how far it is.
-        let stands = medal.stands(career).map(|line| words(line, strong(13.0), if medal.earned { CREAM } else { TEXT_BRIGHT }, 1));
-        let left = (!medal.earned && !medal.a.hidden).then(|| words(to_go(medal.a, career), body(12.5), AMBER, 1));
-        let battle = medal.earned.then(|| achievement_moment(medal.a, career)).flatten().map(|line| words(line, body(12.0), STEEL, 2));
-        let picture = data.picture_folder.as_ref().filter(|_| medal.earned && data.pictures.contains(medal.a.id)).map(|dir| dir.join(format!("{}.jpg", medal.a.id)));
-        let mut used = name.size().y + 3.0 + worth.size().y + 9.0 + asks.size().y + 21.0;
-        used += stands.iter().chain(&battle).chain(&left).map(|line| line.size().y + 3.0).sum::<f32>();
-        used += if medal.earned { BUTTON + 10.0 } else if left.is_some() { TRACK + 8.0 } else { 0.0 };
-        // The medal and the picture share the rest: the picture only where it is large enough to be one.
-        let rest = inside.height() - used;
-        if rest < OVER {
-            return self.low_plaque(ui, inside, medal, profile, data, since);
-        }
-        let mut shot = if picture.is_some() { (width * 0.5625).min(rest - 100.0) } else { 0.0 };
-        if shot < 70.0 {
-            shot = 0.0;
-        }
-        let size = (rest - if shot > 0.0 { shot + 12.0 } else { 0.0 }).clamp(OVER, 192.0).min(width);
-        // (What is left over is over the medal and under it.)
-        let spare = (rest - size - if shot > 0.0 { shot + 12.0 } else { 0.0 }).clamp(0.0, 60.0);
-        let mut y = inside.min.y + spare * 0.4;
-        let at = Rect::from_min_size(pos2(middle - size / 2.0, y), Vec2::splat(size));
-        self.large(ui, &painter, at, medal, tint, since, rect);
-        y = at.max.y + 4.0 + spare * 0.3;
-        metal::outlined(&painter, pos2(middle, y), name.clone(), TEXT_BRIGHT);
-        y += name.size().y + 3.0;
-        painter.galley(pos2(middle, y), worth.clone(), tint);
-        y += worth.size().y + 9.0;
-        painter.galley(pos2(middle, y), asks.clone(), TEXT);
-        y += asks.size().y + 10.0;
-        painter.add(metal::seam(Rangef::new(inside.min.x + 6.0, inside.max.x - 6.0), y));
-        y += 11.0;
-        for line in stands.iter().chain(&battle) {
-            painter.galley(pos2(middle, y), line.clone(), TEXT);
-            y += line.size().y + 3.0;
-        }
-        if let Some(left) = &left {
-            y += 3.0;
-            let track = Rect::from_min_size(pos2(inside.min.x, y), vec2(width, TRACK));
-            ta_ui::profiles::paint_xp_track(ui, track, medal.cast);
-            y += TRACK + 5.0;
-            painter.galley(pos2(middle, y), left.clone(), AMBER);
-        }
-        let mut asked = None;
-        if shot > 0.0 && let Some(path) = picture {
-            y += 6.0;
-            let wide = shot / 0.5625;
-            let at = Rect::from_min_size(pos2(middle - wide / 2.0, y), vec2(wide, shot)).round_to_pixels(ui.pixels_per_point());
+    /// The medal in `rect`, large; behind it in the dark the battle as it was at the moment it was earned (`picture`), which
+    /// comes up bright under the pointer. Whether that was pressed.
+    fn medal_stage(&mut self, ui: &mut Ui, rect: Rect, medal: &Medal, picture: Option<&Path>, since: f64, weight: f32) -> bool {
+        let (mut pressed, mut hot) = (false, 0.0);
+        let side = (rect.height() - 2.0 * by(weight, 9.0, 12.0)).min(rect.width() * 0.62).clamp(20.0, 250.0).round();
+        let at = Rect::from_center_size(rect.center() + vec2(0.0, by(weight, 2.0, 3.0)), Vec2::splat(side));
+        if let Some(path) = picture {
             let rests = since + RESTS - ui.input(|i| i.time);
-            if moment(ui, at, &path, medal.index, self.capture.is_none().then_some(rests)) {
-                asked = Some(Asked::Picture(path));
-            }
+            (pressed, hot) = moment(ui, rect, path, medal.index, self.capture.is_none().then_some(rests));
+            widgets::soft_glow(&ui.painter_at(rect), at.center(), side * 0.32, side * 0.86, Color32::from_black_alpha((190.0 * (1.0 - hot)) as u8));
         }
-        if medal.earned {
-            asked = asked.or(showcase_at_foot(ui, inside, medal, profile, career));
-        }
-        asked
+        let painter = ui.painter_at(rect);
+        // (The picture's own shade: with none the medal and its words lie on one glass.)
+        if picture.is_some() { painter.add(metal::shade_inside(rect, 13.0 * weight, 0.75)); }
+        self.large_medal(ui, &painter, at, medal, since, 1.0 - hot);
+        pressed
     }
 
-    /// [`plaque`](Self::plaque) in a low window, or at a large interface scale, `inside` its edges: the medal
-    /// beside its name, and under them as much of the rest as there is room for over the button.
-    fn low_plaque(&mut self, ui: &mut Ui, inside: Rect, medal: &Medal, profile: &Profile, data: &CareerData, since: f64) -> Option<Asked> {
-        const APART: f32 = 5.0;
+    /// What there is to say of `medal` in a page with no column for it: a strip at `rect`, under the case.
+    fn medal_strip(&mut self, ui: &mut Ui, rect: Rect, medal: &Medal, profile: &Profile, data: &CareerData, since: f64) -> Option<Asked> {
         let career = &data.career;
         let painter = ui.painter().clone();
-        let tint = badges::tier_color(medal.a.tier);
-        // (Its cell has room round the medal for a laurel, which stands under the words' edge.)
-        let at = Rect::from_min_size(inside.min - vec2(4.0, 3.0), Vec2::splat(BY_ITS_NAME));
-        self.large(ui, &painter, at, medal, tint, since, inside);
-        let left = at.max.x + 7.0;
-        let (name, asks) = achievement_words(medal.a, medal.earned);
-        let beside = |text: String, font: FontId, colour: Color32, rows: usize| lines(&painter, text, font, colour, inside.max.x - left, rows, Align::Min);
-        let name = beside(name, strong(15.5), TEXT_BRIGHT, 2);
-        let worth = beside(format!("{} · {}", t(badges::tier_label(medal.a.tier)), tf("+{xp} XP", &[("xp", &grouped(medal.a.tier.reward()))])), strong(11.5), tint, 1);
-        let tall = name.size().y + 1.0 + worth.size().y;
-        let mut y = (at.center().y - tall / 2.0).max(inside.min.y);
-        metal::outlined(&painter, pos2(left, y), name.clone(), TEXT_BRIGHT);
-        y += name.size().y + 1.0;
-        painter.galley(pos2(left, y), worth.clone(), tint);
-        y = (y + worth.size().y).max(at.max.y) + APART;
-        let foot = inside.max.y - if medal.earned { BUTTON + APART } else { 0.0 };
-        let words = |text: String, font: FontId, colour: Color32, rows: usize| lines(&painter, text, font, colour, inside.width(), rows, Align::Min);
-        let mut under = vec![words(asks, body(12.5), TEXT, 3)];
-        under.extend(medal.stands(career).map(|line| words(line, strong(12.5), if medal.earned { CREAM } else { TEXT_BRIGHT }, 1)));
-        for line in under {
-            if y + line.size().y > foot {
-                break;
-            }
-            painter.galley(pos2(inside.min.x, y), line.clone(), TEXT);
-            y += line.size().y + APART;
-        }
-        if medal.earned {
-            // (Where it was earned: in two lines, in one, or not.)
-            let battle = achievement_moment(medal.a, career).map(|line| [2, 1].map(|rows| words(line.clone(), body(12.0), STEEL, rows)));
-            if let Some(line) = battle.into_iter().flatten().find(|line| y + line.size().y <= foot) {
-                painter.galley(pos2(inside.min.x, y), line, STEEL);
-            }
-            return showcase_at_foot(ui, inside, medal, profile, career);
-        }
-        if !medal.a.hidden && y + TRACK <= foot {
-            ta_ui::profiles::paint_xp_track(ui, Rect::from_min_size(pos2(inside.min.x, y), vec2(inside.width(), TRACK)), medal.cast);
-            y += TRACK + APART;
-            let left = words(to_go(medal.a, career), body(12.0), AMBER, 1);
-            if y + left.size().y <= foot {
-                painter.galley(pos2(inside.min.x, y), left, AMBER);
-            }
-        }
-        None
-    }
-
-    /// [`plaque`](Self::plaque) as a strip along the foot.
-    fn strip(&mut self, ui: &mut Ui, rect: Rect, medal: &Medal, profile: &Profile, data: &CareerData, since: f64) -> Option<Asked> {
-        let career = &data.career;
-        let painter = ui.painter().clone();
-        painter.add(metal::riveted_plate(ui.ctx(), rect, PANEL, 0.0));
+        let mut works = Works::new(ui.ctx(), 0.62);
+        works.of(rect).glass(rect.shrink(4.0), INSET);
+        works.slim(rect);
+        painter.add(works.done());
         // (Nothing under it is pressed through it.)
-        ui.interact(rect, ui.id().with("medal_strip"), Sense::click());
-        let tint = badges::tier_color(medal.a.tier);
-        let size = rect.height() - 10.0;
-        let at = Rect::from_min_size(rect.min + vec2(12.0, 5.0), Vec2::splat(size));
-        self.large(ui, &painter, at, medal, tint, since, rect);
+        ui.interact(rect, Id::new("medal_strip"), Sense::click());
+        let side = rect.height() - 16.0;
+        let at = Rect::from_min_size(rect.min + vec2(14.0, 8.0), Vec2::splat(side));
+        self.large_medal(ui, &painter, at, medal, since, 1.0);
         let mut asked = None;
-        let left = at.max.x + 10.0;
+        let left = at.max.x + 12.0;
         let mut right = rect.max.x - 14.0;
         if medal.earned {
             // (The words beside it keep two fifths of the strip: a long language sets the button's smaller.)
             let most = (right - left) * 0.6;
-            let wide = ActionButton::secondary(showcase_label(medal, profile)).height(28.0).within(most).width_in(ui);
+            let wide = ActionButton::secondary(wear_label(medal, profile)).height(28.0).within(most).width_in(ui);
             let button = Rect::from_center_size(pos2(right - wide / 2.0, rect.center().y), vec2(wide, 28.0));
-            let mut child = ui.new_child(UiBuilder::new().max_rect(button).id_salt("showcase").layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
-            asked = showcase(&mut child, medal, profile, career, 28.0, most);
+            asked = wear(ui, button, medal, profile, career);
             right = button.min.x - 12.0;
         }
         let room = right - left;
         let (name, asks) = achievement_words(medal.a, medal.earned);
-        let name = widgets::fitted_galley(ui, |size| RichText::new(&name).font(strong(size)), 15.5, room, 0.8);
-        let line = |text: String, font: FontId, colour: Color32, rows: usize| {
-            let mut job = egui::text::LayoutJob::simple(text, font, colour, room.max(1.0));
-            job.wrap.max_rows = rows;
-            painter.layout_job(job)
-        };
-        let asks = line(asks, body(12.0), TEXT, 2);
-        let stands = [Some(t(badges::tier_label(medal.a.tier)).to_string()), medal.stands(career), (!medal.earned && !medal.a.hidden).then(|| to_go(medal.a, career))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let name = widgets::fitted_galley(ui, |size| RichText::new(upper(&name)).font(strong(size)), 15.0, room, 0.76);
+        let asks = lines(ui, &asks, body(12.5), room, 2, Align::Min);
+        let stands = [Some(medal.worth(career)), (!medal.earned && !medal.a.hidden).then(|| format!("{} · {}", medal.stands(career).unwrap_or_default(), to_go(medal.a, career)))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         // (Where the strip is low, only as much of it as there is room for.)
-        let stands = Some(line(stands, body(12.0), tint, 1)).filter(|line| name.size().y + asks.size().y + line.size().y + 2.0 <= rect.height() - 4.0);
+        let stands = Some(lines(ui, &stands, label(11.5), room, 1, Align::Min)).filter(|line| name.size().y + asks.size().y + line.size().y + 2.0 <= rect.height() - 10.0);
         let mut y = rect.center().y - (name.size().y + 1.0 + asks.size().y + stands.as_ref().map_or(0.0, |line| line.size().y + 1.0)) / 2.0;
-        metal::outlined(&painter, pos2(left, y), name.clone(), TEXT_BRIGHT);
+        lettered(ui, pos2(left, y), name.clone(), CREAM);
         y += name.size().y + 1.0;
-        painter.galley(pos2(left, y), asks.clone(), TEXT);
+        painter.galley_with_override_text_color(pos2(left, y), asks.clone(), TEXT);
         y += asks.size().y + 1.0;
         if let Some(stands) = stands {
-            painter.galley(pos2(left, y), stands, tint);
+            painter.galley_with_override_text_color(pos2(left, y), stands, STEEL);
         }
         asked
     }
 
-    /// The medal on the plaque at `rect`, turning to the pointer wherever that is in the page (`near`: the
-    /// plaque). Its metal rises as its words come up.
-    #[allow(clippy::too_many_arguments)]
-    fn large(&mut self, ui: &Ui, painter: &Painter, rect: Rect, medal: &Medal, tint: Color32, since: f64, near: Rect) {
+    /// The medal told of, at `rect`, `shows` of it (0 to 1), turning to the pointer wherever that is in the page. Its metal
+    /// rises as its words come up.
+    fn large_medal(&mut self, ui: &Ui, painter: &egui::Painter, rect: Rect, medal: &Medal, since: f64, shows: f32) {
         let ctx = ui.ctx();
         let still = motion::reduced(ctx) || motion::still(ctx) || self.capture.is_some();
         let come = if still { 1.0 } else { motion::progress(ui.input(|i| i.time), since, 0.55) };
         if come < 1.0 {
             ctx.request_repaint();
         }
-        if medal.earned {
-            widgets::soft_glow(painter, rect.center(), 0.0, rect.width() * 0.62, tint.gamma_multiply(0.16));
+        if shows <= 0.01 {
+            return;
         }
         let cast = if medal.earned { 1.0 } else { medal.cast * motion::out_cubic(come) };
-        let reach = Rect::from_min_max(pos2(ui.max_rect().min.x.min(near.min.x), ui.clip_rect().min.y), near.max);
-        let stance = foundry::follows(ui, Id::new("medal_on_the_plaque"), rect, reach);
-        self.foundry.paint(ui, painter, rect, medal.piece(), stance, cast, 1.0);
+        let stance = foundry::follows(ui, Id::new("medal_told_of"), rect, crate::app::FramePlan::of(ctx).page.union(rect));
+        self.foundry.paint(ui, painter, rect, medal.piece(), stance, cast, shows);
     }
 }
 
 /// `text` in at most `rows` lines, from where it is put on or (`halign`) centred there.
-fn lines(painter: &Painter, text: String, font: FontId, colour: Color32, width: f32, rows: usize, halign: Align) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple(text, font, colour, width.max(1.0));
+fn lines(ui: &Ui, text: &str, font: FontId, width: f32, rows: usize, halign: Align) -> Arc<Galley> {
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, Color32::PLACEHOLDER, width.max(1.0));
     job.halign = halign;
     job.wrap.max_rows = rows;
-    painter.layout_job(job)
+    ui.painter().layout_job(job)
+}
+
+/// The words under a medal told of, each line in the middle: its name in worn metal, its metal and when it was earned,
+/// what it asks, where it was earned; or how far it is.
+fn medal_words(ui: &mut Ui, medal: &Medal, career: &Career, weight: f32) {
+    let (name, asks) = achievement_words(medal.a, medal.earned);
+    let width = ui.available_width();
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // One line of it, centred in the ui.
+    let put = |ui: &mut Ui, galley: Arc<Galley>| {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y.ceil()), Sense::hover());
+        pos2(rect.center().x - galley.size().x / 2.0, rect.min.y)
+    };
+    let spoken = [Some(name.clone()), Some(medal.worth(career)), Some(asks.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let from = ui.cursor().min;
+    for line in title_lines(ui, &upper(&name), screen::title_size(weight), width) {
+        let at = put(ui, line.clone());
+        metal::embossed(ui.painter(), at, line, TEXT_BRIGHT);
+    }
+    ui.add_space(by(weight, 1.0, 3.0));
+    let worth = widgets::fitted_galley(ui, |size| RichText::new(medal.worth(career)).font(label(size)), by(weight, 11.0, 12.4), width, 0.72);
+    let at = put(ui, worth.clone());
+    ui.painter().galley_with_override_text_color(at, worth, STEEL);
+    ui.add_space(by(weight, 5.0, 8.0));
+    let middle = |ui: &mut Ui, text: &str, font: FontId, rows: usize, colour: Color32| {
+        let galley = lines(ui, text, font, width, rows, Align::Center);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y.ceil()), Sense::hover());
+        ui.painter().galley_with_override_text_color(rect.center_top(), galley, colour);
+    };
+    middle(ui, &asks, body(by(weight, 13.0, 14.6)), 5, TEXT);
+    let named = ui.interact(Rect::from_min_max(from, pos2(from.x + width, ui.cursor().min.y)), Id::new("medal_told_words"), Sense::hover());
+    named.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &spoken));
+    if medal.earned {
+        if let Some(battle) = achievement_moment(medal.a, career) {
+            ui.add_space(3.0);
+            middle(ui, &battle, body(by(weight, 12.0, 13.0)), 2, STEEL);
+        }
+        ui.add_space(by(weight, 7.0, 10.0));
+        let (row, _) = ui.allocate_exact_size(vec2(width, by(weight, 11.0, 13.0)), Sense::hover());
+        let mut works = Works::new(ui.ctx(), 1.0);
+        works.lamps(Rect::from_center_size(row.center(), vec2(row.height() * 3.2, row.height())), 6, 6.0, Lamp::Green);
+        ui.painter().add(works.done());
+    } else if !medal.a.hidden {
+        ui.add_space(by(weight, 7.0, 10.0));
+        let (row, response) = ui.allocate_exact_size(vec2(width, by(weight, 9.0, 11.0)), Sense::hover());
+        let said = format!("{} · {}", medal.stands(career).unwrap_or_default(), to_go(medal.a, career));
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
+        let mut works = Works::new(ui.ctx(), 1.0);
+        works.lights(row, medal.cast, Lamp::Green, 0.0);
+        ui.painter().add(works.done());
+        ui.add_space(by(weight, 4.0, 6.0));
+        middle(ui, &said, value(by(weight, 12.5, 13.6)), 1, TEXT_BRIGHT);
+    }
+}
+
+/// `words` in worn metal over a `room`: on one line, a long one a little smaller; else on two, parted where they come
+/// out nearest to each other.
+fn title_lines(ui: &Ui, words: &str, size: f32, room: f32) -> Vec<Arc<Galley>> {
+    let set = |text: &str, size: f32| widgets::galley(ui, RichText::new(text).font(display(size)));
+    let one = set(words, size);
+    if one.size().x <= room {
+        return vec![one];
+    }
+    let scale = room / one.size().x;
+    let parts: Vec<&str> = words.split_whitespace().collect();
+    if scale >= 0.74 || parts.len() < 2 {
+        return vec![widgets::fitted_galley(ui, |size| RichText::new(words).font(display(size)), size, room, 0.4)];
+    }
+    let small = size * 0.84;
+    let longest = |at: &usize| set(&parts[..*at].join(" "), small).size().x.max(set(&parts[*at..].join(" "), small).size().x);
+    let at = (1..parts.len()).min_by(|a, b| longest(a).total_cmp(&longest(b))).unwrap_or(1);
+    let small = small * (room / longest(&at)).min(1.0);
+    vec![set(&parts[..at].join(" "), small), set(&parts[at..].join(" "), small)]
 }
 
 /// Whether the commander's plate shows the achievement.
@@ -471,38 +433,42 @@ fn showcased(medal: &Medal, profile: &Profile) -> bool {
     profile.showcase.iter().any(|id| id == medal.a.id)
 }
 
-fn showcase_label(medal: &Medal, profile: &Profile) -> &'static str {
-    if showcased(medal, profile) { n("REMOVE FROM YOUR PROFILE") } else { n("SHOW ON YOUR PROFILE") }
+fn wear_label(medal: &Medal, profile: &Profile) -> &'static str {
+    if showcased(medal, profile) { n("TAKE IT OFF") } else { n("WEAR THIS ONE") }
 }
 
-/// Whether an earned achievement is shown on the commander's plate, and what that is to be from now on: a
-/// button `tall` high and `most` wide at the most.
-fn showcase(ui: &mut Ui, medal: &Medal, profile: &Profile, career: &Career, tall: f32, most: f32) -> Option<Asked> {
+/// Whether an earned medal is worn, shown on the commander's plate, and what they are to wear from now on: the button at
+/// `rect`.
+fn wear(ui: &mut Ui, rect: Rect, medal: &Medal, profile: &Profile, career: &Career) -> Option<Asked> {
     let on = showcased(medal, profile);
     let shown = achievements::on_show(&profile.showcase, career);
-    let full = shown.len() >= MAX_SHOWCASE;
-    let button = ui.add_enabled(on || !full, ActionButton::secondary(showcase_label(medal, profile)).height(tall).within(most)).disabled_tip(t("Your profile shows up to five achievements: remove one first."));
-    button.clicked().then(|| {
-        let mut list: Vec<String> = shown.iter().filter(|a| a.id != medal.a.id).map(|a| a.id.to_string()).collect();
-        if !on { list.push(medal.a.id.to_string()) }
-        Asked::Showcase(list)
+    let why_not = if !medal.earned {
+        Some(t("Earn this one first."))
+    } else if !on && shown.len() >= MAX_SHOWCASE {
+        Some(t("Your profile shows up to five achievements: remove one first."))
+    } else {
+        None
+    };
+    screen::placed(ui, Id::new("medal_wear"), rect, |ui| {
+        let button = ui.add_enabled(why_not.is_none(), ActionButton::primary(wear_label(medal, profile)).great(false).size(rect.width(), rect.height()));
+        let button = match why_not {
+            Some(why) => button.disabled_tip(why),
+            None => button.hover_tip(t("The medals you wear are shown on your profile, up to five of them")),
+        };
+        button.clicked().then(|| {
+            let mut list: Vec<String> = shown.iter().filter(|a| a.id != medal.a.id).map(|a| a.id.to_string()).collect();
+            if !on { list.push(medal.a.id.to_string()) }
+            Asked::Showcase(list)
+        })
     })
 }
 
-/// [`showcase`]'s button along the plaque's foot, `inside` the plaque's edges.
-fn showcase_at_foot(ui: &mut Ui, inside: Rect, medal: &Medal, profile: &Profile, career: &Career) -> Option<Asked> {
-    let button = Rect::from_min_max(pos2(inside.min.x, inside.max.y - BUTTON), inside.max);
-    let mut child = ui.new_child(UiBuilder::new().max_rect(button).id_salt("showcase").layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
-    showcase(&mut child, medal, profile, career, BUTTON, inside.width())
-}
-
-/// The picture of the moment an achievement was earned, at `rect`: whether it was pressed. It is read in
-/// `rests` seconds, if it is still asked for then, and comes up as it comes in (None: as it is there, in
-/// captures).
-fn moment(ui: &mut Ui, rect: Rect, path: &std::path::Path, index: usize, rests: Option<f64>) -> bool {
-    let response = ui.interact(rect, ui.id().with(("moment", index)), Sense::click());
+/// The picture of the moment an achievement was earned, over all of `rect` and in the dark, bright under the pointer:
+/// whether it was pressed, and how far it is lit (0 to 1). It is read in `rests` seconds, if it is still asked for then,
+/// and comes up as it comes in (None: as it is there, in captures).
+fn moment(ui: &mut Ui, rect: Rect, path: &Path, index: usize, rests: Option<f64>) -> (bool, f32) {
+    let response = ui.interact(rect, Id::new(("medal_moment", index)), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t("The battle the moment it was earned")));
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, BG_DEEP);
     // (One looked at a moment ago is there at once.)
     let picture = match rests.filter(|rests| *rests > 0.0) {
         Some(rests) => {
@@ -512,55 +478,59 @@ fn moment(ui: &mut Ui, rect: Rect, path: &std::path::Path, index: usize, rests: 
         None => ta_ui::profiles::picture(ui.ctx(), path),
     };
     let quick = |long: f32| if rests.is_none() || motion::reduced(ui.ctx()) { 0.0 } else { long };
-    let come = motion::smooth(ui.ctx().animate_bool_with_time(response.id.with("come"), matches!(picture, Picture::Ready(_)), quick(0.2)));
+    let come = motion::smooth(ui.ctx().animate_bool_with_time(response.id.with("come"), matches!(picture, Picture::Ready(_)), quick(0.35)));
+    let hot = motion::smooth(ui.ctx().animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), quick(0.22)));
+    let painter = ui.painter_at(rect);
     match picture {
         Picture::Ready(texture) => {
-            let hot = motion::smooth(ui.ctx().animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), quick(0.18)));
             let uv = super::deck::window(texture.size_vec2(), rect, 1.0 - 0.05 * hot, Vec2::ZERO);
-            ui.painter().image(texture.id(), rect, uv, Color32::from_gray((226.0 + 29.0 * hot) as u8).gamma_multiply(come));
+            painter.image(texture.id(), rect, uv, Color32::from_gray(egui::lerp(104.0..=255.0, hot) as u8).gamma_multiply(come));
         }
         Picture::Reading => {}
         Picture::Failed => {
-            let words = widgets::wrapped_galley(ui, RichText::new(t("The picture of this moment could not be read: it may be damaged.")).font(body(11.5)).color(STEEL), rect.width() - 12.0);
-            ui.painter().with_clip_rect(rect).galley(rect.center() - words.size() / 2.0, words, STEEL);
+            // (Said once it is asked for: until then its medal is there.)
+            let words = widgets::wrapped_galley(ui, RichText::new(t("The picture of this moment could not be read: it may be damaged.")).font(body(12.5)), rect.width() - 40.0);
+            painter.galley_with_override_text_color(rect.center() - words.size() / 2.0, words, STEEL.gamma_multiply(hot));
         }
     }
-    ui.painter().add(metal::bezel(rect, 2.0, false));
-    widgets::focus_ring(ui, &response, rect);
+    widgets::focus_ring(ui, &response, rect.shrink(8.0));
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(t("Open the picture"));
-    response.clicked()
+    (response.clicked(), hot)
 }
 
 impl Case {
     /// Which medals lie in it, and what is looked for, in one row.
     fn tools(&mut self, ui: &mut Ui, all: &[Medal], shortcuts: bool) {
-        let labels = Shown::ALL.map(|shown| (shown, format!("{} {}", t(shown.label()), all.iter().filter(|medal| shown.takes(medal)).count())));
-        let options: Vec<(Shown, &str)> = labels.iter().map(|(shown, label)| (*shown, label.as_str())).collect();
-        ui.horizontal(|ui| {
-            let room = ui.available_width();
-            let search = (room * 0.28).clamp(120.0, 300.0);
-            ui.allocate_ui(vec2(room - search - ui.spacing().item_spacing.x, widgets::CONTROL_HEIGHT), |ui| widgets::segmented_raw_fill(ui, &mut self.shown, &options));
-            library::search(ui, &mut self.query, case_search(), t("Search achievements…"), ui.available_width(), shortcuts);
-        });
+        let options = Shown::ALL.map(|shown| (shown, t(shown.label()), all.iter().filter(|medal| shown.takes(medal)).count()));
+        library::sift(ui, &mut self.shown, &options, &mut self.query, case_search(), t("Search achievements…"), shortcuts);
     }
 
-    /// The trays with `medals` on them. Returns the one looked at: under the pointer, or with the keyboard's
-    /// focus.
-    fn lay(&mut self, ui: &mut Ui, foundry: &mut Foundry, medals: &[Medal], career: &Career, still: bool) -> Option<usize> {
-        if medals.is_empty() {
-            if library::no_results(ui, t("No achievements match your filters."), self.shown != Shown::All || !self.query.is_empty(), |_| {}) {
-                (self.shown, self.query) = (Shown::All, String::new());
-            }
-            return None;
-        }
-        let (trays, tall) = trays(ui.available_width(), medals);
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover());
-        let away = area.min.to_vec2();
+    /// The medals of the case on their `screen`. Returns the one looked at: under the pointer, or with the keyboard's
+    /// focus. `offset`: how far down, for captures.
+    #[allow(clippy::too_many_arguments)]
+    fn lay(&mut self, ui: &mut Ui, foundry: &mut Foundry, medals: &[Medal], career: &Career, screen: &Screen, still: bool, offset: Option<f32>) -> Option<usize> {
         let ctx = ui.ctx().clone();
         let quiet = still || motion::reduced(&ctx) || motion::still(&ctx);
-        // The lamp goes with the pointer, and comes on and goes out by degrees: the last place it was.
-        let id = ui.id().with("lamp");
-        let pointer = ctx.pointer_hover_pos().filter(|_| !quiet && ui.rect_contains_pointer(area));
+        let (view, weight) = (screen.view(), screen.weight);
+        // Its kinds, how many of each are earned, and of each metal.
+        let kinds: Vec<(Category, usize)> = Category::ALL.into_iter().map(|kind| (kind, medals.iter().filter(|medal| medal.a.category == kind).count())).filter(|(_, count)| *count > 0).collect();
+        let earned = |of: &dyn Fn(&&Achievement) -> bool| {
+            let of: Vec<_> = achievements::ALL.iter().filter(|a| of(a)).collect();
+            (of.iter().filter(|a| a.is_unlocked(career)).count(), of.len())
+        };
+        let notes: Vec<String> = kinds.iter().map(|(kind, _)| { let (n, total) = earned(&|a| a.category == *kind); tf("{n} of {total} earned", &[("n", &n), ("total", &total)]) }).collect();
+        let tallies: Vec<Vec<(Color32, String)>> = kinds.iter().map(|(kind, _)| {
+            Tier::ALL.into_iter().map(|tier| (tier, earned(&|a| a.category == *kind && a.tier == tier))).filter(|(_, (_, total))| *total > 0).map(|(tier, (n, total))| (badges::tier_color(tier), format!("{n}/{total}"))).collect()
+        }).collect();
+        let sections: Vec<Section<'_>> = kinds.iter().zip(&notes).zip(&tallies).map(|(((kind, count), note), tally)| Section { title: badges::category_label(*kind), note: Some(note), count: *count, star: false, tally }).collect();
+        let counts: Vec<usize> = kinds.iter().map(|(_, count)| *count).collect();
+        let layout = library::bays(screen, &counts, |width| layout(width, weight));
+        let reveal = std::mem::take(&mut self.reach).then(|| medals.iter().position(|medal| Some(medal.index) == self.chosen)).flatten()
+            .or(offset.map(|offset| ((offset / layout.card.y) as usize * layout.columns).min(medals.len() - 1)));
+
+        // A light goes with the pointer, and comes on and goes out by degrees: the last place it was.
+        let id = Id::new("medal_light");
+        let pointer = ctx.pointer_hover_pos().filter(|_| !quiet && ui.rect_contains_pointer(view));
         let on = motion::smooth(ctx.animate_bool_with_time(id, pointer.is_some(), if quiet { 0.0 } else { 0.25 }));
         let lamp = pointer.or_else(|| ui.data(|d| d.get_temp::<Pos2>(id)));
         if let Some(lamp) = pointer {
@@ -568,118 +538,75 @@ impl Case {
         }
         let light = |at: Pos2| {
             let near = lamp.map_or(0.0, |lamp| (1.0 - (at.distance(lamp) / REACH).powi(2)).max(0.0).powi(2));
-            egui::lerp(0.93..=(DUSK + (1.0 - DUSK) * near), on)
+            egui::lerp(0.95..=(DUSK + (1.0 - DUSK) * near), on)
         };
-        // As it is opened the light runs over it from where the page's tabs are.
+        // As it is opened the light runs over it from where the page's parts are chosen.
         let since = ((ui.input(|i| i.time) - self.opened) as f32).max(0.0);
-        let opened = |at: Pos2| if quiet { 1.0 } else { motion::smooth(motion::clamp01((since - at.distance(pos2(area.center().x, ui.clip_rect().min.y)) / RUNS) / LIGHTS)) };
+        let opened = |at: Pos2| if quiet { 1.0 } else { motion::smooth(motion::clamp01((since - at.distance(pos2(view.center().x, view.min.y)) / RUNS) / LIGHTS)) };
         if !quiet && since < LIGHTS + 1.0 {
             ctx.request_repaint();
         }
-        let mut looked = None;
-        for tray in &trays {
-            let rect = tray.rect.translate(away);
-            if ui.is_rect_visible(rect) {
-                tray_plate(ui, rect, tray.kind, career);
-                if on > 0.0 && let Some(lamp) = lamp {
-                    widgets::soft_glow(&ui.painter().with_clip_rect(ui.clip_rect().intersect(rect.shrink(1.0))), lamp, 0.0, REACH * 1.15, Color32::from_rgb(255, 226, 170).gamma_multiply(0.105 * on));
-                }
-            }
-            for (medal, at) in &tray.medals {
-                let rect = at.translate(away);
-                let response = ui.interact(rect, ui.id().with(medal.a.id), Sense::click());
-                response.widget_info(|| {
-                    let (name, asks) = achievement_words(medal.a, medal.earned);
-                    WidgetInfo::selected(WidgetType::SelectableLabel, true, self.chosen == Some(medal.index), [Some(format!("{name}: {asks}")), medal.stands(career)].into_iter().flatten().collect::<Vec<_>>().join(" · "))
-                });
-                widgets::reveal_focus(ui, &response);
-                if self.reach && self.chosen == Some(medal.index) {
-                    ui.scroll_to_rect(rect.expand2(vec2(0.0, 40.0)), Some(Align::Center));
-                    self.reach = false;
-                }
-                if response.hovered() || response.has_focus() {
-                    looked = Some(medal.index);
-                }
-                if response.clicked() {
-                    ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
-                    self.chosen = Some(medal.index);
-                }
-                if ui.is_rect_visible(rect) {
-                    self.lie(ui, foundry, rect, medal, light(rect.center()) * (0.16 + 0.84 * opened(rect.center())), &response);
-                }
-            }
-        }
-        // (From one to the next the plaque goes on telling of the last: not of the chosen one in between.)
-        self.over = looked.or(self.over.filter(|&index| ui.rect_contains_pointer(area) && medals.iter().any(|medal| medal.index == index)));
-        self.over
-    }
 
-    /// One medal in its place on the tray.
-    fn lie(&self, ui: &Ui, foundry: &mut Foundry, rect: Rect, medal: &Medal, light: f32, response: &Response) {
-        let painter = ui.painter();
-        let (middle, radius) = (rect.center() + vec2(0.0, rect.height() * 0.008), rect.width() * 0.43);
-        // The hollow it lies in: dark, its lower edge caught by the light.
-        painter.circle_filled(middle, radius, Color32::from_black_alpha(96));
-        painter.circle_stroke(middle + vec2(0.0, 1.0), radius, Stroke::new(1.0, Color32::from_white_alpha((20.0 * light) as u8)));
-        painter.circle_stroke(middle, radius, Stroke::new(1.0, Color32::from_black_alpha(150)));
-        if medal.earned {
-            // Its shadow in the hollow.
-            widgets::soft_glow(painter, middle + vec2(1.5, 4.0), radius * 0.72, radius * 1.12, Color32::from_black_alpha(150));
-        }
-        plate::medal(ui, foundry, rect, medal.piece(), medal.cast, light, response);
-        if self.chosen == Some(medal.index) {
-            painter.circle_stroke(middle, radius + 3.0, Stroke::new(1.5, AMBER));
-        }
-        widgets::focus_ring(ui, response, rect);
-        response.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+        let (mut looked, mut pressed) = (None, None);
+        let chosen = self.chosen;
+        library::sections(ui, Id::new("medal_case"), screen, &sections, layout, reveal, |ui, at, rect| {
+            let medal = &medals[at];
+            let response = ui.interact(rect, Id::new(("medal", medal.a.id)), Sense::click());
+            response.widget_info(|| {
+                let (name, asks) = achievement_words(medal.a, medal.earned);
+                WidgetInfo::selected(WidgetType::SelectableLabel, true, chosen == Some(medal.index), [Some(format!("{name}: {asks}")), medal.stands(career)].into_iter().flatten().collect::<Vec<_>>().join(" · "))
+            });
+            widgets::reveal_focus(ui, &response);
+            if response.hovered() || response.has_focus() {
+                looked = Some(medal.index);
+            }
+            if response.clicked() {
+                ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Toggle);
+                pressed = Some(medal.index);
+            }
+            if ui.is_rect_visible(rect) {
+                lie(ui, foundry, rect, medal, light(rect.center()) * (0.16 + 0.84 * opened(rect.center())), chosen == Some(medal.index), weight, &response);
+            }
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        });
+        self.chosen = pressed.or(self.chosen);
+        // (From one to the next there is told of the last: not of the chosen one in between.)
+        self.over = looked.or(self.over.filter(|&index| ui.rect_contains_pointer(view) && medals.iter().any(|medal| medal.index == index)));
+        self.over
     }
 }
 
-/// A tray at `rect`, its name on a plate at its head: of brass once every medal of its kind is earned.
-fn tray_plate(ui: &Ui, rect: Rect, kind: Category, career: &Career) {
-    let painter = ui.painter();
-    painter.add(metal::well(rect, LINING));
-    // (Lit from over the case, and darker down in it.)
-    painter.add(metal::vgrad(Rect::from_min_max(rect.min + vec2(1.0, 1.0), pos2(rect.max.x - 1.0, rect.min.y + 90.0_f32.min(rect.height() - 2.0))), Color32::from_rgba_unmultiplied(255, 236, 196, 11), Color32::TRANSPARENT));
-    painter.rect_stroke(rect.expand(1.5), CornerRadius::same(3), Stroke::new(2.0, INSET.lerp_to_gamma(STEEL_DIM, 0.45)), StrokeKind::Outside);
-    let of = achievements::ALL.iter().filter(|a| a.category == kind);
-    let (total, earned) = (of.clone().count(), of.filter(|a| a.is_unlocked(career)).count());
-    let full = earned == total;
-    let letters = |text: String, size: f32, colour: Color32| widgets::galley(ui, RichText::new(text).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.4)).color(colour));
-    let name = letters(t(badges::category_label(kind)).to_string(), 12.0, Color32::PLACEHOLDER);
-    let count = letters(format!("{earned} / {total}"), 12.0, Color32::PLACEHOLDER);
-    let plate = Rect::from_min_size(rect.min + vec2(LIP, 7.0), vec2(name.size().x + count.size().x + 48.0, 22.0)).round_to_pixels(ui.pixels_per_point());
-    painter.add(metal::slab(ui.ctx(), plate, if full { metal::Slab::Brass } else { metal::Slab::Steel }, 0.0, false));
-    for x in [plate.min.x + 7.0, plate.max.x - 7.0] {
-        painter.add(metal::rivet(pos2(x, plate.center().y), 2.2));
+/// One medal in its bay at `rect`, its name under it.
+#[allow(clippy::too_many_arguments)]
+fn lie(ui: &Ui, foundry: &mut Foundry, rect: Rect, medal: &Medal, light: f32, chosen: bool, weight: f32, response: &Response) {
+    let hot = screen::heat(ui, response);
+    let on = if chosen { 1.0 } else { 0.4 * hot };
+    if on > 0.01 {
+        ui.painter().add(metal::vgrad(rect, screen::WASH.gamma_multiply(0.62 * on), screen::WASH.gamma_multiply(0.30 * on)));
+        ui.painter().add(metal::shade_inside(rect, 10.0 * weight, 0.42 * on));
     }
-    let ink = if full { INSET } else { CREAM };
-    metal::slab_text(painter, pos2(plate.min.x + 16.0 + name.size().x / 2.0, plate.center().y), name, !full, ink, false);
-    metal::slab_text(painter, pos2(plate.max.x - 16.0 - count.size().x / 2.0, plate.center().y), count, !full, if full { INSET } else { AMBER }, false);
-    // How many of each metal, at the tray's other end.
-    let mut x = rect.max.x - LIP - 2.0;
-    let mut cells: Vec<(Tier, usize, usize)> = Vec::new();
-    for tier in Tier::ALL {
-        let of = achievements::ALL.iter().filter(|a| a.category == kind && a.tier == tier);
-        let (total, earned) = (of.clone().count(), of.filter(|a| a.is_unlocked(career)).count());
-        if total > 0 {
-            cells.push((tier, earned, total));
-        }
-    }
-    for (tier, earned, total) in cells {
-        let words = widgets::galley(ui, RichText::new(format!("{earned}/{total}")).font(strong(11.5)).color(if earned == total { TEXT } else { STEEL }));
-        let wide = words.size().x + 15.0;
-        if x - wide < plate.max.x + 10.0 {
-            break;
-        }
-        let y = plate.center().y;
-        painter.galley(pos2(x - words.size().x, y - words.size().y / 2.0), words, STEEL);
-        let dot = pos2(x - wide + 4.5, y);
-        painter.circle_filled(dot, 4.5, badges::tier_color(tier));
-        painter.circle_stroke(dot, 4.5, Stroke::new(1.0, Color32::from_black_alpha(170)));
-        painter.add(Shape::circle_filled(dot - vec2(1.2, 1.4), 1.3, Color32::from_white_alpha(110)));
-        x -= wide + 12.0;
-    }
+    let side = side_of(rect.width());
+    let top = rect.min.y + by(weight, 6.0, 10.0);
+    let at = Rect::from_min_size(pos2((rect.center().x - side / 2.0).round(), top.round()), Vec2::splat(side));
+    plate::medal(ui, foundry, at, medal.piece(), medal.cast, light, response);
+    // Its name: in the light once it is earned, dim while it is on its way, and nearly out where it is not begun.
+    let ink = if medal.earned { TEXT_BRIGHT } else if medal.cast > 0.0 { STEEL } else { STEEL_DIM.gamma_multiply(0.8) };
+    let ink = ink.lerp_to_gamma(CREAM_BRIGHT, hot.max(if chosen { 1.0 } else { 0.0 }));
+    let (name, _) = achievement_words(medal.a, medal.earned);
+    let words = name_lines(ui, &name, by(weight, 12.4, 13.4), rect.width() - 6.0);
+    ui.painter().galley_with_override_text_color(pos2(rect.center().x, at.max.y + by(weight, 2.0, 4.0)).round(), words, ink.gamma_multiply(0.35 + 0.65 * light.min(1.0)));
+    widgets::focus_ring(ui, response, rect.shrink(4.0));
+}
+
+/// A medal's `name` in two lines (a very long one in three), `room` wide and centred: its letters smaller where a word of it would not
+/// go into one.
+fn name_lines(ui: &Ui, name: &str, size: f32, room: f32) -> Arc<Galley> {
+    const LEAST: f32 = 0.74;
+    let word = |size: f32| name.split_whitespace().map(|word| ui.painter().layout_no_wrap(word.to_owned(), body(size), Color32::PLACEHOLDER).size().x).fold(1.0, f32::max);
+    let set = |scale: f32| lines(ui, name, body(size * scale), room, 2, Align::Center);
+    let scale = (room / word(size)).clamp(LEAST, 1.0);
+    // (A step smaller at a time, only as far as the whole of it takes; three small lines where two do not hold it.)
+    [scale, 0.86, 0.80, LEAST].into_iter().filter(|step| *step <= scale).map(&set).find(|words| !words.elided).unwrap_or_else(|| lines(ui, name, body(size * LEAST), room, 3, Align::Center))
 }
 
 #[cfg(test)]
@@ -690,25 +617,47 @@ mod tests {
         (0..achievements::ALL.len()).map(|index| Medal::of(index, career)).collect()
     }
 
-    /// Every achievement has its place in the case at any width, none over another, each on its kind's tray.
+    /// The medals lie by their kinds, each kind's together and all of them there; and at any width their bays share it.
     #[test]
     fn every_medal_has_its_place() {
-        let medals = all(&Career::default());
-        for width in [230.0, 420.0, 580.0, 860.0, 1240.0] {
-            let (trays, tall) = trays(width, &medals);
-            assert_eq!(trays.iter().map(|tray| tray.medals.len()).sum::<usize>(), medals.len());
-            let mut foot = 0.0;
-            for tray in &trays {
-                assert!(tray.rect.min.y >= foot && tray.rect.width() <= width + 0.1);
-                foot = tray.rect.max.y;
-                for (k, (medal, at)) in tray.medals.iter().enumerate() {
-                    assert_eq!(medal.a.category, tray.kind);
-                    assert!(tray.rect.contains_rect(*at), "{width}: {at:?} on {:?}", tray.rect);
-                    assert!(tray.medals[k + 1..].iter().all(|(_, other)| !at.shrink(0.5).intersects(other.shrink(0.5))), "{width}");
-                }
+        let medals = Case::default().medals(&all(&Career::default()));
+        assert_eq!(medals.len(), achievements::ALL.len());
+        let kinds: Vec<_> = medals.iter().map(|medal| medal.a.category).collect();
+        let mut parted = kinds.clone();
+        parted.dedup();
+        assert_eq!(parted.len(), Category::ALL.len(), "each kind in one place: {parted:?}");
+        for weight in [0.62, 1.0] {
+            for width in [230.0, 420.0, 580.0, 733.0, 860.0, 1240.0, 1900.0] {
+                let bays = layout(width, weight);
+                assert!((bays.card.x * bays.columns as f32 - width).abs() < 0.5 && bays.bare, "{width}: {bays:?}");
+                let side = side_of(bays.card.x);
+                assert!(side >= 60.0 && side <= bays.card.x && side + by(weight, NAME.0, NAME.1) <= bays.card.y + 1.0, "{width}: {side} in {bays:?}");
             }
-            assert!((foot - tall).abs() < 0.5);
         }
+        assert_eq!(layout(733.0, 1.0).columns, 8, "eight across in a window of 1600");
+    }
+
+    /// Every name goes into its bay whole, no word of it broken, in every language: in two lines, or in three small ones.
+    #[test]
+    fn every_name_goes_under_its_medal() {
+        crate::app::driven::in_languages("pages::medals::tests::every_name_goes_under_its_medal", &["en", "de", "es", "fr", "it", "pl", "pt-BR", "ru", "tr", "uk"], || {
+            let ctx = egui::Context::default();
+            install(&ctx);
+            ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() }, |ui| {
+                let mut cut = Vec::new();
+                for (width, weight) in [(733.0, 1.0), (600.0, 0.86)] {
+                    let bay = layout(width, weight).card;
+                    let room = vec2(bay.x - 6.0, bay.y - side_of(bay.x) - by(weight, 6.0, 10.0) - by(weight, 2.0, 4.0));
+                    for a in achievements::ALL.iter() {
+                        let (name, _) = achievement_words(a, true);
+                        let galley = name_lines(ui, &name, by(weight, 12.4, 13.4), room.x);
+                        assert!(galley.rows.len() <= 3 && galley.size().y <= room.y, "{name}: {:?} in {room:?}", galley.size());
+                        if galley.elided || galley.size().x > room.x + 0.5 { cut.push(format!("{name} ({width})")); }
+                    }
+                }
+                assert!(cut.is_empty(), "cut: {cut:?}");
+            }).drop_without_applying_deltas();
+        });
     }
 
     /// What is chosen and looked for lies in the case; a secret is not found by what it asks.
@@ -727,14 +676,16 @@ mod tests {
         assert!(ids(&case).is_empty());
         case.query = "secret".into();
         assert!(!ids(&case).is_empty() && case.medals(&all).iter().all(|medal| medal.secret()));
+        case.still_to_earn();
+        assert_eq!(ids(&case).len(), all.len() - 2);
         // Asked for from elsewhere, one is found whatever the case was showing.
         case.choose(achievements::find("career_kills_1000").unwrap().index());
         assert!(ids(&case).len() == all.len() && case.reach);
     }
 
-    /// Before any is chosen the plaque has the last earned in battle; for who has none, the nearest.
+    /// Before any is chosen there is told of the last earned in battle; for who has none, the nearest.
     #[test]
-    fn the_plaque_begins_with_the_last_earned() {
+    fn the_last_earned_is_told_of_first() {
         let career = Career { kills: 60, ..Default::default() };
         let nearest = &achievements::ALL[first(&all(&career), &career)];
         assert!(!nearest.hidden && share(nearest, &career) >= 0.5);

@@ -618,7 +618,7 @@ fn fs_growth(in: Grown) -> @location(0) vec4<f32> {
 // ---- The tray ------------------------------------------------------------------------------
 
 struct Box {
-    // The middle of its foot's place (xyz) and its metal (w: 0 steel, 1 brass).
+    // The middle of its foot's place (xyz) and what it is (w: 0 a rail, 1 a corner's plate).
     @location(0) at: vec4<f32>,
     @location(1) reach: vec4<f32>,
 };
@@ -665,8 +665,8 @@ fn vs_box(@builtin(vertex_index) index: u32, box_in: Box) -> Boxed {
 
 @fragment
 fn fs_box(in: Boxed) -> @location(0) vec4<f32> {
-    let brass = in.metal > 0.5;
-    var c = select(vec3<f32>(0.150, 0.145, 0.130), vec3<f32>(0.46, 0.31, 0.10), brass);
+    let corner = in.metal > 0.5;
+    var c = select(vec3<f32>(0.118, 0.131, 0.148), vec3<f32>(0.205, 0.226, 0.252), corner);
     let brushed = noise(vec2<f32>((in.place.x + in.place.z) * 26.0, (in.place.y + in.place.x - in.place.z) * 190.0));
     c *= 0.80 + 0.36 * brushed;
     let to_eye = normalize(table.eye.xyz - in.place);
@@ -680,18 +680,21 @@ fn fs_box(in: Boxed) -> @location(0) vec4<f32> {
     let room = mix(vec3<f32>(1.0), NIGHT * 1.7, table.war.y);
     let light = (LAMP * (lit + 0.16) + ROOM * 0.7) * room + gathered(in.place.xz, in.normal).falls * 0.8;
     var out_light = c * light + c * LAMP * shine * 1.6 * room + c * worn * (0.9 + 1.2 * lit) * room;
-    if (brass) {
-        // A bolt in the middle of each corner plate.
+    if (corner) {
+        // A bolt in the middle of each.
         let r = length(in.face);
         let head = 1.0 - smoothstep(0.017, 0.020, r);
         let ring = smoothstep(0.017, 0.020, r) * (1.0 - smoothstep(0.020, 0.026, r));
-        out_light = mix(out_light, vec3<f32>(0.30, 0.29, 0.26) * light * (0.8 + 24.0 * max(-in.face.x - in.face.y, 0.0)), head * step(0.5, in.normal.y));
+        out_light = mix(out_light, vec3<f32>(0.27, 0.29, 0.32) * light * (0.8 + 24.0 * max(-in.face.x - in.face.y, 0.0)), head * step(0.5, in.normal.y));
         out_light *= 1.0 - 0.75 * ring * step(0.5, in.normal.y);
     }
     return shown(out_light * undarkened(in.place.xz), in.position);
 }
 
 // ---- The plate it turns on -----------------------------------------------------------------
+
+// The glass of the interface's screens (theme.rs's PANEL), linear.
+const GLASS = vec3<f32>(0.0017, 0.0031, 0.0011);
 
 struct Plate {
     @builtin(position) position: vec4<f32>,
@@ -722,38 +725,32 @@ fn fs_plate(in: Plate) -> @location(0) vec4<f32> {
     let round_texel = max(fwidth(r), 1e-5);
     let plate = table.lamp.w;
     let edge = plate + 0.03;
-    // The lamp's pool on dark steel, falling away to the room's dark.
-    let pool = exp(-dot(p - table.lamp.xz * 0.25, p - table.lamp.xz * 0.25) * 0.30);
-    var steel = vec3<f32>(0.0170, 0.0163, 0.0140) + vec3<f32>(0.048, 0.045, 0.038) * pool;
-    // (Turned on a lathe: rings, faintly, and the light lying across them.)
+    // A plotting screen: the lamp's pool on dark green glass, which goes on past it as all the interface's does.
+    let pool = exp(-dot(p - table.lamp.xz * 0.25, p - table.lamp.xz * 0.25) * 0.42);
     let on_plate = 1.0 - smoothstep(edge - round_texel, edge + round_texel, r);
     let turned = noise(vec2<f32>(r * 140.0, 3.0)) * 0.5 + noise(vec2<f32>(r * 37.0, 7.0)) * 0.5;
-    let away = normalize(p + vec2<f32>(1e-4, 0.0));
-    let across_it = abs(dot(away, normalize(table.lamp.xz)));
-    steel *= mix(0.62, 0.90 + 0.26 * turned + 0.38 * pow(across_it, 6.0), on_plate);
-    var c = steel;
-    // Its engraved squares: an eighth of the map's longer side each.
+    var c = GLASS + vec3<f32>(0.0068, 0.0108, 0.0058) * pool * mix(0.7, 0.86 + 0.28 * turned, on_plate);
+    // Its squares in faint green light: an eighth of the map's longer side each.
     let square = p / 0.25;
     let to_line = abs(fract(square - 0.5) - 0.5) * 0.25;
-    let grid = max(line(to_line.x, 0.004, texel), line(to_line.y, 0.004, texel));
-    c = mix(c, c * 0.35 + vec3<f32>(0.004), grid * on_plate * 0.75 * (1.0 - smoothstep(1.52, 1.56, r)));
-    // The bearings round its rim, north in brass.
+    let grid = max(line(to_line.x, 0.005, texel), line(to_line.y, 0.005, texel));
+    c += vec3<f32>(0.0035, 0.0150, 0.0026) * grid * (0.35 + 0.9 * pool);
+    // The bearings round its rim, north in cream.
     let bearing = atan2(p.x, -p.y) * 57.2957795;
     let a5 = abs(fract(bearing / 5.0 - 0.5) - 0.5) * 5.0 / 57.2957795 * r;
     let a45 = abs(fract(bearing / 45.0 - 0.5) - 0.5) * 45.0 / 57.2957795 * r;
     let long_tick = step(a45, 0.03);
     let band = smoothstep(plate - mix(0.055, 0.115, long_tick) - round_texel, plate - mix(0.055, 0.115, long_tick) + round_texel, r) * (1.0 - smoothstep(plate - round_texel, plate + round_texel, r));
     let tick = line(mix(a5, a45, long_tick), mix(0.006, 0.012, long_tick), texel) * band;
-    c = mix(c, vec3<f32>(0.21, 0.195, 0.155) * (0.35 + pool), tick * 0.85);
-    c = mix(c, c * 0.3, line(r - plate, 0.010, round_texel) * 0.8);
-    c = mix(c, c * 0.35, line(r - (plate - 0.13), 0.005, round_texel) * 0.6);
-    c += vec3<f32>(0.10, 0.095, 0.08) * line(r - edge + 0.008, 0.012, round_texel) * (0.3 + pool);
-    // North: a brass arrowhead on the rim.
+    c = mix(c, vec3<f32>(0.090, 0.112, 0.060) * (0.30 + pool), tick * 0.85);
+    c = mix(c, vec3<f32>(0.018, 0.045, 0.014) * (0.35 + pool), line(r - plate, 0.008, round_texel) * 0.9);
+    c = mix(c, vec3<f32>(0.010, 0.026, 0.008) * (0.35 + pool), line(r - (plate - 0.13), 0.005, round_texel) * 0.7);
+    // North: an arrowhead on the rim.
     let n = vec2<f32>(p.x, -p.y - (plate - 0.13));
     let head = n.y - 0.012;
     let wide = (0.088 - head) * 0.62;
     let arrow = clamp((wide - abs(n.x)) / texel + 0.5, 0.0, 1.0) * clamp(head / texel + 0.5, 0.0, 1.0);
-    c = mix(c, vec3<f32>(0.80, 0.53, 0.16) * (0.45 + 0.75 * pool), arrow);
+    c = mix(c, vec3<f32>(0.62, 0.60, 0.38) * (0.40 + 0.75 * pool), arrow);
     // The slab's shade on it: close under it all round, and thrown away from the lamp.
     let up = table.stand.w;
     let rail = table.size.xy + 0.05;
@@ -763,13 +760,13 @@ fn fs_plate(in: Plate) -> @location(0) vec4<f32> {
     let shade = length(max(thrown, vec2<f32>(0.0))) + min(max(thrown.x, thrown.y), 0.0);
     c *= 1.0 - 0.60 * exp(-max(near, 0.0) * 13.0);
     c *= 1.0 - 0.62 * (1.0 - smoothstep(-0.10, 0.12, shade));
-    // (The picture's own edges fall into the dark of the page's wells.)
-    c *= 1.0 - 0.75 * smoothstep(1.5, 3.4, r);
+    // (The picture's own edges are the glass of the page's screens.)
+    c = mix(c, GLASS, smoothstep(1.5, 3.4, r));
     if (table.war.y > 0.0) {
         // The lamp down: its squares and its bearings glow, and the columns' colours lie on it.
-        c *= mix(vec3<f32>(1.0), NIGHT * 2.4, table.war.y);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.30, 0.34, 0.36), table.war.y);
         let glow = (grid * 0.50 + tick * 1.5 + line(r - plate, 0.008, round_texel)) * on_plate * exp(-r * 0.55);
-        c += vec3<f32>(0.018, 0.052, 0.075) * glow * table.war.y * (1.0 - 0.8 * exp(-max(near, 0.0) * 9.0));
+        c += vec3<f32>(0.014, 0.070, 0.016) * glow * table.war.y * (1.0 - 0.8 * exp(-max(near, 0.0) * 9.0));
         for (var k = 0; k < i32(table.war.w); k++) {
             let d = distance(p, table.starts[k].xz);
             c += table.colours[k].rgb * table.war.z * table.war.y * (0.018 + 0.05 * turned * on_plate) * exp(-d * d * 1.3);

@@ -1657,6 +1657,46 @@ mod interaction_tests {
         Editor::from_document(doc, View::default(), form)
     }
 
+    /// A game of no maps and no units: what the editor's panels need to be drawn.
+    fn assets() -> Assets {
+        let vfs = Arc::new(ta_vfs::Vfs::new());
+        let data = Arc::new(ta_data::GameData::load(&vfs));
+        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
+        Assets { vfs, data, types, maps: Vec::new(), selectable_maps: Vec::new(), campaigns: Vec::new(), data_hash: 7, compatibility: Default::default(), mods: Default::default() }
+    }
+
+    /// The tool panel keeps its width in every language, whichever tool is in hand: a row too long for it
+    /// widened all the others, their ends and the scroll bar under the panel's edge (Spanish's and
+    /// French's ERASER RADIUS before its slider).
+    #[test]
+    fn the_tool_panel_keeps_its_width() {
+        crate::hud::languages::each("editor::interaction_tests::the_tool_panel_keeps_its_width", &crate::hud::languages::ALL, |code| {
+            let assets = assets();
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            let camera = Camera::new(glam::Vec2::new(1280.0, 720.0));
+            let keys = ta_config::Keys::default();
+            // (In a window low enough for the options to scroll, and in one where they do not.)
+            for screen in [egui::vec2(1067.0, 600.0), egui::vec2(1600.0, 1100.0)] {
+                for (tool, wide_open) in Tool::ALL.into_iter().flat_map(|tool| [(tool, false), (tool, true)]) {
+                    let mut editor = editor();
+                    editor.doc.props.planet = "Green planet".into();
+                    editor.doc.starts = vec![[6000.0, 6000.0]; 10];
+                    (editor.tool, editor.feature_all_worlds, editor.scatter) = (tool, wide_open, wide_open);
+                    for _ in 0..3 {
+                        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
+                        ctx.run_ui(raw, |ui| editor.ui(ui, &assets, &camera, &keys)).drop_without_applying_deltas();
+                    }
+                    let of_panel = |w: &egui::WidgetRect| w.sense.interactive() && w.rect.min.x < 280.0 && w.rect.min.y > 60.0 && w.rect.max.y < screen.y - 30.0;
+                    let rects: Vec<egui::Rect> = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, of)| of.iter().copied()).filter(of_panel).map(|w| w.rect).collect());
+                    assert!(rects.len() >= 9 + 2, "{code}: {tool:?}: its tools, UNDO and REDO at least: {}", rects.len());
+                    let widest = rects.iter().map(|r| r.max.x).fold(0.0, f32::max);
+                    assert!(widest <= 282.5, "{code}: {tool:?} at {screen:?}: {widest} of 282 points");
+                }
+            }
+        });
+    }
+
     #[test]
     fn quitting_records_held_strokes_and_live_properties_before_the_discard_check() {
         let mut editor = editor();
@@ -1764,10 +1804,7 @@ mod interaction_tests {
     /// down before the dialog's own code is run again, and a map saved since was missing from the list.
     #[test]
     fn the_maps_are_listed_again_each_time_they_are_asked_for() {
-        let vfs = Arc::new(ta_vfs::Vfs::new());
-        let data = Arc::new(ta_data::GameData::load(&vfs));
-        let types = Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
-        let assets = Assets { vfs, data, types, maps: Vec::new(), selectable_maps: Vec::new(), campaigns: Vec::new(), data_hash: 7, compatibility: Default::default(), mods: Default::default() };
+        let assets = assets();
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
         let camera = Camera::new(glam::Vec2::new(1280.0, 720.0));

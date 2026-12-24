@@ -1,33 +1,29 @@
-//! The commanders of this device, the Profile page's COMMANDERS: a strip each with the land they have won on
-//! most coming up out of the dark behind their picture, in their side's light, and their insignia, which turns
-//! to the pointer. To switch to one, or to delete them; the active one, in brass, is edited. And the profiles
-//! that cannot be read, with what can be done with them.
+//! The commanders of this device, the Profile page's COMMANDERS: a row each with their picture, name, rank and XP; beside
+//! them the chosen one, their insignia over the land they have won on most, turning to the pointer, and what can be done:
+//! switched to, or deleted; the active one edited. And the profiles that cannot be read, with what can be done with them.
+//! (Also what the page shows while nobody commands yet.)
 
-use egui::{Align, Color32, Layout, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2, pos2, vec2};
+use std::sync::Arc;
+
+use egui::{Color32, Galley, Id, Rect, Response, RichText, Sense, TextureHandle, Ui, Vec2, pos2, vec2};
+use ta_config::achievements;
 use ta_config::profiles::{Allegiance, Career, Profile, Unreadable};
-use ta_ui::i18n::{grouped, n, t, tf};
+use ta_ui::i18n::{grouped, n, t, tf, upper};
 use ta_ui::metal;
+use ta_ui::steel::{Lamp, Works};
 use ta_ui::tooltip::TooltipExt as _;
 
-use super::posters::Framed;
-use super::{deck, plate};
-use crate::foundry::{Foundry, Piece};
+use super::deck;
+use crate::app::LauncherApp;
+use crate::foundry::{self, Piece};
+use crate::library::screen::{self, Screen, Stand, by};
+use crate::library::{self, Card, Column, Fact};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton};
 
-/// How tall a strip is, and the room between two.
-pub(crate) const ROW: f32 = 68.0;
-pub(crate) const APART: f32 = 8.0;
-/// How much of a strip its picture has, and at most how wide it is.
-const PICTURE: f32 = 0.30;
-const WIDEST: f32 = 380.0;
-
-/// What a commander's row asks for.
-pub(crate) enum RowAction { Switch, Edit, Delete }
-
-/// What a row of a profile that cannot be read asks for.
-#[derive(Clone, Copy)]
-pub(crate) enum UnreadableAction { Open, Remove }
+/// What is asked for of a commander, or of a profile that cannot be read: its folder opened, it moved away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowAction { Switch, Edit, Open, Delete, New }
 
 /// A commander's rank as their row shows it: their career's, or that it is not read yet, or that
 /// it cannot be.
@@ -39,324 +35,372 @@ pub(crate) fn homeland(career: &Career) -> Option<&str> {
     career.map_wins.iter().filter(|(map, wins)| !map.is_empty() && **wins > 0).max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0))).map(|(map, _)| map.as_str())
 }
 
-/// What is known of a commander for their row, and what they may be asked.
-pub(crate) struct Row<'a> {
+/// What is known of a commander, for their row and beside it.
+pub(crate) struct Known<'a> {
     pub entry: &'a Profile,
     pub rank: Rank<'a>,
-    pub picture: Option<&'a std::path::Path>,
-    /// Their land's picture, and how far it has come up out of the dark.
-    pub land: Option<(&'a TextureHandle, f32)>,
+    pub portrait: Option<TextureHandle>,
     pub active: bool,
-    /// Why nobody can be switched to, edited or deleted now; why this one cannot be deleted.
-    pub blocked: Option<&'static str>,
-    pub only: Option<&'static str>,
-    /// Whether its first button has only just come up there.
-    pub fresh: bool,
 }
 
 // ---- Nobody commands yet ------------------------------------------------------------------------
 
-/// The way to a first commander, over the `world` from orbit: whether it was taken. With what went wrong as
-/// their profile was read, and why none can be made now.
-pub(crate) fn invitation(ui: &mut Ui, world: Option<(TextureHandle, f32)>, problem: Option<&str>, blocked: Option<&'static str>) -> bool {
-    const PIPE: f32 = 4.0;
-    let width = ui.available_width();
-    let pad = metal::pipe_inset(PIPE) + space::XL;
-    let room = (width * 0.55).clamp(260.0, 480.0).min(width - 2.0 * pad);
-    let title = widgets::wrapped_galley(ui, RichText::new(t("Create your commander profile")).font(display(if width >= 760.0 { 32.0 } else { 26.0 })), room);
-    let words = widgets::wrapped_galley(ui, RichText::new(t("Your profile keeps your settings, saves and career separate from other players on this device.")).font(body(14.0)), room);
-    let problem = problem.map(|problem| widgets::wrapped_galley(ui, RichText::new(problem).font(body(12.5)), room));
-    const BUTTON: f32 = 42.0;
-    let tall = title.size().y + 6.0 + words.size().y + problem.as_ref().map_or(0.0, |line| line.size().y + 6.0) + space::L + BUTTON;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, (tall + 2.0 * pad).max(224.0)), Sense::hover());
-    let painter = ui.painter().clone();
-    let picture = rect.shrink(PIPE + 2.0);
-    painter.rect_filled(picture, 0.0, INSET);
-    if let Some((world, come)) = world {
-        painter.image(world.id(), picture, deck::window(world.size_vec2(), picture, 0.96, Vec2::ZERO), Color32::from_gray((240.0 * come) as u8));
-        painter.add(deck::shaded(picture, rect.min.x + pad + room * 0.92, 200));
-        painter.add(deck::eaves(picture));
-    }
-    painter.add(metal::pipe_frame(rect, PIPE));
-    let mut at = pos2(rect.min.x + pad, rect.center().y - tall / 2.0);
-    metal::outlined(&painter, at, title.clone(), TEXT_BRIGHT);
-    at.y += title.size().y + 6.0;
-    metal::outlined(&painter, at, words.clone(), TEXT);
-    at.y += words.size().y;
-    if let Some(problem) = problem {
-        at.y += 6.0;
-        metal::outlined(&painter, at, problem.clone(), AMBER);
-        at.y += problem.size().y;
-    }
-    let mut button = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(at + vec2(0.0, space::L), vec2(room, BUTTON))).layout(Layout::left_to_right(Align::Center)));
-    let create = button.add_enabled(blocked.is_none(), ActionButton::primary("CREATE PROFILE").height(BUTTON));
-    match blocked { Some(why) => create.disabled_tip(why), None => create }.clicked()
+/// The page of a device where nobody commands yet, on one great screen: over the world from orbit what a profile is for
+/// and the way to one, and in the screen's lowest bays what its record will hold.
+pub(crate) struct Invitation {
+    weight: f32,
+    title: Arc<Galley>,
+    words: Arc<Galley>,
+    /// What went wrong as their profile was read.
+    problem: Option<Arc<Galley>>,
+    button: Vec2,
+    promises: Promises,
 }
 
-/// What a commander's record will hold: the ranks to rise through, the achievements to earn, a place of one's
-/// own on the device.
-pub(crate) fn promises(ui: &mut Ui) {
-    let (ranks, achievements) = (ta_config::profiles::RANKS.len(), ta_config::achievements::ALL.len());
-    let promises: [(&str, String); 3] = [
-        (n("RISE THROUGH THE RANKS"), tf("Every battle earns experience: {n} ranks from Recruit to Commander, each with its insignia.", &[("n", &ranks)])),
-        (n("EARN ACHIEVEMENTS"), tf("{n} feats of the campaigns, skirmishes, multiplayer and battle, in bronze, silver, gold and platinum.", &[("n", &achievements)])),
-        (n("A PLACE OF YOUR OWN"), t("Each commander keeps their own settings, saved games, replays and photos, and their own match history.").to_string()),
-    ];
-    const PAD: f32 = 18.0;
-    const APART: f32 = 4.0;
-    let gap = widgets::COLUMN_GAP;
-    let columns = if ui.available_width() >= 760.0 { 3 } else { 1 };
-    let wide = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).floor();
-    // (Side by side as tall as the tallest; one under another its pieces beside the words.)
-    let beside = columns == 1 && wide >= 480.0;
-    // (Five of them in the plate's width, each as large as goes.)
-    let piece = ((if beside { wide * 0.5 } else { wide } - 2.0 * PAD - 4.0 * APART) / 5.0).floor().min(56.0);
-    let pieces = 5.0 * piece + 4.0 * APART;
-    let room = wide - 2.0 * PAD - if beside { pieces + PAD } else { 0.0 };
-    let told: Vec<_> = promises.iter().map(|(title, words)| (
-        widgets::wrapped_galley(ui, RichText::new(t(title)).font(strong(13.5)).extra_letter_spacing(ta_ui::i18n::tracking(1.0)).color(AMBER), room),
-        widgets::wrapped_galley(ui, RichText::new(words).font(body(13.0)).color(TEXT), room))).collect();
-    let high: Vec<f32> = told.iter().map(|(title, words)| title.size().y + 4.0 + words.size().y).collect();
-    let most = high.iter().copied().fold(0.0, f32::max);
-    let tall = if beside { most.max(piece) + 2.0 * PAD } else { piece + 12.0 + most + 2.0 * PAD };
-    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), if columns == 3 { tall } else { 3.0 * tall + 2.0 * gap }), Sense::hover());
-    let painter = ui.painter().clone();
-    for (k, (title, text)) in told.into_iter().enumerate() {
-        let step = k as f32 * (gap + if columns == 3 { wide } else { tall });
-        let rect = Rect::from_min_size(area.min + if columns == 3 { vec2(step, 0.0) } else { vec2(0.0, step) }, vec2(wide, tall));
-        ui.interact(rect, ui.id().with(("promise", k)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{}: {}", title.text(), text.text())));
-        painter.add(metal::riveted_plate(ui.ctx(), rect, PANEL, 0.0));
-        // Its pieces: insignia from the first rank up, medals of each metal, the two sides' frames.
-        let middle = if beside { rect.center().y } else { rect.min.y + PAD + piece / 2.0 };
-        let place = |k: usize| Rect::from_center_size(pos2(rect.min.x + PAD + piece / 2.0 + k as f32 * (piece + APART), middle), Vec2::splat(piece));
-        match k {
-            0 => for (k, grade) in [0, ranks / 4, ranks / 2, ranks * 3 / 4, ranks - 1].into_iter().enumerate() {
-                Piece::Insignia(grade).picture(ui.ctx(), &painter, place(k), 1.0, Color32::WHITE);
-            },
-            1 => for k in 0..5 {
-                Piece::Medal(k * (achievements - 1) / 4).picture(ui.ctx(), &painter, place(k), 1.0, Color32::WHITE);
-            },
-            _ => for (k, side) in [Allegiance::Arm, Allegiance::Core].into_iter().enumerate() {
-                let mut child = ui.new_child(UiBuilder::new().max_rect(place(k)));
-                ta_ui::profiles::avatar_picture(&mut child, None, Some(side), piece);
-            },
+impl Invitation {
+    /// Between its title, its words and what went wrong; and over its button.
+    const LINES: f32 = 8.0;
+
+    /// On a screen `width` across, its steel of `weight`.
+    pub(crate) fn of(ui: &Ui, width: f32, weight: f32, problem: Option<&str>) -> Invitation {
+        let room = width - 2.0 * Self::inset(weight);
+        let lines = if width < 620.0 { room } else { (width * 0.62).clamp(400.0, 760.0).min(room) };
+        let title = widgets::wrapped_galley(ui, RichText::new(upper(t("Create your commander profile"))).font(display(by(weight, 27.0, 44.0))), lines);
+        let words = widgets::wrapped_galley(ui, RichText::new(t("Your profile keeps your settings, saves and career separate from other players on this device.")).font(body(by(weight, 13.6, 16.0))), lines.min(520.0));
+        let problem = problem.map(|problem| widgets::wrapped_galley(ui, RichText::new(problem).font(body(by(weight, 12.6, 14.0))), lines.min(520.0)));
+        let button = vec2(by(weight, 220.0, 330.0).min(room), by(weight, 40.0, 56.0)).round();
+        Invitation { weight, title, words, problem, button, promises: Promises::of(ui, width, weight) }
+    }
+
+    fn inset(weight: f32) -> f32 { by(weight, 20.0, 40.0).round() }
+
+    /// What is said over the promises, and the button.
+    fn tall(&self) -> f32 {
+        self.title.size().y + Self::LINES + self.words.size().y + self.problem.as_ref().map_or(0.0, |line| Self::LINES + line.size().y) + by(self.weight, 14.0, 26.0) + self.button.y
+    }
+
+    /// The least height of its screen, conduit to conduit.
+    pub(crate) fn least(&self) -> f32 {
+        self.tall() + 2.0 * by(self.weight, 16.0, 30.0) + self.promises.tall
+    }
+
+    /// On its `screen`, over the `world`; `blocked`: why no profile can be made now. Whether the way to one was taken.
+    pub(crate) fn show(&self, ui: &mut Ui, screen: &Screen, world: Option<(TextureHandle, f32)>, blocked: Option<&'static str>) -> bool {
+        let (weight, view) = (self.weight, screen.view());
+        screen.glass(ui);
+        let foot = (screen.path.max.y - self.promises.tall).round();
+        let sky = view.with_max_y(foot);
+        let painter = ui.painter_at(sky);
+        painter.rect_filled(sky, 0.0, INSET);
+        let left = view.min.x + Self::inset(weight);
+        if let Some((world, come)) = world {
+            painter.image(world.id(), sky, deck::window(world.size_vec2(), sky, 0.96, Vec2::ZERO), Color32::from_gray((250.0 * come) as u8));
+            painter.add(deck::shaded(sky, left + self.title.size().x.max(self.words.size().x) * 1.1, 190));
         }
-        let at = if beside { pos2(rect.min.x + 2.0 * PAD + pieces, rect.center().y - high[k] / 2.0) } else { pos2(rect.min.x + PAD, middle + piece / 2.0 + 12.0) };
-        let below = at + vec2(0.0, title.size().y + 4.0);
-        painter.galley(at, title, AMBER);
-        painter.galley(below, text, TEXT);
-    }
-}
-
-// ---- The rows -----------------------------------------------------------------------------------
-
-/// The room at the right of a row (`rect`) for its two buttons, side by side: made in the order they
-/// stand in, which is the order the keys take them in.
-fn row_buttons(ui: &mut Ui, rect: Rect, buttons: [&ActionButton; 2]) -> Ui {
-    let gap = 8.0;
-    let width = buttons.iter().map(|button| button.width_in(ui)).sum::<f32>() + gap;
-    let at = Rect::from_x_y_ranges(rect.max.x - 12.0 - width..=rect.max.x - 12.0, rect.y_range());
-    let mut right = ui.new_child(UiBuilder::new().max_rect(at).layout(Layout::left_to_right(Align::Center)));
-    right.spacing_mut().item_spacing.x = gap;
-    right
-}
-
-/// One commander of this device: their picture, name, motto and rank; their insignia, and
-/// switching to them (or, the active one, editing: neither while that button is `fresh` there), and
-/// deleting them.
-pub(crate) fn commander_row(ui: &mut Ui, foundry: &mut Foundry, row: &Row) -> Option<RowAction> {
-    let &Row { entry, rank: career, active, blocked, only, .. } = row;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-    // (The keys bring all of it into sight, not a button alone.)
-    ta_ui::scroll::keep_together(ui, rect);
-    let (rank, rank_color) = match career {
-        Rank::Of(career) => (ta_ui::profiles::rank_text(career), AMBER),
-        Rank::Unknown => (String::new(), AMBER),
-        Rank::Unreadable => (t("Service record unreadable").to_string(), RED),
-    };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, if rank.is_empty() { entry.name.clone() } else { format!("{}, {rank}", entry.name) }));
-    let framed = Framed::stand(ui, rect, &response, false);
-    let inside = framed.inside;
-    let wide = (inside.width() * PICTURE).min(WIDEST).floor();
-    if ui.is_rect_visible(rect) {
-        ui.painter().add(metal::plate(ui.ctx(), inside, PANEL.lerp_to_gamma(PANEL_HI, framed.hot * 0.7)));
-        if let Some((picture, come)) = row.land {
-            framed.show_in(ui, &response, picture, Rect::from_min_size(inside.min, vec2(wide, inside.height())), 0.30, framed.light(come, 0.80));
+        painter.add(metal::shade_inside(sky, 16.0 * weight, 0.8));
+        let mut y = sky.center().y - self.tall() / 2.0;
+        ui.interact(Rect::from_min_size(pos2(left, y), self.title.size()), Id::new("invitation_title"), Sense::hover())
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, t("Create your commander profile")));
+        metal::embossed(ui.painter(), pos2(left, y), self.title.clone(), TEXT_BRIGHT);
+        y += self.title.size().y;
+        for (k, (line, ink)) in [(Some(&self.words), TEXT), (self.problem.as_ref(), WARN)].into_iter().enumerate() {
+            let Some(line) = line else { continue };
+            y += Self::LINES;
+            ui.interact(Rect::from_min_size(pos2(left, y), line.size()), Id::new(("invitation_words", k)), Sense::hover())
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, line.text()));
+            metal::outlined(ui.painter(), pos2(left, y), line.clone(), ink);
+            y += line.size().y;
         }
-        let side = if entry.allegiance == Allegiance::Arm { Color32::from_rgb(36, 104, 182) } else { Color32::from_rgb(170, 42, 50) };
-        ui.painter().add(metal::hgrad(Rect::from_min_size(inside.min, vec2(wide * 0.86, inside.height())), side.gamma_multiply(0.62), Color32::TRANSPARENT));
-        framed.frame(ui, &response, active);
+        let place = Rect::from_min_size(pos2(left, y + by(weight, 14.0, 26.0)).round(), self.button);
+        let taken = screen::placed(ui, Id::new("commander_first"), place, |ui| {
+            let create = ui.add_enabled(blocked.is_none(), ActionButton::primary("CREATE PROFILE").great(false).size(place.width(), place.height()));
+            match blocked { Some(why) => create.disabled_tip(why), None => create }.clicked()
+        });
+        let bays = self.promises.show(ui, screen.path.with_min_y(foot));
+        screen.steel(ui, |works| {
+            for x in bays { works.divider(x, foot, screen.path.max.y); }
+            works.divider_across(foot, screen.path.min.x, screen.path.max.x);
+        });
+        taken
     }
-    // The buttons at the right, out of sight as well: the keys go from row to row by them, and bring
-    // the one they reach into sight. (SWITCH TO is brass on the row the pointer is on.)
-    let mut action = None;
-    let main = if active { ActionButton::secondary("EDIT") } else if framed.on { ActionButton::primary("SWITCH TO") } else { ActionButton::secondary("SWITCH TO") };
-    let main = main.height(30.0).about(&entry.name).answers(row.fresh);
-    let delete = ActionButton::secondary("DELETE").height(30.0).about(&entry.name);
-    let mut right = row_buttons(ui, rect, [&main, &delete]);
-    let main = right.add_enabled(blocked.is_none(), main);
-    let main = match (blocked, active) {
-        (Some(why), _) => main.disabled_tip(why),
-        (None, true) => main.hover_tip(t("Change your name, motto, allegiance or picture")),
-        (None, false) => main.hover_tip(t("Play as this commander, with their settings, saves and career")),
-    };
-    if main.clicked() { action = Some(if active { RowAction::Edit } else { RowAction::Switch }); }
-    let delete = right.add_enabled(blocked.is_none() && only.is_none(), delete);
-    let delete = match (blocked, only) {
-        (Some(why), _) | (None, Some(why)) => delete.disabled_tip(why),
-        (None, None) => delete.hover_tip(t("Move this profile to the Recycle Bin")),
-    };
-    if delete.clicked() { action = Some(RowAction::Delete); }
-    if !ui.is_rect_visible(rect) { return action; }
-    // The insignia beside them; what is left is the commander's.
-    let mut text_right = right.max_rect().min.x - 16.0;
-    if let Rank::Of(career) = career {
-        let insignia = Rect::from_center_size(pos2(text_right - 26.0, inside.center().y), Vec2::splat(52.0));
-        plate::medal(ui, foundry, insignia, Piece::Insignia(career.rank().grade), 1.0, 0.94, &response);
-        text_right = insignia.min.x - 12.0;
+}
+
+/// What a commander's record will hold, a bay each: the ranks to rise through, the medals to earn, a place of one's own
+/// on the device.
+struct Promises {
+    /// Their height along a screen's foot; how wide a bay is, how far in what it holds stands, how large its pieces are.
+    tall: f32,
+    wide: f32,
+    inset: f32,
+    piece: f32,
+    /// What each promises: in a word or two, and in a sentence.
+    told: Vec<(Arc<Galley>, Arc<Galley>)>,
+}
+
+impl Promises {
+    const APART: f32 = 5.0;
+
+    fn of(ui: &Ui, width: f32, weight: f32) -> Promises {
+        let promises: [(&str, String); 3] = [
+            (n("RISE THROUGH THE RANKS"), tf("Every battle earns experience: {n} ranks from Recruit to Commander, each with its insignia.", &[("n", &ta_config::profiles::RANKS.len())])),
+            (n("EARN ACHIEVEMENTS"), tf("{n} feats of the campaigns, skirmishes, multiplayer and battle, in bronze, silver, gold and platinum.", &[("n", &achievements::ALL.len())])),
+            (n("A PLACE OF YOUR OWN"), t("Each commander keeps their own settings, saved games, replays and photos, and their own match history.").to_string()),
+        ];
+        let wide = width / promises.len() as f32;
+        let inset = by(weight, 13.0, 22.0).round();
+        let room = wide - 2.0 * inset;
+        // (Five of them side by side, each as large as goes.)
+        let piece = ((room - 4.0 * Self::APART) / 5.0).floor().clamp(12.0, by(weight, 44.0, 72.0));
+        let told: Vec<_> = promises.iter().map(|(title, words)| (
+            widgets::wrapped_galley(ui, RichText::new(t(title)).font(strong(by(weight, 13.0, 16.0))), room),
+            widgets::wrapped_galley(ui, RichText::new(words).font(body(by(weight, 12.6, 14.2))), room))).collect();
+        let most = told.iter().map(|(title, words)| title.size().y + 3.0 + words.size().y).fold(0.0, f32::max);
+        Promises { tall: (inset + piece + by(weight, 8.0, 14.0) + most + inset).round(), wide, inset, piece, told }
     }
-    let avatar = Rect::from_min_size(pos2(inside.min.x + 7.0, inside.center().y - 24.0), Vec2::splat(48.0));
-    let texture = row.picture.and_then(|path| ta_ui::portrait::texture_at(ui.ctx(), path));
-    let mut portrait = ui.new_child(UiBuilder::new().max_rect(avatar));
-    ta_ui::profiles::avatar_picture(&mut portrait, texture.as_ref(), Some(entry.allegiance), 48.0);
-    // The name (and, the active one, its tag), the motto, the rank: a line each, centred.
-    let left = if row.land.is_some() { (inside.min.x + wide * 0.86).max(avatar.max.x + 14.0).round() } else { avatar.max.x + 14.0 };
-    let width = (text_right - left).max(40.0);
-    let line = |text: String, font: egui::FontId, color: Color32, italics: bool| {
-        let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat { font_id: font, color, italics, ..Default::default() });
-        job.wrap.max_width = width;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('\u{2026}');
-        ui.painter().layout_job(job)
-    };
-    let name = line(entry.name.clone(), strong(16.0), TEXT_BRIGHT, false);
-    let motto = (!entry.motto.is_empty()).then(|| line(format!("\u{201c}{}\u{201d}", entry.motto), body(12.5), CREAM, true));
-    // (The rank and the XP once the career is read; that it cannot be, when it cannot. As much of it as fits.)
-    let facts = {
-        let allegiance = tf("{faction} allegiance", &[("faction", &entry.allegiance.label())]);
-        let xp = match career { Rank::Of(career) => Some(tf("{xp} career XP", &[("xp", &grouped(career.total_xp()))])), _ => None };
-        let said = |rest: &[&str]| {
-            let mut job = egui::text::LayoutJob::default();
-            job.append(&rank, 0.0, egui::TextFormat { font_id: strong(12.5), color: rank_color, ..Default::default() });
-            for (k, words) in rest.iter().enumerate() {
-                let words = if k == 0 && rank.is_empty() { words.to_string() } else { format!(" \u{b7} {words}") };
-                job.append(&words, 0.0, egui::TextFormat { font_id: body(12.0), color: STEEL, ..Default::default() });
+
+    /// In `foot`, the lowest part of a screen: where the bars between their bays stand.
+    fn show(&self, ui: &Ui, foot: Rect) -> Vec<f32> {
+        let (ranks, medals, painter) = (ta_config::profiles::RANKS.len(), achievements::ALL.len(), ui.painter());
+        for (k, (title, words)) in self.told.iter().enumerate() {
+            let bay = Rect::from_min_size(foot.min + vec2(k as f32 * self.wide, 0.0), vec2(self.wide, foot.height()));
+            ui.interact(bay, Id::new(("promise", k)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{}: {}", title.text(), words.text())));
+            let at = bay.min + Vec2::splat(self.inset);
+            let place = |k: usize| Rect::from_min_size(at + vec2(k as f32 * (self.piece + Self::APART), 0.0), Vec2::splat(self.piece));
+            // Its pieces: insignia from the first rank up, medals of each metal, the two sides' frames.
+            for at in 0..5 {
+                match k {
+                    0 => ta_ui::badges::paint_piece(ui.ctx(), painter, place(at), Piece::Insignia(at * (ranks - 1) / 4), 1.0, Color32::WHITE),
+                    1 => ta_ui::badges::paint_piece(ui.ctx(), painter, place(at), Piece::Medal(at * (medals - 1) / 4), 1.0, Color32::WHITE),
+                    _ => if let Some(side) = [Allegiance::Arm, Allegiance::Core].get(at) { portrait(painter, place(at), None, Some(*side)); },
+                }
             }
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            job
-        };
-        let tellings: Vec<Vec<&str>> = match &xp {
-            Some(xp) => vec![vec![&allegiance, xp], vec![xp], vec![]],
-            None if rank.is_empty() => vec![vec![&allegiance]],
-            None => vec![vec![&allegiance], vec![]],
-        };
-        tellings.iter().map(|rest| ui.painter().layout_job(said(rest))).find(|line| line.size().x <= width).unwrap_or_else(|| {
-            let mut job = said(&[]);
-            job.wrap.max_width = width;
-            job.wrap.overflow_character = Some('\u{2026}');
-            ui.painter().layout_job(job)
-        })
-    };
-    let gap = 2.0;
-    let total = name.size().y + motto.as_ref().map_or(0.0, |m| m.size().y + gap) + gap + facts.size().y;
-    let mut y = inside.center().y - total / 2.0;
-    let (name_width, name_height) = (name.size().x, name.size().y);
-    metal::outlined(ui.painter(), pos2(left, y), name.clone(), TEXT_BRIGHT);
-    if active {
-        // (The tag beside the name, where it fits.)
-        let tag = widgets::galley(ui, RichText::new(t("ACTIVE PROFILE")).font(strong(10.5)));
-        let tag_rect = Rect::from_min_size(pos2(left + name_width + 10.0, y + (name_height - 18.0) / 2.0), vec2(tag.size().x + 14.0, 18.0));
-        if tag_rect.max.x <= text_right {
-            let mut slot = ui.new_child(UiBuilder::new().max_rect(tag_rect.expand2(vec2(4.0, 2.0))).layout(Layout::left_to_right(Align::Center)));
-            widgets::tag(&mut slot, n("ACTIVE PROFILE"), AMBER);
+            let below = pos2(at.x, bay.max.y - self.inset - (title.size().y + 3.0 + words.size().y).max(foot.height() - 2.0 * self.inset - self.piece - 14.0).min(foot.height()));
+            let below = pos2(below.x, below.y.max(at.y + self.piece + 6.0));
+            painter.galley_with_override_text_color(below.round(), title.clone(), CREAM);
+            painter.galley_with_override_text_color((below + vec2(0.0, title.size().y + 3.0)).round(), words.clone(), TEXT);
         }
+        (1..self.told.len()).map(|k| (foot.min.x + k as f32 * self.wide).round()).collect()
     }
-    y += name_height + gap;
-    if let Some(motto) = motto {
-        let h = motto.size().y;
-        ui.painter().galley(pos2(left, y), motto, CREAM);
-        y += h + gap;
-    }
-    ui.painter().galley(pos2(left, y), facts, AMBER);
-    action
 }
 
-/// This device's profiles that cannot be read: what they are, a row each with its folder, and
-/// what can be done with them. Returns the one asked about, its folder, and what was asked.
-pub(crate) fn unreadable_profiles(ui: &mut Ui, list: &[Unreadable], blocked: Option<&'static str>) -> Option<(String, std::path::PathBuf, UnreadableAction)> {
-    ui.label(widgets::caption("PROFILES THAT CANNOT BE READ"));
-    ui.add(egui::Label::new(RichText::new(t("Their files are damaged, or from a newer version of TA Reborn. They are left as they are: repair them in their folders, or move them to the Recycle Bin."))
-        .color(STEEL).size(12.0)).wrap());
-    let mut picked = None;
-    ui.spacing_mut().item_spacing.y = 6.0;
-    for entry in list {
-        let row = UiBuilder::new().id(ui.id().with(("unreadable_profile", &entry.id)));
-        if let Some(action) = ui.scope_builder(row, |ui| unreadable_row(ui, entry, blocked)).inner {
-            picked = Some((entry.id.clone(), entry.folder.clone(), action));
+// ---- The rows, and who is chosen of them ---------------------------------------------------------
+
+/// How tall a commander's row is, in a small window and in a large one, and how wide it has their XP.
+pub(crate) const ROW: (f32, f32) = (54.0, 62.0);
+const EARNED: f32 = 112.0;
+
+impl Known<'_> {
+    /// Their rank in words, and its colour where that is not the row's own.
+    fn ranks(&self) -> (String, Option<Color32>) {
+        match self.rank {
+            Rank::Of(career) => (ta_ui::profiles::rank_text(career), None),
+            Rank::Unknown => (String::new(), None),
+            Rank::Unreadable => (t("Service record unreadable").to_string(), Some(RED)),
         }
     }
-    picked
 }
 
-/// A profile that cannot be read: the emblem, what it is, its folder and why (on hover); opening
-/// the folder, and moving it to the Recycle Bin.
-fn unreadable_row(ui: &mut Ui, entry: &Unreadable, blocked: Option<&'static str>) -> Option<UnreadableAction> {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
-    ta_ui::scroll::keep_together(ui, rect);
-    let folder = entry.folder.display().to_string();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{}, {folder}", t("A profile that cannot be read"))));
-    ui.painter().rect_filled(rect, 4.0, BG_DEEP);
-    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, RED.gamma_multiply(0.5)), StrokeKind::Inside);
-    // (Its buttons out of sight too, for the keys: as a commander's.)
-    let mut action = None;
+/// A picture of a commander in `frame`, their side's stamp on its corner; without one, the emblem.
+fn portrait(painter: &egui::Painter, frame: Rect, picture: Option<&TextureHandle>, side: Option<Allegiance>) {
+    painter.rect_filled(frame, 0.0, INSET);
+    match picture {
+        Some(picture) => {
+            let size = picture.size_vec2();
+            painter.image(picture.id(), frame, library::fill_uv(size.x / size.y.max(1.0), frame.aspect_ratio()), Color32::WHITE);
+        }
+        None => widgets::paint_emblem(painter, Rect::from_center_size(frame.center(), Vec2::splat(frame.width().min(frame.height()) * 0.74))),
+    }
+    if let Some(side) = side { ta_ui::profiles::badge(painter, frame.shrink(3.0), side); }
+}
+
+/// A commander's row at `rect`: their picture, their name, rank and side, their XP.
+pub(crate) fn commander_row(ui: &mut Ui, rect: Rect, known: &Known, selected: bool) -> Response {
+    let entry = known.entry;
+    let (rank, ink) = known.ranks();
+    let side = tf("{faction} allegiance", &[("faction", &entry.allegiance.label())]);
+    let xp = match known.rank { Rank::Of(career) => tf("{xp} XP", &[("xp", &grouped(career.total_xp()))]), _ => String::new() };
+    let active = known.active.then(|| t("ACTIVE PROFILE"));
+    let detail = [rank.as_str(), side.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+    let spoken = [entry.name.as_str(), active.unwrap_or(""), &detail, &xp].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+    let card = Card { title: &entry.name, detail: &detail, ink, selected, spoken: &spoken, ribbon: active, ..Default::default() };
+    library::picture_row_columns(ui, Id::new(("commander", &entry.id)), rect, 1.0, card, &[Column { text: &xp, width: EARNED }], |ui, frame| {
+        portrait(ui.painter(), frame, known.portrait.as_ref(), Some(entry.allegiance));
+    })
+}
+
+/// A row at `rect` for a profile that cannot be read: what it is, and its folder's name.
+pub(crate) fn unreadable_row(ui: &mut Ui, rect: Rect, entry: &Unreadable, selected: bool) -> Response {
+    let (title, folder) = (t("A profile that cannot be read"), entry.folder.file_name().unwrap_or_default().to_string_lossy());
+    let spoken = format!("{title} · {folder}");
+    let card = Card { title, detail: &folder, lamps: &[RED], selected, dim: true, spoken: &spoken, ..Default::default() };
+    library::picture_row(ui, Id::new(("unreadable_profile", &entry.id)), rect, 1.0, card, |ui, frame| portrait(ui.painter(), frame, None, None))
+}
+
+/// Where the buttons for a chosen one stand: what they are for first, then the rest of them, joined.
+struct Places { main: Rect, away: Rect, new: Rect }
+
+impl Places {
+    /// Under their screen (`stand`), or with no room beside the list all in one row `under` that; `away` is the label of the
+    /// way to be rid of them.
+    fn of(ui: &Ui, hung: (Rect, Option<Rect>), away: &str) -> Places {
+        let wide = |label: &str, tall: f32| ActionButton::secondary(label).height(tall).width_in(ui).ceil();
+        match hung {
+            (main, Some(rest)) => {
+                let new = wide(NEW, rest.height()).min((rest.width() * 0.5).floor());
+                let places = screen::joined(ui, rest, &[new]);
+                Places { main, away: places[0], new: places[1] }
+            }
+            (row, None) => {
+                let most = (row.width() * 0.34).floor();
+                let places = screen::joined(ui, row, &[wide(away, row.height()).min(most), wide(NEW, row.height()).min(most)]);
+                Places { main: places[0], away: places[1], new: places[2] }
+            }
+        }
+    }
+}
+
+const NEW: &str = n("NEW PROFILE");
+
+/// What may be asked of a commander now: why nobody can be switched to, edited or deleted; why this one cannot be deleted;
+/// whether their first button has only just come up there.
+#[derive(Clone, Copy)]
+pub(crate) struct Ways {
+    pub blocked: Option<&'static str>,
+    pub only: Option<&'static str>,
+    pub fresh: bool,
+}
+
+/// NEW PROFILE at `rect`.
+fn new_profile(ui: &mut Ui, rect: Rect, blocked: Option<&'static str>) -> Option<RowAction> {
+    screen::placed(ui, Id::new("commander_new"), rect, |ui| {
+        let new = ui.add_enabled(blocked.is_none(), ActionButton::secondary(NEW).size(rect.width(), rect.height()));
+        let new = match blocked { Some(why) => new.disabled_tip(why), None => new.hover_tip(t("Someone else playing here keeps their own settings, saves and career")) };
+        new.clicked().then_some(RowAction::New)
+    })
+}
+
+/// What can be done with a commander, their buttons at `hung` (what they are for, and the rest; or all in one row).
+pub(crate) fn commander_deeds(ui: &mut Ui, known: &Known, ways: Ways, hung: (Rect, Option<Rect>)) -> Option<RowAction> {
+    let (Ways { blocked, only, fresh }, name) = (ways, &known.entry.name);
+    let places = Places::of(ui, hung, n("DELETE"));
+    let main = screen::placed(ui, Id::new("commander_main"), places.main, |ui| {
+        let (label, action) = if known.active { (n("EDIT PROFILE"), RowAction::Edit) } else { (n("SWITCH TO"), RowAction::Switch) };
+        let main = ui.add_enabled(blocked.is_none(), ActionButton::primary(label).great(false).size(places.main.width(), places.main.height()).about(name).answers(fresh));
+        let main = match (blocked, known.active) {
+            (Some(why), _) => main.disabled_tip(why),
+            (None, true) => main.hover_tip(t("Change your name, motto, allegiance or picture")),
+            (None, false) => main.hover_tip(t("Play as this commander, with their settings, saves and career")),
+        };
+        main.clicked().then_some(action)
+    });
+    let away = screen::placed(ui, Id::new("commander_delete"), places.away, |ui| {
+        let delete = ui.add_enabled(blocked.is_none() && only.is_none(), ActionButton::secondary("DELETE").size(places.away.width(), places.away.height()).about(name));
+        let delete = match blocked.or(only) { Some(why) => delete.disabled_tip(why), None => delete.hover_tip(t("Move this profile to the Recycle Bin")) };
+        delete.clicked().then_some(RowAction::Delete)
+    });
+    main.or(away).or(new_profile(ui, places.new, blocked))
+}
+
+/// What can be done with a profile that cannot be read, its buttons at `hung`.
+pub(crate) fn unreadable_deeds(ui: &mut Ui, entry: &Unreadable, blocked: Option<&'static str>, hung: (Rect, Option<Rect>)) -> Option<RowAction> {
     let name = entry.folder.file_name().unwrap_or_default().to_string_lossy();
-    let open = ActionButton::secondary("OPEN FOLDER").height(30.0).about(&name);
-    let remove = ActionButton::secondary("MOVE TO RECYCLE BIN").height(30.0).about(&name);
-    let mut right = row_buttons(ui, rect, [&open, &remove]);
-    let open = right.add(open).hover_tip(t("Its folder: repair its files there, or take what is in it"));
-    if open.clicked() {
-        action = Some(UnreadableAction::Open);
+    let places = Places::of(ui, hung, n("MOVE TO RECYCLE BIN"));
+    let main = screen::placed(ui, Id::new("commander_main"), places.main, |ui| {
+        ui.add(ActionButton::primary("OPEN FOLDER").great(false).size(places.main.width(), places.main.height()).about(&name))
+            .hover_tip(t("Its folder: repair its files there, or take what is in it")).clicked().then_some(RowAction::Open)
+    });
+    let away = screen::placed(ui, Id::new("commander_delete"), places.away, |ui| {
+        let remove = ui.add_enabled(blocked.is_none(), ActionButton::secondary("MOVE TO RECYCLE BIN").size(places.away.width(), places.away.height()).about(&name));
+        match blocked { Some(why) => remove.disabled_tip(why), None => remove.hover_tip(t("Move this profile to the Recycle Bin")) }.clicked().then_some(RowAction::Delete)
+    });
+    main.or(away).or(new_profile(ui, places.new, blocked))
+}
+
+impl LauncherApp {
+    /// A commander where they `stand`: their insignia over the land they won on most, what there is to say of them, what can
+    /// be done with them.
+    pub(crate) fn told_commander(&mut self, ui: &mut Ui, known: &Known, ways: Ways, stand: &Stand) -> Option<RowAction> {
+        let (entry, weight) = (known.entry, stand.screen.weight);
+        let land = match known.rank { Rank::Of(career) => homeland(career), _ => None };
+        self.want_lands(ui.ctx(), land.map(str::to_string));
+        let page = crate::app::FramePlan::of(ui.ctx()).page;
+        let LauncherApp { stills, foundry, .. } = self;
+        let stage = |ui: &mut Ui, rect: Rect| {
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 0.0, INSET);
+            let side = (rect.height() - 2.0 * by(weight, 12.0, 18.0)).min(rect.width() * 0.6).clamp(20.0, 240.0).round();
+            let at = Rect::from_center_size(rect.center(), Vec2::splat(side));
+            if let Some((picture, come)) = land.and_then(|map| super::land_of(ui.ctx(), stills, map)) {
+                painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 0.94, Vec2::ZERO), Color32::from_gray((118.0 * come) as u8));
+                widgets::soft_glow(&painter, at.center(), side * 0.30, side * 0.84, Color32::from_black_alpha(180));
+            }
+            match known.rank {
+                Rank::Of(career) => {
+                    let stance = foundry::follows(ui, Id::new("commander_insignia"), at, page.union(rect));
+                    foundry.paint(ui, &painter, at, Piece::Insignia(career.rank().grade), stance, 1.0, 1.0);
+                }
+                _ => portrait(&painter, at.shrink(side * 0.12), known.portrait.as_ref(), Some(entry.allegiance)),
+            }
+            painter.add(metal::shade_inside(rect, 13.0 * weight, 0.75));
+        };
+        let mut asked = None;
+        let words = |ui: &mut Ui| {
+            if let Some((main, rest)) = stand.among(ui) { asked = commander_deeds(ui, known, ways, (main, Some(rest))); }
+            screen::title(ui, &entry.name, Vec2::ZERO);
+            let (rank, ink) = known.ranks();
+            if !rank.is_empty() {
+                ui.add(egui::Label::new(RichText::new(upper(&rank)).font(label(by(weight, 11.4, 12.4))).color(ink.unwrap_or(STEEL))).wrap());
+            }
+            if !entry.motto.is_empty() {
+                ui.add(egui::Label::new(RichText::new(format!("\u{201c}{}\u{201d}", entry.motto)).font(body(by(weight, 13.0, 14.6))).italics().color(TEXT)).wrap());
+            }
+            if let Some(why) = ways.blocked {
+                ui.add(egui::Label::new(RichText::new(why).font(body(by(weight, 12.4, 13.4))).color(STEEL)).wrap());
+            }
+            if let Rank::Of(career) = known.rank {
+                ui.add_space(by(weight, 1.0, 4.0));
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let earned = achievements::ALL.iter().filter(|a| a.is_unlocked(career)).count();
+                let share = |part: f64, all: f64| (part / all.max(1.0)) as f32;
+                library::facts(ui, &[
+                    Fact::new(n("CAREER XP"), grouped(career.total_xp())).scale(0.0, career.rank().progress),
+                    Fact::new(n("BATTLES"), grouped(career.matches_finished)),
+                    Fact::new(n("VICTORIES"), grouped(career.wins)).scale(0.0, share(career.wins as f64, career.matches_finished as f64)),
+                    Fact::new(n("TIME PLAYED"), ta_ui::profiles::duration(career.played_seconds)),
+                    Fact::new(n("MEDALS"), format!("{earned} / {}", achievements::ALL.len())).scale(0.0, share(earned as f64, achievements::ALL.len() as f64)),
+                ]);
+            }
+        };
+        stand.show(ui, Id::new(("commander_told", &entry.id)), None, stage, words);
+        if let Some((main, rest)) = stand.hung { asked = asked.or(commander_deeds(ui, known, ways, (main, Some(rest)))); }
+        asked
     }
-    let remove = right.add_enabled(blocked.is_none(), remove);
-    let remove = match blocked { Some(why) => remove.disabled_tip(why), None => remove.hover_tip(t("Move this profile to the Recycle Bin")) };
-    if remove.clicked() { action = Some(UnreadableAction::Remove); }
-    if !ui.is_rect_visible(rect) { return action; }
-    let text_right = right.max_rect().min.x - 12.0;
-    let avatar = Rect::from_min_size(pos2(rect.min.x + 10.0, rect.center().y - 25.0), vec2(50.0, 50.0));
-    let mut picture = ui.new_child(UiBuilder::new().max_rect(avatar));
-    ta_ui::profiles::avatar_picture(&mut picture, None, None, 50.0);
-    let left = avatar.max.x + 12.0;
-    let width = (text_right - left).max(40.0);
-    let line = |text: String, font: egui::FontId, color: egui::Color32| {
-        let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat { font_id: font, color, ..Default::default() });
-        job.wrap.max_width = width;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('\u{2026}');
-        ui.painter().layout_job(job)
-    };
-    let title = line(t("A profile that cannot be read").to_string(), strong(15.0), TEXT_BRIGHT);
-    // (Its folder whole where it fits, else its end: where it is, the folder's own name.)
-    let mut path = line(folder.clone(), mono(11.5), STEEL);
-    if path.size().x >= width - 1.0 {
-        let end: Vec<_> = entry.folder.components().rev().take(2).collect();
-        let end: std::path::PathBuf = end.into_iter().rev().collect();
-        path = line(format!("\u{2026}{}{}", std::path::MAIN_SEPARATOR, end.display()), mono(11.5), STEEL);
+
+    /// A profile that cannot be read where it `stand`s: what that means, where it is and why, what can be done with it.
+    pub(crate) fn told_unreadable(&mut self, ui: &mut Ui, entry: &Unreadable, blocked: Option<&'static str>, stand: &Stand) -> Option<RowAction> {
+        let weight = stand.screen.weight;
+        let stage = |ui: &mut Ui, rect: Rect| {
+            let painter = ui.painter_at(rect);
+            let side = (rect.height() * 0.5).min(rect.width() * 0.4).round();
+            widgets::paint_emblem(&painter.with_clip_rect(rect), Rect::from_center_size(rect.center(), Vec2::splat(side)));
+            painter.rect_filled(rect, 0.0, Color32::from_black_alpha(150));
+            let mut works = Works::new(ui.ctx(), 1.0);
+            works.lamps(Rect::from_center_size(rect.center() + vec2(0.0, side * 0.5 + by(weight, 14.0, 22.0)), vec2(42.0, 13.0)), 6, 6.0, Lamp::Red);
+            painter.add(works.done());
+        };
+        let mut asked = None;
+        let words = |ui: &mut Ui| {
+            if let Some((main, rest)) = stand.among(ui) { asked = unreadable_deeds(ui, entry, blocked, (main, Some(rest))); }
+            screen::title(ui, t("A profile that cannot be read"), Vec2::ZERO);
+            let text = |ui: &mut Ui, words: &str, font: egui::FontId, colour: Color32| { ui.add(egui::Label::new(RichText::new(words).font(font).color(colour)).wrap()); };
+            text(ui, t("Its files are damaged, or from a newer version of TA Reborn. They are left as they are: repair them in their folder, or move them to the Recycle Bin."), body(by(weight, 13.0, 14.4)), TEXT);
+            text(ui, &entry.folder.display().to_string(), mono(12.0), STEEL);
+            text(ui, &ta_ui::profiles::first_line(&entry.error), body(12.6), WARN);
+        };
+        stand.show(ui, Id::new(("unreadable_told", &entry.id)), None, stage, words);
+        if let Some((main, rest)) = stand.hung { asked = asked.or(unreadable_deeds(ui, entry, blocked, (main, Some(rest)))); }
+        asked
     }
-    let reason = line(ta_ui::profiles::first_line(&entry.error), body(12.0), STEEL_DIM);
-    let gap = 3.0;
-    let mut y = rect.center().y - (title.size().y + path.size().y + reason.size().y + 2.0 * gap) / 2.0;
-    for (galley, color) in [(title, TEXT_BRIGHT), (path, STEEL), (reason, STEEL_DIM)] {
-        let h = galley.size().y;
-        ui.painter().galley(pos2(left, y), galley, color);
-        y += h + gap;
-    }
-    // (Where it is and the whole of why, on hover of the row.)
-    let _ = ui.interact(Rect::from_min_max(rect.min, pos2(text_right, rect.max.y)), ui.id().with(("unreadable_profile", &entry.id)), Sense::hover())
-        .hover_tip(format!("{folder}\n{}", entry.error));
-    action
 }
 
 #[cfg(test)]

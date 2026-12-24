@@ -123,14 +123,9 @@ fn animation_time(ctx: &egui::Context) -> f32 {
     if ta_ui::motion::still(ctx) { 0.0 } else { ctx.input(|i| i.time) as f32 }
 }
 
-/// Match `Panel::show`'s rounded pipe inset and inner margins.
-fn panel_chrome() -> f32 {
-    2.0 * (ta_ui::metal::pipe_inset(5.0) + ta_ui::theme::space::L).round()
-}
-
-/// Keep panel chrome and a screen margin outside its readable body.
+/// Keep a panel's frame and a screen margin outside its readable body.
 fn page_width(screen_width: f32, preferred: f32) -> f32 {
-    (screen_width - panel_chrome() - 32.0).clamp(100.0, preferred)
+    (screen_width - panel::around() - 32.0).clamp(100.0, preferred)
 }
 
 /// A screen too small for the galaxy beside its panel: the map scrolls, the details open
@@ -424,11 +419,13 @@ impl ConquestPage {
             ui.add(egui::Label::new(RichText::new(tf("Could not load Conquest: {error}", &[("error", &error)])).color(RED)).wrap());
             if let Some(error) = &self.error { ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap()); }
             ui.horizontal_wrapped(|ui| {
-                if ui.add(ActionButton::primary("Retry")).clicked() { self.reload(); }
+                // (Lit until the question is asked: then its safe answer is.)
+                let retry = if self.confirm_abandon { ActionButton::secondary("RETRY") } else { ActionButton::primary("RETRY") };
+                if ui.add(retry).clicked() { self.reload(); }
                 if self.confirm_abandon {
                     ui.label(t("Abandon this conquest for good?"));
                     if ui.add(ActionButton::danger("ABANDON")).clicked() { self.abandon_at(&Conquest::path()); }
-                    if ui.add(ActionButton::secondary("KEEP IT")).clicked() { self.confirm_abandon = false; }
+                    if ui.add(ActionButton::primary("KEEP IT")).clicked() { self.confirm_abandon = false; }
                 } else if ui.add(ActionButton::secondary("ABANDON CONQUEST")).clicked() { self.confirm_abandon = true; }
             });
         });
@@ -497,7 +494,7 @@ impl ConquestPage {
         let painter = ui.painter().clone();
         let title = panel::shadowed_title(&painter, pos2(screen.min.x + 64.0, screen.min.y + 34.0), "CONQUEST", 44.0, TEXT_BRIGHT);
         let tally = tf("{side} · {held} OF {total} SYSTEMS · {battles} BATTLES, {wins} WON", &[("side", &c.side), ("held", &c.held()), ("total", &c.systems.len()), ("battles", &c.battles), ("wins", &c.wins)]);
-        let tally = painter.text(pos2(title.min.x + 2.0, title.max.y + 4.0), Align2::LEFT_TOP, tally, strong(12.5), AMBER);
+        let tally = painter.text(pos2(title.min.x + 2.0, title.max.y + 4.0), Align2::LEFT_TOP, tally, strong(12.5), CREAM);
         let back = egui::Area::new(egui::Id::new("conquest_back")).anchor(Align2::RIGHT_TOP, [-32.0, 34.0]).show(&ctx, |ui| {
             if panel::back_button(ui, "MAIN MENU").clicked() {
                 *action = ConquestAction::Back;
@@ -511,8 +508,8 @@ impl ConquestPage {
                 ui.spacing_mut().interact_size.y = 28.0;
                 ui.horizontal_wrapped(|ui| {
                     let (head, color) = report_head(c, r);
-                    ui.label(RichText::new(t("LAST BATTLE")).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
-                    ui.label(RichText::new(head).font(strong(14.0)).color(color).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+                    ui.label(RichText::new(t("LAST BATTLE")).font(strong(10.5)).color(STEEL));
+                    ui.label(RichText::new(head).font(strong(14.0)).color(color));
                     if ui.add(ActionButton::secondary("REPORT").height(28.0)).clicked() {
                         self.debrief = true;
                     }
@@ -524,7 +521,7 @@ impl ConquestPage {
         egui::Area::new(egui::Id::new("conquest_side")).fixed_pos(panel_rect.min).show(&ctx, |ui| {
             ui.set_width(panel_rect.width());
             let height = panel_rect.height() - self.bar_height(c);
-            self.details(ui, assets, portraits, c, panel_rect.width() - panel_chrome(), Some(height));
+            self.details(ui, assets, portraits, c, panel_rect.width() - panel::around(), Some(height));
             self.action_bar(ui, assets, c, panel_rect.width());
         });
 
@@ -540,9 +537,14 @@ impl ConquestPage {
                 });
                 return;
             }
+            // (The marks in what their button leaves them, however long its words: French's ABANDONNER
+            // LA CONQUÊTE ran into the panel's ATTAQUER.)
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 26.0;
-                legend(ui, c, width - 200.0);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let button = ActionButton::secondary(campaign_ask(c)).width_in(ui);
+                let marks = legend(ui, c, width - button - 12.0);
+                ui.add_space((width - button - marks).clamp(12.0, 26.0));
+                ui.spacing_mut().item_spacing.x = 18.0;
                 self.campaign_controls(ui, c);
             });
         });
@@ -555,14 +557,14 @@ impl ConquestPage {
         let screen = ui.max_rect();
         egui::Frame::new().inner_margin(16.0).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t("CONQUEST")).font(display(32.0)).color(TEXT_BRIGHT));
+                ta_ui::metal::embossed_label(ui, RichText::new(t("CONQUEST")).font(display(32.0)), TEXT_BRIGHT);
                 if panel::back_button(ui, "MAIN MENU").clicked() { *action = ConquestAction::Back; }
                 if ui.add(ActionButton::secondary("YOUR EMPIRE")).clicked() {
                     self.selected = None;
                     self.sheet = true;
                 }
             });
-            ui.add(egui::Label::new(RichText::new(tf("{side} · {held} OF {total} SYSTEMS · {battles} BATTLES, {wins} WON", &[("side", &c.side), ("held", &c.held()), ("total", &c.systems.len()), ("battles", &c.battles), ("wins", &c.wins)])).font(strong(12.5)).color(AMBER)).wrap());
+            ui.add(egui::Label::new(RichText::new(tf("{side} · {held} OF {total} SYSTEMS · {battles} BATTLES, {wins} WON", &[("side", &c.side), ("held", &c.held()), ("total", &c.systems.len()), ("battles", &c.battles), ("wins", &c.wins)])).font(strong(12.5)).color(CREAM)).wrap());
             if let Some(r) = &c.last {
                 ui.scope(|ui| {
                     // (The row as high as its button from the start, so that all in it is centred.)
@@ -600,7 +602,7 @@ impl ConquestPage {
             let height = (screen.height() - head).min(560.0).max(screen.height() * 0.62).max(260.0);
             egui::Area::new(egui::Id::new("conquest_sheet")).anchor(Align2::CENTER_BOTTOM, [0.0, -10.0]).order(egui::Order::Foreground).show(&ctx, |ui| {
                 ui.set_width(width);
-                self.details(ui, assets, portraits, c, width - panel_chrome(), Some(height - self.bar_height(c)));
+                self.details(ui, assets, portraits, c, width - panel::around(), Some(height - self.bar_height(c)));
                 self.action_bar(ui, assets, c, width);
             });
         }
@@ -622,16 +624,16 @@ impl ConquestPage {
 
     /// ABANDON CONQUEST, or for a conquered galaxy NEW CONQUEST, each asked twice.
     fn campaign_controls(&mut self, ui: &mut egui::Ui, c: &Conquest) {
-        let (ask, question, confirm) = if c.won {
-            (n("NEW CONQUEST"), t("Start a new conquest? This campaign's record will be cleared."), n("START ANEW"))
+        let (question, confirm) = if c.won {
+            (t("Start a new conquest? This campaign's record will be cleared."), n("START ANEW"))
         } else {
-            (n("ABANDON CONQUEST"), t("Abandon this conquest for good?"), n("ABANDON"))
+            (t("Abandon this conquest for good?"), n("ABANDON"))
         };
         if self.confirm_abandon {
             ui.label(RichText::new(question).color(TEXT));
             if ui.add(ActionButton::danger(confirm)).clicked() { self.abandon_at(&Conquest::path()); }
-            if ui.add(ActionButton::secondary("KEEP IT")).clicked() { self.confirm_abandon = false; }
-        } else if ui.add(ActionButton::secondary(ask)).clicked() {
+            if ui.add(ActionButton::primary("KEEP IT")).clicked() { self.confirm_abandon = false; }
+        } else if ui.add(ActionButton::secondary(campaign_ask(c))).clicked() {
             self.confirm_abandon = true;
         }
         if let Some(error) = &self.error {
@@ -651,9 +653,14 @@ fn report_head(c: &Conquest, r: &crate::conquest::Report) -> (String, Color32) {
     }
 }
 
+/// What the campaign's own button under the map asks for first.
+fn campaign_ask(c: &Conquest) -> &'static str {
+    if c.won { n("NEW CONQUEST") } else { n("ABANDON CONQUEST") }
+}
+
 /// What the map's marks mean: ours and theirs, those within reach, the capital, our home. In as many
-/// columns as `room` holds, each as wide as its widest entry.
-fn legend(ui: &mut egui::Ui, c: &Conquest, room: f32) {
+/// columns as `room` holds, each as wide as its widest entry; how wide they came out.
+fn legend(ui: &mut egui::Ui, c: &Conquest, room: f32) -> f32 {
     type Paint = Box<dyn Fn(&egui::Painter, Pos2)>;
     let mut items: Vec<(&str, Paint)> = vec![
         (n("YOUR SYSTEMS"), Box::new(|p, c| {
@@ -666,10 +673,10 @@ fn legend(ui: &mut egui::Ui, c: &Conquest, room: f32) {
         })),
         (n("WITHIN REACH"), Box::new(|p, c| {
             p.circle_stroke(c, 5.0, Stroke::new(1.6, team_color(1)));
-            p.circle_stroke(c, 8.5, Stroke::new(1.4, AMBER));
+            p.circle_stroke(c, 8.5, Stroke::new(1.4, galaxy::REACH));
         })),
         (n("THE FRONT"), Box::new(|p, c| {
-            p.line_segment([c + vec2(-10.0, 5.0), c + vec2(10.0, -5.0)], Stroke::new(1.8, AMBER.gamma_multiply(0.7)));
+            p.line_segment([c + vec2(-10.0, 5.0), c + vec2(10.0, -5.0)], Stroke::new(1.8, galaxy::REACH.gamma_multiply(0.7)));
         })),
         (n("CAPITAL"), Box::new(|p, c| galaxy::paint_crown(p, c + vec2(0.0, 9.0), 4.0, 0.8))),
         (n("REWARD"), Box::new(|p, c| {
@@ -691,21 +698,26 @@ fn legend(ui: &mut egui::Ui, c: &Conquest, room: f32) {
         })));
     }
     const ROW: f32 = 24.0;
-    const GAP: f32 = 18.0;
-    let words: Vec<_> = items.iter().map(|(label, _)| ta_ui::widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.0)))).collect();
+    /// Between two columns, and where another row would be needed for want of a few points.
+    const GAPS: [f32; 2] = [18.0, 12.0];
+    let words: Vec<_> = items.iter().map(|(label, _)| ta_ui::widgets::galley(ui, RichText::new(t(label)).font(strong(10.5)).color(STEEL))).collect();
     let columns = |n: usize| (0..n).map(|k| words.iter().skip(k).step_by(n).map(|w| 28.0 + w.size().x).fold(0.0, f32::max)).collect::<Vec<f32>>();
-    let across = |widths: &[f32]| widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
+    let across = |widths: &[f32], gap: f32| widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
     // (Rows alike: 8 marks in 4 columns rather than 5 with a short row under them.)
-    let widths = (1..=items.len()).rev().filter(|n| items.len() % n == 0 || items.len() % n >= n / 2 + 1).map(columns).find(|w| across(w) <= room).unwrap_or_else(|| columns(1));
+    let alike = |n: &usize| items.len() % n == 0 || items.len() % n >= n / 2 + 1;
+    let mut ways: Vec<(usize, f32)> = (1..=items.len()).rev().filter(alike).flat_map(|n| GAPS.map(|gap| (n, gap))).collect();
+    ways.sort_by_key(|&(n, gap)| (items.len().div_ceil(n), gap < GAPS[0]));
+    let (widths, gap) = ways.into_iter().map(|(n, gap)| (columns(n), gap)).find(|(widths, gap)| across(widths, *gap) <= room).unwrap_or_else(|| (columns(1), GAPS[0]));
     let rows = items.len().div_ceil(widths.len());
-    let (rect, _) = ui.allocate_exact_size(vec2(across(&widths), rows as f32 * ROW), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(across(&widths, gap), rows as f32 * ROW), Sense::hover());
     for (k, ((_, paint), words)) in items.iter().zip(words).enumerate() {
         let (row, column) = (k / widths.len(), k % widths.len());
-        let x = rect.min.x + widths[..column].iter().sum::<f32>() + GAP * column as f32;
+        let x = rect.min.x + widths[..column].iter().sum::<f32>() + gap * column as f32;
         let y = rect.min.y + ROW * (row as f32 + 0.5);
         paint(ui.painter(), pos2(x + 11.0, y));
         ui.painter().galley(pos2(x + 28.0, y - words.size().y / 2.0), words, STEEL);
     }
+    rect.width()
 }
 
 /// A rank's name, as the simulation ranks experience.
