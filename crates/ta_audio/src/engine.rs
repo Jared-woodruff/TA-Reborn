@@ -1093,6 +1093,38 @@ mod tests {
         assert!(aboard("boom", at.own(f32::NAN)).is_finite());
     }
 
+    /// A cannon's rumble, as long as TA's, does not outlast its bang by more than from outside, nor
+    /// play for longer.
+    #[test]
+    fn the_players_own_gun_rings_out_as_it_does_from_outside() {
+        let shot = |inside: bool, gun: PlayParams| {
+            let mut e = engine();
+            let n = 11_025 * 2;
+            let rumble = (0..n).map(|i| {
+                let t = i as f32 / 11_025.0;
+                0.9 * (1.0 - t / 2.0) * (std::f32::consts::TAU * 80.0 * t).sin()
+            }).collect();
+            e.bank().insert("cannon", SoundData::mono(11_025, rumble));
+            e.set_inside_hull(inside);
+            render(&mut e, 0.5);
+            e.play("cannon", gun);
+            let out = render(&mut e, 2.5);
+            let at = |from: f32| rms(&out[(from * RATE as f32) as usize * 2..][..RATE as usize / 5]);
+            [at(0.0), at(0.6), at(1.2), at(2.1)]
+        };
+        let gun = PlayParams::at([1000.0, 0.0, 1000.0], 1.0);
+        let outside = shot(false, gun);
+        for weight in [0.0, 0.5, 1.0] {
+            let inside = shot(true, gun.own(weight));
+            assert!(inside[0] > outside[0] * 1.3, "{weight}: the bang is close: {inside:?} {outside:?}");
+            for late in [1, 2] {
+                assert!(inside[late] / inside[0] < outside[late] / outside[0], "{weight}: {inside:?} {outside:?}");
+                assert!(inside[late] < outside[late] * 1.8, "{weight}: {inside:?} {outside:?}");
+            }
+            assert!(inside[3] < 0.001, "{weight}: over when the sound is: {inside:?}");
+        }
+    }
+
     #[test]
     fn from_outside_nothing_is_near_or_far() {
         let heard = |ride: bool, params: PlayParams| {

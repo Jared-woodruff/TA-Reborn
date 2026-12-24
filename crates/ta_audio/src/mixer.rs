@@ -333,6 +333,7 @@ impl Mixer {
                     }
                     let frames = sound.frames() as f64;
                     let start = if looping && frames > 0.0 { start.rem_euclid(frames) } else { start.max(0.0) };
+                    let age = (!looping).then(|| if step > 0.0 { (start / step) as u32 } else { 0 });
                     *entry = Some(Voice {
                         generation,
                         sound,
@@ -347,7 +348,7 @@ impl Mixer {
                         finished: false,
                         muffle,
                         lows: [[0.0; 2]; 2],
-                        tone: ToneFilter::new(tone, self.sample_rate),
+                        tone: ToneFilter::new(tone, self.sample_rate, age),
                     });
                 }
                 Command::SetGains { slot, generation, gains } => {

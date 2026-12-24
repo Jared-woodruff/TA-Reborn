@@ -210,13 +210,15 @@ impl Hull {
 pub(crate) struct Tone {
     /// The coefficient of the air's low-pass (1: nothing taken).
     pub air: f32,
-    /// The lows lifted, by this much more than they are.
+    /// The lows lifted, by this much more than they are, in the bang a sound begins with.
     pub body: f32,
+    /// How loud the sound rings on once its bang is over (1: as loud as it is).
+    pub ring: f32,
 }
 
 impl Tone {
     /// As it is.
-    pub(crate) const PLAIN: Tone = Tone { air: 1.0, body: 0.0 };
+    pub(crate) const PLAIN: Tone = Tone { air: 1.0, body: 0.0, ring: 1.0 };
     /// Nearer than this (in half view widths) the air takes nothing; at `FAR` nothing is heard.
     const NEAR: f32 = 0.25;
     const FAR: f32 = 2.0;
@@ -226,6 +228,10 @@ impl Tone {
     /// The lows lifted right beside the player, and in the player's own gun as its weight goes to 1.
     const NEAR_BODY: f32 = 0.5;
     const OWN_BODY: f32 = 2.4;
+    /// How loud the player's own gun rings on after its bang: about as loud as from outside, the
+    /// hull's lift and all. (TA's cannon sounds rumble on for two seconds; lifted as the bang is,
+    /// they ran from one shot into the next.)
+    const OWN_RING: f32 = 0.5;
 
     /// A sound's `away` half view widths from the player's ears, or the player's own gun's, of
     /// this `weight` (0 to 1).
@@ -233,11 +239,11 @@ impl Tone {
         if let Some(w) = weight {
             let w = if w.is_finite() { w.clamp(0.0, 1.0) } else { 0.0 };
             let body = Self::NEAR_BODY + (Self::OWN_BODY - Self::NEAR_BODY) * w;
-            return Tone { air: 1.0, body };
+            return Tone { air: 1.0, body, ring: Self::OWN_RING };
         }
         let far = ((away - Self::NEAR) / (Self::FAR - Self::NEAR)).clamp(0.0, 1.0);
         let air = if far > 0.0 { lowpass(Self::OPEN * (Self::DULL / Self::OPEN).powf(far), rate) } else { 1.0 };
-        Tone { air, body: Self::NEAR_BODY * (1.0 - far) }
+        Tone { air, body: Self::NEAR_BODY * (1.0 - far), ring: 1.0 }
     }
 }
 
@@ -245,6 +251,11 @@ impl Tone {
 pub(crate) struct ToneFilter {
     air: GainRamp,
     body: GainRamp,
+    ring: GainRamp,
+    /// How much of the bang is left, 1 to 0: whole for `hold` frames more, then `fade` of it left a frame.
+    bang: f32,
+    hold: u32,
+    fade: f32,
     rumble: f32,
     lows: f32,
     /// Each channel's: the air's two poles, the rumble's and the lows'.
@@ -255,11 +266,23 @@ impl ToneFilter {
     /// The lows lifted, in hertz (from `Hull::RUMBLE`): lower than the hull's, for the weight under them.
     const LOWS: f32 = 110.0;
 
-    pub(crate) fn new(tone: Tone, sample_rate: u32) -> ToneFilter {
-        let rate = sample_rate as f32;
+    /// Seconds a sound's bang lasts, and those it then takes to fade to about a third.
+    const BANG: f32 = 0.15;
+    const FADE: f32 = 0.2;
+
+    /// For a sound begun `age` frames ago (`None`: a loop, which is all bang and never rings out).
+    pub(crate) fn new(tone: Tone, sample_rate: u32, age: Option<u32>) -> ToneFilter {
+        let rate = sample_rate.max(1) as f32;
+        let (hold, faded) = ((Self::BANG * rate) as u32, Self::FADE * rate);
+        let fade = if age.is_some() { (-1.0 / faded).exp() } else { 1.0 };
+        let age = age.unwrap_or(0);
         ToneFilter {
             air: GainRamp::new(tone.air),
             body: GainRamp::new(tone.body),
+            ring: GainRamp::new(tone.ring),
+            bang: (-(age.saturating_sub(hold) as f32) / faded).exp(),
+            hold: hold.saturating_sub(age),
+            fade,
             rumble: lowpass(Hull::RUMBLE, rate),
             lows: lowpass(Self::LOWS, rate),
             state: [[0.0; 4]; 2],
@@ -269,22 +292,29 @@ impl ToneFilter {
     pub(crate) fn set(&mut self, tone: Tone, frames: u32) {
         self.air.set(tone.air, frames);
         self.body.set(tone.body, frames);
+        self.ring.set(tone.ring, frames);
     }
 
     #[inline]
     pub(crate) fn process(&mut self, frame: [&mut f32; 2]) {
-        if self.air.is_at(1.0) && self.body.is_at(0.0) {
+        if self.hold > 0 {
+            self.hold -= 1;
+        } else {
+            self.bang = if self.bang > 1e-4 { self.bang * self.fade } else { 0.0 };
+        }
+        if self.air.is_at(1.0) && self.body.is_at(0.0) && self.ring.is_at(1.0) {
             // (Where the sound is, for the filters to go on from without a click.)
             for (x, s) in frame.into_iter().zip(self.state.iter_mut()) { *s = [*x; 4]; }
             return;
         }
-        let (air, body) = (self.air.next(), self.body.next());
+        let (air, body, ring) = (self.air.next(), self.body.next() * self.bang, self.ring.next());
+        let level = ring + (1.0 - ring) * self.bang;
         for (x, s) in frame.into_iter().zip(self.state.iter_mut()) {
             s[0] += air * (*x - s[0]);
             s[1] += air * (s[0] - s[1]);
             s[2] += self.rumble * (s[1] - s[2]);
             s[3] += self.lows * (s[1] - s[3]);
-            *x = s[1] + body * (s[3] - s[2]);
+            *x = level * (s[1] + body * (s[3] - s[2]));
         }
     }
 }
