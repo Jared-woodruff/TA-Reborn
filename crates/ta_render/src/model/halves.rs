@@ -61,14 +61,12 @@ const CLOSED_LONG: f32 = 2.0;
 const ROUND: (f32, f32) = (0.8, 1.25);
 const ROUND_DEEP: f32 = 0.6;
 
-/// A face of a piece mirrored to make a half whole: the face it mirrors (its paint), its corners
-/// (piece space), wound as the model's faces, and whether it is that face's back (a sheet's, see
-/// `give_backs`).
+/// A face of a piece mirrored to make a half whole, or a sheet's back (see `give_backs`): the face
+/// it mirrors (its paint), its corners (piece space), wound as the model's faces.
 #[derive(Clone, Debug)]
 pub(super) struct Mirrored {
     pub face: usize,
     pub corners: Polygon,
-    pub back: bool,
 }
 
 /// What became of an open shell.
@@ -448,7 +446,7 @@ fn make_whole(pi: usize, pieces: &[PieceFaces], model: &std::cell::OnceCell<Mode
         let all: Vec<Polygon> = shell.iter().cloned().chain(new.iter().map(|(_, c)| c.clone())).collect();
         closed_along(&all, &opening)
     };
-    let made = |verdict, new: Vec<(usize, Polygon)>| (verdict, size, new.into_iter().map(|(face, corners)| Mirrored { face, corners, back: false }).collect());
+    let made = |verdict, new: Vec<(usize, Polygon)>| (verdict, size, new.into_iter().map(|(face, corners)| Mirrored { face, corners }).collect());
     if let Some(boxed) = boxed(faces, members, &opening).filter(|b| whole(b)) {
         return made(Verdict::Boxed, boxed);
     }
@@ -653,7 +651,7 @@ pub(super) fn give_backs(pieces: &[PieceFaces], mendings: &mut [caps::Mending], 
             if mendings[pi].flipped.contains(&f) {
                 drawn.reverse();
             }
-            halves[pi].mirrored.push(Mirrored { face: source, corners: back_of(&drawn), back: true });
+            halves[pi].mirrored.push(Mirrored { face: source, corners: back_of(&drawn) });
         }
         halves[pi].shells.push(Shell { faces, verdict: Verdict::Backed, size: [0.0; 3] });
     }

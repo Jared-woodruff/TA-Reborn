@@ -21,12 +21,15 @@ use crate::occlusion::Footprint;
 use crate::util::{linear_to_srgb, srgb_to_linear_lut};
 
 mod batching;
+mod camouflage;
 mod caps;
 mod connectors;
 mod halves;
 mod joints;
 mod kit;
+mod material;
 mod pads;
+mod plates;
 mod remaster;
 mod rounded;
 mod skin;
@@ -53,7 +56,9 @@ pub struct ModelVertex {
     pub pos: [f32; 3],
     /// Normal, snorm8x4, with the surface's roughness in w.
     pub normal: [i8; 4],
-    /// Texture coordinates within the layer, unorm16x2.
+    /// Texture coordinates within the layer, unorm16x2; on an untextured face that is no track
+    /// of the kit's, what Reborn's shader is told of it (plates.rs): its flags, then its soot and
+    /// dust (the high byte and the low).
     pub uv: [u16; 2],
     /// Low 16 bits: texture layer (0xFFFF = untextured); bits 16-23: frame count; bit 24: a
     /// light (see `emissive_texture`); bit 25: a road wheel's hub, bit 26: a player's colour
@@ -62,7 +67,8 @@ pub struct ModelVertex {
     /// bit 29: custom skin texture bank; bit 30: the skin's livery paints it; bit 31: the
     /// enemy skin bank (its texture, its livery).
     pub layer: u32,
-    /// Base colour (sRGB) for untextured faces; white for textured. Metallic in alpha.
+    /// Base colour (sRGB) for untextured faces, metallic in alpha; for textured ones what Reborn's
+    /// shader is told of them (plates.rs: flags, soot, dust), metallic in alpha.
     pub color: [u8; 4],
     pub piece: u32,
     /// Edge wear: this corner's distance (model units, half floats) to up to four of its face's
@@ -74,7 +80,9 @@ pub struct ModelVertex {
     /// face moves forward (u per model unit, signed; 0 on every other face), and the face's
     /// distance to the side (model x), which sets how it runs when the unit turns. Reborn's
     /// kit runs its tracks' bands so (u round the band), and turns its road wheels' hubs a
-    /// radian for each of the first per model unit.
+    /// radian for each of the first per model unit. On a face that is no track, the bits of its
+    /// own plane (`plates::plane`: 0 on a curve, and in all but far too small to run a track) and
+    /// of where it is cut into plates (`plates::cuts`).
     pub tread: [f32; 2],
 }
 
@@ -150,10 +158,62 @@ pub struct TextureRef {
     /// Material finish inferred once from the texture's name and broad painted colour.
     pub roughness: f32,
     pub metallic: f32,
-    /// Its first frame's average colour (sRGB): Reborn's plates darken it for their seams.
-    pub mean: [u8; 3],
 }
 
+/// How rough and how metallic Reborn's paint of a texture is, by its name and its broad painted
+/// colour: matte military paint, the player's colour the same; steel bare of paint (TA's `metal`
+/// textures; pale greys, half so) rough too; its chrome (`BRUSHED`) steel a little smoother, the most
+/// metal of all: by that the shader knows it and leaves it cold on the Core's models, whose other
+/// dark steel is a red-brown one (`CHROME_METAL` in unit.wgsl).
+fn painted_steel(name: &str, rgb: [f32; 3], team: bool) -> (f32, f32) {
+    let name = name.to_ascii_lowercase();
+    if is_tread_texture(&name) || ["rubber", "tyre", "tire"].iter().any(|s| name.contains(s)) {
+        return (0.86, 0.1);
+    }
+    if emissive_texture(&name) {
+        return (0.28, 0.0);
+    }
+    if team {
+        return (0.72, 0.03);
+    }
+    let high = rgb.into_iter().fold(0.0f32, f32::max);
+    let low = rgb.into_iter().fold(1.0f32, f32::min);
+    if BRUSHED.iter().any(|b| name.starts_with(b)) {
+        return (0.48, 0.66);
+    }
+    if ["metal", "chrome", "silver", "steel"].iter().any(|s| name.contains(s)) {
+        return (0.52, 0.55);
+    }
+    if high < 0.055 {
+        return (0.78, 0.1);
+    }
+    if (high - low) / high.max(0.001) < 0.12 && high > 0.2 {
+        (0.6, 0.38)
+    } else {
+        (0.74, 0.04)
+    }
+}
+
+/// What kind of paint a texture is to Reborn, by its name, its frames and its broad painted colour.
+fn paint_kind(name: &str, frames: usize, rgb: [f32; 3]) -> remaster::Kind {
+    let team = frames == TEAM_FRAMES as usize;
+    let (roughness, metallic) = painted_steel(name, rgb, team);
+    let key = name.to_ascii_lowercase();
+    remaster::Kind {
+        roughness,
+        metallic,
+        // (Every texture of more frames than one is a player's colour or plays.)
+        protected: emissive_texture(name) || frames > 1,
+        team,
+        tread: is_tread_texture(name),
+        camouflage: camouflage::is_one(name),
+        chrome: BRUSHED.iter().any(|b| key.starts_with(b)),
+        ramp: RAMPS.contains(&key.as_str()),
+        cells: CELLS.iter().any(|c| key.starts_with(c)),
+    }
+}
+
+/// The same for Enhanced Classic, and for a face with no texture.
 fn material_finish(name: &str, rgb: [f32; 3], team: bool) -> (f32, f32) {
     let name = name.to_ascii_lowercase();
     if is_tread_texture(&name) || ["rubber", "tyre", "tire"].iter().any(|s| name.contains(s)) {
@@ -202,7 +262,7 @@ fn emissive_texture(name: &str) -> bool {
 /// The unit shader's source: its liveries (`livery.wgsl`, shared with the ray-traced
 /// reflections) before it.
 pub(crate) fn unit_source() -> String {
-    format!("{}\n{}", include_str!("shaders/livery.wgsl"), include_str!("shaders/unit.wgsl"))
+    format!("{}\n{}", crate::wgsl!("livery.wgsl"), crate::wgsl!("unit.wgsl"))
 }
 
 /// Functional paint and team identity remain legible in every cosmetic pack. Restricting
@@ -224,7 +284,7 @@ pub fn paintable_textures(model: &Model3do, frames: impl Fn(&str) -> Option<u32>
     for piece in model.pieces.iter().filter(|piece| !is_effect_piece(&piece.name)) {
         for name in piece.primitives.iter().filter_map(|primitive| primitive.texture.as_deref()) {
             let Some(frames) = frames(name) else { continue };
-            let texture = TextureRef { layer: 0, frames, emissive: emissive_texture(name), roughness: 0.0, metallic: 0.0, mean: [0; 3] };
+            let texture = TextureRef { layer: 0, frames, emissive: emissive_texture(name), roughness: 0.0, metallic: 0.0 };
             if skin_eligible(name, texture) && !out.iter().any(|seen| seen.eq_ignore_ascii_case(name)) {
                 out.push(name.to_string());
             }
@@ -298,7 +358,7 @@ pub struct TexturePaint {
     classic: Vec<Vec<Vec<u8>>>,
     /// Reborn's paint and finish, each layer's.
     remastered: Vec<remaster::SurfaceMaps>,
-    paint_maps: Vec<Option<kit::PaintMap>>,
+    paint_maps: Vec<Option<plates::PaintMap>>,
     mended: usize,
     unused: usize,
     took: std::time::Duration,
@@ -333,9 +393,9 @@ impl TexturePaint {
         // (Frames with a stray pink edge are mended first, for both: see `mend_edges`.)
         let mut native_frames: Vec<Option<std::borrow::Cow<ta_formats::image::IndexedImage>>> = Vec::new();
         let mut mended = 0;
-        let mut finishes = Vec::new();
-        // (Family, first layer, frames, brightness) of every entry: Reborn evens out a family's
-        // lit and shaded variants.
+        let mut kinds: Vec<remaster::Kind> = Vec::new();
+        // (Family, first layer, frames, brightness) of every entry: Reborn brings a family's lit and
+        // shaded variants nearer each other.
         let mut levels: Vec<(String, u32, usize, f32)> = Vec::new();
         let bank_layers = Self::bank_layers(max_layers);
         let limit = bank_layers.saturating_mul(TEXTURE_BANKS);
@@ -366,7 +426,6 @@ impl TexturePaint {
                             emissive: false,
                             roughness: 0.6,
                             metallic: 0.05,
-                            mean: [255; 3],
                         },
                     );
                     omitted += 1;
@@ -377,10 +436,10 @@ impl TexturePaint {
                     );
                     continue;
                 }
-                // (Its finish and mean once its frames are read, below.)
+                // (Its finish once its frames are read, below.)
                 let layer = frames_taken as u32;
                 let frames = entry.frames.len() as u32;
-                names.insert(key.clone(), TextureRef { layer, frames, emissive: false, roughness: 0.0, metallic: 0.0, mean: [0; 3] });
+                names.insert(key.clone(), TextureRef { layer, frames, emissive: false, roughness: 0.0, metallic: 0.0 });
                 taken.push((entry, key, layer));
                 frames_taken += entry.frames.len();
             }
@@ -422,18 +481,7 @@ impl TexturePaint {
                 mean,
                 entry.frames.len() == TEAM_FRAMES as usize,
             );
-            finishes.extend(std::iter::repeat_n(
-                (
-                    roughness,
-                    metallic,
-                    entry.frames.len() == TEAM_FRAMES as usize,
-                    emissive_texture(&entry.name),
-                    entry.frames.len() > 1,
-                    is_tread_texture(&entry.name),
-                    remaster::mottled(&entry.name),
-                ),
-                entry.frames.len(),
-            ));
+            kinds.extend(std::iter::repeat_n(paint_kind(&entry.name, entry.frames.len(), mean), entry.frames.len()));
             levels.push((remaster::family(&entry.name), layer, entry.frames.len(), mean[0] * 0.2126 + mean[1] * 0.7152 + mean[2] * 0.0722));
             names.insert(
                 key,
@@ -443,7 +491,6 @@ impl TexturePaint {
                     emissive: emissive_texture(&entry.name),
                     roughness,
                     metallic,
-                    mean: mean.map(linear_to_srgb),
                 },
             );
         }
@@ -451,7 +498,7 @@ impl TexturePaint {
         let fallback = images.len() as u32;
         images.push(vec![[1.0; 3]; (TEXTURE_SIZE * TEXTURE_SIZE) as usize]);
         native_frames.push(None);
-        finishes.push((0.6, 0.05, false, false, false, false, false));
+        kinds.push(remaster::Kind { roughness: 0.6, metallic: 0.05, ..Default::default() });
         let layers = images.len() as u32;
         for texture in names.values_mut() {
             if texture.layer == u32::MAX {
@@ -479,9 +526,9 @@ impl TexturePaint {
                 }
             }
         }
-        // Every layer's lightness, for the kit (see `kit::PaintMap`), side by side: each of the
+        // Every layer's lightness, for the kit (see `plates::PaintMap`), side by side: each of the
         // palette's colours' worked out once.
-        let paint_maps: Vec<Option<kit::PaintMap>> = {
+        let paint_maps: Vec<Option<plates::PaintMap>> = {
             use rayon::prelude::*;
             let light: [f32; 256] = std::array::from_fn(|i| {
                 let [r, g, b] = palette.rgb(i as u8).map(|c| lut[c as usize]);
@@ -492,34 +539,25 @@ impl TexturePaint {
                 .map(|frame| {
                     let frame = frame.as_deref()?;
                     let light: Vec<f32> = frame.pixels.iter().map(|&i| light[usize::from(i)]).collect();
-                    kit::PaintMap::new(frame.width as usize, frame.height as usize, &light)
+                    plates::PaintMap::new(frame.width as usize, frame.height as usize, &light)
                 })
                 .collect()
         };
-        // Reborn's paint and finish for every layer, made in parallel.
+        // Reborn's paint and finish for every layer, made in parallel; and beside them the maps of
+        // what the paint is made of close up read, for the card to have (`material::upload`).
         let empty = ta_formats::image::IndexedImage::default();
-        let remastered: Vec<remaster::SurfaceMaps> = {
+        let (remastered, _) = {
             use rayon::prelude::*;
-            (0..images.len())
-                .into_par_iter()
-                .map(|layer| {
-                    let (roughness, metallic, team, emissive, animated, tread, mottled) = finishes[layer];
-                    remaster::build(
-                        remaster::Source {
-                            image: native_frames[layer].as_deref().unwrap_or(&empty),
-                            gain: gains[layer],
-                            roughness,
-                            metallic,
-                            protected: team || emissive || animated,
-                            team,
-                            tread,
-                            mottled,
-                        },
-                        palette,
-                        &lut,
-                    )
-                })
-                .collect()
+            let layers = || -> Vec<remaster::SurfaceMaps> {
+                (0..images.len())
+                    .into_par_iter()
+                    .map(|layer| {
+                        let image = native_frames[layer].as_deref().unwrap_or(&empty);
+                        remaster::build(remaster::Source { image, gain: gains[layer], kind: kinds[layer] }, palette, &lut)
+                    })
+                    .collect()
+            };
+            rayon::join(layers, material::maps)
         };
         // Enhanced Classic's paint, every layer's mips made in parallel.
         let classic: Vec<Vec<Vec<u8>>> = {
@@ -577,6 +615,8 @@ pub struct TextureLibrary {
     pub second: [wgpu::TextureView; 3],
     /// The first layer in the second bank; 0 when one bank holds them all.
     pub second_bank: u32,
+    /// What Reborn's paint is made of close up (see material.rs).
+    material: wgpu::TextureView,
     skins: skin::Library,
     /// Matching selections alias the first bank, avoiding a second upload and model variant.
     enemy_skins: Option<skin::Library>,
@@ -586,8 +626,8 @@ pub struct TextureLibrary {
     livery_ready: bool,
     pub layers: u32,
     /// Every layer's paint as its lightness, for Reborn's kit to place its plates by (see
-    /// `kit::PaintMap`).
-    paint_maps: Vec<Option<kit::PaintMap>>,
+    /// `plates::PaintMap`).
+    paint_maps: Vec<Option<plates::PaintMap>>,
 }
 
 impl TextureLibrary {
@@ -784,6 +824,7 @@ impl TextureLibrary {
             reborn_physical,
             second,
             second_bank,
+            material: material::upload(device, queue),
             skins,
             enemy_skins,
             liveries,
@@ -1014,8 +1055,8 @@ pub type ModelId = u32;
 pub struct DetailStats {
     pub triangles: usize,
     pub detailed_triangles: usize,
+    /// Big faces the shader draws cut into plates (see plates.rs).
     pub plates: usize,
-    pub bolts: usize,
     pub wheels: usize,
     /// Triangles added rounding TA's curves (see rounded.rs), and how far that moved a point the
     /// most (model units).
@@ -1041,17 +1082,16 @@ fn projected_pixels(camera: &Camera, centre: Vec3, radius: f32) -> f32 {
     if distance + radius > 0.0 { pixels } else { 0.0 }
 }
 
-/// Reborn's detail shows from this many pixels across: smaller, its plates and bolts would be
-/// finer than a pixel.
+/// Reborn's detail (the tracks' wheels, the curves round) shows from this many pixels across:
+/// smaller, it would be finer than a pixel.
 const DETAIL_PIXELS: f32 = 56.0;
 
-/// A piece's faces as drawn, ready for Reborn's kit: what each is to it (its kind, its paint's
-/// colour and whether that is a player's colour), and which of each one's edges are open.
+/// A piece's faces as drawn, ready for Reborn's kit: what each is to it, and whether it is of a
+/// curve (see `smooth::curves`).
 struct Prepared {
     faces: Vec<smooth::SourceFace>,
-    /// (Its kind, its paint's colour, whether a player's colour, its texture's layer.)
-    kinds: Vec<FaceRole>,
-    open: Vec<Vec<bool>>,
+    kinds: Vec<kit::FaceKind>,
+    curves: Vec<bool>,
     /// The model's face each is, or mirrors (see `FaceSource::of`).
     origins: Vec<Option<usize>>,
     /// How far each is set back where drawn (see `FaceSource::set_back`).
@@ -1064,7 +1104,7 @@ struct Prepared {
 enum Shapes {
     /// TA's forms made whole (halves, caps, backs, joints, connectors) and Reborn's kit fitted.
     Detailed,
-    /// TA's forms made whole, no kit (a livery over TA's own paint).
+    /// TA's forms made whole, no kit and no plates (a livery over TA's own paint).
     Whole,
     /// The faces as drawn, nothing added ([`ModelLibrary::add_plain`]).
     AsDrawn,
@@ -1222,16 +1262,16 @@ impl ModelLibrary {
         name: &str,
         model: &Model3do,
         texture: impl Fn(&str) -> Option<TextureRef>,
-        paint_map: impl Fn(u32) -> Option<&'p kit::PaintMap>,
+        paint_map: impl Fn(u32) -> Option<&'p plates::PaintMap>,
         palette: &Palette,
     ) -> ModelId {
         self.add_cpu_scoped(name, name, model, |name, _| texture(name), paint_map, palette, None, None, Shapes::Detailed)
     }
 
     /// A model's faces as TA draws them and nothing more: no halves made whole, no caps, backs or
-    /// joints, no kit (Reborn's plates, seams, bolts and rounding). For a mod's model whose own
-    /// surface is no use (it does not read, or does not fit it): a mesh made for a paint of its
-    /// own, which the kit would cut into plates along every triangle (`ta_game`'s `surface_for`).
+    /// joints, no kit (Reborn's tracks and rounding). For a mod's model whose own surface is no use
+    /// (it does not read, or does not fit it): a mesh made for a paint of its own (`ta_game`'s
+    /// `surface_for`).
     pub fn add_plain(&mut self, name: &str, model: &Model3do, textures: &TextureLibrary, palette: &Palette) -> ModelId {
         let paint_map = |layer: u32| textures.paint_maps.get(layer as usize).and_then(Option::as_ref);
         self.add_cpu_scoped(name, name, model, |name, _| textures.get(name), paint_map, palette, None, None, Shapes::AsDrawn)
@@ -1241,7 +1281,7 @@ impl ModelLibrary {
     /// detail), with no paint and no graphics device: for tests and tools that measure what is
     /// drawn (`corners`).
     pub fn add_shape(&mut self, name: &str, model: &Model3do, palette: &Palette) -> ModelId {
-        let plain = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1, mean: [128; 3] });
+        let plain = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1 });
         self.add_cpu(name, model, plain, |_| None, palette)
     }
 
@@ -1370,7 +1410,7 @@ impl ModelLibrary {
         name: &str,
         model: &Model3do,
         texture: impl Fn(&str, bool) -> Option<TextureRef>,
-        paint_map: impl Fn(u32) -> Option<&'p kit::PaintMap>,
+        paint_map: impl Fn(u32) -> Option<&'p plates::PaintMap>,
         palette: &Palette,
         livery: Option<u32>,
         untextured: Option<TextureRef>,
@@ -1399,7 +1439,7 @@ impl ModelLibrary {
         name: &str,
         model: &Model3do,
         texture: impl Fn(&str, bool) -> Option<TextureRef>,
-        paint_map: impl Fn(u32) -> Option<&'p kit::PaintMap>,
+        paint_map: impl Fn(u32) -> Option<&'p plates::PaintMap>,
         palette: &Palette,
         recipe: Recipe,
     ) -> Built {
@@ -1413,7 +1453,7 @@ impl ModelLibrary {
         // own surface: the kit is for TA's sparse ones.)
         let mut detailed: Vec<kit::Kit> = Vec::with_capacity(model.pieces.len());
         let mut stats = DetailStats::default();
-        let mut budget = kit::Budget::default();
+        let mut wheels = kit::WHEELS;
         static ROUNDED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let rounding = self.rounded.unwrap_or_else(|| *ROUNDED.get_or_init(|| std::env::var("TA_ROUNDED").map_or(true, |v| v != "0")));
         let fit_kit = build == Shapes::Detailed && model
@@ -1529,6 +1569,15 @@ impl ModelLibrary {
         let names: Vec<&str> = model.pieces.iter().map(|p| p.name.as_str()).collect();
         let connectors = if forms { connectors::build(name, &names, &shapes, &rest) } else { connectors::Connectors::default() };
 
+        // (Where its weapons fire from and its engines blow, which soots what is near; and how high
+        // the ground's dust goes on it, if it stands there: a ship's hull reaches well under its
+        // waterline.)
+        let muzzles: Vec<Vec3> = model.pieces.iter().zip(&rest).filter(|(piece, _)| is_muzzle(&piece.name) || is_exhaust(&piece.name)).map(|(_, at)| *at).collect();
+        let heights = shapes.iter().zip(&rest).zip(&model.pieces).filter(|(_, piece)| !is_effect_piece(&piece.name)).flat_map(|((faces, at), _)| faces.iter().flatten().map(move |p| p.y + at.y));
+        let (bottom, top) = heights.fold((0.0f32, 0.0f32), |(low, high), y| (low.min(y), high.max(y)));
+        let dusty = plates::dust_reach(bottom, top);
+        let core = if plates::is_core(name) { plates::CORE } else { 0 };
+
         let mut piece_ranges = Vec::with_capacity(model.pieces.len());
         let mut prepared: Vec<Prepared> = Vec::with_capacity(model.pieces.len());
         for (pi, piece) in model.pieces.iter().enumerate() {
@@ -1547,10 +1596,9 @@ impl ModelLibrary {
                     let prim = drawn[pi][mirrored.map_or(f, |m| m.face)];
                     // (A mirrored face is painted as the face it mirrors, laid as on that face.)
                     let mirror: Option<Vec<Vec3>> = mirrored.map(|_| prim.indices.iter().map(|&i| fixed(piece.vertices[i as usize])).collect());
-                    let back = mirrored.is_some_and(|m| m.back);
                     let late = mirrored.is_some();
                     let of = Some(mirrored.map_or(f, |m| m.face));
-                    let source = |uvs| FaceSource { texture: prim.texture.as_deref(), color_index: prim.color_index, cap: false, uvs, mirror: mirror.clone(), back, late, of, set_back: set_back[pi][f] };
+                    let source = |uvs| FaceSource { texture: prim.texture.as_deref(), color_index: prim.color_index, cap: false, uvs, mirror: mirror.clone(), late, of, set_back: set_back[pi][f] };
                     if mended.flipped.contains(&f) {
                         let mut uvs = polygon_uvs(&corners, face_normal(&corners));
                         uvs.reverse();
@@ -1567,7 +1615,7 @@ impl ModelLibrary {
             let mut faces: Vec<(FaceSource, Face)> = faces.into_iter().flat_map(|(source, face)| even_grid(source, face)).collect();
             // (A cap closing a rim, or a hole round faces mirrored to make a half whole, a
             // muzzle's end, is late too.)
-            let metal = |late, set_back| FaceSource { texture: None, color_index: 0, cap: true, uvs: None, mirror: None, back: false, late, of: None, set_back };
+            let metal = |late, set_back| FaceSource { texture: None, color_index: 0, cap: true, uvs: None, mirror: None, late, of: None, set_back };
             let mut set_back = caps_set_back[pi].iter();
             for cap in &mended.caps {
                 let late = cap.rim || cap.late || cap.faces.iter().any(|&f| f as usize >= own);
@@ -1586,13 +1634,22 @@ impl ModelLibrary {
             faces.sort_by_key(|(s, _)| s.late);
             let late: Vec<bool> = faces.iter().map(|(s, _)| s.late).collect();
             let origins: Vec<Option<usize>> = faces.iter().map(|(s, _)| s.of).collect();
-            let worn = worn_edges(&faces.iter().map(|(_, f)| f).collect::<Vec<_>>(), &late);
-            let open = open_edges(&faces.iter().map(|(_, f)| f).collect::<Vec<_>>(), &faces.iter().map(|(s, _)| s.back).collect::<Vec<_>>(), &late);
+            // (What is a curve as TA drew it, and what is one now that its form is whole.)
+            let curves = {
+                let shape: Vec<(&[Vec3], Vec3)> = faces.iter().map(|(_, f)| (&f.corners[..], f.normal)).collect();
+                let own = late.iter().filter(|&&late| !late).count();
+                let mut curves = smooth::curves(&shape);
+                if own < shape.len() {
+                    curves.iter_mut().zip(smooth::curves(&shape[..own])).for_each(|(now, was)| *now |= was);
+                }
+                curves
+            };
+            let worn = worn_edges(&faces.iter().map(|(_, f)| f).collect::<Vec<_>>(), &late, &curves);
             let mut source_faces = Vec::with_capacity(faces.len());
             let effect_piece = is_effect_piece(&piece.name);
-            // What each face is to the kit, and its paint's colour.
+            // What each face is to the kit.
             let mut kinds = Vec::with_capacity(faces.len());
-            for ((source, face), edges) in faces.iter().zip(&worn) {
+            for (((source, face), edges), &curve) in faces.iter().zip(&worn).zip(&curves) {
                 let poly = &face.corners;
                 let n = face.normal;
                 let mut edge_weight = [0i8; 4];
@@ -1614,7 +1671,6 @@ impl ModelLibrary {
                     // (flashes, glows, dark holes) stay as they are, and so do the caps closing
                     // holes (undersides, mostly).
                     _ if effect_piece || source.cap => kit::FaceKind::Keep,
-                    // (A flat face in a palette colour: one plate, unbolted, as a picture's.)
                     None => kit::FaceKind::Picture,
                     Some(t) if t.layer & skin::CUSTOM != 0 => kit::FaceKind::Picture,
                     _ if name.contains("tredside") => kit::FaceKind::TrackSide,
@@ -1628,21 +1684,13 @@ impl ModelLibrary {
                 } else {
                     [0.0; 2]
                 };
-                let (layer, mut color) = match tex {
+                let (layer, color) = match tex {
                     // Low 16 bits: the layer; then 8 bits of frame count; bit 24: a light.
                     Some(t) => (t.layer | (t.frames.min(0xFF) << 16) | ((t.emissive as u32) << 24), [255; 4]),
                     None => {
                         let [r, g, b] = if source.cap { CAP_METAL.0 } else { palette.rgb((source.color_index & 0xFF) as u8) };
                         (0xFFFF | (1 << 16) | if source.cap { 0 } else { PALETTE_FACE }, [r, g, b, 255])
                     }
-                };
-                // (A player's colour: its first frame's paint as the grey that each player's
-                // colour multiplies, so its seams come out in a dark shade of that colour.)
-                let team = tex.is_some_and(|t| t.frames == TEAM_FRAMES);
-                let paint = match tex {
-                    Some(t) if team => team_grey(t.mean, &lut),
-                    Some(t) => t.mean,
-                    None => [color[0], color[1], color[2]],
                 };
                 let (roughness, metallic) = tex.map_or_else(
                     || {
@@ -1667,7 +1715,7 @@ impl ModelLibrary {
                     (n.z * 127.0) as i8,
                     (roughness * 127.0).round() as i8,
                 ];
-                color[3] = (metallic * 255.0).round() as u8;
+                let metallic = (metallic * 255.0).round() as u8;
                 // (A livery paints the armour a skin's textures leave: of one frame, not a light,
                 // marking or track; a palette colour not too dark to be a hole or a shadow.)
                 let painted = livery.filter(|_| !effect_piece && !source.cap && match tex {
@@ -1695,6 +1743,22 @@ impl ModelLibrary {
                     }
                     None => laid(poly, n),
                 });
+                // What Reborn's shader draws the face by (see plates.rs).
+                let camouflaged = tex.is_some() && camouflage::is_one(&name);
+                let mut made = plates::folds(edges.iter().map(|e| e.fold)) | if camouflaged { plates::SPRAYED } else { 0 } | core;
+                let mut tread = tread;
+                if tread[0] == 0.0 && !curve {
+                    tread[0] = plates::plane(n);
+                }
+                if kind == kit::FaceKind::Plating && !curve && edges.len() == 4 && build != Shapes::Whole {
+                    let sheet = plates::Sheet { corners: poly, uvs: &uvs, normal: n, paint: tex.and_then(|t| paint_map(t.layer)), camouflaged };
+                    let (cuts, rivets) = plates::cuts(&sheet);
+                    if cuts != 0 {
+                        tread[1] = f32::from_bits(cuts);
+                        made |= rivets;
+                        stats.plates += 1;
+                    }
+                }
                 let mut vertices = Vec::with_capacity(poly.len());
                 for (k, p) in poly.iter().enumerate() {
                     let uv = uvs[k];
@@ -1702,13 +1766,15 @@ impl ModelLibrary {
                     for (j, e) in edges.iter().enumerate() {
                         edge_dist[j] = f16_bits((*p - e.at).dot(e.inward).max(0.0));
                     }
+                    let [soot, dust] = plates::weather(rest[pi] + *p, &muzzles, dusty);
+                    let (uv, color) = match tex {
+                        Some(_) => (uv.map(|c| (c.clamp(0.0, 1.0) * 65535.0) as u16), [made, soot, dust, metallic]),
+                        None => ([u16::from(made), u16::from_be_bytes([soot, dust])], [color[0], color[1], color[2], metallic]),
+                    };
                     vertices.push(ModelVertex {
                         pos: p.to_array(),
                         normal,
-                        uv: [
-                            (uv[0].clamp(0.0, 1.0) * 65535.0) as u16,
-                            (uv[1].clamp(0.0, 1.0) * 65535.0) as u16,
-                        ],
+                        uv,
                         layer,
                         color,
                         piece: pi as u32,
@@ -1725,7 +1791,7 @@ impl ModelLibrary {
                     normal: n,
                     late: source.late,
                 });
-                kinds.push((kind, paint, team, tex.map(|t| t.layer)));
+                kinds.push(kind);
             }
             smooth::smooth_normals(&mut source_faces);
             let set_back: Vec<f32> = faces.iter().map(|(s, _)| s.set_back).collect();
@@ -1738,7 +1804,7 @@ impl ModelLibrary {
                 }
             }
             piece_ranges.push((piece_first, indices.len() as u32 - piece_first));
-            prepared.push(Prepared { faces: source_faces, kinds, open, origins, set_back });
+            prepared.push(Prepared { faces: source_faces, kinds, curves, origins, set_back });
         }
         // The connectors after every piece's own triangles: drawn with the whole model, not
         // with one piece alone (a piece flung off as debris), nor traced (rays follow pieces).
@@ -1762,7 +1828,7 @@ impl ModelLibrary {
             }
         }
         // (Faces set behind a face of TA's in their plane, see ties.rs: there in the detailed
-        // version too, its plates with them.)
+        // version too.)
         for p in prepared.iter_mut() {
             for (face, &back) in p.faces.iter_mut().zip(&p.set_back) {
                 for v in &mut face.vertices {
@@ -1770,54 +1836,34 @@ impl ModelLibrary {
                 }
             }
         }
-        // Reborn's detail, piece by piece, each seeing the whole model at rest (a face of one
-        // piece lying on another's, which side of the model a track is on).
-        let neighbours: Vec<kit::Neighbour> = if fit_kit {
-            prepared
-                .iter()
-                .enumerate()
-                .flat_map(|(pi, p)| p.faces.iter().filter(|f| !f.late).map(move |f| (pi, f)))
-                .filter_map(|(pi, f)| kit::Neighbour::new(pi, f.vertices.iter().map(|v| Vec3::from_array(v.pos) + rest[pi]).collect(), f.normal))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for (pi, piece) in prepared.iter().enumerate() {
-            let pieces_kit = if fit_kit {
-                let greys = paint_plain_greys(&piece.faces, &piece.kinds);
-                let faces: Vec<kit::KitFace> = piece
-                    .faces
-                    .iter()
-                    .zip(&piece.kinds)
-                    .zip(&piece.open)
-                    .zip(&greys)
-                    .map(|(((face, &kind), open), grey)| {
-                        let (vertices, (kind, paint, team, layer)) = grey.as_ref().map_or((&face.vertices[..], kind), |(v, k)| (&v[..], *k));
-                        kit::KitFace { vertices, normal: face.normal, kind, paint, team, open, joined: &[], painted: layer.and_then(&paint_map), late: face.late }
-                    })
-                    .collect();
-                let mut kit = kit::build(&faces, &kit::Around { piece: pi, offset: rest[pi], faces: &neighbours }, &mut budget);
-                if rounding {
-                    let (added, bowed) = rounded::round(&mut kit);
-                    stats.rounded += added;
-                    stats.bowed = stats.bowed.max(bowed);
-                }
-                kit
-            } else {
-                let mut whole = kit::Kit::default();
-                for face in &piece.faces {
-                    let start = whole.vertices.len() as u32;
-                    whole.vertices.extend_from_slice(&face.vertices);
-                    for k in 1..face.vertices.len() as u32 - 1 {
-                        whole.indices.extend_from_slice(&[start, start + k + 1, start + k]);
+        // Reborn's detail, piece by piece, where the model has any (most have none: TA's own faces,
+        // drawn as plate by the shader, are all it takes); its curves rounded as one, whichever
+        // pieces they run through.
+        if fit_kit && rounding {
+            let mut pieces: Vec<(&mut Vec<smooth::SourceFace>, &[bool], Vec3)> = prepared.iter_mut().zip(&rest).map(|(Prepared { faces, curves, .. }, &at)| (faces, &curves[..], at)).collect();
+            smooth::round_normals(&mut pieces);
+        }
+        let wanted = |p: &Prepared| rounding && p.curves.contains(&true) || p.kinds.contains(&kit::FaceKind::TrackSide);
+        if fit_kit && prepared.iter().any(wanted) {
+            // (A flat face's corners as its own plane has them: what is left bent is a curve's.)
+            for p in prepared.iter_mut() {
+                for (face, _) in p.faces.iter_mut().zip(&p.curves).filter(|&(_, &curve)| !curve) {
+                    let n = face.normal;
+                    for v in &mut face.vertices {
+                        v.normal = [(n.x * 127.0).round() as i8, (n.y * 127.0).round() as i8, (n.z * 127.0).round() as i8, v.normal[3]];
                     }
                 }
-                whole
-            };
-            stats.plates += pieces_kit.plates;
-            stats.bolts += pieces_kit.bolts;
-            stats.wheels += pieces_kit.wheels;
-            detailed.push(pieces_kit);
+            }
+            for (pi, piece) in prepared.iter().enumerate() {
+                let faces: Vec<kit::KitFace> = piece.faces.iter().zip(&piece.kinds).map(|(face, &kind)| kit::KitFace { vertices: &face.vertices, normal: face.normal, kind, late: face.late }).collect();
+                let kit = kit::build(&faces, rest[pi], &mut wheels);
+                stats.wheels += kit.wheels;
+                detailed.push(kit);
+            }
+            if rounding {
+                let mut curved: Vec<(&mut kit::Kit, Vec3)> = detailed.iter_mut().zip(&rest).zip(&prepared).filter(|(_, p)| p.curves.contains(&true)).map(|((kit, &at), _)| (kit, at)).collect();
+                (stats.rounded, stats.bowed) = rounded::round(&mut curved);
+            }
         }
         let pieces = model
             .pieces
@@ -1864,7 +1910,7 @@ impl ModelLibrary {
         self.by_name.insert(key, id);
         stats.triangles = index_count as usize / 3;
         stats.detailed_triangles = detailed.iter().map(|m| m.indices.len() / 3).sum();
-        if stats.plates + stats.bolts + stats.wheels + stats.rounded > 0 {
+        if stats.wheels + stats.rounded > 0 {
             let variant = self.append_surface_variant(id, detailed, &connectors, "Reborn detail");
             self.detail.insert(id, variant);
             self.original.insert(variant, id);
@@ -1935,14 +1981,14 @@ impl ModelLibrary {
     pub fn register_unit(&self, name: &str, original: ModelId) {
         if let Some(s) = self.detail_stats.get(&original) {
             log::debug!(
-                "unit model {}: {} pieces, {} triangles ({} with Reborn's detail: {} plates, {} bolts, {} wheels)",
+                "unit model {}: {} pieces, {} triangles ({} with Reborn's detail: {} wheels, {} added rounding curves), {} faces cut into plates",
                 name.to_ascii_lowercase(),
                 self.models[original as usize].pieces.len(),
                 s.triangles,
                 s.detailed_triangles,
-                s.plates,
-                s.bolts,
-                s.wheels
+                s.wheels,
+                s.rounded,
+                s.plates
             );
         }
     }
@@ -2135,34 +2181,25 @@ struct WornEdge {
     at: Vec3,
     inward: Vec3,
     weight: f32,
+    /// A convex fold too shallow for Enhanced Classic to mark (its weight is 0: the smoothing runs
+    /// on across it), between two faces that are no curve: Reborn wears it as the edge it is.
+    fold: bool,
 }
 
 /// Distance that stands for "no edge near" in `ModelVertex::edge_dist`.
 const FAR_FROM_EDGES: f32 = 4096.0;
 
-/// The edges of each face that the edge wear shows (at most four, the sharpest). An edge's
-/// sharpness comes from the face across it in the same piece: none where the two are nearly
-/// flat, the more the sharper the fold, negative where the surface folds inwards (a crease);
-/// an edge with no face across it (a plate's rim, where a piece meets another) is mildly
-/// convex. The face across is the one sharing the edge's corners (to an eighth of a unit:
-/// TA's models repeat vertices rather than share them), or else one whose plane the edge lies
-/// in (a face meeting another mid-way: a turret's side on a hull's top). Works on any model,
-/// so on every mod's too. A face of TA's own sees no `late` face (one added to make a form
-/// whole, see `FaceSource::late`): its edges wear as they did.
 /// Faces in a piece past which an edge with no face sharing it is not looked for along every
 /// other face (as smoothing, mending and making forms whole leave such pieces be).
 const DENSE_FACES: usize = 4096;
 
-/// Each face's outline as the edge searches read it (`worn_edges`, `open_edges`): the direction
+/// Each face's outline as the edge search reads it (`worn_edges`): the direction
 /// into the face across each of its edges, worked out once rather than again for every point
-/// looked at, and the box round its corners. (The same sums as they were, so the same answers,
-/// to the bit.)
+/// looked at. (The same sums as they were, so the same answers, to the bit.)
 struct Outlines {
     /// Face `j`'s edges' directions inwards: `inward[first[j]..first[j + 1]]`.
     inward: Vec<Vec3>,
     first: Vec<usize>,
-    /// Each face's corners' least and greatest x, y and z.
-    bounds: Vec<(Vec3, Vec3)>,
 }
 
 impl Outlines {
@@ -2180,8 +2217,7 @@ impl Outlines {
             }));
         }
         first.push(inward.len());
-        let bounds = faces.iter().map(|g| g.corners.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), &p| (lo.min(p), hi.max(p)))).collect();
-        Outlines { inward, first, bounds }
+        Outlines { inward, first }
     }
 
     /// Whether `p` lies on face `g`, face `j` of those it was made of: in its plane and inside its
@@ -2192,20 +2228,20 @@ impl Outlines {
         }
         g.corners.iter().zip(&self.inward[self.first[j]..self.first[j + 1]]).all(|(&a, &inward)| (p - a).dot(inward) > -0.25)
     }
-
-    /// Whether `p` lies too far outside the box round face `j`'s corners to be within `reach` of
-    /// any of its edges, however a point along one rounds: never when it may be.
-    fn beyond(&self, j: usize, p: Vec3, reach: f32) -> bool {
-        let (lo, hi) = self.bounds[j];
-        // (Rounding puts a point worked out along an edge outside the box by under a millionth
-        // of its distance from the origin: the room is a hundredth of a unit more than `reach`,
-        // and ten times that share.)
-        let room = reach + 0.01 + 1e-5 * lo.abs().max(hi.abs()).max_element();
-        (p - hi).max_element() > room || (lo - p).max_element() > room
-    }
 }
 
-fn worn_edges(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
+/// The edges of each face that the edge wear shows: a face of three or four corners' own, in order,
+/// from each corner to the next (some of no weight); of more, the four sharpest at most. An edge's
+/// sharpness comes from the face across it in the same piece: none where the two are nearly
+/// flat, the more the sharper the fold, negative where the surface folds inwards (a crease);
+/// an edge with no face across it (a plate's rim, where a piece meets another) is mildly
+/// convex. The face across is the one sharing the edge's corners (to an eighth of a unit:
+/// TA's models repeat vertices rather than share them), or else one whose plane the edge lies
+/// in (a face meeting another mid-way: a turret's side on a hull's top). Works on any model,
+/// so on every mod's too. A face of TA's own sees no `late` face (one added to make a form
+/// whole, see `FaceSource::late`): its edges wear as they did. `curves`: which faces are of a curve
+/// (`smooth::curves`), for the folds that are not.
+fn worn_edges(faces: &[&Face], late: &[bool], curves: &[bool]) -> Vec<Vec<WornEdge>> {
     // Joints flatter than this (the cosine between the faces' normals) show no edge.
     const FLAT: f32 = 0.96;
     const RIM: f32 = 0.45;
@@ -2244,6 +2280,7 @@ fn worn_edges(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
         .enumerate()
         .map(|(i, f)| {
             let n = f.corners.len();
+            let whole = n <= 4 && (0..n).all(|k| (f.corners[(k + 1) % n] - f.corners[k]).length_squared() >= 1e-6);
             let mut edges: Vec<WornEdge> = (0..n)
                 .filter_map(|k| {
                     let (a, b) = (f.corners[k], f.corners[(k + 1) % n]);
@@ -2263,6 +2300,7 @@ fn worn_edges(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
                     // (A joint the smoothing rounds, two faces sharing it at a shallow fold, is
                     // part of a curved surface, a barrel's or a dome's: no edge to wear.)
                     let curved = shared.len() == 1 && f.normal.dot(faces[shared[0]].normal) >= smooth::SHALLOW;
+                    let fold = curved && !(curves[i] && curves[shared[0]]) && f.normal.dot(faces[shared[0]].normal) < FLAT && inward.dot(faces[shared[0]].normal) < 0.0;
                     // (A face lying along it is looked for among them all: not in a dense mod
                     // model, where that took minutes.)
                     let across: Vec<usize> = if shared.is_empty() && faces.len() <= DENSE_FACES {
@@ -2303,79 +2341,14 @@ fn worn_edges(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
                             }
                         }
                     };
-                    (weight != 0.0).then_some(WornEdge {
-                        at: a,
-                        inward,
-                        weight,
-                    })
+                    (whole || weight != 0.0).then_some(WornEdge { at: a, inward, weight, fold: whole && fold })
                 })
                 .collect();
-            edges.sort_by(|x, y| y.weight.abs().total_cmp(&x.weight.abs()));
-            edges.truncate(4);
+            if !whole {
+                edges.sort_by(|x, y| y.weight.abs().total_cmp(&x.weight.abs()));
+                edges.truncate(4);
+            }
             edges
-        })
-        .collect()
-}
-
-/// For each face, which of its edges are open: met by no other face of the piece (none sharing
-/// it, none it lies on, as a turret's side stands on a hull's top, none running along it).
-/// Open edges are common in TA's models (a track pod with no inner side, a fin, a muzzle
-/// brake's sides): Reborn's plates raise nothing there, or it would show past them. (A sheet
-/// given its back, see halves.rs, the faces `back`, keeps its plates as they were: its back
-/// meets none of its edges; and a face of TA's own sees no `late` face, see
-/// `FaceSource::late`.)
-fn open_edges(faces: &[&Face], back: &[bool], late: &[bool]) -> Vec<Vec<bool>> {
-    let key = |p: Vec3| [(p.x * 8.0).round() as i32, (p.y * 8.0).round() as i32, (p.z * 8.0).round() as i32];
-    let edge_key = |a: Vec3, b: Vec3| {
-        let (ka, kb) = (key(a), key(b));
-        if ka <= kb { (ka, kb) } else { (kb, ka) }
-    };
-    let mut by_edge: HashMap<([i32; 3], [i32; 3]), Vec<usize>> = HashMap::new();
-    for (i, f) in faces.iter().enumerate() {
-        let n = f.corners.len();
-        for k in 0..n {
-            by_edge.entry(edge_key(f.corners[k], f.corners[(k + 1) % n])).or_default().push(i);
-        }
-    }
-    let outlines = Outlines::of(faces);
-    // Whether `p` lies on one of face `g`'s edges.
-    let on_edge = |g: &Face, p: Vec3| {
-        let n = g.corners.len();
-        (0..n).any(|k| {
-            let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
-            let ab = b - a;
-            let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
-            (a + ab * t).distance(p) < 0.15
-        })
-    };
-    // (A sheet's back given it: the same corners facing the other way.)
-    let centres: Vec<Vec3> = faces.iter().map(|f| f.corners.iter().copied().sum::<Vec3>() / f.corners.len().max(1) as f32).collect();
-    let twin = |i: usize, j: usize| (back[i] || back[j]) && faces[i].normal.dot(faces[j].normal) < -0.95 && centres[i].distance(centres[j]) < 0.05 && faces[i].corners.len() == faces[j].corners.len();
-    faces
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            let n = f.corners.len();
-            (0..n)
-                .map(|k| {
-                    let (a, b) = (f.corners[k], f.corners[(k + 1) % n]);
-                    if by_edge[&edge_key(a, b)].iter().any(|&j| j != i && !twin(i, j) && !(late[j] && !late[i])) {
-                        return false;
-                    }
-                    // (A dense mod model's: taken for open, no face looked for along it.)
-                    if faces.len() > DENSE_FACES {
-                        return true;
-                    }
-                    let mid = (a + b) * 0.5;
-                    !faces.iter().enumerate().any(|(j, g)| {
-                        j != i
-                            && !twin(i, j)
-                            && !(late[j] && !late[i])
-                            && (g.normal.dot(f.normal) < 0.96 && outlines.on_face(j, g, a) && outlines.on_face(j, g, b) && outlines.on_face(j, g, mid)
-                                || !outlines.beyond(j, mid, 0.15) && on_edge(g, mid) && on_edge(g, a.lerp(b, 0.25)) && on_edge(g, a.lerp(b, 0.75)))
-                    })
-                })
-                .collect()
         })
         .collect()
 }
@@ -2404,89 +2377,31 @@ fn is_effect_piece(name: &str) -> bool {
     ["flare", "fire", "muzzle", "flash", "emit", "beam", "spray"].iter().any(|k| n.starts_with(k)) || n.contains("flare") || n.contains("flash")
 }
 
+/// An effect piece where a weapon fires from (not a nanolathe's or a beam's), which leaves its soot
+/// round it.
+fn is_muzzle(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    is_effect_piece(name) && !n.contains("nano") && !["emit", "beam", "spray"].iter().any(|k| n.starts_with(k))
+}
+
+/// A piece where an engine's flame or its smoke comes out (an aircraft's `rearthrust`, `thrusta1`,
+/// `jet2`; a geothermal plant's `smoke`), which leaves soot round it as a muzzle does. (`jets` is a
+/// bomber's engines themselves.)
+fn is_exhaust(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("thrust") || ["exhaust", "vertjet", "smoke"].iter().any(|k| n.starts_with(k)) || n.strip_prefix("jet").is_some_and(|k| !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit()))
+}
+
 /// The layer word's bit for one of TA's faces painted in a palette colour (see `ModelVertex`).
 const PALETTE_FACE: u32 = 1 << 27;
 
-/// What a face is to the kit: its kind, its paint's colour, whether a player's colour, its
-/// texture's layer.
-type FaceRole = (kit::FaceKind, [u8; 3], bool, Option<u32>);
-
-/// TA's plain grey faces among its painted ones (a Krogoth's claws: each a painted face and two
-/// grey sides): TA shaded them by hand, each the grey its light would give it, and among Reborn's
-/// plating they showed as flat, unfinished cream. In the detailed version such a face (a neutral
-/// grey, not dark, a recess, nor coloured, a glow or a lamp; no bigger than the face it meets;
-/// meeting no other plain face, as the facets of a part shaded by hand do, see
-/// `smooth::even_hand_shading`) takes the paint of a painted face of its piece it meets along an
-/// edge, laid across it (one plate, unbolted, as before): Reborn's light shades it. Each face's
-/// corners and role so, or None.
-fn paint_plain_greys(faces: &[smooth::SourceFace], roles: &[FaceRole]) -> Vec<Option<(Vec<ModelVertex>, FaceRole)>> {
-    let key = |v: &ModelVertex| v.pos.map(|c| (c * 64.0).round() as i32);
-    let area = |f: &smooth::SourceFace| {
-        let p: Vec<Vec3> = f.vertices.iter().map(|v| Vec3::from_array(v.pos)).collect();
-        (2..p.len()).map(|k| (p[k - 1] - p[0]).cross(p[k] - p[0]).length() * 0.5).sum::<f32>()
-    };
-    let grey = |f: &smooth::SourceFace, role: &FaceRole| {
-        let v = &f.vertices[0];
-        let [r, g, b, _] = v.color;
-        let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
-        role.0 == kit::FaceKind::Picture && role.3.is_none() && v.layer & PALETTE_FACE != 0 && hi - lo <= 12 && (64..=215).contains(&hi)
-    };
-    let meets = |a: &smooth::SourceFace, corners: &[[i32; 3]]| a.vertices.iter().filter(|v| corners.contains(&key(v))).count() >= 2;
-    faces
-        .iter()
-        .zip(roles)
-        .map(|(face, role)| {
-            if !grey(face, role) {
-                return None;
-            }
-            let corners: Vec<[i32; 3]> = face.vertices.iter().map(key).collect();
-            // (A late face is nothing to TA's own: see `FaceSource::late`.)
-            let seen = |other: &smooth::SourceFace| face.late || !other.late;
-            if faces.iter().any(|other| !std::ptr::eq(other, face) && seen(other) && other.vertices[0].layer & PALETTE_FACE != 0 && meets(other, &corners)) {
-                return None;
-            }
-            let size = area(face);
-            let (painted, painted_role) = faces
-                .iter()
-                .zip(roles)
-                .find(|&(other, other_role)| seen(other) && other_role.0 == kit::FaceKind::Plating && !other_role.2 && other_role.3.is_some() && size <= area(other) * 1.5 && meets(other, &corners))?;
-            let like = painted.vertices[0];
-            let positions: Vec<Vec3> = face.vertices.iter().map(|v| Vec3::from_array(v.pos)).collect();
-            let uvs = polygon_uvs(&positions, face.normal);
-            let vertices = face
-                .vertices
-                .iter()
-                .zip(uvs)
-                .map(|(v, uv)| ModelVertex {
-                    uv: uv.map(|c| (c.clamp(0.0, 1.0) * 65535.0) as u16),
-                    layer: like.layer,
-                    color: like.color,
-                    normal: [v.normal[0], v.normal[1], v.normal[2], like.normal[3]],
-                    ..*v
-                })
-                .collect();
-            Some((vertices, (kit::FaceKind::Picture, painted_role.1, painted_role.2, painted_role.3)))
-        })
-        .collect()
-}
-
 /// TA's functional markings, painted as one picture over several faces (landing circles,
-/// runways, factory and air pads, the Core emblem pads): plates would cut through them, so they
-/// keep TA's paint whole. By the textures' names, lower case, as prefixes.
+/// runways, factory and air pads, the Core emblem pads): gaps between plates would cut through
+/// them, so they are laid with none. By the textures' names, lower case, as prefixes.
 const MARKINGS: [&str; 6] = ["helipad", "corse11", "armcam1b", "corcl03", "armplat02", "corebridge"];
-/// Faces painted with a picture of their own that a grid of plates would cut (Core's air plant
-/// panels, its emblem panels): one plate each at most.
+/// Faces painted with a picture of their own that a gap between plates would cut (Core's air plant
+/// panels, its emblem panels): one plate each, however big.
 const PICTURES: [&str; 2] = ["coreap0", "corv05"];
-
-/// The player colour TA paints a team texture's first frame in (its blue).
-const FIRST_TEAM: [u8; 3] = [48, 92, 220];
-
-/// A team texture's first frame's mean colour as the grey that each player's colour multiplies
-/// to look as bright: the frame's brightness next to the colour it was painted in.
-fn team_grey(mean: [u8; 3], lut: &[f32; 256]) -> [u8; 3] {
-    let lum = |c: [u8; 3]| 0.2126 * lut[c[0] as usize] + 0.7152 * lut[c[1] as usize] + 0.0722 * lut[c[2] as usize];
-    [linear_to_srgb(lum(mean) / lum(FIRST_TEAM)); 3]
-}
 
 /// Whether a texture paints a track (TA's `Tredside1` and `Tredside2`; mods' treads and
 /// tracks by their names), whose links run along the texture's u.
@@ -2526,6 +2441,19 @@ fn tread_of(poly: &[Vec3], offset: Vec3) -> [f32; 2] {
 /// track covers), by the textures' names, lower case, as prefixes: see `brushed_uvs`.
 const BRUSHED: [&str; 7] = ["corsea1a", "corsea1b", "corsea1c", "corsea1d", "corsea2", "corsea3", "corsea12"];
 
+/// TA's ramps, a barrel's or a plate's shading painted on, by the textures' whole names, lower case
+/// (a mod's `metalplate` may be a picture): see `remaster::even_ramp`.
+const RAMPS: [&str; 25] = [
+    "metal1a", "metal1b", "metal1c", "metal1d", "metal2a", "metal2b", "metal2c", "metal2d",
+    "metal3a", "metal3b", "metal3c", "metal3d", "noise6a", "noise6b", "noise6c", "noise6d",
+    "graynoise1", "graynoise2", "graynoise3", "graynoise4", "graynoise5", "glass1", "glass2", "glass3",
+    "solgradb",
+];
+
+/// TA's solar cells, straight bars of blue down the texture, by the textures' names, lower case, as
+/// prefixes: see `remaster::even_bars`.
+const CELLS: [&str; 2] = ["corsol1", "coresolar"];
+
 /// TA maps a texture's corners onto a quad's corners whatever its shape: on a long, narrow face
 /// (the Goliath's track covers, 31 units by 6) the paint is drawn out five times along it, and
 /// chrome's painted reflections smear into streaks like a blurred photograph. Laid evenly they
@@ -2534,7 +2462,7 @@ const BRUSHED: [&str; 7] = ["corsea1a", "corsea1b", "corsea1c", "corsea1d", "cor
 /// instead with the few lines of its paint across it that draw out best (see
 /// `PaintMap::stripe_lines`), running its whole length: TA's own colours as brushed metal,
 /// polished along the cover.
-fn brushed_uvs(poly: &[Vec3], paint: Option<&kit::PaintMap>) -> Option<Vec<[f32; 2]>> {
+fn brushed_uvs(poly: &[Vec3], paint: Option<&plates::PaintMap>) -> Option<Vec<[f32; 2]>> {
     const STRETCH: f32 = 3.0;
     const STREAKY: f32 = 0.012;
     let paint = paint?;
@@ -2609,12 +2537,9 @@ struct FaceSource<'a> {
     /// For a face mirrored from one of the model's (see halves.rs), that face's corners: its
     /// paint is laid as on that face, mirrored.
     mirror: Option<Vec<Vec3>>,
-    /// The back given a sheet TA built as one side (see halves.rs): the sheet's edges stay open
-    /// to Reborn's plates.
-    back: bool,
     /// Added to make a form whole (a face mirrored, a sheet's back, a rim's cap or a muzzle's,
     /// see halves.rs and caps.rs): drawn after TA's own faces, which are shaded and fitted as if
-    /// it weren't there (their edges' wear, their plates and rims, their smoothed corners, their
+    /// it weren't there (their edges' wear, their plates, their smoothed corners, their
     /// hand shading), so that they look exactly as they did, TA's view from above with them.
     late: bool,
     /// The model's face it is, or mirrors (by its place among the piece's faces as TA drew them).
@@ -2706,7 +2631,7 @@ fn thicken_lone_sheets(faces: &mut Vec<(FaceSource, Face)>) {
     });
     faces.extend(lenses.into_iter().map(|(color_index, corners)| {
         let normal = face_normal(&corners);
-        (FaceSource { texture: None, color_index, cap: false, uvs: None, mirror: None, back: false, late: false, of: None, set_back: 0.0 }, Face { corners, normal })
+        (FaceSource { texture: None, color_index, cap: false, uvs: None, mirror: None, late: false, of: None, set_back: 0.0 }, Face { corners, normal })
     }));
 }
 
@@ -2908,6 +2833,7 @@ pub struct ModelRenderer {
     prepass_pipeline: Option<wgpu::RenderPipeline>,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    material_sampler: wgpu::Sampler,
     matrices: Vec<Rows>,
     instances: Vec<InstanceData>,
     /// (model, single piece or the whole model, first instance, instance count).
@@ -3016,9 +2942,10 @@ impl ModelRenderer {
                     },
                     count: None,
                 },
+                // (Which faces a livery leaves TA's own paint under is asked of every corner too.)
                 wgpu::BindGroupLayoutEntry {
                     binding: 7,
-                    visibility: S::FRAGMENT,
+                    visibility: S::VERTEX_FRAGMENT,
                     ty: B::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -3044,8 +2971,17 @@ impl ModelRenderer {
                     count: None,
                 },
                 paint_array(13),
+                // What Reborn's paint is made of close up, and how it is read (material.rs).
+                paint_array(14),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 15,
+                    visibility: S::FRAGMENT,
+                    ty: B::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
+        let material_sampler = material::sampler(device);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("model sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -3066,7 +3002,7 @@ impl ModelRenderer {
             Some(wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<ModelVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm16x2, 3 => Uint32, 4 => Unorm8x4, 5 => Uint32, 10 => Float16x4, 11 => Snorm8x4, 13 => Float32x2],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm16x2, 3 => Uint32, 4 => Unorm8x4, 5 => Uint32, 10 => Float16x4, 11 => Snorm8x4, 13 => Uint32x2],
             }),
             Some(wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<InstanceData>() as u64,
@@ -3122,8 +3058,10 @@ impl ModelRenderer {
                 cache: None,
             })
         };
-        let pipeline = make("unit", false);
-        let reflection_pipeline = make("unit reflection", true);
+        // (Side by side, as the terrain's are, each holding the whole of the units' paint and
+        // light: see `util::side_by_side`.)
+        let builds: [&(dyn Fn() -> wgpu::RenderPipeline + Sync); 2] = [&|| make("unit", false), &|| make("unit reflection", true)];
+        let [pipeline, reflection_pipeline] = crate::util::side_by_side(builds);
         // `TA_SHOW_BACKS=1`: the back faces again, in magenta, where they lie in front of what
         // was drawn (see `BACKS_PASS` in unit.wgsl).
         let backs_pipeline = show_backs().then(|| {
@@ -3200,7 +3138,7 @@ impl ModelRenderer {
         let matrix_buffer = Self::make_matrix_buffer(device, 1024);
         let instance_buffer = Self::make_instance_buffer(device, 256);
         let surfaces = surfaced::SurfaceTextures::new(device);
-        let bind_group = Self::make_bind_group(device, &layout, &matrix_buffer, &textures, &surfaces, &sampler);
+        let bind_group = Self::make_bind_group(device, &layout, &matrix_buffer, &textures, &surfaces, [&sampler, &material_sampler]);
         ModelRenderer {
             library: ModelLibrary {
                 blas_input: crate::util::ray_traced(),
@@ -3216,6 +3154,7 @@ impl ModelRenderer {
             prepass_pipeline,
             layout,
             sampler,
+            material_sampler,
             matrices: Vec::new(),
             instances: Vec::new(),
             batches: Vec::new(),
@@ -3238,7 +3177,7 @@ impl ModelRenderer {
             return Err(Box::new(textures));
         }
         let surfaces = surfaced::SurfaceTextures::new(device);
-        let bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &textures, &surfaces, &self.sampler);
+        let bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &textures, &surfaces, [&self.sampler, &self.material_sampler]);
         Ok(ModelRenderer {
             library: ModelLibrary { blas_input: self.library.blas_input, ..Default::default() },
             textures,
@@ -3281,7 +3220,7 @@ impl ModelRenderer {
         matrices: &wgpu::Buffer,
         textures: &TextureLibrary,
         surfaces: &surfaced::SurfaceTextures,
-        sampler: &wgpu::Sampler,
+        [sampler, material_sampler]: [&wgpu::Sampler; 2],
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("model"),
@@ -3342,6 +3281,14 @@ impl ModelRenderer {
                 wgpu::BindGroupEntry {
                     binding: 13,
                     resource: wgpu::BindingResource::TextureView(surfaces.views().1),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&textures.material),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: wgpu::BindingResource::Sampler(material_sampler),
                 },
             ],
         })
@@ -3442,7 +3389,7 @@ impl ModelRenderer {
             }
         }
         if self.surfaces.update(device, queue) {
-            self.bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &self.textures, &self.surfaces, &self.sampler);
+            self.bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &self.textures, &self.surfaces, [&self.sampler, &self.material_sampler]);
         }
         // Instances by model, each model's in the order given (indices into `list`).
         let models = self.library.models.len();
@@ -3530,7 +3477,7 @@ impl ModelRenderer {
         }
         if (self.matrix_buffer.size() as usize) < len * 48 {
             self.matrix_buffer = Self::make_matrix_buffer(device, len.next_power_of_two());
-            self.bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &self.textures, &self.surfaces, &self.sampler);
+            self.bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &self.textures, &self.surfaces, [&self.sampler, &self.material_sampler]);
         }
         let need_i = self.instances.len() * std::mem::size_of::<InstanceData>();
         if (self.instance_buffer.size() as usize) < need_i {
@@ -3838,7 +3785,7 @@ mod tests {
 
     #[test]
     fn skins_preserve_team_identity_animation_and_functional_marks() {
-        let armour = TextureRef { layer: 0, frames: 1, emissive: false, roughness: 0.6, metallic: 0.1, mean: [128; 3] };
+        let armour = TextureRef { layer: 0, frames: 1, emissive: false, roughness: 0.6, metallic: 0.1 };
         assert!(skin_eligible("ArmCam3A", armour));
         assert!(!skin_eligible("armour", TextureRef { frames: TEAM_FRAMES, ..armour }));
         assert!(!skin_eligible("armour", TextureRef { frames: 3, ..armour }));
@@ -3856,7 +3803,7 @@ mod tests {
             vertices: vec![[0, 0, 0], [655360, 0, 0], [0, 655360, 0], [0, 0, 655360]],
             primitives: [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]].into_iter().map(|indices| Primitive { color_index: 128, indices: indices.to_vec(), texture: Some("armour".into()) }).collect(),
         }] };
-        let original = TextureRef { layer: 7, frames: 1, emissive: false, roughness: 0.6, metallic: 0.1, mean: [128; 3] };
+        let original = TextureRef { layer: 7, frames: 1, emissive: false, roughness: 0.6, metallic: 0.1 };
         let custom = TextureRef { layer: skin::CUSTOM | 2, ..original };
         let mut library = ModelLibrary::default();
         let palette = Palette::default();
@@ -3898,7 +3845,6 @@ mod tests {
         assert_eq!(flags(mapped) & (skin::CUSTOM | skin::LIVERY), skin::CUSTOM, "a face a skin maps a texture to takes no livery");
         assert_eq!(library.info(a).rest_pose(), library.info(c).rest_pose());
         assert_eq!(library.info(a).index_count, library.info(c).index_count);
-        assert_eq!(library.vertices[library.info(a).base_vertex as usize].color[..3], [255; 3]);
         assert_eq!(flags(theirs) & (skin::LIVERY | skin::ENEMY), skin::LIVERY | skin::ENEMY);
     }
 
@@ -3925,29 +3871,30 @@ mod tests {
         assert_eq!(paintable_textures(&model, frames), ["ArmMetal1", "ArmPlate"]);
     }
 
-    /// The kit's seams round a plate are shades of its paint: a livery paints them too, from
-    /// the same bank; its bolts, wheels and tracks keep their steel and rubber.
+    /// A livery paints the plates of the detailed version as it paints TA's own faces, all of them
+    /// and from the same bank; the kit's wheels and tracks keep their steel and rubber.
     #[test]
-    fn a_livery_paints_the_kits_seams_but_not_its_hardware() {
+    fn a_livery_paints_the_plates_but_not_the_kits_hardware() {
         use ta_formats::model3do::{Piece, Primitive};
-        // (A wide flat box, plated by the kit.)
-        let s = 655360 * 4;
+        // (A tank's pod, long and low, off to the right: its outer side a track of TA's.)
+        let u = 65536;
         let model = Model3do { pieces: vec![Piece {
             name: "base".into(), parent: None, offset: [0; 3], children: vec![], selection_primitive: None,
-            vertices: vec![[-s, 0, -s], [s, 0, -s], [s, 0, s], [-s, 0, s], [-s, s / 4, -s], [s, s / 4, -s], [s, s / 4, s], [-s, s / 4, s]],
-            primitives: [[4, 7, 6, 5], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]].into_iter()
-                .map(|indices| Primitive { color_index: 128, indices: indices.to_vec(), texture: Some("armour".into()) }).collect(),
+            vertices: vec![[8 * u, 0, -20 * u], [16 * u, 0, -20 * u], [16 * u, 0, 20 * u], [8 * u, 0, 20 * u], [8 * u, 9 * u, -20 * u], [16 * u, 9 * u, -20 * u], [16 * u, 9 * u, 20 * u], [8 * u, 9 * u, 20 * u]],
+            primitives: [([4, 7, 6, 5], "armour"), ([0, 4, 5, 1], "armour"), ([1, 5, 6, 2], "tredside1"), ([2, 6, 7, 3], "armour"), ([3, 7, 4, 0], "armour")].into_iter()
+                .map(|(indices, name)| Primitive { color_index: 128, indices: indices.to_vec(), texture: Some(name.into()) }).collect(),
         }] };
-        let armour = TextureRef { layer: 3, frames: 1, emissive: false, roughness: 0.6, metallic: 0.1, mean: [128; 3] };
+        let armour = TextureRef { layer: 3, frames: 1, emissive: false, roughness: 0.6, metallic: 0.1 };
         let mut library = ModelLibrary::default();
         let palette = Palette::default();
         let id = library.add_cpu_scoped("unit:box/box/skin:test", "box", &model, |_, _| Some(armour), |_| None, &palette, Some(skin::ENEMY), None, Shapes::Detailed);
-        let Some(&detailed) = library.detail.get(&id) else { panic!("the kit plates a wide box") };
+        let Some(&detailed) = library.detail.get(&id) else { panic!("the kit puts wheels in a pod's side") };
         let info = library.info(detailed);
         let used: std::collections::BTreeSet<u32> = library.indices[info.first_index as usize..][..info.index_count as usize].iter().copied().collect();
-        let plain: Vec<&ModelVertex> = used.iter().map(|&i| &library.vertices[(info.base_vertex + i as i32) as usize]).filter(|v| v.layer & 0xFFFF == 0xFFFF).collect();
-        assert!(plain.iter().any(|v| v.layer & (skin::LIVERY | skin::ENEMY) == skin::LIVERY | skin::ENEMY), "seams take the livery");
-        assert!(plain.iter().filter(|v| v.layer & skin::LIVERY != 0).all(|v| v.layer & skin::ENEMY != 0), "from the face's bank");
+        let (hardware, plates): (Vec<&ModelVertex>, Vec<&ModelVertex>) = used.iter().map(|&i| &library.vertices[(info.base_vertex + i as i32) as usize]).partition(|v| v.layer & 0xFFFF == 0xFFFF);
+        assert!(hardware.len() > 100, "wheels and a track: {} corners", hardware.len());
+        assert!(hardware.iter().all(|v| v.layer & skin::LIVERY == 0), "the kit's hardware keeps its steel and rubber");
+        assert!(plates.len() >= 16 && plates.iter().all(|v| v.layer & (skin::LIVERY | skin::ENEMY) == skin::LIVERY | skin::ENEMY), "the plates take the livery, from the face's bank");
         // TA's originals (a livery over TA's own paint, Heritage's): the same box, no kit at any size.
         let original = library.add_cpu_scoped("unit:box/box/skin:originals", "box", &model, |_, _| Some(armour), |_| None, &palette, Some(0), None, Shapes::Whole);
         assert!(!library.detail.contains_key(&original), "TA's own shapes take no kit");
@@ -3963,7 +3910,7 @@ mod tests {
         // (A quad 6 across u and 31 along v.)
         let quad = [Vec3::ZERO, Vec3::new(6.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 31.0), Vec3::new(0.0, 0.0, 31.0)];
         let noise: Vec<f32> = (0..64 * 64u32).map(|i| ((i.wrapping_mul(2_654_435_761) >> 7) % 97) as f32 / 97.0).collect();
-        let paint = kit::PaintMap::new(64, 64, &noise).unwrap();
+        let paint = plates::PaintMap::new(64, 64, &noise).unwrap();
         let uvs = brushed_uvs(&quad, Some(&paint)).expect("brushed");
         assert_eq!((uvs[0][0], uvs[1][0]), (0.0, 1.0));
         assert!((uvs[2][1] - uvs[1][1] - 2.0 / 64.0).abs() < 1e-6, "{uvs:?}");
@@ -3971,7 +3918,7 @@ mod tests {
         assert!(brushed_uvs(&square, Some(&paint)).is_none());
         // A ramp along v draws out as TA meant it.
         let ramp: Vec<f32> = (0..64 * 64).map(|i| (i / 64) as f32 / 63.0).collect();
-        assert!(brushed_uvs(&quad, Some(&kit::PaintMap::new(64, 64, &ramp).unwrap())).is_none());
+        assert!(brushed_uvs(&quad, Some(&plates::PaintMap::new(64, 64, &ramp).unwrap())).is_none());
     }
 
     /// A long sliver standing alone (a frill, drawn with its back or not) becomes a thin lens of
@@ -3980,7 +3927,7 @@ mod tests {
     fn lone_slivers_become_lenses() {
         let face = |corners: Vec<Vec3>| {
             let normal = face_normal(&corners);
-            (FaceSource { texture: None, color_index: 7, cap: false, uvs: None, mirror: None, back: false, late: false, of: None, set_back: 0.0 }, Face { corners, normal })
+            (FaceSource { texture: None, color_index: 7, cap: false, uvs: None, mirror: None, late: false, of: None, set_back: 0.0 }, Face { corners, normal })
         };
         let (a, b, c) = (Vec3::ZERO, Vec3::new(20.0, 0.0, 2.0), Vec3::new(20.0, 0.0, -2.0));
         let mut faces = vec![face(vec![a, b, c]), face(vec![a, c, b])];
@@ -4021,7 +3968,7 @@ mod tests {
     fn scan_ties_in_every_installed_model() {
         let Some(vfs) = caps::tests::install() else { return };
         let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
-        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1, mean: [128; 3] });
+        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1 });
         let mut library = ModelLibrary::default();
         let (mut models, mut own, mut added, mut most) = (0, 0, 0, 0.0f32);
         let mut rows: Vec<(usize, usize, f32, String)> = Vec::new();
@@ -4045,10 +3992,77 @@ mod tests {
         eprintln!("{models} models: {own} with TA's own faces in one plane one over another, {added} with Reborn's faces lying on TA's; set back {most:.3} at the most");
     }
 
+    /// Reborn's paint is TA's: every texture of the install, as Reborn paints it, keeps the light
+    /// and the hue TA gave it, texel by texel the way it goes from light to dark, and no line is
+    /// drawn round it (a dark outline round every face was what made the units toys). The same
+    /// paint every time, on any number of threads. (Skipped without an install.)
+    #[test]
+    fn the_games_paint_keeps_its_light_and_hue_and_has_no_outline() {
+        let Ok(install) = ta_vfs::install::discover(None) else { return };
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_game_dir(&install.root, "base").unwrap();
+        let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
+        let gafs: Vec<Gaf> = vfs.list("textures", Some("gaf"), false).iter().filter_map(|path| Gaf::parse(&vfs.read(path).ok()?).ok()).collect();
+        let paint = TexturePaint::make(&gafs, &palette, None, crate::gpu::MOST_TEXTURE_LAYERS);
+        let alone = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap().install(|| TexturePaint::make(&gafs, &palette, None, crate::gpu::MOST_TEXTURE_LAYERS));
+        assert!(paint.remastered.iter().zip(&alone.remastered).all(|(a, b)| a.color == b.color && a.physical == b.physical), "the same paint every time");
+        let n = remaster::SIZE as usize;
+        let lut = srgb_to_linear_lut();
+        let (mut seen, mut faults, mut outlined) = (std::collections::HashSet::new(), Vec::new(), 0.0);
+        let mut measured: [Vec<f32>; 3] = Default::default();
+        for entry in gafs.iter().flat_map(|gaf| &gaf.entries) {
+            let key = entry.name.to_ascii_lowercase();
+            let Some(texture) = paint.names.get(&key) else { continue };
+            let image = &entry.frames[0].image;
+            let (w, h) = (image.width as usize, image.height as usize);
+            if w > n || h > n || w < 8 || h < 8 || !seen.insert(key.clone()) {
+                continue;
+            }
+            let was: Vec<[f32; 3]> = image.pixels.iter().map(|&i| remaster::to_lab(palette.rgb(i).map(|c| lut[c as usize]))).collect();
+            // (Each of TA's texels as Reborn paints it: the mean of the layer's under it.)
+            let mut now = vec![([0.0f32; 3], 0.0f32); w * h];
+            for (i, c) in paint.remastered[texture.layer as usize].color[0].chunks_exact(4).enumerate() {
+                let lab = remaster::to_lab([c[0], c[1], c[2]].map(|c| lut[c as usize]));
+                let at = &mut now[(i / n) * h / n * w + (i % n) * w / n];
+                *at = (std::array::from_fn(|k| at.0[k] + lab[k]), at.1 + 1.0);
+            }
+            let now: Vec<[f32; 3]> = now.into_iter().map(|(sum, k)| sum.map(|v| v / k.max(1.0))).collect();
+            let mean = |data: &[[f32; 3]]| -> [f32; 3] { std::array::from_fn(|k| data.iter().map(|c| c[k]).sum::<f32>() / data.len() as f32) };
+            let (a, b) = (mean(&was), mean(&now));
+            let hue = (a[1] - b[1]).hypot(a[2] - b[2]);
+            let (mut both, mut before, mut after) = (0.0f32, 1e-9f32, 1e-9f32);
+            for (p, q) in was.iter().zip(&now) {
+                let (p, q) = (p[0] - a[0], q[0] - b[0]);
+                (both, before, after) = (both + p * q, before + p * p, after + q * q);
+            }
+            let alike = if before < 1e-3 * (w * h) as f32 { 1.0 } else { both / (before * after).sqrt() };
+            // How many of the texels along its border are darker, beside those two further in, than
+            // TA drew them.
+            let border: Vec<usize> = (0..w * h).filter(|i| i % w == 0 || i % w == w - 1 || i / w == 0 || i / w == h - 1).collect();
+            let inside = |i: usize| (i / w).clamp(2, h - 3) * w + (i % w).clamp(2, w - 3);
+            let step = |data: &[[f32; 3]], i: usize| data[i][0] - data[inside(i)][0];
+            let darker = border.iter().filter(|&&i| step(&now, i) < step(&was, i) - 0.05).count() as f32 / border.len() as f32;
+            outlined += darker;
+            measured.iter_mut().zip([(b[0] - a[0]).abs(), hue, 1.0 - alike]).for_each(|(all, v)| all.push(v));
+            if (b[0] - a[0]).abs() > 0.14 || hue > 0.065 || alike < 0.6 || darker > 0.35 {
+                faults.push(format!("{key}: light {:.3} -> {:.3}, hue off by {hue:.3}, alike {alike:.2}, border darker {darker:.2}", a[0], b[0]));
+            }
+        }
+        assert!(seen.len() > 300, "{} textures", seen.len());
+        let [light, hue, pattern] = measured.map(|mut all| {
+            all.sort_by(f32::total_cmp);
+            format!("{:.3} in the middle one, {:.3} in one of twenty, {:.3} at most", all[all.len() / 2], all[all.len() * 19 / 20], all[all.len() - 1])
+        });
+        eprintln!("{} textures: light off by {light}; hue by {hue}; pattern by {pattern}; borders darker on {:.3} of their texels", seen.len(), outlined / seen.len() as f32);
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+        // (A texel in fifteen where the dither was evened out.)
+        assert!(outlined / (seen.len() as f32) < 0.1, "borders darker on the whole: {outlined} of {}", seen.len());
+    }
+
     /// Reborn's kit on every model of the install: each detailed piece keeps to its original's
-    /// extent (out of it by a plate's height, or a road wheel's hub standing out of a track's
-    /// side, never past its ends), and its triangles are a modest multiple of the original's.
-    /// (Skipped without an install.)
+    /// extent, TA's own silhouette (but for a road wheel's hub standing out of a track's side,
+    /// never past its ends, and a curve rounded towards its circle), and its triangles are a small
+    /// multiple of the original's. (Skipped without an install.)
     #[test]
     fn the_kit_keeps_to_every_installed_models_shape() {
         let Ok(install) = ta_vfs::install::discover(None) else { return };
@@ -4057,11 +4071,11 @@ mod tests {
         let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
         // What the kit asks of a texture (a light, a team colour) from its name alone.
         let texture = |name: &str| {
-            Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1, mean: [128; 3] })
+            Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1 })
         };
         let mut library = ModelLibrary::default();
         let (mut models, mut detailed, mut worst) = (0, 0, Vec::new());
-        let (mut triangles, mut detailed_triangles) = (0usize, 0usize);
+        let (mut triangles, mut detailed_triangles, mut rounded) = (0usize, 0usize, 0usize);
         for path in vfs.list("objects3d", Some("3do"), true) {
             let Ok(model) = Model3do::parse(&vfs.read(&path).unwrap()) else { continue };
             let id = library.add_cpu(&path, &model, texture, |_| None, &palette);
@@ -4071,12 +4085,13 @@ mod tests {
             let stats = library.detail_stats[&id];
             triangles += stats.triangles;
             detailed_triangles += stats.detailed_triangles;
+            rounded += stats.rounded;
             for (k, (before, after)) in piece_bounds(&library, id).into_iter().zip(piece_bounds(&library, detail)).enumerate() {
                 let (Some((lo, hi)), Some((dlo, dhi))) = (before, after) else { continue };
                 let grown = (lo - dlo).max(dhi - hi).max_element();
                 // A road wheel stands out of its track by its hub, a unit at most.
                 // (And as far as rounding drew a curve's facets out towards it.)
-                let allowed = if stats.wheels > 0 { 1.05 } else { 0.45 } + stats.bowed;
+                let allowed = if stats.wheels > 0 { 1.05 } else { 0.01 } + stats.bowed;
                 if grown > allowed {
                     worst.push((grown, format!("{path} piece {k} ({}): out by {grown:.2}", model.pieces[k].name)));
                 }
@@ -4086,10 +4101,10 @@ mod tests {
         for (_, line) in worst.iter().take(20) {
             eprintln!("{line}");
         }
-        eprintln!("kit: {detailed} of {models} models detailed, {triangles} -> {detailed_triangles} triangles");
+        eprintln!("kit: {detailed} of {models} models detailed, {triangles} -> {detailed_triangles} triangles, {rounded} of them for curves rounded");
         assert!(worst.is_empty(), "{} pieces out of shape", worst.len());
-        // (Drawn only where a unit is big on screen: a tenfold bound keeps it in reason.)
-        assert!(detailed_triangles < triangles * 10, "{triangles} -> {detailed_triangles}");
+        // (Drawn only where a unit is big on screen.)
+        assert!(detailed_triangles < triangles * 5, "{triangles} -> {detailed_triangles}");
     }
 
     /// How much of the installed models is drawn curved (smooth-shaded: a triangle whose
@@ -4101,7 +4116,7 @@ mod tests {
         let mut vfs = ta_vfs::Vfs::new();
         vfs.mount_game_dir(&install.root, "base").unwrap();
         let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
-        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1, mean: [128; 3] });
+        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1 });
         let mut library = ModelLibrary::default();
         let (mut all, mut curved, mut by_model) = (0usize, 0usize, Vec::new());
         for path in vfs.list("objects3d", Some("3do"), true) {
@@ -4151,17 +4166,33 @@ mod tests {
     /// vertices with forms made whole begin with those without, the same to the bit (positions,
     /// normals, paint, edges' wear), in the original and in Reborn's detailed version alike, where
     /// the piece's caps of before are as they were; and the model's extent and its footprint (the
-    /// shade it lays on the ground) are as they were. (Skipped without an install.)
+    /// shade it lays on the ground) are as they were. Only what Reborn's shader is told of a face
+    /// (plates.rs) may differ, and only where half a drum, a bent plate, is with its other half a
+    /// curve (`smooth::curves`), which has no plane, no folds and no plates. (Skipped without an
+    /// install.)
     #[test]
     fn making_forms_whole_leaves_tas_own_faces_as_they_were() {
         let Ok(install) = ta_vfs::install::discover(None) else { return };
         let mut vfs = ta_vfs::Vfs::new();
         vfs.mount_game_dir(&install.root, "base").unwrap();
         let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
-        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1, mean: [128; 3] });
+        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1 });
         let (mut before, mut after) = (ModelLibrary { forms: Some(false), rounded: Some(false), ..Default::default() }, ModelLibrary { forms: Some(true), rounded: Some(false), ..Default::default() });
-        let (mut pieces, mut grown, mut recapped, mut differ) = (0, 0, 0, Vec::new());
+        let (mut pieces, mut grown, mut recapped, mut rounded, mut differ) = (0, 0, 0, 0, Vec::new());
         let mut shapes = Vec::new();
+        // (A vertex but for what it tells of its face; that; and whether the face is flat.)
+        let told = |v: &ModelVertex| -> (ModelVertex, [u32; 3], bool) {
+            let mut v = *v;
+            if v.tread[0].to_bits() >= 0x80_0000 {
+                return (v, [0; 3], false);
+            }
+            let bare = v.layer & 0xFFFF == 0xFFFF;
+            let made = if bare { v.uv[0] as u32 } else { u32::from(v.color[0]) };
+            let face = [v.tread[0].to_bits(), v.tread[1].to_bits(), made];
+            v.tread = [0.0; 2];
+            if bare { v.uv[0] = 0 } else { v.color[0] = 0 }
+            (v, face, face[0] != 0)
+        };
         // Each piece's caps of before, and the caps it has with forms made whole but for those
         // they added (a rim's, a muzzle's): where a half was capped before (the Stumpy's middle
         // barrel), its faces met those caps and now meet the faces making it whole.
@@ -4200,8 +4231,13 @@ mod tests {
                         recapped += 1;
                         continue;
                     }
-                    if now.len() < was.len() || bytemuck::cast_slice::<ModelVertex, u8>(was) != bytemuck::cast_slice::<ModelVertex, u8>(&now[..was.len()]) {
-                        let first = (0..was.len().min(now.len())).find(|&v| bytemuck::bytes_of(&was[v]) != bytemuck::bytes_of(&now[v])).unwrap_or(was.len().min(now.len()));
+                    let changed = (0..was.len().min(now.len())).find(|&v| {
+                        let ((was, face, flat), (now, told, still)) = (told(&was[v]), told(&now[v]));
+                        rounded += usize::from(flat && !still);
+                        bytemuck::bytes_of(&was) != bytemuck::bytes_of(&now) || flat == still && face != told || still && !flat
+                    });
+                    if now.len() < was.len() || changed.is_some() {
+                        let first = changed.unwrap_or(was.len().min(now.len()));
                         let own: usize = model.pieces[pi].primitives.iter().enumerate().filter(|&(q, prim)| Some(q) != model.pieces[pi].selection_primitive && prim.indices.len() >= 3).map(|(_, prim)| prim.indices.len()).sum();
                         differ.push(format!("{path} piece {pi} ({}){}: first vertex {first} of {} (TA's {own}), now {}", model.pieces[pi].name, if k == 1 { ", detailed" } else { "" }, was.len(), now.len()));
                     }
@@ -4211,7 +4247,7 @@ mod tests {
         for line in differ.iter().chain(&shapes) {
             eprintln!("{line}");
         }
-        eprintln!("{pieces} pieces, {grown} with faces added, {recapped} whose caps of before gave way to them, {} not as they were", differ.len());
+        eprintln!("{pieces} pieces, {grown} with faces added, {recapped} whose caps of before gave way to them, {rounded} corners now of a curve, {} not as they were", differ.len());
         assert!(differ.is_empty() && shapes.is_empty());
     }
 
@@ -4225,7 +4261,7 @@ mod tests {
         let mut vfs = ta_vfs::Vfs::new();
         vfs.mount_game_dir(&install.root, "base").unwrap();
         let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
-        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1, mean: [128; 3] });
+        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1 });
         let models: Vec<(String, Model3do)> = vfs.list("objects3d", Some("3do"), true).into_iter().filter_map(|p| Some((p.clone(), Model3do::parse(&vfs.read(&p).ok()?).ok()?))).collect();
         for forms in [false, true, false, true] {
             let mut library = ModelLibrary { forms: Some(forms), ..Default::default() };
@@ -4251,7 +4287,7 @@ mod tests {
         let mut vfs = ta_vfs::Vfs::new();
         vfs.mount_game_dir(&install.root, "base").unwrap();
         let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
-        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1, mean: [128; 3] });
+        let texture = |name: &str| Some(TextureRef { layer: 0, frames: 1, emissive: emissive_texture(name), roughness: 0.5, metallic: 0.1 });
         std::fs::create_dir_all(&out).unwrap();
         for name in names.split(',') {
             let model = Model3do::parse(&vfs.read(&format!("objects3d/{name}.3do")).unwrap()).unwrap();
@@ -4436,7 +4472,7 @@ mod tests {
             .collect()
     }
 
-    /// `worn_edges` as it was: each face's outline worked out again for every point looked at.
+    /// `worn_edges` with each face's outline worked out again for every point looked at.
     fn worn_edges_point_by_point(faces: &[&Face], late: &[bool]) -> Vec<Vec<WornEdge>> {
         const FLAT: f32 = 0.96;
         const RIM: f32 = 0.45;
@@ -4475,6 +4511,7 @@ mod tests {
             .enumerate()
             .map(|(i, f)| {
                 let n = f.corners.len();
+                let whole = n <= 4 && (0..n).all(|k| (f.corners[(k + 1) % n] - f.corners[k]).length_squared() >= 1e-6);
                 let mut edges: Vec<WornEdge> = (0..n)
                     .filter_map(|k| {
                         let (a, b) = (f.corners[k], f.corners[(k + 1) % n]);
@@ -4510,90 +4547,21 @@ mod tests {
                                 }
                             }
                         };
-                        (weight != 0.0).then_some(WornEdge { at: a, inward, weight })
+                        (whole || weight != 0.0).then_some(WornEdge { at: a, inward, weight, fold: false })
                     })
                     .collect();
-                edges.sort_by(|x, y| y.weight.abs().total_cmp(&x.weight.abs()));
-                edges.truncate(4);
+                if !whole {
+                    edges.sort_by(|x, y| y.weight.abs().total_cmp(&x.weight.abs()));
+                    edges.truncate(4);
+                }
                 edges
             })
             .collect()
     }
 
-    /// `open_edges` as it was: each face's outline worked out again for every point looked at,
-    /// and every face's edges measured to every edge's middle.
-    fn open_edges_point_by_point(faces: &[&Face], back: &[bool], late: &[bool]) -> Vec<Vec<bool>> {
-        let key = |p: Vec3| [(p.x * 8.0).round() as i32, (p.y * 8.0).round() as i32, (p.z * 8.0).round() as i32];
-        let edge_key = |a: Vec3, b: Vec3| {
-            let (ka, kb) = (key(a), key(b));
-            if ka <= kb { (ka, kb) } else { (kb, ka) }
-        };
-        let mut by_edge: HashMap<([i32; 3], [i32; 3]), Vec<usize>> = HashMap::new();
-        for (i, f) in faces.iter().enumerate() {
-            let n = f.corners.len();
-            for k in 0..n {
-                by_edge.entry(edge_key(f.corners[k], f.corners[(k + 1) % n])).or_default().push(i);
-            }
-        }
-        // Whether `p` is on face `g`'s outline or inside it, in its plane.
-        let on_face = |g: &Face, p: Vec3| {
-            if (p - g.corners[0]).dot(g.normal).abs() > 0.2 {
-                return false;
-            }
-            let n = g.corners.len();
-            let centre = g.corners.iter().copied().sum::<Vec3>() / n as f32;
-            (0..n).all(|k| {
-                let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
-                let mut inward = g.normal.cross(b - a).normalize_or_zero();
-                if (centre - a).dot(inward) < 0.0 {
-                    inward = -inward;
-                }
-                (p - a).dot(inward) > -0.25
-            })
-        };
-        let on_edge = |g: &Face, p: Vec3| {
-            let n = g.corners.len();
-            (0..n).any(|k| {
-                let (a, b) = (g.corners[k], g.corners[(k + 1) % n]);
-                let ab = b - a;
-                let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
-                (a + ab * t).distance(p) < 0.15
-            })
-        };
-        let centres: Vec<Vec3> = faces.iter().map(|f| f.corners.iter().copied().sum::<Vec3>() / f.corners.len().max(1) as f32).collect();
-        let twin = |i: usize, j: usize| (back[i] || back[j]) && faces[i].normal.dot(faces[j].normal) < -0.95 && centres[i].distance(centres[j]) < 0.05 && faces[i].corners.len() == faces[j].corners.len();
-        faces
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let n = f.corners.len();
-                (0..n)
-                    .map(|k| {
-                        let (a, b) = (f.corners[k], f.corners[(k + 1) % n]);
-                        if by_edge[&edge_key(a, b)].iter().any(|&j| j != i && !twin(i, j) && !(late[j] && !late[i])) {
-                            return false;
-                        }
-                        if faces.len() > DENSE_FACES {
-                            return true;
-                        }
-                        let mid = (a + b) * 0.5;
-                        !faces.iter().enumerate().any(|(j, g)| {
-                            j != i
-                                && !twin(i, j)
-                                && !(late[j] && !late[i])
-                                && (g.normal.dot(f.normal) < 0.96 && on_face(g, a) && on_face(g, b) && on_face(g, mid)
-                                    || on_edge(g, mid) && on_edge(g, a.lerp(b, 0.25)) && on_edge(g, a.lerp(b, 0.75)))
-                        })
-                    })
-                    .collect()
-            })
-            .collect()
-    }
-
-    /// With each face's outline worked out once and faces far from an edge passed over, the edge
-    /// searches find what they found point by point, to the bit: on boxes, steps, sheets and
-    /// scatters of faces in every size, near and far from each other's edges, at the origin and
-    /// far from it.
+    /// With each face's outline worked out once, the edge search finds what it finds point by
+    /// point, to the bit: on boxes, steps, sheets and scatters of faces in every size, near and far
+    /// from each other's edges, at the origin and far from it.
     #[test]
     fn the_edges_are_found_as_they_were_point_by_point() {
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
@@ -4648,18 +4616,15 @@ mod tests {
         let mut edges = 0;
         for faces in &pieces {
             let refs: Vec<&Face> = faces.iter().collect();
-            for flags in 0..4 {
-                let late: Vec<bool> = (0..refs.len()).map(|i| flags & 1 != 0 && i % 3 == 0).collect();
-                let back: Vec<bool> = (0..refs.len()).map(|i| flags & 2 != 0 && i % 2 == 0).collect();
-                let (worn, was) = (worn_edges(&refs, &late), worn_edges_point_by_point(&refs, &late));
+            for late in [false, true] {
+                let late: Vec<bool> = (0..refs.len()).map(|i| late && i % 3 == 0).collect();
+                let (worn, was) = (worn_edges(&refs, &late, &vec![false; refs.len()]), worn_edges_point_by_point(&refs, &late));
                 assert_eq!(worn.len(), was.len());
                 for (w, v) in worn.iter().zip(&was) {
                     let bits = |e: &WornEdge| (e.at.to_array().map(f32::to_bits), e.inward.to_array().map(f32::to_bits), e.weight.to_bits());
                     assert_eq!(w.iter().map(bits).collect::<Vec<_>>(), v.iter().map(bits).collect::<Vec<_>>());
                 }
-                let open = open_edges(&refs, &back, &late);
-                assert_eq!(open, open_edges_point_by_point(&refs, &back, &late));
-                edges += open.iter().flatten().filter(|&&o| !o).count();
+                edges += worn.iter().flatten().filter(|e| e.weight != 0.0 && e.weight != 0.45).count();
             }
         }
         assert!(edges > 100, "faces met along their edges: {edges}");
@@ -4668,7 +4633,7 @@ mod tests {
     #[test]
     fn a_boxs_edges_are_all_worn() {
         let faces = boxed(Vec3::ZERO, Vec3::splat(10.0));
-        let edges = worn_edges(&faces.iter().collect::<Vec<_>>(), &vec![false; faces.len()]);
+        let edges = worn_edges(&faces.iter().collect::<Vec<_>>(), &vec![false; faces.len()], &vec![false; faces.len()]);
         for (face, worn) in faces.iter().zip(&edges) {
             assert_eq!(worn.len(), 4);
             for e in worn {
@@ -4703,10 +4668,9 @@ mod tests {
             .collect();
         let refs: Vec<&Face> = faces.iter().collect();
         let started = std::time::Instant::now();
-        let open = open_edges(&refs, &vec![false; refs.len()], &vec![false; refs.len()]);
-        let worn = worn_edges(&refs, &vec![false; refs.len()]);
-        assert!(open.iter().all(|edges| edges.len() == 3 && edges.iter().all(|&o| o)));
+        let worn = worn_edges(&refs, &vec![false; refs.len()], &vec![false; refs.len()]);
         assert_eq!(worn.len(), faces.len());
+        assert!(worn.iter().all(|edges| edges.len() == 3 && edges.iter().all(|e| e.weight > 0.0)));
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
     }
 
@@ -4725,7 +4689,7 @@ mod tests {
                 && f.corners.iter().all(|p| p.y <= 5.0 + 1e-3))
         });
         let refs: Vec<&Face> = faces.iter().collect();
-        let edges = worn_edges(&refs, &vec![false; refs.len()]);
+        let edges = worn_edges(&refs, &vec![false; refs.len()], &vec![false; refs.len()]);
         let top = faces
             .iter()
             .position(|f| f.normal.y > 0.9 && f.corners.iter().all(|p| (p.y - 5.0).abs() < 1e-3))

@@ -1,22 +1,32 @@
 //! Reborn's paint: each of TA's unit textures redrawn at 128 texels a side from the player's own
-//! install, when the game loads (nothing of it is stored or shipped).
+//! install, when the game loads (nothing of it is stored or shipped). It is the paint's pattern and
+//! colours, TA's; what the paint is made of and how it has worn (its grain, scratches, chips and
+//! dirt) is laid over it by the shader, as fine on every face (material.rs, `war_paint` in
+//! unit.wgsl).
 //!
 //! TA painted its textures small (most are 32 × 32) and dithered, and it painted their light in:
 //! the same pattern comes lit and in shade (ArmCam3a to 3d, CorV04b to 04d), the faces turned
 //! to the light given the bright one. Reborn lights its models itself, so a family's darker
-//! variants are first brought up towards its brighter ones (`Source::gain`). Then the palette's
-//! noise goes, its painted detail kept: flecks of other hues (pink, green and blue in a khaki or
-//! a grey) take the hue round them, lone texels unlike all but one of their neighbours the
+//! variants are first brought half of the way up to its brighter ones (`family_gains`). Then the
+//! palette's noise goes, its painted detail kept: flecks of other hues (pink, green and blue in a
+//! khaki or a grey) take the hue round them, lone texels unlike all but one of their neighbours the
 //! median round them (lines a texel wide, lamps and clusters of two texels and more stay), and
 //! the dots of an ordered dither the mean of themselves and the shade round them. An
 //! edge-keeping smoothing mixes the rest of the dither as the eye does, hues more than light,
-//! and light more on neutral metal than on coloured paint (whose camouflage it would wash out).
+//! and light more on neutral metal than on coloured paint (whose pattern it would wash out).
 //! Then the texture is enlarged by palette snapping: a smooth enlargement gives each new texel
 //! its rough colour, and that colour is drawn towards the nearest of the colours round it.
 //! Edges come out crisp, thin panel lines survive, and the colours stay the artist's. TA's
-//! mottled paints (its camouflages and noise) are then refinished: their blotches calmed into a
-//! factory paint, their lines and their broad shades kept (`refinished`). The relief of the
-//! paint (its panel lines and recesses) becomes a normal map.
+//! camouflages are painted again instead, in the few paints they stand for (camouflage.rs). Its
+//! ramps, a barrel's shading painted on, run evenly instead of in bands of the palette's shades
+//! (`even_ramp`, `ramped`); its bare metals lose the palette's lavender for a cold steel
+//! (`cold_steel`), its chrome the sky painted into it (`chromes`), its rust the pink it was mixed
+//! from (`rusted`), its blues the purple they run out into (`blued`), its solar cells their frayed
+//! edges (`even_bars`), a hovercraft's skirts the red row astray along one side (`unframed`). The
+//! players' colours are matte, a little darker and greyer than TA's (`TEAM_GAIN`). The finest of
+//! the paint's lines and spots (its panel lines, vents and studs) become a normal map, cut and
+//! standing a little; its broad shades lie flat (`fine_relief`): a relief of those was a pillow
+//! under every panel.
 
 use std::sync::LazyLock;
 
@@ -25,24 +35,69 @@ use ta_formats::image::{IndexedImage, Palette};
 use crate::util::{ByteSteps, after};
 
 pub(super) const SIZE: u32 = 128;
+
 /// TA painted its brightest metal with the light in it (chrome's sheen, white panels): lit by
 /// Reborn as well, it would blow out to blank white. Above this luminance (linear) the paint's
 /// light rises only by this share: TA's white comes out about as bright as sRGB 220.
 const SHOULDER: (f32, f32) = (0.5, 0.42);
 
-fn shouldered(c: [f32; 3]) -> [f32; 3] {
-    let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    if l <= SHOULDER.0 {
-        return c;
+fn luminance(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// The paint (`w` by `h`, linear) with its brightest places brought down to the shoulder, each
+/// texel by the light round it rather than by its own: the lines between white plates keep
+/// their contrast, which a curve over each texel would press flat.
+fn shouldered(paint: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
+    if paint.iter().all(|&c| luminance(c) <= SHOULDER.0) {
+        return paint.to_vec();
     }
-    let k = (SHOULDER.0 + (l - SHOULDER.0) * SHOULDER.1) / l;
-    c.map(|v| v * k)
+    // (The mean over a square of about a quarter of the picture, by sums over its rows and columns.)
+    let mean = |src: Vec<f32>, across: bool| -> Vec<f32> {
+        let (n, lines) = if across { (w, h) } else { (h, w) };
+        let reach = (n / 8).max(1);
+        let at = |line: usize, k: usize| if across { line * w + k } else { k * w + line };
+        let mut out = vec![0.0; w * h];
+        for line in 0..lines {
+            for k in 0..n {
+                let (from, to) = (k.saturating_sub(reach), (k + reach + 1).min(n));
+                out[at(line, k)] = (from..to).map(|j| src[at(line, j)]).sum::<f32>() / (to - from) as f32;
+            }
+        }
+        out
+    };
+    let light = mean(mean(paint.iter().map(|&c| luminance(c)).collect(), true), false);
+    paint
+        .iter()
+        .zip(light)
+        .map(|(&c, l)| {
+            let k = if l <= SHOULDER.0 { 1.0 } else { (SHOULDER.0 + (l - SHOULDER.0) * SHOULDER.1) / l };
+            c.map(|v| (v * k).min(1.0))
+        })
+        .collect()
+}
+
+/// TA's greys step from 235 to white with nothing between them but two pale pinks (255, 235, 243
+/// and 255, 231, 255), which its dithers took for the grey that is missing: drawn smooth, a
+/// hovercraft's skirts and a missile came out in pink enamel. Whether a colour is one of those; it
+/// is read as that grey.
+fn palest([r, g, b]: [u8; 3]) -> bool {
+    r == 255 && g > 228 && b >= g
 }
 
 /// How bright the players' colours are drawn (linear), of TA's paint: TA picked them for its own
 /// light, near the top of the range; lit by Reborn's sun they would sit on the tone curve's
 /// shoulder, every face the same flat electric blue. A little lower, the light shapes them.
-const TEAM_GAIN: f32 = 0.78;
+const TEAM_GAIN: f32 = 0.68;
+/// TA's chrome (model.rs `BRUSHED`): it painted the sky's reflections into it, white on pale blue,
+/// and Reborn's own sky is mirrored in it as well: a tank's skirts came out as ice. It is plain
+/// steel here, which shows them by its light alone, so it is darker where TA's is blue: by this
+/// share of its light for a colour (Oklab chroma) of one. Without it the Goliath's covers, a band
+/// of white beside one of blue, were blank slabs.
+const CHROME_BLUE: f32 = 2.2;
+/// Its colour (Oklab, a share of its light), hardly any, and cold: the sky's own blue is in the
+/// light on it (and unit.wgsl mirrors that sky in it half grey).
+const CHROME_TINT: [f32; 2] = [-0.0113, -0.0118];
 /// A tread's links (linear): the steel in their gaps, and on their worn tops.
 const TREAD_STEEL: ([f32; 3], [f32; 3]) = ([0.012, 0.012, 0.011], [0.2, 0.19, 0.175]);
 pub(super) const MIP_COUNT: u32 = 8;
@@ -52,24 +107,30 @@ pub(super) struct Source<'a> {
     pub image: &'a IndexedImage,
     /// How much brighter to make it (linear light): towards its family's lit variants.
     pub gain: f32,
+    pub kind: Kind,
+}
+
+/// What kind of paint a texture is, by its name and its frames: how Reborn draws it.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Kind {
     pub roughness: f32,
     pub metallic: f32,
-    /// Team colours, lights and animations: their paint kept exactly, flat, never smoothed.
+    /// Team colours, lights and animations: their paint kept exactly, flat, never smoothed (but
+    /// for a light's that only `fades`).
     pub protected: bool,
     /// A player's colour: a little darker than TA painted it (`TEAM_GAIN`).
     pub team: bool,
     /// A track's tread (TA's `Tredside`): its links in the dark steel of Reborn's tracks, as on
     /// the sides the kit rebuilds (TA painted them a pale blue).
     pub tread: bool,
-    /// One of TA's mottled paints (`mottled`): refinished (`refinished`).
-    pub mottled: bool,
-}
-
-/// Whether a texture is one of TA's mottled paints, by its name: its camouflages (`ArmCam3a`,
-/// `CoCam10a`, `Juncam01`, `descamo2`, `camob3`) and its noise (`graynoise3`, `noise6a`).
-pub(super) fn mottled(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name.contains("cam") || name.contains("noise")
+    /// One of TA's camouflages (`camouflage::is_one`): painted again in its few paints.
+    pub camouflage: bool,
+    /// TA's chrome: plain steel (`chromes`).
+    pub chrome: bool,
+    /// One of TA's ramps, by its name (`RAMPS` in model.rs): see `even_ramp`.
+    pub ramp: bool,
+    /// A solar collector's cells, by the name (`CELLS` in model.rs): see `even_bars`.
+    pub cells: bool,
 }
 
 pub(super) struct SurfaceMaps {
@@ -80,9 +141,9 @@ pub(super) struct SurfaceMaps {
     pub physical: Vec<Vec<u8>>,
 }
 
-type Lab = [f32; 3];
+pub(super) type Lab = [f32; 3];
 
-fn to_lab(c: [f32; 3]) -> Lab {
+pub(super) fn to_lab(c: [f32; 3]) -> Lab {
     let l = 0.412_221_47 * c[0] + 0.536_332_55 * c[1] + 0.051_445_99 * c[2];
     let m = 0.211_903_5 * c[0] + 0.680_699_5 * c[1] + 0.107_396_96 * c[2];
     let s = 0.088_302_46 * c[0] + 0.281_718_85 * c[1] + 0.629_978_7 * c[2];
@@ -106,20 +167,20 @@ fn from_lab(c: Lab) -> [f32; 3] {
     ]
 }
 
-fn dist2(a: Lab, b: Lab) -> f32 {
+pub(super) fn dist2(a: Lab, b: Lab) -> f32 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
 }
 
 /// A grid of colours with its size; reads past the edge take the edge's (TA's textures are
 /// stretched over one face each, never tiled).
-struct Grid<T> {
-    w: usize,
-    h: usize,
-    data: Vec<T>,
+pub(super) struct Grid<T> {
+    pub w: usize,
+    pub h: usize,
+    pub data: Vec<T>,
 }
 
 impl<T: Copy> Grid<T> {
-    fn at(&self, x: isize, y: isize) -> T {
+    pub fn at(&self, x: isize, y: isize) -> T {
         self.data[y.clamp(0, self.h as isize - 1) as usize * self.w + x.clamp(0, self.w as isize - 1) as usize]
     }
 }
@@ -175,8 +236,11 @@ fn despeckle(grid: &Grid<Lab>) -> Grid<Lab> {
                 let here = grid.at(x, y);
                 let near = around(grid, x, y);
                 let alike = near.iter().filter(|c| (c[1] - here[1]).hypot(c[2] - here[2]) < ALIKE).count();
+                if alike > 1 {
+                    return here;
+                }
                 let m = median(near);
-                let fleck = alike <= 1 && (m[1] - here[1]).hypot(m[2] - here[2]) > 2.0 * ALIKE && (here[0] - m[0]).abs() < LIGHT && here[1].hypot(here[2]) < VIVID;
+                let fleck = (m[1] - here[1]).hypot(m[2] - here[2]) > 2.0 * ALIKE && (here[0] - m[0]).abs() < LIGHT && here[1].hypot(here[2]) < VIVID;
                 if fleck { [here[0], m[1], m[2]] } else { here }
             })
             .collect(),
@@ -231,11 +295,11 @@ fn dedither(grid: &Grid<Lab>) -> Grid<Lab> {
 /// and those it mixes as the eye does, while the light and shade TA painted (camouflage, panel
 /// lines, mortar) stay. On neutral paint (TA's metals, their gradients dithered) it reaches
 /// further in light than on coloured paint, whose camouflage it would wash out.
-fn smooth(grid: &Grid<Lab>) -> Grid<Lab> {
+fn smooth(grid: &Grid<Lab>, stretch: f32) -> Grid<Lab> {
     // The range of light (Oklab) on neutral paint and on coloured paint, and the chroma round a
     // texel from which it counts as coloured; and the range of hue.
-    const NEUTRAL: f32 = 0.06;
-    const COLOURED: f32 = 0.032;
+    let neutral: f32 = 0.025 * stretch;
+    let coloured: f32 = 0.022 * stretch;
     const CHROMA: (f32, f32) = (0.02, 0.05);
     const HUE: f32 = 0.11;
     let range: Vec<f32> = (0..grid.h)
@@ -244,7 +308,7 @@ fn smooth(grid: &Grid<Lab>) -> Grid<Lab> {
             let chroma = |c: Lab| c[1].hypot(c[2]);
             let local = (around(grid, x, y).iter().map(|&c| chroma(c)).sum::<f32>() + chroma(grid.at(x, y))) / 9.0;
             let t = ((local - CHROMA.0) / (CHROMA.1 - CHROMA.0)).clamp(0.0, 1.0);
-            NEUTRAL + (COLOURED - NEUTRAL) * t * t * (3.0 - 2.0 * t)
+            neutral + (coloured - neutral) * t * t * (3.0 - 2.0 * t)
         })
         .collect();
     let mut cur = grid.data.clone();
@@ -275,38 +339,45 @@ fn smooth(grid: &Grid<Lab>) -> Grid<Lab> {
     Grid { w: grid.w, h: grid.h, data: cur }
 }
 
-/// TA's metal ramps (a barrel's or a pod's chrome): bands of the palette's greys stepping one
-/// way, each a few texels wide, which palette snapping would draw back into its steps, stripes
-/// each with a ridge in the relief. Where the light round a texel only climbs or only falls
-/// (along either way, nine texels), in steps no bigger than one or two of the palette's greys,
-/// on both sides of it along one of them (a ramp goes on; the edge of a patch of paint is one
-/// step, flat beyond), and the paint is neutral (not a camouflage's or a sign's colour), it is
-/// a ramp: the bands are evened out (each texel the mean of the 5 x 5 round it) and the
-/// enlargement keeps its smooth colour there. A line a texel wide (it falls and climbs back),
-/// an edge (a big step) and flat paint are none. The grid evened out, and where it ramps.
-fn deband(grid: &Grid<Lab>) -> (Grid<Lab>, Vec<f32>) {
+/// TA's metal ramps (a barrel's or a pod's chrome): bands of the palette's shades stepping one
+/// way, each a few texels wide and toothed into the next by its dither, which palette snapping
+/// would draw back into its steps, stripes each with a ridge in the relief. Where the light round
+/// a texel only climbs or only falls (along either way, over nine texels, each the mean of five
+/// side by side so that the teeth do not count), in steps no bigger than one or two of the
+/// palette's shades, on both sides of it (a ramp goes on; the edge of a patch of paint is one
+/// step, flat beyond), and no line runs along it, it is a ramp: the bands are evened out (each
+/// texel the mean of the 5 x 5 round it) and the enlargement keeps its smooth colour there. A
+/// line a texel wide, an edge (a big step) and flat paint are none. The grid evened out, and
+/// where it ramps.
+fn deband(grid: &Grid<Lab>, stretch: f32) -> (Grid<Lab>, Vec<f32>) {
     // Steps a ramp may take (Oklab lightness), a reversal it may not, how far it must go on
-    // each side of a texel, and how neutral its paint is.
-    const STEP: f32 = 0.07;
-    const BACK: f32 = 0.004;
-    const RISE: f32 = 0.012;
-    const NEUTRAL: f32 = 0.05;
-    let way = |x: isize, y: isize, dx: isize, dy: isize| -> (bool, bool) {
-        let l: [f32; 9] = std::array::from_fn(|k| grid.at(x + dx * (k as isize - 4), y + dy * (k as isize - 4))[0]);
+    // each side of a texel; and how much a line along it stands out, at least, over five texels
+    // of its length. (Of TA's own light: `stretch` as much as its variant was brought up.)
+    let [step, back, rise, line_out] = [0.07, 0.004, 0.012, 0.018].map(|v| v * stretch);
+    // (Sums of five texels in a row, along x and along y.)
+    let five = |dx: isize, dy: isize| Grid {
+        w: grid.w,
+        h: grid.h,
+        data: (0..grid.w * grid.h).map(|i| (-2..=2isize).map(|k| grid.at((i % grid.w) as isize + k * dx, (i / grid.w) as isize + k * dy)[0]).sum::<f32>() / 5.0).collect::<Vec<f32>>(),
+    };
+    let (along_x, along_y) = (five(1, 0), five(0, 1));
+    // (A ramp climbing along `(dx, dy)`: `side` holds the means across it, `line` those along it.)
+    let way = |x: isize, y: isize, dx: isize, dy: isize, side: &Grid<f32>, line: &Grid<f32>| -> (bool, bool) {
+        let l: [f32; 9] = std::array::from_fn(|k| side.at(x + dx * (k as isize - 4), y + dy * (k as isize - 4)));
         let d: [f32; 8] = std::array::from_fn(|k| l[k + 1] - l[k]);
-        let monotonic = d.iter().all(|&v| v >= -BACK) || d.iter().all(|&v| v <= BACK);
-        let calm = monotonic && d.iter().all(|v| v.abs() <= STEP);
-        (calm, calm && (l[4] - l[0]).abs() >= RISE && (l[8] - l[4]).abs() >= RISE)
+        let monotonic = d.iter().all(|&v| v >= -back) || d.iter().all(|&v| v <= back);
+        let across: [f32; 5] = std::array::from_fn(|k| line.at(x + dy * (k as isize - 2), y + dx * (k as isize - 2)));
+        let spread = across.iter().copied().fold(f32::MIN, f32::max) - across.iter().copied().fold(f32::MAX, f32::min);
+        let calm = monotonic && spread <= line_out && d.iter().all(|v| v.abs() <= step);
+        (calm, calm && (l[4] - l[0]).abs() >= rise && (l[8] - l[4]).abs() >= rise)
     };
     // (Calm: a ramp may pass here; going on: it does, both sides. A band's first and last texels
     // see one side flat: calm texels near one where it goes on are the ramp too.)
     let (calm, going): (Vec<bool>, Vec<bool>) = (0..grid.h)
         .flat_map(|y| (0..grid.w).map(move |x| (x as isize, y as isize)))
         .map(|(x, y)| {
-            let here = grid.at(x, y);
-            let ((calm_x, rise_x), (calm_y, rise_y)) = (way(x, y, 1, 0), way(x, y, 0, 1));
-            let calm = calm_x && calm_y && here[1].hypot(here[2]) < NEUTRAL;
-            (calm, calm && (rise_x || rise_y))
+            let ((calm_x, rise_x), (calm_y, rise_y)) = (way(x, y, 1, 0, &along_y, &along_x), way(x, y, 0, 1, &along_x, &along_y));
+            (calm_x || calm_y, rise_x || rise_y)
         })
         .unzip();
     let going = Grid { w: grid.w, h: grid.h, data: going };
@@ -333,6 +404,79 @@ fn deband(grid: &Grid<Lab>) -> (Grid<Lab>, Vec<f32>) {
         })
         .collect();
     (Grid { w: grid.w, h: grid.h, data }, ramp)
+}
+
+/// TA's ramps (`metal1a` to `3d`, `glass1` to `3`, `noise6a` to `6d`, `graynoise1` to `5`, a
+/// player's `Solgradb`): a barrel's or a plate's shading painted on, every row of it one shade
+/// (every column of `noise6`'s), most dithered into the next, so a band's edge is a row of teeth:
+/// enlarged, notches standing in the relief, as if the metal were torn paper. Where the eighths of
+/// each row have the row's own mean (a dither's have, on the whole, to `EVEN`; a picture's, a mod's
+/// under the same name, have not), every row's mean, the shade the eye mixed, and whether they are
+/// rows; none where it is no ramp.
+fn even_ramp(grid: &Grid<Lab>) -> Option<(Vec<Lab>, bool)> {
+    const EVEN: f32 = 0.022;
+    let (w, h) = (grid.w, grid.h);
+    if w < 8 || h < 8 {
+        return None;
+    }
+    // (How far the eighths of the lines are from their own line's mean, and those means: of the
+    // rows, each `w` texels a step of 1 apart, then of the columns.)
+    let lines = |count: usize, long: usize, next: usize, step: usize| -> (f32, Vec<Lab>) {
+        let mean = |line: usize, from: usize, to: usize| -> Lab {
+            let mut sum = [0.0f32; 3];
+            for c in (from..to).map(|k| grid.data[line * next + k * step]) {
+                for k in 0..3 {
+                    sum[k] += c[k];
+                }
+            }
+            sum.map(|v| v / (to - from) as f32)
+        };
+        let means: Vec<Lab> = (0..count).map(|line| mean(line, 0, long)).collect();
+        let off: f32 = means.iter().enumerate().map(|(line, &whole)| (0..8).map(|k| dist2(mean(line, k * long / 8, (k + 1) * long / 8), whole).sqrt()).sum::<f32>()).sum();
+        (off / (count * 8) as f32, means)
+    };
+    let ((across, rows), (down, columns)) = (lines(h, w, w, 1), lines(w, h, 1, w));
+    if across.min(down) > EVEN {
+        return None;
+    }
+    Some(if across <= down { (rows, true) } else { (columns, false) })
+}
+
+/// A ramp's lines (see `even_ramp`) enlarged to SIZE × SIZE as what its bands of the palette's
+/// shades stand for, one even run: each band has its shade at its middle, and from one band's
+/// middle to the next's it goes from the one to the other (evened over two of TA's texels each way:
+/// a row dithered from two shades lies between its neighbours by the dots it happened to get).
+fn ramped(lines: &[Lab], rows: bool) -> Vec<Lab> {
+    // (Lines as alike as this are one band.)
+    const ONE: f32 = 0.002;
+    let n = SIZE as usize;
+    let mut bands: Vec<(f32, Lab)> = Vec::new();
+    let mut from = 0;
+    for k in 1..=lines.len() {
+        if k == lines.len() || dist2(lines[k], lines[from]) > ONE * ONE {
+            bands.push(((from + k) as f32 * 0.5, lines[from]));
+            from = k;
+        }
+    }
+    let run: Vec<Lab> = (0..n)
+        .map(|k| {
+            let at = (k as f32 + 0.5) * lines.len() as f32 / n as f32;
+            let next = bands.partition_point(|&(middle, _)| middle <= at);
+            let ((a, before), (b, after)) = (bands[next.saturating_sub(1)], bands[next.min(bands.len() - 1)]);
+            let t = if b > a { (at - a) / (b - a) } else { 0.0 };
+            std::array::from_fn(|c| before[c] + (after[c] - before[c]) * t)
+        })
+        .collect();
+    let reach = (2 * n / lines.len()).clamp(1, 16);
+    let shades: Vec<Lab> = (0..n)
+        .map(|k| {
+            // (No further than the ramp's nearer end: it ends in the shade it ends in.)
+            let reach = reach.min(k).min(n - 1 - k);
+            let near = &run[k - reach..=k + reach];
+            std::array::from_fn(|c| near.iter().map(|shade| shade[c]).sum::<f32>() / near.len() as f32)
+        })
+        .collect();
+    (0..n * n).map(|i| shades[if rows { i / n } else { i % n }]).collect()
 }
 
 /// A feature's painting in TA's palette (a tree, a rock, a ruin) calmed as the units' paint is
@@ -442,41 +586,208 @@ pub(crate) fn calm_sprite(w: usize, h: usize, rgba: &mut [u8]) {
     }
 }
 
-/// TA's grey metal, its paint lit as TA lit it: a palette with few true greys, whose light greys
-/// lean lavender, and blotches of painted sheen (the Arm ships' hulls, light plates of it, read
-/// as lavender marble or ice once Reborn's sun and sky light them too). Paint that is grey on
-/// the whole with that cool cast (its mean chroma low, its mean hue towards blue; `n` texels a
-/// side) loses it, its cool texels' colour by a quarter and its lighter ones' (above its mean
-/// light) up to two thirds, and its soft painted sheen (what of it a blur over a twenty-fourth
-/// of it rises above the mean) by half; its fine detail (rivets, lines, edges) stays.
-/// Camouflage (olive, khaki: warm), signs and coloured metals keep their colours.
-/// Returned with the colours' Oklab when it leaves them as they were.
-fn true_greys(colour: Vec<[f32; 3]>, n: usize) -> (Vec<[f32; 3]>, Option<Vec<Lab>>) {
-    const GREY: (f32, f32) = (0.04, 0.07);
+/// What a grey paint's steel is, by the colour it has on the whole: its hue (a direction in Oklab),
+/// how much of the paint's own colour it has, and that up to how much.
+struct Steel {
+    hue: [f32; 2],
+    share: f32,
+    most: f32,
+}
+
+impl Steel {
+    /// Of a paint whose colours come to `a` and `b` on the whole. Where that is lavender, the
+    /// palette's cast and not the artist's (its lightest greys), steel's own hue, a cold blue-grey,
+    /// and little of it. Where it is a blue, the artist meant one (a Peewee's visor and its guns of
+    /// blued steel, `metal1b`; the sky in the Core's polished steel, `glass2`): most of it, half of
+    /// the way to steel's hue.
+    fn of(a: f32, b: f32) -> Steel {
+        const HUE: [f32; 2] = [-0.47, -0.883];
+        // (Blue up to 267 degrees, lavender from 278.)
+        let chroma = a.hypot(b).max(1e-5);
+        let blue = 1.0 - ((a / chroma + 0.06) / 0.2).clamp(0.0, 1.0);
+        let hue = [HUE[0] + (a / chroma - HUE[0]) * 0.5 * blue, HUE[1] + (b / chroma - HUE[1]) * 0.5 * blue];
+        let length = hue[0].hypot(hue[1]).max(1e-5);
+        Steel { hue: hue.map(|v| v / length), share: 0.42 + 0.38 * blue, most: 0.02 + 0.025 * blue }
+    }
+
+    /// A colour of that paint in it, its light kept.
+    fn colour(&self, c: Lab) -> Lab {
+        let tint = (c[1].hypot(c[2]) * self.share).min(self.most);
+        [c[0], self.hue[0] * tint, self.hue[1] * tint]
+    }
+}
+
+/// A colour of TA's chrome as the steel it is here (`CHROME_BLUE`, `CHROME_TINT`).
+fn chromes(c: Lab) -> Lab {
+    let light = c[0] * (1.0 - (c[1].hypot(c[2]) * CHROME_BLUE).min(1.0));
+    [light, light * CHROME_TINT[0], light * CHROME_TINT[1]]
+}
+
+/// A row along a picture's edge in a red or a maroon that nothing beside it has: a slip of the tools
+/// TA's textures were made with, as the violet ones are that `mend_edges` in model.rs mends for both
+/// styles. The grey skirts of the Arm's hovercraft (ArmHov01 to 07) have one, a maroon line down the
+/// end of each. Its texels take the colours of the row inside it, if they are most of it. (Enhanced
+/// Classic keeps it, as TA drew it.)
+fn unframed(paint: &mut Grid<Lab>) {
+    const RED: f32 = 0.03;
+    let (w, h) = (paint.w, paint.h);
+    if w < 4 || h < 4 {
+        return;
+    }
+    // Each side: its first texel, the way along it, the way in, how long it is.
+    for (first, along, inwards, len) in [(0, 1, w as isize, w), ((h - 1) * w, 1, -(w as isize), w), (0, w, 1, h), (w - 1, w, -1, h)] {
+        let side: Vec<(usize, usize)> = (0..len).map(|k| (first + k * along, (first + k * along).wrapping_add_signed(inwards))).collect();
+        let red = |i: usize| paint.data[i][1];
+        let stray: Vec<(usize, usize)> = side.iter().copied().filter(|&(edge, inside)| red(edge) > RED && red(edge) - red(inside) > RED).collect();
+        // (A stripe of TA's is broader than a row; a fleck or two inside it is no stripe.)
+        if stray.len() * 2 < len || side.iter().filter(|&&(_, inside)| red(inside) > RED).count() * 2 > len {
+            continue;
+        }
+        for (edge, inside) in stray {
+            paint.data[edge] = paint.data[inside];
+        }
+    }
+}
+
+/// TA's rust: its palette has no ramp of it, and a girder in rust (ArmBui2b, a battleship's tower)
+/// is a pink and a khaki dithered into each other, which the eye mixed to a dull brown. Drawn crisp
+/// the pink was flesh, and turned to rust alone, beside the khaki, an orange. Where a paint is
+/// reddish on the whole (this much of its light is colour, its mean hue between a red's and an
+/// orange's), its colours are drawn together round old rust's hue instead, as strong as they came to
+/// mixed, and a little darker. A paint with a red in it as strong as a sign's (`SIGN` of its light:
+/// the Core's stripes on grey steel, 0.38 and more; no girder's is over 0.31) is no rust, and its
+/// duller reds are that one's shades.
+fn rusted(paint: &mut [Lab]) {
+    const COLOURED: f32 = 0.04;
+    const SIGN: f32 = 0.35;
+    // (Old rust's hue, at 62 degrees in Oklab; how much of what sets a texel apart from it is left;
+    // and how much darker rust is than the paint it ate.)
+    const RUST: [f32; 2] = [0.469, 0.883];
+    const APART: f32 = 0.42;
+    const DARKER: f32 = 0.1;
+    let count = paint.len().max(1) as f32;
+    let [light, a, b] = [0, 1, 2].map(|k| paint.iter().map(|c| c[k]).sum::<f32>() / count);
+    let chroma = a.hypot(b);
+    if chroma < light * COLOURED || a.min(b) < chroma * 0.26 || paint.iter().any(|c| c[1].hypot(c[2]) > c[0].max(0.12) * SIGN) {
+        return;
+    }
+    // (Of the coloured texels, not of the greys among them: how strong a colour they come to together,
+    // of their light.)
+    let coloured = |c: &Lab| ((c[1].hypot(c[2]) - 0.02) / 0.02).clamp(0.0, 1.0);
+    let [light, a, b] = [0, 1, 2].map(|k| paint.iter().map(|c| c[k] * coloured(c)).sum::<f32>());
+    let (strong, together) = (a.hypot(b) / light.max(1e-5), a.hypot(b).max(1e-5));
+    for c in paint {
+        // (Within some 80 degrees of that mean, a khaki too: no lamp's green or blue.)
+        let like = (c[1] * a + c[2] * b) / (c[1].hypot(c[2]) * together).max(1e-6);
+        let t = coloured(c) * (like / 0.15).clamp(0.0, 1.0);
+        let rust = RUST.map(|v| v * strong * c[0]);
+        *c = [c[0] * (1.0 - DARKER * t), c[1] + (rust[0] - c[1]) * (1.0 - APART) * t, c[2] + (rust[1] - c[2]) * (1.0 - APART) * t];
+    }
+}
+
+/// The shades of TA's blues: past its darkest and its lightest the palette goes on in purples, and
+/// a solar collector's cells (`CorSol1a`, `coresolar01a`), straight bars of blue, run out into them at
+/// their edges. Taken for flecks those went black, and the bars tapered like drips. In a paint blue
+/// on this much of it (`CorV06a`'s small screens are on an eighth, and keep their purple glow), and on
+/// more than is purple, the purples take that blue's hue, their light and how strong they are kept.
+fn blued(paint: &mut [Lab]) {
+    const BLUE: f32 = 0.15;
+    // (How far to purple a cool colour lies: its red against its blue, in Oklab.)
+    let lean = |c: &Lab| c[1] / -c[2];
+    let is_blue = |c: &Lab| c[2] < -0.03 && lean(c) < 0.1;
+    let is_purple = |c: &Lab| c[2] < -0.025 && lean(c) > 0.15;
+    let blues = paint.iter().filter(|c| is_blue(c)).count();
+    if (blues as f32) < paint.len() as f32 * BLUE || blues < paint.iter().filter(|c| is_purple(c)).count() {
+        return;
+    }
+    let [a, b] = [1, 2].map(|k| paint.iter().filter(|c| is_blue(c)).map(|c| c[k]).sum::<f32>());
+    let hue = [a / a.hypot(b), b / a.hypot(b)];
+    for c in paint.iter_mut().filter(|c| is_purple(c)) {
+        let (chroma, purple) = (c[1].hypot(c[2]), ((lean(c) - 0.15) / 0.1).min(1.0));
+        *c = [c[0], c[1] + (hue[0] * chroma - c[1]) * purple, c[2] + (hue[1] * chroma - c[2]) * purple];
+    }
+}
+
+/// A solar collector's cells: straight bars down the texture, their edges frayed by the dither
+/// (their colour first made one blue, `blued`). Each texel becomes the mean of those above and below
+/// it that are like it, twice over, so a bar is even down its length. The grey frames across them
+/// (a row with hardly a blue in it) are dithered too, one texel in five light, which enlarged were
+/// stitches: their texels take the mean along the row instead, but for a sun's glint on it.
+fn even_bars(paint: &mut Grid<Lab>) {
+    const FRAME: f32 = 0.125;
+    // How far each way texels are gathered, and how alike they are in light and in hue.
+    const OF_FRAME: (usize, f32, f32) = (10, 0.35, 1.0);
+    const OF_BAR: (usize, f32, f32) = (6, 0.08, 0.025);
+    let (w, h) = (paint.w.max(1), paint.h);
+    let frame: Vec<bool> = paint.data.chunks_exact(w).map(|row| (row.iter().filter(|c| c[2] < -0.03).count() as f32) < w as f32 * FRAME).collect();
+    for _ in 0..2 {
+        paint.data = (0..paint.data.len())
+            .map(|i| {
+                let (here, framed) = (paint.data[i], frame[i / w]);
+                let ((reach, light, hue), at, len, step) = if framed { (OF_FRAME, i % w, w, 1) } else { (OF_BAR, i / w, h, w) };
+                let (mut acc, mut total) = ([0.0f32; 3], 0.0f32);
+                // (A bar goes on past a frame, which is no part of it.)
+                for k in (at.saturating_sub(reach)..(at + reach + 1).min(len)).filter(|&k| framed || !frame[k]) {
+                    let c = paint.data[i + k * step - at * step];
+                    let off = (k as f32 - at as f32) / reach as f32;
+                    let unlike = (c[0] - here[0]).powi(2) / (2.0 * light * light) + ((c[1] - here[1]).powi(2) + (c[2] - here[2]).powi(2)) / (2.0 * hue * hue);
+                    let near = (-2.5 * off * off - unlike).exp();
+                    for k in 0..3 {
+                        acc[k] += c[k] * near;
+                    }
+                    total += near;
+                }
+                acc.map(|v| v / total)
+            })
+            .collect();
+    }
+}
+
+/// TA's bare metal, painted lit: a palette with few true greys, whose light greys lean lavender,
+/// and blotches of painted sheen (the Arm ships' hulls, light plates of it, read as lavender
+/// marble or ice once Reborn's sun and sky light them too). Paint that is grey on the whole with
+/// that cool cast (its mean chroma low, its mean hue towards blue; `n` texels a side) becomes cold
+/// steel: its cool texels turn from lavender to steel's own blue-grey, little of it, or keep most of
+/// a blue (`Steel::of`), and its soft painted sheen (what of it a blur over a twenty-fourth of it
+/// rises above the mean) goes by half; its light and its fine detail (rivets, lines, edges) stay.
+/// In a paint that is lavender as a whole (`Arm02b`, the Arm ships' plates) the purples dithered
+/// into it go with it, strong as they are.
+/// Camouflage (olive, khaki: warm), rust, signs and coloured metals keep their colours.
+fn cold_steel(lab: Vec<Lab>, n: usize) -> Vec<Lab> {
+    const GREY: (f32, f32) = (0.055, 0.09);
     const COOL: f32 = 0.012;
     const SHEEN: f32 = 0.5;
-    let lab: Vec<Lab> = colour.iter().map(|&c| to_lab(c)).collect();
+    // (A colour as strong as this in it is a colour: a solar collector's cells, a lamp. So is a
+    // violet clear of lavender, how far it leans from blue to red, at half that strength: a Core
+    // aircraft plant's lit windows, `etch02`, thinned by the dither. The purples in the dark
+    // shades are weaker yet, and are the steel's.)
+    const STRONG: (f32, f32) = (0.055, 0.09);
+    const VIOLET: ((f32, f32), (f32, f32)) = ((0.55, 0.85), (0.02, 0.035));
+    let past = |v: f32, (from, to): (f32, f32)| ((v - from) / (to - from)).clamp(0.0, 1.0);
     let count = lab.len().max(1) as f32;
     let chroma = lab.iter().map(|c| c[1].hypot(c[2])).sum::<f32>() / count;
     let cool = (-lab.iter().map(|c| c[2]).sum::<f32>() / count / COOL).clamp(0.0, 1.0);
     let grey = (1.0 - ((chroma - GREY.0) / (GREY.1 - GREY.0)).clamp(0.0, 1.0)) * cool;
     if grey <= 0.0 || lab.len() != n * n {
-        return (colour, Some(lab));
+        return lab;
     }
-    let middle = lab.iter().map(|c| c[0]).sum::<f32>() / lab.len() as f32;
+    let [middle, a, b] = [0, 1, 2].map(|k| lab.iter().map(|c| c[k]).sum::<f32>() / lab.len() as f32);
+    let whole = Steel::of(a, b);
+    let lean = |a: f32, b: f32| a / (-b).max(1e-4);
+    let lavender = past(lean(a, b), (0.1, 0.25)) * (1.0 - past(lean(a, b), (0.45, 0.6)));
     let light: Vec<f32> = lab.iter().map(|c| c[0]).collect();
     let soft = gaussian(&light, n, n as f32 / 24.0);
-    let greys = lab
-        .iter()
+    lab.iter()
         .zip(soft)
         .map(|(&c, soft)| {
-            let up = ((c[0] - middle) / 0.12).clamp(0.0, 1.0);
-            let cast = (-c[2] / 0.015).clamp(0.0, 1.0);
-            let keep = 1.0 - grey * cast * (0.25 + 0.4 * up * up * (3.0 - 2.0 * up));
-            from_lab([c[0] - grey * SHEEN * (soft - middle).max(0.0), c[1] * keep, c[2] * keep])
+            let chroma = c[1].hypot(c[2]);
+            let violet = past(lean(c[1], c[2]), VIOLET.0) * past(chroma, VIOLET.1);
+            let kept = past(chroma, STRONG).max(violet) * (1.0 - lavender * past(lean(c[1], c[2]), (0.05, 0.2)));
+            let cast = grey * (-c[2] / 0.015).clamp(0.0, 1.0) * (1.0 - kept);
+            let steel = whole.colour(c);
+            [c[0] - grey * SHEEN * (soft - middle).max(0.0), c[1] + (steel[1] - c[1]) * cast, c[2] + (steel[2] - c[2]) * cast]
         })
-        .collect();
-    (greys, None)
+        .collect()
 }
 
 /// A separable Gaussian blur of an `n` x `n` grid, clamped at the edges.
@@ -522,41 +833,6 @@ fn gaussian(src: &[f32], n: usize, sigma: f32) -> Vec<f32> {
     down
 }
 
-/// How much of a mottled paint's blotches Reborn's refinish keeps: of their light, of their hue.
-const REFINISH: [f32; 2] = [0.35, 0.15];
-
-/// Reborn's refinish of TA's mottled paints (`mottled`; `n` texels a side): TA dithered its
-/// camouflage and noise in blotches a few of its texels across, of other shades and hues, which
-/// at 128 texels read as a soft, dirty smear. Split by size (in Oklab, by two Gaussians): what
-/// spans much of the face (two tones, a gradient, a painted panel) and what is a texel or two
-/// wide (panel lines, a grille, seams) stay; the blotches between keep `REFINISH` of their light
-/// and less of their hue, a clean factory paint of the camouflage's own colours. TA's mottle
-/// stays in its classic paint (Enhanced Classic, and liveries over TA's own paint: Heritage).
-/// (`lab`: the colours' Oklab, if worked out already.)
-fn refinished(colour: Vec<[f32; 3]>, n: usize, lab: Option<Vec<Lab>>) -> Vec<[f32; 3]> {
-    if colour.len() != n * n {
-        return colour;
-    }
-    let lab: Vec<Lab> = lab.unwrap_or_else(|| colour.iter().map(|&c| to_lab(c)).collect());
-    let channel = |c: usize| -> Vec<f32> { lab.iter().map(|t| t[c]).collect() };
-    let bands: Vec<(Vec<f32>, Vec<f32>)> = (0..3)
-        .map(|c| {
-            let values = channel(c);
-            (gaussian(&values, n, n as f32 / 48.0), gaussian(&values, n, n as f32 / 10.0))
-        })
-        .collect();
-    (0..n * n)
-        .map(|i| {
-            let mut out = [0.0; 3];
-            for (c, (fine, coarse)) in bands.iter().enumerate() {
-                let keep = REFINISH[usize::from(c > 0)];
-                out[c] = coarse[i] + (fine[i] - coarse[i]) * keep + (lab[i][c] - fine[i]);
-            }
-            from_lab(out)
-        })
-        .collect()
-}
-
 /// Catmull-Rom weights at `t` (0..1 between the middle two of four samples).
 fn cubic(t: f32) -> [f32; 4] {
     let (t2, t3) = (t * t, t * t * t);
@@ -570,7 +846,7 @@ fn cubic(t: f32) -> [f32; 4] {
 
 /// `x.floor()` for a place on the paint (finite, within 2^31 of nought): the same value, signed
 /// zero included, without the call a baseline x86-64 build makes for `floor`.
-fn floor(x: f32) -> f32 {
+pub(super) fn floor(x: f32) -> f32 {
     let t = (x as i32 as f32).copysign(x);
     if t > x { t - 1.0 } else { t }
 }
@@ -763,24 +1039,28 @@ fn along_edges(grid: &Grid<Lab>, tensor: &Grid<[f32; 3]>, col: &Taps, row: &Taps
     std::array::from_fn(|i| base[i] + (acc[i] / total - base[i]) * k)
 }
 
-/// The texture enlarged to SIZE × SIZE by palette snapping (linear RGB): each texel's rough
-/// colour enlarged along the paint's edges (see `along_edges`); its ramps (see `deband`)
-/// smoothly.
-fn snapped(source: &Grid<Lab>, protected: bool) -> Vec<[f32; 3]> {
+/// The texture enlarged to SIZE × SIZE by palette snapping (Oklab): each texel's rough colour
+/// enlarged along the paint's edges (see `along_edges`); its ramps (see `deband`) smoothly. Only
+/// the texels `wanted` (by their place in the layer), the others black.
+pub(super) fn snapped(source: &Grid<Lab>, protected: bool, stretch: f32, wanted: impl Fn(usize) -> bool) -> Vec<Lab> {
     let n = SIZE as usize;
     let (smoothed, ramp) = if protected {
         (Grid { w: source.w, h: source.h, data: source.data.clone() }, vec![0.0; source.w * source.h])
     } else {
-        deband(&smooth(&dedither(&despeckle(source))))
+        deband(&smooth(&dedither(&despeckle(source)), stretch), stretch)
     };
     let tensor = edge_tensor(&smoothed);
     let (cols, rows) = (Taps::along(n, smoothed.w), Taps::along(n, smoothed.h));
     let mut out = Vec::with_capacity(n * n);
     for row in &rows {
         for col in &cols {
+            if !wanted(out.len()) {
+                out.push([0.0; 3]);
+                continue;
+            }
             let rough = along_edges(&smoothed, &tensor, col, row);
             if ramp[row.three[1] * smoothed.w + col.three[1]] > 0.0 {
-                out.push(from_lab(rough));
+                out.push(rough);
                 continue;
             }
             let mut candidates = [[0.0f32; 3]; 9];
@@ -798,10 +1078,20 @@ fn snapped(source: &Grid<Lab>, protected: bool) -> Vec<[f32; 3]> {
                 }
                 total += w;
             }
-            out.push(from_lab(acc.map(|v| v / total)));
+            out.push(acc.map(|v| v / total));
         }
     }
     out
+}
+
+/// Whether a light only fades from one shade to the next, dithered (the glow of a Commander's
+/// jets), with no lamp in it for a smoothing to put out.
+fn fades(light: &Grid<Lab>) -> bool {
+    const STEP: f32 = 0.08;
+    (0..light.w * light.h).all(|i| {
+        let (x, y) = ((i % light.w) as isize, (i / light.w) as isize);
+        [light.at(x + 1, y), light.at(x, y + 1)].iter().all(|&c| dist2(c, light.data[i]) < STEP * STEP)
+    })
 }
 
 /// How sharply a texel is drawn to its nearest painted colour (in Oklab, squared).
@@ -845,35 +1135,120 @@ fn shrunk(source: &Grid<[f32; 3]>) -> Vec<[f32; 3]> {
         .collect()
 }
 
+/// A layer's fine relief by its light (Oklab lightness, `n` texels a side): how deep each texel
+/// lies in a line or a spot darker than what is round it, and how high on one lighter, no wider
+/// than about `reach` texels each way (a morphological closing and opening by a square). TA
+/// painted its hulls' form that way: a dark line is the gap between two plates or a grille's, a
+/// light spot a rivet's head. What is wider is paint, a patch of camouflage or the light on a
+/// barrel, and lies flat.
+fn fine_relief(light: &[f32], n: usize, reach: usize) -> Vec<[f32; 2]> {
+    // (The least or the greatest of the texels round each, one way and then the other; all the
+    // texels of a row, and all the rows, against those a step off at once, side by side.)
+    fn gathered<const LEAST: bool>(src: &[f32], n: usize, reach: usize) -> Vec<f32> {
+        let against = |out: &mut [f32], others: &[f32]| {
+            for (a, &b) in out.iter_mut().zip(others) {
+                *a = if LEAST == (b < *a) { b } else { *a };
+            }
+        };
+        let mut across = src.to_vec();
+        for (row, out) in src.chunks_exact(n).zip(across.chunks_exact_mut(n)) {
+            for k in 1..=reach {
+                against(&mut out[..n - k], &row[k..]);
+                against(&mut out[k..], &row[..n - k]);
+            }
+        }
+        let mut down = across.clone();
+        for k in 1..=reach {
+            against(&mut down[..n * (n - k)], &across[n * k..]);
+            against(&mut down[n * k..], &across[..n * (n - k)]);
+        }
+        down
+    }
+    let closed = gathered::<true>(&gathered::<false>(light, n, reach), n, reach);
+    let opened = gathered::<false>(&gathered::<true>(light, n, reach), n, reach);
+    (0..n * n).map(|i| [closed[i] - light[i], light[i] - opened[i]]).collect()
+}
+
+/// A grid of `n` by `n` with the values at its border once more round it: `n + 2` a side.
+fn bordered(grid: &[f32], n: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity((n + 2) * (n + 2));
+    for y in 0..n + 2 {
+        let row = &grid[(y.clamp(1, n) - 1) * n..][..n];
+        out.push(row[0]);
+        out.extend_from_slice(row);
+        out.push(row[n - 1]);
+    }
+    out
+}
+
+/// How deep the paint's finest dark lines are cut and its light spots stand up (texels a unit of
+/// lightness), and how dark it is in them (the colour map's alpha).
+const RELIEF: (f32, f32) = (3.2, 1.8);
+const HOLLOW: f32 = 1.3;
+/// A player's colour is matte paint too: how much of TA's chroma it keeps. (It is made matte by
+/// taking its light down, `TEAM_GAIN`, more than its colour: washed out, a red was a salmon pink.)
+const TEAM_CHROMA: f32 = 0.87;
+
 pub(super) fn build(source: Source, palette: &Palette, lut: &[f32; 256]) -> SurfaceMaps {
     let n = SIZE as usize;
-    let image = source.image;
+    let (image, kind) = (source.image, source.kind);
     let (w, h) = (image.width.max(1) as usize, image.height.max(1) as usize);
-    let gain = if source.team { TEAM_GAIN } else if source.protected { 1.0 } else { source.gain.clamp(0.5, 3.0) };
+    let gain = if kind.team { TEAM_GAIN } else if kind.protected { 1.0 } else { source.gain.clamp(0.5, 3.0) };
     let linear: Vec<[f32; 3]> = if image.pixels.len() == w * h {
-        image
-            .pixels
-            .iter()
-            .map(|&i| {
-                let c = palette.rgb(i).map(|c| (lut[c as usize] * gain).min(1.0));
-                if source.protected { c } else { shouldered(c) }
-            })
-            .collect()
+        let paint = |i: u8| {
+            let (rgb, c) = (palette.rgb(i), palette.rgb(i).map(|c| lut[c as usize] * gain));
+            if !kind.protected && palest(rgb) { [luminance(c); 3] } else { c }
+        };
+        let raw: Vec<[f32; 3]> = image.pixels.iter().map(|&i| paint(i)).collect();
+        if kind.protected {
+            raw.into_iter().map(|c| c.map(|v| v.min(1.0))).collect()
+        } else {
+            shouldered(&raw, w, h)
+        }
     } else {
         vec![[1.0; 3]; w * h]
     };
-    let colour: Vec<[f32; 3]> = if w > n || h > n {
-        shrunk(&Grid { w, h, data: linear })
+    // (Where a camouflage has plate work under it: `camouflage::repainted`. Whether it is a ramp.)
+    let mut work: Option<Vec<f32>> = None;
+    let mut ramp = false;
+    let lab: Vec<Lab> = if w > n || h > n {
+        shrunk(&Grid { w, h, data: linear }).into_iter().map(to_lab).collect()
     } else {
-        let lab = Grid { w, h, data: linear.iter().map(|&c| to_lab(c)).collect() };
-        snapped(&lab, source.protected)
+        let mut lab = Grid { w, h, data: linear.iter().map(|&c| to_lab(c)).collect() };
+        if !(kind.protected || kind.tread || kind.camouflage || kind.chrome) {
+            unframed(&mut lab);
+            rusted(&mut lab.data);
+            blued(&mut lab.data);
+            if kind.cells {
+                even_bars(&mut lab);
+            }
+        }
+        let stretch = gain.max(1.0).cbrt();
+        let lines = if kind.ramp { even_ramp(&lab) } else { None };
+        ramp = lines.is_some();
+        if let Some((lines, rows)) = lines {
+            ramped(&lines, rows)
+        } else if let Some(paint) = if kind.camouflage && !kind.protected { super::camouflage::repainted(image, &lab, stretch) } else { None } {
+            work = Some(paint.work);
+            paint.colour
+        } else {
+            snapped(&lab, kind.cells || kind.protected && (kind.team || !fades(&lab)), stretch, |_| true)
+        }
     };
-    let (colour, lab) = if source.protected || source.tread { (colour, None) } else { true_greys(colour, n) };
-    let (colour, lab) = if source.mottled && !source.protected && !source.tread { (refinished(colour, n, lab), None) } else { (colour, lab) };
-    let colour: Vec<[f32; 4]> = colour
+    let lab = if kind.protected || kind.tread || work.is_some() {
+        lab
+    } else if kind.chrome {
+        // (Not sooner: TA's blue and white are dithered into each other, and as light the dither
+        // keeps to its texels where as colour it was smoothed away.)
+        lab.into_iter().map(chromes).collect()
+    } else {
+        cold_steel(lab, n)
+    };
+    let mut colour: Vec<[f32; 4]> = lab
         .iter()
-        .map(|&c| {
-            if !source.tread {
+        .map(|&lab| {
+            let c = from_lab(if kind.team { [lab[0], lab[1] * TEAM_CHROMA, lab[2] * TEAM_CHROMA] } else { lab });
+            if !kind.tread {
                 return [c[0], c[1], c[2], 1.0];
             }
             // (Their light as dark steel's: from the gaps between the links to their worn tops.)
@@ -884,36 +1259,44 @@ pub(super) fn build(source: Source, palette: &Palette, lut: &[f32; 256]) -> Surf
             [steel(0), steel(1), steel(2), 1.0]
         })
         .collect();
-    // The paint's relief: its lightness, a little blurred, as a height; darker is deeper.
-    let lightness: Vec<f32> = match lab {
-        // (The colours as the greys left them: their lightness worked out there.)
-        Some(lab) => lab.iter().map(|c| c[0]).collect(),
-        None => colour.iter().map(|c| to_lab([c[0], c[1], c[2]])[0]).collect(),
-    };
-    let height: Vec<f32> = (0..n * n)
-        .map(|i| {
-            let (x, y) = ((i % n) as isize, (i / n) as isize);
-            let mut acc = 0.0;
-            for (dx, dy, w) in [(0, 0, 4.0), (1, 0, 2.0), (-1, 0, 2.0), (0, 1, 2.0), (0, -1, 2.0), (1, 1, 1.0), (-1, 1, 1.0), (1, -1, 1.0), (-1, -1, 1.0)] {
-                let (sx, sy) = ((x + dx).clamp(0, n as isize - 1), (y + dy).clamp(0, n as isize - 1));
-                acc += lightness[sy as usize * n + sx as usize] * w;
-            }
-            acc / 16.0
-        })
-        .collect();
-    let relief = if source.protected { 0.0 } else { 3.0 };
-    let finish: Vec<[f32; 4]> = (0..n * n)
-        .map(|i| {
-            let (x, y) = (i % n, i / n);
-            let at = |dx: isize, dy: isize| height[((y as isize + dy).clamp(0, n as isize - 1) as usize) * n + (x as isize + dx).clamp(0, n as isize - 1) as usize];
-            let (dx, dy) = ((at(1, 0) - at(-1, 0)) * relief, (at(0, 1) - at(0, -1)) * relief);
+    // The paint's relief: how far each texel lies below or above what is round it. (None: its
+    // finish is one all over.)
+    if kind.protected || ramp || work.as_ref().is_some_and(|work| work.iter().all(|&k| k == 0.0)) {
+        return mipmaps(colour, vec![[0.0, 0.0, kind.roughness.clamp(0.05, 1.0), kind.metallic]]);
+    }
+    let lightness: Vec<f32> = if kind.tread { colour.iter().map(|c| to_lab([c[0], c[1], c[2]])[0]).collect() } else { lab.iter().map(|c| c[0]).collect() };
+    // (As wide as two of TA's texels.)
+    let mut relief = fine_relief(&lightness, n, (n / w.max(h).max(1)).clamp(1, 8));
+    if let Some(work) = &work {
+        // (A camouflage's patches lie flat.)
+        relief.iter_mut().zip(work).for_each(|(r, k)| *r = r.map(|v| v * k));
+    }
+    for (c, [deep, _]) in colour.iter_mut().zip(&relief) {
+        c[3] = 1.0 - (deep * HOLLOW).min(0.6);
+    }
+    // Its height, a little softened, and how that leans.
+    let raised: Vec<f32> = relief.iter().map(|&[deep, high]| high * RELIEF.1 - deep * RELIEF.0).collect();
+    let raised = bordered(&raised, n);
+    let mut soft = Vec::with_capacity(n * n);
+    for y in 0..n {
+        let [above, here, below] = [0, 1, 2].map(|k| &raised[(y + k) * (n + 2)..][..n + 2]);
+        soft.extend((0..n).map(|x| {
+            let (sides, corners) = (here[x] + here[x + 2] + above[x + 1] + below[x + 1], above[x] + above[x + 2] + below[x] + below[x + 2]);
+            (here[x + 1] * 4.0 + sides * 2.0 + corners) / 16.0
+        }));
+    }
+    let height = bordered(&soft, n);
+    let mut finish = Vec::with_capacity(n * n);
+    for (y, relief) in relief.chunks_exact(n).enumerate() {
+        let [above, here, below] = [0, 1, 2].map(|k| &height[(y + k) * (n + 2)..][..n + 2]);
+        finish.extend(relief.iter().enumerate().map(|(x, [deep, _])| {
+            let (dx, dy) = (here[x + 2] - here[x], below[x + 1] - above[x + 1]);
             let length = (dx * dx + dy * dy + 1.0).sqrt();
-            // Recesses (darker than around them) hold dust: a little rougher.
-            let recess = (at(-2, 0) + at(2, 0) + at(0, -2) + at(0, 2)) * 0.25 - at(0, 0);
-            let rough = (source.roughness + recess.clamp(-0.1, 0.1) * 1.5).clamp(0.05, 1.0);
-            [-dx / length, -dy / length, rough, source.metallic]
-        })
-        .collect();
+            // Recesses hold dust: a little rougher.
+            let rough = (kind.roughness + deep.min(0.2) * 0.6).clamp(0.05, 1.0);
+            [-dx / length, -dy / length, rough, kind.metallic]
+        }));
+    }
     mipmaps(colour, finish)
 }
 
@@ -937,7 +1320,8 @@ fn srgb_worked(x: f32) -> u8 {
 }
 
 /// The mip chain: colours averaged in linear light, normals averaged (relief too fine to see
-/// becomes roughness rather than sparkle).
+/// becomes roughness rather than sparkle). A finish of one texel is a paint's that has the same one
+/// all over.
 fn mipmaps(mut colour: Vec<[f32; 4]>, mut finish: Vec<[f32; 4]>) -> SurfaceMaps {
     let mut maps = SurfaceMaps { color: Vec::new(), physical: Vec::new() };
     let mut size = SIZE as usize;
@@ -950,31 +1334,37 @@ fn mipmaps(mut colour: Vec<[f32; 4]>, mut finish: Vec<[f32; 4]>) -> SurfaceMaps 
             physical.extend_from_slice(&[byte(c[0] * 0.5 + 0.5), byte(c[1] * 0.5 + 0.5), byte(c[2]), byte(c[3])]);
         }
         maps.color.push(color);
-        maps.physical.push(physical);
+        maps.physical.push(if finish.len() < colour.len() { physical.repeat(colour.len()) } else { physical });
         if size == 1 {
             break;
         }
         let half = size / 2;
-        let mut next_colour = vec![[0.0f32; 4]; half * half];
-        let mut next_finish = vec![[0.0f32; 4]; half * half];
-        for y in 0..half {
-            for x in 0..half {
-                let i = y * half + x;
-                let mut spread = 0.0;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let j = (y * 2 + dy) * size + x * 2 + dx;
-                    for k in 0..4 {
-                        next_colour[i][k] += colour[j][k] * 0.25;
-                        next_finish[i][k] += finish[j][k] * 0.25;
-                    }
-                    spread += (finish[j][0].powi(2) + finish[j][1].powi(2)) * 0.25;
+        // (Each texel's four.)
+        let under = |i: usize| {
+            let at = i / half * 2 * size + i % half * 2;
+            [at, at + 1, at + size, at + size + 1]
+        };
+        let mean = |map: &[[f32; 4]], four: [usize; 4]| {
+            let mut mean = [0.0f32; 4];
+            for j in four {
+                for k in 0..4 {
+                    mean[k] += map[j][k] * 0.25;
                 }
-                let variance = (spread - next_finish[i][0].powi(2) - next_finish[i][1].powi(2)).max(0.0);
-                next_finish[i][2] = (next_finish[i][2] + variance.sqrt() * 0.5).min(1.0);
             }
+            mean
+        };
+        if finish.len() > 1 {
+            finish = (0..half * half)
+                .map(|i| {
+                    let mut next = mean(&finish, under(i));
+                    let spread: f32 = under(i).iter().map(|&j| (finish[j][0].powi(2) + finish[j][1].powi(2)) * 0.25).sum();
+                    let variance = (spread - next[0].powi(2) - next[1].powi(2)).max(0.0);
+                    next[2] = (next[2] + variance.sqrt() * 0.5).min(1.0);
+                    next
+                })
+                .collect();
         }
-        colour = next_colour;
-        finish = next_finish;
+        colour = (0..half * half).map(|i| mean(&colour, under(i))).collect();
         size = half;
     }
     maps
@@ -991,9 +1381,10 @@ pub(super) fn family(name: &str) -> String {
     }
 }
 
-/// How much to brighten each of a family's variants (by their mean brightness): towards the
-/// family's upper level (its brighter quarter), the darkest at most 2.5 times, the brightest
-/// a little down.
+/// How much to brighten each of a family's variants (by their mean brightness): half of the way (in
+/// stops) towards the family's upper level (its brighter quarter), the darkest at most 1.8 times,
+/// the brightest a little down. All of the way, a unit's sides turned from TA's light came out as
+/// pale as its roof, and the machine lost the weight its dark sides gave it.
 pub(super) fn family_gains(levels: &[f32]) -> Vec<f32> {
     if levels.len() < 2 {
         return vec![1.0; levels.len()];
@@ -1003,7 +1394,7 @@ pub(super) fn family_gains(levels: &[f32]) -> Vec<f32> {
     let rank = 0.75 * (sorted.len() - 1) as f32;
     let (lo, hi) = (rank.floor() as usize, rank.ceil() as usize);
     let target = sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo as f32);
-    levels.iter().map(|&l| (target / l.max(1e-4)).clamp(0.8, 2.5)).collect()
+    levels.iter().map(|&l| (target / l.max(1e-4)).sqrt().clamp(0.85, 1.8)).collect()
 }
 
 #[cfg(test)]
@@ -1137,12 +1528,12 @@ mod tests {
     }
 
     /// The enlargement as it was first written, texel by texel.
-    fn snapped_by_texel(source: &Grid<Lab>, protected: bool) -> Vec<[f32; 3]> {
+    fn snapped_by_texel(source: &Grid<Lab>, protected: bool, stretch: f32) -> Vec<Lab> {
         let n = SIZE as usize;
         let (smoothed, ramp) = if protected {
             (Grid { w: source.w, h: source.h, data: source.data.clone() }, vec![0.0; source.w * source.h])
         } else {
-            deband(&smooth(&dedither(&despeckle(source))))
+            deband(&smooth(&dedither(&despeckle(source)), stretch), stretch)
         };
         // How sharply a texel is drawn to its nearest painted colour (in Oklab, squared).
         const SNAP: f32 = 9600.0;
@@ -1155,7 +1546,7 @@ mod tests {
                 let rough = along_edges_by_place(&smoothed, &tensor, fx, fy);
                 let (cx, cy) = (((x as f32 + 0.5) * sw) as isize, ((y as f32 + 0.5) * sh) as isize);
                 if ramp[cy.clamp(0, smoothed.h as isize - 1) as usize * smoothed.w + cx.clamp(0, smoothed.w as isize - 1) as usize] > 0.0 {
-                    return from_lab(rough);
+                    return rough;
                 }
                 let mut candidates = [[0.0f32; 3]; 9];
                 let mut d = [0.0f32; 9];
@@ -1172,7 +1563,7 @@ mod tests {
                     }
                     total += w;
                 }
-                from_lab(acc.map(|v| v / total))
+                acc.map(|v| v / total)
             })
             .collect()
     }
@@ -1200,6 +1591,7 @@ mod tests {
 
     /// The enlargement reads its taps from tables made once a column and a row, and the samples
     /// along an edge side by side; its colours come out as they did, texel by texel, to the bit.
+    /// Where only some are wanted, those do, and nothing is made of the rest.
     #[test]
     fn the_enlargement_is_what_it_was_texel_by_texel() {
         let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -1212,8 +1604,10 @@ mod tests {
         for (w, h) in [(1, 1), (2, 2), (1, 7), (3, 5), (8, 8), (31, 17), (32, 32), (64, 32), (128, 128)] {
             for grid in paints(&mut next, w, h) {
                 for protected in [false, true] {
-                    let (now, before) = (snapped(&grid, protected), snapped_by_texel(&grid, protected));
+                    let (now, before) = (snapped(&grid, protected, 1.0, |_| true), snapped_by_texel(&grid, protected, 1.0));
                     assert_eq!(now.len(), before.len());
+                    let some = snapped(&grid, protected, 1.0, |i| i % 5 == 1);
+                    assert!(some.iter().zip(&now).enumerate().all(|(i, (a, b))| *a == if i % 5 == 1 { *b } else { [0.0; 3] }));
                     for (i, (a, b)) in now.iter().zip(&before).enumerate() {
                         assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits), "{w} x {h}, protected {protected}, texel {i}: {a:?} against {b:?}");
                     }
@@ -1301,76 +1695,53 @@ mod tests {
         }
     }
 
-    /// TA's mottled paints as Reborn draws them, without and with the refinish, side by side
-    /// (`TA_REFINISH_OUT=<dir>`, `TA_REFINISH_NAMES=a,b`; on this computer only: TA's art).
+    /// TA's paints as Reborn draws them, three pictures side by side: TA's own texels, Reborn's
+    /// colours, and those with the relief lit from the upper left (`TA_PAINT_OUT=<dir>`,
+    /// `TA_PAINT_NAMES=a,b,*cam`: those two, and every one with "cam" in its name; on this computer
+    /// only: TA's art).
     #[test]
     #[ignore = "requires the locally installed original game"]
-    fn dump_refinish() {
+    fn dump_paint() {
         let root = std::env::var_os("TA_REBORN_GAME_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:/GOG Games/Total Annihilation".into());
         // (A tool: without a folder to write to, nothing to do, as the other dumps.)
-        let Some(out) = std::env::var_os("TA_REFINISH_OUT").map(std::path::PathBuf::from) else {
-            eprintln!("TA_REFINISH_OUT=<dir> writes the pictures; skipped");
+        let Some(out) = std::env::var_os("TA_PAINT_OUT").map(std::path::PathBuf::from) else {
+            eprintln!("TA_PAINT_OUT=<dir> writes the pictures; skipped");
             return;
         };
         std::fs::create_dir_all(&out).unwrap();
-        let wanted: Vec<String> = std::env::var("TA_REFINISH_NAMES").unwrap_or_else(|_| "ArmCam3a,CorCam7d,camob3,descamo3,Juncam01,CoCam10a,graynoise3,Corcam5c".into())
+        let wanted: Vec<String> = std::env::var("TA_PAINT_NAMES").unwrap_or_else(|_| "ArmCam3a,CorCam7d,camob3,descamo3,Juncam01,CoCam10a,graynoise3,Arm01b,CorVe01a,metal1b".into())
             .split(',').map(|s| s.trim().to_ascii_lowercase()).collect();
         let mut vfs = ta_vfs::Vfs::new();
         vfs.mount_game_dir(&root, "base").unwrap();
         let palette = Palette::parse(&vfs.read("palettes/palette.pal").unwrap()).unwrap();
         let lut = std::array::from_fn(|i| crate::util::srgb_to_linear(i as f32 / 255.0));
+        let n = SIZE as usize;
         for path in vfs.list("textures", Some("gaf"), false) {
             let Some(gaf) = vfs.read_opt(&path).and_then(|b| ta_formats::gaf::Gaf::parse(&b).ok()) else { continue };
-            for entry in gaf.entries.iter().filter(|e| wanted.contains(&e.name.to_ascii_lowercase())) {
+            let is_wanted = |name: &str| wanted.iter().any(|w| w.strip_prefix('*').map_or(name == w, |part| name.contains(part)));
+            for entry in gaf.entries.iter().filter(|e| is_wanted(&e.name.to_ascii_lowercase())) {
                 let image = &entry.frames[0].image;
-                let side = |mottled| build(Source { image, gain: 1.0, roughness: 0.5, metallic: 0.1, protected: false, team: false, tread: false, mottled }, &palette, &lut).color.swap_remove(0);
-                let (plain, refinished) = (side(false), side(true));
-                let n = SIZE as usize;
-                let mut both = vec![0u8; n * 2 * n * 4];
-                for y in 0..n {
-                    both[y * n * 8..y * n * 8 + n * 4].copy_from_slice(&plain[y * n * 4..(y + 1) * n * 4]);
-                    both[y * n * 8 + n * 4..(y + 1) * n * 8].copy_from_slice(&refinished[y * n * 4..(y + 1) * n * 4]);
+                // (Its edges mended first, as the game does.)
+                let mended = super::super::mend_edges(image, &palette);
+                let maps = build(Source { image: mended.as_ref().unwrap_or(image), gain: 1.0, kind: super::super::paint_kind(&entry.name, entry.frames.len(), [0.3; 3]) }, &palette, &lut);
+                let mut picture = image::RgbImage::new(n as u32 * 3, n as u32);
+                for (x, y, texel) in picture.enumerate_pixels_mut() {
+                    let (side, x, y) = (x as usize / n, x as usize % n, y as usize);
+                    let (i, c) = ((y * n + x) * 4, |i: usize| [0, 1, 2].map(|k| maps.color[0][i + k]));
+                    *texel = image::Rgb(match side {
+                        0 => palette.rgb(image.pixels[(y * image.height as usize / n) * image.width as usize + x * image.width as usize / n]),
+                        1 => c(i),
+                        _ => {
+                            let normal = [0, 1].map(|k| f32::from(maps.physical[0][i + k]) / 127.5 - 1.0);
+                            let up = (1.0 - normal[0].powi(2) - normal[1].powi(2)).max(0.0).sqrt();
+                            let light = (up * 0.7 - normal[0] * 0.45 - normal[1] * 0.55).max(0.0) / 0.7 * f32::from(maps.color[0][i + 3]) / 255.0;
+                            c(i).map(|v| srgb((lut[usize::from(v)] * light).min(1.0)))
+                        }
+                    });
                 }
-                for px in both.chunks_exact_mut(4) {
-                    px[3] = 255;
-                }
-                image::save_buffer(out.join(format!("{}.png", entry.name)), &both, n as u32 * 2, n as u32, image::ColorType::Rgba8).unwrap();
+                picture.save(out.join(format!("{}.png", entry.name))).unwrap();
             }
         }
-    }
-
-    /// Reborn's refinish: TA's mottle (blotches a few of its texels across) calmed, a broad
-    /// two-tone and a line two texels wide kept, and only the mottled paints refinished.
-    #[test]
-    fn the_refinish_calms_blotches_and_keeps_lines_and_broad_shades() {
-        let n = 128;
-        let colour: Vec<[f32; 3]> = (0..n * n)
-            .map(|i| {
-                let (x, y) = ((i % n) as f32, (i / n) as f32);
-                let broad = if x < 64.0 { 0.30 } else { 0.16 };
-                let blotch = (x / 5.0).sin() * (y / 5.0).sin() * 0.08;
-                let line = if (40.0..42.0).contains(&y) { -0.12 } else { 0.0 };
-                let l = (broad + blotch + line).max(0.01);
-                [l * 1.1, l, l * 0.6 + blotch * 0.6]
-            })
-            .collect();
-        let out = refinished(colour.clone(), n, None);
-        let light = |c: &[[f32; 3]], x: usize, y: usize| to_lab(c[y * n + x])[0];
-        let hue = |c: &[[f32; 3]], x: usize, y: usize| to_lab(c[y * n + x])[2];
-        // (Spread of light and hue over a patch of blotches, away from the line and the step.)
-        let spread = |c: &[[f32; 3]], f: &dyn Fn(&[[f32; 3]], usize, usize) -> f32| {
-            let values: Vec<f32> = (70..120).flat_map(|y| (12..52).map(move |x| (x, y))).map(|(x, y)| f(c, x, y)).collect();
-            let mean = values.iter().sum::<f32>() / values.len() as f32;
-            (values.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / values.len() as f32).sqrt()
-        };
-        assert!(spread(&out, &light) < spread(&colour, &light) * 0.6, "the blotches' light calmed");
-        assert!(spread(&out, &hue) < spread(&colour, &hue) * 0.45, "their hue more");
-        let line = |c: &[[f32; 3]]| (36..44).map(|x| light(c, x, 37) - light(c, x, 40)).sum::<f32>();
-        assert!(line(&out) > line(&colour) * 0.7, "a line two texels wide stays: {} of {}", line(&out), line(&colour));
-        let step = |c: &[[f32; 3]]| (70..120).map(|y| light(c, 30, y) - light(c, 98, y)).sum::<f32>();
-        assert!((step(&out) / step(&colour) - 1.0).abs() < 0.15, "the two tones stay: {} of {}", step(&out), step(&colour));
-        assert!(mottled("ArmCam3a") && mottled("CoCam10a") && mottled("descamo3") && mottled("graynoise4"));
-        assert!(!mottled("CorV04b") && !mottled("metal3b") && !mottled("Armpanel3") && !mottled("32xlogos"));
     }
 
     #[test]
@@ -1379,8 +1750,13 @@ mod tests {
         assert_eq!(family("CorV04b"), "corv04");
         assert_ne!(family("Tredside1"), family("Tredside2"));
         assert_eq!(family("Arm32Lt"), "arm32lt");
-        let gains = family_gains(&[0.4, 0.2, 0.05, 0.42]);
-        assert!(gains[1] > 1.5 && gains[2] == 2.5 && gains[3] < 1.0 && gains[0] > 0.95, "{gains:?}");
+        // The shaded ones come up half of the way (in stops) to the lit ones' light, a very dark one
+        // no further than a face of the machine's may; which is lit and which shaded stays plain.
+        let levels = [0.4, 0.2, 0.05, 0.42];
+        let gains = family_gains(&levels);
+        assert!((gains[1].powi(2) - 0.405 / 0.2).abs() < 0.02 && gains[2] == 1.8 && gains[3] < 1.0 && gains[0] > 0.95, "{gains:?}");
+        let lit: Vec<f32> = levels.iter().zip(&gains).map(|(l, g)| l * g).collect();
+        assert!(lit[2] < lit[1] * 0.6 && lit[1] < lit[0] * 0.8, "{lit:?}");
     }
 
     #[test]
@@ -1391,7 +1767,7 @@ mod tests {
             pixels[y * 32 + 10] = 40;
         }
         let image = IndexedImage { width: 32, height: 32, pixels, ..Default::default() };
-        let maps = build(Source { image: &image, gain: 1.0, roughness: 0.5, metallic: 0.1, protected: false, team: false, tread: false, mottled: false }, &palette(), &lut());
+        let maps = build(Source { image: &image, gain: 1.0, kind: Kind { roughness: 0.5, metallic: 0.1, ..Default::default() } }, &palette(), &lut());
         let top = &maps.color[0];
         let row = 64usize;
         let at = |x: usize| top[(row * 128 + x) * 4] as f32;
@@ -1457,7 +1833,7 @@ mod tests {
             }
         }
         let image = IndexedImage { width: 32, height: 32, pixels, ..Default::default() };
-        let maps = build(Source { image: &image, gain: 1.0, roughness: 0.5, metallic: 0.1, protected: true, team: false, tread: false, mottled: false }, &palette(), &lut());
+        let maps = build(Source { image: &image, gain: 1.0, kind: Kind { roughness: 0.5, metallic: 0.1, protected: true, ..Default::default() } }, &palette(), &lut());
         let top = &maps.color[0];
         // Each row's turning point (the first texel light again), from rows 20 to 100.
         let turns: Vec<f32> = (20..100usize)
@@ -1485,7 +1861,7 @@ mod tests {
             }
             grid.data[y * 32 + 24] = [0.2, 0.0, 0.0];
         }
-        let (out, ramp) = deband(&grid);
+        let (out, ramp) = deband(&grid, 1.0);
         assert!(ramp[16 * 32 + 8] > 0.0 && ramp[16 * 32 + 24] == 0.0, "the bands ramp, the line does not");
         // Across the bands' steps (texels 4 to 11) the light now climbs in small steps.
         let row: Vec<f32> = (4..12).map(|x| out.data[16 * 32 + x][0]).collect();
@@ -1514,24 +1890,262 @@ mod tests {
         assert!((rgba[corner] as i32 - 150).abs() < 12, "the edge keeps its colour: {:?}", &rgba[corner..corner + 3]);
     }
 
-    /// A grey paint's lavender cast goes (its light parts' most), a coloured one keeps its hue.
+    /// A maroon row along a grey picture's edge (a hovercraft's skirt) goes; a red broader than a row,
+    /// or on a corner of it only, is TA's.
     #[test]
-    fn greys_lose_the_palettes_lavender() {
-        let lab = |rgb: [u8; 3]| rgb.map(|c| lut()[c as usize]);
-        let chroma = |c: [f32; 3]| {
-            let l = to_lab(c);
-            l[1].hypot(l[2])
+    fn a_stray_red_row_at_an_edge_goes() {
+        let (grey, maroon) = ([0.6, 0.0, 0.0], [0.4, 0.08, 0.02]);
+        for (rows, across, goes) in [(1, 16, true), (1, 12, true), (2, 16, false), (1, 4, false)] {
+            let mut paint = Grid { w: 16, h: 32, data: (0..16 * 32).map(|i| if i / 16 < rows && i % 16 < across { maroon } else { grey }).collect::<Vec<Lab>>() };
+            unframed(&mut paint);
+            assert_eq!(paint.data[0] == grey, goes, "{rows} rows of it, {across} texels across");
+        }
+    }
+
+    /// A girder's rust, a pink and a khaki of TA's palette dithered into each other, is drawn as
+    /// rust: the two come together round its hue, as strong a colour as they were mixed, a lamp among
+    /// them left alone; and the same pink on grey steel, or beside a sign's red, stays. The colours are
+    /// ArmBui2b's.
+    #[test]
+    fn a_girders_pinks_are_rust() {
+        let hue = |c: Lab| c[2].atan2(c[1]).to_degrees();
+        let lab = |c: [u8; 3]| to_lab(c.map(|v| lut()[usize::from(v)]));
+        let (pink, khaki, brown) = (lab([155, 91, 99]), lab([119, 119, 87]), lab([83, 67, 51]));
+        assert!(hue(pink) < 15.0 && hue(khaki) > 95.0);
+        let (steel, red, lamp) = (lab([120, 122, 128]), lab([200, 40, 30]), lab([60, 130, 120]));
+        let mut girder: Vec<Lab> = (0..64).map(|k| if k == 21 { lamp } else { [pink, khaki, pink, brown][k % 4] }).collect();
+        let mean = |paint: &[Lab]| -> Lab { std::array::from_fn(|k| paint.iter().map(|c| c[k]).sum::<f32>() / paint.len() as f32) };
+        let before = mean(&girder);
+        rusted(&mut girder);
+        let after = mean(&girder);
+        assert!((25.0..50.0).contains(&hue(girder[0])) && (62.0..90.0).contains(&hue(girder[1])), "{:?}", &girder[..2]);
+        assert!((hue(after) - hue(before)).abs() < 20.0, "{} and was {}", hue(after), hue(before));
+        assert!((after[1].hypot(after[2]) / before[1].hypot(before[2]) - 1.0).abs() < 0.15, "{after:?} and was {before:?}");
+        assert!(girder[0][0] < pink[0] && after[0] > before[0] * 0.88 && girder[21] == lamp);
+        for paints in [[pink, steel, steel, steel], [pink, brown, red, brown]] {
+            let mut plate: Vec<Lab> = (0..64).map(|k| paints[k % 4]).collect();
+            let before = plate.clone();
+            rusted(&mut plate);
+            assert_eq!(plate, before);
+        }
+    }
+
+    /// A solar cell's purple edges are its blue's shades: its hue, their light and strength kept. A
+    /// purple that is a paint's own stays, and so does what is no purple.
+    #[test]
+    fn a_blues_purples_are_its_shades() {
+        let lab = |rgb: [u8; 3]| to_lab(rgb.map(|c| lut()[c as usize]));
+        let (blue, edge, purple, gap, khaki) = (lab([35, 91, 135]), lab([11, 51, 87]), lab([43, 15, 71]), lab([15, 15, 15]), lab([90, 88, 60]));
+        // Bars of blue four texels apart, every other texel down an edge of theirs purple.
+        let cell = |i: usize| match (i % 8, i / 8) {
+            (1 | 5, _) => blue,
+            (0 | 4, y) if y % 2 == 0 => purple,
+            (0 | 4, _) => edge,
+            (7, _) => khaki,
+            _ => gap,
         };
+        let (hue, chroma) = (|c: Lab| c[2].atan2(c[1]).to_degrees(), |c: Lab| c[1].hypot(c[2]));
+        let mut paint: Vec<Lab> = (0..64).map(cell).collect();
+        blued(&mut paint);
+        for (i, &out) in paint.iter().enumerate() {
+            let was = cell(i);
+            if was == purple {
+                assert!((hue(out) - hue(blue)).abs() < 12.0 && out[0] == was[0] && (chroma(out) - chroma(was)).abs() < 1e-4, "{out:?}");
+            } else {
+                assert_eq!(out, was);
+            }
+        }
+        let screens: Vec<Lab> = (0..64).map(|i| if i % 3 == 0 { gap } else if i % 7 == 0 { blue } else { purple }).collect();
+        let mut paint = screens.clone();
+        blued(&mut paint);
+        assert_eq!(paint, screens, "a picture in purple is one");
+    }
+
+    /// A solar cell's frayed bars come out straight, as wide at the bottom as at the top; the frame
+    /// across them stays, a line and no dashes.
+    #[test]
+    fn a_solar_cells_bars_are_straight() {
+        let lab = |rgb: [u8; 3]| to_lab(rgb.map(|c| lut()[c as usize]));
+        let (blue, edges, gap, frame) = (lab([35, 91, 135]), [lab([11, 51, 87]), lab([39, 63, 87]), lab([7, 39, 71])], lab([15, 15, 15]), lab([91, 91, 91]));
+        let dim = lab([36, 36, 36]);
+        let cell = |x: usize, y: usize| match (x % 8, y) {
+            (_, 15) => frame,
+            (_, 16) => if x % 5 == 0 { frame } else { dim },
+            (3 | 4, _) => blue,
+            (2 | 5, y) => edges[(x + y * 2) % 3],
+            _ => gap,
+        };
+        let mut grid = Grid { w: 32, h: 32, data: (0..32 * 32).map(|i| cell(i % 32, i / 32)).collect() };
+        // (How much an edge's light goes up and down along it, the frame's rows left out.)
+        let frayed = |grid: &Grid<Lab>| {
+            let light: Vec<f32> = (0..32).filter(|y| !(15..17).contains(y)).map(|y| grid.data[y * 32 + 2][0]).collect();
+            light.iter().copied().fold(0.0f32, f32::max) - light.iter().copied().fold(1.0f32, f32::min)
+        };
+        let before = frayed(&grid);
+        even_bars(&mut grid);
+        assert!(frayed(&grid) < before * 0.5, "{} of {before}", frayed(&grid));
+        // (0.02: about the least difference one sees.)
+        for i in 0..32 * 32 {
+            let (x, y) = (i % 32, i / 32);
+            let out = grid.data[i];
+            match (x % 8, y) {
+                (_, 15 | 16) => assert!((out[0] - grid.data[y * 32 + 16][0]).abs() < 0.05 && out[0] > dim[0], "the frame is a line: {out:?}"),
+                (2 | 5, _) => assert!(out[0] > gap[0] + 0.08 && out[2] < -0.04, "an edge is blue to its end: {out:?}"),
+                (3 | 4, _) => assert!(dist2(out, blue).sqrt() < 0.02, "the bar stays: {out:?}"),
+                _ => assert!(dist2(out, gap).sqrt() < 0.02, "and the gap: {out:?}"),
+            }
+        }
+        let light = |rows: &[Lab]| rows.iter().map(|c| c[0]).sum::<f32>() / 64.0;
+        let painted: Vec<Lab> = (0..64).map(|i| cell(i % 32, 15 + i / 32)).collect();
+        assert!((light(&grid.data[15 * 32..17 * 32]) - light(&painted)).abs() < 0.03, "as light as it was");
+    }
+
+    /// The two pale pinks the palette has where a grey near white is missing are that grey, as light
+    /// as they were; a lamp's stay.
+    #[test]
+    fn the_palettes_palest_pinks_are_greys() {
+        let mut palette = palette();
+        palette.colors[201] = [255, 235, 243];
+        palette.colors[202] = [255, 231, 255];
+        let pixels: Vec<u8> = (0..32 * 32).map(|i| [235, 201, 255, 202][(i / 32 + i % 32) % 4]).collect();
+        let image = IndexedImage { width: 32, height: 32, pixels, ..Default::default() };
+        let texels = |protected: bool| -> Vec<[i32; 3]> {
+            let maps = build(Source { image: &image, gain: 0.5, kind: Kind { roughness: 0.5, protected, ..Default::default() } }, &palette, &lut());
+            maps.color[0].chunks(4).map(|c| [c[0], c[1], c[2]].map(i32::from)).collect()
+        };
+        let pink = |texels: &[[i32; 3]]| texels.iter().map(|c| (c[0] - c[1]).abs().max((c[2] - c[1]).abs())).max().unwrap();
+        let (grey, lamp) = (texels(false), texels(true));
+        assert!(pink(&grey) <= 1 && pink(&lamp) > 10, "{} and {}", pink(&grey), pink(&lamp));
+        // (White at half its light is sRGB 188, 235 is 173.)
+        assert!(grey.iter().all(|c| (172..=189).contains(&c[1])), "{:?}", &grey[..4]);
+    }
+
+    /// TA's chrome is steel, white and pale blue alike; the blue is darker than the white by more
+    /// than TA's own light has it, or a cover painted in bands of the two is a blank slab, and a
+    /// dark blue is not thrown to black.
+    #[test]
+    fn chrome_shows_its_blues_as_darker_steel() {
+        let lab = |rgb: [u8; 3]| to_lab(rgb.map(|c| lut()[c as usize]));
+        let [white, pale, deep] = [[255, 255, 255], [199, 235, 243], [40, 62, 92]].map(lab);
+        let steel = [white, pale, deep].map(chromes);
+        assert!(steel.iter().all(|c| c[1].hypot(c[2]) < 0.02), "hardly a blue of its own: {steel:?}");
+        assert!(steel[0][0] - steel[1][0] > (white[0] - pale[0]) * 1.5, "{} and {}", steel[0][0], steel[1][0]);
+        assert!(steel[2][0] > deep[0] * 0.75, "{} of {}", steel[2][0], deep[0]);
+        // The same in a whole picture of the two, side by side in bands.
+        let mut palette = palette();
+        palette.colors[201] = [199, 235, 243];
+        let bands: Vec<u8> = (0..32 * 32).map(|i| if i % 32 < 16 { 255 } else { 201 }).collect();
+        let image = IndexedImage { width: 32, height: 32, pixels: bands, ..Default::default() };
+        let light = |chrome: bool| -> [f32; 2] {
+            let maps = build(Source { image: &image, gain: 1.0, kind: Kind { roughness: 0.5, chrome, ..Default::default() } }, &palette, &lut());
+            let at = |x: usize| {
+                let texel = (64 * SIZE as usize + x) * 4;
+                to_lab([0, 1, 2].map(|k| lut()[maps.color[0][texel + k] as usize]))[0]
+            };
+            [at(32), at(96)]
+        };
+        let (plain, chrome) = (light(false), light(true));
+        assert!(chrome[0] - chrome[1] > (plain[0] - plain[1]) * 1.5, "{plain:?} and {chrome:?}");
+    }
+
+    /// A grey paint's lavender cast turns to steel's own cold blue-grey, less of it and none of its
+    /// red, its light kept; a coloured one keeps its hue.
+    #[test]
+    fn bare_metal_is_cold_steel() {
+        let lab = |rgb: [u8; 3]| to_lab(rgb.map(|c| lut()[c as usize]));
+        let chroma = |c: Lab| c[1].hypot(c[2]);
         let lavender = lab([200, 200, 225]);
-        let grey: Vec<[f32; 3]> = (0..64).map(|k| if k % 2 == 0 { lavender } else { lab([90, 90, 98]) }).collect();
-        let out = true_greys(grey, 8).0;
-        assert!(chroma(out[0]) < chroma(lavender) * 0.5, "the light lavender greys");
+        let grey: Vec<Lab> = (0..64).map(|k| if k % 2 == 0 { lavender } else { lab([90, 90, 98]) }).collect();
+        let out = cold_steel(grey, 8);
+        assert!(chroma(out[0]) < chroma(lavender) * 0.7 && chroma(out[0]) > 0.005, "some of the light lavender's colour goes");
+        assert!(out[0][1] < 0.0 && out[0][2] < 0.0, "what is left is blue-grey, no violet");
+        assert!((out[1][0] - lab([90, 90, 98])[0]).abs() < 0.01, "its light is its own");
         // Olive camouflage with grey in it (TA's ArmCam: as low in chroma on the whole) keeps its
         // colour.
         let olive = lab([110, 120, 70]);
-        let camo: Vec<[f32; 3]> = (0..64).map(|k| if k % 3 == 0 { olive } else { lab([120, 120, 115]) }).collect();
-        let out = true_greys(camo.clone(), 8).0;
+        let camo: Vec<Lab> = (0..64).map(|k| if k % 3 == 0 { olive } else { lab([120, 120, 115]) }).collect();
+        let out = cold_steel(camo, 8);
         assert!((chroma(out[0]) - chroma(olive)).abs() < 1e-4, "olive camouflage keeps its hue");
+    }
+
+    /// Violet windows in grey steel stay violet (`etch02`), as weak as lavender though they are;
+    /// the purple of the palette's darkest greys goes the way of the lavender, and so does a strong
+    /// one that is a lavender's other half in the dither.
+    #[test]
+    fn violet_windows_stay_lit() {
+        let paint = |c: Lab, rest: Lab| -> Vec<Lab> { (0..64).map(|k| if k % 3 == 0 { c } else { rest }).collect() };
+        let (steel, lavender) = ([0.42, 0.0, -0.006], [0.75, 0.006, -0.026]);
+        for (purple, rest, stays) in [
+            ([0.36, 0.03, -0.03], steel, true),
+            ([0.16, 0.009, -0.013], [0.2, 0.0, -0.012], false),
+            ([0.6, 0.04, -0.06], lavender, false),
+        ] {
+            let out = cold_steel(paint(purple, rest), 8)[0];
+            assert_eq!(out[1] > purple[1] * 0.9, stays, "{purple:?} came out {out:?}");
+            assert_eq!(out[1] < 0.002, !stays, "{purple:?} came out {out:?}");
+        }
+    }
+
+    /// A blue the artist painted stays one (a Peewee's visor, `metal1b`): most of its colour and
+    /// near its hue, where a lavender of the palette's loses both.
+    #[test]
+    fn blued_steel_stays_blue() {
+        let lab = |rgb: [u8; 3]| to_lab(rgb.map(|c| lut()[c as usize]));
+        let (chroma, hue) = (|c: Lab| c[1].hypot(c[2]), |c: Lab| c[2].atan2(c[1]).to_degrees().rem_euclid(360.0));
+        for (painted, stays) in [([84, 122, 142], true), ([60, 92, 110], true), ([150, 146, 170], false)] {
+            let paint = lab(painted);
+            let out = cold_steel(vec![paint; 64], 8)[0];
+            assert!((out[0] - paint[0]).abs() < 0.01, "{painted:?}: its light is its own");
+            if stays {
+                assert!(chroma(out) > chroma(paint) * 0.7 && (hue(out) - hue(paint)).abs() < 20.0, "{painted:?} came out {out:?}");
+            } else {
+                assert!(chroma(out) < chroma(paint) * 0.5 && hue(out) < 250.0, "{painted:?} came out {out:?}");
+            }
+        }
+    }
+
+    /// The teeth of a ramp's bands go, every row (or column) its mean; a picture is none.
+    #[test]
+    fn a_ramps_teeth_are_evened_out() {
+        let shade = |k: usize| [0.2 + k as f32 * 0.02, -0.02, -0.03];
+        // (Each row a third of the next one's shade, in the odd places of a dither.)
+        let toothed = |line: usize, k: usize| shade(line + usize::from((k * 7 + line * 5) % 3 == 0));
+        for turned in [false, true] {
+            let grid = Grid { w: 32, h: 32, data: (0..32 * 32).map(|i| if turned { toothed(i % 32, i / 32) } else { toothed(i / 32, i % 32) }).collect() };
+            let (lines, rows) = even_ramp(&grid).unwrap();
+            assert!(rows != turned && lines.len() == 32);
+            for (line, shaded) in lines.iter().enumerate() {
+                assert!((shaded[0] - shade(line)[0] - 0.02 / 3.0).abs() < 1e-3, "the mean of the two it was mixed from");
+            }
+        }
+        let picture: Vec<Lab> = (0..32 * 32).map(|i| if i % 32 < 12 && i / 32 > 9 { shade(1) } else { shade(20) }).collect();
+        assert!(even_ramp(&Grid { w: 32, h: 32, data: picture }).is_none());
+    }
+
+    /// A ramp in a few broad bands of the palette's shades (a player's `Solgradb`, eight of them)
+    /// runs evenly from the one to the next: each band's shade at its middle, no step left, the same
+    /// all along it, and as light on the whole.
+    #[test]
+    fn a_ramp_runs_evenly_between_its_bands() {
+        let light = |k: usize| 0.6 - 0.07 * k as f32;
+        let lines: Vec<Lab> = (0..32).map(|y| [light(y / 4), 0.02, -0.1]).collect();
+        let n = SIZE as usize;
+        for rows in [true, false] {
+            let out = ramped(&lines, rows);
+            let at = |k: usize, along: usize| out[if rows { k * n + along } else { along * n + k }];
+            for k in 0..n {
+                assert_eq!(at(k, 0), at(k, 77), "one shade along it");
+                if k > 0 {
+                    let step = at(k - 1, 0)[0] - at(k, 0)[0];
+                    assert!((-1e-6..0.07 / 16.0 + 1e-4).contains(&step), "{k}: a step of {step}");
+                }
+            }
+            for band in 0..8 {
+                assert!((at(band * 16 + 8, 0)[0] - light(band)).abs() < 0.07 / 6.0, "band {band}");
+            }
+            let mean = |lab: &[Lab]| lab.iter().map(|c| c[0]).sum::<f32>() / lab.len() as f32;
+            assert!((mean(&out) - mean(&lines)).abs() < 1e-3);
+        }
     }
 
     #[test]
@@ -1539,7 +2153,7 @@ mod tests {
         let mut pixels = vec![200u8; 32 * 32];
         pixels[5] = 255;
         let image = IndexedImage { width: 32, height: 32, pixels, ..Default::default() };
-        let maps = build(Source { image: &image, gain: 2.0, roughness: 0.5, metallic: 0.1, protected: true, team: false, tread: false, mottled: false }, &palette(), &lut());
+        let maps = build(Source { image: &image, gain: 2.0, kind: Kind { roughness: 0.5, metallic: 0.1, protected: true, ..Default::default() } }, &palette(), &lut());
         let c = &maps.color[0];
         assert_eq!((c[64 * 4 * 128 + 64 * 4], c[64 * 4 * 128 + 64 * 4 + 2]), (40, 220));
         assert!(maps.physical[0].chunks(4).all(|p| p[0] == 128 && p[1] == 128));

@@ -1103,7 +1103,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   point light that lights the pixel most (explosion and fire shadows; lights marked
   `without_shadows`, as a nano stream's glow inside the building it builds, are left out),
   and on models and wet ground a mirror ray whose hit is shaded from the model's own
-  vertices and texture. A two-pass depth-aware blur smooths the shade, stored with the
+  vertices and texture (on models not while all of them are Reborn's steel, too dull to mirror
+  anything). A two-pass depth-aware blur smooths the shade, stored with the
   pixel's depth; terrain and model fragments use it (`rt_visibility`, `rt_reflection` in
   `rt_on.wgsl`, appended to `common.wgsl` by `util::with_common` when the device traces)
   only where their depth matches the prepass's (on a silhouette edge, the neighbouring
@@ -1129,10 +1130,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Windows packages carry Microsoft's DXC (`dxcompiler.dll`, a pinned release: installer/README.md),
   and `gpu::backend_options` has Direct3D 12 compile with it by its full path beside the
   program, else with FXC (never a dxcompiler.dll along the PATH; `WGPU_DX12_COMPILER` still
-  overrides). The terrain's and the water's pipelines are built on threads of their own, side
-  by side (`util::side_by_side`, `util::set_side_by_side`), on every backend but Direct3D 12 with
-  DXC: FXC is a function keeping nothing between calls, while DXC is one compiler object wgpu
-  shares (`TA_PIPELINES_ONE_BY_ONE=1` turns it off).
+  overrides). The terrain's, the water's and the models' pipelines are built on threads of their
+  own, side by side (`util::side_by_side`, `util::set_side_by_side`), on every backend but
+  Direct3D 12 with DXC: FXC is a function keeping nothing between calls, while DXC is one compiler
+  object wgpu shares (`TA_PIPELINES_ONE_BY_ONE=1` turns it off).
 * **Debug layers**: every wgpu instance ta_render opens, the game's windows and the GPU tests
   alike, comes from `gpu::open_instance`. With debug layers on (debug builds and the tests, or
   `WGPU_VALIDATION=1`) and more than one backend to choose from, it chooses the backend first, on
@@ -1206,12 +1207,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   Many at once (a game loaded or caught up) are drawn as the one rectangle round them all.
   About 0.15 ms of CPU a pad; 426 at once in 2 ms.
 * **Art styles** (`ta_config::ArtStyle`), one for the models and one for the world:
-  `graphics.unit_style` (units, buildings, wrecks; Enhanced Classic by default, `classic`) and
-  `graphics.world_style` (ground, foliage, the colour grade; Reborn by default). Each is written
-  to the settings only when it is not the default, so that a later version's default reaches
-  whoever never chose; the one `graphics.art_style` of 1.1.6 and before is taken apart when it is
-  read (`Graphics::part_styles`: Enhanced Classic stays for both, Reborn gives way to the
-  defaults) and gone with the next save. They are independent of the Modern/Classic camera and
+  `graphics.unit_style` (units, buildings, wrecks) and `graphics.world_style` (ground, foliage,
+  the colour grade), Reborn by default, both. Each is written to the settings only when it is
+  not the default, so that a later version's default reaches whoever never chose; the one
+  `graphics.art_style` of 1.1.6 and before is taken apart when it is read
+  (`Graphics::part_styles`: Enhanced Classic stays for both, Reborn gives way to the defaults)
+  and gone with the next save. They are independent of the Modern/Classic camera and
   of the quality presets. `TA_ART_STYLE=<both>` or `<units>,<world>` (`reborn` or `classic`) is a
   capture override. `Renderer::set_art_style(units, world)` selects the model path;
   `Frame::ao_map.w` carries the models' style to the raster shaders (1 Reborn, 0 Enhanced
@@ -1476,7 +1477,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     mildly lightened (`model.rs` `worn_edges`, tested on a box and a step). Each corner carries
     its distance to up to four such edges (half floats) and their sharpness; interpolated,
     they give every pixel its distance to the edges, and a band 1.1 units wide follows them,
-    fading where it would be thinner than a pixel. Any model, a mod's included.
+    fading where it would be thinner than a pixel. Any model, a mod's included. (So in Enhanced
+    Classic; Reborn's edges wear by the same distances, a hair wide: `war_paint`, below.)
   * **Battle damage**: each unit's missing health (`DrawInstance::damage`) spreads soot over it
     in soft patches of a noise field fixed to its pieces (each piece its own), from a few
     patches when lightly hit to a blackened hull, with embers glowing through thin cracks
@@ -1501,49 +1503,57 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   barrels, domes and rounded hulls shade as curves. Each face carries its corners' distances to
   its four sharpest edges and how convex each is (`worn_edges`): the unit shader rounds convex
   edges with them (`bevelled`: the normal turned towards the face across over the last half
-  unit, broader for Reborn), wears them bright and darkens creases.
-  * **Reborn's detail kit** (`model/kit.rs`): when a model loads, new geometry is fitted to
-    its own faces as a second version of it, the same pieces in the same order. Large flat
-    faces become armour plates: the outline moved in by a margin, raised, a dark seam sloping
-    down to where the face was; where an edge is open (`open_edges`: no other face meets it,
-    common in TA's models) the plate reaches it and lies flush, its seams drawn on the face.
-    A big four-sided face is laid with a grid of plates (up to 3 x 3); the biggest take a
-    low rivet head at each corner; a face painted with a picture of its own (`PICTURES`)
-    takes one plate. The outer side of a track (TA's `Tredside` textures on a face looking
-    left or right, away from the model's middle; a side's faces in one plane taken together)
-    becomes a relief fitted inside its outline: a dark belt, a row of road wheels and the
-    track loop round them standing a little out of it, never into the hull; as the unit drives,
-    the loop's links run round it with the ground (its uv runs round the loop, a whole number of
-    links to it) and the wheels' hubs turn, a lug nut bigger than the rest (the shader rotates
-    the hub's uv by the distance over the wheel's radius); marks passing too fast to follow
-    blur away, the fine ones first (the instance's flags carry how fast its treads run). Effect pieces
-    (flares, fire points), untextured faces, lights, logos, treads, functional markings
-    (`MARKINGS`: runways, landing circles, pads) and curved, small or layered faces stay as
-    they are; layering counts the model's other pieces at rest (`kit::Around`), and a plate
-    keeps under another piece's face a little over it. TA's faces are one-sided and seen
-    through from behind, and so are the plates (their seams and rivets slope gently enough
-    to face away from an eye behind them); a track's side gets a dark back, as its wheels
-    would show through an open pod. Bolts and wheels have a budget per model.
-    `ModelLibrary::detail_for` picks the detailed version for Reborn where the model is at
-    least 56 pixels across on screen (always with no camera: the showroom, wallpapers); the
-    colour, shadow, ray tracing and debris passes all draw that choice, the water's
-    reflection the original. `TA_REBORN_DETAIL=0` shows Reborn's paint on the original
-    shapes. A test fits the kit to every installed model and checks each detailed piece keeps
-    to its original's extent (about 7.9 times the triangles over the whole install);
-    `TA_KIT_DUMP=a,b TA_KIT_OUT=<dir>` with the ignored `dump_kit_models` test writes models'
-    detail as OBJ.
-  * **Reborn's paint** (`model/remaster.rs`): every texture frame of the install remastered
-    when the game loads, 128 texels a side, in two more arrays: colour, and a finish (normal
-    XY, roughness, metallic). Each family's lit and shaded variants (ArmCam3a to 3d) are
-    brought towards its brighter ones (at most 2.5 times), since Reborn lights the models
-    itself; then palette snapping enlarges it: an edge-keeping smoothing takes the dither out,
-    a bicubic enlargement gives each texel its rough colour, and that colour is drawn to the
-    nearest of those painted around it in the original, so edges come out crisp and every
-    colour is the artist's. A faint grain goes back in; the paint's relief becomes the normal
-    map. Team colours, lights and animations keep their paint exactly. About 117 MiB with mips
-    for the 704 layers the install's models name, made in parallel in about 0.4 seconds (the
-    frames read side by side too; the sRGB bytes of its mips looked up, `util::ByteSteps`, the
-    same to the bit); Enhanced Classic keeps its 64-texel array (Scale2x from TA's pixels).
+  unit), wears them bright and darkens creases. Reborn's edges are hard, and its flat faces lit
+  on their own plane: only what `smooth::curves` calls a curve (a dome's mesh, a ring that closes
+  on itself) is shaded round.
+  * **What Reborn's shader is told of a face** (`model/plates.rs`): its own plane, which of its
+    edges are folds between two plates, where a big one is cut into plates and along which cuts
+    rivets run (`cuts`: across parallel sides, where its paint is calmest, `PaintMap`; none on a
+    texture TA painted plates on), whether its paint is a camouflage, whether the model is the
+    Core's, and how near a muzzle or a jet and the ground each corner is. All of it lies in bytes
+    of `ModelVertex` TA's faces leave unused (a textured face's colour, a plain one's texture
+    coordinates, the tread of a face that is no track), so the plates are no geometry: every
+    version of a model has them, no silhouette moves, a big battle draws no more triangles, and
+    Enhanced Classic, which reads none of it, looks as it did.
+  * **Reborn's detail** (`model/kit.rs`, `model/rounded.rs`): the models with tracks or curves
+    (83 of the install's 608) get a second version, the same pieces in the same order. The outer
+    side of a track (TA's `Tredside` textures on a face looking left or right, away from the
+    model's middle; a side's faces in one plane taken together) becomes a relief fitted inside its
+    outline: a dark belt, a row of road wheels and the track loop round them standing a little out
+    of it, never into the hull; as the unit drives, the loop's links run round it with the ground
+    (its uv runs round the loop, a whole number of links to it) and the wheels' hubs turn, a lug nut
+    bigger than the rest (the shader rotates the hub's uv by the distance over the wheel's radius);
+    marks passing too fast to follow blur away, the fine ones first (the instance's flags carry how
+    fast its treads run). A track's side gets a dark back, as its wheels would show through an open
+    pod. Wheels have a budget per model. `ModelLibrary::detail_for` picks the detailed version for
+    Reborn where the model is at least 56 pixels across on screen (always with no camera: the
+    showroom, wallpapers); the colour, shadow, ray tracing and debris passes all draw that choice,
+    the water's reflection the original. `TA_REBORN_DETAIL=0` shows Reborn's paint on the original
+    shapes. A test fits the kit to every installed model and checks each detailed piece keeps to its
+    original's extent; `TA_KIT_DUMP=a,b TA_KIT_OUT=<dir>` with the ignored `dump_kit_models` test
+    writes models' detail as OBJ.
+  * **Reborn's paint** (`model/remaster.rs`): every texture frame of the install redrawn when the
+    game loads, 128 texels a side, in two more arrays: colour (its alpha how dark it is in the
+    paint's lines), and a finish (normal XY, roughness, metallic). Each family's shaded variants
+    (ArmCam3b to 3d) come up half of the way to its lit ones, since Reborn lights the models
+    itself; then palette snapping enlarges it: an edge-keeping smoothing takes the dither out, a
+    bicubic enlargement gives each texel its rough colour, and that colour is drawn to the nearest
+    of those painted around it in the original, so edges come out crisp and every colour is the
+    artist's. Camouflages are painted again in the few paints they stand for
+    (`model/camouflage.rs`), a barrel's painted shading runs evenly instead of in bands, bare
+    metal is cold steel, the players' colours are matte; the finest of the paint's lines and spots
+    become the normal map. Lights and animations keep their paint exactly. About 117 MiB with mips
+    for the 704 layers the install's models name, some three seconds of work for one core, made in
+    parallel in about 0.2 (the frames read side by side too; the sRGB bytes of its mips looked up,
+    `util::ByteSteps`, the same to the bit); Enhanced Classic keeps its 64-texel array (Scale2x
+    from TA's pixels).
+  * **Reborn's material** (`war_paint` in `shaders/unit.wgsl`, `model/material.rs`): matte paint
+    on worn steel, laid over the paint by the place in the piece from two tileable 512² maps of TA
+    Reborn's own (`unit_material/*.png`, drawn by `tools/units/material.py`; 2.7 MiB with mips, in
+    the model group's last free texture): grain, fading, scratches, stains and streaks, rubbed
+    edges, chips and their primer, dirt in the creases, the gaps between plates and their rivets,
+    soot, dust. What is finer than a pixel goes over into its average. `TA_UNIT_MATERIAL=<folder>`
+    reads the maps from there, `TA_SHADERS=<folder>` the shaders: no rebuild while drawing them.
   * **The launcher's skins** (`apps/ta_launcher`): `pages/skins.rs` is the library (the cards'
     pictures and the details' preview come from one worker with its own graphics device,
     `skin_preview.rs`: a replaceable request first, thumbnails queued behind it and kept as JPEGs

@@ -31,6 +31,16 @@ override SECOND_BANK: u32 = 0u;
 @group(1) @binding(11) var surface_paint: texture_2d_array<f32>;
 @group(1) @binding(12) var<storage, read> surface_slots: array<u32>;
 @group(1) @binding(13) var surface_paint_fine: texture_2d_array<f32>;
+// What Reborn's paint is made of close up (model/material.rs), tiled over the models: the layer
+// UNIT_PAINT's grain (r), where paint gives way first (g), scratches (b) and smudges (a);
+// UNIT_WEATHER's fading (r), where wear gathers (g), streaks (b) and stains (a).
+@group(1) @binding(14) var unit_material: texture_2d_array<f32>;
+@group(1) @binding(15) var material_sampler: sampler;
+const UNIT_PAINT: u32 = 0u;
+const UNIT_WEATHER: u32 = 1u;
+// How many units of the model a tile of each covers.
+const PAINT_TILE: f32 = 14.0;
+const WEATHER_TILE: f32 = 56.0;
 
 // A texel of a model's own surface's texture, by its table word (`surface_slots`).
 fn surface_texel(word: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
@@ -139,8 +149,10 @@ struct VIn {
     // Battle damage, 0 (whole) to 1 (about to go).
     @location(12) damage: f32,
     // Treads (model.rs `ModelVertex::tread`): how fast u runs as the face goes forward, and
-    // how far to the side it is; and the unit's travel: how far it has driven and turned.
-    @location(13) tread: vec2<f32>,
+    // how far to the side it is (two numbers, as their bits); of a face that is no track, the
+    // bits of its own plane and of its cuts into plates (model/plates.rs). And the unit's
+    // travel: how far it has driven and turned.
+    @location(13) tread: vec2<u32>,
     @location(14) travel: vec2<f32>,
     // Which pieces' animated textures play (model.rs `DrawInstance::playing`): bit n of x for
     // piece n, of y for piece 32 + n (the pieces past 63 share y's last bit).
@@ -157,7 +169,9 @@ struct VOut {
     @location(3) @interpolate(flat) layer: u32,
     @location(4) color: vec3<f32>,
     @location(5) @interpolate(flat) flags: u32,
-    @location(6) build: f32,
+    // How far built (x), battle damage (y); Reborn's tracks running: how much of their fine marks
+    // (z) and of their coarse ones (w) shows (they blur away as they pass too fast to follow).
+    @location(6) @interpolate(flat) state: vec4<f32>,
     // The position in the piece (model units; x and z moved along by the piece's number, so
     // each piece has its own pattern): what battle damage and the build effect are fixed to.
     @location(7) local: vec3<f32>,
@@ -169,12 +183,13 @@ struct VOut {
     @location(9) @interpolate(flat) tint: u32,
     @location(10) edge_dist: vec4<f32>,
     @location(11) @interpolate(flat) edge_weight: vec4<f32>,
-    @location(12) @interpolate(flat) damage: f32,
+    // Where Reborn cuts the face into plates (model/plates.rs `cuts`); which cuts are riveted (bits
+    // 0 and 1), whether the face wears a camouflage (bit 2), and whether it is the Core's (bit 3).
+    @location(12) @interpolate(flat) plates: vec2<u32>,
     // Authored material factors (roughness, metallic), packed into existing vertex bytes.
     @location(13) material: vec2<f32>,
-    // Reborn's tracks running: how much of their fine marks and of their coarse ones shows (they
-    // blur away as they pass too fast to follow).
-    @location(14) @interpolate(flat) run_marks: vec2<f32>,
+    // How near a muzzle (x: 1 at it) and how near the ground (y: 1 on it) the place is.
+    @location(14) weather: vec2<f32>,
 };
 
 // Matches the ordinary player's colours in the game's palette.rs.
@@ -252,6 +267,18 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 override BACKS_PASS: bool = false;
 const BACKS_PUSH: f32 = 0.6;
 
+// A flat face's own plane (its normal in its piece), from its bits: model/plates.rs `plane`.
+fn face_plane(bits: u32) -> vec3<f32> {
+    let c = (vec2<f32>(vec2<u32>(bits & 2047u, (bits >> 11u) & 2047u)) - 1024.0) / 1023.0;
+    let z = 1.0 - abs(c.x) - abs(c.y);
+    let k = max(-z, 0.0);
+    return normalize(vec3<f32>(c + select(vec2<f32>(k), vec2<f32>(-k), c >= vec2<f32>(0.0)), z));
+}
+
+// How sharp Reborn takes a fold too shallow for Enhanced Classic to mark (model/plates.rs `FOLD`):
+// worn, but too little for a livery's trim to run along it (`livery_trim`).
+const FOLD: f32 = 0.28;
+
 @vertex
 fn vs_main(in: VIn) -> VOut {
     let m = piece_matrix(in.matrix_base, in.piece);
@@ -289,7 +316,7 @@ fn vs_main(in: VIn) -> VOut {
     out.layer = layer | (next << 16u);
     // Bit 0: light, bit 1: a road wheel's hub (Reborn's kit), bit 2: team paint, bit 3: moving
     // tread, bit 4: a physical finish of its own (the roughness and metallic in the vertex:
-    // Reborn's plates, bolts and wheels), bit 5: one of TA's faces painted in a palette colour.
+    // Reborn's tracks and wheels), bit 5: one of TA's faces painted in a palette colour.
     out.emissive = ((in.layer >> 24u) & 23u) | (((in.layer >> 27u) & 1u) << 5u);
     // Bits 6/7/8: a skin's texture, its livery, and the enemy bank (model/skin.rs), changing
     // neither opacity nor geometry.
@@ -300,16 +327,21 @@ fn vs_main(in: VIn) -> VOut {
         out.emissive |= 512u | 16u;
     }
     out.tint |= (team << 8u) | ((in.team >> 24u) << 24u);
+    // (Bit 16: a face in the player's colour, its texture's frame for it or a palette colour of the
+    // kind TA gave each player a shade of.)
+    out.tint |= select(0u, 0x10000u, (layer != 0xFFFFu && frames == 10u) || (out.emissive & 4u) != 0u);
     // Treads run as the unit drives, the two sides against each other as it turns (a face at
     // x goes forward by the distance less x times the turn); bit 3 wraps the texture. A road
     // wheel's hub turns instead, a radian for each radius of track its rim rolls over.
-    out.run_marks = vec2<f32>(1.0);
-    if (in.tread.x != 0.0) {
-        let run = in.tread.x * (in.travel.x - in.tread.y * in.travel.y);
+    out.state = vec4<f32>(in.build, in.damage, 1.0, 1.0);
+    let tread = bitcast<vec2<f32>>(in.tread);
+    let runs = in.tread.x >= 0x800000u;
+    if (runs) {
+        let run = tread.x * (in.travel.x - tread.y * in.travel.y);
         // How many of its marks pass a second (the fine ones; the coarse ones are a fifth or a
         // sixth of them), from how fast it drives (bits 16-23 of the flags).
         // (Not on a frame under construction, which stands: its bits are its flare, `FLAG_FLARE_SHIFT`.)
-        let speed = select(f32((in.flags >> 16u) & 255u), 0.0, (in.flags & 2u) != 0u) * abs(in.tread.x);
+        let speed = select(f32((in.flags >> 16u) & 255u), 0.0, (in.flags & 2u) != 0u) * abs(tread.x);
         var passing = speed * round(in.uv.y * 255.0);
         if ((out.emissive & 2u) != 0u) {
             let c = in.uv - 0.5;
@@ -321,7 +353,7 @@ fn vs_main(in: VIn) -> VOut {
             out.uv.x += run;
         }
         // (Followed up to about 12 a second, gone past 30.)
-        out.run_marks = saturate(vec2<f32>(1.65, 1.65) - vec2<f32>(passing, passing * 0.2) / 18.0);
+        out.state = vec4<f32>(in.build, in.damage, saturate(vec2<f32>(1.65, 1.65) - vec2<f32>(passing, passing * 0.2) / 18.0));
         out.emissive |= 8u;
     }
     out.color = srgb_to_linear(in.color.rgb);
@@ -330,11 +362,36 @@ fn vs_main(in: VIn) -> VOut {
     }
     out.material = vec2<f32>(in.normal.w, in.color.a);
     out.flags = in.flags;
-    out.build = in.build;
     out.local = in.pos + vec3<f32>(31.4 + f32(in.piece & 0xFFFFu) * 13.7, 0.0, 17.2 + f32(in.piece & 0xFFFFu) * 7.3);
     out.edge_dist = in.edge_dist;
     out.edge_weight = in.edge_weight;
-    out.damage = in.damage;
+    out.plates = vec2<u32>(0u);
+    out.weather = vec2<f32>(0.0);
+    // What Reborn draws the face by (model/plates.rs), in the bytes its kind leaves unused: a
+    // textured face's colour, a plain one's texture coordinates (a track of the kit's uses them,
+    // and a surface of its own its colour). Not where a livery lies on TA's own paint, drawn as
+    // Enhanced Classic draws it.
+    let own_paint = (in.layer & (1u << 30u)) != 0u && livery_original(liveries.banks[select(0u, 1u, (in.layer & (1u << 31u)) != 0u)]);
+    if (frame.ao_map.w > 0.5 && !own_paint && (out.emissive & 512u) == 0u) {
+        var told = vec3<f32>(0.0);
+        if (layer != 0xFFFFu) {
+            told = in.color.rgb * 255.0;
+        } else if (!runs) {
+            let near = u32(in.uv.y * 65535.0 + 0.5);
+            told = vec3<f32>(in.uv.x * 65535.0, f32(near >> 8u), f32(near & 255u));
+        }
+        let flags = u32(told.x + 0.5);
+        out.weather = told.yz / 255.0;
+        out.edge_weight += select(vec4<f32>(0.0), vec4<f32>(FOLD), (vec4<u32>(flags) & vec4<u32>(1u, 2u, 4u, 8u)) != vec4<u32>(0u));
+        if (!runs) {
+            // (No plane of its own: a face of a curve, told to the fragments by a bit more.)
+            let flat_face = in.tread.x != 0u;
+            if (flat_face) {
+                out.normal = xform(m, vec4<f32>(face_plane(in.tread.x), 0.0));
+            }
+            out.plates = vec2<u32>(in.tread.y, (flags >> 4u) | select(16u, 0u, flat_face));
+        }
+    }
     return out;
 }
 
@@ -441,6 +498,20 @@ fn bevelled(n: vec3<f32>, world: vec3<f32>, dist: vec4<f32>, weight: vec4<f32>, 
         out = normalize(out - (g / len) * (near * near * strength * weight[k] * visible[k]));
     }
     return out;
+}
+
+// The direction on a face in which a value on it rises fastest, from the screen derivatives of the
+// place (`dpx`, `dpy`) and of the value (`fx`, `fy`); none where the face is seen edge-on.
+fn up_slope(dpx: vec3<f32>, dpy: vec3<f32>, fx: f32, fy: f32) -> vec3<f32> {
+    let a = dot(dpx, dpx);
+    let b = dot(dpx, dpy);
+    let c = dot(dpy, dpy);
+    let det = a * c - b * b;
+    if (abs(det) < 1e-14) {
+        return vec3<f32>(0.0);
+    }
+    let g = ((fx * c - fy * b) * dpx + (fy * a - fx * b) * dpy) / det;
+    return g / max(length(g), 1e-5);
 }
 
 fn hash3(p: vec3<f32>) -> f32 {
@@ -563,6 +634,246 @@ fn texture_mean(layer: u32, reborn: bool) -> vec3<f32> {
     return textureSampleLevel(textures, tex_sampler, vec2<f32>(0.5), layer, f32(textureNumLevels(textures) - 1u)).rgb;
 }
 
+// Where a place in a piece (`local`, its derivatives `dx` and `dy`) falls on the material's maps:
+// laid flat on the face from the way it faces most, so the material is as fine on a hull's side
+// as on a hinge, and runs on over every face that lies the same way. Down a wall is along v.
+struct Laid {
+    uv: vec2<f32>,
+    dx: vec2<f32>,
+    dy: vec2<f32>,
+    // 1 on a wall, 0 on a roof or a floor.
+    wall: f32,
+};
+
+fn laid_flat(local: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> Laid {
+    let g = abs(cross(dx, dy));
+    // (A face at 45 degrees goes one way all over, rather than by what is left of its digits.)
+    if (g.y > max(g.x, g.z) * 1.1) {
+        return Laid(local.xz, dx.xz, dy.xz, 0.0);
+    }
+    if (g.x > g.z * 1.07) {
+        return Laid(vec2<f32>(local.z, -local.y), vec2<f32>(dx.z, -dx.y), vec2<f32>(dy.z, -dy.y), 1.0);
+    }
+    return Laid(vec2<f32>(local.x, -local.y), vec2<f32>(dx.x, -dx.y), vec2<f32>(dy.x, -dy.y), 1.0);
+}
+
+// Where a place lies among the plates a big face is cut into (model/plates.rs `cuts`), its edges'
+// distances `dist`.
+struct Plate {
+    // How far the nearest cut is (model units; far off with none).
+    gap: f32,
+    // Which plate of the face it is on.
+    number: f32,
+    // How much of the pixel a rivet's head covers, and how much its foot shades.
+    rivet: f32,
+    foot: f32,
+    // How the surface leans there, towards the face's third edge (x) and its second (y): the
+    // plates' lips into the cut, the rivets' domes.
+    lean: vec2<f32>,
+};
+
+// Half the gap between two plates, how wide the lip along it is, and the rivets along it: how far
+// in from it, how big (a head's radius) and how far apart, about (model units, four to a metre).
+const GAP: f32 = 0.075;
+const LIP: f32 = 0.13;
+const RIVET_INSET: f32 = 0.5;
+const RIVET: f32 = 0.16;
+const RIVET_PITCH: f32 = 2.1;
+
+// (The cuts are told as their shares of the way from the first edge to the third, two, and from the
+// last to the second, two: 0 none.) `footprint`: a pixel's size on the model.
+fn plate_at(cuts: u32, riveted: u32, dist: vec4<f32>, footprint: f32) -> Plate {
+    var p = Plate(1e4, 0.0, 0.0, 0.0, vec2<f32>(0.0));
+    if (cuts == 0u) {
+        return p;
+    }
+    let at = dist.xw;
+    let across = max(dist.xw + dist.zy, vec2<f32>(1e-3));
+    let share = unpack4x8unorm(cuts) * (255.0 / 127.0);
+    // How far past each cut the place is.
+    let past = select(at.xxyy - share * across.xxyy, vec4<f32>(1e4), share == vec4<f32>(0.0));
+    let near = vec2<f32>(select(past.x, past.y, abs(past.y) < abs(past.x)), select(past.z, past.w, abs(past.w) < abs(past.z)));
+    p.gap = min(abs(near.x), abs(near.y));
+    p.number = dot(select(vec4<f32>(0.0), vec4<f32>(1.0, 1.0, 3.0, 3.0), past > vec4<f32>(0.0)), vec4<f32>(1.0));
+    // The lips fall into the cut.
+    let side = sign(near);
+    p.lean = -side * saturate(1.0 - (abs(near) - GAP) / LIP) * 0.55 * saturate(1.5 - footprint / LIP);
+    // The rivets' heads, a row either side of each cut that has them.
+    let shows = saturate(2.0 * RIVET / footprint - 1.0);
+    if (riveted != 0u && shows > 0.0) {
+        let first = (riveted & 1u) != 0u;
+        let cut = select(near.y, near.x, first);
+        let along = select(at.x, at.y, first);
+        let span = select(across.x, across.y, first);
+        let pitch = span / max(round(span / RIVET_PITCH), 2.0);
+        let q = vec2<f32>((fract(along / pitch) - 0.5) * pitch, cut - sign(cut) * RIVET_INSET);
+        let r = length(q);
+        p.rivet = saturate((RIVET - r) / footprint + 0.5) * shows;
+        p.foot = saturate(1.0 - (r - RIVET) / 0.14) * shows * (1.0 - p.rivet);
+        let dome = q / RIVET * 0.8 * p.rivet;
+        p.lean = mix(p.lean, select(dome.xy, dome.yx, first), p.rivet);
+    }
+    return p;
+}
+
+// How wide a hard outer edge is rubbed to the steel (model units), how far in from it, and from a
+// corner, the paint chips, and how far out of a crease dirt gathers.
+const RUB: f32 = 0.06;
+const CHIPS: f32 = 0.34;
+const CORNER: f32 = 1.3;
+const GRIME: f32 = 1.6;
+// Bare steel (linear), dull and cold: a mid grey, lighter than a dark paint and darker than a pale
+// one. And the primer round where it is bared, the rust that runs from it.
+const STEEL: vec3<f32> = vec3<f32>(0.185, 0.2, 0.22);
+const PRIMER: vec3<f32> = vec3<f32>(0.075, 0.06, 0.052);
+const RUST: vec3<f32> = vec3<f32>(0.105, 0.05, 0.024);
+// The Core's steel beside the Arm's: redder and browner.
+const CORE_STEEL: vec3<f32> = vec3<f32>(1.1, 0.96, 0.86);
+// From how much metal on a paint is TA's chrome (`painted_steel` in model.rs), a cold steel on
+// either side's models.
+const CHROME_METAL: f32 = 0.6;
+// How much of its colour a player's paint, matte and a little faded close up, has from a battle's
+// height, where it has to tell the sides apart at a glance.
+const TEAM_FAR: f32 = 1.15;
+// How much further apart the other paints' lights and darks stand from there (a power of how light
+// they are, against the middling light MIDDLING): seen small, a smooth paint is flatter than TA's
+// crisp dither, and this is as far as they go without shimmering more than it.
+const DEPTH_FAR: f32 = 0.12;
+const MIDDLING: f32 = 0.22;
+
+// The colour of the ground's dust: a grey earth, a third of the way to the painted ground's own
+// colour on average (frame.ground_bounce is what it throws back of the light on it). All the way, a
+// foot in the grass took the grass's colour and looked like glass.
+fn ground_dust() -> vec3<f32> {
+    let earth = vec3<f32>(0.15, 0.125, 0.095);
+    if (frame.ground_bounce.a <= 0.0) {
+        return earth;
+    }
+    let light = frame.sun_color.rgb * frame.sun_dir.w * max(frame.sun_dir.y, 0.0) + frame.ambient.rgb;
+    return mix(earth, min(frame.ground_bounce.rgb / max(light, vec3<f32>(1e-3)), vec3<f32>(0.6)), 0.35);
+}
+
+// Reborn's paint: matte paint on worn steel, over the face's own colour. `close` and `broad` are
+// the material's two maps at the place, `aa` how much the edges' distances change over a pixel,
+// `footprint` a pixel's size on the model (units), `plate` where it lies among the face's plates,
+// `weather` how near a muzzle and the ground it is, `core` whether it is the Core's, `team` whether
+// it is in the player's colour, `glazed` whether it is a curve in one of TA's plain colours (a
+// reactor's globe, a dome, a missile): a smooth cover the rain washes, no plate; `wear` scales what
+// has worn (a livery's).
+// The paint's grain and its fading; scratches; streaks down the walls; a hair of steel along the
+// hard outer edges where they are rubbed, and chips at their corners, in a ring of primer, where
+// the plates meet at an angle and nowhere else; dirt in the creases; the gaps between the plates
+// of a big face, and their rivets; soot at the muzzles, dust near the ground. What is finer than a
+// pixel goes over into its average rather than shimmer.
+fn war_paint(s: ptr<function, Surface>, close: vec4<f32>, broad: vec4<f32>, wall: f32, dist: vec4<f32>, weight: vec4<f32>, aa: vec4<f32>, footprint: f32, plate: Plate, weather: vec2<f32>, core: bool, team: bool, glazed: bool, wear: f32) {
+    let worn = wear * select(1.0, 0.35, glazed);
+    var albedo = (*s).albedo;
+    var rough = (*s).material.x;
+    var metal = (*s).material.y;
+    let pixel = max(footprint, 1e-4);
+    // From a battle's height the eye sees the paint, not the dirt on it: what is a stain or a coat
+    // of dust close up takes less and less of its colour with the distance.
+    let far = smoothstep(0.1, 0.55, footprint);
+    let dirty = worn * (1.0 - 0.6 * far);
+    let light = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+    var side = vec3<f32>(1.0);
+    if (core) {
+        // (Its pale steel keeps its own cold hue: tinted, it was flesh. So does its chrome, its
+        // tanks' skirts: tinted, they were planks beside their covers.)
+        side = CORE_STEEL;
+        let tinted = smoothstep(0.2, 0.5, metal) * (1.0 - smoothstep(0.06, 0.28, light));
+        albedo = mix(albedo, light * CORE_STEEL, select(tinted, 0.0, metal > CHROME_METAL) * 0.75);
+    }
+    if (team) {
+        albedo = max(mix(vec3<f32>(light), albedo, mix(1.0, TEAM_FAR, far)), vec3<f32>(0.0));
+    }
+    // Faded and weathered in broad patches, dulled in small ones, and the grain of the paint; the
+    // finish with them: where it is dull the sun spreads, where it is worn smooth it glances. Bare
+    // steel has no paint to fade: what is uneven in it is how it shines (blotched as paint is, a
+    // tank's covers were stone), and that by less: its whole colour is what it mirrors, and a cover
+    // turned to the sun lit up in specks. And a pale paint fades less: the eye sees the same share
+    // of the light half as much again on it, and a transport's deck was marble. A glazed cover is
+    // clean and smooth all over, its colour deep under a gloss that mirrors the sky a little: uneven
+    // as the paint is, a reactor's globe was a ball of plaster.
+    let plain = select(smoothstep(0.2, 0.5, metal), 1.0, glazed);
+    metal = select(metal, 0.35, glazed);
+    let faded = select(1.0 - 0.65 * plain, 0.14, glazed) * (1.0 - 0.5 * smoothstep(0.12, 0.5, light));
+    albedo *= 1.0 + ((broad.r - 0.5) * 0.42 + (close.a - 0.5) * 0.17) * faded;
+    albedo *= 1.0 + (close.r - 0.5) * 0.5 * faded;
+    rough += ((close.a - 0.5) * 0.26 + (broad.r - 0.5) * 0.3) * select(1.0 - 0.6 * plain, 0.25, glazed) - select(0.0, 0.38, glazed);
+    // Stains, and what ran down the walls: rust, oil and dust.
+    albedo = mix(albedo, albedo * vec3<f32>(0.62, 0.58, 0.54), broad.a * 0.5 * dirty);
+    let run = broad.b * wall * dirty * (1.0 - 0.35 * plain);
+    albedo = mix(albedo, albedo * vec3<f32>(0.46, 0.4, 0.35) + RUST * select(0.12, 0.3, core), run * 0.65);
+    // Dirt gathered in the creases.
+    let inside = saturate(1.0 - dist / GRIME) * max(-weight, vec4<f32>(0.0)) * saturate(vec4<f32>(GRIME) / max(aa, vec4<f32>(1e-4)) * 0.5);
+    let crease = max(max(inside.x, inside.y), max(inside.z, inside.w));
+    let grime = crease * crease * (0.45 + 0.55 * broad.g) * worn;
+    albedo = mix(albedo, albedo * vec3<f32>(0.36, 0.33, 0.3), grime);
+    rough += grime * 0.15;
+    (*s).occlusion *= 1.0 - 0.3 * crease;
+    // Scratches: into the paint's own colour, lighter, and to the steel where they are deep.
+    let scratch = close.b * worn * (0.3 + 0.7 * broad.g);
+    albedo = mix(albedo, albedo * 1.3 + STEEL * 0.12, scratch * 0.7);
+    // The hard edges: the paint rubbed off a hair of them, here more, there not at all; and
+    // chipped to the steel at the corners, seldom between them.
+    // (A glazed cover's halves meet in no edge that wears.)
+    let hard = max(weight, vec4<f32>(0.0)) * select(1.0, 0.0, glazed);
+    let width = max(aa, vec4<f32>(1e-4));
+    let line = saturate((RUB - dist) / width + 0.5) * saturate(2.0 * RUB / width) * hard;
+    // (A plate's own edge along a cut is rubbed a little too.)
+    let lip = saturate((GAP + RUB - plate.gap) / pixel + 0.5) * saturate(2.0 * RUB / pixel) * 0.45;
+    let uneven = smoothstep(0.2, 0.85, broad.g * 0.55 + close.a * 0.45);
+    let rub = max(max(max(line.x, line.y), max(line.z, line.w)), lip) * uneven * worn;
+    // (Duller on a dark paint, where it would glare.)
+    let steel = max(STEEL * side * (0.7 + 0.45 * close.r) * (0.55 + 0.45 * smoothstep(0.0, 0.1, light)), albedo * 1.15 * metal);
+    // (Never darker than the paint: on white armour it drew an outline.)
+    albedo = mix(albedo, max(steel, albedo * 1.05), rub * 0.7);
+    rough = mix(rough, 0.45, rub * 0.7);
+    metal = mix(metal, 0.7, rub * 0.7);
+    let near = saturate(1.0 - dist / CHIPS) * hard * saturate(vec4<f32>(CHIPS * 0.5) / width);
+    let by_corner = saturate(1.0 - dist / CORNER) * hard * saturate(vec4<f32>(CORNER * 0.5) / width);
+    let corner = max(max(by_corner.x * by_corner.y, by_corner.y * by_corner.z), max(by_corner.z * by_corner.w, by_corner.w * by_corner.x));
+    let outer = max(max(near.x, near.y), max(near.z, near.w));
+    let share = saturate(corner * corner * 0.85 * uneven + outer * outer * 0.7 * smoothstep(0.66, 1.0, broad.g)) * worn;
+    let soft = clamp(footprint * 2.0, 0.06, 1.0);
+    let there = smoothstep(0.02, 0.08, share);
+    let bare = saturate((share - close.g) / soft + 0.5) * there;
+    let ring = saturate((share + 0.12 - close.g) / soft + 0.5) * there;
+    albedo = mix(albedo, mix(albedo * 0.45, PRIMER, 0.6), ring * 0.8);
+    albedo = mix(albedo, steel, bare * 0.9);
+    rough = mix(rough, 0.45 + 0.2 * close.a, bare);
+    metal = mix(metal, 0.7, bare);
+    // The rivets, rubbed on their heads, dirt round their feet; the gaps between plates.
+    albedo *= 1.0 + 0.18 * plate.rivet - 0.4 * plate.foot;
+    let gap = saturate((GAP - plate.gap) / pixel + 0.5) * saturate(2.0 * GAP / pixel);
+    albedo = mix(albedo, albedo * 0.12, gap);
+    metal *= 1.0 - gap;
+    rough = mix(rough, 0.95, gap);
+    (*s).occlusion *= 1.0 - 0.6 * gap;
+    // Mud and dust thrown up from the ground, thinning out in patches, not in a gradient (which
+    // made a foot look like glass fading into the grass), less of it on the player's colour, by
+    // which the unit is told, and on a floor (a runway, a landing pad), which is swept: it lay on
+    // the ground and was buried. And a muzzle's soot over all.
+    let splash = broad.g * 0.75 + close.a * 0.25 + (1.0 - wall) * 0.45;
+    let dust = smoothstep(0.0, 0.7, weather.y - 0.2 - splash) * (0.62 - 0.3 * far) * select(1.0, 0.55, team);
+    albedo = mix(albedo, ground_dust() * (0.6 + 0.8 * close.r), dust);
+    rough = mix(rough, 0.92, dust);
+    metal *= 1.0 - dust;
+    let soot = smoothstep(0.86, 1.0, weather.x + (broad.g - 0.5) * 0.06 + (close.r - 0.5) * 0.04);
+    albedo = mix(albedo, albedo * 0.18 + vec3<f32>(0.006, 0.0055, 0.005), soot * 0.85);
+    rough = mix(rough, 0.9, soot);
+    metal *= 1.0 - 0.7 * soot;
+    let shade = clamp(dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722)) / MIDDLING, 0.1, 3.0);
+    (*s).albedo = albedo * select(pow(shade, DEPTH_FAR * far), 1.0, team) * (1.0 + 0.12 * far);
+    (*s).material = vec2<f32>(clamp(rough, 0.2, 1.0), metal);
+}
+
+// How far off the paint is read by its grain (of the texture's width): a camouflage's patches,
+// sprayed on, and a plate's painted lines, straight but for their finest wear.
+const SPRAY: f32 = 0.012;
+const BRUSH: f32 = 0.005;
+
 // Reborn's finish of a model's own surface (Supreme Commander's units: model/surfaced.rs), from its
 // paint (linear), its specular map's texel (`finish`) and the same blurred over some six texels
 // round it (`wide`), and the player's colour (`player`), burnt out as far as `burnt`.
@@ -638,10 +949,13 @@ fn model_surface(in: VOut, front: bool) -> Surface {
     // (And of the place in the piece, and the edges' distances, for a livery.)
     let local_x = dpdx(in.local);
     let local_y = dpdy(in.local);
-    let edge_aa = fwidth(in.edge_dist);
+    let edges_x = dpdx(in.edge_dist);
+    let edges_y = dpdy(in.edge_dist);
+    let edge_aa = abs(edges_x) + abs(edges_y);
     let edges = edge_wear(in.edge_dist, in.edge_weight);
     let layer = in.layer & 0xFFFFu;
     let next = in.layer >> 16u;
+    let footprint = max(length(local_x), length(local_y));
     // (How far an animated texture has faded into its next frame.)
     let fading = select(0.0, fract(frame.world.x * 8.0), next != layer);
     // Reborn's redrawn paint in its style; but a livery laid over TA's own paint (Heritage's)
@@ -649,6 +963,21 @@ fn model_surface(in: VOut, front: bool) -> Surface {
     let painted = (in.emissive & 128u) != 0u;
     let bank = liveries.banks[select(0u, 1u, (in.emissive & 256u) != 0u)];
     let reborn_paint = frame.ao_map.w > 0.5 && !(painted && livery_original(bank));
+    // What Reborn's paint is made of there (not a lamp's glass, nor a surface of its own).
+    let steel = reborn_paint && (in.emissive & 513u) == 0u;
+    var close = vec4<f32>(0.5, 1.0, 0.0, 0.5);
+    var broad = vec4<f32>(0.5, 0.5, 0.0, 0.0);
+    var wall = 0.0;
+    var plate = Plate(1e4, 0.0, 0.0, 0.0, vec2<f32>(0.0));
+    if (steel) {
+        plate = plate_at(in.plates.x, in.plates.y & 3u, in.edge_dist, max(footprint, 1e-4));
+        let laid = laid_flat(in.local, local_x, local_y);
+        // (Each plate weathered on its own: the wear stops at its edges.)
+        let own = plate.number * vec2<f32>(0.381, 0.617);
+        close = textureSampleGrad(unit_material, material_sampler, laid.uv / PAINT_TILE + own, UNIT_PAINT, laid.dx / PAINT_TILE, laid.dy / PAINT_TILE);
+        broad = textureSampleGrad(unit_material, material_sampler, laid.uv / WEATHER_TILE + own, UNIT_WEATHER, laid.dx / WEATHER_TILE, laid.dy / WEATHER_TILE);
+        wall = laid.wall;
+    }
     if ((in.emissive & 512u) != 0u) {
         // A model's own surface: its material's colour, the player's colour where its specular
         // map's alpha says, its gloss and mirroring (green and red), its lights (blue), and its
@@ -703,7 +1032,10 @@ fn model_surface(in: VOut, front: bool) -> Surface {
                 s.albedo = textureSampleGrad(skin_textures, tex_sampler, uv, layer, duv_x, duv_y).rgb;
             }
         } else if (reborn_paint) {
-            var colour = reborn_colour(uv, layer, duv_x, duv_y);
+            // (Read a hair off, by the grain: the paint's edges come out sprayed at the grain's
+            // fineness, not blurred between the texture's texels.)
+            let off = uv + vec2<f32>(close.r - 0.5, close.a - 0.5) * select(BRUSH, SPRAY, (in.plates.y & 4u) != 0u);
+            var colour = reborn_colour(off, layer, duv_x, duv_y);
             var finish = reborn_finish(uv, layer, duv_x, duv_y);
             if (fading > 0.0) {
                 colour = mix(colour, reborn_colour(uv, next, duv_x, duv_y), fading);
@@ -722,10 +1054,10 @@ fn model_surface(in: VOut, front: bool) -> Surface {
         }
     } else if ((in.emissive & 8u) != 0u) {
         // Reborn's tracks running: the band's links, a road wheel's lug nuts.
-        s.albedo *= kit_tread(in.uv, (in.emissive & 2u) != 0u, max(length(duv_x), length(duv_y)), in.run_marks);
+        s.albedo *= kit_tread(in.uv, (in.emissive & 2u) != 0u, max(length(duv_x), length(duv_y)), in.state.zw);
     }
-    // Rounded edges: Reborn's broad and bright, Enhanced Classic's a fine line (and so on TA's own
-    // paint under a livery: Heritage's units are TA's as Enhanced Classic draws them).
+    // (TA's own paint under a livery, Heritage's, is as Enhanced Classic draws it, its edges rounded
+    // in a fine line too; Reborn's plates meet in hard ones, see `war_paint`.)
     let reborn = reborn_paint;
     // TA's palette colours were chosen for its own light, often near white for the lit side of
     // a shaded part (a dish's back, a dome): under Reborn's sun they would blow out to blank
@@ -737,11 +1069,13 @@ fn model_surface(in: VOut, front: bool) -> Surface {
             s.albedo /= 1.0 + 0.6 * dot(s.albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
         }
         mean = s.albedo;
-        // They are painted metal as much as the textured faces round them: a faint mottle of
-        // wear and weather (fixed to the piece) keeps them from reading as unpainted blanks
-        // (Enhanced Classic's half as strong: TA's flat colour, worn a little as its edges are).
-        let mottle = value_noise3(in.local * 0.22) * 0.65 + value_noise3(in.local * 0.9 + vec3<f32>(7.1)) * 0.35;
-        s.albedo *= 1.0 + (mottle - 0.5) * select(0.08, 0.16, reborn);
+        // They are painted metal as much as the textured faces round them: Enhanced Classic's
+        // wear a faint mottle of weather (fixed to the piece), TA's flat colour worn a little as
+        // its edges are; Reborn's are of its material as every face is (`war_paint`).
+        if (!reborn) {
+            let mottle = value_noise3(in.local * 0.22) * 0.65 + value_noise3(in.local * 0.9 + vec3<f32>(7.1)) * 0.35;
+            s.albedo *= 1.0 + (mottle - 0.5) * 0.08;
+        }
     }
     // A skin's livery (livery.wgsl, model/skin.rs): its paint over the face's, trim along the
     // convex edges, worn through to the metal and dirtied as much as it says.
@@ -751,7 +1085,6 @@ fn model_surface(in: VOut, front: bool) -> Surface {
         if (layer != 0xFFFFu) {
             mean = texture_mean(layer, reborn_paint);
         }
-        let footprint = max(length(local_x), length(local_y));
         let trim = select(0.0, livery_trim(in.edge_dist, in.edge_weight, edge_aa), l.trim.w > 0.5);
         s.albedo = livery_paint(l, s.albedo, mean, in.local, cross(local_x, local_y), footprint, trim);
         s.material = livery_material(l, s.material);
@@ -765,21 +1098,32 @@ fn model_surface(in: VOut, front: bool) -> Surface {
         // (Reborn's own wear below it, as much as the livery's up to Reborn's.)
         worn = min(l.weather.x * 2.0, 1.0);
     }
-    s.normal = bevelled(s.normal, in.world, in.edge_dist, in.edge_weight, select(0.28, 0.5, reborn), select(0.7, 1.1, reborn));
+    if (!reborn) {
+        s.normal = bevelled(s.normal, in.world, in.edge_dist, in.edge_weight, 0.28, 0.7);
+    }
     if ((in.tint & 255u) > 0u) {
         // The white frame's brightest shade (about 230 of 255) becomes the player's colour.
         s.albedo = s.albedo / 0.79 * team_cb((in.tint & 255u) - 1u);
     }
-    // Art direction is independent of camera and the terrain's HD-surface preference.
-    // Enhanced Classic keeps the original paint; Reborn exposes more of the physical finish.
-    let style = select(0.38, 1.0, reborn);
-    let wear = edges * style * worn;
-    s.wear = wear;
-    s.albedo = s.albedo * (1.0 + 0.36 * max(wear, 0.0)) + vec3<f32>(0.018) * max(wear, 0.0);
-    s.albedo *= 1.0 + 0.55 * min(wear, 0.0);
-    if (in.damage > 0.02) {
+    // Art direction is independent of camera and the terrain's HD-surface preference: Enhanced
+    // Classic keeps the original paint, its edges a little lighter; Reborn's is painted steel.
+    if (steel) {
+        war_paint(&s, close, broad, wall, in.edge_dist, in.edge_weight, edge_aa, footprint, plate, in.weather, (in.plates.y & 8u) != 0u, (in.tint & 0x10000u) != 0u, (in.emissive & 32u) != 0u && (in.plates.y & 16u) != 0u, worn);
+        if (any(plate.lean != vec2<f32>(0.0))) {
+            // (Towards the third edge and the second: against the first's and the last's distance.)
+            let to_third = up_slope(position_x, position_y, edges_x.x, edges_y.x);
+            let to_second = up_slope(position_x, position_y, edges_x.w, edges_y.w);
+            s.normal = normalize(s.normal + to_third * plate.lean.x + to_second * plate.lean.y);
+        }
+    } else if (!reborn) {
+        let wear = edges * 0.38 * worn;
+        s.wear = wear;
+        s.albedo = s.albedo * (1.0 + 0.36 * max(wear, 0.0)) + vec3<f32>(0.018) * max(wear, 0.0);
+        s.albedo *= 1.0 + 0.55 * min(wear, 0.0);
+    }
+    if (in.state.y > 0.02) {
         var glow = vec3<f32>(0.0);
-        let scorch = battle_damage(in.local, in.damage, &glow);
+        let scorch = battle_damage(in.local, in.state.y, &glow);
         s.albedo = mix(s.albedo, s.albedo * 0.28 + vec3<f32>(0.014, 0.011, 0.008), scorch * 0.88);
         s.wear *= 1.0 - scorch;
         s.sheen *= 1.0 - scorch;
@@ -788,7 +1132,7 @@ fn model_surface(in: VOut, front: bool) -> Surface {
     return s;
 }
 
-// A model under construction (`in.build` of it done): the nano-lathe builds it up from the
+// A model under construction (`in.state.x` of it done): the nano-lathe builds it up from the
 // ground, unevenly (the front wanders with a noise fixed to its pieces). What is built is the
 // model as lit (`lit`); the front being lathed glows in the stream's colour `tint`; what is not
 // built yet is a dim hologram of itself: its form still shaded, a lattice of glowing lines and
@@ -798,8 +1142,8 @@ fn under_construction(lit: vec3<f32>, in: VOut, n: vec3<f32>, v: vec3<f32>, tint
     let above = in.world.y - ground_height(in.world.xz);
     let threshold = 0.02 + 0.95 * (saturate(above / 56.0) * 0.75 + value_noise3(in.local * 0.09) * 0.25);
     let width = max(fw.w / 56.0 * 0.75 + length(fw.xyz) * 0.09 * 0.25, 0.004);
-    let done = smoothstep(threshold - width, threshold + width, in.build);
-    let front = 1.0 - smoothstep(0.0, 0.025 + width, abs(in.build - threshold));
+    let done = smoothstep(threshold - width, threshold + width, in.state.x);
+    let front = 1.0 - smoothstep(0.0, 0.025 + width, abs(in.state.x - threshold));
     // The lattice: where the surface crosses planes 6 model units apart along each axis.
     let q = in.local / 6.0;
     let d = abs(fract(q + 0.5) - 0.5);
@@ -916,6 +1260,9 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
     // (Derivatives for the build effect, taken while every pixel runs alike.)
     let fw = vec4<f32>(fwidth(in.local), fwidth(in.world.y));
     let style = select(0.30, 1.0, frame.ao_map.w > 0.5);
+    // (Reborn's painted steel is matte: no lacquer, a lower rim. A surface of its own, Supreme
+    // Commander's, is lit as it was.)
+    let matte = style > 0.5 && (in.emissive & 512u) == 0u;
     // Wet from the rain: darker, and shinier (below).
     let wet = frame.rain.x;
     let albedo = surface.albedo * (1.0 - 0.18 * wet);
@@ -925,7 +1272,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
     // brightest along the outline, a pixel here and there.
     let n = normalize(surface.normal + v * max(0.05 - dot(surface.normal, v), 0.0));
     // Specular anti-aliasing (geometric, after Kaplanyan and Tokuyoshi): where the normal turns
-    // within a pixel (the paint's panel lines and plate rims, a bevelled edge, a bolt's facets,
+    // within a pixel (the paint's panel lines, a gap between plates, a bevelled edge, a rivet,
     // a small part's curve) a highlight narrower than the pixel lit it in some frames and missed
     // it in others as the unit or the camera moved, and edges and rivets glittered. Each
     // highlight is widened by as much as the normal varies over the pixel (squared roughness
@@ -1030,20 +1377,30 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
         let highlight = min(ggx * vis, 30.0) * fres * ndl;
         let env_f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(saturate(1.0 - nv), 5.0);
         var env = model_env(reflect(-v, n), sqrt(a), ground);
+        if (matte && surface.material.y > CHROME_METAL) {
+            // (A dull sheet of steel shows the sky as light more than as blue: mirrored whole, a
+            // tank's covers were ice beside its hull.)
+            env = mix(env, vec3<f32>(dot(env, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.7);
+        }
         // Ray traced: the units and buildings around mirrored in smooth metal and paint (one
-        // ray a pixel: on rougher surfaces, which would blur them, it would only sparkle).
-        let mirrored = rt_reflection(in.clip);
-        env = mix(env, mirrored.rgb, mirrored.a * (1.0 - smoothstep(0.15, 0.5, rough)));
+        // ray a pixel: on rougher surfaces, which would blur them, it would only sparkle). None in
+        // Reborn's steel, dull all over: worn smoother in patches, wet above all, it showed them in
+        // those patches alone, as grain. (With no other surface about, the rays are not traced:
+        // lib.rs's `model_reflections`.)
+        if (!matte) {
+            let mirrored = rt_reflection(in.clip);
+            env = mix(env, mirrored.rgb, mirrored.a * (1.0 - smoothstep(0.15, 0.5, rough)));
+        }
         // A satin lacquer over the paint: a second, faint highlight (military paint, not a
         // toy's gloss).
-        let coat = (1.0 - metal) * (1.0 - dark) * 0.08;
+        let coat = select((1.0 - metal) * (1.0 - dark) * 0.08, 0.0, matte);
         let ca2 = 0.006;
         let cd = nh * nh * (ca2 - 1.0) + 1.0;
         let clear = min(ca2 / (PI * cd * cd), 120.0) * 0.25 * (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * ndl * coat;
         var pbr = diffuse * ambient * ao
             + (sun * (diffuse * ndl * 1.1 + highlight + clear) * shadow + pl.diffuse * diffuse + pl.specular * mix(vec3<f32>(0.3), min(albedo * 1.7, vec3<f32>(1.0)), metal)) * direct
             + env * env_f * mix(0.45, 1.0, metal) * ao * mix(0.55, 1.0, shadow)
-            + ambient * rim * ao * 0.6;
+            + ambient * rim * ao * select(0.6, 0.35, matte);
         color = mix(color, pbr, style);
     }
     // A model's own surface: the broad, cool sheen Forged Alliance lights its units' metal with
@@ -1112,7 +1469,7 @@ fn shade_model(in: VOut, surface: Surface, flags: u32) -> vec4<f32> {
         let rise = in.local.y * 0.15 - t * 1.5;
         let width = max(fwidth(rise), 1e-4);
         let scan = 1.0 - smoothstep(0.04, 0.04 + width * 1.5, abs(fract(rise + 0.5) - 0.5));
-        if (in.build > 0.0) {
+        if (in.state.x > 0.0) {
             color = under_construction(color, in, n, v, tint, scan, fw);
         } else {
             let form = 0.3 + 0.55 * max(dot(n, l), 0.0) + 0.15 * (n.y * 0.5 + 0.5);

@@ -292,7 +292,8 @@ fn reflected_normal(n: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, uv1: vec2<f32>, 
 // Keep the unwrapped arithmetic identical to the raster vertex shader. Wrap after
 // interpolation; a stationary face retains its original edge coordinates.
 fn tread_uv(uv: vec2<f32>, tread: vec2<f32>, travel: vec2<f32>) -> vec2<f32> {
-    if (tread.x == 0.0) { return uv; }
+    // (Of a face that is no track, the bits of its plane: `face_plane`.)
+    if (abs(tread.x) < 1e-30) { return uv; }
     return vec2<f32>(fract(uv.x + tread.x * (travel.x - tread.y * travel.y)), uv.y);
 }
 
@@ -350,6 +351,14 @@ fn reflected_team_tint(albedo: vec3<f32>, layer_word: u32, team: u32, flags: u32
     return albedo;
 }
 
+// A flat face's own plane, as unit.wgsl's `face_plane` reads its bits (model/plates.rs `plane`).
+fn reflected_plane(bits: u32) -> vec3<f32> {
+    let c = (vec2<f32>(vec2<u32>(bits & 2047u, (bits >> 11u) & 2047u)) - 1024.0) / 1023.0;
+    let z = 1.0 - abs(c.x) - abs(c.y);
+    let k = max(-z, 0.0);
+    return normalize(vec3<f32>(c + select(vec2<f32>(k), vec2<f32>(-k), c >= vec2<f32>(0.0)), z));
+}
+
 fn reflected(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     var rq: ray_query;
     rayQueryInitialize(&rq, scene, RayDesc(RAY_FLAG_FORCE_OPAQUE, 0xFFu, 0.0, REFLECTION_REACH, origin, dir));
@@ -371,11 +380,16 @@ fn reflected(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     let v1 = (model_indices[tri + 1u] + piece.first_vertex) * VERTEX_WORDS;
     let v2 = (model_indices[tri + 2u] + piece.first_vertex) * VERTEX_WORDS;
     let b = vec3<f32>(1.0 - hit.barycentrics.x - hit.barycentrics.y, hit.barycentrics.x, hit.barycentrics.y);
-    let local_normal = unpack4x8snorm(model_vertices[v0 + 3u]).xyz * b.x
+    let layer_word = model_vertices[v0 + 5u];
+    var local_normal = unpack4x8snorm(model_vertices[v0 + 3u]).xyz * b.x
         + unpack4x8snorm(model_vertices[v1 + 3u]).xyz * b.y
         + unpack4x8snorm(model_vertices[v2 + 3u]).xyz * b.z;
+    // (Reborn's flat faces lie on their own plane, as the raster shades them.)
+    let plane = model_vertices[v0 + 11u];
+    if ((p.grid_dims.w & 2u) != 0u && plane != 0u && plane < 0x800000u && !reflected_original_paint(layer_word)) {
+        local_normal = reflected_plane(plane);
+    }
     var normal = normalize((hit.object_to_world * vec4<f32>(local_normal, 0.0)).xyz);
-    let layer_word = model_vertices[v0 + 5u];
     var material_factors = vec2<f32>(unpack4x8snorm(model_vertices[v0 + 3u]).w, unpack4x8unorm(model_vertices[v0 + 6u]).a);
     var texture_ao = 1.0;
     var albedo = srgb_to_linear(unpack4x8unorm(model_vertices[v0 + 6u]).rgb) * b.x

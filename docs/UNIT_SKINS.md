@@ -10,12 +10,11 @@ the player being watched; an unrestricted view and benchmarks use player 1 as th
 reference. **Use the same skin for both sides** links the enemy choice to yours. Older
 settings keep their previous appearance on both sides until you choose separately.
 
-Twelve skins are included. **Reborn** is TA Reborn's own: TA's designs rebuilt in detail
-(armour plates, bolts and road wheels), their paint redrawn crisp and clean, TA's mottled
-camouflage and noise calmed into a factory finish. The others are liveries (see below), paint
-laid over every unit:
+Twelve skins are included. **Reborn** is TA Reborn's own: TA's designs in matte paint on worn
+steel, their paint and camouflage redrawn crisp, big faces laid with plates, tracks with their road
+wheels. The others are liveries (see below), paint laid over every unit:
 
-- **Heritage**: TA as it was: its own shapes and paint as TA drew them (no plates, bolts or road
+- **Heritage**: TA as it was: its own shapes and paint as TA drew them (no plates or road
   wheels; the textures' crisp texels with their painted light and camouflage), battle-worn,
   chipped, grimy and a little sun-faded.
 - **Christmas**: evergreen and festive red with snowflakes and gold trim.
@@ -153,7 +152,7 @@ differ only by letter case. Unknown manifest fields are rejected to catch spelli
 ## Liveries
 
 A livery is paint laid over the units' own, in a few numbers rather than images: it costs
-no texture memory, keeps every unit's normal maps, panels and bolts, and is fixed to each
+no texture memory, keeps every unit's panels, plates and rivets, and is fixed to each
 of a unit's pieces, so it moves and turns with them. It paints the same armour as `*`
 (never team colours, lights, tracks or markings), and a mapped texture replaces it where
 it is mapped.
@@ -170,10 +169,10 @@ it is mapped.
 | `detail` | 0 to 1 (0.8) | How much of the paint's own light and dark (panel lines, seams, markings) shows through. |
 | `gloss` | 0 to 1 (0.35) | Matte to glossy. |
 | `metal` | 0 to 1 (0) | Paint to bare metal. |
-| `wear` | 0 to 1 (0.5) | Factory fresh to battle-worn; 0.5 is Reborn's own wear, and past it the paint chips along the edges to the steel. |
+| `wear` | 0 to 1 (0.5) | Factory fresh to battle-worn; 0.5 is Reborn's own wear (rubbed edges, chips, scratches, streaks), and past it the paint chips along the edges to the steel. |
 | `grime` | 0 to 1 (0) | Dirt in the creases, on what faces down, and in streaks. |
 | `fade` | 0 to 1 (0) | Sun-bleached paint: its colours washed out towards a dusty grey, in patches, and its finish chalky. |
-| `original` | `true` or `false` (`false`) | Painted on TA's originals: TA's own shapes (no plates, bolts or road wheels, at any size) and paint as TA drew it (its textures' crisp texels and painted light) rather than TA Reborn's rebuilt units. The editor's **Units** choice; the same in Enhanced Classic, which shows TA's anyway. |
+| `original` | `true` or `false` (`false`) | Painted on TA's originals: TA's own shapes (no plates or road wheels, at any size) and paint as TA drew it (its textures' crisp texels and painted light) rather than TA Reborn's rebuilt units. The editor's **Units** choice; the same in Enhanced Classic, which shows TA's anyway. |
 
 Seen from afar, patterns blend into their average colour rather than shimmer.
 

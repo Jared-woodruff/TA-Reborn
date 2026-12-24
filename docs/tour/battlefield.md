@@ -75,8 +75,8 @@ trailing smoke, and ships list and go under.
 ## Two art styles, nineteen skins
 
 <p align="center">
-  <img src="../media/art-styles.jpg" alt="A Bulldog and a Raider side by side in the two art styles: Enhanced Classic on the left with TA's painted tracks, Reborn on the right with plates, bolts and real track wheels" width="100%">
-  <br><sub>A Bulldog and a Raider on Metal Heck: Enhanced Classic keeps TA's own models and paint, and is how units come; Reborn rebuilds every unit, mods' too, with armour plates, bolts and road wheels</sub>
+  <img src="../media/art-styles.jpg" alt="A Bulldog and a Raider side by side in the two art styles: Enhanced Classic on the left with TA's painted tracks, Reborn on the right with worn, matte paint, bare steel and real road wheels" width="100%">
+  <br><sub>A Bulldog and a Raider on Metal Heck: Enhanced Classic keeps TA's own models and paint; Reborn, which is how units come, paints every unit anew, mods' too: worn, matte paint over cold steel, true curves and real road wheels</sub>
 </p>
 
 - **Skins for your army, the enemy or both**: Reborn's own; Heritage's battle-worn TA as it was;

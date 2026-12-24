@@ -19,7 +19,7 @@ pub(super) const ENEMY: u32 = 1 << 31;
 pub(super) struct Library {
     pub view: wgpu::TextureView,
     manifest: Option<ta_skins::Manifest>,
-    images: BTreeMap<String, (u32, [u8; 3])>,
+    images: BTreeMap<String, u32>,
 }
 
 impl Library {
@@ -60,13 +60,7 @@ impl Library {
                     image::Rgb([lut[pixel[0] as usize], lut[pixel[1] as usize], lut[pixel[2] as usize]])
                 });
                 let mut pixels = image::imageops::resize(&linear, side, side, image::imageops::FilterType::Triangle).into_raw();
-                let mut mean = [0.0f32; 3];
-                for pixel in pixels.chunks_exact(3) {
-                    for c in 0..3 {
-                        mean[c] += pixel[c] / (side * side) as f32;
-                    }
-                }
-                images.insert(name.clone(), (layer as u32, mean.map(linear_to_srgb)));
+                images.insert(name.clone(), layer as u32);
                 let mut size = side;
                 for mip in 0..mips {
                     let rgba: Vec<u8> = pixels.chunks_exact(3).flat_map(|p| [linear_to_srgb(p[0]), linear_to_srgb(p[1]), linear_to_srgb(p[2]), 255]).collect();
@@ -101,15 +95,15 @@ impl Library {
     }
 
     pub fn untextured(&self, unit: &str) -> Option<TextureRef> {
-        let original = TextureRef { layer: 0xFFFF, frames: 1, emissive: false, roughness: 0.6, metallic: 0.1, mean: [128; 3] };
+        let original = TextureRef { layer: 0xFFFF, frames: 1, emissive: false, roughness: 0.6, metallic: 0.1 };
         let texture = self.get(unit, "_untextured", original);
         (texture.layer & CUSTOM != 0).then_some(texture)
     }
 
     pub fn get(&self, unit: &str, texture: &str, original: TextureRef) -> TextureRef {
         let Some(manifest) = &self.manifest else { return original };
-        let Some(&(layer, mean)) = manifest.texture_for(unit, texture).and_then(|path| self.images.get(path)) else { return original };
-        TextureRef { layer: layer | CUSTOM, mean, ..original }
+        let Some(&layer) = manifest.texture_for(unit, texture).and_then(|path| self.images.get(path)) else { return original };
+        TextureRef { layer: layer | CUSTOM, ..original }
     }
 }
 
