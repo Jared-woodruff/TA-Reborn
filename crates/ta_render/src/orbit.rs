@@ -147,9 +147,9 @@ pub struct View {
     strikes: [Option<Strike>; STRIKES],
 }
 
-/// A number of `k`'s own, 0 to 1.
-fn own(k: i32, salt: u32) -> f32 {
-    let mut h = (k as u32).wrapping_mul(0x8da6_b343) ^ salt.wrapping_mul(0xcb1a_b31f);
+/// A number of `k`'s own, 0 to 1: the `nth` of as many as it needs.
+fn own(k: i32, nth: u32) -> f32 {
+    let mut h = (k as u32).wrapping_mul(0x8da6_b343) ^ nth.wrapping_mul(0xcb1a_b31f);
     h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
     h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
     ((h ^ (h >> 15)) & 0xff_ffff) as f32 / 16_777_216.0
