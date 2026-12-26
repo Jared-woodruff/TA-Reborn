@@ -2116,3 +2116,17 @@ fn the_tritons_of_cores_missions_leave_the_sea_bed_they_stand_on() {
         }
     }
 }
+
+/// Whether the player may ever raise a wreck (what the wrecks' tooltip goes by): not in TA's own
+/// missions, which have no Necro; in the last of Core Contingency's, where Core builds one, and Arm
+/// captures what does.
+#[test]
+fn few_missions_let_the_player_come_by_a_necro() {
+    for (file, may) in [("AC02.ota", false), ("CC09.ota", false), ("EXP1CC07.ota", false), ("EXP1CC12.ota", true), ("EXP1AC10.ota", true)] {
+        let Some(Loaded { sim, .. }) = load(file, "Medium") else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        assert_eq!(sim.may_come_by(0, |t| t.def.can_resurrect), may, "{file}");
+    }
+}

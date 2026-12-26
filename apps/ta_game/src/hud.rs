@@ -1557,7 +1557,9 @@ impl Hud {
                 if let Some(worth) = worth {
                     lines.push((worth, pal().metal_bar, 11.0));
                 }
-                if let Some(t) = game.sim.wreck_type(f) {
+                // (Not in a campaign's mission where the player can never have a unit that raises wrecks.)
+                let raised = game.mission.is_none() || game.sim.may_come_by(game.local_player, |t| t.def.can_resurrect);
+                if let Some(t) = game.sim.wreck_type(f).filter(|_| raised) {
                     lines.push((ta_ui::i18n::tf("Can be resurrected as {unit}", &[("unit", &crate::chat::unit_label(&game.sim, t))]), Color32::from_rgb(150, 220, 150), 11.0));
                 }
                 card = Some(HoverCard::new(view, &painter, mouse, lines, None, Vec::new()));

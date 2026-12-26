@@ -822,6 +822,28 @@ impl Sim {
         type_id < self.types.types.len() && self.allowed.as_ref().is_none_or(|a| a.get(type_id).copied().unwrap_or(false))
     }
 
+    /// Whether `player` may yet have a unit of a type `wanted` takes: one of its own, one its units can
+    /// build (or what they build can), or one it can capture, or build with what it captures, from its
+    /// enemies: what they have now and what that can build. By the battle's restrictions
+    /// ([`Sim::is_allowed`]), and with what is to arrive on the player's side.
+    pub fn may_come_by(&self, player: u8, wanted: impl Fn(&crate::UnitType) -> bool) -> bool {
+        // (All that units of some types can come to build, themselves among them.)
+        let reach = |from: Vec<usize>, menu: fn(&crate::UnitType) -> &[usize]| {
+            let (mut reached, mut open) = (vec![false; self.types.types.len()], from);
+            while let Some(k) = open.pop() {
+                if !std::mem::replace(&mut reached[k], true) {
+                    open.extend(menu(self.types.get(k)).iter().copied().filter(|&b| self.is_allowed(b)));
+                }
+            }
+            reached
+        };
+        let any = |reached: &[bool], wanted: &dyn Fn(&crate::UnitType) -> bool| reached.iter().enumerate().any(|(k, &r)| r && wanted(self.types.get(k)));
+        let units = |of: &dyn Fn(u8) -> bool| self.units().filter(|u| !u.dead && of(u.owner)).map(|u| u.type_id).collect::<Vec<_>>();
+        let arriving = self.mission.iter().flat_map(|m| &m.waves).filter(|w| w.owner == player).flat_map(|w| w.units.iter().map(|u| u.0));
+        let ours = reach(units(&|owner| owner == player).into_iter().chain(arriving).collect(), |t| &t.build_options);
+        any(&ours, &wanted) || any(&ours, &|t| t.def.can_capture) && any(&reach(units(&|owner| self.is_enemy(owner, player)), |t| &t.ai_build_options), &wanted)
+    }
+
     /// TA's "mapped" option: the whole map starts explored for this player (terrain shown,
     /// units still hidden outside sight).
     pub fn reveal_map_for(&mut self, player: u8) {

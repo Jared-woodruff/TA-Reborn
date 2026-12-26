@@ -252,6 +252,8 @@
 - The computer's Tritons join the attack on Core's ninth and tenth missions. Half of them never left
   the sea bed they were placed on. Tritons and Crocks climb steeper slopes under water than on land,
   as TA's files give them.
+- In a campaign, a wreck's tooltip says what it can be resurrected as only in missions where you can
+  build or capture a unit that resurrects.
 - Construction aircraft slow down, turn round and fly to where they are sent nose first, and glide to a stop at
   their work. They slid there sideways or backwards, whichever way they pointed, and stopped dead.
 - A unit in more than one control group shows the number of each of them beside its health bar; it
