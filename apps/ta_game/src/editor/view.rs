@@ -25,6 +25,8 @@ struct Visual {
     upright: bool,
     /// Upright, but painted lying (cars, pipes): laid on the ground in the perspective camera.
     lies: bool,
+    /// Rock, painted with the ground round it: its footprint (see `SpriteInstance::rock`).
+    rock: Option<(u32, u32)>,
     translucent: bool,
     model: Option<ModelId>,
     /// A unit's wreck of its own model and surface: drawn burnt out, as in a battle
@@ -184,7 +186,7 @@ impl View {
             return;
         }
         let def = &data.features[def_id];
-        let mut v = Visual { upright: def.height > 4.0 && !def.is_metal_deposit(), translucent: def.anim_trans, ..Default::default() };
+        let mut v = Visual { upright: def.height > 4.0 && !def.is_metal_deposit(), rock: crate::features::is_rock(def).then_some((def.footprint_x, def.footprint_z)), translucent: def.anim_trans, ..Default::default() };
         if !def.object.is_empty() {
             if let Some(models) = renderer.models.as_mut() {
                 let name = def.object.to_ascii_lowercase();
@@ -272,7 +274,7 @@ impl View {
             if v.lies && modern {
                 self.lying.push(inst);
             } else if v.upright {
-                self.billboards.push(inst);
+                self.billboards.push(if let Some(footprint) = v.rock.filter(|_| !modern) { inst.rock(footprint) } else { inst });
             } else {
                 self.decals.push(inst);
             }

@@ -58,6 +58,12 @@ fn upright(def: &FeatureDef) -> bool {
     def.height > 4.0 && !def.is_metal_deposit()
 }
 
+/// Whether an upright feature is rock (or what else stands there for good) painted with the ground
+/// round it: units stand beside it, on what is painted lying (see `SpriteInstance::rock`).
+pub(crate) fn is_rock(def: &FeatureDef) -> bool {
+    upright(def) && def.blocking && !def.flamable
+}
+
 /// A painted feature's frames made ready for the sprite atlas: its own, its burning's and its
 /// shadow, placed in that order.
 struct ReadySprites {
@@ -732,7 +738,8 @@ impl FeatureView {
                 // (Still there when the model has taken over: it shades the ground at its foot
                 // and is mirrored in the water.)
                 let inst = inst.shown(1.0 - shown3d);
-                found.billboards.push(if v.sways { inst.sway(1.0) } else { inst });
+                let def = &sim.data.features[f.def];
+                found.billboards.push(if v.sways { inst.sway(1.0) } else if is_rock(def) && !self.modern { inst.rock((def.footprint_x, def.footprint_z)) } else { inst });
             } else if shown3d < 1.0 {
                 // (Perspective camera: a deposit richer than the plain ground is a bed in the
                 // ground itself, see terrain.wgsl; TA's painted patch, its pastel dither and the
