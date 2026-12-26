@@ -2561,6 +2561,11 @@ impl Sim {
                 let most = self.unit(id).map_or(t.max_health, |u| u.max_health(t));
                 let severity = ((last_damage * Fx::from_int(100)) / most.max(Fx::ONE)).to_int().clamp(0, 100) as i32;
                 let corpse_type = self.call_script(id, "Killed", &[severity, 0]).and_then(|p| p.get(1).copied()).unwrap_or(1);
+                // (A submarine sunk goes to the bottom whole, however hard the last hit: one torpedo
+                // is over half its health, which its script answers with a heap it has not got, or
+                // with nothing. One that blew itself up is gone, as its script says.)
+                let sunk = t.cost_metal > Fx::ZERO && t.waterline > Fx::ZERO && !self_destructed && self.submerged_at(type_id, pos);
+                let corpse_type = if sunk { 1 } else { corpse_type };
                 if complete && self.leaves_remains(t) {
                     self.spawn_wreck(&t.def.corpse, corpse_type, pos, heading, id);
                 }
