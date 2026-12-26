@@ -1929,6 +1929,16 @@ impl Effects {
                             self.beams.push(beam.core(0.04).tapered(width, 0.6).cover(0.6));
                             self.beams.push(BeamInstance::new(pos.to_array(), tail.to_array(), width * 0.7, core.map(|c| c * 3.0), 1.0).core(0.001).tapered(width * 0.5, 0.6).cover(0.3));
                         }
+                        None if look.rgb_color.is_none() && let Some((_, edge)) = reborn_colors(&w.def.name) => {
+                            // (Two solid lines side by side, the second thin along the first's upper
+                            // edge. The first is laid twice, its glow and its body, to keep its
+                            // colour on bright sand.)
+                            let up = Vec3::Y * width * 0.55;
+                            let line = |lift: Vec3, across: f32, c: [f32; 3]| BeamInstance::new((pos + lift).to_array(), (tail + lift).to_array(), across, c, 1.0).core(0.001).tapered(across * 0.5, 0.35).cover(1.0);
+                            self.beams.push(line(Vec3::ZERO, width * 2.4, tint.map(|c| c * 1.2)));
+                            self.beams.push(line(Vec3::ZERO, width * 1.5, tint.map(|c| c * 1.2)));
+                            self.beams.push(line(up, width * 0.7, edge.map(|c| c * 0.6)));
+                        }
                         None => self.beams.push(beam.core(0.14 + 0.06 * shape.heavy).tapered(width, 0.6).cover(0.6)),
                     }
                     self.additive.push(SpriteInstance::new(pos.to_array(), self.glow).scale(0.035 * width).tint(beam_color(tint)).brightness(2.5 + 1.5 * shape.heavy));
@@ -2236,6 +2246,9 @@ fn weapon_color(w: &ta_sim::WeaponType, sim: &Sim) -> [f32; 3] {
     if let Some(c) = w.def.look.rgb_color {
         return c;
     }
+    if let Some((c, _)) = reborn_colors(&w.def.name) {
+        return c;
+    }
     let rgb = |index: u8| {
         let [r, g, b] = sim.data.palette.rgb(index);
         [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
@@ -2260,6 +2273,13 @@ fn weapon_color(w: &ta_sim::WeaponType, sim: &Sim) -> [f32; 3] {
         RenderType::Lightning => [0.6, 0.7, 1.0],
         _ => [1.0, 0.75, 0.45],
     }
+}
+
+/// The colours a weapon (`name`, upper case) is drawn in whatever its file says: its glow, and the
+/// line along its upper edge. The Instigator's laser is orange-red edged with yellow (entries 212
+/// and 180 of TA's palette, in linear light at full strength) as a player's screenshot shows it; its file has the light lasers' green.
+fn reborn_colors(name: &str) -> Option<([f32; 3], [f32; 3])> {
+    (name == "GATOR_LASER").then_some(([1.0, 0.04, 0.0], [1.0, 0.7, 0.08]))
 }
 
 /// A colour as saturated as its weakest channel `ratio` of its strongest, at most (its hue pushed
@@ -2594,6 +2614,14 @@ mod contact_tests {
         assert!(top <= 94.0, "even thrown up hard it stays under the water, not up to {top}");
         assert!(end < 80.0, "and sinks: {end}");
         assert!(highest(None).0 > 200.0, "off the ground it flies as ever");
+    }
+
+    #[test]
+    fn the_instigator_s_laser_is_orange_red_edged_with_yellow() {
+        let ([r, g, b], [er, eg, eb]) = reborn_colors("GATOR_LASER").expect("colours of its own");
+        assert!(r > 4.0 * g && g > b, "orange-red");
+        assert!(eg > 0.6 * er && eg > 4.0 * eb, "yellow");
+        assert_eq!(reborn_colors("ARM_LIGHTLASER"), None, "the other lasers keep TA's");
     }
 
     #[test]
