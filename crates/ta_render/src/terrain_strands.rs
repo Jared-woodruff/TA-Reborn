@@ -37,8 +37,10 @@ pub(crate) type TilePixels = [[u8; 3]; TILE * TILE];
 
 /// The tiles (by index) whose strands were painted over, and their pixels after. `tiles`: every
 /// tile's pixels; `shown`: the tile at each tile position (`tiles_x` × `tiles_y`); `heights`:
-/// the heightmap (`width` × `height` cells, two a tile), to find the sloping ground.
-pub(crate) fn clean_strands(tiles: &[TilePixels], shown: &[u16], tiles_x: usize, tiles_y: usize, heights: &[u8], width: usize, height: usize) -> Vec<(u32, Box<TilePixels>)> {
+/// the heightmap (`width` × `height` cells, two a tile), to find the sloping ground; `sea`: the
+/// sea level, below which nothing tells what the land's own dither is like (0: no sea).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn clean_strands(tiles: &[TilePixels], shown: &[u16], tiles_x: usize, tiles_y: usize, heights: &[u8], width: usize, height: usize, sea: u8) -> Vec<(u32, Box<TilePixels>)> {
     if tiles.is_empty() || tiles_x == 0 || tiles_y == 0 || shown.len() < tiles_x * tiles_y || heights.len() < width * height {
         return Vec::new();
     }
@@ -62,8 +64,16 @@ pub(crate) fn clean_strands(tiles: &[TilePixels], shown: &[u16], tiles_x: usize,
         }
     }
     // The map's own dither sets the threshold: the strongest response over its plain ground
-    // (the most used tiles), short of the odd speck.
-    let mut plain: Vec<usize> = (0..tiles.len()).filter(|&t| uses[t] >= 3).collect();
+    // (the most used tiles), short of the odd speck. The land's, where any of it is plain: a sea,
+    // painted far smoother, is the most used ground of a naval map, and by its dither all of The
+    // Gauntlet's sand was strands, painted over but for the tiles used too often (squares of
+    // sand as painted in a blur).
+    let dry: Vec<bool> = first.iter().map(|&pos| pos != usize::MAX && dry_tile(pos % tiles_x, pos / tiles_x, heights, width, height, sea)).collect();
+    let repeated = |land: bool| (0..tiles.len()).filter(|&t| uses[t] >= 3 && (!land || dry[t])).collect::<Vec<usize>>();
+    let mut plain = repeated(true);
+    if plain.is_empty() {
+        plain = repeated(false);
+    }
     plain.sort_by(|&a, &b| uses[b].cmp(&uses[a]).then(a.cmp(&b)));
     plain.truncate(8);
     if plain.is_empty() {
@@ -101,6 +111,11 @@ pub(crate) fn clean_strands(tiles: &[TilePixels], shown: &[u16], tiles_x: usize,
             changed.then_some((t as u32, out))
         })
         .collect()
+}
+
+/// Whether the ground tile position (`tx`, `ty`) shows stands out of the sea (`sea`), all of it.
+fn dry_tile(tx: usize, ty: usize, heights: &[u8], width: usize, height: usize, sea: u8) -> bool {
+    (0..4).all(|k| heights[(ty * 2 + k / 2).min(height - 1) * width + (tx * 2 + k % 2).min(width - 1)] >= sea)
 }
 
 /// How much sloping ground lies near the ground tile position (`tx`, `ty`) shows (0..1): the
@@ -266,7 +281,7 @@ mod tests {
         }
         tiles.push(hair);
         shown[2 * n + 3] = 1;
-        let cleaned = clean_strands(&tiles, &shown, n, n, &heights, n * 2, n * 2);
+        let cleaned = clean_strands(&tiles, &shown, n, n, &heights, n * 2, n * 2, 0);
         let (_, out) = cleaned.iter().find(|(t, _)| *t == 1).expect("the strand tile is cleaned");
         let dark = out.iter().filter(|p| p[0] < 150).count();
         assert!(dark < 4, "{dark} strand pixels left");
@@ -283,6 +298,38 @@ mod tests {
         }
         tiles.push(hair);
         shown[2 * n + 3] = 1;
-        assert!(clean_strands(&tiles, &shown, n, n, &heights, n * 2, n * 2).is_empty(), "a road or a marking on level ground stays");
+        assert!(clean_strands(&tiles, &shown, n, n, &heights, n * 2, n * 2, 0).is_empty(), "a road or a marking on level ground stays");
+    }
+
+    /// The Gauntlet: a smooth sea fills most of the map and the land's grain is coarser. Judged by
+    /// the sea's dither that grain was all strands, and the land was painted over tile by tile.
+    #[test]
+    fn the_sea_does_not_tell_what_the_land_s_grain_is_like() {
+        let n = 12;
+        let (sand, _, _) = sand_map(1, |_, _| 0);
+        // The sea, eight flat tiles (as many as are measured), over the north of the map; then a
+        // shore sloping up, its sand as grainy everywhere, three plain tiles of it and the rest
+        // used once each.
+        let mut tiles: Vec<TilePixels> = (0..8).map(|k| [[20u8, 60, 110 + k]; TILE * TILE]).collect();
+        let grain = |seed: usize| {
+            let mut t = sand[0];
+            for (i, p) in t.iter_mut().enumerate() {
+                let (x, y) = (i % TILE, i / TILE);
+                if ((x / 5 + seed) * 31 + (y / 2) * 17 + seed * 7) % 4 == 0 {
+                    *p = [172, 150, 116];
+                }
+            }
+            t
+        };
+        tiles.extend((0..60).map(grain));
+        let shown: Vec<u16> = (0..n * n).map(|i| if i < 7 * n { (i % 8) as u16 } else if i % 2 == 0 { 8 + (i / 2 % 3) as u16 } else { 11 + (i - 7 * n) as u16 / 2 }).collect();
+        let heights: Vec<u8> = (0..n * 2 * n * 2).map(|i| if i / (n * 2) < 14 { 10 } else { (40 + i % (n * 2) * 3) as u8 }).collect();
+        let changed = |sea: u8| {
+            let cleaned = clean_strands(&tiles, &shown, n, n, &heights, n * 2, n * 2, sea);
+            cleaned.iter().map(|(t, out)| out.iter().zip(&tiles[*t as usize]).filter(|(a, b)| a != b).count()).sum::<usize>()
+        };
+        let (by_the_sea, by_the_land) = (changed(0), changed(30));
+        assert!(by_the_sea > 2000, "the sea's dither makes strands of the sand's ({by_the_sea} pixels)");
+        assert!(by_the_land * 20 < by_the_sea, "{by_the_land} pixels of plain sand painted over ({by_the_sea} by the sea's dither)");
     }
 }

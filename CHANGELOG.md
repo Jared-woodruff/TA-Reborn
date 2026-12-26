@@ -356,6 +356,8 @@
   it.
 - In the launcher's Mods library a mod's switch stays its own as the list scrolls. Switches slid over
   by themselves as cards came into view, and the keyboard lost the one it was on.
+- The south shore of The Gauntlet, and the bottom edge of many other maps, is no longer cut into
+  squares, and the modern camera no longer shows square patches of sand there.
 - With hundreds of mods installed the load order is drawn faster, and the names of the mods a mod
   shares files with stay as you move mods about.
 - Mods of thousands of loose files install many times faster, and the bar shows how far they are

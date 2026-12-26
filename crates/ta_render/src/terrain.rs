@@ -1411,7 +1411,7 @@ impl TerrainGpu {
             let started = std::time::Instant::now();
             let tiles: Vec<crate::terrain_strands::TilePixels> = e.tiles.iter().map(&pixels).collect();
             let (w, h) = (self.field.width as usize, self.field.height as usize);
-            let found = crate::terrain_strands::clean_strands(&tiles, &e.shown, w / 2, h / 2, &self.field.heights, w, h);
+            let found = crate::terrain_strands::clean_strands(&tiles, &e.shown, w / 2, h / 2, &self.field.heights, w, h, self.field.sea_level.clamp(0.0, 255.0) as u8);
             log::info!("strands painted over in {} of {} tiles in {:.1} ms", found.len(), tiles.len(), started.elapsed().as_secs_f64() * 1000.0);
             e.strands = Some(found);
         }
@@ -1680,11 +1680,14 @@ const JUNK_ROWS: usize = 2;
 /// colour). TA never showed the last 2 columns and the last 8 rows of cells (one tile
 /// column, four tile rows): its scrolling and its minimaps stop short of them, and many maps
 /// leave junk there (Painted Desert's last column is tile 0, flat blue, from its 32nd row
-/// down). A tile there is junk when its colour is far from the shown tile beside it (in the last
-/// column, the one to its left; in the last rows, the last shown one above: [`JUNK_LINEAR`]), or
-/// when it looks like none of the shown ground near it (within [`JUNK_REACH`] tiles either way
-/// in the last [`JUNK_ROWS`] shown rows or columns: [`TileColours::distance`] past
-/// [`JUNK_DISTANCE`] from every one). Junk is replaced by the shown ground mirrored at the edge
+/// down). A tile in the last column is junk when its colour is far from the shown tile to its left
+/// ([`JUNK_LINEAR`]), or when it looks like none of the shown ground near it (within
+/// [`JUNK_REACH`] tiles either way in the last [`JUNK_ROWS`] shown columns:
+/// [`TileColours::distance`] past [`JUNK_DISTANCE`] from every one). A tile in the last rows is
+/// junk when it is far, by either measure, from every tile near it in the [`JUNK_ROWS`] rows above
+/// as they are shown, the strip's own among them: a coast that wanders on down the strip stays as
+/// painted. (Judged by the one tile above it, sea under land was junk, and The Gauntlet's south
+/// shore was cut into squares.) Junk is replaced by the shown ground mirrored at the edge
 /// (the tile to its left; in the last rows, the tile as far above the edge as it lies below),
 /// tile by tile; the rest, painted like the ground beside them, stay.
 fn shown_tiles(tile_map: &[u16], tw: usize, th: usize, means: &[[f32; 3]]) -> Vec<u16> {
@@ -1717,13 +1720,14 @@ fn shown_tiles_with(tile_map: &[u16], tw: usize, th: usize, means: &[[f32; 3]], 
         for x in 0..tw {
             let x_shown = x.min(tw - 2);
             near.clear();
-            for yy in shown_rows.saturating_sub(JUNK_ROWS)..shown_rows {
+            // (The rows above as they are now shown: a coast wanders on down the strip.)
+            for yy in y.saturating_sub(JUNK_ROWS)..y {
                 for xx in x_shown.saturating_sub(JUNK_REACH)..=(x_shown + JUNK_REACH).min(tw - 2) {
-                    near.push(tile_map[yy * tw + xx]);
+                    near.push(out[yy * tw + xx]);
                 }
             }
-            let (strip, above) = (tile_map[y * tw + x], tile_map[(shown_rows - 1) * tw + x_shown]);
-            if colours.linear_distance(strip, above) > JUNK_LINEAR || near.iter().all(|&n| colours.distance(strip, n) > junk_distance) {
+            let strip = tile_map[y * tw + x];
+            if near.iter().all(|&n| colours.linear_distance(strip, n) > JUNK_LINEAR || colours.distance(strip, n) > junk_distance) {
                 out[y * tw + x] = out[(shown_rows - 1).saturating_sub(k) * tw + x_shown];
             }
         }
@@ -1932,6 +1936,16 @@ mod edit_tests {
         assert!(shown[5 * 12..].iter().all(|&t| t < 2), "a rock far from any is junk in a sea");
     }
 
+    /// The Gauntlet's south shore: the coast slants on down the strip, further from where it
+    /// left the shown rows with every row, sea under sand all along it.
+    #[test]
+    fn a_coast_slanting_down_the_strip_stays_as_painted() {
+        let means = [[0.015, 0.085, 0.207], [0.45, 0.30, 0.20]];
+        let map: Vec<u16> = (0..9).flat_map(|y: usize| (0..16).map(move |x: usize| u16::from(x < 14 - y.saturating_sub(3) * 2))).collect();
+        assert!(TileColours::new(&means).linear_distance(0, 1) > JUNK_LINEAR, "sand and sea are far apart");
+        assert_eq!(shown_tiles(&map, 16, 9, &means), map);
+    }
+
     /// Every installed map's unseen strip, judged as the terrain does and as it was (linear
     /// light, the tile beside it alone): how many tiles each clears, and how many more the
     /// terrain clears at other `JUNK_DISTANCE`s (`cargo test --release -p ta_render --lib
@@ -1993,8 +2007,14 @@ mod edit_tests {
             let mut any = false;
             for (n, &t) in tries.iter().enumerate() {
                 let now = shown_tiles_with(&map.tile_map, tw, th, &means, t);
-                // (Tiles the old rule cleared and this one leaves: none, it only adds.)
-                lost += (0..tw * th).filter(|&i| was[i] != map.tile_map[i] && now[i] == map.tile_map[i]).count();
+                // (Tiles the old rule cleared and this one leaves: a coast running on down the
+                // strip, unlike the tile above it but like one a tile or two off.)
+                if t == JUNK_DISTANCE {
+                    let kept = (0..tw * th).filter(|&i| was[i] != map.tile_map[i] && now[i] == map.tile_map[i]).count();
+                    lost += kept;
+                    line += &format!(" -{kept} kept again;");
+                    any |= kept > 0;
+                }
                 let more = (0..tw * th).filter(|&i| now[i] != map.tile_map[i] && was[i] == map.tile_map[i]).count();
                 added[n] += more;
                 changed[n] += (more > 0) as usize;
