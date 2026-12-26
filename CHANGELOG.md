@@ -359,6 +359,7 @@
 - The south shore of The Gauntlet, and the bottom edge of many other maps, is no longer cut into
   squares, and the modern camera no longer shows square patches of sand there.
 - An enemy's metal extractor in sight no longer shows a second, jerking mill over its own.
+- A submarine's pieces sink through the water when it is destroyed instead of flying out of it.
 - With hundreds of mods installed the load order is drawn faster, and the names of the mods a mod
   shares files with stay as you move mods about.
 - Mods of thousands of loose files install many times faster, and the bar shows how far they are
