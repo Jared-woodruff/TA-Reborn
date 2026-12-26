@@ -23,6 +23,7 @@ pub mod path;
 pub mod perks;
 pub mod serde_limits;
 pub mod signal;
+pub(crate) mod spires;
 pub mod sim;
 pub mod unit;
 pub mod vision;

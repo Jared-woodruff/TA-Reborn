@@ -4228,3 +4228,58 @@ fn a_unit_with_a_foot_on_a_cliff_walks_off_it() {
     let at = sim.unit(kbot).unwrap().pos;
     assert!(at.z > Fx::from_int(700), "{at:?}");
 }
+
+/// A stone spire (TA's: `indestructible`, `hitdensity=100`) stops what is shot at a unit behind it:
+/// a bolt, a shell on a low arc, a missile flying level. Left to itself a unit holds its fire at what
+/// it hides; told to attack, it fires, and its shots go off on the rock. A missile launched upright
+/// comes down behind it, and a boulder that can be shot to pieces stops nothing.
+#[test]
+fn a_stone_spire_stops_shots() {
+    let missile = "guidance=1; tracks=1; selfprop=1; turnrate=30000; weaponvelocity=300; startvelocity=300; flighttime=8;";
+    let guns = [
+        ("BOLT", "lineofsight=1; weaponvelocity=500;".to_string(), true),
+        ("SHELL", "ballistic=1; weaponvelocity=300;".to_string(), true),
+        ("MISSILE", missile.to_string(), true),
+        ("UPRIGHT", format!("{missile} vlaunch=1; weapontimer=1.5;"), false),
+    ];
+    for (gun, keys, stopped) in &guns {
+        for (feature, attack) in [("SPIRE", false), ("SPIRE", true), ("BOULDER", false)] {
+            let data = data_of(&[
+                unit("SHOOTER", "Weapon1=GUN; FootprintX=2; FootprintZ=2;"),
+                unit("TARGET", "FootprintX=2; FootprintZ=2; MaxDamage=100000;"),
+                weapon_file("GUN", &format!("{keys} range=600; reloadtime=1; turret=1;")),
+                ("features/all/rocks.tdf".into(), "[SPIRE] { footprintx=5; footprintz=5; height=250; blocking=1; indestructible=1; hitdensity=100; category=spires; } [BOULDER] { footprintx=5; footprintz=5; height=250; blocking=1; hitdensity=100; damage=100000; category=rocks; }".into()),
+            ]);
+            let mut sim = sim_of(data, 2);
+            sim.los_enabled = false;
+            let shooter = sim.spawn_unit(sim.types.id("SHOOTER").unwrap(), 0, FxVec3::from_ints(200, 60, 500), 0, true).unwrap();
+            let target = sim.spawn_unit(sim.types.id("TARGET").unwrap(), 1, FxVec3::from_ints(600, 60, 500), 0, true).unwrap();
+            let rock = sim.place_feature(feature, FxVec3::from_ints(400, 60, 500), 0).unwrap();
+            if attack {
+                sim.step(&[Command::Order { player: 0, units: vec![shooter], order: Order::Attack(Target::Unit(target)), queue: false }]);
+            }
+            let whole = sim.unit(target).unwrap().health;
+            let (mut shots, mut blasts) = (0, Vec::new());
+            for _ in 0..300 {
+                sim.step(&[]);
+                for e in sim.take_events() {
+                    match e {
+                        SimEvent::WeaponFired { .. } => shots += 1,
+                        SimEvent::Explosion { pos, .. } => blasts.push(pos.x.to_int()),
+                        _ => {}
+                    }
+                }
+            }
+            let hurt = sim.unit(target).unwrap().health < whole;
+            let what = format!("{gun}, {feature}, attack {attack}: {shots} shots, blasts at {blasts:?}");
+            if *stopped && feature == "SPIRE" {
+                assert!(!hurt, "{what}");
+                assert_eq!(shots > 0, attack, "{what}");
+                assert!(blasts.iter().all(|x| (350..=450).contains(x)), "{what}");
+            } else {
+                assert!(hurt, "{what}");
+            }
+            assert!(sim.features[rock].alive, "{what}");
+        }
+    }
+}

@@ -1851,9 +1851,10 @@ impl Sim {
         })
     }
 
-    /// Whether the ground lets a shot from `from` reach `tp`: straight shots along the line,
-    /// shells along their arc (guided missiles and bombs find their own way). Checked every
-    /// 16 px short of the last 24 (the target may stand on a slope).
+    /// Whether the ground, and the rock standing on it ([`crate::spires`]), lets a shot from `from`
+    /// reach `tp`: straight shots along the line, shells along their arc (guided missiles and bombs
+    /// find their own way, but a missile that sets off level flies into the rock before its target).
+    /// Checked every 16 px short of the last 24 (the target may stand on a slope).
     fn line_of_fire_clear(&self, from: FxVec3, tp: FxVec3, w: &WeaponType, pitch: i32) -> bool {
         let to = tp - from;
         let dist = to.length_xz();
@@ -1871,10 +1872,20 @@ impl Sim {
             }
             _ => None,
         };
+        let rock = |a: FxVec3, b: FxVec3| w.meets_rock() && self.spires.entry(&self.features, a, b).is_some();
+        if w.trajectory == Trajectory::Guided && !w.vlaunch && w.loft.is_zero() {
+            return !rock(from + to.scale(step / dist), from + to.scale((dist - margin) / dist));
+        }
         let mut s = step;
+        let mut before = None;
         while s < dist - margin {
             let Some(y) = height(s) else { return true };
             let f = s / dist;
+            let at = FxVec3::new(from.x + to.x * f, y, from.z + to.z * f);
+            if rock(before.unwrap_or(at), at) {
+                return false;
+            }
+            before = Some(at);
             if self.world.height_at(from.x + to.x * f, from.z + to.z * f) > y + Fx::from_int(2) {
                 return false;
             }
