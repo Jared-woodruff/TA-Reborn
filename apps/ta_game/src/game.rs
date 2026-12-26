@@ -5015,7 +5015,7 @@ impl Game {
             p.x >= view_min.x - m && p.x <= view_max.x + m && p.z >= view_min.y - m && p.z <= view_max.y + m
         };
         let remembered: Vec<(&crate::fog::Remembered, ta_render::ModelId)> = memory
-            .ghosts()
+            .ghosts_out_of_sight(|id| sim.unit(id).is_some_and(|u| viewer.is_none_or(|p| sim.seen_by(u, p) == Seen::Visible)))
             .filter(|r| in_view(r.pos, r.radius))
             .filter_map(|r| scene.model_for_side(r.type_id, true).map(|model| (r, model)))
             .collect();
