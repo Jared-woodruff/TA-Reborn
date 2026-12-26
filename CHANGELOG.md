@@ -229,6 +229,7 @@
   while the builder still unfolded its arm.
 - An aircraft you send somewhere is heard landing as it starts down. The sound played as it got
   there, seconds before it came down.
+- Aircraft with nothing to do hover for one second before they land, not two.
 - In the launcher's Settings, GRAPHICS, and on the Benchmark page, the settings that APPLY changes
   stand level with their values.
 - A unit you drove in first person no longer turns round and goes back once you leave it: driven

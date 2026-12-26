@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// Ticks an aircraft has had nothing to do before it lands.
-const IDLE_BEFORE_LANDING: u32 = 60;
+/// Ticks an aircraft has had nothing to do before it lands: a second.
+const IDLE_BEFORE_LANDING: u32 = 30;
 /// How far round it (anchor cells: 256 px) an aircraft that may not set down where it is looks
 /// for the nearest place it may. Finding none, it stays in the air (hovering, as over the sea),
 /// and looks again every [`LANDING_SEARCH_EVERY`] ticks.

@@ -1877,11 +1877,12 @@ number = 1
             eprintln!("TA install not found; skipping");
             return;
         };
-        for name in ["ARMFIG", "ARMATLAS"] {
+        // (Each to a place of its own: one taken, a plane goes on to the nearest free.)
+        for (name, east) in [("ARMFIG", 1300), ("ARMATLAS", 1000)] {
             let plane = sim.spawn_unit(sim.types.id(name).unwrap(), 0, FxVec3::from_ints(500, 60, 500), 0, true).unwrap();
             step(&mut sim, &mut audio, 60, &[]);
             audio.unit_voice(&sim, plane, SoundEvent::Ok);
-            step(&mut sim, &mut audio, 1, &[Command::Order { player: 0, units: vec![plane], order: Order::Move(FxVec3::from_ints(1300, 60, 1200)), queue: false }]);
+            step(&mut sim, &mut audio, 1, &[Command::Order { player: 0, units: vec![plane], order: Order::Move(FxVec3::from_ints(east, 60, 1200)), queue: false }]);
             started(&mut audio);
             let (mut there, mut heard, mut height) = (None, None, sim.unit(plane).unwrap().pos.y);
             for tick in 0..1500 {
@@ -1901,7 +1902,8 @@ number = 1
                 }
             }
             let (there, heard) = (there.expect("got there"), heard.unwrap_or_else(|| panic!("{name} never heard landing")));
-            assert!(heard > there + 30, "{name} there at {there}, heard at {heard}");
+            // (A second after it got there, as it sets off down.)
+            assert!((there + 25..there + 45).contains(&heard), "{name} there at {there}, heard at {heard}");
             assert!(sim.unit(plane).unwrap().landed);
         }
     }

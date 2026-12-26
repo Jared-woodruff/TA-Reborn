@@ -1916,12 +1916,14 @@ fn a_missions_aircraft_wait_parked_and_take_off_after() {
         }
     }
     assert_eq!(sim.unit(goes).unwrap().pos.x, Fx::from_int(800), "and went where it was sent");
-    // The wait up, it takes off on its move.
+    // The wait up, it takes off on its move (and lands there: it has nothing more to do).
+    let mut took_off = false;
     for _ in 0..200 {
         sim.step(&[]);
+        took_off |= !sim.unit(waits).unwrap().landed;
     }
     let u = sim.unit(waits).unwrap();
-    assert!(!u.landed && u.pos.x > Fx::from_int(420), "on its way once the wait was up: {:?}", u.pos.to_f32());
+    assert!(took_off && u.pos.x > Fx::from_int(500), "on its way once the wait was up: {:?}", u.pos.to_f32());
     std::fs::remove_dir_all(&root).ok();
 }
 
