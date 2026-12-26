@@ -404,7 +404,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// 158: the D-gun's ball ends at its range (`WeaponType::ends_at_range`).
 /// 159: aircraft fly past the map's edges, and construction aircraft come round and glide to their work.
 /// 160: computer players' bases leave their units a way out.
-pub const SIMULATION_VERSION: u32 = 160;
+/// 161: a patrol queued behind work closes where the work left the unit (`Unit::patrol_guess`),
+/// and shots at a place on the water are aimed at its surface.
+pub const SIMULATION_VERSION: u32 = 161;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;

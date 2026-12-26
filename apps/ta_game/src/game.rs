@@ -758,6 +758,8 @@ pub struct Game {
     /// Where an area drag started (on the ground), while the button is down.
     area_start: Option<Vec3>,
     pub cursor_ground: Option<Vec3>,
+    /// Where the pointer is on the water, with the sea bed behind it there (`cursor_ground`).
+    cursor_water: Option<(Vec3, Vec3)>,
     /// Scripted captures: where the cursor points on the ground, in place of the mouse.
     pub cursor_override: Option<Vec3>,
     /// Scripted captures: Shift held down.
@@ -1249,6 +1251,7 @@ impl Game {
             area_start: None,
             battle_view: None,
             cursor_ground: None,
+            cursor_water: None,
             cursor_override: None,
             demo_shift: false,
             overlay: None,
@@ -2573,6 +2576,10 @@ impl Game {
                 t.field.raycast(o, d)
             })
         });
+        self.cursor_water = self.cursor_ground.filter(|_| self.cursor_override.is_none()).and_then(|bed| {
+            let (from, way) = camera.screen_ray(mouse);
+            Some((bed, on_the_water(from, way, bed, self.sim.world.sea_level.to_f32())?))
+        });
         self.hovered = if ui_has_pointer { None } else { self.unit_at_screen(camera, mouse) };
         let shift = input.modifiers.shift_key() || self.demo_shift;
         // A completed Shift+click still needs its armed mode even when Shift was released
@@ -3195,7 +3202,7 @@ impl Game {
         let friend = self.hovered.filter(|&h| owner(h) == Some(self.local_player));
         let ally = clicks::allied_target(&self.sim, self.local_player, self.hovered);
         let ground = self.cursor_ground.map(fx_vec);
-        let target = enemy.map(ta_sim::Target::Unit).or(ground.map(ta_sim::Target::Ground));
+        let target = enemy.map(ta_sim::Target::Unit).or(self.cursor_mark().map(|p| ta_sim::Target::Ground(fx_vec(p))));
         let order = match mode {
             CommandMode::Attack => target.map(Order::Attack),
             CommandMode::DGun => target.map(Order::ManualFire),
@@ -3524,7 +3531,7 @@ impl Game {
     fn force_fire_at_cursor(&mut self, queue: bool) {
         let target = match self.hovered.filter(|h| !self.selection.contains(h)) {
             Some(id) => ta_sim::Target::Unit(id),
-            None => match self.cursor_ground {
+            None => match self.cursor_mark() {
                 Some(g) => ta_sim::Target::Ground(fx_vec(g)),
                 None => return,
             },
@@ -3544,6 +3551,14 @@ impl Game {
         if let Some(&first) = self.selection.first() {
             self.voices.push((first, ta_audio::SoundEvent::Ok));
         }
+    }
+
+    /// The place on the ground a shot is aimed at with the pointer where it is: on the water, the
+    /// water's surface, which is what is seen there. (The sea bed behind it lies farther from the
+    /// eye: shots at a click on deep water came down beyond it.)
+    fn cursor_mark(&self) -> Option<Vec3> {
+        let ground = self.cursor_ground?;
+        Some(self.cursor_water.filter(|(bed, _)| *bed == ground).map_or(ground, |(_, surface)| surface))
     }
 
     /// TA's F: the selection's fire orders one step on (hold fire, return fire, fire at will),
@@ -5476,6 +5491,16 @@ const PING_PREFIX: &str = ta_net::PING_PREFIX;
 /// sender and routes them only to the sender's teammates and spectators.
 pub(crate) const ALLY_PREFIX: &str = ta_net::ALLY_PREFIX;
 
+/// Where a line of sight from `from` along `way` that meets the sea bed at `bed` meets the water
+/// over it, the sea standing at `sea`: `None` where `bed` is dry, or for an eye under the water.
+fn on_the_water(from: Vec3, way: Vec3, bed: Vec3, sea: f32) -> Option<Vec3> {
+    if bed.y >= sea || from.y <= sea || way.y >= 0.0 {
+        return None;
+    }
+    let at = from + way * ((from.y - sea) / -way.y);
+    Some(Vec3::new(at.x, sea, at.z))
+}
+
 pub fn fx_vec(v: Vec3) -> FxVec3 {
     FxVec3::new(Fx::from_f32(v.x), Fx::from_f32(v.y), Fx::from_f32(v.z))
 }
@@ -5746,6 +5771,18 @@ mod replay_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A click on deep water aims at the water under the pointer, as far before the sea bed behind
+    /// it as the view slants; one on land or a dry sea floor where it is.
+    #[test]
+    fn a_shot_at_the_water_is_aimed_at_its_surface() {
+        let (from, bed) = (Vec3::new(100.0, 500.0, 900.0), Vec3::new(100.0, 20.0, 420.0));
+        let way = (bed - from).normalize();
+        let at = on_the_water(from, way, bed, 100.0).unwrap();
+        assert!((at - Vec3::new(100.0, 100.0, 500.0)).length() < 0.01, "{at}");
+        assert_eq!(on_the_water(from, way, bed, 20.0), None);
+        assert_eq!(on_the_water(Vec3::new(100.0, 90.0, 490.0), way, bed, 100.0), None);
+    }
 
     #[test]
     fn a_quick_right_click_on_the_move_is_a_click() {

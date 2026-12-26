@@ -2068,9 +2068,41 @@ impl Sim {
                 self.finish_build_job(id);
             }
         }
+        // A patrol queued after work whose end is not yet known (a building to put up, a target to
+        // attack or reclaim) closes at a guess, until the unit sets out on it from where the work
+        // left it (`Sim::update_patrol_order`).
+        let guess = matches!(order, Order::Patrol(_)).then(|| self.after_orders(id)).flatten();
         let Some(u) = self.unit_mut(id) else { return };
-        let pos = u.pos;
+        if u.orders.is_empty() {
+            u.patrol_guess = None;
+        }
+        let pos = guess.unwrap_or(u.pos);
         queue_order(&mut u.orders, order, queue, pos);
+        if guess.is_some() {
+            u.patrol_guess = guess;
+        }
+    }
+
+    /// About where unit `id` will be once it has done the orders it has, when the last of them does
+    /// not say so itself (as a move's place does): at the last place or thing one of them is about,
+    /// else where it is. `None` with no orders, and after one that says.
+    fn after_orders(&self, id: UnitId) -> Option<FxVec3> {
+        use crate::unit::Target;
+        let u = self.unit(id)?;
+        if matches!(u.orders.back()?, Order::Move(_) | Order::Fight(_) | Order::Patrol(_)) {
+            return None;
+        }
+        let place = |o: &Order| match o {
+            Order::Move(p) | Order::Fight(p) | Order::Patrol(p) | Order::Unload(p) | Order::Teleport(p) | Order::Build { pos: p, .. }
+            | Order::Attack(Target::Ground(p)) => Some(*p),
+            // (Drawn as the patrol's end meanwhile: never where an unseen enemy is.)
+            Order::Attack(t @ Target::Unit(target)) if self.target_known(*t, u.owner) => self.unit(*target).map(|x| x.pos),
+            Order::Repair(target) | Order::Guard(target) | Order::Load(target) => self.unit(*target).filter(|x| self.allied(x.owner, u.owner)).map(|x| x.pos),
+            Order::ReclaimUnit(target) | Order::Capture(target) if self.target_known(Target::Unit(*target), u.owner) => self.unit(*target).map(|x| x.pos),
+            Order::Reclaim(f) | Order::Resurrect(f) => self.features.get(*f).map(|f| f.pos),
+            _ => None,
+        };
+        Some(u.orders.iter().rev().find_map(place).unwrap_or(u.pos))
     }
 
     /// The order unit `id` is at is taken out of its queue, or another put before it: what it does
@@ -3286,6 +3318,16 @@ impl Sim {
     /// Patrol: advance like a fight order; on arrival the point moves to the back of the
     /// queue. Builders stop for nearby work (assist, repair, reclaim) every half second.
     fn update_patrol_order(&mut self, id: UnitId, t: &UnitType, dest: FxVec3) {
+        // (Setting out on a patrol queued behind other work: it goes round to where that left it,
+        // unless its closing point has been changed since.)
+        if let Some(u) = self.unit_mut(id)
+            && let Some(guess) = u.patrol_guess.take()
+            && u.orders.len() > 1
+            && let Some(Order::Patrol(end)) = u.orders.back_mut()
+            && *end == guess
+        {
+            *end = u.pos;
+        }
         if t.is_builder && t.locomotion != Locomotion::Static && (self.tick + id.slot as u64).is_multiple_of(15) && let Some(work) = self.patrol_work(id, t) {
             self.stop(id);
             if let Some(u) = self.unit_mut(id) {
@@ -6818,6 +6860,7 @@ impl Sim {
             target(&mut mix, u.idle_anchor.map(Target::Ground));
             mix(u.formations.len() as i64);
             mix(u.free_moving as i64);
+            target(&mut mix, u.patrol_guess.map(Target::Ground));
             for &(id, pos) in &u.formations { mix(id as i64); target(&mut mix, Some(Target::Ground(pos))); }
             mix(u.speed.0);
             mix(u.moving as i64);
