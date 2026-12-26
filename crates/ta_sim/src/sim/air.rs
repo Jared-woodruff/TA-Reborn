@@ -77,6 +77,18 @@ impl Sim {
         if t.has_slots() { self.slot_pickup_height(t, tallest) - Fx::from_int(2) } else { tallest + Fx::from_int(6) }
     }
 
+    /// Whether an aircraft with nothing more to do has waited out its idle delay and may set down
+    /// where it is: it comes down, or is about to. (For what is seen and heard of it.)
+    pub fn may_set_down(&self, u: &Unit) -> bool {
+        let t = self.unit_type(u);
+        t.locomotion == Locomotion::Air
+            && !u.landed
+            && u.path_goal.is_none()
+            && (u.orders.is_empty() || u.holding())
+            && u.idle_ticks > IDLE_BEFORE_LANDING
+            && self.air_ground_height(t, u.pos).is_some()
+    }
+
     /// Where an aircraft has taken the ground to land on, if it has: landed there (not on a
     /// deck), or with nothing to do flying to a place of its own to set down (its goal), or
     /// past its idle delay over where it is (`true`: coming down, or hovering where there is no
