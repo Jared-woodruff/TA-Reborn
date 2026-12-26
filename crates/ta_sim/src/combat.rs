@@ -1912,8 +1912,12 @@ impl Sim {
         let blast = (w.aoe_radius >= Fx::from_int(FRIEND_BLAST)).then(|| w.aoe_radius / 2);
         let to = tp - from;
         let dist = to.length_xz();
-        // (A shot that passes through friends, `collidefriendly=0`, hurts them only by its blast.)
-        let path = w.trajectory != Trajectory::Dropped && dist > Fx::from_int(16) && !w.def.passes_friends;
+        // (A shot that passes through friends hurts them only by its blast.)
+        let path = w.trajectory != Trajectory::Dropped && dist > Fx::from_int(16) && !w.passes_friends();
+        // (A missile launched upright turns towards its target from the top of its climb, over
+        // what stands round its launcher.)
+        let from = if w.vlaunch { FxVec3::new(from.x, from.y + w.climb(), from.z) } else { from };
+        let to = tp - from;
         let (sn, cs) = (crate::fixed::sin(pitch), crate::fixed::cos(pitch));
         let ballistic = w.trajectory == Trajectory::Ballistic && cs > Fx::from_ratio(1, 20) && w.velocity > Fx::ZERO;
         // A shell's height once it has gone `s` across.

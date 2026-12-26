@@ -297,6 +297,8 @@
   for. The launcher called your service record unreadable then, and would not start the game.
 - After a battle opened with USE ITS MODS, the launcher offers your own mods back: UNDO turns them
   on again in their order. They were gone for good.
+- Units fire through friends their shots never touch. Lasers and flames pass their own side, and
+  missiles launched upright go over it, but a friendly building in the way kept them all from firing.
 - An update of the launcher that failed is asked about again before UPDATE NOW tries once more, and
   a launcher left open hears of the version after the one it offers.
 - With WHEN THE GAME STARTS: CLOSE the launcher closes although an update has failed. It went to the

@@ -46,10 +46,50 @@ fn hit_by(sim: &Sim, shooter: ta_sim::UnitId, victim: ta_sim::UnitId) -> bool {
     sim.unit(victim).is_some_and(|v| v.last_hit_tick == sim.tick && v.last_attacker == Some(shooter))
 }
 
-/// A Light Laser Tower with a friendly Gaat Gun right in front of it holds its fire at the
-/// Stumpy beyond, and fires once the way is clear.
+/// A Slasher, whose missiles go off on whatever they meet, with a friendly Gaat Gun right in front of
+/// it holds its fire at the Stumpy beyond, and fires once the way is clear.
 #[test]
-fn a_tower_holds_fire_through_a_friend() {
+fn a_missile_truck_holds_fire_through_a_friend() {
+    let Some(mut sim) = sim_on("Coast To Coast") else {
+        eprintln!("TA install not found; skipping");
+        return;
+    };
+    let a = flat_spot(&sim, 280).expect("no flat land");
+    let slasher = sim.spawn_unit(sim.types.id("CORMIST").unwrap(), 1, a, 16384, true).unwrap();
+    let wall = sim.spawn_unit(sim.types.id("CORHLT").unwrap(), 1, a + FxVec3::from_ints(70, 0, 0), 0, true).unwrap();
+    let tank = sim.spawn_unit(sim.types.id("ARMSTUMP").unwrap(), 0, a + FxVec3::from_ints(220, 0, 0), 0, true).unwrap();
+    // The Stumpy holds still and holds its fire, and so does the Gaat Gun (it would kill the
+    // Stumpy): only the Slasher may shoot.
+    sim.step(&[
+        Command::SetStates { player: 0, units: vec![tank], fire: Some(0), movement: Some(0) },
+        Command::SetStates { player: 1, units: vec![wall], fire: Some(0), movement: None },
+        Command::SetStates { player: 1, units: vec![slasher], fire: None, movement: Some(0) },
+    ]);
+    let mut through = 0;
+    for _ in 0..30 * 6 {
+        sim.step(&[]);
+        through += hit_by(&sim, slasher, tank) as u32;
+    }
+    assert_eq!(through, 0, "the Slasher shot through the Gaat Gun {through} times");
+    assert!(sim.unit(tank).is_some(), "the Stumpy died");
+    // The way clear: it fires.
+    sim.step(&[Command::Cheat { player: 1, cheat: Cheat::Destroy(vec![wall]) }]);
+    let mut clear = 0;
+    for _ in 0..30 * 6 {
+        sim.step(&[]);
+        clear += hit_by(&sim, slasher, tank) as u32;
+        if sim.unit(tank).is_none() {
+            clear += 1;
+            break;
+        }
+    }
+    assert!(clear > 0, "with the way clear the Slasher never fired");
+}
+
+/// A Light Laser Tower fires at the Stumpy right through the friendly Gaat Gun in front of it,
+/// which its beam passes without a scratch: it never fired at all.
+#[test]
+fn a_laser_tower_fires_through_a_friend_its_beam_passes() {
     let Some(mut sim) = sim_on("Coast To Coast") else {
         eprintln!("TA install not found; skipping");
         return;
@@ -58,31 +98,18 @@ fn a_tower_holds_fire_through_a_friend() {
     let llt = sim.spawn_unit(sim.types.id("CORLLT").unwrap(), 1, a, 0, true).unwrap();
     let wall = sim.spawn_unit(sim.types.id("CORHLT").unwrap(), 1, a + FxVec3::from_ints(70, 0, 0), 0, true).unwrap();
     let tank = sim.spawn_unit(sim.types.id("ARMSTUMP").unwrap(), 0, a + FxVec3::from_ints(220, 0, 0), 0, true).unwrap();
-    // The Stumpy holds still and holds its fire, and so does the Gaat Gun (it would kill the
-    // Stumpy): only the laser tower may shoot.
     sim.step(&[
         Command::SetStates { player: 0, units: vec![tank], fire: Some(0), movement: Some(0) },
         Command::SetStates { player: 1, units: vec![wall], fire: Some(0), movement: None },
     ]);
-    let mut through = 0;
+    let whole = sim.unit(wall).unwrap().health;
+    let mut hits = 0;
     for _ in 0..30 * 6 {
         sim.step(&[]);
-        through += hit_by(&sim, llt, tank) as u32;
+        hits += hit_by(&sim, llt, tank) as u32;
     }
-    assert_eq!(through, 0, "the laser tower shot through the Gaat Gun {through} times");
-    assert!(sim.unit(tank).is_some(), "the Stumpy died");
-    // The way clear: it fires.
-    sim.step(&[Command::Cheat { player: 1, cheat: Cheat::Destroy(vec![wall]) }]);
-    let mut clear = 0;
-    for _ in 0..30 * 6 {
-        sim.step(&[]);
-        clear += hit_by(&sim, llt, tank) as u32;
-        if sim.unit(tank).is_none() {
-            clear += 1;
-            break;
-        }
-    }
-    assert!(clear > 0, "with the way clear the laser tower never fired");
+    assert!(hits > 0 || sim.unit(tank).is_none(), "the laser tower never fired");
+    assert_eq!(sim.unit(wall).unwrap().health, whole, "the Gaat Gun in the way");
 }
 
 /// A crowd of Peewees storming a Core line in depth (the siege demo, small): how often a

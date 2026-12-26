@@ -228,9 +228,9 @@ fn a_weapon_may_spare_its_own_unit() {
     assert!(health(&sim, plain) < FULL, "TA's own blasts hurt the unit that fired them");
 }
 
-/// Shots that pass through friends (`collidefriendly=0`) are fired with a friend in the way and fly
-/// on through it to the enemy beyond, a straight shot's and a shell's alike, the friend unhurt;
-/// TA's own wait for a clear shot. Fired at the ground beyond a friend just in front of the gun
+/// Shots that pass through friends (TA's straight ones, and any with `collidefriendly=0`) are fired
+/// with a friend in the way and fly on through it to the enemy beyond, the friend unhurt; TA's
+/// shells wait for a clear shot. Fired at the ground beyond a friend just in front of the gun
 /// (deliberate fire, not held), TA's shell bursts on the friend, and one that passes through
 /// friends flies on.
 #[test]
@@ -261,12 +261,12 @@ fn shots_may_pass_through_friends() {
     let guns: Vec<UnitId> = lines.iter().map(|l| l.0).collect();
     let fired = shots(&mut sim, &guns, 30 * 4);
     for (k, &(_, friend, enemy)) in lines.iter().enumerate() {
-        let passes = k % 2 == 1;
+        let passes = k != 2;
         assert_eq!(health(&sim, friend), FULL, "line {k}: the friend unhurt");
         if passes {
             assert!(fired[k][0] > 0 && health(&sim, enemy) < FULL, "line {k}: fired through the friend at the enemy: {:?}", fired[k]);
         } else {
-            assert_eq!((fired[k][0], health(&sim, enemy)), (0, FULL), "line {k}: TA's waits for a clear shot");
+            assert_eq!((fired[k][0], health(&sim, enemy)), (0, FULL), "line {k}: TA's shell waits for a clear shot");
         }
     }
     // At the ground beyond a friend just in front: TA's shell meets the friend, the other flies on.

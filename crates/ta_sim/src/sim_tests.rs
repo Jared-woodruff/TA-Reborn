@@ -4228,3 +4228,40 @@ fn a_unit_with_a_foot_on_a_cliff_walks_off_it() {
     let at = sim.unit(kbot).unwrap().pos;
     assert!(at.z > Fx::from_int(700), "{at:?}");
 }
+
+/// A missile launched upright goes over the buildings of its own side round its launcher: they
+/// don't keep it from firing. One that flies at its target from its tube is held by them.
+#[test]
+fn a_missile_launched_upright_fires_over_a_friend() {
+    let missile = "range=600; reloadtime=1; guidance=1; tracks=1; turnrate=30000; weaponvelocity=300; startvelocity=200; weaponacceleration=100; flighttime=12; selfprop=1; turret=1;";
+    let data = data_of(&[
+        unit("UPRIGHT", "Weapon1=UP; FootprintX=2; FootprintZ=2;"),
+        unit("LEVEL", "Weapon1=ALONG; FootprintX=2; FootprintZ=2;"),
+        unit("WALL", "FootprintX=3; FootprintZ=3;"),
+        unit("TARGET", "FootprintX=2; FootprintZ=2; MaxDamage=100000;"),
+        weapon_file("UP", &format!("{missile} vlaunch=1; weapontimer=1;")),
+        weapon_file("ALONG", missile),
+    ]);
+    let mut sim = sim_of(data, 2);
+    let types = Arc::get_mut(&mut sim.types).unwrap();
+    let wall = types.id("WALL").unwrap();
+    types.types[wall].model = Arc::new(crate::defs::ModelDef { height: Fx::from_int(40), ..Default::default() });
+    types.types[wall].radius = Fx::from_int(40);
+    let mut put = |name: &str, owner: u8, x: i64, z: i64| sim.spawn_unit(sim.types.id(name).unwrap(), owner, FxVec3::from_ints(x, 60, z), 0, true).unwrap();
+    let shooters = [put("UPRIGHT", 0, 100, 100), put("LEVEL", 0, 100, 920)];
+    let walls = [put("WALL", 0, 180, 100), put("WALL", 0, 180, 920)];
+    put("TARGET", 1, 600, 100);
+    put("TARGET", 1, 600, 920);
+    let mut fired = [0, 0];
+    for _ in 0..200 {
+        sim.step(&[]);
+        for e in sim.take_events() {
+            if let SimEvent::WeaponFired { unit, .. } = e && let Some(k) = shooters.iter().position(|s| *s == unit) {
+                fired[k] += 1;
+            }
+        }
+    }
+    assert!(fired[0] > 0, "the upright missile never fired");
+    assert!(walls.iter().all(|w| sim.unit(*w).is_some_and(|u| u.health == Fx::from_int(1000))), "a wall was hit");
+    assert_eq!(fired[1], 0, "the level missile fired into the wall");
+}

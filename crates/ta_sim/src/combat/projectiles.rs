@@ -70,13 +70,12 @@ impl Sim {
         if w.def.interceptor || u.dead || u.carried_by.is_some() || u.id == p.owner || p.hits.contains(&u.id) {
             return false;
         }
-        let flame = w.def.render_type == RenderType::Flame;
         // (Fired by hand, it meets friend and enemy alike.)
         let friendly = !p.by_hand && self.allied(u.owner, p.owner_player);
         // (A shot that passes through friends, `collidefriendly=0`: Supreme Commander's, but for
         // a friend it was fired at.)
         let passes = w.def.passes_friends && p.target != Some(Target::Unit(u.id));
-        if friendly && (w.trajectory == Trajectory::Straight && !w.no_explode || flame || passes) {
+        if friendly && (w.spares_friends() || passes) {
             return false;
         }
         let flying = !u.landed && self.types.get(u.type_id).locomotion == Locomotion::Air;
