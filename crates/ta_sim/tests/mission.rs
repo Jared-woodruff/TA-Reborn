@@ -2092,3 +2092,27 @@ fn a_unit_placed_against_a_cliff_walks_off_it() {
         assert!(at.z - from.z > Fx::from_int(200), "{id:?} from {from:?} at {at:?}");
     }
 }
+
+/// Core's missions 9 and 10: every Triton placed on the sea bed for the enemy gets to where it is
+/// sent. Half of them stood on slopes steeper than their class crosses on land (`MaxSlope=15`),
+/// though not under water (`MaxWaterSlope=30`), and never moved.
+#[test]
+fn the_tritons_of_cores_missions_leave_the_sea_bed_they_stand_on() {
+    for (file, place) in [("CC09.ota", (1700, 1300)), ("CC10.ota", (1500, 1300))] {
+        let Some(Loaded { mut sim, .. }) = load(file, "Hard") else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let tritons: Vec<_> = sim.units().filter(|u| sim.unit_type(u).name == "ARMCROC").map(|u| (u.id, u.pos)).collect();
+        assert_eq!(tritons.len(), 4, "{file}");
+        let owner = sim.unit(tritons[0].0).unwrap().owner;
+        sim.step(&[Command::Order { player: owner, units: tritons.iter().map(|t| t.0).collect(), order: Order::Move(FxVec3::from_ints(place.0, 0, place.1)), queue: false }]);
+        for _ in 0..450 {
+            sim.step(&[]);
+        }
+        for (id, from) in tritons {
+            let at = sim.unit(id).unwrap().pos;
+            assert!((at - from).length_xz() > Fx::from_int(100), "{file}: {id:?} from {from:?} at {at:?}");
+        }
+    }
+}
