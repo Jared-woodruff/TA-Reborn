@@ -340,6 +340,7 @@
   metal, and leave no metal wreck behind.
 - Units hold their fire while they build, repair, reclaim or capture. An order to attack still
   interrupts the work.
+- A row of orders given with Shift held is answered once, not at every click.
 - The question of RESTORE DEFAULTS no longer moves the page it is on: in the game all of the OPTIONS
   grew smaller while it asked, and in the launcher a scroll bar came and pushed everything aside.
 - SHADOWS and EFFECTS in GRAPHICS each open a list of their own in the languages whose words for the

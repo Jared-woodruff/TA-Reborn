@@ -843,6 +843,8 @@ pub struct Game {
     pub events_out: Vec<SimEvent>,
     /// Unit voice acknowledgements requested by input handling.
     pub voices: Vec<(UnitId, ta_audio::SoundEvent)>,
+    /// The unit that has answered an order since Shift was pressed (`Game::take_voices`).
+    answered: Option<UnitId>,
 }
 
 /// A battle's map not installed with the mods on now (a saved game or replay made with a map pack
@@ -1293,6 +1295,7 @@ impl Game {
             history_open: false,
             events_out: Vec::new(),
             voices: Vec::new(),
+            answered: None,
         })
     }
 
@@ -2558,6 +2561,12 @@ impl Game {
         self.show_players = false;
         self.last_click = None;
         self.last_group_tap = None;
+    }
+
+    /// The unit voices asked for since the last call, each with whether it is said. Orders queued one
+    /// after another with Shift held are answered once, not click by click.
+    pub fn take_voices(&mut self) -> Vec<(UnitId, ta_audio::SoundEvent, bool)> {
+        answered_once(&mut self.answered, self.shift_down, std::mem::take(&mut self.voices))
     }
 
     /// Handles mouse/keyboard input for selection and orders. `ui_has_pointer` is true when
@@ -5048,6 +5057,22 @@ impl Game {
     }
 }
 
+/// Which of the `voices` asked for are said: all but a unit's answers to its orders after its first
+/// while Shift is held (`shift`), queuing them. `answered` is the unit that has answered since Shift
+/// was pressed; another one given orders meanwhile answers too.
+fn answered_once(answered: &mut Option<UnitId>, shift: bool, voices: Vec<(UnitId, ta_audio::SoundEvent)>) -> Vec<(UnitId, ta_audio::SoundEvent, bool)> {
+    if !shift {
+        *answered = None;
+    }
+    voices
+        .into_iter()
+        .map(|(unit, event)| {
+            let said = event != ta_audio::SoundEvent::Ok || !shift || answered.replace(unit) != Some(unit);
+            (unit, event, said)
+        })
+        .collect()
+}
+
 /// Why a building of `type_id` cannot go at `pos`, or `None` if it can: as the ground is, or, for
 /// builders that clear its site first (`clearing`), once they have.
 fn site_error(sim: &Sim, type_id: usize, pos: FxVec3, clearing: bool) -> Option<PlacementError> {
@@ -5756,6 +5781,26 @@ mod tests {
         assert!(right_click_counts(true, true, 40.0, true), "a quick one is a click however far it went");
         // Where the button does not turn the view, it is always a click.
         assert!(right_click_counts(false, false, 40.0, true));
+    }
+
+    /// A row of orders queued with Shift held is answered once: the first, and again once Shift has
+    /// been let go or another unit is given them. Its other voices (selected, self-destruct) are not
+    /// held back, nor orders given one by one.
+    #[test]
+    fn orders_queued_with_shift_are_answered_once() {
+        use ta_audio::SoundEvent::{Ok, Select};
+        let (a, b) = (UnitId { slot: 1, generation: 1 }, UnitId { slot: 2, generation: 1 });
+        let mut answered = None;
+        let mut said = |shift: bool, unit: UnitId, event| answered_once(&mut answered, shift, vec![(unit, event)])[0].2;
+        assert!(said(true, a, Ok), "the first queued order is answered");
+        assert!(!said(true, a, Ok) && !said(true, a, Ok), "the next ones are not");
+        assert!(said(true, a, Select), "its other voices are");
+        assert!(said(true, b, Ok), "another unit given orders answers");
+        assert!(!said(true, b, Ok));
+        assert!(said(false, b, Ok) && said(false, b, Ok), "without Shift every order is answered");
+        assert!(said(true, b, Ok) && !said(true, b, Ok), "Shift pressed again: once again");
+        answered_once(&mut answered, false, Vec::new());
+        assert_eq!(answered, None, "Shift let go");
     }
 
     /// The faster and slower keys step through set speeds, 1.0 among them: held at the slowest
