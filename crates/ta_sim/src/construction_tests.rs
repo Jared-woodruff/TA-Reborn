@@ -1109,3 +1109,102 @@ fn units_built_in_the_field_at_two_sites_are_two_units_and_at_one_site_one() {
     assert_eq!((built, frames), (1, 1), "one site, one unit");
     assert!(!worked[0].is_empty() && worked[0] == worked[1], "both at the one frame: {worked:?}");
 }
+
+/// A yard with what costs no metal: a maker with a (metal) wreck of its own, as the Immolator, a
+/// creature whose remains give energy, a tank with a wreck, and an armed builder.
+fn metalless_yard() -> Sim {
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=30; CanMove=1; MaxVelocity=1; BuildDistance=128; CanReclamate=1; CanCapture=1; CanAttack=1; MaxDamage=5000; Weapon1=GUN; FootprintX=1; FootprintZ=1;"),
+        unit("FRAME", "BuildTime=300; BuildCostMetal=100; BuildCostEnergy=300; MaxDamage=1000; FootprintX=2; FootprintZ=2;"),
+        unit("MAKER", "BuildTime=300; BuildCostEnergy=600; MaxDamage=1000; FootprintX=2; FootprintZ=2; Corpse=MAKER_DEAD;"),
+        unit("CREATURE", "CanMove=1; MaxVelocity=1; BuildCostEnergy=600; FootprintX=2; FootprintZ=2; Corpse=CREATURE_DEAD;"),
+        unit("TANK", "CanMove=1; MaxVelocity=1; BuildTime=30000; BuildCostMetal=100; MaxDamage=100000; FootprintX=2; FootprintZ=2; Corpse=TANK_DEAD;"),
+        ("weapons/gun.tdf".into(), "[GUN] { range=400; reloadtime=0.2; turret=1; beamweapon=1; rendertype=0; weaponvelocity=300; [DAMAGE] { default=1; } }".into()),
+        ("features/all/dead.tdf".into(), "[MAKER_DEAD] { footprintx=2; footprintz=2; reclaimable=1; metal=132; damage=1000; }
+            [CREATURE_DEAD] { footprintx=2; footprintz=2; reclaimable=1; energy=300; damage=1000; }
+            [TANK_DEAD] { footprintx=2; footprintz=2; reclaimable=1; metal=60; damage=1000; }".into()),
+    ]);
+    let mut sim = sim_of(data, 2);
+    for player in &mut sim.players { player.endless = true; }
+    sim.los_enabled = false;
+    sim
+}
+
+/// With the metal store empty and another build short of it, a metal maker, which costs no metal,
+/// goes up as fast as it does with metal to spare. The other build stays held up, and a shortage of
+/// energy holds the maker up as before.
+#[test]
+fn what_costs_no_metal_is_built_at_full_pace_without_any() {
+    let built = |metal: i64, energy: i64| {
+        let mut sim = metalless_yard();
+        sim.set_starting_resources(0, Fx::from_int(metal), Fx::from_int(energy));
+        let starved = put(&mut sim, "BUILDER", 0, 200, true);
+        let builder = put(&mut sim, "BUILDER", 0, 440, true);
+        let frame = put(&mut sim, "FRAME", 0, 280, false);
+        let maker = put(&mut sim, "MAKER", 0, 520, false);
+        sim.step(&[
+            Command::Order { player: 0, units: vec![starved], order: Order::Repair(frame), queue: false },
+            Command::Order { player: 0, units: vec![builder], order: Order::Repair(maker), queue: false },
+        ]);
+        for _ in 0..60 { sim.step(&[]); }
+        (sim.unit(maker).unwrap().build_work, sim.unit(frame).unwrap().build_work)
+    };
+    let (rich, _) = built(1000, 1000);
+    let (poor, held) = built(0, 1000);
+    assert!(rich > 0);
+    assert_eq!(poor, rich, "no metal in the store is nothing to what costs none");
+    assert_eq!(held, 0, "what costs metal waits for it");
+    assert_eq!(built(1000, 0).0, 0, "without energy the maker waits");
+}
+
+/// What costs no metal leaves no wreck, whatever its files say; a creature still leaves its remains
+/// (which give energy alone), and a tank its wreck.
+#[test]
+fn what_costs_no_metal_leaves_no_wreck() {
+    for (name, leaves) in [("MAKER", false), ("CREATURE", true), ("TANK", true)] {
+        let mut sim = metalless_yard();
+        let id = put(&mut sim, name, 0, 300, true);
+        sim.step(&[]);
+        sim.unit_mut(id).unwrap().dead = true;
+        sim.step(&[]);
+        assert!(sim.unit(id).is_none_or(|u| u.death_processed));
+        assert_eq!(sim.features.iter().filter(|f| f.alive).count(), leaves as usize, "{name}");
+    }
+}
+
+/// A builder fires on an enemy in its reach of its own accord, but not while it builds, repairs,
+/// reclaims or captures; done, it fires again. An attack order takes it off its work.
+#[test]
+fn a_builder_at_work_holds_its_fire() {
+    let hits = |sim: &mut Sim, enemy: UnitId, ticks: usize| {
+        let before = sim.unit(enemy).unwrap().health;
+        for _ in 0..ticks { sim.step(&[]); }
+        sim.unit(enemy).unwrap().health < before
+    };
+    for work in ["build", "repair", "reclaim", "capture"] {
+        let mut sim = metalless_yard();
+        sim.set_starting_resources(0, Fx::from_int(1000), Fx::from_int(1000));
+        let builder = put(&mut sim, "BUILDER", 0, 300, true);
+        let enemy = put(&mut sim, "TANK", 1, 500, true);
+        assert!(hits(&mut sim, enemy, 60), "idle, it fires ({work})");
+        let order = match work {
+            "build" => Order::Repair(put(&mut sim, "FRAME", 0, 220, false)),
+            "repair" => {
+                let hurt = put(&mut sim, "TANK", 0, 220, true);
+                sim.unit_mut(hurt).unwrap().health = Fx::from_int(50);
+                Order::Repair(hurt)
+            }
+            "reclaim" => Order::Reclaim(sim.place_feature("TANK_DEAD", FxVec3::from_ints(220, 60, 300), 0).unwrap()),
+            _ => Order::Capture(put(&mut sim, "TANK", 1, 220, true)),
+        };
+        sim.step(&[Command::Order { player: 0, units: vec![builder], order, queue: false }]);
+        for _ in 0..15 { sim.step(&[]); }
+        assert!(sim.unit(builder).unwrap().lathing(), "at work ({work})");
+        assert!(!hits(&mut sim, enemy, 20), "at work, it holds its fire ({work})");
+        assert!(sim.unit(builder).unwrap().lathing(), "still at work ({work})");
+        sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Attack(Target::Unit(enemy)), queue: false }]);
+        assert!(hits(&mut sim, enemy, 60), "told to attack, it does ({work})");
+        sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Stop, queue: false }]);
+        assert!(hits(&mut sim, enemy, 60), "its work done, it fires again ({work})");
+    }
+}

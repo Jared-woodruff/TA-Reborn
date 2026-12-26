@@ -728,6 +728,8 @@ impl Sim {
                     metal_capacity: Fx::from_int(BASE_STORAGE),
                     energy_capacity: Fx::from_int(BASE_STORAGE),
                     build_factor: Fx::ONE,
+                    metal_factor: Fx::ONE,
+                    energy_factor: Fx::ONE,
                     ..Default::default()
                 },
                 defeated: false,
@@ -5426,7 +5428,7 @@ impl Sim {
         let (metal_factor, energy_factor) = self.unit(builder).map_or((None, None), |b| (b.adjacency_factor(AdjacencyAffect::BuildMetal), b.adjacency_factor(AdjacencyAffect::BuildEnergy)));
         let (metal_price, energy_price) = (adjacency::scaled(tt.cost_metal, metal_factor), adjacency::scaled(tt.cost_energy, energy_factor));
         let eco = &mut self.players[owner as usize].economy;
-        let work = eco.spend_work(done, total, full, metal_price, energy_price, eco.build_factor);
+        let work = eco.spend_work(done, total, full, metal_price, energy_price, eco.pace(metal_price, energy_price));
         let worth = |price: Fx| price.share(done + work, total) - price.share(done, total);
         let saved = if metal_factor.is_some() { worth(tt.cost_metal) - worth(metal_price) } else { Fx::ZERO };
         let max_hp = self.unit(target).map_or(tt.max_health, |tu| tu.max_health(tt));
@@ -6268,7 +6270,9 @@ impl Sim {
             e.energy_demand_next = Fx::ZERO;
             let fm = if e.metal_demand > Fx::ZERO { (e.metal / e.metal_demand).min(Fx::ONE) } else { Fx::ONE };
             let fe = if e.energy_demand > Fx::ZERO { (e.energy / e.energy_demand).min(Fx::ONE) } else { Fx::ONE };
-            e.build_factor = fm.min(fe).max(Fx::ZERO);
+            e.metal_factor = fm.max(Fx::ZERO);
+            e.energy_factor = fe.max(Fx::ZERO);
+            e.build_factor = e.metal_factor.min(e.energy_factor);
             e.tick_metal_in = Fx::ZERO;
             e.tick_energy_in = Fx::ZERO;
         }

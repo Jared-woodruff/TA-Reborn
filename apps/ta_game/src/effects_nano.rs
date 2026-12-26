@@ -99,18 +99,17 @@ impl Effects {
     }
 
     /// How much of its spray a builder's work gets of what it asks of its side's stores (TA's
-    /// stall: `Economy::build_factor`, 0 with a store empty). Building a frame (a construction, a
+    /// stall: `Economy::pace`, 0 with a store it draws on empty). Building a frame (a construction, a
     /// factory's product), its stream thins with it, and stops with the work. Its other work is
     /// not paid from the stores, and its stream runs on: taking apart (reclaiming pays), a repair
     /// (free in TA, a repair pad's mending too), capturing and resurrecting.
     fn paid_share(sim: &Sim, u: &Unit) -> f32 {
-        let building = u.mending.is_none()
-            && !matches!(u.orders.front(), Some(Order::Reclaim(_) | Order::Resurrect(_) | Order::ReclaimUnit(_) | Order::Capture(_)))
-            && u.build.is_some_and(|b| b.target != u.id && sim.unit(b.target).is_some_and(|t| !t.finished));
-        if !building {
+        if u.mending.is_some() || matches!(u.orders.front(), Some(Order::Reclaim(_) | Order::Resurrect(_) | Order::ReclaimUnit(_) | Order::Capture(_))) {
             return 1.0;
         }
-        sim.players.get(u.owner as usize).map_or(1.0, |p| p.economy.build_factor.to_f32().clamp(0.0, 1.0))
+        let Some(frame) = u.build.filter(|b| b.target != u.id).and_then(|b| sim.unit(b.target)).filter(|t| !t.finished) else { return 1.0 };
+        let t = sim.unit_type(frame);
+        sim.players.get(u.owner as usize).map_or(1.0, |p| p.economy.pace(t.cost_metal, t.cost_energy).to_f32().clamp(0.0, 1.0))
     }
 
     /// Spawns and moves nano particles; draws the ones in view.
@@ -227,7 +226,8 @@ mod tests {
         let mut data = ta_data::GameData::load(&ta_vfs::Vfs::new());
         for text in [
             "[UNITINFO] { UnitName=CON; Builder=1; WorkerTime=100; }",
-            "[UNITINFO] { UnitName=HUT; MaxDamage=1000; BuildTime=600; FootprintX=2; FootprintZ=2; }",
+            "[UNITINFO] { UnitName=HUT; MaxDamage=1000; BuildTime=600; BuildCostMetal=100; BuildCostEnergy=100; FootprintX=2; FootprintZ=2; }",
+            "[UNITINFO] { UnitName=MAKER; MaxDamage=1000; BuildTime=600; BuildCostEnergy=100; FootprintX=2; FootprintZ=2; }",
         ] {
             data.units.push(ta_data::UnitDef::from_tdf(&ta_formats::tdf::parse(text).sections[0]).unwrap());
         }
@@ -242,12 +242,16 @@ mod tests {
         let mut builder = sim.unit(con).unwrap().clone();
         builder.in_build_stance = true;
         builder.build = Some(ta_sim::unit::BuildJob { target: frame, started: true });
-        sim.players[0].economy.build_factor = Fx::ONE;
+        sim.players[0].economy.metal_factor = Fx::ONE;
         assert_eq!(Effects::paid_share(&sim, &builder), 1.0, "paid in full: the whole stream");
-        sim.players[0].economy.build_factor = Fx::from_ratio(1, 4);
+        sim.players[0].economy.metal_factor = Fx::from_ratio(1, 4);
         assert_eq!(Effects::paid_share(&sim, &builder), 0.25, "a quarter paid: a quarter of it");
-        sim.players[0].economy.build_factor = Fx::ZERO;
+        sim.players[0].economy.metal_factor = Fx::ZERO;
         assert_eq!(Effects::paid_share(&sim, &builder), 0.0, "a stall: none");
+        let maker = sim.spawn_unit(2, 0, FxVec3::from_ints(480, 20, 400), 0, false).unwrap();
+        let mut thrifty = builder.clone();
+        thrifty.build = Some(ta_sim::unit::BuildJob { target: maker, started: true });
+        assert_eq!(Effects::paid_share(&sim, &thrifty), 1.0, "no metal in it: a shortage of metal is nothing to it");
         let mut mender = builder.clone();
         mender.build = Some(ta_sim::unit::BuildJob { target: hut, started: true });
         assert_eq!(Effects::paid_share(&sim, &mender), 1.0, "a repair is free: it runs on in a stall");
