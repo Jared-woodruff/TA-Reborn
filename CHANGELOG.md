@@ -410,6 +410,8 @@
   battle was saved. It could end in a crash report instead.
 - When the graphics card has no room for the units' models, the game says so. It could leave a black
   window with the battle going on behind it.
+- The benchmark leaves your autosave alone. On a computer that ran short of memory in it, it saved
+  its own battle over yours and stopped in the middle of the run.
 - Computer players no longer shut their own units in. What they build leaves every unit, and what each
   of their factories makes, a way out of the base. With TA: Escalation their heavier tanks and
   experimentals, four cells across and more, stood walled in behind their own solar collectors, wind

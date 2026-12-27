@@ -6265,10 +6265,11 @@ impl State {
     }
 
     /// A single-player battle under way written to the autosave before the game closes (the
-    /// graphics device lost): whether one was.
+    /// graphics device lost, the memory running out): whether one was. (Never a battle nobody plays: the
+    /// autosave is the player's.)
     fn save_before_closing(&mut self) -> bool {
         let g = &self.game;
-        if self.screen != Screen::Playing || g.net.is_some() || g.playback.is_some() || g.spectator || g.outcome.is_some() || g.tutorial {
+        if self.screen != Screen::Playing || self.unmanned() || !g.can_save() || g.outcome.is_some() {
             return false;
         }
         let Some(ticks) = g.record.snapshot() else { return false };
@@ -6913,7 +6914,7 @@ impl State {
         self.memory_watch(now);
         // Autosave: single-player games, every five minutes of game time, one rolling file.
         let g = &self.game;
-        if self.screen == Screen::Playing && self.settings.gameplay.autosave && g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && self.script.is_empty() {
+        if self.screen == Screen::Playing && self.settings.gameplay.autosave && g.can_save() && g.outcome.is_none() && self.script.is_empty() {
             if self.autosave.due(g.sim.tick, now) && let Some(ticks) = g.record.snapshot() {
                 let title = record_title(g, &self.assets);
                 let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_client_state(g);
@@ -6935,7 +6936,7 @@ impl State {
         // battle catches up, a saved game's: it was told that only single-player games can be saved.)
         if self.screen == Screen::Playing && self.game.catch_up_progress().is_none() && self.game.keys.pressed(&self.input, "quick_save") {
             let g = &self.game;
-            if g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && let Some(ticks) = g.record.snapshot() {
+            if g.can_save() && g.outcome.is_none() && let Some(ticks) = g.record.snapshot() {
                 let title = ta_ui::i18n::tf("Quick save · {game}", &[("game", &record_title(g, &self.assets))]);
                 let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_client_state(g);
                 match record.write_as("quicksave") {

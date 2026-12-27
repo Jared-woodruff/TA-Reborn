@@ -219,6 +219,8 @@ impl State {
     /// A frame of the battle that goes nowhere but into a picture, if one is wanted of it.
     fn unseen_frame(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         ensure!(!ta_render::gpu::device_lost(), "the graphics card stopped working");
+        // (Pictures nobody asked for are not worth the last of a computer's memory.)
+        ensure!(!self.out_of_memory(), "the computer's memory is running out");
         // (Whatever the battle would lead to: it leads nowhere.)
         self.pending = None;
         self.frame(event_loop)
