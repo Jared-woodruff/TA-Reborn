@@ -97,9 +97,9 @@ impl Rule {
         (self == Rule::Map && !rules.fog_of_war).then_some(n("Nothing is hidden, so there is nothing to explore."))
     }
 
-    /// Whether it is as a new skirmish has it (the unit limit always: it is the player's own, out of the settings).
-    fn is_standard(self, rules: &GameRules) -> bool {
-        self.now(rules) == self.now(&standard(rules))
+    /// Whether it is as a new battle has it, `usual` (the unit limit always: it is the player's own, out of the settings).
+    fn is_standard(self, rules: &GameRules, usual: &GameRules) -> bool {
+        self.now(rules) == self.now(&standard(rules, usual))
     }
 }
 
@@ -155,31 +155,35 @@ impl Setting {
     }
 }
 
-/// The rules as a new skirmish has them, and no mutators (the unit limit is the player's own, out of the settings).
-fn standard(rules: &GameRules) -> GameRules {
-    GameRules { unit_limit: rules.unit_limit, ..Default::default() }
+/// `rules` as a new battle has them, `usual`, and no mutators (the unit limit is left as it is: the player's own, out of the
+/// settings).
+fn standard(rules: &GameRules, usual: &GameRules) -> GameRules {
+    GameRules { unit_limit: rules.unit_limit, ..usual.clone() }
 }
 
-/// Whether `rules` are other than a new skirmish's, the mutators with them.
-pub(crate) fn changed(rules: &GameRules) -> bool {
-    *rules != standard(rules)
+/// Whether `rules` are other than a new battle's, `usual`, the mutators with them.
+pub(crate) fn changed(rules: &GameRules, usual: &GameRules) -> bool {
+    *rules != standard(rules, usual)
 }
 
-/// Back to a new skirmish's rules, without mutators.
-pub(crate) fn put_back(rules: &mut GameRules) {
-    *rules = standard(rules);
+/// Back to a new battle's rules, `usual`, without mutators.
+pub(crate) fn put_back(rules: &mut GameRules, usual: &GameRules) {
+    *rules = standard(rules, usual);
 }
 
-/// The choices of `rule`, each with what it comes to, one under the other: the one clicked, if it is another than it is now.
-fn choices(ui: &mut Ui, rule: Rule, rules: &GameRules) -> Option<Setting> {
-    let (now, usual) = (rule.now(rules), rule.now(&GameRules::default()));
+/// The choices of `rule`, each with what it comes to, one under the other, a new battle's (`usual`'s) marked: the one clicked,
+/// if it is another than it is now.
+fn choices(ui: &mut Ui, rule: Rule, rules: &GameRules, usual: &GameRules) -> Option<Setting> {
+    let (now, usual) = (rule.now(rules), rule.now(usual));
     ui.spacing_mut().item_spacing.y = 2.0;
     let mut chosen = None;
     let mut settings = rule.settings();
     // (One that is none of these, the player's own unit limit say, where it belongs among them.)
-    if !settings.contains(&now) {
-        let at = settings.iter().position(|other| matches!((other, now), (Setting::Units(other), Setting::Units(now)) if *other > now));
-        settings.insert(at.unwrap_or(settings.len()), now);
+    for own in [now, usual] {
+        if !settings.contains(&own) {
+            let at = settings.iter().position(|other| matches!((other, own), (Setting::Units(other), Setting::Units(own)) if *other > own));
+            settings.insert(at.unwrap_or(settings.len()), own);
+        }
     }
     for setting in settings {
         let about = setting.about();
@@ -273,8 +277,9 @@ fn plate(ui: &Ui, rect: Rect, response: &Response, caption: &str, told: &Told, l
     w::focus_ring(ui, response, rect);
 }
 
-/// The plate of `rule` at `rect`: pressed, it opens the list of what the rule can be. Whether it was changed.
-pub(crate) fn rule_plate(ui: &mut Ui, rect: Rect, rule: Rule, rules: &mut GameRules) -> bool {
+/// The plate of `rule` at `rect`, lit where it is other than a new battle has it (`usual`): pressed, it opens the list of what
+/// the rule can be. Whether it was changed.
+pub(crate) fn rule_plate(ui: &mut Ui, rect: Rect, rule: Rule, rules: &mut GameRules, usual: &GameRules) -> bool {
     let (now, idle) = (rule.now(rules), rule.idle(rules));
     let response = ui.interact(rect, Id::new(("rule_plate", rule.name())), if idle.is_none() { Sense::click() } else { Sense::hover() });
     response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, idle.is_none(), format!("{}: {}", t(rule.name()), now.name())));
@@ -282,7 +287,7 @@ pub(crate) fn rule_plate(ui: &mut Ui, rect: Rect, rule: Rule, rules: &mut GameRu
         Setting::Stores(metal, energy) => Told::Stores(metal, energy),
         now => Told::Words(vec![now.name()]),
     };
-    plate(ui, rect, &response, t(rule.name()), &told, idle.is_none() && !rule.is_standard(rules), idle.is_some());
+    plate(ui, rect, &response, t(rule.name()), &told, idle.is_none() && !rule.is_standard(rules, usual), idle.is_some());
     if let Some(why) = idle {
         response.on_hover_text(t(why));
         return false;
@@ -294,7 +299,7 @@ pub(crate) fn rule_plate(ui: &mut Ui, rect: Rect, rule: Rule, rules: &mut GameRu
     let across = rect.width() - 14.0;
     let chosen = egui::Popup::menu(&response).width(across).show(|ui| {
         ui.set_width(across);
-        choices(ui, rule, rules)
+        choices(ui, rule, rules, usual)
     });
     let Some(setting) = chosen.and_then(|list| list.inner) else { return false };
     setting.give(rules);
@@ -317,10 +322,10 @@ pub(crate) fn mutators_plate(ui: &mut Ui, rect: Rect, mutators: &ta_sim::Mutator
     pressed(ui, rect, "mutators_plate", t("MUTATORS"), words, set > 0, &tags, t(hint))
 }
 
-/// One plate for all the rules, where there is no room for one each (the lobby's): "All standard", or what is not. Pressed,
-/// for their dialog.
-pub(crate) fn rules_plate(ui: &mut Ui, rect: Rect, rules: &GameRules, editable: bool) -> bool {
-    let other: Vec<Rule> = Rule::ALL.into_iter().filter(|rule| !rule.is_standard(rules) && rule.idle(rules).is_none()).collect();
+/// One plate for all the rules, where there is no room for one each (the lobby's): "All standard", or what is not (`usual`:
+/// as a new battle has them). Pressed, for their dialog.
+pub(crate) fn rules_plate(ui: &mut Ui, rect: Rect, rules: &GameRules, usual: &GameRules, editable: bool) -> bool {
+    let other: Vec<Rule> = Rule::ALL.into_iter().filter(|rule| !rule.is_standard(rules, usual) && rule.idle(rules).is_none()).collect();
     let words = if other.is_empty() {
         vec![t("All standard").to_owned()]
     } else {
@@ -348,9 +353,9 @@ fn pressed(ui: &mut Ui, rect: Rect, id: &str, caption: &str, words: Vec<String>,
 
 // ---- The dialog -----------------------------------------------------------------------------------------------------
 
-/// Every rule in a drop-down list of its own, each choice with what it comes to. Returns whether anything changed;
-/// read-only unless `editable`.
-fn rules_editor(ui: &mut Ui, rules: &mut GameRules, editable: bool) -> bool {
+/// Every rule in a drop-down list of its own, each choice with what it comes to, a new battle's (`usual`'s) marked. Returns
+/// whether anything changed; read-only unless `editable`.
+fn rules_editor(ui: &mut Ui, rules: &mut GameRules, usual: &GameRules, editable: bool) -> bool {
     let before = rules.clone();
     // (Every list one width, the widest choice's, so that the column ends at one edge.)
     let width = w::combo_width(ui, Rule::ALL.iter().flat_map(|rule| rule.settings()).map(Setting::name), 260.0);
@@ -360,7 +365,7 @@ fn rules_editor(ui: &mut Ui, rules: &mut GameRules, editable: bool) -> bool {
                 ui.label(w::caption(rule.name()));
                 let (now, idle) = (rule.now(rules), rule.idle(rules));
                 ui.add_enabled_ui(idle.is_none(), |ui| {
-                    let list = egui::ComboBox::from_id_salt(("rule", rule.name())).selected_text(now.name()).width(width).height(420.0).show_list(ui, |ui| choices(ui, rule, rules));
+                    let list = egui::ComboBox::from_id_salt(("rule", rule.name())).selected_text(now.name()).width(width).height(420.0).show_list(ui, |ui| choices(ui, rule, rules, usual));
                     if let Some(setting) = list.inner.flatten() {
                         setting.give(rules);
                     }
@@ -398,7 +403,7 @@ pub(crate) fn turn_to(ctx: &egui::Context, id: &str, tab: Tab) {
 /// takes, so that what follows stays where it is), the mods' mutator presets `presets` after TA
 /// Reborn's own. Returns whether anything changed; read-only unless `editable` (the tabs still
 /// turn).
-fn battle_options(ui: &mut egui::Ui, id: &str, rules: &mut ta_sim::GameRules, editable: bool, presets: &[ModPreset]) -> bool {
+fn battle_options(ui: &mut egui::Ui, id: &str, rules: &mut ta_sim::GameRules, usual: &GameRules, editable: bool, presets: &[ModPreset]) -> bool {
     let key = tab_kept(id);
     let mut tab = ui.data(|d| d.get_temp::<Tab>(key)).unwrap_or_default();
     let set = mutators_set(&rules.mutators);
@@ -410,7 +415,7 @@ fn battle_options(ui: &mut egui::Ui, id: &str, rules: &mut ta_sim::GameRules, ed
     let room = ui.data(|d| d.get_temp::<f32>(key.with("room"))).unwrap_or(0.0);
     let top = ui.cursor().top();
     let changed = match tab {
-        Tab::Rules => rules_editor(ui, rules, editable),
+        Tab::Rules => rules_editor(ui, rules, usual, editable),
         Tab::Mutators => mutators_editor(ui, &mut rules.mutators, editable, presets),
     };
     let used = ui.cursor().top() - top;
@@ -423,21 +428,19 @@ fn battle_options(ui: &mut egui::Ui, id: &str, rules: &mut ta_sim::GameRules, ed
 }
 
 /// The dialog of battle `id`'s rules (the skirmish's, the lobby's; `subtitle` its own words): the
-/// rules and the mutators, a tab each, to change (`editable`) or only to read. Whether they were
-/// changed, and whether it is to close.
-pub(crate) fn rules_dialog(ctx: &egui::Context, id: &str, subtitle: &str, rules: &mut ta_sim::GameRules, editable: bool, assets: &Assets) -> (bool, bool) {
+/// rules and the mutators, a tab each, to change (`editable`; DEFAULTS puts them back to `usual`) or only to read.
+/// Whether they were changed, and whether it is to close.
+pub(crate) fn rules_dialog(ctx: &egui::Context, id: &str, subtitle: &str, rules: &mut ta_sim::GameRules, usual: &GameRules, editable: bool, assets: &Assets) -> (bool, bool) {
     let presets = assets.mods.presets(&assets.vfs);
     let dialog = Panel::new("BATTLE RULES").subtitle(subtitle).width(520.0).exit(Exit::Close);
     let response = panel::modal(ctx, (id, "rules"), dialog, true, |ui| {
-        let mut changed = battle_options(ui, id, rules, editable, presets);
+        let mut changed = battle_options(ui, id, rules, usual, editable, presets);
         ui.add_space(16.0);
         let done = ui
             .horizontal(|ui| {
                 if editable {
-                    // (As a new skirmish has them: the unit limit the settings give kept.)
-                    let defaults = ta_sim::GameRules { unit_limit: rules.unit_limit, ..Default::default() };
-                    if ui.add_enabled(*rules != defaults, ActionButton::secondary("DEFAULTS")).on_hover_text(t("TA Reborn's own rules, and no mutators")).clicked() {
-                        *rules = defaults;
+                    if ui.add_enabled(self::changed(rules, usual), ActionButton::secondary("DEFAULTS")).on_hover_text(t("The rules new battles begin with, and no mutators")).clicked() {
+                        put_back(rules, usual);
                         changed = true;
                     }
                 }

@@ -39,7 +39,7 @@ const LISTED: usize = 3;
 /// What is on a page, in words it may be looked for by (its name aside).
 pub(super) fn page_words(page: Page) -> &'static str {
     match page {
-        Page::Play => n("play start launch battle continue saved games replays watch quick start skirmish campaign scenarios tutorial"),
+        Page::Play => n("play start launch battle continue saved games replays watch quick start skirmish campaign scenarios tutorial experience classic custom"),
         Page::Mods => n("mods mod install load order total conversion download updates"),
         Page::Maps => n("maps map skirmish import editor worlds favourites"),
         Page::Skins => n("skins skin colours colors paint livery camouflage editor"),
@@ -163,7 +163,12 @@ impl LauncherApp {
         let Some(asked) = self.confirm_reset else { return };
         let (title, question, kept, yes, no) = match asked {
             Resetting::Category(category) => (n("RESTORE DEFAULTS"), tf("Restore every {category} setting to its default?", &[("category", &t(category.label()))]), ta_ui::settings::kept(category), n("RESTORE"), n("KEEP")),
-            Resetting::All => (n("RESET ALL SETTINGS"), t("Every category back to how it came").to_string(), t("Game folder and mods are kept."), n("RESET ALL SETTINGS"), n("CANCEL")),
+            Resetting::All => {
+                // (The game comes as TA REBORN: who plays CLASSIC TA is told that this ends it.)
+                let classic = self.config.experience_from() == ta_config::Experience::Classic;
+                let question = if classic { t("Every category back to how it came, and CLASSIC TA to TA REBORN") } else { t("Every category back to how it came") };
+                (n("RESET ALL SETTINGS"), question.to_string(), t("Game folder and mods are kept."), n("RESET ALL SETTINGS"), n("CANCEL"))
+            }
         };
         let content = ctx.content_rect();
         let (width, max_height) = ((content.width() - 80.0).clamp(1.0, 460.0), (content.height() - 24.0).max(1.0));

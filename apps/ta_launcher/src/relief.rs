@@ -23,7 +23,7 @@ use anyhow::Context as _;
 use egui::{ColorImage, Context, TextureHandle, TextureOptions, Vec2, vec2};
 use ta_data::GameData;
 use ta_formats::image::Palette;
-use ta_render::sand_table::{Gathering, Ground, Pose, Shot, Sight, Start};
+use ta_render::sand_table::{FROM_ABOVE, Gathering, Ground, Pose, Shot, Sight, Start};
 use ta_render::table_studio::{TablePicture, TableStudio};
 use ta_vfs::Vfs;
 use ta_vfs::mods::ModInfo;
@@ -291,9 +291,9 @@ impl Source {
 /// How a land is looked at. (Worked out where it is drawn: only the worker has the ground.)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum View {
-    /// Low over it, as a banner has it: so far into its slow drift (seconds), `leaning` to a side and up
-    /// as whoever looks at it does (each -1 to 1), and so far on the way `in` to it (0..1).
-    Low { drift: f32, leaning: (f32, f32), near: f32 },
+    /// Low over it, as a banner has it: so far into its slow drift (seconds), so far on the way in to it (`near`, 0..1),
+    /// and so far on the way up from there to where TA looked down from (`above`, 0..1): straight over it, north up.
+    Low { drift: f32, near: f32, above: f32 },
     /// Whole, on its plate: turned, tipped and risen as `pose` has it, with `margin` (pixels) kept
     /// clear round it.
     Whole { pose: Pose, margin: f32 },
@@ -314,7 +314,7 @@ impl Look {
     /// As a battlefield stands while its armies stand by: seen from low over it at dusk, the ground still in
     /// its colours, a column of light at each start.
     pub const STANDING: Look = Look {
-        view: View::Low { drift: 0.0, leaning: (0.0, 0.0), near: 0.0 },
+        view: View::Low { drift: 0.0, near: 0.0, above: 0.0 },
         rise: 1.0,
         time: 3.0,
         war: War { night: 0.45, columns: 1.0, lit: 0.0, wave: 0.0 },
@@ -330,6 +330,46 @@ impl Look {
             war: War { night: 0.35, ..Self::STANDING.war },
             ..Self::STANDING
         }
+    }
+}
+
+/// How the player has the game show its battlefields, and so a land on the Play page: TA's way of each, or TA Reborn's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Way {
+    /// Seen from straight above, north up; else from low over it.
+    pub above: bool,
+    /// As TA painted it: from above it lies flat, with nothing standing on it.
+    pub painted: bool,
+    /// In TA's own light, the day's; else at dusk, a column of light at each start.
+    pub day: bool,
+}
+
+impl Way {
+    /// As the settings have it.
+    pub fn of(config: &ta_config::Config) -> Way {
+        use ta_config::Part;
+        Way { above: Part::Camera.leans_classic(config), painted: Part::Worlds.leans_classic(config), day: Part::Effects.leans_classic(config) }
+    }
+
+    /// Whether the land lies flat so.
+    pub fn flat(self) -> bool {
+        self.above && self.painted
+    }
+
+    /// A battlefield standing by, shown so ([`Look::STANDING`]).
+    pub fn standing(self) -> Look {
+        let as_it_comes = Look::STANDING;
+        Look {
+            view: View::Low { drift: 0.0, near: 0.0, above: if self.above { 1.0 } else { 0.0 } },
+            rise: if self.flat() { 0.0 } else { 1.0 },
+            war: if self.day { War::default() } else { as_it_comes.war },
+            ..as_it_comes
+        }
+    }
+
+    /// What a picture of it so is known by.
+    pub fn key(self) -> String {
+        [(self.above, "above"), (self.painted, "painted"), (self.day, "day")].iter().filter(|(on, _)| *on).map(|(_, name)| format!("|{name}")).collect()
     }
 }
 
@@ -533,12 +573,29 @@ impl Low {
         }
     }
 
-    /// The camera `drift` seconds into its slow swing to either side, `leaning` as well, and `near` of
-    /// the way in: a quarter closer, the same place in the middle.
-    fn at(self, drift: f32, leaning: (f32, f32), near: f32) -> Shot {
+    /// The camera `drift` seconds into its slow swing to either side, and `near` of the way in: a quarter closer, the
+    /// same place in the middle.
+    fn at(self, drift: f32, near: f32) -> Shot {
         let along = std::f32::consts::TAU * drift / 48.0;
-        Low { tall: self.tall * (1.0 - 0.25 * near.clamp(0.0, 1.0)), ..self }.leaning((along.sin() * 0.7 + leaning.0 * 0.6).clamp(-1.0, 1.0), ((along * 0.5).sin() * 0.7 + leaning.1 * 0.6).clamp(-1.0, 1.0))
+        Low { tall: self.tall * (1.0 - 0.25 * near.clamp(0.0, 1.0)), ..self }.leaning(along.sin() * 0.7, (along * 0.5).sin() * 0.7)
     }
+}
+
+/// Straight over a land, north up, as TA showed its battlefields: so near that the land fills the picture (`aspect` times
+/// as wide as it is tall) whatever its shape, and slowly on over it, `drift` seconds into that; `near` of the way in.
+fn overhead(ground: &Ground, aspect: f32, drift: f32, near: f32) -> Shot {
+    /// How much of the most that would fill the picture is seen, and how far the view goes from the middle toward the
+    /// land's edges; how long it takes to come round (seconds).
+    const SEEN: f32 = 0.62;
+    const GOES: f32 = 0.6;
+    const ROUND: f32 = 150.0;
+    let (across, down) = ground.shape.area;
+    let half = vec2(across, down) / across.max(down).max(1.0);
+    let tall = (2.0 * half.y).min(2.0 * half.x / aspect.max(0.2)) * SEEN;
+    let room = (half - vec2(tall * aspect, tall) * 0.5).max(Vec2::ZERO) * GOES;
+    let along = std::f32::consts::TAU * drift / ROUND;
+    let tall = tall * (1.0 - 0.25 * near.clamp(0.0, 1.0));
+    Shot { turn: 0.0, tip: FROM_ABOVE, at: glam::Vec3::new(room.x * along.sin(), 0.0, room.y * (along * 2.0).sin()), away: tall * 3.0, tall, shift: glam::Vec2::ZERO }
 }
 
 // ---- What the pages have ---------------------------------------------------------------------
@@ -1105,14 +1162,16 @@ impl Bench {
         let Some(studio) = &mut self.studio else { unreachable!("made above") };
         let shape = (size.0 as f32, size.1 as f32);
         let sight = match look.view {
-            View::Low { drift, leaning, near } => {
+            View::Low { drift, near, above } => {
                 let (aspect, own) = (shape.0 / shape.1, land.starts.first().copied());
                 let low = match (&self.low, key) {
                     (Some((known, of, low)), Some(key)) if known == key && *of == aspect => *low,
                     (_, Some(key)) => self.low.insert((key.to_string(), aspect, Low::over(&land.ground, aspect, own))).2,
                     (_, None) => Low::over(&land.ground, aspect, own),
                 };
-                Sight::through(&land.ground, low.at(drift, leaning, near), look.rise, shape)
+                let shot = low.at(drift, near);
+                let shot = if above > 0.0 { shot.toward(overhead(&land.ground, aspect, drift, near), above.min(1.0)) } else { shot };
+                Sight::through(&land.ground, shot, look.rise, shape)
             }
             View::Whole { pose, margin } => Sight::of(&land.ground, Pose { rise: look.rise, ..pose }, shape, margin),
         };
@@ -1183,7 +1242,7 @@ pub(crate) mod tests {
     }
 
     fn look(time: f32) -> Look {
-        Look { view: View::Low { drift: 0.0, leaning: (0.0, 0.0), near: 0.0 }, rise: 1.0, time, war: War::default() }
+        Look { view: View::Low { drift: 0.0, near: 0.0, above: 0.0 }, rise: 1.0, time, war: War::default() }
     }
 
     /// A small land of grass and a lake, `reads` counting how often it is read.
@@ -1526,18 +1585,16 @@ pub(crate) mod tests {
             let strip = cells.0.max(cells.1) > cells.0.min(cells.1) * 4;
             assert_eq!(low.at != Vec2::ZERO, strip, "{cells:?} at {aspect}: {low:?}");
             if strip {
-                let (x, y) = Sight::through(&ground, low.at(0.0, (0.0, 0.0), 0.0), 1.0, (aspect * 100.0, 100.0)).ahead(own.0, own.1, 0.0).expect("before the eye");
+                let (x, y) = Sight::through(&ground, low.at(0.0, 0.0), 1.0, (aspect * 100.0, 100.0)).ahead(own.0, own.1, 0.0).expect("before the eye");
                 println!("{cells:?} at {aspect}: its start at {x}, {y}");
                 assert!((0.0..aspect * 100.0).contains(&x) && y < 100.0, "{cells:?} at {aspect}: its start at {x}, {y}");
             }
-            let still = (0.0, 0.0);
-            let at = |drift: f32, leaning: (f32, f32)| low.at(drift, leaning, 0.0);
-            assert!((at(96.0, still).turn - at(0.0, still).turn).abs() < 1e-3 && (at(96.0, still).tip - at(0.0, still).tip).abs() < 1e-3, "round again");
-            assert!(at(12.0, still).turn != at(0.0, still).turn && at(0.0, (0.5, 0.0)).turn != at(0.0, still).turn);
-            assert!(low.at(0.0, still, 1.0).tall < at(0.0, still).tall * 0.8, "nearer on the way in");
+            let at = |drift: f32| low.at(drift, 0.0);
+            assert!((at(96.0).turn - at(0.0).turn).abs() < 1e-3 && (at(96.0).tip - at(0.0).tip).abs() < 1e-3, "round again");
+            assert!(at(12.0).turn != at(0.0).turn);
+            assert!(low.at(0.0, 1.0).tall < at(0.0).tall * 0.8, "nearer on the way in");
             for step in 0..12 {
-                let lean = [(0.0, 0.0), (1.0, -1.0), (-1.0, 1.0)][step % 3];
-                let sight = Sight::through(&ground, at(step as f32 * 8.0, lean), 1.0, (aspect * 100.0, 100.0));
+                let sight = Sight::through(&ground, at(step as f32 * 8.0), 1.0, (aspect * 100.0, 100.0));
                 const FINE: usize = 240;
                 let (mut top, mut foot, mut seen) = (f32::MAX, [f32::NAN; 16], 0);
                 for k in 0..FINE * FINE {
@@ -1562,8 +1619,33 @@ pub(crate) mod tests {
         }
     }
 
+    /// From straight above, as TA had it, the land fills the picture whatever the shape of either, north up, and goes on
+    /// filling it as the view goes over it; it comes round to where it began.
+    #[test]
+    fn from_above_the_land_fills_the_picture() {
+        for (cells, aspect) in [((64, 64), 2.0), ((192, 64), 1.4), ((64, 256), 3.4), ((96, 80), 0.7), ((480, 64), 1.9), ((64, 480), 2.4)] {
+            let map = ta_formats::tnt::TntMap { width: cells.0, height: cells.1, tile_map: vec![0; (cells.0 * cells.1 / 4) as usize], heights: vec![0; (cells.0 * cells.1) as usize],
+                features: vec![ta_formats::tnt::FEATURE_NONE; (cells.0 * cells.1) as usize], ..ta_formats::tnt::TntMap::parse(&crate::maps::tests::terrain()).unwrap() };
+            let ground = Arc::new(Ground::read(&map, &ta_formats::image::Palette::default(), |fluid| fluid, &[]));
+            let (across, down) = ground.shape.area;
+            let mut seen = Vec::new();
+            for step in 0..=15 {
+                let shot = overhead(&ground, aspect, step as f32 * 10.0, 0.0);
+                let sight = Sight::through(&ground, shot, 0.0, (aspect * 100.0, 100.0));
+                let corner = |x: f32, z: f32| sight.ahead(x, z, 0.0).expect("before the eye");
+                let ((left, top), (right, foot)) = (corner(0.0, 0.0), corner(across, down));
+                assert!(left <= 0.0 && top <= 0.0 && right >= aspect * 100.0 && foot >= 100.0, "{cells:?} at {aspect}, {step}: {left},{top} to {right},{foot}");
+                let ((east, level), (west, same)) = (corner(across, down / 2.0), corner(0.0, down / 2.0));
+                assert!(east > west && (level - same).abs() < 0.01, "north up: {cells:?} at {aspect}");
+                seen.push(shot.at);
+            }
+            assert!((seen[0] - seen[15]).length() < 1e-3, "round again");
+            assert!(seen.iter().any(|at| (*at - seen[0]).length() > 0.02), "{cells:?} at {aspect}: it goes over the land");
+        }
+    }
+
     /// Reliefs of `TA_RELIEF_MAPS=a,b` as the banner has them, into `TA_RELIEF_OUT` (`TA_RELIEF_SIZE`,
-    /// `TA_RELIEF_LOOKS="drift,night,columns,lit[,wave,near];..."`), and how long each takes.
+    /// `TA_RELIEF_LOOKS="drift,night,columns,lit[,wave,near,above,rise];..."`), and how long each takes.
     #[test]
     #[ignore = "requires a GPU and the locally installed original game"]
     fn installed_reliefs() {
@@ -1576,7 +1658,7 @@ pub(crate) mod tests {
             for (k, look) in var("TA_RELIEF_LOOKS", "0,0.45,1,0").split(';').enumerate() {
                 let v: Vec<f32> = look.split(',').map(|v| v.trim().parse().unwrap()).collect();
                 let or = |k: usize| v.get(k).copied().unwrap_or(0.0);
-                let look = Look { view: View::Low { drift: v[0], leaning: (0.0, 0.0), near: or(5) }, rise: 1.0, time: 3.0 + v[0], war: War { night: v[1], columns: v[2], lit: v[3], wave: or(4) } };
+                let look = Look { view: View::Low { drift: v[0], near: or(5), above: or(6) }, rise: v.get(7).copied().unwrap_or(1.0), time: 3.0 + v[0], war: War { night: v[1], columns: v[2], lit: v[3], wave: or(4) } };
                 let since = Instant::now();
                 let drawn = match bench.draw(&Wish { source: source.clone(), look, size, keep: None, wake: None }) {
                     Ok(drawn) => drawn,

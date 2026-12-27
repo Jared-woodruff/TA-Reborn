@@ -18,6 +18,7 @@ use ta_vfs::mods::ModInfo;
 
 use crate::fields::{self, Field, Files};
 use crate::modlist::ModList;
+use crate::relief::Way;
 
 /// The map's picture is drawn this many pixels along its longer side, then cut to the band of
 /// it most worth showing: `BAND` times as wide as high (the great screen shows part of it,
@@ -45,14 +46,27 @@ pub struct Shown {
     pub map: String,
     pub source: Source,
     pub picture: Backdrop,
-    /// Its land in relief as the great screen had it at the last start, and where that is kept
-    /// ([`crate::relief`]).
-    pub kept: Option<TextureHandle>,
-    pub file: Option<PathBuf>,
+    /// Its land as the great screen had it at the last start ([`crate::relief`]), the way it was shown then; and where one
+    /// is kept.
+    pub kept: Option<(TextureHandle, Way)>,
+    pub keep: Keep,
     /// Its land, to be read for its relief.
     pub land: crate::relief::Source,
     /// When it came (egui's time): it fades in over what was there before.
     pub since: f64,
+}
+
+/// Where the pictures of a map's land are kept from one start to the next: one for each way it is shown.
+#[derive(Clone, Debug, Default)]
+pub struct Keep {
+    cache: PathBuf,
+    key: String,
+}
+
+impl Keep {
+    pub fn file(&self, way: Way) -> PathBuf {
+        crate::library::cache_file(&self.cache, &format!("{}{}", self.key, way.key()))
+    }
 }
 
 /// A map's picture made ready, with the one kept of its relief.
@@ -60,8 +74,8 @@ struct Found {
     map: String,
     source: Source,
     picture: Picture,
-    kept: Option<ColorImage>,
-    file: PathBuf,
+    kept: Option<(ColorImage, Way)>,
+    keep: Keep,
     land: crate::relief::Source,
 }
 
@@ -147,8 +161,9 @@ pub struct Hero {
 impl Hero {
     /// Asks for the banner's picture: for the install at `root`, the battlefield `last` fought on (which may
     /// be one of the `mods`') and the day `today` (days since 1970; a `newcomer`'s map is one for a first
-    /// battle), kept in `cache`. Asked again only when one of them changes.
-    pub fn want(&mut self, root: Option<&Path>, last: Option<&Field>, mods: &ModList, cache: PathBuf, today: u64, newcomer: bool) {
+    /// battle), kept in `cache`. Asked again only when one of them changes. `way`: how its land will be shown.
+    #[allow(clippy::too_many_arguments, reason = "what a picture goes by")]
+    pub fn want(&mut self, root: Option<&Path>, last: Option<&Field>, mods: &ModList, cache: PathBuf, today: u64, newcomer: bool, way: Way) {
         let key = format!("{root:?}|{last:?}|{today}|{newcomer}");
         if self.asked.as_deref() == Some(key.as_str()) && self.missed.is_none_or(|look| look == mods.look) {
             return;
@@ -162,7 +177,7 @@ impl Hero {
         let last = last.map(|field| (field.map.clone(), field.packs(mods)));
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new().name("launcher banner".into()).spawn(move || {
-            let made = make(&root, last, ta_vfs::builtin_dir().as_deref(), &cache, today, newcomer);
+            let made = make(&root, last, ta_vfs::builtin_dir().as_deref(), &cache, today, newcomer, way);
             let _ = tx.send(made);
         });
         match spawned {
@@ -183,9 +198,9 @@ impl Hero {
                     return false;
                 }
                 let since = ctx.input(|i| i.time);
-                self.shown = made.map(|Found { map, source, picture, kept, file, land }| {
-                    let kept = kept.map(|kept| ctx.load_texture("launcher-banner-land", kept, TextureOptions::LINEAR));
-                    Shown { map, source, picture: picture.load(ctx, "launcher-banner-map"), kept, file: Some(file), land, since }
+                self.shown = made.map(|Found { map, source, picture, kept, keep, land }| {
+                    let kept = kept.map(|(kept, way)| (ctx.load_texture("launcher-banner-land", kept, TextureOptions::LINEAR), way));
+                    Shown { map, source, picture: picture.load(ctx, "launcher-banner-map"), kept, keep, land, since }
                 });
                 true
             }
@@ -475,7 +490,7 @@ pub(crate) fn size_and_time(file: &Path) -> String {
 
 /// The banner's picture: the newest battle's map, else the map of the day; read from the
 /// cache when it was made before, else drawn and kept there.
-fn make(root: &Path, last: Option<(String, Vec<ModInfo>)>, builtin: Option<&Path>, cache: &Path, today: u64, newcomer: bool) -> Made {
+fn make(root: &Path, last: Option<(String, Vec<ModInfo>)>, builtin: Option<&Path>, cache: &Path, today: u64, newcomer: bool, way: Way) -> Made {
     let mut choices = Vec::new();
     // (`TA_BANNER_MAP=<map>`: that map, for captures and films.)
     if let Some(map) = std::env::var("TA_BANNER_MAP").ok().filter(|m| !m.trim().is_empty()) {
@@ -496,9 +511,9 @@ fn make(root: &Path, last: Option<(String, Vec<ModInfo>)>, builtin: Option<&Path
         let stamps = fields::stamps(builtin, &map, &packs);
         let kept: Vec<PathBuf> = stamps.iter().map(|stamp| crate::library::cache_file(cache, &cache_key(root, &map, stamp))).collect();
         let found = |modded: bool, image| {
-            let file = crate::library::cache_file(cache, &format!("relief|{}|{}|{}|v{}", root.display(), map.to_lowercase(), stamps[usize::from(modded)], crate::relief::LOOKS));
+            let keep = Keep { cache: cache.to_path_buf(), key: format!("relief|{}|{}|{}|v{}", root.display(), map.to_lowercase(), stamps[usize::from(modded)], crate::relief::LOOKS) };
             let land = crate::relief::Source::installed(root, builtin.map(Path::to_path_buf), &map, if modded { packs.clone() } else { Vec::new() });
-            Some(Found { map: map.clone(), source, picture: Picture::new(image, map_light), kept: crate::library::read_cached(&file), file, land })
+            Some(Found { map: map.clone(), source, picture: Picture::new(image, map_light), kept: crate::library::read_cached(&keep.file(way)).map(|kept| (kept, way)), keep, land })
         };
         if let Some((k, image)) = kept.iter().enumerate().find_map(|(k, file)| Some((k, crate::library::read_cached(file)?))) {
             return found(k > 0, image);
@@ -597,10 +612,10 @@ mod tests {
     fn removing_the_install_discards_pending_banner_artwork() {
         let (send, receive) = channel();
         let mut hero = Hero { job: Some(receive), ..Default::default() };
-        hero.want(None, None, &ModList::scan(Vec::new(), &[]), PathBuf::new(), 0, false);
+        hero.want(None, None, &ModList::scan(Vec::new(), &[]), PathBuf::new(), 0, false, Way::default());
         assert!(!hero.loading(), "a removed install must not keep its old reader active");
         let picture = Picture::new(ColorImage::filled([1, 1], Color32::GREEN), map_light);
-        assert!(send.send(Some(Found { map: "Old map".into(), source: Source::LastBattle, picture, kept: None, file: PathBuf::new(), land: crate::relief::Source::installed(Path::new(""), None, "Old map", Vec::new()) })).is_err());
+        assert!(send.send(Some(Found { map: "Old map".into(), source: Source::LastBattle, picture, kept: None, keep: Keep::default(), land: crate::relief::Source::installed(Path::new(""), None, "Old map", Vec::new()) })).is_err());
         assert!(!hero.poll(&egui::Context::default()));
         assert!(hero.shown.is_none());
     }
@@ -620,7 +635,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut hero = Hero::default();
         let see = |hero: &mut Hero, list: &ModList| {
-            hero.want(Some(&game), Some(&field), list, cache.clone(), 0, false);
+            hero.want(Some(&game), Some(&field), list, cache.clone(), 0, false, Way::default());
             let asked = hero.loading();
             crate::relief::tests::until("the banner", || { hero.poll(&ctx); !hero.loading() });
             asked
@@ -680,7 +695,7 @@ mod tests {
     fn the_days_map_is_the_banners_where_the_banner_shows_it() {
         let ctx = egui::Context::default();
         let root = Path::new("C:/Games/TA");
-        let shown = |map: &str, source| Shown { map: map.into(), source, picture: Picture::new(ColorImage::filled([1, 1], Color32::GREEN), map_light).load(&ctx, "test"), kept: None, file: None, land: crate::relief::Source::installed(root, None, map, Vec::new()), since: 0.0 };
+        let shown = |map: &str, source| Shown { map: map.into(), source, picture: Picture::new(ColorImage::filled([1, 1], Color32::GREEN), map_light).load(&ctx, "test"), kept: None, keep: Keep::default(), land: crate::relief::Source::installed(root, None, map, Vec::new()), since: 0.0 };
         let mut day = Day { looked_up: Some(((7, false), Some("Sapphire Reach".into()))), ..Default::default() };
         day.want(Some(root), None, None, 7, false);
         assert_eq!(day.map.as_deref(), Some("Sapphire Reach"));

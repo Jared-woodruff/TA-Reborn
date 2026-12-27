@@ -1654,7 +1654,7 @@ impl App {
                 // After a multiplayer battle, back to its lobby: the battle's connections become
                 // the lobby's before the warm-up (nothing is polled during it).
                 if matches!(t, Transition::ToLobby) && let Some(session) = state.game.net.take() {
-                    state.menu.lobby = crate::lobby::NetLobby::after_battle(session, &state.menu.connect.name, &state.assets);
+                    state.menu.lobby = crate::lobby::NetLobby::after_battle(session, &state.menu.connect.name, &state.assets, &state.menu.connect.rules);
                 }
                 t.leave_network_for_menu(&mut state.game.net);
                 let title = if menu_backdrop { String::new() } else { state.battle_title(&t).unwrap_or_else(|| setup.map.clone()) };
@@ -2219,12 +2219,7 @@ impl State {
         Ok((window, gpu, settings))
     }
 
-    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, mut settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress) -> Result<PreparedStartup> {
-        // (A benchmark draws units and worlds as the game comes, whatever the player likes better: every
-        // score is for the same picture.)
-        if args.benchmark.is_some() {
-            (settings.graphics.unit_style, settings.graphics.world_style) = (ta_config::ArtStyle::UNITS, ta_config::ArtStyle::WORLDS);
-        }
+    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress) -> Result<PreparedStartup> {
         let size = PhysicalSize::new(gpu.config.width, gpu.config.height);
         let g = &settings.graphics;
         progress(&status, ta_ui::i18n::n("Preparing graphics"), "");
@@ -2313,7 +2308,8 @@ impl State {
                 } else {
                     GameSetup::duel(map)
                 };
-                duel.rules.unit_limit = settings.gameplay.unit_limit;
+                let usual = crate::setup::new_rules(&settings.gameplay);
+                (duel.rules.unit_limit, duel.rules.give_way) = (usual.unit_limit, usual.give_way);
                 // Captures: `TA_TRUE_SIGHT=1` plays it with TA's "true" line of sight;
                 // `TA_MUTATORS=no_rush=5,resources=8` with a skirmish's mutators.
                 duel.rules.true_sight = std::env::var_os("TA_TRUE_SIGHT").is_some();
@@ -2893,13 +2889,13 @@ impl State {
         }
         let mut menu = Menu::new(&assets);
         menu.failure = failure;
-        menu.rules.unit_limit = config.gameplay.unit_limit;
         menu.connect = crate::lobby::ConnectForm::remembered(&config.gameplay);
+        menu.take_settings(&config.gameplay);
         // `--host PORT` / `--join ADDRESS` go straight to the lobby.
         let setup_required = profile.is_none() && crate::profile_progress::ordinary_run(args);
         let lobby = match (&args.host, &args.join) {
             _ if setup_required => None,
-            (Some(port), _) => Some(crate::lobby::NetLobby::host_now(*port, &menu.connect.name, &assets)),
+            (Some(port), _) => Some(crate::lobby::NetLobby::host_now(*port, &menu.connect.name, &assets, &menu.connect.rules)),
             (None, Some(addr)) => Some(crate::lobby::NetLobby::join_now(addr, &menu.connect.name, &assets).map(|mut l| {
                 l.auto_ready = args.auto_start.is_some() || args.net_check_tick.is_some();
                 l.auto_watch = args.watch;
@@ -9695,7 +9691,7 @@ impl State {
                 let page = self.menu.page;
                 self.menu = Menu::new(&self.assets);
                 self.menu.page = page;
-                self.menu.rules.unit_limit = self.settings.gameplay.unit_limit;
+                self.menu.take_settings(&self.settings.gameplay);
                 self.menu.use_profile(&self.assets, &profile);
                 self.game.player_name = profile.name.clone();
                 self.game.profile_allegiance = Some(profile.allegiance);
@@ -9710,7 +9706,7 @@ impl State {
                 }
                 if let Some((host, join)) = self.profile_network.take() {
                     let lobby = match (host, join) {
-                        (Some(port), _) => Some(crate::lobby::NetLobby::host_now(port, &self.menu.connect.name, &self.assets)),
+                        (Some(port), _) => Some(crate::lobby::NetLobby::host_now(port, &self.menu.connect.name, &self.assets, &self.menu.connect.rules)),
                         (None, Some(address)) => Some(crate::lobby::NetLobby::join_now(&address, &self.menu.connect.name, &self.assets)),
                         _ => None,
                     };
@@ -10727,9 +10723,7 @@ impl State {
         if changes.camera && self.screen != Screen::Menu {
             set_camera_style(&mut self.camera, g.camera);
         }
-        if self.settings.gameplay.unit_limit != before.gameplay.unit_limit {
-            self.menu.rules.unit_limit = self.settings.gameplay.unit_limit;
-        }
+        self.menu.take_settings(&self.settings.gameplay);
         // The enemy's transmissions turned off (or on): at once, in the battle under way too;
         // their card on the screen goes with them (a scenario's story stays).
         if before.gameplay.ai_chatter != self.settings.gameplay.ai_chatter {
@@ -10885,7 +10879,7 @@ impl State {
                 crate::map_preview::forget(&self.egui.ctx, &name);
                 // (The editor waits as it is, its undo history and all, for the battle to end.)
                 self.test_editor = Some(editor);
-                self.pending = Some(Transition::StartGame(GameSetup::duel(&name)));
+                self.pending = Some(Transition::StartGame(GameSetup { rules: crate::setup::new_rules(&self.settings.gameplay), ..GameSetup::duel(&name) }));
             }
         }
         self.frames += 1;

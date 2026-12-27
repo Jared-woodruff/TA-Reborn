@@ -28,13 +28,14 @@ const CAPTIONED: f32 = 200.0;
 /// French, Italian or Russian: a line more has room.)
 const YIELDS: f32 = 176.0;
 
-/// What the column beside the great screen may show, the most first: battles, lines of what the game starts with, and
-/// how tall the first battle's bay is with them at the least.
-const SHOWS: [(usize, usize, f32); 17] = [
-    (3, 6, 112.0), (3, 5, 104.0), (3, 4, 100.0),
-    (2, 6, 112.0), (2, 5, 108.0), (2, 4, 84.0), (2, 3, 72.0), (2, 2, 62.0),
-    (1, 6, 150.0), (1, 5, 130.0), (1, 4, 84.0), (1, 3, 62.0), (1, 2, 54.0), (1, 1, 50.0), (1, 0, 44.0),
-    (0, 2, 0.0), (0, 0, 0.0),
+/// What the column beside the great screen may show, the most first: battles; the switch between TA's way and TA
+/// Reborn's with so many lines of what the game starts with under it (it goes before any of them), or none of that, for a
+/// battle that waits; and how tall the first battle's bay is with them at the least.
+const SHOWS: [(usize, Option<usize>, f32); 16] = [
+    (3, Some(5), 112.0), (3, Some(4), 104.0), (3, Some(3), 100.0),
+    (2, Some(5), 112.0), (2, Some(4), 104.0), (2, Some(3), 72.0), (2, Some(2), 62.0), (2, Some(1), 54.0),
+    (1, Some(5), 130.0), (1, Some(4), 84.0), (1, Some(3), 62.0), (1, Some(2), 54.0), (1, Some(1), 50.0), (1, Some(0), 44.0),
+    (1, None, 44.0), (0, None, 0.0),
 ];
 /// How tall a battle's bay is after the first: at the least, and with room to spare; and how tall the first is at the most.
 const FURTHER: (f32, f32) = (54.0, 84.0);
@@ -48,8 +49,10 @@ pub(super) struct Asked {
     pub sight: f32,
     /// The weight of the window's steel.
     pub weight: f32,
-    /// The battles there are a press away, and the lines of what the game starts with.
+    /// The battles there are a press away, how many of them (the first) wait for the player, and the lines of what the
+    /// game starts with. (The map of the day waits for nobody.)
     pub ways: usize,
+    pub waiting: usize,
     pub lines: usize,
     /// How tall the bay at the great screen's foot is that tells what wants telling; 0 without one.
     pub told: f32,
@@ -73,9 +76,11 @@ pub(super) struct Plan {
     /// The great screen, its foot's bay with it, and where that begins.
     pub screen: Rect,
     pub told: Option<f32>,
-    /// The battles, in one frame; what the game starts with, a line so high; and PLAY, its button's own rect.
+    /// The battles, in one frame; what the game starts with, the switch between TA's way and TA Reborn's at its head,
+    /// a line so high; and PLAY, its button's own rect.
     pub ways: Vec<Rect>,
     pub table: Option<Rect>,
+    pub switch: f32,
     pub lines: usize,
     pub pitch: f32,
     pub play: Rect,
@@ -136,7 +141,7 @@ impl Plan {
         let play = between(sight, 400.0, 700.0, 46.0, 58.0) + between(sight, 900.0, 1100.0, 0.0, 6.0);
 
         let mut plan = Plan {
-            weight, reach, title, line, caption: by(11.5, 14.5), screen: Rect::NOTHING, told: None, ways: Vec::new(), table: None, lines: 0,
+            weight, reach, title, line, caption: by(11.5, 14.5), screen: Rect::NOTHING, told: None, ways: Vec::new(), table: None, switch: by(30.0, 38.0).round(), lines: 0,
             pitch: by(18.0, 22.0), play: Rect::NOTHING, beside, hangs: 0.0, foot: 0.0, captioned: tall.captioned, bays: Vec::new(), bays_tall: 0.0,
         };
         let foot = if beside { plan.side_by_side(asked, head, tall.great.round(), screen, screen + gap, play.round(), by) } else { plan.one_under_another(asked, head, tall.great.round(), play.round(), by) };
@@ -164,20 +169,20 @@ impl Plan {
         // The battles from the top, the lines over PLAY: as much of both as there is the height for.
         let (over_play, over_table) = (by(16.0, 28.0).round(), (2.0 * self.reach + by(6.0, 14.0)).round());
         let room = self.play.min.y - over_play - head;
-        let pad = by(9.0, 12.0).round();
-        let table = |lines: usize| if lines == 0 { 0.0 } else { lines as f32 * self.pitch + pad };
-        let first = |ways: usize, lines: usize| room - table(lines) - if lines > 0 && ways > 0 { over_table } else { 0.0 } - ways.saturating_sub(1) as f32 * FURTHER.0;
-        let fits = |&&(ways, lines, least): &&(usize, usize, f32)| ways <= asked.ways && lines <= asked.lines && first(ways, lines) >= least;
-        let (ways, lines, _) = SHOWS.iter().find(fits).copied().unwrap_or((0, 0, 0.0));
-        // (No battle is known of: the lines have the column to themselves.)
-        let lines = if ways == 0 { asked.lines.min(((room - pad) / self.pitch).floor().max(0.0) as usize) } else { lines };
-        self.lines = lines;
-        if lines > 0 {
+        let (pad, switch) = (by(9.0, 12.0).round(), self.switch);
+        let table = |lines: usize, pitch: f32| switch + if lines == 0 { 0.0 } else { lines as f32 * pitch + pad };
+        let pitch = self.pitch;
+        let first = |ways: usize, lines: Option<usize>| room - lines.map_or(0.0, |lines| table(lines, pitch) + over_table) - ways.saturating_sub(1) as f32 * FURTHER.0;
+        let fits = |&&(ways, lines, least): &&(usize, Option<usize>, f32)| ways <= lines.map_or(asked.waiting, |_| asked.ways) && lines.is_none_or(|lines| lines <= asked.lines) && first(ways, lines) >= least;
+        let (ways, lines, _) = SHOWS.iter().find(fits).copied().unwrap_or((0, None, 0.0));
+        // (No battle is known of, or one that has the room: the switch and the lines have the column to themselves.)
+        let lines = if ways == 0 { (room >= switch).then(|| asked.lines.min(((room - switch - pad) / pitch).floor().max(0.0) as usize)) } else { lines };
+        if let Some(lines) = lines {
             // (With room to spare, further apart.)
-            let spare = if ways > 0 { first(ways, lines) - 230.0 } else { 0.0 };
-            self.pitch += (spare / lines as f32).clamp(0.0, 4.0).floor();
-            let table = lines as f32 * self.pitch + pad;
-            self.table = Some(Rect::from_min_max(pos2(left, self.play.min.y - over_play - table), pos2(right, self.play.min.y - over_play)));
+            let spare = if ways > 0 { first(ways, Some(lines)) - 230.0 } else { room - table(lines, pitch) };
+            self.pitch += (spare / lines.max(1) as f32).clamp(0.0, 4.0).floor();
+            self.lines = lines;
+            self.table = Some(Rect::from_min_max(pos2(left, self.play.min.y - over_play - table(lines, self.pitch)), pos2(right, self.play.min.y - over_play)));
         }
         if ways > 0 {
             let room = self.table.map_or(self.play.min.y - over_play, |table| table.min.y - over_table) - head;
@@ -223,13 +228,10 @@ impl Plan {
         }
         if ways > 0 { top += apart; }
         self.lines = asked.lines;
-        if asked.lines > 0 {
-            self.pitch = by(20.0, 24.0).round();
-            let table = screen(top, asked.lines as f32 * self.pitch + by(9.0, 12.0).round());
-            self.table = Some(table);
-            top = table.max.y + apart;
-        }
-        top - apart
+        self.pitch = by(20.0, 24.0).round();
+        let table = screen(top, self.switch + if asked.lines > 0 { asked.lines as f32 * self.pitch + by(9.0, 12.0).round() } else { 0.0 });
+        self.table = Some(table);
+        table.max.y
     }
 
     /// How large all of it is but the bays.
@@ -240,6 +242,19 @@ impl Plan {
 
     /// What hangs under all this hangs from the lowest of its conduits: from where to where that runs, and at what height.
     pub(super) fn hung_from(&self) -> Rangef { if self.beside { self.screen.x_range() } else { Rangef::new(0.0, self.size().x) } }
+
+    /// Where the middle of the switch's own caption goes, over it: half-way from what stands there; beside a great screen
+    /// with nothing over it, as high over it as the title's is over that. None where there is not the room for it.
+    pub(super) fn over_switch(&self) -> Option<f32> {
+        let table = self.table?;
+        let half = steel::half(self.weight);
+        let under = |rect: &&Rect| rect.max.y < table.min.y && rect.x_range().intersects(table.x_range());
+        let over = self.ways.iter().chain([&self.screen, &self.play]).filter(under).map(|rect| rect.max.y).reduce(f32::max);
+        match over {
+            Some(over) => (table.min.y - over - 2.0 * half >= self.caption * 0.72 + 8.0).then_some((over + table.min.y) / 2.0),
+            None => Some(table.min.y - (self.screen.min.y - self.line) - 9.0 * self.weight),
+        }
+    }
 
     pub(super) fn foot_line(&self) -> f32 { self.ways.iter().chain(&self.table).chain([&self.screen]).map(|rect| rect.max.y).fold(0.0, f32::max) }
 
@@ -285,7 +300,7 @@ mod tests {
 
     fn asked() -> impl Iterator<Item = Asked> {
         pages().flat_map(|(width, sight, weight)| {
-            (0..5).flat_map(move |ways| [(0.0, 0.0), (44.0, 0.0), (88.0, 1.0), (0.0, 1.0), (60.0, 0.5)].map(move |(told, open)| Asked { width, sight, weight, ways, lines: 5 + ways % 2, told, strip: 46.0, open, card: 0.0 }))
+            (0..5).flat_map(move |ways| [(0.0, 0.0), (44.0, 0.0), (88.0, 1.0), (0.0, 1.0), (60.0, 0.5)].map(move |(told, open)| Asked { width, sight, weight, ways, waiting: ways / 2, lines: 4 + ways % 2, told, strip: 46.0, open, card: 0.0 }))
         })
     }
 
@@ -317,6 +332,26 @@ mod tests {
         }
     }
 
+    /// The switch between TA's way and TA Reborn's is there in every window the launcher has: over PLAY, beside the great
+    /// screen, or under them in a narrow page. Only a battle that waits for the player goes before it, where there is not the height for
+    /// both: less than 350 points of the page, 450 with something told on the great screen and more hanging under it, or a
+    /// column beside a great screen that is hardly wider than itself.
+    #[test]
+    fn the_switch_is_there_in_every_window() {
+        for asked in asked() {
+            let plan = Plan::new(&asked);
+            let low = if asked.told > 0.0 || asked.open > 0.0 { 450.0 } else { 350.0 };
+            let Some(table) = plan.table else {
+                assert!(asked.waiting > 0 && (asked.sight < low || asked.width < 540.0), "no switch: {asked:?}");
+                continue;
+            };
+            assert!(table.height() >= plan.switch, "{table:?}: {asked:?}");
+            if plan.beside { assert!(table.min.y + plan.switch < plan.play.min.y && table.min.x == plan.play.min.x, "{asked:?}"); }
+        }
+        // (The window the launcher opens in with its interface at 150%.)
+        assert!(Plan::new(&Asked { width: 665.0, sight: 328.0, weight: 0.62, ways: 1, waiting: 1, lines: 4, told: 0.0, strip: 46.0, open: 0.0, card: 0.0 }).table.is_some());
+    }
+
     /// PLAY is whole on the first screen, and the bays with it where they stand in one row, whatever is told or hangs
     /// there: down to a page 380 points high.
     #[test]
@@ -337,7 +372,7 @@ mod tests {
     #[test]
     fn nothing_jumps_as_the_strip_comes_down() {
         for (width, sight, weight) in pages() {
-            let at = |open: f32| Plan::new(&Asked { width, sight, weight, ways: 2, lines: 5, told: 0.0, strip: 52.0, open, card: 0.0 });
+            let at = |open: f32| Plan::new(&Asked { width, sight, weight, ways: 2, waiting: 1, lines: 4, told: 0.0, strip: 52.0, open, card: 0.0 });
             let mut was = at(0.0);
             for step in 1..=13 {
                 let plan = at(step as f32 / 13.0);
@@ -367,7 +402,7 @@ mod tests {
             }
         }
         for (width, sight, weight) in [(808.0, 548.0, 0.74), (920.0, 628.0, 0.86), (1156.0, 704.0, 1.0), (1600.0, 1244.0, 1.0)] {
-            let plan = Plan::new(&Asked { width, sight, weight, ways: 2, lines: 5, told: 0.0, strip: 0.0, open: 0.0, card: 100.0 });
+            let plan = Plan::new(&Asked { width, sight, weight, ways: 2, waiting: 1, lines: 4, told: 0.0, strip: 0.0, open: 0.0, card: 100.0 });
             assert!(plan.foot + 100.0 + plan.bays[0].max.y <= sight + 1.0, "{width} × {sight}: {plan:?}");
         }
     }
@@ -377,8 +412,8 @@ mod tests {
     fn measures() {
         for (name, width, sight, weight) in [("1600x900", 1156.0, 704.0, 1.0), ("1280x800", 920.0, 628.0, 0.86), ("1120x720", 808.0, 548.0, 0.74), ("940x600", 858.0, 448.0, 0.62), ("960x540", 878.0, 388.0, 0.62), ("747x480", 665.0, 328.0, 0.62), ("627x400", 545.0, 248.0, 0.62), ("470x300", 388.0, 148.0, 0.62), ("2560x1440", 1600.0, 1244.0, 1.0), ("1920x1080", 1476.0, 884.0, 1.0)] {
             for (ways, told, open) in [(1, 0.0, 0.0), (2, 0.0, 0.0), (3, 0.0, 0.0), (3, 88.0, 1.0)] {
-                let plan = Plan::new(&Asked { width, sight, weight, ways, lines: 5, told, strip: 46.0, open, card: 0.0 });
-                println!("{name} ways {ways} told {told} open {open}: title {:.0} at {:.0}; screen {:.0}x{:.0} from {:.0}; ways {:?}; lines {} of {:.0} {:?}; play {:.0}x{:.0} to {:.0}; foot {:.0}; captioned {:.0}; bays {:.0}x{:.0} to {:.0} of {sight:.0}",
+                let plan = Plan::new(&Asked { width, sight, weight, ways, waiting: 0, lines: 4, told, strip: 46.0, open, card: 0.0 });
+                println!("{name} ways {ways} told {told} open {open}: title {:.0} at {:.0}; screen {:.0}x{:.0} from {:.0}; ways {:?}; lines {} of {:.0} in {:?}; play {:.0}x{:.0} to {:.0}; foot {:.0}; captioned {:.0}; bays {:.0}x{:.0} to {:.0} of {sight:.0}",
                     plan.title, plan.line, plan.screen.width(), plan.screen.height(), plan.screen.min.y, plan.ways.iter().map(|way| way.height()).collect::<Vec<_>>(), plan.lines, plan.pitch, plan.table.map(|table| table.height()), plan.play.width(), plan.play.height(), plan.play.max.y, plan.foot, plan.captioned, plan.bays[0].width(), plan.bays[0].height(), plan.foot + plan.bays[5].max.y);
             }
         }
@@ -388,15 +423,17 @@ mod tests {
     #[test]
     fn the_column_shows_what_there_is_the_height_for() {
         let shows = |width, sight, weight, ways| {
-            let plan = Plan::new(&Asked { width, sight, weight, ways, lines: 5, told: 0.0, strip: 0.0, open: 0.0, card: 0.0 });
+            let plan = Plan::new(&Asked { width, sight, weight, ways, waiting: 0, lines: 4, told: 0.0, strip: 0.0, open: 0.0, card: 0.0 });
+            assert!(plan.table.is_some_and(|table| table.height() >= plan.switch), "the switch: {width} × {sight}");
             (plan.ways.len(), plan.lines, plan.captioned > 0.5)
         };
-        assert_eq!(shows(1156.0, 704.0, 1.0, 1), (1, 5, true), "1600 × 900");
-        assert_eq!(shows(1156.0, 704.0, 1.0, 2), (2, 4, true));
-        assert_eq!(shows(808.0, 548.0, 0.74, 2), (2, 3, true), "1120 × 720");
-        assert_eq!(shows(858.0, 448.0, 0.62, 2), (2, 2, true), "940 × 600");
-        assert_eq!(shows(858.0, 448.0, 0.62, 1), (1, 4, true));
-        assert_eq!(shows(1600.0, 1244.0, 1.0, 4), (3, 5, true), "2560 × 1440");
+        assert_eq!(shows(1156.0, 704.0, 1.0, 1), (1, 4, true), "1600 × 900");
+        assert_eq!(shows(1156.0, 704.0, 1.0, 2), (2, 3, true));
+        assert_eq!(shows(920.0, 628.0, 0.86, 2), (2, 3, true), "1280 × 800");
+        assert_eq!(shows(808.0, 548.0, 0.74, 2), (2, 2, true), "1120 × 720");
+        assert_eq!(shows(858.0, 448.0, 0.62, 2), (2, 1, true), "940 × 600");
+        assert_eq!(shows(858.0, 448.0, 0.62, 1), (1, 3, true));
+        assert_eq!(shows(1600.0, 1244.0, 1.0, 4), (3, 4, true), "2560 × 1440");
         assert!(shows(878.0, 388.0, 0.62, 2).0 >= 1, "1920 × 1080 at twice the size");
     }
 }

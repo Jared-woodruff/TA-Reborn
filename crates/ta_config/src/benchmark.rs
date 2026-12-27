@@ -1041,6 +1041,22 @@ mod tests {
         }
     }
 
+    /// Whatever it recommends, CLASSIC TA stays CLASSIC TA: TA's camera, art and light are left alone, and what is applied
+    /// is what was recommended.
+    #[test]
+    fn a_recommendation_leaves_classic_ta_alone() {
+        for gpu in [[2.0, 3.0, 4.0, 6.0], [6.0, 9.0, 12.0, 18.0], [9.0, 12.0, 18.0, 30.0], [20.0, 24.0, 32.0, 48.0]] {
+            for ticks in [60.0, 6.0] {
+                let rec = report(gpu, ticks).recommend();
+                let mut config = crate::Config::default();
+                config.choose_experience(crate::Experience::Classic);
+                rec.apply(&mut config.graphics, &mut config.gameplay.unit_limit);
+                assert_eq!(config.experience(), crate::Experience::Classic, "{:?}, {} units", rec.level, rec.unit_limit);
+                assert!(rec.applied(&config.graphics, config.gameplay.unit_limit));
+            }
+        }
+    }
+
     /// A report of the first benchmark (no content, its largest battle the nightfall) keeps the
     /// scores its reference gave it.
     #[test]

@@ -3319,7 +3319,25 @@ where the units go (`hud/domain.rs`, below).
   effects, the window's mode and size and vertical sync, the camera; antialiasing when the
   game next starts. The frame rate limit (vertical sync off) waits in `about_to_wait`.
   Gameplay settings: single-player battles start at the game speed (not replays or the
-  lessons), the skirmish page's unit limit starts at the setting.
+  lessons), and new battles take their unit limit and HOW UNITS MOVE from the settings
+  (`setup::new_rules`, a hosted game's `hosted_rules`; `Menu::take_settings`: the skirmish's page,
+  Conquest, the lobby); a skirmish whose movement was changed on its own page keeps it
+  (`KeptSkirmish::own_movement`).
+
+* **The experience** (`ta_config::experience`): CLASSIC TA and TA REBORN are no modes but sets of
+  ordinary settings, in nine parts (`Part`: the camera, the units' art, the worlds', light and
+  effects, the interface, the mouse, the help in battle, movement, the unit limit). Which of them
+  is played is told from the settings alone (`Config::experience`), so a setting changed against it,
+  anywhere, makes it CUSTOM, and changed back no longer. What is a matter of taste or of the
+  computer is not asked for: TA REBORN is any graphics level, skin and unit limit, and of the help
+  in battle the icons, the ranges and the radial menu alone; CLASSIC TA is any limit up to 500.
+  `choose_experience` goes to one of them, each coming back as it was left (`Experiences`, in the
+  settings' file, holds only what differs from how it comes); `switch_part` turns one part, back to
+  how the player had it. `note_experience`, after every change, remembers which of the two a mixture
+  came from: what the marks of a change and RESTORE DEFAULTS go by (`as_it_came`). A graphics level
+  leaves a battle in TA's light as it is (`Graphics::unlit`, `Preset::apply`), so neither the
+  first start nor the benchmark's advice takes CLASSIC TA apart. The benchmark itself always runs
+  as TA REBORN.
 
 * **Graphics levels** (`ta_config::Preset`): Low, Medium, High and Ultra set the options
   together (Low: no extra passes, the scene at 75% of the window's resolution through
@@ -5701,6 +5719,14 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   and space scenes by `tools/launcher/posters.py`). YOUR BATTLES is a wall of battlefields
   (`pages/reels.rs`), each there once: its saved game and its replay are told to be one battle's by
   the match their trailers name (`ta_ui::profiles::match_of`).
+* **The Experience's switch** stands over PLAY (`pages/experience.rs`), and the banner's land shows
+  what is chosen, whatever the mixture (`relief::Way`): from straight above with TA's camera, flat
+  where TA's worlds are chosen too, by day in TA's light; it climbs there and comes down again in a
+  second and a half. CUSTOM opens a dialog with both sides of every part and the same land over them.
+  It remembers the settings as it opened, so that a part turned there and back is as the player had
+  it. Where everything of the page stands is worked out before any of it is drawn
+  (`pages/ready_plan.rs`): in a low window the switch gives way only to a battle that waits for the
+  player, never to a suggestion.
 * **A page left alone** draws next to nothing: `app/rest.rs` holds every page to it, for something
   that asks for the next frame each time it is drawn costs a core for as long as the window is open.
 * **One launcher at a time** (`instance.rs`, Windows: a named event): a second calls the first to

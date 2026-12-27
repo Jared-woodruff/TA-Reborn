@@ -103,6 +103,26 @@ fn players_in_view_never_share_a_colour() {
     assert_eq!(colours(&seats), [4, 1, 9]);
 }
 
+/// The settings changed as a skirmish is set up change it too, in what they give of its rules; what was chosen for it stays
+/// while they do.
+#[test]
+fn a_skirmish_being_set_up_goes_with_the_settings() {
+    let assets = assets();
+    let mut menu = Menu::new(&assets);
+    let mut gameplay = ta_config::Gameplay::default();
+    menu.take_settings(&gameplay);
+    (menu.rules.unit_limit, menu.rules.give_way, menu.rules.start_metal) = (3000, false, 5000);
+    menu.take_settings(&gameplay);
+    assert_eq!((menu.rules.unit_limit, menu.rules.give_way), (3000, false), "chosen for it: the settings are as they were");
+    (gameplay.unit_limit, gameplay.movement) = (250, ta_config::Movement::Classic);
+    menu.take_settings(&gameplay);
+    assert_eq!((menu.rules.unit_limit, menu.rules.give_way, menu.rules.start_metal), (250, false, 5000));
+    assert!(!menu.connect.rules.give_way && menu.connect.rules.unit_limit == 250, "a game hosted next has it too");
+    gameplay.movement = ta_config::Movement::Modern;
+    menu.take_settings(&gameplay);
+    assert!(menu.rules.give_way);
+}
+
 #[test]
 fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     const CHILD_ROOT: &str = "TA_SKIRMISH_PROFILE_TEST_ROOT";
@@ -157,6 +177,30 @@ fn skirmish_settings_are_saved_and_restored_for_the_pinned_profile() {
     let mut menu = Menu::new(&assets);
     menu.restore_skirmish(&assets);
     assert_eq!((menu.slots[1].kind, menu.slots[1].persona), (SlotKind::AiHard, ta_ai::Persona::Balanced));
+    // Its movement is the settings' of the day, unless it was chosen for this skirmish; so is one of TA's from before there
+    // was the setting.
+    let classic = ta_config::Gameplay { movement: ta_config::Movement::Classic, ..Default::default() };
+    let there = |gameplay: &ta_config::Gameplay| {
+        let mut menu = Menu::new(&assets);
+        menu.take_settings(gameplay);
+        menu.restore_skirmish(&assets);
+        menu
+    };
+    let before = std::fs::read_to_string(&path).unwrap();
+    let mut menu = there(&classic);
+    assert!(!menu.rules.give_way, "TA's movement, as the settings have it");
+    menu.keep_skirmish(&assets, "First map");
+    assert_eq!((there(&Default::default()).rules.give_way, there(&classic).rules.give_way), (true, false), "the settings'");
+    menu.rules.give_way = true;
+    menu.keep_skirmish(&assets, "First map");
+    assert_eq!((there(&Default::default()).rules.give_way, there(&classic).rules.give_way), (true, true), "its own");
+    let old = |give_way: &str| before.replace("give_way = true", give_way).replace("own_movement = false\n", "");
+    assert!(!old("give_way = true").contains("own_movement") && old("").len() < before.len(), "{before}");
+    std::fs::write(&path, old("give_way = true")).unwrap();
+    assert_eq!((there(&Default::default()).rules.give_way, there(&classic).rules.give_way), (true, false));
+    std::fs::write(&path, old("give_way = false")).unwrap();
+    assert_eq!((there(&Default::default()).rules.give_way, there(&classic).rules.give_way), (false, false), "chosen, before there was the setting");
+    std::fs::write(&path, before).unwrap();
     // REMATCH (`--rematch`): the skirmish kept, set up again at once, on its map, as it was, its
     // computer's bonus too.
     let setup = menu.rematch(&assets).expect("the skirmish kept");

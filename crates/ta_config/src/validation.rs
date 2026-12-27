@@ -68,6 +68,8 @@ impl Config {
                 .collect();
         }
 
+        config.experiences.sanitize();
+
         *config != before
     }
 }

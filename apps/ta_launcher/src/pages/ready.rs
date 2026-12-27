@@ -105,7 +105,8 @@ impl LauncherApp {
         let sight = ui.clip_rect().height() - margin - PAGE_FADES;
         let (strip, open) = self.strip_room(&ctx);
         let card = self.update_room(&ctx);
-        let asked = |told: f32| Asked { width, sight, weight, ways: ways.len(), lines: lines.len(), told, strip, open, card };
+        let waiting = ways.iter().take_while(|way| way.waits()).count();
+        let asked = |told: f32| Asked { width, sight, weight, ways: ways.len(), waiting, lines: lines.len(), told, strip, open, card };
         // (What is told is set in the great screen's width, which does not go by it.)
         let told = self.telling(ui, standing, deploying, Plan::new(&asked(0.0)).screen.width(), weight);
         let plan = Plan::new(&asked(told.tall));
@@ -224,7 +225,7 @@ impl LauncherApp {
         let sleeve = 8.0 * plan.weight;
         let screen = plan.screen.y_range().shrink(plan.reach);
         let play = plan.play.center().y;
-        for y in plan.ways.first().map(|way| way.center().y).into_iter().chain([play]).filter(|y| screen.contains(*y)) {
+        for y in plan.ways.first().or(plan.table.as_ref()).map(|way| way.center().y).into_iter().chain([play]).filter(|y| screen.contains(*y)) {
             works.conduit(pos2(from, at.y + y), pos2(to, at.y + y));
             for x in [from + sleeve, to - sleeve] { works.put(Piece::SleeveH, pos2(x, at.y + y)); }
         }
@@ -576,8 +577,8 @@ impl LauncherApp {
         Some((response, bay))
     }
 
-    /// What the game starts with: a line each on warm glass, what it is at the left, how it is set at the right; each of
-    /// them the way to where that is changed.
+    /// What the game starts with: the switch between TA's way and TA Reborn's ([`super::experience`]), and under it a line
+    /// each on warm glass, what it is at the left, how it is set at the right; each of them the way to where that is changed.
     pub(super) fn starts_with_table(&mut self, ui: &mut Ui, at: Pos2, plan: &Plan, lines: &[Line]) {
         let Some(table) = plan.table.map(|table| table.translate(at.to_vec2())) else { return };
         // (Those that say the most, where not all of them have the room.)
@@ -585,10 +586,21 @@ impl LauncherApp {
         for spare in Line::SPARED {
             if lines.len() > plan.lines { lines.retain(|line| *line != spare); }
         }
+        lines.truncate(plan.lines);
+        let mut glass = Works::new(ui.ctx(), plan.weight);
+        glass.of(table.expand(plan.reach)).glass(table, INSET);
+        ui.painter().add(glass.done());
+        let head = table.with_max_y((table.min.y + plan.switch).min(table.max.y)).round_ui();
+        let cells = self.experience_cells(ui, head, plan.weight);
         let mut works = Works::new(ui.ctx(), plan.weight);
-        works.of(table.expand(plan.reach)).glass(table, INSET);
+        works.of(table.expand(plan.reach));
+        for cell in &cells[1..] { works.rib(pos2(cell.rect.min.x, head.min.y), pos2(cell.rect.min.x, head.max.y)); }
+        if table.max.y > head.max.y + 1.0 { works.divider_across(head.max.y, table.min.x, table.max.x); }
         works.frame(table.expand(plan.reach));
         ui.painter().add(works.done());
+        self.experience_names(ui, cells, plan.weight);
+        if let Some(middle) = plan.over_switch() { super::experience::named(ui, head, at.y + middle, plan.weight, plan.caption); }
+        let table = table.with_min_y(head.max.y);
         let pad = (table.height() - plan.pitch * lines.len() as f32) / 2.0;
         let (left, right) = (table.min.x + steel::half(plan.weight) + by(plan.weight, 8.0, 14.0), table.max.x - steel::half(plan.weight) - by(plan.weight, 7.0, 12.0));
         for (k, &line) in lines.iter().enumerate() {

@@ -874,6 +874,7 @@ impl LauncherApp {
         self.forget_mod_changes();
         self.settings_view = ta_ui::settings::SettingsView::default();
         self.confirm_reset = None;
+        self.experience_was = None;
         self.rescan();
         self.refresh_mods();
         self.skins.shutdown();

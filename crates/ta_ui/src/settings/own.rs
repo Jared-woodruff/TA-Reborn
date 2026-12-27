@@ -52,10 +52,12 @@ macro_rules! settings {
     };
 }
 
-// (Not here, for they came with nothing to go back to, or their rows say so themselves: the player's name and
-// picture, the language, the graphics level, which its options tell of, and the coach's hidden advice.)
+// (Not here, for they came with nothing to go back to, or their rows say so themselves: the experience, which the rest
+// are held against, the player's name and picture, the language, the graphics level, which its options tell of, and the
+// coach's hidden advice.)
 settings! {
     Gameplay {
+        "HOW UNITS MOVE": gameplay.movement;
         "UNIT LIMIT": gameplay.unit_limit;
         "GAME SPEED": gameplay.speed;
         "AUTOSAVE": gameplay.autosave;

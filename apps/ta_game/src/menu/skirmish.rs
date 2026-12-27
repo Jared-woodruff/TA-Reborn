@@ -55,7 +55,7 @@ impl Menu {
         }
         self.map_chosen(&ctx, assets);
         if self.rules_open {
-            let (_, closed) = rules::rules_dialog(&ctx, PAGE, n("HOW THIS SKIRMISH IS FOUGHT"), &mut self.rules, true, assets);
+            let (_, closed) = rules::rules_dialog(&ctx, PAGE, n("HOW THIS SKIRMISH IS FOUGHT"), &mut self.rules, &self.usual, true, assets);
             self.rules_open = !closed;
         }
         action
@@ -104,15 +104,15 @@ impl Menu {
     /// their dialog.
     fn rules_shown(&mut self, ui: &mut Ui, assets: &Assets, plan: &Plan) {
         let rect = plan.rules[0];
-        if rules::changed(&self.rules) {
+        if rules::changed(&self.rules, &self.usual) {
             let words = w::galley(ui, RichText::new(t("DEFAULTS")).font(strong(11.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6)));
-            let link = field::text_link(ui, "DEFAULTS", rect.max.x - words.size().x - 2.0, plan.ruled).on_hover_text(t("TA Reborn's own rules, and no mutators"));
+            let link = field::text_link(ui, "DEFAULTS", rect.max.x - words.size().x - 2.0, plan.ruled).on_hover_text(t("The rules new battles begin with, and no mutators"));
             if link.clicked() {
-                rules::put_back(&mut self.rules);
+                rules::put_back(&mut self.rules, &self.usual);
             }
         }
         for (rule, rect) in rules::Rule::ALL.into_iter().zip(plan.rules) {
-            rules::rule_plate(ui, rect, rule, &mut self.rules);
+            rules::rule_plate(ui, rect, rule, &mut self.rules, &self.usual);
         }
         if rules::mutators_plate(ui, plan.rules[RULES - 1], &self.rules.mutators, assets.mods.presets(&assets.vfs), true) {
             rules::turn_to(ui.ctx(), PAGE, rules::Tab::Mutators);

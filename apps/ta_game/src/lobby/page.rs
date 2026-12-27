@@ -606,7 +606,7 @@ mod tests {
     fn lobby(assets: &Assets, host: bool, state: Lobby) -> (NetLobby, Option<Host>) {
         let there = Host::bind(0, assets.network_hash()).unwrap();
         if host {
-            return (NetLobby::hosting_with(there, "Valkyrie", assets, state), None);
+            return (NetLobby::hosting_with(there, "Valkyrie", assets, state, &Default::default()), None);
         }
         let client = Client::connect(([127, 0, 0, 1], there.port).into(), "Ironside", assets.network_hash()).unwrap();
         (NetLobby { me: 1, seen: state.clone(), state, ..NetLobby::new(Role::Client(client), "Ironside", None) }, Some(there))
