@@ -222,6 +222,11 @@
   longer count as units you built in your profile: not towards FAVOURITE UNITS, nor the achievements
   for kinds of unit, buildings, aircraft and ships built. Nor do those raised from wrecks, which a
   battle's BUILT total never counted either. What was counted before stays.
+- With constructors selected, or REPAIR chosen, a click on the unit a factory is building goes to that
+  unit, with Shift and with orders on either button too: it often went to the factory. Click the
+  factory beside the unit to help with all it builds.
+- With orders on the left button and constructors selected, Shift and a click on a building of yours
+  queues its repair, and the cursor over it says so. It added the building to the selection.
 - Going through the maps with the arrow keys moves the list one way only. Where the list held an even
   number of rows, it went on past the map and half a row back again at every step up. The same for
   the scenarios, the missions, the lobby's maps, the units and the timeline's archive; the last two
