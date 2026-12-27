@@ -626,6 +626,13 @@ impl Companion {
         }
     }
 
+    /// Its portraits let go, to be drawn anew. (Its own frame is drawn whole each time: nothing of one waits to be.)
+    pub fn forget_portraits(&mut self) {
+        for id in self.hud.forget_portraits() {
+            self.renderer.free_texture(&id);
+        }
+    }
+
     /// A unit's portrait drawn for the battle's interface (`view`), registered with this one's.
     pub fn register_portrait(&mut self, view: &wgpu::TextureView) -> egui::TextureId {
         self.renderer.register_native_texture(&self.device, view, wgpu::FilterMode::Linear)

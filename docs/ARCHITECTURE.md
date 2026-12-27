@@ -3334,10 +3334,13 @@ where the units go (`hud/domain.rs`, below).
   `choose_experience` goes to one of them, each coming back as it was left (`Experiences`, in the
   settings' file, holds only what differs from how it comes); `switch_part` turns one part, back to
   how the player had it. `note_experience`, after every change, remembers which of the two a mixture
-  came from: what the marks of a change and RESTORE DEFAULTS go by (`as_it_came`). A graphics level
-  leaves a battle in TA's light as it is (`Graphics::unlit`, `Preset::apply`), so neither the
-  first start nor the benchmark's advice takes CLASSIC TA apart. The benchmark itself always runs
-  as TA REBORN.
+  came from: what the marks of a change and RESTORE DEFAULTS go by (`as_it_came`), kept with the
+  mixture while another is played. Chosen in the game's OPTIONS, all of it holds at once, the units'
+  skins too (`State::wear_skins`: `Renderer::set_skins`, then `Scene::repaint` makes the units'
+  models in them), but for the movement and the unit limit: those are a battle's own, from its
+  start. A graphics level leaves a battle in TA's light as it is (`Graphics::unlit`,
+  `Preset::apply`), so neither the first start nor the benchmark's advice takes CLASSIC TA apart.
+  The benchmark itself always runs as TA REBORN.
 
 * **Graphics levels** (`ta_config::Preset`): Low, Medium, High and Ultra set the options
   together (Low: no extra passes, the scene at 75% of the window's resolution through

@@ -1264,6 +1264,11 @@ impl Portraits {
     pub fn set(&mut self, key: PortraitKey, id: Option<egui::TextureId>) {
         self.drawn.insert(key, id);
     }
+
+    /// As `Hud::forget_portraits`.
+    pub fn forget(&mut self) -> Vec<egui::TextureId> {
+        self.drawn.drain().filter_map(|(_, id)| id).collect()
+    }
 }
 
 /// Where the picture drawn of a unit with none of its own is kept (by the game data's hash: a

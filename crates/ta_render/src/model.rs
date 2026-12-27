@@ -808,9 +808,7 @@ impl TextureLibrary {
             took.as_secs_f64() * 1000.0,
             started.elapsed().as_secs_f64() * 1000.0
         );
-        let skins = skin::Library::new(device, queue, skin);
-        let enemy_skins = (skin.map(|p| &p.manifest.id) != enemy_skin.map(|p| &p.manifest.id))
-            .then(|| skin::Library::new(device, queue, enemy_skin));
+        let (skins, enemy_skins) = Self::skin_banks(device, queue, skin, enemy_skin);
         let liveries = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("unit liveries"),
             size: std::mem::size_of::<skin::Liveries>() as u64,
@@ -834,6 +832,18 @@ impl TextureLibrary {
         };
         library.set_liveries(queue, library.skins.livery(), library.enemy_skins.as_ref().unwrap_or(&library.skins).livery());
         library
+    }
+
+    /// Other skins in place of those it was made with.
+    fn set_skins(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>) {
+        (self.skins, self.enemy_skins) = Self::skin_banks(device, queue, skin, enemy_skin);
+        self.set_liveries(queue, self.skins.livery(), self.enemy_skins.as_ref().unwrap_or(&self.skins).livery());
+    }
+
+    /// The banks of the player's skin and of the enemies', where it is another.
+    fn skin_banks(device: &wgpu::Device, queue: &wgpu::Queue, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>) -> (skin::Library, Option<skin::Library>) {
+        let another = skin.map(|p| &p.manifest.id) != enemy_skin.map(|p| &p.manifest.id);
+        (skin::Library::new(device, queue, skin), another.then(|| skin::Library::new(device, queue, enemy_skin)))
     }
 
     /// The liveries the banks paint with (none: Reborn's own colours, finish and wear). Only
@@ -3304,6 +3314,13 @@ impl ModelRenderer {
         }
     }
 
+    /// Other skins on the units: on those whose models are made from now on ([`ModelLibrary::add_unit_for_side`]). Those
+    /// made in the skins before are not to be drawn any more.
+    pub(crate) fn set_skins(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>) {
+        self.textures.set_skins(device, queue, skin, enemy_skin);
+        self.bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &self.textures, &self.surfaces, [&self.sampler, &self.material_sampler]);
+    }
+
     /// Style switches rebuild the next frame's batches; source rigs remain untouched.
     pub fn set_art_style(&mut self, reborn: bool) {
         self.art_style_reborn = reborn;
@@ -3846,6 +3863,31 @@ mod tests {
         assert_eq!(library.info(a).rest_pose(), library.info(c).rest_pose());
         assert_eq!(library.info(a).index_count, library.info(c).index_count);
         assert_eq!(flags(theirs) & (skin::LIVERY | skin::ENEMY), skin::LIVERY | skin::ENEMY);
+    }
+
+    /// Other skins in place of those worn: each side's units are drawn in its new one, in their own paint where it came
+    /// off; and a skin put on again finds the models made in it.
+    #[test]
+    #[ignore = "requires a GPU; run with --ignored"]
+    fn other_skins_take_the_place_of_those_worn() {
+        let instance = crate::gpu::open_instance(None, wgpu::PowerPreference::default(), None);
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("GPU adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("GPU device");
+        let [tiger, desert, reborn] = ["builtin:tiger", "builtin:desert", "reborn"].map(|id| ta_skins::load(id, std::path::Path::new("")).unwrap());
+        let mut textures = TextureLibrary::new_with_skins(&device, &queue, &[], &Palette::default(), Some(&tiger), Some(&desert), None);
+        let worn = |textures: &TextureLibrary| [false, true].map(|enemy| {
+            let paint = UnitPaint::of("ARMSTUMP", "armstump", textures, enemy);
+            (paint.key, paint.livery)
+        });
+        let in_skin = |id: &str, bank: u32| (format!("(unit:armstump/armstump/skin:{id})"), Some(bank));
+        let first = worn(&textures);
+        assert_eq!(first, [in_skin("builtin:tiger", 0), in_skin("builtin:desert", skin::ENEMY)]);
+        textures.set_skins(&device, &queue, Some(&reborn), Some(&reborn));
+        assert_eq!(worn(&textures), [("armstump".to_string(), None), ("armstump".to_string(), None)]);
+        textures.set_skins(&device, &queue, Some(&desert), Some(&desert));
+        assert_eq!(worn(&textures), [in_skin("builtin:desert", 0), in_skin("builtin:desert", 0)], "one for both sides");
+        textures.set_skins(&device, &queue, Some(&tiger), Some(&desert));
+        assert_eq!(worn(&textures), first);
     }
 
     /// What a skin's editor offers to repaint: the unit's armour, once each, but neither its

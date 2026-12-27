@@ -423,6 +423,9 @@ pub struct Experiences {
     reborn: Option<Left>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mixture: Option<Left>,
+    /// The one the mixture was made from, for when it comes back (`from` is then the one the player comes from).
+    #[serde(skip_serializing_if = "Experience::as_it_comes")]
+    mixture_from: Experience,
 }
 
 impl Experiences {
@@ -476,8 +479,15 @@ impl Config {
         }
         let from = self.experience_from();
         *self.experiences.left(now) = Some(Left::of(self));
+        if now == Experience::Custom {
+            self.experiences.mixture_from = from;
+        }
         self.experiences.custom = chosen == Experience::Custom;
-        self.experiences.from = if chosen == Experience::Custom { from } else { chosen };
+        self.experiences.from = match chosen {
+            Experience::Custom if self.experiences.mixture.is_some() => self.experiences.mixture_from,
+            Experience::Custom => from,
+            whole => whole,
+        };
         match self.experiences.left(chosen).clone() {
             Some(left) => left.give(self),
             // (Never left, so all of it as it comes: any army will do for TA REBORN, TA's small one is none of its own.)
@@ -623,6 +633,31 @@ mod tests {
         untold.choose_experience(Experience::Reborn);
         untold.forget_experiences();
         assert_eq!(untold, Config::default());
+    }
+
+    /// A mixture comes back with the experience it was made from, whichever the player comes back to it from: what its
+    /// settings are held against, and put back to. A file keeps that.
+    #[test]
+    fn a_mixture_keeps_what_it_was_made_from() {
+        for (made_from, other) in [(Experience::Classic, Experience::Reborn), (Experience::Reborn, Experience::Classic)] {
+            let mut config = Config::default();
+            config.choose_experience(made_from);
+            if made_from == Experience::Classic { Part::Camera.set_reborn(&mut config) } else { Part::Camera.set_classic(&mut config) }
+            config.note_experience();
+            assert_eq!((config.experience(), config.experience_from()), (Experience::Custom, made_from));
+            let mixture = config.clone();
+            for _ in 0..2 {
+                config.choose_experience(other);
+                assert_eq!((config.experience(), config.experience_from()), (other, other));
+                config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+                config.choose_experience(Experience::Custom);
+                assert_eq!((config.experience(), config.experience_from()), (Experience::Custom, made_from));
+                assert!((&config.graphics, &config.gameplay) == (&mixture.graphics, &mixture.gameplay));
+                config.choose_experience(made_from);
+                config.choose_experience(Experience::Custom);
+                assert_eq!(config.experience_from(), made_from);
+            }
+        }
     }
 
     /// Any one of what makes an experience up set against it makes it CUSTOM, and set back it is whole again.

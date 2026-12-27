@@ -11,7 +11,7 @@
   the light, the interface, the mouse, the help in battle, the movement and the size of the armies,
   each by itself. A setting you change against the experience you chose makes it CUSTOM by itself.
   Each of the three comes back as you left it. EXPERIENCE is in the settings and in the game's
-  OPTIONS as well, under GAMEPLAY.
+  OPTIONS as well, under GAMEPLAY, where a battle under way changes over at once.
 - HOW UNITS MOVE (Settings, GAMEPLAY): in formation, or as in Total Annihilation. New skirmishes,
   quick battles, Conquest and the games you host go by it, and a skirmish can still have it
   otherwise on its own page.

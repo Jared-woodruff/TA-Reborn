@@ -892,6 +892,17 @@ impl Scene {
 
     /// Registers the model for every unit type up front so the GPU buffers are built once.
     pub fn preload_models(&mut self, sim: &Sim, renderer: &mut Renderer, load: &dyn Fn(&str) -> Option<Vec<u8>>) {
+        self.make_models(sim, renderer, load, true);
+    }
+
+    /// The units' models again, in the skins the renderer has now ([`Renderer::set_skins`]): their shapes, and how they
+    /// stand and move, are as they were.
+    pub fn repaint(&mut self, sim: &Sim, renderer: &mut Renderer, load: &dyn Fn(&str) -> Option<Vec<u8>>) {
+        self.make_models(sim, renderer, load, false);
+    }
+
+    /// Every unit type's model in each side's paint; at `first`, what the scene poses it by as well.
+    fn make_models(&mut self, sim: &Sim, renderer: &mut Renderer, load: &dyn Fn(&str) -> Option<Vec<u8>>, first: bool) {
         let Some(models) = renderer.models.as_mut() else { return };
         let palette = &sim.data.palette;
         // Every type's model read first, with its surface.
@@ -930,7 +941,11 @@ impl Scene {
             models.library.prebuild_units(&units, &models.textures, palette);
         }
         for (t, (object, parsed, surface)) in sim.types.types.iter().zip(read) {
-            if let Some(m) = &parsed {
+            // (A model with a surface of its own wears no skin.)
+            if !first && !matches!(surface, ModelSurface::None) {
+                continue;
+            }
+            if first && let Some(m) = &parsed {
                 self.read_model(t, &object, m, load);
             }
             let ids = parsed.map(|m| {
@@ -951,12 +966,14 @@ impl Scene {
                     ),
                 };
                 // Cosmetic variants share the repaired source geometry used for ground contact.
-                self.surfaces.insert(t.id, PieceSurface::of_render(&models.library, own));
-                // (And for the room its guns have to recoil in: the faces as drawn.)
-                if let Some(guns) = recoil::Guns::of(t, models.library.corners(own)) {
-                    self.guns.insert(t.id, std::sync::Arc::new(guns));
+                if first {
+                    self.surfaces.insert(t.id, PieceSurface::of_render(&models.library, own));
+                    // (And for the room its guns have to recoil in: the faces as drawn.)
+                    if let Some(guns) = recoil::Guns::of(t, models.library.corners(own)) {
+                        self.guns.insert(t.id, std::sync::Arc::new(guns));
+                    }
+                    models.library.register_unit(&object, own);
                 }
-                models.library.register_unit(&object, own);
                 (own, enemy)
             });
             self.models.insert(t.id, ids.map(|ids| ids.0));
