@@ -393,7 +393,9 @@ impl GameAudio {
             audio.unit_replies = config.unit_replies;
             return audio;
         }
-        let engine = match AudioEngine::new(settings.clone(), bank.clone()) {
+        // (The launcher's pictures are taken in silence, no sound device opened.)
+        let opened = if crate::app::launcher_pictures::running() { None } else { Some(AudioEngine::new(settings.clone(), bank.clone())) };
+        let engine = match opened.unwrap_or_else(|| Ok(AudioEngine::new_silent(settings.clone(), bank.clone()))) {
             Ok(e) => e,
             Err(e) => {
                 log::warn!("audio disabled: {e}");

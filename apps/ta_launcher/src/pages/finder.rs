@@ -539,7 +539,7 @@ impl LauncherApp {
     /// The map a battle is on, where it is here; else the way into the game it is of.
     fn map_or_way(&mut self, ui: &Ui, map: Option<&str>, mode: Mode) -> Shown {
         let at = map.and_then(|map| self.maps.catalogue.entries.iter().position(|entry| entry.active && !entry.shadowed && entry.stem.eq_ignore_ascii_case(map)));
-        match (at, self.posters.picture(ui.ctx(), mode)) {
+        match (at, self.way_picture(ui.ctx(), mode)) {
             (Some(at), _) => self.map_from_above(at),
             (None, Some((picture, _))) => Shown::Picture(picture.clone()),
             (None, None) => Shown::Way(mode),

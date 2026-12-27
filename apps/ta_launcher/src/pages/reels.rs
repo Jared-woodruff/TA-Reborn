@@ -558,7 +558,7 @@ impl LauncherApp {
                 return None;
             }
         }
-        self.posters.picture(ctx, way)
+        self.way_picture(ctx, way)
     }
 
     /// Has the wall's battlefields drawn for the install at `root` (each frame of the page), once the

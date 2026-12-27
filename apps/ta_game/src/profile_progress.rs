@@ -320,7 +320,7 @@ pub fn ordinary_run(args: &crate::Args) -> bool {
 }
 
 fn scripted_args(args: &crate::Args) -> bool {
-    args.benchmark.is_some() || args.demo.is_some() || args.screenshot.is_some()
+    args.benchmark.is_some() || args.demo.is_some() || args.capture()
         || args.net_check_tick.is_some() || args.auto_start.is_some()
         || args.editor_open.is_some() || scripted_open(args.open.as_deref())
 }
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn technical_runs_never_earn_career_xp() {
-        for flags in [vec!["--benchmark", "report.json"], vec!["--demo", "battle"], vec!["--screenshot", "frame.png"], vec!["--open", "victory"], vec!["--editor-open", "demo"]] {
+        for flags in [vec!["--benchmark", "report.json"], vec!["--launcher-pictures", "pictures", "--shots", "classic/battle"], vec!["--demo", "battle"], vec!["--screenshot", "frame.png"], vec!["--open", "victory"], vec!["--editor-open", "demo"]] {
             let args = crate::Args::try_parse_from(std::iter::once("ta-reborn").chain(flags)).unwrap();
             assert!(scripted_args(&args));
         }

@@ -5,11 +5,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{Color32, Context, Painter, Rect, RichText, Shape, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
+use ta_config::profiles::Allegiance;
+use ta_ui::hall::{self, Sign, Stands};
 use ta_ui::metal;
 use ta_ui::mint::armour::{self, Plate, Word};
 use ta_ui::motion::{in_cubic, in_out_cubic, out_cubic};
 use ta_ui::panel::PAGE_BEYOND;
-use ta_ui::steel::{self, Works};
+use ta_ui::steel::Works;
 use ta_ui::widgets as w;
 
 use super::plan::Plan;
@@ -243,14 +245,15 @@ pub(super) fn up(window: Rect, show: &Show) -> Option<Vec2> {
     (fallen > 0.0).then(|| vec2(0.0, -(window.height() + FOOT + 60.0) * (1.0 - fallen) + show.jolt()))
 }
 
-/// The wall in its place: etched plates over the whole window and a little more, on the heavy conduit it comes down on,
-/// whose shadow goes before it.
-pub(super) fn wall(ui: &Ui, window: Rect) {
+/// The wall in its place: the hall's plates over the whole window and a little more, the `victor`'s sign on them, on the
+/// heavy conduit it comes down on, whose shadow goes before it.
+pub(super) fn wall(ui: &Ui, window: Rect, plan: &Plan, victor: Option<Allegiance>) {
     let foot = window.max.y + FOOT;
     // (The blow of its landing moves it: it goes on past the window's edges.)
     let plates = Rect::from_min_max(pos2(window.min.x - 8.0, window.min.y - 12.0), pos2(window.max.x + 8.0, foot));
     let painter = ui.painter();
-    painter.add(steel::wall(ui.ctx(), plates, BG));
+    let sign = victor.map(|side| Sign { rect: plan.sign, arm: side == Allegiance::Arm, strength: 0.9, plate: None });
+    hall::paint(painter, plates, &Stands { column: None, words: vec![plan.word, plan.line] }, sign.as_slice());
     painter.add(metal::vgrad(Rect::from_min_max(pos2(plates.min.x, foot), pos2(plates.max.x, foot + 36.0)), Color32::from_black_alpha(190), Color32::TRANSPARENT));
     let mut works = Works::new(ui.ctx(), 1.0);
     works.of(plates.expand(PAGE_BEYOND));

@@ -178,7 +178,7 @@ impl LauncherApp {
         let marches = March::all(data);
         if marches.is_empty() {
             list.glass(ui);
-            nothing_yet(ui, list.path, self.posters.picture(ui.ctx(), Mode::Campaign), t("Your campaign story starts here."), t("Complete a campaign mission to add it to your service record."));
+            nothing_yet(ui, list.path, self.way_picture(ui.ctx(), Mode::Campaign), t("Your campaign story starts here."), t("Complete a campaign mission to add it to your service record."));
             list.steel(ui, |_| {});
             if let Some(stand) = stand { stand.unlit(ui); }
             return None;

@@ -1236,7 +1236,7 @@ impl Effects {
                     let walker = crate::scene::walks(t);
                     let tracked = !walker && matches!(t.def.tedclass.as_str(), "TANK" | "CNSTR");
                     let Some(tread) = self.ambient.track_sprite else { continue };
-                    if !self.detail.tracks || p.y < sea || !(tracked || walker) {
+                    if !self.detail.tracks || p.y < sea || !(tracked || walker && self.detail.prints) {
                         continue;
                     }
                     let size = t.footprint.0.min(t.footprint.1) as f32;

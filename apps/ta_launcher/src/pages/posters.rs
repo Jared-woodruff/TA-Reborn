@@ -303,7 +303,7 @@ mod tests {
         let pictures: Vec<image::RgbImage> = MODES.iter().map(|&mode| image::load_from_memory(art(mode)).unwrap_or_else(|e| panic!("{mode:?}: {e}")).into_rgb8()).collect();
         for (mode, picture) in MODES.iter().zip(&pictures) {
             let (w, h) = picture.dimensions();
-            assert!(w >= 480 && (1.2..1.35).contains(&(h as f32 / w as f32)), "{mode:?}: {w} × {h}");
+            assert!(w >= 480 && (0.53..0.59).contains(&(h as f32 / w as f32)), "{mode:?}: {w} × {h}");
             // (A picture, not a dark plate: some of it is bright, and it is not all of one colour.)
             let bright = picture.pixels().filter(|p| p.0.iter().any(|&c| c > 150)).count();
             assert!(bright * 200 > (w * h) as usize, "{mode:?} is dark: {bright} of {}", w * h);
@@ -385,7 +385,8 @@ mod tests {
     }
 
     /// The posters on the war room's table, drawn into `TA_POSTERS_OUT` at `TA_POSTERS_SIZE` (twice
-    /// what is shipped: `tools/launcher/posters.py` makes the pictures of them); `TA_POSTERS_ONLY=a,b`.
+    /// what is shipped: `tools/launcher/posters.py` makes the pictures of them); `TA_POSTERS_ONLY=a,b`,
+    /// `TA_POSTERS=<another posters.toml>`.
     #[test]
     #[ignore = "requires a GPU and the locally installed original game (its palette)"]
     fn bake_the_table_posters() {
@@ -397,7 +398,7 @@ mod tests {
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let scenes: Scenes = toml::from_str(&std::fs::read_to_string(var("TA_POSTERS", &here.join("../../tools/launcher/posters.toml").to_string_lossy())).unwrap()).unwrap();
         std::fs::create_dir_all(&out).unwrap();
-        let (w, h) = var("TA_POSTERS_SIZE", "1280x1600").split_once('x').map(|(w, h)| (w.parse::<u32>().unwrap(), h.parse::<u32>().unwrap())).unwrap();
+        let (w, h) = var("TA_POSTERS_SIZE", "1920x1080").split_once('x').map(|(w, h)| (w.parse::<u32>().unwrap(), h.parse::<u32>().unwrap())).unwrap();
         let only = var("TA_POSTERS_ONLY", "");
         let mut vfs = ta_vfs::Vfs::new();
         vfs.mount_game_dir(std::path::Path::new(&var("TA_REBORN_GAME_DIR", "C:/GOG Games/Total Annihilation")), "base").unwrap();
@@ -430,7 +431,7 @@ mod tests {
                     "white" => [0.8, 0.8, 0.8],
                     other => panic!("{}: no colour {other}", scene.name),
                 };
-                let off = |seen: &(f32, f32)| (seen.0 - x).powi(2) + ((seen.1 - y) * 1.25).powi(2);
+                let off = |seen: &(f32, f32)| (seen.0 - x).powi(2) + ((seen.1 - y) * h as f32 / w as f32).powi(2);
                 let at = places.iter().min_by(|a, b| off(&a.0).total_cmp(&off(&b.0))).unwrap().1;
                 Start { at, colour, bright: *bright }
             }).collect();

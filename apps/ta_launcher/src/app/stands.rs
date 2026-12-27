@@ -14,7 +14,7 @@ use super::rest::record;
 use super::{LauncherApp, ModsTab, Page};
 
 /// A picture as it is drawn: which one, the part of it, and where.
-type Drawn = (TextureId, Rect, Rect);
+pub(crate) type Drawn = (TextureId, Rect, Rect);
 
 fn drawn(shape: &Shape, found: &mut Vec<Drawn>) {
     match shape {
@@ -29,7 +29,8 @@ fn of(mesh: &Mesh, place: impl Fn(&egui::epaint::Vertex) -> Pos2) -> Rect {
     Rect::from_points(&mesh.vertices.iter().map(place).collect::<Vec<_>>())
 }
 
-fn pictures(output: &FullOutput) -> Vec<Drawn> {
+/// The pictures of a frame.
+pub(crate) fn pictures(output: &FullOutput) -> Vec<Drawn> {
     let mut found = Vec::new();
     output.shapes.iter().for_each(|clipped| drawn(&clipped.shape, &mut found));
     found

@@ -12,6 +12,11 @@
   each by itself. A setting you change against the experience you chose makes it CUSTOM by itself.
   Each of the three comes back as you left it. EXPERIENCE is in the settings and in the game's
   OPTIONS as well, under GAMEPLAY, where a battle under way changes over at once.
+- The launcher's Play page shows battles from your own game, on its great screen and over each way
+  into the game: in perspective in TA Reborn's art, or from above in TA's, whichever EXPERIENCE you
+  choose, and in the skins your units wear. The launcher has the game take these pictures in the
+  background while you are not playing, once for each look, and stops it as you press PLAY.
+  BATTLE PICTURES (Settings, LAUNCHER) switches them off.
 - HOW UNITS MOVE (Settings, GAMEPLAY): in formation, or as in Total Annihilation. New skirmishes,
   quick battles, Conquest and the games you host go by it, and a skirmish can still have it
   otherwise on its own page.
@@ -59,9 +64,10 @@
 
 ### Changed
 - TA Reborn has a new look, made of what Total Annihilation was made of. The launcher, the title
-  menu, the loading screens and the game's pages are cold steel bolted together over a worn wall,
-  with dark green screens, segmented lights and letters of scuffed metal. The gold, the glow and the
-  round corners are gone.
+  menu, the loading screens and the game's pages are cold steel bolted together, with dark green
+  screens, segmented lights and letters of scuffed metal. They all stand in one hall: a wall of great
+  riveted plates in lamplight, both sides' signs cast in steel on it. The gold, the glow and the round
+  corners are gone.
 - A new logo: the game's name cut from armour plate with a hole shot through it, the last of it still
   being built by the nanolathes. The icon, the Setup program and the launcher's pointers go with it.
 - The title menu is a wall of steel with both sides' signs on it. What you would most likely do next
@@ -131,15 +137,15 @@
 - While a battle loads, the companion screen tells what the loading screen does: the map with who
   starts where, what kind of battle it is, who fights, and how far the loading is.
 - A map rises on the menus' table about three times as soon after you choose it.
-- The launcher's Play page is new. The map of your last battle, or the one of the day, stands in
-  relief on a great screen, its water moving. Beside it stands what the game starts with. PLAY sends
-  night and light across the map until the game's window is there.
+- The launcher's Play page is new. A battle fills its great screen, and beside it stands what the
+  game starts with. PLAY brings up the map of your last battle, or the one of the day, in relief, and
+  sends night and light across it until the game's window is there.
 - Back from a battle, the launcher's first words are VICTORY or DEFEAT, with the time, the score and
   the XP you earned, and the ways on: a rematch, the next mission, the replay. After a crash the
   ways back into the battle stand there, over its map.
 - The launcher's ways into the game (SKIRMISH, CAMPAIGN, SCENARIOS, CONQUEST, MULTIPLAYER, TUTORIAL)
-  stand side by side under START A BATTLE, each with a picture of its own, painted from TA Reborn's
-  maps and its skies. YOUR BATTLES is a wall of battlefields: each saved game and replay with a
+  stand side by side under START A BATTLE, each with a picture of its own: a battle, or a view painted
+  from TA Reborn's maps and its skies until your game has taken it. YOUR BATTLES is a wall of battlefields: each saved game and replay with a
   picture of its map in relief, how it came out and when, and your latest photo beside them. Maps
   from mods, map packs and Supreme Commander have their pictures there too.
 - What was set up for your computer at the first start, and what is new after an update, hang in a
@@ -207,6 +213,8 @@
 - A unit you capture, and what it carries, takes the fire order of the unit that captured it.
 
 ### Fixed
+- An explosion leaves a burnt patch with ragged edges on the ground. It was made of small square
+  blocks, plain to see from low over the battlefield.
 - Players in black and in dark blue can be told on the statistics' graphs and the allies' and companion
   screens: their lines and bars have a pale edge.
 - The D-gun's ball goes as far as in TA: 240 pixels, the D-gun's range, ordered or fired by hand. It

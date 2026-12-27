@@ -161,6 +161,13 @@ pub struct Args {
     /// (what the scores are made of, about a minute and a half).
     #[arg(long, value_name = "MODE", default_value = "full", value_parser = ["full", "quick"])]
     pub benchmark_mode: String,
+    /// Photographs staged battles into this folder, for the launcher's Play page, and closes: no window shown, no sound,
+    /// nothing else written (`app/launcher_pictures.rs`). Which: `--shots`.
+    #[arg(long, hide = true, requires = "shots", value_name = "FOLDER")]
+    pub launcher_pictures: Option<PathBuf>,
+    /// With --launcher-pictures: the pictures wanted, `<set>/<picture>` each, commas between them (`ta_config::pictures`).
+    #[arg(long, hide = true, requires = "launcher_pictures", value_name = "SET/PICTURE", value_delimiter = ',')]
+    pub shots: Vec<ta_config::pictures::Shot>,
     /// Skip the intro movies.
     #[arg(long)]
     pub skip_intro: bool,
@@ -335,7 +342,13 @@ impl Args {
     /// Automated captures, network probes and launcher benchmarks report errors without
     /// a native dialog that would leave their parent waiting for the process forever.
     fn unattended(&self) -> bool {
-        self.screenshot.is_some() || self.net_check_tick.is_some() || self.auto_start.is_some() || self.benchmark.is_some()
+        self.capture() || self.net_check_tick.is_some() || self.auto_start.is_some() || self.benchmark.is_some()
+    }
+
+    /// A run that only makes pictures (`--screenshot`, the launcher's): its window is not one the player chose, and nothing
+    /// it changes is kept.
+    pub fn capture(&self) -> bool {
+        self.screenshot.is_some() || self.launcher_pictures.is_some()
     }
 
     /// `--map` with the player's side, opponents, their difficulty or bonus, or a seed: a battle
@@ -552,11 +565,14 @@ fn main() {
     // (The logs of the settings the game plays with: the launcher's folder, `TA_PROFILE_ROOT`,
     // where it looks for the crash report, else the usual one.)
     let log_dir = ta_config::running::profile_root().join("logs");
+    // (The launcher's pictures' run is no game of the player's: what it logs, and how it crashed, is not the game's.)
+    let unseen = std::env::args_os().any(|a| a.to_string_lossy().starts_with("--launcher-pictures"));
+    let (log_name, crash_name) = if unseen { ("pictures.log", "crash-pictures.txt") } else { ("game.log", "crash.txt") };
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn,symphonia=error"));
     // The launcher captures our output into logs\game.log itself; started any other way,
     // we write it.
     if std::env::var_os("TA_LOG_REDIRECTED").is_none() {
-        let file = std::fs::create_dir_all(&log_dir).and_then(|_| std::fs::File::create(log_dir.join("game.log")));
+        let file = std::fs::create_dir_all(&log_dir).and_then(|_| std::fs::File::create(log_dir.join(log_name)));
         if let Ok(file) = file {
             // (Started with nowhere for its error output: what the runtime itself says on its way
             // out, out of memory, goes to the log too, and the log is written once.)
@@ -571,7 +587,7 @@ fn main() {
     }
     // Crashes: the message and a backtrace go to the log and logs\crash.txt, and the
     // player gets a box saying where. (Frames with their addresses: see `image_base`.)
-    let crash_path = log_dir.join("crash.txt");
+    let crash_path = log_dir.join(crash_name);
     std::panic::set_hook(Box::new(move |info| {
         // (A damaged music file, caught where it was read: it is skipped, nothing crashed.)
         if ta_audio::guarded_panic() {
@@ -599,7 +615,7 @@ fn main() {
     }));
     // (And the crashes the panic hook never sees: a graphics driver failing as it compiles a shader.)
     #[cfg(windows)]
-    report_native_crashes(log_dir.join("crash.txt"));
+    report_native_crashes(log_dir.join(crash_name));
     if let Err(e) = run() {
         log::error!("{e:#}");
         message_box("TA Reborn", &format!("{e:#}"));
@@ -616,8 +632,10 @@ fn run() -> Result<()> {
     // `--demo stage`: the scene file (`TA_STAGE`), read before anything asks for it.
     stage::init(args.demo.as_deref())?;
     let profile_root = ta_config::running::profile_root();
-    // (A launcher knows a game runs by this, though it did not start it: `ta_config::running`.)
-    ta_config::running::hold(&profile_root);
+    // (A launcher knows a game runs by this, though it did not start it: `ta_config::running`. Its pictures' run is no game.)
+    if args.launcher_pictures.is_none() {
+        ta_config::running::hold(&profile_root);
+    }
     let profile_id = args.profile.clone().or_else(|| std::env::var("TA_PROFILE_ID").ok());
     let profile = ta_config::profiles::initialize(profile_root, profile_id.as_deref())?;
     let mut config = ta_config::Config::load();
@@ -635,6 +653,11 @@ fn run() -> Result<()> {
     // the same picture.)
     if args.benchmark.is_some() {
         config.change_for_this_run(|c| c.put_experience(ta_config::Experience::Reborn));
+    }
+    // The launcher's pictures: in the looks asked for, whatever the player's is.
+    let sitting = app::launcher_pictures::Sitting::of(&args, &config)?;
+    if let Some(sitting) = &sitting {
+        config.change_for_this_run(|c| sitting.settings(c));
     }
     // (Computer players made as mods: compiled once, kept for the next battles and runs.)
     ta_ai_host::compiled::keep_in(ta_config::config_dir().join("cache").join("computer-players"));
@@ -657,7 +680,7 @@ fn run() -> Result<()> {
     let app_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     // The mods that come with TA Reborn, on once for these settings (as the launcher turns them
     // on; turned off since, they stay off). Not in a capture: it plays with the settings as they are.
-    if args.screenshot.is_none() {
+    if !args.capture() {
         let bundled: Vec<String> = ta_vfs::mods::bundled_dir(app_dir.as_deref()).map_or_else(Vec::new, |dir| ta_vfs::mods::scan_folders(&[dir]).0.into_iter().map(|m| m.manifest.id).collect());
         if config.mods.adopt(&bundled) {
             log::info!("the mods that come with TA Reborn turned on: {bundled:?}");
@@ -666,8 +689,8 @@ fn run() -> Result<()> {
             }
         }
     }
-    // (The benchmark plays without mods: every run the same game.)
-    let (enabled, available, problems) = if !args.no_mods && args.benchmark.is_none() && !config.mods.enabled.is_empty() {
+    // (The benchmark plays without mods: every run the same game. The launcher's pictures show TA's own units.)
+    let (enabled, available, problems) = if !args.no_mods && args.benchmark.is_none() && args.launcher_pictures.is_none() && !config.mods.enabled.is_empty() {
         let folders = ta_vfs::mods::default_folders(app_dir.as_deref(), &ta_config::config_dir(), config.mods.extra_dir.as_deref());
         let (available, problems) = ta_vfs::mods::scan_folders(&folders);
         for p in &problems {
@@ -709,6 +732,9 @@ fn run() -> Result<()> {
     }
     // (The mods' translations of the data, shown in the language picked.)
     in_play.translate();
+    if let Some(sitting) = sitting {
+        return app::launcher_pictures::run(args, mounted.vfs, in_play, config, sitting);
+    }
     app::run(args, mounted.vfs, in_play, config, profile)
 }
 
@@ -719,7 +745,7 @@ mod startup_tests {
     #[test]
     fn automated_runs_suppress_error_dialogs_including_launcher_benchmarks() {
         for flags in [vec!["--benchmark", "report.json"], vec!["--screenshot", "frame.png"],
-            vec!["--net-check-tick", "30"], vec!["--auto-start", "2"]]
+            vec!["--net-check-tick", "30"], vec!["--auto-start", "2"], vec!["--launcher-pictures", "pictures", "--shots", "classic/battle"]]
         {
             let args = Args::try_parse_from(std::iter::once("ta-reborn").chain(flags)).unwrap();
             assert!(args.unattended());

@@ -183,9 +183,10 @@ fn dgun_trail(last: Vec3, to: Vec3, step: f32) -> (Vec<Vec3>, Vec3) {
     (marks, end)
 }
 
-/// Seconds scorch marks take to fade away, and how many are kept.
+/// Seconds scorch marks take to fade away, and how many are kept; their picture's side.
 const SCORCH_LIFE: f32 = 60.0;
 const MAX_SCORCHES: usize = 400;
+const SCORCH_TEXELS: u32 = 128;
 /// Seconds a wreck burns with flames, and smoulders in total (a unit without a death blast:
 /// its fuel; a wreck's own by its size, see `unit_died`), and the most burning at once.
 const FIRE_TIME: f32 = 7.0;
@@ -268,6 +269,9 @@ pub struct Detail {
     /// Scales weather density (0 = none).
     pub weather: f32,
     pub tracks: bool,
+    /// Walkers leave their footprints beside the tanks' tracks (in every battle; not in the
+    /// launcher's pictures, where rows of them from above look like a fault).
+    pub prints: bool,
     /// Most GPU particles alive at once, and the share of each burst's particles emitted.
     pub particles: u32,
     pub particle_density: f32,
@@ -281,13 +285,13 @@ impl Detail {
             ta_config::Quality::High => (1.0, 1.0, true, 1 << 17, 1.0),
             ta_config::Quality::Ultra => (2.0, 1.4, true, 1 << 18, 1.5),
         };
-        Detail { budget, weather: if g.weather { weather } else { 0.0 }, tracks, particles, particle_density }
+        Detail { budget, weather: if g.weather { weather } else { 0.0 }, tracks, prints: true, particles, particle_density }
     }
 }
 
 impl Default for Detail {
     fn default() -> Detail {
-        Detail { budget: 1.0, weather: 1.0, tracks: true, particles: 1 << 17, particle_density: 1.0 }
+        Detail { budget: 1.0, weather: 1.0, tracks: true, prints: true, particles: 1 << 17, particle_density: 1.0 }
     }
 }
 
@@ -601,10 +605,13 @@ fn ours(e: &SimEvent, sim: &Sim, player: u8) -> bool {
     }
 }
 
-/// A puff of smoke `size` texels square, of shape `shape` (each its own lumps): a billow of
-/// fractal noise, denser inside and soft-edged, shading itself (its dense heart darker, its
-/// thin fringes lighter, as lit smoke is), and nothing at the square's border.
-fn billow_pixels(size: u32, shape: u32) -> Vec<u8> {
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Value noise (0..1, a lump a unit across), each `shape` its own.
+fn value_noise(shape: u32, x: f32, y: f32) -> f32 {
     let hash = |x: i32, y: i32| {
         let mut h = (x as u32).wrapping_mul(0x8DA6_B343) ^ (y as u32).wrapping_mul(0xD816_3841) ^ shape.wrapping_mul(0xCB1A_B31F);
         h ^= h >> 13;
@@ -612,19 +619,51 @@ fn billow_pixels(size: u32, shape: u32) -> Vec<u8> {
         h ^= h >> 15;
         (h & 0xFFFF) as f32 / 65535.0
     };
-    let value_noise = |x: f32, y: f32| {
-        let (x0, y0) = (x.floor(), y.floor());
-        let (fx, fy) = (x - x0, y - y0);
-        let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-        let (ix, iy) = (x0 as i32, y0 as i32);
-        let a = hash(ix, iy) + (hash(ix + 1, iy) - hash(ix, iy)) * sx;
-        let b = hash(ix, iy + 1) + (hash(ix + 1, iy + 1) - hash(ix, iy + 1)) * sx;
-        a + (b - a) * sy
-    };
-    let smooth = |e0: f32, e1: f32, x: f32| {
-        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let (ix, iy) = (x0 as i32, y0 as i32);
+    let a = hash(ix, iy) + (hash(ix + 1, iy) - hash(ix, iy)) * sx;
+    let b = hash(ix, iy + 1) + (hash(ix + 1, iy + 1) - hash(ix, iy + 1)) * sx;
+    a + (b - a) * sy
+}
+
+/// The mark a blast burns into the ground, `size` texels square: charred in the middle, its soot
+/// thrown outwards in streaks of every length, patchy where the ground kept it off, and nothing at
+/// the square's border.
+fn scorch_pixels(size: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+            let v = (y as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+            let d = (u * u + v * v).sqrt();
+            // (Which way from the middle: noise along a circle, whole all the way round.)
+            let (c, s) = (u / d.max(1e-3), v / d.max(1e-3));
+            let streaks = value_noise(11, c * 2.6 + 9.0, s * 2.6 + 9.0) * 0.55 + value_noise(12, c * 7.0 + 19.0, s * 7.0 + 19.0) * 0.45;
+            let (mut n, mut amplitude, mut frequency) = (0.0, 0.5, 3.2);
+            for octave in 0..4 {
+                n += value_noise(13 + octave, u * frequency + 17.0, v * frequency + 31.0) * amplitude;
+                amplitude *= 0.5;
+                frequency *= 2.0;
+            }
+            let n = n / 0.9375;
+            // How far this way the soot went, and how much of it lies here.
+            let reach = 0.42 + 0.62 * streaks;
+            let char = 1.0 - smooth(0.12, 0.62, d + (n - 0.5) * 0.35);
+            let soot = (1.0 - smooth(0.25, reach, d + (n - 0.5) * 0.22)) * (0.45 + 0.75 * n);
+            let a = char.max(soot * 0.8) * (1.0 - smooth(0.82, 1.0, d));
+            let tone = 0.05 + n * 0.06;
+            out.extend_from_slice(&[(tone * 255.0) as u8, (tone * 0.9 * 255.0) as u8, (tone * 0.8 * 255.0) as u8, (a.clamp(0.0, 1.0) * 0.85 * 255.0) as u8]);
+        }
+    }
+    out
+}
+
+/// A puff of smoke `size` texels square, of shape `shape` (each its own lumps): a billow of
+/// fractal noise, denser inside and soft-edged, shading itself (its dense heart darker, its
+/// thin fringes lighter, as lit smoke is), and nothing at the square's border.
+fn billow_pixels(size: u32, shape: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
@@ -633,7 +672,7 @@ fn billow_pixels(size: u32, shape: u32) -> Vec<u8> {
             let d = (u * u + v * v).sqrt();
             let (mut n, mut amplitude, mut frequency) = (0.0, 0.5, 2.4);
             for octave in 0..4 {
-                n += value_noise(u * frequency + 17.0 + octave as f32 * 5.3, v * frequency + 31.0) * amplitude;
+                n += value_noise(shape, u * frequency + 17.0 + octave as f32 * 5.3, v * frequency + 31.0) * amplitude;
                 amplitude *= 0.5;
                 frequency *= 2.0;
             }
@@ -673,21 +712,8 @@ impl Effects {
             .expect("atlas");
         let smoke = [0, 1, 2, 3].map(|shape| atlas.add_rgba(64, 64, &billow_pixels(64, shape), 31.5, 31.5).expect("atlas"));
         let flake = atlas.add_rgba(16, 16, &radial(16, |d| [1.0, 1.0, 1.0, (1.0 - d * d).max(0.0).powi(2)]), 7.5, 7.5).expect("atlas");
-        // Scorch: a dark, ragged blotch (value noise breaks up the circle).
-        let scorch_size = 64u32;
-        let mut scorch = Vec::with_capacity((scorch_size * scorch_size * 4) as usize);
-        let hash = |x: i32, y: i32| ((x.wrapping_mul(374761393).wrapping_add(y.wrapping_mul(668265263)) as u32 ^ 0x5bd1e995).wrapping_mul(0x27d4eb2d) >> 24) as f32 / 255.0;
-        for y in 0..scorch_size as i32 {
-            for x in 0..scorch_size as i32 {
-                let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
-                let d = (dx * dx + dy * dy).sqrt() / 31.5;
-                let n = hash(x / 4, y / 4) * 0.5 + hash(x / 9, y / 9) * 0.5;
-                let a = ((1.0 - d) * 1.6 - 0.35 + (n - 0.5) * 0.7).clamp(0.0, 1.0).powf(1.3);
-                let v = 0.06 + n * 0.05;
-                scorch.extend_from_slice(&[(v * 255.0) as u8, (v * 0.9 * 255.0) as u8, (v * 0.8 * 255.0) as u8, (a * 0.85 * 255.0) as u8]);
-            }
-        }
-        let scorch_sprite = atlas.add_rgba(scorch_size, scorch_size, &scorch, 31.5, 31.5).expect("atlas");
+        let scorch_middle = (SCORCH_TEXELS as f32 - 1.0) / 2.0;
+        let scorch_sprite = atlas.add_rgba(SCORCH_TEXELS, SCORCH_TEXELS, &scorch_pixels(SCORCH_TEXELS), scorch_middle, scorch_middle).expect("atlas");
 
         let track_sprite = atlas.add_rgba(32, 16, &ambient::track_pixels(32, 16), 15.5, 7.5).expect("atlas");
         // The soles' prints: one picture for each of a few proportions (a Flea's near-square foot,
@@ -1251,7 +1277,7 @@ impl Effects {
         self.scorches.retain(|s| now - s.start < SCORCH_LIFE);
         for s in &self.scorches {
             let fade = (1.0 - (now - s.start) / SCORCH_LIFE).clamp(0.0, 1.0).powf(0.6);
-            self.decals.push(SpriteInstance::new([s.pos.x, s.pos.y + 0.15, s.pos.z], self.scorch_sprite).scale(s.size / 64.0).alpha(fade).rotation(s.rotation));
+            self.decals.push(SpriteInstance::new([s.pos.x, s.pos.y + 0.15, s.pos.z], self.scorch_sprite).scale(s.size / SCORCH_TEXELS as f32).alpha(fade).rotation(s.rotation));
         }
         self.burning.retain(|b| now - b.start < b.smoulder);
         let mut puffs = Vec::new();
@@ -2381,6 +2407,37 @@ mod burst_tests {
         assert!(!on_the_ground(75.0, 20.0, 75.0), "a ship");
         assert!(!on_the_ground(185.0, 20.0, 75.0), "a seaplane over the sea");
         assert!(on_the_ground(3.0, 0.0, 0.0), "land on a map without water");
+    }
+}
+
+#[cfg(test)]
+mod scorch_tests {
+    use super::*;
+
+    /// A blast's mark is soot, not tiles: nowhere a step between neighbours that an eye would take for an edge, dark in the
+    /// middle, gone before the picture's border, and ragged (as far out, not everywhere as dark).
+    #[test]
+    fn a_blasts_mark_has_no_squares_in_it() {
+        let size = SCORCH_TEXELS;
+        let pixels = scorch_pixels(size);
+        let alpha = |x: u32, y: u32| pixels[((y * size + x) * 4 + 3) as usize];
+        for y in 0..size {
+            for x in 1..size {
+                let step = alpha(x, y).abs_diff(alpha(x - 1, y)).max(alpha(y, x).abs_diff(alpha(y, x - 1)));
+                assert!(step < 40, "a step of {step} at ({x}, {y})");
+            }
+        }
+        assert!(alpha(size / 2, size / 2) > 170);
+        assert!((0..size).all(|i| alpha(i, 0) == 0 && alpha(0, i) == 0 && alpha(i, size - 1) == 0 && alpha(size - 1, i) == 0));
+        let round: Vec<u8> = (0..64)
+            .map(|i| {
+                let (s, c) = (i as f32 / 64.0 * std::f32::consts::TAU).sin_cos();
+                let at = |k: f32| ((k * 0.55 + 1.0) * 0.5 * size as f32) as u32;
+                alpha(at(c), at(s))
+            })
+            .collect();
+        let (least, most) = (round.iter().min().unwrap(), round.iter().max().unwrap());
+        assert!(most - least > 60, "a disc: {least}..{most}");
     }
 }
 

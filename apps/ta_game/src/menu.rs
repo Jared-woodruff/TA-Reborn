@@ -27,7 +27,7 @@ pub(crate) use tests::assets as test_assets;
 
 pub use record_prompt::installed_now;
 pub(crate) use rules::{ModPreset, mutator_tags, read_mod_presets};
-pub(crate) use skirmish::{free_marker, marker, spanning_tree, you_label};
+pub(crate) use skirmish::{free_marker, marker, on_the_wall, spanning_tree, you_label};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {

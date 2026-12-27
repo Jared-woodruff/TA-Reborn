@@ -181,8 +181,9 @@ impl LauncherApp {
     }
 
     /// The banner's land in `inside`, `time` into the ambient clock; none while there is no map to show, or
-    /// it can only be shown flat. `held`: a capture's, the same each time.
-    pub(super) fn land_scene(&mut self, ui: &egui::Ui, inside: Rect, time: f64, held: bool) -> Option<Scene> {
+    /// it can only be shown flat. `held`: a capture's, the same each time. `rests`: nothing of it is seen now
+    /// (it is drawn once as it stands, so that it is there when it is).
+    pub(super) fn land_scene(&mut self, ui: &egui::Ui, inside: Rect, time: f64, held: bool, rests: bool) -> Option<Scene> {
         if !self.has_land() {
             return None;
         }
@@ -191,7 +192,8 @@ impl LauncherApp {
         let still = motion::reduced(&ctx);
         // (Too much for the card, it stands as it is, and in the light of a launch at once.)
         let pace = self.reliefs.pace(Place::Banner);
-        let moving = !still && !held && !pace.stands();
+        let stands = rests || pace.stands();
+        let moving = !still && !held && !stands;
         let source = self.land_source()?;
         let shown = self.hero.shown.as_ref()?;
         let way = Way::of(&self.config);
@@ -227,18 +229,18 @@ impl LauncherApp {
             return Some(Scene { under: under.filter(|_| live.is_none()), live });
         }
         let since = |length: f32| last.as_ref().map_or(0.0, |shown| if still || held { 1.0 } else { motion::progress(now, shown.since.max(self.land.not_before), length) });
-        let risen = if self.land.stood || still || held { 1.0 } else { motion::out_cubic(since(RISE)) };
-        let come = motion::smooth(since(HAND_OVER));
+        let risen = if self.land.stood || still || held || rests { 1.0 } else { motion::out_cubic(since(RISE)) };
+        let come = if rests { 1.0 } else { motion::smooth(since(HAND_OVER)) };
         let moves = risen < 1.0 || come < 1.0 || brightens;
         // It drifts from where it was first seen, so that the live picture is at first the one kept; by
         // itself, a picture at a time as far apart as the card can well do. Standing still it stays where it
         // has come to, and would go on from there.
-        if pace.stands() && !held {
+        if stands && !held {
             self.land.from = self.land.from.map(|_| time - self.land.drift);
         }
         self.land.drift = match (held, self.land.from) {
             (true, _) => time,
-            (_, Some(from)) if !still => if moves || pace.stands() { time - from } else { ((time - from) * pace.rate()).floor() / pace.rate() },
+            (_, Some(from)) if !still => if moves || stands { time - from } else { ((time - from) * pace.rate()).floor() / pace.rate() },
             _ => 0.0,
         };
         let drift = self.land.drift as f32;

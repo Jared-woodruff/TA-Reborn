@@ -160,6 +160,7 @@ settings! {
         "LAUNCHER SOUNDS": audio.launcher_sounds;
         "LOOK FOR UPDATES": updates.check;
         "THEMED LAUNCHER CURSORS": launcher.themed_cursor;
+        "BATTLE PICTURES": launcher.battle_pictures;
         "ENABLE EXPERIMENTAL FEATURES": launcher.experimental_features;
     }
 }
