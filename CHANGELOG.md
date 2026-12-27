@@ -226,6 +226,14 @@
 - In first person your shots hit whatever they meet, your own and your allies' units and buildings as
   the enemy's: lasers and flames flew through them. Units you are not driving still fire past their
   own side as before.
+- Aircraft bank as they turn around. Bombers leaned so little, and transports, gunships and
+  construction aircraft hardly at all, that from above they turned flat.
+- Aircraft fly on past the edge of the map as they turn or come away from an attack. They slid along
+  it, as if along a wall. They still cannot be sent past it, and can be shot at out there.
+- Planes fly on smoothly from one patrol point, or one queued order, to the next. Fighters lost half
+  their speed for a moment at each.
+- Construction aircraft slow down, turn round and fly to where they are sent nose first, and glide to a stop at
+  their work. They slid there sideways or backwards, whichever way they pointed, and stopped dead.
 - A unit in more than one control group shows the number of each of them beside its health bar; it
   showed only the lowest, so putting it in another group as well seemed to do nothing.
 - Saved games keep your control groups. Loading one lost them all. (Saves made before this load as

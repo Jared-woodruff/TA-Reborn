@@ -1486,13 +1486,10 @@ impl Sim {
             } else {
                 let side = FxVec3::new(-to.z / dist.to_int().max(1), Fx::ZERO, to.x / dist.to_int().max(1));
                 let drawn_in = ((dist - Fx::from_int(160)) / Fx::from_int(640)).clamp(Fx::ZERO, Fx::ONE);
-                let (w, h) = self.world.size_px();
-                let p = tp + side.scale(FAN_SPACING * u.fan as i64 * drawn_in);
-                FxVec3::new(p.x.clamp(Fx::ZERO, w), tp.y, p.z.clamp(Fx::ZERO, h))
+                crate::sim::within_flight(&self.world, tp + side.scale(FAN_SPACING * u.fan as i64 * drawn_in))
             }
         };
         let overshoot = self.pass_overshoot(self.types.get(u.type_id));
-        let (w, h) = self.world.size_px();
         let forward = heading_vector(u.heading);
         let (pos, runout, goal, ticks) = (u.pos, u.pass_runout && u.air_pass, u.path_goal, u.pass_ticks);
         let (next_goal, next_runout) = if runout {
@@ -1504,7 +1501,7 @@ impl Sim {
             let over = to.length_xz() < Fx::from_int(24) || ahead < Fx::ZERO && to.length_xz() < overshoot / 2;
             if over {
                 let end = pos + forward.scale(overshoot);
-                (FxVec3::new(end.x.clamp(Fx::ZERO, w), tp.y, end.z.clamp(Fx::ZERO, h)), true)
+                (crate::sim::within_flight(&self.world, FxVec3::new(end.x, tp.y, end.z)), true)
             } else {
                 (aim, false)
             }
@@ -2611,9 +2608,11 @@ impl Sim {
     }
 
     /// Places the corpse feature of unit `of`, dead (`corpse_type` 1 = wreck, 2 = heap, 3 =
-    /// nothing): a blocking one on the ground a building held, which it gives up to it.
+    /// nothing): a blocking one on the ground a building held, which it gives up to it. An aircraft
+    /// destroyed past the map's edge leaves none: nothing on the ground could come to it.
     fn spawn_wreck(&mut self, corpse: &str, corpse_type: i32, pos: FxVec3, heading: i32, of: UnitId) {
-        if corpse.is_empty() || corpse_type >= 3 {
+        let (w, h) = self.world.size_px();
+        if corpse.is_empty() || corpse_type >= 3 || pos.x < Fx::ZERO || pos.x > w || pos.z < Fx::ZERO || pos.z > h {
             return;
         }
         let Some(mut def_id) = self.data.feature_id(corpse) else { return };

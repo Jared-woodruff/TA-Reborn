@@ -784,6 +784,10 @@ pub(crate) fn launch_directions(u: &UnitDef, model: &ModelDef) -> Vec<(usize, Fx
         .collect()
 }
 
+/// How fast a construction aircraft turns, slowed down to turn, at the least (angle units a tick: about
+/// in four and a half seconds).
+const AIR_CONSTRUCTOR_TURN: i32 = 240;
+
 impl UnitType {
     /// The way shots leave model piece `piece` (its [`UnitType::launch_directions`]), if its file
     /// names one.
@@ -828,6 +832,24 @@ impl UnitType {
     /// Fixed-wing combat aircraft: they attack in passes and can't hover over a target.
     pub fn is_plane(&self) -> bool {
         self.locomotion == Locomotion::Air && !self.hover_attack && self.weapons.iter().any(|w| w.is_some())
+    }
+
+    /// A construction aircraft: it hovers over its work, and flies to it as a plane does, along its
+    /// nose, coming round in a turn (`Sim::update_air`).
+    pub fn is_air_constructor(&self) -> bool {
+        self.locomotion == Locomotion::Air && self.is_builder && !self.is_factory && !self.is_plane()
+    }
+
+    /// How fast an aircraft turns (angle units a tick). TA's construction aircraft say 90, twelve
+    /// seconds to turn about, which they hid by sliding along whichever way they pointed.
+    pub fn flight_turn_rate(&self) -> i32 {
+        if self.is_air_constructor() { self.turn_rate.max(AIR_CONSTRUCTOR_TURN) } else { self.turn_rate }
+    }
+
+    /// How fast an aircraft flies as it comes round in a turn (px a tick): a construction aircraft slows
+    /// down for it, and turns tightly.
+    pub fn turning_speed(&self) -> Fx {
+        if self.is_air_constructor() { self.max_speed / 8 } else { self.max_speed }
     }
 
     /// Where it may set down, as an aircraft (`World::air_landing_height`): its footprint,
