@@ -73,11 +73,9 @@ impl Remedy {
     }
 }
 
-/// A picture filling `rect`, as through a window on it: the more it is lit (`hot`) the nearer and brighter it is, and it
-/// shifts a little against the pointer. At rest it has `light` of its light.
-fn window_on(ui: &Ui, response: &Response, texture: &TextureHandle, rect: Rect, hot: f32, light: f32) {
-    let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { posters::leaning(ui, response, rect, hot > 0.0 && response.hovered()) };
-    let uv = deck::window(texture.size_vec2(), rect, 0.97 - 0.07 * motion::smooth(hot), lean);
+/// A picture filling `rect`, as bright as it is lit (`hot`): at rest it has `light` of its light.
+fn window_on(ui: &Ui, texture: &TextureHandle, rect: Rect, hot: f32, light: f32) {
+    let uv = deck::window(texture.size_vec2(), rect, 1.0, Vec2::ZERO);
     ui.painter().image(texture.id(), rect, uv, Color32::from_gray((255.0 * egui::lerp(light..=1.0, hot)) as u8));
 }
 
@@ -492,11 +490,11 @@ impl LauncherApp {
         let picture = bay.with_max_x(bay.min.x + (bay.height() * shape).clamp(bay.width() * 0.26, most)).round_ui();
         let seen = ui.painter().with_clip_rect(ui.clip_rect().intersect(picture));
         match map {
-            Some(Some(map)) => window_on(ui, &response, &map, picture, hot, 0.84),
+            Some(Some(map)) => window_on(ui, &map, picture, hot, 0.84),
             Some(None) => { seen.add(metal::vgrad(picture, INSET, PANEL)); }
             None => {
                 let ink = match self.posters.picture(ui.ctx(), told.mode) {
-                    Some((poster, come)) => { window_on(ui, &response, poster, picture, hot, 0.72 * come); TEXT_BRIGHT }
+                    Some((poster, come)) => { window_on(ui, poster, picture, hot, 0.72 * come); TEXT_BRIGHT }
                     None => STEEL,
                 };
                 if picture.height() < 70.0 { deck::paint_mode_glyph(&seen, told.mode, picture.center(), 1.0, ink); }
@@ -714,7 +712,7 @@ impl LauncherApp {
             let hot = heat(&place, &response);
             let first = newcomer && mode == Mode::Tutorial;
             let picture = bay.with_max_y(bay.max.y - foot);
-            if let Some((poster, come)) = self.posters.picture(ui.ctx(), mode) { window_on(&place, &response, poster, picture, hot, 0.82 * come); }
+            if let Some((poster, come)) = self.posters.picture(ui.ctx(), mode) { window_on(&place, poster, picture, hot, 0.82 * come); }
             let under = bay.with_min_y(picture.max.y);
             let painter = place.painter();
             let lit = if first { 0.7 + 0.3 * hot } else { hot };

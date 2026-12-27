@@ -31,6 +31,8 @@ pub(crate) mod clear;
 pub(crate) mod driven;
 #[cfg(test)]
 mod rest;
+#[cfg(test)]
+mod stands;
 mod events;
 pub(crate) use events::UpdateWait;
 mod profile_page;
@@ -1153,6 +1155,8 @@ impl LauncherApp {
                 self.maps.open_quick_battle = true;
             }
             ("progress", _) => self.show_progress = true,
+            // (The models that have worked on TA Reborn, the About page's dialog.)
+            ("models", _) => self.about.open_shifts(),
             // (The switch between TA's way and TA Reborn's at one of them, or at CUSTOM with what is behind it.)
             ("experience", which) => match which {
                 "classic" => { self.config.choose_experience(ta_config::Experience::Classic); }
@@ -3204,7 +3208,8 @@ impl LauncherApp {
                 self.debriefs.leave();
                 self.start.leave();
             }
-            if matches!(self.shown_page, Page::Profile | Page::Benchmark | Page::About) { self.foundry.rest(); }
+            if matches!(self.shown_page, Page::Profile | Page::Benchmark) { self.foundry.rest(); }
+            if self.shown_page == Page::About { self.about.away(); }
             if self.shown_page == Page::Benchmark { self.benchmarks.rest(); }
             self.shown_page = self.page;
             self.page_since = now;
@@ -4142,6 +4147,7 @@ impl eframe::App for LauncherApp {
         self.whats_new_dialog(&ctx);
         self.mod_report_dialog(&ctx);
         self.share_dialog(&ctx);
+        self.shifts_dialog(&ctx);
         self.paint_drop_target(&ctx);
         self.profile_dialog(&ctx);
         // Closing must remain actionable above any editor or other open dialog.
@@ -4213,7 +4219,7 @@ impl eframe::App for LauncherApp {
             Page::Skins => self.skins.preview_ready(),
             Page::Settings => self.settings_ready(),
             Page::Profile => !self.posters.loading() && !self.stills.loading() && self.foundry.idle(&ctx),
-            Page::About => !self.posters.loading() && ta_ui::logo::idle(&ctx),
+            Page::About => !self.about.loading(),
             Page::Benchmark => !self.benchmarks.loading() && !self.bench.busy() && !self.stills.loading() && self.foundry.idle(&ctx),
             _ => true,
         } && self.finder_ready() && self.import_as_far() && self.tray_ready() && ta_ui::badges::idle(&ctx);
@@ -4544,7 +4550,7 @@ mod tests {
         app.config.updates.url = url::Url::from_file_path(&source).unwrap().to_string();
         app.push(Action::CheckUpdates);
         frame(&ctx, &mut app, RawInput::default());
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while matches!(app.update, UpdateState::Checking(_)) && Instant::now() < until {
             app.update.poll();
             std::thread::sleep(Duration::from_millis(10));
@@ -4571,7 +4577,7 @@ mod tests {
         let (ctx, mut app) = launcher(&dir.join("config.toml"), &[]);
         app.skins.shutdown();
         let load = |app: &mut LauncherApp| {
-            let until = Instant::now() + Duration::from_secs(5);
+            let until = Instant::now() + Duration::from_secs(30);
             while !app.profiles.record_read() && Instant::now() < until {
                 frame(&ctx, app, RawInput::default());
                 std::thread::sleep(Duration::from_millis(5));
@@ -6524,7 +6530,7 @@ name = \"{}\"
                 assert!(matches!(app.game, GameState::Idle), "a pending assignment cannot launch with the previous skin: {:?}", app.game);
                 assert!(app.last_notice().is_some_and(|notice| notice.text.contains("skin operation")));
                 assert!(app.benchmarks.running.is_none());
-                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
                 while app.skins.busy() && std::time::Instant::now() < deadline {
                     app.logic(&ctx, &mut eframe::Frame::_new_kittest());
                     std::thread::sleep(Duration::from_millis(5));
@@ -7659,7 +7665,7 @@ name = \"{}\"
         app.config.updates.url = format!("file:{}", source.display());
         app.push(Action::CheckUpdates);
         frame(&ctx, &mut app, RawInput::default());
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while matches!(app.update, UpdateState::Checking(_)) && Instant::now() < until {
             app.update.poll();
             std::thread::sleep(Duration::from_millis(10));

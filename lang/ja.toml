@@ -5465,6 +5465,15 @@ name = "日本語"
 "SETTINGS FILE COULD NOT BE READ" = "設定ファイルを読み込めませんでした"
 "Defaults are in use. The file will be backed up to config.toml.bak before your next change is saved." = "既定値を使用しています。次に変更を保存する前に、ファイルはconfig.toml.bakにバックアップされます。"
 
+# apps/ta_launcher/src/pages/shifts.rs
+"DEVELOPMENT" = "開発"
+"QUALITY ASSURANCE" = "品質保証"
+"The AI models that have written TA Reborn's code and checked it, each in its time" = "TA Rebornのコードを書き、確かめてきたAIモデルたち"
+"MODEL BY MODEL" = "モデルの歩み"
+"First line of code, 28 September 2026" = "最初の1行、2026年9月28日"
+"Release {version}, {date}" = "リリース{version}、{date}"
+"Close" = "閉じる"
+
 # apps/ta_launcher/src/pages/skin_editor.rs
 "Olive drab" = "オリーブドラブ"
 "Desert" = "砂漠"
@@ -5939,7 +5948,6 @@ name = "日本語"
 "The new version is downloaded and checked: the launcher closes and comes back on it" = "新しいバージョンのダウンロードと確認が完了しています：ランチャーはいったん終了し、新しいバージョンで再起動します"
 "What the new version brings" = "新しいバージョンの変更点"
 "Checking for updates…" = "アップデートを確認中…"
-"Close" = "閉じる"
 
 # apps/ta_launcher/src/persist.rs
 "The settings could not be saved." = "設定を保存できませんでした。"
@@ -6274,12 +6282,19 @@ name = "日本語"
 # crates/ta_ui/src/credits.rs
 "PROJECT LEAD" = "プロジェクトリーダー"
 "Project Lead: {name}" = "プロジェクトリーダー：{name}"
-"DEVELOPMENT" = "開発"
 "Development: {name}" = "開発：{name}"
-"QUALITY ASSURANCE" = "品質保証"
 "Quality Assurance: {name}" = "品質保証：{name}"
 "VOICE" = "音声"
 "Voice: {name}" = "音声：{name}"
+"Since December 2026" = "2026年12月から"
+"Release 1.1.6 and since: maps on a sand table, the loading screens, and the new look of the launcher and the game." = "リリース1.1.6以降：砂盤に載ったマップ、ロード画面、ランチャーとゲームの新しい外観。"
+"September to December 2026" = "2026年9月から12月まで"
+"From the first line of code to release 1.1.5: the engine, the campaigns, multiplayer, Conquest and this launcher." = "最初の1行からリリース1.1.5まで：エンジン、キャンペーン、マルチプレイ、征服、そしてこのランチャー。"
+"10 November 2026" = "2026年11月10日"
+"A day's work: the project's page on GitHub, and the first frame of a battle." = "一日の仕事：GitHubのプロジェクトページと、戦闘の最初の1フレーム。"
+"Reviews the changes before they go in, from release 1.1.4 on." = "リリース1.1.4以降、変更を取り込む前にレビュー。"
+"Until December 2026" = "2026年12月まで"
+"Reviewed the changes, up to release 1.1.3." = "リリース1.1.3まで変更をレビュー。"
 
 # crates/ta_ui/src/keys.rs
 "no key" = "キーなし"

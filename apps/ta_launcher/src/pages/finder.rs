@@ -39,9 +39,8 @@ use found::{Command, Group, Hit, Said, Verb, What};
 
 /// How long a thing is chosen before its battlefield is drawn: not each one the arrows pass.
 const REST: f64 = 0.15;
-/// How long its picture takes to come up, and to come nearer.
+/// How long its picture takes to come up.
 const COME: f32 = 0.16;
-const NEARER: f32 = 0.45;
 /// How many battlefields drawn for it are kept in memory.
 const DRAWN: usize = 12;
 /// The frame round what is in it: the dialog's plate, its pipes and their margins; and the least of the page
@@ -741,8 +740,7 @@ impl LauncherApp {
         let ctx = ui.ctx().clone();
         let age = if motion::reduced(&ctx) { f64::MAX } else { ctx.input(|i| i.time) - self.finder.since };
         let light = motion::smooth(motion::progress(age, 0.0, COME));
-        let near = motion::out_cubic(motion::progress(age, 0.0, NEARER));
-        if near < 1.0 {
+        if light < 1.0 {
             ctx.request_repaint();
         }
         let frame = Framed { at: rect, inside: rect.shrink(Framed::EDGE), hot: 0.0, on: false };
@@ -779,7 +777,7 @@ impl LauncherApp {
         // The picture has the rest of the height.
         let tall = (words.max.y - foot - 8.0 - under - 2.0 - inside.min.y).clamp(48.0, inside.width() * 0.92).round();
         let picture = Rect::from_min_size(inside.min, vec2(inside.width(), tall));
-        self.paint_large(ui, picture, hit, light, near);
+        self.paint_large(ui, picture, hit, light);
         fade_out(&painter, Rect::from_min_max(pos2(picture.min.x, picture.max.y - (tall * 0.6).min(150.0)), picture.max), BG_DEEP);
         frame.rim(&painter, false);
         // (They come up with it.)
@@ -806,12 +804,11 @@ impl LauncherApp {
 
     /// The picture of the one chosen: its land in relief once that is drawn, and from above until then; a poster; a
     /// mod's banner; its mark on a boss of steel over the world by night.
-    fn paint_large(&mut self, ui: &mut Ui, rect: Rect, hit: &Hit, light: f32, near: f32) {
+    fn paint_large(&mut self, ui: &mut Ui, rect: Rect, hit: &Hit, light: f32) {
         let ctx = ui.ctx().clone();
-        let zoom = egui::lerp(1.0..=0.94, near);
         let tint = |light: f32| Color32::from_gray((255.0 * light) as u8);
         let fill = |painter: &Painter, picture: &TextureHandle, tint: Color32| {
-            painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, zoom, Vec2::ZERO), tint);
+            painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0, Vec2::ZERO), tint);
         };
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
         let land = self.land_of(&hit.what).and_then(|field| self.stills.picture(&field.map).map(|(picture, since)| (picture.clone(), posters::come(&ctx, since))));
@@ -821,7 +818,7 @@ impl LauncherApp {
                 Shown::Picture(picture) => fill(&painter, &picture, tint(0.3 + 0.55 * light)),
                 Shown::Banner(item) => {
                     // (Kept a little lit, whether it is on or not: it is looked at.)
-                    self.mod_picture(ui, rect, &item, &Seen { near: 1.0, ..Seen::small(rect, 0) });
+                    self.mod_picture(ui, rect, &item, &Seen { hot: 1.0, ..Seen::small(rect, 0) });
                     painter.rect_filled(rect, 0.0, Color32::from_black_alpha((170.0 * (1.0 - light)) as u8));
                 }
                 Shown::Colours(colours) => crate::library::colour_chips(ui, rect, &colours),

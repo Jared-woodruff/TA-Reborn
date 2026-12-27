@@ -5465,6 +5465,15 @@ name = "Polski"
 "SETTINGS FILE COULD NOT BE READ" = "NIE MOŻNA ODCZYTAĆ PLIKU USTAWIEŃ"
 "Defaults are in use. The file will be backed up to config.toml.bak before your next change is saved." = "Używane są ustawienia domyślne. Przed zapisaniem kolejnej zmiany plik zostanie skopiowany do config.toml.bak."
 
+# apps/ta_launcher/src/pages/shifts.rs
+"DEVELOPMENT" = "PROGRAMOWANIE"
+"QUALITY ASSURANCE" = "KONTROLA JAKOŚCI"
+"The AI models that have written TA Reborn's code and checked it, each in its time" = "Modele AI, które pisały kod TA Reborn i go sprawdzały, każdy w swoim czasie"
+"MODEL BY MODEL" = "MODEL PO MODELU"
+"First line of code, 28 September 2026" = "Pierwsza linia kodu, 28 września 2026"
+"Release {version}, {date}" = "Wydanie {version}, {date}"
+"Close" = "Zamknij"
+
 # apps/ta_launcher/src/pages/skin_editor.rs
 "Olive drab" = "Oliwkowy"
 "Desert" = "Pustynia"
@@ -5939,7 +5948,6 @@ name = "Polski"
 "The new version is downloaded and checked: the launcher closes and comes back on it" = "Nowa wersja została pobrana i sprawdzona: launcher zamknie się i wróci już w tej wersji"
 "What the new version brings" = "Co wnosi nowa wersja"
 "Checking for updates…" = "Sprawdzanie aktualizacji…"
-"Close" = "Zamknij"
 
 # apps/ta_launcher/src/persist.rs
 "The settings could not be saved." = "Nie udało się zapisać ustawień."
@@ -6274,12 +6282,19 @@ name = "Polski"
 # crates/ta_ui/src/credits.rs
 "PROJECT LEAD" = "KIEROWNIK PROJEKTU"
 "Project Lead: {name}" = "Kierownik projektu: {name}"
-"DEVELOPMENT" = "PROGRAMOWANIE"
 "Development: {name}" = "Programowanie: {name}"
-"QUALITY ASSURANCE" = "KONTROLA JAKOŚCI"
 "Quality Assurance: {name}" = "Kontrola jakości: {name}"
 "VOICE" = "GŁOS"
 "Voice: {name}" = "Głos: {name}"
+"Since December 2026" = "Od grudnia 2026"
+"Release 1.1.6 and since: maps on a sand table, the loading screens, and the new look of the launcher and the game." = "Wydanie 1.1.6 i dalej: mapy na stole plastycznym, ekrany wczytywania oraz nowy wygląd launchera i gry."
+"September to December 2026" = "Od września do grudnia 2026"
+"From the first line of code to release 1.1.5: the engine, the campaigns, multiplayer, Conquest and this launcher." = "Od pierwszej linii kodu do wydania 1.1.5: silnik, kampanie, tryb wieloosobowy, Podbój i ten launcher."
+"10 November 2026" = "10 listopada 2026"
+"A day's work: the project's page on GitHub, and the first frame of a battle." = "Praca jednego dnia: strona projektu na GitHubie i pierwsza klatka bitwy."
+"Reviews the changes before they go in, from release 1.1.4 on." = "Sprawdza zmiany, zanim trafią do gry, od wydania 1.1.4."
+"Until December 2026" = "Do grudnia 2026"
+"Reviewed the changes, up to release 1.1.3." = "Sprawdzał zmiany do wydania 1.1.3."
 
 # crates/ta_ui/src/keys.rs
 "no key" = "brak klawisza"

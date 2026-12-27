@@ -17,7 +17,6 @@ use super::deck::{self, Mode};
 use super::plate::{self, Asked};
 use super::service::{called, ended, field, kind, land_name, none_yet, when};
 use crate::app::LauncherApp;
-use crate::foundry;
 use crate::library::screen::{self, Screen, Stand, by};
 use crate::library::{self, Card, Column, Empty, Fact};
 use crate::theme::*;
@@ -238,10 +237,8 @@ impl LauncherApp {
             let this = this.borrow();
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 0.0, INSET);
-            let stance = foundry::follows(ui, Id::new("battle_land"), rect, rect);
             if let Some((picture, come)) = this.battlefield_of(ui.ctx(), map, way) {
-                let lean = vec2(-stance.right / 0.44, -stance.down / 0.30) * 0.7;
-                painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 0.92, lean), Color32::from_gray((255.0 * come) as u8));
+                painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0, Vec2::ZERO), Color32::from_gray((255.0 * come) as u8));
             }
             land_name(ui, rect, weight, &told.name, Id::new("battle_land_name"));
             library::ribbon(ui, rect, told.word);

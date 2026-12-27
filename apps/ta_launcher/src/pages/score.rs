@@ -1,5 +1,5 @@
 //! The plate at the head of the Benchmark page: what this computer came to, over the scenes it was measured
-//! on. Its class is a medal that turns to the pointer (`crate::foundry`), with the score beside it and the
+//! on. Its class is a medal (`crate::foundry`), with the score beside it and the
 //! three parts of that under them, each a row of lights; along the foot runs the road through the classes, lit
 //! as far as the score has come, the medal of the next one built as far as that. The scenes are the pictures the
 //! run took, the one looked at large on the plate, all eight in bays under it.
@@ -463,7 +463,7 @@ impl Scoreboard {
 
         // What is told.
         let medal = place(plan.medal);
-        let stance = foundry::follows(ui, plate.id.with("stance"), medal, rect);
+        let stance = foundry::gleams(ui, plate.id.with("stance"), ui.rect_contains_pointer(medal));
         let come = if moves { motion::progress(now, self.came, SWING) } else { 1.0 };
         if come < 1.0 {
             ctx.request_repaint();
@@ -530,11 +530,10 @@ impl Scoreboard {
             ctx.request_repaint();
         }
         let hot = ctx.animate_bool_with_time(response.id.with("hot"), response.hovered() || response.has_focus(), if motion::reduced(&ctx) { 0.0 } else { 0.25 });
-        let lean = if motion::reduced(&ctx) { Vec2::ZERO } else { posters::leaning(ui, &response, screen, response.hovered()) };
         for (scene, share) in [(before.filter(|_| passes < 1.0), 1.0), (Some(k), motion::smooth(passes))] {
             let Some(scene) = scene else { continue };
             if let Some((picture, light)) = picture_of(&ctx, seen, scene, part_of(run, scene)) {
-                let uv = deck::window(picture.size_vec2(), screen, 0.97 - 0.05 * motion::smooth(hot), lean);
+                let uv = deck::window(picture.size_vec2(), screen, 1.0, Vec2::ZERO);
                 painter.image(picture.id(), screen, uv, Color32::from_gray((255.0 * light) as u8).gamma_multiply(share));
             }
         }
@@ -627,7 +626,7 @@ impl Scoreboard {
         let hot = ctx.animate_bool_with_time(response.id.with("hot"), looked || response.hovered() || response.has_focus(), if motion::reduced(ctx) { 0.0 } else { 0.14 });
         if let Some((picture, light)) = picture_of(ctx, seen, k, part.map(|_| ())) {
             let light = light * egui::lerp(0.74..=1.0, hot) * egui::lerp(0.12..=1.0, lit);
-            painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0 - 0.06 * hot, Vec2::ZERO), Color32::from_gray((255.0 * light) as u8));
+            painter.image(picture.id(), rect, deck::window(picture.size_vec2(), rect, 1.0, Vec2::ZERO), Color32::from_gray((255.0 * light) as u8));
         }
         let inside = rect.shrink(steel::rib_half(weight) + 1.0);
         if let Some(part) = part {
@@ -933,7 +932,7 @@ fn road(ui: &Ui, foundry: &mut Foundry, id: Id, rect: Rect, along: Option<f32>, 
         let response = ui.interact(cell.shrink(side * 0.08), id.with(("class", k)), Sense::hover());
         let own = match large {
             Some((of, stance)) if of == k => stance,
-            _ => foundry::follows(ui, response.id.with("stance"), cell, cell),
+            _ => foundry::gleams(ui, response.id.with("stance"), response.hovered()),
         };
         let poured = along.map_or(0.0, |along| cast(k, along));
         foundry.paint(ui, painter, cell, Piece::Class(k), own, poured, 1.0);

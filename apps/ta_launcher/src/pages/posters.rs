@@ -6,8 +6,7 @@
 //! (`tools/launcher/posters.py`; what each shows, in `posters.toml` beside it). They come in a moment
 //! after the page: they are unpacked on a thread of their own.
 //!
-//! Under the pointer a picture brightens and draws nearer, and what it shows shifts a little against the
-//! pointer, as a view through a window does. Nothing moves with reduced motion, and nothing by itself.
+//! Under the pointer a picture brightens. Nothing in it moves, with the pointer or by itself.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -168,7 +167,7 @@ fn unpack(picture: &[u8]) -> ColorImage {
 }
 
 /// A picture in its frame, as it stands with the pointer (or the keys) on it or not: a window in slim steel on
-/// what it shows, which comes nearer and brightens under the pointer and shifts a little against it.
+/// what it shows, which brightens under the pointer and stands still.
 pub(super) struct Framed {
     /// Where it stands, and its picture inside the frame.
     pub at: Rect,
@@ -200,9 +199,8 @@ impl Framed {
 
     /// `texture` in the part `at` of the frame, by this light ([`light`](Self::light)), going out toward its right
     /// from `whole` of its width on (1: not at all).
-    pub(super) fn show_in(&self, ui: &Ui, response: &Response, texture: &TextureHandle, at: Rect, whole: f32, tint: Color32) {
-        let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { leaning(ui, response, at, self.on) };
-        let uv = deck::window(texture.size_vec2(), at, 0.95 - 0.07 * motion::smooth(self.hot), lean);
+    pub(super) fn show_in(&self, ui: &Ui, texture: &TextureHandle, at: Rect, whole: f32, tint: Color32) {
+        let uv = deck::window(texture.size_vec2(), at, 1.0, Vec2::ZERO);
         if whole >= 1.0 {
             ui.painter().image(texture.id(), at, uv, tint);
             return;
@@ -266,27 +264,6 @@ pub(super) fn lettered(ui: &Ui, name: &str, large: f32, room: f32) -> std::sync:
     let size = name.split_whitespace().filter_map(|word| widgets::fitted_galley(ui, |size| set(word, size), large, room, LEAST).job.sections.first().map(|section| section.format.font_id.size)).fold(large, f32::min);
     let two = widgets::wrapped_galley(ui, set(name, size), room);
     if two.rows.len() == 2 { two } else { line }
-}
-
-/// How far the view through a picture leans against the pointer (each axis -1 to 1), easing after it.
-pub(super) fn leaning(ui: &Ui, response: &Response, inside: Rect, on: bool) -> Vec2 {
-    let key = response.id.with("lean");
-    let target = match response.hover_pos().filter(|_| on) {
-        Some(at) => ((at - inside.center()) / (inside.size() * 0.5)).clamp(Vec2::splat(-1.0), Vec2::splat(1.0)),
-        None => Vec2::ZERO,
-    };
-    let was: Vec2 = ui.data(|d| d.get_temp(key)).unwrap_or(Vec2::ZERO);
-    if was == target {
-        return was;
-    }
-    let dt = ui.input(|i| i.stable_dt).min(0.05);
-    let mut lean = was + (target - was) * (1.0 - (-dt * 9.0).exp());
-    if (lean - target).length() < 0.004 {
-        lean = target;
-    }
-    ui.data_mut(|d| d.insert_temp(key, lean));
-    ui.ctx().request_repaint();
-    lean
 }
 
 /// The shade a picture's words stand on: whole from `top` to the foot of `rect`, easing to nothing above.

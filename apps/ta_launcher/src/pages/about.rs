@@ -1,5 +1,5 @@
-//! The About page. At its head the great logo stands before the sun as it comes over the world (`dawn.rs`), beside it
-//! what the game is, its version and its licence, and the ways on: the credits' film, the website, the source; on the
+//! The About page. At its head hangs the great logo in the yard it is built in, its last letter still under the
+//! nanolathe (`yard.rs`), beside it what the game is, its version and its licence, and the ways on: the credits' film, the website, the source; on the
 //! strip along its foot, where this version stands, with the way to a new one. Under it a tab
 //! each: the credits as a roll of plaques, roles over names; the project in three facts; the licences as three
 //! certificates; and the updates' settings beside this computer (copied for a report in one click) and the
@@ -16,9 +16,10 @@ use ta_ui::steel::{Lamp, Piece, Works};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_vfs::install;
 
-use super::about_art::{self, Mark, Plaque};
-use super::dawn::Dawn;
+use super::about_art::{self, Mark, Opens, Plaque};
+use super::shifts::Shifts;
 use super::wrapped;
+use super::yard::Yard;
 use crate::app::{Action, LauncherApp};
 use crate::launch;
 use crate::library::{self, Fact, screen};
@@ -45,8 +46,21 @@ enum Part {
 /// What the page keeps from one frame to the next.
 #[derive(Default)]
 pub(crate) struct About {
-    dawn: Dawn,
+    yard: Yard,
     part: Part,
+    /// The models that have worked on TA Reborn, a dialog.
+    pub(super) shifts: Shifts,
+}
+
+impl About {
+    /// The page has been left: its pictures are let go of.
+    pub(crate) fn away(&mut self) { self.yard.away(); }
+
+    /// Whether its pictures are still being made (for captures).
+    pub(crate) fn loading(&self) -> bool { self.yard.loading() }
+
+    /// The models that have written TA Reborn's code and checked it.
+    pub(crate) fn open_shifts(&mut self) { self.shifts.open(); }
 }
 
 impl LauncherApp {
@@ -70,19 +84,18 @@ impl LauncherApp {
 
     // ---- The head --------------------------------------------------------------------------
 
-    /// The head, on a page `view` tall: the logo before the sun, the words beside it, and the strip.
+    /// The head, on a page `view` tall: the logo in its yard, the words beside it, and the strip.
     fn about_head(&mut self, ui: &mut Ui, view: f32) {
         let ctx = ui.ctx().clone();
-        let (night, world) = (self.posters.night(&ctx), self.posters.world(&ctx));
-        let mut dawn = std::mem::take(&mut self.about.dawn);
-        let places = dawn.show(ui, (night.as_ref(), world.as_ref()), view, self.ambient, self.capture.is_some());
+        let mut yard = std::mem::take(&mut self.about.yard);
+        let places = yard.show(ui, view, self.ambient, self.capture.is_some());
         let mut words = ui.new_child(UiBuilder::new().id_salt("about_words").max_rect(places.words.translate(vec2(10.0 * (1.0 - places.come), 0.0))).layout(Layout::top_down(Align::Min)));
         words.multiply_opacity(places.come);
         self.head_words(&mut words);
         let mut strip = ui.new_child(UiBuilder::new().id_salt("about_strip").max_rect(places.strip).layout(Layout::top_down(Align::Min)));
         self.head_updates(&mut strip);
-        dawn.took(&ctx, words.min_rect().height(), strip.min_rect().height());
-        self.about.dawn = dawn;
+        yard.took(&ctx, words.min_rect().height(), strip.min_rect().height());
+        self.about.yard = yard;
     }
 
     /// The head's words: what the game is, its version, build and licence, and the ways on.
@@ -213,11 +226,11 @@ impl LauncherApp {
     // ---- The credits ------------------------------------------------------------------------
 
     /// The credits as a roll of plaques, roles over names: TA Reborn's team (a role's names on
-    /// one plaque; the project lead's page a click away), its music, and the game it plays; each
+    /// one plaque; the project lead's page a click away, and the models at work before these: `shifts.rs`), its music, and the game it plays; each
     /// built in by a nano-lathe as it first comes into sight. Under them what it is built with,
     /// and thanks.
     fn credits_roll(&mut self, ui: &mut Ui, since: f64) {
-        use ta_ui::credits::{BAND, PROJECT_LEAD_URL, SONG, TEAM};
+        use ta_ui::credits::{BAND, PROJECT_LEAD_URL, SHIFTS, SONG, TEAM};
         let page = PROJECT_LEAD_URL.trim_start_matches("https://");
         let song = format!("\u{201c}{SONG}\u{201d}");
         let original = t("Total Annihilation — Cavedog Entertainment, 1997. The game's credits (main menu) roll its teams, read from your install");
@@ -231,6 +244,8 @@ impl LauncherApp {
                 continue;
             }
             let lead = credit.name == ta_ui::credits::PROJECT_LEAD;
+            // (A model's: since when it is at work, and those before it a press away.)
+            let since = SHIFTS.iter().find(|shift| shift.role == credit.role).map(|shift| t(shift.when));
             plaques.push(Plaque {
                 mark: match credit.role {
                     "PROJECT LEAD" => Mark::Lead,
@@ -240,19 +255,19 @@ impl LauncherApp {
                 },
                 role: t(credit.role),
                 names: vec![credit.name],
-                detail: lead.then_some(page),
-                link: lead.then_some(PROJECT_LEAD_URL),
-                spoken: if lead { format!("{}, {page}", credit.text()) } else { credit.text() },
-                tip: lead.then_some(PROJECT_LEAD_URL),
+                detail: lead.then_some(page).or(since),
+                opens: if lead { Some(Opens::Page) } else { since.map(|_| Opens::Dialog) },
+                spoken: lead.then_some(page).or(since).map_or_else(|| credit.text(), |more| format!("{}, {more}", credit.text())),
+                tip: lead.then_some(PROJECT_LEAD_URL).or_else(|| since.map(|_| t(super::shifts::ABOUT))),
             });
         }
-        plaques.push(Plaque { mark: Mark::Music, role: t("MUSIC"), names: vec![BAND], detail: Some(&song), link: None, spoken: format!("{}: {BAND}, {song}", t("MUSIC")), tip: None });
+        plaques.push(Plaque { mark: Mark::Music, role: t("MUSIC"), names: vec![BAND], detail: Some(&song), opens: None, spoken: format!("{}: {BAND}, {song}", t("MUSIC")), tip: None });
         plaques.push(Plaque {
             mark: Mark::Disc,
             role: t("ORIGINAL GAME"),
             names: vec!["Total Annihilation"],
             detail: Some("Cavedog Entertainment · 1997"),
-            link: None,
+            opens: None,
             spoken: format!("{}: {original}", t("ORIGINAL GAME")),
             tip: Some(original),
         });
@@ -263,7 +278,7 @@ impl LauncherApp {
         // (Every plaque's names one size: the largest at which the longest fits.)
         let widest = plaques.iter().flat_map(|p| &p.names).map(|name| widgets::galley(ui, RichText::new(*name).font(strong(17.0))).size().x).fold(1.0, f32::max);
         let name_size = (17.0 * (about_art::plaque_room(size.x) / widest)).clamp(13.5, 17.0);
-        let mut open_page = false;
+        let mut pressed = None;
         for (r, row) in plaques.chunks(across).enumerate() {
             if r > 0 {
                 ui.add_space(TILE_GAP - ui.spacing().item_spacing.y);
@@ -279,14 +294,16 @@ impl LauncherApp {
                         Some(tip) => response.hover_tip(tip),
                         None => response,
                     };
-                    if plaque.link.is_some() && response.clicked() {
-                        open_page = true;
+                    if response.clicked() {
+                        pressed = plaque.opens;
                     }
                 }
             });
         }
-        if open_page {
-            self.push(Action::OpenUrl(PROJECT_LEAD_URL.into()));
+        match pressed {
+            Some(Opens::Page) => self.push(Action::OpenUrl(PROJECT_LEAD_URL.into())),
+            Some(Opens::Dialog) => self.about.open_shifts(),
+            None => {}
         }
         ui.add_space(space::L);
         let labels = [n("BUILT WITH"), n("THANKS")];
@@ -758,10 +775,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The day breaks once at the page's head; once it has, a spark flies there now and then while the launcher is in
-    /// use, and nothing asks for frames when it is left alone.
+    /// The lamps come on over the logo and its last letter is built, at the picture's own pace; nothing asks for frames
+    /// when the launcher is left alone; and with the page left there is none of it any more.
     #[test]
-    fn the_head_rests_once_the_day_has_broken() {
+    fn the_logo_is_built_until_it_is_left_alone() {
         let (ctx, mut app, dir) = about_launcher("head");
         app.skins.shutdown();
         let frame = |app: &mut LauncherApp, now: f64| {
@@ -773,10 +790,10 @@ mod tests {
             output.textures_delta.clear();
             output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
         };
-        assert!(frame(&mut app, 0.0) < std::time::Duration::from_millis(50), "it comes");
-        // (Its pictures and the logo's are made on threads of their own.)
+        assert!(frame(&mut app, 0.0) < std::time::Duration::from_millis(50) && app.about.loading(), "it comes");
+        // (Its pictures are made on a thread of their own.)
         let start = std::time::Instant::now();
-        while app.posters.loading() || !ta_ui::logo::idle(&ctx) {
+        while app.about.loading() {
             assert!(start.elapsed().as_secs() < 30, "they never come");
             std::thread::sleep(std::time::Duration::from_millis(5));
             frame(&mut app, 0.1);
@@ -785,6 +802,9 @@ mod tests {
         assert!((std::time::Duration::from_millis(20)..std::time::Duration::from_secs(1)).contains(&late), "at its own pace: {late:?}");
         ta_ui::motion::set_still(&ctx, true);
         assert!(frame(&mut app, 6.2) > std::time::Duration::from_secs(1), "and left alone it rests");
+        assert!(!app.about.loading() && app.about.yard.there());
+        app.about.away();
+        assert!(!app.about.loading() && !app.about.yard.there(), "it keeps nothing of its pictures");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -5465,6 +5465,15 @@ name = "Українська"
 "SETTINGS FILE COULD NOT BE READ" = "НЕ ВДАЛОСЯ ПРОЧИТАТИ ФАЙЛ НАЛАШТУВАНЬ"
 "Defaults are in use. The file will be backed up to config.toml.bak before your next change is saved." = "Діють типові налаштування. Перед збереженням наступної зміни файл буде скопійовано в config.toml.bak."
 
+# apps/ta_launcher/src/pages/shifts.rs
+"DEVELOPMENT" = "РОЗРОБКА"
+"QUALITY ASSURANCE" = "КОНТРОЛЬ ЯКОСТІ"
+"The AI models that have written TA Reborn's code and checked it, each in its time" = "Моделі ШІ, які писали код TA Reborn і перевіряли його, кожна у свій час"
+"MODEL BY MODEL" = "МОДЕЛЬ ЗА МОДЕЛЛЮ"
+"First line of code, 28 September 2026" = "Перший рядок коду, 28 вересня 2026 року"
+"Release {version}, {date}" = "Випуск {version}, {date}"
+"Close" = "Закрити"
+
 # apps/ta_launcher/src/pages/skin_editor.rs
 "Olive drab" = "Оливковий"
 "Desert" = "Пустеля"
@@ -5939,7 +5948,6 @@ name = "Українська"
 "The new version is downloaded and checked: the launcher closes and comes back on it" = "Нову версію завантажено й перевірено: лаунчер закриється й повернеться вже в ній"
 "What the new version brings" = "Що приносить нова версія"
 "Checking for updates…" = "Перевірка оновлень…"
-"Close" = "Закрити"
 
 # apps/ta_launcher/src/persist.rs
 "The settings could not be saved." = "Не вдалося зберегти налаштування."
@@ -6274,12 +6282,19 @@ name = "Українська"
 # crates/ta_ui/src/credits.rs
 "PROJECT LEAD" = "КЕРІВНИК ПРОЄКТУ"
 "Project Lead: {name}" = "Керівник проєкту: {name}"
-"DEVELOPMENT" = "РОЗРОБКА"
 "Development: {name}" = "Розробка: {name}"
-"QUALITY ASSURANCE" = "КОНТРОЛЬ ЯКОСТІ"
 "Quality Assurance: {name}" = "Контроль якості: {name}"
 "VOICE" = "ОЗВУЧЕННЯ"
 "Voice: {name}" = "Озвучення: {name}"
+"Since December 2026" = "З грудня 2026 року"
+"Release 1.1.6 and since: maps on a sand table, the loading screens, and the new look of the launcher and the game." = "Випуск 1.1.6 і все після нього: карти на макеті місцевості, екрани завантаження та новий вигляд лаунчера і гри."
+"September to December 2026" = "З вересня по грудень 2026 року"
+"From the first line of code to release 1.1.5: the engine, the campaigns, multiplayer, Conquest and this launcher." = "Від першого рядка коду до випуску 1.1.5: рушій, кампанії, мережева гра, «Завоювання» і цей лаунчер."
+"10 November 2026" = "10 листопада 2026 року"
+"A day's work: the project's page on GitHub, and the first frame of a battle." = "Робота одного дня: сторінка проєкту на GitHub і перший кадр битви."
+"Reviews the changes before they go in, from release 1.1.4 on." = "Перевіряє зміни до їх включення, починаючи з випуску 1.1.4."
+"Until December 2026" = "До грудня 2026 року"
+"Reviewed the changes, up to release 1.1.3." = "Перевіряла зміни аж до випуску 1.1.3."
 
 # crates/ta_ui/src/keys.rs
 "no key" = "немає клавіші"

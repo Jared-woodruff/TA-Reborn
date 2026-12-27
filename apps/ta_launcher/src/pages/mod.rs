@@ -5,7 +5,6 @@ mod about;
 pub(crate) use about::About;
 mod about_art;
 mod bay;
-mod dawn;
 pub(crate) use bay::Hangar;
 mod benchmark;
 pub(crate) use benchmark::Bench;
@@ -51,6 +50,7 @@ pub(crate) mod roster;
 pub(crate) mod medals;
 pub(crate) use medals::Case;
 mod service;
+mod shifts;
 pub(crate) use service::land_of;
 mod settings;
 pub(crate) use settings::{Place, Resetting};
@@ -59,6 +59,7 @@ mod skin_editor;
 mod supcom;
 mod supcom_made;
 mod supcom_wizard;
+mod yard;
 
 /// A built-in skin's name in the interface's language.
 pub(crate) fn builtin_skin_name(id: &str) -> Option<String> { skins::builtin_name(id) }

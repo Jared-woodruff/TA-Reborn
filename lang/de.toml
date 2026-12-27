@@ -5465,6 +5465,15 @@ name = "Deutsch"
 "SETTINGS FILE COULD NOT BE READ" = "EINSTELLUNGSDATEI KONNTE NICHT GELESEN WERDEN"
 "Defaults are in use. The file will be backed up to config.toml.bak before your next change is saved." = "Es gelten die Standardwerte. Die Datei wird als config.toml.bak gesichert, bevor deine nächste Änderung gespeichert wird."
 
+# apps/ta_launcher/src/pages/shifts.rs
+"DEVELOPMENT" = "ENTWICKLUNG"
+"QUALITY ASSURANCE" = "QUALITÄTSSICHERUNG"
+"The AI models that have written TA Reborn's code and checked it, each in its time" = "Die KI-Modelle, die TA Reborns Code geschrieben und geprüft haben, jedes zu seiner Zeit"
+"MODEL BY MODEL" = "MODELL FÜR MODELL"
+"First line of code, 28 September 2026" = "Erste Codezeile, 28. September 2026"
+"Release {version}, {date}" = "Version {version}, {date}"
+"Close" = "Schließen"
+
 # apps/ta_launcher/src/pages/skin_editor.rs
 "Olive drab" = "Oliv"
 "Desert" = "Wüste"
@@ -5939,7 +5948,6 @@ name = "Deutsch"
 "The new version is downloaded and checked: the launcher closes and comes back on it" = "Die neue Version ist heruntergeladen und geprüft: Der Launcher schließt sich und startet mit ihr neu"
 "What the new version brings" = "Was die neue Version mitbringt"
 "Checking for updates…" = "Suche nach Updates…"
-"Close" = "Schließen"
 
 # apps/ta_launcher/src/persist.rs
 "The settings could not be saved." = "Die Einstellungen konnten nicht gespeichert werden."
@@ -6274,12 +6282,19 @@ name = "Deutsch"
 # crates/ta_ui/src/credits.rs
 "PROJECT LEAD" = "PROJEKTLEITUNG"
 "Project Lead: {name}" = "Projektleitung: {name}"
-"DEVELOPMENT" = "ENTWICKLUNG"
 "Development: {name}" = "Entwicklung: {name}"
-"QUALITY ASSURANCE" = "QUALITÄTSSICHERUNG"
 "Quality Assurance: {name}" = "Qualitätssicherung: {name}"
 "VOICE" = "STIMME"
 "Voice: {name}" = "Stimme: {name}"
+"Since December 2026" = "Seit Dezember 2026"
+"Release 1.1.6 and since: maps on a sand table, the loading screens, and the new look of the launcher and the game." = "Version 1.1.6 und seither: Karten auf dem Sandkasten, die Ladebildschirme und der neue Look von Launcher und Spiel."
+"September to December 2026" = "September bis Dezember 2026"
+"From the first line of code to release 1.1.5: the engine, the campaigns, multiplayer, Conquest and this launcher." = "Von der ersten Codezeile bis Version 1.1.5: die Engine, die Kampagnen, der Mehrspielermodus, Eroberung und dieser Launcher."
+"10 November 2026" = "10. November 2026"
+"A day's work: the project's page on GitHub, and the first frame of a battle." = "Die Arbeit eines Tages: die Seite des Projekts auf GitHub und das erste Bild einer Schlacht."
+"Reviews the changes before they go in, from release 1.1.4 on." = "Prüft die Änderungen, bevor sie hineinkommen, ab Version 1.1.4."
+"Until December 2026" = "Bis Dezember 2026"
+"Reviewed the changes, up to release 1.1.3." = "Prüfte die Änderungen bis Version 1.1.3."
 
 # crates/ta_ui/src/keys.rs
 "no key" = "keine Taste"

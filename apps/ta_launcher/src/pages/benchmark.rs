@@ -578,7 +578,7 @@ impl LauncherApp {
                 let picture = self.benchmarks.glimpses.picture(&file.display().to_string()).map(|(picture, since)| (picture, super::posters::come(ui.ctx(), since)))
                     .or_else(|| super::land_of(ui.ctx(), &self.stills, WORLDS[2]).filter(|_| scene(report).is_none()));
                 if let Some((picture, come)) = picture {
-                    framed.show_in(ui, &response, picture, land, 0.34, framed.light(come, 0.9));
+                    framed.show_in(ui, picture, land, 0.34, framed.light(come, 0.9));
                 }
                 let middle = inside.center().y;
                 // From the right: its score, its class, and what had come of it since the one before.
