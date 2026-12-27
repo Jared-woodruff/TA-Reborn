@@ -106,6 +106,8 @@ pub struct Spatial {
     pub gain: f32,
     /// Pan in `-1..=1` (negative = left).
     pub pan: f32,
+    /// How far away it is, in half view widths (however far it is heard).
+    pub away: f32,
 }
 
 /// Distance attenuation for a distance measured in half view widths.
@@ -139,7 +141,7 @@ pub fn spatialize_within(listener: &Listener, settings: &SpatialSettings, positi
     let along = dot(d, listener.forward);
     let total_sq = dot(d, d);
     // Whatever is neither across nor along the screen is height; it counts at full weight.
-    let distance = total_sq.max(across * across + along * along).sqrt() / half / radius;
+    let distance = total_sq.max(across * across + along * along).sqrt() / half;
     let zoom = if settings.zoom_rolloff > 0.0 && listener.view_width > settings.reference_view_width {
         (settings.reference_view_width / listener.view_width).powf(settings.zoom_rolloff).max(settings.min_zoom_gain)
     } else {
@@ -147,7 +149,7 @@ pub fn spatialize_within(listener: &Listener, settings: &SpatialSettings, positi
     };
     let pan = (across / (half * settings.pan_radius.max(1e-3))).clamp(-1.0, 1.0) * settings.max_pan.clamp(0.0, 1.0);
     let world = if settings.world_gain.is_finite() { settings.world_gain.clamp(0.0, 1.0) } else { 1.0 };
-    Spatial { gain: distance_gain(distance, settings) * zoom * world, pan: if pan.is_finite() { pan } else { 0.0 } }
+    Spatial { gain: distance_gain(distance / radius, settings) * zoom * world, pan: if pan.is_finite() { pan } else { 0.0 }, away: distance }
 }
 
 /// Output gains `[left, right]` for a pan position. Mono sources use the equal-power law

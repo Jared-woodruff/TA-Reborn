@@ -762,15 +762,16 @@ screenshots of its own, and a `mod.toml` naming them.
 
 ### Theming the interface
 
-A mod's `[theme]` draws its battles' HUD in colours of its own, with pictures behind its plates
-and a font for its titles: the look of the mod in play as well as in its units. The theme is the
+A mod's `[theme]` draws its battles' HUD in colours of its own, with pictures behind its column and
+its bars and a font for its titles: the look of the mod in play as well as in its units. The theme is the
 last mod's in the load order that has one; a player may turn mods' themes off (**MODS' INTERFACE
 THEMES**, in the game's Interface options).
 
 The theme draws the battle's HUD, and only that:
 
-- **Themed**: the top bar, the command deck and the minimap's plate (classic or modern HUD), the
-  messages and the overlay's legend, the allies' cards, the radial menu, the unit cards and health
+- **Themed**: the column at the left (the map, the orders, the build menu, the chosen unit), the
+  bars over and under the battlefield, the messages and the overlay's legend, the allies' screen,
+  the radial menu, the unit cards and health
   bars over the battlefield, the HUD's floating bars (the replay and spectator controls, the chat,
   a scenario's or a Conquest battle's goals, the players' table, the pause banner), the enemy
   Commanders' transmissions, the cast's scoreboard and kill feed (on screen and over a film made of
@@ -790,13 +791,13 @@ The theme draws the battle's HUD, and only that:
 accent = "#5ab4ff"                      # titles, the chosen, the light of lamps and of what is on
 text = "#dfe7ef"
 dim = "#8d9aa8"                         # labels and secondary text
-panel = "#18202b"                       # the panels' metal
-metal = "#a8c4dc"                       # the resource bar's metal
-energy = "#ffd34d"                      # and its energy
+panel = "#18202b"                       # the glass of the HUD's screens
+metal = "#a8c4dc"                       # the store of metal: its name and its bar
+energy = "#ffd34d"                      # and the energy's
 good = "#6fd88a"                        # health, lamps lit
 bad = "#ff6b5a"                         # damage, warnings
-panel_texture = "media/hud/panel.png"   # tiled behind the command deck's and the minimap's plates
-bar_texture = "media/hud/bar.png"       # behind the top bar, stretched to its height
+panel_texture = "media/hud/panel.png"   # behind the column at the left, repeated
+bar_texture = "media/hud/bar.png"       # behind the bars over and under the battlefield, stretched to their height
 font = "media/hud/MyFont.ttf"           # the HUD's titles, numbers and buttons
 
 [theme.classic]                         # the classic HUD's lettering
@@ -808,15 +809,15 @@ accent = "#ff7a4d"
 
 | Key | What it colours | TA Reborn's own |
 | --- | --- | --- |
-| `accent` | Titles (the side's name on the top bar), the chosen, focus, the deck's tabs, lit keycaps; and the light of the lamps and behind the main action's glass, which is green where a theme gives no accent. Its brighter and darker shades are made from it, unless `accent_bright` gives the brighter. | `#dedbb2`, its light `#4be34f` |
+| `accent` | Titles and names (the chosen unit's), the chosen, focus, lit keycaps; and the light of the lamps and of what is on, which is green where a theme gives no accent. Its brighter and darker shades are made from it, unless `accent_bright` gives the brighter. | `#dedbb2`, its light `#4be34f` |
 | `text` | Text; `text_bright` the headings and values (else made from `text`). | `#c9c9a2` |
 | `dim` | Labels and secondary text. | `#9ea278` |
-| `panel` | The panels' metal, where the side has no tiles of its own and no `panel_texture`, and the HUD's floating bars' (the replay bar, the chat, the goals); the background, the raised and the hovered from it, and the wells and lines unless `inset` and `line` give them. | `#060b04` |
+| `panel` | The glass of the HUD's screens (the chosen unit's, the economy's, the allies', the companion screen's) and of its floating bars (the replay bar, the chat, the goals); the background, the raised and the hovered from it, the tint of the etched wall, and the wells and lines unless `inset` and `line` give them. | `#060b04` |
 | `inset`, `line` | Wells sunk in the panels (bars, fields); hairlines and borders. | `#0d0b05`, `#262e22` |
-| `metal`, `energy` | The resource bar's metal and energy. | `#96b6ff`, `#ffd454` |
+| `metal`, `energy` | The stores of metal and energy: the letters of their names and their bars. | `#96b6ff`, `#ffd454` |
 | `good`, `bad`, `info` | Health and lamps lit; damage and warnings; radar and allies. | `#4be350`, `#f45a44`, `#7ea6ec` |
 | `button_text` | The buttons' lettering. | `#c9c79c` |
-| `panel_texture`, `bar_texture` | Pictures (PNG, JPEG or a GIF's first frame, read by their content, up to 2048 pixels a side and 16 MB) in place of the side's own metal, `bitmaps/<side>guisidetile.pcx` and `<side>guitoptile.pcx`. Made seamless, a few hundred pixels across. | the side's tiles |
+| `panel_texture`, `bar_texture` | Pictures (PNG, JPEG or a GIF's first frame, read by their content, up to 2048 pixels a side and 16 MB) in place of the etched wall the HUD stands on: the first behind the column at the left and the companion screen's page, repeated both ways; the second behind the bars over and under the battlefield, repeated across and stretched to their height. Made seamless, a few hundred pixels across; words stand on the bars', so an even one, light or dark enough for `text`. | the etched wall |
 | `font` | A TrueType or OpenType font (up to 16 MB) for the HUD's titles, numbers and buttons; TA Reborn's own gives the letters it lacks. It is set on the HUD's lines: scaled so that a line of it is as tall as one of TA Reborn's (1.2 times the size), its capitals in the middle of it, so a font whose line is taller than its letters looks smaller. Body text stays TA Reborn's. | Sofia Sans |
 | `classic.text`, `classic.button_text`, `classic.dim`, `classic.pressed` | The classic HUD's lettering: its text, its buttons', dimmed, a button held down. | TA's |
 
@@ -837,13 +838,13 @@ accent = "#ff7a4d"
 - The pictures and the font go in the mod's `media` folder, which the installer keeps; the game
   reads them from the mod's folder (not from its archives).
 - The theme draws only in battle, the HUD as listed above. The mod's page in the launcher shows
-  a preview of it: its top bar and its panels' picture repeated as the HUD repeats them, and each
-  of its colours with its value.
+  a preview of it: a corner of the HUD in its colours and its pictures, and each of its colours
+  with its value.
 - **MOD INFO**'s check tells under **PRESENTATION** what the game would not draw as meant: a
   colour that is none, a picture or a font that is not there or does not read (both read as the
   game reads them), text or an accent hard to read where it is drawn (on the theme's panels, on
-  its plates' picture, and on the sides' own dark metal where it gives the plates no picture; the
-  theme's own colours and each side's), a font the HUD shows smaller or larger than its size (its
+  its pictures behind the column and the bars, and on the etched wall, dark steel, where it gives
+  one of those no picture; the theme's own colours and each side's), a font the HUD shows smaller or larger than its size (its
   lines far from 1.2 times its size: the HUD fits it to its own), a side the game has not. A mod of
   its `mod.toml` alone, a theme and nothing else, is checked complete: nothing of the game's data
   to check.
@@ -2398,7 +2399,7 @@ unit's own there; an empty one (`Weapon1=;`, or `NONE`) fires nothing while it i
 ```
 
 - Its player switches it on and off: a button in both interfaces (named as `Name` says, in the
-  modern interface's stance column, lit while it is on) and a key, Alt+T. The computer players
+  modern interface's standing orders, lit while it is on) and a key, Alt+T. The computer players
   switch it to whichever set does more to the enemies about.
 - `SpeedMultiplier=` (a share of its speed, 1 its whole) slows (or speeds) the unit while the
   toggle is on, on top of its share on land or in the water: the Supreme Commander factions'

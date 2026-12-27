@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, Color32, Rect, RichText, Sense, pos2, vec2};
 use glam::Vec3;
 use ta_sim::{Fx, Order, UnitId};
 use ta_ui::i18n::{t, tf};
@@ -290,7 +290,9 @@ pub(super) fn production_want(census: &Census) -> Want {
 /// What the allies' plate would hold: a card each.
 pub(super) fn allies_want(census: &Census) -> Want {
     let cards = census.allies.len().max(1) as f32;
-    Want::new(Plate::Allies, CAPTION + ALLY.min(cards * ALLY), CAPTION + cards * (ALLY + 4.0), false)
+    // (The plate's padding, the caption's row and the gap under it; a card whole at the least.)
+    let round = 2.0 * PAD + 22.0;
+    Want::new(Plate::Allies, round + ALLY, round + cards * (ALLY + 4.0) - 4.0, false)
 }
 
 /// Whether the control groups are shown (as the battle's bar of them: not watching).
@@ -306,7 +308,7 @@ impl Hud {
     }
 
     /// The forces: the control groups (a click selects one, Shift adds it, Ctrl sets it to the
-    /// selection), the selection as the deck shows it, and the groups of units (a click selects
+    /// selection), the selection's card (`card.rs`), and the groups of units (a click selects
     /// them).
     pub(super) fn companion_forces(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &mut Game, forces: &[Force]) {
         let ctx = ui.ctx().clone();
@@ -327,7 +329,7 @@ impl Hud {
             // (In a child of its own: the card is painted, and laid out in the plate it would let what
             // follows begin where its last button ends.)
             let mut card = ui.new_child(egui::UiBuilder::new().max_rect(room).id_salt("selection"));
-            self.selection_card(&mut card, &ctx, vfs, game, false);
+            self.selection_card(&mut card, &ctx, vfs, game);
             ui.add_space(under - ui.spacing().item_spacing.y);
         }
         if forces.is_empty() {
@@ -529,35 +531,33 @@ impl Hud {
     }
 }
 
-/// The idle line of a kind (`count` of them): in amber, with an arrow, when there are some; true
-/// when clicked (the next of them).
+/// The idle line of a kind (`count` of them), as the battle's top bar counts them: with some, a plate to press, its amber lamp
+/// alight; with none it lies flat, its lamp out. True when clicked (the next of them).
 fn idle_line(ui: &mut egui::Ui, text: &str, count: usize, tip: &str, width: f32) -> bool {
     let some = count > 0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, FOOTER - 2.0), if some { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, some, text));
+    let hot = if some && response.hovered() { 1.0 } else { 0.0 };
     let p = ui.painter();
-    p.rect_filled(rect, 0.0, Color32::from_black_alpha(60));
-    ta_ui::panel::row_state(p, rect, false, some && response.hovered());
     if some {
-        p.rect_stroke(rect, 0.0, Stroke::new(1.0, caution().gamma_multiply(0.45)), StrokeKind::Inside);
+        p.add(ta_ui::metal::slab(p.ctx(), rect, ta_ui::metal::Slab::Plate, hot, response.is_pointer_button_down_on()));
     }
-    let colour = if some { caution() } else { pal().steel };
-    let galley = super::one_line(p, text.to_string(), strong(12.0), colour, rect.width() - 30.0);
-    p.galley(pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0), galley, colour);
+    p.add(ta_ui::metal::lamp(pos2(rect.left() + 11.0, rect.center().y), 3.0, caution(), if some { 1.0 } else { 0.0 }));
+    let colour = if some { crate::hud_skin::plate_ink(true, hot) } else { pal().steel_dim };
+    let galley = super::one_line(p, text.to_string(), strong(12.0), colour, rect.width() - 32.0);
+    p.galley(pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, colour);
     if !some {
         return false;
     }
-    let tip_at = pos2(rect.right() - 12.0, rect.center().y);
-    p.add(egui::Shape::convex_polygon(vec![tip_at + vec2(-6.0, -5.0), tip_at + vec2(2.0, 0.0), tip_at + vec2(-6.0, 5.0)], colour, Stroke::NONE));
     response.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-/// Our allies (a team game), a card each as the battle's ally strip has them: their colour and
-/// name, UNDER ATTACK with LOOK while they are, their army's worth and income, their Commander's
-/// health; SHARE (resources) and GIVE (the selected units).
+/// Our allies (a team game), a card each as the battle's screen of them has a row: their colour and
+/// name; their army's worth and income, or UNDER ATTACK, with LOOK beside the name, while they are; their
+/// Commander's health; SHARE (resources) and GIVE (the selected units).
 pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
     let seam = section(ui, "ALLIES");
     let now = game.sim.tick as f32 / 30.0;
-    let clock = ui.input(|i| i.time) as f32;
     let width = ui.available_width();
     let mut look = None;
     let mut share: Option<(u8, i64, i64)> = None;
@@ -571,16 +571,14 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
             let colour = crate::palette::team_color(player.color);
             let attacked = game.attacks.iter().rev().find(|(_, t, who)| *who == Some(ally.player) && now - *t < 8.0).map(|(at, ..)| *at);
             let (rect, _) = ui.allocate_exact_size(vec2(width, ALLY), Sense::hover());
-            let pulse = if attacked.is_some() { 0.5 + 0.5 * (clock * 6.0).sin() } else { 0.0 };
             let p = ui.painter();
             p.rect_filled(rect, 0.0, Color32::from_black_alpha(70));
             if attacked.is_some() {
-                p.rect_stroke(rect, 0.0, Stroke::new(1.5, pal().bad.gamma_multiply(0.4 + 0.6 * pulse)), StrokeKind::Inside);
-                ui.ctx().request_repaint();
+                p.add(crate::hud::allies::alarm_ground(ui.ctx(), rect));
             }
-            p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(4.0, ALLY - 8.0)), 0.0, colour);
+            crate::palette::bar_on_glass(p, Rect::from_min_size(rect.min + vec2(1.0, 4.0), vec2(4.0, ALLY - 8.0)), colour);
             let left = rect.left() + 12.0;
-            // Its name, and UNDER ATTACK with LOOK at the right while it is.
+            // Its name, with LOOK at the right while it is under attack.
             let top = rect.top() + 12.0;
             let mut name_room = rect.right() - 8.0 - left;
             if let Some(at) = attacked {
@@ -588,20 +586,17 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
                 if super::look_button(ui, button, ui.id().with(("ally_look", ally.player))) {
                     look = Some(at);
                 }
-                let p = ui.painter();
-                let tag = p.layout_no_wrap(t("UNDER ATTACK").to_string(), strong(10.5), pal().bad);
-                let tag_x = button.left() - 8.0 - tag.size().x;
-                name_room = tag_x - 8.0 - left;
-                p.galley(pos2(tag_x, top - tag.size().y / 2.0), tag, pal().bad);
+                name_room = button.left() - 8.0 - left;
             }
             let p = ui.painter();
             let name = super::one_line(p, game.player_label(ally.player), strong(13.0), crate::hud::cast::readable(colour), name_room);
             p.galley(pos2(left, top - name.size().y / 2.0), name, Color32::WHITE);
-            // Its army and income.
+            // Its army and income, or that it is under attack.
             let worth = if ally.army >= 1000.0 { format!("{:.1}k", ally.army / 1000.0) } else { format!("{:.0}", ally.army) };
             let line = top + 18.0;
             let mut x = left;
-            for (text, tone) in [(tf("ARMY {army}", &[("army", &worth)]), pal().steel), (format!("+{:.1}", player.economy.metal_income.to_f32()), pal().metal_bar), (format!("+{:.0}", player.economy.energy_income.to_f32()), pal().energy_bar)] {
+            let said = if attacked.is_some() { (t("UNDER ATTACK").to_string(), pal().bad) } else { (tf("ARMY {army}", &[("army", &worth)]), pal().steel) };
+            for (text, tone) in [said, (format!("+{:.1}", player.economy.metal_income.to_f32()), pal().metal_bar), (format!("+{:.0}", player.economy.energy_income.to_f32()), pal().energy_bar)] {
                 let g = p.layout_no_wrap(text, strong(11.0), tone);
                 let w = g.size().x;
                 if x + w > rect.right() - 8.0 {

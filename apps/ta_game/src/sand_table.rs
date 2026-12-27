@@ -131,14 +131,20 @@ pub fn height_for(across: f32, aspect: f32) -> f32 {
 /// where its places are, for what the page puts on it (drawn after, so over it). On its flat
 /// picture where there is no table; none for a map that cannot be read.
 pub fn show(ui: &mut egui::Ui, assets: &Assets, id: &str, name: &str, frame: Rect) -> Option<Placed> {
+    let placed = bare(ui, assets, id, name, frame.shrink(5.0))?;
+    ui.painter().add(ta_ui::metal::bezel(ui.ctx(), placed.rect, 4.0, true));
+    Some(placed)
+}
+
+/// [`show`] in the whole of `rect` without a bezel: for a page that puts a frame of its own round it.
+pub fn bare(ui: &mut egui::Ui, assets: &Assets, id: &str, name: &str, rect: Rect) -> Option<Placed> {
     let ctx = ui.ctx().clone();
-    let rect = frame.shrink(5.0);
     let picture = map_preview::picture(&ctx, assets, name, rect.width().max(rect.height()))?;
     let shared = tables(&ctx);
     let mut tables = lock(&shared);
     if !tables.live || rect.width() < 40.0 || rect.height() < 40.0 {
         drop(tables);
-        return Some(map_preview::show(ui.painter(), &picture, frame));
+        return Some(map_preview::bare(ui.painter(), &picture, rect));
     }
     let id = Id::new(("sand_table", id));
     let now = ctx.input(|i| i.time);
@@ -230,7 +236,6 @@ pub fn show(ui: &mut egui::Ui, assets: &Assets, id: &str, name: &str, frame: Rec
     if let Some((texture, ..)) = &slot.texture {
         painter.image(*texture, rect, whole, Color32::WHITE.gamma_multiply(shown));
     }
-    painter.add(ta_ui::metal::bezel(painter.ctx(), rect, 4.0, true));
     Some(Placed::on_table(rect, slot.flat.area, slot.sight.clone(), motion::smooth(rise), response))
 }
 

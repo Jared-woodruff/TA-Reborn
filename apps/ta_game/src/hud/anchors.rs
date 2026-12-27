@@ -1,6 +1,6 @@
 //! Where the interface drew, this frame, what a lesson may point at: the build menu's
 //! pictures, tabs and pages, the order buttons, the MAP menu and a constructor's queue. The
-//! modern deck and TA's classic panel each fill their own; the tutorial's guide reads them
+//! battle's column and TA's classic panel each fill their own; the tutorial's guide reads them
 //! to point at the next thing to click.
 
 use egui::Rect;
@@ -11,7 +11,7 @@ pub struct Anchors {
     pub classic: bool,
     /// The build menu's pictures in view, by unit type.
     build: Vec<(usize, Rect)>,
-    /// The deck's build tabs not shown: where each is, and what it holds.
+    /// The build menu's tabs not shown: where each is, and what it holds.
     tabs: Vec<(Rect, Vec<usize>)>,
     /// The build menu's options (of the tab shown), each with its page; the page shown.
     pages: Vec<(usize, usize)>,
@@ -19,7 +19,7 @@ pub struct Anchors {
     /// The buttons to the page before and after (where they can be pressed).
     prev_page: Option<Rect>,
     next_page: Option<Rect>,
-    /// The classic panel's BUILD button, while it shows the orders.
+    /// The BUILD button (the column's plate, the classic panel's), while the orders are shown.
     build_page: Option<Rect>,
     /// Order buttons, by their key binding's action ("fight", "reclaim").
     orders: Vec<(&'static str, Rect)>,
@@ -27,7 +27,7 @@ pub struct Anchors {
     pub map_menu: Option<Rect>,
     /// The first of the selected constructor's queued buildings a click moves up.
     pub queue: Option<Rect>,
-    /// TA's side panel (the classic interface), down the screen's left edge.
+    /// The panel down the screen's left edge: the battle's column, or TA's own.
     pub side_panel: Option<Rect>,
     /// A factory's Repeat switch.
     pub repeat: Option<Rect>,
@@ -74,8 +74,7 @@ impl Anchors {
     }
 
     /// The next click towards building `type_id` with the selected builder: its picture, else
-    /// the tab holding it, else the pager towards its page, else the classic panel's BUILD
-    /// button.
+    /// the tab holding it, else the pager towards its page, else the BUILD button.
     pub fn towards_build(&self, type_id: usize) -> Option<Rect> {
         if let Some(&(_, r)) = self.build.iter().find(|(t, _)| *t == type_id) {
             return Some(r);
@@ -119,7 +118,7 @@ mod tests {
         // On the last page with no way on: back.
         a.pager(Some(at(30.0)), None);
         assert_eq!(a.towards_build(2), Some(at(30.0)));
-        // TA's panel showing the orders: its BUILD button first.
+        // The orders shown: the BUILD button first.
         a.clear(true);
         a.build_page(at(40.0));
         assert_eq!(a.towards_build(1), Some(at(40.0)));

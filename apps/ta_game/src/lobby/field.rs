@@ -22,6 +22,10 @@ use crate::theme::*;
 const HEAD: f32 = 13.0;
 /// The least the map is tall.
 const LOW: f32 = 150.0;
+/// How tall the plates of the rules and the mutators are.
+const RULES: f32 = 50.0;
+/// The lobby to its dialog of the rules.
+const LOBBY: &str = "lobby";
 
 impl NetLobby {
     /// The battlefield's column, from its heading down to `foot`.
@@ -86,14 +90,31 @@ impl NetLobby {
                 }
             }
         }
-        ui.add_space(spare + 4.0);
-        if crate::menu::rules_strip(ui, "lobby_rules_strip", &self.state.rules, v.host && !v.counting) {
-            self.rules_open = true;
-        }
+        ui.add_space(spare + 6.0);
+        self.rule_plates(ui, v, across);
+        ui.add_space(2.0);
         if v.host {
             self.sharing(ui, v, internet);
         }
         v.fit.measured(&ctx, "below the map", 170.0, ui.cursor().top() - under - kept);
+    }
+
+    /// The rules and the mutators, a plate each side by side, which say what is not as it usually is: pressed, for their
+    /// dialog, the host's to change and everyone's to read.
+    fn rule_plates(&mut self, ui: &mut Ui, v: &View, across: f32) {
+        use crate::menu::rules::{self, Tab};
+        let (row, _) = ui.allocate_exact_size(vec2(across, RULES), Sense::hover());
+        let half = ((across - 8.0) / 2.0).floor();
+        let (left, right) = (Rect::from_min_size(row.min, vec2(half, RULES)), Rect::from_min_max(pos2(row.max.x - half, row.min.y), row.max));
+        let editable = v.host && !v.counting;
+        let rules = rules::rules_plate(ui, left, &self.state.rules, editable);
+        let mutators = rules::mutators_plate(ui, right, &self.state.rules.mutators, v.assets.mods.presets(&v.assets.vfs), editable);
+        for (pressed, tab) in [(rules, Tab::Rules), (mutators, Tab::Mutators)] {
+            if pressed {
+                rules::turn_to(ui.ctx(), LOBBY, tab);
+                self.rules_open = true;
+            }
+        }
     }
 
     /// On the heading's line, at the right: the host's way to another map, and one at random.
@@ -107,7 +128,7 @@ impl NetLobby {
             ta_ui::pad::main_control(&change);
         }
         if change.clicked() {
-            self.choosing = Some(super::maps::Choosing::of(&self.state.map));
+            self.choosing = Some(crate::map_dialog::Choosing::of(&self.state.map));
         }
         let more = v.assets.selectable_maps.len() > 1;
         if w::glyph_button(&mut tools, w::Glyph::Shuffle, vec2(28.0, 24.0), w::Tone::Secondary, more).on_hover_text(t("A map at random, with room for these players")).clicked()
@@ -178,7 +199,7 @@ impl NetLobby {
         // (Those further off first, each over the pins behind it.)
         let mut order: Vec<usize> = (0..at.len()).collect();
         order.sort_by(|&a, &b| at[a].y.total_cmp(&at[b].y));
-        let mut pointed = false;
+        let (mut pointed, mut mine) = (false, None);
         for start in order {
             let (p, (x, z)) = (at[start], spots[start]);
             let seat = holder(start);
@@ -195,7 +216,7 @@ impl NetLobby {
                     placed.pin(&painter, x, z, HEAD + 3.0, colour);
                     head(&painter, p, colour, v.faces.get(i).copied().flatten(), i + 1, lit);
                     if matches!(&slot.kind, SlotKind::Human { peer, .. } if *peer == self.me) {
-                        crate::menu::you_label(&painter, p, HEAD + 1.0);
+                        mine = Some(start);
                     }
                     let who = match &slot.kind {
                         SlotKind::Human { name, .. } => name.clone(),
@@ -217,6 +238,9 @@ impl NetLobby {
                     response.on_hover_text(t("A free start"));
                 }
             }
+        }
+        if let Some(mine) = mine {
+            crate::menu::you_label(&painter, &at, mine, HEAD + 1.0, painter.clip_rect());
         }
         if !pointed {
             placed.hint(ui, "lobby_picture", "");
@@ -274,7 +298,7 @@ impl NetLobby {
         }
         let editable = v.host && !v.counting;
         let subtitle = if editable { n("HOW THIS BATTLE IS FOUGHT") } else { n("SET BY THE HOST") };
-        let (changed, closed) = crate::menu::rules_dialog(ctx, "lobby", subtitle, &mut self.state.rules, editable, v.assets);
+        let (changed, closed) = crate::menu::rules::rules_dialog(ctx, LOBBY, subtitle, &mut self.state.rules, editable, v.assets);
         v.changed |= changed;
         self.rules_open = !closed;
     }

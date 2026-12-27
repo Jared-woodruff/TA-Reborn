@@ -76,7 +76,7 @@ impl Hud {
         let owner = unit.map_or(game.hud_player(), |u| u.owner);
         let pic = self.unit_pic_of(ctx, vfs, game, info.type_id, PICTURE, owner);
         // As tall as what it says, in one column or, where that does not fit between the interface's
-        // bars, in two; only a page too long for those runs on over the deck, and one too long for
+        // bars, in two; only a page too long for those runs on over the foot bar, and one too long for
         // the screen scrolls. (Its frame and header round its list as laid out last frame, a guess
         // before.)
         let screen = ctx.content_rect();
@@ -85,8 +85,8 @@ impl Hud {
         let top = clear.top + MARGIN;
         let between = screen.height() - top - clear.bottom - MARGIN - chrome.y;
         let most = screen.height() - top - MARGIN - chrome.y;
-        // (Two columns beside the minimap where they have room there, a little narrower if need be.)
-        let free = self.minimap_rect.filter(|_| !self.classic).map_or(screen.right(), |m| m.left()) - screen.left() - clear.left;
+        // (Two columns where they have room, a little narrower if need be.)
+        let free = screen.width() - clear.left;
         let half = ((free - 2.0 * MARGIN - chrome.x - BETWEEN) / 2.0).floor();
         let column = if half >= NARROW { half.min(WIDTH) } else { WIDTH };
         let wide = 2.0 * column + BETWEEN;
@@ -102,9 +102,12 @@ impl Hud {
         // (How many columns it stood in last frame: what it is laid out in is known once it is drawn.)
         let columns_id = egui::Id::new("unit_info_columns");
         let columns = ctx.data(|d| d.get_temp::<usize>(columns_id)).unwrap_or(1);
-        // Beside the minimap where the two columns fit there, else in the middle.
+        // In the middle of the battlefield, or as far to its right as leaves a transmission its place (whether or not one has
+        // come: the page does not move as they come and go), where there is room for both.
         let across = if columns == 2 { wide } else { WIDTH } + chrome.x;
-        let left = if columns == 2 && across + 2.0 * MARGIN <= free { clear.left + (free - across) / 2.0 } else { clear.left + ((screen.width() - clear.left - across) / 2.0).max(0.0) };
+        let beside = clear.left + super::comms::reach(free) + MARGIN;
+        let middle = clear.left + ((free - across) / 2.0).max(0.0);
+        let left = if beside + across + MARGIN <= screen.width() { middle.max(beside) } else { middle };
         let mut close = false;
         egui::Area::new(egui::Id::new("unit_info")).anchor(Align2::LEFT_TOP, [left.round(), top]).order(egui::Order::Foreground).show(ctx, |ui| {
             let page = Panel::new(&title).subtitle(&subtitle).width(if columns == 2 { wide } else { WIDTH }).exit(Exit::Close);
@@ -298,7 +301,21 @@ pub(crate) struct KeyFigure {
     value: String,
     color: Color32,
     also: Option<(String, Color32)>,
-    hover: Option<String>,
+    pub hover: Option<String>,
+}
+
+impl KeyFigure {
+    /// Its caption and its value side by side on one line, `size` points high.
+    pub fn on_a_line(&self, painter: &egui::Painter, size: f32) -> std::sync::Arc<egui::Galley> {
+        let format = |color: Color32| egui::TextFormat { valign: egui::Align::Center, ..egui::TextFormat::simple(strong(size), color) };
+        let mut job = egui::text::LayoutJob::single_section(upper(t(self.caption)), format(pal().steel));
+        job.append(&self.value, 5.0, format(self.color));
+        if let Some((value, color)) = &self.also {
+            job.append(value, 6.0, format(*color));
+        }
+        job.wrap.max_rows = 1;
+        painter.layout_job(job)
+    }
 }
 
 /// What it costs and how long it takes to build, its health (`health`: a kind of unit's; one
@@ -333,7 +350,7 @@ fn key_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>, health: 
     out
 }
 
-/// The command deck's figures for a kind of unit at a glance: what it fights with (the damage
+/// The figures of a kind of unit at a glance: what it fights with (the damage
 /// a second of its ordinary weapons together, their longest range), how fast it goes, how far it
 /// sees, how hard it builds; then what it costs, in one figure, and how long it takes to build.
 pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) -> Vec<KeyFigure> {
@@ -349,7 +366,7 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
         range = range.max(w.range.to_f32());
     }
     if dps > 0.0 {
-        out.push(KeyFigure { color: Color32::from_rgb(236, 128, 96), ..plain(n("DAMAGE"), tf("{rate}/s", &[("rate", &figure(dps))])) });
+        out.push(plain(n("DAMAGE"), tf("{rate}/s", &[("rate", &figure(dps))])));
         out.push(plain(n("RANGE"), figure(range)));
     }
     if ty.locomotion != Locomotion::Static {
@@ -626,7 +643,7 @@ pub(crate) fn enhancements(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: 
 }
 
 /// What keeps a unit's weapons from firing for their price, a line each and the colour to say it
-/// in (the F1 page, the deck's card). A shot priced in energy or metal (`energypershot`,
+/// in (the F1 page, the chosen unit's tips). A shot priced in energy or metal (`energypershot`,
 /// `metalpershot`) is paid whole from storage as it goes, as in TA: a weapon whose shot costs more
 /// than its owner can store never fires (TA: Escalation's Olympus, 750,000 energy a shot, stores
 /// none itself), and one with a target, loaded, waits while the store is short. For a unit whose

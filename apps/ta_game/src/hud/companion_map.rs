@@ -1,4 +1,4 @@
-//! The companion screen's map plate: the battle's map (the minimap's, `minimap.rs`, in its
+//! The companion screen's map: the battle's map (the minimap's, `minimap.rs`, in its
 //! companion style) as large as the page leaves room for. Under it a strip: the orders that can be
 //! given from it (the selection's MOVE, ATTACK, FIGHT, PATROL, GUARD and STOP, arming the order its
 //! next click gives, as the command plate's do) and its layers (METAL, SIGHT, RANGES, and back to
@@ -13,7 +13,7 @@ use ta_render::icons::IconShape;
 use ta_ui::i18n::{n, t, td, tf};
 use ta_vfs::Vfs;
 
-use super::Hud;
+use super::{Hud, frame};
 use crate::game::Game;
 use crate::minimap::marks::{self, Mark, Sprite};
 use crate::minimap::{Hovered, MapStyle, Minimap};
@@ -27,21 +27,27 @@ const LINES: usize = 2;
 const ABOVE_STRIP: f32 = 6.0;
 const ABOVE_LINE: f32 = 4.0;
 
-/// Points under the map for its strip and legend: the page lays the plate out with this much more
-/// than the map itself.
+/// Points under the map's frame for its strip and legend.
 pub(super) const LEGEND: f32 = ABOVE_STRIP + STRIP + ABOVE_LINE + LINE * LINES as f32;
 
 impl Hud {
-    /// The map plate's contents in `ui` (its room inside the plate's padding): the map at the
-    /// room's size over its strip and legend, and the card of what is under the pointer
+    /// The map in `ui`'s room: in its frame, as large as the room leaves it, over its strip and
+    /// legend, which stand on the wall; and the card of what is under the pointer
     /// (`watching`: a replay or spectating, nothing is ordered from it).
     pub(super) fn companion_map(&mut self, ui: &mut egui::Ui, _vfs: &Vfs, game: &mut Game, camera: &mut Camera, minimap: &mut Minimap, watching: bool) {
         let started = std::time::Instant::now();
         let room = ui.available_rect_before_wrap();
-        let mut inner = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(room.min, vec2(room.width(), room.height() - LEGEND))));
-        let drawn = minimap.draw(&mut inner, game, camera, room.width(), room.height() - LEGEND, MapStyle::Companion { watching });
-        ui.painter().add(crate::hud_skin::bezel(ui.ctx(), drawn, 4.0, true));
-        let strip = Rect::from_min_size(pos2(room.left(), drawn.bottom() + ABOVE_STRIP), vec2(room.width(), STRIP));
+        // (In its frame, as the battle's is: the glass goes under the map once it is known where that is drawn.)
+        let steel = frame::inset();
+        let inside = Rect::from_min_max(room.min + vec2(steel, steel), room.max - vec2(steel, steel + LEGEND));
+        let under = ui.painter().add(Shape::Noop);
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(inside));
+        let drawn = minimap.draw(&mut inner, game, camera, inside.width(), inside.height(), MapStyle::Companion { watching });
+        let framed = drawn.expand(steel);
+        let [glass, frame] = super::column::frame_round(ui.ctx(), framed);
+        ui.painter().set(under, glass);
+        ui.painter().add(frame);
+        let strip = Rect::from_min_size(pos2(room.left(), framed.bottom() + ABOVE_STRIP), vec2(room.width(), STRIP));
         map_strip(ui, strip, game, minimap, watching);
         let lines = Rect::from_min_size(pos2(room.left(), strip.bottom() + ABOVE_LINE), vec2(room.width(), LINE * LINES as f32));
         if minimap.pointer_over {

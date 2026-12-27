@@ -270,7 +270,7 @@ fn battle_chart(ui: &mut egui::Ui, game: &Game, label: &str, colour: Color32, re
         if *player == me {
             filled_line(ui.painter(), &points, inner.bottom(), colour);
         } else if let Some(p) = game.sim.players.get(*player as usize) {
-            ui.painter().add(egui::Shape::line(points, Stroke::new(1.3, crate::palette::team_color(p.color))));
+            crate::palette::line_on_glass(ui.painter(), points, 1.3, crate::palette::team_color(p.color));
         }
     }
     // The battle's time along the foot: its start and now.

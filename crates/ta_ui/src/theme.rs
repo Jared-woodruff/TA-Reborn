@@ -553,6 +553,9 @@ fn lettered(size: f32, family: &'static str) -> FontId {
     FontId::new(size, FontFamily::Name(family.into()))
 }
 
+/// How a thing is set, in words on green glass: a pale green.
+pub const ON_GLASS: Color32 = Color32::from_rgb(201, 240, 180);
+
 /// Titles and large figures: the heaviest, narrowest letters.
 pub fn display(size: f32) -> FontId { lettered(size, DISPLAY_FAMILY) }
 
@@ -981,6 +984,14 @@ pub fn fallback_faces() -> Vec<(&'static [u8], u32)> {
         }
     }
     faces
+}
+
+/// The system's heavy faces for the scripts Sofia Sans lacks, as [`fallback_faces`], for great words
+/// ([`crate::mint::armour`]): the interface language's own first.
+pub fn heavy_faces() -> Vec<(&'static [u8], u32)> {
+    let own = Cjk::of(&crate::i18n::language());
+    let scripts = own.into_iter().chain([Cjk::Simplified, Cjk::Japanese, Cjk::Korean, Cjk::Traditional].into_iter().filter(|script| Some(*script) != own));
+    scripts.filter_map(|script| script.file(true)).collect()
 }
 
 // ---- Style --------------------------------------------------------------------------------

@@ -54,12 +54,6 @@ fn map_more_id() -> Id {
     Id::new("map_details_menu")
 }
 
-/// The ends of the scales a map's ground is measured on: about the most of any of TA's maps (nine in ten have
-/// winds up to 50, tides up to 30 and a gravity of 80 to 125).
-const WINDIEST: f32 = 60.0;
-const STRONGEST_TIDES: f32 = 45.0;
-const HEAVIEST: f32 = 200.0;
-
 /// The maps as cards, or as the rows of a list, `width` across.
 fn map_layout(view: View, weight: f32, width: f32) -> library::Layout {
     match view {
@@ -730,9 +724,6 @@ impl LauncherApp {
         // (A button held back says why in its tip; why battles cannot start at all is said here.)
         if let Some(why) = self.no_start() { super::wrapped(ui, why, STEEL); }
         self.map_state(ui, entry);
-        // (Whole numbers, as the game's skirmish page shows them.)
-        let whole = |value: f64| format!("{value:.0}");
-        let (low, high) = (entry.min_wind / 100.0, entry.max_wind / 100.0);
         let size = cells.map(maps::units).or(entry.typed).map(|(w, h)| format!("{w} × {h}")).unwrap_or_else(|| entry.size.clone());
         let players = match entry.players {
             0 | 1 => t(if entry.campaign { "Campaign" } else { "Editor only" }).to_string(),
@@ -742,9 +733,8 @@ impl LauncherApp {
         let mut facts = Vec::new();
         if !size.is_empty() { facts.push(Fact::new(n("SIZE"), size)); }
         facts.push(Fact::new(n("PLAYERS"), players));
-        facts.push(Fact::new(n("WIND"), if whole(low) == whole(high) { whole(low) } else { tf("{low} to {high}", &[("low", &whole(low)), ("high", &whole(high))]) }).scale(low as f32 / WINDIEST, high as f32 / WINDIEST));
-        facts.push(Fact::new(n("TIDES"), whole(entry.tidal)).scale(0.0, entry.tidal as f32 / STRONGEST_TIDES));
-        facts.push(Fact::new(n("GRAVITY"), whole(entry.gravity)).scale(0.0, entry.gravity as f32 / HEAVIEST));
+        // (As the game's skirmish page tells them.)
+        facts.extend(ta_ui::screen::climate((entry.min_wind / 100.0, entry.max_wind / 100.0), entry.tidal, entry.gravity));
         let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
         library::facts(ui, &facts);
         ui.spacing_mut().item_spacing.y = gap;

@@ -378,19 +378,21 @@ fn check_theme(dir: &Path, theme: &ta_vfs::mods::Theme, sides: Option<&[String]>
         }
     }
     // Its text and its accent on what they are drawn over (TA Reborn's own colours where it
-    // leaves one out), as readable as the interface's own: its panels' colour (its cards and
-    // plates of no picture), its plates' picture (its average colour), or, where it gives the
-    // plates no picture, the side's own metal (dark, TA's tiles). The theme's own and each side's
+    // leaves one out), as readable as the interface's own: its panels' colour (the glass of the
+    // HUD's screens), its pictures behind the column and the bars (their average colours) and,
+    // where it gives one of those no picture, the etched wall. The theme's own and each side's
     // that changes one of them.
     let contexts = std::iter::once((String::new(), &theme.look)).chain(theme.sides.iter().map(|(side, look)| (side.clone(), look)));
     for (side, own) in contexts {
         let changes = |key: &str| own.colour(key).is_some_and(|v| parse_colour(v).is_some());
-        if !["text", "accent", "panel"].into_iter().any(changes) && own.panel_texture.trim().is_empty() { continue; }
+        let pictured = [&own.panel_texture, &own.bar_texture].into_iter().any(|named| !named.trim().is_empty());
+        if !["text", "accent", "panel"].into_iter().any(changes) && !pictured { continue; }
         let prefix = if side.is_empty() { String::new() } else { format!("sides.{side}.") };
         let colour = |key: &str, default: [u8; 3]| theme.colour(&side, key).and_then(parse_colour).unwrap_or(default);
-        let panel = colour("panel", REBORN_PANEL);
-        let picture = theme.texture(&side, "panel").and_then(|named| media_path(dir, named)).and_then(|path| Some((read_theme_picture(&path).ok().and_then(|p| mean_colour(&p))?, path)));
-        let background = changes("panel") || !own.panel_texture.trim().is_empty();
+        let own_panel = theme.colour(&side, "panel").and_then(parse_colour);
+        // (A picture that is not there or does not read is told above: the wall stands in for it.)
+        let pictures = ["panel", "bar"].map(|which| theme.texture(&side, which).and_then(|named| media_path(dir, named)).and_then(|path| Some((read_theme_picture(&path).ok().and_then(|p| mean_colour(&p))?, path))));
+        let background = changes("panel") || pictured;
         for (key, default, least) in [("text", REBORN_TEXT, 4.5f32), ("accent", REBORN_ACCENT, 3.0)] {
             if !side.is_empty() && !changes(key) && !background { continue; }
             let shown = format!("{prefix}{key}");
@@ -398,22 +400,24 @@ fn check_theme(dir: &Path, theme: &ta_vfs::mods::Theme, sides: Option<&[String]>
             // (Shown floored, never rounded up past the least it is held to.)
             let ratio = |behind: [u8; 3]| Some(contrast(ink, behind)).filter(|ratio| *ratio < least).map(|ratio| format!("{:.1}", (ratio * 10.0).floor() / 10.0));
             let least = format!("{least:.1}");
-            if let Some(ratio) = ratio(panel) {
-                note("theme.contrast", "mod.toml", enf("The theme's {key} on its panels has a contrast of {ratio}:1: hard to read. {least}:1 reads well.", [("key", Fill::name(&shown)), ("ratio", Fill::name(&ratio)), ("least", Fill::name(&least))]),
+            let on_glass = ratio(own_panel.unwrap_or(REBORN_PANEL));
+            if let Some(ratio) = &on_glass {
+                note("theme.contrast", "mod.toml", enf("The theme's {key} on its panels has a contrast of {ratio}:1: hard to read. {least}:1 reads well.", [("key", Fill::name(&shown)), ("ratio", Fill::name(ratio)), ("least", Fill::name(&least))]),
                     en("Make the panels darker, or the text and the accent lighter."));
             }
-            match &picture {
-                Some((average, path)) => if let Some(ratio) = ratio(*average) {
+            for (average, path) in pictures.iter().flatten() {
+                if let Some(ratio) = ratio(*average) {
                     let at = path.strip_prefix(dir).map_or(String::new(), |p| p.to_string_lossy().replace('\\', "/"));
-                    note("theme.contrast", "mod.toml", enf("The theme's {key} on its plates' picture {path} has a contrast of {ratio}:1 with its average colour: hard to read. {least}:1 reads well.", [("key", Fill::name(&shown)), ("path", Fill::name(&at)), ("ratio", Fill::name(&ratio)), ("least", Fill::name(&least))]),
+                    note("theme.contrast", "mod.toml", enf("The theme's {key} on its picture {path} has a contrast of {ratio}:1 with its average colour: hard to read. {least}:1 reads well.", [("key", Fill::name(&shown)), ("path", Fill::name(&at)), ("ratio", Fill::name(&ratio)), ("least", Fill::name(&least))]),
                         en("Make the picture darker, or the text and the accent lighter."));
-                },
-                // (The side's own metal: what TA Reborn's own panel colour stands for.)
-                None if panel != REBORN_PANEL => if let Some(ratio) = ratio(REBORN_PANEL) {
-                    note("theme.contrast", "mod.toml", enf("The theme's {key} on the side's own metal plates (the theme gives them no picture) has a contrast of {ratio}:1: hard to read. {least}:1 reads well.", [("key", Fill::name(&shown)), ("ratio", Fill::name(&ratio)), ("least", Fill::name(&least))]),
-                        en("Give the plates a picture of the theme's own (panel_texture), or make the text and the accent lighter."));
-                },
-                None => {}
+                }
+            }
+            // (Where the theme gives neither a panel colour nor a picture the glass and the wall are both TA Reborn's: one
+            // of them told is enough.)
+            let told = on_glass.is_some() && own_panel.is_none();
+            if pictures.iter().any(Option::is_none) && !told && let Some(ratio) = ratio(wall(own_panel)) {
+                note("theme.contrast", "mod.toml", enf("The theme's {key} on TA Reborn's own dark steel (the theme gives no picture in its place) has a contrast of {ratio}:1: hard to read. {least}:1 reads well.", [("key", Fill::name(&shown)), ("ratio", Fill::name(&ratio)), ("least", Fill::name(&least))]),
+                    en("Give the column and the bars pictures of the theme's own (panel_texture, bar_texture), or make the text and the accent lighter."));
             }
         }
     }
@@ -448,11 +452,27 @@ fn theme_file(dir: &Path, key: &str, named: &str, note: &mut dyn FnMut(&str, &st
 /// How tall a line of the HUD's text is, in ems (as TA Reborn's own fonts have it).
 const HUD_LINE: f32 = 1.2;
 
-/// TA Reborn's own panel, text and accent colours (`ta_ui::theme::Palette::REBORN`'s), where a
-/// theme leaves them as they are. Its panel is as dark as the sides' metal plates.
-const REBORN_PANEL: [u8; 3] = [31, 30, 26];
+/// TA Reborn's own panel (the glass of its screens), text and accent colours
+/// (`ta_ui::theme::Palette::REBORN`'s), where a theme leaves them as they are.
+const REBORN_PANEL: [u8; 3] = [6, 11, 4];
 const REBORN_TEXT: [u8; 3] = [201, 201, 162];
 const REBORN_ACCENT: [u8; 3] = [222, 219, 178];
+
+/// The etched wall as the battle's interface draws it behind the words on its bars
+/// (`ta_ui::steel::cool_wall`): a theme's own `panel` colour (none: TA Reborn's) makes it lighter or
+/// darker with the glass, though never light.
+fn wall(panel: Option<[u8; 3]>) -> [u8; 3] {
+    // (Its picture's average colour; the palette's `bg`, which leaves that as it is; the light on the bars; the most of it,
+    // past which only its hue follows.)
+    const PICTURE: [f32; 3] = [36.7, 36.9, 38.1];
+    const BG: [f32; 3] = [22.0, 22.0, 21.0];
+    const LIGHT: [f32; 3] = [0.79, 0.8, 0.87];
+    const MOST: f32 = 1.2;
+    let base = panel.map_or(BG, |panel| panel.map(|c| f32::from(c) + (255.0 - f32::from(c)) * 0.07));
+    let lit: [f32; 3] = std::array::from_fn(|c| base[c] / BG[c] * LIGHT[c]);
+    let over = (lit.into_iter().fold(MOST, f32::max)) / MOST;
+    std::array::from_fn(|c| (PICTURE[c] * lit[c] / over).round() as u8)
+}
 
 /// A picture's average colour, as it shows over the battlefield (its clear pixels weigh less);
 /// None for one of no opaque pixels.
@@ -854,21 +874,27 @@ font = \"media/{font}\"
     }
 
     /// A theme's contrast is judged on every side and on what its text is drawn over: its panels'
-    /// colour, its plates' picture, or the sides' own dark metal where it gives them none; shown
+    /// colour, its pictures, or the etched wall where it gives none; shown
     /// floored, never as the least it is held to.
     #[test]
     fn a_themes_contrast_is_judged_where_its_text_is_drawn() {
         let dir = temp("contrast");
         png_of(&dir.join("media/light.png"), 64, 64, [230, 230, 220]);
-        // Dark text on light panels: fine on the panels, not on the sides' own metal.
+        // Dark text on light panels: fine on the panels, not on the wall, which is never light.
         let light = manifest("[theme]\ntext = \"#202020\"\naccent = \"#7a4a00\"\npanel = \"#f0f0e8\"\n");
         let issues = check(&dir, &light, "mod:m", None);
         assert_eq!(issues.iter().filter(|i| i.code == "theme.contrast").count(), 2, "{:?}", issues.iter().map(|i| &i.message).collect::<Vec<_>>());
-        assert!(issues.iter().all(|i| i.message.contains("metal")), "{:?}", issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+        assert!(issues.iter().all(|i| i.message.contains("dark steel")), "{:?}", issues.iter().map(|i| &i.message).collect::<Vec<_>>());
         assert_words(&issues);
-        // With a light picture of its own for the plates, it reads.
-        let pictured = manifest("[theme]\ntext = \"#202020\"\naccent = \"#7a4a00\"\npanel = \"#f0f0e8\"\npanel_texture = \"media/light.png\"\n");
+        // With light pictures of its own for the column and the bars, it reads; the bars left on the wall, not there.
+        let pictured = manifest("[theme]\ntext = \"#202020\"\naccent = \"#7a4a00\"\npanel = \"#f0f0e8\"\npanel_texture = \"media/light.png\"\nbar_texture = \"media/light.png\"\n");
         assert!(check(&dir, &pictured, "mod:m", None).is_empty());
+        let half = manifest("[theme]\ntext = \"#202020\"\naccent = \"#7a4a00\"\npanel = \"#f0f0e8\"\npanel_texture = \"media/light.png\"\n");
+        assert_eq!(check(&dir, &half, "mod:m", None).len(), 2);
+        // A light picture under TA Reborn's own light lettering: hard to read on that, by the picture's name.
+        let bright = manifest("[theme]\nbar_texture = \"media/light.png\"\n");
+        let found: Vec<String> = check(&dir, &bright, "mod:m", None).into_iter().map(|i| i.message).collect();
+        assert!(found.len() == 2 && found.iter().all(|message| message.contains("media/light.png")), "{found:?}");
         // A side's own text, hard to read on TA Reborn's panels: told as the side's.
         let side = manifest("[theme.sides.arm]\ntext = \"#303030\"\n");
         let found: Vec<String> = check(&dir, &side, "mod:m", None).into_iter().map(|i| i.message).collect();

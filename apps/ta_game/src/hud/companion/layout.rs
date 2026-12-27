@@ -13,9 +13,9 @@
 
 use egui::{Rect, pos2, vec2};
 
-/// Points between plates and inside them.
-pub(in crate::hud) const GAP: f32 = 8.0;
-pub(in crate::hud) const PAD: f32 = 10.0;
+/// Points between plates and inside them (the thin conduit round each among those).
+pub(in crate::hud) const GAP: f32 = 7.0;
+pub(in crate::hud) const PAD: f32 = 12.0;
 /// The narrowest a column of plates is.
 pub(in crate::hud) const COLUMN_LEAST: f32 = 230.0;
 /// The least the plates under a map across the top have, and their least share of the page.
@@ -65,7 +65,7 @@ impl Want {
 /// Where the page's parts stand.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::hud) struct Regions {
-    /// The map's plate: the map in it, as large as fits keeping its shape, and its legend under it.
+    /// The map's place: the map in its frame, as large as fits keeping its shape, and its legend under it.
     pub map: Rect,
     /// The columns of plates: beside the map, as tall as the page; or under it, across the page.
     pub columns: Vec<Rect>,
@@ -75,10 +75,10 @@ pub(in crate::hud) struct Regions {
     pub beside: Option<Rect>,
 }
 
-/// What the map's plate takes round the map itself: its padding, and under the map its legend
-/// (`legend` points) and a little air.
+/// What the map's place takes round the map itself: its frame, and under that its legend (`legend` points).
 pub(in crate::hud) fn chrome(legend: f32) -> egui::Vec2 {
-    vec2(2.0 * PAD, 2.0 * PAD + legend + 6.0)
+    let frame = 2.0 * crate::hud::frame::inset();
+    vec2(frame, frame + legend)
 }
 
 /// The page's parts on `page` (points) for a map of shape `aspect` (its height over its width),
@@ -317,13 +317,13 @@ pub(in crate::hud) fn stack(column: Rect, wants: &[Want]) -> Vec<Rect> {
 mod tests {
     use super::*;
 
-    /// The map's picture in its plate `map` (the plate's `chrome` round it), as large as fits
-    /// keeping its shape, in the middle across and at the top (as the map plate draws it).
+    /// The map's picture in its place `map` (`chrome` round it), as large as fits keeping its shape, in
+    /// the middle across and at the top (as the page draws it).
     fn picture(map: Rect, aspect: f32, chrome: egui::Vec2) -> Rect {
         let aspect = aspect.clamp(0.1, 10.0);
         let room = vec2(map.width() - chrome.x, map.height() - chrome.y);
         let width = room.x.min(room.y / aspect).max(0.0);
-        Rect::from_min_size(pos2(map.center().x - width / 2.0, map.top() + PAD), vec2(width, width * aspect))
+        Rect::from_min_size(pos2(map.center().x - width / 2.0, map.top() + chrome.x / 2.0), vec2(width, width * aspect))
     }
 
     /// Pages in points: 1080p, 1440p (a 27-inch at 100%), 1366 x 768, the 3440 x 1440 ultrawide
@@ -333,8 +333,10 @@ mod tests {
     /// Maps' shapes: Shore to Shore, Biggie Biggs, Coast To Coast, Metal Heck, Red River, Rock
     /// Alley, Ice Scream.
     const SHAPES: [f32; 7] = [5.0 / 30.0, 16.0 / 36.0, 4.0 / 7.0, 1.0, 30.0 / 21.0, 21.0 / 10.0, 39.0 / 15.0];
-    /// What the map's plate has round the map, as the page lays it out.
-    const CHROME: egui::Vec2 = egui::Vec2::new(2.0 * PAD, 2.0 * PAD + crate::hud::companion_map::LEGEND + 6.0);
+    /// What the map's place has round the map, as the page lays it out.
+    fn round_map() -> egui::Vec2 {
+        chrome(crate::hud::companion_map::LEGEND)
+    }
 
     fn page(w: f32, h: f32) -> Rect {
         Rect::from_min_max(pos2(10.0, 60.0), pos2(w - 10.0, h - 10.0))
@@ -373,8 +375,8 @@ mod tests {
         for (w, h) in PAGES {
             let page = page(w, h);
             for aspect in SHAPES {
-                let regions = regions(page, aspect, CHROME, 4);
-                let picture = picture(regions.map, aspect, CHROME);
+                let regions = regions(page, aspect, round_map(), 4);
+                let picture = picture(regions.map, aspect, round_map());
                 assert!(page.contains_rect(regions.map), "{w}x{h} {aspect}: the map {:?}", regions.map);
                 assert!(regions.map.contains_rect(picture), "{w}x{h} {aspect}");
                 assert!((picture.height() / picture.width() - aspect).abs() < 0.01, "{w}x{h}: the map's shape {aspect}");
@@ -408,7 +410,7 @@ mod tests {
     fn a_tall_screen_has_the_map_across_the_top() {
         for (w, h) in [(600.0, 1067.0), (1024.0, 819.0)] {
             let page = page(w, h);
-            let r = regions(page, 4.0 / 7.0, CHROME, 4);
+            let r = regions(page, 4.0 / 7.0, round_map(), 4);
             assert_eq!(r.map.top(), page.top());
             assert!(r.columns.iter().all(|c| c.top() > r.map.bottom()), "{w}x{h}: {r:?}");
             assert!(r.map.width() + r.beside.map_or(0.0, |b| b.width() + GAP) >= page.width() - 0.5, "{w}x{h}: the map's plate (and beside it) across the page");
@@ -421,12 +423,12 @@ mod tests {
     fn a_tall_map_leaves_room_for_a_third_column() {
         let page = page(1067.0, 600.0);
         for aspect in [21.0 / 10.0, 39.0 / 15.0] {
-            let r = regions(page, aspect, CHROME, 4);
+            let r = regions(page, aspect, round_map(), 4);
             assert_eq!(r.columns.len(), 3, "{aspect}: {r:?}");
             assert!(r.map.width() < page.width() * 0.3, "{aspect}: {:?}", r.map);
             assert!((r.map.height() - page.height()).abs() < 1.0, "{aspect}: as tall as the page");
         }
-        let square = regions(page, 1.0, CHROME, 4);
+        let square = regions(page, 1.0, round_map(), 4);
         assert_eq!(square.columns.len(), 2);
     }
 
@@ -435,7 +437,7 @@ mod tests {
     fn a_wide_map_goes_across_the_page() {
         for (w, h) in [(1067.0, 600.0), (1422.0, 800.0), (600.0, 1067.0)] {
             let page = page(w, h);
-            let r = regions(page, 5.0 / 30.0, CHROME, 4);
+            let r = regions(page, 5.0 / 30.0, round_map(), 4);
             assert!(r.map.width() >= page.width() - 0.5, "{w}x{h}: {:?}", r.map);
             assert!(r.columns.iter().all(|c| c.top() > r.map.bottom()));
         }
@@ -445,10 +447,10 @@ mod tests {
     /// wide map on a 16:9 screen leaves its events room under it, as it did.
     #[test]
     fn the_ultrawide_and_a_sixteen_by_nine_screen_keep_their_layout() {
-        let uw = regions(page(1433.0, 600.0), 4.0 / 7.0, CHROME, 4);
+        let uw = regions(page(1433.0, 600.0), 4.0 / 7.0, round_map(), 4);
         assert_eq!(uw.columns.len(), 2);
         assert!((uw.map.height() - page(1433.0, 600.0).height()).abs() < 1.0);
-        let wide = regions(page(1067.0, 600.0), 4.0 / 7.0, CHROME, 4);
+        let wide = regions(page(1067.0, 600.0), 4.0 / 7.0, round_map(), 4);
         assert_eq!(wide.columns.len(), 2);
         assert!(wide.under.is_some(), "{wide:?}");
         let placed = place(&wide, Mode::Playing, &wants(Mode::Playing, false));
@@ -460,9 +462,9 @@ mod tests {
     /// columns wider or more of them.
     #[test]
     fn a_larger_screen_shows_more() {
-        let small = regions(page(1067.0, 600.0), 1.0, CHROME, 4);
-        let large = regions(page(1422.0, 800.0), 1.0, CHROME, 4);
-        assert!(picture(large.map, 1.0, CHROME).width() > picture(small.map, 1.0, CHROME).width() * 1.3);
+        let small = regions(page(1067.0, 600.0), 1.0, round_map(), 4);
+        let large = regions(page(1422.0, 800.0), 1.0, round_map(), 4);
+        assert!(picture(large.map, 1.0, round_map()).width() > picture(small.map, 1.0, round_map()).width() * 1.3);
         let room = |r: &Regions| r.columns.iter().map(|c| c.width() * c.height()).sum::<f32>();
         assert!(room(&large) > room(&small) * 1.3);
     }
@@ -473,7 +475,7 @@ mod tests {
     fn the_players_have_a_column_of_their_own() {
         for (w, h) in [(1067.0, 600.0), (1433.0, 600.0), (600.0, 1067.0)] {
             let page = page(w, h);
-            let r = regions(page, 4.0 / 7.0, CHROME, 4);
+            let r = regions(page, 4.0 / 7.0, round_map(), 4);
             let placed = place(&r, Mode::Watching, &wants(Mode::Watching, false));
             let players = placed.iter().find(|(p, _)| *p == Plate::Players).unwrap().1;
             assert!(r.columns.iter().any(|c| *c == players) || r.beside == Some(players), "{w}x{h}: {players:?}");
@@ -486,7 +488,7 @@ mod tests {
     #[test]
     fn the_result_takes_the_columns() {
         let page = page(1067.0, 600.0);
-        let r = regions(page, 1.0, CHROME, 4);
+        let r = regions(page, 1.0, round_map(), 4);
         let placed = place(&r, Mode::Over, &wants(Mode::Over, false));
         let result = placed.iter().find(|(p, _)| *p == Plate::Result).unwrap().1;
         let all = r.columns.iter().fold(Rect::NOTHING, |a, c| a.union(*c));
@@ -503,7 +505,7 @@ mod tests {
         let events = Want::new(Plate::Events, 120.0, 200.0, true);
         let s = stack(column, &[production, events]);
         assert_eq!(s[0].height(), 120.0, "production as tall as its rows");
-        assert_eq!(s[1].top(), 128.0);
+        assert_eq!(s[1].top(), 120.0 + GAP);
         assert_eq!(s[1].bottom(), 500.0, "the events take the rest");
         // Nothing that grows: the room left under them.
         let s = stack(column, &[production]);
