@@ -8,11 +8,12 @@
 
 use std::sync::Arc;
 
-use egui::{Align2, Color32, Context, Galley, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2 as EVec2, pos2, vec2};
+use egui::{Color32, Context, Galley, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2 as EVec2, pos2, vec2};
 use ta_ui::metal;
 
 use super::shape::{self, Sector, facing, polar};
 use crate::hud::UnitPic;
+use crate::hud::deck::{cost_lettering, cost_strip};
 use crate::hud_icons::{self, Glyph};
 use crate::radial::{self, Entry, Id, Tone};
 use crate::theme::*;
@@ -189,9 +190,60 @@ fn fade(c: Color32, k: f32) -> Color32 {
 
 // ---- The plates ------------------------------------------------------------------------------
 
-/// One plate of the ring, with its glyph or picture, its words, its badges and its key.
+/// The pictures of a ring that offers units or buildings, one size on all its plates, their costs along
+/// their feet in one lettering, as the build menu's are. (Their names are in the line under the ring.)
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tiles {
+    pub side: f32,
+    lettering: f32,
+}
+
+impl Tiles {
+    /// How large they are at the most, at the ring's smallest size.
+    pub const MOST: f32 = 52.0;
+
+    /// For the ring `entries` as `sp` has it.
+    pub fn of(p: &Painter, sp: &Space, entries: &[Entry]) -> Tiles {
+        let costs: Vec<(f32, f32)> = entries.iter().filter_map(|e| e.cost).collect();
+        if costs.is_empty() {
+            return Tiles::default();
+        }
+        let side = tile_side(sp, entries.len());
+        Tiles { side, lettering: cost_lettering(p, &costs, side, sp.text(10.5)) }
+    }
+}
+
+/// How large a picture lies on every plate of a ring of `count`, a little clear of its edges: a plate at
+/// a slant holds a smaller one than one that stands straight.
+fn tile_side(sp: &Space, count: usize) -> f32 {
+    let on = |rest: &Sector| {
+        let at = polar(rest.centre, (rest.a0 + rest.a1) / 2.0, tile_radius(sp, rest));
+        let (mut within, mut past) = (0.0f32, sp.pt(Tiles::MOST));
+        while past - within > 0.2 {
+            let side = (within + past) / 2.0;
+            if rest.holds(Rect::from_center_size(at, EVec2::splat(side)), sp.pt(1.6)) { within = side } else { past = side }
+        }
+        within
+    };
+    (0..count).map(|i| on(&plate_at(sp, i, count))).fold(sp.pt(Tiles::MOST), f32::min).floor()
+}
+
+/// How far from the middle of the ring a plate's picture stands: where it has as much room to the plate's
+/// sides as to the rim, and never further in than halfway between the hub and the rim.
+fn tile_radius(sp: &Space, rest: &Sector) -> f32 {
+    let half = ((rest.a1 - rest.a0) / 2.0).min(std::f32::consts::FRAC_PI_2);
+    (sp.r1 / (1.0 + half.sin())).max((sp.r0 + sp.r1) / 2.0)
+}
+
+/// The plate `i` of a ring of `count` in its place.
+fn plate_at(sp: &Space, i: usize, count: usize) -> Sector {
+    let (a, half) = (radial::angle(i, count), if count == 1 { 3.0 } else { std::f32::consts::PI / count as f32 });
+    Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: a - half, a1: a + half, gap: sp.pt(3.2) }
+}
+
+/// One plate of the ring, with its glyph and its words or its picture (`tiles`), its badges and its key.
 #[allow(clippy::too_many_arguments)]
-pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: &Entry, pic: Option<UnitPic>, look: &Look, depth: usize) {
+pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: &Entry, pic: Option<UnitPic>, tiles: Tiles, look: &Look, depth: usize) {
     let alpha = sp.alpha * look.alpha;
     if alpha <= 0.01 {
         return;
@@ -270,9 +322,8 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     // Its contents, fitted to the room the plate has.
     let ink = fade(if hot > 0.5 { skin.ink_lit } else { skin.ink }, alpha);
     let ink = if hot > 0.01 && hot <= 0.5 { skin.ink.lerp_to_gamma(skin.ink_lit, hot * 2.0).gamma_multiply(alpha) } else { ink };
-    let home = radial::angle(i, count);
-    let rest = Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: home - (a1 - a0) / 2.0, a1: home + (a1 - a0) / 2.0, gap: sp.pt(3.2) };
-    content(p, sp, a, &sector, &rest, e, pic, &skin, hot, alpha, ink, look.pop);
+    let rest = plate_at(sp, i, count);
+    content(p, sp, a, &sector, &rest, e, pic, tiles, &skin, hot, alpha, ink, look.pop);
 
     // Its key, on the rim outside; and a lamp where it is set.
     if let Some(key) = &e.key {
@@ -280,17 +331,15 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     }
 }
 
-/// How a plate's contents are stacked for words `word` points tall: the glyph's (or the picture's)
-/// size, and from the middle of the stack down the top of the glyph, that of the words and that of the
-/// cost. Round the top of the ring the words stand over the glyph (`over`), elsewhere under it: on the
-/// side towards the rim, where a plate is widest.
-fn stack(sp: &Space, e: &Entry, over: bool, word: f32) -> (f32, f32, f32, f32) {
-    let extra = if e.cost.is_some() { sp.pt(12.5) } else if e.detail.is_some() { sp.pt(11.0) } else { 0.0 };
+/// How a plate's contents are stacked for words `word` points tall: the glyph's size, and from the
+/// middle of the stack down the top of the glyph and that of the words. Round the top of the ring the
+/// words stand over the glyph (`over`), elsewhere under it: on the side towards the rim, where a plate
+/// is widest.
+fn stack(sp: &Space, over: bool, word: f32) -> (f32, f32, f32) {
     let gap = sp.pt(2.0);
-    let wanted = if e.picture.is_some() { sp.pt(34.0) } else { sp.pt(26.0) };
-    let icon = wanted.min((sp.r1 - sp.r0 - sp.pt(18.0) - gap - word - extra).max(sp.pt(18.0)));
-    let top = -(icon + gap + word + extra) / 2.0;
-    if over { (icon, top + word + gap, top, top + word + gap + icon + sp.pt(1.0)) } else { (icon, top, top + icon + gap, top + icon + gap + word + sp.pt(1.0)) }
+    let icon = sp.pt(26.0).min((sp.r1 - sp.r0 - sp.pt(18.0) - gap - word).max(sp.pt(18.0)));
+    let top = -(icon + gap + word) / 2.0;
+    if over { (icon, top + word + gap, top) } else { (icon, top, top + icon + gap) }
 }
 
 /// Whether the words on a plate whose middle is at the angle `a` stand over its glyph.
@@ -306,11 +355,11 @@ fn middle(sp: &Space, centre: Pos2, a: f32, (r0, r1): (f32, f32), over: bool) ->
 /// Where words of `size` stand on the plate `rest`, a margin clear of its edges: over or under the middle
 /// of it, or as little to the side of that as gives them the room (a plate at a slant has more on its
 /// outer side); none where it has no room for them.
-fn word_box(sp: &Space, rest: &Sector, e: &Entry, size: EVec2) -> Option<Rect> {
+fn word_box(sp: &Space, rest: &Sector, size: EVec2) -> Option<Rect> {
     let a = (rest.a0 + rest.a1) / 2.0;
     let over = words_over(a);
     let at = middle(sp, rest.centre, a, (rest.r0, rest.r1), over);
-    let top = at.y + stack(sp, e, over, size.y).2;
+    let top = at.y + stack(sp, over, size.y).2;
     let holds = |from: f32, to: f32| rest.holds(Rect::from_min_max(pos2(from, top), pos2(to, top + size.y)), sp.pt(1.6));
     if !holds(at.x, at.x) {
         return None;
@@ -336,33 +385,53 @@ fn arrow_turn(sp: &Space, rest: &Sector, on: Option<Rect>) -> f32 {
     (0..=8).flat_map(|i| [1.0, -1.0].map(|way| way * half * 0.1 * i as f32)).find(|&turn| clear(turn)).unwrap_or(0.0)
 }
 
-/// A plate's words, in the room it has where they stand: an order's or a menu's in capitals, as on the
-/// command plate, a unit's name as it is.
+/// A plate's words, in the room it has where they stand: in capitals, as on the command plate.
 fn words_on(p: &Painter, sp: &Space, rest: &Sector, e: &Entry, ink: Color32) -> Arc<Galley> {
-    let words = if matches!(e.id, Id::Produce(_) | Id::Place(_)) { e.label.clone() } else { ta_ui::i18n::upper(&e.label) };
-    worded(p, &words, sp.text(10.5), ink, &|size| word_box(sp, rest, e, size).is_some())
+    worded(p, &ta_ui::i18n::upper(&e.label), sp.text(10.5), ink, &|size| word_box(sp, rest, size).is_some())
 }
 
-/// The glyph or picture, the words, the cost and the badges of a plate: `plate` as it stands now, at
-/// the angle `a`, and `rest` as it is in its place (what its words are fitted to: they keep their size as
-/// it comes, rises and shakes).
+/// The glyph and the words, or the picture with its cost, and the badges of a plate: `plate` as it stands
+/// now, at the angle `a`, and `rest` as it is in its place (what its words are fitted to: they keep their
+/// size as it comes, rises and shakes).
 #[allow(clippy::too_many_arguments)]
-fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &Entry, pic: Option<UnitPic>, skin: &Skin, hot: f32, alpha: f32, ink: Color32, pop: f32) {
+fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &Entry, pic: Option<UnitPic>, tiles: Tiles, skin: &Skin, hot: f32, alpha: f32, ink: Color32, pop: f32) {
     let (centre, r0, r1) = (plate.centre, plate.r0, plate.r1);
+    if let Some((metal_cost, energy_cost)) = e.cost {
+        // (As the plate rises its picture swells.)
+        let out = tile_radius(sp, rest) + ((r0 + r1) - (rest.r0 + rest.r1)) / 2.0;
+        let rect = Rect::from_center_size(polar(centre, a, out), EVec2::splat(tiles.side * (1.0 + 0.08 * hot)));
+        let faint = alpha * if e.disabled { 0.5 } else { 1.0 };
+        p.rect_filled(rect.expand(1.0), 0.0, Color32::from_black_alpha((200.0 * alpha) as u8));
+        match pic {
+            Some(pic) => pic.paint_on(p, rect, Color32::WHITE.gamma_multiply(faint), e.ground),
+            None => {
+                // (Its name in place of a picture that could not be drawn, as in the build menu.)
+                let name = p.layout(e.label.clone(), strong(sp.text(8.5)), fade(pal().text_bright, faint), rect.width() - 4.0);
+                p.with_clip_rect(rect.intersect(p.clip_rect())).galley(rect.min + vec2(2.0, 2.0), name, Color32::PLACEHOLDER);
+            }
+        }
+        cost_strip(p, rect, metal_cost, energy_cost, tiles.lettering, faint);
+        if alpha > 0.5 {
+            p.add(crate::hud::pic_frame(rect, hot > 0.5));
+        }
+        if e.count > 0 {
+            // (How many are queued, on the picture's corner. A unit just queued: the count swells and settles.)
+            let radius = sp.pt(8.0) * (1.0 + 0.45 * pop);
+            badge(p, rect.right_top() + vec2(-6.0, 6.0) * sp.scale, radius, &count_text(e.count), alpha, matches!(e.id, Id::Produce(_)), sp);
+        }
+        return;
+    }
     let over = words_over((rest.a0 + rest.a1) / 2.0);
     let label = words_on(p, sp, rest, e, ink);
     // (Where long words have to stand a little to the side, the glyph goes with them.)
-    let on = word_box(sp, rest, e, label.size());
+    let on = word_box(sp, rest, label.size());
     let side = on.map_or(0.0, |b| b.center().x - middle(sp, rest.centre, (rest.a0 + rest.a1) / 2.0, (rest.r0, rest.r1), over).x);
     let at = middle(sp, centre, a, (r0, r1), over) + vec2(side, 0.0);
-    let (icon, icon_top, word_top, below) = stack(sp, e, over, label.size().y);
-    // (As the plate rises its picture swells and its word moves off it, towards the rim.)
+    let (icon, icon_top, word_top) = stack(sp, over, label.size().y);
+    // (As the plate rises its glyph swells and its word moves off it, towards the rim.)
     let off = sp.pt(1.4) * hot * if over { -1.0 } else { 1.0 };
     let icon_rect = Rect::from_center_size(pos2(at.x, at.y + icon_top + icon / 2.0), EVec2::splat(icon * (1.0 + 0.1 * hot)));
-    if let Some(pic) = pic {
-        pic.paint_on(p, icon_rect, Color32::WHITE.gamma_multiply(alpha * if e.disabled { 0.5 } else { 1.0 }), e.ground);
-        p.add(crate::hud::pic_frame(icon_rect, hot > 0.5));
-    } else if let Some(glyph) = e.glyph {
+    if let Some(glyph) = e.glyph {
         stamp(p, icon_rect, glyph, ink, alpha, skin.dark_ink_lit && hot > 0.5);
     }
     outlined(p, pos2(at.x, at.y + word_top + off), label, ink, alpha, !(skin.dark_ink_lit && hot > 0.5));
@@ -376,20 +445,10 @@ fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &E
         let (fill, edge) = if skin.dark_ink_lit && hot > 0.5 { (pal().on_live, Color32::from_white_alpha(70)) } else { (pal().accent, Color32::from_black_alpha(170)) };
         p.add(Shape::convex_polygon(vec![tip, foot + side, foot - side], fade(fill, alpha), Stroke::new(1.0, fade(edge, alpha))));
     }
-    let below = at.y + below + off.max(0.0);
-    if let Some((metal_cost, energy_cost)) = e.cost {
-        cost_chip(p, pos2(at.x, below), (metal_cost, energy_cost), alpha, sp);
-    } else if let Some(detail) = &e.detail {
-        p.text(pos2(at.x, below), Align2::CENTER_TOP, detail, strong(sp.text(9.0)), fade(pal().steel, alpha));
-    }
-    // How many are queued, or how many choices there are within: a roundel on the picture's corner.
+    // How many choices there are within: a roundel on the glyph's corner (lower on one whose word stands over it).
     if e.count > 0 {
-        let queued = matches!(e.id, Id::Produce(_));
-        // (A unit just queued: the count swells and settles.)
-        let radius = sp.pt(if queued { 8.0 } else { 7.0 }) * (1.0 + 0.45 * pop);
-        // (Lower on a picture whose name stands over it.)
         let from = if over { vec2(3.0, 7.0) } else { vec2(1.0, 1.0) } * sp.scale;
-        badge(p, icon_rect.right_top() + from, radius, &count_text(e.count), alpha, queued, sp);
+        badge(p, icon_rect.right_top() + from, sp.pt(7.0) * (1.0 + 0.45 * pop), &count_text(e.count), alpha, false, sp);
     }
     // On or the setting it has: a lamp on the inner edge.
     if e.lit && !e.disabled {
@@ -499,26 +558,6 @@ fn stamp(p: &Painter, rect: Rect, glyph: Glyph, ink: Color32, alpha: f32, dark: 
         hud_icons::paint(p, rect.translate(vec2(1.0, 1.0)), glyph, Color32::from_black_alpha((180.0 * alpha) as u8));
     }
     hud_icons::paint(p, rect, glyph, ink);
-}
-
-/// A metal figure and an energy figure on a small dark chip, as the deck's build pictures have
-/// them: the costs of a unit or a building.
-fn cost_chip(p: &Painter, top: Pos2, (metal_cost, energy_cost): (f32, f32), alpha: f32, sp: &Space) {
-    let size = sp.text(9.5);
-    let short = |v: f32| if v >= 10_000.0 { format!("{:.0}k", v / 1000.0) } else { format!("{v:.0}") };
-    let (m, en) = (p.layout_no_wrap(short(metal_cost), strong(size), pal().metal_bar), p.layout_no_wrap(short(energy_cost), strong(size), pal().energy_bar));
-    let pad = sp.pt(3.5);
-    let gap = sp.pt(4.0);
-    let w = m.size().x + en.size().x + gap + 2.0 * pad;
-    let h = m.size().y.max(en.size().y) + sp.pt(1.5);
-    let chip = Rect::from_min_size(pos2(top.x - w / 2.0, top.y), vec2(w, h));
-    p.rect_filled(chip.translate(vec2(0.0, 1.0)), 0.0, Color32::from_white_alpha((16.0 * alpha) as u8));
-    p.rect_filled(chip, 0.0, Color32::from_black_alpha((170.0 * alpha) as u8));
-    p.rect_stroke(chip, 0.0, Stroke::new(1.0, Color32::from_black_alpha((210.0 * alpha) as u8)), StrokeKind::Inside);
-    let y = chip.center().y;
-    let x = chip.min.x + pad;
-    p.galley_with_override_text_color(pos2(x, y - m.size().y / 2.0), m.clone(), fade(pal().metal_bar, alpha));
-    p.galley_with_override_text_color(pos2(x + m.size().x + gap, y - en.size().y / 2.0), en, fade(pal().energy_bar, alpha));
 }
 
 /// A roundel with a figure in it: of cream metal, how many are queued; for what is not a queue, of steel.
@@ -819,7 +858,10 @@ pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32
         return;
     }
     let top = if over { sp.centre.y - sp.r1 - sp.pt(31.0) - size.y } else { sp.centre.y + sp.r1 + sp.pt(31.0) };
-    let rect = Rect::from_min_size(pos2(sp.centre.x - size.x / 2.0, top), size).expand2(vec2(11.0, 5.5));
+    // (Under the middle of the ring, or beside a window's edge as near to that as they are whole.)
+    let (screen, half) = (p.clip_rect(), size.x / 2.0 + 11.0 + 5.0);
+    let middle = if screen.width() > 2.0 * half { sp.centre.x.clamp(screen.left() + half, screen.right() - half) } else { screen.center().x };
+    let rect = Rect::from_min_size(pos2(middle - size.x / 2.0, top), size).expand2(vec2(11.0, 5.5));
     p.rect_filled(rect.translate(vec2(1.0, 2.0)), 0.0, Color32::from_black_alpha((90.0 * a) as u8));
     p.add(metal::vgrad(rect, Color32::from_rgba_unmultiplied(16, 24, 12, (232.0 * a) as u8), Color32::from_rgba_unmultiplied(7, 11, 5, (238.0 * a) as u8)));
     p.rect_stroke(rect, 0.0, Stroke::new(1.0, fade(metal::STEEL_BODY, a)), StrokeKind::Outside);
@@ -829,10 +871,10 @@ pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32
     p.add(metal::vgrad(strip, fade(pal().live, a), fade(pal().live_dim, a)));
     let words = p.with_clip_rect(rect.shrink(1.0).intersect(p.clip_rect()));
     if let Some(g) = g_prev {
-        words.galley(pos2(sp.centre.x - g.size().x / 2.0, top - sp.pt(slide) * e), g, fade(pal().text_bright, sp.alpha * k_prev));
+        words.galley(pos2(middle - g.size().x / 2.0, top - sp.pt(slide) * e), g, fade(pal().text_bright, sp.alpha * k_prev));
     }
     if let Some(g) = g_cur {
-        words.galley(pos2(sp.centre.x - g.size().x / 2.0, top + sp.pt(slide) * (1.0 - e)), g, fade(pal().text_bright, sp.alpha * k_cur));
+        words.galley(pos2(middle - g.size().x / 2.0, top + sp.pt(slide) * (1.0 - e)), g, fade(pal().text_bright, sp.alpha * k_cur));
     }
 }
 
@@ -881,6 +923,7 @@ mod tests {
                     .collect();
                 let rects = painted(|p, ctx| {
                     bezel(p, &sp, count, &[(0.0, 1.0, 1.0)], Some((0.4, 1.0)), 2);
+                    let tiles = Tiles::of(p, &sp, &entries);
                     for (i, e) in entries.iter().enumerate() {
                         // (The first lit and pressed, risen past its place as a spring swings, the second turned and shrunk.)
                         let look = match i {
@@ -888,7 +931,7 @@ mod tests {
                             1 => Look { grow: 0.6, swing: 0.8, alpha: 0.5, nudge: 3.5, ..Look::REST },
                             _ => Look::REST,
                         };
-                        wedge(p, ctx, &sp, i, count, e, None, &look, 1);
+                        wedge(p, ctx, &sp, i, count, e, None, tiles, &look, 1);
                     }
                     let hub_of = Hub { picture: None, name: "Construction KBot × 12", health: Some(0.5), back: None, page: Some((1, 3)), page_from: Some(0), page_mix: 0.5, hot: 0.0 };
                     hub(p, &sp, &hub_of, 1.0);
@@ -927,6 +970,22 @@ mod tests {
             assert!(mid.top() >= sp.centre.y + sp.r1, "under the ring: {mid:?}");
             assert!(mid.width() >= small.width() - 8.0 && mid.width() <= large.width() + 8.0, "step {k}: {mid:?} between {small:?} and {large:?}");
         }
+    }
+
+    /// Under a ring by a side of the window the words are whole all the same, and no further from under its
+    /// middle than that takes.
+    #[test]
+    fn the_words_under_the_ring_keep_on_the_screen() {
+        let words = "Fusion Reactor\nProduces Energy\nMetal 5130 · Energy 36058 · Build time 93768 (9 min 46 s)";
+        let at = |x: f32| {
+            let sp = Space { centre: pos2(x, 360.0), scale: 1.0, r0: radial::INNER, r1: radial::OUTER, alpha: 1.0, calm: false };
+            painted(|p, _| plate(p, &sp, words, "", 1.0, 330.0, 5.0, false)).iter().fold(Rect::NOTHING, |a, b| a.union(*b))
+        };
+        let reach = radial::OUTER + radial::MARGIN;
+        let (left, middle, right) = (at(reach), at(640.0), at(1280.0 - reach));
+        assert!((middle.center().x - 640.0).abs() < 3.0, "{middle:?}");
+        assert!(left.left() >= 0.0 && left.left() < 8.0 && right.right() <= 1280.0 && right.right() > 1272.0, "{left:?} and {right:?}");
+        assert!((left.width() - middle.width()).abs() < 1.0 && (right.width() - middle.width()).abs() < 1.0);
     }
 
     /// The words under the ring slide as they change, and with a slide of nothing (reduced motion) they
@@ -998,9 +1057,10 @@ mod tests {
                     let p = ui.painter();
                     pool(p, &sp);
                     bezel(p, &sp, count, &[(0.0, 1.0, 1.0)], Some((0.4, 1.0)), 1);
+                    let tiles = Tiles::of(p, &sp, &entries);
                     for _ in 0..rings {
                         for (i, e) in entries.iter().enumerate() {
-                            wedge(p, ui.ctx(), &sp, i, count, e, None, &Look { hot: if i == 2 { 1.0 } else { 0.0 }, ..Look::REST }, 0);
+                            wedge(p, ui.ctx(), &sp, i, count, e, None, tiles, &Look { hot: if i == 2 { 1.0 } else { 0.0 }, ..Look::REST }, 0);
                         }
                     }
                     hub(p, &sp, &Hub { picture: None, name: "Stumpy", health: Some(0.8), back: None, page: None, page_from: None, page_mix: 1.0, hot: 0.0 }, 1.0);
@@ -1087,9 +1147,34 @@ mod tests {
         assert!(lum(tube(up_left, 1.0, body)) < lum(tube(up_left, 0.0, body)), "the edge is dark");
     }
 
+    /// A picture lies on its plate wherever that stands and however many there are, as large on one as on
+    /// another, and no smaller than a build menu's in a small window; its costs stand apart along its foot.
+    #[test]
+    fn the_pictures_lie_on_their_plates() {
+        painted(|p, _| {
+            for scale in [1.0f32, 1.25, 1.5] {
+                let sp = Space { centre: pos2(640.0, 360.0), scale, r0: radial::INNER * scale, r1: radial::OUTER * scale, alpha: 1.0, calm: false };
+                for count in 1..=9usize {
+                    let costs = [(120.0, 987.0), (1234.0, 5678.0), (9876.0, 99_400.0)];
+                    let entries: Vec<Entry> = (0..count).map(|i| Entry { id: Id::Place(i), picture: Some(i), cost: Some(costs[i % 3]), ..entry("Moho Metal Extractor", Glyph::Build) }).collect();
+                    let tiles = Tiles::of(p, &sp, &entries);
+                    assert!(tiles.side >= 40.0 * scale && tiles.side <= Tiles::MOST * scale, "{count} at {scale}: {tiles:?}");
+                    for i in 0..count {
+                        let rest = plate_at(&sp, i, count);
+                        let at = polar(rest.centre, (rest.a0 + rest.a1) / 2.0, tile_radius(&sp, &rest));
+                        assert!(rest.holds(Rect::from_center_size(at, EVec2::splat(tiles.side)), 1.0), "plate {i} of {count} at {scale}: {} points", tiles.side);
+                    }
+                    let wide = |text: &str| p.layout_no_wrap(text.to_string(), strong(tiles.lettering), Color32::WHITE).size().x;
+                    let widest = if count == 1 { wide("120") + wide("987") } else { wide("1234") + wide("5678") };
+                    assert!(widest + 8.0 <= tiles.side, "{count} at {scale}: costs {widest} points wide on {tiles:?}");
+                }
+            }
+        });
+    }
+
     /// Whatever a ring offers says it on its own plate in every language, wherever the plate stands and
     /// however many there are, on three lines at the most: an order in capitals (the few words broken for it
-    /// are listed), and a building's name whole, over its cost.
+    /// are listed).
     #[test]
     fn the_words_lie_on_their_plates() {
         crate::hud::languages::each("hud::radial::paint::tests::the_words_lie_on_their_plates", &crate::hud::languages::ALL, |code| {
@@ -1103,7 +1188,7 @@ mod tests {
                             for word in &words {
                                 let e = entry(word, Glyph::Move);
                                 let lines = words_on(p, &sp, &rest, &e, Color32::WHITE);
-                                let on = word_box(&sp, &rest, &e, lines.size());
+                                let on = word_box(&sp, &rest, lines.size());
                                 assert!(on.is_some() && lines.rows.len() <= 3, "{code}, plate {i} of {count} at {scale}: {:?} takes {:?}", lines.text(), lines.size());
                                 // (And the arrowhead of one that opens a ring stands clear of them.)
                                 let tip = polar(rest.centre, (rest.a0 + rest.a1) / 2.0 + arrow_turn(&sp, &rest, on), rest.r1 - sp.pt(4.2));
@@ -1111,12 +1196,6 @@ mod tests {
                                 if lines.text().contains("-\n") && !word.contains('-') {
                                     println!("{code}, plate {i} of {count} at {scale}: {:?}", lines.text());
                                 }
-                            }
-                            for name in ["Advanced Construction Aircraft", "Moho Metal Extractor", "Underwater Metal Extractor", "Advanced Radar Tower", "Peewee", "Light Laser Tower", "Construction Kbot"] {
-                                let e = Entry { id: Id::Place(0), picture: Some(0), cost: Some((1234.0, 12_345.0)), ..entry(ta_ui::i18n::td(name).as_ref(), Glyph::Build) };
-                                let lines = words_on(p, &sp, &rest, &e, Color32::WHITE);
-                                let fits = word_box(&sp, &rest, &e, lines.size()).is_some();
-                                assert!(fits && !lines.text().contains("-\n"), "{code}, plate {i} of {count} at {scale}: {:?} takes {:?}", lines.text(), lines.size());
                             }
                         }
                     }
@@ -1137,11 +1216,6 @@ mod tests {
         words.extend(crate::hud::Purpose::ALL.iter().map(|p| t(p.short()).to_string()));
         words.extend([None].into_iter().chain(ta_ai::Duty::ALL.into_iter().map(Some)).map(|duty| t(crate::game::duty::choice_label(duty)).to_string()));
         words
-    }
-
-    fn plate_at(sp: &Space, i: usize, count: usize) -> Sector {
-        let (a, width) = (radial::angle(i, count), std::f32::consts::TAU / count as f32);
-        Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: a - width / 2.0, a1: a + width / 2.0, gap: sp.pt(3.2) }
     }
 
     /// A long word takes a smaller size before a second line, and a short one keeps its size.

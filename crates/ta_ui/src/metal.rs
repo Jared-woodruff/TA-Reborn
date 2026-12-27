@@ -664,6 +664,85 @@ fn worn(galley: &Arc<Galley>, color: Color32) -> Option<Arc<Galley>> {
     Some(made)
 }
 
+/// The stores' names in letters of light ([`graded`]), the colours down them as TA had them: METAL's from blue to white,
+/// ENERGY's from red to yellow.
+pub const METAL_LETTERS: [(f32, Color32); 4] = [(0.0, Color32::from_rgb(28, 51, 216)), (0.42, Color32::from_rgb(95, 134, 245)), (0.78, Color32::from_rgb(244, 248, 255)), (1.0, Color32::from_rgb(168, 196, 255))];
+pub const ENERGY_LETTERS: [(f32, Color32); 4] = [(0.0, Color32::from_rgb(197, 22, 10)), (0.40, Color32::from_rgb(241, 88, 13)), (0.74, Color32::from_rgb(255, 210, 29)), (1.0, Color32::from_rgb(255, 244, 138))];
+
+/// A slim bar over `rect`, `share` of it (0 to 1) alight: a slot in the steel, its light brighter along the middle.
+pub fn slim_bar(rect: Rect, share: f32, colour: Color32) -> Shape {
+    let inside = rect.shrink(1.0);
+    let lit = inside.with_max_x(inside.left() + inside.width() * share.clamp(0.0, 1.0));
+    let mut shapes = vec![Shape::rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(205)), Shape::hline(rect.x_range(), rect.bottom() + 0.5, Stroke::new(1.0, Color32::from_white_alpha(26)))];
+    if lit.width() > 0.0 {
+        let half = lit.center().y;
+        shapes.push(vgrad(lit.with_max_y(half), colour.lerp_to_gamma(Color32::BLACK, 0.12), colour.lerp_to_gamma(Color32::WHITE, 0.32)));
+        shapes.push(vgrad(lit.with_min_y(half), colour, colour.lerp_to_gamma(Color32::BLACK, 0.45)));
+    }
+    Shape::Vec(shapes)
+}
+
+/// How thick a rail of a [`railed_bar`] is.
+pub const RAIL: f32 = 2.0;
+
+/// A store's bar over `rect`, `share` of it (0 to 1) alight, a steel rail along its top and one along its foot, just
+/// outside it.
+pub fn railed_bar(rect: Rect, share: f32, colour: Color32) -> Shape {
+    let rail = |top: f32| vgrad(Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), RAIL)), STEEL_SHINE.gamma_multiply(0.72), STEEL_SHADE);
+    Shape::Vec(vec![slim_bar(rect, share, colour), rail(rect.top() - RAIL), rail(rect.bottom())])
+}
+
+/// A word in letters of light, as TA writes its stores' names: its colour changes down the letters through `stops` (each
+/// how far down the capitals, 0 to 1, and its colour), its edge black.
+pub fn graded(painter: &Painter, pos: Pos2, galley: Arc<Galley>, stops: &[(f32, Color32)]) {
+    painter.galley_with_override_text_color(pos + vec2(1.5, 2.0), galley.clone(), Color32::from_black_alpha(130));
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0)] {
+        painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(215));
+    }
+    let (top, foot) = cap_band(&galley);
+    let tall = (foot - top).max(1.0);
+    let colour = |y: f32| {
+        let down = ((y - top) / tall).clamp(0.0, 1.0);
+        match stops.windows(2).find(|two| down <= two[1].0) {
+            Some(two) => two[0].1.lerp_to_gamma(two[1].1, ((down - two[0].0) / (two[1].0 - two[0].0).max(1e-3)).clamp(0.0, 1.0)),
+            None => stops.last().map_or(Color32::WHITE, |stop| stop.1),
+        }
+    };
+    let mut made = Galley::clone(&galley);
+    (made.num_vertices, made.num_indices) = (0, 0);
+    for placed in &mut made.rows {
+        let mut row = (*placed.row).clone();
+        let old = std::mem::take(&mut row.visuals.mesh);
+        let mut mesh = Mesh { texture_id: old.texture_id, ..Mesh::default() };
+        for corners in old.vertices[row.visuals.glyph_vertex_range.clone()].chunks_exact(4) {
+            let (upper, lower) = (corners[0].pos.y, corners[2].pos.y);
+            // (Cut across where the colour turns.)
+            let mut cuts = vec![0.0, 1.0];
+            cuts.extend(stops.iter().map(|stop| (top + stop.0 * tall - placed.pos.y - upper) / (lower - upper).max(1e-3)).filter(|cut| (0.01..0.99).contains(cut)));
+            cuts.sort_by(f32::total_cmp);
+            let first = mesh.vertices.len() as u32;
+            for &cut in &cuts {
+                for (a, b) in [(corners[0], corners[2]), (corners[1], corners[3])] {
+                    let pos = a.pos.lerp(b.pos, cut);
+                    mesh.vertices.push(Vertex { pos, uv: a.uv.lerp(b.uv, cut), color: colour(placed.pos.y + pos.y) });
+                }
+            }
+            for k in 0..cuts.len() as u32 - 1 {
+                let at = first + 2 * k;
+                mesh.add_triangle(at, at + 1, at + 2);
+                mesh.add_triangle(at + 1, at + 3, at + 2);
+            }
+        }
+        made.num_vertices += mesh.vertices.len();
+        made.num_indices += mesh.indices.len();
+        row.visuals.glyph_index_start = 0;
+        row.visuals.glyph_vertex_range = 0..mesh.vertices.len();
+        row.visuals.mesh = mesh;
+        placed.row = Arc::new(row);
+    }
+    painter.galley(pos, Arc::new(made), Color32::WHITE);
+}
+
 /// [`embossed`] text as a label (a heading's, a card's title: a screen reader reads its words).
 pub fn embossed_label(ui: &mut Ui, text: RichText, color: Color32) -> Response {
     let galley = crate::widgets::galley(ui, text);

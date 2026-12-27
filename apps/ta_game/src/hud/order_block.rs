@@ -1,19 +1,16 @@
-//! The orders on the command deck, at its right end: one block of buttons that keep their places.
-//! Two rows of six in a dark tray, moving and fighting above, work and the special orders below
-//! (`orders::places`), each with its key; an order the selection cannot give leaves its place in
-//! the tray empty, so the others stand where the hand knows them. Under them, in a tray of their
-//! own, the standing orders (fire, movement, formation, the switches, duty, self-destruct), each
-//! with the lamps of its settings and its key.
+//! The orders in the battle's column, in one of two forms.
 //!
-//! An army has none of the lower row's orders but Perspective, at its end. Its standing orders have
-//! that room ([`Form::Rows`]): each a row that says in words what it is set to, beside a selector
-//! with a place for each of its settings, so that the eye finds how the army stands and one click
-//! sets it. What has one of them or none (a tower, a solar plant) takes one line for it, and its
-//! plate is as much lower ([`Form::Line`]).
+//! In words ([`Hud::order_words`]), as TA's own panel has them: the standing orders (fire, movement, formation, the
+//! switches, duty) a plate each across the column, that says what it is set to beside a lamp for each of its settings; and
+//! at the column's foot the orders, two plates to a row, each with its key; self-destruct last.
 //!
-//! The block answers what is done with it, by a click, a key or a click on the battlefield: the
-//! button lights for a moment as its order goes out, and a standing order that changes says in
-//! words what it is set to now, over its button (in a row, there).
+//! As small plates ([`Hud::order_block`]) under a builder's pictures: two rows of six, moving and fighting above, work and
+//! the special orders below (`orders::places`), each with its picture and its key; an order the selection cannot give
+//! leaves its place empty, so the others stand where the hand knows them. Under them the standing orders, each with the
+//! lamps of its settings and its key.
+//!
+//! Both answer what is done with them, by a click, a key or a click on the battlefield: the plate lights for a moment as
+//! its order goes out, and a standing order that changes on a small plate says in words what it is set to now, over it.
 
 use std::time::Instant;
 
@@ -23,7 +20,8 @@ use ta_ui::i18n::{n, t};
 use ta_ui::{metal, motion};
 
 use super::Hud;
-use super::deck::{CELL, FRAME, TRAY, socket};
+use super::deck::{CELL, TRAY, socket};
+use super::frame;
 use crate::game::{CommandMode, Game, MarkKind};
 use crate::hud_icons::{self, Glyph, Lamp, order_button, stance_button};
 use crate::orders::{self, Def, Kind, Setting};
@@ -36,10 +34,8 @@ const SAID: f32 = 1.5;
 const SAID_FADE: f32 = 0.25;
 /// The standing orders' places along their tray: as many as the orders stand across.
 const STANCES: usize = orders::COLUMNS;
-/// The most of them that stand in rows with their words ([`Form::Rows`]), and the letters of those,
-/// at the most and at the least (points), before a word goes on two lines.
-const ROWS: usize = 3;
-const WORDS: (f32, f32) = (12.0, 8.5);
+/// The letters of the plates in words (points): the most, and the least they shrink to.
+const WORDS: (f32, f32) = (13.0, 8.0);
 
 /// A standing order of the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,11 +68,6 @@ impl Standing {
     /// What its button is lit by ([`Answers`]): its key's action, or its own name without one.
     fn mark(self) -> &'static str {
         if self == Standing::Formation { "formation" } else { self.action() }
-    }
-
-    /// Whether it is one of a few settings, that a row can name and offer.
-    fn named(self) -> bool {
-        !matches!(self, Standing::Duty | Standing::Destruct)
     }
 
     /// Its place along the tray when that is free (self-destruct always at the end, away from the
@@ -131,89 +122,41 @@ impl Stance {
         matches!(self.what, Standing::Fire | Standing::Move | Standing::Formation).then_some((self.lit, self.settings.len() as u8))
     }
 
-    /// Whether a click on its selector's `k`th place sets that; else (the one of two it is at) the
-    /// other, as a switch goes over wherever it is pressed.
-    fn sets(&self, k: usize) -> bool {
-        self.settings.len() > 2 || self.lit != 1 << k
-    }
-
-    /// What its selector's `k`th place says to the pointer: what that setting does, or, of a switch,
-    /// what it is at and what a click does (set both ways: what a click there does).
-    fn place_tip(&self, k: usize, keys: &crate::keys::Bindings) -> String {
-        let (_, label, what) = self.settings[k];
-        match self.what {
-            Standing::Power if self.lit.count_ones() > 1 => super::power_words(crate::game::Power::Mixed { first_on: k == 0 }, keys).1,
-            _ if self.settings.len() == 2 => self.tip.clone(),
-            _ => format!("{}\n{}", t(label), t(what)),
-        }
+    /// The lamps of its plate in words: those alight, a bit each, and how many there are: one for each setting, or the one of
+    /// what is simply on or off.
+    fn lamps(&self) -> (u8, u8) {
+        self.steps().unwrap_or((u8::from(self.lamp == Lamp::Lit), 1))
     }
 }
 
-/// How the standing orders stand under the upper row of orders (which of them, by their number).
-#[derive(Debug, PartialEq, Eq)]
-enum Form {
-    /// On keys along the block's foot, under both rows of orders.
-    Keys,
-    /// The lower row of orders free but for its end (an army, aircraft): in `rows` that name what
-    /// each is set to, and beside them the lower row's end, so many columns of it: Perspective over
-    /// self-destruct; and, where there is any of those, an order beside Perspective and the `keys` of
-    /// the standing orders there is no row for.
-    Rows { rows: Vec<usize>, keys: Vec<usize>, ends: usize },
-    /// One to name, or none (a tower, a building with a switch, a wall): on one line with the orders
-    /// at the lower row's end, those there are, and self-destruct: `ends` of them.
-    Line { row: Option<usize>, ends: usize },
-}
-
-impl Form {
-    /// How the standing orders `kinds` stand with the orders in `places` (`columns` across), beside a
-    /// build menu, which is two rows tall whatever they are, or not.
-    fn of(places: &[Option<Def>], columns: usize, kinds: &[Standing], builds: bool) -> Form {
-        let Some(lower) = places.get(columns..).filter(|lower| columns == STANCES && lower.len() == columns) else { return Form::Keys };
-        if lower[..columns - 2].iter().any(Option::is_some) {
-            return Form::Keys;
-        }
-        let rows: Vec<usize> = (0..kinds.len()).filter(|&i| kinds[i].named()).take(ROWS).collect();
-        let keys: Vec<usize> = (0..kinds.len()).filter(|i| kinds[*i] != Standing::Destruct && !rows.contains(i)).collect();
-        let beside = keys.len() + usize::from(lower[columns - 2].is_some());
-        match rows.len() {
-            0 | 1 if keys.is_empty() && !builds => Form::Line { row: rows.first().copied(), ends: 1 + lower.iter().flatten().count() },
-            2.. if beside <= 2 => Form::Rows { rows, keys, ends: if beside > 0 { 2 } else { 1 } },
-            _ => Form::Keys,
-        }
-    }
-}
-
-/// What the block shows this frame: the orders the selection can give in their places, and its
-/// standing orders.
+/// The selection's orders as the column shows them this frame: those it can give, with their places, and its standing orders.
 pub(super) struct Orders {
     offered: Vec<Def>,
-    /// How many columns the orders stand in, and their places ([`orders::places`]).
-    pub columns: usize,
+    /// How many columns the small plates stand in, and their places ([`orders::places`]).
+    columns: usize,
     places: Vec<Option<Def>>,
     states: Vec<Stance>,
-    form: Form,
 }
 
 impl Orders {
-    /// The selection's, beside its build menu (`builds`) or not.
-    pub(super) fn of(game: &Game, builds: bool) -> Orders {
+    pub(super) fn of(game: &Game) -> Orders {
         let offered = orders::available(game);
         let (columns, places) = orders::places(&offered);
-        let states = standing_orders(game);
-        let form = Form::of(&places, columns, &states.iter().map(|s| s.what).collect::<Vec<_>>(), builds);
-        Orders { offered, columns, places, states, form }
+        Orders { columns, places, states: standing_orders(game), offered }
     }
 
-    /// Whether they take two lines, not three: their plate is as much lower ([`short`]).
-    pub(super) fn short(&self) -> bool {
-        matches!(self.form, Form::Line { .. })
+    /// Its standing orders that have a plate across the column: all but self-destruct, which stands with the orders.
+    fn standing(&self) -> impl Iterator<Item = &Stance> {
+        self.states.iter().filter(|s| s.what != Standing::Destruct)
     }
-}
 
-/// How tall the command plate of a deck `deck` tall is for orders on two lines ([`Orders::short`]):
-/// without the lower row.
-pub(super) fn short(deck: f32) -> f32 {
-    deck - Block::lines(deck - 2.0 * FRAME).0 - CELL
+    /// How many plates those take, and how many the orders in words, self-destruct's with them.
+    pub(super) fn rows(&self) -> usize {
+        self.standing().count()
+    }
+    pub(super) fn words(&self) -> usize {
+        self.offered.len() + 1
+    }
 }
 
 /// What the block shows for a moment after something was done with it.
@@ -328,113 +271,25 @@ fn given(kind: MarkKind, waiting: Option<CommandMode>, mobile: bool, hurt: bool,
     }
 }
 
-/// The block laid out in a room: the orders' tray and the standing orders' under it, how large the
-/// orders' buttons are and how tall the standing orders'.
+/// The small plates laid out in a room: the orders' two rows and the standing orders' under them, how large the orders'
+/// plates are and how tall the standing orders'.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Block {
     orders: Rect,
     stances: Rect,
-    /// With the standing orders named ([`Form::Rows`], [`Form::Line`]): how many rows of them, and the
-    /// tray at their right for the lower row's end.
-    rows: usize,
-    ends: Option<Ends>,
     button: EVec2,
     stance: f32,
 }
 
-/// The tray of the lower row's end: how many columns it has, and how many lines.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Ends {
-    tray: Rect,
-    columns: usize,
-    lines: usize,
-}
-
 impl Block {
-    /// The steel between the two trays.
-    const SEAM: f32 = FRAME;
-
-    /// How tall the orders' buttons and the standing orders' keys are in a block of all three lines
-    /// `height` tall.
-    fn lines(height: f32) -> (f32, f32) {
-        let rest = height - (2.0 * TRAY + CELL) - Block::SEAM - 2.0 * TRAY;
-        let stance = (rest * 0.25).round().clamp(28.0, 34.0);
-        (((rest - stance) / 2.0).floor(), stance)
-    }
-
-    /// The block of a selection's orders in `room`, in a deck `height` tall inside its steel.
-    fn of(room: Rect, height: f32, orders: &Orders) -> Block {
-        match orders.form {
-            Form::Keys => Block::fit(room, orders.columns),
-            Form::Rows { ref rows, ends, .. } => Block::named(room, height, orders.columns, rows.len(), (ends, 2)),
-            Form::Line { ends, .. } => Block::named(room, height, orders.columns, 1, (ends, 1)),
-        }
-    }
-
     fn fit(room: Rect, columns: usize) -> Block {
-        let (tall, stance) = Block::lines(room.height());
-        let wide = Block::wide(room, columns);
+        let rest = room.height() - (2.0 * TRAY + CELL) - frame::SEAM - 2.0 * TRAY;
+        let stance = (rest * 0.31).round().clamp(22.0, 34.0);
+        let tall = ((rest - stance) / 2.0).floor();
+        let wide = ((room.width() - 2.0 * TRAY - CELL * (columns - 1) as f32) / columns as f32).floor();
         let orders = Rect::from_min_size(room.min, EVec2::new(room.width(), 2.0 * tall + CELL + 2.0 * TRAY));
         let stances = Rect::from_min_max(Pos2::new(room.left(), room.bottom() - stance - 2.0 * TRAY), room.max);
-        Block { orders, stances, rows: 0, ends: None, button: EVec2::new(wide, tall), stance }
-    }
-
-    fn wide(room: Rect, columns: usize) -> f32 {
-        ((room.width() - 2.0 * TRAY - CELL * (columns - 1) as f32) / columns as f32).floor()
-    }
-
-    /// The block with the standing orders in so many `rows`: the upper row of orders as it is with all
-    /// three lines (`height` tall), and under it their tray and that of the lower row's end, so many
-    /// columns and lines of it.
-    fn named(room: Rect, height: f32, columns: usize, rows: usize, (ends, lines): (usize, usize)) -> Block {
-        let (tall, stance) = Block::lines(height);
-        let button = EVec2::new(Block::wide(room, columns), tall);
-        let orders = Rect::from_min_size(room.min, EVec2::new(room.width(), tall + 2.0 * TRAY));
-        let top = orders.bottom() + Block::SEAM;
-        // (Each of its columns under the upper row's.)
-        let left = room.left() + (columns - ends) as f32 * (button.x + CELL);
-        let tray = Rect::from_min_max(Pos2::new(left, top), room.max);
-        let stances = Rect::from_min_max(Pos2::new(room.left(), top), Pos2::new(left - Block::SEAM, room.bottom()));
-        Block { orders, stances, rows, ends: Some(Ends { tray, columns: ends, lines }), button, stance }
-    }
-
-    /// Where each of the orders in `places` (`columns` across) stands, and the sockets of those that
-    /// are not there (none: the standing orders have the place, or, on one line, nothing has).
-    fn places(&self, places: &[Option<Def>], columns: usize) -> Vec<Option<Rect>> {
-        let mut along = 0;
-        let mut lower = |column: usize, taken: bool| match self.ends {
-            None => Some(self.order(columns + column, columns)),
-            // (On one line: those there are, side by side.)
-            Some(ends) if ends.lines == 1 => taken.then(|| {
-                along += 1;
-                self.end(0, along - 1)
-            }),
-            Some(ends) => (column + ends.columns).checked_sub(columns).map(|column| self.end(0, column)),
-        };
-        places.iter().enumerate().map(|(i, place)| if i < columns { Some(self.order(i, columns)) } else { lower(i - columns, place.is_some()) }).collect()
-    }
-
-    /// The place in the end's tray on `line` (0, over 1) and in `column`.
-    fn end(&self, line: usize, column: usize) -> Rect {
-        let Some(Ends { tray, lines, .. }) = self.ends else { return Rect::NOTHING };
-        let inside = tray.shrink(TRAY);
-        let tall = ((inside.height() - CELL * (lines - 1) as f32) / lines as f32).floor();
-        let at = inside.min + EVec2::new(column as f32 * (self.button.x + CELL), line as f32 * (inside.height() - tall));
-        Rect::from_min_size(at, EVec2::new(self.button.x, tall))
-    }
-
-    /// The `i`th row of the standing orders: its selector, and the room for its words. (What is over
-    /// of the tray's height goes between the rows.)
-    fn row(&self, i: usize) -> (Rect, Rect) {
-        let inside = self.stances.shrink(TRAY);
-        let between = self.rows.saturating_sub(1) as f32;
-        let tall = ((inside.height() - CELL * between) / self.rows.max(1) as f32).floor();
-        let down = if between > 0.0 { i as f32 * (inside.height() - tall) / between } else { 0.0 };
-        let at = Pos2::new(inside.left(), (inside.top() + down).round());
-        // (Keys as wide as the orders' at the most, of three settings; of two, half as wide again.)
-        let wide = (3.0 * (tall + 4.0).min(self.button.x * 0.72)).min(inside.width() * 0.42).round();
-        let selector = Rect::from_min_size(at, EVec2::new(wide, tall));
-        (selector, Rect::from_min_max(Pos2::new(selector.right() + 2.0, at.y), Pos2::new(inside.right(), at.y + tall)))
+        Block { orders, stances, button: EVec2::new(wide, tall), stance }
     }
 
     /// The place of the `i`th order (`columns` to a row).
@@ -450,6 +305,28 @@ impl Block {
         let wide = ((across - CELL * (of - 1) as f32) / of as f32).floor();
         Rect::from_min_size(self.stances.min + EVec2::splat(TRAY) + EVec2::new(i as f32 * (wide + CELL), 0.0), EVec2::new(wide, self.stance))
     }
+}
+
+/// The places of `count` orders in words in `room`, two to a row: from its head on, the last (self-destruct) in its lower
+/// right corner.
+fn word_places(room: Rect, count: usize) -> Vec<Rect> {
+    let rows = count.div_ceil(2).max(1);
+    let wide = ((room.width() - frame::SEAM) / 2.0).floor();
+    let tall = ((room.height() + frame::SEAM) / rows as f32 - frame::SEAM).floor();
+    let at = |i: usize| {
+        let left = if i.is_multiple_of(2) { room.left() } else { room.right() - wide };
+        Rect::from_min_size(Pos2::new(left, room.top() + (i / 2) as f32 * (tall + frame::SEAM)), EVec2::new(wide, tall))
+    };
+    (0..count).map(|i| at(if i + 1 == count { 2 * rows - 1 } else { i })).collect()
+}
+
+/// The order the plates in words go in: moving first, then what stands beside it in the column.
+fn in_words(offered: &[Def]) -> Vec<Def> {
+    const FIRST: [&str; 6] = ["move", "stop", "guard", "patrol", "attack", "fight"];
+    let place = |def: &Def| FIRST.iter().position(|&action| action == def.action).unwrap_or(FIRST.len());
+    let mut sorted = offered.to_vec();
+    sorted.sort_by_key(place);
+    sorted
 }
 
 /// The standing orders' places along the tray, left to right (which of `of` stands there; none: it
@@ -560,22 +437,20 @@ impl Hud {
         self.answers.stopped = true;
     }
 
-    /// The orders' block in `room` (inside the command plate's steel): the `orders` the selection can
-    /// give in their places, and its standing orders under them, on keys or in rows. A click gives
-    /// one: STOP at once, a targeted order with the next click on the battlefield, a standing order
-    /// for the whole selection.
+    /// The orders as small plates in `room`: those the selection can give in their places, and its standing orders under
+    /// them. A click gives one: STOP at once, a targeted order with the next click on the battlefield, a standing order for
+    /// the whole selection.
     pub(super) fn order_block(&mut self, ui: &mut egui::Ui, room: Rect, game: &mut Game, orders: &Orders) {
         let now = ui.input(|i| i.time);
         self.answers.hear(game, &orders.offered, now);
-        let block = Block::of(room, super::deck::deck_height(ui.ctx().content_rect()) - 2.0 * FRAME, orders);
-        let Orders { columns, places, states, form, .. } = orders;
-        let columns = *columns;
-        for tray in [Some(block.orders), Some(block.stances), block.ends.map(|ends| ends.tray)].into_iter().flatten() {
+        let Orders { columns, places, states, .. } = orders;
+        let block = Block::fit(room, *columns);
+        for tray in [block.orders, block.stances] {
             ui.painter().add(metal::well(tray, pal().inset));
         }
         let mut chosen: Option<Def> = None;
-        for (place, rect) in places.iter().zip(block.places(places, columns)) {
-            let Some(rect) = rect else { continue };
+        for (i, place) in places.iter().enumerate() {
+            let rect = block.order(i, *columns);
             let Some(def) = place else {
                 socket(ui.painter(), rect);
                 continue;
@@ -589,47 +464,19 @@ impl Hud {
             }
         }
         if let Some(def) = chosen {
-            match def.kind {
-                Kind::Stop => {
-                    self.answers.light("stop", now);
-                    game.stop_selection();
-                    game.command_mode = None;
-                }
-                Kind::Mode(mode) => game.set_command_mode(if game.command_mode == Some(mode) { None } else { Some(mode) }),
-                Kind::Perspective(id) => game.perspective_request = Some(id),
-                // (Shift: queued after the upgrade under way.)
-                Kind::Upgrade => {
-                    self.answers.light(def.action, now);
-                    game.upgrade_selection(ui.input(|i| i.modifiers.shift));
-                }
-            }
+            self.give(ui, game, def, now);
         }
-        // The standing orders: those on keys, in their places along the foot or at the rows' end.
         self.answers.watch(game, states, now);
-        let destruct = states.iter().position(|s| s.what == Standing::Destruct);
-        let (keys, rows): (Vec<(Rect, Option<usize>)>, &[usize]) = match form {
-            Form::Keys => {
-                let places = stance_places(&states.iter().map(|s| s.what).collect::<Vec<_>>());
-                (places.iter().enumerate().map(|(i, &place)| (block.stance(i, places.len()), place)).collect(), &[])
-            }
-            Form::Rows { rows, keys, ends } => {
-                // (The first of the keys by self-destruct, a second over it.)
-                let beside = (0..keys.len().max(1)).filter(|_| *ends > 1).map(|i| (block.end(1 - i, 0), keys.get(i).copied()));
-                (beside.chain([(block.end(1, ends - 1), destruct)]).collect(), rows)
-            }
-            Form::Line { row, ends } => (vec![(block.end(0, ends - 1), destruct)], row.as_slice()),
-        };
-        let mut clicked = None;
-        let mut duty_button = None;
-        let mut said_at = None;
-        for (rect, place) in keys {
+        let (mut clicked, mut duty_button, mut said_at) = (None, None, None);
+        let kinds = stance_places(&states.iter().map(|s| s.what).collect::<Vec<_>>());
+        for (i, place) in kinds.iter().enumerate() {
+            let rect = block.stance(i, kinds.len());
             let Some(s) = place.map(|k| &states[k]) else {
                 socket(ui.painter(), rect);
                 continue;
             };
-            let key = s.key(game);
             let flash = self.answers.flash(s.what.mark(), now);
-            let resp = ui.scope_builder(egui::UiBuilder::new().max_rect(rect).id_salt(("stance", s.what as u8)), |ui| stance_button(ui, s.glyph, rect.size(), s.lamp, s.warn, s.steps(), &key, flash)).inner;
+            let resp = ui.scope_builder(egui::UiBuilder::new().max_rect(rect).id_salt(("stance", s.what as u8)), |ui| stance_button(ui, s.glyph, rect.size(), s.lamp, s.warn, s.steps(), &s.key(game), flash)).inner;
             match s.what {
                 Standing::Fire => self.anchors.order("fire_state", resp.rect),
                 Standing::Duty => duty_button = Some(resp.clone()),
@@ -639,90 +486,149 @@ impl Hud {
                 said_at = Some(resp.rect);
             }
             if resp.on_hover_text(format!("{}\n{}", s.label, s.tip)).clicked() {
-                clicked = Some((s.what, None));
+                clicked = Some(s.what);
             }
         }
-        // Those in rows: a click on a place of the selector sets that, one on the words the next.
-        let rows: Vec<&Stance> = rows.iter().map(|&i| &states[i]).collect();
-        let lettered: Vec<(&'static [Setting], String, &str)> = rows.iter().map(|s| (if s.what == Standing::Toggle { &[] } else { s.settings }, s.key(game), s.label.as_str())).collect();
-        let size = row_letters(ui.painter(), &block, &lettered);
-        for (i, s) in rows.into_iter().enumerate() {
-            let (at, words) = block.row(i);
-            let id = egui::Id::new(("standing order", s.what as u8, self.answers.turn));
-            let glyphs: Vec<Glyph> = s.settings.iter().map(|&(glyph, ..)| glyph).collect();
-            for (k, place) in hud_icons::selector(ui, at, id, &glyphs, s.lit).into_iter().enumerate() {
-                if place.on_hover_text(s.place_tip(k, &game.keys)).clicked() {
-                    clicked = Some((s.what, s.sets(k).then_some(k as u8)));
-                }
-            }
-            let resp = hud_icons::setting_words(ui, words, id.with("words"), &s.label, size, &s.key(game), self.answers.flash(s.what.mark(), now));
-            if resp.on_hover_text(format!("{}\n{}", s.label, s.tip)).clicked() {
-                clicked = Some((s.what, None));
-            }
-            if s.what == Standing::Fire {
-                self.anchors.order("fire_state", at.union(words));
-            }
-        }
-        if let Some((what, setting)) = clicked {
-            self.answers.light(what.mark(), now);
-            set(game, what, setting);
-        }
-        if let Some(button) = duty_button {
-            super::deck::duty_menu(&button, game);
-        }
-        // What a standing order was just set to, in words over its button.
+        self.stand(game, clicked, duty_button, now);
+        // What a standing order was just set to, in words over its plate.
         if let (Some((_, words, since)), Some(at)) = (&self.answers.said, said_at) {
             say(ui.ctx(), at, words, (now - since) as f32);
         }
+        self.keep_lit(ui);
+    }
+
+    /// The orders in words: the standing orders a plate each down `stances`, and in `words` those the selection can give,
+    /// self-destruct last.
+    pub(super) fn order_words(&mut self, ui: &mut egui::Ui, stances: Option<Rect>, words: Option<Rect>, game: &mut Game, orders: &Orders) {
+        let now = ui.input(|i| i.time);
+        self.answers.hear(game, &orders.offered, now);
+        self.answers.watch(game, &orders.states, now);
+        let (mut clicked, mut duty_button) = (None, None);
+        if let Some(room) = stances {
+            let count = orders.rows().max(1);
+            let tall = ((room.height() + frame::SEAM) / count as f32 - frame::SEAM).floor();
+            // (One size for them all, that every setting of each has room in: it stays as they change.)
+            let labels: Vec<(&str, f32)> = orders.standing().flat_map(|s| {
+                let within = hud_icons::standing_room(room.width(), tall, s.lamps().1);
+                s.settings.iter().filter(|_| s.what != Standing::Toggle).map(|&(_, label, _)| t(label)).chain([s.label.as_str()]).map(move |label| (label, within))
+            }).collect();
+            let size = hud_icons::family_size_of(ui.painter(), labels, WORDS.0.min(tall * 0.52), WORDS.1);
+            for (i, s) in orders.standing().enumerate() {
+                let rect = Rect::from_min_size(room.min + EVec2::new(0.0, i as f32 * (tall + frame::SEAM)), EVec2::new(room.width(), tall));
+                let resp = hud_icons::standing_plate(ui, rect, egui::Id::new(("standing order", s.what as u8)), &s.label, size, s.lamps(), self.answers.flash(s.what.mark(), now));
+                match s.what {
+                    Standing::Fire => self.anchors.order("fire_state", rect),
+                    Standing::Duty => duty_button = Some(resp.clone()),
+                    _ => {}
+                }
+                if resp.on_hover_text(s.tip.as_str()).clicked() {
+                    clicked = Some(s.what);
+                }
+            }
+        }
+        if let Some(room) = words {
+            let offered = in_words(&orders.offered);
+            let destruct = orders.states.iter().find(|s| s.what == Standing::Destruct);
+            let names: Vec<String> = offered.iter().map(|def| ta_ui::i18n::upper(def.name(game))).chain([match destruct {
+                Some(s) if s.warn => s.label.clone(),
+                _ => t(n("SELF-D")).to_string(),
+            }]).collect();
+            let places = word_places(room, names.len());
+            let tall = places[0].height();
+            // (One too long for a line in the smallest letters stands on two, in those: the others are none the smaller for it.)
+            let within = places[0].width() - 14.0;
+            let on_a_line = |name: &str| hud_icons::lettering(ui.painter(), name, WORDS.1, within, egui::Color32::WHITE).rows.len() < 2;
+            let sizes: Vec<Option<f32>> = names.iter().map(|name| (!on_a_line(name)).then_some(WORDS.1)).collect();
+            let size = hud_icons::family_size_of(ui.painter(), names.iter().zip(&sizes).filter(|(_, size)| size.is_none()).map(|(name, _)| (name.as_str(), within)).collect::<Vec<_>>(), WORDS.0.min(tall * 0.52), WORDS.1);
+            let mut chosen = None;
+            for (((name, own), rect), def) in names.iter().zip(sizes).zip(places).zip(offered.iter().map(Some).chain([None])) {
+                let id = egui::Id::new(("order in words", def.map_or("self_destruct", |def| def.action)));
+                let on = def.is_some_and(|def| matches!(def.kind, Kind::Mode(m) if game.command_mode == Some(m)));
+                let (action, tip) = match (def, destruct) {
+                    (Some(def), _) => (def.action, def.tip(game)),
+                    (None, Some(s)) => (s.what.mark(), s.tip.clone()),
+                    (None, None) => continue,
+                };
+                let warn = def.is_none() && destruct.is_some_and(|s| s.warn);
+                let key = game.keys.text_or(action, "");
+                let resp = hud_icons::word_plate(ui, rect, id, name, own.unwrap_or(size), &key, on, warn, self.answers.flash(action, now));
+                self.anchors.order(action, rect);
+                if resp.on_hover_text(tip).clicked() {
+                    match def {
+                        Some(def) => chosen = Some(*def),
+                        None => clicked = Some(Standing::Destruct),
+                    }
+                }
+            }
+            if let Some(def) = chosen {
+                self.give(ui, game, def, now);
+            }
+        }
+        self.stand(game, clicked, duty_button, now);
+        self.keep_lit(ui);
+    }
+
+    /// An order's plate was clicked.
+    fn give(&mut self, ui: &egui::Ui, game: &mut Game, def: Def, now: f64) {
+        match def.kind {
+            Kind::Stop => {
+                self.answers.light("stop", now);
+                game.stop_selection();
+                game.command_mode = None;
+            }
+            Kind::Mode(mode) => game.set_command_mode(if game.command_mode == Some(mode) { None } else { Some(mode) }),
+            Kind::Perspective(id) => game.perspective_request = Some(id),
+            // (Shift: queued after the upgrade under way.)
+            Kind::Upgrade => {
+                self.answers.light(def.action, now);
+                game.upgrade_selection(ui.input(|i| i.modifiers.shift));
+            }
+        }
+    }
+
+    /// A standing order's plate was `clicked`: it goes to its next setting; the duty's opens its menu (`duty`: its plate).
+    fn stand(&mut self, game: &mut Game, clicked: Option<Standing>, duty: Option<egui::Response>, now: f64) {
+        if let Some(what) = clicked {
+            self.answers.light(what.mark(), now);
+            set(game, what);
+        }
+        if let Some(button) = duty {
+            super::deck::duty_menu(&button, game);
+        }
+    }
+
+    fn keep_lit(&self, ui: &egui::Ui) {
         if !self.answers.lit.is_empty() || self.answers.said.is_some() {
             ui.ctx().request_repaint();
         }
     }
 }
 
-/// The letters of the rows' words (points): one size for them all, that every setting of each has
-/// room in, so that it stays as they change. `rows`: each one's settings, its key and its label (a
-/// weapon toggle's word is its name, whatever it is set to).
-fn row_letters(painter: &egui::Painter, block: &Block, rows: &[(&'static [Setting], String, &str)]) -> f32 {
-    let mut labels: Vec<(&str, f32)> = Vec::new();
-    for (i, (settings, key, label)) in rows.iter().enumerate() {
-        let room = hud_icons::words_room(block.row(i).1.width(), hud_icons::cap_width(painter, key));
-        labels.extend(settings.iter().map(|&(_, setting, _)| (t(setting), room)));
-        labels.push((label, room));
-    }
-    hud_icons::family_size_of(painter, labels, WORDS.0, WORDS.1)
-}
-
-/// Sets the selection's standing order `what`: to `setting` (by its number), or with none to its
-/// next, as its key does.
-fn set(game: &mut Game, what: Standing, setting: Option<u8>) {
+/// Sets the selection's standing order `what` to its next setting, as its key does.
+fn set(game: &mut Game, what: Standing) {
     let first = |f: &dyn Fn(&UnitType) -> bool| game.selection.iter().filter_map(|&id| game.sim.unit(id)).find(|u| f(game.sim.unit_type(u)));
     let armed = |t: &UnitType| t.weapons.iter().any(|w| w.is_some());
-    match (what, setting) {
-        (Standing::Fire, _) => {
-            let next = setting.unwrap_or_else(|| first(&armed).map_or(0, |u| (u.fire_state + 1) % 3));
+    match what {
+        Standing::Fire => {
+            let next = first(&armed).map_or(0, |u| (u.fire_state + 1) % 3);
             game.set_states(Some(next), None);
         }
-        (Standing::Move, _) => {
-            let next = setting.unwrap_or_else(|| first(&|t| armed(t) && t.locomotion != Locomotion::Static).map_or(0, |u| (u.move_state + 1) % 3));
+        Standing::Move => {
+            let next = first(&|t| armed(t) && t.locomotion != Locomotion::Static).map_or(0, |u| (u.move_state + 1) % 3);
             game.set_states(None, Some(next));
         }
-        (Standing::Formation, Some(k)) => game.set_free_movement(k == 1),
-        (Standing::Formation, None) => game.toggle_formation(),
-        (Standing::Cloak, Some(k)) => game.set_cloak(k == 1),
-        (Standing::Cloak, None) => game.toggle_cloak(),
-        (Standing::Toggle, Some(k)) => game.switch_selection_weapons(k == 1),
-        (Standing::Toggle, None) => game.toggle_selection_weapons(),
-        (Standing::Power, Some(k)) => game.set_active(k == 1),
+        Standing::Formation => game.toggle_formation(),
+        Standing::Cloak => game.toggle_cloak(),
+        Standing::Toggle => game.toggle_selection_weapons(),
         // (Some on and some off: all one way, as TA's button and its key do.)
-        (Standing::Power, None) => {
+        Standing::Power => {
             if let Some(power) = game.selection_power() {
                 game.set_active(power.pressed());
             }
         }
-        (Standing::Destruct, _) => game.self_destruct_selection(),
+        Standing::Destruct => game.self_destruct_selection(),
         // (The duty button opens its menu by itself.)
-        (Standing::Duty, _) => {}
+        Standing::Duty => {}
     }
 }
 
@@ -805,184 +711,55 @@ mod tests {
         assert_eq!(places(&every), every.map(Some));
     }
 
-    /// The buttons stand in their trays, apart, whole and large enough to click and to hold a key
-    /// under a glyph, at every size the deck has.
+    const WINDOWS: [(f32, f32); 5] = [(1024.0, 576.0), (1280.0, 720.0), (1680.0, 720.0), (1600.0, 900.0), (2560.0, 1440.0)];
+
+    fn screen(w: f32, h: f32) -> Rect {
+        Rect::from_min_size(Pos2::ZERO, EVec2::new(w, h))
+    }
+
+    fn apart(all: &[Rect]) -> bool {
+        all.iter().enumerate().all(|(i, a)| all[i + 1..].iter().all(|b| !a.shrink(0.5).intersects(b.shrink(0.5))))
+    }
+
+    /// Under a builder's pictures its orders stand in their trays, off each other, each large enough to click.
     #[test]
-    fn the_block_holds_its_buttons_at_every_size() {
-        for (w, h) in [(1024.0, 600.0), (1067.0, 600.0), (1280.0, 720.0), (1297.0, 730.0), (2560.0, 1440.0)] {
-            let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(w, h));
-            for columns in [6, 9] {
-                let room = Rect::from_min_size(Pos2::new(500.0, 400.0), EVec2::new(super::super::deck::orders_width(screen, columns), super::super::deck::deck_height(screen) - 2.0 * FRAME));
-                let block = Block::fit(room, columns);
-                let buttons: Vec<Rect> = (0..2 * columns).map(|i| block.order(i, columns)).collect();
-                let stances: Vec<Rect> = (0..6).map(|i| block.stance(i, 6)).collect();
-                assert!(buttons.iter().all(|b| block.orders.shrink(TRAY - 0.01).contains_rect(*b)), "{w}x{h}: {block:?}");
-                assert!(stances.iter().all(|b| block.stances.shrink(TRAY - 0.01).contains_rect(*b)), "{w}x{h}: {block:?}");
-                assert!(room.contains_rect(block.orders) && room.contains_rect(block.stances) && block.orders.bottom() < block.stances.top(), "{block:?}");
-                let all: Vec<Rect> = buttons.into_iter().chain(stances).collect();
-                for (i, a) in all.iter().enumerate() {
-                    assert!(all[i + 1..].iter().all(|b| !a.shrink(0.5).intersects(b.shrink(0.5))), "{a:?}");
-                }
-                assert!(block.button.y >= 36.0 && block.stance >= 28.0, "{w}x{h}: {block:?}");
-                assert!(columns > 6 || block.button.x >= super::super::deck::ORDER_LEAST, "{block:?}");
+    fn the_small_plates_stand_in_their_trays() {
+        for (w, h) in WINDOWS {
+            let asked = frame::Asked { aspect: 1.0, chosen: true, orders: true, building: true, tabs: 2, stances: 5, words: 13, ..Default::default() };
+            let room = frame::Frame::of(screen(w, h), &asked).icons.unwrap();
+            let block = Block::fit(room, 6);
+            let buttons: Vec<Rect> = (0..12).map(|i| block.order(i, 6)).collect();
+            let stances: Vec<Rect> = (0..6).map(|i| block.stance(i, 6)).collect();
+            assert!(buttons.iter().all(|b| block.orders.shrink(TRAY - 0.01).contains_rect(*b)), "{w}x{h}: {block:?}");
+            assert!(stances.iter().all(|b| block.stances.shrink(TRAY - 0.01).contains_rect(*b)), "{w}x{h}: {block:?}");
+            assert!(room.contains_rect(block.orders) && room.contains_rect(block.stances) && block.orders.bottom() < block.stances.top(), "{block:?}");
+            assert!(apart(&buttons.into_iter().chain(stances).collect::<Vec<_>>()), "{w}x{h}");
+            assert!(block.button.min_elem() >= 24.0 && block.stance >= 22.0, "{w}x{h}: {block:?}");
+        }
+    }
+
+    /// The orders in words fill their room two to a row, self-destruct in its last corner whatever their number.
+    #[test]
+    fn the_plates_in_words_fill_their_rows() {
+        for (w, h) in WINDOWS {
+            for words in 2..=13 {
+                let asked = frame::Asked { aspect: 1.0, chosen: true, orders: true, stances: 4, words, ..Default::default() };
+                let room = frame::Frame::of(screen(w, h), &asked).words.unwrap();
+                let places = word_places(room, words);
+                assert_eq!(places.len(), words);
+                assert!(places.iter().all(|r| room.expand(0.5).contains_rect(*r) && r.height() >= 15.0), "{w}x{h}, {words}: {places:?} in {room:?}");
+                assert!(apart(&places), "{w}x{h}, {words}");
+                let last = places[words - 1];
+                assert!((last.right() - room.right()).abs() < 0.5 && places.iter().all(|r| r.top() <= last.top()), "{w}x{h}, {words}: {last:?}");
             }
         }
     }
 
-    fn defs(actions: &[&'static str]) -> (usize, Vec<Option<Def>>) {
-        let defs: Vec<Def> = actions.iter().map(|&action| Def { kind: Kind::Stop, glyph: Glyph::Stop, action, group: orders::Group::Command }).collect();
-        orders::places(&defs)
-    }
-
-    const ARMY: [&str; 7] = ["stop", "move", "attack", "fight", "patrol", "guard", "perspective"];
-
-    /// An army's standing orders stand in rows with their words, the lower row having no other use
-    /// for the room; a constructor's, whose work stands there, on keys; a building's one switch, or
-    /// a tower's fire orders, on a line of its own, its plate as much lower, unless its build menu
-    /// stands beside it. None is ever lost.
+    /// Moving, stopping, guarding and fighting come first, two by two as they stand; what else there is after them.
     #[test]
-    fn standing_orders_are_named_where_there_is_room() {
-        use Standing::*;
-        let of = |actions: &[&'static str], kinds: &[Standing], builds: bool| {
-            let (columns, places) = defs(actions);
-            let form = Form::of(&places, columns, kinds, builds);
-            // (Every one of them somewhere: in a row, on a key, or self-destruct at the end.)
-            let shown = match &form {
-                Form::Keys => kinds.len(),
-                Form::Rows { rows, keys, .. } => rows.len() + keys.len() + usize::from(kinds.contains(&Destruct)),
-                Form::Line { row, .. } => usize::from(row.is_some()) + usize::from(kinds.contains(&Destruct)),
-            };
-            assert_eq!(shown, kinds.len(), "{actions:?} {kinds:?}: {form:?}");
-            form
-        };
-        assert_eq!(of(&ARMY, &[Fire, Move, Formation, Destruct], false), Form::Rows { rows: vec![0, 1, 2], keys: vec![], ends: 1 });
-        // Aircraft hold no formation; a spy has no gun.
-        assert_eq!(of(&ARMY, &[Fire, Move, Destruct], false), Form::Rows { rows: vec![0, 1], keys: vec![], ends: 1 });
-        assert_eq!(of(&["stop", "move", "guard", "perspective"], &[Formation, Cloak, Destruct], false), Form::Rows { rows: vec![0, 1], keys: vec![], ends: 1 });
-        // More than three: the rest on keys in a second column, two at the most beside it.
-        assert_eq!(of(&ARMY, &[Fire, Move, Formation, Cloak, Destruct], false), Form::Rows { rows: vec![0, 1, 2], keys: vec![3], ends: 2 });
-        assert_eq!(of(&ARMY, &[Fire, Move, Formation, Cloak, Power, Destruct], false), Form::Rows { rows: vec![0, 1, 2], keys: vec![3, 4], ends: 2 });
-        assert_eq!(of(&ARMY, &[Fire, Move, Formation, Cloak, Toggle, Power, Destruct], false), Form::Keys);
-        // Work in the lower row: a Commander's, a constructor's, a transport's.
-        assert_eq!(of(&["stop", "move", "repair", "reclaim", "capture", "dgun", "perspective"], &[Fire, Move, Formation, Cloak, Duty, Destruct], true), Form::Keys);
-        assert_eq!(of(&["stop", "move", "repair", "reclaim"], &[Formation, Duty, Destruct], false), Form::Keys);
-        assert_eq!(of(&["stop", "move", "load", "unload"], &[Formation, Destruct], false), Form::Keys);
-        // Buildings: a tower, one that can be upgraded, a switch, a wall.
-        assert_eq!(of(&["stop", "attack", "perspective"], &[Fire, Destruct], false), Form::Line { row: Some(0), ends: 2 });
-        assert_eq!(of(&["stop", "attack", "upgrade", "perspective"], &[Fire, Destruct], false), Form::Line { row: Some(0), ends: 3 });
-        assert_eq!(of(&["stop"], &[Power, Destruct], false), Form::Line { row: Some(0), ends: 1 });
-        assert_eq!(of(&["stop"], &[Destruct], false), Form::Line { row: None, ends: 1 });
-        // A factory's stand beside its build menu, two rows of pictures tall.
-        assert_eq!(of(&["stop", "move", "patrol"], &[Destruct], true), Form::Keys);
-        assert_eq!(of(&["stop"], &[Power, Destruct], true), Form::Keys);
-    }
-
-    const SCREENS: [(f32, f32); 6] = [(1024.0, 576.0), (1067.0, 600.0), (1280.0, 720.0), (1433.0, 600.0), (1920.0, 1080.0), (2560.0, 1440.0)];
-
-    /// The block's room on a screen, and the deck's height inside its steel; `short`, on two lines.
-    fn room(w: f32, h: f32, short: bool) -> (Rect, f32) {
-        let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(w, h));
-        let deck = super::super::deck::deck_height(screen);
-        let plate = if short { super::short(deck) } else { deck };
-        (Rect::from_min_size(Pos2::new(500.0, 300.0), EVec2::new(super::super::deck::orders_width(screen, 6), plate - 2.0 * FRAME)), deck - 2.0 * FRAME)
-    }
-
-    /// With the standing orders in rows or on a line, the upper row is where it is without, its
-    /// buttons as large; every row, its words and the lower row's end stand in their trays, apart,
-    /// whole, large enough to click, that end under the columns it always stands in.
-    #[test]
-    fn the_named_orders_have_room_at_every_size() {
-        for (w, h) in SCREENS {
-            for (rows, ends, lines) in [(3, 1, 2), (3, 2, 2), (2, 1, 2), (2, 2, 2), (1, 1, 1), (1, 2, 1), (1, 3, 1), (0, 1, 1)] {
-                let (room, height) = room(w, h, lines == 1);
-                let block = Block::named(room, height, 6, rows.max(1), (ends, lines));
-                let keys = Block::fit(Rect::from_min_size(room.min, EVec2::new(room.width(), height)), 6);
-                let what = format!("{w}x{h}, {rows} rows, {ends} at the end on {lines}: {block:?}");
-                assert_eq!(block.button, keys.button, "{what}");
-                assert!((0..6).all(|i| block.order(i, 6) == keys.order(i, 6) && block.orders.shrink(TRAY - 0.01).contains_rect(block.order(i, 6))), "{what}");
-                let tray = block.ends.unwrap().tray;
-                assert!([block.orders, block.stances, tray].iter().all(|r| room.expand(0.01).contains_rect(*r)), "{what}");
-                assert!(block.orders.bottom() < block.stances.top() && block.stances.right() < tray.left(), "{what}");
-                let mut all = Vec::new();
-                for line in 0..lines {
-                    for column in 0..ends {
-                        let end = block.end(line, column);
-                        assert!(tray.shrink(TRAY - 0.01).contains_rect(end) && end.height() >= 28.0, "{what}: {end:?}");
-                        assert_eq!(end.left(), block.order(6 - ends + column, 6).left(), "{what}: under its column");
-                        all.push(end);
-                    }
-                }
-                for i in 0..rows {
-                    let (selector, words) = block.row(i);
-                    assert!(block.stances.shrink(TRAY - 0.51).contains_rect(selector) && block.stances.shrink(TRAY - 0.51).contains_rect(words), "{what}: {selector:?} {words:?}");
-                    assert!(selector.height() >= 22.0 && selector.width() / 3.0 >= 15.0, "{what}: {selector:?}");
-                    all.extend([selector, words]);
-                }
-                for (i, a) in all.iter().enumerate() {
-                    assert!(all[i + 1..].iter().all(|b| !a.shrink(0.5).intersects(b.shrink(0.5))), "{what}: {a:?}");
-                }
-            }
-        }
-    }
-
-    /// On one line the lower row's orders that there are stand side by side before self-destruct,
-    /// and those that are not leave no sockets.
-    #[test]
-    fn a_line_has_no_empty_places() {
-        let (room, height) = room(1280.0, 720.0, true);
-        let shown = |actions: &[&'static str], ends: usize| -> Vec<(&'static str, Rect)> {
-            let (columns, places) = defs(actions);
-            let block = Block::named(room, height, columns, 1, (ends, 1));
-            places.iter().zip(block.places(&places, columns)).skip(columns).filter_map(|(def, rect)| rect.map(|rect| (def.map_or("", |d| d.action), rect))).collect()
-        };
-        assert_eq!(shown(&["stop"], 1), []);
-        let block = |ends| Block::named(room, height, 6, 1, (ends, 1));
-        assert_eq!(shown(&["stop", "attack", "perspective"], 2), [("perspective", block(2).end(0, 0))]);
-        assert_eq!(shown(&["stop", "upgrade"], 2), [("upgrade", block(2).end(0, 0))]);
-        assert_eq!(shown(&["stop", "upgrade", "perspective"], 3), [("upgrade", block(3).end(0, 0)), ("perspective", block(3).end(0, 1))]);
-    }
-
-    /// Every setting's words have room beside its selector, on two lines at the most and inside the
-    /// row, in every language, on every screen the deck is laid out for.
-    #[test]
-    fn a_settings_words_fit_their_row() {
-        crate::hud::languages::each("hud::order_block::tests::a_settings_words_fit_their_row", &crate::hud::languages::ALL, |_| the_words_fit());
-    }
-
-    fn the_words_fit() {
-        let ctx = egui::Context::default();
-        crate::theme::install_compact(&ctx);
-        let army: [(&'static [Setting], &str, Setting); 3] = [
-            (&orders::FIRE, "F", (Glyph::MixedFire, "MIXED FIRE", "")),
-            (&orders::MOVEMENT, "V", (Glyph::MixedMove, "MIXED MOVE", "")),
-            (&orders::FORMATION, "", (Glyph::MixedFormation, "MIXED FORMATION", "")),
-        ];
-        ctx.run_ui(Default::default(), |ui| {
-            for (w, h) in SCREENS {
-                let check = |rows: &[(&'static [Setting], &str, Setting)], lines: usize, ends: usize| {
-                    let (room, height) = room(w, h, lines == 1);
-                    let block = Block::named(room, height, 6, rows.len(), (ends, lines));
-                    for mixed in [false, true] {
-                        let lettered: Vec<(&'static [Setting], String, &str)> = rows.iter().map(|&(settings, key, both)| (settings, key.to_string(), t(if mixed { both.1 } else { settings[0].1 }))).collect();
-                        let size = row_letters(ui.painter(), &block, &lettered);
-                        for (i, (settings, key, now)) in lettered.iter().enumerate() {
-                            let words = block.row(i).1;
-                            let room = hud_icons::words_room(words.width(), hud_icons::cap_width(ui.painter(), key));
-                            for word in settings.iter().map(|&(_, label, _)| t(label)).chain([*now]) {
-                                let galley = hud_icons::lettering(ui.painter(), word, size, room, Color32::WHITE);
-                                assert!(galley.size().x <= room + 0.5 && galley.rows.len() <= 2 && galley.size().y <= words.height() + 1.0, "{w}x{h}: {word:?} at {size} takes {:?} of {room} by {}", galley.size(), words.height());
-                            }
-                        }
-                    }
-                };
-                check(&army, 2, 1);
-                check(&army, 2, 2);
-                check(&army[..2], 2, 1);
-                check(&army[..1], 1, 2);
-                check(&[(&orders::SWITCH, "X", (Glyph::Power, "ON/OFF", ""))], 1, 2);
-                check(&[(&orders::FORMATION, "", army[2].2), (&orders::CLOAK, "K", orders::CLOAK[1])], 2, 1);
-            }
-        })
-        .drop_without_applying_deltas();
+    fn the_words_go_as_they_are_used() {
+        let defs: Vec<Def> = ["stop", "move", "attack", "fight", "patrol", "guard", "repair", "reclaim", "perspective"].iter().map(|&action| Def { kind: Kind::Stop, glyph: Glyph::Stop, action, group: orders::Group::Command }).collect();
+        let order: Vec<&str> = in_words(&defs).iter().map(|def| def.action).collect();
+        assert_eq!(order, ["move", "stop", "guard", "patrol", "attack", "fight", "repair", "reclaim", "perspective"]);
     }
 }

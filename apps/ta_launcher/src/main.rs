@@ -51,6 +51,7 @@ mod supcom_wizard;
 mod taskbar;
 mod persist;
 mod theme;
+mod theme_preview;
 mod shares;
 mod sliding;
 mod sounds;

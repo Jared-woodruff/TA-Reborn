@@ -33,7 +33,11 @@ mod conquest;
 pub(crate) mod domain;
 mod economy;
 pub(crate) mod enhance;
+mod chosen;
+mod column;
 mod eta;
+mod foot;
+mod frame;
 mod idle;
 pub(crate) mod info;
 pub(crate) mod logistics;
@@ -48,8 +52,6 @@ mod top_bar;
 pub(crate) use allies::share_menu;
 pub(crate) use companion::companion_zoom;
 pub(crate) use companion_cards::CompanionView;
-#[cfg(test)]
-pub(crate) use deck::ORDER_LEAST;
 pub(crate) use deck::{Purpose, activity};
 
 
@@ -86,16 +88,16 @@ pub struct Hud {
     pub classic: bool,
     pub force_classic: bool,
     classic_hud: crate::hud_classic::ClassicHud,
-    /// Where the deck and the top bar drew what a lesson may point at, this frame.
+    /// Where the column and the top bar drew what a lesson may point at, this frame.
     anchors: anchors::Anchors,
     /// The panel metal of the side shown.
     skin: hud_skin::Skin,
-    /// A mod's interface theme's pictures behind the plates and the top bar, in place of the
-    /// side's metal (`mod_theme`; the app hands them over when they change).
+    /// A mod's interface theme's pictures behind the column and the bars, in place of the
+    /// steel wall (`mod_theme`; the app hands them over when they change).
     pub theme_pictures: std::sync::Arc<hud_skin::ThemePictures>,
     /// The cheat panel's spawn picker.
     cheats: cheats::CheatPanel,
-    /// The economy's last minutes, for the deck's charts.
+    /// The economy's last minutes, for its charts.
     trend: deck::EconomyTrend,
     /// The enemy Commanders' transmissions.
     comms: comms::Comms,
@@ -127,6 +129,8 @@ pub struct Hud {
     /// When the pointer, a key or a click last touched the game (the interface's clock): the
     /// cast's controls leave the picture a few seconds after.
     controls_touched: f64,
+    /// The kinds of builder the column shows the orders of (ORDERS): it shows any other what it builds.
+    telling: std::collections::HashSet<usize>,
     /// The build menu's tab last shown, per kind of constructor.
     build_tab: HashMap<usize, deck::Purpose>,
     /// The kinds of unit whose build menu shows their enhancements (the ENHANCE tab).
@@ -155,12 +159,8 @@ pub struct Hud {
     /// yet), points: the row of controls the timeline spans, and the whole strip.
     replay_rows: [f32; 2],
     replay_wide: [f32; 2],
-    /// The top bar's lower edge, as laid out last frame (the minimap and the economy's panel hang
-    /// under it).
+    /// The top bar's lower edge (the economy's panel hangs under it; none in TA's own interface).
     top_bar_bottom: f32,
-    /// Where the minimap's plate stands, at the top right under the top bar (nothing in TA's
-    /// own interface): the panels that hang at the right edge keep below it.
-    minimap_rect: Option<Rect>,
     /// The economy's panel under the top bar is open (a click on the economy readout), and where
     /// that readout stands (the panel hangs under it).
     economy_open: bool,
@@ -180,33 +180,18 @@ pub struct Hud {
     follow: Option<crate::game::Link>,
     /// The units on radar but out of sight, as of a tick and viewer.
     radar_contacts: (Option<(u64, Option<u8>)>, Vec<UnitId>),
-    /// The forces' groups as the deck last drew them, and for which player and tick (see
+    /// The player's units by group as last drawn, and for which player and tick (see
     /// `Hud::forces_now`).
     forces_cache: Option<((u8, u64, u64), Vec<deck::Force>)>,
-    /// A name of theirs was cut short as they were drawn last; and one was in the deck's plate since
-    /// the battle began (which takes its full width for it, `deck::Shown::long_names`).
-    name_cut: bool,
-    long_names: bool,
-    /// The deck's sums over the selection, as of a frame (see `deck::SelectionSummary`), of which
-    /// units, and which selection that is, counting: with another the card's figures start afresh,
+    /// The sums over the selection, as of a frame (see `deck::SelectionSummary`), of which
+    /// units, and which selection that is, counting: with another its figures start afresh,
     /// with the same they count to their new values ([`counted`]).
     selection_summary: Option<(u64, deck::SelectionSummary)>,
     card_of: (Vec<UnitId>, u64),
-    /// What the deck's orders answer to what was done with them (`order_block`).
+    /// What the orders' plates answer to what was done with them (`order_block`).
     answers: order_block::Answers,
-    /// When each of the deck's plates came up, and was last there ([`Hud::plate_over`]).
-    plates_up: Vec<(egui::Id, f64, u64)>,
     /// What the builder shown finished last (its picture shines).
     finished: deck::Finished,
-    /// How tall the forces' plate is, as the deck last drew it (with every kind of group it rises
-    /// over the rest): the groups' bar and the chat over the left wing keep above it. And where
-    /// the command plate begins (none: there is none), whose tabs the groups' bar keeps clear of;
-    /// and how far right the left wing's plates reach (none: there are none).
-    forces_height: f32,
-    command_left: Option<f32>,
-    wing_right: Option<f32>,
-    /// The battle is only watched: no tabs stand over the deck.
-    watching: bool,
     /// The column of messages under the top bar, as laid out last frame (none when empty): the
     /// idle alerts' arrows keep out of it.
     messages_rect: Option<Rect>,
@@ -351,7 +336,7 @@ pub(crate) fn portrait_key(game: &Game, type_id: usize, px: f32, player: u8) -> 
     (type_id, colour, size, game.sim.is_enemy(player, game.hud_player()))
 }
 
-/// A control group's slot in their bar over the deck's left wing, and the gap under the bar.
+/// A control group's slot in their bar at the battlefield's lower left, and the gap under the bar.
 const GROUP: EVec2 = EVec2::new(58.0, 39.0);
 const GROUP_GAP: f32 = 6.0;
 
@@ -371,16 +356,10 @@ fn ground_ring(game: &Game, u: &ta_sim::Unit, pos: Vec3, grow: f32, opacity: f32
     ta_render::RingInstance::new([pos.x, pos.z], (t.radius.to_f32() + 3.0) * grow, lowest, [0.19, 1.0, 0.26], opacity, line, edge)
 }
 
-/// Which of its `forms` (how wide each is, points, the one it is to have first) a strip takes along the
-/// foot of `screen`, and where its middle stands there, beside plates that reach to `wing` from the left
-/// (none: there are none): in the middle of the screen, or as far to the right of it as clears them. Where
-/// none of them fits beside those, the first the screen has the width for, and no place at the foot.
-fn beside_wing(screen: Rect, wing: Option<f32>, forms: &[f32]) -> (usize, Option<f32>) {
-    let (left, right) = (wing.unwrap_or(screen.left()) + deck::GAP, screen.right() - deck::GAP);
-    match forms.iter().position(|wide| left + wide <= right) {
-        Some(form) => (form, Some(screen.center().x.clamp(left + forms[form] / 2.0, right - forms[form] / 2.0))),
-        None => (forms.iter().position(|wide| wide + 2.0 * deck::GAP <= screen.width()).unwrap_or(forms.len() - 1), None),
-    }
+/// Which of its `forms` (how wide each is, points, the one it is to have first) a strip takes along the foot of a
+/// battlefield `room` points wide: the first that fits there, else the last.
+fn form_for(room: f32, forms: &[f32]) -> usize {
+    forms.iter().position(|wide| wide + 2.0 * deck::GAP <= room).unwrap_or(forms.len() - 1)
 }
 
 /// How far overlays keep from the screen's edges to stay clear of the panels, and where
@@ -393,9 +372,6 @@ struct Clearance {
     /// Offset of the free view's centre from the screen's.
     center: f32,
     view: Rect,
-    /// How far under `top` the minimap's plate reaches at the right edge: what hangs there (the
-    /// ally strip, the share and cheat panels, the cast's kill feed) starts below it.
-    right_top: f32,
 }
 
 /// A figure on its way to `target` as this frame shows it: it closes in on it rather than jumping, most
@@ -450,11 +426,12 @@ impl Hud {
     }
 
     /// The transmissions waiting and shown go (a new battle, a replay sought back), and what the
-    /// deck kept of the battle before: the forces' groups and their plate's width, the economy's panel.
+    /// interface kept of the battle before: the units by group, which builders' orders it showed, the
+    /// economy's panel.
     pub fn clear_transmissions(&mut self) {
         self.comms = Default::default();
         self.forces_cache = None;
-        self.long_names = false;
+        self.telling.clear();
         self.economy_open = false;
     }
 
@@ -480,16 +457,6 @@ impl Hud {
         self.classic_hud.look = look;
     }
 
-    /// The free view with the minimap's plate at the top right taken off its top (where the
-    /// notices that come in at the top right of the view stand: the achievements').
-    pub fn notices_room(&self, ctx: &egui::Context) -> Rect {
-        let mut room = self.free_view(ctx);
-        if !self.classic && let Some(m) = self.minimap_rect {
-            room.min.y = room.min.y.max(m.bottom());
-        }
-        room
-    }
-
     /// The part of the screen the HUD leaves free for the battle (and panels over it).
     pub fn free_view(&self, ctx: &egui::Context) -> Rect {
         let screen = ctx.content_rect();
@@ -497,23 +464,7 @@ impl Hud {
         Rect::from_min_max(egui::pos2(screen.left() + c.left, screen.top() + c.top), egui::pos2(screen.right(), screen.bottom() - c.bottom))
     }
 
-    /// Where a box may be dragged over the battlefield: the free view, and on down between the deck's
-    /// plates to the window's foot.
-    pub fn box_view(&self, ctx: &egui::Context) -> Rect {
-        let mut view = self.free_view(ctx);
-        if !self.classic {
-            view.max.y = ctx.content_rect().bottom();
-        }
-        view
-    }
-
-    /// How far up from the screen's foot the deck's left wing reaches (the forces, the selection's
-    /// card), whether there is a card or not.
-    fn left_wing(&self, ctx: &egui::Context) -> f32 {
-        deck::deck_height(ctx.content_rect()).max(self.forces_height) + deck::GAP
-    }
-
-    /// What the deck says of the selection as a whole, worked out once a frame.
+    /// What the interface says of the selection as a whole, worked out once a frame.
     fn selection_now(&mut self, ctx: &egui::Context, game: &Game) -> deck::SelectionSummary {
         let pass = ctx.cumulative_pass_nr();
         if let Some((_, summary)) = self.selection_summary.as_ref().filter(|(at, _)| *at == pass) {
@@ -532,22 +483,13 @@ impl Hud {
 
     fn clearance(&self, ctx: &egui::Context) -> Clearance {
         let screen = ctx.content_rect();
-        if self.classic {
-            let view = self.classic_hud.view_rect(screen);
-            Clearance { left: view.left() - screen.left(), top: view.top() - screen.top(), bottom: screen.bottom() - view.bottom(), center: view.center().x - screen.center().x, view, right_top: 0.0 }
-        } else {
-            // Our resource bar and the command deck along the foot (with the tabs over it, whether
-            // they are there or not: nothing moves with the selection), the minimap at the top
-            // right; messages centre on the screen.
-            let right_top = self.minimap_rect.map_or(0.0, |m| (m.bottom() - (screen.top() + 34.0) + deck::GAP).max(0.0));
-            let tabs = if self.watching { 0.0 } else { deck::TABS };
-            Clearance { left: 0.0, top: 34.0, bottom: deck::deck_height(screen) + tabs + 2.0 * deck::GAP, center: 0.0, view: screen, right_top }
-        }
+        let view = if self.classic { self.classic_hud.view_rect(screen) } else { frame::view(screen) };
+        Clearance { left: view.left() - screen.left(), top: view.top() - screen.top(), bottom: screen.bottom() - view.bottom(), center: view.center().x - screen.center().x, view }
     }
 
     /// A player's picture, `size` points across: the player's own (`portrait.png` in the settings
     /// folder) for this computer's player, else their side's Commander in their colours, as the
-    /// deck pictures units (its portrait, or TA's picture with TA's panels).
+    /// interface pictures units (its portrait, or TA's picture with TA's panels).
     pub(crate) fn portrait(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, player: u8, size: f32) -> Option<UnitPic> {
         if player == game.local_player && !game.spectator {
             if let Some(allegiance) = game.profile_allegiance {
@@ -616,7 +558,7 @@ impl Hud {
 
     /// A unit type's portrait drawn from its model, `size` points across, in `player`'s colours
     /// (on a clear ground): asked for the next frame if it is not drawn yet. Also for pictures
-    /// outside the deck, such as a cockpit's screen.
+    /// outside the battle's interface, such as a cockpit's screen.
     pub(crate) fn model_portrait(&mut self, ctx: &egui::Context, game: &Game, type_id: usize, size: f32, player: u8) -> Option<egui::TextureId> {
         if !portraits_wanted() {
             return None;
@@ -673,7 +615,6 @@ impl Hud {
     pub fn draw(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &mut Game, camera: &mut Camera, minimap: &mut crate::minimap::Minimap) {
         let ctx = ui.ctx().clone();
         self.anchors.clear(false);
-        self.watching = game.spectator;
         // (The minimap says again, as it is drawn, what an order given on it would aim at.)
         game.minimap_aim = None;
         // Register the modal before other HUD areas so their controls cannot act behind it.
@@ -682,11 +623,24 @@ impl Hud {
             self.follow = Some(link);
         }
         if !self.classic {
-            self.skin.load(&ctx, vfs, &game.sim.players[game.hud_player() as usize].side, &self.theme_pictures);
+            self.skin.load(&ctx, &self.theme_pictures);
             self.trend.sample(game);
-            self.top_bar(ui, game);
-            self.lay_out_minimap(&ctx, game);
         }
+        let clear = self.clearance(&ctx);
+        // (Before the column and the bars, which lie over what of it goes past the battlefield.)
+        self.overlays(&ctx, vfs, game, camera, clear.view);
+        if let Some(id) = self.look_at.take() {
+            game.select_and_look(id);
+        }
+        if self.classic {
+            self.top_bar_bottom = 0.0;
+            self.classic_hud.draw(ui, vfs, game, camera, minimap);
+        } else {
+            self.group_bar(&ctx, vfs, game, clear);
+            self.surround(ui, vfs, game, camera, minimap);
+            self.economy_panel(&ctx, vfs, game);
+        }
+        // What the bar's buttons and menus were asked for.
         if std::mem::take(&mut self.select_idle) {
             game.select_next_idle_builder();
         }
@@ -699,22 +653,8 @@ impl Hud {
         if let Some(to) = self.give.take() {
             game.give_selection(to);
         }
-        let clear = self.clearance(&ctx);
         if let Some(o) = self.toggle_overlay.take() {
             game.toggle_overlay(o);
-        }
-        self.overlays(&ctx, vfs, game, camera, clear.view);
-        if let Some(id) = self.look_at.take() {
-            game.select_and_look(id);
-        }
-        if !self.classic {
-            self.group_bar(&ctx, vfs, game, clear);
-        }
-        if self.classic {
-            self.classic_hud.draw(ui, vfs, game, camera, minimap);
-        } else {
-            self.deck(ui, vfs, game, camera, minimap);
-            self.economy_panel(&ctx, vfs, game);
         }
         self.messages(&ctx, game, clear);
         if let Some(link) = self.follow.take() {
@@ -753,8 +693,8 @@ impl Hud {
     }
 
     /// Replays: the timeline (a click or a drag jumps there) over the transport (back, play or pause,
-    /// ahead), the speed, and whose eyes to watch through; on two rows, or on three beside a card that
-    /// leaves less room than those take.
+    /// ahead), the speed, and whose eyes to watch through; on two rows, or on three where the battlefield
+    /// is narrower than those.
     fn replay_bar(&mut self, ctx: &egui::Context, game: &mut Game, clear: Clearance) {
         let Some(end) = game.playback.as_ref().filter(|p| !p.resume).map(|p| p.end_tick.max(1)) else { return };
         let clock = |t: u64| format!("{:02}:{:02}", t / 30 / 60, t / 30 % 60);
@@ -762,7 +702,7 @@ impl Hud {
         if shown <= 0.0 {
             return;
         }
-        let (form, at) = self.controls_at(ctx, "replay_bar", clear, &self.replay_wide);
+        let (form, at) = self.controls_at(clear, &self.replay_wide);
         let (narrow, wide) = (form == 1, self.replay_rows[form]);
         let row = ta_ui::panel::strip_shown(ctx, "replay_bar", egui::Align2::CENTER_BOTTOM, at, shown, |ui| {
             ui.vertical(|ui| {
@@ -873,7 +813,7 @@ impl Hud {
     /// picture's size, `film.rs`): the cast's scoreboard (`board` of the way into view) and kill
     /// feed when `cast`, on the film's clock (`now`), at the top of a picture with nothing else over it.
     pub fn film_overlay(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, cast: bool, board: f32, now: f64) {
-        let clear = Clearance { left: 0.0, top: 0.0, bottom: 0.0, center: 0.0, view: ctx.content_rect(), right_top: 0.0 };
+        let clear = Clearance { left: 0.0, top: 0.0, bottom: 0.0, center: 0.0, view: ctx.content_rect() };
         let was = std::mem::replace(&mut game.cast, cast);
         self.cast_at(ctx, vfs, game, clear, now, board);
         game.cast = was;
@@ -898,20 +838,10 @@ impl Hud {
     }
 
     /// Which of its `forms` (how wide each is, points; 0: not drawn yet) a replay's or a spectator's
-    /// controls (the strip `id`) take, and where they stand, from the middle of the screen's foot: at the
-    /// foot, where a battle of one's own has the command plate, in the middle or as far to the right of it
-    /// as the forces and the card send them, and over the deck where those leave them no room; gliding
-    /// there. (In TA's own interface, over its bar in the middle of its view.)
-    fn controls_at(&self, ctx: &egui::Context, id: &str, clear: Clearance, forms: &[f32]) -> (usize, EVec2) {
-        let (screen, over) = (ctx.content_rect(), -clear.bottom - 14.0);
-        if self.classic {
-            let view = Rect::from_min_max(Pos2::new(screen.left() + clear.left, screen.top()), screen.max);
-            return (beside_wing(view, None, forms).0, EVec2::new(clear.left / 2.0, over));
-        }
-        let (form, x) = beside_wing(screen, self.wing_right, forms);
-        let (x, up) = x.map_or((0.0, over), |x| (x - screen.center().x, -deck::GAP));
-        let glide = |axis: &str, to: f32| ta_ui::motion::glide(ctx, egui::Id::new(id).with(axis), to, ta_ui::motion::Pace::FULL.glide);
-        (form, EVec2::new(glide("x", x), glide("up", up)))
+    /// controls take, and where they stand, from the middle of the screen's foot: in the middle of the
+    /// battlefield, over what is under it.
+    fn controls_at(&self, clear: Clearance, forms: &[f32]) -> (usize, EVec2) {
+        (form_for(clear.view.width(), forms), EVec2::new(clear.center, -clear.bottom - 14.0))
     }
 
     /// The replay's EXPORT VIDEO dialog, while open: EXPORT VIDEO asks the app for the film.
@@ -994,7 +924,7 @@ impl Hud {
         }
         // (As wide as they were last frame; in their first, unseen, as wide as they come.)
         let wide = ctx.memory(|m| m.area_rect(egui::Id::new("spectator_bar"))).map_or(0.0, |r| r.width());
-        let (_, at) = self.controls_at(ctx, "spectator_bar", clear, &[wide]);
+        let (_, at) = self.controls_at(clear, &[wide]);
         ta_ui::panel::strip_shown(ctx, "spectator_bar", egui::Align2::CENTER_BOTTOM, at, shown, |ui| {
             ui.horizontal(|ui| {
                 ui.label(ta_ui::widgets::caption("SPECTATING").color(pal().accent));
@@ -1007,19 +937,10 @@ impl Hud {
         });
     }
 
-    /// Where the minimap's plate stands this frame (see [`deck::minimap_layout`]), for what hangs
-    /// at the right edge to keep below it and for the deck to draw it.
-    fn lay_out_minimap(&mut self, ctx: &egui::Context, game: &Game) {
-        let aspect = game.map.height_px() as f32 / game.map.width_px().max(1) as f32;
-        self.minimap_rect = Some(deck::minimap_layout(ctx.content_rect(), self.top_bar_bottom, aspect));
-    }
-
     fn overlays(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, camera: &Camera, view: Rect) {
         // What is drawn over the battlefield keeps to the part of it the panels leave free (the
-        // battle goes on under the resource bar and TA's panels); the deck's plates cover it
-        // themselves, the battlefield showing between them.
+        // battle goes on under them).
         let free = self.free_view(ctx);
-        let free = if self.classic { free } else { Rect::from_min_max(free.min, egui::pos2(free.max.x, ctx.content_rect().bottom())) };
         let painter = ctx.layer_painter(egui::LayerId::background()).with_clip_rect(free.intersect(view));
         // Newly picked units (for their rings' pop); the ones no longer selected forgotten.
         {
@@ -1769,8 +1690,8 @@ impl Hud {
         // selection's would make there. Each is captioned once a type (five radars, one RADAR 1500).
         let ranged = ranges::collect(game, alpha, (rest >= HOVER_CARD_AFTER).then_some(game.hovered).flatten());
         let still = ta_ui::motion::still(ctx);
-        // (Their captions keep clear of the minimap's plate and of the card of what is pointed at.)
-        let taken: Vec<Rect> = self.minimap_rect.filter(|_| !self.classic).map(|m| m.expand(6.0)).into_iter().chain(card.as_ref().map(|c| c.rect.expand(4.0))).collect();
+        // (Their captions keep clear of the card of what is pointed at.)
+        let taken: Vec<Rect> = card.as_ref().map(|c| c.rect.expand(4.0)).into_iter().collect();
         let canvas = ranges::Canvas { painter: &painter, weapons: &game.sim.weapon_types, lens, ground: &ground_at, free: free.intersect(view), clock, still, placed: std::cell::RefCell::new(taken), waiting: Default::default() };
         // (With the sight overlay on, what radar and sonar cover together is outlined.)
         if game.overlay == Some(crate::overlay::Overlay::Sight) && let Some(picture) = crate::minimap::fog::picture(game) {
@@ -1971,16 +1892,7 @@ impl Hud {
             {
                 k = k.min((column.bottom() - c.y) / d.y).max(0.0);
             }
-            let mut at = c + d * k;
-            // (Nor on the minimap's plate at the top right: along the top edge, left of it, or
-            // down the right edge, below it.)
-            if !self.classic && let Some(plate) = self.minimap_rect.map(|m| m.expand(26.0)) && plate.contains(at) {
-                if (at.y - inset.top()).abs() < 2.0 {
-                    at.x = plate.left() - 6.0;
-                } else {
-                    at.y = plate.bottom() + 6.0;
-                }
-            }
+            let at = c + d * k;
             let dir = d.normalized();
             let area = egui::Area::new(egui::Id::new(("idle_alert", id.slot))).fixed_pos(at - EVec2::splat(17.0)).order(egui::Order::Middle).show(ctx, |ui| {
                 let (rect, resp) = ui.allocate_exact_size(EVec2::splat(34.0), egui::Sense::click());
@@ -2009,10 +1921,9 @@ impl Hud {
         lamps
     }
 
-    /// The control groups in a row over the deck's left wing (raised over the build menu's tabs where
-    /// it reaches those): each with its number, its commonest unit's picture, its size and its
-    /// health. A click selects it (Shift adds it; a second click, or a double-click, looks at it);
-    /// Ctrl+click sets it to the selection.
+    /// The control groups in a row at the battlefield's lower left: each with its number, its
+    /// commonest unit's picture, its size and its health. A click selects it (Shift adds it; a
+    /// second click, or a double-click, looks at it); Ctrl+click sets it to the selection.
     fn group_bar(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, clear: Clearance) {
         use ta_ui::i18n::tf;
         if game.spectator || game.playback.as_ref().is_some_and(|p| !p.resume) {
@@ -2025,9 +1936,7 @@ impl Hud {
         let selection: rustc_hash::FxHashSet<UnitId> = game.selection.iter().copied().collect();
         let mut clicked: Option<(usize, bool, bool)> = None;
         const BETWEEN: f32 = 4.0;
-        let left = clear.left + deck::GAP;
-        let ends = left + groups.len() as f32 * (GROUP.x + BETWEEN);
-        let foot = self.left_wing(ctx) + GROUP_GAP + if self.command_left.is_some_and(|x| ends > x) { deck::TABS } else { 0.0 };
+        let (left, foot) = (clear.left + deck::GAP, clear.bottom + GROUP_GAP);
         egui::Area::new(egui::Id::new("group_bar")).anchor(egui::Align2::LEFT_BOTTOM, [left, -foot]).order(egui::Order::Middle).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = BETWEEN;
@@ -2086,9 +1995,9 @@ impl Hud {
         use ta_ui::i18n::{t, tf};
         // (While a line is being typed, the chat so far is on its panel, over it.)
         let typing_open = game.chat_input.is_some();
-        // Over the deck's left wing and the groups' bar there, whether or not there are groups; over
-        // the foot of the view with TA's own panels.
-        let foot = if self.classic { clear.bottom + 14.0 } else { self.left_wing(ctx) + GROUP_GAP + GROUP.y + 10.0 };
+        // Over the groups' bar at the battlefield's foot, whether or not there are groups; over the foot
+        // of the view with TA's own panels.
+        let foot = clear.bottom + if self.classic { 14.0 } else { GROUP_GAP + GROUP.y + 10.0 };
         let above = if self.classic { clear.bottom + 52.0 } else { foot };
         // Long lines wrap (an Area wider than the screen would be pushed off its left edge).
         let width = (ctx.content_rect().width() - clear.left - 48.0).clamp(240.0, 640.0);
@@ -3397,23 +3306,14 @@ mod tests {
     use super::*;
     use ta_sim::flows::UnitFlows;
 
-    /// A replay's controls stand in the middle of the foot while the forces and the card leave them that,
-    /// to the right of those where they reach into it, on three rows where two are too wide for the room
-    /// left, and nowhere at the foot where those do not fit either.
+    /// A replay's controls are on two rows where those have room under the battlefield, on three where they have not.
     #[test]
-    fn a_replays_controls_stand_beside_the_deck() {
-        let screen = Rect::from_min_size(Pos2::ZERO, EVec2::new(1280.0, 720.0));
+    fn a_replays_controls_take_the_form_that_fits() {
         let forms = [930.0, 630.0];
-        assert_eq!(beside_wing(screen, None, &forms), (0, Some(640.0)), "nothing at the foot");
-        assert_eq!(beside_wing(screen, Some(160.0), &forms), (0, Some(640.0)), "the forces alone");
-        let (form, pushed) = beside_wing(screen, Some(300.0), &forms);
-        assert_eq!((form, pushed.map(|x| x - 465.0)), (0, Some(300.0 + deck::GAP)), "pushed to the right of wider ones");
-        let (form, pushed) = beside_wing(screen, Some(600.0), &forms);
-        assert_eq!((form, pushed.map(|x| x - 315.0)), (1, Some(600.0 + deck::GAP)), "on three rows beside a card");
-        assert_eq!(beside_wing(screen, Some(700.0), &forms), (0, None), "over the deck where neither fits beside it");
-        let small = Rect::from_min_size(Pos2::ZERO, EVec2::new(900.0, 560.0));
-        assert_eq!(beside_wing(small, Some(500.0), &forms), (1, None), "and on three rows where the screen is no wider");
-        assert_eq!(beside_wing(small, None, &forms), (1, Some(450.0)));
+        assert_eq!(form_for(1069.0, &forms), 0);
+        assert_eq!(form_for(932.0, &forms), 1, "it keeps from the edges");
+        assert_eq!(form_for(500.0, &forms), 1, "the last where none fits");
+        assert_eq!(form_for(500.0, &[0.0]), 0, "not drawn yet");
     }
 
     /// A selection's figures count on while it is the same one, or what losses left of it. Narrowed

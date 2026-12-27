@@ -94,9 +94,8 @@ impl Hud {
             game.cheat_panel = false;
             return;
         }
-        // As tall as what it holds (as last laid out, by its tab): under the minimap where it stands
-        // whole there, else beside it, from the top bar to the screen's foot; on a screen too low for
-        // that, in two columns. Only where those have no room does it scroll, its foot between two
+        // As tall as what it holds (as last laid out, by its tab), between the bars at the battlefield's
+        // right; on a screen too low for that, in two columns. Only where those have no room does it scroll, its foot between two
         // rows then (through one, it showed the top of a setting's name, its switch hidden).
         let screen = ctx.content_rect();
         let tab = self.cheats.tab;
@@ -106,11 +105,8 @@ impl Hud {
         let held = |columns: usize| ctx.data(|d| d.get_temp::<(Rows, RoundList, EVec2)>(held_id(columns)));
         let least = |held: &Option<(Rows, RoundList, EVec2)>| held.as_ref().map_or(440.0, |(rows, round, _)| if tab == Tab::Units { round.tall(LISTED.0) } else { rows.height() });
         let one = held(1);
-        let chrome = one.as_ref().map_or(EVec2::new(56.0, 150.0), |(.., chrome)| *chrome);
-        let under = clear.top + clear.right_top + 12.0;
-        let beside = self.minimap_rect.filter(|_| !self.classic).map_or(0.0, |m| screen.right() - m.left());
-        let foot = screen.height() - 8.0;
-        let (right, top) = if beside == 0.0 || under + chrome.y + least(&one) <= foot { (14.0, under) } else { (beside + 14.0, clear.top + 12.0) };
+        let chrome = one.as_ref().map_or(EVec2::new(56.0, 130.0), |(.., chrome)| *chrome);
+        let (right, top, foot) = (14.0, clear.top + 8.0, screen.height() - clear.bottom - 6.0);
         let across = (screen.width() - right - clear.left - 8.0 - chrome.x).min(2.0 * WIDTH + BETWEEN);
         let columns = if one.is_some() && top + chrome.y + least(&one) > foot && across >= 2.0 * COLUMN_LEAST + BETWEEN { 2 } else { 1 };
         let now = if columns == 1 { one } else { held(2) };
@@ -132,7 +128,7 @@ impl Hud {
             // (Its lamps say what cheats cost, as its first line does: amber before any is used, red
             // once one has been.)
             let cost = if game.cheated() { Lamp::Red } else { Lamp::Amber };
-            let page = Panel::new("CHEATS").subtitle("SINGLE PLAYER · +HELP ON THE CHAT LINE").width(if columns == 1 { WIDTH } else { across }).exit(Exit::Close).lamps(cost);
+            let page = Panel::new("CHEATS").subtitle("SINGLE PLAYER · +HELP ON THE CHAT LINE").width(if columns == 1 { WIDTH } else { across }).exit(Exit::Close).lamps(cost).low(true);
             let mut list = egui::Rect::NOTHING;
             let mut rows_now = None;
             let response = page.show(ui, |ui| {

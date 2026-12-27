@@ -53,6 +53,26 @@
   Each button says in a line what it opens. MENU BACKDROP (Options, INTERFACE) puts the film or a
   battle behind the menu in place of the wall. WATCH shows the film, and so does a menu left alone
   for a while.
+- The battle's screen is laid out as Total Annihilation's was: a column of steel at the left, a bar
+  over the battlefield and one under it, and the battlefield the rest, with next to nothing lying
+  over it. The column holds the map, the orders and, at its foot, a screen with the chosen unit
+  itself in it. The bar over the battlefield has the stores of metal and energy in letters of light,
+  with the menus at its end; the one under it tells of the chosen unit, and shows your forces.
+- ORDERS and BUILD are two pages of that column. ORDERS has the standing orders, a lamp for each of
+  their settings, and the orders in words with their keys. BUILD has the pictures of what can be
+  built, larger than before, with the orders as icons under them. A constructor or a factory opens at
+  BUILD, and each kind stays at the page you left it at for the rest of the battle.
+- What a factory builds, what a constructor has queued and what a transport carries stand in a strip
+  over the chosen unit's picture.
+- Your allies are one screen at the corner of the battlefield, a row for each: their army, their
+  Commander's health, and a red light on whoever is under attack.
+- The companion screen, the economy's charts, the cheats and F1's page on a unit are made of the same
+  steel and glass, and the companion's map and plates have more of its page.
+- In the radial menu, units and buildings are the build menu's pictures with their costs along their
+  feet, larger than before and whole on their plates. The name and what it is stand under the ring.
+- A mod's interface theme puts its `panel_texture` behind the whole column and its `bar_texture`
+  behind both bars. The launcher's preview of a theme shows a corner of that screen, and a mod's
+  check tells when the lettering is hard to read on either picture.
 - The interface has the same letters on every platform, those that Linux and the Mac had.
 - Reborn's units and buildings are painted anew. The raised plates, seams and bolts are gone: TA's
   own shapes stand in worn, matte paint over cold steel, bare at the edges, scratched and stained,

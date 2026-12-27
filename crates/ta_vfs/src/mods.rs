@@ -343,8 +343,8 @@ pub struct Look {
     pub metal: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub energy: String,
-    /// Pictures (PNG or JPEG), tiled behind the modern HUD's plates (the command deck, the
-    /// minimap's) and its top bar, in place of the side's own metal.
+    /// Pictures (PNG or JPEG) in place of the etched wall the modern HUD stands on: behind the
+    /// column at the left (repeated) and behind the bars over and under the battlefield.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub panel_texture: String,
     #[serde(skip_serializing_if = "String::is_empty")]
