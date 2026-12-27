@@ -182,4 +182,5 @@ def main():
         view.convert("RGB").save(os.path.join(a.preview, "wall_page.png"))
 
 
-main()
+if __name__ == "__main__":
+    main()

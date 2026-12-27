@@ -5109,12 +5109,7 @@ impl State {
         if self.screen == Screen::Intro || self.showroom.is_some() {
             return None;
         }
-        let film = self.menu_film.as_mut()?;
-        let viewport = self.camera.viewport;
-        let focused = self.window.has_focus() || self.exit_after_screenshot;
-        let pointer = (focused && self.input.cursor_inside).then(|| self.input.mouse / viewport.max(Vec2::ONE) * 2.0 - Vec2::ONE);
-        let still = self.settings.gameplay.reduced_motion;
-        film.camera(&self.game, &mut self.camera, pointer, still, dt)
+        self.menu_film.as_mut()?.camera(&self.game, &mut self.camera, self.settings.gameplay.reduced_motion, dt)
     }
 
     /// The title menu left alone a while steps aside and the film plays on its own; any key,

@@ -416,7 +416,7 @@ flowchart LR
 
 - **Project Lead:** Jared Woodruff ([github.com/Jared-woodruff](https://github.com/Jared-woodruff))
 - **DEV:** Claude Opus 5.5 and 5.6 by Anthropic
-- **QA:** GPT6 Astra by OpenAI
+- **QA:** GPT-6 Astra and GPT-6.3 Astra by OpenAI
 - **VO:** Kokoro-82M by Hexgrad
 - **VO:** Chatterbox by Resemble AI
 - **Website:** [ta-reborn.com](https://ta-reborn.com/)

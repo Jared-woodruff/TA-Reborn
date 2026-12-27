@@ -4,14 +4,14 @@
 //! pointer or the keys come to it, PLAY (the game started with it), and what else can be done with it.
 //! Last, the place to keep the order on as one.
 
-use egui::{Color32, CornerRadius, Id, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Color32, CornerRadius, Id, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use egui::emath::GuiRounding as _;
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::{metal, motion};
 
 use super::mod_wall::Seen;
-use super::posters::{self, Framed};
+use super::posters::Framed;
 use crate::app::{Action, LauncherApp};
 use crate::library::head;
 use crate::library::menu::{self, Icon, Menu};
@@ -157,14 +157,13 @@ impl LauncherApp {
         (count, (!gone.is_empty()).then(|| if away { tf("{n} out of reach", &[("n", &gone.len())]) } else { tf("{n} not installed", &[("n", &gone.len())]) }))
     }
 
-    /// A set's card as it is drawn: where it stands (it rises under the pointer).
+    /// A set's card as it is drawn: where it stands.
     fn set_card(&self, ui: &Ui, rect: Rect, response: &egui::Response, set: &ta_config::ModSet, on: bool, at: usize) -> Rect {
         let framed = Framed::stand(ui, rect, response, ui.rect_contains_pointer(rect));
         let inside = framed.inside;
         let top = inside.bottom() - FOOT;
-        let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { posters::leaning(ui, response, inside, framed.on) };
         let lit = motion::glide(ui.ctx(), response.id.with("lit"), if on || framed.on { 1.0 } else { WAITS }, 0.2);
-        let seen = Seen { room: Rect::from_min_max(inside.min + vec2(4.0, 4.0), pos2(inside.right() - 4.0, top + 2.0)), large: false, on: false, near: motion::smooth(framed.hot), lean, turn: at, lit: Some(lit), unmarked: false };
+        let seen = Seen { room: Rect::from_min_max(inside.min + vec2(4.0, 4.0), pos2(inside.right() - 4.0, top + 2.0)), large: false, on: false, hot: motion::smooth(framed.hot), turn: at, lit: Some(lit), unmarked: false };
         self.set_picture(ui, inside, set, &seen);
         // (The name's line, dark, its picture going into it from above.)
         let painter = ui.painter();

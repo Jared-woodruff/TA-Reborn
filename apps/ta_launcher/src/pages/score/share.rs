@@ -297,7 +297,7 @@ impl Share {
         }
     }
 
-    /// The card in `rect`, turning to the pointer; its scenes to be put on it. The one asked for.
+    /// The card in `rect`; its scenes to be put on it. The one asked for.
     fn plate(&self, ui: &mut Ui, rect: Rect) -> Option<usize> {
         let ctx = ui.ctx().clone();
         let id = ui.id().with("card");
@@ -320,9 +320,8 @@ impl Share {
         if come < 1.0 {
             ctx.request_repaint();
         }
-        // (It comes round from its side; a plate this wide turns less far than a medal does.)
-        let held = foundry::follows(ui, id.with("stance"), rect, rect.expand(60.0));
-        let stance = Stance { right: held.right * 0.34 + 1.1 * (1.0 - motion::out_back(come, 1.0)), down: held.down * 0.34, ..held };
+        // (It comes round from its side, and stands.)
+        let stance = Stance { right: 1.1 * (1.0 - motion::out_back(come, 1.0)), ..Stance::STILL };
         let seen = foundry::seen_at(rect, stance, 0.0);
         let shadow = egui::Shadow { offset: [0, 10], blur: 26, spread: 0, color: Color32::from_black_alpha((190.0 * come) as u8) };
         painter.add(shadow.as_shape(Rect::from_two_pos(seen(vec2(0.02, 0.02)), seen(vec2(0.98, 0.98))), CornerRadius::ZERO));
@@ -337,7 +336,7 @@ impl Share {
             }
         }
         painter.add(foundry::turned(texture.id(), rect, stance, 0.0, Color32::WHITE.gamma_multiply(shows), 12));
-        if moves {
+        if come < 1.0 {
             painter.add(gleam(&seen, stance, come));
         }
         // The scenes on it, each a press away from being the large one.
@@ -367,12 +366,12 @@ impl Share {
     }
 }
 
-/// A gleam across the turned plate, where the lamp would be seen in it: it runs over the plate as it turns.
+/// A gleam across the plate as it comes round, where the lamp would be seen in it: it runs over all of it, and off it.
 fn gleam(seen: &impl Fn(Vec2) -> Pos2, stance: Stance, come: f32) -> Shape {
     const ACROSS: u32 = 36;
     const DOWN: u32 = 6;
     let mut mesh = Mesh::default();
-    let middle = 0.62 + 2.6 * stance.right - 0.9 * stance.down;
+    let middle = 1.5 - 2.0 * stance.right;
     for k in 0..(ACROSS + 1) * (DOWN + 1) {
         let at = vec2((k % (ACROSS + 1)) as f32 / ACROSS as f32, (k / (ACROSS + 1)) as f32 / DOWN as f32);
         let off = (at.x + 0.22 * at.y - middle) / 0.13;

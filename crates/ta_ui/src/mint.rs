@@ -4,7 +4,7 @@
 //! the metal and the light are worked out here, at the very size a piece is shown at.
 //!
 //! A piece is struck once ([`strike`]): which way each place of it leans, what it is made of, how worn it is, a
-//! [`Relief`]. That is lit as the piece stands ([`Relief::lit`]), under a lamp that may go with the pointer;
+//! [`Relief`]. That is lit as the piece stands ([`Relief::lit`]), under a lamp that may go round it;
 //! [`crate::badges`] keeps pictures of the pieces lit from the upper left, as everything in the interface is.
 //!
 //! What is not earned yet waits in dark plate, its device only engraved. On its way its frame is steel, and its device

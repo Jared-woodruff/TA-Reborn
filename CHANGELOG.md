@@ -42,13 +42,15 @@
 - The Supreme Commander import shows what it makes, each picture rising from the ground up as it is
   made, with the time left.
 - Achievements are a case of medals in the launcher. One you are still earning is being built in
-  green lattice, metal as far as you have come. Light follows your pointer over them, and beside the
-  case stands what each asks, how far you are and when you earned it.
+  green lattice, metal as far as you have come. Beside the case stands what each asks, how far you
+  are and when you earned it.
 - The match history shows each battle's battlefield and can be searched. A press on a battle watches
   its replay. The campaigns are roads, a plate a mission, and any mission you have reached opens its
   briefing from there.
 - A benchmark's score arrives with a medal for its class, over the pictures of the run. SHARE SCORE
   makes a picture of it to paste or to keep, with the scene you like best.
+- DEVELOPMENT and QUALITY ASSURANCE on the launcher's About page open a timeline: the AI models that
+  have written TA Reborn's code and checked it, each in its time, beside every release there has been.
 - Getting into a unit in first person, and climbing back out, is heard: wind flying by, low and
   soft.
 - Settings and the game's OPTIONS mark what you have changed, with a way back for each setting
@@ -66,7 +68,7 @@
   stands in its first row: CONTINUE, your next mission, the tutorial, or your last skirmish again.
   Each button says in a line what it opens. MENU BACKDROP (Options, INTERFACE) puts the film or a
   battle behind the menu in place of the wall. WATCH shows the film, and so does a menu left alone
-  for a while.
+  for a while. The film no longer leans after the pointer.
 - The battle's screen is laid out as Total Annihilation's was: a column of steel at the left, a bar
   over the battlefield and one under it, and the battlefield the rest, with next to nothing lying
   over it. The column holds the map, the orders and, at its foot, a screen with the chosen unit
@@ -184,8 +186,9 @@
   and the army's colour runs along the pipes.
 - The launcher's Settings and the game's OPTIONS show about twice as many at once, and say what each
   does in one place beside them.
-- The launcher's About page opens on the world from orbit, the logo building itself before it as the
-  sun comes up.
+- The launcher's About page opens on the yard the logo is built in. The name hangs on a wall of
+  plates, cut from armour, its last letter growing under the nanolathe: green lattice first, then
+  metal. A press on it takes the letter apart and builds it again.
 - A larger INTERFACE SCALE makes the launcher's window larger with it, as far as the screen lets it.
   At 200% it stayed as it was, and showed a quarter of a page in the layout for the smallest
   windows. The footer takes one row, in small windows and at a large scale too.

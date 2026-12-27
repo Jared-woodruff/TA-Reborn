@@ -1,10 +1,10 @@
-//! Medals, rank plates and the emblem as pieces of metal that stand on a page (`ta_ui::mint` strikes them): a lamp goes
-//! with the pointer, a piece turns to face it, and the light runs along its edges as it does on metal.
+//! Medals, rank plates and the emblem as pieces of metal that stand on a page (`ta_ui::mint` strikes them), lit from the
+//! upper left as their pictures are. As the pointer comes to one its lamp goes round it, once, and the light runs along its
+//! edges as it does on metal; it does not follow the pointer, and the piece stands where it is.
 //!
 //! A piece is struck once, on a worker thread. Lighting it is a few sums a pixel after that, done again only when the
 //! lamp or the piece has moved, or more of it is built. Until it is struck the picture there is of it
-//! (`ta_ui::badges`) stands in for it. With reduced motion a piece stands still, lit from the upper left as its picture
-//! is.
+//! (`ta_ui::badges`) stands in for it. With reduced motion the lamp stays where it hangs.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -51,50 +51,28 @@ impl Stance {
     }
 }
 
-/// How a piece at `at` stands while the pointer is over `reach`, the part of the page it answers on: it
-/// turns to face the pointer, easing after it, and the lamp comes along. With the pointer elsewhere it comes
-/// back to rest. (`id`: its own, where it is kept between frames.)
-pub(crate) fn follows(ui: &Ui, id: Id, at: Rect, reach: Rect) -> Stance {
-    /// How fast it turns, and how much it swings past.
-    const PULL: f32 = 90.0;
-    const DAMP: f32 = 13.0;
-    #[derive(Clone, Copy, Default)]
-    struct Swing {
-        /// To the right and down, and how much of the lamp the pointer has (its direction with it).
-        at: [f32; 5],
-        speed: [f32; 5],
-    }
-    if motion::reduced(ui.ctx()) || motion::still(ui.ctx()) || !ui.is_enabled() {
-        return Stance::STILL;
-    }
-    let mut swing: Swing = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    let mut goal = [0.0; 5];
-    if let Some(pointer) = ui.ctx().pointer_hover_pos().filter(|_| ui.rect_contains_pointer(reach)) {
-        let away = pointer - at.center();
-        let side = vec2(away.x / (reach.width() * 0.5).max(1.0), away.y / (reach.height() * 0.5).max(1.0)).clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
-        let from = (away / 170.0).clamp(Vec2::splat(-1.2), Vec2::splat(1.2));
-        goal = [side.x * 0.44, side.y * 0.30, 1.0, from.x, from.y];
-    } else {
-        // (The lamp goes back the way it hangs, not by way of the middle.)
-        (goal[3], goal[4]) = (swing.at[3], swing.at[4]);
-    }
-    let settled = goal.iter().zip(&swing.at).all(|(a, b)| (a - b).abs() < 0.002) && swing.speed.iter().all(|v| v.abs() < 0.01);
-    if !settled {
-        let dt = ui.input(|i| i.stable_dt).min(0.05);
-        // (In steps short enough to be steady however long the frame took.)
-        let steps = (dt / 0.008).ceil().max(1.0);
-        for _ in 0..steps as usize {
-            for (k, goal) in goal.iter().enumerate() {
-                swing.speed[k] += ((goal - swing.at[k]) * PULL - swing.speed[k] * DAMP) * dt / steps;
-                swing.at[k] += swing.speed[k] * dt / steps;
-            }
-        }
-        ui.data_mut(|d| d.insert_temp(id, swing));
-        ui.ctx().request_repaint();
-    }
-    let [right, down, held, x, y] = swing.at;
-    // (Held a little over the pointer: from right in front all of a piece would shine alike.)
-    Stance { right, down, lamp: Light::STILL.lamp.lerp(Vec3::new(x, y - 0.42, 0.55), held.clamp(0.0, 1.0) * 0.85), low: Vec3::ZERO }
+/// How long the lamp takes once round a piece (seconds).
+const ROUND: f32 = 1.15;
+
+/// How a piece is lit that the pointer or the keys come to (`on`: they are there now): its lamp goes round it once as they
+/// do, and hangs where it hung. (`id`: its own, where that is kept between frames.)
+pub(crate) fn gleams(ui: &Ui, id: Id, on: bool) -> Stance {
+    let now = ui.input(|i| i.time);
+    let (was, since) = ui.data(|d| d.get_temp::<(bool, f64)>(id)).unwrap_or((false, f64::NEG_INFINITY));
+    // (Gone from it and back before the lamp is round, it goes on.)
+    let since = if on && !was && now - since >= f64::from(ROUND) { now } else { since };
+    if on != was { ui.data_mut(|d| d.insert_temp(id, (on, since))); }
+    lit_round(ui.ctx(), since)
+}
+
+/// How a piece is lit whose lamp set out round it `since` then (egui's time).
+pub(crate) fn lit_round(ctx: &Context, since: f64) -> Stance {
+    let gone = motion::progress(ctx.input(|i| i.time), since, ROUND);
+    if gone <= 0.0 || gone >= 1.0 || motion::reduced(ctx) || motion::still(ctx) { return Stance::STILL; }
+    ctx.request_repaint();
+    // (A little higher on the way: from low at its foot a piece would be seen hollow.)
+    let round = Mat3::from_rotation_z(std::f32::consts::TAU * motion::smooth(gone));
+    Stance { lamp: round * Light::STILL.lamp + Vec3::Z * 0.34 * (std::f32::consts::PI * gone).sin(), ..Stance::STILL }
 }
 
 // ---- The pieces there are --------------------------------------------------------------------

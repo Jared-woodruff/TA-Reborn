@@ -21,7 +21,7 @@ use super::land::Stage;
 use super::plate::{self, Asked, Ground};
 use super::reels;
 use crate::app::LauncherApp;
-use crate::foundry::{self, Foundry, Piece};
+use crate::foundry::{Foundry, Piece};
 use crate::library::screen::{self, Screen, Stand, by, level_with, lettered};
 use crate::library::{self, Card};
 use crate::theme::*;
@@ -223,10 +223,10 @@ impl LauncherApp {
             sound: Some(if replay { Mode::Skirmish.sound() } else { ta_ui::sound::UiSound::Tab }), ..Default::default()
         };
         let (map, way) = field(record);
-        let response = library::card_seen(ui, ui.id().with("picture"), bay, well, card, |ui, frame, _, lit| {
+        let response = library::card(ui, ui.id().with("picture"), bay, well, card, |ui, frame| {
             ui.painter().rect_filled(frame, 0.0, INSET);
             if let Some((picture, come)) = self.battlefield_of(ui.ctx(), map, way) {
-                let uv = deck::window(picture.size_vec2(), frame, 1.0 - 0.06 * lit, Vec2::ZERO);
+                let uv = deck::window(picture.size_vec2(), frame, 1.0, Vec2::ZERO);
                 ui.painter().image(picture.id(), frame, uv, Color32::from_gray((255.0 * come) as u8));
             }
         });
@@ -242,7 +242,6 @@ impl LauncherApp {
     /// nearly earned.
     fn home(&mut self, ui: &mut Ui, profile: &Profile, career: &Career, stand: &Stand) -> Option<Asked> {
         let ground = self.home_ground(ui.ctx(), Some(career));
-        self.plate.model = None;
         // (The one its picture is of; else, with no picture to be had of any, the one won on most.)
         let of = ground.as_ref().and_then(|ground| ground.of.clone())
             .or_else(|| super::roster::homeland(career).map(|map| (map.to_string(), career.map_wins.get(map).copied().unwrap_or_default())));
@@ -281,23 +280,19 @@ impl LauncherApp {
         asked
     }
 
-    /// The land won on most in `rect`, on its screen's grid: a model of it that turns as the pointer goes over it, its
-    /// name (`of`) at its foot. The world from orbit for whoever has won on none.
+    /// The land won on most in `rect`, on its screen's grid: a model of it, its name (`of`) at its foot. The world from orbit for whoever has won on none.
     fn home_land(&mut self, ui: &mut Ui, rect: Rect, ground: Option<&Ground>, of: Option<&str>) {
         let painter = ui.painter_at(rect);
         super::table::grid(&painter, rect);
-        let stance = foundry::follows(ui, Id::new("overview_land"), rect, rect);
         match ground {
             Some(ground) if ground.of.is_some() => {
                 let [w, h] = crate::stills::MODEL.map(|side| side as f32);
                 let scale = (rect.width() / w).min(rect.height() / h);
                 let at = Rect::from_center_size(rect.center() - vec2(0.0, (rect.height() - h * scale) * 0.2), vec2(w, h) * scale);
-                self.plate.model = Some((vec2(stance.right, stance.down), crate::relief::pixels(at.size(), ui.ctx().pixels_per_point())));
                 feathered(&painter, ground.picture.id(), at, by(screen::weight(ui.ctx()), 16.0, 26.0), ground.come);
             }
             Some(ground) => {
-                let lean = vec2(-stance.right / 0.44, -stance.down / 0.30) * 0.6;
-                painter.image(ground.picture.id(), rect, deck::window(ground.picture.size_vec2(), rect, 0.94, lean), Color32::from_gray((236.0 * ground.come) as u8));
+                painter.image(ground.picture.id(), rect, deck::window(ground.picture.size_vec2(), rect, 1.0, Vec2::ZERO), Color32::from_gray((236.0 * ground.come) as u8));
             }
             None => {
                 let rail = Rect::from_center_size(rect.center(), vec2((rect.width() * 0.4).clamp(40.0, 140.0), 8.0));

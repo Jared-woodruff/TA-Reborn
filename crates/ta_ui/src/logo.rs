@@ -98,12 +98,6 @@ impl Built {
 /// How high the great logo's plate is, `width` across.
 pub fn plate_height(width: f32) -> f32 { width * PLATE.height() / PLATE.width() }
 
-/// How far what the great logo throws reaches past its plate, on its left, top, right and bottom, `width` across.
-pub fn plate_around(width: f32) -> [f32; 4] {
-    let k = width / PLATE.width();
-    [(PLATE.min.x - SHOWN.min.x) * k, (PLATE.min.y - SHOWN.min.y) * k, (SHOWN.max.x - PLATE.max.x) * k, (SHOWN.max.y - PLATE.max.y) * k]
-}
-
 /// The great logo with its plate at `plate` ([`plate_height`]), as far as it is `built`, in `tint` (white: as it is).
 /// False as long as its pictures are still being made: that is done off the interface's thread.
 pub fn great(painter: &Painter, plate: Rect, built: Built, tint: Color32) -> bool { great_for(painter, plate, plate.width(), built, tint) }
@@ -159,10 +153,7 @@ pub fn great_for(painter: &Painter, plate: Rect, made_for: f32, built: Built, ti
 }
 
 /// Light on the great logo with its plate at `plate`, from over `at` and gone at `reach`: as much `colour` as its metal
-/// shows there is added to it.
-pub fn light_on(painter: &Painter, plate: Rect, at: Pos2, reach: f32, colour: Color32) { light_on_for(painter, plate, plate.width(), at, reach, colour); }
-
-/// [`light_on`] with the pictures of a plate `made_for` points across ([`great_for`]).
+/// shows there is added to it. (With the pictures of a plate `made_for` points across: [`great_for`].)
 pub fn light_on_for(painter: &Painter, plate: Rect, made_for: f32, at: Pos2, reach: f32, colour: Color32) {
     const RINGS: u32 = 10;
     const ACROSS: u32 = 40;

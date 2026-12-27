@@ -5465,6 +5465,15 @@ name = "繁體中文"
 "SETTINGS FILE COULD NOT BE READ" = "無法讀取設定檔"
 "Defaults are in use. The file will be backed up to config.toml.bak before your next change is saved." = "目前使用預設值。在儲存你的下一次變更之前，該檔案會先備份為 config.toml.bak。"
 
+# apps/ta_launcher/src/pages/shifts.rs
+"DEVELOPMENT" = "開發"
+"QUALITY ASSURANCE" = "品質保證"
+"The AI models that have written TA Reborn's code and checked it, each in its time" = "編寫並檢查 TA Reborn 程式碼的各個 AI 模型及其時期"
+"MODEL BY MODEL" = "歷任模型"
+"First line of code, 28 September 2026" = "第一行程式碼，2026 年 9 月 28 日"
+"Release {version}, {date}" = "{version} 版，{date}"
+"Close" = "關閉"
+
 # apps/ta_launcher/src/pages/skin_editor.rs
 "Olive drab" = "橄欖綠"
 "Desert" = "沙漠"
@@ -5939,7 +5948,6 @@ name = "繁體中文"
 "The new version is downloaded and checked: the launcher closes and comes back on it" = "新版本已下載並通過檢查：啟動器會關閉，再以新版本重新開啟"
 "What the new version brings" = "新版本帶來的內容"
 "Checking for updates…" = "正在檢查更新…"
-"Close" = "關閉"
 
 # apps/ta_launcher/src/persist.rs
 "The settings could not be saved." = "無法儲存設定。"
@@ -6274,12 +6282,19 @@ name = "繁體中文"
 # crates/ta_ui/src/credits.rs
 "PROJECT LEAD" = "專案負責人"
 "Project Lead: {name}" = "專案負責人：{name}"
-"DEVELOPMENT" = "開發"
 "Development: {name}" = "開發：{name}"
-"QUALITY ASSURANCE" = "品質保證"
 "Quality Assurance: {name}" = "品質保證：{name}"
 "VOICE" = "配音"
 "Voice: {name}" = "配音：{name}"
+"Since December 2026" = "2026 年 12 月起"
+"Release 1.1.6 and since: maps on a sand table, the loading screens, and the new look of the launcher and the game." = "1.1.6 版及以後：沙盤上的地圖、載入畫面，以及啟動器和遊戲的新外觀。"
+"September to December 2026" = "2026 年 9 月至 12 月"
+"From the first line of code to release 1.1.5: the engine, the campaigns, multiplayer, Conquest and this launcher." = "從第一行程式碼到 1.1.5 版：引擎、戰役、多人遊戲、征服模式和這個啟動器。"
+"10 November 2026" = "2026 年 11 月 10 日"
+"A day's work: the project's page on GitHub, and the first frame of a battle." = "一天的工作：專案的 GitHub 頁面，以及戰鬥的第一格畫面。"
+"Reviews the changes before they go in, from release 1.1.4 on." = "從 1.1.4 版起，在變更併入之前進行審查。"
+"Until December 2026" = "至 2026 年 12 月"
+"Reviewed the changes, up to release 1.1.3." = "審查變更，直至 1.1.3 版。"
 
 # crates/ta_ui/src/keys.rs
 "no key" = "無按鍵"

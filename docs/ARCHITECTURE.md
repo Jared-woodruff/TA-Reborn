@@ -146,8 +146,9 @@ Medals, rank plates, the benchmark's class medals and the emblem are struck by t
 launcher and the game alike (`ta_ui::mint`): the devices come as one picture of dies
 (`crates/ta_ui/dies/dies.png`: how far each place lies from a shape's edge, cut by
 `tools/profiles/badges.py`), the frames, the metal and the light are worked out at the size a piece
-is shown at. `ta_ui::badges` keeps pictures of them, made on worker threads; what turns to the
-pointer in the launcher is its relief lit anew (`foundry.rs`). The game's dossier (`CareerWindow`) draws `ta_ui::profiles::hero`
+is shown at. `ta_ui::badges` keeps pictures of them, made on worker threads; in the
+launcher the lamp goes round a piece once as the pointer comes to it, its relief lit anew
+(`foundry.rs`). The game's dossier (`CareerWindow`) draws `ta_ui::profiles::hero`
 (the head, sized by `HeroSize`) over the `CareerView`'s tabs.
 `ProfileStore::release` lets go of a profile about to be deleted; the launcher moves its
 folder to the Recycle Bin. `ta_ui::i18n::grouped` groups a number's digits as the language
@@ -3085,8 +3086,7 @@ where the units go (`hud/domain.rs`, below).
   leaves a narration, the interface and the wind alone), the next scene's cast put down in its
   weather (`Effects::scene_weather`: its rain, else the world's own, timed from the scene's
   start whenever in the battle it comes) with its moon. The camera is the scene's free camera
-  (`StageRun::free_view`), its lens focused on what it looks at (a gentle depth of field, `backdrop::lens`), the eye leaning a little
-  towards the pointer, still looking at the same place (`lean`); with reduced motion each
+  (`StageRun::free_view`), its lens focused on what it looks at (a gentle depth of field, `backdrop::lens`); with reduced motion each
   scene holds its first view. The film's battles play under the menu's music
   (`GameAudio::scene_level`, `SOUND_LEVEL` of the effects) and step back only a little behind
   the title menu (`Post::backdrop` at `TITLE_BACKDROP`), fully behind its pages. A caption
@@ -5780,8 +5780,12 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   (`pages/score.rs`), its class a medal, over the pictures the run took; a run just ended arrives
   on it once, in three seconds. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
   without a graphics card (`raster.rs`: egui's own shapes laid out in a context of its own), so that
-  it is the same from every window. **The About page** opens on the great logo, built out of its
-  lattice as the sun comes over the world behind it (`pages/dawn.rs`).
+  it is the same from every window. **The About page** opens on the great logo as it hangs in its
+  yard, the nanolathe building its last letter over and over (`pages/yard.rs`): layers rendered by
+  `tools/launcher/yard.py`, the wall and the logo and what each light adds to them. Its plaques of
+  DEVELOPMENT and QUALITY ASSURANCE open the models' timeline (`pages/shifts.rs`): their times are
+  `ta_ui::credits::SHIFTS`, whose newest of each role is the one the credits name, the releases
+  beside them the changelog's (`news::releases`).
 * **The box for everything** (`pages/finder.rs`; what it finds `pages/finder/found.rs`, how near a
   name comes `matching.rs`): Ctrl+K, Ctrl+F on pages without a search of their own, or the plate in
   the header. It is searched at a key press, not each frame; what can be done with a thing is what

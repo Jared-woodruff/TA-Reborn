@@ -65,6 +65,12 @@ pub fn newest(text: &str) -> Option<Release> {
     None
 }
 
+/// Every release a changelog has, its version and its date, the newest first ("Unreleased" is none).
+pub fn releases(text: &str) -> Vec<(String, String)> {
+    text.lines().filter_map(|line| line.strip_prefix("## ")).map(release_heading)
+        .filter(|(version, _)| version.starts_with(|c: char| c.is_ascii_digit())).map(|(version, date)| (version.to_string(), date.to_string())).collect()
+}
+
 /// A release's whole section (the lines under its heading, to the next release's).
 pub fn section(text: &str, version: &str) -> Option<String> {
     let mut lines = text.lines();

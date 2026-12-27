@@ -5465,6 +5465,15 @@ name = "Türkçe"
 "SETTINGS FILE COULD NOT BE READ" = "AYAR DOSYASI OKUNAMADI"
 "Defaults are in use. The file will be backed up to config.toml.bak before your next change is saved." = "Varsayılanlar kullanılıyor. Bir sonraki değişikliğin kaydedilmeden önce dosya config.toml.bak olarak yedeklenecek."
 
+# apps/ta_launcher/src/pages/shifts.rs
+"DEVELOPMENT" = "GELİŞTİRME"
+"QUALITY ASSURANCE" = "KALİTE GÜVENCE"
+"The AI models that have written TA Reborn's code and checked it, each in its time" = "TA Reborn'ün kodunu yazan ve denetleyen yapay zekâ modelleri, her biri kendi döneminde"
+"MODEL BY MODEL" = "MODEL MODEL"
+"First line of code, 28 September 2026" = "İlk kod satırı, 28 Eylül 2026"
+"Release {version}, {date}" = "Sürüm {version}, {date}"
+"Close" = "Kapat"
+
 # apps/ta_launcher/src/pages/skin_editor.rs
 "Olive drab" = "Zeytin yeşili"
 "Desert" = "Çöl"
@@ -5939,7 +5948,6 @@ name = "Türkçe"
 "The new version is downloaded and checked: the launcher closes and comes back on it" = "Yeni sürüm indirildi ve denetlendi: başlatıcı kapanır ve bu sürümle yeniden açılır"
 "What the new version brings" = "Yeni sürümün getirdikleri"
 "Checking for updates…" = "Güncellemeler denetleniyor…"
-"Close" = "Kapat"
 
 # apps/ta_launcher/src/persist.rs
 "The settings could not be saved." = "Ayarlar kaydedilemedi."
@@ -6274,12 +6282,19 @@ name = "Türkçe"
 # crates/ta_ui/src/credits.rs
 "PROJECT LEAD" = "PROJE LİDERİ"
 "Project Lead: {name}" = "Proje lideri: {name}"
-"DEVELOPMENT" = "GELİŞTİRME"
 "Development: {name}" = "Geliştirme: {name}"
-"QUALITY ASSURANCE" = "KALİTE GÜVENCE"
 "Quality Assurance: {name}" = "Kalite güvence: {name}"
 "VOICE" = "SESLENDİRME"
 "Voice: {name}" = "Seslendirme: {name}"
+"Since December 2026" = "Aralık 2026'dan beri"
+"Release 1.1.6 and since: maps on a sand table, the loading screens, and the new look of the launcher and the game." = "1.1.6 sürümü ve sonrası: kum masasındaki haritalar, yükleme ekranları, başlatıcının ve oyunun yeni görünümü."
+"September to December 2026" = "Eylül - Aralık 2026"
+"From the first line of code to release 1.1.5: the engine, the campaigns, multiplayer, Conquest and this launcher." = "İlk kod satırından 1.1.5 sürümüne: motor, seferler, çok oyunculu, Fetih ve bu başlatıcı."
+"10 November 2026" = "10 Kasım 2026"
+"A day's work: the project's page on GitHub, and the first frame of a battle." = "Bir günlük iş: projenin GitHub sayfası ve bir savaşın ilk karesi."
+"Reviews the changes before they go in, from release 1.1.4 on." = "1.1.4 sürümünden itibaren değişiklikleri eklenmeden önce inceler."
+"Until December 2026" = "Aralık 2026'ya kadar"
+"Reviewed the changes, up to release 1.1.3." = "1.1.3 sürümüne kadar değişiklikleri inceledi."
 
 # crates/ta_ui/src/keys.rs
 "no key" = "tuş yok"

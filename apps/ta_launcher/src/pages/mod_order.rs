@@ -16,7 +16,7 @@ use ta_ui::tooltip::TooltipExt as _;
 use ta_ui::steel::{self, Works};
 use ta_ui::{metal, motion};
 
-use super::{getmods, mod_wall, posters, sentence};
+use super::{getmods, mod_wall, sentence};
 use crate::app::{Action, LauncherApp, ModsTab};
 use crate::catalogue::Entry;
 use crate::getmods::Stage;
@@ -762,13 +762,12 @@ impl LauncherApp {
         let on = lit > 0.0 && response.hovered() && row.hand.is_none();
         let room = frame.shrink2(vec2(4.0, 3.0));
         if let Some(item) = mod_library::Item::of(&self.mods, row.id) {
-            let lean = if motion::reduced(ui.ctx()) { Vec2::ZERO } else { posters::leaning(ui, response, frame, on) };
-            self.mod_picture(ui, frame, &item, &mod_wall::Seen { room, large: false, on, near: lit, lean, turn: row.at, lit: None, unmarked: false });
+            self.mod_picture(ui, frame, &item, &mod_wall::Seen { room, large: false, on, hot: lit, turn: row.at, lit: None, unmarked: false });
             self.mod_coming(ui, frame, rect.bottom(), row.id, None);
         } else {
             // (Nobody is there: its bay empty, the lamps low, and red.)
             let lights = super::bay::Lights { lamps: motion::lerp(0.20, 0.34, lit), floods: 0.0 };
-            self.hangar.paint(ui.painter(), frame, room, &super::bay::Bay { face: None, hue: [1.0, 0.24, 0.16], lights, lean: Vec2::ZERO, near: 0.0 });
+            self.hangar.paint(ui.painter(), frame, room, &super::bay::Bay { face: None, hue: [1.0, 0.24, 0.16], lights });
         }
         // (Behind the glass: in the shade at its sides.)
         let painter = ui.painter();
@@ -1023,7 +1022,7 @@ impl LauncherApp {
             painter.add(wash(rect, lit));
             if let Some(item) = mod_library::Item::of(&self.mods, id) {
                 let room = picture.shrink(3.0);
-                self.mod_picture(ui, picture, &item, &mod_wall::Seen { room, large: false, on: false, near: lit, lean: Vec2::ZERO, turn: 0, lit: None, unmarked: false });
+                self.mod_picture(ui, picture, &item, &mod_wall::Seen { room, large: false, on: false, hot: lit, turn: 0, lit: None, unmarked: false });
             }
             painter.add(metal::hgrad(picture.with_min_x(picture.right() - 12.0), Color32::TRANSPARENT, Color32::from_black_alpha(170)));
             painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, LINE.lerp_to_gamma(STEEL, 0.6 * lit)), StrokeKind::Inside);
