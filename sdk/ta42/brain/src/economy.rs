@@ -30,6 +30,10 @@ const DARK_TICKS: u64 = 20 * SECOND;
 /// the store is less than half full (`run_factories`).
 const UNIT_ENERGY: i64 = 120;
 
+/// Deposits a builder looks for a site on at most, the best first (`pick_deposit`): eight, and on
+/// metal ground, where a spot may have no room left between what stands there, those besides.
+const DEPOSITS_LOOKED_AT: usize = 24;
+
 /// The metal income (a second) below which no extractor of ours is replaced with a better one:
 /// an upgrade pays for itself within minutes, but not on next to nothing.
 pub(crate) const UPGRADE_INCOME: i64 = 12;
@@ -266,7 +270,7 @@ impl SkirmishAi {
         for b in &s.builders {
             for o in &b.orders {
                 if let Order::Build { type_id, pos } = o {
-                    plan.reserved.push((*pos, fx(sim.types.get(*type_id).radius.to_int() + 16)));
+                    self.plan_site(sim, &mut plan, *type_id, *pos);
                     self.note_pending(&mut plan, *type_id, *pos);
                     plan.tech |= self.advanced_factory(sim, *type_id);
                     plan.tier = plan.tier.max(self.factory_tier(sim, *type_id));
@@ -343,7 +347,7 @@ impl SkirmishAi {
                 if !self.build_allowed(s, type_id) {
                     return;
                 }
-                plan.reserved.push((pos, fx(sim.types.get(type_id).radius.to_int() + 16)));
+                self.plan_site(sim, plan, type_id, pos);
                 self.note_pending(plan, type_id, pos);
                 if self.info[type_id].role == Role::AntiAir {
                     plan.aa.push(pos);
@@ -353,14 +357,14 @@ impl SkirmishAi {
                 self.issued.push((b.id, type_id, pos, s.now));
                 // Outlying extractors get a guard tower once they have been raided.
                 if towers && self.info[type_id].role == Role::Extractor && let Some((tower, site)) = self.outpost_tower(sim, s, b, pos, plan) {
-                    plan.reserved.push((site, fx(sim.types.get(tower).radius.to_int() + 16)));
+                    self.plan_site(sim, plan, tower, site);
                     plan.pending[Role::Defense as usize] += 1;
                     out.push(order(Order::Build { type_id: tower, pos: site }, true));
                     self.note_ordered(tower);
                 }
                 // And under bombers, anti-aircraft beside one where our cover does not reach.
                 if towers && self.info[type_id].role == Role::Extractor && let Some((aa, site)) = self.aa_beside(sim, s, b, pos, plan) {
-                    plan.reserved.push((site, fx(sim.types.get(aa).radius.to_int() + 16)));
+                    self.plan_site(sim, plan, aa, site);
                     plan.pending[Role::AntiAir as usize] += 1;
                     plan.aa.push(site);
                     out.push(order(Order::Build { type_id: aa, pos: site }, true));
@@ -371,7 +375,7 @@ impl SkirmishAi {
                 if !self.build_allowed(s, type_id) {
                     return;
                 }
-                plan.reserved.push((pos, fx(sim.types.get(type_id).radius.to_int() + 16)));
+                self.plan_site(sim, plan, type_id, pos);
                 plan.pending[self.info[type_id].role as usize] += 1;
                 out.push(order(Order::Reclaim(feature), false));
                 out.push(order(Order::Build { type_id, pos }, true));
@@ -1207,7 +1211,12 @@ impl SkirmishAi {
             cands.push((score, i));
         }
         cands.sort_unstable();
-        for (_, i) in cands.into_iter().take(8) {
+        let mut tries = 0;
+        for (_, i) in cands.into_iter().take(DEPOSITS_LOOKED_AT) {
+            if tries == 8 {
+                break;
+            }
+            tries += 1;
             let Some(ext) = ext_for(&self.deposits[i]) else { continue };
             if let (Some(sp), Some(r)) = (spec, region) {
                 let slack = Self::build_slack(sim, b, ext);
@@ -1219,11 +1228,37 @@ impl SkirmishAi {
             if let Some(w) = d.wreck {
                 return Some((i, sim.snap_to_grid(ext, d.pos), Some(w), ext));
             }
-            if let Some(site) = self.extractor_site(sim, ext, d.pos) && !self.failed.iter().any(|(t, p, _)| *t == ext && p.within_xz(site, fx(24))) {
-                return Some((i, site, None, ext));
+            // (Metal ground, where an extractor may stand anywhere: a spot with no room left for
+            // one between what stands there is not looked at again for a while, nor counted.)
+            let anywhere = self.on_open_metal(sim, i);
+            let site = if anywhere { self.spot_site(sim, ext, d.pos) } else { self.extractor_site(sim, ext, d.pos) };
+            match site {
+                Some(site) if !self.failed.iter().any(|(t, p, _)| *t == ext && p.within_xz(site, fx(24))) => return Some((i, site, None, ext)),
+                None if anywhere => {
+                    self.deposits[i].avoid_until = s.now + MINUTE;
+                    tries -= 1;
+                }
+                _ => {}
             }
         }
         None
+    }
+
+    /// Whether deposit `i` is no more than a spot on ground that is metal all over, where another does
+    /// as well: what stands there keeps our units' ways like every other building.
+    fn on_open_metal(&self, sim: &Battle, i: usize) -> bool {
+        self.p.ways && !self.deposits[i].marked && sim.world.metal_world()
+    }
+
+    /// The legal extractor site on metal ground at `pos` covering the most metal, of those that keep
+    /// what every other building keeps: the lane round it, the factories' ways out and our units'
+    /// ways.
+    pub(crate) fn spot_site(&self, sim: &Battle, ext: usize, pos: FxVec3) -> Option<FxVec3> {
+        let fp = sim.types.get(ext).footprint;
+        let mut sites = self.sites_on_deposit(sim, ext, pos, None);
+        sites.retain(|&(_, _, p)| Self::lane_free(sim, World::pos_to_anchor(p, fp), fp) && !self.blocks_exit(p, fp));
+        sites.sort_by_key(|&(metal, near, _)| Reverse((metal, near)));
+        sites.into_iter().map(|(_, _, p)| p).find(|&p| self.shuts_nothing_in(sim, World::pos_to_anchor(p, fp), fp))
     }
 
     /// The legal extractor site on a deposit covering the most metal.
@@ -1238,9 +1273,21 @@ impl SkirmishAi {
     }
 
     fn site_on_deposit(&self, sim: &Battle, ext: usize, pos: FxVec3, gone: Option<UnitId>) -> Option<FxVec3> {
+        let mut best: Option<(i64, i32, FxVec3)> = None;
+        for (m, near, p) in self.sites_on_deposit(sim, ext, pos, gone) {
+            if best.is_none_or(|(bm, bn, _)| (m, near) > (bm, bn)) {
+                best = Some((m, near, p));
+            }
+        }
+        best.map(|(_, _, p)| p)
+    }
+
+    /// The legal extractor sites on a deposit, a cell either way of its middle: the metal under
+    /// each and how near the middle it is (0 there, less the farther off).
+    fn sites_on_deposit(&self, sim: &Battle, ext: usize, pos: FxVec3, gone: Option<UnitId>) -> Vec<(i64, i32, FxVec3)> {
         let fp = sim.types.get(ext).footprint;
         let centre = World::pos_to_anchor(pos, fp);
-        let mut best: Option<(i64, i32, FxVec3)> = None;
+        let mut sites = Vec::with_capacity(9);
         for dz in -1..=1i32 {
             for dx in -1..=1i32 {
                 let a = (centre.0 + dx, centre.1 + dz);
@@ -1253,13 +1300,10 @@ impl SkirmishAi {
                     continue;
                 }
                 let m = sim.world.metal_under(World::footprint_origin(a, fp), fp);
-                let near = -(dx.abs() + dz.abs());
-                if best.is_none_or(|(bm, bn, _)| (m, near) > (bm, bn)) {
-                    best = Some((m, near, p));
-                }
+                sites.push((m, -(dx.abs() + dz.abs()), p));
             }
         }
-        best.map(|(_, _, p)| p)
+        sites
     }
 
     /// A guard tower beside an outlying extractor that has been raided before (or sits
@@ -1738,8 +1782,15 @@ impl SkirmishAi {
         let Some((_, t)) = best else { return };
         let p = self.zone_point(sim, Zone::Ring, 200);
         // (Out of fire asked first, of the place across the map alone: `SkirmishAi::find_site_where`.)
-        let site = self.find_site_where(sim, t, p, 30, &|site| self.threat.at(site) == 0, &|_| true, &|_| true).or_else(|| self.find_site(sim, t, self.base, 64, &|_| true));
-        self.tech_site = site.map(|p| (p, t));
+        let near = self.look_for_site(sim, t, p, 30, &|site| self.threat.at(site) == 0, &|_| true, &|_| true);
+        let site = near.site.or_else(|| {
+            let far = self.look_for_site(sim, t, self.base, 64, &|_| true, &|_| true, &|_| true);
+            far.site.or(near.narrow).or(far.narrow)
+        });
+        if let Some(p) = site {
+            self.hold_ground(sim, t, p);
+            self.tech_site = Some((p, t));
+        }
     }
 
     pub(crate) fn defense_task(&mut self, sim: &Battle, s: &Survey, b: &Unit, opts: &[usize], plan: &Plan) -> Option<Task> {
@@ -1802,6 +1853,9 @@ impl SkirmishAi {
         let mut looked = 0;
         for (i, old) in self.upgrade_candidates(sim, s, best_ext, max_dist) {
             if !self.room_for_better(sim, best_ext, i, old) {
+                if self.on_open_metal(sim, i) {
+                    self.deposits[i].avoid_until = s.now + MINUTE;
+                }
                 continue;
             }
             if let (Some(sp), Some(r)) = (spec, region) && !self.deposits[i].reachable(&sim.world, &sp, r, slack) {
@@ -1819,9 +1873,13 @@ impl SkirmishAi {
     /// Whether extractor `best` would fit on deposit `i` with ours there, `old`, gone. (TA's moho
     /// mine takes five cells a side, its small extractor three: beside a second deposit, by a slope
     /// or a wood there is often no room for one, and the small one came down for nothing, was put
-    /// back minutes later by a small constructor, and came down again.)
+    /// back minutes later by a small constructor, and came down again.) On ground that is metal all
+    /// over it must leave our units their ways besides: the small ones stand a lane apart there, and
+    /// moho mines in their place closed the lanes one after another.
     pub(crate) fn room_for_better(&self, sim: &Battle, best: usize, i: usize, old: UnitId) -> bool {
-        self.extractor_site_without(sim, best, self.deposits[i].pos, old).is_some()
+        let fp = sim.types.get(best).footprint;
+        let site = self.extractor_site_without(sim, best, self.deposits[i].pos, old);
+        site.is_some_and(|p| !self.on_open_metal(sim, i) || self.shuts_nothing_in(sim, World::pos_to_anchor(p, fp), fp))
     }
 
     /// The extractor a builder with these options would put in place of ours: the one that

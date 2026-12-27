@@ -9,20 +9,16 @@ use ta_ai_api::world::{Occupant, World};
 use ta_ai_api::{AdjacencyAffect, Fx, FxVec3, Battle, Unit, UnitId};
 
 use super::info::Role;
-use super::{Plan, SkirmishAi, Survey, Task, dist, fx};
+use super::ways::{Bounds, bounds};
+use super::{LANE, Plan, SkirmishAi, Survey, Task, dist, fx};
 
 /// Seconds the more a building makes beside storage must pay for the storage in: eight minutes
 /// (Forged Alliance's storage beside a tech 2 extractor pays in about five, beside a tech 1 one
 /// in fifteen).
 const PAYBACK: i64 = 480;
 
-/// A footprint: its top-left cell and the cell past its bottom-right (x0, z0, x1, z1).
-type Bounds = (i32, i32, i32, i32);
-
 fn bounds_of(sim: &Battle, type_id: usize, pos: FxVec3) -> Bounds {
-    let fp = sim.types.get(type_id).footprint;
-    let (x, z) = World::footprint_origin(World::pos_to_anchor(pos, fp), fp);
-    (x, z, x + fp.0 as i32, z + fp.1 as i32)
+    bounds(pos, sim.types.get(type_id).footprint)
 }
 
 /// How far two footprints share an edge (`ta_sim`'s rule: along an edge, a corner alone none).
@@ -98,6 +94,10 @@ impl SkirmishAi {
             if !plan.free(pos, r) || self.threat.at(pos) != 0 || self.failed.iter().any(|(ft, p, _)| *ft == type_id && p.within_xz(pos, fx(32))) || !self.builder_reaches(sim, b, pos, type_id) {
                 continue;
             }
+            // (Nor may it shut any of our units in: `ways.rs`.)
+            if self.p.ways && !self.shuts_nothing_in(sim, anchor, fp) {
+                continue;
+            }
             best = Some((along, d, x, z, pos));
         }
         best.map(|(.., pos)| pos)
@@ -113,7 +113,6 @@ impl SkirmishAi {
     /// [`SkirmishAi::lane_free`] with the buildings of `block` (one it is put beside, and those
     /// beside that) allowed in the lane: the block keeps the lane round it.
     fn lane_free_beside(sim: &Battle, anchor: (i32, i32), fp: (u32, u32), block: &[u32]) -> bool {
-        const LANE: i32 = 3;
         let o = World::footprint_origin(anchor, fp);
         let (w, h) = (fp.0 as i32, fp.1 as i32);
         for z in o.1 - LANE..o.1 + h + LANE {

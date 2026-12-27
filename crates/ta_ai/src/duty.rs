@@ -539,6 +539,7 @@ impl SkirmishAi {
             self.find_clutter(sim, s);
         }
         self.clutter.retain(|&f| sim.features.get(f).is_some_and(|f| f.alive));
+        self.note_ground(sim, s);
         let (mut plan, upgrading) = self.start_builders(sim, s, out);
         // What every builder is at already (the player's own too): two are not sent at one job.
         for h in &s.builders {

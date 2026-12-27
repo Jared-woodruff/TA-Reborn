@@ -399,6 +399,11 @@
   battle was saved. It could end in a crash report instead.
 - When the graphics card has no room for the units' models, the game says so. It could leave a black
   window with the battle going on behind it.
+- Computer players no longer shut their own units in. What they build leaves every unit, and what each
+  of their factories makes, a way out of the base. With TA: Escalation their heavier tanks and
+  experimentals, four cells across and more, stood walled in behind their own solar collectors, wind
+  generators and metal makers, and on worlds of metal the extractors closed the base off, with the
+  original game's units too. Both Reborn AI and TA42 AI see to it.
 
 ## 1.1.6 — 2026-12-23
 
