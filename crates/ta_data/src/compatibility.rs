@@ -283,6 +283,9 @@ mod tests {
         let c = Compatibility::load(&vfs);
         let gives: Vec<bool> = ["base", "maps-only", "with-features", "hidden", "unit-mod", "absent"].iter().map(|l| c.gives_data(l)).collect();
         assert_eq!(gives, [true, false, true, false, true, false]);
+        // (Told of a file by its path alone, by the same rule.)
+        for path in ["units/armpw.fbi", "features/trees/trees.tdf", "ai/navy/brain.wasm", "gamedata/sidedata.tdf"] { assert!(Compatibility::counted(path), "{path}"); }
+        for path in ["maps/pack.tnt", "gamedata/sound.tdf", "gamedata/sound_reborn.tdf", "bitmaps/title.pcx", "sounds/boom.wav", "readme.txt"] { assert!(!Compatibility::counted(path), "{path}"); }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -325,6 +328,11 @@ fn short(hash: Sha256) -> u64 {
     u64::from_le_bytes(hash.finalize()[..8].try_into().expect("SHA-256 has eight bytes"))
 }
 
+/// The folders whose files a battle reads.
+const FOLDERS: &[&str] = &["ai", "camps", "download", "features", "gamedata", "guis", "maps", "objects3d", "scripts", "units", "weapons"];
+/// TA's table of sounds.
+const SOUND_TABLE: &str = "gamedata/sound.tdf";
+
 /// What a file that does not read is digested as (no file reads as this: its length is beyond any
 /// the reader accepts).
 const UNREADABLE: (u64, [u8; 32]) = (u64::MAX, [0xff; 32]);
@@ -342,7 +350,6 @@ impl Compatibility {
     /// (`ta_vfs::mods::counts_only_where_seated`), which a battle's record and a lobby account for
     /// seat by seat. With none of them seated, the game's data is what it would be without them.
     pub fn load_leaving_out(vfs: &Vfs, left_out: &BTreeSet<String>) -> Self {
-        const FOLDERS: &[&str] = &["ai", "camps", "download", "features", "gamedata", "guis", "maps", "objects3d", "scripts", "units", "weapons"];
         // (Of a file they hid, the latest other layer's: as the game would be without them.)
         let paths: Vec<_> = vfs.list_without("", true, left_out).into_iter()
             .filter(|path| path.split_once('/').is_some_and(|(folder, _)| FOLDERS.contains(&folder)))
@@ -375,7 +382,7 @@ impl Compatibility {
         for (path, (len, digest)) in paths.into_iter().zip(inputs) {
             // TA's sound table plays on the speakers alone: a sound-only change keeps no players
             // apart (it stays in what records compare, as it always was).
-            let sound_table = path == "gamedata/sound.tdf";
+            let sound_table = path == SOUND_TABLE;
             feed(&mut global, &path, len, &digest);
             if path.starts_with("maps/") {
                 // (A battle reads its own map alone: the lobby checks that one.)
@@ -412,6 +419,12 @@ impl Compatibility {
     /// lobby chose is checked on its own ([`Compatibility::map_digest`]), so a map pack one player
     /// has and another lacks keeps nobody out of a battle on other maps.
     pub fn network(&self) -> u64 { self.network }
+
+    /// Whether the players of a multiplayer battle must have the same file at `path`: whether it is one of those
+    /// [`Compatibility::network`] is made of. (Not a map's, which a lobby checks by itself, nor a sound's or a picture's.)
+    pub fn counted(path: &str) -> bool {
+        path.split_once('/').is_some_and(|(folder, _)| folder != "maps" && FOLDERS.contains(&folder)) && path != SOUND_TABLE && !sound_add_on(path)
+    }
 
     /// Whether `layer` (a mod's id, `base`, TA Reborn's own) gives the game an input outside the
     /// maps: a mod that does not (a map pack of maps alone, a mod every file of which a later one

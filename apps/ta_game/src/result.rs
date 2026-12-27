@@ -1,31 +1,43 @@
-//! The battle's result. The interface steps aside and the battle is graded down behind its
-//! title (VICTORY, DEFEAT, a mission's, a siege's), with what decided it under the title; under
-//! that the debrief: a summary (the player's figures, their best unit, the battle's key moments
-//! and what it did for the career), every player's totals, and their graphs; then what next.
-//! It comes in after a beat (the interface gone, the camera on its way to where the battle was
-//! decided): the title settles, the debrief rises, the figures count up (all at once with
-//! reduced motion).
+//! The battle's result. Its word is struck over the battlefield (VICTORY, DEFEAT, a mission's, a siege's); then a wall
+//! comes down before that, and the word goes to its place over the page that hangs in it (`show`): the victor's sign, a
+//! great screen with everyone's figures (`table`), the battle's key moments (`moments`) and its graphs, one with what the
+//! battle did for the career (`career`), and the ways on (`ways`). With reduced motion all of it is there at once. Where
+//! everything stands is `plan`'s.
 
-use std::f32::consts::TAU;
+mod career;
+mod moments;
+mod plan;
+mod show;
+mod table;
+mod ways;
 
 use egui::emath::TSTransform;
-use egui::{Align2, Color32, CornerRadius, Id, Order, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
-use ta_ui::i18n::{n, t, td, tf, upper};
-use ta_ui::panel::{self, Panel};
+use egui::{Color32, Event, Id, Rect, RichText, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2};
+use ta_config::profiles::Allegiance;
+use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::mint::armour::Plate;
+use ta_ui::screen;
+use ta_ui::steel::{self, Piece, Works};
 use ta_ui::widgets::{self as w, ActionButton};
+use ta_ui::{faction, panel, sound};
 
 use crate::chronicle::Best;
 use crate::game::{Game, Outcome};
 use crate::hud::UnitPic;
-use crate::stats::{big, clock};
+use crate::stats::{Mark, OnGlass, Series, clock};
 use crate::theme::*;
+use moments::Moment;
+use plan::Plan;
+use show::{Great, Show};
+use table::{Fate, Row, Said};
+use ways::{Way, Ways};
 
-/// The debrief's pages.
+/// The pages of the great screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tab {
+enum Tab {
     #[default]
-    Summary,
     Players,
+    Moments,
     Graphs,
 }
 
@@ -49,51 +61,13 @@ pub enum Choice {
     Lobby,
 }
 
-/// The ways on from the result, as the battle allows them (worked out before the panel is
-/// drawn: its footer has the game to itself only so).
-struct Ways {
-    highlights: bool,
-    highlights_available: bool,
-    /// A skirmish of the player's own (a rematch).
-    skirmish: bool,
-    scenario: bool,
-    /// A conquest's battle: what its way on says.
-    conquest: Option<&'static str>,
-    mission: Option<(String, usize)>,
-    /// Others fight on after a defeat.
-    watch: bool,
-    from_editor: bool,
-    /// Multiplayer: back to the lobby now (true), or once the host has gone back (false).
-    lobby: Option<bool>,
-    /// The way home's name (see [`way_home`]).
-    home: &'static str,
-}
-
-/// The narrowest window (points) whose result has room for a page's name on its way home beside
-/// WATCH HIGHLIGHTS, KEEP WATCHING and REMATCH, in the longer translations too.
-const ROOM_FOR_A_NAME: f32 = 1000.0;
-
-/// The name of a result's way home, `back` the battle menu's way out (named after the page the
-/// battle came from, where leaving goes: the skirmish setup, the saved games, the title menu). A
-/// skirmish's result goes back there too, and says so as the battle menu does (it said MAIN MENU
-/// and went back to the skirmish setup); in a window too narrow for the page's name (`roomy`
-/// false), BACK, as the pages' own way out says. The other battles' say MAIN MENU beside their
-/// own ways on (the campaign's, the scenarios', Conquest's).
-fn way_home(skirmish: bool, back: &'static str, roomy: bool) -> &'static str {
-    match (skirmish, roomy) {
-        (false, _) => n("MAIN MENU"),
-        (true, false) if back != n("MAIN MENU") => n("BACK"),
-        (true, _) => back,
-    }
-}
-
 /// Whether a result's MAIN MENU takes the menu to its title page, as it says. The menu keeps the
 /// page a battle came from, so MAIN MENU went back there: to the campaign page after a mission,
 /// the galaxy map after a Conquest battle, the scenarios after one, where the result's own ways
 /// on already go (CONTINUE CAMPAIGN or BACK TO BRIEFING, CONTINUE CONQUEST, SCENARIOS). So for a
 /// battle with a way back to its page (`own_way_back`) played live (not a replay, multiplayer or
 /// the editor's test: `live`), it goes to the title menu. A skirmish's names its page instead
-/// ([`way_home`]).
+/// (`ways::way_home`).
 pub fn main_menu_to_title(own_way_back: bool, live: bool) -> bool {
     own_way_back && live
 }
@@ -107,20 +81,25 @@ pub fn main_menu_to_title_after(game: &Game) -> bool {
 /// The menu page a result's way home leads to, `back_to` the page the battle came from: the title
 /// menu for a battle whose MAIN MENU says so (`to_title`, [`main_menu_to_title`]: a mission's,
 /// Conquest's, a scenario's, beside their own ways back to their pages), else where the battle
-/// came from, as its way home says (see [`way_home`]).
+/// came from, as its way home says (see `ways::way_home`).
 pub fn home_page(to_title: bool, back_to: crate::menu::Page) -> crate::menu::Page {
     if to_title { crate::menu::Page::Title } else { back_to }
 }
 
-/// The result screen's state: when it came up, the page shown, and the summary, worked out
+/// The result screen's state: since when it is up, the page shown, and what there is to tell, worked out
 /// once (the battle is over).
 #[derive(Default)]
 pub struct Debrief {
     since: Option<f64>,
+    /// How far in the last frame was (seconds).
+    told: f32,
     /// The battle's tick when it was decided (the battle goes on behind its result).
     tick: u64,
     tab: Tab,
     summary: Option<Summary>,
+    great: Great,
+    /// The wall hid the battlefield, all of it, in the frame drawn last.
+    walled: bool,
 }
 
 impl Debrief {
@@ -135,7 +114,18 @@ impl Debrief {
     /// result screen does.
     pub fn decided(&self) -> Option<Decided<'_>> {
         let s = self.summary.as_ref()?;
-        Some(Decided { tick: self.tick, players: &s.players, finals: &s.finals })
+        Some(Decided { tick: self.tick, players: &s.players, finals: &s.finals, marks: s.marks() })
+    }
+
+    /// Whether the frame just drawn has the wall before the whole battlefield, so that there is none of it to draw.
+    /// Asked once a frame: a frame that draws no result (the options over it) leaves it open.
+    pub fn take_walled(&mut self) -> bool {
+        std::mem::take(&mut self.walled)
+    }
+
+    /// Whether every picture of it is made (captures wait for them).
+    pub fn ready(&self) -> bool {
+        self.great.ready()
     }
 }
 
@@ -145,150 +135,107 @@ pub struct Decided<'a> {
     pub tick: u64,
     pub players: &'a [ta_sim::Player],
     pub finals: &'a [Option<ta_sim::StatSample>],
+    /// What happened when, along a graph's foot.
+    pub marks: Vec<Mark>,
 }
 
-/// The summary's figures and words, and every player's totals and readings as they were when
-/// the battle was decided.
+/// Every player as they were when the battle was decided, their last readings then and what became of them; the
+/// player's best unit, the key moments, and the victor's side where it is one with a sign.
 struct Summary {
     players: Vec<ta_sim::Player>,
     finals: Vec<Option<ta_sim::StatSample>>,
-    figures: Vec<Figure>,
+    fates: Vec<Fate>,
     best: Option<Best>,
     moments: Vec<Moment>,
-    /// What decided the battle (under the title).
+    /// The largest battle: when it began, and how many units it cost.
+    largest: Option<(u64, usize)>,
+    /// What decided the battle.
     verdict: Option<String>,
+    victor: Option<Allegiance>,
 }
 
-/// One of the player's figures: its caption, its value, how it is written, and whether it is
-/// the best of every player's.
-struct Figure {
-    caption: &'static str,
-    value: f64,
-    write: fn(f64) -> String,
-    lead: bool,
-}
-
-/// A key moment: when, what, and its colour (whose it was).
-struct Moment {
-    tick: u64,
-    text: String,
-    colour: Color32,
-}
-
-/// How the page fits its screen: cut down on a short one (`compact`), else by how much there is
-/// to spare. In a full HD window at 150%, 720 points high, the title and the margins give way, so
-/// that a battle's promotion and achievements are there without scrolling.
-#[derive(Clone, Copy)]
-struct Fit {
-    compact: bool,
-    /// From 0, no room to spare, to 1.
-    spare: f32,
-}
-
-impl Fit {
-    fn of(height: f32) -> Fit {
-        Fit { compact: height < 640.0, spare: ((height - 700.0) / 160.0).clamp(0.0, 1.0) }
+impl Summary {
+    /// The key moments, as a graph has them along its foot.
+    fn marks(&self) -> Vec<Mark> {
+        self.moments.iter().map(|m| Mark { tick: m.tick, text: m.text.clone(), colour: m.colour, weight: 1 }).collect()
     }
 
-    /// A measure of the page: on a short screen, with no room to spare, and with enough.
-    fn pick(self, compact: f32, tight: f32, roomy: f32) -> f32 {
-        if self.compact { compact } else { tight + (roomy - tight) * self.spare }
+    fn teams(&self) -> Vec<u8> {
+        self.players.iter().map(|p| p.team).collect()
     }
 }
 
-/// The title's size, a mission's smaller (its words are longer), on a short screen smaller
-/// still.
-fn title_size(fit: Fit, long: bool) -> f32 {
-    fit.pick(48.0, 64.0, 84.0) * if long { 0.75 } else { 1.0 }
+/// An endless siege's: it always ends in defeat, and how long it was held out is the thing.
+fn endless(game: &Game) -> bool {
+    game.scenario.as_ref().is_some_and(|s| s.kind == crate::scenario::Kind::Endless)
 }
 
-/// `x` (0 to 1, clamped) eased out.
-fn ease(x: f32) -> f32 {
-    1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)
+/// The result's word, and whether it is good news.
+pub fn word(game: &Game, outcome: Outcome) -> (&'static str, bool) {
+    match (outcome, game.setup.mission.is_some()) {
+        _ if endless(game) => (n("OVERRUN"), false),
+        (Outcome::Victory, false) => (n("VICTORY"), true),
+        (Outcome::Defeat, false) => (n("DEFEAT"), false),
+        (Outcome::Victory, true) => (n("MISSION ACCOMPLISHED"), true),
+        (Outcome::Defeat, true) => (n("MISSION FAILED"), false),
+    }
+}
+
+/// `TA_RESULT_AT=<seconds>`: the result as it is that far in, held there (captures).
+fn held_at() -> Option<f32> {
+    static AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *AT.get_or_init(|| std::env::var("TA_RESULT_AT").ok().and_then(|v| v.parse().ok()))
+}
+
+/// How far in the result is (seconds): a key, a click or a gamepad's button before the page is there goes straight on
+/// to that (once its word has been seen: the battle's last clicks are no wish to skip it).
+fn time(ctx: &egui::Context, debrief: &mut Debrief) -> f32 {
+    const SEEN: f32 = 1.2;
+    let now = ctx.input(|i| i.time);
+    let since = *debrief.since.get_or_insert(now);
+    if let Some(at) = held_at() {
+        return at;
+    }
+    if ta_ui::motion::still(ctx) {
+        return show::WHOLE;
+    }
+    let mut t = (now - since) as f32;
+    let pressed = || ctx.input(|i| i.pointer.any_pressed() || i.events.iter().any(|e| matches!(e, Event::Key { pressed: true, repeat: false, .. })));
+    if (SEEN..Show::onward()).contains(&t) && pressed() {
+        t = Show::onward();
+        debrief.since = Some(now - f64::from(t));
+    }
+    if t < show::WHOLE {
+        ctx.request_repaint();
+    }
+    t
 }
 
 /// The result over the battle, `best_pic` the picture of the player's best unit (see
-/// [`Debrief::best_type`]), `back` the battle menu's way out (see [`way_home`]): what the player
+/// [`Debrief::best_type`]), `back` the battle menu's way out (see `ways::way_home`): what the player
 /// chose to do next, if anything (watching on is seen to here).
 pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, back: &'static str) -> Option<Choice> {
     let outcome = game.outcome?;
-    let now = ctx.input(|i| i.time);
     if game.debrief.since.is_none() {
-        (game.debrief.since, game.debrief.tick) = (Some(now), game.sim.tick);
+        game.debrief.tick = game.sim.tick;
     }
-    let since = game.debrief.since.unwrap_or(now);
-    let t = if ta_ui::motion::still(ctx) { 10.0 } else { (now - since) as f32 };
-    if t < 3.5 {
-        ctx.request_repaint();
+    let t = time(ctx, &mut game.debrief);
+    if let Some(heard) = show::sounds(game.debrief.told, t).filter(|_| t < show::WHOLE) {
+        sound::play(ctx, heard);
     }
-    if game.debrief.summary.is_none() {
-        game.debrief.summary = Some(summarise(game, outcome));
-    }
-    let endless = game.scenario.as_ref().is_some_and(|s| s.kind == crate::scenario::Kind::Endless);
-    let mission = game.setup.mission.clone();
-    let won = outcome == Outcome::Victory && !endless;
-    let (title, colour) = match (outcome, mission.is_some()) {
-        // (An endless siege always ends in defeat: how long it lasted is the thing.)
-        _ if endless => (n("OVERRUN"), RED),
-        (Outcome::Victory, false) => (n("VICTORY"), AMBER),
-        (Outcome::Defeat, false) => (n("DEFEAT"), RED),
-        (Outcome::Victory, true) => (n("MISSION ACCOMPLISHED"), AMBER),
-        (Outcome::Defeat, true) => (n("MISSION FAILED"), RED),
-    };
-    let screen = ctx.content_rect();
-    scrim(ctx, screen, won, ease(t / 1.2));
-
-    let fit = Fit::of(screen.height());
-    let margin = fit.pick(8.0, 8.0, 16.0);
-    let width = (screen.width() - 32.0).min(1040.0);
-    // (Placed from its height as last drawn: centred, or from the top when it fills the screen.)
-    let height_id = Id::new("result_height");
-    let last = ctx.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(screen.height());
-    let top = ((screen.height() - last) / 2.0).max(margin);
-    let skirmish = mission.is_none() && game.scenario.is_none() && game.setup.conquest.is_none() && game.net.is_none() && !game.from_editor && game.playback.is_none();
-    let ways = Ways {
-        // (Not in multiplayer: watching them leaves the battle, the host's for everyone.)
-        highlights: game.tally.has_moments() && game.net.is_none(),
-        highlights_available: game.highlights_available(),
-        skirmish,
-        home: way_home(skirmish, back, screen.width() >= ROOM_FOR_A_NAME),
-        scenario: game.scenario.is_some(),
-        // (With its conquest over there is none to continue: the page offers a new one.)
-        conquest: game.setup.conquest.as_ref().map(|_| if game.conquest_standing == crate::conquest::Standing::Gone { n("CONQUEST") } else { n("CONTINUE CONQUEST") }),
-        mission: mission.as_ref().map(|m| (m.campaign.clone(), m.index)),
-        // (In multiplayer, while the battle goes on for others.)
-        // (Sides, not players: two computer players of one team are no battle left to watch.)
-        watch: !crate::lobby::battle_over(game) && !endless,
-        from_editor: game.from_editor,
-        lobby: game.net.as_ref().filter(|n| !n.host_lost).and_then(|n| match n.is_host() {
-            // (The host, once the battle is over for everyone: others may still be fighting.)
-            true => crate::lobby::battle_over(game).then_some(true),
-            false => Some(n.rematch),
-        }),
-    };
-    let mut choice = None;
-    let shown = egui::Area::new(Id::new("result")).order(Order::Foreground).anchor(Align2::CENTER_TOP, [0.0, top]).show(ctx, |ui| {
-        ta_ui::pad::page_on(ctx, ui.layer_id());
-        ui.set_width(width);
-        ui.vertical_centered(|ui| {
-            banner(ui, game, title, colour, mission.is_some(), fit, won, t, now as f32);
-        });
-        ui.add_space(fit.pick(6.0, 8.0, 14.0));
-        // The debrief rises into place under the title.
-        let rise = ease((t - 1.3) / 0.5);
-        ui.multiply_opacity(rise);
-        let lift = TSTransform::from_translation(vec2(0.0, 24.0 * (1.0 - rise)));
-        ui.with_visual_transform(lift, |ui| {
-            let room = screen.bottom() - margin - ui.cursor().top();
-            let page = Panel::new("").width(width - 48.0).max_height(room.max(220.0)).accent(colour);
-            let response = page.show_with_footer(ui, 40.0, |ui| debrief(ui, game, best_pic, t, fit), |ui| footer(ui, &ways, outcome));
-            choice = response.inner.1;
-        });
+    game.debrief.told = t;
+    let summary = game.debrief.summary.take().unwrap_or_else(|| summarise(game, outcome));
+    let (title, won) = word(game, outcome);
+    let show = Show::at(t, !won);
+    let ways = Ways::of(game).list(outcome, back);
+    let (mut great, mut tab, mut series) = (std::mem::take(&mut game.debrief.great), game.debrief.tab, game.stats_series);
+    let choice = panel::standing_page(ctx, "result", plan::LEAST, |ui, window| {
+        let mut page = Page { game, s: &summary, title, won, show, ways: &ways, best_pic, tab: &mut tab, series: &mut series };
+        page.draw(ui, window, &mut great)
     });
-    let height = shown.response.rect.height();
-    if (height - last).abs() > 0.5 {
-        ctx.data_mut(|d| d.insert_temp(height_id, height));
-    }
+    (game.debrief.great, game.debrief.tab, game.stats_series) = (great, tab, series);
+    game.debrief.summary = Some(summary);
+    game.debrief.walled = show.walled();
     if choice == Some(Choice::KeepWatching) {
         // (Our team fighting on: its victory will be ours.)
         let me = game.local_player;
@@ -302,190 +249,333 @@ pub fn draw(ctx: &egui::Context, game: &mut Game, best_pic: Option<UnitPic>, bac
     choice
 }
 
-/// The battle dimmed behind the result, more for a defeat, and the input held off it.
-fn scrim(ctx: &egui::Context, screen: Rect, won: bool, a: f32) {
-    egui::Area::new(Id::new("result_scrim")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-        // (No stop for the keyboard's focus: a gamepad's went there first, and on to nothing.)
-        let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::CLICK | Sense::DRAG);
-        let p = ui.painter();
-        let dim = |alpha: f32| Color32::from_black_alpha((alpha * a) as u8);
-        p.rect_filled(rect, 0.0, dim(if won { 70.0 } else { 110.0 }));
-        w::gradient_v(p, Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + rect.height() * 0.35)), dim(150.0), dim(0.0));
-        w::gradient_v(p, Rect::from_min_max(pos2(rect.min.x, rect.max.y - rect.height() * 0.45), rect.max), dim(0.0), dim(170.0));
-    });
+/// All there is to a result's page as it is drawn.
+struct Page<'a> {
+    game: &'a Game,
+    s: &'a Summary,
+    title: &'static str,
+    won: bool,
+    show: Show,
+    ways: &'a [Way],
+    best_pic: Option<UnitPic>,
+    tab: &'a mut Tab,
+    series: &'a mut Series,
 }
 
-/// A soft glow of `colour` round `centre`, `radii` across, fading to nothing at its edge.
-fn glow(painter: &egui::Painter, centre: Pos2, radii: Vec2, colour: Color32) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(centre, colour);
-    const SIDES: u32 = 64;
-    // (A ring at half the radius, half as bright: the light falls off softly.)
-    for (ring, shade) in [(0.5, colour.gamma_multiply(0.45)), (1.0, Color32::TRANSPARENT)] {
-        for i in 0..SIDES {
-            let a = i as f32 / SIDES as f32 * TAU;
-            mesh.colored_vertex(centre + vec2(a.cos() * radii.x, a.sin() * radii.y) * ring, shade);
+impl Page<'_> {
+    fn draw(&mut self, ui: &mut Ui, window: Rect, great: &mut Great) -> Option<Choice> {
+        let (plan, rows) = self.laid_out(window);
+        let plate = if self.won { Plate::Whole } else { Plate::Burnt };
+        great.keep(ui.ctx(), t(self.title), plate, [plan.word.size(), plan.first.size()]);
+        show::darken(ui.painter(), window, &self.show);
+        let mut choice = None;
+        if let Some(moved) = show::up(window, &self.show) {
+            ui.with_visual_transform(TSTransform::from_translation(moved), |ui| {
+                show::wall(ui, window);
+                if let Some(victor) = self.s.victor {
+                    ui.painter().add(steel::sign(ui.ctx(), plan.sign, victor == Allegiance::Arm, 0.9));
+                }
+                steelwork(ui, window, &plan);
+                self.told(ui, &plan, &rows);
+                self.career(ui, &plan);
+                choice = self.ways_on(ui, &plan);
+                if self.show.lit() {
+                    self.line(ui, &plan);
+                }
+            });
         }
+        great.draw(ui, &plan, &self.show);
+        let place = if self.show.walled() { plan.word } else { plan.first };
+        ui.interact(place, Id::new("result_word"), Sense::hover()).widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, t(self.title)));
+        choice
     }
-    for i in 0..SIDES {
-        let j = (i + 1) % SIDES;
-        mesh.add_triangle(0, 1 + i, 1 + j);
-        mesh.add_triangle(1 + i, 1 + SIDES + i, 1 + j);
-        mesh.add_triangle(1 + j, 1 + SIDES + i, 1 + SIDES + j);
+
+    /// Where everything stands in `window`, and the rows of the figures: with each team's together under its players'
+    /// where the rows stay high enough for that.
+    fn laid_out(&self, window: Rect) -> (Plan, Vec<Row>) {
+        let (teams, me, others) = (self.s.teams(), self.game.local_player as usize, self.ways.len() - 1);
+        if table::shared(&teams) {
+            let rows = table::rows(&teams, &self.s.fates, me, true);
+            let plan = Plan::of(window, rows.len(), others);
+            if plan.row >= screen::by(plan.weight, 29.0, 38.0) {
+                return (plan, rows);
+            }
+        }
+        let rows = table::rows(&teams, &self.s.fates, me, false);
+        (Plan::of(window, rows.len(), others), rows)
     }
-    painter.add(mesh);
+
+    /// The great screen: the page chosen of it, and the choice along its foot.
+    fn told(&mut self, ui: &mut Ui, plan: &Plan, rows: &[Row]) {
+        plan.told.glass(ui);
+        if self.show.lit() {
+            let shown = self.show.part(0.15, 0.4);
+            ui.scope_builder(UiBuilder::new().id_salt("result's page").max_rect(plan.page), |ui| {
+                ui.multiply_opacity(shown);
+                match self.tab {
+                    Tab::Players => {
+                        table::draw(ui, self.game, plan, self.s, rows, self.show.part(0.3, 1.2));
+                        self.under_the_rows(ui, plan);
+                    }
+                    Tab::Moments => moments::draw(ui, self.game, plan, self.s, self.best_pic),
+                    Tab::Graphs => self.graphs(ui, plan),
+                }
+                let (inset, high) = (plan.told.inset(), 28.0);
+                let strip = Rect::from_center_size(plan.strip.center(), vec2(plan.strip.width() - 2.0 * inset, high));
+                screen::placed(ui, Id::new("result_pages"), strip, |ui| {
+                    w::segmented(ui, self.tab, &[(Tab::Players, n("PLAYERS")), (Tab::Moments, n("KEY MOMENTS")), (Tab::Graphs, n("GRAPHS"))]);
+                });
+            });
+        }
+        let [under_headings, under_rows, over_strip] = plan.dividers;
+        let dividers: &[f32] = if *self.tab == Tab::Players { &[under_headings, under_rows, over_strip] } else { &[over_strip] };
+        let path = plan.told.path;
+        plan.told.steel(ui, |works| {
+            if *self.tab == Tab::Moments {
+                works.divider(plan.between(), path.min.y, over_strip);
+            }
+            for y in dividers {
+                works.divider_across(*y, path.min.x, path.max.x);
+            }
+        });
+    }
+
+    /// What there is to say of the battle, under everyone's figures; and with room to spare there, how it went, as the
+    /// graph chosen last shows it.
+    fn under_the_rows(&self, ui: &mut Ui, plan: &Plan) {
+        /// A graph is no lower than this, with what it shows over it: its scale would be on top of itself.
+        const GRAPH: f32 = 112.0;
+        let said = said(self.game, self.s);
+        let marks = self.s.marks();
+        let graph = OnGlass { players: &self.s.players, finals: &self.s.finals, series: *self.series, marks: &marks, key: false };
+        let bay = plan.words.shrink2(vec2(screen::by(plan.weight, 9.0, 20.0), 0.0));
+        let clear = screen::by(plan.weight, 6.0, 11.0);
+        // (Two of them at the most over a graph; the others are among the key moments.)
+        let few = Said::of(ui, bay.size() - vec2(0.0, 6.0), plan.weight, &said, 2);
+        let left = bay.with_min_y(bay.min.y + few.high + if few.high > 0.0 { 2.0 * clear } else { clear });
+        if left.height() < GRAPH || !graph.any(self.game) {
+            let all = Said::of(ui, bay.size() - vec2(0.0, 6.0), plan.weight, &said, said.len());
+            let top = bay.center().y - all.high / 2.0;
+            all.draw(ui, pos2(bay.min.x, top));
+            return;
+        }
+        few.draw(ui, pos2(bay.min.x, bay.min.y + clear));
+        // (Its margins at the sides are the bay's own; what it is of stands at its head, across from the top of its scale.)
+        graph.draw(ui, self.game, left.expand2(vec2(12.0, 0.0)));
+        let caption = w::fitted_letters(ui, |size| RichText::new(t(self.series.name())).font(strong(size)), screen::by(plan.weight, 10.5, 12.5), 1.2, left.width() * 0.6, 0.7);
+        let at = screen::level_with(&caption, left.max.x - caption.size().x, left.min.y + 9.0);
+        screen::lettered(ui, at, caption, STEEL);
+    }
+
+    /// The graphs: which, and the graph itself with the key moments along its foot.
+    fn graphs(&mut self, ui: &mut Ui, plan: &Plan) {
+        let room = plan.page.shrink2(vec2(plan.told.inset(), screen::by(plan.weight, 7.0, 14.0)));
+        let picker = room.with_max_y(room.min.y + 28.0);
+        screen::placed(ui, Id::new("result_series"), picker, |ui| crate::stats::series_picker(ui, self.series));
+        let rest = room.with_min_y(picker.max.y + screen::by(plan.weight, 6.0, 12.0));
+        OnGlass { players: &self.s.players, finals: &self.s.finals, series: *self.series, marks: &self.s.marks(), key: true }.draw(ui, self.game, rest);
+    }
+
+    /// The screen beside it: what the battle did for the career; the player's best unit where it is none of their
+    /// career's.
+    fn career(&mut self, ui: &mut Ui, plan: &Plan) {
+        plan.career.glass(ui);
+        let record = self.game.career_record.as_ref();
+        if self.show.lit() {
+            ui.scope_builder(UiBuilder::new().id_salt("result's career").max_rect(plan.career.view()), |ui| {
+                ui.multiply_opacity(self.show.part(0.3, 0.4));
+                match record {
+                    Some(record) => {
+                        career::draw_rank(ui, plan, record, self.show.part(0.7, 1.7));
+                        // (One that earned nothing, cheats being used: what there is to tell of it all the same.)
+                        if record.achievements.is_empty() && record.sources().is_empty() {
+                            let bay = plan.earned.shrink2(vec2(plan.career.inset(), screen::by(plan.weight, 5.0, 9.0)));
+                            moments::best_unit(ui, self.game, bay, plan.weight, self.s.best, self.best_pic);
+                        } else {
+                            career::draw_earned(ui, plan, record, self.show.part(1.3, 1.4));
+                        }
+                    }
+                    None => {
+                        let inset = plan.career.inset();
+                        moments::best_unit(ui, self.game, plan.career.view().shrink2(vec2(inset, inset * 0.8)), plan.weight, self.s.best, self.best_pic);
+                    }
+                }
+            });
+        }
+        let path = plan.career.path;
+        plan.career.steel(ui, |works| {
+            if record.is_some() {
+                works.divider_across((plan.rank.max.y + plan.earned.min.y) / 2.0, path.min.x, path.max.x);
+            }
+        });
+    }
+
+    /// Where the battle was, how long it took and against whom, under the word.
+    fn line(&self, ui: &mut Ui, plan: &Plan) {
+        let words = place(self.game, self.game.debrief.tick);
+        let size = screen::by(plan.weight, 13.5, 17.0);
+        let galley = w::fitted_letters(ui, |size| RichText::new(&words).font(body(size)), size, size * 0.1, plan.line.width(), 0.75);
+        let at = screen::standing_on(&galley, plan.line.min.x, plan.line.max.y - screen::by(plan.weight, 5.0, 9.0));
+        ui.interact(Rect::from_min_size(at, galley.size()), Id::new("result_line"), Sense::hover()).widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &words));
+        let mut painter = ui.painter().clone();
+        painter.multiply_opacity(self.show.part(0.2, 0.5));
+        painter.galley_with_override_text_color(at + vec2(1.0, 1.0), galley.clone(), Color32::from_black_alpha(210));
+        painter.galley_with_override_text_color(at, galley, TEXT);
+    }
+
+    /// The ways on: the main one great, the others in pairs under it. They come down with the wall, dark, and are lit with
+    /// the screens.
+    fn ways_on(&mut self, ui: &mut Ui, plan: &Plan) -> Option<Choice> {
+        let (main, others) = self.ways.split_first()?;
+        let lit = self.show.lit();
+        let mut choice = None;
+        ui.scope_builder(UiBuilder::new().id_salt("result's ways").max_rect(plan.great), |ui| {
+            let mut response = screen::placed(ui, Id::new("result_way_on"), plan.great, |ui| panel::hero_button(ui, main.label, plan.great.size(), lit && main.closed.is_none()));
+            if let Some(why) = main.closed {
+                response = response.on_hover_text(t(why));
+            }
+            // (Not in multiplayer, where Enter is the chat's; and not at once: the battle's keys may still be going down.)
+            let ahead = lit && main.closed.is_none() && self.game.net.is_none() && self.show.t >= Show::onward() + 1.5 && panel::enter_goes_ahead(ui.ctx(), ui.layer_id());
+            if response.clicked() || ahead {
+                choice = Some(main.choice.clone());
+            }
+            for (k, pair) in others.chunks(2).enumerate() {
+                let row = plan.ways[2 * k..2 * k + pair.len()].iter().fold(Rect::NOTHING, |row, way| row.union(*way));
+                let buttons: Vec<ActionButton> = pair.iter().map(|way| ActionButton::secondary(way.label)).collect();
+                let needs: Vec<f32> = buttons.iter().map(|button| button.width_in(ui)).collect();
+                let widths = screen::shared(row.width() - screen::between(plan.weight) * (pair.len() - 1) as f32, &needs);
+                let places = screen::joined(ui, plan.weight, row, &widths[1..]);
+                for ((way, button), place) in pair.iter().zip(buttons).zip(places) {
+                    let button = button.size(place.width(), place.height());
+                    let mut response = screen::placed(ui, Id::new(("result_way", way.label)), place, |ui| ui.add_enabled(lit && way.closed.is_none(), button));
+                    if let Some(why) = way.closed {
+                        response = response.on_disabled_hover_text(t(why));
+                    }
+                    if response.clicked() {
+                        choice = Some(way.choice.clone());
+                    }
+                }
+            }
+        });
+        choice
+    }
 }
 
-/// Rays of light turning slowly round `centre` (a victory's), `reach` long.
-fn rays(painter: &egui::Painter, centre: Pos2, reach: Vec2, colour: Color32, turn: f32) {
-    const RAYS: usize = 14;
-    let mut mesh = egui::Mesh::default();
-    for k in 0..RAYS {
-        let a = turn + k as f32 / RAYS as f32 * TAU;
-        let half = TAU / RAYS as f32 * 0.18;
-        let base = mesh.vertices.len() as u32;
-        mesh.colored_vertex(centre, colour);
-        for edge in [a - half, a + half] {
-            mesh.colored_vertex(centre + vec2(edge.cos() * reach.x, edge.sin() * reach.y), Color32::TRANSPARENT);
-        }
-        mesh.add_triangle(base, base + 1, base + 2);
+/// The steel the page hangs in: the conduits from the great screen to the one beside it, to the way on, off the window at
+/// its left and down to the one the wall stands on, and those that go on from the others to the window's right edge.
+fn steelwork(ui: &Ui, window: Rect, plan: &Plan) {
+    let beyond = window.expand(panel::PAGE_BEYOND);
+    let mut works = Works::new(ui.ctx(), plan.weight);
+    works.of(beyond);
+    let sleeve = 8.0 * works.weight();
+    let (told, career) = (plan.told.path, plan.career.path);
+    let level = |share: f32, of: Rect| (of.min.y + of.height() * share).round();
+    // To the career's screen, and on from that; to the way on, and on from that.
+    let (upper, lower) = (level(0.5, career), plan.great.center().y.round());
+    screen::link(&mut works, &[upper], (told.max.x, career.min.x), Some((career.max.x, beyond.max.x)));
+    works.conduit(pos2(told.max.x, lower), pos2(plan.great.min.x + 4.0, lower));
+    works.put(Piece::SleeveH, pos2(told.max.x + sleeve, lower));
+    works.put(Piece::SleeveH, pos2(plan.great.min.x - sleeve * 0.6, lower));
+    works.conduit(pos2(plan.great.max.x - 4.0, lower), pos2(beyond.max.x, lower));
+    works.put(Piece::SleeveH, pos2(plan.great.max.x + sleeve * 0.6, lower));
+    // Off to the left, and down at two places.
+    let out = level(0.5, told);
+    works.conduit(pos2(beyond.min.x, out), pos2(told.min.x, out));
+    works.put(Piece::SleeveH, pos2(told.min.x - sleeve, out));
+    for x in [told.min.x + told.width() * 0.09, told.max.x - told.width() * 0.09].map(f32::round) {
+        works.conduit(pos2(x, told.max.y), pos2(x, window.max.y + show::FOOT));
+        works.put(Piece::SleeveV, pos2(x, told.max.y + sleeve));
     }
-    painter.add(mesh);
+    ui.painter().add(works.done());
 }
 
-/// The title coming in over its glow (rays of light behind a victory), what decided the battle,
-/// where and how long it was, which computer players had a bonus and whether cheats were used.
-#[allow(clippy::too_many_arguments)]
-fn banner(ui: &mut egui::Ui, game: &Game, title: &'static str, colour: Color32, long: bool, fit: Fit, won: bool, t: f32, now: f32) {
-    let size = title_size(fit, long);
-    let come = ease((t - 0.6) / 0.6);
-    let centre = pos2(ui.max_rect().center().x, ui.cursor().top() + size * 0.55);
-    let painter = ui.painter().clone();
-    let reach = vec2(size * 5.5, size * 1.6);
-    if won {
-        rays(&painter, centre, reach * 1.1, colour.gamma_multiply(0.08 * come), if ta_ui::motion::still(ui.ctx()) { 0.0 } else { now * 0.04 });
-        if !ta_ui::motion::still(ui.ctx()) {
-            ui.ctx().request_repaint();
-        }
-    }
-    glow(&painter, centre, reach, colour.gamma_multiply(0.22 * come));
-    // (Settling from a little larger.)
-    let scale = 1.0 + 0.12 * (1.0 - come);
-    let settle = TSTransform::new((centre.to_vec2()) * (1.0 - scale), scale);
-    ui.scope(|ui| {
-        ui.multiply_opacity(come);
-        ui.with_visual_transform(settle, |ui| panel::glow_title(ui, title, size, colour));
-    });
-    let words = ease((t - 0.9) / 0.5);
-    ui.scope(|ui| {
-        ui.multiply_opacity(words);
-        ui.spacing_mut().item_spacing.y = 3.0;
-        // The words on a soft dark pool of their own: the small captions in steel were muddy
-        // over a bright battlefield (a snowfield, a desert at noon).
-        let pool = ui.painter().add(egui::Shape::Noop);
-        let mut said = Rect::NOTHING;
-        if let Some(verdict) = game.debrief.summary.as_ref().and_then(|s| s.verdict.clone()) {
-            said = said.union(shadowed(ui, RichText::new(verdict).font(strong(fit.pick(15.0, 17.0, 18.0))).color(CREAM)));
-        }
-        for (line, tint) in captions(game) {
-            said = said.union(shadowed(ui, w::caption(&line).color(tint)));
-        }
-        // (Computer players who played with a bonus: which, and how much.)
-        if let Some(who) = game.setup.bonus_words() {
-            said = said.union(shadowed(ui, w::caption(&tf("COMPUTER BONUS · {who}", &[("who", &upper(&who))])).color(AMBER_BRIGHT)));
-        }
-        if game.cheated() {
-            said = said.union(shadowed(ui, w::caption("CHEATS USED").color(RED)));
-        }
-        if said.is_positive() {
-            ui.painter().set(pool, panel::scrim(said.expand2(vec2(14.0, 2.0))));
-        }
-    });
-}
-
-/// A line over the battle, its words shadowed so that they read over any ground (centred, and
-/// wrapping where it runs past the width): where they are.
-fn shadowed(ui: &mut egui::Ui, text: RichText) -> Rect {
-    let mut job = std::sync::Arc::unwrap_or_clone(egui::WidgetText::from(text).into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::Center));
-    job.wrap.max_width = ui.available_width();
-    job.halign = egui::Align::Center;
-    let galley = ui.painter().layout_job(job);
-    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-    // (A centred galley's lines are laid out round its middle.)
-    let at = pos2(rect.center().x, rect.min.y);
-    let p = ui.painter();
-    for (dx, dy) in [(1.5, 2.0), (0.0, 1.0), (-1.0, 0.5), (1.0, 0.5)] {
-        p.galley_with_override_text_color(at + vec2(dx, dy), galley.clone(), Color32::from_black_alpha(170));
-    }
-    p.galley(at, galley, CREAM);
-    rect
-}
-
-/// The lines under the verdict: where and how long, a scenario's or a conquest's own.
-fn captions(game: &Game) -> Vec<(String, Color32)> {
-    let time = clock(game.debrief.tick);
-    let endless = game.scenario.as_ref().is_some_and(|s| s.kind == crate::scenario::Kind::Endless);
+/// Where the battle was and how long it took (`tick`, when it was decided): a scenario's or a conquest's in its own
+/// words, a skirmish's with who it was against.
+pub fn place(game: &Game, tick: u64) -> String {
+    let time = clock(tick);
+    let told = |line: &str, title: &str| tf(line, &[("title", &title), ("clock", &time)]);
     let won = game.outcome == Some(Outcome::Victory);
-    match &game.scenario {
-        Some(s) if endless => vec![(tf("{title} · HELD OUT FOR {clock}", &[("title", &upper(crate::scenario::words(&s.id, &s.title))), ("clock", &time)]), AMBER_BRIGHT)],
-        Some(s) => vec![(tf("{title} · BATTLE TIME {clock}", &[("title", &upper(crate::scenario::words(&s.id, &s.title))), ("clock", &time)]), STEEL)],
-        // A Conquest battle: the system taken or holding out, and where its report is.
-        None if let Some(cs) = &game.setup.conquest => {
-            let name = upper(&game.map_title);
-            let args: &[(&str, &dyn std::fmt::Display)] = &[("name", &name), ("clock", &time)];
-            let caption = match (cs.defence, won) {
-                (true, true) => tf("{name} HELD · BATTLE TIME {clock}", args),
-                (true, false) => tf("{name} LOST · BATTLE TIME {clock}", args),
-                (false, true) => tf("{name} TAKEN · BATTLE TIME {clock}", args),
-                (false, false) => tf("{name} HOLDS · BATTLE TIME {clock}", args),
-            };
-            // (One that was decided before, played on from an older save: no report comes of it.)
-            let report = match game.conquest_standing.after() {
-                Some(past) => (t(past).to_string(), AMBER),
-                None => (t("Continue the conquest for the battle's report.").to_string(), STEEL),
-            };
-            vec![(caption, if won { AMBER_BRIGHT } else { TEXT }), report]
-        }
-        None if game.setup.mission.is_some() => vec![(tf("BATTLE TIME {clock}", &[("clock", &time)]), STEEL)],
-        None => vec![(tf("{title} · BATTLE TIME {clock}", &[("title", &upper(&game.map_title)), ("clock", &time)]), STEEL)],
+    if let Some(s) = &game.scenario {
+        let title = crate::scenario::words(&s.id, &s.title);
+        return if endless(game) { told(t("{title}, held out for {clock}"), title) } else { told(t("{title}, {clock}"), title) };
+    }
+    if let Some(cs) = &game.setup.conquest {
+        return match (cs.defence, won) {
+            (true, true) => told(t("{title} held, {clock}"), &game.map_title),
+            (true, false) => told(t("{title} lost, {clock}"), &game.map_title),
+            (false, true) => told(t("{title} taken, {clock}"), &game.map_title),
+            (false, false) => told(t("{title} holds, {clock}"), &game.map_title),
+        };
+    }
+    if let Some(m) = game.mission.as_ref().filter(|m| !m.name.is_empty()) {
+        return told(t("{title}, {clock}"), &crate::campaign::mission_title(&m.name));
+    }
+    let me = game.local_player;
+    let enemies: Vec<&ta_sim::Player> = game.sim.players.iter().filter(|p| game.sim.is_enemy(p.index, me)).collect();
+    let against = |line: &str| tf(line, &[("title", &game.map_title), ("clock", &time), ("n", &enemies.len())]);
+    match enemies.as_slice() {
+        _ if game.spectator => told(t("{title}, {clock}"), &game.map_title),
+        [] => told(t("{title}, {clock}"), &game.map_title),
+        [one] if !one.ai => tf("{title}, {clock}, against {who}", &[("title", &game.map_title), ("clock", &time), ("who", &game.player_label(one.index))]),
+        [_] => against(t("{title}, {clock}, against 1 computer player")),
+        some if some.iter().all(|p| p.ai) => against(t("{title}, {clock}, against {n} computer players")),
+        _ => against(t("{title}, {clock}, against {n} players")),
     }
 }
 
-/// The battle's summary for the player: their figures, their best unit, its key moments and
+/// What there is to say of the battle, the most important first: what decided it, a conquest's report, its largest
+/// battle, the best unit, the computer players' bonus, and that cheats were used (where the career's screen does not say
+/// so).
+fn said(game: &Game, s: &Summary) -> Vec<(String, Color32)> {
+    let mut said: Vec<(String, Color32)> = s.verdict.iter().map(|verdict| (verdict.clone(), TEXT)).collect();
+    if game.cheated() && !game.career_record.as_ref().is_some_and(|record| record.voided) {
+        said.push((t("CHEATS USED").to_string(), RED));
+    }
+    if game.setup.conquest.is_some() {
+        // (One that was decided before, played on from an older save: no report comes of it.)
+        said.push(match game.conquest_standing.after() {
+            Some(past) => (t(past).to_string(), WARN),
+            None => (t("Continue the conquest for the battle's report.").to_string(), TEXT),
+        });
+    }
+    if let Some((_, units)) = s.largest {
+        said.push((tf("The largest battle: {n} units destroyed", &[("n", &units)]), STEEL));
+    }
+    // (Where the career's screen has nothing to say, the best unit is there.)
+    if let Some(best) = s.best.filter(|_| game.career_record.is_some()) {
+        let unit = td(&game.sim.types.get(best.type_id).def.display_name);
+        said.push((tf("Best unit: {unit}, {kills}", &[("unit", &unit), ("kills", &moments::kills(best.kills))]), STEEL));
+    }
+    if let Some(who) = game.setup.bonus_words() {
+        said.push((tf("Computer bonus: {who}", &[("who", &who)]), STEEL));
+    }
+    said
+}
+
+/// The battle's summary: every player as they are and what became of them, the player's best unit, its key moments and
 /// what decided it.
 fn summarise(game: &Game, outcome: Outcome) -> Summary {
     let sim = &game.sim;
     let me = game.local_player;
     let players = &sim.players;
-    let mine = |p: &ta_sim::Player| -> [f64; 5] {
-        let s = &p.stats;
-        [s.built as f64, s.lost as f64, s.kills as f64, s.metal_produced.to_f32() as f64, s.energy_produced.to_f32() as f64]
-    };
-    let figures_of: Vec<[f64; 5]> = players.iter().map(mine).collect();
-    let own = figures_of.get(me as usize).copied().unwrap_or_default();
-    // (The best of every player's: the most, but losing the fewest; shared, no one's.)
-    let lead = |k: usize| {
-        let values: Vec<f64> = figures_of.iter().map(|f| f[k]).collect();
-        let pick = if k == 1 { values.iter().copied().fold(f64::MAX, f64::min) } else { values.iter().copied().fold(f64::MIN, f64::max) };
-        players.len() > 1 && own[k] == pick && values.iter().filter(|&&v| v == pick).count() == 1 && (k == 1 || pick > 0.0)
-    };
-    let count = |v: f64| format!("{:.0}", v);
-    let amount = |v: f64| big(ta_sim::Fx::from_f32(v as f32));
-    let figures = vec![
-        Figure { caption: n("BATTLE TIME"), value: sim.tick as f64, write: |v| clock(v as u64), lead: false },
-        Figure { caption: n("BUILT"), value: own[0], write: count, lead: lead(0) },
-        Figure { caption: n("LOST"), value: own[1], write: count, lead: lead(1) },
-        Figure { caption: n("KILLS"), value: own[2], write: count, lead: lead(2) },
-        Figure { caption: n("METAL MADE"), value: own[3], write: amount, lead: lead(3) },
-        Figure { caption: n("ENERGY MADE"), value: own[4], write: amount, lead: lead(4) },
-    ];
     let chronicle = &game.tally.chronicle;
     let best = chronicle.best(me, sim);
+    // (A mission, a scenario or a conquest's battle is over when it is decided, whoever is still there.)
+    let over = crate::lobby::battle_over(game) || game.setup.mission.is_some() || game.scenario.is_some() || game.setup.conquest.is_some();
+    let mine = players.get(me as usize).map_or(0, |p| p.team);
+    // (Whoever has lost fights on no longer, whatever of theirs still stands.)
+    let beaten = |p: &ta_sim::Player| p.defeated || p.index == me && outcome == Outcome::Defeat;
+    let fates: Vec<Fate> = players.iter().map(|p| table::fate(p.team, beaten(p), mine, outcome, over, chronicle.beaten_at(p.index))).collect();
+    let teams: Vec<u8> = players.iter().map(|p| p.team).collect();
+    let victor = table::rows(&teams, &fates, me as usize, false).into_iter().find_map(|row| match row {
+        Row::Player(p) if !matches!(fates[p], Fate::Lost { .. }) => Some(&players[p].side),
+        _ => None,
+    });
     // The key moments, in the order they happened.
     let colour_of = |player: u8| players.get(player as usize).map_or(STEEL, |p| crate::palette::team_color(p.color));
     let mut moments = Vec::new();
     if let Some(tick) = chronicle.first_blood {
-        moments.push(Moment { tick, text: t("First blood").to_string(), colour: AMBER });
+        moments.push(Moment { tick, text: t("First blood").to_string(), colour: CREAM });
     }
     for m in &chronicle.commanders {
         let text = if m.player == me { t("You lost your Commander").to_string() } else { tf("{player} lost their Commander", &[("player", &game.player_label(m.player))]) };
@@ -496,33 +586,34 @@ fn summarise(game: &Game, outcome: Outcome) -> Summary {
         moments.push(Moment { tick: m.tick, text, colour: colour_of(m.player) });
     }
     // (A unit or two lost is no battle to speak of.)
+    let mut largest = None;
     if game.tally.has_moments()
         && let Some(fight) = game.tally.moments().into_iter().filter(|m| m.kind == crate::highlights::MomentKind::Battle && m.units >= 3).max_by(|a, b| a.worth.total_cmp(&b.worth))
     {
         moments.push(Moment { tick: fight.start, text: tf("The largest battle: {n} units destroyed", &[("n", &fight.units)]), colour: STEEL });
+        largest = Some((fight.start, fight.units as usize));
     }
     moments.sort_by_key(|m| m.tick);
     // (The end, last.)
-    let endless = game.scenario.as_ref().is_some_and(|s| s.kind == crate::scenario::Kind::Endless);
-    let end = match (outcome, game.setup.mission.is_some()) {
-        _ if endless => n("OVERRUN"),
-        (Outcome::Victory, false) => n("VICTORY"),
-        (Outcome::Defeat, false) => n("DEFEAT"),
-        (Outcome::Victory, true) => n("MISSION ACCOMPLISHED"),
-        (Outcome::Defeat, true) => n("MISSION FAILED"),
-    };
-    moments.push(Moment { tick: sim.tick, text: t(end).to_string(), colour: if outcome == Outcome::Victory && !endless { AMBER_BRIGHT } else { RED } });
-    Summary { players: players.clone(), finals: crate::stats::finals(game), figures, best, moments, verdict: verdict(game, outcome) }
+    let (end, won) = word(game, outcome);
+    moments.push(Moment { tick: sim.tick, text: t(end).to_string(), colour: if won { CREAM_BRIGHT } else { RED } });
+    Summary {
+        players: players.clone(),
+        finals: crate::stats::finals(game),
+        fates,
+        best,
+        moments,
+        largest,
+        verdict: verdict(game, outcome),
+        victor: victor.and_then(|side| faction::of_side(side)),
+    }
 }
 
-/// What decided the battle, in a sentence: a skirmish's fallen Commanders (or forces), a
-/// mission's name. None where the captions say it (scenarios, Conquest).
+/// What decided the battle, in a sentence: a skirmish's fallen Commanders (or forces). None where the line under the
+/// word says it (missions, scenarios, Conquest).
 fn verdict(game: &Game, outcome: Outcome) -> Option<String> {
-    if game.scenario.is_some() || game.setup.conquest.is_some() {
+    if game.scenario.is_some() || game.setup.conquest.is_some() || game.setup.mission.is_some() {
         return None;
-    }
-    if let Some(m) = game.mission.as_ref().filter(|m| !m.name.is_empty()) {
-        return Some(crate::campaign::mission_title(&m.name));
     }
     let sim = &game.sim;
     let me = game.local_player;
@@ -545,286 +636,9 @@ fn verdict(game: &Game, outcome: Outcome) -> Option<String> {
     }
 }
 
-/// The debrief: its pages, the one chosen shown.
-fn debrief(ui: &mut egui::Ui, game: &mut Game, best_pic: Option<UnitPic>, t: f32, fit: Fit) {
-    let mut tab = game.debrief.tab;
-    let tabs = [(Tab::Summary, n("SUMMARY")), (Tab::Players, n("PLAYERS")), (Tab::Graphs, n("GRAPHS"))];
-    ui.horizontal(|ui| {
-        w::segmented(ui, &mut tab, &tabs);
-    });
-    game.debrief.tab = tab;
-    ui.add_space(10.0);
-    let Some(summary) = game.debrief.summary.take() else { return };
-    match tab {
-        Tab::Summary => summary_page(ui, game, &summary, best_pic, t, fit),
-        Tab::Players => crate::stats::table(ui, game, &summary.players, 36.0),
-        Tab::Graphs => {
-            let mut series = game.stats_series;
-            crate::stats::series_picker(ui, &mut series);
-            game.stats_series = series;
-            ui.add_space(6.0);
-            // (The summary's key moments along its foot.)
-            let marks: Vec<crate::stats::Mark> = summary.moments.iter().map(|m| crate::stats::Mark { tick: m.tick, text: m.text.clone(), colour: m.colour, weight: 1 }).collect();
-            crate::stats::graph(ui, game, &summary.players, Some(&summary.finals), series, fit.pick(170.0, 260.0, 260.0), Some(&marks));
-        }
-    }
-    game.debrief.summary = Some(summary);
-}
-
-/// The summary: the player's figures (counting up as it comes in), their best unit beside the
-/// battle's key moments (one above the other where narrow), and the service record.
-fn summary_page(ui: &mut egui::Ui, game: &Game, s: &Summary, best_pic: Option<UnitPic>, t: f32, fit: Fit) {
-    let compact = fit.compact;
-    figures(ui, &s.figures, ease((t - 1.6) / 1.1), fit);
-    let gap = if compact { 8.0 } else { 12.0 };
-    ui.add_space(gap - 8.0);
-    let width = ui.available_width();
-    if width >= 620.0 {
-        let left = (width * 0.38).floor();
-        // (The two as high as the higher of them came out the last time.)
-        let kept = Id::new("result_cards");
-        let least = ui.data(|d| d.get_temp::<f32>(kept)).unwrap_or(0.0);
-        let mut tall = 0.0f32;
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            ui.allocate_ui_with_layout(vec2(left, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(left);
-                tall = tall.max(best_card(ui, game, s.best, best_pic, compact, least));
-            });
-            ui.allocate_ui_with_layout(vec2(width - left - gap, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(width - left - gap);
-                tall = tall.max(moments_card(ui, &s.moments, compact, least));
-            });
-        });
-        if (tall - least).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(kept, tall));
-            ui.ctx().request_discard("the result's cards are one height");
-        }
-    } else {
-        best_card(ui, game, s.best, best_pic, compact, 0.0);
-        ui.add_space(gap);
-        moments_card(ui, &s.moments, compact, 0.0);
-    }
-    // What the battle did for the commander's career (in a line on a short screen).
-    if let Some(record) = &game.career_record {
-        ui.add_space(fit.pick(6.0, 6.0, 10.0));
-        panel::rule(ui);
-        ui.add_space(6.0);
-        if compact {
-            ta_ui::profiles::battle_record_line(ui, record);
-        } else {
-            ta_ui::profiles::battle_record(ui, record);
-        }
-    }
-}
-
-/// A card's plate: a sunken panel with its caption, its content at least `least` high; how high
-/// that is of itself.
-fn card(ui: &mut egui::Ui, caption: &str, compact: bool, least: f32, add: impl FnOnce(&mut egui::Ui)) -> f32 {
-    egui::Frame::new()
-        .fill(INSET)
-        .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(3)
-        .inner_margin(if compact { egui::Margin::symmetric(10, 6) } else { egui::Margin::symmetric(12, 10) })
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(least);
-            let top = ui.cursor().top();
-            ui.label(w::caption(caption));
-            ui.add_space(if compact { 3.0 } else { 6.0 });
-            add(ui);
-            ui.cursor().top() - top - ui.spacing().item_spacing.y
-        })
-        .inner
-}
-
-/// The player's figures, a card each in a row (two rows where narrow), `k` of the way to their
-/// values; the best of every player's in brass.
-fn figures(ui: &mut egui::Ui, figures: &[Figure], k: f32, fit: Fit) {
-    let compact = fit.compact;
-    let gap = 8.0;
-    let width = ui.available_width();
-    let across = if width >= 640.0 { figures.len() } else { figures.len().div_ceil(2) };
-    let each = ((width - gap * (across as f32 - 1.0)) / across as f32).floor();
-    let height = fit.pick(46.0, 58.0, 64.0).round();
-    for row in figures.chunks(across) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (i, f) in row.iter().enumerate() {
-                // (The last of a full row takes what the rounding left: the row ends where the
-                // cards under it do.)
-                let w = if i + 1 == across { width - (across as f32 - 1.0) * (each + gap) } else { each };
-                let (rect, response) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
-                let p = ui.painter();
-                p.rect(rect, CornerRadius::same(3), INSET, Stroke::new(1.0, LINE), StrokeKind::Inside);
-                // (One line, smaller where a translation runs over, and cut short where it still
-                // does, whole on hover: a table's caption may break in two.)
-                let words = t(f.caption).replace('\n', " ");
-                let caption = w::fitted_galley(ui, |size| RichText::new(&words).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(1.2 * size / 11.5)).color(STEEL), 11.5, w - 20.0, 0.78);
-                let cut = caption.elided;
-                p.galley(rect.min + vec2(10.0, if compact { 5.0 } else { 8.0 }), caption, STEEL);
-                let response = if cut { response.on_hover_text(words) } else { response };
-                let value = (f.write)(f.value * k as f64);
-                let colour = if f.lead { AMBER_BRIGHT } else { TEXT_BRIGHT };
-                let size = if compact { 20.0 } else { 28.0 };
-                let galley = ui.painter().layout_no_wrap(value, display(size), colour);
-                let at = pos2(rect.min.x + 10.0, rect.max.y - if compact { 4.0 } else { 6.0 } - galley.size().y);
-                ta_ui::metal::embossed(ui.painter(), at, galley, colour);
-                if f.lead {
-                    response.on_hover_text(t("The best of every player's"));
-                }
-            }
-        });
-        ui.add_space(gap);
-    }
-}
-
-/// The player's best unit: its picture, its name, how many it destroyed and whether it
-/// survived; or that none of theirs destroyed anything.
-fn best_card(ui: &mut egui::Ui, game: &Game, best: Option<Best>, pic: Option<UnitPic>, compact: bool, least: f32) -> f32 {
-    card(ui, n("BEST UNIT"), compact, least, |ui| {
-        let Some(best) = best else {
-            ui.add(egui::Label::new(RichText::new(t("None of your units destroyed an enemy")).color(STEEL)).wrap());
-            return;
-        };
-        let ty = game.sim.types.get(best.type_id);
-        ui.horizontal_top(|ui| {
-            let side = if compact { 48.0 } else { 64.0 };
-            let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-            match pic {
-                Some(p) => {
-                    p.paint(ui.painter(), rect, Color32::WHITE);
-                    ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), StrokeKind::Outside);
-                }
-                None => crate::encyclopaedia::no_picture(ui.painter(), rect, td(&ty.def.display_name)),
-            }
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = if compact { 1.0 } else { 3.0 };
-                ui.add(egui::Label::new(RichText::new(td(&ty.def.display_name)).font(strong(if compact { 15.0 } else { 17.0 })).color(TEXT_BRIGHT)).wrap());
-                let kills = if best.kills == 1 { t("1 kill").to_string() } else { tf("{n} kills", &[("n", &best.kills)]) };
-                ui.label(RichText::new(kills).font(strong(if compact { 13.5 } else { 15.0 })).color(AMBER_BRIGHT));
-                let fate = if best.alive { t("Still standing") } else { t("Destroyed in the battle") };
-                ui.label(RichText::new(fate).font(body(12.5)).color(if best.alive { GREEN } else { STEEL }));
-            });
-        });
-    })
-}
-
-/// The battle's key moments: each its time and what happened, in the colour of whose it was.
-fn moments_card(ui: &mut egui::Ui, moments: &[Moment], compact: bool, least: f32) -> f32 {
-    card(ui, n("KEY MOMENTS"), compact, least, |ui| {
-        ui.spacing_mut().item_spacing.y = if compact { 2.0 } else { 4.0 };
-        // (Their plates as wide as the widest time's, so that what happened stands in a column.)
-        let times: Vec<_> = moments.iter().map(|m| w::galley(ui, RichText::new(clock(m.tick)).font(strong(12.0)).color(CREAM))).collect();
-        let widest = times.iter().map(|time| time.size().x).fold(0.0, f32::max);
-        for (m, time) in moments.iter().zip(times) {
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(widest + 12.0, 20.0), Sense::hover());
-                ui.painter().rect(rect, CornerRadius::same(2), Color32::from_black_alpha(110), Stroke::new(1.0, m.colour.gamma_multiply(0.6)), StrokeKind::Inside);
-                ui.painter().galley(rect.center() - time.size() / 2.0, time, CREAM);
-                ui.add(egui::Label::new(RichText::new(&m.text).font(body(13.5)).color(TEXT_BRIGHT)).wrap());
-            });
-        }
-    })
-}
-
-/// What next: the battle's highlights on the left; the way home, and the next step in brass,
-/// on the right.
-fn footer(ui: &mut egui::Ui, ways: &Ways, outcome: Outcome) -> Option<Choice> {
-    let mut choice = None;
-    ui.horizontal(|ui| {
-        // The battle's decisive moments, replayed.
-        if ways.highlights && ui.add_enabled(ways.highlights_available, ActionButton::secondary("WATCH HIGHLIGHTS").height(40.0)).on_disabled_hover_text(t(crate::replay::RECORDING_STOPPED)).clicked() {
-            choice = Some(Choice::Highlights);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let primary = |ui: &mut egui::Ui, label: &str| ui.add(ActionButton::primary(label).height(40.0).min_width(170.0)).clicked();
-            let secondary = |ui: &mut egui::Ui, label: &str| ui.add(ActionButton::secondary(label).height(40.0).min_width(150.0)).clicked();
-            let mut next = true;
-            match (&ways.mission, outcome) {
-                _ if ways.lobby.is_some() => {
-                    // Multiplayer: the same people again (a player waits for the host to go
-                    // back), or, defeated with the battle going on, watching it.
-                    let open = ways.lobby == Some(true);
-                    if ui.add_enabled(open, ActionButton::primary("BACK TO THE LOBBY").height(40.0).min_width(170.0)).on_disabled_hover_text(t("Once the host goes back to the lobby, you can follow")).clicked() {
-                        choice = Some(Choice::Lobby);
-                    }
-                    if outcome == Outcome::Defeat && ways.watch && secondary(ui, "KEEP WATCHING") {
-                        choice = Some(Choice::KeepWatching);
-                    }
-                }
-                _ if ways.scenario => {
-                    if primary(ui, "PLAY AGAIN") {
-                        choice = Some(Choice::Again);
-                    }
-                    if secondary(ui, "SCENARIOS") {
-                        choice = Some(Choice::Scenarios);
-                    }
-                }
-                _ if let Some(label) = ways.conquest => {
-                    if primary(ui, label) {
-                        choice = Some(Choice::Conquest);
-                    }
-                }
-                (Some((campaign, index)), Outcome::Victory) => {
-                    if primary(ui, "CONTINUE CAMPAIGN") {
-                        choice = Some(Choice::Campaign { campaign: campaign.clone(), mission: index + 1 });
-                    }
-                }
-                (Some((campaign, index)), Outcome::Defeat) => {
-                    if primary(ui, "RETRY MISSION") {
-                        choice = Some(Choice::Again);
-                    }
-                    if secondary(ui, "BACK TO BRIEFING") {
-                        choice = Some(Choice::Campaign { campaign: campaign.clone(), mission: *index });
-                    }
-                }
-                (None, Outcome::Defeat) if ways.watch => {
-                    // The battle goes on without us: watch it through everyone's eyes.
-                    if primary(ui, "KEEP WATCHING") {
-                        choice = Some(Choice::KeepWatching);
-                    }
-                    if ways.skirmish && secondary(ui, "REMATCH") {
-                        choice = Some(Choice::Again);
-                    }
-                }
-                _ if ways.skirmish => {
-                    if primary(ui, "REMATCH") {
-                        choice = Some(Choice::Again);
-                    }
-                }
-                _ => next = false,
-            }
-            let home = match (ways.from_editor, next) {
-                (true, _) => ActionButton::primary("BACK TO THE EDITOR"),
-                (false, true) => ActionButton::secondary(ways.home),
-                (false, false) => ActionButton::primary("RETURN TO MAIN MENU"),
-            };
-            if ui.add(home.height(40.0).min_width(if next { 150.0 } else { 240.0 })).clicked() {
-                choice = Some(Choice::Menu);
-            }
-        });
-    });
-    choice
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A skirmish's result offered MAIN MENU and went back to the page the battle came from (the
-    /// skirmish setup, the saved games), as the battle menu's way out says: it says so now.
-    #[test]
-    fn a_skirmish_result_names_the_page_it_goes_back_to() {
-        assert_eq!(way_home(true, "BACK TO THE SKIRMISH SETUP", true), "BACK TO THE SKIRMISH SETUP");
-        assert_eq!(way_home(true, "BACK TO SAVED GAMES", true), "BACK TO SAVED GAMES", "a skirmish loaded from the saved games");
-        assert_eq!(way_home(true, "MAIN MENU", true), "MAIN MENU", "begun from the title menu (Continue, --map)");
-        // (A narrow window: no room for the page's name beside three other ways on.)
-        assert_eq!(way_home(true, "BACK TO THE SKIRMISH SETUP", false), "BACK");
-        assert_eq!(way_home(true, "MAIN MENU", false), "MAIN MENU");
-        assert_eq!(way_home(false, "BACK TO THE CAMPAIGN", true), "MAIN MENU", "other battles keep theirs beside their own ways on");
-    }
 
     /// A mission's, Conquest's or a scenario's MAIN MENU went back to the campaign page, the
     /// galaxy map or the scenarios (the menu kept the page), where their own buttons go: it goes
@@ -845,16 +659,5 @@ mod tests {
         assert_eq!(home_page(true, Page::Scenarios), Page::Title);
         assert_eq!(home_page(true, Page::Records), Page::Title, "a scenario loaded from the saved games");
         assert_eq!(home_page(false, Page::Skirmish), Page::Skirmish);
-    }
-
-    #[test]
-    fn the_title_eases_in_and_holds() {
-        assert_eq!(ease(-1.0), 0.0);
-        assert_eq!(ease(1.0), 1.0);
-        assert_eq!(ease(5.0), 1.0);
-        assert!(ease(0.5) > 0.5, "out quickly, in slowly");
-        let sizes = [600.0, 720.0, 1080.0].map(|height| title_size(Fit::of(height), false));
-        assert!(sizes[0] < sizes[1] && sizes[1] < sizes[2], "{sizes:?}");
-        assert!(title_size(Fit::of(1080.0), true) < sizes[2], "a mission's words are longer");
     }
 }

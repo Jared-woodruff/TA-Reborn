@@ -568,7 +568,7 @@ impl super::ModelRenderer {
     /// they were drawn).
     pub fn wait_for_paint(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         if self.surfaces.update_waiting(device, queue, true) {
-            self.bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &self.textures, &self.surfaces, &self.sampler);
+            self.bind_group = Self::make_bind_group(device, &self.layout, &self.matrix_buffer, &self.textures, &self.surfaces, [&self.sampler, &self.material_sampler]);
         }
     }
 }
@@ -731,6 +731,11 @@ impl ModelLibrary {
     /// Whether a model is painted with a surface of its own (`add_surfaced`).
     pub fn is_surfaced(&self, id: ModelId) -> bool {
         self.surfaced.contains_key(&id)
+    }
+
+    /// Whether any model is.
+    pub(crate) fn any_surfaced(&self) -> bool {
+        !self.surfaced.is_empty()
     }
 }
 
@@ -1126,7 +1131,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
         colours[4..8].copy_from_slice(&[200, 0, 0, 0]);
         colours[8..12].copy_from_slice(&[0, 200, 0, 0]);
         let palette = ta_formats::image::Palette::parse(&colours).unwrap();
-        let team = TextureRef { layer: 7, frames: 10, emissive: false, roughness: 0.5, metallic: 0.2, mean: [128; 3] };
+        let team = TextureRef { layer: 7, frames: 10, emissive: false, roughness: 0.5, metallic: 0.2 };
         let mut library = ModelLibrary::default();
         let id = library.add_surfaced("mixed", &model, &surface, &[], |n: &str| n.eq_ignore_ascii_case("armcolour").then_some(team), &palette);
         // Three polygons drawn (the plate left out), three corners each, none shared.

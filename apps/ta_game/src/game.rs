@@ -16,6 +16,7 @@ use winit::keyboard::KeyCode;
 pub(crate) use ahead::AiCopy;
 use crate::battle_history::Topic;
 use crate::input::{DRAG_THRESHOLD, Input, MouseButtonId};
+use crate::loading::steps::{Step, reached};
 use crate::scene::Scene;
 use crate::setup::{Assets, Controller, GameSetup};
 
@@ -861,6 +862,7 @@ impl Game {
     pub fn new(assets: &Assets, renderer: &mut Renderer, setup: &GameSetup) -> Result<Game> {
         setup.validate()?;
         let t0 = std::time::Instant::now();
+        reached(Step::Battle);
         let vfs = assets.vfs.as_ref();
         let map_name = &setup.map;
         let map_path = format!("maps/{map_name}.tnt");
@@ -892,22 +894,8 @@ impl Game {
             None => None,
         };
         let schema = info.schemas.get(schema_index).cloned().unwrap_or_default();
-        let mut starts: Vec<FxVec3> = schema.start_positions.iter().map(|&(_, x, z)| FxVec3::new(Fx::from_f32(x), Fx::ZERO, Fx::from_f32(z))).collect();
-        // Maps with fewer start positions than players (single-player maps): give the
-        // others the spot farthest from everyone placed so far, never a shared one.
         let (w, h) = (map.width_px() as i64, map.height_px() as i64);
-        let spots: Vec<FxVec3> = [(1, 1), (3, 3), (3, 1), (1, 3), (2, 1), (2, 3), (1, 2), (3, 2), (2, 2)]
-            .iter()
-            .map(|&(a, b)| FxVec3::from_ints(w * a / 4, 0, h * b / 4))
-            .collect();
-        while starts.len() < setup.players.len().max(1) {
-            let far = spots
-                .iter()
-                .copied()
-                .max_by_key(|s| starts.iter().map(|t| (*s - *t).xz().length_sq_raw()).min().unwrap_or(i128::MAX))
-                .unwrap_or(FxVec3::ZERO);
-            starts.push(far);
-        }
+        let mut starts = crate::setup::start_places(&schema, setup.players.len(), (w, h));
         // A scenario says where its forces stand, in words the map's size and start positions
         // give meaning to.
         let ground = crate::scenario::Ground { size: (w as f32, h as f32), starts: starts.iter().map(|p| (p.x.to_f32(), p.z.to_f32())).collect() };
@@ -944,6 +932,7 @@ impl Game {
             .collect();
         // (A map bigger than the graphics card's textures: said so, instead of a black battle.)
         renderer.map_fits(&map).map_err(anyhow::Error::msg)?;
+        reached(Step::Read);
 
         // (The game's features and this map's own alone: their numbers the same for every player.)
         let mut sim = Sim::new(assets.types.clone(), assets.data.for_map(vfs, map_name), &map, &info, schema_index, &players, setup.seed);
@@ -1025,6 +1014,7 @@ impl Game {
         }
         // All fallible setup is complete. Until this point the renderer still belongs
         // to the previous scene, so an invalid scenario can return safely to its menu.
+        reached(Step::Set);
         renderer.load_map(&map, &assets.data.palette);
         // (TA Reborn's own maps were drawn without TA's hatching.)
         let painted_by_ta = !info.reborn_art && vfs.origin(&map_path).is_none_or(|o| o.layer != ta_vfs::BUILTIN_LAYER);
@@ -1043,13 +1033,16 @@ impl Game {
         };
         renderer.sprites.reset_atlas();
         renderer.set_ore(ore_w, ore_h, &ore);
+        reached(Step::Ground);
         let mut scene = Scene::default();
         // (The last battle's units' paint let go: this one's is read as they are first drawn.)
         renderer.release_surface_paint();
         scene.preload_models(&sim, renderer, &|p| vfs.read_opt(p));
         Scene::read_surfaces_from(renderer, assets.vfs.clone());
         scene.after_tick(&sim);
+        reached(Step::Units);
         let features = crate::features::FeatureView::new(vfs, renderer, &sim);
+        reached(Step::Features);
         let mut effects = crate::effects::Effects::new(vfs, renderer, &sim);
         effects.measure_hulls(&sim, &scene);
         effects.measure_feet(&sim, &scene);
@@ -1119,6 +1112,7 @@ impl Game {
         } else {
             Vec::new()
         };
+        reached(Step::Ready);
         log::info!("game on '{}' ready in {:.0} ms", map_name, t0.elapsed().as_secs_f64() * 1000.0);
         Ok(Game {
             undeployed_conquest_veterans,
@@ -2228,7 +2222,7 @@ impl Game {
                 } else {
                     tf("Sent {what} to {player}", &[("player", &self.player_label(*to)), ("what", &what)])
                 };
-                self.tell(quietly, text, 4.0, Tone::Note, None, Topic::Economy);
+                self.tell(quietly, text, 4.0, Tone::Done, None, Topic::Economy);
             }
             // An ally out of the battle (a computer ally says its goodbye).
             SimEvent::PlayerDefeated { player } if *player != me && !self.spectator && self.sim.allied(*player, me) => {
@@ -2257,12 +2251,12 @@ impl Game {
             SimEvent::UnitsGiven { from, to, count } if !self.spectator && *to == me => {
                 let who = self.player_label(*from);
                 let text = if *count == 1 { tf("{player} gave you a unit", &[("player", &who)]) } else { tf("{player} gave you {n} units", &[("player", &who), ("n", count)]) };
-                self.tell(quietly, text, 5.0, Tone::Note, None, Topic::Allies);
+                self.tell(quietly, text, 5.0, Tone::Done, None, Topic::Allies);
             }
             SimEvent::UnitsGiven { from, to, count } if !self.spectator && *from == me => {
                 let who = self.player_label(*to);
                 let text = if *count == 1 { tf("Gave a unit to {player}", &[("player", &who)]) } else { tf("Gave {n} units to {player}", &[("player", &who), ("n", count)]) };
-                self.tell(quietly, text, 4.0, Tone::Note, None, Topic::Allies);
+                self.tell(quietly, text, 4.0, Tone::Done, None, Topic::Allies);
             }
             // Reinforcements for us or an ally: where they came in (Backspace looks).
             SimEvent::WaveArrived { owner, units, pos } if !self.spectator && self.sim.allied(*owner, me) => {
@@ -2273,7 +2267,7 @@ impl Game {
                 } else {
                     tf("Reinforcements: {units} units have arrived ({key} to look)", &[("units", units), ("key", &key)])
                 };
-                self.tell(quietly, words, 5.0, Tone::Note, Some(Link::Place(at)), Topic::Combat);
+                self.tell(quietly, words, 5.0, Tone::Done, Some(Link::Place(at)), Topic::Combat);
                 if !quietly {
                     self.attacked(at, now, Some(*owner));
                 }
@@ -2449,9 +2443,19 @@ impl Game {
         }
     }
 
+    /// Whether a click on a unit being built in a factory may be meant for it rather than the factory:
+    /// REPAIR chosen, or, with no order chosen, constructors selected (they help build it).
+    fn helps_frames(&self) -> bool {
+        match self.command_mode {
+            Some(mode) => mode == CommandMode::Repair,
+            None => !self.spectator && self.selection.iter().any(|&id| self.sim.unit(id).is_some_and(|u| clicks::is_constructor(self.sim.unit_type(u)))),
+        }
+    }
+
     fn unit_at_screen(&self, camera: &Camera, screen: Vec2) -> Option<UnitId> {
         let (o, d) = camera.screen_ray(screen);
         let alpha = self.alpha();
+        let helps_frames = self.helps_frames();
         let mut hits: Vec<Hit> = Vec::new();
         // (Whether the pointer is on it first: the viewer's sight is asked of those only.)
         for u in self.sim.units() {
@@ -2472,7 +2476,9 @@ impl Game {
             }
             let t_hit = -b - disc.sqrt();
             if t_hit > 0.0 && self.seen(u) == Seen::Visible {
-                hits.push(Hit { along: t_hit, id: u.id, centre: c, radius: r, finished: u.is_complete() });
+                let made_in = u.factory.filter(|_| helps_frames && !u.is_complete() && self.sim.allied(u.owner, self.local_player));
+                let off = (oc.length_squared() - b * b).max(0.0).sqrt();
+                hits.push(Hit { along: t_hit, id: u.id, centre: c, radius: r, finished: u.is_complete(), off, made_in });
             }
         }
         let best = pick_hit(&mut hits);
@@ -3307,13 +3313,18 @@ impl Game {
         }
     }
 
+    /// What a click with the order button on `target` does to the selection.
+    fn click_on(&self, target: UnitId, shift: bool) -> Option<clicks::UnitClick> {
+        let click = clicks::click_on(&self.sim, self.local_player, &self.selection, target)?;
+        let mends = shift && self.order_button == ta_config::OrderButton::Left;
+        Some(if mends { clicks::mending(&self.sim, self.local_player, target, click) } else { click })
+    }
+
     /// The order a click with the order button on `target` gives the selection, by what it is
     /// (`clicks::click_on`; the cursor says the same: see `cursor_kind`), given. False when it
     /// gives none.
     fn unit_order(&mut self, target: UnitId, shift: bool) -> bool {
-        let Some(click) = clicks::click_on(&self.sim, self.local_player, &self.selection, target) else {
-            return false;
-        };
+        let Some(click) = self.click_on(target, shift) else { return false };
         let me = self.local_player;
         match click {
             // Aircraft sent to a repair pad fly there and land on it.
@@ -3953,23 +3964,7 @@ impl Game {
 
     /// [`Game::player_label`] as the battle was set up, whoever its personas are.
     fn player_as_set_up(&self, i: u8) -> String {
-        match self.setup.players.get(i as usize) {
-            _ if !self.spectator && i == self.local_player => ta_ui::i18n::t("You").to_string(),
-            Some(s) if !s.name.is_empty() => s.name.clone(),
-            Some(crate::setup::SlotSetup { controller: crate::setup::Controller::Ai(d, persona, _), .. }) => {
-                let level = crate::setup::level_words(*d, self.setup.bonus_of(i as usize));
-                if *persona == ta_ai::Persona::Balanced {
-                    ta_ui::i18n::tf("Reborn AI ({level})", &[("level", &level)])
-                } else {
-                    ta_ui::i18n::tf("Reborn AI ({level}, {persona})", &[("level", &level), ("persona", &ta_ui::i18n::t(crate::setup::persona_name(*persona)))])
-                }
-            }
-            // (A mod's computer player: its name, with its bonus: "TA42 AI", "TA42 AI +50%".)
-            Some(crate::setup::SlotSetup { controller: crate::setup::Controller::ModAi(m), .. }) => {
-                crate::mod_ai::level_words(m, self.setup.bonus_of(i as usize))
-            }
-            _ => ta_ui::i18n::tf("Player {n}", &[("n", &(i + 1))]),
-        }
+        self.setup.player_name(i as usize, (!self.spectator).then_some(self.local_player as usize))
     }
 
     /// Whether the interface may show a player's economy and army: our own and our allies',
@@ -4043,7 +4038,7 @@ impl Game {
         // Over a unit: what a click would do to it, from the account the click works from
         // (`context_order`). A click that has nothing to do to the unit goes on to the ground.
         if let Some(target) = hovered.map(|u| u.id) {
-            match clicks::click_on(&self.sim, me, &self.selection, target) {
+            match self.click_on(target, self.shift_held) {
                 Some(click) => return click.cursor(&self.sim),
                 None if self.selection.contains(&target) => return C::Select,
                 None => {}
@@ -5133,7 +5128,7 @@ fn post_on(messages: &mut Vec<Notice>, history: &mut crate::battle_history::Hist
                 let oldest = messages.iter().position(|m| m.tone != Tone::Trouble).unwrap_or(0);
                 messages.remove(oldest);
             }
-            messages.push(Notice { text, secs, tone, link });
+            messages.push(Notice { text, secs, tone, link, topic });
         }
     }
 }
@@ -5230,14 +5225,16 @@ pub struct Notice {
     pub tone: Tone,
     /// Where a click on it goes, if it points somewhere.
     pub link: Option<Link>,
+    /// What it is about: the interface's own word is no caution.
+    pub topic: Topic,
 }
 
 /// How a message under the top bar reads: its colour, and how long it is up for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// Something to know (amber).
+    /// Something to know (amber; plain steel for the interface's own word: a group set, a game saved).
     Note,
-    /// Something done (green, briefly).
+    /// Something done, a gift or help come in (green, briefly).
     Done,
     /// Something gone wrong, refused or in danger (red, and longer).
     Trouble,
@@ -5499,13 +5496,24 @@ struct Hit {
     centre: Vec3,
     radius: f32,
     finished: bool,
+    /// How far from the sphere's middle the ray passes.
+    off: f32,
+    /// The factory it is being built in, where a click may be meant for it: with constructors selected
+    /// that could help build it, or REPAIR chosen (`Game::helps_frames`).
+    made_in: Option<UnitId>,
 }
+
+/// How much of a factory (its sphere's radius) a click on the unit it is building takes at most: a ship
+/// as large as its yard leaves the yard's sides to click on.
+const FRAME_SHARE: f32 = 0.6;
 
 /// The unit the pointer is on, of those its ray passes through: the nearest, unless a finished
 /// unit it passes through lies inside that one's sphere and is smaller, resting on it or in it (an
 /// aircraft landed on a carrier's deck, which the carrier's sphere took in, a unit on a
 /// building's pad): that one, the smallest of them, while the big one is clicked anywhere else on
-/// it. (Not a unit being built in a factory: a click there is the factory's.)
+/// it. A unit being built in a factory is the factory's, but where a click may be meant for it
+/// (`Hit::made_in`): then it is picked wherever it is pointed at, though the factory round it is met
+/// first.
 fn pick_hit(hits: &mut [Hit]) -> Option<UnitId> {
     hits.sort_by(|a, b| a.along.total_cmp(&b.along));
     let mut best = *hits.first()?;
@@ -5513,6 +5521,9 @@ fn pick_hit(hits: &mut [Hit]) -> Option<UnitId> {
         if h.finished && h.radius < best.radius && h.centre.distance(best.centre) < best.radius {
             best = *h;
         }
+    }
+    if let Some(frame) = hits.iter().find(|h| h.made_in == Some(best.id) && h.off <= best.radius * FRAME_SHARE) {
+        best = *frame;
     }
     Some(best.id)
 }
@@ -6072,7 +6083,7 @@ mod tests {
         assert_eq!(messages.len(), 6);
         assert_eq!(messages.last().unwrap().secs, 6.0);
         expire_messages(&mut messages, 3.0, 0.0, false);
-        assert_eq!(messages, vec![Notice { text: "7".into(), secs: 3.0, tone: Tone::Note, link: None }], "invalid short duration keeps the standard lifetime");
+        assert_eq!(messages, vec![Notice { text: "7".into(), secs: 3.0, tone: Tone::Note, link: None, topic: Topic::General }], "invalid short duration keeps the standard lifetime");
         // Trouble outstays notes: with the column full, the oldest that is no trouble goes.
         post_as(&mut messages, &mut history, 0, "refused".into(), 6.0, Tone::Trouble);
         for index in 0..6 {
@@ -6143,7 +6154,7 @@ mod tests {
     #[test]
     fn a_click_on_a_unit_resting_on_a_bigger_one_picks_it() {
         let id = |slot| UnitId { slot, generation: 0 };
-        let hit = |slot, along, centre: Vec3, radius, finished| Hit { along, id: id(slot), centre, radius, finished };
+        let hit = |slot, along, centre: Vec3, radius, finished| Hit { along, id: id(slot), centre, radius, finished, off: 0.0, made_in: None };
         // The carrier's sphere is met first; the plane on its deck lies inside it.
         let carrier = hit(1, 900.0, Vec3::new(0.0, 230.0, 0.0), 136.0, true);
         let plane = hit(2, 960.0, Vec3::new(40.0, 262.0, -30.0), 22.0, true);
@@ -6153,10 +6164,19 @@ mod tests {
         // Two planes on its deck the ray passes through: the nearer of those.
         let other = hit(3, 1010.0, Vec3::new(-60.0, 262.0, 20.0), 22.0, true);
         assert_eq!(pick_hit(&mut [other, carrier, plane]), Some(id(2)));
-        // A unit being built in a factory: a click there is still the factory's.
+        // A unit being built in a factory: a click there is the factory's, unless it may be meant for
+        // the unit (constructors selected), and then beside the unit.
         let factory = hit(4, 500.0, Vec3::new(0.0, 25.0, 0.0), 70.0, true);
         let frame = hit(5, 540.0, Vec3::new(0.0, 12.0, 10.0), 14.0, false);
         assert_eq!(pick_hit(&mut [factory, frame]), Some(id(4)));
+        let helped = Hit { made_in: Some(id(4)), ..frame };
+        assert_eq!(pick_hit(&mut [factory, helped]), Some(id(5)), "the unit, the factory's sphere met first");
+        assert_eq!(pick_hit(&mut [helped, factory]), Some(id(5)));
+        let ship = Hit { made_in: Some(id(4)), radius: 90.0, ..frame };
+        assert_eq!(pick_hit(&mut [factory, ship]), Some(id(5)), "one larger than its yard too");
+        assert_eq!(pick_hit(&mut [factory, Hit { off: 55.0, ..ship }]), Some(id(4)), "but at the yard's sides");
+        let other_factory = hit(8, 450.0, Vec3::new(0.0, 25.0, -90.0), 70.0, true);
+        assert_eq!(pick_hit(&mut [other_factory, helped]), Some(id(8)), "not through another factory in front");
         // Apart (the small one outside the big one's sphere, behind it): the nearer.
         let tank = hit(6, 700.0, Vec3::new(0.0, 10.0, 200.0), 12.0, true);
         assert_eq!(pick_hit(&mut [factory, tank]), Some(id(4)));

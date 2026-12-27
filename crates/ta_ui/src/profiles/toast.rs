@@ -6,12 +6,14 @@
 
 use std::collections::VecDeque;
 
-use egui::{Color32, Context, Id, Order, Rect, RichText, Shape, Stroke, StrokeKind, pos2, vec2};
+use egui::{Color32, Context, Id, Order, Rect, RichText, Shape, pos2, vec2};
 use ta_config::achievements::{self, Achievement};
 use ta_config::profiles::Rank;
 
 use crate::badges::{self, Look};
+use crate::mint::Piece;
 use crate::i18n::{t, tf};
+use crate::steel::{Lamp, Works};
 use crate::theme::*;
 
 /// Seconds a notice stays, and slides in and out.
@@ -118,19 +120,20 @@ fn paint(ui: &mut egui::Ui, notice: &Notice, width: f32, age: f32, still: bool) 
         ),
     };
     let promotion = matches!(notice, Notice::Promotion(_));
-    let accent = if promotion { AMBER_BRIGHT } else { badges::tier_color(tier) };
-    let pad = 12.0;
+    let accent = if promotion { CREAM_BRIGHT } else { badges::tier_color(tier) };
+    let pad = 15.0;
     let text_x = pad + BADGE + 12.0;
     let text_w = width - text_x - pad;
     // "ACHIEVEMENT UNLOCKED · GOLD", the tier in its metal (wrapping where a language is long).
     let mut job = egui::text::LayoutJob::default();
-    let format = |color: Color32| egui::TextFormat { font_id: strong(11.0), color, extra_letter_spacing: crate::i18n::tracking(1.2), ..Default::default() };
-    job.append(caption, 0.0, format(AMBER));
+    let format = |color: Color32| egui::TextFormat { font_id: strong(11.0), color, ..Default::default() };
+    job.append(caption, 0.0, format(CREAM));
     if !promotion {
         job.append(" · ", 0.0, format(STEEL));
         job.append(t(badges::tier_label(tier)), 0.0, format(accent));
     }
-    job.wrap.max_width = text_w;
+    // (Beside the lamps.)
+    job.wrap.max_width = text_w - 26.0;
     let caption = ui.painter().layout_job(job);
     let title = crate::widgets::wrapped_galley(ui, RichText::new(title).font(strong(17.0)).color(TEXT_BRIGHT), text_w);
     let detail = (!detail.is_empty()).then(|| crate::widgets::wrapped_galley(ui, RichText::new(detail).font(body(12.5)).color(STEEL), text_w));
@@ -139,11 +142,12 @@ fn paint(ui: &mut egui::Ui, notice: &Notice, width: f32, age: f32, still: bool) 
     let height = (BADGE + 2.0 * pad).max(text_h + 2.0 * pad);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
-    // A plate with a shadow under it and the tier's colour down its edge.
-    painter.add(Shape::rect_filled(rect.translate(vec2(0.0, 4.0)).expand(2.0), 8.0, Color32::from_black_alpha(90)));
-    painter.add(crate::metal::plate(ui.ctx(), rect, PANEL));
-    painter.rect_stroke(rect, 6.0, Stroke::new(1.0, accent.gamma_multiply(0.55)), StrokeKind::Inside);
-    painter.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 6.0), vec2(3.0, rect.height() - 12.0)), 1.5, accent);
+    // Glass in a small steel frame, a shadow under it, and three lamps in its corner.
+    painter.add(Shape::rect_filled(rect.translate(vec2(0.0, 4.0)).expand(2.0), 0.0, Color32::from_black_alpha(90)));
+    painter.add(crate::metal::screen(ui.ctx(), rect, 3.0, PANEL, &[]));
+    let mut works = Works::new(ui.ctx(), 1.0);
+    works.lamps(Rect::from_min_size(pos2(rect.max.x - pad - 19.0, rect.min.y + pad), vec2(19.0, 12.0)), 3, 3.0, Lamp::Green);
+    painter.add(works.done());
     let badge = Rect::from_min_size(pos2(rect.min.x + pad, rect.center().y - BADGE / 2.0), vec2(BADGE, BADGE));
     // A glow behind the badge as it arrives.
     let glow = (1.0 - (age / 1.2).min(1.0)).max(0.0);
@@ -151,19 +155,19 @@ fn paint(ui: &mut egui::Ui, notice: &Notice, width: f32, age: f32, still: bool) 
     match notice {
         Notice::Promotion(rank) => {
             badges::paint_insignia(ui.ctx(), painter, badge, rank.grade);
-            if !still { shine(painter, badge, age); }
+            if !still { badges::gleam(ui.ctx(), painter, badge, Piece::Insignia(rank.grade), (age - 0.25) / 0.8); }
         }
         _ => {
             let first = match notice { Notice::One { achievement, .. } => Some(*achievement), Notice::Earlier(list) => list.first().copied(), Notice::Promotion(_) => None };
             if let Some(achievement) = first {
                 badges::paint(ui.ctx(), painter, badge, achievement.index(), Look::Earned);
-                if !still { shine(painter, badge, age); }
+                if !still { badges::gleam(ui.ctx(), painter, badge, Piece::Medal(achievement.index()), (age - 0.25) / 0.8); }
             }
         }
     }
     let mut y = rect.min.y + pad;
     let x = rect.min.x + text_x;
-    painter.galley(pos2(x, y), caption.clone(), AMBER);
+    painter.galley(pos2(x, y), caption.clone(), CREAM);
     y += caption.size().y + 3.0;
     painter.galley(pos2(x, y), title.clone(), TEXT_BRIGHT);
     y += title.size().y;
@@ -177,28 +181,6 @@ fn paint(ui: &mut egui::Ui, notice: &Notice, width: f32, age: f32, still: bool) 
             let r = Rect::from_min_size(pos2(x + i as f32 * (small + 4.0), y), vec2(small, small));
             badges::paint(ui.ctx(), painter, r, achievement.index(), Look::Earned);
         }
-    }
-}
-
-/// A streak of light across the medallion, once, as the notice arrives.
-fn shine(painter: &egui::Painter, badge: Rect, age: f32) {
-    let t = ((age - 0.25) / 0.8).clamp(0.0, 1.0);
-    if t <= 0.0 || t >= 1.0 { return; }
-    let c = badge.center();
-    let r = badge.width() * 0.39;
-    let d = std::f32::consts::FRAC_1_SQRT_2;
-    let (u, v) = (vec2(d, d), vec2(-d, d));
-    let centre = -r + t * 2.0 * r;
-    let lines = 9;
-    let band = r * 0.42;
-    for k in 0..lines {
-        let s = centre - band / 2.0 + band * k as f32 / (lines - 1) as f32;
-        if s.abs() >= r { continue; }
-        let half = (r * r - s * s).sqrt();
-        let falloff = 1.0 - ((k as f32 / (lines - 1) as f32) * 2.0 - 1.0).abs();
-        let alpha = (70.0 * falloff * (1.0 - (t * 2.0 - 1.0).abs().powi(2))) as u8;
-        let p = c + u * s;
-        painter.line_segment([p - v * half, p + v * half], Stroke::new(band / lines as f32 + 0.6, Color32::from_white_alpha(alpha)));
     }
 }
 

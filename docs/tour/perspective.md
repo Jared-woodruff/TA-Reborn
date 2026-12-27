@@ -48,7 +48,8 @@ that catches the sun, and in the rain, drops that cling and run down it.
 - **It feels like the unit it is.** A unit taken over gathers speed at its own acceleration, slips
   round a tree or a post met square on, and lifts its guns for an enemy's range. Walkers turn to face
   where you look, as a person does.
-- **You hear the battle from inside the hull.** The glass cracks as it wears, the cabin lamp stutters
+- **You hear the battle from inside the hull.** Guns and blasts are close, your own
+  guns closest, and the wind flies by on your way in and out. The glass cracks as it wears, the cabin lamp stutters
   as the hull fails, and a unit lost takes its signal with it.
 - **Yours, an ally's, or anyone's.** Ride along with an ally's unit, or with any unit in a replay or
   as a spectator.

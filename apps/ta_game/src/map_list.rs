@@ -7,8 +7,8 @@ use egui::{Color32, Response, RichText, Ui};
 use ta_data::map::Origin;
 use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel;
-use ta_ui::theme::{AMBER_BRIGHT, CREAM, GREEN, SKY, STEEL, strong};
-use ta_ui::widgets as w;
+use ta_ui::theme::{CREAM, CREAM_BRIGHT, STEEL, strong};
+use ta_ui::widgets::{self as w, ListLook};
 
 use crate::setup::MapEntry;
 
@@ -153,12 +153,12 @@ impl Choice {
             let offered: Vec<Origins> = Origins::ALL.into_iter().filter(|&o| o == Origins::All || o == self.origins || maps.iter().any(|m| o.accepts(m.origin))).collect();
             let order_width = w::combo_width(ui, Order::ALL.iter().map(|o| t(o.label())), 96.0);
             let origins_width = (width - 6.0 - order_width).max(110.0);
-            egui::ComboBox::from_id_salt((id, "origins")).selected_text(t(self.origins.label())).width(origins_width).truncate().show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt((id, "origins")).selected_text(t(self.origins.label())).width(origins_width).truncate().show_list(ui, |ui| {
                 for o in offered {
                     ui.selectable_value(&mut self.origins, o, t(o.label()));
                 }
             });
-            egui::ComboBox::from_id_salt((id, "order")).selected_text(t(self.order.label())).width(order_width).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt((id, "order")).selected_text(t(self.order.label())).width(order_width).show_list(ui, |ui| {
                 for o in Order::ALL {
                     ui.selectable_value(&mut self.order, o, t(o.label()));
                 }
@@ -188,7 +188,7 @@ pub fn row(ui: &mut Ui, m: &MapEntry, selected: bool, players: RichText) -> Resp
 /// how many there are, a row's height.
 pub fn heading(ui: &mut Ui, heading: Heading, count: usize) {
     let (name, tint) = match heading {
-        Heading::Favourites => (t("YOUR FAVOURITES").to_string(), AMBER_BRIGHT),
+        Heading::Favourites => (t("YOUR FAVOURITES").to_string(), CREAM),
         Heading::More => (t("MORE MAPS").to_string(), STEEL),
         Heading::Origin(origin) => (ta_ui::i18n::upper(t(origin.name())), color(origin)),
     };
@@ -200,19 +200,14 @@ pub fn heading(ui: &mut Ui, heading: Heading, count: usize) {
 pub fn heading_row(ui: &mut Ui, name: &str, tint: Color32, count: usize) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), panel::LIST_ROW), egui::Sense::hover());
     let text = tf("{origin} · {n}", &[("origin", &name), ("n", &count)]);
-    let words = w::galley(ui, RichText::new(text).font(strong(11.0)).color(tint).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+    let words = w::galley(ui, RichText::new(text).font(strong(11.0)).color(tint));
     ui.painter().galley(egui::pos2(rect.min.x + 8.0, rect.max.y - words.size().y - 4.0), words, tint);
 }
 
-/// The colour of an origin's tag.
+/// The colour of an origin's tag: TA Reborn's own bright, the others alike (their words tell them apart),
+/// as in the launcher.
 pub fn color(origin: Origin) -> Color32 {
-    match origin {
-        Origin::TotalAnnihilation => STEEL,
-        Origin::CoreContingency | Origin::BattleTactics => CREAM,
-        Origin::Reborn => AMBER_BRIGHT,
-        Origin::SupremeCommander => SKY,
-        Origin::Mod => GREEN,
-    }
+    if origin == Origin::Reborn { CREAM_BRIGHT } else { STEEL }
 }
 
 #[cfg(test)]

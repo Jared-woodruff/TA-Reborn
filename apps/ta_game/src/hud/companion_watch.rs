@@ -26,7 +26,6 @@ use super::cast::Standing;
 use super::deck::section;
 use super::{Hud, Transport, UnitPic};
 use crate::game::{Fight, Game};
-use crate::highlights::{Moment, MomentKind};
 use crate::theme::*;
 
 /// A player's card (points): its height; its pictures of what is being built, their step, and
@@ -104,7 +103,7 @@ pub(super) fn whose_mark(ui: &mut egui::Ui, game: &Game) {
     let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
     ui.painter().galley(rect.min, galley, colour);
     let (mark, _) = ui.allocate_exact_size(vec2(4.0, 13.0), Sense::hover());
-    ui.painter().rect_filled(mark, 1.0, colour);
+    ui.painter().rect_filled(mark, 0.0, colour);
 }
 
 /// A player as the page names them (`names`: `Game::watched_names`, players named alike told
@@ -271,16 +270,9 @@ fn line_width(galleys: &[(Arc<Galley>, Color32)], gap: f32) -> f32 {
     galleys.iter().map(|(g, _)| g.size().x).sum::<f32>() + gap * galleys.len().saturating_sub(1) as f32
 }
 
-/// A small brass button (LOOK, SEEK) over `rect`, lit under the pointer.
+/// [`hud_skin::small_button`] over `rect` (LOOK, SEEK), `hint` on the pointer.
 fn small_button(ui: &mut egui::Ui, rect: Rect, id: egui::Id, label: &str, hint: &str) -> egui::Response {
-    let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t(label)));
-    let p = ui.painter();
-    let fill = retinted(if response.hovered() { Color32::from_rgb(70, 52, 30) } else { Color32::from_rgb(48, 38, 24) }, AMBER_DEEP, pal().accent_deep);
-    p.rect_filled(rect, 2.0, fill);
-    p.rect_stroke(rect, 2.0, Stroke::new(1.0, pal().accent.gamma_multiply(0.6)), StrokeKind::Inside);
-    p.text(rect.center(), Align2::CENTER_CENTER, t(label), strong(10.5), pal().accent_bright);
-    response.on_hover_text(t(hint)).on_hover_cursor(egui::CursorIcon::PointingHand)
+    crate::hud_skin::small_button(ui, rect, id, t(label)).on_hover_text(t(hint))
 }
 
 /// A replay's speed: a row of choices as the room has it, or a drop-down list.
@@ -308,7 +300,7 @@ fn status_row(ui: &mut egui::Ui, word: &str, colour: Color32, lamp: bool, right:
     let caption = ta_ui::widgets::galley(ui, ta_ui::widgets::caption(word).color(colour));
     let caption_width = caption.size().x;
     p.galley(pos2(x, rect.center().y - caption.size().y / 2.0), caption, colour);
-    let right = p.layout_no_wrap(right.to_string(), strong(12.5), pal().text_bright);
+    let right = p.layout_no_wrap(right.to_string(), value(12.5), pal().text_bright);
     let right_x = rect.right() - right.size().x;
     let seam_from = x + caption_width + 8.0;
     if right_x - 8.0 > seam_from {
@@ -398,7 +390,7 @@ impl Hud {
             }
             // (A row of its own: the room left beside the transport is known there, as it is not in
             // a row that wraps.)
-            let speed_beside = ui.horizontal(|ui| {
+            let speed_beside = super::row_of(ui, super::TRANSPORT, |ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 // (Two minutes either way where there is room for all of it on one row.)
                 let wide = ui.available_width() >= 560.0;
@@ -504,7 +496,7 @@ fn picture(p: &egui::Painter, pics: &[((usize, u8), Option<UnitPic>)], key: (usi
     match pics.iter().find(|(k, _)| *k == key).and_then(|(_, pic)| *pic) {
         Some(pic) => pic.paint(p, r, Color32::WHITE),
         None => {
-            p.rect_filled(r, 2.0, pal().inset);
+            p.rect_filled(r, 0.0, pal().inset);
         }
     }
 }
@@ -525,17 +517,17 @@ fn player_card(ui: &mut egui::Ui, game: &mut Game, names: &[String], s: &Standin
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, can_watch, watched, name(game, names, s.player)));
     let hovered = can_watch && response.hovered();
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, if hovered { Color32::from_white_alpha(14) } else { Color32::from_black_alpha(70) });
+    p.rect_filled(rect, 0.0, if hovered { Color32::from_white_alpha(14) } else { Color32::from_black_alpha(70) });
     if watched {
-        p.rect_stroke(rect, 3.0, Stroke::new(1.5, pal().accent.gamma_multiply(0.8)), StrokeKind::Inside);
+        p.rect_stroke(rect, 0.0, Stroke::new(1.5, pal().live.gamma_multiply(0.8)), StrokeKind::Inside);
     }
-    p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(4.0, height - 8.0)), 1.5, if s.defeated { s.colour.gamma_multiply(0.4) } else { s.colour });
+    p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(4.0, height - 8.0)), 0.0, if s.defeated { s.colour.gamma_multiply(0.4) } else { s.colour });
     let left = rect.left() + 12.0;
     let right = rect.right() - 8.0;
     let top = rect.top() + if s.defeated { height / 2.0 } else { 13.0 };
     // The army's worth at the right, under its word.
     let army = (open && !s.defeated).then(|| {
-        let value = p.layout_no_wrap(grouped(s.army), strong(13.5), pal().text_bright);
+        let value = p.layout_no_wrap(grouped(s.army), crate::theme::value(13.5), pal().text_bright);
         let word = p.layout_no_wrap(t(n("ARMY")).to_string(), strong(9.5), pal().steel);
         (value, word)
     });
@@ -565,7 +557,7 @@ fn player_card(ui: &mut egui::Ui, game: &mut Game, names: &[String], s: &Standin
     }
     if let Some(out) = out {
         let r = Rect::from_min_size(pos2(right - out.size().x - 10.0, top - 9.0), vec2(out.size().x + 10.0, 18.0));
-        p.rect(r, 2.0, Color32::from_black_alpha(90), Stroke::new(1.0, pal().bad.gamma_multiply(0.4)), StrokeKind::Inside);
+        p.rect(r, 0.0, Color32::from_black_alpha(90), Stroke::new(1.0, pal().bad.gamma_multiply(0.4)), StrokeKind::Inside);
         p.galley(r.center() - out.size() / 2.0, out, pal().bad);
         // Their kills stay theirs to tell, left of it.
         if open {
@@ -578,9 +570,9 @@ fn player_card(ui: &mut egui::Ui, game: &mut Game, names: &[String], s: &Standin
     }
     // The army against the largest, under the name.
     let bar = Rect::from_min_max(pos2(left, rect.top() + 22.0), pos2(right, rect.top() + 25.0));
-    p.rect_filled(bar, 1.0, pal().inset);
+    p.rect_filled(bar, 0.0, pal().inset);
     if open {
-        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * (s.army / most.max(1.0)).clamp(0.0, 1.0), bar.height())), 1.0, s.colour);
+        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * (s.army / most.max(1.0)).clamp(0.0, 1.0), bar.height())), 0.0, s.colour);
     }
     let line = rect.top() + 36.0;
     if !open {
@@ -635,8 +627,8 @@ fn production(ui: &mut egui::Ui, game: &Game, names: &[String], standings: &[Sta
         let rows = kinds.len().div_ceil(per_row).max(1);
         let (rect, _) = ui.allocate_exact_size(vec2(width, 20.0 + rows as f32 * (tile + 4.0)), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(rect, 3.0, Color32::from_black_alpha(55));
-        p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 3.0), vec2(4.0, rect.height() - 6.0)), 1.5, s.colour);
+        p.rect_filled(rect, 0.0, Color32::from_black_alpha(55));
+        p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 3.0), vec2(4.0, rect.height() - 6.0)), 0.0, s.colour);
         let idle = s.factories.saturating_sub(s.working);
         let counts = match (s.factories, idle) {
             (0, _) => t("No factories").to_string(),
@@ -644,7 +636,7 @@ fn production(ui: &mut egui::Ui, game: &Game, names: &[String], standings: &[Sta
             (f, 0) => tf("{n} factories at work", &[("n", &f)]),
             (f, i) => tf("{n} factories, {idle} idle", &[("n", &f), ("idle", &i)]),
         };
-        let counts = p.layout_no_wrap(counts, body(11.0), if idle > 0 { pal().accent_bright } else { pal().steel });
+        let counts = p.layout_no_wrap(counts, body(11.0), if idle > 0 { caution() } else { pal().steel });
         let name_room = (rect.width() - 24.0 - counts.size().x).max(30.0);
         let who = one_line(p, name(game, names, s.player), strong(12.0), super::cast::readable(s.colour), name_room);
         p.galley(pos2(rect.left() + 10.0, rect.top() + 10.0 - who.size().y / 2.0), who, Color32::WHITE);
@@ -661,22 +653,13 @@ fn production(ui: &mut egui::Ui, game: &Game, names: &[String], standings: &[Sta
             if count > 1 {
                 let badge = p.layout_no_wrap(format!("×{count}"), strong(10.0), pal().text_bright);
                 let b = Rect::from_min_size(pos2(r.right() - badge.size().x - 3.0, r.top()), badge.size() + vec2(3.0, 0.0));
-                p.rect_filled(b, 2.0, Color32::from_black_alpha(170));
+                p.rect_filled(b, 0.0, Color32::from_black_alpha(170));
                 p.galley(b.min + vec2(1.5, 0.0), badge, pal().text_bright);
             }
         }
     }
     if !any {
         ui.label(egui::RichText::new(t("Nothing being built")).font(body(12.0)).color(pal().steel_dim));
-    }
-}
-
-/// A big moment's colour, as the replay's timeline marks it.
-fn moment_colour(m: &Moment) -> Color32 {
-    match m.kind {
-        MomentKind::Nuke => Color32::from_rgb(255, 96, 70),
-        MomentKind::Commander => Color32::from_rgb(240, 236, 220),
-        MomentKind::Battle => pal().accent_bright,
     }
 }
 
@@ -701,10 +684,11 @@ fn moments(ui: &mut egui::Ui, game: &mut Game) {
         let playing = (m.start..=m.end.max(m.start + 90)).contains(&now);
         let past = m.end.max(m.start + 90) < now;
         let p = ui.painter();
-        p.rect_filled(rect, 3.0, if playing { Color32::from_white_alpha(16) } else { Color32::from_black_alpha(55) });
-        let colour = moment_colour(m);
+        p.rect_filled(rect, 0.0, if playing { Color32::from_white_alpha(16) } else { Color32::from_black_alpha(55) });
+        // (As the replay's timeline marks it.)
+        let colour = m.kind.colour();
         let fade = if past { 0.55 } else { 1.0 };
-        p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(3.0, rect.height() - 8.0)), 1.0, colour.gamma_multiply(fade));
+        p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(3.0, rect.height() - 8.0)), 0.0, colour.gamma_multiply(fade));
         let (title, detail) = crate::highlights::describe(m);
         let mid = rect.center().y;
         p.text(pos2(rect.left() + 9.0, mid - 7.0), Align2::LEFT_CENTER, clock(m.start), strong(11.0), pal().steel.gamma_multiply(fade));
@@ -735,12 +719,12 @@ fn action(ui: &mut egui::Ui, game: &mut Game, fights: &[Fight], kills: &[(crate:
     for (i, f) in fights.iter().enumerate() {
         let (rect, _) = ui.allocate_exact_size(vec2(width, ROW - 4.0), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(rect, 3.0, Color32::from_black_alpha(55));
+        p.rect_filled(rect, 0.0, Color32::from_black_alpha(55));
         let mid = rect.center().y;
         // How fierce, against the fiercest.
         let bar = Rect::from_min_size(pos2(rect.left() + 8.0, mid - 3.0), vec2(48.0, 6.0));
         p.add(metal::well(bar.expand(1.0), pal().inset));
-        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f.firing as f32 / most as f32, bar.height())), 1.0, pal().bad.lerp_to_gamma(pal().accent_bright, 0.35));
+        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f.firing as f32 / most as f32, bar.height())), 0.0, pal().bad.lerp_to_gamma(caution(), 0.35));
         let text = if f.firing == 1 { t("1 unit firing").to_string() } else { tf("{n} units firing", &[("n", &f.firing)]) };
         p.text(pos2(bar.right() + 10.0, mid), Align2::LEFT_CENTER, text, strong(11.5), pal().text);
         let button = Rect::from_min_size(pos2(rect.right() - BUTTON - 4.0, mid - 10.0), vec2(BUTTON, 20.0));
@@ -758,16 +742,16 @@ fn action(ui: &mut egui::Ui, game: &mut Game, fights: &[Fight], kills: &[(crate:
         let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
         let p = ui.painter();
         let commander = game.sim.types.get(k.victim).def.is_commander;
-        p.rect_filled(rect, 3.0, Color32::from_black_alpha(55));
+        p.rect_filled(rect, 0.0, Color32::from_black_alpha(55));
         if commander {
-            p.rect_stroke(rect, 3.0, Stroke::new(1.0, pal().accent_bright.gamma_multiply(0.7)), StrokeKind::Inside);
+            p.rect_stroke(rect, 0.0, Stroke::new(1.0, pal().accent_bright.gamma_multiply(0.7)), StrokeKind::Inside);
         }
         let mid = rect.center().y;
         p.text(pos2(rect.left() + 6.0, mid), Align2::LEFT_CENTER, clock(k.tick), strong(10.5), pal().steel);
         // Killer (none: drowned, crushed, its own blast), a mark, killed, their colours round them.
         let tile = |p: &egui::Painter, r: Rect, key: (usize, u8)| {
             picture(p, pics, key, r);
-            p.rect_stroke(r, 2.0, Stroke::new(1.5, colour(key.1)), StrokeKind::Outside);
+            p.rect_stroke(r, 0.0, Stroke::new(1.5, colour(key.1)), StrokeKind::Outside);
         };
         let left = Rect::from_min_size(pos2(rect.left() + 44.0, mid - 11.0), vec2(22.0, 22.0));
         let mark = pos2(left.right() + 8.0, mid);

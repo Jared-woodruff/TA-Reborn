@@ -9,7 +9,7 @@ use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{self, Panel};
 use ta_ui::widgets::{self as w};
 
-use super::{ConquestAction, ConquestPage, animation_time, galaxy, metal_steel, new_seed, panel_chrome};
+use super::{ConquestAction, ConquestPage, animation_time, galaxy, metal_steel, new_seed};
 use crate::conquest::{Conquest, Level, Size};
 use crate::palette::team_color;
 use crate::setup::Assets;
@@ -21,9 +21,20 @@ const SHORT_CARD: f32 = 116.0;
 /// The choices' column on a narrow screen, and the least room for the galaxy beside it.
 const CHOICES: f32 = 368.0;
 const BESIDE: f32 = 300.0;
+/// How far the galaxy's frame stands out of its picture there: clear of the scroll bar, and of the page's edge.
+const FRAME: f32 = 6.0;
 
 /// How a conquest goes, for the player choosing one.
 const RULES: &str = n("Every system is a battlefield held by the enemy. Attack the systems next to yours; the nearer their capital, the harder they fight, and only those near yours are charted. Units that earn a rank come back as veterans and follow your Commander into the next battle. Every system you hold brings more metal and energy to the start of each fight, and a reward of its own: mines, reactors, a tank plant, an airfield, a war college, a sensor array or a supply depot. The enemy strikes back at what you take. Take the enemy capital to win.");
+
+/// What an opposition comes to, said under it.
+pub(super) fn opposition(level: Level) -> &'static str {
+    match level {
+        Level::Relaxed => ta_ui::i18n::n("Easy computer players, Normal at the capital; the enemy never strikes back"),
+        Level::Standard => ta_ui::i18n::n("Easy near home, Normal in the middle, Hard at the capital; the enemy sometimes strikes back"),
+        Level::Hard => ta_ui::i18n::n("Normal near home, Hard everywhere else; the enemy often strikes back"),
+    }
+}
 
 impl ConquestPage {
     pub(super) fn new_conquest(&mut self, ui: &mut egui::Ui, assets: &Assets) -> ConquestAction {
@@ -36,7 +47,7 @@ impl ConquestPage {
         let painter = ui.painter().clone();
         let compact = screen.width() < 1000.0 || screen.height() < 620.0;
         let title = panel::shadowed_title(&painter, pos2(screen.min.x + if compact { 20.0 } else { 64.0 }, screen.min.y + if compact { 16.0 } else { 34.0 }), "CONQUEST", if compact { 34.0 } else { 44.0 }, TEXT_BRIGHT);
-        painter.text(pos2(title.min.x + 2.0, title.max.y + 4.0), Align2::LEFT_TOP, t("TAKE THE GALAXY SYSTEM BY SYSTEM"), strong(12.5), AMBER);
+        painter.text(pos2(title.min.x + 2.0, title.max.y + 4.0), Align2::LEFT_TOP, t("TAKE THE GALAXY SYSTEM BY SYSTEM"), strong(12.5), CREAM);
         egui::Area::new(egui::Id::new("conquest_new_back")).anchor(Align2::RIGHT_TOP, [if compact { -16.0 } else { -32.0 }, if compact { 16.0 } else { 34.0 }]).show(&ctx, |ui| {
             if panel::back_button(ui, "BACK").clicked() {
                 action = ConquestAction::Back;
@@ -66,7 +77,7 @@ impl ConquestPage {
                     // (The galaxy beside the choices that make it, or under them: before how a
                     // conquest goes, under which it was far out of sight with START CONQUEST at
                     // hand.)
-                    let beside = width - CHOICES - w::COLUMN_GAP;
+                    let beside = width - CHOICES - w::COLUMN_GAP - FRAME;
                     if beside >= BESIDE {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = w::COLUMN_GAP;
@@ -77,14 +88,20 @@ impl ConquestPage {
                             ui.vertical(|ui| {
                                 ui.set_width(beside);
                                 // (Its frame stands round it, and NEW GALAXY in sight under it.)
-                                ui.add_space(6.0);
+                                ui.add_space(FRAME);
                                 galaxy_in(self, ui, beside, (body.height() - 76.0).max(180.0));
                             });
                         });
                     } else {
                         self.new_choices(ui, assets, SHORT_CARD);
                         ui.add_space(12.0);
-                        galaxy_in(self, ui, width, f32::INFINITY);
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(FRAME);
+                            ui.vertical(|ui| {
+                                ui.set_width(width - 2.0 * FRAME);
+                                galaxy_in(self, ui, width - 2.0 * FRAME, f32::INFINITY);
+                            });
+                        });
                     }
                     ui.add_space(14.0);
                     w::card_title(ui, "HOW CONQUEST WORKS");
@@ -104,7 +121,7 @@ impl ConquestPage {
             let left = Rect::from_min_max(pos2(screen.min.x + 64.0, top), pos2(screen.min.x + 64.0 + column, screen.max.y - if short { 28.0 } else { 48.0 }));
             let choices_height = left.height() - start_height - 18.0;
             let choices = egui::Area::new(egui::Id::new("conquest_new_choices")).fixed_pos(left.min).show(&ctx, |ui| {
-                Panel::new("NEW CONQUEST").subtitle("CHOOSE YOUR WAR").width(column - panel_chrome()).max_height(choices_height).show(ui, |ui| {
+                Panel::new("NEW CONQUEST").subtitle("CHOOSE YOUR WAR").width(column - panel::around()).max_height(choices_height).show(ui, |ui| {
                     self.new_choices(ui, assets, card);
                 });
             });
@@ -119,7 +136,7 @@ impl ConquestPage {
             let width = screen.max.x - 64.0 - (left.max.x + 36.0);
             let rules = painter.layout(t(RULES).to_string(), body(13.0), TEXT, width.clamp(1.0, 900.0));
             let right = Rect::from_min_max(pos2(left.max.x + 36.0, top), pos2(screen.max.x - 64.0, screen.max.y - 130.0 - rules.size().y));
-            // (Headed as the panel's sections are, a rivet before cream capitals.)
+            // (Headed as the panel's sections are.)
             w::card_title_at(ui, ui.painter(), pos2(right.min.x, right.min.y - 28.0), ta_ui::i18n::n("YOUR GALAXY"));
             self.new_preview(ui, galaxy.as_ref(), right, time);
             egui::Area::new(egui::Id::new("conquest_new_line")).fixed_pos(pos2(right.min.x, right.max.y + 14.0)).show(&ctx, |ui| {
@@ -152,22 +169,19 @@ impl ConquestPage {
             }
         });
         ui.add_space(14.0);
-        // (The systems' count beside the sizes, not on a line of its own: on a 1080p screen at
-        // 150% the line pushed OPPOSITION below the panel's foot.)
-        panel::setting(ui, "GALAXY", None, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let sizes: Vec<(Size, &str)> = Size::ALL.iter().map(|&s| (s, s.label())).collect();
-                w::segmented(ui, &mut self.size, &sizes);
-                ui.add_space(4.0);
-                ui.label(RichText::new(tf("{n} systems", &[("n", &self.size.systems())])).font(body(12.5)).color(STEEL_DIM));
-            });
+        // (The systems' count in the caption's own line. On one of its own, where it went beside the
+        // sizes in the languages with the longest words for them, it pushed OPPOSITION below the
+        // panel's foot on a 1080p screen at 150%.)
+        let top = ui.cursor().top();
+        crate::hud::row_of(ui, 14.0, |ui| {
+            ui.label(w::caption("GALAXY"));
+            ui.label(RichText::new(tf("{n} systems", &[("n", &self.size.systems())])).font(body(12.5)).color(STEEL_DIM));
         });
-        let hint = match self.level {
-            Level::Relaxed => ta_ui::i18n::n("Easy computer players, Normal at the capital; the enemy never strikes back"),
-            Level::Standard => ta_ui::i18n::n("Easy near home, Normal in the middle, Hard at the capital; the enemy sometimes strikes back"),
-            Level::Hard => ta_ui::i18n::n("Normal near home, Hard everywhere else; the enemy often strikes back"),
-        };
-        panel::setting(ui, "OPPOSITION", Some(hint), |ui| {
+        let sizes: Vec<(Size, &str)> = Size::ALL.iter().map(|&s| (s, s.label())).collect();
+        w::segmented(ui, &mut self.size, &sizes);
+        ta_ui::scroll::keep_together(ui, Rect::from_x_y_ranges(ui.min_rect().x_range(), top..=ui.min_rect().max.y));
+        ui.add_space(10.0);
+        panel::setting(ui, "OPPOSITION", Some(opposition(self.level)), |ui| {
             let levels: Vec<(Level, &str)> = Level::ALL.iter().map(|&l| (l, l.label())).collect();
             w::segmented(ui, &mut self.level, &levels);
         });
@@ -195,6 +209,8 @@ impl ConquestPage {
 
     /// Under the galaxy: its size, how far the capital is, and NEW GALAXY.
     fn galaxy_line(&mut self, ui: &mut egui::Ui, galaxy: Option<&Conquest>) {
+        // (The row as high as its button from the start, so that what it says is level with that.)
+        let high = std::mem::replace(&mut ui.spacing_mut().interact_size.y, 32.0);
         ui.horizontal_wrapped(|ui| {
             if let Some(c) = galaxy {
                 ui.label(RichText::new(tf("{n} systems · the enemy capital lies {jumps} jumps from your home", &[("n", &c.systems.len()), ("jumps", &c.capital_jumps())])).font(body(13.0)).color(STEEL));
@@ -203,6 +219,7 @@ impl ConquestPage {
                 self.seed = new_seed().wrapping_add(self.seed.wrapping_mul(6364136223846793005));
             }
         });
+        ui.spacing_mut().interact_size.y = high;
     }
 
     fn start_button(&mut self, ui: &mut egui::Ui, assets: &Assets, galaxy: Option<&Conquest>, size: Vec2) {
@@ -247,7 +264,7 @@ impl ConquestPage {
         let name = painter.layout_no_wrap(side.to_uppercase(), display(22.0), Color32::WHITE);
         let name_at = pos2(rect.center().x - name.size().x / 2.0, rect.max.y - 44.0);
         ta_ui::metal::embossed(painter, name_at, name, if ours { CREAM } else { STEEL_DIM.lerp_to_gamma(STEEL, hot) });
-        let (word, tone) = if ours { (t("YOUR SIDE"), AMBER) } else { (t("THE ENEMY"), Color32::from_rgb(170, 82, 66)) };
+        let (word, tone) = if ours { (t("YOUR SIDE"), CREAM) } else { (t("THE ENEMY"), Color32::from_rgb(170, 82, 66)) };
         painter.text(pos2(rect.center().x, rect.max.y - 15.0), Align2::CENTER_CENTER, word, strong(10.5), tone);
         w::focus_ring(ui, &response, rect);
         response.on_hover_cursor(egui::CursorIcon::PointingHand)

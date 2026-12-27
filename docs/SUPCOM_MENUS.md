@@ -96,10 +96,12 @@ The skin's colours become TA Reborn's palette as a mod's interface theme's do
 
 In the game the menus are not drawn anew in these colours: what TA Reborn draws them in is moved
 onto them after the frame is laid out (`menu_theme::Grade`, on the frame's meshes drawn in egui's
-own texture: shapes and text). TA Reborn's palette and its metal's colours (its gunmetal, slots,
-pipes and brass, re-hued at their own lightness) are the anchors; any other colour moves as the
-anchors nearest it do, weighted by the inverse square of the distance and less the further it is
-from the nearest (none past 110 a channel). The players' colours are kept exactly, as are black
+own texture: shapes and text). TA Reborn's palette and the colours of its steel and of the
+letters stamped on it (re-hued at their own lightness) are the anchors; any other colour moves as
+the anchors nearest it do, weighted by the inverse square of the distance and less the further it is
+from the nearest (none past 110 a channel). Its green lights go into the theme's accent by a rule
+of their own (`Grade::lit`), and what is green because all is well there (a health bar) into the
+theme's green (`Grade::says_well`). The players' colours are kept exactly, as are black
 and white; pictures, map previews and portraits, drawn in textures of their own, are untouched.
 
 ## The mod

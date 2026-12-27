@@ -40,6 +40,8 @@ pub struct Chronicle {
     pub first_blood: Option<u64>,
     pub commanders: Vec<Mark>,
     pub launches: Vec<Mark>,
+    /// The players beaten so far (or who gave up), each with when, in that order.
+    pub beaten: Vec<(u8, u64)>,
 }
 
 impl Chronicle {
@@ -71,6 +73,7 @@ impl Chronicle {
                     self.launches.push(Mark { tick: sim.tick, player: u.owner, pos: Vec3::from_array(u.pos.to_f32()) });
                 }
             }
+            SimEvent::PlayerDefeated { player } if self.beaten_at(*player).is_none() => self.beaten.push((*player, sim.tick)),
             _ => {}
         }
     }
@@ -93,8 +96,14 @@ impl Chronicle {
         Some((unit, type_id, kills))
     }
 
+    /// When `player` was beaten, if they are.
+    pub fn beaten_at(&self, player: u8) -> Option<u64> {
+        self.beaten.iter().find(|(beaten, _)| *beaten == player).map(|(_, tick)| *tick)
+    }
+
     /// The battle taken back to `tick` (a replay rewound): what came after it is forgotten.
     pub fn forget_after(&mut self, tick: u64) {
+        self.beaten.retain(|(_, at)| *at <= tick);
         self.kills.retain(|k| k.tick <= tick);
         self.commanders.retain(|m| m.tick <= tick);
         self.launches.retain(|m| m.tick <= tick);
@@ -124,7 +133,10 @@ mod tests {
         let mut c = Chronicle { kills: vec![kill(10, 1, 0), kill(50, 2, 0)], first_blood: Some(10), ..Default::default() };
         c.commanders.push(Mark { tick: 40, player: 1, pos: Vec3::ZERO });
         c.launches.push(Mark { tick: 5, player: 0, pos: Vec3::ZERO });
+        c.beaten = vec![(2, 20), (1, 41)];
+        assert_eq!((c.beaten_at(1), c.beaten_at(0)), (Some(41), None));
         c.forget_after(30);
+        assert_eq!(c.beaten, [(2, 20)], "the one beaten later fights on");
         assert_eq!((c.kills.len(), c.commanders.len(), c.launches.len(), c.first_blood), (1, 0, 1, Some(10)));
         c.forget_after(5);
         assert_eq!((c.kills.len(), c.first_blood), (0, None));

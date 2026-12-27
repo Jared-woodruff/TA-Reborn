@@ -1,8 +1,8 @@
 //! The libraries' context menus (Mods, Maps, Skins). A right-click on a card or a list's row
 //! (or Shift+F10, or the Menu key, on the one with the keys) chooses it and opens a plate of what
 //! can be done with it there: the page's own actions for it, a mark before each, what cannot be
-//! done now dimmed with the reason under its name. The plate is the launcher's hints' metal (a
-//! brass edge along its top), heavier: the item's name heads it.
+//! done now dimmed with the reason under its name. The plate is dark glass in a small steel frame, as
+//! the launcher's hints are: the item's name heads it.
 //!
 //! While it is open it is over everything (the page under it takes no clicks and keeps no keys):
 //! Escape, a click outside it or the wheel close it; the arrows, Home, End and Tab go from entry
@@ -15,6 +15,7 @@ use egui::{
 };
 use ta_ui::metal;
 use ta_ui::sound::{self, UiSound};
+use ta_ui::steel::{self, Works};
 use ta_ui::tooltip::TooltipExt as _;
 
 use crate::theme::*;
@@ -37,9 +38,9 @@ pub enum Icon {
     Cancel,
     /// A switch's lamp: lit for what turns on, dark for what turns off.
     Switch(bool),
-    /// A lamp of a colour, lit when it is so now: the armies' skins (green yours, amber the
-    /// enemy's), as their cards' lamps.
-    Lamp(Color32, bool),
+    /// A lamp, lit when it is so now: whether your units wear the skin; and whether the enemy's do.
+    Yours(bool),
+    Enemy(bool),
     Up,
     Down,
     Top,
@@ -61,9 +62,17 @@ pub enum Icon {
     /// Out of a tray: shared.
     Export,
     Remove,
+    /// Made new.
+    New,
+    /// Looked through again.
+    Again,
+    /// Another game's worlds: Supreme Commander's.
+    Planet,
+    /// Chosen by chance.
+    Dice,
 }
 
-/// How an entry stands out: the page's main action in brass, removal in rust red.
+/// How an entry stands out: the page's main action in bright letters, removal in red.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
     Plain,
@@ -76,6 +85,7 @@ pub struct Entry<A> {
     label: String,
     icon: Icon,
     keys: Option<&'static str>,
+    note: Option<String>,
     why_not: Option<String>,
     tone: Tone,
     action: A,
@@ -88,13 +98,19 @@ impl<A> Entry<A> {
         self
     }
 
+    /// What it does (translated), under its name: for what its name alone does not say.
+    pub fn note(&mut self, note: &str) -> &mut Self {
+        self.note = Some(note.to_string());
+        self
+    }
+
     /// Not possible now when there is a reason (translated): dimmed, the reason under its name.
     pub fn unless(&mut self, why: Option<&str>) -> &mut Self {
         self.why_not = why.map(str::to_string);
         self
     }
 
-    /// The page's main action for the item, in brass.
+    /// The page's main action for the item, in bright letters.
     pub fn main(&mut self) -> &mut Self {
         self.tone = Tone::Main;
         self
@@ -109,6 +125,28 @@ impl<A> Entry<A> {
     /// Whether it can be chosen now.
     pub fn enabled(&self) -> bool {
         self.why_not.is_none()
+    }
+
+    /// Its name as it is shown; why it cannot be chosen now; its mark; whether it is the page's main action;
+    /// what it does. (The box for everything offers the same things.)
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn why_not(&self) -> Option<&str> {
+        self.why_not.as_deref()
+    }
+
+    pub fn icon(&self) -> Icon {
+        self.icon
+    }
+
+    pub fn is_main(&self) -> bool {
+        self.tone == Tone::Main
+    }
+
+    pub fn action(&self) -> &A {
+        &self.action
     }
 }
 
@@ -130,6 +168,11 @@ impl<A: Clone> Menu<A> {
         Self { title: title.into(), caption: caption.into(), lines: Vec::new() }
     }
 
+    /// A menu with no heading: one that hangs under the button it came from.
+    pub fn bare() -> Self {
+        Self { title: String::new(), caption: String::new(), lines: Vec::new() }
+    }
+
     /// An entry named `label` (English, translated here, shown in capitals as the launcher's
     /// buttons are).
     pub fn add(&mut self, label: &str, icon: Icon, action: A) -> &mut Entry<A> {
@@ -138,7 +181,7 @@ impl<A: Clone> Menu<A> {
 
     /// An entry whose name is already translated (one with a figure in it: "GET · 120 MB").
     pub fn add_text(&mut self, label: String, icon: Icon, action: A) -> &mut Entry<A> {
-        self.lines.push(Line::Entry(Entry { label: ta_ui::i18n::upper(&label), icon, keys: None, why_not: None, tone: Tone::Plain, action }));
+        self.lines.push(Line::Entry(Entry { label: ta_ui::i18n::upper(&label), icon, keys: None, note: None, why_not: None, tone: Tone::Plain, action }));
         match self.lines.last_mut() {
             Some(Line::Entry(entry)) => entry,
             _ => unreachable!("an entry was just added"),
@@ -176,7 +219,11 @@ impl<A: Clone> Menu<A> {
             TEXT_X + label + keys + PAD + 6.0
         }).fold(heading, f32::max);
         let room = (ui.ctx().content_rect().width() - 24.0).max(160.0);
-        widest.clamp(MIN_WIDTH.min(room), MAX_WIDTH.min(room)).ceil()
+        // (Under a button of one or two words, no wider than its entries want; with notes under
+        // them, wide enough for those to keep to two lines.)
+        let least = if self.lines.iter().any(|line| matches!(line, Line::Entry(entry) if entry.note.is_some())) { NOTED_WIDTH }
+            else if self.title.is_empty() { BARE_WIDTH } else { MIN_WIDTH };
+        widest.clamp(least.min(room), MAX_WIDTH.min(room)).ceil()
     }
 }
 
@@ -187,10 +234,12 @@ const ROW: f32 = 30.0;
 const ICON_X: f32 = 22.0;
 const TEXT_X: f32 = 40.0;
 const MIN_WIDTH: f32 = 220.0;
+const BARE_WIDTH: f32 = 150.0;
+const NOTED_WIDTH: f32 = 300.0;
 const MAX_WIDTH: f32 = 340.0;
 
 fn label_text(label: &str) -> RichText {
-    RichText::new(label).font(strong(12.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6))
+    RichText::new(label).font(strong(12.5))
 }
 
 fn keys_text(keys: &str) -> RichText {
@@ -202,6 +251,9 @@ fn keys_text(keys: &str) -> RichText {
 struct Opened {
     target: String,
     at: Pos2,
+    /// The button it hangs under, and whether it ends with that at the right (else it begins with
+    /// it at the left).
+    under: Option<(Rect, bool)>,
     /// Each opening is a popup of its own (egui keeps a popup's place from its last frame).
     serial: u64,
     /// The frame it opened in (the click that opened it is not one outside it).
@@ -219,13 +271,23 @@ fn popup_id(menu: Id, serial: u64) -> Id {
 /// Opens the menu `menu` (one a page) for `target` at `at`; `from`: the widget it was opened
 /// from with the keys.
 pub fn open(ctx: &Context, menu: Id, target: &str, at: Pos2, from: Option<Id>) {
+    open_at(ctx, menu, target, at, None, from);
+}
+
+/// Opens the menu `menu` for `target` under the button at `rect`, ending with it at its right where
+/// `right`; `from`: the button, where it was pressed with the keys.
+pub fn open_under(ctx: &Context, menu: Id, target: &str, rect: Rect, right: bool, from: Option<Id>) {
+    open_at(ctx, menu, target, rect.left_bottom(), Some((rect, right)), from);
+}
+
+fn open_at(ctx: &Context, menu: Id, target: &str, at: Pos2, under: Option<(Rect, bool)>, from: Option<Id>) {
     let serial = ctx.data_mut(|d| {
         let serial = d.get_temp_mut_or_default::<u64>(Id::new("library_menu_serial"));
         *serial += 1;
         *serial
     });
     let frame = ctx.cumulative_frame_nr();
-    ctx.data_mut(|d| d.insert_temp(menu, Opened { target: target.to_string(), at, serial, frame, from, focus_first: from.is_some() }));
+    ctx.data_mut(|d| d.insert_temp(menu, Opened { target: target.to_string(), at, under, serial, frame, from, focus_first: from.is_some() }));
     egui::Popup::open_id(ctx, popup_id(menu, serial));
     sound::play(ctx, UiSound::Toggle);
 }
@@ -293,12 +355,17 @@ pub fn show<A: Clone>(ui: &Ui, id: Id, menu: &Menu<A>) -> Option<A> {
     let width = menu.width(ui);
     let mut chosen = None;
     let mut focused_first = false;
-    let shown = egui::Popup::new(popup, ctx.clone(), opened.at, ui.layer_id())
+    let (anchor, align, gap) = match opened.under {
+        Some((rect, right)) => (egui::PopupAnchor::ParentRect(rect), if right { egui::RectAlign::BOTTOM_END } else { egui::RectAlign::BOTTOM_START }, 5.0),
+        None => (opened.at.into(), egui::RectAlign::BOTTOM_START, 2.0),
+    };
+    let shown = egui::Popup::new(popup, ctx.clone(), anchor, ui.layer_id())
         .kind(egui::PopupKind::Menu)
         .open_memory(None::<egui::SetOpenCommand>)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(Frame::NONE)
-        .gap(2.0)
+        .align(align)
+        .gap(gap)
         .width(width)
         .layout(Layout::top_down(Align::Min))
         .show(|ui| {
@@ -352,15 +419,18 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
     // The heading: the item's name over what it is.
     let room = width - 2.0 * PAD;
     let line = |text: &str, font: egui::FontId| egui::WidgetText::from(RichText::new(text).font(font)).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
-    let title = line(&menu.title, strong(13.5));
+    let title = line(&menu.title.to_uppercase(), strong(14.5));
     let caption = (!menu.caption.is_empty()).then(|| line(&menu.caption, body(11.5)));
-    let heading = 9.0 + title.size().y + caption.as_ref().map_or(0.0, |c| c.size().y + 1.0) + 8.0;
+    let bare = menu.title.is_empty();
+    let heading = if bare { 3.0 } else { 9.0 + title.size().y + caption.as_ref().map_or(0.0, |c| c.size().y + 1.0) + 8.0 };
     let (head, _) = ui.allocate_exact_size(vec2(width, heading), Sense::hover());
-    ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0), title.clone(), TEXT_BRIGHT);
-    if let Some(caption) = caption {
-        ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0 + title.size().y + 1.0), caption, STEEL);
+    if !bare {
+        ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0), title.clone(), TEXT_BRIGHT);
+        if let Some(caption) = caption {
+            ui.painter().galley(pos2(head.left() + PAD, head.top() + 9.0 + title.size().y + 1.0), caption, STEEL);
+        }
+        ui.painter().hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, LINE));
     }
-    ui.painter().add(metal::seam(head.x_range().shrink(6.0), head.bottom() - 0.5));
     ui.add_space(4.0);
     // The keys: from entry to entry (those that can be chosen), never out of the menu.
     let ids: Vec<Id> = (0..menu.lines.len()).map(|at| ui.id().with(("entry", at))).collect();
@@ -376,7 +446,7 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
             Line::Rule if at == last => {}
             Line::Rule => {
                 let (rule, _) = ui.allocate_exact_size(vec2(width, 9.0), Sense::hover());
-                ui.painter().add(metal::seam(rule.x_range().shrink(10.0), rule.center().y));
+                ui.painter().hline(rule.x_range().shrink(PAD), rule.center().y.round() - 0.5, Stroke::new(1.0, LINE));
                 said = None;
             }
             Line::Entry(entry) => {
@@ -391,15 +461,13 @@ fn plate<A: Clone>(ui: &mut Ui, menu: &Menu<A>, width: f32, focus_first: bool, c
     ui.add_space(5.0);
     let rect = Rect::from_min_size(top, vec2(width, ui.cursor().min.y - top.y));
     let ctx = ui.ctx().clone();
-    let brass = Rect::from_min_max(rect.min + vec2(1.0, 1.0), pos2(rect.max.x - 1.0, rect.min.y + 3.0));
+    let frame = rect.expand(steel::SLIM_INSET - 1.0);
+    let mut works = Works::new(&ctx, 1.0);
+    works.of(frame).glass(rect.expand(1.0), PANEL);
+    works.slim(frame);
     ui.painter().set(background, Shape::Vec(vec![
-        egui::Shadow { offset: [0, 8], blur: 22, spread: 0, color: Color32::from_black_alpha(170) }.as_shape(rect, 3.0).into(),
-        metal::plate(&ctx, rect, PANEL),
-        // (The heading a shade lighter, as a plate's lit top.)
-        metal::vgrad(Rect::from_min_max(rect.min, pos2(rect.max.x, head.bottom())), Color32::from_white_alpha(9), Color32::TRANSPARENT),
-        Shape::rect_stroke(rect, 3.0, Stroke::new(1.0, metal::STEEL_EDGE), StrokeKind::Inside),
-        Shape::rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.0, Color32::from_white_alpha(8)), StrokeKind::Inside),
-        metal::vgrad(brass, AMBER, AMBER_DIM),
+        egui::Shadow { offset: [3, 8], blur: 22, spread: 0, color: Color32::from_black_alpha(190) }.as_shape(frame, 0.0).into(),
+        works.done(),
     ]));
 }
 
@@ -452,16 +520,18 @@ fn keys(ui: &Ui, enabled: &[Id], focus_first: bool) {
 }
 
 /// One entry: its mark, its name, its key, and (`say_why`) why not when it cannot be chosen; under
-/// the pointer or with the keys, a brass lead and a warm band (red for removal). Chosen: whether
+/// the pointer or with the keys, a lit edge and a green wash (red for removal). Chosen: whether
 /// by the keys.
 fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool) -> Option<bool> {
     let enabled = entry.enabled();
-    let why = entry.why_not.as_ref().filter(|_| say_why).map(|why| widgets::wrapped_galley(ui, RichText::new(why).font(body(11.0)), (width - TEXT_X - PAD).max(1.0)));
+    // (Why not, before what it is for: that is asked of it first.)
+    let under = entry.why_not.as_ref().filter(|_| say_why).or(entry.note.as_ref().filter(|_| enabled));
+    let why = under.map(|why| widgets::wrapped_galley(ui, RichText::new(why).font(body(11.5)), (width - TEXT_X - PAD).max(1.0)));
     let height = ROW + why.as_ref().map_or(0.0, |why| why.size().y + 3.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let response = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &entry.label));
-    if let Some(why) = &entry.why_not {
+    if let Some(why) = entry.why_not.as_ref().or(entry.note.as_ref()) {
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(why.as_str()));
     }
     widgets::reveal_focus(ui, &response);
@@ -476,19 +546,19 @@ fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool
         let band = rect.shrink2(vec2(4.0, 1.0));
         let danger = entry.tone == Tone::Danger;
         if hot {
-            let (deep, lead) = if danger { (RED_DEEP, RED) } else { (AMBER_DEEP, AMBER) };
+            let (deep, lead) = if danger { (RED_DEEP, RED) } else { (LIVE_DEEP, LIVE) };
             widgets::gradient_h(painter, band, deep, deep.gamma_multiply(0.15));
-            painter.rect_filled(Rect::from_min_size(band.min, vec2(3.0, band.height())), 1.0, lead);
+            painter.rect_filled(Rect::from_min_size(band.min, vec2(3.0, band.height())), 0.0, lead);
             if response.is_pointer_button_down_on() {
-                painter.rect_filled(band, 2.0, Color32::from_black_alpha(40));
+                painter.rect_filled(band, 0.0, Color32::from_black_alpha(40));
             }
         }
         let tint = match (enabled, entry.tone, hot) {
             (false, ..) => STEEL_DIM,
             (true, Tone::Danger, false) => RED,
             (true, Tone::Danger, true) => Color32::from_rgb(246, 140, 120),
-            (true, Tone::Main, false) => AMBER,
-            (true, Tone::Main, true) | (true, Tone::Plain, true) => AMBER_BRIGHT,
+            (true, Tone::Main, false) => CREAM,
+            (true, Tone::Main, true) | (true, Tone::Plain, true) => CREAM_BRIGHT,
             (true, Tone::Plain, false) => STEEL,
         };
         let middle = rect.top() + ROW / 2.0;
@@ -496,7 +566,7 @@ fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool
         let text = match (enabled, entry.tone, hot) {
             (false, ..) => STEEL_DIM,
             (true, Tone::Danger, _) => tint,
-            (true, Tone::Main, false) => AMBER_BRIGHT,
+            (true, Tone::Main, false) => CREAM_BRIGHT,
             (true, _, true) => TEXT_BRIGHT,
             (true, Tone::Plain, false) => TEXT,
         };
@@ -507,7 +577,7 @@ fn entry_row<A>(ui: &mut Ui, id: Id, width: f32, entry: &Entry<A>, say_why: bool
         if let Some(keys) = keys {
             // (A key the page answers too, as a small keycap at the right.)
             let cap = Rect::from_min_size(pos2(rect.right() - PAD - keys.size().x - 10.0, middle - 8.0), vec2(keys.size().x + 10.0, 16.0));
-            painter.rect(cap, 2.0, INSET, Stroke::new(1.0, if hot { AMBER_DIM } else { LINE }), StrokeKind::Inside);
+            painter.rect(cap, 0.0, INSET, Stroke::new(1.0, if hot { STEEL_DIM } else { LINE_HI }), StrokeKind::Inside);
             painter.galley_with_override_text_color(cap.center() - keys.size() / 2.0, keys, if enabled { STEEL } else { STEEL_DIM });
         }
         if let Some(why) = why {
@@ -555,8 +625,8 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, colour: Color32)
         Icon::Switch(on) => {
             painter.add(metal::lamp(c, 3.8, GREEN, if on { 1.0 } else { 0.0 }));
         }
-        Icon::Lamp(lamp, lit) => {
-            painter.add(metal::lamp(c, 3.8, lamp, if lit { 1.0 } else { 0.0 }));
+        Icon::Yours(lit) | Icon::Enemy(lit) => {
+            painter.add(metal::lamp(c, 3.8, LIVE, if lit { 1.0 } else { 0.0 }));
         }
         Icon::Up => glyph(widgets::Glyph::Up, 0.8),
         Icon::Down => glyph(widgets::Glyph::Down, 0.8),
@@ -619,6 +689,31 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, colour: Color32)
             painter.add(Shape::line(vec![p(-3.6, -2.6), p(0.0, -6.2), p(3.6, -2.6)], stroke));
         }
         Icon::Remove => glyph(widgets::Glyph::Trash, 0.85),
+        Icon::New => {
+            painter.line_segment([p(-5.0, 0.0), p(5.0, 0.0)], Stroke::new(1.8, colour));
+            painter.line_segment([p(0.0, -5.0), p(0.0, 5.0)], Stroke::new(1.8, colour));
+        }
+        Icon::Again => {
+            // Most of a circle, an arrow at its end.
+            let round: Vec<Pos2> = (0..=20).map(|i| {
+                let angle = -0.5 + 5.0 * i as f32 / 20.0;
+                c + vec2(angle.cos(), angle.sin()) * 5.2
+            }).collect();
+            let (tip, way) = (round[0], vec2(0.48, -0.88));
+            painter.add(Shape::line(round, stroke));
+            painter.add(Shape::convex_polygon(vec![tip + way * 3.6, tip + vec2(way.y, -way.x) * 3.0, tip - vec2(way.y, -way.x) * 3.0], colour, Stroke::NONE));
+        }
+        Icon::Planet => {
+            painter.circle_filled(c, 3.6, colour);
+            // (Its ring, broken where it passes behind.)
+            let ring = |from: f32, to: f32| -> Vec<Pos2> { (0..=14).map(|i| {
+                let angle = from + (to - from) * i as f32 / 14.0;
+                let (x, y) = (angle.cos() * 7.0, angle.sin() * 2.2);
+                p(x * 0.93 + y * 0.36, y * 0.93 - x * 0.36)
+            }).collect() };
+            painter.add(Shape::line(ring(-0.55, std::f32::consts::PI + 0.55), Stroke::new(1.3, colour)));
+        }
+        Icon::Dice => super::head::dice(painter, c, 0.0, 4, colour),
     }
 }
 
@@ -708,7 +803,7 @@ mod tests {
         frame(Vec::new(), &mut picked);
         let texts = text_of(&frame(Vec::new(), &mut picked));
         let find = |texts: &[(String, Rect)], label: &str| texts.iter().find(|(text, _)| text == label).map(|(_, rect)| *rect);
-        assert!(find(&texts, "Coast To Coast").is_some() && find(&texts, "Not now").is_some(), "the heading and the reason show: {texts:?}");
+        assert!(find(&texts, "COAST TO COAST").is_some() && find(&texts, "Not now").is_some(), "the heading and the reason show: {texts:?}");
         let open_entry = find(&texts, "OPEN").expect("its entries in capitals");
         assert!(open_entry.left() > at.x && open_entry.top() > at.y, "it opens at the pointer, down and to the right: {open_entry:?}");
         // The dimmed entry does nothing; the others are chosen with a click, which closes it.

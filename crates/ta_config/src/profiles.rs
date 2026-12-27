@@ -1255,6 +1255,13 @@ impl ProfileStore {
 
     pub fn career(&self, id: &str) -> io::Result<Career> { Ok(self.ledger(id)?.career) }
 
+    /// When the profile's service record was last written, and how long it is: whether it has changed
+    /// since it was read. None: there is none yet.
+    pub fn career_stamp(&self, id: &str) -> Option<(SystemTime, u64)> {
+        let file = fs::metadata(self.data_dir(id).ok()?.join(CAREER_FILE)).ok()?;
+        Some((file.modified().ok()?, file.len()))
+    }
+
     /// The dossier's totals and history from one validated file snapshot. Reading
     /// twice both doubles large-ledger work and can mix two concurrent checkpoints.
     pub fn career_with_history(&self, id: &str) -> io::Result<(Career, Vec<MatchRecord>)> {
@@ -1697,7 +1704,7 @@ fn reject_link(path: &Path) -> io::Result<()> {
 fn read_toml<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> io::Result<T> { from_toml(&read_text(path, limit)?) }
 fn read_text(path: &Path, limit: u64) -> io::Result<String> {
     reject_link(path)?;
-    let file = File::open(path)?;
+    let file = crate::open_patiently(path)?;
     let length = file.metadata()?.len();
     if !file.metadata()?.is_file() || length > limit { return Err(invalid("profile file exceeds size limit")); }
     let mut text = String::with_capacity(length as usize + 1);
@@ -1724,7 +1731,7 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp, path)
+        crate::publish_atomic(&tmp, path)
     })();
     if result.is_err() { let _ = fs::remove_file(&tmp); }
     result
@@ -2212,6 +2219,33 @@ mod tests {
         fs::write(&path, "invalid = [").unwrap();
         assert!(game.award_match(&p.id, "live", &battle(6), &context).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "invalid = [");
+    }
+
+    /// A service record that another program has to itself for a moment, or holds against being replaced, is no
+    /// damaged one: it is read, and a battle goes into it. (It was called unreadable, and the game would not start.)
+    #[cfg(windows)]
+    #[test]
+    fn a_record_held_for_a_moment_is_read_and_written_all_the_same() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = TestRoot::new();
+        let store = root.store();
+        let p = create(&store, "Player");
+        let context = battle_context(MatchMode::Skirmish);
+        let battle = |kills| MatchCounters { played_seconds: 60, kills, ..Default::default() };
+        store.award_match(&p.id, "first", &battle(5), &context).unwrap();
+        let dir = store.data_dir(&p.id).unwrap();
+        // (0: to itself. 3, reading and writing: only against being replaced or removed.)
+        let held = |file: &str, share: u32, act: &mut dyn FnMut()| {
+            let holder = OpenOptions::new().read(true).share_mode(share).open(dir.join(file)).unwrap();
+            std::thread::scope(|scope| {
+                scope.spawn(move || { std::thread::sleep(std::time::Duration::from_millis(60)); drop(holder); });
+                act();
+            });
+        };
+        held(CAREER_FILE, 0, &mut || assert_eq!(store.career(&p.id).unwrap().kills, 5));
+        held(PROFILE_FILE, 0, &mut || assert_eq!(root.store().list_available().unwrap().0.len(), 1, "the commander is there to be chosen"));
+        held(CAREER_FILE, 3, &mut || { store.award_match(&p.id, "second", &battle(7), &context).unwrap(); });
+        assert_eq!(root.store().career(&p.id).unwrap().kills, 12);
     }
 
     #[test]

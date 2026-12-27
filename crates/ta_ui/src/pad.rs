@@ -217,10 +217,75 @@ pub fn opened_on_main(ctx: &egui::Context) -> bool {
     ctx.with_plugin(|kept: &mut KeepFocus| std::mem::take(&mut kept.opened)).unwrap_or(false)
 }
 
-/// The scroll area whose stop on the keys' way is `whole` shows a list, some of its controls in sight
-/// (said each pass, `scroll.rs`): an arrow key goes to one of them, not to the list as a whole.
-pub(crate) fn list_of(ctx: &egui::Context, whole: Id) {
-    ctx.with_plugin(|kept: &mut KeepFocus| kept.lists.push(whole));
+/// `gone`, just pressed, gives way to another control in its `place`: a button to the question it asks,
+/// the answer to that button again. Where it had the keyboard's focus, the one that comes has it
+/// ([`takes_over`]): egui let go of it with the control, and the way began again at the top of the page.
+pub fn gives_way(gone: &egui::Response, place: Id) {
+    if gone.has_focus() {
+        let pass = gone.ctx.cumulative_pass_nr();
+        gone.ctx.data_mut(|d| d.insert_temp(place.with("ta_ui::pad::gives_way"), pass));
+    }
+}
+
+/// The focus to `comes`, where what had it in the pass before gave way to it ([`gives_way`]).
+pub fn takes_over(comes: &egui::Response, place: Id) {
+    let (key, pass) = (place.with("ta_ui::pad::gives_way"), comes.ctx.cumulative_pass_nr());
+    let given = comes.ctx.data(|d| d.get_temp::<u64>(key)).filter(|&then| then < pass);
+    if let Some(then) = given {
+        comes.ctx.data_mut(|d| d.remove::<u64>(key));
+        if then + 1 == pass {
+            comes.request_focus();
+        }
+    }
+}
+
+/// The focus back to the control `id` as the pass after this one ends, where the keys had it: by then
+/// egui is done with the key pressed now (one caught for an action may be an arrow or Tab, which move
+/// it). For a host that keeps the focus ([`keep_focus`]); a click of the mouse meanwhile calls it off.
+pub(crate) fn comes_back(ctx: &egui::Context, id: Id) {
+    ctx.with_plugin(|kept: &mut KeepFocus| kept.back = Some((id, false)));
+}
+
+/// Enter in a `field` takes what was typed and lets go of it, and egui of the player's place on the page
+/// with it: the field has the focus back ([`comes_back`]; a number's box then shows it as it was taken,
+/// marked whole to type over). Not one clicked into: a player who points is done with it.
+pub(crate) fn stays_in(field: &egui::Response) {
+    if !field.lost_focus() || !field.ctx.input(|i| i.key_pressed(Key::Enter)) {
+        return;
+    }
+    let clicked = field.ctx.with_plugin(|kept: &mut KeepFocus| kept.clicked == Some(field.id));
+    if clicked == Some(false) {
+        comes_back(&field.ctx, field.id);
+    }
+}
+
+/// Whether an arrow key has just brought the focus to `control`: egui, which moves it as a pass ends, does
+/// not call it gained in the next, and left what lay out of sight there. (Not where whoever moved it scrolls
+/// there: [`FocusFollow`], to the middle.)
+pub(crate) fn arrived(control: &egui::Response) -> bool {
+    control.has_focus() && control.ctx.with_plugin(|kept: &mut KeepFocus| kept.arrived == Some(control.id)) == Some(true)
+}
+
+/// The scroll area whose stop on the keys' way is `whole` shows a list, some of its `controls` in sight
+/// (said each pass, `scroll.rs`): an arrow key goes to one of them, not to the list as a whole, and from one
+/// of them up or down the list to its end before out of it.
+pub(crate) fn list_of(ctx: &egui::Context, whole: Id, controls: &[(Id, egui::Rect)]) {
+    let focused = ctx.memory(|m| m.focused());
+    let holds = controls.iter().any(|(id, _)| Some(*id) == focused);
+    ctx.with_plugin(|kept: &mut KeepFocus| {
+        kept.lists.push(whole);
+        // (Of lists in lists the innermost, which is laid out first.)
+        if holds && kept.round.is_empty() {
+            kept.round = controls.to_vec();
+        }
+    });
+}
+
+/// The list being laid out has a row to a setting, one under the other, its controls at the rows' ends (said each
+/// pass): up and down go from row to row, not past one whose control lies to the side of the way to a wider one
+/// beyond it.
+pub(crate) fn by_rows(ctx: &egui::Context) {
+    ctx.with_plugin(|kept: &mut KeepFocus| kept.by_rows = true);
 }
 
 /// A control that had the keyboard's focus, and the layer it is on.
@@ -242,11 +307,20 @@ struct KeepFocus {
     waited: u8,
     /// Whether the names and states of the controls are only made for finding the list's choice.
     looking: bool,
-    /// The way an arrow key turned in the pass before, and the lists that pass laid out ([`list_of`]).
+    /// The way an arrow key turned in the pass before, the lists that pass laid out ([`list_of`]), and the
+    /// controls of the one that had the focus in it.
     turned: Option<egui::Vec2>,
     lists: Vec<Id>,
-    /// A control to scroll into view.
+    round: Vec<(Id, egui::Rect)>,
+    /// That list goes by its rows ([`by_rows`]).
+    by_rows: bool,
+    /// A control to scroll into view; the one an arrow key moved the focus to ([`arrived`]).
     reveal: Option<Id>,
+    arrived: Option<Id>,
+    /// The control the focus comes back to, and whether the pass that asked for it is over
+    /// ([`comes_back`]); the one a click of the mouse gave the focus to, while it has it.
+    back: Option<(Id, bool)>,
+    clicked: Option<Id>,
     /// The pages and dialogs on the screen; the pass a pointer's button was last pressed or let go of
     /// in; one of them has opened on its main control ([`opened_on_main`]).
     pages: Vec<Page>,
@@ -254,8 +328,9 @@ struct KeepFocus {
     opened: bool,
 }
 
-/// From now on, in this `ctx` (the game's; `theme::install_compact` does it), the focus stays with
-/// a player who works the interface with the keys or a pad, where egui lets go of it:
+/// From now on, in this `ctx` (the game's: `theme::install_compact` does it; the launcher's: its own
+/// `theme::install`), the focus stays with a player who works the interface with the keys or a pad,
+/// where egui lets go of it:
 ///
 /// - out of a dialog or a drop-down it comes back to the control that opened it, and on a page come
 ///   back to it is where it was as the page was left (else every choice made began the way again at
@@ -288,22 +363,49 @@ impl egui::Plugin for KeepFocus {
     /// to.
     fn on_begin_pass(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx();
-        let lists = std::mem::take(&mut self.lists);
+        self.arrived = None;
+        let (lists, round, by_rows) = (std::mem::take(&mut self.lists), std::mem::take(&mut self.round), std::mem::take(&mut self.by_rows));
         let (Some(way), Some(&(was, _))) = (self.turned.take(), self.way.last()) else { return };
         let Some(id) = ctx.memory(|m| m.focused()) else { return };
         // (Along a slider and in words typed the arrows are theirs.)
         if id == was && (way.y == 0.0 || ctx.text_edit_focused()) {
             return;
         }
+        let from = round.iter().find(|(its, _)| *its == was).filter(|_| by_rows && way.y != 0.0);
+        // (A field takes the arrows for itself: a number typed beside its slider would keep them.)
+        let field = |id: Id| ctx.viewport(|v| v.prev_pass.widgets.get(id).is_some_and(|w| w.sense.senses_click() && w.sense.senses_drag()));
+        if let Some(next) = from.and_then(|&(_, from)| next_row(from, &round, way, field)) {
+            if next == id {
+                self.arrived = Some(id);
+            } else {
+                self.reveal = Some(next);
+                ctx.memory_mut(|m| m.request_focus(next));
+            }
+            return;
+        }
+        // (Up a list row by row: what stands over it lies nearer to the first row in sight than the one gone
+        // by behind that.)
+        let left = way.y != 0.0 && (id == was || !round.iter().any(|(its, _)| *its == id));
+        if let Some(&(_, from)) = round.iter().find(|(its, _)| *its == was).filter(|_| left) {
+            let others = || round.iter().filter(|(its, _)| *its != was).copied();
+            if let Some(next) = nearest(from, others(), way).or_else(|| beyond(from, others(), way)) {
+                self.reveal = Some(next);
+                ctx.memory_mut(|m| m.request_focus(next));
+                return;
+            }
+        }
         let controls: Vec<egui::WidgetRect> = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, of)| of.iter().copied()).filter(|w| w.enabled && w.sense.is_focusable()).collect());
         let within = |w: &&egui::WidgetRect| ctx.memory(|m| m.allows_interaction(w.layer_id));
         if id != was && !lists.contains(&id) && controls.iter().filter(within).any(|w| w.id == id) {
+            self.arrived = (!ctx.input(|i| i.has_accesskit_action_request(id, egui::accesskit::Action::ScrollIntoView))).then_some(id);
             return;
         }
-        if let Some(from) = controls.iter().filter(within).find(|w| w.id == was) {
-            let others = || controls.iter().filter(within).filter(|w| w.id != was).map(|w| (w.id, w.rect));
+        // (Each where egui looked for it: the launcher's header keeps out of the way of left and right.)
+        let place = |w: &egui::WidgetRect| ctx.viewport(|v| v.prev_pass.used_ids.get(&w.id).copied()).unwrap_or(w.rect);
+        if let Some(from) = controls.iter().filter(within).find(|w| w.id == was).map(place) {
+            let others = || controls.iter().filter(within).filter(|w| w.id != was).map(|w| (w.id, place(w)));
             let rows = others().filter(|(id, _)| !lists.contains(id));
-            let next = nearest(from.rect, rows, way).or_else(|| nearest(from.rect, others(), way)).or_else(|| beyond(from.rect, others(), way)).unwrap_or(was);
+            let next = nearest(from, rows, way).or_else(|| nearest(from, others(), way)).or_else(|| beyond(from, others(), way)).unwrap_or(was);
             if next != id {
                 self.reveal = Some(next);
                 ctx.memory_mut(|m| m.request_focus(next));
@@ -327,11 +429,21 @@ impl egui::Plugin for KeepFocus {
         self.pages = on_screen(std::mem::take(&mut self.pages), pass);
         if pointed {
             self.stop_looking(ctx);
-            *self = KeepFocus { list_shown: list, pages: std::mem::take(&mut self.pages), pointed: Some(pass), ..KeepFocus::default() };
+            let clicked = ctx.memory(|m| m.focused());
+            *self = KeepFocus { list_shown: list, pages: std::mem::take(&mut self.pages), pointed: Some(pass), clicked, ..KeepFocus::default() };
             return;
         }
-        let focused = ctx.memory(|m| m.focused());
         let layer_of = |id: Id| ctx.viewport(|v| v.this_pass.widgets.get(id).filter(|w| w.enabled && w.sense.is_focusable()).map(|w| w.layer_id));
+        if let Some((id, due)) = self.back.take() {
+            if !due {
+                self.back = Some((id, true));
+                ctx.request_repaint();
+            } else if layer_of(id).is_some() {
+                self.give(ctx, id);
+            }
+        }
+        let focused = ctx.memory(|m| m.focused());
+        self.clicked = self.clicked.filter(|_| focused == self.clicked);
         if opened.is_some() && focused.is_some() && focused == self.way.last().map(|stop| stop.0) {
             (self.list, self.in_list, self.waited) = (opened, false, 0);
         }
@@ -503,6 +615,16 @@ fn beyond(from: egui::Rect, controls: impl Iterator<Item = (Id, egui::Rect)>, wa
         .map(|(_, id)| id)
 }
 
+/// Of a list's `controls` the one of the next row over (`way` up) or under (down) the one at `from`: the nearest that way,
+/// and of those beside it the least far to the side, a `field` only where there is nothing else.
+fn next_row(from: egui::Rect, controls: &[(Id, egui::Rect)], way: egui::Vec2, field: impl Fn(Id) -> bool) -> Option<Id> {
+    let on = |rect: &egui::Rect| if way.y > 0.0 { rect.min.y - from.max.y } else { from.min.y - rect.max.y };
+    let row = controls.iter().filter(|(_, rect)| on(rect) >= -1.0).min_by(|a, b| on(&a.1).total_cmp(&on(&b.1)))?.1;
+    let beside = controls.iter().filter(|(_, rect)| on(rect) >= -1.0 && rect.y_range().intersection(row.y_range()).span() >= 0.5 * rect.height().min(row.height()));
+    let how_far = |id: Id, rect: &egui::Rect| (field(id), (rect.min.x - from.max.x).max(from.min.x - rect.max.x).max(0.0), (rect.center().x - from.center().x).abs());
+    beside.map(|&(id, rect)| (how_far(id, &rect), id)).min_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))).map(|(_, id)| id)
+}
+
 /// The request that scrolls every scroll area round the control `id` until it is in view, as a
 /// screen reader's does (egui takes it as the control is laid out).
 pub fn scroll_into_view(id: Id) -> Event {
@@ -557,6 +679,29 @@ mod tests {
 
     fn keys(events: &[Event]) -> Vec<(Key, bool)> {
         events.iter().filter_map(|e| match e { Event::Key { key, pressed, .. } => Some((*key, *pressed)), _ => None }).collect()
+    }
+
+    /// Down a list of settings: from a slider to the switch at the end of the next row, not to the wider control beyond
+    /// it; from a switch to the slider of the row after it, not into the number beside that; along a row's segments to
+    /// the one that is straight on; out of the list from its last row.
+    #[test]
+    fn the_arrows_go_from_row_to_row() {
+        let at = |x: f32, y: f32, wide: f32| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(wide, 28.0));
+        let named = |k: u64| Id::new(k);
+        let (slider, number, switch, second, its_number) = (named(1), named(2), named(3), named(4), named(5));
+        let segments = [named(6), named(7), named(8)];
+        let mut controls = vec![(slider, at(700.0, 100.0, 250.0)), (number, at(980.0, 100.0, 90.0)), (switch, at(980.0, 142.0, 90.0)), (second, at(700.0, 184.0, 250.0)), (its_number, at(980.0, 184.0, 90.0))];
+        controls.extend(segments.iter().enumerate().map(|(k, &id)| (id, at(700.0 + 125.0 * k as f32, 226.0, 120.0))));
+        let field = |id: Id| id == number || id == its_number;
+        let go = |from: Id, way: egui::Vec2| next_row(controls.iter().find(|(id, _)| *id == from).unwrap().1, &controls, way, field);
+        assert_eq!(go(slider, egui::Vec2::DOWN), Some(switch));
+        assert_eq!(go(switch, egui::Vec2::DOWN), Some(second));
+        assert_eq!(go(switch, egui::Vec2::UP), Some(slider));
+        assert_eq!(go(second, egui::Vec2::UP), Some(switch));
+        assert_eq!(go(segments[1], egui::Vec2::UP), Some(second));
+        assert_eq!((go(slider, egui::Vec2::UP), go(segments[0], egui::Vec2::DOWN)), (None, None));
+        // (A field alone in its row is come to as anything else is.)
+        assert_eq!(next_row(at(700.0, 100.0, 250.0), &[(number, at(980.0, 142.0, 90.0))], egui::Vec2::DOWN, field), Some(number));
     }
 
     #[test]
@@ -1035,6 +1180,49 @@ mod tests {
         assert_eq!((go(Some(Key::ArrowDown)), go(Some(Key::ArrowLeft))), (Some(2), Some(100)));
         // (Tab stops at the list as a whole after its rows, for the keys that scroll it.)
         assert_eq!((0..13).map(|_| go(Some(Key::Tab))).last().unwrap(), Some(200));
+    }
+
+    /// Up a list goes row by row to its first, and only then out of it: the tabs over it lie nearer to the first
+    /// row in sight than the row before that, gone by behind them. (Up from a commander's SWITCH TO went to
+    /// MATCH HISTORY, with three commanders more to come to.) So down, to the last and out.
+    #[test]
+    fn up_a_list_goes_row_by_row_before_the_tabs_over_it() {
+        const ROWS: usize = 9;
+        let ctx = egui::Context::default();
+        keep_focus(&ctx);
+        let go = |key: Option<Key>| {
+            let mut events = key.map(|key| tap(key, Modifiers::NONE).to_vec());
+            let mut focused = None;
+            for _ in 0..5 {
+                ctx.run_ui(egui::RawInput { events: events.take().unwrap_or_default(), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 330.0))), ..Default::default() }, |ui| {
+                    let mut all = vec![(100, ui.put(egui::Rect::from_min_size(egui::pos2(380.0, 14.0), egui::vec2(110.0, 30.0)), egui::Button::new("tab")))];
+                    let mut list = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(egui::pos2(10.0, 50.0), egui::vec2(560.0, 220.0))));
+                    crate::scroll::show(&mut list, egui::ScrollArea::vertical().auto_shrink([false, false]), crate::scroll::Behind::Plate, |ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        for k in 0..ROWS {
+                            let (row, _) = ui.allocate_exact_size(egui::vec2(500.0, 68.0), egui::Sense::hover());
+                            crate::scroll::keep_together(ui, row);
+                            all.push((k, ui.put(egui::Rect::from_center_size(egui::pos2(row.max.x - 70.0, row.center().y), egui::vec2(100.0, 30.0)), egui::Button::new(k.to_string()))));
+                        }
+                    });
+                    all.push((200, ui.put(egui::Rect::from_min_size(egui::pos2(380.0, 285.0), egui::vec2(110.0, 30.0)), egui::Button::new("foot"))));
+                    focused = all.iter().find(|(_, response)| response.has_focus()).map(|(k, _)| *k);
+                })
+                .drop_without_applying_deltas();
+            }
+            focused
+        };
+        go(None);
+        assert_eq!(go(Some(Key::Tab)), Some(100));
+        for k in 0..ROWS {
+            assert_eq!(go(Some(Key::ArrowDown)), Some(k), "down");
+        }
+        assert_eq!(go(Some(Key::ArrowDown)), Some(200), "out of it at its foot");
+        assert_eq!(go(Some(Key::ArrowUp)), Some(ROWS - 1), "and back in");
+        for k in (0..ROWS - 1).rev() {
+            assert_eq!(go(Some(Key::ArrowUp)), Some(k), "up");
+        }
+        assert_eq!(go(Some(Key::ArrowUp)), Some(100), "out of it at its head");
     }
 
     /// The title's menus: one list in the other's place, the entry that opened it left out, and back.

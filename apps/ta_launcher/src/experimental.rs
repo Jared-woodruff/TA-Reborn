@@ -42,6 +42,6 @@ impl LauncherApp {
 /// means on hover.
 #[allow(dead_code)] // (The next feature tried out shows it.)
 pub fn tag(ui: &mut Ui) {
-    ui.label(RichText::new(t("EXPERIMENTAL")).font(strong(11.5)).color(AMBER).extra_letter_spacing(ta_ui::i18n::tracking(1.2)))
+    ui.label(RichText::new(t("EXPERIMENTAL")).font(strong(11.5)).color(WARN))
         .hover_tip(t("Still being tested: it may change, or not always work as it should. Settings, LAUNCHER: ENABLE EXPERIMENTAL FEATURES hides it again."));
 }

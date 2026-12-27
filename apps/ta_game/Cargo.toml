@@ -17,6 +17,7 @@ rayon.workspace = true
 ta_formats.workspace = true
 ta_vfs.workspace = true
 ta_render.workspace = true
+ta_relief.workspace = true
 ta_skins.workspace = true
 ta_data.workspace = true
 ta_sim.workspace = true

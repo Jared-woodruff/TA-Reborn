@@ -35,7 +35,8 @@
 //! reveal = true              # no fog of war: everything is seen, by everyone (default true)
 //! hud = false                # the battle's interface, as player 0's (default false)
 //! icons = false              # strategic icons when far out (default false)
-//! style = "reborn"           # the units' art: "reborn" or "classic" (default: the settings')
+//! style = "reborn"           # the art, units and world alike: "reborn" or "classic" (default: the
+//!                            #   settings', each its own)
 //! ai = false                 # computer players play every side (true) or these ([1, 2])
 //! unlimited = true           # every side's stores stay full: builds and weapons never stall
 //! metal = 600                # what every side starts with (10,000 by default: more than a store
@@ -178,7 +179,7 @@
 //!                            #   out from `blast`, default its middle, and cools to embers),
 //!                            #   light (projected, scanned in) or nano (built from the ground up)
 //! blast = [1500, 1200]       # burn: where the blast falls, or `blast_rel`
-//! color = [0.95, 0.9, 0.75]  # sRGB (default cream; the kicker's amber)
+//! color = [0.95, 0.9, 0.75]  # sRGB (default cream; the kicker's lichen)
 //! weight = "display"         # display (default: condensed bold), strong or regular
 //! floor = 0.0                # how much of its paint shows in the dark (0..1)
 //!
@@ -426,7 +427,7 @@ pub enum Missing {
     Skip,
 }
 
-/// The units' art.
+/// The art of units and world alike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Style {
@@ -867,7 +868,7 @@ impl TextEntry {
         });
         let mut lines = Vec::new();
         if let Some(kicker) = &self.kicker {
-            lines.push(LineSpec::new(kicker.to_uppercase(), 0.42, Weight::Strong, [0.95, 0.76, 0.3]).tracking(0.16).gap(0.0));
+            lines.push(LineSpec::new(kicker.to_uppercase(), 0.42, Weight::Strong, crate::credits_show::LICHEN).tracking(0.16).gap(0.0));
         }
         for (i, line) in self.text.split('\n').enumerate() {
             lines.push(LineSpec::new(line, 1.0, weight, color).gap(if i == 0 && self.kicker.is_some() { 0.15 } else { 0.0 }));
@@ -3465,9 +3466,11 @@ at = [10, 20]
             eprintln!("TA install not found; skipping");
             return;
         };
-        for shot in crate::backdrop::SHOTS {
-            let name = format!("{}/{}", shot.world, shot.id);
-            let stage = Stage::parse(shot.scene.1).unwrap();
+        // (And a skin's scene, for a commander of either side.)
+        let mut cores = Stage::parse(crate::backdrop::IN_A_SKIN.scene.1).unwrap();
+        crate::backdrop::change_sides(&mut cores);
+        let scenes = crate::backdrop::SHOTS.iter().chain([&crate::backdrop::IN_A_SKIN]).map(|shot| (format!("{}/{}", shot.world, shot.id), Stage::parse(shot.scene.1).unwrap()));
+        for (name, stage) in scenes.chain([("the Core's skin".to_string(), cores)]) {
             let missing: Vec<&str> = stage.units.iter().map(|u| u.kind.as_str()).filter(|k| assets.types.id(k).is_none()).collect();
             assert!(missing.is_empty(), "{name}: not in the game: {missing:?}");
             let mut sim = battle(&assets, &stage);

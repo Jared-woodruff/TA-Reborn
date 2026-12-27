@@ -1,6 +1,6 @@
-//! Reborn pointers: brass and gunmetal pictures (`tools/cursors/build.py`, one texture each with
+//! Reborn pointers: pictures in worn cream armour and gunmetal (`tools/cursors/build.py`, one texture each with
 //! mipmaps, so that they stay smooth at any size) put on the pointer's hotspot, and what moves
-//! painted over them: the nano-lathe lamp breathing, a light running along the brass, a cog
+//! painted over them: the nano-lathe lamp breathing, a light running along the edge, a cog
 //! turning while the launcher works. The hotspot never moves; native dialogs and the window's
 //! borders keep their own pointers, and the system pointer is an opt-out.
 use std::time::Duration;
@@ -43,7 +43,7 @@ const BADGE_ALIAS: Sprite = sprite!("badge_alias", 8.0, 8.0, 1.0);
 const BADGE_MENU: Sprite = sprite!("badge_menu", 8.0, 8.0, 1.0);
 const BADGE_HELP: Sprite = sprite!("badge_help", 8.0, 8.0, 1.0);
 
-/// The arrow's lamp (units from its hotspot) and the brass a light runs along: up its left
+/// The arrow's lamp (units from its hotspot) and the edge a light runs along: up its left
 /// edge to the tip and down to its wing, a unit in from the outside.
 const ARROW_LAMP: Vec2 = vec2(5.3, 16.6);
 const ARROW_GLINT: [Vec2; 3] = [vec2(1.0, 26.4), vec2(1.0, 2.3), vec2(19.4, 19.3)];
@@ -54,7 +54,7 @@ const HAND_GLINT: [Vec2; 4] = [vec2(-1.6, 18.0), vec2(-1.6, 2.2), vec2(0.0, 0.9)
 const BESIDE: Vec2 = vec2(20.0, 24.0);
 
 /// The nano-lathe's green.
-const NANO: Color32 = Color32::from_rgb(120, 236, 98);
+const NANO: Color32 = Color32::from_rgb(86, 236, 84);
 
 #[derive(Clone, Copy, Default)]
 struct Motion { previous: f64, elapsed: f32 }
@@ -190,7 +190,7 @@ fn lamp(p: &Painter, centre: Pos2, scale: f32, time: f32) {
     p.circle_filled(centre, 0.62 * scale, Color32::from_rgb(214, 255, 196).gamma_multiply(0.55 + 0.45 * breath));
 }
 
-/// A light running along the brass (`path`, units from the hotspot): every 4.5 seconds it sweeps
+/// A light running along the edge (`path`, units from the hotspot): every 4.5 seconds it sweeps
 /// from the path's start to its end in 0.8 of one, brightest in its middle.
 fn glint(p: &Painter, at: Pos2, scale: f32, path: &[Vec2], time: f32) {
     let phase = time % 4.5;
@@ -204,7 +204,7 @@ fn glint(p: &Painter, at: Pos2, scale: f32, path: &[Vec2], time: f32) {
         }
         path[0]
     };
-    // An eased sweep, its streak 5 units long, fading at both ends of the brass.
+    // An eased sweep, its streak 5 units long, fading at both ends of the edge.
     let s = phase / 0.8;
     let head = (s * s * (3.0 - 2.0 * s)) * (total + 5.0);
     let steps = 10;
@@ -214,7 +214,7 @@ fn glint(p: &Painter, at: Pos2, scale: f32, path: &[Vec2], time: f32) {
         let middle = (i as f32 + 0.5) / steps as f32;
         let strength = (1.0 - (middle * 2.0 - 1.0).abs()).powf(0.7) * (s * 4.0).min(1.0) * ((1.0 - s) * 4.0).min(1.0);
         let (a, b) = (at + at_length(d0.max(0.0)) * scale, at + at_length(d1.min(total)) * scale);
-        p.line_segment([a, b], Stroke::new(1.1 * scale, Color32::from_rgba_unmultiplied(255, 246, 214, (200.0 * strength) as u8)));
+        p.line_segment([a, b], Stroke::new(1.1 * scale, Color32::from_rgba_unmultiplied(255, 255, 240, (200.0 * strength) as u8)));
     }
 }
 
@@ -231,7 +231,7 @@ fn busy(p: &Painter, centre: Pos2, scale: f32, time: f32) {
     }
 }
 
-/// The arrow, its lamp breathing and a light running along its brass.
+/// The arrow, its lamp breathing and a light running along its edge.
 fn arrow(p: &Painter, at: Pos2, scale: f32, time: f32) {
     picture(p, at, scale, &ARROW, 0.0);
     lamp(p, at + ARROW_LAMP * scale, scale, time);

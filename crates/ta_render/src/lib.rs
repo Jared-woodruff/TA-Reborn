@@ -61,6 +61,8 @@ pub mod lights;
 pub mod map_preview;
 pub mod model;
 pub mod occlusion;
+pub mod orbit;
+pub mod orbit_studio;
 pub mod portrait;
 pub mod preview;
 pub mod post;
@@ -68,6 +70,7 @@ pub mod raytrace;
 pub mod reflection;
 pub mod room;
 pub mod sand_table;
+pub mod table_studio;
 pub mod sky;
 pub mod space;
 pub mod sprites;
@@ -78,6 +81,7 @@ pub mod terrain_shadow;
 mod terrain_strands;
 pub mod terrain_surface;
 pub mod timing;
+pub mod turntable;
 pub mod util;
 pub mod wakes;
 pub mod water;
@@ -862,8 +866,10 @@ pub struct Renderer {
     film_size: Option<(u32, u32)>,
     /// Units in colour-blind-safe player colours (see [`Renderer::set_colour_blind`]).
     colour_blind: bool,
-    /// Reborn or Enhanced Classic art, independent of projection and performance settings.
-    art_style_reborn: bool,
+    /// Reborn's art or Enhanced Classic's, for the models (units, buildings, wrecks) and for the world
+    /// (the ground, what grows and lies on it): independent of projection and performance settings.
+    units_reborn: bool,
+    world_reborn: bool,
 }
 
 /// Choices fixed when the renderer is made.
@@ -1196,7 +1202,8 @@ impl Renderer {
             render_scale: 1.0,
             film_size: None,
             colour_blind: false,
-            art_style_reborn: true,
+            units_reborn: true,
+            world_reborn: true,
         })
     }
 
@@ -1230,6 +1237,14 @@ impl Renderer {
         self.frame_bind_group = frame;
         self.shadow_pass_bind_group = shadow;
         self.reflection_bind_group = reflection;
+    }
+
+    /// Puts the units' models on the graphics card now, those that are not there yet, not in the first frame
+    /// that shows them: while what loads can still be told that the card has no room for them.
+    pub fn hand_over_models(&mut self) {
+        if let Some(models) = &mut self.models {
+            models.library.upload(&self.gpu.device);
+        }
     }
 
     /// Whether this device can trace the loaded model library. Ray-traced shadows and
@@ -1275,15 +1290,15 @@ impl Renderer {
         self.colour_blind = on;
     }
 
-    /// Selects Reborn artwork (`true`) or Enhanced Classic (`false`) without changing
-    /// the simulation, camera, or graphics quality. Applies to models and world surfaces.
-    pub fn set_art_style(&mut self, reborn: bool) {
-        self.art_style_reborn = reborn;
+    /// Selects Reborn artwork (`true`) or Enhanced Classic (`false`) for the models (`units`) and for the
+    /// world's surfaces (`world`), without changing the simulation, camera, or graphics quality.
+    pub fn set_art_style(&mut self, units: bool, world: bool) {
+        (self.units_reborn, self.world_reborn) = (units, world);
         if let Some(models) = &mut self.models {
-            models.set_art_style(reborn);
+            models.set_art_style(units);
         }
         if let Some(t) = self.terrain.as_mut() {
-            t.set_strands(&self.gpu.queue, reborn && self.ground_strands && self.strands_view);
+            t.set_strands(&self.gpu.queue, world && self.ground_strands && self.strands_view);
         }
     }
 
@@ -1601,7 +1616,7 @@ impl Renderer {
     /// at zero progress, not at all), flying ones not at all; debris pieces never.
     pub fn prepare_models<'a>(&mut self, instances: impl IntoIterator<Item = DrawInstance<'a>>) {
         if let Some(m) = &mut self.models {
-            m.set_art_style(self.art_style_reborn);
+            m.set_art_style(self.units_reborn);
             m.surfaces.set_fine(&self.gpu.device, &self.gpu.queue, self.lighting.hd_surfaces > 0.0);
             m.prepare(&self.gpu.device, &self.gpu.queue, instances, None, self.lighting.ray_tracing);
         }
@@ -1611,7 +1626,7 @@ impl Renderer {
     /// changing camera or performance settings does not change the chosen art direction.
     pub fn prepare_models_for_view<'a>(&mut self, camera: &Camera, instances: impl IntoIterator<Item = DrawInstance<'a>>) {
         if let Some(m) = &mut self.models {
-            m.set_art_style(self.art_style_reborn);
+            m.set_art_style(self.units_reborn);
             // (Supreme Commander's units' paint at 1024 texels with HD surfaces, else at 512:
             // model/surfaced.rs.)
             m.surfaces.set_fine(&self.gpu.device, &self.gpu.queue, self.lighting.hd_surfaces > 0.0);
@@ -2132,9 +2147,9 @@ impl Renderer {
                 if ao_on { ao.terrain.clamp(0.0, 1.0) } else { 0.0 },
                 if fx.contact { 1.0 } else { 0.0 },
                 if ao_on { ao.models.clamp(0.0, 1.0) } else { 0.0 },
-                if self.art_style_reborn { 1.0 } else { 0.0 },
+                if self.world_reborn { 1.0 } else { 0.0 },
             ],
-            ao_map: [region.origin.x, region.origin.y, 1.0 / region.size, 0.0],
+            ao_map: [region.origin.x, region.origin.y, 1.0 / region.size, if self.units_reborn { 1.0 } else { 0.0 }],
             clouds: [cloud_strength, clouds::SCALE, centre.x, centre.y],
             heat: [
                 if fx.heat { self.post.settings.effective_heat_haze() } else { 0.0 },
@@ -2443,7 +2458,7 @@ impl Renderer {
             }
             // (TA's hair-like strands over its hills painted over: Reborn style, on the worlds
             // where they are hatching.)
-            t.set_strands(&self.gpu.queue, self.art_style_reborn && self.ground_strands && self.strands_view);
+            t.set_strands(&self.gpu.queue, self.world_reborn && self.ground_strands && self.strands_view);
         }
         // (Nor is there ground beyond its edges.)
         self.update_skirt();
@@ -2645,7 +2660,7 @@ impl Renderer {
         let (min, max) = camera.ground_bounds(260.0);
         self.strands_view = camera.mode == CameraMode::Perspective;
         if let Some(t) = &mut self.terrain {
-            t.set_strands(&self.gpu.queue, self.art_style_reborn && self.ground_strands && self.strands_view);
+            t.set_strands(&self.gpu.queue, self.world_reborn && self.ground_strands && self.strands_view);
             t.cull(&self.gpu.queue, min, max);
         }
         if let Some(w) = &mut self.water {
@@ -2742,7 +2757,7 @@ impl Renderer {
                 clip: camera.clip_range(),
                 ao: if self.lighting.ambient_occlusion.enabled { RT_AO_STRENGTH } else { 0.0 },
                 grid: [grid.origin.x, grid.origin.y, if grid.cell > 0.0 && !grid.lights.is_empty() { 1.0 / grid.cell } else { 0.0 }, 0.0],
-                grid_dims: [grid.dims.x, grid.dims.y, grid.lights.len() as u32, self.colour_blind as u32 | ((self.art_style_reborn as u32) << 1)],
+                grid_dims: [grid.dims.x, grid.dims.y, grid.lights.len() as u32, self.colour_blind as u32 | ((self.units_reborn as u32) << 1)],
                 lights: &self.light_buffer,
                 light_grid: &self.light_grid_buffer,
                 ground: &self.terrain_shadow.target.view,
@@ -2751,7 +2766,8 @@ impl Renderer {
                     [u[1], u[2]]
                 },
                 wetness: self.lighting.wetness,
-                model_reflections: self.lighting.hd_surfaces > 0.0,
+                // (Reborn's own steel is too dull to mirror them: unit.wgsl's `matte`.)
+                model_reflections: self.lighting.hd_surfaces > 0.0 && (!self.units_reborn || self.models.as_ref().is_some_and(|m| m.library.any_surfaced())),
             };
             if let Some(m) = &self.models {
                 rt.trace(device, &self.gpu.queue, &mut encoder, m, &view, rt_ts.as_ref());

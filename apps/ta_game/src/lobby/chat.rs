@@ -195,12 +195,14 @@ impl Chat {
 
     /// The line being typed; returns a line to send (Enter).
     pub fn input(&mut self, ui: &mut egui::Ui) -> Option<String> {
-        let resp = ui.add(
+        let width = ui.available_width();
+        let resp = ta_ui::widgets::field(
+            ui,
             egui::TextEdit::singleline(&mut self.draft)
-                .desired_width(ui.available_width())
+                .desired_width(width)
                 .char_limit(200)
                 .hint_text(RichText::new(t("Say something… (Enter sends)")).color(STEEL_DIM))
-                .margin(egui::Margin::symmetric(8, 6)),
+                .margin(egui::Margin::symmetric(9, 6)),
         );
         ta_ui::widgets::name_field(&resp, "Say something… (Enter sends)");
         if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {

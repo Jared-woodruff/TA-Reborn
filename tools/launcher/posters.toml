@@ -1,0 +1,92 @@
+# The pictures of the launcher's ways into the game (QUICK START on its Play page): what each shows.
+# Drawn by TA Reborn's own renderers on TA Reborn's own maps and worlds, and nothing of the original
+# game's: `python tools/launcher/posters.py` (its top says how).
+#
+# [[table]]: a map on the war room's table (`ta_render::sand_table`), a battle gathering on it.
+#   turn, tip    degrees: how the map is turned, and how far the eye looks down on it
+#   away, tall   table units (a map is about 2 across): the eye's distance, and the picture's height there
+#   at, shift    what is looked at, and how far from the picture's middle it stands (shares of it)
+#   night, lit, columns, wave, time   as `Gathering` has them (0 to 1), and the water's clock (seconds)
+#   starts       [x, y, colour, bright]: where a column's foot stands in the picture (shares of it, from
+#                the top left); arm, core, gold, green or white
+
+[[table]]
+name = "skirmish"
+map = "Crescent Keys"
+turn = -28
+tip = 34
+away = 2.6
+tall = 1.5
+shift = [0.0, -0.05]
+night = 1.0
+lit = 0.45
+time = 3.0
+starts = [[0.66, 0.80, "arm", 1.2], [0.52, 0.28, "core", 1.2]]
+
+[[table]]
+name = "campaign"
+map = "Redstone Mesas"
+turn = 24
+tip = 24
+away = 2.2
+tall = 1.15
+shift = [0.0, -0.10]
+night = 1.0
+lit = 0.22
+time = 3.0
+starts = [[0.30, 0.84, "gold", 1.0], [0.66, 0.66, "gold", 0.85], [0.38, 0.50, "gold", 0.7], [0.64, 0.40, "gold", 0.6], [0.46, 0.33, "gold", 0.5]]
+
+[[table]]
+name = "scenarios"
+map = "Furnace Caldera"
+turn = -16
+tip = 40
+away = 2.6
+tall = 1.45
+shift = [0.0, -0.06]
+night = 1.0
+lit = 0.42
+time = 5.0
+starts = [[0.60, 0.66, "arm", 1.3], [0.32, 0.17, "core", 1.0], [0.88, 0.20, "core", 1.0], [0.03, 0.40, "core", 0.9], [0.02, 0.90, "core", 0.9]]
+
+[[table]]
+name = "tutorial"
+map = "Greenmantle"
+turn = 18
+tip = 30
+away = 2.0
+tall = 0.95
+shift = [0.0, -0.08]
+night = 0.62
+lit = 0.30
+time = 2.0
+starts = [[0.40, 0.56, "arm", 1.2]]
+
+# [[orbit]]: the world from orbit, war crossing its night side (`ta_render::orbit`): how far the sun has
+# come up, and how long it has been going (seconds); how much of the picture is taken (its width, and its
+# middle), and how much brighter it is made; its size, for one that is no poster (no edges darkened).
+[[orbit]]
+name = "multiplayer"
+come = 0.2
+time = 6.0
+crop = [0.84, 0.56, 0.52]
+gain = 1.55
+
+# (Behind the pages that have no map of the player's own to show: no game found yet, and About.)
+[[orbit]]
+name = "orbit"
+come = 1.0
+time = 10.0
+size = [1920, 720]
+
+# (The same before the dawn: the page with no game found. The sun comes up once it is.)
+[[orbit]]
+name = "night"
+come = 0.3
+time = 10.0
+size = [1920, 720]
+
+# A scene of the space renderer's (`apps/ta_game/src/space.rs`), in a file of its own beside this one.
+[space]
+name = "conquest"
+scene = "conquest.toml"

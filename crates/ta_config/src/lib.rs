@@ -3,6 +3,7 @@
 //! read by the game; unknown or missing fields fall back to defaults so old files keep
 //! working as settings are added.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -397,8 +398,9 @@ pub const RECORD_VERSION: u32 = 51;
 /// side too.
 /// 156: reclaiming and capturing take TA's times, as Core Prime's guide gives them
 /// (`sim/work_times.rs`), and a captured unit its captor's fire order.
-/// 157: the D-gun's ball ends at its range (`WeaponType::ends_at_range`).
-pub const SIMULATION_VERSION: u32 = 157;
+/// 157: a factory destroyed takes the unit it was building with it.
+/// 158: the D-gun's ball ends at its range (`WeaponType::ends_at_range`).
+pub const SIMULATION_VERSION: u32 = 158;
 /// Records shorter than one year of simulated time are supported. Shared with the
 /// launcher's metadata reader so impossible durations cannot start endless save catch-up.
 pub const MAX_RECORD_TICKS: u64 = 30 * 3600 * 24 * 365;
@@ -600,7 +602,7 @@ impl CampaignProgress {
 
     /// Loads progress; a missing or unreadable file means a fresh start.
     pub fn load() -> CampaignProgress {
-        std::fs::read_to_string(Self::path()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+        read_patiently(&Self::path()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -612,7 +614,7 @@ impl CampaignProgress {
     /// Unreadable progress is preserved and reported instead of being reset.
     pub fn update_at(path: &Path, update: impl FnOnce(&mut Self)) -> std::io::Result<Self> {
         let _transaction = lock_settings(path)?;
-        let mut progress = match std::fs::read_to_string(path) {
+        let mut progress = match read_patiently(path) {
             Ok(text) => toml::from_str::<Self>(&text).map_err(std::io::Error::other)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(error) => return Err(error),
@@ -665,29 +667,43 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-fn publish_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
-    #[cfg(not(windows))]
-    { std::fs::rename(from, to) }
-    #[cfg(windows)]
-    {
-        use std::time::{Duration, Instant};
-        let deadline = Instant::now() + Duration::from_millis(500);
-        let mut delay = Duration::from_millis(1);
-        loop {
-            match std::fs::rename(from, to) {
-                Ok(()) => return Ok(()),
-                Err(error) => {
-                    // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
-                    // Actual permissions and wrong-kind destinations cannot heal by waiting.
-                    if !matches!(error.raw_os_error(), Some(5 | 32 | 33))
-                        || Instant::now() >= deadline
-                        || std::fs::metadata(to).is_ok_and(|m| m.is_dir() || m.permissions().readonly()) {
-                        return Err(error);
-                    }
-                    std::thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
-                    delay = (delay * 2).min(Duration::from_millis(25));
-                }
+/// Puts the finished file `from` in the place of `to`, patient with a program that has `to` open.
+pub(crate) fn publish_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
+    patiently(|| std::fs::rename(from, to), |error| {
+        // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+        // Actual permissions and wrong-kind destinations cannot heal by waiting.
+        matches!(error.raw_os_error(), Some(5 | 32 | 33)) && !std::fs::metadata(to).is_ok_and(|m| m.is_dir() || m.permissions().readonly())
+    })
+}
+
+/// Opens `path` to read it, patient with a program that keeps it to itself for a moment: a virus scanner, a
+/// backup, the game or the launcher putting a new one in its place. (What waiting cannot mend, a permission
+/// too, fails at once.)
+pub(crate) fn open_patiently(path: &Path) -> std::io::Result<std::fs::File> {
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+    patiently(|| std::fs::File::open(path), |error| matches!(error.raw_os_error(), Some(32 | 33)))
+}
+
+fn read_patiently(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    open_patiently(path)?.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// Does `act`; on Windows, where a file another program has open can be refused to everyone else, again and
+/// again for up to half a second while it fails of what `passes` by itself.
+fn patiently<T>(mut act: impl FnMut() -> std::io::Result<T>, passes: impl Fn(&std::io::Error) -> bool) -> std::io::Result<T> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let mut delay = Duration::from_millis(1);
+    loop {
+        match act() {
+            Err(error) if cfg!(windows) && passes(&error) && Instant::now() < deadline => {
+                std::thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
+                delay = (delay * 2).min(Duration::from_millis(25));
             }
+            done => return done,
         }
     }
 }
@@ -746,7 +762,7 @@ pub enum RangeOverlays {
 /// How the game's menus look (Options, INTERFACE: MENU THEME).
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MenuTheme {
-    /// TA Reborn's own: its metal, brass and pipes, its film behind the title menu.
+    /// TA Reborn's own: its plates and conduits, its wall or its film behind the title menu.
     #[default]
     Reborn,
     /// Supreme Commander: Forged Alliance's: its colours, its pictures behind the menus, its
@@ -756,14 +772,22 @@ pub enum MenuTheme {
     ForgedAlliance,
 }
 
-/// What plays behind the game's title menu.
+/// What stands behind the game's title menu.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MenuBackdrop {
-    /// A film: short scenes staged on TA Reborn's own worlds, cut together.
+    /// The wall that both sides' signs stand out of; left alone a while, the menu steps aside and the
+    /// film plays.
     #[default]
+    Wall,
+    /// A film: short scenes staged on TA Reborn's own worlds, cut together.
     Film,
     /// A battle between computer players, as it plays.
     Battle,
+}
+
+impl MenuBackdrop {
+    /// (Not written down then: whoever never chose follows what the game comes with.)
+    fn as_it_comes(&self) -> bool { *self == Self::default() }
 }
 
 /// When the coach gives advice in battle (a store running dry, a factory waiting, the
@@ -862,15 +886,25 @@ pub enum CameraStyle {
     Classic,
 }
 
-/// The visual direction for units, buildings and worlds, independent of camera and quality.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// How units and buildings are drawn, or worlds, each on its own; independent of camera and quality.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtStyle {
     /// Original TA designs with richer source-faithful geometry and materials.
-    #[default]
     Reborn,
     /// Richer detail following the original silhouettes and colours.
     Classic,
+}
+
+impl ArtStyle {
+    /// How units and buildings come.
+    pub const UNITS: ArtStyle = ArtStyle::Reborn;
+    /// How worlds come.
+    pub const WORLDS: ArtStyle = ArtStyle::Reborn;
+
+    fn as_units_come(&self) -> bool { *self == Self::UNITS }
+
+    fn as_worlds_come(&self) -> bool { *self == Self::WORLDS }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1043,8 +1077,19 @@ pub struct Graphics {
     /// 0 = original art only; up to 1.5 = strong dynamic relighting of slopes.
     pub terrain_relight: f32,
     pub camera: CameraStyle,
-    /// Art direction, kept when performance presets or camera mode change.
-    pub art_style: ArtStyle,
+    /// How units and buildings are drawn; kept when performance presets or camera mode change. (Written
+    /// down only when it is not how the game comes: a version that comes with the other one then brings
+    /// it to every player who never chose.)
+    #[serde(skip_serializing_if = "ArtStyle::as_units_come")]
+    pub unit_style: ArtStyle,
+    /// How worlds are: their ground, what grows and lies on it, the colour of it all. (Kept and written
+    /// down as `unit_style` is.)
+    #[serde(skip_serializing_if = "ArtStyle::as_worlds_come")]
+    pub world_style: ArtStyle,
+    /// The one style up to 1.1.6, of units and worlds alike: read once ([`Graphics::part_styles`]).
+    #[doc(hidden)]
+    #[serde(rename = "art_style", skip_serializing_if = "Option::is_none")]
+    pub old_art_style: Option<ArtStyle>,
     /// Local cosmetic pack for your units and allies. Loaded on launch; presets keep it.
     pub unit_skin: String,
     /// Enemy pack; empty follows `unit_skin`, preserving older global skin preferences.
@@ -1113,16 +1158,53 @@ fn custom_preset() -> Preset {
 }
 
 impl Graphics {
+    /// Older settings' one style taken for what it was: Enhanced Classic, the player's own choice, holds
+    /// for units and worlds; Reborn, which is how the game came, gives way to how it comes now.
+    fn part_styles(&mut self) {
+        if self.old_art_style.take() == Some(ArtStyle::Classic) {
+            (self.unit_style, self.world_style) = (ArtStyle::Classic, ArtStyle::Classic);
+        }
+    }
+
     pub fn enemy_skin(&self) -> &str {
         if self.enemy_unit_skin.is_empty() { &self.unit_skin } else { &self.enemy_unit_skin }
     }
 
+    /// The options a level sets ([`Preset::apply`]).
+    fn level_options(&self) -> [u32; 12] {
+        [
+            self.msaa,
+            self.shadows as u32,
+            self.effects as u32,
+            self.render_scale.to_bits(),
+            self.bloom.into(),
+            self.weather.into(),
+            self.cloud_shadows.into(),
+            self.hd_surfaces.into(),
+            self.trees_3d.into(),
+            self.ambient_occlusion.into(),
+            self.heat_haze.into(),
+            self.water_reflections as u32,
+        ]
+    }
+
     /// Whether the options a level sets ([`Preset::apply`]) differ between the two.
     pub fn level_options_differ(&self, other: &Graphics) -> bool {
-        let options = |g: &Graphics| {
-            (g.msaa, g.shadows, g.effects, g.render_scale.to_bits(), g.bloom, g.weather, g.cloud_shadows, g.hd_surfaces, g.trees_3d, g.ambient_occlusion, g.heat_haze, g.water_reflections)
+        self.level_options() != other.level_options()
+    }
+
+    /// The level whose options are nearest to these: Custom's, the one it was changed from. Auto as long
+    /// as none is picked.
+    pub fn nearest_level(&self) -> Preset {
+        if self.preset == Preset::Auto {
+            return Preset::Auto;
+        }
+        let apart = |level: Preset| {
+            let mut g = self.clone();
+            level.apply(&mut g);
+            self.level_options().into_iter().zip(g.level_options()).filter(|(a, b)| a != b).count()
         };
-        options(self) != options(other)
+        Preset::LEVELS.into_iter().min_by_key(|&level| (apart(level), level != self.preset)).unwrap_or(Preset::High)
     }
 
     /// The level the options match, or Custom. A render scale below the level's own still
@@ -1199,7 +1281,9 @@ impl Default for Graphics {
             terrain_relight: 0.35,
             shadow_depth: 0.0,
             camera: CameraStyle::Modern,
-            art_style: ArtStyle::Reborn,
+            unit_style: ArtStyle::UNITS,
+            world_style: ArtStyle::WORLDS,
+            old_art_style: None,
             unit_skin: "reborn".to_string(),
             enemy_unit_skin: String::new(),
             fps_limit: 0,
@@ -1370,6 +1454,65 @@ pub struct Mods {
     /// off.
     #[serde(deserialize_with = "mod_ids", skip_serializing_if = "Vec::is_empty")]
     pub offered: Vec<String>,
+    /// Where the mods turned off stood in the load order, by id: turned on again, each goes back
+    /// there, after a restart too.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: ModPlaces,
+    /// The mods on last found in the extra folder ([`Mods::extra_dir`]), by id, with their names:
+    /// while the folder is away (its drive unplugged, its share not there) they are told by name,
+    /// and where they were.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub in_extra: BTreeMap<String, String>,
+    /// The version of a mod the player rolled back from, by its id: that one is no longer counted
+    /// as an update waiting, nor installed with the others, until another is out.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub rolled_back: BTreeMap<String, String>,
+    /// The mods' downloads lying in the mods folders that were installed from there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub downloads: Vec<InstalledDownload>,
+    /// The mods found in the original game's folder whose offer to be added the player put away
+    /// (ids as `enabled`'s).
+    #[serde(deserialize_with = "mod_ids", skip_serializing_if = "Vec::is_empty")]
+    pub put_away: Vec<String>,
+}
+
+/// Where a mod turned off stood in the load order ([`Mods::places`]): the mod before it then (None:
+/// it was first) and its place, so that turned on again it goes back there.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ModPlace {
+    pub after: Option<String>,
+    pub index: usize,
+}
+
+/// The places of the mods turned off, by id.
+pub type ModPlaces = BTreeMap<String, ModPlace>;
+
+/// A mod's download in a mods folder that has been installed ([`Mods::downloads`]): the file as it
+/// was then (another put in its place is another download), and the mods it brought.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct InstalledDownload {
+    pub path: PathBuf,
+    pub size: u64,
+    /// When it was last written, in seconds since 1970.
+    pub modified: u64,
+    #[serde(deserialize_with = "mod_ids")]
+    pub mods: Vec<String>,
+}
+
+impl InstalledDownload {
+    /// The file at `path` as it is now, of the mods `mods`. None where there is none.
+    pub fn of(path: &Path, mods: Vec<String>) -> Option<InstalledDownload> {
+        let file = std::fs::metadata(path).ok()?;
+        let modified = file.modified().ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_secs());
+        Some(InstalledDownload { path: path.to_path_buf(), size: file.len(), modified, mods })
+    }
+
+    /// Whether the file at its path is still the one that was installed.
+    pub fn still_there(&self) -> bool {
+        InstalledDownload::of(&self.path, Vec::new()).is_some_and(|now| (now.size, now.modified) == (self.size, self.modified))
+    }
 }
 
 impl Mods {
@@ -1441,11 +1584,19 @@ impl Mods {
         true
     }
 
-    /// Forgets the set named `name`.
-    pub fn remove_set(&mut self, name: &str) {
+    /// Forgets the set named `name`: where it was among the sets, and what it was, to put back.
+    pub fn remove_set(&mut self, name: &str) -> Option<(usize, ModSet)> {
         let name = name.trim().to_lowercase();
-        self.sets.retain(|set| set.name.trim().to_lowercase() != name);
+        let at = self.sets.iter().position(|set| set.name.trim().to_lowercase() == name)?;
+        Some((at, self.sets.remove(at)))
     }
+
+    /// Puts a set forgotten back where it was ([`Mods::remove_set`]). Not over one saved under its
+    /// name since.
+    pub fn restore_set(&mut self, at: usize, set: ModSet) {
+        if self.set(&set.name).is_none() { self.sets.insert(at.min(self.sets.len()), set); }
+    }
+
     /// Whether the mod `id` is hidden from the library.
     pub fn is_hidden(&self, id: &str) -> bool {
         let id = id.to_lowercase();
@@ -1590,10 +1741,25 @@ pub struct Gameplay {
     /// The player has been told once that a second display can show the companion screen (its
     /// key), at a battle's start: not again.
     pub companion_hint_shown: bool,
-    /// What plays behind the title menu.
+    /// What stands behind the title menu. (Written down when it is not what the game comes with.)
+    #[serde(rename = "title_backdrop", skip_serializing_if = "MenuBackdrop::as_it_comes")]
     pub menu_backdrop: MenuBackdrop,
+    /// What played there up to 1.1.6, before there was the wall: read once
+    /// ([`Gameplay::take_old_backdrop`]).
+    #[serde(rename = "menu_backdrop", skip_serializing_if = "Option::is_none")]
+    pub old_menu_backdrop: Option<MenuBackdrop>,
     /// How the menus look.
     pub menu_theme: MenuTheme,
+}
+
+impl Gameplay {
+    /// The battle behind the title menu, chosen before there was the wall, stays the player's; the film was how the
+    /// game came then, and what it comes with now takes its place.
+    fn take_old_backdrop(&mut self) {
+        if self.old_menu_backdrop.take() == Some(MenuBackdrop::Battle) && self.menu_backdrop.as_it_comes() {
+            self.menu_backdrop = MenuBackdrop::Battle;
+        }
+    }
 }
 
 impl Default for Gameplay {
@@ -1646,7 +1812,8 @@ impl Default for Gameplay {
             companion: false,
             companion_display: String::new(),
             companion_hint_shown: false,
-            menu_backdrop: MenuBackdrop::Film,
+            menu_backdrop: MenuBackdrop::default(),
+            old_menu_backdrop: None,
             menu_theme: MenuTheme::Reborn,
         }
     }
@@ -1891,8 +2058,11 @@ impl Config {
     pub fn try_load_from(path: &Path) -> Result<Config, LoadError> {
         match read_settings(path) {
             Ok(text) => {
-                let config: Config = toml::from_str(&text).map_err(|e| LoadError::Invalid(e.to_string()))?;
+                let mut config: Config = toml::from_str(&text).map_err(|e| LoadError::Invalid(e.to_string()))?;
                 *config.save_baseline.0.lock().unwrap_or_else(|e| e.into_inner()) = toml::Value::try_from(&config).ok().map(std::sync::Arc::new);
+                // (After the baseline: the next save writes down what this finds, and leaves the old key out.)
+                config.graphics.part_styles();
+                config.gameplay.take_old_backdrop();
                 Ok(config)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(LoadError::Missing),
@@ -2005,7 +2175,7 @@ fn read_settings(path: &Path) -> std::io::Result<String> {
         check_settings_size(metadata.len())
     };
     ordinary(std::fs::metadata(path)?)?;
-    let file = std::fs::File::open(path)?;
+    let file = open_patiently(path)?;
     ordinary(file.metadata()?)?;
     let mut text = String::new();
     file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text)?;
@@ -2427,21 +2597,21 @@ mod preset_tests {
     }
 
     #[test]
-    fn art_style_is_independent_of_camera_and_quality_presets() {
-        for art_style in [ArtStyle::Reborn, ArtStyle::Classic] {
+    fn art_styles_are_independent_of_camera_and_quality_presets() {
+        use ArtStyle::{Classic, Reborn};
+        for (unit_style, world_style) in [(Reborn, Reborn), (Reborn, Classic), (Classic, Reborn), (Classic, Classic)] {
             for camera in [CameraStyle::Modern, CameraStyle::Classic] {
                 for preset in Preset::LEVELS {
-                    let mut graphics = Graphics { art_style, camera, ..Default::default() };
+                    let mut graphics = Graphics { unit_style, world_style, camera, ..Default::default() };
                     preset.apply(&mut graphics);
-                    assert_eq!(graphics.art_style, art_style);
+                    assert_eq!((graphics.unit_style, graphics.world_style), (unit_style, world_style));
                     assert_eq!(graphics.camera, camera);
                     assert_eq!(graphics.matching_preset(), preset);
-                    let mut other_art = graphics.clone();
-                    other_art.art_style = if art_style == ArtStyle::Reborn { ArtStyle::Classic } else { ArtStyle::Reborn };
+                    let other_art = Graphics { unit_style: world_style, world_style: unit_style, ..graphics.clone() };
                     assert!(!graphics.level_options_differ(&other_art));
-                    assert_eq!(other_art.matching_preset(), preset, "art style never turns a quality level into Custom");
+                    assert_eq!(other_art.matching_preset(), preset, "a style never turns a quality level into Custom");
                     graphics.hd_surfaces = !graphics.hd_surfaces;
-                    assert_eq!(graphics.art_style, art_style);
+                    assert_eq!((graphics.unit_style, graphics.world_style), (unit_style, world_style));
                 }
             }
         }
@@ -2543,10 +2713,41 @@ mod tests {
         let mut config = Config { mods: mods.clone(), ..Default::default() };
         let read: Config = toml::from_str(&toml::to_string_pretty(&config).unwrap()).unwrap();
         assert_eq!(read.mods.sets, mods.sets);
+        // (Forgotten, and put back where it was; but not over one of its name saved since.)
+        let (at, gone) = config.mods.remove_set("Escalation night").expect("a set of that name");
+        assert_eq!((at, config.mods.sets.len()), (0, 1));
+        config.mods.restore_set(at, gone.clone());
+        assert_eq!(config.mods.sets, mods.sets, "as before");
+        config.mods.restore_set(at, gone);
+        assert_eq!(config.mods.sets, mods.sets, "once");
+        assert_eq!(config.mods.remove_set("no such set"), None);
         config.mods.remove_set("naval");
         assert_eq!(config.mods.sets.len(), 1);
         for n in 0..MOD_SETS + 3 { config.mods.save_set(&format!("Set {n}"), &order(&["a"])); }
         assert_eq!(config.mods.sets.len(), MOD_SETS, "the oldest go");
+    }
+
+    /// What the launcher keeps of the mods beside those on (where those off stood, those of the
+    /// extra folder, the version rolled back from, the downloads installed, the offers put away)
+    /// is written and read back; a player with none has none of it in the file, and an older file
+    /// reads as before.
+    #[test]
+    fn what_is_kept_of_the_mods_roundtrips_and_is_not_written_where_there_is_none() {
+        let old: Config = toml::from_str("[mods]\nenabled = [\"escalation\"]\n").unwrap();
+        assert_eq!(old.mods, Mods { enabled: vec!["escalation".into()], ..Mods::default() });
+        let written = toml::to_string_pretty(&Config::default()).unwrap();
+        for key in ["places", "in_extra", "rolled_back", "downloads", "put_away"] {
+            assert!(!written.contains(key), "{key}: {written}");
+        }
+        let mut config = Config::default();
+        config.mods.places.insert("first".into(), ModPlace { after: None, index: 0 });
+        config.mods.places.insert("later".into(), ModPlace { after: Some("first".into()), index: 1 });
+        config.mods.in_extra.insert("usb-tanks".into(), "Usb Tanks".into());
+        config.mods.rolled_back.insert("escalation".into(), "11.3.0".into());
+        config.mods.downloads.push(InstalledDownload { path: PathBuf::from("mods/Pack.zip"), size: 1 << 33, modified: 1_700_000_000, mods: vec!["pack".into()] });
+        config.mods.put_away = vec!["taesc".into()];
+        let read: Config = toml::from_str(&toml::to_string_pretty(&config).unwrap()).unwrap();
+        assert_eq!(read.mods, config.mods);
     }
 
     #[test]
@@ -2640,27 +2841,95 @@ mod tests {
     }
 
     #[test]
-    fn art_style_defaults_to_reborn_in_new_and_older_settings() {
-        assert_eq!(Config::default().graphics.art_style, ArtStyle::Reborn);
+    fn units_and_worlds_come_as_reborns() {
         for text in ["", "[graphics]\n", "[graphics]\ncamera = \"Classic\"\nhd_surfaces = false\npreset = \"Low\"\n"] {
             let config: Config = toml::from_str(text).unwrap();
-            assert_eq!(config.graphics.art_style, ArtStyle::Reborn);
+            assert_eq!((config.graphics.unit_style, config.graphics.world_style), (ArtStyle::Reborn, ArtStyle::Reborn));
         }
     }
 
+    /// A style is written down when the player chose another than the game comes with, and only then.
     #[test]
-    fn art_style_saves_and_loads_with_stable_names() {
+    fn art_styles_are_saved_when_chosen() {
+        use ArtStyle::{Classic, Reborn};
         let dir = std::env::temp_dir().join(format!("ta_art_style_{}", std::process::id()));
         let path = dir.join(CONFIG_FILE);
-        for (art_style, name) in [(ArtStyle::Reborn, "reborn"), (ArtStyle::Classic, "classic")] {
+        for (unit_style, world_style, written) in [(Reborn, Reborn, [None, None]), (Classic, Reborn, [Some("classic"), None]), (Reborn, Classic, [None, Some("classic")]), (Classic, Classic, [Some("classic"), Some("classic")])] {
             let config = Config {
-                graphics: Graphics { art_style, camera: CameraStyle::Classic, hd_surfaces: false, ..Default::default() },
+                graphics: Graphics { unit_style, world_style, camera: CameraStyle::Classic, hd_surfaces: false, ..Default::default() },
                 ..Default::default()
             };
             config.save_to(&path).unwrap();
-            let text = std::fs::read_to_string(&path).unwrap();
-            assert!(text.contains(&format!("art_style = \"{name}\"")));
+            let file: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(["unit_style", "world_style"].map(|key| file["graphics"].get(key).and_then(|v| v.as_str())), written);
             assert_eq!(Config::try_load_from(&path).unwrap(), config);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What played behind the title menu in the versions before the wall: the battle, which was the player's choice,
+    /// stays theirs; the film was how the game came, and the wall takes its place. The first save leaves the old key
+    /// out, and what is chosen after it holds, the wall written down by neither.
+    #[test]
+    fn the_title_menus_backdrop_of_older_settings_is_taken_once() {
+        use MenuBackdrop::{Battle, Film, Wall};
+        let dir = std::env::temp_dir().join(format!("ta_old_menu_backdrop_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(CONFIG_FILE);
+        for (old, taken) in [("Film", Wall), ("Battle", Battle)] {
+            let text = format!("[gameplay]\nmenu_backdrop = \"{old}\"\nunit_limit = 750\nsomething_newer = 3\n");
+            std::fs::write(&path, &text).unwrap();
+            let mut config = Config::try_load_from(&path).unwrap();
+            assert_eq!((config.gameplay.menu_backdrop, config.gameplay.old_menu_backdrop), (taken, None), "{old}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "reading it writes nothing");
+            config.save_keeping_launcher(&path).unwrap();
+            let file = || toml::from_str::<toml::Value>(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert!(file()["gameplay"].get("menu_backdrop").is_none(), "{:?}", file());
+            assert_eq!(file()["gameplay"]["something_newer"].as_integer(), Some(3), "what this version does not know stays");
+            assert_eq!(Config::try_load_from(&path).unwrap().gameplay.menu_backdrop, taken, "{old}");
+            // Chosen anew, in the game and in the launcher.
+            for launcher in [false, true] {
+                for backdrop in [Film, Battle, Wall] {
+                    config.gameplay.menu_backdrop = backdrop;
+                    if launcher { config.save_to(&path).unwrap() } else { config.save_keeping_launcher(&path).unwrap() }
+                    assert_eq!(Config::try_load_from(&path).unwrap().gameplay.menu_backdrop, backdrop);
+                    assert_eq!(file()["gameplay"].get("title_backdrop").is_some(), backdrop != Wall);
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The one style of the versions before: Enhanced Classic, which was the player's choice, stays theirs
+    /// for units and worlds; Reborn was how the game came, and what it comes with now takes its place. The
+    /// first save leaves the old key out, and what is chosen after it holds.
+    #[test]
+    fn the_one_style_of_older_settings_is_taken_apart_once() {
+        use ArtStyle::{Classic, Reborn};
+        let dir = std::env::temp_dir().join(format!("ta_old_art_style_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(CONFIG_FILE);
+        for (old, style) in [("reborn", Reborn), ("classic", Classic)] {
+            let text = format!("[graphics]\nart_style = \"{old}\"\nmsaa = 8\nsomething_newer = 3\n");
+            std::fs::write(&path, &text).unwrap();
+            let mut config = Config::try_load_from(&path).unwrap();
+            assert_eq!((config.graphics.unit_style, config.graphics.world_style, config.graphics.old_art_style), (style, style, None), "{old}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "reading it writes nothing");
+            config.save_keeping_launcher(&path).unwrap();
+            let file: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert!(file["graphics"].get("art_style").is_none(), "{file:?}");
+            assert_eq!(file["graphics"]["something_newer"].as_integer(), Some(3), "what this version does not know stays");
+            let read = Config::try_load_from(&path).unwrap().graphics;
+            assert_eq!((read.unit_style, read.world_style), (style, style), "{old}");
+            // Chosen anew, both ways, in the game and in the launcher.
+            for launcher in [false, true] {
+                for (unit_style, world_style) in [(Reborn, Classic), (Classic, Reborn)] {
+                    (config.graphics.unit_style, config.graphics.world_style) = (unit_style, world_style);
+                    if launcher { config.save_to(&path).unwrap() } else { config.save_keeping_launcher(&path).unwrap() }
+                    let read = Config::try_load_from(&path).unwrap().graphics;
+                    assert_eq!((read.unit_style, read.world_style), (unit_style, world_style));
+                }
+            }
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2995,6 +3264,36 @@ mod atomic_write_tests {
         writer.join().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), expected);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "successful retry cleans up its owned temp file");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The settings and the progress are read all the same while another program has their file to itself for a
+    /// moment; one that is not there is said to be missing at once.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_a_moment_is_read_all_the_same() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("ta_config_held_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (settings, progress) = (dir.join("config.toml"), dir.join("progress.toml"));
+        let mut config = Config::default();
+        config.gameplay.player_name = "Kestrel".into();
+        config.save_to(&settings).unwrap();
+        CampaignProgress::update_at(&progress, |p| p.complete("arm campaign", 3)).unwrap();
+        let held = |path: &Path, read: &mut dyn FnMut()| {
+            let holder = std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
+            assert_eq!(std::fs::File::open(path).unwrap_err().raw_os_error(), Some(32), "nobody else may read it");
+            std::thread::scope(|scope| {
+                scope.spawn(move || { std::thread::sleep(Duration::from_millis(60)); drop(holder); });
+                read();
+            });
+        };
+        held(&settings, &mut || assert_eq!(Config::try_load_from(&settings).unwrap().gameplay.player_name, "Kestrel"));
+        held(&progress, &mut || assert_eq!(CampaignProgress::update_at(&progress, |_| {}).unwrap().completed["arm campaign"], 4));
+        let began = Instant::now();
+        assert!(matches!(Config::try_load_from(&dir.join("none.toml")), Err(LoadError::Missing)));
+        assert!(open_patiently(&dir.join("none.toml")).is_err() && began.elapsed() < Duration::from_millis(400), "nothing to wait for");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

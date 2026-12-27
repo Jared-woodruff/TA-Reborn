@@ -7,7 +7,7 @@ use egui::{Color32, Rect, RichText, Sense, Shape, Stroke, pos2, vec2};
 use ta_data::mission::{BriefColor, Goal, Mission};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::scroll::{self, Behind};
-use ta_ui::widgets as w;
+use ta_ui::widgets::{self as w, ListLook};
 
 use crate::page_fit::PageFit;
 use crate::setup::{Assets, GameSetup};
@@ -65,13 +65,9 @@ impl CampaignPage {
         self.missions.entry(file.to_string()).or_insert_with(|| Mission::load(&assets.vfs, file)).as_ref()
     }
 
-    /// The map mission `file` is fought on, and where most of the player's forces begin on it.
-    pub fn ground(&mut self, assets: &Assets, file: &str) -> (String, Option<(f32, f32)>) {
-        let difficulty = self.difficulty();
-        match self.mission(assets, file) {
-            Some(m) => (map_name(m), crate::briefing::most_of(&crate::briefing::forces(m, difficulty))),
-            None => (file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_string(), None),
-        }
+    /// The map mission `file` is fought on.
+    pub fn ground(&mut self, assets: &Assets, file: &str) -> String {
+        self.mission(assets, file).map_or_else(|| file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_string(), map_name)
     }
 
     fn glamour(&mut self, ctx: &egui::Context, assets: &Assets, name: &str) -> Option<egui::TextureHandle> {
@@ -148,7 +144,7 @@ impl CampaignPage {
     /// The campaigns, and the missions of the one chosen, down to `foot`.
     fn mission_list(&mut self, ui: &mut egui::Ui, assets: &Assets, campaign: &ta_data::mission::Campaign, progress: &ta_config::CampaignProgress, unlocked: usize, foot: f32) {
         panel::section(ui, "OPERATIONS");
-        egui::ComboBox::from_id_salt("campaign").width(LIST).selected_text(RichText::new(campaign_title(&campaign.title)).font(strong(14.0))).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("campaign").width(LIST).selected_text(RichText::new(campaign_title(&campaign.title)).font(strong(14.0))).show_list(ui, |ui| {
             for (i, c) in assets.campaigns.iter().enumerate() {
                 let done = progress.completed.get(&c.id).copied().unwrap_or(0);
                 let label = format!("{}   ·   {}/{}", campaign_title(&c.title), done.min(c.missions.len()), c.missions.len());
@@ -183,7 +179,7 @@ impl CampaignPage {
                     } else if locked {
                         RichText::new(ta_ui::i18n::t("LOCKED")).font(strong(11.0))
                     } else {
-                        RichText::new(ta_ui::i18n::t("NEXT")).font(strong(11.0)).color(AMBER)
+                        RichText::new(ta_ui::i18n::t("NEXT")).font(strong(11.0)).color(CREAM)
                     };
                     let row = panel::numbered_row(ui, i == self.mission, !locked, i + 1, campaign.missions.len(), RichText::new(name), Some(status));
                     if reveal && i == self.mission {
@@ -210,7 +206,7 @@ impl CampaignPage {
         if !mission.planet.is_empty() {
             place = format!("{place} · {}", ta_ui::i18n::upper(ta_ui::i18n::td(&mission.planet)));
         }
-        ui.label(w::caption(&place).color(AMBER));
+        ui.label(w::caption(&place).color(CREAM));
         let title = mission_title(if entry.name.is_empty() { &mission.name } else { &entry.name });
         w::fitted_title(ui, &title, 32.0, TEXT_BRIGHT);
         ui.add_space(4.0);
@@ -289,7 +285,7 @@ impl CampaignPage {
             let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall + 10.0), Sense::hover());
             let share = (1.0 - tall / whole) * 0.5;
             ui.painter().image(tex.id(), cell.shrink(5.0), Rect::from_min_max(pos2(0.0, share), pos2(1.0, 1.0 - share)), Color32::WHITE);
-            ui.painter().add(ta_ui::metal::bezel(cell.shrink(5.0), 4.0, true));
+            ui.painter().add(ta_ui::metal::bezel(ui.ctx(), cell.shrink(5.0), 4.0, true));
         }
         let from = ui.cursor().top();
         panel::section(ui, "OBJECTIVES");
@@ -303,7 +299,7 @@ impl CampaignPage {
         let from = ui.cursor().top();
         // A mission the mods that are on can't play: said so, and not offered.
         if let Some(why) = why_not {
-            ui.label(RichText::new(ta_ui::i18n::t(NOT_PLAYABLE)).font(strong(13.0)).color(RED).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+            ui.label(RichText::new(ta_ui::i18n::t(NOT_PLAYABLE)).font(strong(13.0)).color(RED));
             ui.add(egui::Label::new(RichText::new(why).color(Color32::from_rgb(236, 150, 136))).wrap());
             ui.add_space(6.0);
         }
@@ -326,7 +322,7 @@ impl CampaignPage {
     }
 }
 
-/// What a mission marks on its map: the ground its goals name in amber and the lines its units are
+/// What a mission marks on its map: the ground its goals name in cream and the lines its units are
 /// to cross (one the enemy's must not, in red), what each asks under the pointer; the player's
 /// `forces`, each unit a dot of their colour lying on the ground, and a pin where most of them stand.
 pub(crate) fn mark_mission(ui: &egui::Ui, assets: &Assets, placed: &crate::map_preview::Placed, victory: &[Goal], defeat: &[Goal], forces: &[(f32, f32)]) {
@@ -337,7 +333,7 @@ pub(crate) fn mark_mission(ui: &egui::Ui, assets: &Assets, placed: &crate::map_p
     for (i, goal) in victory.iter().chain(defeat).enumerate() {
         let mark = match goal {
             Goal::MoveUnitToRadius { x, z, radius, .. } => {
-                placed.mark_ground(&painter, (*x, *z), *radius, AMBER_BRIGHT, time.map(|t| (t * 0.45).fract() as f32));
+                placed.mark_ground(&painter, (*x, *z), *radius, CREAM_BRIGHT, time.map(|t| (t * 0.45).fract() as f32));
                 let across = 2.0 * (*radius * placed.scale_at(*x, *z)).max(12.0);
                 Rect::from_center_size(placed.at(*x, *z), vec2(across, across))
             }
@@ -351,7 +347,7 @@ pub(crate) fn mark_mission(ui: &egui::Ui, assets: &Assets, placed: &crate::map_p
                     Toward::South => ((0.0, on(line.at, h)), (w, on(line.at, h)), (w * 0.5, on(line.at, h)), (w * 0.5, h * 4.0)),
                     Toward::North => ((0.0, on(line.at, h)), (w, on(line.at, h)), (w * 0.5, on(line.at, h)), (w * 0.5, -h * 4.0)),
                 };
-                let colour = if goal.is_victory() { AMBER_BRIGHT } else { RED };
+                let colour = if goal.is_victory() { CREAM_BRIGHT } else { RED };
                 placed.mark_line(&painter, a, b, colour);
                 placed.advance(&painter, middle, beyond, colour, time);
                 Rect::from_center_size(placed.at(middle.0, middle.1), vec2(44.0, 44.0))
@@ -368,7 +364,7 @@ pub(crate) fn mark_mission(ui: &egui::Ui, assets: &Assets, placed: &crate::map_p
         const MARKER: f32 = 11.0;
         let c = placed.marker_at(x, z, MARKER);
         placed.pin(&painter, x, z, MARKER, ours);
-        painter.circle(c, MARKER - 1.5, ours, Stroke::new(1.5, Color32::from_black_alpha(220)));
+        crate::map_preview::plate(&painter, c, MARKER - 1.5, ours);
         let text = w::fitted_galley(ui, |size| RichText::new(ta_ui::i18n::t("YOU")).font(strong(size)), 8.5, 2.0 * MARKER - 6.0, 0.7);
         painter.galley_with_override_text_color((c - text.size() / 2.0).round(), text, Color32::WHITE);
         let mark = Rect::from_center_size(c, vec2(2.0 * MARKER + 4.0, 2.0 * MARKER + 4.0));
@@ -511,14 +507,14 @@ pub(crate) fn dashes(title: &str) -> std::borrow::Cow<'_, str> {
     if title.contains(" - ") { title.replace(" - ", " \u{2013} ").into() } else { title.into() }
 }
 
-/// A goal of a mission's or a scenario's: what wins it after a brass diamond, what loses it after a
+/// A goal of a mission's or a scenario's: what wins it after a cream diamond, what loses it after a
 /// red cross.
 pub fn goal_row(ui: &mut egui::Ui, text: &str, win: bool) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::hover());
         let c = r.center();
         if win {
-            ui.painter().add(Shape::convex_polygon(vec![pos2(c.x, c.y - 5.0), pos2(c.x + 5.0, c.y), pos2(c.x, c.y + 5.0), pos2(c.x - 5.0, c.y)], AMBER, Stroke::NONE));
+            ui.painter().add(Shape::convex_polygon(vec![pos2(c.x, c.y - 5.0), pos2(c.x + 5.0, c.y), pos2(c.x, c.y + 5.0), pos2(c.x - 5.0, c.y)], CREAM, Stroke::NONE));
         } else {
             let s = Stroke::new(1.8, RED);
             ui.painter().line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], s);
@@ -553,7 +549,7 @@ fn briefing_job(brief: &[(BriefColor, String)], width: f32) -> egui::text::Layou
     for (color, text) in brief {
         let c = match color {
             BriefColor::Plain => TEXT,
-            BriefColor::Yellow => AMBER_BRIGHT,
+            BriefColor::Yellow => CREAM_BRIGHT,
             BriefColor::Red => RED,
         };
         job.append(text, 0.0, egui::TextFormat { font_id: body(15.0), color: c, line_height: Some(BRIEF_LINE), ..Default::default() });

@@ -20,7 +20,7 @@ fn line(ui: &mut egui::Ui, dot: Color32, text: String, value: Option<String>) ->
         ui.label(RichText::new(text).font(body(13.0)).color(pal().text_bright));
         if let Some(value) = value {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(value).font(mono(13.0)).color(pal().text));
+                ui.label(RichText::new(value).font(crate::theme::value(13.0)).color(pal().text));
             });
         }
     })
@@ -56,7 +56,7 @@ impl Hud {
             ui.spacing_mut().item_spacing.y = 3.0;
             let name = ta_ui::i18n::upper(&game.map_title);
             let title = if cs.defence { tf("DEFENCE OF {name}", &[("name", &name)]) } else { tf("BATTLE FOR {name}", &[("name", &name)]) };
-            ui.label(RichText::new(title).font(strong(13.0)).color(if cs.defence { pal().bad } else { pal().accent_bright }).extra_letter_spacing(ta_ui::i18n::tracking(1.0)));
+            ui.label(RichText::new(title).font(strong(13.0)).color(if cs.defence { pal().bad } else { pal().accent_bright }));
             // (Every enemy of a Conquest battle plays as well as the others.)
             let strength = enemies.first().map_or_else(String::new, |&d| crate::conquest_ui::strength_text(enemies.len(), d));
             ui.label(RichText::new(tf("CONQUEST · BATTLE {n}", &[("n", &(cs.battle + 1))])).font(strong(11.0)).color(pal().steel));
@@ -98,7 +98,7 @@ impl Hud {
             }
             // The veterans standing, those who came along and those ranked since (and any the
             // world had no room for).
-            line(ui, Color32::from_rgb(150, 190, 240), t("Veterans standing").into(), Some(standing.to_string()))
+            line(ui, pal().good, t("Veterans standing").into(), Some(standing.to_string()))
                 .on_hover_text(t("Ranked units still standing when the battle is won join your veterans."));
             if stayed > 0 {
                 let text = if stayed > 1 { tf("{n} veterans could not land here and wait at home", &[("n", &stayed)]) } else { t("A veteran could not land here and waits at home").into() };

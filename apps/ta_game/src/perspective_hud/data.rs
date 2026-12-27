@@ -11,10 +11,11 @@ use ta_ui::i18n::t;
 use egui::Color32;
 use glam::Vec3;
 
-use super::{AMBER, AMBER_BRIGHT, GREEN, PHOSPHOR, RED};
+use super::PHOSPHOR;
 use crate::effects::Weather;
 use crate::game::Game;
 use crate::perspective::{HudState, Perspective, WeaponState};
+use crate::theme::{CREAM_BRIGHT, GREEN, RED, WARN};
 
 /// A TA pixel taken as a quarter of a metre: a speed of one pixel a tick is 27 km/h.
 pub const METRES_PER_PX: f32 = 0.25;
@@ -144,9 +145,9 @@ impl Weapon {
             let blink = refusing(now, refused) && !steady && ((now - refused) * 6.0).rem_euclid(2.0) < 1.0;
             [if blink { RED.gamma_multiply(0.25) } else { RED }; 2]
         } else if self.charged() {
-            [if off { AMBER_BRIGHT } else { GREEN }; 2]
+            [if off { CREAM_BRIGHT } else { GREEN }; 2]
         } else {
-            [if self.charging() || !self.state.ready { AMBER } else { GREEN }, PHOSPHOR]
+            [if self.charging() || !self.state.ready { WARN } else { GREEN }, PHOSPHOR]
         }
     }
 
@@ -439,7 +440,7 @@ mod tests {
         assert_eq!(seen(&weapon(0.0, None, true), false).len(), 2);
         assert_eq!(seen(&weapon(0.0, None, true), true), [[RED; 2]]);
         assert_eq!(weapon(0.0, None, true).colours(12.0, 10.0, false), [RED; 2], "the moment past");
-        assert_eq!(seen(&weapon(0.0, Some(0.5), false), false), [[AMBER, PHOSPHOR]]);
+        assert_eq!(seen(&weapon(0.0, Some(0.5), false), false), [[WARN, PHOSPHOR]]);
         // It refuses no more for as long as it blinks.
         assert_eq!([9.9, 10.0, 10.99, 11.0].map(|now| refusing(now, 10.0)), [false, true, true, false]);
     }

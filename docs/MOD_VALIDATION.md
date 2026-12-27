@@ -266,8 +266,9 @@ original game's).
   unreadable (`theme.unreadable`), a font the game's interface does not read
   (`theme.font`) or one the HUD shows at less than 85% or more than 115% of its size, fitting its
   lines, far from 1.2 times its size, to its own (`theme.font_scaled`), text or an accent hard to read where it is drawn (`theme.contrast`, under 4.5:1
-  and 3:1, the theme's own and each side's: on its panels' colour, on its plates' picture's
-  average colour, and on the sides' own dark metal where it gives the plates no picture), a side
+  and 3:1, the theme's own and each side's: on its panels' colour, on the average
+  colour of each of its pictures, and on TA Reborn's etched wall where it gives the column or the
+  bars no picture), a side
   the game has not (`theme.side`). And a `requires_reborn` that is not a version
   (`presentation.requires`): the mod is then mounted in any TA Reborn.
 - **Translations** (`lang/<code>.toml`, [MODDING.md](MODDING.md#translations); `ta_data::lang`,

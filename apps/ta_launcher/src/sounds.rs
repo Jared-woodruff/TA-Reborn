@@ -7,6 +7,10 @@
 //! and the sounds join a moment later; with no install, or the settings off, it stays silent.
 //! A track plays on by itself: the interface is woken for the music only as it ends (its length
 //! read as it starts), never drawn over and over for it.
+//!
+//! The sound device's stream runs only while there is something to play, or may be at any moment
+//! (someone at the launcher): for as long as a program streams, silence too, the computer does not
+//! go to sleep by itself. With the launcher's sounds and music both off, no device is opened.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,11 +18,38 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use ta_audio::{AudioEngine, AudioSettings, Mood, MusicConfig, SoundBank, SoundSource, UiSounds};
+use ta_audio::{AudioEngine, AudioSettings, Bus, Mood, MusicConfig, SoundBank, SoundSource, UiSounds};
+use ta_ui::settings::Volume;
 use ta_vfs::Vfs;
 
 /// Seconds the music takes to fade in or out.
 const FADE: f32 = 1.6;
+
+/// Seconds with nobody at the computer (no key, no mouse, in any window: [`last_input`]) after which
+/// the music fades out, to come back once the launcher is touched: one left open does not play all
+/// night.
+const UNTOUCHED: f64 = 600.0;
+
+/// Seconds the device's stream runs on after what last needed it, or a touch: the next click is
+/// heard at once, and its sound has long ended when the stream stops.
+const LINGER: f64 = 20.0;
+
+/// Seconds the music plays as loud as the game plays it once MUSIC has been set ([`Sounds::hear`]).
+const HEARD: f64 = 4.0;
+
+/// When the computer was last touched, whatever window it was for, as the system counts its time
+/// (Windows); None elsewhere, where only the launcher's own input tells of anyone, and in tests.
+fn last_input() -> Option<u32> {
+    #[cfg(all(windows, not(test)))]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if unsafe { GetLastInputInfo(&mut last) }.as_bool() {
+            return Some(last.dwTime);
+        }
+    }
+    None
+}
 
 /// The launcher's music: TA's calmer tracks, the briefing's drone and the building music,
 /// shuffled, coming and going slowly.
@@ -136,13 +167,18 @@ pub struct Sounds {
     /// `--film`: the sounds are named for the film's sound log, never played.
     filming: bool,
     named: Option<UiSounds>,
-    last: Instant,
+    /// When the sounds began, and how many seconds ago as of this frame: the clock they go by.
+    /// It goes on while nothing is drawn (the window minimised), when egui's stands still.
+    began: Instant,
+    now: f64,
     /// The volumes last applied.
     applied: Option<ta_config::Audio>,
     /// The music: how loud it is now, whether a playlist is asked for, a track skip asked for.
     music: MusicFade,
     music_on: bool,
     skip: bool,
+    /// Until when the music plays as loud as in the game, its volume just set.
+    heard_until: f64,
     /// The track playing (a VFS path, or `file:` and a path), and whether the install has
     /// music at all.
     playing_track: Option<String>,
@@ -150,6 +186,14 @@ pub struct Sounds {
     /// How long the track playing is, and since when none has played (between two tracks).
     length: TrackLength,
     silent_since: Option<Instant>,
+    /// When the launcher was last touched, when the computer was last known to be, and when the
+    /// device last had something to play; the computer's last input, as last seen, and egui's
+    /// time of the last frame drawn whose events were looked at.
+    touched: f64,
+    present: f64,
+    needed: f64,
+    last_input: Option<u32>,
+    seen: f64,
 }
 
 impl Sounds {
@@ -167,7 +211,7 @@ impl Sounds {
                 Some((Arc::new(vfs), ui))
             })
         });
-        Sounds { loading, playing: None, filming, named: None, last: Instant::now(), applied: None, music: MusicFade::default(), music_on: false, skip: false, playing_track: None, has_music: false, length: TrackLength::default(), silent_since: None }
+        Sounds { loading, playing: None, filming, named: None, began: Instant::now(), now: 0.0, applied: None, music: MusicFade::default(), music_on: false, skip: false, heard_until: f64::NEG_INFINITY, playing_track: None, has_music: false, length: TrackLength::default(), silent_since: None, touched: 0.0, present: 0.0, needed: f64::NEG_INFINITY, last_input: None, seen: f64::NEG_INFINITY }
     }
 
     /// The install's sounds are known (or there is no install to know them from).
@@ -197,17 +241,14 @@ impl Sounds {
             && let Some(Ok(Some((vfs, ui)))) = self.loading.take().map(|l| l.join())
         {
             let bank = Arc::new(SoundBank::from_vfs(vfs));
-            // (Silent to begin with: the music fades in, see `update`.)
+            // (Silent to begin with: the music fades in, and the device is opened once there is
+            // something to play, see `music`.)
             let quiet = ta_config::Audio { music: 0.0, ..audio.clone() };
-            match AudioEngine::new(AudioSettings::from(&quiet), bank) {
-                Ok(mut engine) => {
-                    engine.set_music_config(playlist());
-                    engine.music_mut().set_user_tracks(&ta_config::music_files(audio), audio.user_music);
-                    self.has_music = !engine.music().playlist(Mood::Briefing).is_empty();
-                    self.playing = Some((engine, ui));
-                }
-                Err(e) => log::warn!("launcher sounds: {e}"),
-            }
+            let mut engine = AudioEngine::new_suspended(AudioSettings::from(&quiet), bank);
+            engine.set_music_config(playlist());
+            engine.music_mut().set_user_tracks(&ta_config::music_files(audio), audio.user_music);
+            self.has_music = !engine.music().playlist(Mood::Briefing).is_empty();
+            self.playing = Some((engine, ui));
         }
         let on = audio.launcher_sounds && self.playing.is_some();
         ta_ui::sound::enable(ctx, on);
@@ -248,19 +289,64 @@ impl Sounds {
             && audio.launcher_sounds
             && let Some(name) = ui.get(sound.event())
         {
+            engine.resume();
             engine.play_ui(name, 0.8);
+            // (One that came by itself, a notice's: a frame once the device may rest again.)
+            self.needed = self.now;
+            ctx.request_repaint_after(Duration::from_secs_f64(LINGER));
+        }
+    }
+
+    /// A volume just set, heard where the launcher has its sounds on: MASTER VOLUME and SOUND EFFECTS on a
+    /// shot, UNIT VOICES on a unit's answer; MUSIC on the launcher's own, where it plays, as loud for a moment
+    /// as the game plays it. (LAUNCHER MUSIC VOLUME is heard on it as it is.)
+    pub fn hear(&mut self, ctx: &egui::Context, audio: &ta_config::Audio, volume: Volume) {
+        let Some((engine, _)) = self.playing.as_mut() else { return };
+        let bus = match volume {
+            Volume::Master | Volume::Effects => Bus::Effects,
+            Volume::Voices => Bus::Voice,
+            Volume::Music => {
+                self.heard_until = self.now + HEARD;
+                ctx.request_repaint();
+                return;
+            }
+            Volume::Launcher => return,
+        };
+        if audio.launcher_sounds {
+            engine.resume();
+            engine.hear(bus);
+            self.needed = self.now;
         }
     }
 
     /// Every frame, from `logic` (which runs minimised too, when nothing is drawn): the music
     /// follows the settings, keeps `quiet` (the game playing, the launcher minimised) fading in
-    /// and out, and goes on to its next track, a frame asked for when that is due ([`music_wake`]).
+    /// and out, and goes on to its next track, a frame asked for when that is due ([`music_wake`]);
+    /// the device rests once it has had nothing to play for a while ([`LINGER`]).
     pub fn music(&mut self, ctx: &egui::Context, audio: &ta_config::Audio, quiet: bool) {
+        self.music_at(self.began.elapsed().as_secs_f64(), ctx, audio, quiet);
+    }
+
+    /// [`Sounds::music`], `now` seconds after the sounds began.
+    fn music_at(&mut self, now: f64, ctx: &egui::Context, audio: &ta_config::Audio, quiet: bool) {
         if self.filming {
             return;
         }
-        let dt = self.last.elapsed().as_secs_f32();
-        self.last = Instant::now();
+        let dt = (now - self.now) as f32;
+        self.now = now;
+        // (Minimised, egui still has the events of the last frame drawn: those count once.)
+        let (drawn, events) = ctx.input(|i| (i.time, i.raw.events.iter().any(|e| !matches!(e, egui::Event::Screenshot { .. }))));
+        let touched = events && drawn != self.seen;
+        self.seen = drawn;
+        if touched {
+            self.touched = now;
+        }
+        // (Someone at work in another window may be listening: their input counts for the music.)
+        let last_input = last_input();
+        if touched || last_input != self.last_input {
+            self.present = now;
+        }
+        self.last_input = last_input;
         let Some((engine, _)) = self.playing.as_mut() else { return };
         // The player's own music turned on or off, or its folder changed: its tracks again.
         if self.applied.as_ref().is_some_and(|applied| applied.user_music != audio.user_music || applied.music_folder != audio.music_folder) {
@@ -269,9 +355,15 @@ impl Sounds {
         }
         // The music: faded toward its share of the music volume, or out (and stopped once
         // silent); a playlist asked for as it comes back.
-        let target = if audio.launcher_music && !quiet && self.has_music { audio.launcher_music_volume.clamp(0.0, 1.0) } else { 0.0 };
+        let quiet = quiet || now - self.present > UNTOUCHED;
+        let heard = now < self.heard_until;
+        let share = if heard { 1.0 } else { audio.launcher_music_volume.clamp(0.0, 1.0) };
+        let target = if audio.launcher_music && !quiet && self.has_music { share } else { 0.0 };
         let before = self.music.level;
-        self.music.step(target, dt);
+        self.music.step(target, if heard { dt * 6.0 } else { dt });
+        if heard {
+            ctx.request_repaint_after(Duration::from_secs_f64(self.heard_until - now));
+        }
         if target > 0.0 && !self.music_on {
             engine.set_mood(Mood::Briefing);
             self.music_on = true;
@@ -282,11 +374,24 @@ impl Sounds {
         if std::mem::take(&mut self.skip) && self.music_on {
             engine.music_mut().skip();
         }
+        // The device: awake for the music, and with the sounds on for whoever is at the launcher.
+        if self.music_on {
+            self.needed = now;
+        }
+        let idle = now - if audio.launcher_sounds { self.needed.max(self.touched) } else { self.needed };
+        if idle < LINGER {
+            engine.resume();
+        }
         if self.applied.as_ref() != Some(audio) || before != self.music.level {
             engine.apply_config(&ta_config::Audio { music: audio.music * self.music.level, ..audio.clone() });
             self.applied = Some(audio.clone());
         }
         engine.update(dt);
+        if idle >= LINGER {
+            engine.suspend();
+        } else if !self.music_on {
+            ctx.request_repaint_after(Duration::from_secs_f64(LINGER - idle));
+        }
         self.playing_track = engine.music().now_playing().map(str::to_string);
         // (A track ending starts the next, though nothing else asks for a frame: one is asked for
         // as it ends, not over and over while it plays.)
@@ -328,6 +433,173 @@ mod tests {
         sounds.begin_frame(&ctx, &audio);
         ta_ui::sound::play(&ctx, ta_ui::sound::UiSound::Button);
         assert_eq!(sounds.take_named(&ctx), None);
+    }
+
+    /// The launcher's sounds over an offline engine, its clicks a short tone and its music as many
+    /// `tracks`.
+    fn sounds_of(tracks: usize) -> Sounds {
+        let mut source = ta_audio::MemorySource::new();
+        for n in 0..tracks {
+            source.insert(&format!("music/{}.mp3", [17, 11, 12][n]), Vec::new());
+        }
+        let bank = Arc::new(SoundBank::new(Arc::new(source)));
+        bank.insert("click", ta_audio::SoundData::mono(11_025, (0..550).map(|i| 0.5 * (i as f32 * 0.9).sin()).collect()));
+        let mut engine = AudioEngine::new_offline(AudioSettings::default(), bank, 48_000);
+        engine.suspend();
+        engine.set_music_config(playlist());
+        let mut sounds = Sounds::start(None, false);
+        sounds.has_music = !engine.music().playlist(Mood::Briefing).is_empty();
+        sounds.playing = Some((engine, UiSounds::parse(b"[SMLBUTTON] { sound=click; }")));
+        sounds
+    }
+
+    /// A frame drawn `at` seconds, with `events`: when the next is asked for, and whether the
+    /// device's stream runs after it.
+    fn frame(ctx: &egui::Context, sounds: &mut Sounds, audio: &ta_config::Audio, quiet: bool, at: f64, events: Vec<egui::Event>, click: bool) -> (Duration, bool) {
+        let mut output = ctx.run_ui(egui::RawInput { time: Some(at), events, ..Default::default() }, |ui| {
+            sounds.music_at(at, ui.ctx(), audio, quiet);
+            sounds.begin_frame(ui.ctx(), audio);
+            if click {
+                ta_ui::sound::play(ui.ctx(), ta_ui::sound::UiSound::Button);
+            }
+            sounds.update(ui.ctx(), audio);
+        });
+        output.textures_delta.clear();
+        (output.viewport_output[&egui::ViewportId::ROOT].repaint_delay, !sounds.playing.as_ref().unwrap().0.is_suspended())
+    }
+
+    /// The device's stream runs for whoever is at the launcher and stops once nobody has been for
+    /// a while, a frame asked for then and none after it: a stream that ran on, on silence, kept
+    /// the computer from ever going to sleep.
+    #[test]
+    fn the_sound_device_rests_while_there_is_nothing_to_play() {
+        let ctx = egui::Context::default();
+        let audio = ta_config::Audio { launcher_sounds: true, launcher_music: false, ..Default::default() };
+        let mut sounds = sounds_of(1);
+        let moved = || vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))];
+        let (next, runs) = frame(&ctx, &mut sounds, &audio, false, 1.0, vec![], false);
+        assert!(runs && next <= Duration::from_secs(19), "as the launcher opens, the first click is heard at once: {next:?}");
+        assert!(!frame(&ctx, &mut sounds, &audio, false, 21.0, vec![], false).1, "nobody there");
+        let (next, runs) = frame(&ctx, &mut sounds, &audio, false, 22.0, vec![], false);
+        assert!(!runs && next > Duration::from_secs(3600), "and no frame asked for: {next:?}");
+        // The pointer over the launcher: awake before the click, which is heard.
+        assert!(frame(&ctx, &mut sounds, &audio, false, 500.0, moved(), false).1);
+        frame(&ctx, &mut sounds, &audio, false, 500.2, moved(), true);
+        assert_eq!(sounds.playing.as_ref().unwrap().0.stats().sounds, 1);
+        assert!(frame(&ctx, &mut sounds, &audio, false, 519.0, vec![], false).1);
+        assert!(!frame(&ctx, &mut sounds, &audio, false, 521.0, vec![], false).1);
+        // A sound that comes by itself (a notice's) is played as well, and the device rests after it.
+        let (next, runs) = frame(&ctx, &mut sounds, &audio, false, 900.0, vec![], true);
+        assert!(runs && next <= Duration::from_secs_f64(LINGER), "{next:?}");
+        assert!(!frame(&ctx, &mut sounds, &audio, false, 921.0, vec![], false).1);
+        // The sounds off too: nothing needs a device, whatever is touched.
+        let audio = ta_config::Audio { launcher_sounds: false, ..audio };
+        assert!(!frame(&ctx, &mut sounds, &audio, false, 1000.0, moved(), true).1);
+    }
+
+    /// A volume just set is heard: on one of TA's sounds, where the launcher's are on; MUSIC on the launcher's
+    /// own, as loud as in the game for a moment and back to its share, with a frame asked for then.
+    #[test]
+    fn a_volume_just_set_is_heard() {
+        let ctx = egui::Context::default();
+        let audio = ta_config::Audio { launcher_sounds: true, launcher_music: true, launcher_music_volume: 0.4, ..Default::default() };
+        let mut sounds = sounds_of(1);
+        for name in ["cannhvy1", "krogsel1"] {
+            sounds.playing.as_ref().unwrap().0.bank().insert(name, ta_audio::SoundData::mono(11_025, vec![0.5; 5_500]));
+        }
+        let mut at = 1.0;
+        let mut run = |sounds: &mut Sounds, seconds: f64| {
+            at += seconds;
+            frame(&ctx, sounds, &audio, false, at, vec![], false).0
+        };
+        run(&mut sounds, 0.0);
+        run(&mut sounds, 3.0);
+        assert!((sounds.music.level - 0.4).abs() < 1e-6, "the launcher's share: {}", sounds.music.level);
+        let playing = |sounds: &Sounds| sounds.playing.as_ref().unwrap().0.stats().sounds;
+        sounds.hear(&ctx, &ta_config::Audio { launcher_sounds: false, ..audio.clone() }, Volume::Effects);
+        assert_eq!(playing(&sounds), 0, "not with the launcher's sounds off");
+        for (volume, heard) in [(Volume::Launcher, 0), (Volume::Effects, 1), (Volume::Voices, 1)] {
+            sounds.hear(&ctx, &audio, volume);
+            run(&mut sounds, 0.05);
+            assert!(playing(&sounds) >= heard && (heard > 0 || playing(&sounds) == 0), "{volume:?}: {}", playing(&sounds));
+        }
+        sounds.hear(&ctx, &audio, Volume::Music);
+        let next = run(&mut sounds, 1.0);
+        assert!(sounds.music.level == 1.0 && next <= Duration::from_secs_f64(HEARD), "as loud as in the game: {} {next:?}", sounds.music.level);
+        run(&mut sounds, HEARD);
+        run(&mut sounds, 3.0);
+        assert!((sounds.music.level - 0.4).abs() < 1e-6, "and back: {}", sounds.music.level);
+    }
+
+    /// With the launcher's sounds and music off from the start, no device is ever opened; the
+    /// music is still known to be there, for its switch.
+    #[test]
+    fn no_device_is_opened_with_the_sounds_and_the_music_off() {
+        let ctx = egui::Context::default();
+        let audio = ta_config::Audio { launcher_sounds: false, launcher_music: false, ..Default::default() };
+        let mut sounds = sounds_of(1);
+        let bank = sounds.playing.as_ref().unwrap().0.bank().clone();
+        sounds.playing.as_mut().unwrap().0 = AudioEngine::new_suspended(AudioSettings::default(), bank);
+        for at in [1.0, 2.0, 700.0] {
+            frame(&ctx, &mut sounds, &audio, false, at, vec![egui::Event::PointerMoved(egui::pos2(at as f32, 1.0))], true);
+            // (The frames after it: egui follows one with an event by two more whatever it does.)
+            frame(&ctx, &mut sounds, &audio, false, at + 0.1, vec![], false);
+            frame(&ctx, &mut sounds, &audio, false, at + 0.2, vec![], false);
+            let (next, runs) = frame(&ctx, &mut sounds, &audio, false, at + 0.3, vec![], false);
+            assert!(!runs && sounds.playing.as_ref().unwrap().0.is_silent() && next > Duration::from_secs(3600), "at {at}: {next:?}");
+        }
+        assert!(sounds.has_music());
+    }
+
+    /// The music keeps the device awake for as long as it plays; nobody at the launcher for ten
+    /// minutes, or the game started, it fades out and the device rests; it is back with the next
+    /// touch.
+    #[test]
+    fn the_music_fades_out_with_nobody_there_and_comes_back() {
+        let ctx = egui::Context::default();
+        let audio = ta_config::Audio { launcher_sounds: true, launcher_music: true, ..Default::default() };
+        let mut sounds = sounds_of(3);
+        let run = |sounds: &mut Sounds, quiet: bool, at: f64, events: Vec<egui::Event>| frame(&ctx, sounds, &audio, quiet, at, events, false).1;
+        assert!(run(&mut sounds, false, 1.0, vec![]) && sounds.music_on);
+        assert!(run(&mut sounds, false, 590.0, vec![]) && sounds.music_on, "ten minutes are not over");
+        assert!(run(&mut sounds, false, 601.0, vec![]) && !sounds.music_on, "nobody there: out, the device on for a moment yet");
+        assert!(!run(&mut sounds, false, 625.0, vec![]) && !sounds.music_on);
+        let touch = || vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))];
+        assert!(run(&mut sounds, false, 5000.0, touch()) && sounds.music_on, "someone back: so is the music");
+        // The game started, the launcher minimised for it.
+        assert!(run(&mut sounds, true, 5010.0, vec![]) && !sounds.music_on);
+        assert!(!run(&mut sounds, true, 5040.0, vec![]));
+    }
+
+    /// Minimised, nothing is drawn: only the launcher's logic runs, whenever it asked to, and
+    /// egui's clock and its events stand where the last frame left them. The music fades out and
+    /// the device rests all the same, and then nothing more is asked for.
+    #[test]
+    fn the_sound_device_rests_in_a_minimised_launcher() {
+        let ctx = egui::Context::default();
+        let asked = Arc::new(std::sync::Mutex::new(None));
+        let told = asked.clone();
+        ctx.set_request_repaint_callback(move |wanted| *told.lock().unwrap() = Some(wanted.delay.as_secs_f64()));
+        for launcher_music in [true, false] {
+            let audio = ta_config::Audio { launcher_sounds: true, launcher_music, ..Default::default() };
+            let mut sounds = sounds_of(1);
+            // (Minimised with a click: the last frame drawn has events.)
+            let mut at = if launcher_music { 10.0 } else { 1000.0 };
+            assert!(frame(&ctx, &mut sounds, &audio, false, at, vec![egui::Event::PointerGone], false).1);
+            assert_eq!(sounds.music_on, launcher_music);
+            let (from, mut frames) = (at, 0);
+            at += 0.1;
+            loop {
+                *asked.lock().unwrap() = None;
+                let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| sounds.music_at(at, ctx, &audio, true));
+                frames += 1;
+                let Some(wait) = *asked.lock().unwrap() else { break };
+                // (A hidden window is woken ten times a second at most.)
+                at += wait.max(0.1);
+                assert!(frames < 60 && at - from < 60.0, "still woken after {:.0} s and {frames} frames", at - from);
+            }
+            assert!(!sounds.music_on && sounds.playing.as_ref().unwrap().0.is_suspended(), "{:.0} s and {frames} frames on", at - from);
+        }
     }
 
     #[test]

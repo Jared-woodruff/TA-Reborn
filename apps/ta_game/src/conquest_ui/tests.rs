@@ -177,7 +177,7 @@ fn compact_maps_keep_positive_scrollable_geometry() {
             assert!(canvas.contains_rect(bounds) && bounds.contains_rect(area));
             assert!(area.width() >= least && area.height() >= 440.0, "scrolling retains room for the galaxy's labels");
         }
-        assert!(page_width(screen.x, 760.0) + panel_chrome() <= screen.x - 20.0);
+        assert!(page_width(screen.x, 760.0) + panel::around() <= screen.x - 20.0);
     }
 }
 
@@ -265,6 +265,39 @@ fn escape_puts_away_what_is_open_and_a_finished_campaign_is_not_cleared_unasked(
     assert!(page.confirm_abandon && page.state.is_some(), "asked, the record still there");
     assert!(frame(&mut page, Vec::new(), "START ANEW").1.is_some() && frame(&mut page, Vec::new(), "KEEP IT").1.is_some(), "the two answers");
     assert!(!frame(&mut page, escape(), "").0 && !page.confirm_abandon && page.state.is_some(), "Escape keeps it");
+}
+
+/// A new conquest's choices are all in sight on a 1080p screen at 150%, in every language: with the
+/// galaxy's sizes a line longer their panel was a list, the opposition out of sight below its foot.
+#[test]
+fn a_new_conquests_choices_are_all_in_sight() {
+    crate::hud::languages::each("conquest_ui::tests::a_new_conquests_choices_are_all_in_sight", &crate::hud::languages::ALL, |code| {
+        let assets = test_assets(entries(40, |_| 3));
+        let mut portraits = crate::encyclopaedia::Portraits::default();
+        for (level, hint) in [(Level::Relaxed, "the enemy never strikes back"), (Level::Standard, "the enemy sometimes strikes back"), (Level::Hard, "the enemy often strikes back")] {
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            ta_ui::motion::set_reduced(&ctx, true);
+            ta_ui::motion::set_still(&ctx, true);
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+            let mut page = ConquestPage { level, size: Size::Large, ..Default::default() };
+            let mut shapes = Vec::new();
+            for k in 0..5 {
+                let input = egui::RawInput { time: Some(f64::from(k) * 0.05), screen_rect: Some(screen), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| { page.draw(ui, &assets, &mut portraits); });
+                output.textures_delta.clear();
+                shapes = output.shapes;
+            }
+            // (The sentence under the opposition is the last of them; which one, by its English end.)
+            let last = super::setup::opposition(level);
+            assert!(last.ends_with(hint), "{last}");
+            let seen = shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Text(text) => text.galley.text() == t(last) && s.clip_rect.expand(0.5).contains_rect(text.visual_bounding_rect()),
+                _ => false,
+            });
+            assert!(seen, "{code}: {last:?} is not in sight");
+        }
+    });
 }
 
 #[test]

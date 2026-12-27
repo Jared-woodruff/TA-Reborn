@@ -184,14 +184,14 @@ pub fn hint(ctx: &egui::Context, view: egui::Rect, keys: &ta_config::Keys) {
     use ta_ui::i18n::n;
     let line = |words| crate::keys::parts(words, keys).join(" · ");
     let width = view.width().min(350.0).max(160.0) - 20.0;
-    // The HUD's free view excludes both the modern command deck and the classic bottom
-    // bar. Keep the persistent hint below the transient notices at the top of the battle.
+    // (The view is the battlefield between the interface's panels: this stands at its foot, below
+    // the notices that come and go at its top.)
     egui::Area::new(egui::Id::new("keyboard_pointer_hint")).order(egui::Order::Foreground).interactable(false).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(egui::pos2(view.left() + 10.0, view.bottom() - 10.0)).show(
         ctx,
         |ui| {
             egui::Frame::new().fill(egui::Color32::from_black_alpha(225)).inner_margin(8.0).show(ui, |ui| {
                 ui.set_max_width(width);
-                ui.add(egui::Label::new(egui::RichText::new(line(n("Keyboard pointer · {keyboard_pointer}: off"))).color(egui::Color32::WHITE)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(line(n("Keyboard pointer · {keyboard_pointer}: off"))).color(crate::theme::TEXT_BRIGHT)).wrap());
                 ui.add(egui::Label::new(line(n("Arrows: pointer · Enter: select · End: order · {help}: help"))).wrap());
             });
         },

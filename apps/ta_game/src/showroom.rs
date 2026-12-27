@@ -564,18 +564,18 @@ pub fn wallpaper_words(painter: &egui::Painter, rect: Rect, game: &Game, ty: &Un
     if !weapons.is_empty() {
         lines.push((weapons.join("  ·  "), body(22.0 * s), STEEL));
     }
-    let side = painter.layout(format!("{}  ·  {}", ty.def.side.to_uppercase(), kind), strong(22.0 * s), AMBER, width);
+    let side = painter.layout(format!("{}  ·  {}", ty.def.side.to_uppercase(), kind), strong(22.0 * s), CREAM, width);
     let galleys: Vec<_> = lines.into_iter().map(|(text, font, colour)| painter.layout(text, font, colour, width)).collect();
     let height = side.size().y + 10.0 * s + title.size().y + 52.0 * s + galleys.iter().map(|g| g.size().y + 12.0 * s).sum::<f32>();
     let mut y = rect.max.y - 130.0 * s - height;
-    painter.galley(pos2(left, y), side.clone(), AMBER);
+    painter.galley(pos2(left, y), side.clone(), CREAM);
     y += side.size().y + 10.0 * s;
-    ta_ui::metal::chrome(painter, pos2(left, y), title.clone());
+    ta_ui::metal::embossed(painter, pos2(left, y), title.clone(), CREAM_BRIGHT);
     y += title.size().y + 24.0 * s;
-    // The brass bar under the name, as on the title screen.
+    // The bar of cream metal under the name.
     let bar = Rect::from_min_size(pos2(left + 4.0 * s, y), vec2(120.0 * s, 6.0 * s));
-    painter.rect_filled(bar.expand(1.5 * s), 2.0 * s, ta_ui::metal::STEEL_EDGE);
-    painter.add(ta_ui::metal::vgrad(bar, AMBER_BRIGHT, AMBER_DIM));
+    painter.rect_filled(bar.expand(1.5 * s), 0.0, ta_ui::metal::STEEL_EDGE);
+    painter.add(ta_ui::metal::vgrad(bar, CREAM, CREAM_DIM));
     y += 28.0 * s;
     for g in galleys {
         let h = g.size().y;

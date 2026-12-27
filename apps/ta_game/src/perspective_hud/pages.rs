@@ -11,7 +11,7 @@ use super::data::{RANK_AT, Readouts};
 use super::kit::Pen;
 use crate::palette::health_color;
 use super::{PHOSPHOR, PHOSPHOR_DIM};
-use crate::theme::{AMBER, AMBER_BRIGHT, RED};
+use crate::theme::{CREAM, CREAM_BRIGHT, LIVE, LIVE_BRIGHT, RED};
 
 /// The radius, in the pen's unit, the drive page is laid out for.
 pub const DRIVE_RADIUS: f32 = 58.0;
@@ -33,7 +33,7 @@ pub fn drive(pen: &Pen, c: Pos2, rd: &Readouts) {
     };
     pen.text(at(-35.0), Align2::CENTER_CENTER, state, 6.5, colour);
     // The speed, three places, the unlit ones' ghosts dim.
-    pen.digits(at(-12.0), rd.speed.abs().round().min(999.0) as i32, 3, 30.0, AMBER_BRIGHT, AMBER.gamma_multiply(0.2));
+    pen.digits(at(-12.0), rd.speed.abs().round().min(999.0) as i32, 3, 30.0, CREAM_BRIGHT, CREAM.gamma_multiply(0.2));
     pen.text(at(9.0), Align2::CENTER_CENTER, t("KM/H"), 6.4, dim);
     // The throttle: twenty segments forward of the zero, four astern.
     let bar = Rect::from_center_size(at(17.5), vec2(pen.s(84.0), pen.s(5.0)));
@@ -46,7 +46,7 @@ pub fn drive(pen: &Pen, c: Pos2, rd: &Readouts) {
         let lit = if k >= astern { k - astern < ahead } else { astern - 1 - k < back };
         let colour = match (lit, k < astern) {
             (true, true) => RED,
-            (true, false) => AMBER_BRIGHT,
+            (true, false) => LIVE_BRIGHT,
             (false, true) => RED.gamma_multiply(0.22),
             (false, false) => PHOSPHOR_DIM.gamma_multiply(0.5),
         };
@@ -110,7 +110,7 @@ pub fn armour(pen: &Pen, r: Rect, armour: &[f32; 8]) {
             pen.painter.circle_filled(s.center(), 9.0 * k, pen.c(col));
             pen.painter.circle_stroke(s.center(), 9.0 * k, egui::Stroke::new(pen.s(edge), pen.c(PHOSPHOR.gamma_multiply(0.8))));
         } else {
-            pen.painter.rect_filled(s, 2.0 * k, pen.c(col));
+            pen.painter.rect_filled(s, 0.0, pen.c(col));
             pen.frame(s, edge, PHOSPHOR.gamma_multiply(0.8));
         }
     }
@@ -172,16 +172,16 @@ pub fn unit(pen: &Pen, g: Rect, rd: &Readouts, face: &Face) {
     let y = 70.0;
     for k in 0..3u8 {
         let cx = 3.0 + k as f32 * 8.0;
-        let col = if k < rd.rank { AMBER } else { AMBER.gamma_multiply(0.2) };
+        let col = if k < rd.rank { CREAM } else { CREAM.gamma_multiply(0.2) };
         pen.path(vec![at(cx, y + 2.0), at(cx + 3.4, y - 1.4), at(cx + 6.8, y + 2.0)], 1.1, col);
     }
-    pen.text(at(29.0, y), Align2::LEFT_CENTER, rank_name(rd.rank), 7.6, if rd.rank > 0 { AMBER } else { PHOSPHOR.gamma_multiply(0.6) });
+    pen.text(at(29.0, y), Align2::LEFT_CENTER, rank_name(rd.rank), 7.6, if rd.rank > 0 { CREAM } else { PHOSPHOR.gamma_multiply(0.6) });
     let kills = tf("KILLS {n}", &[("n", &rd.kills)]);
-    pen.text(at(UNIT_SIZE.0, y), Align2::RIGHT_CENTER, kills, 7.6, if face.kill_flash { AMBER_BRIGHT } else { PHOSPHOR.gamma_multiply(0.8) });
+    pen.text(at(UNIT_SIZE.0, y), Align2::RIGHT_CENTER, kills, 7.6, if face.kill_flash { CREAM_BRIGHT } else { PHOSPHOR.gamma_multiply(0.8) });
     // The experience: the veterancy on a bar, a tick where each rank begins.
     let bar = Rect::from_min_size(at(13.0, 80.0), vec2(pen.s(UNIT_SIZE.0 - 13.0), pen.s(4.5)));
     pen.text(at(0.0, 82.2), Align2::LEFT_CENTER, t("XP"), 6.0, PHOSPHOR.gamma_multiply(0.7));
-    pen.bar(bar, 24, rd.veterancy, AMBER, PHOSPHOR_DIM.gamma_multiply(0.45));
+    pen.bar(bar, 24, rd.veterancy, LIVE, PHOSPHOR_DIM.gamma_multiply(0.45));
     for at_rank in RANK_AT {
         let x = bar.left() + bar.width() * at_rank;
         pen.line(pos2(x, bar.bottom() + pen.s(0.8)), pos2(x, bar.bottom() + pen.s(2.8)), 0.7, PHOSPHOR.gamma_multiply(0.7));

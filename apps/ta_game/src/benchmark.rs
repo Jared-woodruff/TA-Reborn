@@ -73,8 +73,9 @@ const CAPTION_IN: f32 = 0.4;
 const CAPTION_FOR: f32 = 4.5;
 /// The telemetry's graph: this many seconds of frames.
 const GRAPH_SECONDS: f32 = 6.0;
-/// A scene's picture: this wide (px), as a JPEG of this quality.
-const PICTURE_WIDTH: u32 = 640;
+/// A scene's picture: this wide (px; no wider than it was drawn), as a JPEG of this quality. The launcher shows
+/// it large on its Benchmark page, and on the card a score is shared as.
+const PICTURE_WIDTH: u32 = 1280;
 const PICTURE_QUALITY: u8 = 85;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -366,7 +367,7 @@ impl Benchmark {
         let path = dir.join(&name);
         self.pictures[self.step] = Some(name);
         // (QA's whole.)
-        let width = if qa_shots() { shot.width } else { PICTURE_WIDTH };
+        let width = if qa_shots() { shot.width } else { PICTURE_WIDTH.min(shot.width) };
         std::thread::spawn(move || {
             let Some(image) = image::RgbaImage::from_raw(shot.width, shot.height, shot.rgba) else { return };
             let height = (width as f32 * shot.height as f32 / shot.width.max(1) as f32).round().max(1.0) as u32;
@@ -614,15 +615,15 @@ impl Benchmark {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let (lamp, _) = ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
-                    ui.painter().add(ta_ui::metal::lamp(lamp.center(), 3.5, AMBER, 1.0));
-                    ui.label(ta_ui::widgets::caption(mode).color(AMBER_BRIGHT));
+                    ui.painter().add(ta_ui::metal::lamp(lamp.center(), 3.5, LIVE, 1.0));
+                    ui.label(ta_ui::widgets::caption(mode).color(CREAM_BRIGHT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let n = self.step.min(self.steps.len() - 1) + 1;
                         ui.label(egui::RichText::new(tf("{n} / {count}", &[("n", &n), ("count", &self.steps.len())])).font(strong(12.0)).color(STEEL_DIM));
                     });
                 });
                 ui.add_space(2.0);
-                ui.label(egui::RichText::new(title).font(display(22.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(1.2)));
+                ta_ui::metal::embossed_label(ui, egui::RichText::new(title).font(display(22.0)), TEXT_BRIGHT);
                 ui.label(egui::RichText::new(subtitle).font(body(14.0)).color(TEXT));
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(tf("{key} stops it", &[("key", &stop)])).font(body(12.0)).color(STEEL_DIM));
@@ -633,8 +634,8 @@ impl Benchmark {
             let lengths = self.lengths();
             let total: f32 = lengths.iter().sum::<f32>().max(0.01);
             let mut shapes = vec![
-                egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(140) }.as_shape(r, 3.0).into(),
-                egui::Shape::rect_filled(r.expand(1.0), 3.0, ta_ui::metal::STEEL_EDGE),
+                egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(140) }.as_shape(r, 0.0).into(),
+                egui::Shape::rect_filled(r.expand(1.0), 0.0, ta_ui::metal::STEEL_EDGE),
                 ta_ui::metal::plate(ctx, r, PANEL),
                 egui::Shape::hline(r.x_range().shrink(1.0), r.top() + 1.0, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(20))),
             ];
@@ -645,7 +646,7 @@ impl Benchmark {
                 shapes.push(egui::Shape::rect_filled(seg, 0.0, egui::Color32::from_black_alpha(130)));
                 let done = if i < self.step { 1.0 } else if i == self.step { progress } else { 0.0 };
                 if done > 0.0 {
-                    shapes.push(egui::Shape::rect_filled(egui::Rect::from_min_size(seg.min, egui::vec2(seg.width() * done, seg.height())), 0.0, if i < self.step { AMBER.gamma_multiply(0.7) } else { AMBER }));
+                    shapes.push(egui::Shape::rect_filled(egui::Rect::from_min_size(seg.min, egui::vec2(seg.width() * done, seg.height())), 0.0, if i < self.step { LIVE.gamma_multiply(0.7) } else { LIVE }));
                 }
                 x += w;
             }
@@ -666,18 +667,18 @@ impl Benchmark {
             ui.set_opacity(shown);
             let rect = ui.max_rect();
             let bar = egui::Rect::from_min_size(rect.min, egui::vec2(4.0, 74.0));
-            ui.painter().rect_filled(bar, 1.0, AMBER);
+            ui.painter().rect_filled(bar, 0.0, CREAM);
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(scene.title).font(display(34.0)).color(TEXT_BRIGHT).extra_letter_spacing(ta_ui::i18n::tracking(2.0)));
+                    ta_ui::metal::embossed_label(ui, egui::RichText::new(scene.title).font(display(34.0)), TEXT_BRIGHT);
                     ui.label(egui::RichText::new(t(scene.subtitle)).font(body(17.0)).color(TEXT));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         for f in scene.features {
-                            egui::Frame::new().fill(egui::Color32::from_black_alpha(150)).stroke(egui::Stroke::new(1.0, AMBER.gamma_multiply(0.6))).corner_radius(2.0).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
-                                ui.label(egui::RichText::new(t(f)).font(strong(12.0)).color(AMBER_BRIGHT));
+                            egui::Frame::new().fill(egui::Color32::from_black_alpha(150)).stroke(egui::Stroke::new(1.0, CREAM_DIM.gamma_multiply(0.6))).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
+                                ui.label(egui::RichText::new(t(f)).font(strong(12.0)).color(CREAM_BRIGHT));
                             });
                         }
                     });
@@ -708,7 +709,7 @@ impl Benchmark {
                     ui.label(egui::RichText::new(format!("{:.0}", fps.max(0.0))).font(display(30.0)).color(TEXT_BRIGHT));
                     ui.vertical(|ui| {
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new(t("FPS")).font(strong(12.0)).color(AMBER_BRIGHT));
+                        ui.label(egui::RichText::new(t("FPS")).font(strong(12.0)).color(CREAM));
                         ui.label(egui::RichText::new(tf("{ms} ms", &[("ms", &format!("{:.1}", last.ms))])).font(body(12.0)).color(STEEL_DIM));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
@@ -723,14 +724,14 @@ impl Benchmark {
                 // The frames' times, the newest on the right; 60 a second marked.
                 let (graph, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::hover());
                 let p = ui.painter();
-                p.rect_filled(graph, 2.0, egui::Color32::from_black_alpha(110));
+                p.rect_filled(graph, 0.0, egui::Color32::from_black_alpha(110));
                 let top_ms = 50.0f32;
                 let y = |ms: f32| graph.bottom() - (ms / top_ms).clamp(0.0, 1.0) * graph.height();
                 p.hline(graph.x_range(), y(1000.0 / 60.0), egui::Stroke::new(1.0, GREEN.gamma_multiply(0.45)));
                 let now = self.recent.back().map_or(0.0, |r| r.0);
                 let points: Vec<egui::Pos2> = self.recent.iter().map(|(at, f)| egui::pos2(graph.right() - (now - at) / GRAPH_SECONDS * graph.width(), y(f.ms))).collect();
                 if points.len() > 1 {
-                    p.add(egui::Shape::line(points, egui::Stroke::new(1.4, AMBER)));
+                    p.add(egui::Shape::line(points, egui::Stroke::new(1.4, LIVE)));
                 }
                 ui.add_space(6.0);
                 // The work a frame: bars against 33 ms.
@@ -743,17 +744,17 @@ impl Benchmark {
                         });
                     });
                     let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 3.0), egui::Sense::hover());
-                    ui.painter().rect_filled(bar, 1.0, egui::Color32::from_black_alpha(120));
+                    ui.painter().rect_filled(bar, 0.0, egui::Color32::from_black_alpha(120));
                     let share = ms.map_or(0.0, |ms| (ms / 33.3).clamp(0.0, 1.0));
-                    ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * share, bar.height())), 1.0, colour);
+                    ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * share, bar.height())), 0.0, colour);
                 }
             });
             let r = shown.response.rect;
             ui.painter().set(
                 background,
                 egui::Shape::Vec(vec![
-                    egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(140) }.as_shape(r, 3.0).into(),
-                    egui::Shape::rect_filled(r.expand(1.0), 3.0, ta_ui::metal::STEEL_EDGE),
+                    egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(140) }.as_shape(r, 0.0).into(),
+                    egui::Shape::rect_filled(r.expand(1.0), 0.0, ta_ui::metal::STEEL_EDGE),
                     ta_ui::metal::plate(ctx, r, PANEL),
                 ]),
             );

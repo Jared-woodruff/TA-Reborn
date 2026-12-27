@@ -50,7 +50,7 @@ pub struct Companion {
     instance: wgpu::Instance,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    surface: wgpu::Surface<'static>,
+    surface: ta_render::gpu::WindowSurface,
     config: wgpu::SurfaceConfiguration,
     ctx: egui::Context,
     input: egui_winit::State,
@@ -342,7 +342,7 @@ impl Companion {
             instance: gpu.instance.clone(),
             device: gpu.device.clone(),
             queue: gpu.queue.clone(),
-            surface,
+            surface: surface.into(),
             config,
             ctx,
             input,
@@ -521,7 +521,7 @@ impl Companion {
             wgpu::CurrentSurfaceTexture::Lost => {
                 match self.instance.create_surface(self.window.clone()) {
                     Ok(surface) => {
-                        self.surface = surface;
+                        self.surface = surface.into();
                         self.surface.configure(&self.device, &self.config);
                         log::warn!("companion screen: its surface was lost and has been made again");
                     }

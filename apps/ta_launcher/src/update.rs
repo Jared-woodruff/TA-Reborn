@@ -160,11 +160,11 @@ impl UpdateState {
 
     /// How long until the source is asked again, `since` it was last asked (zero: now), while the
     /// launcher stays open (it asks as it starts; one left open for days would never learn of a
-    /// new version): once what it said is settled (up to date, nothing published, or the ask
-    /// failed), [`RECHECK`] after. None while it is being asked, with a new version found (its
-    /// card stays as it is), and with no check to make.
+    /// new version): once what it said is settled (up to date, nothing published, the ask failed,
+    /// or a new version, which another may follow or its files be put right), [`RECHECK`] after.
+    /// None while it is being asked, and with no check to make.
     pub fn asks_again_in(&self, since: Duration) -> Option<Duration> {
-        matches!(self, UpdateState::UpToDate | UpdateState::Unpublished | UpdateState::Failed(_)).then(|| RECHECK.saturating_sub(since))
+        matches!(self, UpdateState::UpToDate | UpdateState::Unpublished | UpdateState::Available(_) | UpdateState::Failed(_)).then(|| RECHECK.saturating_sub(since))
     }
 
     /// A line for the About page.
@@ -732,15 +732,15 @@ mod tests {
     }
 
     /// A launcher left open asks again: once what the source said is settled (up to date, nothing
-    /// published, the ask failed), every [`RECHECK`]; never while asking, nor with a new version
-    /// found (its card stays), nor with checks off.
+    /// published, a new version, the ask failed), every [`RECHECK`]; never while asking, nor with
+    /// checks off. (With a new version found it asked no more: the next one was never heard of.)
     #[test]
     fn a_launcher_left_open_asks_for_updates_again() {
         let hour = Duration::from_secs(3600);
         assert_eq!(UpdateState::UpToDate.asks_again_in(hour), Some(RECHECK - hour));
         assert_eq!(UpdateState::Unpublished.asks_again_in(RECHECK), Some(Duration::ZERO));
         assert_eq!(UpdateState::Failed("offline".into()).asks_again_in(RECHECK * 2), Some(Duration::ZERO));
-        assert_eq!(UpdateState::Available(Release::default()).asks_again_in(RECHECK * 2), None);
+        assert_eq!(UpdateState::Available(Release::default()).asks_again_in(hour), Some(RECHECK - hour));
         assert_eq!(UpdateState::Off.asks_again_in(RECHECK * 2), None);
         assert_eq!(UpdateState::NoSource.asks_again_in(RECHECK * 2), None);
         let (_tx, rx) = mpsc::channel();

@@ -9,9 +9,8 @@
 
 use std::f32::consts::{PI, TAU};
 
-use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
-use ta_ui::i18n::{n, t, tracking};
+use ta_ui::i18n::{n, t};
 use ta_ui::widgets as w;
 
 use crate::lore::{Mark, Ships, Sky};
@@ -153,8 +152,8 @@ pub fn paint(painter: &Painter, rect: Rect, from: &Sky, to: &Sky, f: f32, time: 
     let sweep = (time / 7.0).fract() * TAU;
     if archive > 0.0 {
         // The archive: every world read in turn as its sweep goes round.
-        polar(&painter, &view, sweep - 1.1, sweep, &[(0.0, 0.0), (0.12, 0.5), (1.0, 0.8), (1.06, 0.0)], faded(AMBER, 70.0 * archive), |u| u * u);
-        painter.line_segment([view.at(0.03, sweep), view.at(1.04, sweep)], Stroke::new(1.4 * view.k, faded(AMBER_BRIGHT, 200.0 * archive)));
+        polar(&painter, &view, sweep - 1.1, sweep, &[(0.0, 0.0), (0.12, 0.5), (1.0, 0.8), (1.06, 0.0)], faded(LIVE, 70.0 * archive), |u| u * u);
+        painter.line_segment([view.at(0.03, sweep), view.at(1.04, sweep)], Stroke::new(1.4 * view.k, faded(LIVE_BRIGHT, 200.0 * archive)));
     }
     worlds(&painter, &view, &m, time, (sweep, archive));
     front(&painter, &view, &m, time);
@@ -369,7 +368,7 @@ fn worlds(painter: &Painter, view: &View, m: &Mix, time: f32, sweep: (f32, f32))
             let behind = (at - a).rem_euclid(TAU);
             let lit = shown * (1.0 - behind / 1.4).max(0.0);
             if lit > 0.0 {
-                w::soft_glow(painter, p, 0.0, 9.0 * view.k, faded(AMBER_BRIGHT, 200.0 * lit));
+                w::soft_glow(painter, p, 0.0, 9.0 * view.k, faded(LIVE_BRIGHT, 200.0 * lit));
             }
         }
     }
@@ -502,34 +501,34 @@ fn paint_mark(painter: &Painter, view: &View, bounds: Rect, mark: Mark, time: f3
         Mark::Gates => {
             let places: Vec<Pos2> = GATES.iter().map(|&(r, a)| view.at(r, a)).collect();
             for pair in places.windows(2) {
-                painter.extend(Shape::dashed_line(pair, Stroke::new(1.0, faded(AMBER, 120.0)), 5.0 * k, 4.0 * k));
+                painter.extend(Shape::dashed_line(pair, Stroke::new(1.0, faded(CREAM, 120.0)), 5.0 * k, 4.0 * k));
             }
             for (i, &p) in places.iter().enumerate() {
                 let r = 5.0 * k;
                 let pulse = 0.5 + 0.5 * (time * 2.2 + i as f32 * 1.7).sin();
                 w::soft_glow(painter, p, 0.0, r * 2.4, rgba(150, 210, 255, 110.0 + 90.0 * pulse));
                 painter.circle_filled(p, r + 1.5 * k, Color32::from_black_alpha(160));
-                // A ring of brass in two turning halves round its bright eye.
+                // A ring of cream metal in two turning halves round its bright eye.
                 for half in 0..2 {
                     let a0 = time * 0.9 + half as f32 * PI + 0.3;
                     let points: Vec<Pos2> = (0..=10).map(|s| {
                         let b = a0 + (PI - 0.6) * s as f32 / 10.0;
                         p + vec2(b.cos(), b.sin()) * r
                     }).collect();
-                    painter.add(Shape::line(points, Stroke::new(1.7 * k, AMBER)));
+                    painter.add(Shape::line(points, Stroke::new(1.7 * k, CREAM)));
                 }
                 painter.circle_filled(p, 1.7 * k, rgba(226, 244, 255, 255.0));
             }
-            label(painter, bounds, places[1], 7.0 * k, t("THE GALACTIC GATES"), AMBER_BRIGHT, k);
+            label(painter, bounds, places[1], 7.0 * k, t("THE GALACTIC GATES"), CREAM_BRIGHT, k);
         }
         Mark::Contingency => {
             for (i, &(r, a, name, kind)) in CONTINGENCY.iter().enumerate() {
                 let p = view.at(r, a);
                 let pulse = 0.5 + 0.5 * (time * 1.5 + i as f32 * 2.1).sin();
-                w::soft_glow(painter, p, 0.0, 18.0 * k, faded(AMBER, 40.0 + 40.0 * pulse));
+                w::soft_glow(painter, p, 0.0, 18.0 * k, faded(CREAM, 40.0 + 40.0 * pulse));
                 planet(p, 6.5 * k, kind, name);
-                painter.extend(Shape::dashed_line(&ellipse_points(p, 11.0 * k), Stroke::new(1.1, faded(AMBER, 200.0)), 3.0 * k, 3.0 * k));
-                label(painter, bounds, p, 11.0 * k, t(name), AMBER_BRIGHT, k);
+                painter.extend(Shape::dashed_line(&ellipse_points(p, 11.0 * k), Stroke::new(1.1, faded(CREAM, 200.0)), 3.0 * k, 3.0 * k));
+                label(painter, bounds, p, 11.0 * k, t(name), CREAM_BRIGHT, k);
             }
         }
         Mark::Krogoth => {
@@ -554,13 +553,13 @@ fn paint_mark(painter: &Painter, view: &View, bounds: Rect, mark: Mark, time: f3
                 if s < 0.6 {
                     let u = s / 0.6;
                     let at = p - vec2(0.0, 48.0 * k * (1.0 - u).powi(2));
-                    painter.line_segment([at - vec2(0.0, 14.0 * k), at], Stroke::new(1.2 * k, faded(AMBER_BRIGHT, 160.0 * u)));
+                    painter.line_segment([at - vec2(0.0, 14.0 * k), at], Stroke::new(1.2 * k, faded(CREAM_BRIGHT, 160.0 * u)));
                     diamond(painter, at, d, u);
                 } else {
                     let u = (s - 0.6) / 1.1;
                     if u < 1.0 {
-                        flat_ring(painter, p, (4.0 + 18.0 * u) * k, Stroke::new(1.4, faded(AMBER_BRIGHT, 230.0 * (1.0 - u))));
-                        w::soft_glow(painter, p, 0.0, 12.0 * k, faded(AMBER_BRIGHT, 160.0 * (1.0 - u)));
+                        flat_ring(painter, p, (4.0 + 18.0 * u) * k, Stroke::new(1.4, faded(CREAM_BRIGHT, 230.0 * (1.0 - u))));
+                        w::soft_glow(painter, p, 0.0, 12.0 * k, faded(CREAM_BRIGHT, 160.0 * (1.0 - u)));
                     }
                     diamond(painter, p, d, 1.0);
                 }
@@ -578,10 +577,10 @@ fn ellipse_points(p: Pos2, r: f32) -> Vec<Pos2> {
     }).collect()
 }
 
-/// A Commander: a small brass diamond edged dark.
+/// A Commander: a small cream diamond edged dark.
 fn diamond(painter: &Painter, c: Pos2, d: f32, alpha: f32) {
     let points = vec![c + vec2(0.0, -d * 1.3), c + vec2(d, 0.0), c + vec2(0.0, d * 1.3), c + vec2(-d, 0.0)];
-    painter.add(Shape::convex_polygon(points, faded(AMBER_BRIGHT, 255.0 * alpha), Stroke::new(1.0, Color32::from_black_alpha((200.0 * alpha) as u8))));
+    painter.add(Shape::convex_polygon(points, faded(CREAM_BRIGHT, 255.0 * alpha), Stroke::new(1.0, Color32::from_black_alpha((200.0 * alpha) as u8))));
 }
 
 /// Four brackets turning slowly round `p`.
@@ -599,8 +598,7 @@ fn reticle(painter: &Painter, p: Pos2, reach: f32, k: f32, time: f32, color: Col
 /// A name beside what it names (at `p`, `r` round): lettered on a dark plate, up and to the
 /// right of it, or on whichever other side keeps it inside `bounds`, a line out to it.
 fn label(painter: &Painter, bounds: Rect, p: Pos2, r: f32, text: &str, color: Color32, k: f32) {
-    let job = LayoutJob::single_section(text.to_string(), TextFormat { font_id: strong(11.5 * k.sqrt()), color, extra_letter_spacing: tracking(1.4), ..Default::default() });
-    let galley = painter.layout_job(job);
+    let galley = painter.layout_no_wrap(text.to_string(), strong(11.5 * k.sqrt()), color);
     let size = galley.size();
     let gap = r + 8.0 * k;
     let sides = [vec2(1.0, -1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)];
@@ -612,8 +610,8 @@ fn label(painter: &Painter, bounds: Rect, p: Pos2, r: f32, text: &str, color: Co
     let (rect, corner) = sides.iter().map(|&side| place(side)).find(|(rect, _)| bounds.contains_rect(rect.expand(5.0))).unwrap_or_else(|| place(sides[0]));
     let plate = rect.expand2(vec2(5.0, 2.0));
     painter.line_segment([p + (corner - p).normalized() * r, corner], Stroke::new(1.0, faded(color, 150.0)));
-    painter.rect_filled(plate, 2.0, Color32::from_black_alpha(170));
-    painter.rect_stroke(plate, 2.0, Stroke::new(1.0, faded(color, 90.0)), egui::StrokeKind::Inside);
+    painter.rect_filled(plate, 0.0, Color32::from_black_alpha(170));
+    painter.rect_stroke(plate, 0.0, Stroke::new(1.0, faded(color, 90.0)), egui::StrokeKind::Inside);
     painter.galley(rect.min, galley, color);
 }
 
@@ -634,7 +632,7 @@ fn paint_key(painter: &Painter, rect: Rect, m: &Mix, commanders: f32) {
         let mut faded_painter = painter.clone();
         faded_painter.set_opacity(painter.opacity() * shown);
         let p = &faded_painter;
-        let galley = p.layout_job(LayoutJob::single_section(t(name).to_string(), TextFormat { font_id: strong(11.0), color: TEXT, extra_letter_spacing: tracking(1.2), ..Default::default() }));
+        let galley = p.layout_no_wrap(t(name).to_string(), strong(11.0), TEXT);
         let row = Rect::from_min_size(pos2(rect.min.x + 12.0, y - galley.size().y), vec2(rect.width() - 24.0, galley.size().y));
         let c = pos2(row.min.x + 7.0, row.center().y);
         match swatch {

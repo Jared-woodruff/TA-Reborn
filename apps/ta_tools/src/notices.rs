@@ -146,13 +146,13 @@ const SOFIA_SANS: &str = "Sofia Sans 4.101";
 /// What the notices say of the bundled font: whose it is, its licence, and what TA Reborn changed.
 fn font_notice() -> String {
     format!(
-        "The interface's typeface where Windows' Bahnschrift is missing (Linux, macOS) is {SOFIA_SANS}\n\
-         by Lettersoup (Botio Nikoltchev and Ani Petrova), Copyright 2019 The Sofia Sans Project\n\
-         Authors (https://github.com/lettersoup/Sofia-Sans), its Semi Condensed and Extra Condensed\n\
-         variable fonts, compiled into the programs. It is licensed under the SIL Open Font License,\n\
-         version 1.1, whose text follows with the libraries' licences below. TA Reborn's copy is\n\
-         modified: its Cyrillic letters are mapped to the forms used in Russian and Ukrainian, which\n\
-         the original keeps for its Russian language setting (tools/fonts/sofia_sans.py)."
+        "The interface's typeface is {SOFIA_SANS} by Lettersoup (Botio Nikoltchev and Ani Petrova),\n\
+         Copyright 2019 The Sofia Sans Project Authors (https://github.com/lettersoup/Sofia-Sans), its\n\
+         Semi Condensed and Extra Condensed fonts, compiled into the programs. It is licensed under the\n\
+         SIL Open Font License, version 1.1, whose text follows with the libraries' licences below. TA\n\
+         Reborn's copies are modified (tools/fonts/sofia_sans.py): each is one weight, its letters drawn\n\
+         larger and set further apart, its Cyrillic letters mapped to the forms used in Russian and\n\
+         Ukrainian, which the original keeps for its Russian language setting."
     )
 }
 

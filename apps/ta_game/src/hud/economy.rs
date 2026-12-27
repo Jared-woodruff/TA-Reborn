@@ -1,151 +1,150 @@
-//! The economy in the modern HUD's top bar: metal and energy, each a gauge of what is stored
-//! with the amount on it and what it holds at the most (or, in its place, a warning when the store
-//! runs dry or overflows), what comes in and what is spent and, where the bar has the room, the last
-//! three minutes as a sparkline. A click on either opens the economy's panel under the bar: the
-//! charts large, what is being built, and the battle's tally (see [`Hud::economy_panel`]).
+//! The economy in the battle's top bar: metal and energy, each its name in its own metal as TA wrote it, how full the store
+//! is as a bar between two rails, what it holds of how much under that (or, beside what it holds, a warning when it runs
+//! dry or overflows), and at the bar's end what comes in over what is spent. A click on either opens the economy's panel
+//! under the bar: the last three minutes as charts, what is being built, and the battle's tally (see
+//! [`Hud::economy_panel`]).
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2 as EVec2};
+use std::sync::Arc;
+
+use egui::{Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, RichText, Stroke, Vec2 as EVec2};
 use ta_sim::Fx;
-use ta_ui::i18n::{n, t, tf};
+use ta_ui::i18n::{grouped, n, t, tf};
 use ta_ui::metal;
 use ta_vfs::Vfs;
 
-use super::top_bar::Tier;
+use super::top_bar::{LINE, Tier};
 use super::{Hud, Store, StoreState};
 use crate::game::Game;
-use crate::hud_skin;
 use crate::theme::*;
 
-/// A resource's last minutes for its sparkline: the readings of `EconomyTrend::readings`, the
-/// time they span, and which resource (0 metal, 2 energy: the income's index).
-struct Spark<'a> {
-    readings: &'a [(f32, [f32; 4])],
-    span: f32,
-    index: usize,
-}
+/// The gap between a readout's name and its bar, and between the bar and the figures at its end.
+const NAME_GAP: f32 = 9.0;
+const RATE_GAP: f32 = 5.0;
+/// How tall the bar is between its rails.
+const TALL: f32 = 9.0;
+/// Where the middle of the line under the bar is, from the top bar's top (the bar's own: [`LINE`]).
+pub(super) const UNDER: f32 = 28.5;
 
-/// How wide a store's gauge is in `tier`: with room for its warning beside the amount from
-/// [`Tier::Narrow`] on, in the language in use.
-fn gauge_width(ui: &egui::Ui, tier: Tier) -> f32 {
-    let least = match tier {
-        Tier::Wide => 150.0,
-        Tier::Medium => 140.0,
-        Tier::Narrow => 120.0,
+/// How long a store's bar is at the least in `tier`.
+pub(super) fn bar_length(tier: Tier) -> f32 {
+    match tier {
+        Tier::Wide => 200.0,
+        Tier::Medium => 160.0,
+        Tier::Narrow => 128.0,
         Tier::Tight => 104.0,
-        Tier::Least | Tier::Bare => 84.0,
-    };
-    if tier < Tier::Narrow {
-        return least;
+        Tier::Least | Tier::Named | Tier::Bare => 86.0,
     }
-    let amount = 4.0 * ta_ui::widgets::figure_width(ui.painter(), &strong(12.5));
-    least.max(8.0 + amount + 5.0 + warning_width(ui) + 3.0)
 }
 
-/// How wide a readout is in `tier`, `figures` the places of its income and its spending.
+fn name_font() -> FontId {
+    display(19.0)
+}
+
+/// The figures under the bar, and the income's and the spending's.
+fn stock_font() -> FontId {
+    value(10.5)
+}
+
+pub(super) fn rate_font() -> FontId {
+    value(10.5)
+}
+
+/// How wide a readout is in `tier`, `figures` the places of its income and its spending, its bar as short as it can be.
 pub(super) fn readout_width(ui: &egui::Ui, name: &str, figures: &[f32; 2], tier: Tier) -> f32 {
-    let caption = if tier == Tier::Bare { 0.0 } else { ta_ui::widgets::galley(ui, ta_ui::widgets::caption(name)).size().x + PART_GAP };
-    caption + gauge_width(ui, tier) + PART_GAP + figures[0] + PART_GAP + figures[1] + if tier == Tier::Wide { PART_GAP + SPARK } else { 0.0 }
+    let name = if tier == Tier::Bare { 0.0 } else { ta_ui::widgets::galley(ui, RichText::new(t(name)).font(name_font())).size().x + NAME_GAP };
+    name + bar_length(tier) + RATE_GAP + figures[0].max(figures[1])
 }
 
-/// The gap between a readout's parts, and how wide its sparkline is.
-const PART_GAP: f32 = 7.0;
-const SPARK: f32 = 64.0;
-
-/// A resource in its place on the bar: its caption, its store as a gauge, what comes in (green) and
-/// what is spent (red when the store will not stand it), and the sparkline when `spark` is. The
-/// gauge has the amount at its foot and what it holds at its head, as a scale has; in trouble (dry,
-/// about to be, or overflowing) the word for it stands there instead.
+/// A resource in its place on the bar, as tall as that: its name in its own metal (its `ink`), its store as a bar between
+/// two rails with what it holds under it, and at its end what comes in (green) over what is spent (red when the store will
+/// not stand it). In trouble (dry, about to be, or overflowing) the word for it stands under the bar beside the amount.
+/// The bar is so much `longer` than `tier` has it at the least.
 #[allow(clippy::too_many_arguments)]
-fn readout(ui: &egui::Ui, place: Rect, name: &'static str, s: &Store, color: Color32, spark: Option<&Spark>, tier: Tier, time: f64, widths: &[f32; 2]) {
+fn readout(ui: &egui::Ui, place: Rect, name: &'static str, s: &Store, color: Color32, ink: &[(f32, Color32)], tier: Tier, longer: f32, time: f64) {
     let painter = ui.painter();
-    let y = place.center().y;
+    let y = place.top() + LINE;
     let mut x = place.left();
-    // (Where the bar has no room for its name its gauge's colour says which it is, and its tip.)
+    // (Where the bar has no room for its name its colour says which it is, and its tip.)
     if tier > Tier::Bare {
-        let caption = ta_ui::widgets::galley(ui, ta_ui::widgets::caption(name).color(color));
-        x += caption.size().x + PART_GAP;
-        painter.galley(Pos2::new(place.left(), y - caption.size().y / 2.0), caption, color);
+        let name = ta_ui::widgets::galley(ui, RichText::new(t(name)).font(name_font()));
+        let (top, foot) = metal::cap_band(&name);
+        x += name.size().x + NAME_GAP;
+        metal::graded(painter, Pos2::new(place.left(), y - (top + foot) / 2.0), name, ink);
     }
-    let gauge = Rect::from_center_size(Pos2::new(x + gauge_width(ui, tier) / 2.0, y), EVec2::new(gauge_width(ui, tier), 18.0));
-    let frac = if s.capacity > 0.0 { (s.amount / s.capacity).clamp(0.0, 1.0) } else { 0.0 };
-    // Recessed, marked in quarters; a stalling store's is ringed in red.
-    painter.add(hud_skin::gauge(gauge, frac, color, 4));
+    let bar = Rect::from_min_size(Pos2::new(x, y - TALL / 2.0), EVec2::new(bar_length(tier) + longer, TALL));
+    let share = if s.capacity > 0.0 { (s.amount / s.capacity).clamp(0.0, 1.0) } else { 0.0 };
+    painter.add(metal::railed_bar(bar, share, color));
+    // (A stalling store's is ringed in red.)
     if s.state == StoreState::Stalling {
         let pulse = if ta_ui::motion::still(ui.ctx()) || ta_ui::motion::reduced_flashes(ui.ctx()) { 0.8 } else { (0.55 + 0.45 * (time * 5.0).sin()) as f32 };
-        painter.rect_stroke(gauge.expand(1.5), CornerRadius::same(2), Stroke::new(1.5, pal().bad.gamma_multiply(pulse)), egui::StrokeKind::Outside);
+        painter.rect_stroke(bar.expand2(EVec2::new(1.5, metal::RAIL + 1.0)), CornerRadius::ZERO, Stroke::new(1.5, pal().bad.gamma_multiply(pulse)), egui::StrokeKind::Outside);
         ui.ctx().request_repaint();
     }
-    let amount = ta_ui::widgets::galley(ui, RichText::new(format!("{:.0}", s.amount)).font(strong(12.5)));
-    let amount_end = gauge.left() + 8.0 + amount.size().x;
-    let warning = match s.state {
-        StoreState::Stalling => Some((t(n("STALLING")).to_string(), pal().bad)),
-        StoreState::Full => Some((t(n("FULL")).to_string(), pal().text)),
-        StoreState::Draining(secs) if secs < 20 => Some((tf("EMPTY IN {secs} S", &[("secs", &secs)]), pal().bad)),
-        _ => None,
-    };
-    // (In smaller letters where a language's do not fit the least gauges: a full store's beside its
-    // amount, which is what counts then, and not at all where that leaves it no room, for the gauge is
-    // seen to be full.)
-    let warning = warning.and_then(|(words, ink)| {
-        let full = s.state == StoreState::Full;
-        let most = if full { gauge.right() - 15.0 - amount_end } else { gauge.width() - 14.0 };
-        let whole = ta_ui::widgets::galley(ui, warning_text(&words));
-        if whole.size().x <= most {
-            return Some((whole, ink));
-        }
-        let size = 10.5 * most / whole.size().x;
-        (size >= 7.0 || !full).then(|| (ta_ui::widgets::galley(ui, RichText::new(words).font(strong(size.max(7.0)))), ink))
-    });
-    let mut room = gauge.right() - 5.0;
-    match warning {
-        Some((words, ink)) => {
-            let sign = Rect::from_min_max(Pos2::new((gauge.right() - 3.0 - words.size().x - 9.0).max(gauge.left() + 3.0), gauge.top() + 2.0), Pos2::new(gauge.right() - 2.0, gauge.bottom() - 2.0));
-            let ground = if ink == pal().bad { Color32::from_rgb(66, 14, 10) } else { Color32::from_rgb(24, 23, 20) };
-            painter.rect_filled(sign, 1.0, ground);
-            painter.rect_stroke(sign, 1.0, Stroke::new(1.0, ink.gamma_multiply(0.45)), egui::StrokeKind::Inside);
-            painter.with_clip_rect(sign.intersect(painter.clip_rect())).galley(sign.center() - words.size() / 2.0, words, ink);
-            room = sign.left() - 3.0;
-        }
-        None => {
-            // (Outlined as the amount is, so that it reads on the store's colour, on the empty well
-            // and across the end of the one in the other; smaller, and a little quieter.)
-            let holds = ta_ui::widgets::galley(ui, RichText::new(format!("{:.0}", s.capacity)).font(strong(11.0)));
-            if s.capacity > 0.0 && amount_end + 10.0 + holds.size().x < room {
-                let at = Pos2::new(room - 2.0 - holds.size().x / 2.0, y);
-                for dy in [-1.0, 1.0] {
-                    painter.galley_with_override_text_color((at - holds.size() / 2.0 + EVec2::new(-1.0, dy)).round(), holds.clone(), Color32::from_black_alpha(150));
-                }
-                metal::slab_text(painter, at, holds, true, pal().text.lerp_to_gamma(pal().text_bright, 0.35), false);
-            }
-        }
-    }
-    // (With no room beside its warning, in the least gauges, the amount leaves it to the warning.)
-    if amount_end <= room {
-        metal::slab_text(painter, Pos2::new(gauge.left() + 8.0 + amount.size().x / 2.0, y), amount, true, pal().text_bright, false);
-    }
-    x = gauge.right() + PART_GAP;
-    // What comes in, and what goes out: the one that wins in its colour, their signs always in one place.
+    under(ui, place, bar, s);
+    // What comes in, and under it what goes out: the one that wins in its colour, their signs always in one place.
     let short = s.income < s.wanted - 0.05;
     let spend = match s.state {
         StoreState::Stalling => pal().bad,
         StoreState::Draining(secs) if secs < 20 => pal().bad,
-        _ if short => pal().accent_bright,
+        _ if short => caution(),
         _ => pal().steel,
     };
     let [earned, spent] = figures(s);
-    for (words, ink, width) in [(earned, if s.income > 0.05 { pal().good } else { pal().steel }, widths[0]), (spent, spend, widths[1])] {
-        let words = ta_ui::widgets::galley(ui, RichText::new(words).font(strong(12.0)));
-        painter.galley(Pos2::new(x, y - words.size().y / 2.0), words, ink);
-        x += width + PART_GAP;
-    }
-    if let Some(spark) = spark {
-        sparkline(painter, Rect::from_center_size(Pos2::new(x + SPARK / 2.0, y), EVec2::new(SPARK, 18.0)), spark, color);
+    for (words, ink, off) in [(earned, if s.income > 0.05 { pal().good } else { pal().steel }, -6.0), (spent, spend, 6.0)] {
+        let words = ta_ui::widgets::galley(ui, RichText::new(words).font(rate_font()));
+        painter.galley(Pos2::new(bar.right() + RATE_GAP, y + off - words.size().y / 2.0), words, ink);
     }
 }
 
-/// A store's income and its spending as written.
+/// What the store holds of how much, in the middle under its `bar`; in trouble what it holds and the word for that, ending
+/// where the bar does. (Longer than the bar the line begins further to the left, under the name, and its word is in
+/// smaller letters where a language's has no room even so. Too long yet, an overflowing store's word goes and any other's
+/// amount: the one is seen to be full, the other's figure is as good as none.)
+fn under(ui: &egui::Ui, place: Rect, bar: Rect, s: &Store) {
+    let painter = ui.painter();
+    let y = place.top() + UNDER;
+    let line = |words: String, font: FontId| -> Arc<Galley> { ta_ui::widgets::galley(ui, RichText::new(words).font(font)) };
+    let at = |x: f32, galley: &Galley| Pos2::new(x, y - galley.size().y / 2.0);
+    let amount = grouped(s.amount.round().max(0.0) as u64);
+    let warning = match s.state {
+        StoreState::Stalling => Some((t(n("STALLING")).to_string(), pal().bad)),
+        StoreState::Full => Some((t(n("FULL")).to_string(), pal().text_bright)),
+        StoreState::Draining(secs) if secs < 20 => Some((tf("EMPTY IN {secs} S", &[("secs", &secs)]), pal().bad)),
+        _ => None,
+    };
+    let Some((word, ink)) = warning else {
+        let holds = line(format!("{amount} / {}", grouped(s.capacity.round().max(0.0) as u64)), stock_font());
+        let left = (bar.center().x - holds.size().x / 2.0).clamp(place.left(), (place.right() - holds.size().x).max(place.left()));
+        painter.galley(at(left, &holds), holds, pal().text);
+        return;
+    };
+    const APART: f32 = 7.0;
+    let amount = line(amount, stock_font());
+    let room = bar.right() - place.left();
+    let whole = line(word.clone(), strong(10.5));
+    // (How large the word can be in `room`; none: too small to read.)
+    let fitted = |room: f32| -> Option<Arc<Galley>> {
+        let size = (10.5 * room / whole.size().x).min(10.5);
+        (size >= 7.0).then(|| if size >= 10.5 { whole.clone() } else { line(word.clone(), strong(size)) })
+    };
+    let beside = fitted(room - amount.size().x - APART);
+    let full = s.state == StoreState::Full;
+    let shown = beside.is_some() || full;
+    let word = if shown { beside } else { Some(fitted(room).unwrap_or_else(|| line(word.clone(), strong(7.0)))) };
+    let left = word.map_or(bar.right(), |word| {
+        let left = bar.right() - word.size().x;
+        painter.with_clip_rect(place.expand(1.0).intersect(painter.clip_rect())).galley(at(left, &word), word, ink);
+        left - APART
+    });
+    if shown {
+        painter.galley(at(bar.left().min(left - amount.size().x), &amount), amount, pal().text);
+    }
+}
+
+/// A store's income and its spending as written: a decimal while small.
 fn figures(s: &Store) -> [String; 2] {
-    [format!("+{:.1}", s.income), if s.wanted > 0.05 { format!("-{:.1}", s.wanted) } else { "0.0".to_string() }]
+    let rate = |v: f32| if v < 99.95 { format!("{v:.1}") } else { grouped(v.round() as u64) };
+    [format!("+{}", rate(s.income)), if s.wanted > 0.05 { format!("-{}", rate(s.wanted)) } else { "0.0".to_string() }]
 }
 
 /// The rate a readout shows for `rate`, the figure `id` of `of`'s: the one it has while that only
@@ -169,49 +168,12 @@ fn settled(ctx: &egui::Context, id: egui::Id, of: u64, rate: f32) -> f32 {
 /// came and went flipped the spending between "0.0" and "-12.5" many times a second, and all to
 /// the right of it jittered.
 pub(super) fn figure_places(ui: &egui::Ui, s: &Store, widths: &mut [f32; 2]) {
-    let takes = |words: &str| ta_ui::widgets::galley(ui, RichText::new(words).font(strong(12.0))).size().x;
-    let least = takes("-888.8");
+    let takes = |words: &str| ta_ui::widgets::galley(ui, RichText::new(words).font(rate_font())).size().x;
+    // (Figures are all as wide as each other in the values' face; a plus and a minus are not.)
+    let least = takes("-88.8").max(takes("+88.8")).max(takes("+888"));
     for (width, words) in widths.iter_mut().zip(figures(s)) {
         *width = width.max(least).max(takes(&words));
     }
-}
-
-/// A warning's lettering.
-fn warning_text(words: &str) -> RichText {
-    RichText::new(words).font(strong(10.5)).extra_letter_spacing(ta_ui::i18n::tracking(0.6))
-}
-
-/// How wide a store's warning is at the most (in the player's language), on its sign.
-fn warning_width(ui: &egui::Ui) -> f32 {
-    let words = [t(n("STALLING")).to_string(), t(n("FULL")).to_string(), tf("EMPTY IN {secs} S", &[("secs", &19)])];
-    words.iter().map(|w| ta_ui::widgets::galley(ui, warning_text(w)).size().x + 9.0).fold(0.0, f32::max)
-}
-
-/// The income (filled) and the spending (a red line) over the last three minutes, small, in a
-/// recessed well: what the economy's chart shows, to see at a glance which way it is going.
-fn sparkline(painter: &egui::Painter, rect: Rect, spark: &Spark, color: Color32) {
-    painter.add(metal::well(rect, pal().inset));
-    let inner = rect.shrink(2.5);
-    let (i, o) = (spark.index, spark.index + 1);
-    let top = spark.readings.iter().map(|(_, s)| s[i].max(s[o])).fold(1.0f32, f32::max) * 1.15;
-    let x = |t: f32| inner.left() + inner.width() * t / spark.span.max(1.0);
-    let y = |v: f32| inner.bottom() - inner.height() * (v / top).clamp(0.0, 1.0);
-    let made: Vec<Pos2> = spark.readings.iter().map(|(t, s)| Pos2::new(x(*t), y(s[i]))).collect();
-    let mut fill = egui::Mesh::default();
-    let shade = color.gamma_multiply(0.25);
-    for (k, p) in made.iter().enumerate() {
-        fill.colored_vertex(*p, shade);
-        fill.colored_vertex(Pos2::new(p.x, inner.bottom()), shade);
-        if k > 0 {
-            let v = 2 * k as u32;
-            fill.add_triangle(v - 2, v - 1, v);
-            fill.add_triangle(v - 1, v + 1, v);
-        }
-    }
-    painter.add(egui::Shape::mesh(fill));
-    painter.add(egui::Shape::line(made, Stroke::new(1.2, color)));
-    let spent: Vec<Pos2> = spark.readings.iter().map(|(t, s)| Pos2::new(x(*t), y(s[o]))).collect();
-    painter.add(egui::Shape::line(spent, Stroke::new(1.0, pal().bad)));
 }
 
 impl Hud {
@@ -228,8 +190,8 @@ impl Hud {
 
     /// The top bar's economy: `player`'s metal and energy, each in its place, a click on either
     /// opening the economy's panel.
-    pub(super) fn economy_readout(&mut self, ui: &egui::Ui, player: u8, places: [Rect; 2], stores: &[Store; 2], tier: Tier, time: f64) {
-        let (readings, span) = if tier == Tier::Wide { self.trend.readings() } else { (Vec::new(), 1.0) };
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn economy_readout(&mut self, ui: &egui::Ui, player: u8, places: [Rect; 2], stores: &[Store; 2], tier: Tier, longer: f32, time: f64) {
         self.economy_rect = Some(places[0].union(places[1]));
         // (Its figures count to where they are rather than jump: a wreck reclaimed, a plant finished.)
         let counted = |id: &str, s: &Store| {
@@ -237,9 +199,10 @@ impl Hud {
             let rate = |part: &str, value: f32| figure(part, settled(ui.ctx(), egui::Id::new(("economy_rate", id, part)), u64::from(player), value), 0.05);
             Store { amount: figure("amount", s.amount, 0.5), income: rate("income", s.income), wanted: rate("wanted", s.wanted), ..*s }
         };
-        for (k, (id, name, color)) in [("metal", n("METAL"), pal().metal_bar), ("energy", n("ENERGY"), pal().energy_bar)].into_iter().enumerate() {
-            let spark = (tier == Tier::Wide).then_some(Spark { readings: &readings, span, index: 2 * k });
-            readout(ui, places[k], name, &counted(id, &stores[k]), color, spark.as_ref(), tier, time, &self.figure_widths[k]);
+        for (k, (id, name, color, own, ink)) in [("metal", n("METAL"), pal().metal_bar, Palette::REBORN.metal_bar, metal::METAL_LETTERS), ("energy", n("ENERGY"), pal().energy_bar, Palette::REBORN.energy_bar, metal::ENERGY_LETTERS)].into_iter().enumerate() {
+            // (A theme with colours of its own for them has their names' letters follow those.)
+            let ink = ink.map(|(at, colour)| (at, retinted(colour, own, color)));
+            readout(ui, places[k], name, &counted(id, &stores[k]), color, &ink, tier, longer, time);
             let resp = ui.interact(places[k], egui::Id::new(("economy_readout", id)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 self.economy_open = !self.economy_open;
@@ -258,8 +221,8 @@ impl Hud {
         // (Taller with frames under construction to list.)
         let owner = game.hud_player();
         let building = game.sim.units().any(|u| u.owner == owner && !u.dead && !u.is_complete());
-        let size = EVec2::new(392.0, if building { 262.0 } else { 196.0 }).min(screen.size() - EVec2::splat(16.0));
-        let at = Pos2::new(readout.left().clamp(screen.left() + 8.0, (screen.right() - size.x - 8.0).max(screen.left())), self.top_bar_bottom.max(34.0) + 4.0);
+        let size = EVec2::new(400.0, if building { 270.0 } else { 204.0 }).min(screen.size() - EVec2::splat(16.0));
+        let at = Pos2::new(readout.left().clamp(screen.left() + 8.0, (screen.right() - size.x - 8.0).max(screen.left())), self.top_bar_bottom + 4.0);
         let rect = Rect::from_min_size(at, size);
         // A click elsewhere (a press outside it and the readout) closes it.
         let outside = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_interact_pos().is_some_and(|p| !rect.contains(p) && !readout.expand(2.0).contains(p));
@@ -267,13 +230,12 @@ impl Hud {
             self.economy_open = false;
             return;
         }
-        let back = self.skin.deck(ctx, rect, true);
         egui::Area::new(egui::Id::new("economy_panel")).fixed_pos(rect.min).movable(false).constrain(false).order(egui::Order::Foreground).show(ctx, |ui| {
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
-            ui.painter().add(back);
-            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(8.0)).layout(egui::Layout::top_down(egui::Align::Min)));
-            inner.set_clip_rect(rect.shrink(2.0));
+            ui.painter().add(crate::hud_skin::screen(ctx, rect));
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Min)));
+            inner.set_clip_rect(rect.shrink(6.0));
             let ui = &mut inner;
             super::deck::section(ui, "ECONOMY");
             self.economy_contents(ui, ctx, vfs, game);
@@ -325,8 +287,8 @@ mod tests {
             ctx.run_ui(egui::RawInput::default(), |ui| {
                 figure_places(ui, &store, &mut widths);
                 wide = readout_width(ui, "ENERGY", &widths, Tier::Wide);
-                let place = Rect::from_min_size(Pos2::new(20.0, 10.0), EVec2::new(wide, 22.0));
-                readout(ui, place, "ENERGY", &store, pal().accent, None, Tier::Wide, 0.0, &widths);
+                let place = Rect::from_min_size(Pos2::new(20.0, 10.0), EVec2::new(wide, 35.0));
+                readout(ui, place, "ENERGY", &store, pal().accent, &metal::ENERGY_LETTERS, Tier::Wide, 0.0, 0.0);
             })
             .drop_without_applying_deltas();
             wide
@@ -380,12 +342,12 @@ mod tests {
                     let mut widths = [0.0; 2];
                     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                         figure_places(ui, &store, &mut widths);
-                        let place = Rect::from_min_size(Pos2::new(20.0, 10.0), EVec2::new(readout_width(ui, "METAL", &widths, tier), 22.0));
-                        readout(ui, place, "METAL", &store, pal().accent, None, tier, 0.0, &widths);
+                        let place = Rect::from_min_size(Pos2::new(20.0, 10.0), EVec2::new(readout_width(ui, "METAL", &widths, tier), 35.0));
+                        readout(ui, place, "METAL", &store, pal().accent, &metal::METAL_LETTERS, tier, 0.0, 0.0);
                     });
                     let said: Vec<(String, Rect)> = std::mem::take(&mut out.shapes).iter().filter_map(|s| if let egui::Shape::Text(text) = &s.shape { Some((text.galley.text().to_string(), text.visual_bounding_rect())) } else { None }).collect();
                     out.drop_without_applying_deltas();
-                    let figure = said.iter().find(|(words, _)| *words == format!("{amount:.0}"));
+                    let figure = said.iter().find(|(words, _)| *words == grouped(amount as u64));
                     let word = said.iter().find(|(words, _)| words == t("FULL"));
                     assert!(figure.is_some(), "{code} {tier:?}: {said:?}");
                     if let (Some((_, figure)), Some((_, word))) = (figure, word) {
@@ -396,21 +358,21 @@ mod tests {
         });
     }
 
-    /// A store in trouble says so on its gauge beside the amount, in every tier whose gauges have
-    /// the room, and nothing it writes leaves the readout's place.
+    /// A store in trouble says so under its bar beside the amount, in every tier that has the room, and nothing it
+    /// writes leaves the readout's place.
     #[test]
-    fn a_stores_warning_stands_on_its_gauge() {
+    fn a_stores_warning_stands_under_its_bar() {
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
         for tier in Tier::ALL {
-            for (state, words) in [(StoreState::Stalling, "STALLING"), (StoreState::Full, "FULL"), (StoreState::Draining(19), "EMPTY IN 19 S"), (StoreState::Steady, "1000")] {
+            for (state, words) in [(StoreState::Stalling, "STALLING"), (StoreState::Full, "FULL"), (StoreState::Draining(19), "EMPTY IN 19 S"), (StoreState::Steady, "847 / 1,000")] {
                 let store = Store { amount: 847.0, capacity: 1000.0, income: 25.0, wanted: 91.4, state };
                 let mut widths = [0.0; 2];
                 let mut place = Rect::NOTHING;
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                     figure_places(ui, &store, &mut widths);
-                    place = Rect::from_min_size(Pos2::new(20.0, 10.0), EVec2::new(readout_width(ui, "METAL", &widths, tier), 22.0));
-                    readout(ui, place, "METAL", &store, pal().accent, None, tier, 0.0, &widths);
+                    place = Rect::from_min_size(Pos2::new(20.0, 10.0), EVec2::new(readout_width(ui, "METAL", &widths, tier), 35.0));
+                    readout(ui, place, "METAL", &store, pal().accent, &metal::METAL_LETTERS, tier, 0.0, 0.0);
                 });
                 let mut said = Vec::new();
                 for clipped in &out.shapes {
@@ -421,7 +383,7 @@ mod tests {
                 }
                 out.textures_delta.clear();
                 assert!(said.iter().any(|s| s == words), "{tier:?} {state:?}: {said:?}");
-                if tier >= Tier::Narrow {
+                if tier > Tier::Bare && state != StoreState::Steady {
                     assert!(said.iter().any(|s| s == "847"), "{tier:?} {state:?}: {said:?}");
                 }
             }

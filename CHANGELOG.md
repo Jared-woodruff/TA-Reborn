@@ -2,7 +2,186 @@
 
 ## Unreleased
 
+### Added
+- The launcher's first page, before Total Annihilation is found, is a world at war seen from orbit.
+  It says what is needed in a sentence, has both shops, and takes the game's folder dropped anywhere
+  on the window. It finds a copy by itself as soon as it is installed, and then the sun comes up.
+- New commanders are offered a first battle on the launcher's Play page: a small map, one easy
+  opponent, straight into it.
+- Ctrl+K in the launcher finds anything: maps, mods, skins, saved games and replays, settings, pages
+  and what the launcher can do. Type what you want done with it as well: "edit coast to coast",
+  "turn off naval".
+- On Windows the launcher's button on the taskbar shows how far an update, a download or an import
+  has got, and flashes once when it is done. A right click on it offers your last saved game, your
+  last skirmish again, and a quick battle on the map of the day.
+- Each mod in the launcher's library has a picture of its own, its units standing in a hangar or its
+  land, and the lights come up as you turn it on.
+- One tray in the launcher's footer has everything under way: downloads, installs, checks, imports
+  and updates, how far each has got and what comes next. You can play while it comes, and start a
+  new mod from there once it is in.
+- While you drag a mod through the load order, each mod says whom it would win over and whom it
+  would give way to. Ctrl+Z and Ctrl+Y take back and redo changes to the order.
+- Unit skins are shown on two turntables: one unit large, its counterpart behind it. Turn them by
+  hand, click the other forward, and choose tanks, kbots, Commanders, aircraft or buildings.
+- SURPRISE ME on the launcher's Skins page draws a livery by lot. Keep it, change it, or throw
+  again.
+- SEE IT IN BATTLE on the launcher's Skins page opens the game on a battle with your units in that
+  skin. Esc or a click comes back.
+- The Supreme Commander import shows what it makes, each picture rising from the ground up as it is
+  made, with the time left.
+- Achievements are a case of medals in the launcher. One you are still earning is being built in
+  green lattice, metal as far as you have come. Light follows your pointer over them, and beside the
+  case stands what each asks, how far you are and when you earned it.
+- The match history shows each battle's battlefield and can be searched. A press on a battle watches
+  its replay. The campaigns are roads, a plate a mission, and any mission you have reached opens its
+  briefing from there.
+- A benchmark's score arrives with a medal for its class, over the pictures of the run. SHARE SCORE
+  makes a picture of it to paste or to keep, with the scene you like best.
+- Getting into a unit in first person, and climbing back out, is heard: wind flying by, low and
+  soft.
+- Settings and the game's OPTIONS mark what you have changed, with a way back for each setting
+  alone, and CHANGED lists them all. CONTROLS has the keyboard drawn: click a key to find what it
+  does, or to give it to the action waiting for one. A volume is heard as you set it.
+
 ### Changed
+- TA Reborn has a new look, made of what Total Annihilation was made of. The launcher, the title
+  menu, the loading screens and the game's pages are cold steel bolted together over a worn wall,
+  with dark green screens, segmented lights and letters of scuffed metal. The gold, the glow and the
+  round corners are gone.
+- A new logo: the game's name cut from armour plate with a hole shot through it, the last of it still
+  being built by the nanolathes. The icon, the Setup program and the launcher's pointers go with it.
+- The title menu is a wall of steel with both sides' signs on it. What you would most likely do next
+  stands in its first row: CONTINUE, your next mission, the tutorial, or your last skirmish again.
+  Each button says in a line what it opens. MENU BACKDROP (Options, INTERFACE) puts the film or a
+  battle behind the menu in place of the wall. WATCH shows the film, and so does a menu left alone
+  for a while.
+- The battle's screen is laid out as Total Annihilation's was: a column of steel at the left, a bar
+  over the battlefield and one under it, and the battlefield the rest, with next to nothing lying
+  over it. The column holds the map, the orders and, at its foot, a screen with the chosen unit
+  itself in it. The bar over the battlefield has the stores of metal and energy in letters of light,
+  with the menus at its end; the one under it tells of the chosen unit, and shows your forces.
+- ORDERS and BUILD are two pages of that column. ORDERS has the standing orders, a lamp for each of
+  their settings, and the orders in words with their keys. BUILD has the pictures of what can be
+  built, larger than before, with the orders as icons under them. A constructor or a factory opens at
+  BUILD, and each kind stays at the page you left it at for the rest of the battle.
+- What a factory builds, what a constructor has queued and what a transport carries stand in a strip
+  over the chosen unit's picture.
+- Your allies are one screen at the corner of the battlefield, a row for each: their army, their
+  Commander's health, and a red light on whoever is under attack.
+- The companion screen, the economy's charts, the cheats and F1's page on a unit are made of the same
+  steel and glass, and the companion's map and plates have more of its page.
+- In the radial menu, units and buildings are the build menu's pictures with their costs along their
+  feet, larger than before and whole on their plates. The name and what it is stand under the ring.
+- The skirmish page is laid out as Total Annihilation's battle room was: a table with a row for each
+  player and a column for each thing to choose, side, colour, team, difficulty, character and bonus. A
+  click on any of them opens its list. A start nobody has taken is a row too, and a click there adds a
+  computer player. The map stands in relief under the table with everyone's start on it, and the usual
+  match-ups stand at the table's foot.
+- Every rule of a skirmish is in sight on its page, on a plate that says what it is set to and opens
+  its choices: losing the Commander, starting places, the map, sight, starting stores, how units move,
+  units a player, and the mutators. They were behind a tab. The lobby has plates for them too.
+- CHANGE MAP on the skirmish page opens the lobby's list of maps, with the one pointed at in relief
+  beside it, and ANY MAP draws one with room for everybody.
+- A battle ends on a new page. VICTORY or DEFEAT is struck in armour plate over the battlefield, a
+  lost battle's scorched, with plates blown off it; then a wall comes down, and the word hangs on it over
+  everyone's figures, the key moments, the graphs, what the battle did for your career and the ways on.
+  A click or a key goes straight there. Missions, scenarios, Conquest and multiplayer have it too, and
+  the statistics page and the companion screen show the same table.
+- A mod's interface theme puts its `panel_texture` behind the whole column and its `bar_texture`
+  behind both bars. The launcher's preview of a theme shows a corner of that screen, and a mod's
+  check tells when the lettering is hard to read on either picture.
+- The interface has the same letters on every platform, those that Linux and the Mac had.
+- Reborn's units and buildings are painted anew. The raised plates, seams and bolts are gone: TA's
+  own shapes stand in worn, matte paint over cold steel, bare at the edges, scratched and stained,
+  with soot at their exhausts and dust about their tracks. Camouflage has sharp patches where it was
+  a blur, and domes, globes and barrels are truly round. Their models take a fifth of the graphics
+  memory they did.
+- Units and worlds have a style each: UNIT STYLE and WORLD STYLE (Options, GRAPHICS) take the place
+  of ART STYLE, so TA's own units can stand on Reborn's ground, or the other way round. If you had
+  chosen Enhanced Classic, both stay with it.
+- A new loading screen. As a battle loads, its map lies on the war room's table and rises into
+  relief: night falls over it, a column of light stands at each start, and each side's light runs
+  out over the land until the sides meet. Then the camera flies down to your start and the battle
+  opens there, with no cut in between. The map's name, its world and the sides stand beside it. It
+  has its own form for a skirmish, a mission, a lesson, a scenario, a Conquest battle, a saved game,
+  a replay and a multiplayer battle. A click or a key goes straight to the battle once it is ready.
+  With random starts it does not give the enemy's place away, and a mission shows only yours.
+- The game opens over the world from orbit: nanolathes build its name in the night sky, and the sun
+  comes over the edge as the game gets ready. Then the camera falls through a sea of clouds, and
+  they part over the title menu, where the name settles in its place, or over the map you are about
+  to fight on. Leaving a battle climbs up through the clouds into orbit, and falls again to the
+  menu. The menu takes clicks and keys from its first frame. Escape while the game
+  starts leaves out the intro. When the graphics driver holds the first start up, the screen says
+  so.
+- With REDUCED MOTION the loading screens stand still; in the festive season they wear their hats.
+- While a battle loads, the companion screen tells what the loading screen does: the map with who
+  starts where, what kind of battle it is, who fights, and how far the loading is.
+- A map rises on the menus' table about three times as soon after you choose it.
+- The launcher's Play page is new. The map of your last battle, or the one of the day, stands in
+  relief on a great screen, its water moving, and leans as you move the pointer. Beside it stands
+  what the game starts with. PLAY sends night and light across the map until the game's window is
+  there.
+- Back from a battle, the launcher's first words are VICTORY or DEFEAT, with the time, the score and
+  the XP you earned, and the ways on: a rematch, the next mission, the replay. After a crash the
+  ways back into the battle stand there, over its map.
+- The launcher's ways into the game (SKIRMISH, CAMPAIGN, SCENARIOS, CONQUEST, MULTIPLAYER, TUTORIAL)
+  stand side by side under START A BATTLE, each with a picture of its own, painted from TA Reborn's
+  maps and its skies. YOUR BATTLES is a wall of battlefields: each saved game and replay with a
+  picture of its map in relief, how it came out and when, and your latest photo beside them. Maps
+  from mods, map packs and Supreme Commander have their pictures there too.
+- What was set up for your computer at the first start, and what is new after an update, hang in a
+  strip under the great screen of the launcher's Play page. The ways into the game stay on the first
+  screen.
+- The launcher starts a battle while it is still reading your maps, and while it downloads and
+  installs mods. PLAY waited for the last of them. An update that is ready while the game runs goes
+  in once it has closed, and is not downloaded again.
+- The launcher's Maps, Mods and Skins pages have one row of tools: search, filters with the number
+  set, order and view, and the rest behind "...". From the search a battle is three keys away: a
+  map's name, Enter, Enter. With the keyboard or a gamepad, Right from the last map or skin of a row
+  goes to its battle, or to wearing it, and Left comes back.
+- On the launcher's Maps page the chosen map stands on a table in relief, each start on a pin, with
+  its name and QUICK BATTLE under it. Drag it to turn and tip it; double-click to set it straight.
+- In first person the battle sounds close: guns, blasts and the wind have more bass and more edge,
+  the unit's own guns most of all, the bigger the gun the deeper, in the bang and not in the
+  rumble after it. Near sounds are full and sharp, and
+  far ones lose their edge to a dull rumble. The interface, the units' replies and the music are as ever, and
+  so is the battle from the view behind the unit.
+- Dragging a mod in the launcher's load order lifts it, and the others slide apart to show where it
+  will land. The list runs on when you hold it near an edge or turn the wheel, Escape puts it back,
+  and on a touch screen a mod is taken by its grip. It could be dragged only among the rows in view,
+  and by touch not at all.
+- The load order shows about twice as many mods at once, and says only what matters about each: with
+  whom a mod shares files, and which of them the game loads elsewhere and why. A problem in the
+  order stands over the list with the buttons that put it right. The mods that are off stand under
+  it side by side, and a click on one adds it.
+- Mod sets are cards with their mods' pictures in place of a list to open: a click puts one on, and
+  its PLAY starts the game with it.
+- Wherever turning a mod on or off changes others with it, you are told, with UNDO.
+- A download of a mod that breaks off goes on from there by itself, for as long as something of it
+  comes, and up to a week later when you press GET again, after CANCEL too. It started over from
+  nothing.
+- A package that holds several mods installs all of them, and the launcher says which. It installed
+  one and said nothing of the others.
+- When a mod's install ends, the Mods page stays as you have it, and the notice has the button to
+  press next: PLAY, TURN ON, ROLL BACK or SHOW.
+- The Supreme Commander import's maps are a wall of pictures, with a search and a filter for those
+  not imported yet.
+- The launcher's Profile page is a service record: your insignia, the road to your next rank and
+  your career's numbers on one screen, with your latest battles under them. Beside it stand the land
+  you have won on most, the medals you wear and those you have nearly earned.
+- Changing to another commander is a change of command: the insignia turn, the new rank is stamped,
+  and the army's colour runs along the pipes.
+- The launcher's Settings and the game's OPTIONS show about twice as many at once, and say what each
+  does in one place beside them.
+- The launcher's About page opens on the world from orbit, the logo building itself before it as the
+  sun comes up.
+- A larger INTERFACE SCALE makes the launcher's window larger with it, as far as the screen lets it.
+  At 200% it stayed as it was, and showed a quarter of a page in the layout for the smallest
+  windows. The footer takes one row, in small windows and at a large scale too.
+- The profile editor asks before changes in it are lost, and RESET ALL SETTINGS can be taken back:
+  UNDO in the notice that tells of it.
+- The launcher's music fades out after ten minutes with nobody at the computer, and comes back with
+  the next touch.
 - Reclaiming and capturing take TA's times, as Core Prime's guide to TA gives them. A tree, a rock or
   a wreck takes a sixtieth of a second for each metal and energy in it and half a second besides,
   whoever reclaims it (a tree of 250 energy: 4.7 seconds). Large wrecks go far faster than before:
@@ -14,6 +193,8 @@
 - A unit you capture, and what it carries, takes the fire order of the unit that captured it.
 
 ### Fixed
+- Players in black and in dark blue can be told on the statistics' graphs and the allies' and companion
+  screens: their lines and bars have a pale edge.
 - The D-gun's ball goes as far as in TA: 240 pixels, the D-gun's range, ordered or fired by hand. It
   ran on for more than three times as far, destroying all in its way.
 - Seen from a unit's own eyes, the ground in the middle distance is calm: streaks of red, green and
@@ -32,6 +213,9 @@
 - A unit you drove in first person no longer turns round and goes back once you leave it: driven
   off, it drops the order it had and stays where you left it. One you only looked round from,
   without moving, goes on with what it was doing (a constructor with its building).
+- A factory that is destroyed takes the unit it was building with it. The unfinished unit stood there
+  among the wreckage, slowly coming apart. A unit already finished and on its way out lives, and
+  reclaiming a factory still leaves its unfinished unit for a constructor to complete.
 - A Rocko's wreck slumps a little, its body and launcher drooping. TA's file has the Rocko itself,
   standing whole in a wreck's colours.
 - Enemy shots hit a building where its model is, piece by piece as it moves. They went off in the air
@@ -50,6 +234,11 @@
   longer count as units you built in your profile: not towards FAVOURITE UNITS, nor the achievements
   for kinds of unit, buildings, aircraft and ships built. Nor do those raised from wrecks, which a
   battle's BUILT total never counted either. What was counted before stays.
+- With constructors selected, or REPAIR chosen, a click on the unit a factory is building goes to that
+  unit, with Shift and with orders on either button too: it often went to the factory. Click the
+  factory beside the unit to help with all it builds.
+- With orders on the left button and constructors selected, Shift and a click on a building of yours
+  queues its repair, and the cursor over it says so. It added the building to the selection.
 - Going through the maps with the arrow keys moves the list one way only. Where the list held an even
   number of rows, it went on past the map and half a row back again at every step up. The same for
   the scenarios, the missions, the lobby's maps, the units and the timeline's archive; the last two
@@ -61,12 +250,130 @@
 - With orders on the left button, a box dragged round nobody keeps the units you have selected. An
   order clicked as the mouse moved drew a small box, and let go of them. A box round units of yours
   selects those as before, and the right button still clears the selection.
+- Constructors on REPAIR duty no longer help factories build their units, and leave one they were
+  helping. They mend what is damaged and finish buildings left unfinished.
 - On Linux the game closes at once. With an NVIDIA card it sometimes hung for 5 to 10 seconds first:
   the graphics driver crashed as it shut down while still at work on shaders, and the system wrote
   the whole game's memory to disk.
 - FAVOURITE UNITS in a profile counts units of the same name together, whichever faction's they are:
   ARM's and CORE's Metal Extractors, construction Kbots, solar collectors and Kbot labs took a line
   each.
+- DEPLOYING COMMANDER stays in the launcher until the game's window is there. It went after two
+  seconds, and the page stood there as if PLAY had not been pressed, or the desktop was bare.
+- CONTINUE and WATCH offer the battle you played last. An older saved game chosen once stayed there
+  for as long as the launcher was open, and CONTINUE went back to before the session just played.
+- An open launcher lets the computer go to sleep. It kept the sound device running until it was
+  closed, even minimised with its sounds and its music off.
+- A game that does not start, or stops with an error, is told of on the Play page with the ways back
+  in, whichever page it was started from. After a mod had crashed the game, the Mods page said only
+  "Game launched — good hunting, Commander". LAUNCH FAILED goes once what kept it from starting is
+  put right.
+- A virus scanner or a backup that has one of your profile's files to itself for a moment is waited
+  for. The launcher called your service record unreadable then, and would not start the game.
+- After a battle opened with USE ITS MODS, the launcher offers your own mods back: UNDO turns them
+  on again in their order. They were gone for good.
+- An update of the launcher that failed is asked about again before UPDATE NOW tries once more, and
+  a launcher left open hears of the version after the one it offers.
+- With WHEN THE GAME STARTS: CLOSE the launcher closes although an update has failed. It went to the
+  taskbar.
+- An error the launcher tells of stays until you dismiss it, however many notices follow.
+- The launcher's window goes as soon as you close it, and a launcher started while the last one is
+  still ending its work opens once that is done. Nothing opened.
+- The launcher keeps its log from the time before, `launcher-previous.log`. Starting it again after
+  a fault emptied the log that told of it.
+- PLAY was under the edge of the launcher's smallest window at a large INTERFACE SCALE.
+- At a large INTERFACE SCALE the page's name in the launcher's header is no longer broken in the
+  middle of the word, and a dialog's long title goes on over more lines. It ran under the close
+  button.
+- A double click no longer answers the question it asks. On RESTORE DEFAULTS, RESTORE DEFAULT KEYS
+  or RESET ALL SETTINGS the second click took the RESTORE that came up under the pointer, and your
+  settings and keys were gone; on RESIGN it gave up the battle. An answer takes no click in the half
+  second after it has come up, in the game's menus and the launcher. Nor does Enter, held a moment
+  too long on a dialog, start the game.
+- With the keyboard or a gamepad, the launcher goes on from where you were once a dialog or a list
+  closes, when a key is set, when a question is answered and while a line comes and goes above the
+  page. The way began again at the top of the window. A list opens on what is chosen, and Enter
+  chooses and closes it.
+- The launcher's side rail keeps the keyboard's or the gamepad's place as you go from Play to another
+  page and back. It was lost on the way, and the next arrow began at the top of the window.
+- The launcher's libraries go by the arrow keys, and by a gamepad, all the way: an arrow goes to the
+  next map, mod or skin, from the one you clicked last, and leaves the list only where it ends. In a
+  list, Right goes in to a row's own switch and buttons, and Up and Down go on from the search
+  field.
+- The arrow keys and a gamepad go up a list row by row to its first. They could jump to the tabs
+  over it with rows still to come.
+- An arrow key brings the control it goes to into view, in the game's menus and the launcher.
+- With several mods on, the foot of the game's title menu names those there is room for and counts the
+  rest; pointed at, it lists them all. Their names ran past both sides of the window.
+- The keyboard and a gamepad come to every commander on the launcher's Profile page. Those out of
+  sight in the list could not be reached, and Enter could ask to delete one you did not see.
+- A double click on SWITCH TO switches to one commander, not on to the next. Commanders can be
+  switched to and edited while the launcher looks through your maps or your skins.
+- F5 looks again on the launcher's pages whatever has the keyboard. After a search it did nothing.
+- Hints no longer stay up over a dialog that opens over them.
+- The question of RESTORE DEFAULTS no longer moves the page it is on: in the game all of the OPTIONS
+  grew smaller while it asked, and in the launcher a scroll bar came and pushed everything aside.
+- SHADOWS and EFFECTS in GRAPHICS each open a list of their own in the languages whose words for the
+  choices are too long to stand side by side, as Russian's. Opening one opened both.
+- RESTORE DEFAULTS in DISPLAY goes back to full screen at your screen's own size, as the game was
+  first set up. It left the game in a window of 1920x1080.
+- The keys named in the settings' search and in the skin editor are your keyboard's: Strg+F in
+  German, ⌘F on a Mac. They were Ctrl everywhere.
+- Screen readers are told what each control of the launcher is for: the setting a drop-down, a
+  number or a choice belongs to, the order a key gives, the commander a DELETE would remove.
+- With the drive of your extra mods folder unplugged, the launcher names the mods that are gone and
+  says why, and LOOK AGAIN or TURN THEM OFF gets you playing again; turned on later, each goes back
+  to its place in the order. PLAY was refused, and there was no button to put it right.
+- A mod's download with a damaged archive in it is no longer installed as if it were whole: the
+  launcher says which archive does not read and asks. What else it leaves out of a package it names.
+- The buttons that move a mod in the load order go on with the same mod when you press them again;
+  the second press moved its neighbour back. After a click on a mod, Alt with the arrow keys moves
+  it.
+- In the launcher's Mods library a mod's switch stays its own as the list scrolls. Switches slid over
+  by themselves as cards came into view, and the keyboard lost the one it was on.
+- With hundreds of mods installed the load order is drawn faster, and the names of the mods a mod
+  shares files with stay as you move mods about.
+- Mods of thousands of loose files install many times faster, and the bar shows how far they are
+  looked through. A package of thousands of tiny files is no longer refused as half unpacked.
+- A mod that is missing is no longer blamed on another mod's broken `mod.toml`, in the launcher and
+  in the game.
+- A mod is updated, rolled back and removed while skins are looked at. The units' preview held the
+  archives of every mod that is on: Windows refused to replace the mod, and its download was thrown
+  away.
+- An update you rolled back from is not offered again, nor taken by UPDATE ALL, until another
+  version is out. A mod set forgotten by mistake can be put back. NOT NOW puts away the offer to add
+  the mods in your Total Annihilation folder.
+- A GET in the load order shows how far it is there, and why it failed. Cancelling a mod that waits
+  for its turn, or that is only connecting, takes effect at once. The time left is told in minutes
+  and hours.
+- A file dropped on the launcher shows at once that it is being looked into. A mod's download
+  installed from your mods folder is no longer listed under PROBLEMS.
+- ModDB is asked again when you come back to the launcher if it did not answer before, and the
+  pictures missing are fetched then.
+- Supreme Commander's maps come into the game as they are made: the first at once, then all made so
+  far every minute. They were put there only after the last one, so a power cut, or a mods folder
+  that could not be written to, lost them all. An import says before it starts when it cannot write
+  to the mods folder. What an import cut short leaves behind (up to 240 MB) goes at the next start.
+- SELECT NOT IMPORTED in the Supreme Commander import chooses the maps you do not have yet and those
+  an older TA Reborn made. In its list the maps stay where they are as you point at them or tick
+  one.
+- With large lettering or in a low window the import's introduction no longer pushes its maps out of
+  the dialog, and its mods no longer show the converter's version number as their own.
+- Starring or hiding a map keeps your place in the list. The card went to the top and another came
+  under the pointer; hiding went back to the start of the list.
+- In the skin editor a palette gives all its colours, + COLOUR adds the palette's next one,
+  Ctrl+Shift+Z redoes (it undid), undo, redo and Ctrl+S work wherever the keys are, undo after SAVE
+  AS keeps the new name, and trim turned off and on keeps its colour.
+- Several skins imported at once: those that failed stay named to the end, and closing the launcher
+  meanwhile asks first. A paused skin preview turns and changes colour at once, and the preview no
+  longer goes blank between two skins.
+- On the skirmish page in a narrow window, or at a large INTERFACE SCALE, each computer player's
+  list of levels opens. Only the first one's did.
+- A key held down since before a battle began is no longer taken for one pressed in it.
+- When the graphics card stops working in the middle of a frame, the game says so, and where your
+  battle was saved. It could end in a crash report instead.
+- When the graphics card has no room for the units' models, the game says so. It could leave a black
+  window with the battle going on behind it.
 
 ## 1.1.6 — 2026-12-23
 

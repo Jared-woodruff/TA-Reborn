@@ -158,6 +158,13 @@ struct Cap {
     more: bool,
 }
 
+/// What a cap says: a mouse action in the player's language, a key's own letter as it is (among the
+/// words translated, E is the compass's east and M a metre: RECLAIM's key read O in German, and L,
+/// LOAD's own, in Portuguese).
+fn cap_words(key: &str) -> &str {
+    if key.chars().count() == 1 { key } else { ta_ui::i18n::t(key) }
+}
+
 /// A row's keys (" / " between alternatives) as caps in `width`, and how tall they stand. The stroke
 /// goes with the key before it, so that a long list wraps after it, as text does, rather than leaving
 /// it at the head of a line; a cap too long for its room (a mouse action in words, a translation) is
@@ -169,7 +176,7 @@ fn caps(ui: &egui::Ui, keys: &str, width: f32) -> (Vec<Cap>, f32) {
     let (mut x, mut y, mut tall) = (0.0f32, 0.0f32, 0.0f32);
     let mut out = Vec::new();
     for (i, part) in parts.iter().enumerate() {
-        let part = ta_ui::i18n::t(part);
+        let part = cap_words(part);
         let more = i + 1 < parts.len();
         let after = if more { stroke } else { 0.0 };
         let line = w::galley(ui, lettering(part));
@@ -223,8 +230,8 @@ fn row(ui: &mut egui::Ui, keys: &str, what: &str) -> Rect {
     let painter = ui.painter();
     for cap in caps {
         let at = cap.at.translate(rect.min.to_vec2());
-        painter.add(ta_ui::metal::slab(ui.ctx(), at, ta_ui::metal::Slab::Steel, 0.0, false));
-        ta_ui::metal::slab_text(painter, at.center() - vec2(0.0, 0.5), cap.lettering, true, CREAM, false);
+        painter.add(ta_ui::metal::slab(ui.ctx(), at, ta_ui::metal::Slab::Plate, 0.0, false));
+        ta_ui::metal::slab_text(painter, at.center() - vec2(0.0, 0.5), cap.lettering, ta_ui::metal::Slab::Plate.text(0.0), false);
         if cap.more {
             painter.text(pos2(at.right() + CAP_GAP, at.top() + CAP / 2.0 - 0.5), egui::Align2::LEFT_CENTER, "/", crate::theme::strong(12.0), STEEL_DIM);
         }
@@ -708,6 +715,18 @@ mod tests {
         assert_eq!(super::keys_of("Up/Left/Down/Right, screen edges"), vec!["Up/Left/Down/Right", "screen edges"]);
         assert_eq!(super::keys_of("F3 / Backspace, x"), vec!["F3", "Backspace", "x"]);
         assert_eq!(super::keys_of("Home"), vec!["Home"]);
+    }
+
+    /// A key says its own letter in every language, a mouse action is said in it.
+    #[test]
+    fn a_key_is_never_translated() {
+        crate::hud::languages::each("controls::tests::a_key_is_never_translated", &["de", "pt-BR", "tr", "uk", "ko", "zh-Hans"], |code| {
+            for key in ["E", "M", "N", "S", "W"] {
+                assert_eq!(super::cap_words(key), key, "{code}");
+            }
+            assert_ne!(ta_ui::i18n::t("E"), "E", "{code}: its word for east is another letter");
+            assert_ne!(super::cap_words("Double-click"), "Double-click", "{code}");
+        });
     }
 
     #[test]

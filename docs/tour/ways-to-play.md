@@ -26,9 +26,10 @@ pin. Drag it to turn and tilt it; click a start to begin there, or drag any play
   <br><sub>Up to ten players in teams, on every map of your install</sub>
 </p>
 
-1 V 1 up to 5 V 5, free for all, or you against everyone. Each computer player has its own level,
-play style and a BONUS for a harder fight; starting rules, mutators and TA's lines of sight are a tab
-away. Once imported, Supreme Commander's four factions are sides like any other.
+1 V 1 up to 5 V 5, free for all, or you against everyone, in a table laid out as TA's battle room was.
+Each computer player has its own difficulty, character and a BONUS for a harder fight. Every rule stands
+beside the table on a plate of its own: the Commander, starting places and stores, TA's lines of sight,
+mutators. Once imported, Supreme Commander's four factions are sides like any other.
 
 ## Campaigns, Conquest, scenarios
 

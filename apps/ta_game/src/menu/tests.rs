@@ -1,4 +1,5 @@
 use super::*;
+use egui::Shape;
 use std::sync::Arc;
 
 pub(crate) fn assets() -> Assets {
@@ -406,62 +407,6 @@ fn a_smaller_map_keeps_the_player_in_the_battle() {
     assert_eq!(menu.build_setup(&assets, "Second map", 2).local_player, None);
 }
 
-/// A computer's seat says who plays it ("Reborn AI", TA Reborn's own) and, on a line under it, its difficulty, the
-/// three side by side, and its persona, its bonus on the next: a click on HARD makes it Hard and
-/// keeps its persona, +50% chosen in its bonus's drop-down gives it that bonus, and the battle set
-/// up carries them all.
-#[test]
-fn a_computer_seats_difficulty_and_persona_are_chosen_under_it() {
-    let assets = assets();
-    let mut menu = Menu::new(&assets);
-    menu.page = Page::Skirmish;
-    menu.slots[1].persona = ta_ai::Persona::Turtle;
-    let ctx = egui::Context::default();
-    ta_ui::theme::install(&ctx);
-    ctx.enable_accesskit();
-    let mut time = 0.0;
-    let mut frame = |menu: &mut Menu, events: Vec<egui::Event>| {
-        time += 1.0 / 30.0;
-        let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), events, ..Default::default() };
-        let mut out = ctx.run_ui(input, |ui| {
-            menu.skirmish(ui, &assets);
-        });
-        let update = out.platform_output.accesskit_update.take();
-        out.drop_without_applying_deltas();
-        update
-    };
-    let mut tree = None;
-    for _ in 0..45 {
-        tree = frame(&mut menu, Vec::new()).or(tree);
-    }
-    let tree = tree.expect("the page's accessibility tree");
-    let named = |tree: &egui::accesskit::TreeUpdate, name: &str| tree.nodes.iter().filter(|(_, node)| node.label() == Some(name) || node.value() == Some(name)).map(|(id, _)| *id).collect::<Vec<_>>();
-    assert_eq!(named(&tree, "HARD").len(), 1, "one computer seat, one row of difficulties");
-    assert!(!named(&tree, "Turtle").is_empty(), "its persona shown beside them");
-    assert!(named(&tree, "Computer — Normal").is_empty(), "who plays a seat and how well are no longer one choice");
-    assert!(!named(&tree, "Reborn AI").is_empty(), "TA Reborn's own computer player goes by its name");
-    assert_eq!(named(&tree, "No bonus").len(), 1, "one computer seat, one choice of bonus");
-    let click = |node| egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: node, data: None };
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named(&tree, "HARD")[0]))]);
-    frame(&mut menu, Vec::new());
-    assert_eq!((menu.slots[1].kind, menu.slots[1].persona, menu.slots[1].bonus), (SlotKind::AiHard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Off));
-    // (The bonus's drop-down opened, +50% chosen in it.)
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named(&tree, "No bonus")[0]))]);
-    let mut open = None;
-    for _ in 0..3 {
-        open = frame(&mut menu, Vec::new()).or(open);
-    }
-    let open = open.expect("the page's accessibility tree, the drop-down open");
-    let fifty = named(&open, "Bonus +50%");
-    assert_eq!(fifty.len(), 1, "the bonuses offered in the drop-down");
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(fifty[0]))]);
-    frame(&mut menu, Vec::new());
-    assert_eq!((menu.slots[1].kind, menu.slots[1].persona, menu.slots[1].bonus), (SlotKind::AiHard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Plus50));
-    let setup = menu.build_setup(&assets, "First map", 2);
-    assert_eq!(setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Plus50));
-    assert_eq!(setup.players[0].controller, Controller::Human, "the player's seat has none");
-}
-
 /// A map saved in the map editor joins the maps on offer in title order: the skirmish's choice
 /// stays on its map (kept by its place in the list, it went to the map that came to that place).
 #[test]
@@ -539,5 +484,138 @@ fn the_mods_presets_are_read_with_their_mods() {
     assert_eq!(presets[0].words(&presets[0].description), "Dig in.");
     assert_eq!(presets[1].mutators, ta_sim::Mutators { no_naval: true, ..Default::default() });
     assert_eq!(in_play.presets(&ta_vfs::Vfs::new()).len(), 2, "read once");
-    assert!(mutator_presets().iter().all(|(name, _, _)| presets.iter().all(|p| p.name != *name)), "TA Reborn's own come first, by their own names");
+    assert!(rules::mutator_presets().iter().all(|(name, _, _)| presets.iter().all(|p| p.name != *name)), "TA Reborn's own come first, by their own names");
+}
+
+/// However many mods are on, the title's foot keeps to its room: the names that fit and how many
+/// more there are, never one cut short.
+#[test]
+fn the_foot_names_the_mods_it_has_room_for() {
+    let names = ["Forged Alliance units", "Forged Alliance maps", "Forged Alliance music", "Forged Alliance menus", "TA42 AI"];
+    let mut told = Vec::new();
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        told.clear();
+        // (By the width of them all, which goes by the font.)
+        let wide = |words: &str| w::galley(ui, RichText::new(words).font(body(14.0))).size().x;
+        let whole = wide(&mods_line(&names, |_| true));
+        for share in [1.0, 0.95, 0.75, 0.6, 0.45, 0.1] {
+            let room = whole * share;
+            let words = mods_line(&names, |words| wide(words) <= room);
+            assert!(share == 0.1 || wide(&words) <= room, "{words:?} in {room} of {whole}");
+            told.push(words);
+        }
+        assert_eq!(mods_line(&names[4..], |_| true), "1 mod on: TA42 AI");
+        assert_eq!(mods_line(&names[4..], |_| false), "1 mod on");
+    });
+    output.textures_delta.clear();
+    assert_eq!(told[0], "5 mods on: Forged Alliance units, Forged Alliance maps, Forged Alliance music, Forged Alliance menus, TA42 AI");
+    assert!(told[1..5].iter().all(|words| words.starts_with("5 mods on: Forged Alliance units") && words.ends_with(" more")), "{told:?}");
+    assert!(told[1..5].windows(2).all(|two| two[1].len() <= two[0].len()), "{told:?}");
+    assert_eq!(told[5], "5 mods on");
+}
+
+/// The line at the title's foot stands in the window's middle where it can, keeps to its room, and gives up the build
+/// first, then the mods' names, then itself.
+#[test]
+fn the_foots_line_keeps_to_its_room() {
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    let words = |room: Rect, middle: f32| {
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() }, |ui| foot_line(ui, room, middle, 1.0, 1.0));
+        output.textures_delta.clear();
+        // (Each is drawn over its own rim: once more in its colour than in black.)
+        output.shapes.into_iter().filter_map(|c| match c.shape {
+            Shape::Text(text) if text.override_text_color.is_none_or(|colour| colour.r() > 60) => Some((text.galley.text().to_owned(), text.galley.rect.translate(text.pos.to_vec2()))),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let room = |from: f32, to: f32| Rect::from_x_y_ranges(from..=to, 840.0..=880.0);
+    let whole = words(room(200.0, 1400.0), 800.0);
+    assert!(whole[0].0.starts_with("Version "), "{whole:?}");
+    let all = whole.iter().fold(Rect::NOTHING, |all, (_, at)| all.union(*at));
+    assert!((all.center().x - 800.0).abs() <= 1.5, "in the middle: {all:?}");
+    // As the room closes in on it from the right it gives way to the left, and less and less is said.
+    let mut last = whole.len();
+    for to in [900.0, 820.0, 760.0, 700.0, 640.0, 610.0] {
+        let room = room(600.0, to);
+        let said = words(room, 800.0);
+        assert!(said.iter().all(|(words, at)| at.min.x >= room.min.x - 1.0 && at.max.x <= room.max.x + 1.0 || words.is_empty()), "{said:?} in {room:?}");
+        assert!(said.len() <= last, "{said:?} in {room:?}");
+        last = said.len();
+    }
+    assert_eq!(last, 0, "no room for a word of it");
+}
+
+/// A plate of the title menu on its way in takes no click and no key until it is half there, nor makes a
+/// sound; then it does. (A click on what was still bare sky, to be rid of the loading screen, quit the
+/// game.) And the second click of a double one is not for the plate that came in the place of the one
+/// clicked, though Enter is.
+#[test]
+fn a_plate_answers_once_it_is_seen() {
+    use egui::{Event, Key, Modifiers, PointerButton};
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0));
+    let place = title::Layout::new(screen, title::Ground::Wall).entries[0].center();
+    // Taken `at` seconds after the plates began to come in, by a click or by Enter.
+    let taken = |at: f64, by_key: bool, turned: bool| {
+        let ctx = egui::Context::default();
+        ta_ui::theme::install(&ctx);
+        sound::enable(&ctx, true);
+        let mut taken = 0;
+        let mut frame = |time: f64, events: Vec<Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(100.0 + time), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut items = MenuItems::new(title::Layout::new(screen, title::Ground::Wall), 100.0, turned);
+                let entry = items.menu_item(ui, "QUIT", None, true);
+                assert!(entry.rect.contains(place), "{entry:?}");
+                taken += usize::from(entry.clicked());
+                if by_key && ui.ctx().memory(|m| m.focused().is_none()) {
+                    entry.request_focus();
+                }
+            });
+            output.textures_delta.clear();
+        };
+        frame(at, Vec::new());
+        let button = |pressed: bool| Event::PointerButton { pos: place, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let key = |pressed: bool| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        frame(at + 0.004, vec![Event::PointerMoved(if by_key { egui::Pos2::ZERO } else { place })]);
+        frame(at + 0.008, vec![if by_key { key(true) } else { button(true) }]);
+        frame(at + 0.012, vec![if by_key { key(false) } else { button(false) }]);
+        (taken, sound::take(&ctx).is_some())
+    };
+    for by_key in [false, true] {
+        assert_eq!(taken(-0.3, by_key, false), (0, false), "nothing of it is there: {by_key}");
+        assert_eq!(taken(0.01, by_key, false), (0, false), "it has only begun to come: {by_key}");
+        assert_eq!(taken(0.1, by_key, false), (1, true), "it is there: {by_key}");
+    }
+    assert_eq!(taken(0.2, false, true), (0, false), "the click was for the plate before it");
+    assert_eq!(taken(0.2, true, true), (1, true), "the key is for this one");
+}
+
+/// The title speaks of the plate under the pointer, and knows of the one with the keyboard's focus beside it.
+#[test]
+fn the_title_knows_which_plate_is_looked_at() {
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0));
+    let layout = title::Layout::new(screen, title::Ground::Wall);
+    let ctx = egui::Context::default();
+    ta_ui::theme::install(&ctx);
+    let mut seen = (None, None, None);
+    for (time, events) in [(101.0, Vec::new()), (101.1, vec![egui::Event::PointerMoved(layout.entries[1].center())]), (101.2, Vec::new())] {
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            let mut items = MenuItems::new(layout, 100.0, false);
+            let back = way_back::WayBack { label: "REMATCH", name: "FIRST MAP".into(), line: "Your last skirmish again".into(), way: way_back::Way::Rematch };
+            let campaign = items.menu_item(ui, "CAMPAIGN", Some("Arm · mission 3 of 25"), true);
+            if ui.ctx().memory(|m| m.focused().is_none()) { campaign.request_focus(); }
+            let way = items.way_back(ui, Some(&back));
+            items.menu_item(ui, "", None, false);
+            seen = (items.pointed.take(), items.focused.take(), Some((items.first.as_ref().map(|first| first.id), way.id)));
+        });
+        output.textures_delta.clear();
+    }
+    assert_eq!(seen.0, Some(("FIRST MAP".into(), "Your last skirmish again".into())));
+    assert_eq!(seen.1, Some((0, ("CAMPAIGN".into(), "Arm · mission 3 of 25".into()))));
+    let (first, way) = seen.2.unwrap();
+    assert_eq!(first, Some(way), "the arrow keys start on the way back into the war");
 }

@@ -12,8 +12,9 @@ use ta_config::profiles::{Career, MatchMode};
 use super::pictures::Picture;
 use crate::badges::{self, Look};
 use crate::i18n::{grouped, n, t, tf};
+use crate::steel::{Lamp, Works};
 use crate::theme::*;
-use crate::widgets;
+use crate::widgets::{self, ListLook as _};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status { #[default] All, Earned, InProgress, NotEarned }
@@ -82,7 +83,7 @@ impl AchievementsView {
             widgets::segmented_fill(ui, &mut self.category, &categories);
             // The statuses, the search and the order on one line where there is room for the three
             // (the statuses as wide as `segmented` makes them: each as the widest).
-            let widest = statuses.iter().map(|(_, l)| widgets::galley(ui, RichText::new(t(l)).font(strong(12.5)).extra_letter_spacing(crate::i18n::tracking(0.9))).size().x).fold(30.0, f32::max);
+            let widest = statuses.iter().map(|(_, l)| widgets::galley(ui, RichText::new(t(l)).font(strong(12.5))).size().x).fold(30.0, f32::max);
             let gaps = 2.0 * ui.spacing().item_spacing.x;
             let one_line = ui.available_width() - sort_width - 4.0 * (widest + 28.0) - gaps;
             if one_line < 170.0 {
@@ -198,7 +199,7 @@ impl AchievementsView {
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t(a.name)));
                 widgets::reveal_focus(ui, &response);
                 let painter = ui.painter();
-                painter.rect_filled(rect, 5.0, if response.hovered() { PANEL_HI } else { Color32::from_black_alpha(70) });
+                painter.add(tile(rect, response.hovered(), true));
                 badges::paint(ui.ctx(), painter, Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(44.0, 44.0)), a.index(), Look::Earned);
                 let text = Rect::from_min_max(rect.min + vec2(54.0, 7.0), rect.max - vec2(6.0, 6.0));
                 let name = painter.layout_job(elided(t(a.name), strong(13.0), TEXT_BRIGHT, text.width(), 1));
@@ -218,22 +219,25 @@ impl AchievementsView {
         let earned = a.is_unlocked(career);
         let secret = a.hidden && !earned;
         let mut action = None;
+        // (Backspace goes back too: not one typed, in a field or in a dialog over the page.)
+        let back = ui.is_enabled() && ui.memory(|m| m.is_above_modal_layer(ui.layer_id())) && !ui.ctx().text_edit_focused() && ui.input(|i| i.key_pressed(egui::Key::Backspace));
         ui.horizontal(|ui| {
-            if ui.add(widgets::ActionButton::secondary("BACK").height(28.0)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
+            if ui.add(widgets::ActionButton::secondary("BACK").height(28.0)).clicked() || back {
                 self.selected = None;
             }
             ui.label(RichText::new(t(badges::category_label(a.category))).font(strong(11.5)).color(STEEL));
             // (An earned achievement can be shown on the profile, up to five.)
             if earned {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let shown = record.showcase.iter().any(|id| id == a.id);
-                    let full = record.showcase.len() >= ta_config::profiles::MAX_SHOWCASE;
+                    let on_show = achievements::on_show(record.showcase, career);
+                    let shown = on_show.iter().any(|other| other.id == a.id);
+                    let full = on_show.len() >= ta_config::profiles::MAX_SHOWCASE;
                     let label = if shown { n("REMOVE FROM YOUR PROFILE") } else { n("SHOW ON YOUR PROFILE") };
                     let button = ui.add_enabled(shown || !full, widgets::ActionButton::secondary(label).height(28.0))
                         .on_disabled_hover_text(t("Your profile shows up to five achievements: remove one first."));
                     if button.clicked() {
-                        let mut list = record.showcase.to_vec();
-                        if shown { list.retain(|id| id != a.id); } else { list.push(a.id.to_string()); }
+                        let mut list: Vec<String> = on_show.iter().filter(|other| other.id != a.id).map(|other| other.id.to_string()).collect();
+                        if !shown { list.push(a.id.to_string()); }
                         action = Some(super::CareerAction::Showcase(list));
                     }
                 });
@@ -255,7 +259,7 @@ impl AchievementsView {
                 ui.add(egui::Label::new(RichText::new(name.clone()).font(strong(24.0)).color(TEXT_BRIGHT)).wrap());
                 ui.horizontal_wrapped(|ui| {
                     widgets::tag(ui, badges::tier_label(a.tier), badges::tier_color(a.tier));
-                    if a.hidden { widgets::tag(ui, n("SECRET"), AMBER); }
+                    if a.hidden { widgets::tag(ui, n("SECRET"), CREAM_DIM); }
                 });
                 ui.add(egui::Label::new(RichText::new(description.clone()).font(body(14.0)).color(TEXT)).wrap());
                 ui.add_space(4.0);
@@ -265,12 +269,12 @@ impl AchievementsView {
             let citation = |ui: &mut Ui| {
                 if wide {
                     ui.horizontal_top(|ui| {
-                        badges::badge(ui, a, size, Look::of(a, earned));
+                        badges::badge(ui, a, size, Look::of(a, career));
                         ui.add_space(space::M);
                         ui.vertical(|ui| { ui.set_width((ui.available_width()).max(120.0)); head(ui); });
                     });
                 } else {
-                    badges::badge(ui, a, size, Look::of(a, earned));
+                    badges::badge(ui, a, size, Look::of(a, career));
                     head(ui);
                 }
             };
@@ -315,7 +319,7 @@ impl AchievementsView {
 }
 
 /// An achievement's name and description as shown: a secret not yet earned keeps them.
-fn shown_text(a: &Achievement, earned: bool) -> (String, String) {
+pub fn shown_text(a: &Achievement, earned: bool) -> (String, String) {
     if a.hidden && !earned {
         (t("Secret achievement").to_string(), t("Keep playing to discover it.").to_string())
     } else {
@@ -336,7 +340,7 @@ fn drop_down<T: PartialEq + Copy>(ui: &mut Ui, id: &str, value: &mut T, options:
     let width = widgets::combo_width(ui, options.iter().map(|(_, l)| t(l)), 90.0).min(ui.available_width());
     let shown = options.iter().find(|(o, _)| o == value).map_or("", |(_, l)| *l);
     let mut changed = false;
-    egui::ComboBox::from_id_salt(id).width(width).selected_text(t(shown)).show_ui(ui, |ui| {
+    let list = egui::ComboBox::from_id_salt(id).width(width).selected_text(t(shown)).show_list(ui, |ui| {
         for (option, label) in options {
             if ui.selectable_label(*value == *option, t(label)).clicked() && *value != *option {
                 *value = *option;
@@ -344,6 +348,8 @@ fn drop_down<T: PartialEq + Copy>(ui: &mut Ui, id: &str, value: &mut T, options:
             }
         }
     });
+    // (For a screen reader: by the choices it holds, there being no caption by it.)
+    widgets::name_field(&list.response, &options.iter().map(|(_, label)| t(label)).collect::<Vec<_>>().join(", "));
     if changed { crate::sound::play(ui.ctx(), crate::sound::UiSound::Toggle); }
 }
 
@@ -378,7 +384,7 @@ fn summary(ui: &mut Ui, career: &Career) {
     let across = if columns == cells.len() { line } else { paired };
     let left = |ui: &mut Ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("{earned} / {total}")).font(strong(26.0)).color(AMBER));
+            ui.label(RichText::new(format!("{earned} / {total}")).font(strong(26.0)).color(CREAM));
             ui.label(RichText::new(t("ACHIEVEMENTS EARNED")).font(strong(11.0)).color(STEEL));
         });
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(420.0), 10.0), Sense::hover());
@@ -413,6 +419,12 @@ fn summary(ui: &mut Ui, career: &Career) {
     }
 }
 
+/// What an achievement stands on: glass a little lighter than the panel's, with green light in it where it is pointed at.
+fn tile(rect: Rect, hot: bool, earned: bool) -> egui::Shape {
+    let (top, foot) = if hot { (LIVE_DEEP, LIVE_DEEP.gamma_multiply(0.35)) } else if earned { (PANEL_HI.gamma_multiply(0.75), PANEL_HI.gamma_multiply(0.30)) } else { (Color32::from_black_alpha(70), Color32::from_black_alpha(70)) };
+    egui::Shape::Vec(vec![crate::metal::vgrad(rect, top, foot), egui::Shape::rect_stroke(rect, 0.0, Stroke::new(1.0, if hot { LIVE_DIM } else { LINE }), StrokeKind::Inside)])
+}
+
 /// A card of the list: its badge, name, what it asks and how far it is.
 fn card(ui: &mut Ui, a: &'static Achievement, career: &Career, width: f32) -> egui::Response {
     let earned = a.is_unlocked(career);
@@ -424,14 +436,12 @@ fn card(ui: &mut Ui, a: &'static Achievement, career: &Career, width: f32) -> eg
     if !ui.is_rect_visible(rect) { return response; }
     let painter = ui.painter();
     let accent = badges::tier_color(a.tier);
-    painter.rect_filled(rect, 5.0, if response.hovered() || response.has_focus() { PANEL_HI } else { Color32::from_black_alpha(80) });
-    painter.rect_stroke(rect, 5.0, Stroke::new(1.0, if earned { accent.gamma_multiply(0.45) } else { LINE }), StrokeKind::Inside);
+    painter.add(tile(rect, response.hovered() || response.has_focus(), earned));
     let badge = Rect::from_min_size(rect.min + vec2(8.0, (CARD_H - 60.0) / 2.0), vec2(60.0, 60.0));
-    badges::paint(ui.ctx(), painter, badge, a.index(), Look::of(a, earned));
+    badges::paint(ui.ctx(), painter, badge, a.index(), Look::of(a, career));
     let text = Rect::from_min_max(pos2(badge.max.x + 10.0, rect.min.y + 8.0), rect.max - vec2(10.0, 8.0));
-    let title = painter.layout_job(elided(name, strong(14.5), if earned { TEXT_BRIGHT } else { TEXT }, text.width() - 16.0, 1));
-    painter.galley(text.min, title.clone(), TEXT_BRIGHT);
-    painter.circle_filled(pos2(text.max.x - 4.0, text.min.y + title.size().y / 2.0), 4.0, if earned { accent } else { accent.gamma_multiply(0.35) });
+    let title = painter.layout_job(elided(name, strong(14.5), if earned { CREAM_BRIGHT } else { CREAM_DIM.lerp_to_gamma(CREAM, 0.4) }, text.width(), 1));
+    painter.galley(text.min, title.clone(), CREAM_BRIGHT);
     let detail = painter.layout_job(elided(description, body(12.0), STEEL, text.width(), 2));
     painter.galley(pos2(text.min.x, text.min.y + title.size().y + 2.0), detail, STEEL);
     let bottom = Rect::from_min_max(pos2(text.min.x, text.max.y - 8.0), text.max);
@@ -443,11 +453,9 @@ fn card(ui: &mut Ui, a: &'static Achievement, career: &Career, width: f32) -> eg
         let value = a.progress(career);
         let label = painter.layout_no_wrap(progress_text(a, value), body(11.0), STEEL);
         let bar = Rect::from_min_max(bottom.min + vec2(0.0, 2.0), pos2(bottom.max.x - label.size().x - 8.0, bottom.max.y));
-        painter.add(crate::metal::well(bar, BG_DEEP));
-        let fill = (value as f32 / a.target.max(1) as f32).clamp(0.0, 1.0);
-        if fill > 0.0 {
-            painter.rect_filled(Rect::from_min_size(bar.min + vec2(1.0, 1.0), vec2((bar.width() - 2.0) * fill, bar.height() - 2.0)), 1.0, accent.gamma_multiply(0.8));
-        }
+        let mut works = Works::new(ui.ctx(), 0.62);
+        works.lights(bar.shrink2(vec2(0.0, 0.5)), value as f32 / a.target.max(1) as f32, Lamp::Green, 0.0);
+        painter.add(works.done());
         painter.galley(pos2(bottom.max.x - label.size().x, bar.center().y - label.size().y / 2.0), label, STEEL);
     }
     widgets::focus_ring(ui, &response, rect);
@@ -455,12 +463,21 @@ fn card(ui: &mut Ui, a: &'static Achievement, career: &Career, width: f32) -> eg
 }
 
 /// "37 / 100", with hours for the achievements of time.
-fn progress_text(a: &Achievement, value: u64) -> String {
+pub fn progress_text(a: &Achievement, value: u64) -> String {
     if a.counts_seconds() {
         tf("{done} / {total} h", &[("done", &grouped(value / 3600)), ("total", &grouped(a.target / 3600))])
     } else {
         format!("{} / {}", grouped(value), grouped(a.target))
     }
+}
+
+/// The battle an achievement was earned in, and how far into it, where that is known.
+pub fn moment_text(a: &Achievement, career: &Career) -> Option<String> {
+    let u = career.unlocks.get(a.id).filter(|u| !u.map.is_empty() && !u.earlier)?;
+    let clock = format!("{}:{:02}", u.battle_seconds / 60, u.battle_seconds % 60);
+    let mode = t(super::career::mode_label(u.mode));
+    Some(if u.mode == MatchMode::Unknown { tf("On {map}, {clock} into the battle", &[("map", &u.map), ("clock", &clock)]) }
+        else { tf("{mode} on {map}, {clock} into the battle", &[("mode", &mode), ("map", &u.map), ("clock", &clock)]) })
 }
 
 /// Earned, and when; or how far along.
@@ -483,12 +500,7 @@ const PICTURE_LEAST: f32 = 150.0;
 fn moment(ui: &mut Ui, a: &Achievement, record: &Record, fit: Option<f32>) {
     let unlock = record.career.unlocks.get(a.id);
     ui.label(widgets::caption("THE MOMENT"));
-    if let Some(u) = unlock.filter(|u| !u.map.is_empty() && !u.earlier) {
-        let minutes = u.battle_seconds / 60;
-        let clock = format!("{}:{:02}", minutes, u.battle_seconds % 60);
-        let mode = t(super::career::mode_label(u.mode));
-        let line = if u.mode == MatchMode::Unknown { tf("On {map}, {clock} into the battle", &[("map", &u.map), ("clock", &clock)]) }
-            else { tf("{mode} on {map}, {clock} into the battle", &[("mode", &mode), ("map", &u.map), ("clock", &clock)]) };
+    if let Some(line) = moment_text(a, record.career) {
         ui.add(egui::Label::new(RichText::new(line).color(TEXT)).wrap());
     }
     let picture = record.folder.filter(|_| record.pictures.contains(a.id)).map(|dir| dir.join(format!("{}.jpg", a.id)));
@@ -575,6 +587,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(said, "the failed picture is said");
         assert!(delay > std::time::Duration::from_secs(1), "nothing is left loading: {delay:?}");
+    }
+
+    /// Backspace leaves an achievement's page; not one typed into a dialog over it, whose field has the keys
+    /// or not (the page had closed behind the profile's editor).
+    #[test]
+    fn backspace_in_a_dialog_leaves_the_page_under_it() {
+        let (career, pictures) = (Career::default(), BTreeSet::new());
+        let record = Record { career: &career, showcase: &[], pictures: &pictures, folder: None };
+        let mut view = AchievementsView { selected: Some("career_kills_1"), ..Default::default() };
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::motion::set_reduced(&ctx, true);
+        let mut name = String::from("Commander");
+        let mut frame = |view: &mut AchievementsView, dialog: bool, typing: bool, back: bool| {
+            let events = if back { vec![egui::Event::Key { key: egui::Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }] } else { Vec::new() };
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                view.show(ui, &record);
+                if dialog {
+                    egui::Modal::new(egui::Id::new("over")).show(ui.ctx(), |ui| {
+                        let field = ui.text_edit_singleline(&mut name);
+                        if typing { field.request_focus(); } else { field.surrender_focus(); }
+                    });
+                }
+            }).drop_without_applying_deltas();
+            view.selected
+        };
+        for typing in [true, false] {
+            for _ in 0..3 { frame(&mut view, true, typing, false); }
+            assert_eq!(frame(&mut view, true, typing, true), Some("career_kills_1"), "typing: {typing}");
+        }
+        for _ in 0..3 { frame(&mut view, false, false, false); }
+        assert_eq!(frame(&mut view, false, false, true), None, "the page's own Backspace");
     }
 
     #[test]

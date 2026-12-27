@@ -15,7 +15,7 @@ stands, what is still open, and what is ahead.
 | **Platforms** | Windows x64 and ARM64, macOS on Intel and Apple Silicon, Linux x64 and ARM64, the Steam Deck; each tested and packed natively for every release |
 | **The original** | Read in place from GOG's or Steam's copy (Heroic, Lutris, Wine and Proton folders too); TA's 1997 view, interface, keys, commands and cheats a setting away |
 | **The look** | HDR light, a sun that rises and sets, weather, water, burning woods, ray tracing where the card traces rays, two art styles, 3D trees and ground close up, TA's own paintings from its height |
-| **Command** | Formations, duties, a radial menu, the command deck, the strategic view, a companion screen on a second display, orders given while the battle is paused |
+| **Command** | Formations, duties, a radial menu, an interface laid out as TA's was, the strategic view, a companion screen on a second display, orders given while the battle is paused |
 | **Perspective** | Eight cockpits; any ground unit, hovercraft or ship of yours driven by hand |
 | **Ways to play** | Every campaign of the install, skirmish for ten, Conquest, thirteen scenarios, a spoken tutorial, multiplayer over a network or the internet with spectators and rejoining |
 | **Watching** | Replays with seeking and rewinding, the cast, highlights, films and clips as MP4, photo mode |
@@ -43,7 +43,7 @@ stands, what is still open, and what is ahead.
   rocks and wrecks as your own builders do, and does not know the unit limit.
 - **Testing on real machines.** The build machines have no screen and none of the game's data, so Linux,
   the Steam Deck, macOS and Windows on ARM depend on players' [reports](https://github.com/Jared-woodruff/TA-Reborn/issues).
-- **TA's classic interface** has no place yet for the command deck's filters, a factory's reordered queue
+- **TA's classic interface** has no place yet for the modern interface's filters, a factory's reordered queue
   or a silo's missile count.
 
 ## What stays sacred
@@ -80,7 +80,7 @@ TA had Boneyards, Cavedog's online service. TA Reborn should have better.
 ### Everyone at the table: access
 
 - A battle read aloud: targets, build sites and orders by name, not by aiming.
-- Captions for the units' voices and TA's briefings; a high-contrast command deck; a gamepad's buttons
+- Captions for the units' voices and TA's briefings; a high-contrast battle interface; a gamepad's buttons
   to choose.
 - A community page for translations, and scripts written from right to left.
 
@@ -149,8 +149,7 @@ Worth trying, even if not all of them land.
 [RELEASING.md](RELEASING.md) has the whole procedure. What the build machines cannot check, having none of
 the game's data:
 
-1. The test suites with the game installed (`cargo test --release --workspace --locked`), once more with
-   `TA_UI_FONT=bundled`, the interface as on Linux and macOS.
+1. The test suites with the game installed (`cargo test --release --workspace --locked`).
 2. The computer players' soak test on a land map (`Sherwood`), a sea map (`Coast To Coast`, with
    `TA_TEST_MINUTES=20`) and a metal world (`Metal Heck`), and every campaign mission.
 3. Pictures of a battle in both cameras and of every page, in English and German, looked at.

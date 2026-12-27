@@ -64,12 +64,14 @@ pub fn chip_size(painter: &Painter) -> Vec2 {
     vec2((word.size().x + 16.0).max(40.0), 18.0)
 }
 
-/// The chip that says a notice or a hint goes somewhere: a small amber plate with LOOK on it.
+/// The chip that says a notice or a hint goes somewhere: a small piece of lit glass with LOOK on it (in
+/// the colours of the interface it is on: a mod's battle has its own).
 pub fn paint_chip(painter: &Painter, rect: Rect, hot: bool, fade: f32) {
-    let fill = if hot { Color32::from_rgb(70, 52, 30) } else { Color32::from_rgb(48, 38, 24) };
-    painter.rect_filled(rect, 2.0, fill.gamma_multiply(fade));
-    painter.rect_stroke(rect, 2.0, Stroke::new(1.0, AMBER.gamma_multiply(if hot { 0.95 } else { 0.6 } * fade)), StrokeKind::Inside);
-    painter.text(rect.center(), Align2::CENTER_CENTER, t("LOOK"), strong(10.5), AMBER_BRIGHT.gamma_multiply(fade));
+    let look = pal();
+    let fill = if hot { look.live_deep.lerp_to_gamma(look.live_dim, 0.6) } else { look.live_deep };
+    painter.rect_filled(rect, 0.0, fill.gamma_multiply(fade));
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, look.live.gamma_multiply(if hot { 0.95 } else { 0.6 } * fade)), StrokeKind::Inside);
+    painter.text(rect.center(), Align2::CENTER_CENTER, t("LOOK"), strong(10.5), look.accent_bright.gamma_multiply(fade));
 }
 
 /// Shows `plate` low in the middle of `view`.
@@ -135,8 +137,8 @@ pub fn show(ctx: &Context, view: Rect, plate: &Plate) -> Shown {
         ui.painter().set(
             background,
             Shape::Vec(vec![
-                egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(r, 3.0).into(),
-                Shape::rect_filled(r.expand(1.0), 3.0, ta_ui::metal::STEEL_EDGE),
+                egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(r, 0.0).into(),
+                Shape::rect_filled(r.expand(1.0), 0.0, ta_ui::metal::STEEL_EDGE),
                 ta_ui::metal::plate(ctx, r, PANEL),
                 Shape::hline(r.x_range().shrink(1.0), r.top() + 1.0, Stroke::new(1.0, Color32::from_white_alpha(20))),
                 Shape::rect_filled(foot, 0.0, Color32::from_black_alpha(120)),

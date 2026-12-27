@@ -6,7 +6,7 @@ use ta_data::map::Origin;
 use ta_data::{GameData, MapInfo};
 use ta_render::Renderer;
 use ta_sim::UnitTypes;
-use ta_ui::i18n::{n, td};
+use ta_ui::i18n::{n, t, td};
 use ta_vfs::Vfs;
 
 /// Everything that does not change between matches.
@@ -903,6 +903,27 @@ impl GameSetup {
         }
     }
 
+    /// `player` as the interface names them: "You" (the player `me`), their multiplayer name, a
+    /// computer player's kind and level ("Reborn AI (Hard +50%, Rush)", a mod's by its own name:
+    /// "TA42 AI +50%"), or "Player 3".
+    pub fn player_name(&self, player: usize, me: Option<usize>) -> String {
+        use ta_ui::i18n::tf;
+        match self.players.get(player) {
+            _ if me == Some(player) => t("You").to_string(),
+            Some(s) if !s.name.is_empty() => s.name.clone(),
+            Some(SlotSetup { controller: Controller::Ai(d, persona, _), .. }) => {
+                let level = level_words(*d, self.bonus_of(player));
+                if *persona == ta_ai::Persona::Balanced {
+                    tf("Reborn AI ({level})", &[("level", &level)])
+                } else {
+                    tf("Reborn AI ({level}, {persona})", &[("level", &level), ("persona", &t(persona_name(*persona)))])
+                }
+            }
+            Some(SlotSetup { controller: Controller::ModAi(m), .. }) => crate::mod_ai::level_words(m, self.bonus_of(player)),
+            _ => tf("Player {n}", &[("n", &(player + 1))]),
+        }
+    }
+
     /// The computer players playing with a bonus, as the interface lists them: each one's
     /// difficulty (a mod's computer player: its name) and bonus in seat order, those alike counted
     /// once ("Hard +50% ×2, Normal +25%"); None when none has one.
@@ -1170,6 +1191,28 @@ fn angular_order(spots: &[(f32, f32)]) -> Vec<usize> {
             .then(a.cmp(&b))
     });
     order
+}
+
+/// Where the players of a battle start on a map of `size` pixels, by start position: the positions of
+/// its `schema`, and where it has fewer than `players` (single-player maps) the spot farthest from
+/// everyone placed so far for each of the others, never a shared one.
+pub fn start_places(schema: &ta_data::map::MapSchema, players: usize, size: (i64, i64)) -> Vec<ta_sim::FxVec3> {
+    use ta_sim::{Fx, FxVec3};
+    let mut starts: Vec<FxVec3> = schema.start_positions.iter().map(|&(_, x, z)| FxVec3::new(Fx::from_f32(x), Fx::ZERO, Fx::from_f32(z))).collect();
+    let (w, h) = size;
+    let spots: Vec<FxVec3> = [(1, 1), (3, 3), (3, 1), (1, 3), (2, 1), (2, 3), (1, 2), (3, 2), (2, 2)]
+        .iter()
+        .map(|&(a, b)| FxVec3::from_ints(w * a / 4, 0, h * b / 4))
+        .collect();
+    while starts.len() < players.max(1) {
+        let far = spots
+            .iter()
+            .copied()
+            .max_by_key(|s| starts.iter().map(|t| (*s - *t).xz().length_sq_raw()).min().unwrap_or(i128::MAX))
+            .unwrap_or(FxVec3::ZERO);
+        starts.push(far);
+    }
+    starts
 }
 
 /// Where a map's players start (its first schema's positions), by slot.

@@ -265,13 +265,13 @@ impl NetLobby {
         let mut leave = false;
         if self.closing {
             let mut stay = false;
-            let asked = panel::modal(ctx, "lobby_close", Panel::new("CLOSE THE LOBBY?").width(460.0).exit(Exit::Close).accent(RED), true, |ui| {
+            let asked = panel::modal(ctx, "lobby_close", Panel::new("CLOSE THE LOBBY?").width(460.0).exit(Exit::Close).lamps(ta_ui::steel::Lamp::Red), true, |ui| {
                 ui.add(egui::Label::new(RichText::new(t("Everyone in it goes back to the Multiplayer page, and the battle is not played.")).color(TEXT)).wrap());
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     leave = ui.add(ActionButton::danger("CLOSE LOBBY")).clicked();
-                    stay = ui.add(ActionButton::secondary("STAY IN THE LOBBY")).clicked();
+                    stay = ui.add(ActionButton::primary("STAY IN THE LOBBY")).clicked();
                 });
             });
             if stay || asked.exit || !others {
@@ -381,7 +381,8 @@ impl NetLobby {
             v.fit.measured(&ctx, "launch line", START, tall.max(START));
             self.launch_button(ui, v, &launch, start);
         } else {
-            let wide = (room.width() * 0.42).clamp(236.0, 300.0).floor();
+            // (No narrower than START BATTLE is said whole on in every language.)
+            let wide = (room.width() * 0.42).clamp(280.0, 300.0).floor();
             let (talk, column) = room.split_left_right_at_x(room.right() - wide - 14.0);
             self.chat_in(ui, talk);
             let start = Rect::from_min_max(pos2(column.left() + 14.0, column.bottom() - START), column.max);
@@ -494,7 +495,7 @@ impl NetLobby {
             ui.spacing_mut().interact_size.y = 16.0;
             for (name, colour, ready) in &launch.people {
                 let (rect, lamp) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
-                ui.painter().add(ta_ui::metal::lamp(rect.center(), 4.6, if *ready { GREEN } else { AMBER }, if *ready { 1.0 } else { 0.25 }));
+                ui.painter().add(ta_ui::metal::lamp(rect.center(), 4.6, if *ready { GREEN } else { WARN }, if *ready { 1.0 } else { 0.25 }));
                 ui.painter().hline(rect.center().x - 4.0..=rect.center().x + 4.0, rect.bottom() - 0.5, egui::Stroke::new(1.5, team_color(*colour)));
                 lamp.on_hover_text(if *ready { tf("{name} is ready", &[("name", name)]) } else { tf("{name} is not ready", &[("name", name)]) });
             }

@@ -117,16 +117,32 @@ const PIN_FAR: f32 = 4.0;
 
 /// The menus' colours moved from TA Reborn's onto a theme's. Each anchor is a colour TA Reborn
 /// draws in and where it goes: its palette's colours onto the theme's ([`Palette`]'s fields, as
-/// `Palette::themed` makes them from the theme's few), its metal's (the gunmetal, the slots, the
-/// pipes' steel, the brass) onto the theme's at their own lightness, and black and white onto
-/// themselves. A colour moves as the anchors nearest it do, weighted by how near (the inverse
-/// square of the distance), less the further it is from the nearest ([`REACH`]). The players'
-/// colours are kept as they are, exactly ([`PIN_NEAR`]). Made for a frame's meshes
-/// ([`Grade::apply`]), each colour worked out once.
+/// `Palette::themed` makes them from the theme's few), its steel's and the letters' stamped on it onto
+/// the theme's at their own lightness, and black and white onto themselves. A colour moves as the anchors
+/// nearest it do, weighted by how near (the inverse square of the distance), less the further it is from
+/// the nearest ([`REACH`]). Its green lights go by a rule of their own ([`Grade::lit`]), in the theme's
+/// accent, and what is green because all is well there (a health bar, the line of a move) by another, in the
+/// theme's green ([`Grade::says_well`]); the players' colours are kept as they are, exactly ([`PIN_NEAR`]).
+/// Made for a frame's meshes ([`Grade::apply`]), each colour worked out once.
 pub struct Grade {
     anchors: Vec<([f32; 3], [f32; 3])>,
+    /// What the green lights go by, TA Reborn's and the theme's: a button's glass at rest, what is on, the
+    /// brightest of it.
+    lights: [([f32; 3], [f32; 3]); 3],
+    /// The lines between the shades of what is on, as it goes from one to another.
+    on: Vec<[[f32; 3]; 2]>,
+    /// The green that says all is well, TA Reborn's and the theme's; and the lines between a health bar's
+    /// yellow and that, in each of its shades.
+    good: ([f32; 3], [f32; 3]),
+    health: [[[f32; 3]; 2]; 3],
+    /// The dark letters on a glass that is alight: no colour near theirs goes by them (the glass itself
+    /// passes that near them, as the pointer comes over it).
+    letters: ([f32; 3], [f32; 3]),
     pins: Vec<[f32; 3]>,
-    cache: HashMap<Color32, Color32>,
+    /// What the steelwork, drawn as it is on TA Reborn's plates, is multiplied by: the theme's lines' hue.
+    steel: [f32; 3],
+    /// The colours worked out so far, those of the steelwork (`true`) apart from the rest.
+    cache: HashMap<(Color32, bool), Color32>,
 }
 
 fn rgb(c: Color32) -> [f32; 3] {
@@ -136,6 +152,35 @@ fn rgb(c: Color32) -> [f32; 3] {
 /// A colour's lightness (its luma, sRGB weights).
 fn luma(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+fn is_grey(c: Color32) -> bool {
+    c.r() == c.g() && c.g() == c.b()
+}
+
+/// Whether `c` is one of TA Reborn's green lights: a lamp, the light behind the glass of what is chosen, the
+/// glass itself (which is less of a green, and dark).
+fn is_light(c: [f32; 3]) -> bool {
+    c[1] > c[0].max(c[2]) * if c[1] < 40.0 { 1.7 } else { 1.9 }
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+}
+
+/// How far `c` is from the nearest shade between two others.
+fn off_line(c: [f32; 3], [a, b]: [[f32; 3]; 2]) -> f32 {
+    let along: f32 = (0..3).map(|i| (c[i] - a[i]) * (b[i] - a[i])).sum();
+    distance(c, mix(a, b, (along / distance(a, b).powi(2).max(1e-3)).clamp(0.0, 1.0)))
+}
+
+fn eased(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// `like`'s hue and colourfulness at `c`'s lightness.
@@ -160,54 +205,95 @@ impl Grade {
             (from.bg_deep, to.bg_deep), (from.bg, to.bg), (from.panel, to.panel), (from.panel_hi, to.panel_hi), (from.inset, to.inset),
             (from.line, to.line), (from.line_hi, to.line_hi), (from.steel, to.steel), (from.steel_dim, to.steel_dim), (from.text, to.text),
             (from.text_bright, to.text_bright), (from.accent, to.accent), (from.accent_bright, to.accent_bright), (from.accent_dim, to.accent_dim),
-            (from.accent_deep, to.accent_deep), (from.on_accent, to.on_accent), (from.good, to.good), (from.good_deep, to.good_deep), (from.bad, to.bad),
+            (from.live, to.live), (from.live_bright, to.live_bright), (from.live_dim, to.live_dim), (from.good, to.good), (from.good_deep, to.good_deep), (from.bad, to.bad),
             (from.bad_deep, to.bad_deep), (from.info, to.info), (from.button_text, to.button_text), (from.faint_bg, to.faint_bg), (from.widget, to.widget),
             (from.widget_hover, to.widget_hover), (from.selection, to.selection),
         ];
         for (a, b) in pairs {
             anchor(a, rgb(b));
         }
-        // The metal: its steel and gunmetal at the theme's lines' hue, its brass at its accent's.
+        // The steel at the theme's lines' hue, and the letters stamped on the plates at its accent's.
         let steel = to.line_hi;
         for c in [ta_ui::metal::STEEL_SHINE, ta_ui::metal::STEEL_BODY, ta_ui::metal::STEEL_SHADE, ta_ui::metal::STEEL_EDGE] {
             anchor(c, rehued(c, steel));
         }
-        for (r, g, b) in [(102, 103, 98), (58, 59, 55), (106, 107, 102), (56, 57, 53), (33, 32, 27), (22, 21, 18), (150, 148, 140), (78, 76, 70), (92, 90, 84), (98, 96, 88), (38, 35, 29)] {
-            let c = Color32::from_rgb(r, g, b);
-            anchor(c, rehued(c, steel));
-        }
-        for (r, g, b) in [(230, 196, 110), (150, 114, 45), (232, 178, 84), (255, 246, 206), (255, 250, 214)] {
-            let c = Color32::from_rgb(r, g, b);
-            anchor(c, rehued(c, to.accent_bright));
+        let stamped = ta_ui::metal::Slab::Plate.text(0.0);
+        anchor(stamped, rehued(stamped, to.accent_bright));
+        // What is dark until it is lit (`ta_ui::steel`'s: a rail's lights, a lamp's ring): in the accent's
+        // hue, as the lamps' own glass goes by the rule for lights, though less green than that.
+        for (r, g, b) in [(18, 32, 12), (29, 42, 26)] {
+            let share = f32::from(g) / f32::from(from.live.g());
+            anchor(Color32::from_rgb(r, g, b), rgb(to.live).map(|v| v * share));
         }
         // Black and white stay, and what is near them goes less.
         anchor(Color32::BLACK, [0.0; 3]);
         anchor(Color32::WHITE, [255.0; 3]);
         // The players' colours (both sets) stay exactly.
         let pins = crate::palette::TEAM_COLORS.into_iter().chain(crate::palette::TEAM_COLORS_CB).map(|c| c.map(f32::from)).collect();
-        Grade { anchors, pins, cache: HashMap::new() }
+        // (No brighter for it: the steel's own light is as much as it can have.)
+        let body = ta_ui::metal::STEEL_BODY;
+        let (was, is) = (rgb(body), rehued(body, steel));
+        let share: [f32; 3] = [0, 1, 2].map(|i| is[i] / was[i].max(1.0));
+        let most = share.iter().fold(1.0f32, |most, v| most.max(*v));
+        let lights = [(rgb(from.panel), rgb(to.panel)), (rgb(from.live), rgb(to.live)), (rgb(from.live_bright), rgb(to.live_bright))];
+        let (live, bright) = (from.live, from.live_bright);
+        let on = [(from.live_deep, from.live_dim), (from.live_deep, live), (from.live_deep, bright), (from.live_dim, live), (from.live_dim, bright), (from.line, live), (from.line_hi, live), (live, bright)];
+        let [head, foot] = [0, 1].map(|end| [crate::hud_skin::HALF_HEALTH, from.good].map(|c| rgb(crate::hud_skin::gauge_shades(c)[end])));
+        Grade {
+            anchors,
+            lights,
+            on: on.map(|(a, b)| [rgb(a), rgb(b)]).to_vec(),
+            good: (rgb(from.good), rgb(to.good)),
+            health: [[rgb(crate::hud_skin::HALF_HEALTH), rgb(from.good)], head, foot],
+            letters: (rgb(from.on_live), rgb(to.on_live)),
+            pins,
+            steel: share.map(|v| v / most),
+            cache: HashMap::new(),
+        }
     }
 
-    /// Where the colour `c` (opaque) goes.
-    fn moved(&self, c: [f32; 3]) -> [f32; 3] {
-        let distance = |a: &[f32; 3]| (0..3).map(|i| (c[i] - a[i]).powi(2)).sum::<f32>().sqrt();
-        let pinned = self.pins.iter().map(distance).fold(f32::MAX, f32::min);
-        let keep = ((PIN_FAR - pinned) / (PIN_FAR - PIN_NEAR)).clamp(0.0, 1.0);
-        let keep = keep * keep * (3.0 - 2.0 * keep);
+    /// Where the green light `c` goes: as bright in the theme's accent as it is in TA Reborn's green. The
+    /// light behind a button's glass comes on over the theme's own glass (which may be far lighter than TA
+    /// Reborn's: a button that is lit must not be the darker one); a lamp, greener than any glass, over the
+    /// dark: one that is out stays a dark slot.
+    fn lit(&self, c: [f32; 3]) -> [f32; 3] {
+        let [(glass, to_glass), (live, to_live), (bright, to_bright)] = self.lights;
+        let green = c[1];
+        let lamp = to_live.map(|v| v * (green / live[1]).min(1.0));
+        let behind = mix(to_glass.map(|v| v * (green / glass[1]).min(1.0)), to_live, ((green - glass[1]) / (live[1] - glass[1])).clamp(0.0, 1.0));
+        let on = mix(lamp, behind, eased((c[0].max(c[2]) / green.max(1.0) - 0.3) / 0.1));
+        mix(on, to_bright, ((green - live[1]) / (bright[1] - live[1])).clamp(0.0, 1.0))
+    }
+
+    /// Whether the green `c` says that all is well, and is not a light: one of a health bar's shades, or a green
+    /// with no more red than blue in it, as orders and ranges have (the light behind a glass is the yellower) that
+    /// is none of what is on: further than `near` from its shades.
+    fn says_well(&self, c: [f32; 3], near: f32) -> bool {
+        let [r, g, b] = c;
+        g > 60.0 && g > 1.05 * r.max(b) && (b >= r || self.health.iter().any(|line| off_line(c, *line) < 2.0)) && !self.on.iter().any(|line| off_line(c, *line) <= near)
+    }
+
+    /// Where the colour `c` (opaque) goes (`near`: as [`Grade::says_well`] has it).
+    fn moved(&self, c: [f32; 3], near: f32) -> [f32; 3] {
+        let pinned = self.pins.iter().map(|pin| distance(c, *pin)).fold(f32::MAX, f32::min);
+        let keep = eased((PIN_FAR - pinned) / (PIN_FAR - PIN_NEAR));
         if keep >= 1.0 {
             return c;
         }
-        let graded = self.graded(c);
-        [0, 1, 2].map(|i| graded[i] + (c[i] - graded[i]) * keep)
+        mix(self.graded(c, near), c, keep)
     }
 
-    /// Where the colour `c` goes by the anchors alone.
-    fn graded(&self, c: [f32; 3]) -> [f32; 3] {
+    /// Where the colour `c` goes by the anchors, and by the rules for greens, alone.
+    fn graded(&self, c: [f32; 3], near: f32) -> [f32; 3] {
+        let apart = |from: &[f32; 3]| (0..3).map(|i| (c[i] - from[i]).powi(2)).sum::<f32>();
+        if apart(&self.letters.0) < 0.25 {
+            return self.letters.1;
+        }
         let mut sum = [0.0f32; 3];
         let mut weights = 0.0f32;
         let mut nearest = f32::MAX;
         for (from, to) in &self.anchors {
-            let d2 = (0..3).map(|i| (c[i] - from[i]).powi(2)).sum::<f32>();
+            let d2 = apart(from);
             if d2 < 0.25 {
                 return *to;
             }
@@ -218,53 +304,87 @@ impl Grade {
                 sum[i] += w * (to[i] - from[i]);
             }
         }
-        let reach = (1.0 - (nearest.sqrt() / REACH)).clamp(0.0, 1.0);
-        let reach = reach * reach * (3.0 - 2.0 * reach);
-        [0, 1, 2].map(|i| (c[i] + reach * sum[i] / weights).clamp(0.0, 255.0))
+        let well = self.says_well(c, near);
+        if !well && is_light(c) {
+            return self.lit(c);
+        }
+        let reach = eased(1.0 - nearest.sqrt() / REACH);
+        let by_anchors = [0, 1, 2].map(|i| (c[i] + reach * sum[i] / weights).clamp(0.0, 255.0));
+        if !well {
+            return by_anchors;
+        }
+        // (As far as the theme's green is from TA Reborn's, less where it is the darker or the less of a green.)
+        let (good, to_good) = self.good;
+        let share = c[1] / good[1];
+        let green = eased((c[1] / c[0].max(c[2]) - 1.05) / 1.35);
+        mix(by_anchors, [0, 1, 2].map(|i| (c[i] + share * (to_good[i] - good[i])).clamp(0.0, 255.0)), green)
     }
 
     /// Where the colour `c` goes (premultiplied, as egui keeps colours: its alpha kept).
     pub fn colour(&mut self, c: Color32) -> Color32 {
-        if let Some(to) = self.cache.get(&c) {
+        self.of(c, false)
+    }
+
+    /// [`Grade::colour`], in the steelwork (`steel`) or outside it: all of its greens are lights.
+    fn of(&mut self, c: Color32, steel: bool) -> Color32 {
+        if let Some(to) = self.cache.get(&(c, steel)) {
             return *to;
         }
+        // (A see-through colour is known the less exactly the less there is of it.)
+        let near = |of: u8| if steel { f32::INFINITY } else { 1.5 * 255.0 / f32::from(of.max(1)) };
         let a = c.a();
-        let to = if a == 0 {
-            // (Added light, no coverage: its colour moved as it is.)
-            let [r, g, b] = self.moved(rgb(c)).map(|v| v.round() as u8);
-            Color32::from_rgba_premultiplied(r, g, b, 0)
+        let most = c.r().max(c.g()).max(c.b());
+        let to = if most > a {
+            // (Light added to what is under it, more of it than it covers, a lamp's glow say: its colour
+            // moved at its full strength, and as strong as it was. A green one is of what is on.)
+            let full = rgb(c).map(|v| v * 255.0 / f32::from(most));
+            let [r, g, b] = self.moved(full, f32::INFINITY).map(|v| (v * f32::from(most) / 255.0).round() as u8);
+            Color32::from_rgba_premultiplied(r, g, b, a)
+        } else if a == 0 {
+            c
         } else {
             let unmultiplied = rgb(c).map(|v| (v * 255.0 / a as f32).min(255.0));
-            let [r, g, b] = self.moved(unmultiplied).map(|v| (v * a as f32 / 255.0).round().min(a as f32) as u8);
+            let [r, g, b] = self.moved(unmultiplied, near(a)).map(|v| (v * a as f32 / 255.0).round().min(a as f32) as u8);
             Color32::from_rgba_premultiplied(r, g, b, a)
         };
         // (A frame's colours are few, those of the next the same: kept while they are few.)
         if self.cache.len() > 4096 {
             self.cache.clear();
         }
-        self.cache.insert(c, to);
+        self.cache.insert((c, steel), to);
         to
     }
 
     /// A frame's meshes in the theme's colours: those drawn in egui's own texture (shapes and
-    /// text); not pictures, previews, portraits or the theme's own art (textures of their own).
+    /// text), and the steelwork's (`ta_ui::steel`, a texture of its own: its glass and its lights
+    /// are coloured as shapes are, its steel white, or grey where it is dulled); not pictures,
+    /// previews, portraits or the theme's own art (textures of their own).
     /// (A battle's frame has many: a run of vertices of one colour is worked out once.)
     pub fn apply(&mut self, prims: &mut [egui::ClippedPrimitive]) {
-        let mut last: Option<(Color32, Color32)> = None;
         for prim in prims {
-            if let egui::epaint::Primitive::Mesh(mesh) = &mut prim.primitive
-                && mesh.texture_id == egui::TextureId::default()
-            {
-                for v in &mut mesh.vertices {
-                    let to = match last {
-                        Some((from, to)) if from == v.color => to,
-                        _ => self.colour(v.color),
-                    };
-                    last = Some((v.color, to));
-                    v.color = to;
-                }
+            let egui::epaint::Primitive::Mesh(mesh) = &mut prim.primitive else { continue };
+            let steel = ta_ui::steel::made_for(mesh).is_some();
+            if !steel && mesh.texture_id != egui::TextureId::default() {
+                continue;
+            }
+            let mut last: Option<(Color32, Color32)> = None;
+            for v in &mut mesh.vertices {
+                let to = match last {
+                    Some((from, to)) if from == v.color => to,
+                    _ if steel && is_grey(v.color) => self.steeled(v.color),
+                    _ if steel => self.of(v.color, true),
+                    _ => self.colour(v.color),
+                };
+                last = Some((v.color, to));
+                v.color = to;
             }
         }
+    }
+
+    /// The light `c` (white, or a grey) a piece of steel is seen in, in the theme's hue.
+    fn steeled(&self, c: Color32) -> Color32 {
+        let [r, g, b] = [0, 1, 2].map(|i| (f32::from(c.to_array()[i]) * self.steel[i]).round() as u8);
+        Color32::from_rgba_premultiplied(r, g, b, c.a())
     }
 }
 
@@ -714,5 +834,121 @@ PREVIOUS = "sounds/supcom-menus/ui_back_mousedown.wav"
         let expect = theme.palette.accent.gamma_multiply(0.5);
         let off = (0..3).map(|i| (faded.to_array()[i] as i32 - expect.to_array()[i] as i32).abs()).max().unwrap();
         assert!(off <= 2, "{faded:?} near {expect:?}");
+    }
+
+    /// The steelwork, in a texture of its own, goes with the rest: a panel's glass and what is lit in
+    /// it onto the theme's, its steel no brighter and in the theme's lines' hue; and a picture's mesh
+    /// stays as it is.
+    #[test]
+    fn the_steelwork_is_graded_too() {
+        use ta_ui::steel::{Lamp, Works};
+        let mut theme = MenuTheme::parse(LIST).unwrap();
+        // (Lines of a hue nobody could take for TA Reborn's steel's.)
+        theme.palette.line_hi = Color32::from_rgb(150, 90, 40);
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(300.0, 200.0));
+            let mut works = Works::new(ui.ctx(), 1.0);
+            works.fill(rect.shrink(12.0), Palette::REBORN.panel);
+            works.frame(rect);
+            works.one_lamp(egui::Rect::from_min_size(rect.center(), egui::vec2(20.0, 8.0)), 1.0, Lamp::Green);
+            ui.painter().add(works.done());
+        });
+        let mut prims = ctx.tessellate(output.shapes.clone(), 1.0);
+        output.drop_without_applying_deltas();
+        let mut picture = egui::Mesh::with_texture(egui::TextureId::User(7));
+        picture.vertices.push(egui::epaint::Vertex { pos: egui::Pos2::ZERO, uv: egui::Pos2::ZERO, color: Color32::WHITE });
+        prims.push(egui::ClippedPrimitive { clip_rect: egui::Rect::EVERYTHING, primitive: egui::epaint::Primitive::Mesh(picture) });
+        let colours = |prims: &[egui::ClippedPrimitive]| -> Vec<Vec<Color32>> {
+            prims.iter().filter_map(|p| match &p.primitive { egui::epaint::Primitive::Mesh(m) => Some(m.vertices.iter().map(|v| v.color).collect()), _ => None }).collect()
+        };
+        let before = colours(&prims);
+        let works = prims.iter().position(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m) if ta_ui::steel::made_for(m).is_some())).expect("the steelwork's mesh");
+        Grade::new(&theme.palette).apply(&mut prims);
+        let after = colours(&prims);
+        assert_eq!(after.last(), before.last(), "a picture stays");
+        let mut steel = 0;
+        for (was, is) in before[works].iter().zip(&after[works]) {
+            if *was == Palette::REBORN.panel {
+                assert_eq!(*is, theme.palette.panel, "the glass");
+            } else if *was == Color32::WHITE {
+                assert!(is.r() == 255 && is.g() < 200 && is.b() < is.g(), "steel in the lines' hue: {is:?}");
+                steel += 1;
+            } else if was.a() == 255 && was.g() > 2 * was.r().max(was.b()) {
+                assert!(!still_green(*is), "a green light in the theme's accent: {was:?} -> {is:?}");
+            }
+        }
+        assert!(steel >= 32, "the frame's four conduits and four fittings: {steel} of its corners white");
+    }
+
+    fn still_green(c: Color32) -> bool {
+        f32::from(c.g()) > 2.0 * f32::from(c.r().max(c.b()).max(1))
+    }
+
+    /// The green lights come on in the theme's accent as they do in TA Reborn's green: the brighter the
+    /// brighter, with no dip on the way (the glass under a pointer that comes over it passes the dark
+    /// letters' colour), and what is lit lighter than the glass at rest, however light a theme's panels
+    /// are; a lamp that is out stays darker than they, and its glow no stronger than it was. So it is in the
+    /// steelwork, and in a row's ground or a tab's line beside it.
+    #[test]
+    fn a_light_comes_on_in_the_themes_accent() {
+        let theme = MenuTheme::parse(LIST).unwrap();
+        let mut grade = Grade::new(&theme.palette);
+        let light = |c: Color32| luma(rgb(c));
+        let panel = light(theme.palette.panel);
+        let live = Palette::REBORN.live;
+        let mut comes_on = |from: Color32, to: Color32, steel: bool, about: &str| {
+            let mut last = 0.0;
+            for k in 0..=20 {
+                let was = from.lerp_to_gamma(to, k as f32 / 20.0);
+                let is = grade.of(was, steel);
+                if was == Palette::REBORN.on_live {
+                    continue;
+                }
+                assert!(light(is) >= last - 1.0, "{about}, {k} of 20: {was:?} -> {is:?}, darker than {last}");
+                assert!(!still_green(is), "{about}: still green: {was:?} -> {is:?}");
+                last = light(is);
+            }
+            last
+        };
+        // (A plain button's glass and a row's ground, pointed at; the glass of what is chosen, pressed.)
+        let (glass, chosen) = (Color32::from_rgb(5, 11, 2), Palette::REBORN.live_deep);
+        assert!(comes_on(glass, chosen, true, "a button's glass") > panel + 10.0);
+        assert!(comes_on(Palette::REBORN.panel, chosen, false, "a row's ground") > panel + 10.0);
+        assert!(comes_on(chosen, Color32::from_rgb(92, 188, 62), true, "pressed") > panel + 40.0);
+        let out = Color32::from_rgb(13, 43, 11);
+        assert!(comes_on(out, Palette::REBORN.live_bright, true, "a lamp") > panel + 100.0);
+        assert!(comes_on(Palette::REBORN.live_dim, live, false, "a line") > panel + 100.0);
+        assert!(light(grade.of(out, true)) < panel, "a lamp that is out");
+        assert_eq!(grade.colour(live), theme.palette.live);
+        assert_eq!(grade.colour(Palette::REBORN.on_live), theme.palette.on_live, "the letters on a lit glass");
+        let glow = Color32::from_rgba_premultiplied(10, 64, 9, 30);
+        let is = grade.colour(glow);
+        assert!(is.a() == 30 && is.r().max(is.g()).max(is.b()) <= 64 && !still_green(is), "a lamp's glow: {is:?}");
+        assert_eq!(grade.colour(Color32::TRANSPARENT), Color32::TRANSPARENT);
+    }
+
+    /// The greens that say all is well are in the theme's own green, not in the accent of what is on, which may be
+    /// a pale blue: a health bar whole and a little worn, in each of its shades, the line of a move, a word. And
+    /// what is on beside them, whole, half see-through or on its way from one shade to the next, is in the accent.
+    #[test]
+    fn what_says_all_is_well_stays_green() {
+        use crate::hud_skin::{gauge_shades, health_color};
+        let theme = MenuTheme::parse(LIST).unwrap();
+        let mut grade = Grade::new(&theme.palette);
+        let reborn = Palette::REBORN;
+        let green = |c: Color32| c.g() > c.r() && i32::from(c.g()) > i32::from(c.b()) + 25;
+        assert!(green(theme.palette.good) && !green(theme.palette.live), "the theme's green and its accent can be told apart");
+        assert_eq!(grade.colour(reborn.good), theme.palette.good);
+        let bars = [1.0, 0.97, 0.9, 0.8].map(health_color);
+        for c in bars.into_iter().chain(bars.into_iter().flat_map(gauge_shades)).chain([Color32::from_rgb(80, 220, 90), Color32::from_rgb(90, 220, 90), Color32::from_rgba_unmultiplied(120, 255, 120, 180)]) {
+            let is = grade.colour(c);
+            assert!(green(is), "{c:?} -> {is:?}");
+        }
+        for c in [reborn.live, reborn.live_bright, reborn.live_dim, reborn.live.gamma_multiply(0.7), reborn.live.gamma_multiply(0.25), reborn.live.lerp_to_gamma(reborn.live_bright, 0.1), reborn.line.lerp_to_gamma(reborn.live, 0.9)] {
+            let is = grade.colour(c);
+            assert!(!green(is), "{c:?} -> {is:?}");
+        }
     }
 }

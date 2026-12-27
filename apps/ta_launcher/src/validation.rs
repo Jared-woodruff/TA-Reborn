@@ -117,6 +117,8 @@ pub struct ModValidation {
     verified: Option<Instant>,
     /// Something of what is queued is really being checked ([`ModValidation::checking`]).
     working: bool,
+    /// The mods looked at since the queue last ran empty ([`ModValidation::round`]).
+    looked: usize,
     /// The digests being saved, once the queue has run empty.
     saving: Option<JoinHandle<()>>,
     paused: bool,
@@ -129,7 +131,7 @@ impl ModValidation {
         Self {
             selected: None, cache_dir, base: None, mods: Arc::default(), entries: BTreeMap::new(),
             queue: VecDeque::new(), active: None, generation: 0, memo, stamps: BTreeMap::new(),
-            verified: None, working: false, saving: None, paused: false, stopped: false,
+            verified: None, working: false, looked: 0, saving: None, paused: false, stopped: false,
         }
     }
 
@@ -144,6 +146,7 @@ impl ModValidation {
         self.base = base;
         if fresh { self.memo = Arc::default(); }
         self.queue.clear();
+        self.looked = 0;
         let ids: BTreeSet<_> = mods.iter().map(|m| m.manifest.id.clone()).collect();
         self.entries.retain(|id, _| ids.contains(id));
         if self.selected.as_ref().is_some_and(|id| !ids.contains(id)) { self.selected = None; }
@@ -294,9 +297,24 @@ impl ModValidation {
         self.active.as_ref().filter(|active| active.id == id && !active.cancel.load(Ordering::Relaxed))?.progress.clone()
     }
 
-    /// How far the check under way is, where its worker knows.
+    /// The mod being looked at now, by its id.
+    pub fn at(&self) -> Option<&str> { self.active.as_ref().map(|active| active.id.as_str()) }
+
+    /// Which of the mods to look at is being looked at, and how many they are, since the queue last
+    /// ran empty.
+    pub fn round(&self) -> (usize, usize) {
+        let at = self.looked + usize::from(self.active.is_some());
+        (at, at + self.queue.len())
+    }
+
+    /// How far the checks are: through all the mods to look at, or through the only one, where its
+    /// worker knows.
     pub fn fraction(&self) -> Option<f32> {
-        self.active.as_ref()?.progress.as_ref()?.1
+        let one = self.active.as_ref().and_then(|active| active.progress.as_ref()?.1);
+        match self.round().1 {
+            0 | 1 => one,
+            all => Some((self.looked as f32 + one.unwrap_or(0.0)) / all as f32),
+        }
     }
 
     /// Carries the checks on; returns one that has just finished with a fresh report.
@@ -332,6 +350,7 @@ impl ModValidation {
             let active = self.active.take().expect("active validation");
             let current = active.generation == self.generation && !active.cancel.load(Ordering::Relaxed);
             if current {
+                self.looked += 1;
                 if let Some(entry) = self.entries.get_mut(&active.id) {
                     match result {
                         Ok(report) => {
@@ -394,6 +413,7 @@ impl ModValidation {
     /// next start would read every file whole again).
     fn all_looked_at(&mut self) {
         self.working = false;
+        self.looked = 0;
         if self.stopped || self.saving.as_ref().is_some_and(|saving| !saving.is_finished()) || !self.memo.lock().is_ok_and(|digests| digests.unsaved) { return; }
         let (memo, cache) = (self.memo.clone(), self.cache_dir.clone());
         self.saving = std::thread::Builder::new().name("mod digests".into()).spawn(move || save_digests(&memo, &cache, true)).ok();
@@ -1530,7 +1550,7 @@ mod tests {
         assert_eq!(validation.status("active"), ValidationStatus::Checking);
         assert_eq!(validation.status("ready"), ValidationStatus::Ready(Status::Clean));
         assert_eq!(validation.progress("active").map(|p| p.0).as_deref(), Some("5 / 20"));
-        assert_eq!(validation.fraction(), Some(0.25));
+        assert_eq!((validation.round(), validation.fraction()), ((1, 2), Some(0.125)), "a quarter through the first of two");
         validation.sync_discovered(None, mods.clone());
         assert_eq!(validation.queue.len(), 1, "looked at once, not again within seconds");
         validation.queue.clear();

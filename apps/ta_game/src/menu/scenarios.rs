@@ -20,6 +20,9 @@ use crate::theme::*;
 /// at the least and at the most.
 const LIST: f32 = 296.0;
 const CARD: f32 = 306.0;
+/// START SCENARIO across the card's foot. (A little lower than a mission's: long as it is in most languages, its letters are
+/// as large as its width lets them be, and on a higher one Polish was cut short.)
+pub(crate) const START: egui::Vec2 = vec2(CARD, 50.0);
 const GAP: f32 = 24.0;
 const BODY: (f32, f32) = (480.0, 760.0);
 /// A row of the list, its ground's picture in it.
@@ -68,7 +71,7 @@ fn time_tag(time: &crate::stage::Hours) -> Option<&'static str> {
 fn origin_heading(origin: &Origin) -> (String, Color32) {
     match origin {
         Origin::BuiltIn => (ta_ui::i18n::upper(t(ta_data::map::Origin::Reborn.name())), crate::map_list::color(ta_data::map::Origin::Reborn)),
-        Origin::Own => (t("YOUR OWN").to_string(), SKY),
+        Origin::Own => (t("YOUR OWN").to_string(), CREAM),
         Origin::Mod { name, .. } => (ta_ui::i18n::upper(ta_ui::i18n::td(name)), crate::map_list::color(ta_data::map::Origin::Mod)),
     }
 }
@@ -240,11 +243,11 @@ impl Menu {
         let area = egui::ScrollArea::vertical().id_salt(("scenario_card", &s.id)).max_height(room).min_scrolled_height(room).auto_shrink([false, true]);
         scroll::show(ui, area, Behind::Plate, |ui| {
             w::fitted_title(ui, words(&s.id, &s.title), 30.0, TEXT_BRIGHT);
-            w::pretty_label(ui, RichText::new(words(&s.id, &s.tagline)).font(strong(13.5)).color(AMBER));
+            w::pretty_label(ui, RichText::new(words(&s.id, &s.tagline)).font(strong(13.5)).color(CREAM));
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                w::tag(ui, s.kind.label(), AMBER);
+                w::tag(ui, s.kind.label(), CREAM);
                 w::tag(ui, &ta_ui::i18n::upper(&map_of(assets, s).map_or(s.map.clone(), |m| m.title.clone())), STEEL);
                 if s.minutes > 0 {
                     w::tag(ui, &tf("ABOUT {n} MIN", &[("n", &s.minutes)]), STEEL);
@@ -265,7 +268,7 @@ impl Menu {
                 }
                 // What its mutators make of the battle.
                 for tag in &crate::menu::mutator_tags(&s.sim_mutators()) {
-                    w::tag(ui, tag, AMBER);
+                    w::tag(ui, tag, CREAM);
                 }
             });
             panel::section(ui, "OBJECTIVES");
@@ -291,7 +294,7 @@ impl Menu {
             ui.add(egui::Label::new(RichText::new(problem).color(RED)).wrap());
             ui.add_space(4.0);
         }
-        let start = panel::hero_button(ui, "START SCENARIO", vec2(ui.available_width(), 58.0), entry.problem.is_none()).clicked();
+        let start = panel::hero_button(ui, "START SCENARIO", START, entry.problem.is_none()).clicked();
         fit.measured(ui.ctx(), "the card's foot", 196.0, ui.min_rect().bottom() - from);
         start
     }
@@ -339,17 +342,17 @@ fn scenario_row(ui: &mut egui::Ui, assets: &Assets, e: &Entry, selected: bool, w
         let cut = Rect::from_center_size(pos2(0.5, 0.5), vec2(across, along));
         painter.image(picture.texture.id(), frame, cut, if e.problem.is_some() { Color32::from_gray(90) } else if selected || hot { Color32::WHITE } else { Color32::from_gray(205) });
     }
-    painter.rect_stroke(frame, 1.0, Stroke::new(1.0, if selected { AMBER } else { Color32::from_rgb(74, 72, 64) }), egui::StrokeKind::Outside);
+    painter.rect_stroke(frame, 0.0, Stroke::new(1.0, if selected { LIVE } else { LINE }), egui::StrokeKind::Outside);
     let medals = super::medals::small(painter, pos2(rect.max.x - 10.0, rect.center().y), won.map(|r| r.is_some()));
     // (One that can't be played here is greyed, but can still be chosen: its page says why, and
     // START SCENARIO stays dark.)
-    let (colour, under) = if e.problem.is_some() { (STEEL_DIM, STEEL_DIM) } else if selected { (AMBER_BRIGHT, AMBER) } else if hot { (TEXT_BRIGHT, STEEL) } else { (TEXT, STEEL_DIM) };
+    let (colour, under) = if e.problem.is_some() { (STEEL_DIM, STEEL_DIM) } else if selected { (CREAM_BRIGHT, CREAM) } else if hot { (TEXT_BRIGHT, STEEL) } else { (TEXT, STEEL_DIM) };
     let left = frame.max.x + 11.0;
     let room = rect.max.x - 10.0 - medals - 8.0 - left;
     // (A long title a little smaller before it is cut short.)
     let title = w::fitted_galley(ui, |size| RichText::new(title).size(size), egui::TextStyle::Body.resolve(ui.style()).size, room, 0.8);
     painter.galley(pos2(left, rect.center().y - 8.5 - title.size().y / 2.0), title, colour);
-    let kind = w::fitted_galley(ui, |size| RichText::new(kind).font(strong(size)).extra_letter_spacing(ta_ui::i18n::tracking(0.8)), 10.5, room, 0.9);
+    let kind = w::fitted_galley(ui, |size| RichText::new(kind).font(strong(size)), 10.5, room, 0.9);
     painter.galley(pos2(left, rect.center().y + 9.5 - kind.size().y / 2.0), kind, under);
     w::focus_ring(ui, &response, rect.shrink(4.0));
     response
@@ -405,7 +408,7 @@ fn scenario_map(ui: &mut egui::Ui, assets: &Assets, entry: &Entry, frame: Rect) 
             _ => continue,
         };
         if let Ok((x, z)) = ground.place(place) {
-            placed.mark_ground(&painter, (x, z), *radius, AMBER_BRIGHT, time.map(|t| (t * 0.45).fract() as f32));
+            placed.mark_ground(&painter, (x, z), *radius, CREAM_BRIGHT, time.map(|t| (t * 0.45).fract() as f32));
             pointed |= said(ui, ("goal", i), placed.at(x, z), (*radius * placed.scale_at(x, z)).max(12.0), words);
         }
     }
@@ -432,7 +435,7 @@ fn scenario_map(ui: &mut egui::Ui, assets: &Assets, entry: &Entry, frame: Rect) 
         let c = placed.marker_at(x, z, MARKER);
         let colour = team_color(colour);
         placed.pin(&painter, x, z, MARKER, colour);
-        painter.circle(c, MARKER - 1.5, colour, Stroke::new(1.5, Color32::from_black_alpha(220)));
+        crate::map_preview::plate(&painter, c, MARKER - 1.5, colour);
         let size = if mark.chars().count() > 1 { 8.5 } else { 12.0 };
         let text = w::fitted_galley(ui, |size| RichText::new(mark).font(strong(size)), size, 2.0 * MARKER - 6.0, 0.7);
         painter.galley_with_override_text_color((c - text.size() / 2.0).round(), text, Color32::WHITE);

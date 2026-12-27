@@ -299,12 +299,10 @@ impl Jukebox {
     /// The jukebox's panel, when open. `ta_tracks`: TA's music files (read from `source`);
     /// `soundtracks`: those beside it, each its name (as shown) and its files; `music`: what
     /// plays, how far in and how it sounds; `audio`: the settings; `above` and `bottom`: the
-    /// room to leave over it ([`TOP`], or under the title's commander's card) and under it (the
-    /// title screen's footer's); `left`: where the room for it starts (right of the title menu's
-    /// column); `lockup`: the corner of what it keeps clear of above that (the title's lockup: its
-    /// right edge and its foot), where there is one.
+    /// room to leave over it ([`TOP`], or under the title's commander's plate) and under it (the
+    /// title menu's plates); `left`: where the room for it starts.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, ctx: &egui::Context, ta_tracks: &[String], soundtracks: &[(String, Vec<String>)], music: &Music, source: &Arc<dyn ta_audio::SoundSource>, audio: &ta_config::Audio, (above, bottom): (f32, f32), left: f32, lockup: Option<egui::Pos2>) -> Vec<JukeboxRequest> {
+    pub fn draw(&mut self, ctx: &egui::Context, ta_tracks: &[String], soundtracks: &[(String, Vec<String>)], music: &Music, source: &Arc<dyn ta_audio::SoundSource>, audio: &ta_config::Audio, (above, bottom): (f32, f32), left: f32) -> Vec<JukeboxRequest> {
         let mut out = Vec::new();
         if !self.open {
             self.revealed = None;
@@ -371,18 +369,12 @@ impl Jukebox {
         // The room under the panel's top: the list as long as the rest leaves room for, and on a
         // short screen the panel's body scrolls over its buttons.
         let screen = ctx.content_rect();
-        // (On a short screen, two columns where they fit beside the title menu: the player, and
-        // its tracks beside it as long as the panel. Right of the title's lockup at the panel's
-        // top; where there is not room for them there, under the lockup.)
+        // (With little room, two columns where they fit: the player, and its tracks beside it as
+        // long as the panel.)
         let short = screen.height() - above - bottom < ONE_COLUMN_ROOM;
-        let columns = |from: f32| ((screen.max.x - 14.0 - from - FRAME_WIDTH - COLUMN_GAP) / 2.0).min(COLUMN);
-        let (column, top) = match lockup {
-            _ if !short => (None, above),
-            Some(corner) if columns(left.max(corner.x + 12.0)) >= MIN_COLUMN => (Some(columns(left.max(corner.x + 12.0))), above),
-            Some(corner) if columns(left) >= MIN_COLUMN => (Some(columns(left)), above.max(corner.y - screen.min.y + 8.0)),
-            None if columns(left) >= MIN_COLUMN => (Some(columns(left)), above),
-            _ => (None, above),
-        };
+        let columns = ((screen.max.x - 14.0 - left - FRAME_WIDTH - COLUMN_GAP) / 2.0).min(COLUMN);
+        let column = Some(columns).filter(|&column| short && column >= MIN_COLUMN);
+        let top = above;
         let wide = column.is_some();
         let width = column.map_or(WIDTH, |c| 2.0 * c + COLUMN_GAP);
         let room = screen.height() - top - bottom;
@@ -446,7 +438,7 @@ impl Jukebox {
                     out.push(JukeboxRequest::Seek(seconds));
                 }
                 ui.add_space(3.0);
-                // A player's transport, as the replay bar's: the track before, play or stop (brass,
+                // A player's transport, as the replay bar's: the track before, play or stop (alight,
                 // the main one), another track; the order of play. Across the column.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -517,7 +509,7 @@ impl Jukebox {
                                 Some(l) => format!("{} / {}", clock(at.min(l)), clock(l)),
                                 None => clock(at),
                             };
-                            Some(RichText::new(text).font(strong(12.0)).color(AMBER))
+                            Some(RichText::new(text).font(strong(12.0)).color(CREAM))
                         }
                         _ => self.length(path).map(|l| RichText::new(clock(l)).font(body(12.5)).color(STEEL_DIM)),
                     };
@@ -579,7 +571,7 @@ impl Jukebox {
                             }
                         }
                         _ => {
-                            ui.add(egui::Label::new(RichText::new(t("Put MP3, Ogg, FLAC, WAV or M4A files in your music folder, then look again.")).color(STEEL)).wrap());
+                            crate::theme::left_in(ui, |ui| ui.add(egui::Label::new(RichText::new(t("Put MP3, Ogg, FLAC, WAV or M4A files in your music folder, then look again.")).color(STEEL)).wrap()));
                         }
                     }
                     if shown == 0 && !search.is_empty() {
@@ -632,7 +624,7 @@ fn section_as_shown(name: &str, lengths: impl Iterator<Item = Option<f64>>) -> R
         Some(total) if !lengths.is_empty() => format!("{name} · {count} · {}", clock(total)),
         _ => format!("{name} · {count}"),
     };
-    w::caption(&text).color(AMBER)
+    w::caption(&text).color(CREAM)
 }
 
 /// What the deck shows of the track playing: its name, its list, where it is in it, the colour of
@@ -646,7 +638,7 @@ struct Card {
 }
 
 /// The labels of TA's records, of the soundtracks' beside it, and of the player's own.
-const LABELS: [Color32; 3] = [AMBER_DIM, Color32::from_rgb(92, 128, 158), Color32::from_rgb(108, 138, 78)];
+const LABELS: [Color32; 3] = [CREAM_DIM, Color32::from_rgb(92, 128, 158), Color32::from_rgb(108, 138, 78)];
 
 /// The deck, `tall` high: the record turned `spin` round on its platter, the arm's head `arm` from
 /// its middle ([`ARM`]), the music's sound on the plinth (`sound`, where the deck is wide enough for
@@ -659,7 +651,9 @@ fn deck(ui: &mut egui::Ui, tall: f32, card: &Card, spin: f32, arm: f32, sound: O
     // (Not a stop of the keyboard's: the play button does the same.)
     let platter = ui.interact(Rect::from_center_size(centre, egui::Vec2::splat(2.0 * r)), ui.id().with("platter"), Sense::CLICK).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if card.on { t("Stop") } else { t("Play") });
     let painter = ui.painter();
-    painter.add(metal::riveted_plate(ui.ctx(), rect, Color32::from_rgb(50, 48, 42), 0.0));
+    // (Its plinth: etched steel, in a frame of its own.)
+    painter.add(metal::backdrop(ui.ctx(), rect, BG));
+    painter.add(metal::bezel(ui.ctx(), rect, 3.0, true));
     record(painter, centre, r, spin, card);
     tone_arm(painter, centre, r, pos2(centre.x + r + 29.0, rect.min.y + 27.0), arm);
     let fader = Rect::from_min_max(pos2(rect.max.x - FADER_ROOM, rect.min.y + 12.0), pos2(rect.max.x - 10.0, rect.max.y - 12.0));
@@ -685,7 +679,7 @@ fn volume_fader(ui: &mut egui::Ui, rect: Rect, music: f32, out: &mut Vec<Jukebox
     }
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("volume").max_rect(run).layout(egui::Layout::top_down(egui::Align::Center)));
     child.spacing_mut().slider_width = run.height();
-    let slider = child.add(Slider::new(&mut level, 0.0..=1.0).vertical().show_value(false));
+    let slider = w::lit_slider(&mut child, Slider::new(&mut level, 0.0..=1.0).vertical().show_value(false));
     let slider = slider.on_hover_text(tf("Music volume: {n}%", &[("n", &((level * 100.0).round() as u32))]));
     w::name_field(&slider, "Volume");
     // (Up and down are the fader's, not the focus's to go by: `ta_ui::pad::keep_focus`.)
@@ -709,10 +703,10 @@ fn title_card(ui: &mut egui::Ui, card: &Card) {
     };
     painter.galley(rect.min, line(&card.name, strong(19.0), if card.on { TEXT_BRIGHT } else { STEEL }, rect.width()), TEXT_BRIGHT);
     let place = line(&card.place, strong(11.5), STEEL, rect.width());
-    let list = line(&card.list, strong(11.5), if card.on { AMBER } else { STEEL_DIM }, rect.width() - place.size().x - 12.0);
+    let list = line(&card.list, strong(11.5), if card.on { CREAM } else { STEEL_DIM }, rect.width() - place.size().x - 12.0);
     let y = rect.max.y - list.size().y;
     painter.galley(pos2(rect.max.x - place.size().x, y), place, STEEL);
-    painter.galley(pos2(rect.min.x, y), list, AMBER);
+    painter.galley(pos2(rect.min.x, y), list, CREAM);
 }
 
 /// A record on its platter, whose steel rim has the marks a deck's speed is read by: black vinyl in
@@ -808,19 +802,19 @@ fn tone_arm(painter: &Painter, centre: Pos2, r: f32, pivot: Pos2, out: f32) {
     painter.line_segment([pivot - along * 9.0 + side * 0.7, head + side * 0.7], Stroke::new(1.0, metal::STEEL_SHINE));
     painter.circle(pivot, 10.5, metal::STEEL_SHADE, Stroke::new(1.2, metal::STEEL_EDGE));
     painter.circle_stroke(pivot, 8.0, Stroke::new(1.0, metal::STEEL_BODY));
-    painter.add(metal::bolt(pivot, 4.4));
-    // (The head turned in towards the groove, in brass.)
+    painter.add(metal::bolt(painter.ctx(), pivot, 4.4));
+    // (The head turned in towards the groove, in cream metal.)
     let nose = egui::emath::Rot2::from_angle(0.42) * along;
     let flank = vec2(-nose.y, nose.x) * 3.6;
     let (back, front) = (head - nose * 3.0, head + nose * 10.0);
-    painter.add(egui::Shape::convex_polygon(vec![back - flank, front - flank * 0.8, front + flank * 0.8, back + flank], AMBER_DIM, Stroke::new(1.0, metal::STEEL_EDGE)));
-    painter.line_segment([back - flank * 0.5, front - flank * 0.4], Stroke::new(1.0, AMBER_BRIGHT));
+    painter.add(egui::Shape::convex_polygon(vec![back - flank, front - flank * 0.8, front + flank * 0.8, back + flank], CREAM_DIM, Stroke::new(1.0, metal::STEEL_EDGE)));
+    painter.line_segment([back - flank * 0.5, front - flank * 0.4], Stroke::new(1.0, CREAM_BRIGHT));
 }
 
-/// The music's sound, band by band: brass bars from a dark well, each with the mark of its last
-/// peak over it.
+/// The music's sound, band by band: green bars from a dark well, each with the mark of its last peak
+/// over it.
 fn spectrum(painter: &Painter, rect: Rect, bars: &[f32], peaks: &[(f32, f32)]) {
-    painter.rect_filled(rect, 2.0, Color32::from_black_alpha(90));
+    painter.rect_filled(rect, 0.0, Color32::from_black_alpha(90));
     let inner = rect.shrink2(vec2(6.0, 5.0));
     let n = bars.len().max(1);
     let gap = 2.0;
@@ -829,7 +823,7 @@ fn spectrum(painter: &Painter, rect: Rect, bars: &[f32], peaks: &[(f32, f32)]) {
         let x = inner.min.x + i as f32 * (width + gap);
         let height = (bar * inner.height()).max(1.0);
         let r = Rect::from_min_max(pos2(x, inner.max.y - height), pos2(x + width, inner.max.y));
-        painter.add(ta_ui::metal::vgrad(r, AMBER_BRIGHT, AMBER_DEEP));
+        painter.add(ta_ui::metal::vgrad(r, LIVE_BRIGHT, LIVE_DEEP));
         if peak > 0.02 {
             let y = inner.max.y - peak * inner.height();
             painter.rect_filled(Rect::from_min_max(pos2(x, y - 1.5), pos2(x + width, y)), 0.0, TEXT_BRIGHT.gamma_multiply(0.75));
@@ -844,7 +838,7 @@ fn clock(seconds: f64) -> String {
 }
 
 /// How far into the track playing (`progress`: the time in, and its length where known): the
-/// time, a groove filled that far in brass, the length; an empty groove while silent. Where the
+/// time, a rail of lights alight that far in, the length; a dark rail while silent. Where the
 /// length is known, a click or a drag along it (`scrub`: where to, while dragged) goes elsewhere
 /// in the track, and with the keys left and right do, [`STEP`] seconds a press: the time to go to,
 /// once let go.
@@ -854,20 +848,21 @@ fn progress_bar(ui: &mut egui::Ui, progress: Option<(f64, Option<f64>)>, height:
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), if seeks { Sense::click_and_drag() } else { Sense::hover() });
     let font = strong(12.0);
     let figures = |text: String, color| ui.painter().layout_no_wrap(text, font.clone(), color);
-    // (Room for the longest times either side, so the groove keeps its place as they change.)
+    // (Room for the longest times either side, so the rail keeps its place as they change.)
     let (at, length) = match progress {
         Some((at, length)) => (Some(length.map_or(at, |l| at.min(l))), length),
         None => (None, None),
     };
     let room = at.into_iter().chain(length).map(|time| figures(clock(time), TEXT).size().x)
         .fold(figures("00:00".into(), TEXT).size().x, f32::max);
-    let groove = Rect::from_min_max(pos2(rect.min.x + room + 10.0, rect.center().y - 3.0), pos2(rect.max.x - room - 10.0, rect.center().y + 3.0));
+    let rail = Rect::from_min_max(pos2(rect.min.x + room + 10.0, rect.center().y - 8.0), pos2(rect.max.x - room - 10.0, rect.center().y + 8.0));
+    let lights = rail.shrink(4.5);
     // Seeking.
     let mut sought = None;
     let length = length.filter(|&l| l > 0.0 && at.is_some());
     match length {
         Some(l) => {
-            let along = |x: f32| ((x - groove.min.x) / groove.width().max(1.0)).clamp(0.0, 1.0);
+            let along = |x: f32| ((x - lights.min.x) / lights.width().max(1.0)).clamp(0.0, 1.0);
             if (response.dragged() || response.is_pointer_button_down_on())
                 && let Some(p) = response.interact_pointer_pos()
             {
@@ -898,7 +893,7 @@ fn progress_bar(ui: &mut egui::Ui, progress: Option<(f64, Option<f64>)>, height:
     };
     let painter = ui.painter();
     if let Some(at) = shown {
-        let colour = if scrub.is_some() { AMBER_BRIGHT } else { TEXT_BRIGHT };
+        let colour = if scrub.is_some() { CREAM_BRIGHT } else { TEXT_BRIGHT };
         let time = figures(clock(at), colour);
         painter.galley(pos2(rect.min.x + room - time.size().x, rect.center().y - time.size().y / 2.0), time, colour);
     }
@@ -906,17 +901,14 @@ fn progress_bar(ui: &mut egui::Ui, progress: Option<(f64, Option<f64>)>, height:
         let total = figures(clock(l), STEEL);
         painter.galley(pos2(rect.max.x - room, rect.center().y - total.size().y / 2.0), total, STEEL);
     }
-    painter.add(ta_ui::metal::well(groove, INSET));
-    if let (Some(at), Some(l)) = (shown, length) {
-        let x = groove.min.x + (groove.width() * (at / l) as f32).clamp(0.0, groove.width());
-        let fill = Rect::from_min_max(groove.min + vec2(1.0, 1.0), pos2(x, groove.max.y - 1.0));
-        if fill.width() > 0.5 {
-            painter.add(ta_ui::metal::vgrad(fill, AMBER_BRIGHT, AMBER_DIM));
-        }
-        let knob = if response.hovered() || response.has_focus() || scrub.is_some() { 5.5 } else { 4.5 };
-        painter.circle_filled(pos2(x, groove.center().y), knob + 1.0, Color32::from_black_alpha(140));
-        painter.circle_filled(pos2(x, groove.center().y), knob, AMBER_BRIGHT);
-    }
+    // (As a slider: the last of the lights stands out, all the more once it is held.)
+    let held = response.hovered() || response.has_focus() || scrub.is_some();
+    let share = if let (Some(at), Some(l)) = (shown, length) { (at / l) as f32 } else { 0.0 };
+    let mut works = ta_ui::steel::Works::new(ui.ctx(), 0.62);
+    works.fill(rail.shrink(2.0), Color32::from_rgb(4, 7, 3));
+    works.lights(lights, share, ta_ui::steel::Lamp::Green, if held { 1.0 } else { 0.35 });
+    works.slim(rail);
+    painter.add(works.done());
     sought
 }
 
@@ -1058,7 +1050,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))), ..Default::default() };
                 let music = Music { track: Some("music/2.mp3"), on, position: Some(50.0), bands: &[0.0; BANDS] };
                 ctx.run_ui(input, |ui| {
-                    jukebox.draw(ui.ctx(), &["music/2.mp3".to_string()], &[], &music, &source, &Default::default(), (60.0, 60.0), 700.0, None);
+                    jukebox.draw(ui.ctx(), &["music/2.mp3".to_string()], &[], &music, &source, &Default::default(), (60.0, 60.0), 700.0);
                 })
                 .drop_without_applying_deltas();
             }

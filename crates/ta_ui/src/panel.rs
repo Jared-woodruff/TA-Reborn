@@ -2,9 +2,9 @@
 //! them: title-menu entries, list rows, key caps, the big call-to-action button, labelled
 //! settings.
 //!
-//! A [`Panel`] is a plate of grimy metal in a steel pipe frame, as TA's dialogs are, with
-//! a header (a title lettered as TA's are, an optional subtitle, a back or close button)
-//! over a pipe capped by joints in its accent colour. [`page`] shows one centred over whatever
+//! A [`Panel`] is a screen of dark green glass in a frame of bolted steel conduits, as TA's dialogs
+//! are, with a header (a title in worn cream metal, an optional subtitle, a back or close button)
+//! over a bar across the glass. [`page`] shows one centred over whatever
 //! is behind (the front end's live battle, which the menu dims with [`page_backdrop`]),
 //! sliding in from the side the player came from ([`set_direction`]); [`modal`]
 //! dims the screen and takes the input while it is open, rising into place. Escape goes
@@ -16,21 +16,27 @@ use std::hash::Hash;
 use egui::emath::TSTransform;
 use egui::{
     Align, Align2, Area, Color32, Context, CornerRadius, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Order,
-    Pos2, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2,
+    Pos2, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2,
     vec2,
 };
 
 use crate::i18n::t;
 use crate::metal::{self, Slab};
 use crate::sound::{self, UiSound};
+use crate::steel::{Lamp, Works};
 use crate::theme::*;
-use crate::widgets::{Glyph, focus_ring, galley, icon_button, reveal_focus};
+use crate::widgets::{Glyph, focus_ring, galley, icon_button, reveal_focus, wrapped_galley};
 
 // ---- Panels --------------------------------------------------------------------------------
 
-/// Thickness of a panel's pipe frame, and of a floating strip's.
-const PANEL_PIPE: f32 = 5.0;
+/// Thickness of the conduits round a panel, and of the bars round a floating strip.
+const PANEL_PIPE: f32 = 6.5;
 const STRIP_PIPE: f32 = 3.0;
+
+/// How much wider a panel is than its contents' `width`: its frame and margins, both sides.
+pub fn around() -> f32 {
+    2.0 * (metal::pipe_inset(PANEL_PIPE) + space::L).round()
+}
 
 /// A theme's art round the menus' panels in place of their plates and pipes (the game's MENU
 /// THEME: Supreme Commander: Forged Alliance's, from the player's own copy): its border's nine
@@ -49,7 +55,7 @@ impl PanelArt {
 }
 
 thread_local! {
-    /// The art the panels are drawn round in now ([`set_art`]): none, TA Reborn's pipes.
+    /// The art the panels are drawn round in now ([`set_art`]): none, TA Reborn's steel.
     static PANEL_ART: std::cell::RefCell<Option<PanelArt>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -119,20 +125,24 @@ pub struct Panel<'a> {
     subtitle: Option<&'a str>,
     width: f32,
     exit: Exit,
-    accent: Color32,
+    lamps: Option<Lamp>,
     max_height: Option<f32>,
+    low: bool,
 }
 
 pub struct PanelResponse<R> {
     pub inner: R,
     /// The back or close button was clicked.
     pub exit: bool,
+    /// It was a click beside it that left it (a [`modal`]), which may have been meant for nothing: a
+    /// dialog with work in it that is not kept yet may stay.
+    pub beside: bool,
     pub rect: Rect,
 }
 
 impl<'a> Panel<'a> {
     pub fn new(title: &'a str) -> Self {
-        Panel { title, subtitle: None, width: 480.0, exit: Exit::None, accent: AMBER, max_height: None }
+        Panel { title, subtitle: None, width: 480.0, exit: Exit::None, lamps: None, max_height: None, low: false }
     }
 
     /// A line under the title (letter-spaced caps look best).
@@ -152,10 +162,10 @@ impl<'a> Panel<'a> {
         self
     }
 
-    /// Colour of the joint plates capping the header's pipe (brass by default; red for
-    /// warnings...).
-    pub fn accent(mut self, accent: Color32) -> Self {
-        self.accent = accent;
+    /// Lamps before the title, alight: red where something is wrong or cannot be undone, amber for what wants
+    /// seeing to, green for good news. (None by default: a question is only a question.)
+    pub fn lamps(mut self, lamps: impl Into<Option<Lamp>>) -> Self {
+        self.lamps = lamps.into();
         self
     }
 
@@ -166,9 +176,16 @@ impl<'a> Panel<'a> {
         self
     }
 
+    /// Where there is little height (a small window, a large interface) and the body has need of it: a
+    /// smaller title close to the top, the header's pipe close under it, less room round the footer.
+    pub fn low(mut self, low: bool) -> Self {
+        self.low = low;
+        self
+    }
+
     pub fn show<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> PanelResponse<R> {
         let response = self.show_with_footer(ui, 0.0, add_contents, |_| ());
-        PanelResponse { inner: response.inner.0, exit: response.exit, rect: response.rect }
+        PanelResponse { inner: response.inner.0, exit: response.exit, beside: response.beside, rect: response.rect }
     }
 
     /// [`Panel::show`] with a footer under the body (a dialog's buttons), `footer_height` tall:
@@ -184,9 +201,12 @@ impl<'a> Panel<'a> {
     fn show_in<R, F>(self, ui: &mut Ui, footer_height: f32, add_contents: impl FnOnce(&mut Ui) -> R, add_footer: impl FnOnce(&mut Ui) -> F) -> PanelResponse<(R, F)> {
         let background = ui.painter().add(Shape::Noop);
         let mut exit = false;
-        // Inside the pipes, a gap as wide as the cards' (the title a little closer to the top).
+        // Where the bar under the header goes across the glass.
+        let mut bar = None;
+        // Inside the frame, a gap as wide as the cards' (the title a little closer to the top).
         let side = (metal::pipe_inset(PANEL_PIPE) + space::L).round() as i8;
-        let margin = Margin { left: side, right: side, top: side - 4, bottom: side };
+        let low = self.low;
+        let margin = Margin { left: side, right: side, top: side - if low { 11 } else { 4 }, bottom: side - if low { 7 } else { 0 } };
         let inner = Frame::new().inner_margin(margin).show(ui, |ui| {
             crate::theme::roomy(ui.style_mut());
             // (As wide as the body came out the pass before, where its words needed more room than
@@ -199,31 +219,49 @@ impl<'a> Panel<'a> {
                 ui.horizontal(|ui| {
                     let top = ui.min_rect().min.y;
                     let mut title_mid = None;
+                    let beacon = self.lamps.map(|light| (light, ui.painter().add(Shape::Noop)));
+                    let lead = if beacon.is_some() && !self.title.is_empty() { TITLE_LAMPS + space::M } else { 0.0 };
                     // The title in the room the way out leaves it: a longer one (a unit's name,
                     // a translation) set smaller in the same place, so the panel keeps its width.
                     let room = wide
+                        - lead
                         - match self.exit {
                             Exit::None => 0.0,
                             Exit::Close => 26.0 + space::S,
                             Exit::Back => back_button_width(ui, "BACK") + space::S,
                             Exit::Leave => back_button_width(ui, "LEAVE") + space::S,
                         };
+                    if lead > 0.0 {
+                        ui.add_space(lead - ui.spacing().item_spacing.x);
+                    }
                     ui.vertical(|ui| {
                         ui.set_max_width(room.max(40.0));
                         if !self.title.is_empty() {
-                            const SIZE: f32 = 31.0;
-                            let rich = |size: f32| RichText::new(t(self.title)).font(display(size)).extra_letter_spacing(crate::i18n::tracking(1.8));
-                            let full = galley(ui, rich(SIZE)).size();
-                            let size = if full.x + 2.0 > room { (SIZE * room / (full.x + 2.0) - 0.25).max(SIZE * 0.6) } else { SIZE };
-                            let slack = (full.y - galley(ui, rich(size)).size().y) / 2.0;
+                            let most: f32 = if low { 21.0 } else { 31.0 };
+                            let rich = |size: f32| RichText::new(t(self.title)).font(display(size));
+                            let full = galley(ui, rich(most)).size();
+                            let size = if full.x + 2.0 > room { (most * room / (full.x + 2.0) - 0.25).max(most * 0.6) } else { most };
+                            // (One longer still, a skin's name of eighty letters in a question: on as many
+                            // lines as it takes. It went under the way out, its end with the question mark.)
+                            let one = galley(ui, rich(size));
+                            let words = if size > most * 0.6 || one.size().x + 2.0 <= room { one } else { wrapped_galley(ui, rich(size), room - 2.0) };
+                            let line = words.rows.first().map_or(words.size().y, |row| row.height());
+                            let slack = (full.y - line) / 2.0;
                             ui.add_space(slack);
-                            let title = metal::embossed_label(ui, rich(size), TEXT_BRIGHT);
+                            let title = metal::embossed_galley(ui, words, TEXT_BRIGHT);
                             ui.add_space(slack);
-                            // (The middle of its capitals: the label's foot holds their shadow.)
-                            title_mid = Some(title.rect.min.y + (title.rect.height() - 2.0) / 2.0);
+                            // (The middle of its capitals, its first line's: under them is their shadow.)
+                            let middle = title.rect.min.y + line / 2.0;
+                            title_mid = Some(middle);
+                            if let Some((light, slot)) = beacon {
+                                let tall = (size * 0.62).round();
+                                let mut works = Works::new(ui.ctx(), 1.0);
+                                works.lamps(Rect::from_min_size(pos2(title.rect.min.x - lead, middle - tall / 2.0), vec2(TITLE_LAMPS, tall)), 3, 3.0, light);
+                                ui.painter().set(slot, works.done());
+                            }
                         }
                         if let Some(subtitle) = self.subtitle {
-                            ui.add(egui::Label::new(RichText::new(t(subtitle)).font(strong(12.0)).color(STEEL).extra_letter_spacing(crate::i18n::tracking(1.4))).wrap());
+                            ui.add(egui::Label::new(RichText::new(t(subtitle)).font(strong(12.0)).color(STEEL)).wrap());
                         }
                     });
                     // The way out on the right, level with the title's capitals.
@@ -245,15 +283,16 @@ impl<'a> Panel<'a> {
                         }
                     });
                 });
-                // The header rule: a pipe capped at both ends by joints in the accent.
-                ui.add_space(space::S);
+                // The bar under the header: from side to side of the frame, drawn with it.
+                ui.add_space(if low { 0.0 } else { space::S });
                 let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
-                ui.painter().add(metal::pipe_rule(rule.x_range(), rule.center().y, 4.0, Some(self.accent)));
-                ui.add_space(space::M);
+                bar = Some(rule.center().y);
+                ui.add_space(if low { 2.0 } else { space::M });
             }
+            let apart = if low { space::XS } else { space::M };
             // (The footer's room under the body, and the gap above it: the space after the body
             // and a little more.)
-            let footer = if footer_height > 0.0 { footer_height + ui.spacing().item_spacing.y + space::M } else { 0.0 };
+            let footer = if footer_height > 0.0 { footer_height + ui.spacing().item_spacing.y + apart } else { 0.0 };
             // Down to the plate's foot, less its margin and the footer's room. (An area offers only
             // the room it took last frame: the height is asked for outright.)
             let room = self.max_height.map(|height| (ui.min_rect().min.y - margin.top as f32 + height - margin.bottom as f32 - ui.cursor().min.y - footer).max(48.0));
@@ -276,19 +315,22 @@ impl<'a> Panel<'a> {
             }
             let body = body.inner;
             if footer > 0.0 {
-                ui.add_space(space::M);
+                ui.add_space(apart);
             }
             (body, add_footer(ui))
         });
         let rect = inner.response.rect;
-        ui.painter().set(background, panel_shapes(ui.ctx(), rect));
+        ui.painter().set(background, panel_shapes(ui.ctx(), rect, bar));
         // (Whether a text field is being typed in, for the next frame's Escape. Not a button with the
         // keyboard's focus: a gamepad's B went back only at its second press once the d-pad had moved.)
         let typing = ui.ctx().text_edit_focused();
         ui.ctx().data_mut(|d| d.insert_temp(typing_id(), typing));
-        PanelResponse { inner: inner.inner, exit, rect }
+        PanelResponse { inner: inner.inner, exit, beside: false, rect }
     }
 }
+
+/// How wide the lamps before a panel's title are.
+const TITLE_LAMPS: f32 = 19.0;
 
 fn typing_id() -> Id {
     Id::new("ta_ui::panel::typing")
@@ -682,19 +724,16 @@ fn paint_going(ctx: &Context, going: &Going, moved: TSTransform, alpha: f32) {
     }
 }
 
-/// The shapes behind a panel: its shadow, the plate and the pipe frame (or a theme's art,
-/// [`set_art`]).
-fn panel_shapes(ctx: &Context, rect: Rect) -> Shape {
+/// The shapes behind a panel: its shadow, its glass with the bar under its header (at `bar`, if it has one) and
+/// its frame (or a theme's art, [`set_art`]).
+fn panel_shapes(ctx: &Context, rect: Rect, bar: Option<f32>) -> Shape {
     let shadow = Shadow { offset: [0, 12], blur: 36, spread: 4, color: Color32::from_black_alpha(170) };
     if let Some(art) = art() {
-        return Shape::Vec(vec![Shape::Rect(shadow.as_shape(rect, CornerRadius::same(3))), art_shapes(rect, &art, PANEL_ART_SCALE)]);
+        let rule = bar.map_or(Shape::Noop, |y| metal::seam((rect.min.x + 28.0..=rect.max.x - 28.0).into(), y));
+        return Shape::Vec(vec![Shape::Rect(shadow.as_shape(rect, CornerRadius::ZERO)), art_shapes(rect, &art, PANEL_ART_SCALE), rule]);
     }
-    Shape::Vec(vec![
-        Shape::Rect(shadow.as_shape(rect, CornerRadius::same(3))),
-        Shape::rect_filled(rect.expand(1.0), CornerRadius::same(3), metal::STEEL_EDGE),
-        metal::plate(ctx, rect, PANEL),
-        metal::pipe_frame(rect, PANEL_PIPE),
-    ])
+    let within = metal::pipe_frame_path(rect, PANEL_PIPE);
+    Shape::Vec(vec![Shape::Rect(shadow.as_shape(within, CornerRadius::ZERO)), metal::screen(ctx, rect, PANEL_PIPE, PANEL, bar.as_slice())])
 }
 
 /// A panel centred on the screen over what is behind it (front-end pages): it slides in
@@ -727,6 +766,55 @@ fn page_shown<R>(ctx: &egui::Context, id: Id, panel: Panel<'_>, add_contents: im
     shown.inner
 }
 
+/// A page without a panel round it: its screens and controls stand straight on what is behind it, all over the window. It
+/// comes in and goes out as a [`page`] does; `add` is given the room there is, the whole window, and no less than `least`:
+/// a smaller window shows all of it smaller. (The way back is the page's own to give, and to ask Escape for:
+/// [`escape_goes_back`].)
+pub fn open_page<R>(ctx: &egui::Context, id: impl Hash + std::fmt::Debug, least: Vec2, add: impl FnOnce(&mut Ui, Rect) -> R) -> R {
+    // (TA Reborn's own look, as a panel has.)
+    crate::theme::reborn_on(ctx, || open_page_shown(ctx, Id::new(id), least, true, add))
+}
+
+/// An [`open_page`] with an entrance of its own (a battle's result, whose wall comes down): it is there at once, for
+/// `add` to bring in what it shows; it goes out as any other.
+pub fn standing_page<R>(ctx: &egui::Context, id: impl Hash + std::fmt::Debug, least: Vec2, add: impl FnOnce(&mut Ui, Rect) -> R) -> R {
+    crate::theme::reborn_on(ctx, || open_page_shown(ctx, Id::new(id), least, false, add))
+}
+
+/// The room of a page laid out for no less than `least` in a window of `screen`, and how it is brought into that.
+fn open_room(screen: Rect, least: Vec2) -> (Rect, TSTransform) {
+    let scale = (screen.width() / least.x.max(1.0)).min(screen.height() / least.y.max(1.0)).min(1.0);
+    if scale >= 0.995 {
+        return (screen, TSTransform::IDENTITY);
+    }
+    let from = screen.min.to_vec2();
+    (Rect::from_min_size(screen.min, screen.size() / scale), TSTransform::from_translation(from) * TSTransform::from_scaling(scale) * TSTransform::from_translation(-from))
+}
+
+fn open_page_shown<R>(ctx: &egui::Context, id: Id, least: Vec2, slides: bool, add: impl FnOnce(&mut Ui, Rect) -> R) -> R {
+    let (t, direction) = if slides { entrance_held(ctx, id, PAGE_TIME, exits_run(ctx) && !settled(ctx, id)) } else { (1.0, Direction::Forward) };
+    let slide = if direction == Direction::Back { -PAGE_SLIDE } else { PAGE_SLIDE };
+    let (room, transform) = open_room(ctx.content_rect(), least);
+    let layer = egui::LayerId::new(Order::Middle, id);
+    if ctx.layer_transform_to_global(layer).unwrap_or(TSTransform::IDENTITY) != transform {
+        ctx.set_transform_layer(layer, transform);
+    }
+    let shown = Area::new(id).order(Order::Middle).fixed_pos(room.min).constrain(false).fade_in(false).show(ctx, |ui| {
+        // (What runs off the window's edge goes on past it: the clip slides with the page.)
+        ui.set_clip_rect(room.expand(PAGE_BEYOND));
+        ui.set_min_size(room.size());
+        crate::pad::page_on(ctx, ui.layer_id());
+        ui.multiply_opacity(t);
+        ui.with_visual_transform(TSTransform::from_translation(vec2(slide * (1.0 - t), 0.0)), |ui| ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| add(ui, room)).inner).inner
+    });
+    settle(ctx, id, room);
+    remember(ctx, layer, Leaves::Page);
+    shown.inner
+}
+
+/// How far beyond the window's edge what runs off an [`open_page`] goes: its end is not seen as the page slides.
+pub const PAGE_BEYOND: f32 = PAGE_SLIDE + 24.0;
+
 /// Space kept round a page that has to shrink to fit.
 const FIT_MARGIN: f32 = 10.0;
 
@@ -750,7 +838,8 @@ fn fit_to_screen(ctx: &egui::Context, layer: egui::LayerId, rect: Rect, room: Re
 }
 
 /// A dialog: the screen behind dims and ignores the pointer while it is open. `exit` is also
-/// set by Escape and by a click outside the panel when `dismissable`.
+/// set by Escape and by a click outside the panel when `dismissable` (not in its first moments: the
+/// second click of a double click on what opened it closed it again).
 pub fn modal<R>(ctx: &egui::Context, id: impl Hash + std::fmt::Debug, panel: Panel<'_>, dismissable: bool, add_contents: impl FnOnce(&mut Ui) -> R) -> PanelResponse<R> {
     modal_within(ctx, id, panel, dismissable, ctx.content_rect(), add_contents)
 }
@@ -800,7 +889,8 @@ fn modal_in<R>(ctx: &egui::Context, id: Id, dismissable: bool, room: Rect, show:
     let scale = 0.96 + 0.04 * t;
     let rise = TSTransform::from_translation(centre + vec2(0.0, DIALOG_RISE * (1.0 - t))) * TSTransform::from_scaling(scale) * TSTransform::from_translation(-centre);
     let backdrop = Color32::from_rgba_premultiplied(2, 4, 6, modal_dim(ctx)).gamma_multiply(t);
-    let response = egui::Modal::new(id)
+    let fresh = crate::fresh::just_up(ctx, id);
+    let mut response = egui::Modal::new(id)
         .area(egui::Modal::default_area(id).fade_in(false).anchor(Align2::CENTER_CENTER, room.center() - ctx.content_rect().center() + as_shown(ctx, id)))
         .frame(Frame::NONE)
         // Painted below over the whole screen, which egui's own would not cover once the
@@ -817,13 +907,18 @@ fn modal_in<R>(ctx: &egui::Context, id: Id, dismissable: bool, room: Rect, show:
     fit_to_screen(ctx, response.response.layer_id, response.inner.rect, room);
     settle(ctx, id, response.inner.rect);
     remember(ctx, response.response.layer_id, Leaves::Dialog { centre: room.center() });
+    response.backdrop_response = crate::fresh::answer(response.backdrop_response, fresh);
+    // (Escape held down closes nothing: the press that had a question asked went on to answer it.)
+    ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { key: Key::Escape, repeat: true, .. })));
+    let beside = dismissable && response.backdrop_response.clicked();
     let dismissed = dismissable && response.should_close();
     let mut inner = response.inner;
+    inner.beside = beside && !inner.exit;
     inner.exit |= dismissed;
     inner
 }
 
-/// The margin inside a floating [`strip`]: its pipe frame and a gap.
+/// The margin inside a floating [`strip`]: its frame and a gap.
 pub fn strip_margin() -> Margin {
     let pad = metal::pipe_inset(STRIP_PIPE) + space::M;
     Margin::symmetric((pad + 4.0) as i8, pad as i8)
@@ -854,8 +949,8 @@ pub fn strip_in<R>(ctx: &egui::Context, id: impl Hash + std::fmt::Debug, slot: R
     })
 }
 
-/// The plate of a strip in `area`, round `add_contents`: `t` (0 to 1) of the way into view,
-/// faded and dropping into place. Its metal is the palette's panel: the HUD's strips (the replay
+/// A strip's glass in `area`, round `add_contents`: `t` (0 to 1) of the way into view,
+/// faded and dropping into place. It is the palette's panel: the HUD's strips (the replay
 /// bar, the chat, the goals) take a theme's, as their lettering does ([`crate::theme::hud`]).
 fn strip_area<R>(area: Area, ctx: &egui::Context, t: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     area.order(Order::Foreground)
@@ -865,15 +960,10 @@ fn strip_area<R>(area: Area, ctx: &egui::Context, t: f32, add_contents: impl FnO
                 let background = ui.painter().add(Shape::Noop);
                 let inner = Frame::new().inner_margin(strip_margin()).show(ui, add_contents);
                 let rect = inner.response.rect;
-                let shadow = Shape::Rect(Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(rect, CornerRadius::same(2)));
+                let shadow = Shape::Rect(Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(rect, CornerRadius::ZERO));
                 let shapes = match art() {
                     Some(art) => vec![shadow, art_shapes(rect, &art, STRIP_ART_SCALE)],
-                    None => vec![
-                        shadow,
-                        Shape::rect_filled(rect.expand(1.0), CornerRadius::same(3), metal::STEEL_EDGE),
-                        metal::plate(ui.ctx(), rect, pal().panel),
-                        metal::pipe_frame(rect, STRIP_PIPE),
-                    ],
+                    None => vec![shadow, metal::screen(ui.ctx(), rect, STRIP_PIPE, pal().panel, &[])],
                 };
                 ui.painter().set(background, Shape::Vec(shapes));
                 inner.inner
@@ -885,11 +975,11 @@ fn strip_area<R>(area: Area, ctx: &egui::Context, t: f32, add_contents: impl FnO
 
 // ---- Buttons -------------------------------------------------------------------------------
 
-/// "BACK": a gunmetal plate pointed to the left, as TA's previous buttons are.
+/// "BACK": a button with an arrow to the left before its word.
 pub fn back_button(ui: &mut Ui, label: &str) -> Response {
     let label = t(label);
     let text = back_lettering(ui, label);
-    let size = vec2(text.size().x + 44.0, 30.0);
+    let size = vec2(text.size().x + BACK_AROUND, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     reveal_focus(ui, &response);
@@ -901,26 +991,35 @@ pub fn back_button(ui: &mut Ui, label: &str) -> Response {
         let hot = hot.max(crate::widgets::press_light(ui, &response));
         let down = response.is_pointer_button_down_on();
         let painter = ui.painter();
-        painter.add(metal::arrow_slab(rect, true, hot, down));
-        let center = pos2(rect.min.x + rect.height() * 0.5 + 4.0 + (rect.width() - rect.height() * 0.5 - 4.0) / 2.0, rect.center().y);
-        metal::slab_text(painter, center, text, true, Slab::Steel.text(hot), down);
+        painter.add(metal::slab(ui.ctx(), rect, Slab::Plain, hot, down));
+        let color = Slab::Plain.text(hot);
+        // (The arrow and the word together in the middle.)
+        let left = rect.center().x - (text.size().x + BACK_ARROW) / 2.0;
+        let tip = pos2(left, rect.center().y);
+        painter.add(Shape::convex_polygon(vec![tip, tip + vec2(6.0, -4.5), tip + vec2(6.0, 4.5)], if down { ON_LIVE } else { color }, Stroke::NONE));
+        let center = pos2(left + BACK_ARROW + text.size().x / 2.0, rect.center().y);
+        metal::slab_text(painter, center, text, color, down);
         focus_ring(ui, &response, rect);
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// What a [`back_button`]'s arrow takes before its word, and all there is beside the word.
+const BACK_ARROW: f32 = 13.0;
+const BACK_AROUND: f32 = 54.0;
+
 /// A [`back_button`]'s lettering (`label` translated).
 fn back_lettering(ui: &Ui, label: &str) -> std::sync::Arc<egui::Galley> {
-    galley(ui, RichText::new(label).font(strong(13.5)).extra_letter_spacing(crate::i18n::tracking(1.0)))
+    galley(ui, RichText::new(label).font(strong(13.5)))
 }
 
 /// How wide a [`back_button`] lettered `label` is.
-fn back_button_width(ui: &Ui, label: &str) -> f32 {
-    back_lettering(ui, t(label)).size().x + 44.0
+pub fn back_button_width(ui: &Ui, label: &str) -> f32 {
+    back_lettering(ui, t(label)).size().x + BACK_AROUND
 }
 
-/// A large brass call to action ("START BATTLE"), bolted on; dull gunmetal, and inert,
-/// when `enabled` is false.
+/// The button a page is for ("START BATTLE"): its words in worn cream metal between bolted ends, five lamps at its
+/// right, alight while it can be pressed; dim and inert when `enabled` is false.
 pub fn hero_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Response {
     let label = t(label);
     let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
@@ -934,142 +1033,19 @@ pub fn hero_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Respo
         return response;
     }
     let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), 0.15);
-    let lit = crate::widgets::press_light(ui, &response);
-    let down = enabled && response.is_pointer_button_down_on();
-    let painter = ui.painter();
-    let (kind, color) = if enabled {
-        painter.add(metal::slab(ui.ctx(), rect, Slab::Brass, hover.max(lit * 1.6), down));
-        (Slab::Brass, ON_AMBER)
-    } else {
-        painter.add(metal::slab(ui.ctx(), rect, Slab::Steel, 0.0, false));
-        painter.rect_filled(rect, CornerRadius::same(2), Color32::from_black_alpha(110));
-        (Slab::Steel, STEEL_DIM)
-    };
-    if size.y >= 40.0 {
-        let inset = (size.y * 0.16).clamp(6.0, 9.0);
-        for c in [rect.left_top() + vec2(inset, inset), rect.right_top() + vec2(-inset, inset), rect.left_bottom() + vec2(inset, -inset), rect.right_bottom() + vec2(-inset, -inset)] {
-            painter.add(metal::bolt(c, (size.y * 0.065).clamp(2.6, 3.6)));
-        }
-    }
-    let (tri_w, tri_h, gap) = (size.y * 0.24, size.y * 0.3, size.y * 0.2);
-    // (Words too long for it, a translation's, set smaller: clear of its bolts.)
-    let room = (size.x - tri_w - gap - 2.0 * (size.y * 0.42).min(24.0)).max(20.0);
-    let text = crate::widgets::fitted_galley(ui, |size| RichText::new(label).font(display(size.round())).color(color), (size.y * 0.5).round(), room, 0.55);
-    let left = rect.center().x - (tri_w + gap + text.size().x) / 2.0;
-    let cy = rect.center().y + if down { 1.0 } else { 0.0 };
-    let triangle = |dx: f32, dy: f32| vec![pos2(left + dx, cy - tri_h / 2.0 + dy), pos2(left + tri_w + dx, cy + dy), pos2(left + dx, cy + tri_h / 2.0 + dy)];
-    let edge = if kind.light_text() { Color32::from_black_alpha(190) } else { Color32::from_white_alpha(80) };
-    painter.add(Shape::convex_polygon(triangle(0.0, 1.0), edge, Stroke::NONE));
-    painter.add(Shape::convex_polygon(triangle(0.0, 0.0), color, Stroke::NONE));
-    metal::slab_text(painter, pos2(left + tri_w + gap + text.size().x / 2.0, rect.center().y), text, kind.light_text(), color, down);
+    let hot = hover.max(crate::widgets::press_light(ui, &response) * 1.6).min(1.0);
+    crate::widgets::paint_great_button(ui, ui.painter(), rect, label, crate::widgets::GreatLook {
+        slab: Slab::Plain,
+        letters: crate::widgets::PAGE_LETTERS,
+        hot,
+        down: enabled && response.is_pointer_button_down_on(),
+        colour: if enabled { TEXT_BRIGHT } else { STEEL_DIM },
+        lamps: Some([if enabled { 1.0 } else { 0.0 }; 5]),
+        light: Lamp::Green,
+        off: !enabled,
+    });
     focus_ring(ui, &response, rect);
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
-}
-
-/// An entry of the title menu: a dark slot in a steel rim, as TA's main menu has them, with
-/// a lamp that lights when it is pointed at (or focused) and a label that slides right.
-/// `detail` is a second, smaller line.
-pub fn menu_button(ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool) -> Response {
-    menu_entry(ui, label, detail, enabled, false)
-}
-
-/// [`menu_button`], smaller when `compact` (short windows).
-pub fn menu_entry(ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool, compact: bool) -> Response {
-    menu_entry_beacon(ui, label, detail, enabled, compact, false)
-}
-
-/// [`menu_entry`], and with `beacon` the one to start with: its lamp breathing amber, its rim
-/// edged in brass and its line in brass, for a player who has not been here before.
-pub fn menu_entry_beacon(ui: &mut Ui, label: &str, detail: Option<&str>, enabled: bool, compact: bool, beacon: bool) -> Response {
-    let (label, detail) = (t(label), detail.map(t));
-    let height = match (detail.is_some(), compact) {
-        (true, false) => 62.0,
-        (false, false) => 48.0,
-        (true, true) => 50.0,
-        (false, true) => 38.0,
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), if enabled { Sense::click() } else { Sense::hover() });
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
-    reveal_focus(ui, &response);
-    if response.clicked() {
-        sound::play(ui.ctx(), UiSound::BigButton);
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    // (Keyboard focus lights an entry up like the pointer does.)
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && (response.hovered() || response.has_focus()), 0.12);
-    let down = enabled && response.is_pointer_button_down_on();
-    let painter = ui.painter();
-    // The steel rim, then the slot inside it.
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Steel, hover * 0.6, false));
-    let slot = rect.shrink(3.0);
-    painter.add(metal::well(slot, Color32::from_rgb(20, 19, 16).lerp_to_gamma(Color32::from_rgb(40, 37, 30), hover)));
-    let lamp = pos2(slot.min.x + 15.0, rect.center().y);
-    if beacon {
-        let time = ui.input(|i| i.time);
-        let pulse = 0.55 + 0.45 * (time * 2.2).sin() as f32;
-        painter.rect_stroke(rect.shrink(1.0), CornerRadius::same(2), Stroke::new(1.5, AMBER.gamma_multiply(0.55 + 0.45 * pulse)), StrokeKind::Inside);
-        painter.add(metal::lamp(lamp, if compact { 3.5 } else { 4.0 }, AMBER, if down { 1.0 } else { pulse.max(hover) }));
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
-    } else {
-        painter.add(metal::lamp(lamp, if compact { 3.5 } else { 4.0 }, GREEN, if down { 1.0 } else { hover * 0.9 }));
-    }
-    let text_color = if !enabled { STEEL_DIM } else { TEXT_BRIGHT.lerp_to_gamma(Color32::from_rgb(255, 246, 206), hover) };
-    let x = slot.min.x + 32.0 + 6.0 * hover;
-    // (Up to the chevron; longer words shrink, then are cut short.)
-    let room = slot.max.x - 40.0 - x;
-    let title = crate::widgets::fitted_galley(ui, |size| RichText::new(label).font(display(size)).extra_letter_spacing(crate::i18n::tracking(2.0)), if compact { 21.0 } else { 25.0 }, room, 0.7);
-    let title_y = if detail.is_some() { rect.min.y + if compact { 6.0 } else { 9.0 } } else { rect.center().y - title.size().y / 2.0 };
-    metal::embossed(painter, pos2(x, title_y), title, text_color);
-    if let Some(detail) = detail {
-        let line = crate::widgets::fitted_galley(ui, |size| RichText::new(detail).font(body(size)), if compact { 11.5 } else { 12.5 }, room, 0.8);
-        let tone = if !enabled { STEEL_DIM } else if beacon { AMBER_BRIGHT } else { STEEL };
-        painter.galley(pos2(x + 1.0, rect.max.y - if compact { 7.0 } else { 10.0 } - line.size().y), line, tone);
-    }
-    if enabled {
-        // A chevron on the right, brass when pointed at.
-        let c = pos2(rect.max.x - 22.0 + 4.0 * hover, rect.center().y);
-        let chevron = STEEL_DIM.lerp_to_gamma(AMBER_BRIGHT, hover);
-        let points = |d: f32| vec![pos2(c.x - 4.0 + d, c.y - 7.0 + d), pos2(c.x + 3.0 + d, c.y + d), pos2(c.x - 4.0 + d, c.y + 7.0 + d)];
-        painter.add(Shape::line(points(1.0), Stroke::new(2.5, Color32::from_black_alpha(170))));
-        painter.add(Shape::line(points(0.0), Stroke::new(2.2, chevron)));
-    }
-    focus_ring(ui, &response, rect);
-    if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
-}
-
-/// The last entry of one of the title menu's groups, TA's "previous menu": the same slot as
-/// [`menu_entry`], lower, its chevron on the left pointing back and its label in steel.
-pub fn menu_back_entry(ui: &mut Ui, label: &str, compact: bool) -> Response {
-    let label = t(label);
-    let height = if compact { 34.0 } else { 40.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-    reveal_focus(ui, &response);
-    if response.clicked() {
-        sound::play(ui.ctx(), UiSound::Back);
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), 0.12);
-    let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Steel, hover * 0.6, false));
-    let slot = rect.shrink(3.0);
-    painter.add(metal::well(slot, Color32::from_rgb(20, 19, 16).lerp_to_gamma(Color32::from_rgb(40, 37, 30), hover)));
-    // The chevron where the other entries have their lamp, moving back when pointed at.
-    let c = pos2(slot.min.x + 16.0 - 3.0 * hover, rect.center().y);
-    let chevron = STEEL.lerp_to_gamma(AMBER_BRIGHT, hover);
-    let points = |d: f32| vec![pos2(c.x + 3.0 + d, c.y - 6.0 + d), pos2(c.x - 3.0 + d, c.y + d), pos2(c.x + 3.0 + d, c.y + 6.0 + d)];
-    painter.add(Shape::line(points(1.0), Stroke::new(2.4, Color32::from_black_alpha(170))));
-    painter.add(Shape::line(points(0.0), Stroke::new(2.1, chevron)));
-    let x = slot.min.x + 32.0 + 4.0 * hover;
-    let title = crate::widgets::fitted_galley(ui, |size| RichText::new(label).font(display(size)).extra_letter_spacing(crate::i18n::tracking(2.0)), if compact { 17.0 } else { 19.0 }, slot.max.x - 16.0 - x, 0.7);
-    let color = STEEL.lerp_to_gamma(TEXT_BRIGHT, hover);
-    metal::embossed(painter, pos2(x, rect.center().y - title.size().y / 2.0), title, color);
-    focus_ring(ui, &response, rect);
-    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 // ---- Lists ---------------------------------------------------------------------------------
@@ -1103,8 +1079,8 @@ pub fn step_through<T: PartialEq + Copy>(order: &[T], current: T, step: isize) -
     Some(order[to])
 }
 
-/// A full-width selectable row: `label` on the left, `detail` right-aligned. Selected rows
-/// get a brass lead and tint; disabled ones are dimmed and inert.
+/// A full-width selectable row: `label` on the left, `detail` right-aligned. The one chosen
+/// has green light behind it; disabled ones are dimmed and inert.
 pub fn list_row(ui: &mut Ui, selected: bool, enabled: bool, label: RichText, detail: Option<RichText>) -> Response {
     row(ui, selected, enabled, None, label, None, detail)
 }
@@ -1142,7 +1118,7 @@ fn row(ui: &mut Ui, selected: bool, enabled: bool, number: Option<(usize, usize)
     let color = if !enabled {
         STEEL_DIM
     } else if selected {
-        AMBER_BRIGHT
+        CREAM_BRIGHT
     } else if hot {
         TEXT_BRIGHT
     } else {
@@ -1162,7 +1138,7 @@ fn row(ui: &mut Ui, selected: bool, enabled: bool, number: Option<(usize, usize)
     // The tag's lettering and its slot's width (its letters and 5 a side).
     let tag = tag.map(|(text, tint)| {
         let tint = if enabled { tint } else { STEEL_DIM };
-        let text = galley(ui, RichText::new(text).font(strong(9.5)).color(tint).extra_letter_spacing(crate::i18n::tracking(0.8)));
+        let text = galley(ui, RichText::new(text).font(strong(9.5)).color(tint));
         let width = text.size().x + 10.0;
         (text, tint, width)
     });
@@ -1179,7 +1155,7 @@ fn row(ui: &mut Ui, selected: bool, enabled: bool, number: Option<(usize, usize)
         // (Its right end 8 before the detail, or at the row's margin.)
         let end = rect.max.x - 10.0 - right.as_ref().map_or(0.0, |g| g.size().x + 8.0);
         let slot = Rect::from_min_max(pos2(end - width, rect.center().y - 8.0), pos2(end, rect.center().y + 8.0));
-        painter.rect(slot, CornerRadius::same(2), Color32::from_black_alpha(90), Stroke::new(1.0, tint.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+        painter.rect(slot, CornerRadius::ZERO, Color32::from_black_alpha(90), Stroke::new(1.0, tint.gamma_multiply(0.45)), egui::StrokeKind::Inside);
         painter.galley((slot.center() - text.size() / 2.0).round(), text, tint);
     }
     if let Some(right) = right {
@@ -1189,18 +1165,58 @@ fn row(ui: &mut Ui, selected: bool, enabled: bool, number: Option<(usize, usize)
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
 }
 
-/// Under a row of a list, what state it is in: chosen, a brass lead on its left and a brass
-/// tint fading across it (as every list marks its choice); pointed at, lighter.
+/// One of the choices of a list that says what each of them comes to: its `name`, `about` it in a sentence or two under
+/// that (nothing: it is a line high), and `tag` at its right, a word ("STANDARD"); all of them translated. The one chosen
+/// has green light behind it.
+pub fn choice(ui: &mut Ui, name: &str, about: &str, tag: Option<&str>, on: bool) -> Response {
+    const IN: f32 = 12.0;
+    let (width, enabled) = (ui.available_width(), ui.is_enabled());
+    let tag = tag.map(|tag| galley(ui, RichText::new(tag).font(label(10.5))));
+    let room = width - 2.0 * IN - tag.as_ref().map_or(0.0, |tag| tag.size().x + 10.0);
+    let title = crate::widgets::fitted_galley(ui, |size| RichText::new(name).font(value(size)), 15.0, room.max(1.0), 0.75);
+    let words = (!about.is_empty()).then(|| wrapped_galley(ui, RichText::new(about).font(body(12.5)), (width - 2.0 * IN).max(1.0)));
+    let height = words.as_ref().map_or(LIST_ROW, |words| (title.size().y + words.size().y + 13.0).round());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, enabled, on, if about.is_empty() { name.to_owned() } else { format!("{name}: {about}") }));
+    reveal_focus(ui, &response);
+    if response.clicked() {
+        sound::play(ui.ctx(), UiSound::Toggle);
+    }
+    if ui.is_rect_visible(rect) {
+        let hot = enabled && (response.hovered() || response.has_focus());
+        let painter = ui.painter();
+        row_state(painter, rect, on, hot);
+        let top = if words.is_some() { rect.min.y + 6.0 } else { rect.center().y - title.size().y / 2.0 };
+        let level = top + title.size().y / 2.0;
+        painter.galley(pos2(rect.min.x + IN, top), title, if on { CREAM_BRIGHT } else if hot { TEXT_BRIGHT } else { TEXT });
+        if let Some(words) = words {
+            painter.galley(pos2(rect.min.x + IN, rect.max.y - 7.0 - words.size().y), words, if hot || on { STEEL } else { STEEL_DIM });
+        }
+        if let Some(tag) = tag {
+            painter.galley(pos2(rect.max.x - IN - tag.size().x, level - tag.size().y / 2.0), tag, STEEL_DIM);
+        }
+        focus_ring(ui, &response, rect.shrink(4.0));
+    }
+    if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
+}
+
+/// Under a row of a list, what state it is in: chosen, green light from its left fading across it (as every list
+/// marks its choice); pointed at, a fainter one.
 pub fn row_state(painter: &egui::Painter, rect: Rect, selected: bool, hot: bool) {
+    if !selected && !hot {
+        return;
+    }
+    let live = pal().live;
+    let light = |a: f32| live.gamma_multiply(a * if selected { 1.0 } else { 0.42 });
+    let bend = rect.min.x + rect.width() * 0.7;
+    crate::widgets::gradient_h(painter, Rect::from_min_max(rect.min, pos2(bend, rect.max.y)), light(0.27), light(0.09));
+    crate::widgets::gradient_h(painter, Rect::from_min_max(pos2(bend, rect.min.y), rect.max), light(0.09), light(0.02));
     if selected {
-        crate::widgets::gradient_h(painter, rect, AMBER_DEEP, Color32::from_rgba_unmultiplied(60, 43, 19, 40));
-        painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::ZERO, AMBER);
-    } else if hot {
-        painter.rect_filled(rect, CornerRadius::same(1), PANEL_HI);
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())), CornerRadius::ZERO, pal().live);
     }
 }
 
-/// A recessed well for lists and text (the map list, a briefing): TA's olive-black.
+/// A recess for lists and text (the map list, a briefing): warm near-black glass.
 pub fn well<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     let background = ui.painter().add(Shape::Noop);
     let inner = Frame::new().inner_margin(Margin::same(6)).show(ui, add_contents);
@@ -1210,14 +1226,14 @@ pub fn well<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
 
 // ---- Text ----------------------------------------------------------------------------------
 
-/// A key as a small gunmetal key cap ("Ctrl+F1", "Right-click").
+/// A key as a small worn plate ("Ctrl+F1", "Right-click").
 pub fn keycap(ui: &mut Ui, text: &str) -> Response {
     let text = galley(ui, RichText::new(text).font(strong(12.0)));
     let size = vec2(text.size().x + 14.0, 22.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter();
-    painter.add(metal::slab(ui.ctx(), rect, Slab::Steel, 0.0, false));
-    metal::slab_text(painter, rect.center() - vec2(0.0, 0.5), text, true, CREAM, false);
+    painter.add(metal::slab(ui.ctx(), rect, Slab::Plate, 0.0, false));
+    metal::slab_text(painter, rect.center() - vec2(0.0, 0.5), text, Slab::Plate.text(0.0), false);
     response
 }
 
@@ -1231,7 +1247,7 @@ pub fn key_hints(ui: &mut Ui, hints: &[(&str, &str)]) {
                 ui.add_space(10.0);
             }
             // (Each pair whole on its line.)
-            let label = galley(ui, RichText::new(t(does)).font(strong(11.5)).color(STEEL).extra_letter_spacing(crate::i18n::tracking(0.8)));
+            let label = galley(ui, RichText::new(t(does)).font(strong(11.5)).color(STEEL));
             let cap = galley(ui, RichText::new(*key).font(strong(12.0))).size().x + 14.0;
             let width = cap + 6.0 + label.size().x;
             if ui.available_width() < width && ui.cursor().min.x > ui.min_rect().min.x + 1.0 {
@@ -1258,7 +1274,7 @@ pub fn section(ui: &mut Ui, title: &str) {
     crate::widgets::card_title(ui, title);
 }
 
-/// An engraved seam across the available width.
+/// A hairline across the available width.
 pub fn rule(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     ui.painter().add(metal::seam(rect.x_range(), rect.center().y));
@@ -1292,13 +1308,6 @@ pub fn switch_row(ui: &mut Ui, label: &str, hint: &str, value: &mut bool) -> boo
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // The state's word after the switch, in room for the longer of the two, so the
-            // switch stays put when it is flipped.
-            let word = |text: &str| galley(ui, RichText::new(t(text)).font(strong(12.0)));
-            let room = word("ON").size().x.max(word("OFF").size().x);
-            let (state, color) = if *value { (word("ON"), GREEN) } else { (word("OFF"), STEEL) };
-            let (slot, _) = ui.allocate_exact_size(vec2(room, state.size().y), Sense::hover());
-            ui.painter().galley(slot.min, state, color);
             changed = crate::widgets::toggle_named(ui, value, label).changed();
         });
     });
@@ -1335,21 +1344,6 @@ pub fn shade(rect: Rect, across: u32, down: u32, dark: impl Fn(f32, f32) -> f32)
 pub fn shade_fall(s: f32) -> f32 {
     let s = s.clamp(0.0, 1.0);
     (1.0 - s * s).powi(2)
-}
-
-/// Darkens the left side and the foot of `rect` (the title screen over the live battle), its top a
-/// little and its right corner under the film's caption and the footer, so that they read on any
-/// ground, with no edge where the shade ends; `amount` (0 to 1) fades it in and out.
-pub fn vignette(painter: &egui::Painter, rect: Rect, amount: f32) {
-    let top = 130.0 / rect.height().max(1.0);
-    let light = |u: f32, v: f32| {
-        let left = 0.74 * shade_fall(u / 0.60);
-        let foot = 0.56 * shade_fall((1.0 - v) / 0.36);
-        let head = 0.44 * shade_fall(v / top);
-        let corner = 0.46 * shade_fall(((1.0 - u) / 0.44).hypot((1.0 - v) / 0.34));
-        (1.0 - left) * (1.0 - foot) * (1.0 - head) * (1.0 - corner)
-    };
-    painter.add(shade(rect, 40, 26, |u, v| (1.0 - light(u, v)) * amount));
 }
 
 /// How dark a [`modal`]'s backdrop is (alpha): the screen behind a dialog that takes the input.
@@ -1424,7 +1418,7 @@ pub fn shadowed_title(painter: &egui::Painter, pos: Pos2, text: &str, size: f32,
 
 /// A title with a soft coloured glow (VICTORY, DEFEAT), centred in the available width.
 pub fn glow_title(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
-    let galley = galley(ui, RichText::new(t(text)).font(display(size)).extra_letter_spacing(crate::i18n::tracking(size * 0.08)));
+    let galley = galley(ui, RichText::new(t(text)).font(display(size)));
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), galley.size().y), Sense::hover());
     let pos = pos2(rect.center().x - galley.size().x / 2.0, rect.min.y);
     let painter = ui.painter();
@@ -1582,6 +1576,39 @@ mod tests {
         assert!(frame(there - 0.06, vec![egui::Event::PointerMoved(pos), button(true)]).is_pointer_button_down_on());
         let arrived = frame(there + 0.06, vec![button(false)]);
         assert!(arrived.clicked() && arrived.id == coming.id && arrived.rect == coming.rect);
+    }
+
+    /// A title too long for its panel even at its smallest goes on over more lines, all of it inside the
+    /// panel and clear of the way out (a skin's name of eighty letters in the question before it is
+    /// removed went under the ×, its question mark off the panel); a shorter one keeps to one line.
+    #[test]
+    fn a_long_title_goes_on_over_more_lines_inside_its_panel() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        // The title's lines, its letters' rectangle and the panel's.
+        let show = |title: &str| {
+            let mut shown = None;
+            for _ in 0..2 {
+                let mut panel = Rect::NOTHING;
+                let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() }, |ui| {
+                    panel = Panel::new(title).width(420.0).exit(Exit::Close).show(ui, |ui| ui.allocate_space(vec2(100.0, 40.0))).rect;
+                });
+                output.textures_delta.clear();
+                shown = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    Shape::Text(text) if text.galley.text() == title => Some((text.galley.rows.len(), text.galley.rect.translate(text.pos.to_vec2()), panel)),
+                    _ => None,
+                });
+            }
+            shown.expect("the title")
+        };
+        let (lines, _, one) = show("Remove Desert?");
+        assert_eq!(lines, 1);
+        for title in [format!("Remove {}?", "WWWWWWWW ".repeat(9)), format!("Remove {}?", "W".repeat(80))] {
+            let (lines, words, panel) = show(&title);
+            assert!(lines > 1 && words.height() > 30.0, "{lines} lines, {words:?}");
+            assert_eq!(panel.width(), one.width(), "the panel as wide as ever");
+            assert!(words.left() > panel.left() && words.right() <= panel.right() - 26.0 - space::S, "{words:?} in {panel:?}");
+        }
     }
 
     /// A frame of a page with a BACK, a button in it and a list, and over it a dialog with a button of
@@ -1961,11 +1988,12 @@ mod tests {
         assert_eq!(frame(1.7, true), Some((1.0, Direction::Forward)), "new pages appear without an entrance");
     }
 
-    /// Whether `shape` (or a shape in it) is a rectangle filled with `fill`.
+    /// Whether `shape` (or a shape in it) is a rectangle filled with `fill`, or steelwork with glass of it.
     fn fills(shape: &Shape, fill: Color32) -> bool {
         match shape {
             Shape::Vec(shapes) => shapes.iter().any(|s| fills(s, fill)),
             Shape::Rect(rect) => rect.fill == fill,
+            Shape::Mesh(mesh) => crate::steel::coloured(mesh, fill).is_some(),
             _ => false,
         }
     }

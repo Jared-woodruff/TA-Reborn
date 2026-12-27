@@ -200,6 +200,14 @@ impl Input {
         true
     }
 
+    /// A key is down: pressed just now, or (`repeat`) held since before, whoever had the keyboard then. That
+    /// is no press of it: the key that started a battle, held a moment, cut its loading screen short.
+    fn key_held_down(&mut self, code: KeyCode, letter: Option<char>, repeat: bool) {
+        if self.held.insert(code) && !repeat {
+            self.key_down(code, letter);
+        }
+    }
+
     /// Feeds a window event. `ui_wants_pointer`/`ui_wants_keyboard` suppress game input
     /// while the UI is being interacted with.
     pub fn on_event(&mut self, event: &WindowEvent, ui_wants_pointer: bool, ui_wants_keyboard: bool) {
@@ -208,11 +216,7 @@ impl Input {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let code = main_key(code);
                     match event.state {
-                        ElementState::Pressed if !ui_wants_keyboard => {
-                            if self.held.insert(code) {
-                                self.key_down(code, letter_of(code, &event.logical_key));
-                            }
-                        }
+                        ElementState::Pressed if !ui_wants_keyboard => self.key_held_down(code, letter_of(code, &event.logical_key), event.repeat),
                         ElementState::Released => {
                             self.held.remove(&code);
                         }
@@ -341,6 +345,11 @@ impl Input {
         self.buttons_released.clear();
         self.pad_actions.clear();
         self.pad_buttons.clear();
+    }
+
+    /// Whether anything was pressed or clicked this frame, on the keyboard, the mouse or the pad.
+    pub fn struck(&self) -> bool {
+        !self.pressed.is_empty() || !self.buttons_pressed.is_empty() || !self.pad_buttons.is_empty()
     }
 
     /// Presses a key for this frame (scripted checks), as on a US keyboard.
@@ -553,6 +562,20 @@ mod tests {
         input.end_frame();
         assert!(input.cursor_inside);
         assert_eq!(input.mouse, Vec2::new(1919.0, 540.0));
+    }
+
+    /// A key held since before the input began (a loading screen's begins anew, a chat line's Enter was the
+    /// chat's) is held, and is not pressed by its own repeats.
+    #[test]
+    fn a_key_held_since_before_is_not_pressed_again() {
+        let mut input = Input::default();
+        for _ in 0..3 {
+            input.key_held_down(KeyCode::Enter, None, true);
+            assert!(input.held(KeyCode::Enter) && !input.pressed(KeyCode::Enter) && !input.struck());
+            input.end_frame();
+        }
+        input.key_held_down(KeyCode::Space, None, false);
+        assert!(input.pressed(KeyCode::Space) && input.struck());
     }
 
     /// The companion screen losing the keyboard lets go of the keys and modifiers it passed on,

@@ -49,7 +49,7 @@ impl Navigator {
             let (rect, response) = ui.allocate_exact_size(picture + vec2(8.0, 8.0), Sense::click_and_drag());
             let inner = rect.shrink(4.0);
             let p = ui.painter();
-            p.rect(rect, 3.0, Color32::from_black_alpha(200), Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
+            p.rect(rect, 0.0, Color32::from_black_alpha(200), Stroke::new(1.0, LINE_HI), StrokeKind::Inside);
             p.image(texture.id(), inner, ERect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             let at = |x: f32, z: f32| pos2(inner.min.x + x * scale, inner.min.y + z * scale);
             // The ground the camera shows (its corners on the ground at the focus's height).
@@ -59,11 +59,11 @@ impl Navigator {
                 q.clamp(inner.min, inner.max)
             }).collect();
             if quad.len() == 4 {
-                p.add(Shape::closed_line(quad, Stroke::new(1.5, AMBER_BRIGHT)));
+                p.add(Shape::closed_line(quad, Stroke::new(1.5, CREAM_BRIGHT)));
             }
             for (i, s) in doc.starts.iter().enumerate() {
                 let c = at(s[0], s[1]);
-                p.circle(c, 3.5, team_color(i as u8), Stroke::new(1.0, Color32::from_black_alpha(220)));
+                p.rect(ERect::from_center_size(c, vec2(6.0, 6.0)), 0.0, team_color(i as u8), Stroke::new(1.0, Color32::from_black_alpha(220)), StrokeKind::Outside);
             }
             response
         }).inner;

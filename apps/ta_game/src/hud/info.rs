@@ -76,7 +76,7 @@ impl Hud {
         let owner = unit.map_or(game.hud_player(), |u| u.owner);
         let pic = self.unit_pic_of(ctx, vfs, game, info.type_id, PICTURE, owner);
         // As tall as what it says, in one column or, where that does not fit between the interface's
-        // bars, in two; only a page too long for those runs on over the deck, and one too long for
+        // bars, in two; only a page too long for those runs on over the foot bar, and one too long for
         // the screen scrolls. (Its frame and header round its list as laid out last frame, a guess
         // before.)
         let screen = ctx.content_rect();
@@ -85,8 +85,8 @@ impl Hud {
         let top = clear.top + MARGIN;
         let between = screen.height() - top - clear.bottom - MARGIN - chrome.y;
         let most = screen.height() - top - MARGIN - chrome.y;
-        // (Two columns beside the minimap where they have room there, a little narrower if need be.)
-        let free = self.minimap_rect.filter(|_| !self.classic).map_or(screen.right(), |m| m.left()) - screen.left() - clear.left;
+        // (Two columns where they have room, a little narrower if need be.)
+        let free = screen.width() - clear.left;
         let half = ((free - 2.0 * MARGIN - chrome.x - BETWEEN) / 2.0).floor();
         let column = if half >= NARROW { half.min(WIDTH) } else { WIDTH };
         let wide = 2.0 * column + BETWEEN;
@@ -102,9 +102,12 @@ impl Hud {
         // (How many columns it stood in last frame: what it is laid out in is known once it is drawn.)
         let columns_id = egui::Id::new("unit_info_columns");
         let columns = ctx.data(|d| d.get_temp::<usize>(columns_id)).unwrap_or(1);
-        // Beside the minimap where the two columns fit there, else in the middle.
+        // In the middle of the battlefield, or as far to its right as leaves a transmission its place (whether or not one has
+        // come: the page does not move as they come and go), where there is room for both.
         let across = if columns == 2 { wide } else { WIDTH } + chrome.x;
-        let left = if columns == 2 && across + 2.0 * MARGIN <= free { clear.left + (free - across) / 2.0 } else { clear.left + ((screen.width() - clear.left - across) / 2.0).max(0.0) };
+        let beside = clear.left + super::comms::reach(free) + MARGIN;
+        let middle = clear.left + ((free - across) / 2.0).max(0.0);
+        let left = if beside + across + MARGIN <= screen.width() { middle.max(beside) } else { middle };
         let mut close = false;
         egui::Area::new(egui::Id::new("unit_info")).anchor(Align2::LEFT_TOP, [left.round(), top]).order(egui::Order::Foreground).show(ctx, |ui| {
             let page = Panel::new(&title).subtitle(&subtitle).width(if columns == 2 { wide } else { WIDTH }).exit(Exit::Close);
@@ -137,7 +140,7 @@ impl Hud {
                     ui.columns(2, |sides| {
                         for (side, parts) in sides.iter_mut().zip([&parts[..split], &parts[split..]]) {
                             side.spacing_mut().item_spacing.x = gap;
-                            parts.iter().for_each(|part| part(side));
+                            crate::theme::left_in(side, |side| parts.iter().for_each(|part| part(side)));
                         }
                     });
                     ui.spacing_mut().item_spacing.x = gap;
@@ -298,7 +301,21 @@ pub(crate) struct KeyFigure {
     value: String,
     color: Color32,
     also: Option<(String, Color32)>,
-    hover: Option<String>,
+    pub hover: Option<String>,
+}
+
+impl KeyFigure {
+    /// Its caption and its value side by side on one line, `size` points high.
+    pub fn on_a_line(&self, painter: &egui::Painter, size: f32) -> std::sync::Arc<egui::Galley> {
+        let format = |color: Color32| egui::TextFormat { valign: egui::Align::Center, ..egui::TextFormat::simple(strong(size), color) };
+        let mut job = egui::text::LayoutJob::single_section(upper(t(self.caption)), format(pal().steel));
+        job.append(&self.value, 5.0, format(self.color));
+        if let Some((value, color)) = &self.also {
+            job.append(value, 6.0, format(*color));
+        }
+        job.wrap.max_rows = 1;
+        painter.layout_job(job)
+    }
 }
 
 /// What it costs and how long it takes to build, its health (`health`: a kind of unit's; one
@@ -333,7 +350,7 @@ fn key_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>, health: 
     out
 }
 
-/// The command deck's figures for a kind of unit at a glance: what it fights with (the damage
+/// The figures of a kind of unit at a glance: what it fights with (the damage
 /// a second of its ordinary weapons together, their longest range), how fast it goes, how far it
 /// sees, how hard it builds; then what it costs, in one figure, and how long it takes to build.
 pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit>) -> Vec<KeyFigure> {
@@ -349,7 +366,7 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
         range = range.max(w.range.to_f32());
     }
     if dps > 0.0 {
-        out.push(KeyFigure { color: Color32::from_rgb(236, 128, 96), ..plain(n("DAMAGE"), tf("{rate}/s", &[("rate", &figure(dps))])) });
+        out.push(plain(n("DAMAGE"), tf("{rate}/s", &[("rate", &figure(dps))])));
         out.push(plain(n("RANGE"), figure(range)));
     }
     if ty.locomotion != Locomotion::Static {
@@ -376,7 +393,7 @@ pub(crate) fn summary_figures(game: &Game, ty: &UnitType, unit: Option<&ta_sim::
 fn figure_caption(painter: &egui::Painter, caption: &str) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
         upper(t(caption)),
-        egui::TextFormat { font_id: strong(10.5), color: pal().steel_dim, extra_letter_spacing: ta_ui::i18n::tracking(1.1), ..Default::default() },
+        egui::TextFormat::simple(strong(10.5), pal().steel_dim),
     );
     job.wrap.max_rows = 1;
     painter.layout_job(job)
@@ -416,6 +433,14 @@ pub(crate) fn figure_rows(painter: &egui::Painter, figures: &[KeyFigure], width:
 pub(crate) fn paint_figures(ui: &egui::Ui, top_left: egui::Pos2, width: f32, figures: &[KeyFigure], rows: &[Vec<usize>]) {
     let painter = ui.painter();
     let half = (width - FIGURE_GAP) / 2.0;
+    // (The middle of the capitals, by an H of each size and not by a word's own first letter: an S
+    // reaches past the line, the mark on an É further, and of two captions in a row the one stood
+    // up to a point lower than the other.)
+    let capitals = |size: f32| {
+        let (top, foot) = ta_ui::metal::cap_band(&painter.layout_no_wrap("H".to_string(), strong(size), Color32::WHITE));
+        (top + foot) / 2.0
+    };
+    let (caption_middle, value_middle) = (capitals(10.5), capitals(13.5));
     for (r, row) in rows.iter().enumerate() {
         let y = top_left.y + r as f32 * FIGURE_ROW;
         if r > 0 {
@@ -431,10 +456,8 @@ pub(crate) fn paint_figures(ui: &egui::Ui, top_left: egui::Pos2, width: f32, fig
             let cell = egui::Rect::from_min_size(egui::pos2(x, y), EVec2::new(if wide { width } else { half }, FIGURE_ROW));
             // (Both lines of lettering centred on their capitals, in the middle of the row.)
             let middle = cell.center().y + 0.5;
-            let (top, foot) = ta_ui::metal::cap_band(&caption);
-            painter.galley(egui::pos2(cell.min.x, (middle - (top + foot) / 2.0).round()), caption, pal().steel_dim);
-            let (top, foot) = ta_ui::metal::cap_band(&value);
-            painter.galley(egui::pos2(cell.max.x - value.size().x, (middle - (top + foot) / 2.0).round()), value, f.color);
+            painter.galley(egui::pos2(cell.min.x, (middle - caption_middle).round()), caption, pal().steel_dim);
+            painter.galley(egui::pos2(cell.max.x - value.size().x, (middle - value_middle).round()), value, f.color);
             if let Some(hover) = &f.hover {
                 ui.interact(cell, ui.id().with(("key_figure", i)), egui::Sense::hover()).on_hover_text(hover);
             }
@@ -620,7 +643,7 @@ pub(crate) fn enhancements(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: 
 }
 
 /// What keeps a unit's weapons from firing for their price, a line each and the colour to say it
-/// in (the F1 page, the deck's card). A shot priced in energy or metal (`energypershot`,
+/// in (the F1 page, the chosen unit's tips). A shot priced in energy or metal (`energypershot`,
 /// `metalpershot`) is paid whole from storage as it goes, as in TA: a weapon whose shot costs more
 /// than its owner can store never fires (TA: Escalation's Olympus, 750,000 energy a shot, stores
 /// none itself), and one with a target, loaded, waits while the store is short. For a unit whose
@@ -632,7 +655,7 @@ pub(crate) fn price_lines(game: &Game, ty: &UnitType, unit: Option<&ta_sim::Unit
     }
     let owner = unit.map_or(game.hud_player(), |u| u.owner);
     let yours = owner == game.local_player && !game.spectator;
-    price_warnings(&game.sim, ty, unit, owner, yours).into_iter().map(|(text, never)| (text, if never { pal().bad } else { pal().accent })).collect()
+    price_warnings(&game.sim, ty, unit, owner, yours).into_iter().map(|(text, never)| (text, if never { pal().bad } else { crate::theme::caution() })).collect()
 }
 
 /// [`price_lines`]' words for weapons of `ty` (`unit`'s, one in play) whose shots are paid for by
@@ -829,18 +852,11 @@ fn line(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).font(body(12.5)).color(pal().text)).wrap());
 }
 
-/// A unit's health as a bar over `rect`, labelled: the label's capitals centred in it.
+/// A unit's health on a gauge over `rect`, its words on it: as on the unit's card.
 fn health_bar(p: &egui::Painter, rect: egui::Rect, frac: f32, text: String) {
-    p.rect_filled(rect, 2.0, pal().inset);
-    let color = if frac > 0.6 { pal().good } else if frac > 0.3 { pal().accent } else { pal().bad };
-    let mut fill = rect.shrink(2.0);
-    fill.set_width(fill.width() * frac);
-    p.rect_filled(fill, 1.0, color.gamma_multiply(0.75));
-    let label = p.layout_no_wrap(text, strong(11.5), Color32::WHITE);
-    let (top, foot) = ta_ui::metal::cap_band(&label);
-    let pos = egui::pos2(rect.center().x - label.size().x / 2.0, rect.center().y - (top + foot) / 2.0).round();
-    p.galley_with_override_text_color(pos + EVec2::new(0.0, 1.0), label.clone(), Color32::from_black_alpha(150));
-    p.galley(pos, label, Color32::WHITE);
+    p.add(crate::hud_skin::gauge(rect, frac, crate::hud_skin::health_color(frac), 1));
+    let label = p.layout_no_wrap(text, strong(11.5), pal().text_bright);
+    ta_ui::metal::slab_text(p, rect.center(), label, pal().text_bright, false);
 }
 
 /// Who usually builds it, for its build time: a factory, else the Commander, else the first

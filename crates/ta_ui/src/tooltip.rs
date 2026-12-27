@@ -1,16 +1,16 @@
-//! Hints on a plate of the launcher's metal (a brass edge along the top), anchored at the pointer
-//! with room for the themed cursor and viewport-edge fallback; and side hints for a rail's items,
-//! beside the item so that they cover neither it nor its neighbours.
+//! Hints on dark glass in a small steel frame, anchored at the pointer with room for the themed
+//! cursor and viewport-edge fallback; and side hints for a rail's items, beside the item so that
+//! they cover neither it nor its neighbours.
 //!
 //! Where a host turns it on ([`follow_focus`], the launcher), the hints follow the keyboard's
 //! focus too: what the focused control's hints say is kept ([`focus_hint`]) for a line of the
 //! host's own (the launcher's footer), and a disabled control takes the focus all the same
 //! ([`stand_in`]), so that Tab and a pad's d-pad stop on it and that line can say why it is off.
-use egui::{Context, Frame, Id, Margin, RectAlign, Response, Sense, Shape, Stroke, Tooltip, Ui, UiBuilder, WidgetText};
+use egui::{Context, Frame, Id, Margin, RectAlign, Response, Sense, Shape, Tooltip, Ui, UiBuilder, WidgetText};
 
 use crate::{
     metal,
-    theme::{AMBER_DIM, PANEL_HI, TEXT},
+    theme::{PANEL_HI, TEXT},
 };
 
 pub fn set_pointer_clearance(ctx: &Context, points: f32) {
@@ -26,20 +26,25 @@ fn tooltip(response: &Response, disabled: bool) -> Tooltip<'_> {
     let ctx = &response.ctx;
     let gap = ctx.data(|data| data.get_temp::<f32>(Id::new("ta_ui::tooltip_clearance"))).unwrap_or(24.0);
     let tip = if disabled { Tooltip::for_disabled(response) } else { Tooltip::for_enabled(response) }.width(width(ctx));
-    themed(if ctx.pointer_hover_pos().is_some() { tip.at_pointer().gap(gap) } else { tip })
+    themed(if ctx.pointer_hover_pos().is_some() { tip.at_pointer().gap(gap) } else { tip }, response)
 }
 
-/// The popup without egui's own frame: [`plate`] paints the hint's.
-fn themed(mut tip: Tooltip<'_>) -> Tooltip<'_> {
+/// The popup without egui's own frame ([`plate`] paints the hint's), and none of what lies under
+/// a dialog: egui keeps a hint up for as long as the pointer is over its control, whatever has
+/// opened over that meanwhile (by a key), and draws it over the dialog.
+fn themed<'a>(mut tip: Tooltip<'a>, response: &Response) -> Tooltip<'a> {
     tip.popup = tip.popup.frame(Frame::NONE);
+    if !response.ctx.memory(|m| m.is_above_modal_layer(response.layer_id)) {
+        tip.popup = tip.popup.open(false);
+    }
     tip
 }
 
-/// A hint's plate round `content`: gunmetal, grimed as the cards are, a brass edge along its
-/// top and a steel rim, over a soft shadow.
+/// A hint's glass round `content`, a little lighter than a panel's, in a small steel frame over a
+/// soft shadow.
 fn plate<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     let background = ui.painter().add(Shape::Noop);
-    let inner = Frame::NONE.inner_margin(Margin { left: 10, right: 10, top: 7, bottom: 7 }).show(ui, |ui| {
+    let inner = Frame::NONE.inner_margin(Margin { left: 13, right: 13, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.visuals_mut().override_text_color = Some(TEXT);
         content(ui)
     });
@@ -48,10 +53,8 @@ fn plate<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     ui.painter().set(
         background,
         Shape::Vec(vec![
-            egui::Shadow { offset: [0, 5], blur: 14, spread: 0, color: egui::Color32::from_black_alpha(170) }.as_shape(rect, 2.0).into(),
-            metal::plate(&ctx, rect, PANEL_HI),
-            Shape::rect_stroke(rect, 2.0, Stroke::new(1.0, metal::STEEL_EDGE), egui::StrokeKind::Inside),
-            Shape::hline(rect.x_range().shrink(1.0), rect.top() + 1.25, Stroke::new(1.5, AMBER_DIM)),
+            egui::Shadow { offset: [0, 5], blur: 14, spread: 0, color: egui::Color32::from_black_alpha(170) }.as_shape(rect, 0.0).into(),
+            metal::screen(&ctx, rect, 3.0, PANEL_HI, &[]),
         ]),
     );
     inner.inner
@@ -155,18 +158,30 @@ fn stand_in_id(id: Id) -> Id {
 /// ([`follow_focus`]): egui gives up a disabled control's focus, so a widget of its own over the
 /// control takes it, sensing nothing else (no click; Enter does nothing). The control is drawn
 /// focused while its stand-in has the focus, named by it for screen readers, and its hints are
-/// the focused control's ([`focus_hint`]). `None` for a control that is enabled, or where hints
-/// do not follow the focus: the control is as it always was.
+/// the focused control's ([`focus_hint`]). A control its own press turned off (NEXT, on the last
+/// page) gives it the focus, and has it back once it works again: the focus was gone with the
+/// control, and the keys began at the top of the page. `None` for a control that is enabled, or
+/// where hints do not follow the focus: the control is as it always was.
 pub fn stand_in(ui: &Ui, response: &Response) -> Option<Response> {
-    if response.enabled() || !follows_focus(ui.ctx()) || ui.is_sizing_pass() || !ui.is_visible() {
+    if !follows_focus(ui.ctx()) || ui.is_sizing_pass() || !ui.is_visible() {
         return None;
     }
     let id = stand_in_id(response.id);
+    if response.enabled() {
+        if ui.memory(|memory| memory.has_focus(id)) {
+            response.request_focus();
+        }
+        return None;
+    }
     // (Out of the disabled `ui`, in a `Ui` of its own on the same layer: a disabled `ui`'s widgets
     // never take the focus. It stands in the accessibility tree where the control does.)
     let mut host = Ui::new(ui.ctx().clone(), id.with("host"), UiBuilder::new().layer_id(ui.layer_id()).max_rect(response.rect).accessibility_parent(ui.unique_id()));
     host.set_clip_rect(ui.clip_rect());
-    Some(host.interact(response.rect, id, Sense::focusable_noninteractive()))
+    let stand_in = host.interact(response.rect, id, Sense::focusable_noninteractive());
+    if ui.memory(|memory| memory.had_focus_last_frame(response.id) && memory.focused().is_none()) {
+        stand_in.request_focus();
+    }
+    Some(stand_in)
 }
 
 /// How a control that does nothing now (`works` false) is allocated where hints follow the focus:
@@ -208,7 +223,7 @@ fn noted(response: &Response, text: impl Into<WidgetText>, disabled: bool) -> Wi
 fn side_hint(response: &Response, text: impl Into<WidgetText>) -> Option<egui::Rect> {
     let mut tip = Tooltip::for_enabled(response).width(width(&response.ctx));
     tip.popup = tip.popup.align(RectAlign::RIGHT_START).align_alternatives(&[RectAlign::LEFT_START, RectAlign::BOTTOM_START]).gap(8.0);
-    themed(tip)
+    themed(tip, response)
         .show(|ui| {
             plate(ui, |ui| {
                 ui.add(egui::Label::new(text).wrap());
@@ -248,6 +263,44 @@ mod tests {
             assert!(hint.distance_to_pos(at) < 100.0, "hint must anchor to the pointer, not the far side of a wide widget: {hint:?} {at:?}");
             assert!(!hint.contains(at), "hint must not cover its pointer hotspot");
         }
+    }
+
+    /// A dialog that opens (by a key) while a hint is up puts it away, though the pointer still
+    /// rests on its control; the dialog's own controls have theirs, and the hint is back once it
+    /// is closed.
+    #[test]
+    fn a_dialog_puts_away_the_hints_under_it() {
+        let ctx = Context::default();
+        ctx.all_styles_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let mut frame = 0.0;
+        let mut run = |at: Pos2, dialog: bool| {
+            let (mut under, mut over) = (false, false);
+            for _ in 0..6 {
+                frame += 1.0;
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(frame), events: vec![egui::Event::PointerMoved(at)], ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    let page = ui.add(egui::Button::new("The page's").min_size(vec2(200.0, 60.0)));
+                    under = tooltip(&page, false).show(|ui| plate(ui, |ui| ui.label("Of the page"))).is_some();
+                    if dialog {
+                        egui::Modal::new(Id::new("dialog")).show(ui.ctx(), |ui| {
+                            let own = ui.add(egui::Button::new("The dialog's").min_size(vec2(200.0, 60.0)));
+                            over = tooltip(&own, false).show(|ui| plate(ui, |ui| ui.label("Of the dialog"))).is_some();
+                        });
+                    }
+                })
+                .drop_without_applying_deltas();
+            }
+            (under, over)
+        };
+        let on_the_page = egui::pos2(60.0, 30.0);
+        assert_eq!(run(on_the_page, false), (true, false));
+        assert_eq!(run(on_the_page, true), (false, false), "the page's hint goes as the dialog opens");
+        assert_eq!(run(screen.center(), true), (false, true), "the dialog's own shows");
+        assert_eq!(run(on_the_page, false), (true, false));
     }
 
     /// A rail item's hint stands beside the item, level with it: clear of the items above and
@@ -324,5 +377,54 @@ mod tests {
             run(vec![key(egui::Key::Tab)]);
             assert_eq!(ctx.memory(|m| m.focused()), Some(ids[2]), "and Tab goes on past it");
         }
+    }
+
+    /// A button its own press turns off (NEXT, on a history's last page) keeps the player's place: its
+    /// stand-in has the focus while it is off, the button again once it works, and Tab goes on from
+    /// there. A click of the mouse gives neither of them the focus.
+    #[test]
+    fn a_button_that_turns_itself_off_keeps_the_focus() {
+        use crate::widgets::ActionButton;
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        follow_focus(&ctx, true);
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let page = std::cell::Cell::new(0);
+        let run = |events: Vec<egui::Event>| {
+            let mut buttons = [(Id::NULL, Pos2::ZERO); 3];
+            ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() }, |ui| {
+                let first = ui.add(ActionButton::secondary("FIRST"));
+                let next = ui.add_enabled(page.get() < 2, ActionButton::secondary("NEXT"));
+                if next.clicked() {
+                    page.set(page.get() + 1);
+                }
+                let last = ui.add(ActionButton::secondary("LAST"));
+                buttons = [&first, &next, &last].map(|b| (b.id, b.rect.center()));
+            })
+            .drop_without_applying_deltas();
+            (buttons, ctx.memory(|m| m.focused()))
+        };
+        let ([_, (next, at), (last, _)], _) = run(Vec::new());
+        run(vec![key(egui::Key::Tab)]);
+        run(vec![key(egui::Key::Tab)]);
+        assert_eq!(run(vec![key(egui::Key::Enter)]).1, Some(next));
+        run(vec![key(egui::Key::Enter)]);
+        assert_eq!((page.get(), run(Vec::new()).1), (2, Some(stand_in_id(next))), "off, on the last page: its stand-in");
+        run(vec![key(egui::Key::Enter)]);
+        assert_eq!((page.get(), run(Vec::new()).1), (2, Some(stand_in_id(next))), "where Enter does nothing");
+        page.set(0);
+        run(Vec::new());
+        assert_eq!(run(Vec::new()).1, Some(next), "it works again, and has it back");
+        page.set(2);
+        run(Vec::new());
+        assert_eq!(run(vec![key(egui::Key::Tab)]).1, Some(last), "Tab goes on from there");
+        // The same with the mouse.
+        ctx.memory_mut(|m| m.surrender_focus(last));
+        page.set(1);
+        run(Vec::new());
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        run(vec![egui::Event::PointerMoved(at), press(true)]);
+        run(vec![press(false)]);
+        assert_eq!((page.get(), run(Vec::new()).1), (2, None));
     }
 }

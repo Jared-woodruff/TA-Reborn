@@ -10,15 +10,14 @@ use ta_ui::i18n::{t, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
+use crate::page_fit::PageFit;
 use crate::setup::{Assets, GameSetup};
 use crate::theme::*;
 
 /// Characters a second the words come up at without a narrator.
 const READING: f32 = 30.0;
-/// The page's height outside its three columns (its header, the title, the foot's row and the
-/// margins, with room to spare), and the columns' tallest.
-const RESERVED: f32 = 330.0;
-const MAX_COLUMN: f32 = 560.0;
+/// The three columns' least and tallest.
+const COLUMN: (f32, f32) = (260.0, 560.0);
 /// What the map's column takes over and under its table: its heading, its legend.
 const THEATRE: f32 = 58.0;
 /// Seconds before the words start (the transmission's beep).
@@ -130,8 +129,9 @@ impl Briefing {
         // wider of the two beside the words: its table stands as tall as they do.
         let short = ctx.content_rect().height() < 1000.0;
         let (side, ground) = if short { (300.0, 372.0) } else { (360.0, 440.0) };
-        let budget = (ctx.content_rect().height() - RESERVED).clamp(260.0, MAX_COLUMN);
-        let page = Panel::new("INCOMING TRANSMISSION").subtitle(&subtitle).width(if short { 1180.0 } else { panel::fit_width(&ctx, 1400.0) }).exit(Exit::Back);
+        let fit = PageFit::of(&ctx, "briefing", if short { 1180.0 } else { panel::fit_width(&ctx, 1400.0) }, COLUMN);
+        let (budget, mut columns) = (fit.body, 0.0);
+        let page = Panel::new("INCOMING TRANSMISSION").subtitle(&subtitle).width(fit.width).exit(Exit::Back);
         let response = panel::page(&ctx, "briefing", page, |ui| {
             // The title, as on the title screen, and where it is.
             ui.horizontal(|ui| {
@@ -141,12 +141,12 @@ impl Briefing {
                 w::fitted_title(ui, &self.title, 30.0, TEXT_BRIGHT);
             });
             if !self.planet.is_empty() {
-                ui.label(RichText::new(upper(&self.planet)).font(strong(12.5)).color(STEEL).extra_letter_spacing(ta_ui::i18n::tracking(1.4)));
+                ui.label(RichText::new(upper(&self.planet)).font(strong(12.5)).color(STEEL));
             }
             ui.add_space(6.0);
             // Three columns of one height: the mission's picture over its objectives, the words
             // as they come, the theatre of operations.
-            let map = crate::map_preview::picture(&ctx, assets, &self.setup.map, MAX_COLUMN);
+            let map = crate::map_preview::picture(&ctx, assets, &self.setup.map, COLUMN.1);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 22.0;
                 let words_width = ui.available_width() - side - 22.0 - if map.is_some() { ground + 22.0 } else { 0.0 };
@@ -154,27 +154,34 @@ impl Briefing {
                     ui.set_width(side);
                     let mut picture = 0.0;
                     if let Some(tex) = &self.glamour {
+                        // (In a steel frame, its outer edges in line with the column. On a low screen as
+                        // much of its middle as the goals under it leave room for.)
                         let s = tex.size_vec2();
-                        let (rect, _) = ui.allocate_exact_size(s * (side / s.x.max(1.0)), Sense::hover());
-                        ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                        ui.painter().add(ta_ui::metal::bezel(rect, 5.0, true));
+                        let whole = (side - 10.0) * s.y / s.x.max(1.0) + 10.0;
+                        let tall = (budget - 62.0 - fit.part(&ctx, "goals", 130.0)).max(140.0).min(whole).floor();
+                        let (cell, _) = ui.allocate_exact_size(vec2(side, tall), Sense::hover());
+                        let cut = (0.5 - 0.5 * (tall - 10.0) / (whole - 10.0)).max(0.0);
+                        ui.painter().image(tex.id(), cell.shrink(5.0), Rect::from_min_max(pos2(0.0, cut), pos2(1.0, 1.0 - cut)), Color32::WHITE);
+                        ui.painter().add(ta_ui::metal::bezel(ui.ctx(), cell.shrink(5.0), 5.0, true));
                         ui.add_space(12.0);
-                        picture = rect.height() + 12.0;
+                        picture = cell.height() + 12.0;
                     }
                     // The objectives from the start, faint, then bright once the words are done (a
-                    // long list scrolls: six goals show whatever the screen).
+                    // long list scrolls).
                     panel::section(ui, "OBJECTIVES");
                     let a = ctx.animate_bool_with_time(egui::Id::new("briefing_objectives"), done, 0.4);
-                    let area = egui::ScrollArea::vertical().id_salt("briefing_objectives").max_height((budget - picture - 50.0).max(170.0)).auto_shrink([false, true]);
-                    ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
+                    let area = egui::ScrollArea::vertical().id_salt("briefing_objectives").max_height((budget - picture - 50.0).max(100.0)).auto_shrink([false, true]);
+                    let goals = ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Plate, |ui| {
                         ui.multiply_opacity(0.45 + 0.55 * a);
                         crate::campaign::objectives(ui, &self.victory, &self.defeat, assets);
                     });
+                    fit.measured(&ctx, "goals", 130.0, goals.content_size.y);
                 });
                 // As tall as the left column, or as the map's table and its heading and legend need
                 // (to the screen's room).
                 let table = map.as_ref().map(|p| crate::sand_table::height_for(ground, p.aspect()));
                 let height = left.response.rect.height().max(table.map_or(0.0, |tall| tall + THEATRE).min(budget));
+                columns = height;
                 ui.vertical(|ui| {
                     ui.set_width(words_width);
                     panel::well(ui, |ui| {
@@ -202,7 +209,7 @@ impl Briefing {
                         crate::campaign::mark_mission(ui, assets, &placed, &self.victory, &self.defeat, &self.forces);
                         let mut colours = vec![(crate::palette::team_color(0), t("YOUR FORCES"))];
                         if crate::campaign::marks_a_place(&self.victory) {
-                            colours.push((AMBER_BRIGHT, t("OBJECTIVE")));
+                            colours.push((CREAM_BRIGHT, t("OBJECTIVE")));
                         }
                         crate::map_preview::legend(ui, &colours, None);
                     });
@@ -232,6 +239,7 @@ impl Briefing {
                 });
             });
         });
+        fit.drawn(&ctx, response.rect.height(), columns);
         if response.exit {
             action = BriefingAction::Back;
         }
@@ -309,7 +317,7 @@ fn words(ui: &mut egui::Ui, brief: &[(BriefColor, String)], shown: usize, cursor
         }
         let c = match color {
             BriefColor::Plain => TEXT,
-            BriefColor::Yellow => AMBER_BRIGHT,
+            BriefColor::Yellow => CREAM_BRIGHT,
             BriefColor::Red => RED,
         };
         let part: String = text.chars().take(left).collect();

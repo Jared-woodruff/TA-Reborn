@@ -118,8 +118,8 @@ impl Clusters {
             let join = rect.clamp(anchor);
             painter.line_segment([anchor, join], Stroke::new(3.0, Color32::BLACK));
             painter.line_segment([anchor, join], Stroke::new(1.0, Color32::WHITE));
-            painter.rect_filled(rect, 2.0, Color32::BLACK);
-            painter.rect_stroke(rect, 2.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
+            painter.rect_filled(rect, 0.0, Color32::BLACK);
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
             painter.galley(rect.min + Vec2::new(3.0, 1.0), text, Color32::WHITE);
         }
     }

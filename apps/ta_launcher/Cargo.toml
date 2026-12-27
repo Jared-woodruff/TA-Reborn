@@ -17,6 +17,7 @@ ta_supcom.workspace = true
 ta_config.workspace = true
 ta_skins.workspace = true
 ta_render.workspace = true
+ta_relief.workspace = true
 ta_sim.workspace = true
 glam.workspace = true
 ta_formats.workspace = true
@@ -56,8 +57,9 @@ open = { version = "5.4.4", features = ["shellexecute-on-windows"] }
 # A removed mod goes to the Recycle Bin (SHFileOperationW); one launcher at a time (a named
 # event: a second launcher brings the first to the front); the Menu key read for the libraries'
 # context menus (GetKeyState: egui has no key for it); a crash in a graphics driver reported
-# (SetUnhandledExceptionFilter, the module it was in).
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# (SetUnhandledExceptionFilter, the module it was in); the work's progress on the taskbar's
+# button (ITaskbarList3), and the ways into a battle in its menu (ICustomDestinationList).
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 embed-resource.workspace = true

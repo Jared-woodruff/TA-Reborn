@@ -1,18 +1,19 @@
 //! How the radial menu is painted (its shapes are `shape.rs`; where things go and when is
-//! `hud/radial.rs`). Every plate is a bevelled piece of gunmetal lit from the top left, as the
-//! rest of the interface is: a face shaded like a dome, a grain laid in it, a lit edge above and
-//! a shaded one below, a shadow on what lies under it. What is set is lit amber along its inner
-//! edge, what is under the pointer is brass and risen, what cannot be taken back is rust, what
-//! would do nothing is dull. Round it runs a steel rim with a rivet between the plates and a lamp
-//! where the pointer is; in the middle sits the unit on its seat, with its health round it.
+//! `hud/radial.rs`). Every plate is a bevelled piece of worn grey-green metal lit from the top left, as
+//! the order plates are: a face shaded like a dome, a grain laid in it, a lit edge above and a shaded
+//! one below, a shadow on what lies under it. What is set has a green light along its inner edge, what
+//! is under the pointer is green glass alight and risen, what cannot be taken back is red, what would
+//! do nothing is dull. Round it runs a steel rim with a rivet between the plates and a lamp where the
+//! pointer is; in the middle sits the unit on its seat, with its health round it.
 
 use std::sync::Arc;
 
-use egui::{Align2, Color32, Context, Galley, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2 as EVec2, pos2, vec2};
+use egui::{Color32, Context, Galley, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2 as EVec2, pos2, vec2};
 use ta_ui::metal;
 
 use super::shape::{self, Sector, facing, polar};
 use crate::hud::UnitPic;
+use crate::hud::deck::{cost_lettering, cost_strip};
 use crate::hud_icons::{self, Glyph};
 use crate::radial::{self, Entry, Id, Tone};
 use crate::theme::*;
@@ -60,7 +61,7 @@ pub struct Look {
     pub press: f32,
     /// ... and how far it sinks (0 to 1; none with reduced motion).
     pub sink: f32,
-    /// How refused it is (0 to 1): tinted rust for a moment, whether or not it shakes.
+    /// How refused it is (0 to 1): tinted red for a moment, whether or not it shakes.
     pub warn: f32,
     /// How opaque it is (0 to 1).
     pub alpha: f32,
@@ -80,6 +81,15 @@ impl Look {
     pub const REST: Look = Look { hot: 0.0, press: 0.0, sink: 0.0, warn: 0.0, alpha: 1.0, grow: 1.0, swing: 0.0, lift: 0.0, nudge: 0.0, pop: 0.0 };
 }
 
+/// A shade of what is on: TA Reborn's green light, or a theme's as bright.
+fn lit(r: u8, g: u8, b: u8) -> Color32 {
+    live_shade(Color32::from_rgb(r, g, b))
+}
+
+fn parts(c: Color32) -> [f32; 3] {
+    [f32::from(c.r()), f32::from(c.g()), f32::from(c.b())]
+}
+
 /// The colours a plate is made in: its faces from the hub outwards, unlit and lit, and its inks.
 struct Skin {
     inner: [f32; 3],
@@ -88,10 +98,12 @@ struct Skin {
     lit_outer: [f32; 3],
     /// The glow round it when it is lit.
     glow: [f32; 3],
+    /// The light all over it while it is switched on or set.
+    set: [f32; 3],
     /// The line round it, unlit and lit.
     edge: Color32,
     edge_lit: Color32,
-    /// The lettering on it, unlit and lit (dark on the brass, light on the rust).
+    /// The lettering on it, unlit and lit (dark on the green, light on the red).
     ink: Color32,
     ink_lit: Color32,
     /// Whether the lit face is bright enough for dark lettering.
@@ -103,15 +115,17 @@ impl Skin {
         // (A ring opened from another is a little cooler and darker than the first: one level in.)
         let deep = 1.0 - 0.1 * depth.min(2) as f32;
         let tint = |c: [f32; 3]| [c[0] * deep, c[1] * deep, (c[2] * deep + 2.0 * depth.min(2) as f32).min(255.0)];
+        let set = parts(lit(2, 9, 0));
         if e.disabled {
-            Skin { inner: [26.0, 26.0, 25.0], outer: [40.0, 40.0, 38.0], lit_inner: [34.0, 34.0, 32.0], lit_outer: [50.0, 50.0, 47.0], glow: [90.0, 90.0, 84.0], edge: Color32::from_rgb(34, 33, 30), edge_lit: Color32::from_rgb(74, 72, 66), ink: Color32::from_rgb(122, 120, 110), ink_lit: Color32::from_rgb(150, 147, 134), dark_ink_lit: false }
+            Skin { inner: [24.0, 26.0, 24.0], outer: [38.0, 41.0, 37.0], lit_inner: [31.0, 34.0, 31.0], lit_outer: [47.0, 51.0, 46.0], glow: [84.0, 90.0, 82.0], set, edge: Color32::from_rgb(30, 33, 29), edge_lit: Color32::from_rgb(66, 72, 64), ink: Color32::from_rgb(120, 122, 104), ink_lit: Color32::from_rgb(147, 149, 128), dark_ink_lit: false }
         } else if e.tone == Tone::Danger {
             Skin {
-                inner: [68.0, 27.0, 21.0],
-                outer: [114.0, 46.0, 35.0],
-                lit_inner: [134.0, 48.0, 36.0],
-                lit_outer: [204.0, 80.0, 60.0],
-                glow: [240.0, 90.0, 64.0],
+                inner: [64.0, 20.0, 13.0],
+                outer: [112.0, 38.0, 26.0],
+                lit_inner: [128.0, 36.0, 22.0],
+                lit_outer: [214.0, 70.0, 46.0],
+                glow: [244.0, 90.0, 68.0],
+                set,
                 edge: Color32::from_rgb(40, 14, 10),
                 edge_lit: Color32::from_rgb(255, 150, 120),
                 ink: Color32::from_rgb(250, 226, 212),
@@ -120,15 +134,16 @@ impl Skin {
             }
         } else {
             Skin {
-                inner: tint([24.0, 24.0, 22.0]),
-                outer: tint([76.0, 76.0, 69.0]),
-                lit_inner: [108.0, 78.0, 26.0],
-                lit_outer: [234.0, 192.0, 98.0],
-                glow: [242.0, 200.0, 96.0],
-                edge: Color32::from_rgb(14, 13, 11),
-                edge_lit: pal().accent_bright,
-                ink: pal().button_text,
-                ink_lit: Color32::from_rgb(34, 24, 8),
+                inner: tint([25.0, 29.0, 25.0]),
+                outer: tint([72.0, 80.0, 70.0]),
+                lit_inner: parts(lit(34, 92, 24)),
+                lit_outer: parts(lit(98, 204, 72)),
+                glow: parts(lit(75, 227, 79)),
+                set,
+                edge: Color32::from_rgb(11, 14, 11),
+                edge_lit: pal().live_bright,
+                ink: crate::hud_skin::plate_ink(true, 0.0),
+                ink_lit: pal().on_live,
                 dark_ink_lit: true,
             }
         }
@@ -144,9 +159,10 @@ impl Skin {
             c[k] = unlit + (lit - unlit) * hot;
         }
         if set {
-            // (What is switched on or set is a little warmer all over.)
-            c[0] += 9.0 * (1.0 - hot);
-            c[1] += 5.0 * (1.0 - hot);
+            // (What is switched on or set is a little greener all over.)
+            for (c, light) in c.iter_mut().zip(self.set) {
+                *c += light * (1.0 - hot);
+            }
         }
         // The dome: the side towards the light brighter, the far side darker, less where it is bright already.
         let amp = 15.0 * (1.0 - 0.3 * hot);
@@ -174,9 +190,60 @@ fn fade(c: Color32, k: f32) -> Color32 {
 
 // ---- The plates ------------------------------------------------------------------------------
 
-/// One plate of the ring, with its glyph or picture, its words, its badges and its key.
+/// The pictures of a ring that offers units or buildings, one size on all its plates, their costs along
+/// their feet in one lettering, as the build menu's are. (Their names are in the line under the ring.)
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tiles {
+    pub side: f32,
+    lettering: f32,
+}
+
+impl Tiles {
+    /// How large they are at the most, at the ring's smallest size.
+    pub const MOST: f32 = 52.0;
+
+    /// For the ring `entries` as `sp` has it.
+    pub fn of(p: &Painter, sp: &Space, entries: &[Entry]) -> Tiles {
+        let costs: Vec<(f32, f32)> = entries.iter().filter_map(|e| e.cost).collect();
+        if costs.is_empty() {
+            return Tiles::default();
+        }
+        let side = tile_side(sp, entries.len());
+        Tiles { side, lettering: cost_lettering(p, &costs, side, sp.text(10.5)) }
+    }
+}
+
+/// How large a picture lies on every plate of a ring of `count`, a little clear of its edges: a plate at
+/// a slant holds a smaller one than one that stands straight.
+fn tile_side(sp: &Space, count: usize) -> f32 {
+    let on = |rest: &Sector| {
+        let at = polar(rest.centre, (rest.a0 + rest.a1) / 2.0, tile_radius(sp, rest));
+        let (mut within, mut past) = (0.0f32, sp.pt(Tiles::MOST));
+        while past - within > 0.2 {
+            let side = (within + past) / 2.0;
+            if rest.holds(Rect::from_center_size(at, EVec2::splat(side)), sp.pt(1.6)) { within = side } else { past = side }
+        }
+        within
+    };
+    (0..count).map(|i| on(&plate_at(sp, i, count))).fold(sp.pt(Tiles::MOST), f32::min).floor()
+}
+
+/// How far from the middle of the ring a plate's picture stands: where it has as much room to the plate's
+/// sides as to the rim, and never further in than halfway between the hub and the rim.
+fn tile_radius(sp: &Space, rest: &Sector) -> f32 {
+    let half = ((rest.a1 - rest.a0) / 2.0).min(std::f32::consts::FRAC_PI_2);
+    (sp.r1 / (1.0 + half.sin())).max((sp.r0 + sp.r1) / 2.0)
+}
+
+/// The plate `i` of a ring of `count` in its place.
+fn plate_at(sp: &Space, i: usize, count: usize) -> Sector {
+    let (a, half) = (radial::angle(i, count), if count == 1 { 3.0 } else { std::f32::consts::PI / count as f32 });
+    Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: a - half, a1: a + half, gap: sp.pt(3.2) }
+}
+
+/// One plate of the ring, with its glyph and its words or its picture (`tiles`), its badges and its key.
 #[allow(clippy::too_many_arguments)]
-pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: &Entry, pic: Option<UnitPic>, look: &Look, depth: usize) {
+pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: &Entry, pic: Option<UnitPic>, tiles: Tiles, look: &Look, depth: usize) {
     let alpha = sp.alpha * look.alpha;
     if alpha <= 0.01 {
         return;
@@ -194,7 +261,7 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     let offset = vec2(look.nudge * sp.scale, 0.0);
     let centre = sp.centre + offset;
     let (r0, r1) = (sp.r0 * look.grow - 0.45 * rise, sp.r1 * look.grow + 0.55 * rise);
-    let sector = Sector { centre, r0, r1, a0, a1, gap: (sp.pt(3.2) - 0.9 * rise).max(-sp.pt(4.0)), corner: sp.pt(4.5) };
+    let sector = Sector { centre, r0, r1, a0, a1, gap: (sp.pt(3.2) - 0.9 * rise).max(-sp.pt(4.0)) };
     let tess = sector.tessellate();
 
     // The shadow it casts on what is under it: further off the more it has risen.
@@ -224,8 +291,8 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
 
     // What is set: a lit line along its inner edge.
     if e.lit && !e.disabled {
-        let inner = Sector { r1: r0 + sp.pt(2.4), corner: 0.0, ..sector }.tessellate();
-        let lamp = [150.0, 230.0, 110.0];
+        let inner = Sector { r1: r0 + sp.pt(2.4), ..sector }.tessellate();
+        let lamp = parts(lit(125, 255, 106));
         p.add(Shape::mesh(inner.fill(|_, _, v| glow(lamp, (0.55 - 0.3 * v) * alpha * (1.0 - 0.6 * hot)))));
     }
 
@@ -238,12 +305,12 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
         let dark = (-f).max(0.0).powf(0.8) * 0.62 * soft;
         if light >= dark { Color32::from_white_alpha((255.0 * light * alpha) as u8) } else { Color32::from_black_alpha((255.0 * dark * alpha) as u8) }
     };
-    p.add(Shape::mesh(tess.strip((0.0, -sp.pt(1.3)), |_, n| (chamfer(n, 1.0), chamfer(n, 1.0)))));
-    p.add(Shape::mesh(tess.strip((-sp.pt(1.3), -sp.pt(3.6)), |_, n| (chamfer(n, 0.5), Color32::TRANSPARENT))));
+    p.add(Shape::mesh(tess.bevel((0.0, sp.pt(1.3)), |n| (chamfer(n, 1.0), chamfer(n, 1.0)))));
+    p.add(Shape::mesh(tess.bevel((sp.pt(1.3), sp.pt(3.6)), |n| (chamfer(n, 0.5), Color32::TRANSPARENT))));
     let line = fade(skin.edge, alpha).lerp_to_gamma(fade(skin.edge_lit, alpha), hot);
     p.add(Shape::closed_line(tess.outline_points(), Stroke::new(if hot > 0.5 { 1.6 } else { 1.2 }, line)));
     if look.warn > 0.01 {
-        // A refusal: the plate takes a rust tint for a moment (dimmer for those who asked for no flashes).
+        // A refusal: the plate takes a red tint for a moment (dimmer for those who asked for no flashes).
         let k = look.warn * alpha * if sp.calm { 0.55 } else { 1.0 };
         p.add(Shape::mesh(tess.fill(|_, _, _| Color32::from_rgba_unmultiplied(206, 74, 52, (96.0 * k) as u8))));
     }
@@ -255,9 +322,8 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     // Its contents, fitted to the room the plate has.
     let ink = fade(if hot > 0.5 { skin.ink_lit } else { skin.ink }, alpha);
     let ink = if hot > 0.01 && hot <= 0.5 { skin.ink.lerp_to_gamma(skin.ink_lit, hot * 2.0).gamma_multiply(alpha) } else { ink };
-    let home = radial::angle(i, count);
-    let rest = Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: home - (a1 - a0) / 2.0, a1: home + (a1 - a0) / 2.0, gap: sp.pt(3.2), corner: 0.0 };
-    content(p, sp, a, &sector, &rest, e, pic, &skin, hot, alpha, ink, look.pop);
+    let rest = plate_at(sp, i, count);
+    content(p, sp, a, &sector, &rest, e, pic, tiles, &skin, hot, alpha, ink, look.pop);
 
     // Its key, on the rim outside; and a lamp where it is set.
     if let Some(key) = &e.key {
@@ -265,17 +331,19 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     }
 }
 
-/// How a plate's contents are stacked for words `word` points tall: the glyph's (or the picture's)
-/// size, and from the middle of the stack down the top of the glyph, that of the words and that of the
-/// cost. Round the top of the ring the words stand over the glyph (`over`), elsewhere under it: on the
-/// side towards the rim, where a plate is widest.
-fn stack(sp: &Space, e: &Entry, over: bool, word: f32) -> (f32, f32, f32, f32) {
-    let extra = if e.cost.is_some() { sp.pt(12.5) } else if e.detail.is_some() { sp.pt(11.0) } else { 0.0 };
+/// How large a picture is that stands on a plate with its words, at the ring's smallest size (a kind of building's:
+/// that of its first).
+pub const PICTURE: f32 = 34.0;
+
+/// How a plate's contents are stacked for words `word` points tall: the size of the glyph, or of the
+/// picture in its place (`pictured`), and from the middle of the stack down its top and that of the
+/// words. Round the top of the ring the words stand over it (`over`), elsewhere under it: on the side
+/// towards the rim, where a plate is widest.
+fn stack(sp: &Space, pictured: bool, over: bool, word: f32) -> (f32, f32, f32) {
     let gap = sp.pt(2.0);
-    let wanted = if e.picture.is_some() { sp.pt(34.0) } else { sp.pt(26.0) };
-    let icon = wanted.min((sp.r1 - sp.r0 - sp.pt(18.0) - gap - word - extra).max(sp.pt(18.0)));
-    let top = -(icon + gap + word + extra) / 2.0;
-    if over { (icon, top + word + gap, top, top + word + gap + icon + sp.pt(1.0)) } else { (icon, top, top + icon + gap, top + icon + gap + word + sp.pt(1.0)) }
+    let icon = sp.pt(if pictured { PICTURE } else { 26.0 }).min((sp.r1 - sp.r0 - sp.pt(18.0) - gap - word).max(sp.pt(18.0)));
+    let top = -(icon + gap + word) / 2.0;
+    if over { (icon, top + word + gap, top) } else { (icon, top, top + icon + gap) }
 }
 
 /// Whether the words on a plate whose middle is at the angle `a` stand over its glyph.
@@ -288,14 +356,14 @@ fn middle(sp: &Space, centre: Pos2, a: f32, (r0, r1): (f32, f32), over: bool) ->
     polar(centre, a, (r0 + r1) / 2.0 - sp.pt(2.0)) - vec2(0.0, sp.pt(if over { 1.0 } else { 2.0 }))
 }
 
-/// Where words of `size` stand on the plate `rest`, a margin clear of its edges: over or under the middle
-/// of it, or as little to the side of that as gives them the room (a plate at a slant has more on its
-/// outer side); none where it has no room for them.
-fn word_box(sp: &Space, rest: &Sector, e: &Entry, size: EVec2) -> Option<Rect> {
+/// Where words of `size` stand on the plate `rest`, a margin clear of its edges: over or under the glyph
+/// or the picture (`pictured`) in the middle of it, or as little to the side of that as gives them the room
+/// (a plate at a slant has more on its outer side); none where it has no room for them.
+fn word_box(sp: &Space, rest: &Sector, pictured: bool, size: EVec2) -> Option<Rect> {
     let a = (rest.a0 + rest.a1) / 2.0;
     let over = words_over(a);
     let at = middle(sp, rest.centre, a, (rest.r0, rest.r1), over);
-    let top = at.y + stack(sp, e, over, size.y).2;
+    let top = at.y + stack(sp, pictured, over, size.y).2;
     let holds = |from: f32, to: f32| rest.holds(Rect::from_min_max(pos2(from, top), pos2(to, top + size.y)), sp.pt(1.6));
     if !holds(at.x, at.x) {
         return None;
@@ -321,32 +389,57 @@ fn arrow_turn(sp: &Space, rest: &Sector, on: Option<Rect>) -> f32 {
     (0..=8).flat_map(|i| [1.0, -1.0].map(|way| way * half * 0.1 * i as f32)).find(|&turn| clear(turn)).unwrap_or(0.0)
 }
 
-/// A plate's words, in the room it has where they stand: an order's or a menu's in capitals, as on the
-/// command plate, a unit's name as it is.
+/// A plate's words, in the room it has where they stand: in capitals, as on the command plate.
 fn words_on(p: &Painter, sp: &Space, rest: &Sector, e: &Entry, ink: Color32) -> Arc<Galley> {
-    let words = if matches!(e.id, Id::Produce(_) | Id::Place(_)) { e.label.clone() } else { ta_ui::i18n::upper(&e.label) };
-    worded(p, &words, sp.text(10.5), ink, &|size| word_box(sp, rest, e, size).is_some())
+    worded(p, &ta_ui::i18n::upper(&e.label), sp.text(10.5), ink, &|size| word_box(sp, rest, e.picture.is_some(), size).is_some())
 }
 
-/// The glyph or picture, the words, the cost and the badges of a plate: `plate` as it stands now, at
-/// the angle `a`, and `rest` as it is in its place (what its words are fitted to: they keep their size as
-/// it comes, rises and shakes).
+/// The glyph (or a small picture) and the words, or the picture with its cost, and the badges of a plate: `plate` as it stands
+/// now, at the angle `a`, and `rest` as it is in its place (what its words are fitted to: they keep their
+/// size as it comes, rises and shakes).
 #[allow(clippy::too_many_arguments)]
-fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &Entry, pic: Option<UnitPic>, skin: &Skin, hot: f32, alpha: f32, ink: Color32, pop: f32) {
+fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &Entry, pic: Option<UnitPic>, tiles: Tiles, skin: &Skin, hot: f32, alpha: f32, ink: Color32, pop: f32) {
     let (centre, r0, r1) = (plate.centre, plate.r0, plate.r1);
+    if let Some((metal_cost, energy_cost)) = e.cost {
+        // (As the plate rises its picture swells.)
+        let out = tile_radius(sp, rest) + ((r0 + r1) - (rest.r0 + rest.r1)) / 2.0;
+        let rect = Rect::from_center_size(polar(centre, a, out), EVec2::splat(tiles.side * (1.0 + 0.08 * hot)));
+        let faint = alpha * if e.disabled { 0.5 } else { 1.0 };
+        p.rect_filled(rect.expand(1.0), 0.0, Color32::from_black_alpha((200.0 * alpha) as u8));
+        match pic {
+            Some(pic) => pic.paint_on(p, rect, Color32::WHITE.gamma_multiply(faint), e.ground),
+            None => {
+                // (Its name in place of a picture that could not be drawn, as in the build menu.)
+                let name = p.layout(e.label.clone(), strong(sp.text(8.5)), fade(pal().text_bright, faint), rect.width() - 4.0);
+                p.with_clip_rect(rect.intersect(p.clip_rect())).galley(rect.min + vec2(2.0, 2.0), name, Color32::PLACEHOLDER);
+            }
+        }
+        cost_strip(p, rect, metal_cost, energy_cost, tiles.lettering, faint);
+        if alpha > 0.5 {
+            p.add(crate::hud::pic_frame(rect, hot > 0.5));
+        }
+        if e.count > 0 {
+            // (How many are queued, on the picture's corner. A unit just queued: the count swells and settles.)
+            let radius = sp.pt(8.0) * (1.0 + 0.45 * pop);
+            badge(p, rect.right_top() + vec2(-6.0, 6.0) * sp.scale, radius, &count_text(e.count), alpha, matches!(e.id, Id::Produce(_)), sp);
+        }
+        return;
+    }
     let over = words_over((rest.a0 + rest.a1) / 2.0);
     let label = words_on(p, sp, rest, e, ink);
     // (Where long words have to stand a little to the side, the glyph goes with them.)
-    let on = word_box(sp, rest, e, label.size());
+    let on = word_box(sp, rest, e.picture.is_some(), label.size());
     let side = on.map_or(0.0, |b| b.center().x - middle(sp, rest.centre, (rest.a0 + rest.a1) / 2.0, (rest.r0, rest.r1), over).x);
     let at = middle(sp, centre, a, (r0, r1), over) + vec2(side, 0.0);
-    let (icon, icon_top, word_top, below) = stack(sp, e, over, label.size().y);
-    // (As the plate rises its picture swells and its word moves off it, towards the rim.)
+    let (icon, icon_top, word_top) = stack(sp, e.picture.is_some(), over, label.size().y);
+    // (As the plate rises its glyph swells and its word moves off it, towards the rim.)
     let off = sp.pt(1.4) * hot * if over { -1.0 } else { 1.0 };
     let icon_rect = Rect::from_center_size(pos2(at.x, at.y + icon_top + icon / 2.0), EVec2::splat(icon * (1.0 + 0.1 * hot)));
     if let Some(pic) = pic {
         pic.paint_on(p, icon_rect, Color32::WHITE.gamma_multiply(alpha * if e.disabled { 0.5 } else { 1.0 }), e.ground);
-        p.add(crate::hud::pic_frame(icon_rect, hot > 0.5));
+        if alpha > 0.5 {
+            p.add(crate::hud::pic_frame(icon_rect, hot > 0.5));
+        }
     } else if let Some(glyph) = e.glyph {
         stamp(p, icon_rect, glyph, ink, alpha, skin.dark_ink_lit && hot > 0.5);
     }
@@ -358,27 +451,17 @@ fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &E
         let side = vec2(-out.y, out.x) * sp.pt(4.4);
         let tip = polar(centre, at, r1 - sp.pt(4.2 - 1.2 * hot));
         let foot = tip - out * sp.pt(4.2);
-        let (fill, edge) = if skin.dark_ink_lit && hot > 0.5 { (Color32::from_rgb(40, 28, 8), Color32::from_white_alpha(70)) } else { (pal().accent, Color32::from_black_alpha(170)) };
+        let (fill, edge) = if skin.dark_ink_lit && hot > 0.5 { (pal().on_live, Color32::from_white_alpha(70)) } else { (pal().accent, Color32::from_black_alpha(170)) };
         p.add(Shape::convex_polygon(vec![tip, foot + side, foot - side], fade(fill, alpha), Stroke::new(1.0, fade(edge, alpha))));
     }
-    let below = at.y + below + off.max(0.0);
-    if let Some((metal_cost, energy_cost)) = e.cost {
-        cost_chip(p, pos2(at.x, below), (metal_cost, energy_cost), alpha, sp);
-    } else if let Some(detail) = &e.detail {
-        p.text(pos2(at.x, below), Align2::CENTER_TOP, detail, strong(sp.text(9.0)), fade(pal().steel, alpha));
-    }
-    // How many are queued, or how many choices there are within: a roundel on the picture's corner.
+    // How many choices there are within: a roundel on the glyph's corner (lower on one whose word stands over it).
     if e.count > 0 {
-        let queued = matches!(e.id, Id::Produce(_));
-        // (A unit just queued: the count swells and settles.)
-        let radius = sp.pt(if queued { 8.0 } else { 7.0 }) * (1.0 + 0.45 * pop);
-        // (Lower on a picture whose name stands over it.)
         let from = if over { vec2(3.0, 7.0) } else { vec2(1.0, 1.0) } * sp.scale;
-        badge(p, icon_rect.right_top() + from, radius, &count_text(e.count), alpha, queued, sp);
+        badge(p, icon_rect.right_top() + from, sp.pt(7.0) * (1.0 + 0.45 * pop), &count_text(e.count), alpha, false, sp);
     }
     // On or the setting it has: a lamp on the inner edge.
     if e.lit && !e.disabled {
-        p.add(metal::faded_lamp(polar(centre, a, r0 + sp.pt(7.5)), sp.pt(2.6), pal().good, 1.0, alpha));
+        p.add(metal::faded_lamp(polar(centre, a, r0 + sp.pt(7.5)), sp.pt(2.6), pal().live, 1.0, alpha));
     }
 }
 
@@ -470,15 +553,15 @@ fn outlined(p: &Painter, at: Pos2, galley: Arc<Galley>, ink: Color32, alpha: f32
             p.galley_with_override_text_color(at + vec2(dx, dy), galley.clone(), edge);
         }
     } else {
-        // (Dark letters on brass are engraved: a light edge below.)
+        // (Dark letters on what is alight: a light edge below.)
         p.galley_with_override_text_color(at + vec2(0.0, 1.0), galley.clone(), Color32::from_white_alpha((90.0 * alpha) as u8));
     }
     p.galley_with_override_text_color(at, galley, ink);
 }
 
-/// A die-stamped glyph: a dark edge below it, or on the brass a light one.
-fn stamp(p: &Painter, rect: Rect, glyph: Glyph, ink: Color32, alpha: f32, on_brass: bool) {
-    if on_brass {
+/// A die-stamped glyph: a dark edge below it, or on a plate alight (`dark`) a light one.
+fn stamp(p: &Painter, rect: Rect, glyph: Glyph, ink: Color32, alpha: f32, dark: bool) {
+    if dark {
         hud_icons::paint(p, rect.translate(vec2(0.8, 1.0)), glyph, Color32::from_white_alpha((120.0 * alpha) as u8));
     } else {
         hud_icons::paint(p, rect.translate(vec2(1.0, 1.0)), glyph, Color32::from_black_alpha((180.0 * alpha) as u8));
@@ -486,60 +569,40 @@ fn stamp(p: &Painter, rect: Rect, glyph: Glyph, ink: Color32, alpha: f32, on_bra
     hud_icons::paint(p, rect, glyph, ink);
 }
 
-/// A metal figure and an energy figure on a small dark chip, as the deck's build pictures have
-/// them: the costs of a unit or a building.
-fn cost_chip(p: &Painter, top: Pos2, (metal_cost, energy_cost): (f32, f32), alpha: f32, sp: &Space) {
-    let size = sp.text(9.5);
-    let short = |v: f32| if v >= 10_000.0 { format!("{:.0}k", v / 1000.0) } else { format!("{v:.0}") };
-    let (m, en) = (p.layout_no_wrap(short(metal_cost), strong(size), pal().metal_bar), p.layout_no_wrap(short(energy_cost), strong(size), pal().energy_bar));
-    let pad = sp.pt(3.5);
-    let gap = sp.pt(4.0);
-    let w = m.size().x + en.size().x + gap + 2.0 * pad;
-    let h = m.size().y.max(en.size().y) + sp.pt(1.5);
-    let chip = Rect::from_min_size(pos2(top.x - w / 2.0, top.y), vec2(w, h));
-    p.rect_filled(chip.translate(vec2(0.0, 1.0)), 3.0, Color32::from_white_alpha((16.0 * alpha) as u8));
-    p.rect_filled(chip, 3.0, Color32::from_black_alpha((170.0 * alpha) as u8));
-    p.rect_stroke(chip, 3.0, Stroke::new(1.0, Color32::from_black_alpha((210.0 * alpha) as u8)), StrokeKind::Inside);
-    let y = chip.center().y;
-    let x = chip.min.x + pad;
-    p.galley_with_override_text_color(pos2(x, y - m.size().y / 2.0), m.clone(), fade(pal().metal_bar, alpha));
-    p.galley_with_override_text_color(pos2(x + m.size().x + gap, y - en.size().y / 2.0), en, fade(pal().energy_bar, alpha));
-}
-
-/// A brass roundel with a figure in it (how many are queued): or, for what is not a queue, a steel one.
-fn badge(p: &Painter, c: Pos2, r: f32, text: &str, alpha: f32, brass: bool, sp: &Space) {
+/// A roundel with a figure in it: of cream metal, how many are queued; for what is not a queue, of steel.
+fn badge(p: &Painter, c: Pos2, r: f32, text: &str, alpha: f32, queued: bool, sp: &Space) {
     p.circle_filled(c + vec2(0.7, 1.2), r + 0.6, Color32::from_black_alpha((150.0 * alpha) as u8));
     p.circle_filled(c, r + 1.0, fade(metal::STEEL_EDGE, alpha));
-    let (body, shine) = if brass { (Color32::from_rgb(168, 128, 52), Color32::from_rgb(238, 206, 122)) } else { (Color32::from_rgb(84, 84, 78), Color32::from_rgb(150, 150, 140)) };
+    let (body, shine) = if queued { (Color32::from_rgb(166, 163, 126), Color32::from_rgb(238, 235, 198)) } else { (Color32::from_rgb(76, 83, 87), Color32::from_rgb(142, 150, 155)) };
     p.circle_filled(c, r, fade(body, alpha));
     p.circle_filled(c + vec2(-r * 0.22, -r * 0.28), r * 0.72, fade(shine, 0.55 * alpha));
     p.circle_filled(c + vec2(r * 0.12, r * 0.2), r * 0.62, fade(body, 0.85 * alpha));
-    let ink = if brass { Color32::from_rgb(34, 24, 8) } else { pal().text_bright };
+    let ink = if queued { Color32::from_rgb(20, 22, 10) } else { pal().text_bright };
     let galley = p.layout_no_wrap(text.to_string(), display(sp.text(if text.len() > 2 { 9.5 } else { 11.0 })), ink);
     let at = c - galley.size() / 2.0 + vec2(0.0, 0.5);
-    if brass {
+    if queued {
         p.galley_with_override_text_color(at + vec2(0.0, 0.8), galley.clone(), Color32::from_white_alpha((90.0 * alpha) as u8));
     }
     p.galley_with_override_text_color(at, galley, fade(ink, alpha));
 }
 
 /// A key as a small cap centred at `at` (moved in where a long key would go out of the room the
-/// menu has): sunk into the rim, lit brass with its plate.
+/// menu has): sunk into the rim, alight with its plate.
 pub fn key_cap(p: &Painter, sp: &Space, at: Pos2, key: &str, hot: f32, alpha: f32) {
     let text: String = key.split('+').map(|part| part.trim().to_uppercase()).collect::<Vec<_>>().join(" ");
     if text.chars().count() > 8 {
         return;
     }
-    let ink = Color32::from_rgb(222, 214, 188).lerp_to_gamma(Color32::from_rgb(255, 238, 180), hot);
+    let ink = Color32::from_rgb(222, 218, 186).lerp_to_gamma(pal().live_bright, hot);
     let galley = p.layout_no_wrap(text, strong(sp.text(9.5)), ink);
     // (A lit key swells a little.)
     let mut cap = Rect::from_center_size(at, (galley.size() + vec2(9.0, 3.5) * sp.scale.sqrt()) * (1.0 + 0.1 * hot));
     let room = Rect::from_center_size(sp.centre, EVec2::splat(2.0 * sp.reach()));
     cap = cap.translate(vec2((room.min.x - cap.min.x).max(0.0) - (cap.max.x - room.max.x).max(0.0), (room.min.y - cap.min.y).max(0.0) - (cap.max.y - room.max.y).max(0.0)));
-    p.rect_filled(cap.translate(vec2(0.0, 1.0)), 3.0, Color32::from_white_alpha((18.0 * alpha) as u8));
-    let fill = Color32::from_black_alpha(196).lerp_to_gamma(Color32::from_rgb(78, 58, 20), hot);
-    p.rect_filled(cap, 3.0, fade(fill, alpha));
-    p.rect_stroke(cap, 3.0, Stroke::new(1.0, fade(metal::STEEL_SHADE.lerp_to_gamma(pal().accent_bright, hot), alpha)), StrokeKind::Inside);
+    p.rect_filled(cap.translate(vec2(0.0, 1.0)), 0.0, Color32::from_white_alpha((18.0 * alpha) as u8));
+    let fill = Color32::from_black_alpha(196).lerp_to_gamma(pal().live_deep, hot);
+    p.rect_filled(cap, 0.0, fade(fill, alpha));
+    p.rect_stroke(cap, 0.0, Stroke::new(1.0, fade(metal::STEEL_SHADE.lerp_to_gamma(pal().live_bright, hot), alpha)), StrokeKind::Inside);
     p.hline(cap.shrink2(vec2(3.0, 0.0)).x_range(), cap.min.y + 1.5, Stroke::new(1.0, Color32::from_white_alpha((20.0 * alpha) as u8)));
     p.galley_with_override_text_color(cap.center() - galley.size() / 2.0, galley, fade(ink, alpha));
 }
@@ -576,14 +639,14 @@ fn norm(a: [f32; 3]) -> [f32; 3] {
 fn rivet(p: &Painter, c: Pos2, r: f32, alpha: f32) {
     p.circle_filled(c + vec2(0.5, 0.9), r, Color32::from_black_alpha((150.0 * alpha) as u8));
     p.circle_filled(c, r + 0.6, fade(metal::STEEL_EDGE, alpha));
-    p.circle_filled(c, r, fade(Color32::from_rgb(112, 110, 102), alpha));
+    p.circle_filled(c, r, fade(Color32::from_rgb(106, 114, 120), alpha));
     p.circle_filled(c + vec2(-r * 0.3, -r * 0.32), r * 0.45, Color32::from_white_alpha((150.0 * alpha) as u8));
 }
 
 /// The rim round the plates: a steel tube with a rivet where two plates meet, a lamp over each
 /// plate that is lit (`lamps`: where it reaches round the ring, and how strongly) and a bead of
 /// light riding it to the plate the pointer is on (`bead`: its angle and how bright). `depth` rings
-/// opened from rings add a thin brass band each outside.
+/// opened from rings add a thin band of cream metal each outside.
 pub fn bezel(p: &Painter, sp: &Space, count: usize, lamps: &[(f32, f32, f32)], bead: Option<(f32, f32)>, depth: usize) {
     let (a, s) = (sp.alpha, sp.scale);
     let (r_in, r_out) = (sp.r1 + 2.0 * s, sp.r1 + 7.0 * s);
@@ -596,7 +659,7 @@ pub fn bezel(p: &Painter, sp: &Space, count: usize, lamps: &[(f32, f32, f32)], b
     p.add(Shape::mesh(tube_mesh));
     for k in 1..=depth.min(2) {
         let r = r_out + 3.0 * s * k as f32;
-        p.add(Shape::mesh(shape::ring(sp.centre, (r - 1.0 * s, r + 1.0 * s), (0.0, std::f32::consts::TAU), 2, |ang, w| tube(ang, w, Color32::from_rgb(176, 138, 62)).gamma_multiply(a))));
+        p.add(Shape::mesh(shape::ring(sp.centre, (r - 1.0 * s, r + 1.0 * s), (0.0, std::f32::consts::TAU), 2, |ang, w| tube(ang, w, Color32::from_rgb(150, 150, 118)).gamma_multiply(a))));
     }
     if count > 1 {
         let step = std::f32::consts::TAU / count as f32;
@@ -604,9 +667,10 @@ pub fn bezel(p: &Painter, sp: &Space, count: usize, lamps: &[(f32, f32, f32)], b
             rivet(p, polar(sp.centre, (k as f32 - 0.5) * step, (r_in + r_out) / 2.0), 1.7 * s, a);
         }
     }
+    let light = parts(lit(96, 240, 88));
     for &(lo, hi, strength) in lamps {
         let k = strength * if sp.calm { 0.7 } else { 1.0 } * a;
-        let mesh = shape::ring(sp.centre, (r_in + 1.3 * s, r_out - 1.3 * s), (lo, hi), 4, |_, w| glow([255.0, 214.0, 120.0], k * (1.0 - w * w * 0.8)));
+        let mesh = shape::ring(sp.centre, (r_in + 1.3 * s, r_out - 1.3 * s), (lo, hi), 4, |_, w| glow(light, k * (1.0 - w * w * 0.8)));
         p.add(Shape::mesh(mesh));
     }
     if let Some((angle, strength)) = bead {
@@ -614,11 +678,11 @@ pub fn bezel(p: &Painter, sp: &Space, count: usize, lamps: &[(f32, f32, f32)], b
         let c = polar(sp.centre, angle, (r_in + r_out) / 2.0);
         let k = strength.clamp(0.0, 1.0) * a;
         if !sp.calm {
-            for (reach, light) in [(4.4, 0.10), (3.2, 0.17), (2.2, 0.30)] {
-                p.circle_filled(c, 1.6 * s * reach, glow([255.0, 214.0, 120.0], light * k));
+            for (reach, strength) in [(4.4, 0.10), (3.2, 0.17), (2.2, 0.30)] {
+                p.circle_filled(c, 1.6 * s * reach, glow(light, strength * k));
             }
         }
-        p.circle_filled(c, 2.3 * s, fade(Color32::from_rgb(255, 226, 150), k));
+        p.circle_filled(c, 2.3 * s, fade(pal().live_bright.lerp_to_gamma(Color32::WHITE, 0.25), k));
         p.circle_filled(c + vec2(-0.5, -0.6) * s, 1.1 * s, Color32::from_white_alpha((230.0 * k) as u8));
     }
 }
@@ -632,7 +696,7 @@ pub fn ripple(p: &Painter, sp: &Space, at: Pos2, t: f32) {
     }
     let spread = 1.0 - (1.0 - t).powi(3);
     let fall = (1.0 - t).powi(2);
-    p.circle_stroke(at, sp.pt(7.0 + 44.0 * spread), Stroke::new(sp.text(2.4) * (1.0 - 0.6 * t), glow([255.0, 220.0, 130.0], 0.55 * fall)));
+    p.circle_stroke(at, sp.pt(7.0 + 44.0 * spread), Stroke::new(sp.text(2.4) * (1.0 - 0.6 * t), glow(parts(lit(110, 244, 100)), 0.55 * fall)));
 }
 
 /// The soft shade under the whole ring: darker near it, gone by the time it has a hand's breadth.
@@ -680,8 +744,8 @@ pub fn hub_seat(p: &Painter, sp: &Space, hot: f32) {
     let c = sp.centre;
     p.add(Shape::mesh(shape::ring(c + vec2(0.8, 1.6) * s, (r - 1.0, r + 4.5 * s), (0.0, std::f32::consts::TAU), 1, |_, _| Color32::from_black_alpha((130.0 * a) as u8))));
     p.add(Shape::mesh(shape::ring(c, (r, r + 4.0 * s), (0.0, std::f32::consts::TAU), 5, |ang, w| tube(ang, w, metal::STEEL_BODY).gamma_multiply(a))));
-    let well = Color32::from_rgb(40, 39, 34).lerp_to_gamma(Color32::from_rgb(76, 62, 28), hot);
-    p.add(Shape::mesh(shape::disc(c, &[(0.0, well.gamma_multiply(a)), (r * 0.72, Color32::from_rgb(28, 27, 23).lerp_to_gamma(Color32::from_rgb(52, 42, 18), hot).gamma_multiply(a)), (r, Color32::from_rgb(12, 11, 9).gamma_multiply(a))])));
+    let well = Color32::from_rgb(27, 34, 25).lerp_to_gamma(lit(40, 84, 24), hot);
+    p.add(Shape::mesh(shape::disc(c, &[(0.0, well.gamma_multiply(a)), (r * 0.72, Color32::from_rgb(17, 23, 15).lerp_to_gamma(lit(20, 46, 12), hot).gamma_multiply(a)), (r, Color32::from_rgb(7, 10, 6).gamma_multiply(a))])));
 }
 
 /// What is on the hub's seat: the unit and its health and name, or the way back, and the dots of a
@@ -695,7 +759,7 @@ pub fn hub_face(p: &Painter, sp: &Space, h: &Hub, face_alpha: f32) {
     if let Some(health) = h.health.filter(|_| h.back.is_none()) {
         let (ri, ro) = (r - 6.5 * s, r - 3.2 * s);
         p.add(Shape::mesh(shape::ring(c, (ri, ro), (0.0, std::f32::consts::TAU), 2, |_, w| Color32::from_black_alpha((150.0 * (1.0 - 0.4 * w.abs()) * a) as u8))));
-        let colour = if health > 0.6 { pal().good } else if health > 0.3 { pal().accent } else { pal().bad };
+        let colour = if health > 0.6 { pal().good } else if health > 0.3 { caution() } else { pal().bad };
         if health > 0.004 {
             p.add(Shape::mesh(shape::ring(c, (ri + 0.4, ro - 0.4), (0.0, std::f32::consts::TAU * health), 3, |_, w| {
                 let lift = 1.0 - 0.55 * w.abs();
@@ -711,9 +775,9 @@ pub fn hub_face(p: &Painter, sp: &Space, h: &Hub, face_alpha: f32) {
         let step = std::f32::consts::TAU / parts.max(1) as f32;
         p.add(Shape::mesh(shape::ring(dial, (di - 1.0, dr + 1.0), (0.0, std::f32::consts::TAU), 1, |_, _| Color32::from_black_alpha((190.0 * a) as u8))));
         for k in 0..parts.max(1) {
-            let lit = from == Some(k);
+            let ours = from == Some(k);
             let (lo, hi) = if parts <= 1 { (0.0, std::f32::consts::TAU) } else { (k as f32 * step - step / 2.0 + 0.06, k as f32 * step + step / 2.0 - 0.06) };
-            let (inner, outer) = if lit { (Color32::from_rgb(180, 136, 52), Color32::from_rgb(240, 204, 118)) } else { (Color32::from_rgb(58, 57, 52), Color32::from_rgb(98, 96, 88)) };
+            let (inner, outer) = if ours { (lit(40, 124, 28), lit(112, 224, 92)) } else { (Color32::from_rgb(45, 51, 44), Color32::from_rgb(82, 90, 79)) };
             p.add(Shape::mesh(shape::ring(dial, (di, dr), (lo, hi), 1, |_, w| if w < 0.0 { inner.gamma_multiply(a) } else { outer.gamma_multiply(a) })));
         }
         stamp(p, Rect::from_center_size(dial, EVec2::splat(13.0 * s)), Glyph::Back, fade(pal().button_text, a.min(1.0)), a, false);
@@ -753,7 +817,7 @@ pub fn hub_face(p: &Painter, sp: &Space, h: &Hub, face_alpha: f32) {
                 }
                 _ => now,
             };
-            p.add(metal::faded_lamp(pos2(x0 + spacing * k as f32, y), 1.6 * s, pal().accent, lit, a));
+            p.add(metal::faded_lamp(pos2(x0 + spacing * k as f32, y), 1.6 * s, pal().live, lit, a));
         }
     }
 }
@@ -770,8 +834,8 @@ fn under(p: &Painter, text: &str, size: f32, ink: Color32, room: f32, tops: (f32
 
 // ---- The line of words ---------------------------------------------------------------------
 
-/// What the plate under the ring says, on a plate of its own: its words over a dark ground with a
-/// steel edge and a brass strip. When the words change (`mix`, 0 to 1, is how far the change has
+/// What the plate under the ring says, on a plate of its own: its words over dark glass with a steel
+/// edge and a strip of green light. When the words change (`mix`, 0 to 1, is how far the change has
 /// come) the new words slide up into the plate as the old slide out, and the plate takes the size
 /// of the new on the way; with no words before (or none after) the plate itself comes (or goes).
 /// The words slide `slide` points (at the smallest size) as they change: none with reduced motion,
@@ -803,20 +867,23 @@ pub fn plate(p: &Painter, sp: &Space, cur: &str, prev: &str, mix: f32, wrap: f32
         return;
     }
     let top = if over { sp.centre.y - sp.r1 - sp.pt(31.0) - size.y } else { sp.centre.y + sp.r1 + sp.pt(31.0) };
-    let rect = Rect::from_min_size(pos2(sp.centre.x - size.x / 2.0, top), size).expand2(vec2(11.0, 5.5));
-    p.rect_filled(rect.translate(vec2(1.0, 2.0)), 4.0, Color32::from_black_alpha((90.0 * a) as u8));
-    p.add(metal::vgrad(rect, Color32::from_rgba_unmultiplied(34, 33, 29, (232.0 * a) as u8), Color32::from_rgba_unmultiplied(16, 15, 13, (238.0 * a) as u8)));
-    p.rect_stroke(rect, 3.0, Stroke::new(1.0, fade(metal::STEEL_SHADE, a)), StrokeKind::Outside);
+    // (Under the middle of the ring, or beside a window's edge as near to that as they are whole.)
+    let (screen, half) = (p.clip_rect(), size.x / 2.0 + 11.0 + 5.0);
+    let middle = if screen.width() > 2.0 * half { sp.centre.x.clamp(screen.left() + half, screen.right() - half) } else { screen.center().x };
+    let rect = Rect::from_min_size(pos2(middle - size.x / 2.0, top), size).expand2(vec2(11.0, 5.5));
+    p.rect_filled(rect.translate(vec2(1.0, 2.0)), 0.0, Color32::from_black_alpha((90.0 * a) as u8));
+    p.add(metal::vgrad(rect, Color32::from_rgba_unmultiplied(16, 24, 12, (232.0 * a) as u8), Color32::from_rgba_unmultiplied(7, 11, 5, (238.0 * a) as u8)));
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, fade(metal::STEEL_BODY, a)), StrokeKind::Outside);
     p.hline(rect.shrink2(vec2(3.0, 0.0)).x_range(), rect.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha((24.0 * a) as u8)));
-    // A brass strip down its left edge, as a plate in the deck has.
+    // A strip of green light down its left edge.
     let strip = Rect::from_min_max(rect.min + vec2(0.5, 2.0), pos2(rect.min.x + 3.5, rect.max.y - 2.0));
-    p.add(metal::vgrad(strip, fade(Color32::from_rgb(232, 196, 108), a), fade(Color32::from_rgb(150, 114, 45), a)));
+    p.add(metal::vgrad(strip, fade(pal().live, a), fade(pal().live_dim, a)));
     let words = p.with_clip_rect(rect.shrink(1.0).intersect(p.clip_rect()));
     if let Some(g) = g_prev {
-        words.galley(pos2(sp.centre.x - g.size().x / 2.0, top - sp.pt(slide) * e), g, fade(pal().text_bright, sp.alpha * k_prev));
+        words.galley(pos2(middle - g.size().x / 2.0, top - sp.pt(slide) * e), g, fade(pal().text_bright, sp.alpha * k_prev));
     }
     if let Some(g) = g_cur {
-        words.galley(pos2(sp.centre.x - g.size().x / 2.0, top + sp.pt(slide) * (1.0 - e)), g, fade(pal().text_bright, sp.alpha * k_cur));
+        words.galley(pos2(middle - g.size().x / 2.0, top + sp.pt(slide) * (1.0 - e)), g, fade(pal().text_bright, sp.alpha * k_cur));
     }
 }
 
@@ -865,6 +932,7 @@ mod tests {
                     .collect();
                 let rects = painted(|p, ctx| {
                     bezel(p, &sp, count, &[(0.0, 1.0, 1.0)], Some((0.4, 1.0)), 2);
+                    let tiles = Tiles::of(p, &sp, &entries);
                     for (i, e) in entries.iter().enumerate() {
                         // (The first lit and pressed, risen past its place as a spring swings, the second turned and shrunk.)
                         let look = match i {
@@ -872,7 +940,7 @@ mod tests {
                             1 => Look { grow: 0.6, swing: 0.8, alpha: 0.5, nudge: 3.5, ..Look::REST },
                             _ => Look::REST,
                         };
-                        wedge(p, ctx, &sp, i, count, e, None, &look, 1);
+                        wedge(p, ctx, &sp, i, count, e, None, tiles, &look, 1);
                     }
                     let hub_of = Hub { picture: None, name: "Construction KBot × 12", health: Some(0.5), back: None, page: Some((1, 3)), page_from: Some(0), page_mix: 0.5, hot: 0.0 };
                     hub(p, &sp, &hub_of, 1.0);
@@ -911,6 +979,22 @@ mod tests {
             assert!(mid.top() >= sp.centre.y + sp.r1, "under the ring: {mid:?}");
             assert!(mid.width() >= small.width() - 8.0 && mid.width() <= large.width() + 8.0, "step {k}: {mid:?} between {small:?} and {large:?}");
         }
+    }
+
+    /// Under a ring by a side of the window the words are whole all the same, and no further from under its
+    /// middle than that takes.
+    #[test]
+    fn the_words_under_the_ring_keep_on_the_screen() {
+        let words = "Fusion Reactor\nProduces Energy\nMetal 5130 · Energy 36058 · Build time 93768 (9 min 46 s)";
+        let at = |x: f32| {
+            let sp = Space { centre: pos2(x, 360.0), scale: 1.0, r0: radial::INNER, r1: radial::OUTER, alpha: 1.0, calm: false };
+            painted(|p, _| plate(p, &sp, words, "", 1.0, 330.0, 5.0, false)).iter().fold(Rect::NOTHING, |a, b| a.union(*b))
+        };
+        let reach = radial::OUTER + radial::MARGIN;
+        let (left, middle, right) = (at(reach), at(640.0), at(1280.0 - reach));
+        assert!((middle.center().x - 640.0).abs() < 3.0, "{middle:?}");
+        assert!(left.left() >= 0.0 && left.left() < 8.0 && right.right() <= 1280.0 && right.right() > 1272.0, "{left:?} and {right:?}");
+        assert!((left.width() - middle.width()).abs() < 1.0 && (right.width() - middle.width()).abs() < 1.0);
     }
 
     /// The words under the ring slide as they change, and with a slide of nothing (reduced motion) they
@@ -982,9 +1066,10 @@ mod tests {
                     let p = ui.painter();
                     pool(p, &sp);
                     bezel(p, &sp, count, &[(0.0, 1.0, 1.0)], Some((0.4, 1.0)), 1);
+                    let tiles = Tiles::of(p, &sp, &entries);
                     for _ in 0..rings {
                         for (i, e) in entries.iter().enumerate() {
-                            wedge(p, ui.ctx(), &sp, i, count, e, None, &Look { hot: if i == 2 { 1.0 } else { 0.0 }, ..Look::REST }, 0);
+                            wedge(p, ui.ctx(), &sp, i, count, e, None, tiles, &Look { hot: if i == 2 { 1.0 } else { 0.0 }, ..Look::REST }, 0);
                         }
                     }
                     hub(p, &sp, &Hub { picture: None, name: "Stumpy", health: Some(0.8), back: None, page: None, page_from: None, page_mix: 1.0, hot: 0.0 }, 1.0);
@@ -1018,28 +1103,29 @@ mod tests {
         }
     }
 
-    /// Lit, set, dangerous and dead plates are told apart by their metal: the pointer's light is brass,
-    /// what is set a little warmer, the danger rust and what would do nothing duller than any.
+    /// Lit, set, dangerous and dead plates are told apart by their faces: the pointer's light is green,
+    /// what is set a little greener, the danger red and what would do nothing duller than any.
     #[test]
-    fn a_lit_plate_is_brass_a_set_one_warmer_and_a_disabled_one_dull() {
+    fn a_lit_plate_is_green_a_set_one_greener_and_a_disabled_one_dull() {
         let plain = entry("A", Glyph::Info);
         let mut danger = plain.clone();
         danger.tone = Tone::Danger;
         let mut off = plain.clone();
         off.disabled = true;
         let luma = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-        let steel = Skin::of(&plain, 0);
-        assert!(luma(steel.face(0.5, 1.0, 0.0, false)) > luma(steel.face(0.5, 0.0, 0.0, false)) + 40.0, "lit brass is brighter");
-        let lit = steel.face(0.5, 1.0, 0.0, false);
-        assert!(lit[0] > lit[2] * 1.8, "and it is brass, not grey");
-        let rust = Skin::of(&danger, 0).face(0.5, 0.0, 0.0, false);
-        assert!(rust[0] > rust[1] * 1.8 && rust[0] > rust[2] * 1.8, "danger is rust: {rust:?}");
+        let worn = Skin::of(&plain, 0);
+        assert!(luma(worn.face(0.5, 1.0, 0.0, false)) > luma(worn.face(0.5, 0.0, 0.0, false)) + 40.0, "a plate alight is brighter");
+        let lit = worn.face(0.5, 1.0, 0.0, false);
+        assert!(lit[1] > lit[0] * 1.8 && lit[1] > lit[2] * 1.8, "and it is green, not grey: {lit:?}");
+        let red = Skin::of(&danger, 0).face(0.5, 0.0, 0.0, false);
+        assert!(red[0] > red[1] * 1.8 && red[0] > red[2] * 1.8, "danger is red: {red:?}");
         let dull = Skin::of(&off, 0).face(0.5, 0.0, 0.0, false);
-        assert!(luma(dull) < luma(steel.face(0.5, 0.0, 0.0, false)), "dead is duller than steel");
-        assert!(steel.face(0.5, 0.0, 0.0, true)[0] > steel.face(0.5, 0.0, 0.0, false)[0], "what is set is warmer");
-        assert!(luma(steel.face(0.5, 0.0, 1.0, false)) > luma(steel.face(0.5, 0.0, -1.0, false)), "the dome's lit side is brighter");
+        assert!(luma(dull) < luma(worn.face(0.5, 0.0, 0.0, false)), "dead is duller than a worn plate");
+        let (set, plain_face) = (worn.face(0.5, 0.0, 0.0, true), worn.face(0.5, 0.0, 0.0, false));
+        assert!(set[1] - set[0] > plain_face[1] - plain_face[0] + 4.0, "what is set is greener");
+        assert!(luma(worn.face(0.5, 0.0, 1.0, false)) > luma(worn.face(0.5, 0.0, -1.0, false)), "the dome's lit side is brighter");
         // A ring opened from another is a little darker than the first.
-        assert!(luma(Skin::of(&plain, 2).face(0.5, 0.0, 0.0, false)) < luma(steel.face(0.5, 0.0, 0.0, false)));
+        assert!(luma(Skin::of(&plain, 2).face(0.5, 0.0, 0.0, false)) < luma(worn.face(0.5, 0.0, 0.0, false)));
     }
 
     /// The faces are valid colours at the ends of every range they are asked for.
@@ -1070,9 +1156,62 @@ mod tests {
         assert!(lum(tube(up_left, 1.0, body)) < lum(tube(up_left, 0.0, body)), "the edge is dark");
     }
 
+    /// A picture lies on its plate wherever that stands and however many there are, as large on one as on
+    /// another, and no smaller than a build menu's in a small window; its costs stand apart along its foot.
+    #[test]
+    fn the_pictures_lie_on_their_plates() {
+        painted(|p, _| {
+            for scale in [1.0f32, 1.25, 1.5] {
+                let sp = Space { centre: pos2(640.0, 360.0), scale, r0: radial::INNER * scale, r1: radial::OUTER * scale, alpha: 1.0, calm: false };
+                for count in 1..=9usize {
+                    let costs = [(120.0, 987.0), (1234.0, 5678.0), (9876.0, 99_400.0)];
+                    let entries: Vec<Entry> = (0..count).map(|i| Entry { id: Id::Place(i), picture: Some(i), cost: Some(costs[i % 3]), ..entry("Moho Metal Extractor", Glyph::Build) }).collect();
+                    let tiles = Tiles::of(p, &sp, &entries);
+                    assert!(tiles.side >= 40.0 * scale && tiles.side <= Tiles::MOST * scale, "{count} at {scale}: {tiles:?}");
+                    for i in 0..count {
+                        let rest = plate_at(&sp, i, count);
+                        let at = polar(rest.centre, (rest.a0 + rest.a1) / 2.0, tile_radius(&sp, &rest));
+                        assert!(rest.holds(Rect::from_center_size(at, EVec2::splat(tiles.side)), 1.0), "plate {i} of {count} at {scale}: {} points", tiles.side);
+                    }
+                    let wide = |text: &str| p.layout_no_wrap(text.to_string(), strong(tiles.lettering), Color32::WHITE).size().x;
+                    let widest = if count == 1 { wide("120") + wide("987") } else { wide("1234") + wide("5678") };
+                    assert!(widest + 8.0 <= tiles.side, "{count} at {scale}: costs {widest} points wide on {tiles:?}");
+                }
+            }
+        });
+    }
+
+    /// A kind of building stands on its plate as the picture of its first over its words (it has no cost of its own):
+    /// the picture inside the plate, and larger than a glyph.
+    #[test]
+    fn a_kind_of_building_shows_its_picture() {
+        let pic = UnitPic { id: egui::TextureId::User(7), portrait: false, allegiance: None };
+        for scale in [1.0f32, 1.5] {
+            for count in [3usize, 4, 6] {
+                let sp = Space { centre: pos2(640.0, 360.0), scale, r0: radial::INNER * scale, r1: radial::OUTER * scale, alpha: 1.0, calm: false };
+                let shown = |i: usize| {
+                    let e = Entry { id: Id::Place(i), glyph: None, picture: Some(i), count: 11, opens: true, ..entry("Economy", Glyph::Build) };
+                    let ctx = Context::default();
+                    crate::theme::install_compact(&ctx);
+                    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+                    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), max_texture_side: Some(8192), ..Default::default() }, |ui| {
+                        wedge(ui.painter(), ui.ctx(), &sp, i, count, &e, Some(pic), Tiles::of(ui.painter(), &sp, std::slice::from_ref(&e)), &Look::REST, 1);
+                    });
+                    let shapes = std::mem::take(&mut out.shapes);
+                    out.drop_without_applying_deltas();
+                    shapes.iter().find(|s| s.shape.texture_id() == pic.id).map(|s| s.shape.visual_bounding_rect())
+                };
+                for i in 0..count {
+                    let at = shown(i).unwrap_or_else(|| panic!("plate {i} of {count} at {scale} has no picture"));
+                    assert!(at.width() > 26.0 * scale && plate_at(&sp, i, count).holds(at, 0.0), "plate {i} of {count} at {scale}: {at:?}");
+                }
+            }
+        }
+    }
+
     /// Whatever a ring offers says it on its own plate in every language, wherever the plate stands and
     /// however many there are, on three lines at the most: an order in capitals (the few words broken for it
-    /// are listed), and a building's name whole, over its cost.
+    /// are listed).
     #[test]
     fn the_words_lie_on_their_plates() {
         crate::hud::languages::each("hud::radial::paint::tests::the_words_lie_on_their_plates", &crate::hud::languages::ALL, |code| {
@@ -1086,7 +1225,7 @@ mod tests {
                             for word in &words {
                                 let e = entry(word, Glyph::Move);
                                 let lines = words_on(p, &sp, &rest, &e, Color32::WHITE);
-                                let on = word_box(&sp, &rest, &e, lines.size());
+                                let on = word_box(&sp, &rest, false, lines.size());
                                 assert!(on.is_some() && lines.rows.len() <= 3, "{code}, plate {i} of {count} at {scale}: {:?} takes {:?}", lines.text(), lines.size());
                                 // (And the arrowhead of one that opens a ring stands clear of them.)
                                 let tip = polar(rest.centre, (rest.a0 + rest.a1) / 2.0 + arrow_turn(&sp, &rest, on), rest.r1 - sp.pt(4.2));
@@ -1094,12 +1233,6 @@ mod tests {
                                 if lines.text().contains("-\n") && !word.contains('-') {
                                     println!("{code}, plate {i} of {count} at {scale}: {:?}", lines.text());
                                 }
-                            }
-                            for name in ["Advanced Construction Aircraft", "Moho Metal Extractor", "Underwater Metal Extractor", "Advanced Radar Tower", "Peewee", "Light Laser Tower", "Construction Kbot"] {
-                                let e = Entry { id: Id::Place(0), picture: Some(0), cost: Some((1234.0, 12_345.0)), ..entry(ta_ui::i18n::td(name).as_ref(), Glyph::Build) };
-                                let lines = words_on(p, &sp, &rest, &e, Color32::WHITE);
-                                let fits = word_box(&sp, &rest, &e, lines.size()).is_some();
-                                assert!(fits && !lines.text().contains("-\n"), "{code}, plate {i} of {count} at {scale}: {:?} takes {:?}", lines.text(), lines.size());
                             }
                         }
                     }
@@ -1120,11 +1253,6 @@ mod tests {
         words.extend(crate::hud::Purpose::ALL.iter().map(|p| t(p.short()).to_string()));
         words.extend([None].into_iter().chain(ta_ai::Duty::ALL.into_iter().map(Some)).map(|duty| t(crate::game::duty::choice_label(duty)).to_string()));
         words
-    }
-
-    fn plate_at(sp: &Space, i: usize, count: usize) -> Sector {
-        let (a, width) = (radial::angle(i, count), std::f32::consts::TAU / count as f32);
-        Sector { centre: sp.centre, r0: sp.r0, r1: sp.r1, a0: a - width / 2.0, a1: a + width / 2.0, gap: sp.pt(3.2), corner: 0.0 }
     }
 
     /// A long word takes a smaller size before a second line, and a short one keeps its size.

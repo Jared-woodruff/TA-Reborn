@@ -1,8 +1,8 @@
 //! The emblem as a bitmap: the window icons, the executables' icon and the installer's art (see
 //! `ta-tools brand`), the launcher's emblem (`widgets::paint_emblem`). The pictures are
-//! `tools/branding/emblem.py`'s (branding/emblem-*.png): a hexagonal brass plate with two
-//! stacked chevrons, machined, each size drawn for itself (from 32 pixels down, a cut of its own
-//! with the rim and chevrons a couple of pixels thick).
+//! `tools/branding/emblem.py`'s (branding/emblem-*.png): a six-sided steel plate, bolted at its
+//! corners, with two chevrons in cream armour, the peak of the upper one still being built by the
+//! nanolathe; from 64 pixels down, a cut of its own on each size's pixels.
 
 /// The pictures, smallest first: each size `tools/branding/emblem.py` draws.
 const PICTURES: [(u32, &[u8]); 11] = [

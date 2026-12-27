@@ -16,13 +16,27 @@ use std::collections::HashMap;
 use egui::text::{CCursor, LayoutJob, TextFormat};
 use egui::{Align, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, pos2, vec2};
 use ta_data::mission::{Campaign, Mission};
-use ta_ui::i18n::{n, t, tf, tracking, upper};
+use ta_ui::i18n::{n, t, tf, upper};
 use ta_ui::panel::{self, Exit, Panel};
 use ta_ui::widgets::{self as w, ActionButton};
 
 use crate::lore::{self, CHAPTERS, DOCUMENTS, ERAS};
+use crate::page_fit::PageFit;
 use crate::setup::Assets;
 use crate::theme::*;
+
+/// The page's content, its least and tallest: what the screen leaves of it goes to the chronicle's
+/// galaxy, the archive's sheets, a mission's picture and briefing.
+const BODY: (f32, f32) = (440.0, 900.0);
+/// The chronicle's galaxy, its least and tallest.
+const BANNER: (f32, f32) = (110.0, 330.0);
+/// The chapters' lettering and how far its lines stand apart: the largest of these that leaves the
+/// galaxy over them [`GALAXY`] points.
+const TELLING: [(f32, f32); 5] = [(19.0, 28.0), (17.5, 26.0), (16.0, 24.0), (15.0, 22.0), (14.0, 20.5)];
+const GALAXY: f32 = 120.0;
+
+/// A campaign's PLAY THIS MISSION: wide enough for it in every language (`the_buttons_of_a_set_width_say_it_whole`).
+pub const PLAY: egui::Vec2 = vec2(340.0, 52.0);
 
 /// How long the galaxy takes to ease from one chapter's to the next (seconds).
 const EASE: f64 = 1.6;
@@ -30,6 +44,9 @@ const EASE: f64 = 1.6;
 const TEXT_WIDTH: f32 = 820.0;
 /// The chapter's picture's width.
 const PICTURE_WIDTH: f32 = 300.0;
+/// How thick the steel frame round a picture is: its outer edges are in line with what stands over and
+/// under the picture.
+const FRAME: f32 = 5.0;
 
 /// The colour a world is marked with on the timeline (TA's planets, by their kind).
 fn world_colour(planet: &str) -> Color32 {
@@ -70,11 +87,11 @@ fn world_colour(planet: &str) -> Color32 {
 
 /// The colour of each era's band on the chronicle's ribbon.
 const ERA_COLOURS: [Color32; 5] = [
-    Color32::from_rgb(214, 186, 112),
+    STEEL,
     Color32::from_rgb(196, 132, 96),
     galaxy::CORE_RED,
     Color32::from_rgb(255, 150, 70),
-    AMBER,
+    CREAM,
 ];
 
 /// The chronicle's chapter a campaign fights (TA's own campaigns, by their ids).
@@ -218,8 +235,13 @@ impl Timeline {
         // The campaigns with a story (Battle Tactics' sets of battles have none).
         let campaigns: Vec<&Campaign> = assets.campaigns.iter().filter(|c| !c.title.to_ascii_lowercase().starts_with("battle tactics")).collect();
         self.track = self.track.min(campaigns.len().saturating_sub(1));
-        let page = Panel::new("THE GALACTIC WAR").subtitle(t("THE STORY OF THE TA UNIVERSE")).width(1240.0).exit(Exit::Back);
+        let fit = PageFit::of(&ctx, "timeline", (ctx.content_rect().width() - 120.0).clamp(1100.0, 1240.0).floor(), BODY);
+        // (Under a lower header on a short screen: the story is read at a size larger, and in every language it
+        // fits the screen as it is, not shown smaller.)
+        let page = Panel::new("THE GALACTIC WAR").subtitle(t("THE STORY OF THE TA UNIVERSE")).width(fit.width).exit(Exit::Back).low(crate::page_fit::short(&ctx));
         let response = panel::page(&ctx, "timeline", page, |ui| {
+            let from = ui.cursor().top();
+            let foot = from + fit.body;
             ui.horizontal(|ui| {
                 let before = self.part;
                 // (ARCHIVES, as "ARCHIVE" alone is a mod's file.)
@@ -246,16 +268,16 @@ impl Timeline {
             ui.add_space(10.0);
             match self.part {
                 Part::Chronicle => {
-                    if let Some(track) = self.chronicle(ui, assets, &campaigns, progress, now) {
+                    if let Some(track) = self.chronicle(ui, assets, &campaigns, progress, now, foot) {
                         (self.part, self.track, self.selected) = (Part::Campaigns, track, progress.unlocked(&campaigns[track].id));
                     }
                 }
                 Part::Archive => {
-                    let height = panel::fit_height(&ctx, 330.0, 420.0, 640.0);
+                    let height = (foot - ui.cursor().top()).clamp(380.0, 640.0);
                     archive::draw(ui, &mut self.document, &mut self.document_telling, now, height);
                 }
                 Part::Campaigns => {
-                    if let Some(chapter) = self.campaign(ui, assets, progress, &campaigns, &mut action) {
+                    if let Some(chapter) = self.campaign(ui, assets, progress, &campaigns, &fit, foot, &mut action) {
                         self.part = Part::Chronicle;
                         self.playing = None;
                         self.show_chapter(chapter, now);
@@ -263,7 +285,9 @@ impl Timeline {
                     }
                 }
             }
+            ui.min_rect().bottom() - from
         });
+        fit.drawn(&ctx, response.rect.height(), response.inner);
         if response.exit {
             action = TimelineAction::Back;
         }
@@ -300,9 +324,9 @@ impl Timeline {
         }
     }
 
-    /// The chronicle: its ribbon, the galaxy, the chapter told. Returns a campaign to go to
-    /// (by its place among `campaigns`).
-    fn chronicle(&mut self, ui: &mut egui::Ui, assets: &Assets, campaigns: &[&Campaign], progress: &ta_config::CampaignProgress, now: f64) -> Option<usize> {
+    /// The chronicle, down to `foot` where it can: its ribbon, the galaxy, the chapter told. Returns
+    /// a campaign to go to (by its place among `campaigns`).
+    fn chronicle(&mut self, ui: &mut egui::Ui, assets: &Assets, campaigns: &[&Campaign], progress: &ta_config::CampaignProgress, now: f64, foot: f32) -> Option<usize> {
         let ctx = ui.ctx().clone();
         ctx.request_repaint();
         // PLAY THE CHRONICLE: on to the next chapter once this one has been read.
@@ -343,61 +367,70 @@ impl Timeline {
             let x = ((now - self.since) / EASE).clamp(0.0, 1.0) as f32;
             x * x * (3.0 - 2.0 * x)
         };
-        // The galaxy as it stood, its date at the left and its key at the right.
+        // The chapter's room, as tall as the tallest one needs: the page keeps its place from one to
+        // the next.
         let width = ui.available_width();
-        let (banner, _) = ui.allocate_exact_size(vec2(width, panel::fit_height(&ctx, 600.0, 240.0, 330.0)), Sense::hover());
+        let picture = chapter.art.iter().find_map(|stem| self.glamour(&ctx, assets, stem));
+        let text_width = if picture.is_some() { (width - PICTURE_WIDTH - 24.0).min(TEXT_WIDTH) } else { width.min(TEXT_WIDTH) };
+        let apart = ui.spacing().item_spacing.y;
+        let tallest = |(size, line): (f32, f32)| {
+            let tall = CHAPTERS.iter().enumerate().map(|(k, c)| {
+                let title = ui.painter().layout(t(c.title).to_string(), display(34.0), Color32::WHITE, text_width).size().y;
+                let text = ui.painter().layout_job(told_job(t(c.text), usize::MAX, &body(size), TEXT_BRIGHT, line, text_width)).size().y;
+                let links = if campaigns.iter().any(|campaign| chapter_of(&campaign.id) == Some(k)) { apart + 46.0 } else { 0.0 };
+                22.0 + title + apart + 8.0 + text + links
+            });
+            tall.fold(0.0, f32::max)
+        };
+        let room = foot - ui.cursor().top() - 14.0 - apart;
+        let telling = TELLING.into_iter().find(|&telling| room - tallest(telling) >= GALAXY).unwrap_or(TELLING[TELLING.len() - 1]);
+        let tall = tallest(telling);
+        // The galaxy as it stood, its date at the left and its key at the right.
+        let (cell, _) = ui.allocate_exact_size(vec2(width, (room - tall).clamp(BANNER.0, BANNER.1).floor()), Sense::hover());
+        let banner = cell.shrink(FRAME);
         galaxy::paint(ui.painter(), banner, &CHAPTERS[self.from].sky, &chapter.sky, eased, now as f32, &mut self.planets);
         {
             let mut painter = ui.painter_at(banner);
             painter.set_opacity(eased.max(0.15));
-            let era = painter.layout_job(LayoutJob::single_section(t(ERAS[chapter.era]).to_string(), TextFormat { font_id: strong(12.5), color: ERA_COLOURS[chapter.era], extra_letter_spacing: tracking(2.0), ..Default::default() }));
-            painter.galley(banner.min + vec2(22.0, 20.0), era, AMBER);
+            let era = painter.layout_no_wrap(t(ERAS[chapter.era]).to_string(), strong(12.5), ERA_COLOURS[chapter.era]);
+            painter.galley(banner.min + vec2(22.0, 20.0), era, CREAM);
             let date = painter.layout(t(chapter.dateline).to_string(), display(36.0), Color32::WHITE, banner.width() * 0.24);
-            ta_ui::metal::chrome(&painter, banner.min + vec2(22.0, 40.0), date);
+            ta_ui::metal::embossed(&painter, banner.min + vec2(22.0, 40.0), date, CREAM_BRIGHT);
         }
-        ui.painter().add(ta_ui::metal::bezel(banner, 5.0, true));
+        ui.painter().add(ta_ui::metal::bezel(&ctx, banner, FRAME, true));
         ui.add_space(14.0);
         // The chapter: TA's picture of it, its title and its telling; the campaigns that fight it.
         let mut go = None;
-        let picture = chapter.art.iter().find_map(|stem| self.glamour(&ctx, assets, stem));
-        // As tall as the tallest chapter: the page keeps its place from one to the next.
-        let text_width = if picture.is_some() { (width - PICTURE_WIDTH - 24.0).min(TEXT_WIDTH) } else { width.min(TEXT_WIDTH) };
-        let tallest = CHAPTERS
-            .iter()
-            .enumerate()
-            .map(|(k, c)| {
-                let title = ui.painter().layout(t(c.title).to_string(), display(34.0), Color32::WHITE, text_width).size().y;
-                let text = ui.painter().layout_job(told_job(t(c.text), usize::MAX, &body(19.0), TEXT_BRIGHT, 28.0, text_width)).size().y;
-                let links = if campaigns.iter().any(|campaign| chapter_of(&campaign.id) == Some(k)) { 46.0 } else { 0.0 };
-                22.0 + title + 8.0 + text + links
-            })
-            .fold(0.0, f32::max);
         ui.horizontal_top(|ui| {
-            ui.set_min_height(tallest);
+            ui.set_min_height(tall);
             ui.spacing_mut().item_spacing.x = 24.0;
             match &picture {
                 Some(tex) => {
+                    // (As much of its middle as the telling beside it is tall.)
                     let s = tex.size_vec2();
-                    let (rect, _) = ui.allocate_exact_size(s * (PICTURE_WIDTH / s.x.max(1.0)), Sense::hover());
-                    ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(eased.max(0.05)));
-                    ui.painter().add(ta_ui::metal::bezel(rect, 5.0, true));
+                    let whole = (PICTURE_WIDTH - 2.0 * FRAME) * s.y / s.x.max(1.0);
+                    let high = whole.min(tall - 2.0 * FRAME);
+                    let (cell, _) = ui.allocate_exact_size(vec2(PICTURE_WIDTH, high + 2.0 * FRAME), Sense::hover());
+                    let (rect, cut) = (cell.shrink(FRAME), 0.5 - 0.5 * high / whole);
+                    ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, cut), pos2(1.0, 1.0 - cut)), Color32::WHITE.gamma_multiply(eased.max(0.05)));
+                    ui.painter().add(ta_ui::metal::bezel(&ctx, rect, FRAME, true));
                 }
                 None => ui.add_space(((ui.available_width() - TEXT_WIDTH) / 2.0 - 24.0).max(0.0)),
             }
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width().min(TEXT_WIDTH));
-                ui.label(w::caption(&tf("CHAPTER {n} OF {count}", &[("n", &(self.chapter + 1)), ("count", &CHAPTERS.len())])).color(AMBER));
+                ui.label(w::caption(&tf("CHAPTER {n} OF {count}", &[("n", &(self.chapter + 1)), ("count", &CHAPTERS.len())])).color(CREAM));
                 let title = ui.painter().layout(t(chapter.title).to_string(), display(34.0), Color32::WHITE, ui.available_width());
                 let (r, _) = ui.allocate_exact_size(title.size(), Sense::hover());
-                ta_ui::metal::chrome(ui.painter(), r.min, title);
+                ta_ui::metal::embossed(ui.painter(), r.min, title, CREAM_BRIGHT);
                 ui.add_space(8.0);
-                told_text(ui, t(chapter.text), &mut self.telling, now, body(19.0), TEXT_BRIGHT, 28.0);
+                told_text(ui, t(chapter.text), &mut self.telling, now, body(telling.0), TEXT_BRIGHT, telling.1);
                 let fought: Vec<usize> = (0..campaigns.len()).filter(|&i| chapter_of(&campaigns[i].id) == Some(self.chapter)).collect();
                 if !fought.is_empty() {
                     ui.add_space(16.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
-                        ui.label(w::caption("FIGHT IT").color(AMBER));
+                        ui.label(w::caption("FIGHT IT").color(CREAM));
                         for i in fought {
                             let c = campaigns[i];
                             let done = progress.unlocked(&c.id).min(c.missions.len());
@@ -413,8 +446,10 @@ impl Timeline {
         go
     }
 
-    /// A campaign's missions on their worlds. Returns a chapter of the chronicle to go to.
-    fn campaign(&mut self, ui: &mut egui::Ui, assets: &Assets, progress: &ta_config::CampaignProgress, campaigns: &[&Campaign], action: &mut TimelineAction) -> Option<usize> {
+    /// A campaign's missions on their worlds, down to `foot` where they can. Returns a chapter of the
+    /// chronicle to go to.
+    #[allow(clippy::too_many_arguments)]
+    fn campaign(&mut self, ui: &mut egui::Ui, assets: &Assets, progress: &ta_config::CampaignProgress, campaigns: &[&Campaign], fit: &PageFit, foot: f32, action: &mut TimelineAction) -> Option<usize> {
         let ctx = ui.ctx().clone();
         let mut go = None;
         // The campaigns, by their titles as the game data has them.
@@ -453,18 +488,28 @@ impl Timeline {
         let entry = c.missions.get(index)?;
         let mission = self.mission(assets, &entry.file);
         let unlocked = index <= progress.unlocked(&c.id);
+        let top = ui.cursor().top();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 22.0;
             ui.vertical(|ui| {
                 ui.set_width(340.0);
                 if let Some(tex) = mission.as_ref().and_then(|m| self.glamour(&ctx, assets, &m.glamour)) {
+                    // (On a low screen as much of its middle as the goals under it leave room for.)
                     let s = tex.size_vec2();
-                    let (rect, _) = ui.allocate_exact_size(s * (340.0 / s.x.max(1.0)), Sense::hover());
-                    ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                    ui.painter().add(ta_ui::metal::bezel(rect, 5.0, true));
+                    let whole = s.y * (340.0 - 2.0 * FRAME) / s.x.max(1.0);
+                    let tall = (foot - top - fit.part(&ctx, "goals", 150.0) - 2.0 * FRAME).min(whole).max(140.0).floor();
+                    let (cell, _) = ui.allocate_exact_size(vec2(340.0, tall + 2.0 * FRAME), Sense::hover());
+                    let cut = (0.5 - 0.5 * tall / whole).max(0.0);
+                    ui.painter().image(tex.id(), cell.shrink(FRAME), Rect::from_min_max(pos2(0.0, cut), pos2(1.0, 1.0 - cut)), Color32::WHITE);
+                    ui.painter().add(ta_ui::metal::bezel(&ctx, cell.shrink(FRAME), FRAME, true));
                     ui.add_space(10.0);
-                }
-                if let Some(m) = &mission {
+                    let under = cell.bottom();
+                    if let Some(m) = &mission {
+                        panel::section(ui, "OBJECTIVES");
+                        crate::campaign::objectives(ui, &m.victory, &m.defeat, assets);
+                    }
+                    fit.measured(&ctx, "goals", 150.0, ui.min_rect().bottom() - under);
+                } else if let Some(m) = &mission {
                     panel::section(ui, "OBJECTIVES");
                     crate::campaign::objectives(ui, &m.victory, &m.defeat, assets);
                 }
@@ -473,12 +518,12 @@ impl Timeline {
                 ui.set_width(ui.available_width());
                 let side = if c.side.to_ascii_uppercase().starts_with("COR") { "CORE" } else { "ARM" };
                 ui.horizontal(|ui| {
-                    ui.label(w::caption(&tf("{side} · MISSION {n} OF {count}", &[("side", &side), ("n", &(index + 1)), ("count", &c.missions.len())])).color(AMBER));
+                    ui.label(w::caption(&tf("{side} · MISSION {n} OF {count}", &[("side", &side), ("n", &(index + 1)), ("count", &c.missions.len())])).color(CREAM));
                     // Back to the chapter of the chronicle it fights.
                     if let Some(chapter) = chapter_of(&c.id) {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let text = tf("THE CHRONICLE: {chapter}", &[("chapter", &t(CHAPTERS[chapter].title))]);
-                            let link = ui.add(egui::Label::new(RichText::new(format!("{text}  ›")).font(strong(11.5)).color(AMBER_BRIGHT).extra_letter_spacing(tracking(1.2))).sense(Sense::click()));
+                            let link = ui.add(egui::Label::new(RichText::new(format!("{text}  ›")).font(strong(11.5)).color(CREAM_BRIGHT)).sense(Sense::click()));
                             w::focus_ring(ui, &link, link.rect.expand2(vec2(2.0, 0.0)));
                             if link.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("This campaign's place in the war's story")).clicked() {
                                 go = Some(chapter);
@@ -497,13 +542,15 @@ impl Timeline {
                         let painter = ui.painter().clone();
                         let planet = m.planet.clone();
                         self.planets.paint(&painter, orb.center(), 7.0, &planet, crate::planet::seed_of(&planet), || crate::conquest_ui::paint_planet(&painter, orb.center(), 7.0, crate::conquest_ui::planet_color(&planet)));
-                        ui.label(RichText::new(upper(ta_ui::i18n::td(&m.planet))).font(strong(12.0)).color(world_colour(&m.planet)).extra_letter_spacing(tracking(1.2)));
+                        ui.label(RichText::new(upper(ta_ui::i18n::td(&m.planet))).font(strong(12.0)).color(world_colour(&m.planet)));
                     });
                 }
                 ui.add_space(8.0);
                 let brief = mission.as_ref().map(|m| self.briefings.get(&assets.vfs, &m.brief)).unwrap_or_default();
+                // (Its words down to the button that starts it, at the foot.)
+                let left = foot - ui.cursor().top() - fit.part(&ctx, "under the briefing", 80.0);
                 panel::well(ui, |ui| {
-                    let height = ta_ui::scroll::whole_lines(panel::fit_height(&ctx, 560.0, 140.0, 300.0), crate::campaign::BRIEF_LINE, 8.0);
+                    let height = ta_ui::scroll::whole_lines((left - 12.0).clamp(120.0, 300.0), crate::campaign::BRIEF_LINE, 8.0);
                     let area = egui::ScrollArea::vertical().id_salt("timeline_brief").max_height(height).auto_shrink([false, true]);
                     ta_ui::scroll::show(ui, area, ta_ui::scroll::Behind::Well, |ui| {
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
@@ -516,18 +563,20 @@ impl Timeline {
                         });
                     });
                 });
+                let under = ui.min_rect().bottom();
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    // (Big and brass, as the campaign's START MISSION is: it starts a battle.)
-                    let play = panel::hero_button(ui, "PLAY THIS MISSION", vec2(300.0, 52.0), unlocked);
+                    // (Big and lit, as the campaign's START MISSION is: it starts a battle.)
+                    let play = panel::hero_button(ui, "PLAY THIS MISSION", PLAY, unlocked);
                     let play = if unlocked { play } else { play.on_hover_text(t("Win the missions before it first")) };
                     if play.clicked() {
                         *action = TimelineAction::Play { campaign: c.id.clone(), mission: index };
                     }
                     if !unlocked {
-                        ui.label(RichText::new(t("Locked: the campaign gets here in its own time")).font(body(12.0)).color(STEEL));
+                        ui.add(egui::Label::new(RichText::new(t("Locked: the campaign gets here in its own time")).font(body(12.0)).color(STEEL)).wrap());
                     }
                 });
+                fit.measured(&ctx, "under the briefing", 80.0, ui.min_rect().bottom() - under);
             });
         });
         go
@@ -580,7 +629,7 @@ fn told_text(ui: &mut egui::Ui, text: &str, telling: &mut Option<f64>, now: f64,
         let at = galley.pos_from_cursor(CCursor::new(shown)).translate(rect.min.to_vec2());
         let blink = ((now * 3.0).fract() < 0.6) as u8 as f32;
         let block = Rect::from_min_size(pos2(at.min.x + 1.0, at.center().y - font.size * 0.55), vec2(font.size * 0.5, font.size * 1.1));
-        ui.painter().rect_filled(block, 1.0, AMBER.gamma_multiply(0.4 + 0.6 * blink));
+        ui.painter().rect_filled(block, 0.0, LIVE.gamma_multiply(0.4 + 0.6 * blink));
         ui.scroll_to_rect(block, None);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t("Click to read it all at once")));
         w::focus_ring(ui, &response, rect.shrink(1.0));
@@ -593,7 +642,7 @@ fn told_text(ui: &mut egui::Ui, text: &str, telling: &mut Option<f64>, now: f64,
 }
 
 /// The chronicle's ribbon: its eras in bands over its chapters' line, each chapter a node
-/// with its date over it and its title under it; the one shown in brass, ringed by how far
+/// with its date over it and its title under it; the one shown alight, ringed by how far
 /// PLAY THE CHRONICLE has read it (`read`). Returns the node clicked.
 fn ribbon(ui: &mut egui::Ui, chapter: usize, read: Option<f32>) -> Option<usize> {
     let width = ui.available_width();
@@ -604,12 +653,12 @@ fn ribbon(ui: &mut egui::Ui, chapter: usize, read: Option<f32>) -> Option<usize>
     let gap = (rect.width() - 40.0) / count as f32;
     let x_of = |i: usize| rect.min.x + 20.0 + gap * (i as f32 + 0.5);
     let line_y = rect.min.y + 56.0;
-    // Lettering centred on at most `rows` lines in `width`: a size smaller, and tighter, before
-    // it is cut short.
-    let fitted = |text: &str, size: f32, color: Color32, width: f32, spacing: f32, rows: usize| {
+    // Lettering centred on at most `rows` lines in `width`: a size smaller, and then its letters closer,
+    // before it is cut short (German's DAS ZEITALTER VON CORE over its one chapter).
+    let fitted = |text: &str, size: f32, color: Color32, width: f32, rows: usize| {
         let mut galley = None;
-        for (size, spacing) in [(size, spacing), (size - 1.0, spacing * 0.3)] {
-            let mut job = LayoutJob::single_section(text.to_string(), TextFormat { font_id: strong(size), color, extra_letter_spacing: tracking(spacing), ..Default::default() });
+        for (size, extra_letter_spacing) in [(size, 0.0), (size - 0.5, 0.0), (size - 1.0, 0.0), (size - 1.5, 0.0), (size - 1.5, -0.5)] {
+            let mut job = LayoutJob::single_section(text.to_string(), TextFormat { extra_letter_spacing, ..TextFormat::simple(strong(size), color) });
             job.wrap = egui::text::TextWrapping { max_width: width, max_rows: rows, break_anywhere: rows == 1, overflow_character: Some('…') };
             job.halign = Align::Center;
             let laid = painter.layout_job(job);
@@ -621,16 +670,19 @@ fn ribbon(ui: &mut egui::Ui, chapter: usize, read: Option<f32>) -> Option<usize>
         }
         galley.expect("laid out at least once")
     };
-    // The eras: a band over each run of their chapters, named.
+    // The eras: a band over each run of their chapters, named (the first's and the last's out to the
+    // ends of the chapters' line: an era of one chapter needs the room for its name).
     for (era, name) in ERAS.iter().enumerate() {
         let Some(first) = CHAPTERS.iter().position(|c| c.era == era) else { continue };
         let last = CHAPTERS.iter().rposition(|c| c.era == era).unwrap_or(first);
         let colour = ERA_COLOURS[era];
-        let band = Rect::from_min_max(pos2(x_of(first) - gap * 0.47, rect.min.y + 8.0), pos2(x_of(last) + gap * 0.47, rect.min.y + 26.0));
+        let from = if first == 0 { rect.min.x + 14.0 } else { x_of(first) - gap * 0.47 };
+        let to = if last + 1 == count { rect.max.x - 14.0 } else { x_of(last) + gap * 0.47 };
+        let band = Rect::from_min_max(pos2(from, rect.min.y + 8.0), pos2(to, rect.min.y + 26.0));
         let on = CHAPTERS[chapter].era == era;
-        painter.rect_filled(band, 2.0, colour.gamma_multiply(if on { 0.45 } else { 0.22 }));
-        painter.rect_stroke(band, 2.0, Stroke::new(1.0, colour.gamma_multiply(if on { 1.0 } else { 0.6 })), egui::StrokeKind::Inside);
-        let label = fitted(t(name), 9.5, if on { TEXT_BRIGHT } else { TEXT }, band.width() - 6.0, 0.8, 1);
+        painter.rect_filled(band, 0.0, colour.gamma_multiply(if on { 0.45 } else { 0.22 }));
+        painter.rect_stroke(band, 0.0, Stroke::new(1.0, colour.gamma_multiply(if on { 1.0 } else { 0.6 })), egui::StrokeKind::Inside);
+        let label = fitted(t(name), 9.5, if on { TEXT_BRIGHT } else { TEXT }, band.width() - 4.0, 1);
         painter.galley(pos2(band.center().x, band.center().y - label.size().y / 2.0), label, TEXT);
     }
     painter.line_segment([pos2(rect.min.x + 14.0, line_y), pos2(rect.max.x - 14.0, line_y)], Stroke::new(2.0, LINE_HI));
@@ -650,31 +702,31 @@ fn ribbon(ui: &mut egui::Ui, chapter: usize, read: Option<f32>) -> Option<usize>
         let r = if on { 8.5 } else if hot { 7.0 } else { 5.5 };
         painter.circle_filled(p, if on { r + 4.5 } else { r + 2.0 }, INSET);
         painter.circle_filled(p, r + 2.0, Color32::from_black_alpha(200));
-        painter.circle_filled(p, r, if on { AMBER } else { colour });
+        painter.circle_filled(p, r, if on { LIVE } else { colour });
         if on {
-            painter.circle_stroke(p, r + 4.0, Stroke::new(1.5, AMBER_BRIGHT.gamma_multiply(0.5)));
+            painter.circle_stroke(p, r + 4.0, Stroke::new(1.5, LIVE_BRIGHT.gamma_multiply(0.5)));
             if let Some(read) = read {
                 // How far it has been read: an arc round from the top.
                 let points: Vec<egui::Pos2> = (0..=48).map(|s| {
                     let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * read * s as f32 / 48.0;
                     p + vec2(a.cos(), a.sin()) * (r + 4.0)
                 }).collect();
-                painter.add(egui::Shape::line(points, Stroke::new(2.2, AMBER_BRIGHT)));
+                painter.add(egui::Shape::line(points, Stroke::new(2.2, LIVE_BRIGHT)));
             } else {
-                painter.circle_stroke(p, r + 4.0, Stroke::new(1.5, AMBER_BRIGHT));
+                painter.circle_stroke(p, r + 4.0, Stroke::new(1.5, LIVE_BRIGHT));
             }
         }
         let text = if on {
-            AMBER_BRIGHT
+            CREAM_BRIGHT
         } else if hot {
             TEXT
         } else {
             STEEL
         };
-        let date = fitted(t(c.dateline), 9.5, if on { AMBER } else { STEEL_DIM }, gap - 6.0, 0.4, 1);
+        let date = fitted(t(c.dateline), 9.5, if on { CREAM } else { STEEL_DIM }, gap - 6.0, 1);
         painter.galley(pos2(p.x, line_y - 26.0), date, STEEL);
         // Its title centred under it on at most two lines.
-        painter.galley(pos2(p.x, line_y + 16.0), fitted(t(c.title), 10.5, text, gap - 6.0, 0.8, 2), text);
+        painter.galley(pos2(p.x, line_y + 16.0), fitted(t(c.title), 10.5, text, gap - 6.0, 2), text);
         w::focus_ring(ui, &response, hit.shrink(4.0));
         if response.on_hover_text(t(c.title)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             clicked = Some(k);
@@ -691,7 +743,7 @@ struct Node {
 }
 
 /// A campaign's track: a line with a node for each mission, its worlds as bands over it, each
-/// with the planet; the chosen one in brass. Returns the node clicked.
+/// with the planet; the chosen one alight. Returns the node clicked.
 fn strip(ui: &mut egui::Ui, nodes: &[Node], selected: usize, planets: &mut crate::planet::Planets) -> Option<usize> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 90.0), Sense::hover());
@@ -713,8 +765,8 @@ fn strip(ui: &mut egui::Ui, nodes: &[Node], selected: usize, planets: &mut crate
         }
         if !world.is_empty() {
             let band = Rect::from_min_max(pos2(x_of(i) - gap * 0.45, rect.min.y + 8.0), pos2(x_of(j) + gap * 0.45, rect.min.y + 30.0));
-            painter.rect_filled(band, 2.0, nodes[i].colour.gamma_multiply(0.35));
-            painter.rect_stroke(band, 2.0, Stroke::new(1.0, nodes[i].colour.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+            painter.rect_filled(band, 0.0, nodes[i].colour.gamma_multiply(0.35));
+            painter.rect_stroke(band, 0.0, Stroke::new(1.0, nodes[i].colour.gamma_multiply(0.8)), egui::StrokeKind::Inside);
             let orb = pos2(band.min.x + 11.0, band.center().y);
             let room = band.width() - 26.0;
             if room > 10.0 {
@@ -743,12 +795,12 @@ fn strip(ui: &mut egui::Ui, nodes: &[Node], selected: usize, planets: &mut crate
         // round the one chosen.
         painter.circle_filled(c, if on { r + 4.5 } else { r + 2.0 }, INSET);
         painter.circle_filled(c, r + 2.0, Color32::from_black_alpha(200));
-        painter.circle_filled(c, r, if on { AMBER } else { node.colour });
+        painter.circle_filled(c, r, if on { LIVE } else { node.colour });
         if on {
-            painter.circle_stroke(c, r + 4.0, Stroke::new(1.5, AMBER_BRIGHT));
+            painter.circle_stroke(c, r + 4.0, Stroke::new(1.5, LIVE_BRIGHT));
         }
         let color = if on {
-            AMBER_BRIGHT
+            CREAM_BRIGHT
         } else if hot {
             TEXT
         } else {

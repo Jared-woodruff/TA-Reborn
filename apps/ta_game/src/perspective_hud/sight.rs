@@ -20,7 +20,7 @@ use super::{PHOSPHOR, PHOSPHOR_DIM, View};
 use crate::game::Game;
 use crate::palette::health_color;
 use crate::perspective::{Marked, Perspective};
-use crate::theme::{AMBER, AMBER_BRIGHT, AMBER_DIM, GREEN, RED};
+use crate::theme::{CREAM_BRIGHT, CREAM_DIM, GREEN, RED, WARN};
 
 /// The window the crew looks out through, as the glass has it this frame: what is written over
 /// the world keeps inside it.
@@ -171,13 +171,13 @@ pub(super) fn readiness(pen: &Pen, c: Pos2, r: f32, p: &Perspective, rd: &Readou
         // Its number (and a stockpile's count) outside the arc's middle.
         if numbered && let Some(slot) = arcs.first() {
             let at = c + clock(slot.middle.to_radians()) * pen.s(r + 14.0);
-            pen.text(at, Align2::CENTER_CENTER, format!("{}", i + 1), 13.0, if w.ready || starved { col } else { AMBER.gamma_multiply(0.85) });
+            pen.text(at, Align2::CENTER_CENTER, format!("{}", i + 1), 13.0, if w.ready || starved { col } else { WARN.gamma_multiply(0.85) });
         }
         if w.stockpile
             && let Some(slot) = arcs.last()
         {
             let at = c + clock(slot.middle.to_radians()) * pen.s(r + 14.0) + vec2(0.0, pen.s(15.0));
-            pen.text(at, Align2::CENTER_CENTER, format!("×{}", rd.stockpile), 12.0, AMBER_BRIGHT);
+            pen.text(at, Align2::CENTER_CENTER, format!("×{}", rd.stockpile), 12.0, CREAM_BRIGHT);
         }
     }
 }
@@ -198,7 +198,7 @@ pub(super) fn elevation(pen: &Pen, c: Pos2, x: f32, rd: &Readouts) {
         let share = quarter as f32 / 4.0;
         pen.line(at(0.0, share), at(-long, share), 1.5, dim);
     }
-    let colour = if lob.short { RED } else { AMBER_BRIGHT };
+    let colour = if lob.short { RED } else { CREAM_BRIGHT };
     pen.line(at(0.0, 0.0), at(0.0, lob.share), 3.4, colour);
     let tip = at(2.5, lob.share);
     pen.fill(vec![tip, tip + vec2(-pen.s(9.0), -pen.s(5.0)), tip + vec2(-pen.s(9.0), pen.s(5.0))], colour);
@@ -210,7 +210,7 @@ pub(super) fn elevation(pen: &Pen, c: Pos2, x: f32, rd: &Readouts) {
 /// the energy for the shot (`starved`).
 fn charge(pen: &Pen, c: Pos2, r: f32, share: f32, starved: bool) {
     let full = share >= 1.0;
-    let colour = if starved { RED } else if full { PHOSPHOR } else { AMBER_BRIGHT };
+    let colour = if starved { RED } else if full { PHOSPHOR } else { WARN };
     pen.circle(c, r, 1.2, PHOSPHOR_DIM.gamma_multiply(0.55));
     pen.arc(c, r, 0.0, std::f32::consts::TAU * share.clamp(0.0, 1.0), if full { 4.4 } else { 3.0 }, colour);
 }
@@ -323,7 +323,7 @@ fn fitted(units: &[(f32, ta_sim::UnitId, bool)], before: &[ta_sim::UnitId]) -> V
 
 /// The other units in view: the enemy's in small red brackets (those firing at this unit
 /// brighter), friends near by as green carets over them; what radar alone sees as a contact, a
-/// dim amber mark of one size (not what it is, nor what it fires at: the map shows radar's
+/// dim, colourless mark of one size (not what it is, nor what it fires at: the map shows radar's
 /// contacts as plain blips).
 pub(super) fn marks(pen: &Pen, view: &View, window: &Window, p: &Perspective, game: &Game, now: f64) {
     let me = game.sim.unit(p.unit).map_or(game.local_player, |u| u.owner);
@@ -368,7 +368,7 @@ pub(super) fn marks(pen: &Pen, view: &View, window: &Window, p: &Perspective, ga
         let a = (1.0 - dist / 1900.0).clamp(0.35, 0.85);
         if !visible {
             let Some(q) = view.project(pos).filter(|q| window.reaches(*q, 20.0)) else { continue };
-            corners(pen, Rect::from_center_size(q, Vec2::splat(pen.s(16.0))), pen.s(5.0), 1.2, AMBER_DIM.gamma_multiply(a));
+            corners(pen, Rect::from_center_size(q, Vec2::splat(pen.s(16.0))), pen.s(5.0), 1.2, CREAM_DIM.gamma_multiply(a));
             continue;
         }
         let b = if fit { unit_box(view, game, u, pos, &mut corners_at) } else { standing_box(view, game, u, pos, &mut places) };
@@ -390,7 +390,7 @@ fn firing_at(u: &ta_sim::Unit, p: &Perspective) -> bool {
 }
 
 /// The target, bracketed where it stands: corners round it (closing in from wider as it is taken,
-/// amber), its hull along the bracket's foot, and one line by it, its name and its range: under
+/// cream), its hull along the bracket's foot, and one line by it, its name and its range: under
 /// it, else over it, beside it, wherever keeps it off the sight's own marks (`avoid`) and inside
 /// the window. Out of the window, a chevron on the threats' ring points the way to it, with the
 /// same line. Returns where the line was written.
@@ -415,7 +415,7 @@ fn target_bracket(pen: &Pen, view: &View, window: &Window, p: &Perspective, game
     let frac = (u.health / u.max_health(ty).max(Fx::ONE)).to_f32().clamp(0.0, 1.0);
     let since = p.hud.target.filter(|t| t.0 == id).map_or(now, |t| t.1);
     let taken = crate::perspective::ease(((now - since) as f32 / 0.3).clamp(0.0, 1.0));
-    // NAME · 0000 M: the name in the side's colour, the range (metres) in amber.
+    // NAME · 0000 M: the name in the side's colour, the range (metres) in cream.
     let size = 16.0;
     let name = pen.fitted(&upper(td(&ty.def.display_name)), size, pen.s(220.0));
     let figure = format!(" · {:04} {}", metres(range).round().min(9999.0) as i32, t("M"));
@@ -423,7 +423,7 @@ fn target_bracket(pen: &Pen, view: &View, window: &Window, p: &Perspective, game
     let line_size = vec2(nw + fw, pen.s(size));
     let line = |r: Rect| -> Rect {
         pen.text(r.left_center(), Align2::LEFT_CENTER, name.clone(), size, name_col);
-        pen.text(pos2(r.left() + nw, r.center().y), Align2::LEFT_CENTER, figure.clone(), size, AMBER_BRIGHT);
+        pen.text(pos2(r.left() + nw, r.center().y), Align2::LEFT_CENTER, figure.clone(), size, CREAM_BRIGHT);
         r
     };
     // How it was marked last frame. (In the window, a round one's circle, it is bracketed; out of
@@ -447,7 +447,7 @@ fn target_bracket(pen: &Pen, view: &View, window: &Window, p: &Perspective, game
             // At least so big; while being taken, wider.
             let b = b.expand(pen.s(5.0)).union(Rect::from_center_size(b.center(), Vec2::splat(pen.s(26.0))));
             let b = Rect::from_center_size(b.center(), b.size() * (1.0 + (1.0 - taken) * 1.4));
-            let col = AMBER_BRIGHT.gamma_multiply(0.55 + 0.45 * taken);
+            let col = CREAM_BRIGHT.gamma_multiply(0.55 + 0.45 * taken);
             corners(pen, b, pen.s(12.0), 2.2, col);
             // The hull along its foot.
             let bar = Rect::from_min_size(pos2(b.left(), b.bottom() + pen.s(4.0)), vec2(b.width(), pen.s(3.0)));
@@ -470,7 +470,7 @@ fn target_bracket(pen: &Pen, view: &View, window: &Window, p: &Perspective, game
             let (c, radii) = window.ring(pen);
             let dir = view.toward(at + Vec3::Y * ty.model.height.to_f32() * 0.5);
             let q = on_ring(c, radii, dir);
-            let mark = chevron(pen, q, dir, 13.0, AMBER_BRIGHT, 1.0);
+            let mark = chevron(pen, q, dir, 13.0, CREAM_BRIGHT, 1.0);
             // Its line inside the chevron, else beside it, clear of the sight's own marks.
             let inward = (c - q).normalized();
             let anchor = q + inward * pen.s(26.0);
@@ -507,7 +507,7 @@ pub(super) fn destroyed(pen: &Pen, view: &View, mark: &Marked, since: f64, now: 
     let close = crate::perspective::ease((age / 0.35).clamp(0.0, 1.0));
     let fade = 1.0 - ((age - 0.5) / 0.25).clamp(0.0, 1.0);
     let r = Rect::from_center_size(b.center(), b.size() * (1.0 - close * 0.8));
-    corners(pen, r, pen.s(12.0), 2.2, AMBER_BRIGHT.gamma_multiply(fade));
+    corners(pen, r, pen.s(12.0), 2.2, CREAM_BRIGHT.gamma_multiply(fade));
     pen.text(pos2(b.center().x, b.center().y - pen.s(2.0)), Align2::CENTER_CENTER, t("DESTROYED"), 16.0, RED.gamma_multiply(fade * close.max(0.4)));
 }
 
@@ -549,8 +549,8 @@ pub(super) fn threats(pen: &Pen, view: &View, window: &Window, p: &Perspective, 
     let Some(me) = game.sim.unit(p.unit) else { return room };
     let (c, radii) = window.ring(pen);
     // Per bearing: the nearest's distance, whether any of them is firing at the unit, the way to
-    // the nearest, and whether any of them is seen (radar's contacts alone: dim amber, as their
-    // marks, and not whether they fire at the unit).
+    // the nearest, and whether any of them is seen (radar's contacts alone: dim and colourless,
+    // as their marks, and not whether they fire at the unit).
     let mut ways: [(f32, bool, Vec2, bool); BEARINGS] = [(f32::MAX, false, Vec2::ZERO, false); BEARINGS];
     for u in game.sim.units() {
         if u.dead || u.carried_by.is_some() || !game.sim.is_enemy(me.owner, u.owner) {
@@ -589,7 +589,7 @@ pub(super) fn threats(pen: &Pen, view: &View, window: &Window, p: &Perspective, 
         let near = (1.0 - dist / 1400.0).clamp(0.0, 1.0);
         let size = 9.0 + 6.0 * near;
         let a = if on_us { pulse } else { 0.45 + 0.4 * near };
-        room.push(chevron(pen, on_ring(c, radii, dir), dir, size, (if visible { RED } else { AMBER_DIM }).gamma_multiply(a), if on_us { 1.2 } else { 1.0 }));
+        room.push(chevron(pen, on_ring(c, radii, dir), dir, size, (if visible { RED } else { CREAM_DIM }).gamma_multiply(a), if on_us { 1.2 } else { 1.0 }));
     }
     // Hits from out of the window: the chevron the way each came from, bright, and the window's
     // edge glowing red on that side. (An attacker in the window is bracketed, blinking.)
@@ -749,7 +749,7 @@ pub(super) fn message(pen: &Pen, window: &Window, p: &Perspective, now: f64, avo
     }
     let clear = |r: &Rect| window.holds(*r) && !avoid.iter().any(|a| a.intersects(*r)) && !keys.is_some_and(|k| k.expand(pen.s(6.0)).intersects(*r));
     let place = places.iter().copied().find(clear).unwrap_or_else(|| window.pull_in(Rect::from_center_size(pos2(low.x, window.rect.top() + pen.s(if window.round { 120.0 } else { 46.0 })), size)));
-    pen.name(place.center(), Align2::CENTER_CENTER, shown, 17.0, (if line.urgent { RED } else { AMBER_BRIGHT }).gamma_multiply(a));
+    pen.name(place.center(), Align2::CENTER_CENTER, shown, 17.0, (if line.urgent { RED } else { CREAM_BRIGHT }).gamma_multiply(a));
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@
 //! `pages/supcom_wizard.rs` draws it, and drives it.
 
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use ta_ui::i18n::n;
 
@@ -35,10 +36,10 @@ pub enum Kind {
 /// The wizard's steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Step {
-    /// The copy of the game found, or what is needed without it.
+    /// The copy of the game looked for, or what is needed without it; past by itself once it is found.
     #[default]
     Game,
-    /// What to make: a row for each part, ticked, with what it takes.
+    /// What to make: each part, ticked, with what it takes.
     Choose,
     /// The parts ticked, made one after another.
     Import,
@@ -131,6 +132,10 @@ pub struct Wizard {
     /// UPDATE ALL's import, held until the game is found: begun then, by itself (without it,
     /// nothing is under way and the dialog says what is needed).
     pub awaiting_game: bool,
+    /// How long its parts have been under way, for the time left: not what they waited for (the game to
+    /// close, an answer), and when that was last reckoned, while one is.
+    pub took: Duration,
+    reckoned: Option<Instant>,
 }
 
 impl Wizard {
@@ -170,6 +175,17 @@ impl Wizard {
         self.step = Step::Import;
         self.stopping = false;
         self.unseen = false;
+        self.took = Duration::ZERO;
+        self.reckoned = None;
+    }
+
+    /// Counts the time a part has been under way, up to `now`.
+    pub fn reckon(&mut self, now: Instant) {
+        let making = self.parts.iter().any(|p| p.fate == Fate::Making);
+        if let Some(before) = self.reckoned.filter(|_| making) {
+            self.took += now.saturating_duration_since(before);
+        }
+        self.reckoned = making.then_some(now);
     }
 
     /// Its import is under way: a part waiting its turn, asked about or being made.
@@ -279,7 +295,7 @@ impl Wizard {
     /// Whether a capture may take its picture: its step reached, its import ended (or, with
     /// `TA_SUPCOM_SHOT_IMPORTING=1`, while it is under way).
     pub fn capture_ready(&self) -> bool {
-        let during = std::env::var_os("TA_SUPCOM_SHOT_IMPORTING").is_some_and(|v| v == "1");
+        let during = crate::supcom::shot_importing().is_some();
         self.auto.is_none() && (!self.running() || (during && self.in_hand().is_some()))
     }
 }
@@ -405,6 +421,32 @@ mod tests {
         assert_eq!(wizard.parts.iter().map(|p| p.tab).collect::<Vec<_>>(), [Tab::Factions, Tab::Music]);
         wizard.close();
         assert!(wizard.shown && wizard.running(), "under way, it goes on with the dialog closed");
+    }
+
+    /// The time its parts have been under way is counted while one is, not what they wait for between: what is
+    /// left is told by it.
+    #[test]
+    fn the_time_waited_is_not_the_time_worked() {
+        let mut wizard = Wizard::default();
+        wizard.open(Kind::First, &ORDER);
+        wizard.begin(vec![Tab::Factions, Tab::Music]);
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        wizard.reckon(at(0));
+        wizard.reckon(at(50));
+        assert_eq!(wizard.took, Duration::ZERO, "nothing started");
+        wizard.set(Tab::Factions, Fate::Making);
+        wizard.reckon(at(60));
+        wizard.reckon(at(90));
+        assert_eq!(wizard.took, Duration::from_secs(30));
+        wizard.set(Tab::Factions, Fate::Ended { went: Went::Well, words: String::new(), failed: Vec::new() });
+        wizard.reckon(at(200));
+        wizard.set(Tab::Music, Fate::Making);
+        wizard.reckon(at(500));
+        wizard.reckon(at(505));
+        assert_eq!(wizard.took, Duration::from_secs(35), "not the wait between");
+        wizard.begin(vec![Tab::Menus]);
+        assert_eq!(wizard.took, Duration::ZERO, "another import, from the start");
     }
 
     /// A part in hand, or the next about to start, holds the game back (it would be made under

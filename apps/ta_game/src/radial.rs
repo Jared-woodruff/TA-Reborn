@@ -105,8 +105,6 @@ pub struct Entry {
     pub glyph: Option<Glyph>,
     pub picture: Option<usize>,
     pub label: String,
-    /// A second line: what it costs.
-    pub detail: Option<String>,
     /// The action its key is bound to, and the key as the player has it.
     pub action: Option<&'static str>,
     pub key: Option<String>,
@@ -133,7 +131,7 @@ pub struct Entry {
 
 impl Entry {
     pub(crate) fn new(id: Id, glyph: Glyph, label: impl Into<String>, hint: impl Into<String>) -> Entry {
-        Entry { id, glyph: Some(glyph), picture: None, label: label.into(), detail: None, action: None, key: None, hint: hint.into(), tone: Tone::Normal, lit: false, count: 0, opens: false, stays: false, cost: None, disabled: false, ground: None }
+        Entry { id, glyph: Some(glyph), picture: None, label: label.into(), action: None, key: None, hint: hint.into(), tone: Tone::Normal, lit: false, count: 0, opens: false, stays: false, cost: None, disabled: false, ground: None }
     }
 
     /// It cannot be made now, for `why` (shown where its hint is).
@@ -799,12 +797,6 @@ fn confirm_ring(game: &Game) -> Vec<Entry> {
     ]
 }
 
-/// What a unit type costs, as a second line.
-fn cost_line(game: &Game, ty: usize) -> String {
-    let k = game.sim.types.get(ty);
-    format!("{:.0} · {:.0}", k.cost_metal.to_f32(), k.cost_energy.to_f32())
-}
-
 /// A unit type as a choice: its picture, name and cost, and what it is.
 fn type_entry(game: &Game, id: Id, ty: usize, builder: &ta_sim::UnitType) -> Entry {
     let k = game.sim.types.get(ty);
@@ -822,7 +814,6 @@ fn type_entry(game: &Game, id: Id, ty: usize, builder: &ta_sim::UnitType) -> Ent
     e.glyph = None;
     e.picture = Some(ty);
     e.ground = Some(Domain::of(k, &game.sim.data.move_classes));
-    e.detail = Some(cost_line(game, ty));
     e.cost = Some((k.cost_metal.to_f32(), k.cost_energy.to_f32()));
     e
 }

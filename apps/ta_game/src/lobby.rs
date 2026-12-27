@@ -126,7 +126,7 @@ pub struct NetLobby {
     closing: bool,
     /// The dialog of the rules is open; the host's of the maps, and the one pointed out in it.
     rules_open: bool,
-    choosing: Option<maps::Choosing>,
+    choosing: Option<crate::map_dialog::Choosing>,
     /// Host: our maps' digests by file stem, to tell who has the battle's map, and their names
     /// (told with the lobby, for those without a copy).
     own_maps: BTreeMap<String, u64>,
@@ -216,7 +216,8 @@ impl NetLobby {
     fn hosting_with(mut host: Host, name: &str, assets: &Assets, state: Lobby) -> NetLobby {
         host.set_host_name(name);
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-        let beacon = Beacon::new().map_err(|e| log::info!("not announcing the lobby on the LAN: {e}")).ok().map(|b| (b, host.port, assets.network_hash()));
+        // (A lobby staged for a capture is nobody's to join.)
+        let beacon = if staged::is_on() { None } else { Beacon::new().map_err(|e| log::info!("not announcing the lobby on the LAN: {e}")).ok() }.map(|b| (b, host.port, assets.network_hash()));
         let address = local_address(host.port);
         let own_maps = assets.compatibility.map_digests().into_iter().collect();
         let titles = assets.maps.iter().map(|m| (m.name.clone(), m.title.clone())).collect();

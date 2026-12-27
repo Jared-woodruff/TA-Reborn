@@ -1,19 +1,19 @@
-"""Draws the achievement badges (original art for TA Reborn): a medallion for each achievement of
-`crates/ta_config/src/achievements.rs`, read from there in its order. Its rim and glyph are struck in
-the metal of its tier (bronze, silver, gold, platinum; silver's rim beaded, gold's in a laurel,
-platinum's with a crest star and gems as well) over an enamel field in its category's colour; each
-part lit from the top left through its bevel, outlined in near-black and given a soft shadow. The
-glyph is the achievement's `badge` (GLYPHS below, each drawn on a 64-unit grid). A last cell holds
-the badge of a secret achievement not yet earned.
+"""Draws the dies of the achievements' medals, the rank plates and the medals of the benchmark's classes (original
+art for TA Reborn): what stands on each of them, one shape a die. The interface strikes the pieces itself, at the size
+they are shown (`crates/ta_ui/src/mint.rs`: their frames, their metal and their light).
 
-The atlas (`crates/ta_ui/badges/achievements.png`) is COLS cells a row, CELL pixels each, the badges
-drawn SS times over and brought down. The interface greys a badge not earned itself.
+A die is a picture of distances: how far each place of it lies inside its shape or outside, from OUT units out (black)
+to IN units in (white), 2.5 pixels a unit. A distance goes over from pixel to pixel in a straight line, so an edge is
+sharp and a bevel flat however large the piece is struck.
 
-    python tools/profiles/badges.py [--out crates/ta_ui/badges] [--preview <dir>] [--only id,id]
-    python tools/profiles/badges.py --ranks [--preview <dir>]    (the rank insignia, ranks.png)
+The shapes: the glyph of each achievement (`badge` in `crates/ta_config/src/achievements.rs`, read from there; GLYPHS
+below, each drawn on a 64-unit grid), those of the benchmark's CLASSES, and an insignia for each rank of
+`ta_config::profiles::RANKS`.
 
-Needs numpy, Pillow and resvg (https://github.com/linebender/resvg) on the PATH; then `oxipng -o 3`
-the atlas.
+    python tools/profiles/badges.py [--out crates/ta_ui/dies] [--preview <dir>]
+
+Needs numpy, Pillow and resvg (https://github.com/linebender/resvg) on the PATH; then `oxipng -o 3` the picture. To see
+the pieces themselves: `TA_LOOK_OUT=<dir> cargo test -p ta_ui --lib every_piece_on_a_sheet -- --ignored`.
 """
 import argparse
 import math
@@ -22,45 +22,19 @@ import re
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image, ImageDraw
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-CELL = 128
-COLS = 16
-SS = 4
-PX = CELL * SS  # the canvas, in pixels; SVG units are the cell's pixels
-
-# Metals: albedo, specular colour, shininess, specular strength.
-METALS = {
-    "Bronze": ((0.74, 0.45, 0.24), (1.0, 0.82, 0.62), 24.0, 0.55),
-    "Silver": ((0.76, 0.78, 0.81), (1.0, 1.0, 1.0), 38.0, 0.70),
-    "Gold": ((0.95, 0.73, 0.27), (1.0, 0.95, 0.72), 30.0, 0.75),
-    "Platinum": ((0.86, 0.90, 0.94), (0.92, 1.0, 1.0), 46.0, 0.85),
-    "steel": ((0.48, 0.50, 0.52), (0.90, 0.93, 0.96), 34.0, 0.55),
-    "gem": ((0.10, 0.52, 0.74), (0.85, 1.0, 1.0), 70.0, 0.95),
-    "brass": ((0.88, 0.66, 0.30), (1.0, 0.92, 0.70), 28.0, 0.70),
-}
-# Enamel of each category's field.
-ENAMEL = {
-    "Campaign": (0.11, 0.22, 0.40),
-    "Skirmish": (0.40, 0.10, 0.09),
-    "Multiplayer": (0.06, 0.30, 0.30),
-    "Battle": (0.21, 0.26, 0.12),
-    "Industry": (0.34, 0.22, 0.06),
-    "Service": (0.25, 0.14, 0.37),
-    "hidden": (0.09, 0.09, 0.10),
-}
-EDGE = (0.035, 0.035, 0.04)
-LIGHT = np.array([-0.50, -0.72, 0.60])
-LIGHT /= np.linalg.norm(LIGHT)
-HALF = LIGHT + np.array([0.0, 0.0, 1.0])
-HALF /= np.linalg.norm(HALF)
-
-CX, CY = 64.0, 65.0  # the medallion's centre
-R_RIM, R_FIELD = 49.0, 40.0
-GLYPH = 0.88  # the glyph's 64 units, in cell units / 64
+CELL = 128.0     # a piece is drawn on so many units each way
+DIE = 224        # a die's pixels each way (`mint.rs` has these numbers too)
+DIE_COLS = 12    # dies a row
+FINE = 2.5       # a die's pixels a unit: it covers the middle 89.6 units of the cell
+OUT, IN = 1.5, 3.0  # how far out of a shape and into it distances are told (units)
+OVER = 4         # the shapes are drawn so many times as fine as the dies to measure them
+GLYPH = 1.16     # the glyph's 64 units, in cell units / 64
 
 # ---------------------------------------------------------------------------------------------
 # The catalogue
@@ -207,6 +181,34 @@ def glyph(name):
         s += poly([(21, 43), (29, 43), (28, 54), (20, 54)]) + poly([(35, 43), (43, 43), (44, 54), (36, 54)])
         s += rect(14, 53, 16, 6, 2) + rect(34, 53, 16, 6, 2)
         return masked(s, black(rect(28, 8.5, 8, 2.8, 1.2)))
+    if name == "kbot":
+        # (The benchmark's classes, on the launcher's dies alone: a light kbot, its guns at its sides.)
+        s = rect(26.5, 7, 11, 9, 2.5) + poly([(20, 18), (44, 18), (40, 35), (24, 35)]) + rect(26, 35, 12, 4, 1)
+        s += poly([(24, 39), (31, 39), (29, 55), (22, 55)]) + poly([(33, 39), (40, 39), (42, 55), (35, 55)]) + rect(17, 54, 13, 5, 1.5) + rect(34, 54, 13, 5, 1.5)
+        for x in (7, 46):
+            s += rect(x, 19, 11, 17, 2.5) + rect(x + 1.2, 35, 3.4, 13, 1.2) + rect(x + 6.4, 35, 3.4, 13, 1.2)
+        return masked(s, black(rect(28.5, 10, 7, 2.6, 1)))
+    if name == "howitzer":
+        # (A kbot with a mortar standing on each shoulder.)
+        s = rect(27, 17, 10, 8, 2.5) + poly([(21, 27), (43, 27), (41, 42), (23, 42)]) + rect(25, 42, 14, 4, 1)
+        holes = rect(29, 20, 6, 2.5, 1)
+        for x in (13, 51):
+            s += rect(x - 7, 26, 14, 12, 2) + rect(x - 5, 9, 10, 18, 1) + rect(x - 6.8, 5, 13.6, 7, 1.5) + rect(x - 4, 38, 8, 7, 1.5)
+            holes += rect(x - 6.8, 13.2, 13.6, 1.7, 0) + rect(x - 7, 23.4, 14, 1.6, 0) + rect(x - 3.6, 7, 7.2, 2.6, 1.3)
+        for x, dx in ((25, -3), (39, 3)):
+            s += poly([(x - 5, 46), (x + 5, 46), (x + dx + 5, 56), (x + dx - 5, 56)]) + rect(x + dx - 7.5, 54, 15, 5.5, 1.6)
+        return masked(s, black(holes))
+    if name == "tank":
+        wheels = "".join(circle(14 + 9 * k, 48.5, 2.9) for k in range(5))
+        s = masked(rect(5, 41, 54, 15, 7.5), black(wheels)) + poly([(8, 38.5), (13, 31), (52, 31), (57, 38.5)])
+        return s + path("M17,29 C17,21 21,17 28,17 L37,17 C41,17 43,20 43,24 L43,29 Z") + rect(40, 20.5, 20, 4.2, 1.2) + rect(56, 18.8, 6, 7.6, 1.5) + rect(24, 12.5, 9, 4.5, 1.5)
+    if name == "juggernaut":
+        # (A heavy tank head on, its gun at whoever looks.)
+        treads = "".join(rect(x, y, 13, 2, 0) for x in (4, 47) for y in (31, 37, 43, 49))
+        s = masked(rect(5, 25, 11, 33, 3) + rect(48, 25, 11, 33, 3), black(treads))
+        s += masked(poly([(18, 37), (46, 37), (46, 53), (40, 57), (24, 57), (18, 53)]), black(rect(22, 45, 6, 2.6, 1) + rect(36, 45, 6, 2.6, 1)))
+        turret = poly([(20, 13), (44, 13), (51, 25), (48, 35), (16, 35), (13, 25)]) + rect(37, 7, 7, 6, 1.5)
+        return s + masked(turret, black(circle(32, 24, 9.4))) + ring(32, 24, 6, 3.6)
     if name == "knight":
         horse = path("M18,52 L46,52 L46,47 L42,45 C40,38 45,33 46,25 C47,15 40,8 30,8 L28,3 L23,10 C17,13 13,20 12,26 "
                      "C11,30 13,33 16,33 C19,33 22,31 25,29 C27,35 21,39 20,46 L18,48 Z")
@@ -416,185 +418,7 @@ def star_star(cx, cy, outer, inner):
 
 
 # ---------------------------------------------------------------------------------------------
-# The medallion
-# ---------------------------------------------------------------------------------------------
-
-
-def laurel():
-    """Two branches of leaves round the medallion's lower part, meeting under it."""
-    s = ""
-    for side in (-1, 1):
-        for k in range(8):
-            a = 90 + side * (14 + k * 15.5)
-            r = 55.0
-            x, y = CX + r * math.cos(math.radians(a)), CY + r * math.sin(math.radians(a))
-            rot = a + 90 + side * 38
-            s += ellipse(x, y, 7.2, 2.9, rot)
-        a = 90 + side * 133
-        s += circle(CX + 55 * math.cos(math.radians(a)), CY + 55 * math.sin(math.radians(a)), 2.4)
-    return s
-
-
-def beads():
-    return "".join(circle(CX + 44.5 * math.cos(math.radians(a)), CY + 44.5 * math.sin(math.radians(a)), 1.9) for a in range(0, 360, 12))
-
-
-def crest():
-    return poly(star_points(CX, CY - R_RIM + 1, 12, 5, 5))
-
-
-def gems():
-    return "".join(circle(CX + 44.5 * math.cos(math.radians(a)), CY + 44.5 * math.sin(math.radians(a)), 3.0) for a in (35, 145, 215, 325))
-
-
-class Canvas:
-    def __init__(self, resvg, tmp):
-        self.resvg, self.tmp, self.n = resvg, tmp, 0
-
-    def mask(self, fragment, grow=0.0):
-        """The coverage of `fragment` (SVG in cell units), optionally grown by `grow` units."""
-        self.n += 1
-        src = os.path.join(self.tmp, f"m{self.n}.svg")
-        out = os.path.join(self.tmp, f"m{self.n}.png")
-        body = fragment
-        if grow > 0:
-            body = (f'<g stroke="white" stroke-width="{2 * grow:.2f}" stroke-linejoin="round">'
-                    + fragment.replace('stroke-width="', 'data-w="') + "</g>" + fragment)
-        svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{PX}" height="{PX}" viewBox="0 0 {CELL} {CELL}">{body}</svg>'
-        with open(src, "w", encoding="utf-8") as f:
-            f.write(svg)
-        subprocess.run([self.resvg, src, out], check=True, capture_output=True)
-        img = np.asarray(Image.open(out).convert("RGBA"), dtype=np.float32) / 255.0
-        return img[..., 0] * img[..., 3]
-
-
-def blur(a, r):
-    r = int(round(r))
-    if r < 1:
-        return a
-    k = 2 * r + 1
-    for _ in range(3):
-        for axis in (0, 1):
-            pad = [(r + 1, r), (0, 0)] if axis == 0 else [(0, 0), (r + 1, r)]
-            c = np.cumsum(np.pad(a, pad, mode="edge"), axis=axis)
-            n = a.shape[axis]
-            a = (np.take(c, range(k, k + n), axis=axis) - np.take(c, range(0, n), axis=axis)) / k
-    return a
-
-
-def normals(h, strength):
-    gy, gx = np.gradient(h)
-    n = np.dstack([-gx * strength, -gy * strength, np.ones_like(h)])
-    return n / np.linalg.norm(n, axis=2, keepdims=True)
-
-
-def shade_metal(mask, metal, bevel, polish=True):
-    """A part struck in `metal`: lit through the relief of its coverage (`bevel` units round)."""
-    albedo, spec_rgb, shininess, ks = METALS[metal]
-    b = max(1.0, bevel * SS)
-    h = blur(mask, b) * mask
-    n = normals(h, 2.0 * b)
-    diffuse = np.clip(n @ LIGHT, 0, 1)
-    spec = np.clip(n @ HALF, 0, 1) ** shininess
-    y = np.linspace(0, 1, mask.shape[0])[:, None]
-    sheen = (1.12 - 0.28 * y) if polish else 1.0
-    rgb = np.array(albedo)[None, None, :] * (0.30 + 0.80 * diffuse[..., None]) * np.broadcast_to(sheen, mask.shape)[..., None]
-    rgb += np.array(spec_rgb)[None, None, :] * (ks * spec)[..., None]
-    return np.clip(rgb, 0, 1)
-
-
-def shade_enamel(mask, colour, rim):
-    """The field: enamel, domed a little, darker in the rim's shadow, with a fine engine turning."""
-    yy, xx = np.mgrid[0:PX, 0:PX] / SS
-    d = np.hypot(xx - CX, yy - CY) / R_FIELD
-    dome = np.clip(1 - d * d, 0, 1) ** 0.5
-    h = dome * 0.6 + 0.012 * np.sin(np.hypot(xx - CX, yy - CY) * 2.1)
-    n = normals(h, 26.0)
-    diffuse = np.clip(n @ LIGHT, 0, 1)
-    spec = np.clip(n @ HALF, 0, 1) ** 60
-    shadow = 1 - 0.55 * blur(rim, 3.0 * SS)
-    rgb = np.array(colour)[None, None, :] * (0.55 + 0.75 * diffuse[..., None]) * shadow[..., None]
-    rgb += 0.22 * spec[..., None]
-    return np.clip(rgb, 0, 1)
-
-
-def over(dst, rgb, alpha):
-    a = alpha[..., None]
-    rgb = np.broadcast_to(rgb, dst.shape[:2] + (3,))
-    out = np.empty_like(dst)
-    out[..., :3] = rgb * a + dst[..., :3] * (1 - a)
-    out[..., 3] = alpha + dst[..., 3] * (1 - alpha)
-    return out
-
-
-class Badges:
-    def __init__(self, canvas):
-        self.canvas = canvas
-        self.frames = {}
-
-    def frame(self, tier, category):
-        """The medallion without its glyph (cached by tier and category)."""
-        key = (tier, category)
-        if key in self.frames:
-            return self.frames[key]
-        c = self.canvas
-        metal = tier if tier in METALS else "steel"
-        disc = circle(CX, CY, R_RIM)
-        extra = ""
-        if tier in ("Gold", "Platinum"):
-            extra += laurel()
-        if tier == "Platinum":
-            extra += crest()
-        silhouette = c.mask(disc + extra, grow=1.6)
-        shadow = np.zeros_like(silhouette)
-        dy = int(round(2.4 * SS))
-        shadow[dy:, :] = silhouette[:-dy, :]
-        shadow = blur(shadow, 2.4 * SS) * 0.6
-        out = np.zeros((PX, PX, 4), dtype=np.float32)
-        out[..., 3] = shadow
-        out = over(out, np.array(EDGE), silhouette)
-        if extra:
-            leaves = c.mask(laurel()) if tier in ("Gold", "Platinum") else None
-            if leaves is not None:
-                out = over(out, shade_metal(leaves, metal, 1.2) * 0.86, leaves)
-        rim = c.mask(disc)
-        out = over(out, shade_metal(rim, metal, 3.2), rim)
-        field = c.mask(circle(CX, CY, R_FIELD))
-        groove = c.mask(f'<circle cx="{CX}" cy="{CY}" r="{R_FIELD + 0.9}" fill="none" stroke="white" stroke-width="1.6"/>')
-        out = over(out, np.array(EDGE) * 2.2, groove * 0.85)
-        out = over(out, shade_enamel(field, ENAMEL[category], 1 - field), field)
-        if tier == "Silver":
-            b = c.mask(beads())
-            out = over(out, shade_metal(b, metal, 0.9), b)
-        if tier == "Platinum":
-            g = c.mask(gems())
-            out = over(out, shade_metal(g, "gem", 1.1), g)
-            s = c.mask(crest())
-            out = over(out, shade_metal(s, metal, 1.6), s)
-            dot = c.mask(circle(CX, CY - R_RIM + 1.5, 2.6))
-            out = over(out, shade_metal(dot, "gem", 0.8), dot)
-        self.frames[key] = out
-        return out
-
-    def badge(self, tier, category, glyph_name):
-        out = self.frame(tier, category).copy()
-        metal = tier if tier in METALS else "steel"
-        s = GLYPH
-        g = f'<g transform="translate({CX - 32 * s:.3f} {CY - 32 * s:.3f}) scale({s})">{glyph(glyph_name)}</g>'
-        m = self.canvas.mask(g)
-        field = self.canvas.mask(circle(CX, CY, R_FIELD - 0.5))
-        # Struck into the enamel: a shadow under it first, then the metal.
-        sh = np.zeros_like(m)
-        dx, dy = int(round(0.9 * SS)), int(round(1.5 * SS))
-        sh[dy:, dx:] = m[:-dy, :-dx]
-        sh = blur(sh, 1.4 * SS) * field * 0.8
-        out = over(out, np.zeros(3), sh)
-        out = over(out, shade_metal(m, metal, 1.5), m)
-        return out
-
-
-# ---------------------------------------------------------------------------------------------
-# Rank insignia: a shield each, in the order of `ta_config::profiles::RANKS`
+# Rank insignia, in the order of `ta_config::profiles::RANKS`
 # ---------------------------------------------------------------------------------------------
 
 RANK_TITLES = [
@@ -602,8 +426,6 @@ RANK_TITLES = [
     "Master Sergeant", "Sergeant Major", "Warrant Officer", "Second Lieutenant", "Lieutenant", "Captain", "Major",
     "Lieutenant Colonel", "Colonel", "Brigadier", "Major General", "Lieutenant General", "General", "Commander",
 ]
-SHIELD = "M22,16 Q64,4 106,16 L106,66 C106,94 86,112 64,121 C42,112 22,94 22,66 Z"
-SHIELD_FIELD = "M30,23 Q64,13 98,23 L98,66 C98,89 81,104 64,112 C47,104 30,89 30,66 Z"
 
 
 def stripe(y, x0=38.0, x1=90.0, h=13.0, t=8.0):
@@ -649,153 +471,115 @@ def stars(n):
 
 
 def insignia(grade):
-    """The shield: its rim metal, field enamel, the insignia metal and the insignia (cell units)."""
-    enlisted, officer, general = (0.13, 0.17, 0.11), (0.10, 0.15, 0.28), (0.28, 0.08, 0.08)
+    """What stands on the plate of a rank (cell units)."""
     chevrons = {1: [46], 2: [38, 56], 3: [32, 50], 4: [28, 44, 60], 5: [24, 39, 54], 6: [22, 36, 50], 7: [20, 33, 46], 8: [20, 33, 46]}
     rockers = {3: [76], 5: [78], 6: [72, 86], 7: [68, 80, 92], 8: [68, 80, 92]}
     if grade == 0:
-        return "steel", enlisted, "brass", circle(64, 60, 9) + ring(64, 60, 16, 3)
+        return circle(64, 60, 9) + ring(64, 60, 16, 3)
     if grade <= 8:
         shapes = "".join(stripe(y) for y in chevrons[grade]) + "".join(rocker(y) for y in rockers.get(grade, []))
-        if grade == 8:
-            shapes += poly(star_points(64, 64, 8, 3.4, 5))
-        return "steel", enlisted, "brass", shapes
+        return shapes + (poly(star_points(64, 64, 8, 3.4, 5)) if grade == 8 else "")
     if grade == 9:
-        return "Silver", officer, "Silver", masked(rect(38, 52, 52, 16, 3), black(rect(46, 56, 8, 8) + rect(74, 56, 8, 8)))
-    if grade == 10:
-        return "Silver", officer, "Gold", rect(55, 32, 18, 58, 3)
-    if grade == 11:
-        return "Silver", officer, "Silver", rect(55, 32, 18, 58, 3)
+        return masked(rect(38, 52, 52, 16, 3), black(rect(46, 56, 8, 8) + rect(74, 56, 8, 8)))
+    if grade <= 11:
+        return rect(55, 32, 18, 58, 3)
     if grade == 12:
-        return "Silver", officer, "Silver", rect(43, 32, 15, 58, 3) + rect(70, 32, 15, 58, 3)
-    if grade == 13:
-        return "Gold", officer, "Gold", leaf()
-    if grade == 14:
-        return "Gold", officer, "Silver", leaf()
+        return rect(43, 32, 15, 58, 3) + rect(70, 32, 15, 58, 3)
+    if grade <= 14:
+        return leaf()
     if grade == 15:
-        return "Gold", officer, "Silver", wings()
-    if grade <= 19:
-        return "Gold", general, "Gold", stars(grade - 15)
-    return "Platinum", (0.07, 0.07, 0.09), "Platinum", stars(5)
+        return wings()
+    return stars(min(grade - 15, 5))
 
 
-class Insignia:
-    def __init__(self, canvas):
-        self.canvas = canvas
-
-    def draw(self, grade):
-        c = self.canvas
-        rim_metal, enamel, metal, shapes = insignia(grade)
-        shield = f'<path d="{SHIELD}" fill="white"/>'
-        extra = laurel() if grade == 20 else ""
-        silhouette = c.mask(shield + extra, grow=1.6)
-        shadow = np.zeros_like(silhouette)
-        dy = int(round(2.4 * SS))
-        shadow[dy:, :] = silhouette[:-dy, :]
-        shadow = blur(shadow, 2.4 * SS) * 0.6
-        out = np.zeros((PX, PX, 4), dtype=np.float32)
-        out[..., 3] = shadow
-        out = over(out, np.array(EDGE), silhouette)
-        if extra:
-            leaves = c.mask(laurel())
-            out = over(out, shade_metal(leaves, rim_metal, 1.2) * 0.86, leaves)
-        rim = c.mask(shield)
-        out = over(out, shade_metal(rim, rim_metal, 3.0), rim)
-        field = c.mask(f'<path d="{SHIELD_FIELD}" fill="white"/>')
-        out = over(out, shade_enamel(field, enamel, 1 - field), field)
-        m = c.mask(shapes)
-        sh = np.zeros_like(m)
-        dx, dyy = int(round(0.9 * SS)), int(round(1.5 * SS))
-        sh[dyy:, dx:] = m[:-dyy, :-dx]
-        out = over(out, np.zeros(3), blur(sh, 1.4 * SS) * field * 0.8)
-        out = over(out, shade_metal(m, metal, 1.4), m)
-        if grade == 20:
-            g = c.mask(circle(64, 63, 4.2))
-            out = over(out, shade_metal(g, "gem", 0.8), g)
-        return out
+# ---------------------------------------------------------------------------------------------
+# The dies
+# ---------------------------------------------------------------------------------------------
 
 
-def to_image(arr, size):
-    data = (np.clip(arr, 0, 1) * 255 + 0.5).astype(np.uint8)
-    img = Image.frombytes("RGBa", (PX, PX), data.tobytes())
-    return img.resize((size, size), Image.LANCZOS).convert("RGBA")
+def coverage(resvg, tmp, name, shape):
+    """How much of each fine pixel `shape` (SVG in cell units) covers, over the middle of the cell."""
+    px, across = DIE * OVER, DIE / FINE
+    at = (CELL - across) / 2
+    src, out = (os.path.join(tmp, f"{name}.{kind}") for kind in ("svg", "png"))
+    with open(src, "w", encoding="utf-8") as f:
+        f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{px}" height="{px}" viewBox="{at} {at} {across} {across}">{shape}</svg>')
+    subprocess.run([resvg, src, out], check=True, capture_output=True)
+    img = np.asarray(Image.open(out).convert("RGBA"), dtype=np.float32) / 255.0
+    return img[..., 0] * img[..., 3]
 
 
-def preview(cells, names, path):
-    """Every badge at 96 px with its name, and a strip at 48 and 32 px, on the interface's plate."""
-    n = len(cells)
-    cols = 12
-    rows = (n + cols - 1) // cols
-    cw, ch = 132, 132
-    sheet = Image.new("RGB", (cols * cw, rows * ch + 120), (22, 21, 19))
-    draw = ImageDraw.Draw(sheet)
-    for i, (img, name) in enumerate(zip(cells, names)):
-        x, y = (i % cols) * cw, (i // cols) * ch
-        sheet.paste(img.resize((96, 96), Image.LANCZOS), (x + 18, y + 4), img.resize((96, 96), Image.LANCZOS))
-        draw.text((x + 4, y + 104), name[:21], fill=(200, 196, 186))
-    y0 = rows * ch + 8
-    for i, img in enumerate(cells[:36]):
-        small = img.resize((48, 48), Image.LANCZOS)
-        sheet.paste(small, (8 + i * 52, y0), small)
-        tiny = img.resize((32, 32), Image.LANCZOS)
-        sheet.paste(tiny, (8 + i * 52 + 8, y0 + 60), tiny)
-    sheet.save(path)
+def reach(solid, most):
+    """How far each pixel of `solid` is from the nearest one that is not, up to `most` pixels."""
+    n = solid.shape[0]
+    # Down its column first, then the nearest of its row's columns.
+    down = np.full(solid.shape, float(most), np.float32)
+    for step in range(most):
+        gone = np.ones_like(solid)
+        if step == 0:
+            down[~solid] = 0
+            continue
+        gone[step:, :] = solid[:-step, :]
+        up = np.ones_like(solid)
+        up[:-step, :] = solid[step:, :]
+        down[(~gone | ~up) & (down > step)] = step
+    best = down * down
+    for step in range(1, most):
+        for a, b in ((slice(step, n), slice(0, n - step)), (slice(0, n - step), slice(step, n))):
+            best[:, a] = np.minimum(best[:, a], down[:, b] ** 2 + step * step)
+    return np.sqrt(np.minimum(best, float(most) ** 2))
+
+
+def die(cover):
+    """The distances of a shape, brought down to a die's pixels."""
+    fine = FINE * OVER
+    solid = cover >= 0.5
+    # (From the middle of a pixel to the edge between it and the next.)
+    inside = np.where(solid, reach(solid, int(IN * fine) + 2) - 0.5, -(reach(~solid, int(OUT * fine) + 2) - 0.5)) / fine
+    # (Where the edge itself runs through a pixel it is known more nearly.)
+    edge = (cover > 0.0) & (cover < 1.0)
+    inside = np.where(edge, np.clip(inside, -0.5 / fine, 0.5 / fine) * 0.5 + (cover - 0.5) / fine * 0.5, inside)
+    small = inside.reshape(DIE, OVER, DIE, OVER).mean((1, 3))
+    return (np.clip((small + OUT) / (OUT + IN), 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
+# What stands on the medals of the benchmark's classes (`mint.rs`'s `CLASSES`; the last two are achievements' too).
+CLASSES = ["kbot", "howitzer", "tank", "juggernaut", "helmet", "giant"]
+
+
+def shapes():
+    glyphs = sorted({a["badge"] for a in catalogue()} | {"question"} | set(CLASSES))
+    at = CELL / 2 - 32 * GLYPH
+    return ([(f"rank {grade}", insignia(grade)) for grade in range(len(RANK_TITLES))]
+            + [(name, f'<g transform="translate({at:.3f} {at:.3f}) scale({GLYPH})">{glyph(name)}</g>') for name in glyphs])
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", default=os.path.join(ROOT, "crates", "ta_ui", "badges"))
-    parser.add_argument("--preview")
-    parser.add_argument("--only", help="draw only these achievements (no atlas), for a preview")
-    parser.add_argument("--ranks", action="store_true", help="draw the rank insignia (ranks.png) instead")
+    parser.add_argument("--out", default=os.path.join(ROOT, "crates", "ta_ui", "dies"))
+    parser.add_argument("--preview", help="a folder: the dies with their names on one sheet as well")
     args = parser.parse_args()
     resvg = shutil.which("resvg")
     if not resvg:
         raise SystemExit("resvg is not on the PATH")
-    if args.ranks:
-        with tempfile.TemporaryDirectory() as tmp:
-            drawn = Insignia(Canvas(resvg, tmp))
-            cells = [to_image(drawn.draw(g), CELL) for g in range(len(RANK_TITLES))]
-        atlas = Image.new("RGBA", (COLS * CELL, ((len(cells) + COLS - 1) // COLS) * CELL), (0, 0, 0, 0))
-        for i, img in enumerate(cells):
-            atlas.paste(img, ((i % COLS) * CELL, (i // COLS) * CELL))
-        os.makedirs(args.out, exist_ok=True)
-        out = os.path.join(args.out, "ranks.png")
-        atlas.save(out, optimize=True)
-        print(f"{out}: {len(cells)} insignia, {atlas.size[0]}x{atlas.size[1]}")
-        if args.preview:
-            os.makedirs(args.preview, exist_ok=True)
-            p = os.path.join(args.preview, "ranks.png")
-            preview(cells, RANK_TITLES, p)
-            print("preview:", p)
-        return
-    items = catalogue()
-    if args.only:
-        wanted = args.only.split(",")
-        items = [a for a in items if a["id"] in wanted or a["badge"] in wanted]
-    cells, names = [], []
-    with tempfile.TemporaryDirectory() as tmp:
-        badges = Badges(Canvas(resvg, tmp))
-        for a in items:
-            cells.append(to_image(badges.badge(a["tier"], a["category"], a["badge"]), CELL))
-            names.append(a["id"])
-        if not args.only:
-            cells.append(to_image(badges.badge("steel", "hidden", "question"), CELL))
-            names.append("(secret)")
-    if not args.only:
-        rows = (len(cells) + COLS - 1) // COLS
-        atlas = Image.new("RGBA", (COLS * CELL, rows * CELL), (0, 0, 0, 0))
-        for i, img in enumerate(cells):
-            atlas.paste(img, ((i % COLS) * CELL, (i // COLS) * CELL))
-        os.makedirs(args.out, exist_ok=True)
-        out = os.path.join(args.out, "achievements.png")
-        atlas.save(out, optimize=True)
-        print(f"{out}: {len(cells)} badges, {atlas.size[0]}x{atlas.size[1]}")
+    named = shapes()
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(min(12, os.cpu_count() or 4)) as pool:
+        cut = list(pool.map(lambda one: die(coverage(resvg, tmp, one[0].replace(" ", "_"), one[1])), named))
+    rows = (len(cut) + DIE_COLS - 1) // DIE_COLS
+    sheet = Image.new("L", (DIE_COLS * DIE, rows * DIE), 0)
+    for k, cell in enumerate(cut):
+        sheet.paste(Image.fromarray(cell), ((k % DIE_COLS) * DIE, (k // DIE_COLS) * DIE))
+    os.makedirs(args.out, exist_ok=True)
+    sheet.save(os.path.join(args.out, "dies.png"), optimize=True)
+    with open(os.path.join(args.out, "dies.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(name for name, _ in named) + "\n")
+    print(f"{args.out}: {len(cut)} dies, {sheet.size[0]}x{sheet.size[1]}")
     if args.preview:
         os.makedirs(args.preview, exist_ok=True)
-        p = os.path.join(args.preview, "badges.png")
-        preview(cells, names, p)
-        print("preview:", p)
+        draw = ImageDraw.Draw(sheet)
+        for k, (name, _) in enumerate(named):
+            draw.text(((k % DIE_COLS) * DIE + 6, (k // DIE_COLS) * DIE + 6), name, fill=200)
+        sheet.save(os.path.join(args.preview, "dies.png"))
 
 
 if __name__ == "__main__":

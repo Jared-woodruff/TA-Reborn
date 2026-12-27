@@ -455,6 +455,38 @@ impl Config {
             self.gameplay.ui_scale = fit(limits::GAME_POINTS).min(fit(limits::LAUNCHER_POINTS));
         }
     }
+
+    /// These settings as they came to this computer, which the settings screens hold them against to tell
+    /// what the player changed: what each begins with, and what the first start sets up for the computer
+    /// ([`Config::set_up_for`]; `screen` and `kind`: its screen's size and its graphics, as far as they are
+    /// known). A graphics level picked is one choice, not the twelve options it sets: those are the level's
+    /// nearest to them.
+    pub fn as_it_came(&self, screen: Option<(u32, u32)>, kind: Option<GpuKind>) -> Config {
+        static HANDHELD: std::sync::OnceLock<Option<Handheld>> = std::sync::OnceLock::new();
+        let own = &self.graphics;
+        let display = |g: &Graphics| (g.width, g.height, g.window_mode);
+        let mut came = Config::default();
+        // (Not set up yet: the game does it as it starts.)
+        if !self.first_start() || display(own) != display(&came.graphics) {
+            let handheld = *HANDHELD.get_or_init(|| Handheld::detect(&own.gpu));
+            came.set_up_for(&Hardware { gpu: own.gpu.clone(), gpu_kind: kind, screen, handheld, os: std::env::consts::OS, ..Hardware::default() });
+            let set = came.graphics;
+            let (width, height) = if screen.is_some() || handheld.is_some() { (set.width, set.height) } else { (own.width, own.height) };
+            came.graphics = Graphics { width, height, window_mode: set.window_mode, vsync: set.vsync, ..Graphics::default() };
+        }
+        let level = own.nearest_level();
+        if level != Preset::Auto {
+            let g = &mut came.graphics;
+            level.apply(g);
+            g.preset = level;
+            match kind {
+                Some(kind) => g.fit_render_scale(kind, &own.gpu, own.picture_pixels(screen)),
+                // (Which graphics it draws on is not known: a scale under the level's may be theirs.)
+                None => g.render_scale = g.render_scale.min(own.render_scale),
+            }
+        }
+        came
+    }
 }
 
 #[cfg(windows)]
@@ -785,6 +817,50 @@ mod tests {
         assert_eq!((g.preset, (g.width, g.height), g.window_mode, g.vsync), (Preset::Medium, (1280, 800), WindowMode::Fullscreen, true));
         assert!(config.launcher.maximized);
         assert_eq!(config.gameplay.ui_scale, 1.0);
+    }
+
+    /// How the settings came: on every computer the first start's own settings are as they came, whatever
+    /// level it picked; one option changed is that one alone, and the level's other options are still as they
+    /// came; another level picked is a choice, its options as they come with it; and settings the game has yet
+    /// to set up are as they came too.
+    #[test]
+    fn what_the_first_start_set_up_is_as_it_came() {
+        let integrated = pc("Intel(R) Iris(R) Xe Graphics", GpuKind::Integrated, 0, (3840, 2160));
+        let old = pc("Intel(R) HD Graphics 4600", GpuKind::Integrated, 0, (1366, 768));
+        let gaming = pc("NVIDIA GeForce RTX 4080", GpuKind::Discrete, 16_000, (2560, 1440));
+        for hw in [&integrated, &old, &gaming] {
+            let mut config = Config::default();
+            assert_eq!(config.as_it_came(hw.screen, hw.gpu_kind).graphics, Graphics::default(), "{}: not set up yet", hw.gpu);
+            config.set_up_for(hw);
+            let came = config.as_it_came(hw.screen, hw.gpu_kind);
+            let screen = |g: &Graphics| (g.width, g.height, g.window_mode, g.vsync, g.fps_limit);
+            assert!(!config.graphics.level_options_differ(&came.graphics), "{}: {:?} came as {:?}", hw.gpu, config.graphics, came.graphics);
+            assert_eq!(screen(&config.graphics), screen(&came.graphics), "{}", hw.gpu);
+            assert_eq!((came.gameplay, came.audio), (config.gameplay.clone(), config.audio.clone()));
+            // One option of the level's.
+            config.graphics.bloom = !config.graphics.bloom;
+            config.graphics.preset = config.graphics.matching_preset();
+            assert_eq!(config.graphics.preset, Preset::Custom, "{}", hw.gpu);
+            let mut came = config.as_it_came(hw.screen, hw.gpu_kind).graphics;
+            assert_ne!(came.bloom, config.graphics.bloom);
+            came.bloom = config.graphics.bloom;
+            assert!(!came.level_options_differ(&config.graphics), "{}: that one alone", hw.gpu);
+            // Another level (its scale fitted to the screen, as the options pick one).
+            Preset::Low.apply(&mut config.graphics);
+            config.graphics.preset = Preset::Low;
+            let pixels = config.graphics.picture_pixels(hw.screen);
+            config.graphics.fit_render_scale(hw.gpu_kind.unwrap(), &hw.gpu, pixels);
+            assert!(!config.as_it_came(hw.screen, hw.gpu_kind).graphics.level_options_differ(&config.graphics), "{}: Low as it comes", hw.gpu);
+        }
+        // A screen or graphics not known mark nothing the player did not do.
+        let mut config = Config::default();
+        config.set_up_for(&integrated);
+        let came = config.as_it_came(None, None).graphics;
+        assert_eq!((came.width, came.height), (3840, 2160));
+        assert!(!came.level_options_differ(&config.graphics), "the scale fitted to the screen");
+        // A window in place of the whole screen is the player's.
+        config.graphics.window_mode = WindowMode::Windowed;
+        assert_eq!(config.as_it_came(None, None).graphics.window_mode, WindowMode::Fullscreen);
     }
 
     /// The first start comes once. Settings set up are the player's, and so are files from

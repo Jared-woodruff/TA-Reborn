@@ -1,6 +1,6 @@
 //! How the interface moves.
 //!
-//! Idle animations (a lamp's pulse, a gleam running across brass, a radar's sweep): drawn
+//! Idle animations (a lamp's pulse, a light running along a row of them, a radar's sweep): drawn
 //! smoothly while the window has the player's attention, and held still while it is in the
 //! background or minimised, so that a window left open beside the game costs the game
 //! nothing. The window says which once a frame ([`set_still`]); an animation asks for its

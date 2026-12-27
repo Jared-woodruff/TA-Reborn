@@ -1,0 +1,79 @@
+rank 0
+rank 1
+rank 2
+rank 3
+rank 4
+rank 5
+rank 6
+rank 7
+rank 8
+rank 9
+rank 10
+rank 11
+rank 12
+rank 13
+rank 14
+rank 15
+rank 16
+rank 17
+rank 18
+rank 19
+rank 20
+anchor
+arm
+army
+atom
+blueprint
+bolt
+book
+cannon
+chevron
+conquest
+core
+crates
+crosshair
+crown
+drill
+duel
+factory
+flag
+flame
+gatling
+gear
+giant
+globe
+graph
+helmet
+hook
+hourglass
+howitzer
+ingot
+juggernaut
+kbot
+knight
+link
+magnet
+medal
+nuke
+odds
+plane
+planet
+question
+recycle
+rubble
+scroll
+shield
+sides
+silo
+skull
+solar
+star
+stopwatch
+sword
+swords
+tank
+target
+team
+tower
+trophy
+wrench

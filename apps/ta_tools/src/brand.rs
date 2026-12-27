@@ -1,37 +1,33 @@
-//! `ta-tools brand <dir>`: TA Reborn's own art, from the emblem `tools/branding/emblem.py`
-//! draws (`branding/emblem-*.png`, see `ta_ui::icon`) — the executables' icon (every size
-//! Windows asks for, PNG-compressed) and the installer's side and header pictures, drawn here —
-//! so the repository needs no hand-made image files. Run it after redrawing the emblem and commit
-//! the results (`branding/`).
+//! `ta-tools brand <dir>`: what is made of TA Reborn's own art, the emblem `tools/branding/emblem.py` draws
+//! (`branding/emblem-*.png`, see `ta_ui::icon`) and the launcher's own steel (`ta_ui::steel`): the executables' icon
+//! (every size Windows asks for, PNG-compressed) and Setup's two pictures, so that the repository needs no hand-made
+//! image files. Run it after redrawing the emblem and commit the results (`branding/`).
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureOptions, Vec2, pos2, vec2};
 use ta_ui::icon::emblem_rgba;
+use ta_ui::steel::{self, Piece, Way, Works};
+use ta_ui::theme::BG;
+use ta_ui::{logo, metal, raster};
 
 /// Sizes Windows picks from for the taskbar, Explorer views and shortcuts at every scale.
 const ICON_SIZES: [u32; 10] = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 
-// Keep four source pixels for each pixel of the standard 96-DPI dialog. The installer
-// resamples these masters to its actual controls; a 108-pixel logo must never be enlarged
-// to cover a high-DPI screen. The largest emblem below is still within the 512-pixel master.
+/// Pixels of Setup's pictures for one of the dialog's own at 96 DPI: Setup brings them down to its real controls
+/// (`installer/artwork.nsh`), so that no picture is ever made larger on a high-DPI screen.
 const INSTALLER_SCALE: u32 = 4;
-const DEEP: [f32; 3] = [12.0, 16.0, 21.0];
-const PANEL: [f32; 3] = [27.0, 34.0, 42.0];
-const BLACK: [f32; 3] = [0.0, 0.0, 0.0];
-const WHITE: [f32; 3] = [255.0, 255.0, 255.0];
-const BRASS: [f32; 3] = [216.0, 180.0, 86.0];
-const BRASS_DIM: [f32; 3] = [142.0, 113.0, 48.0];
 
 pub fn run(out: &Path) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     write_ico(&out.join("ta-reborn.ico"))?;
-    let welcome = welcome();
+    let (welcome, header) = (welcome(), header());
     welcome.write_bmp(&out.join("installer-welcome.bmp"))?;
-    let header = header();
     header.write_bmp(&out.join("installer-header.bmp"))?;
-    // For looking at: every icon size side by side, at 1:1 and enlarged.
-    std::fs::write(out.join("icon-sheet.png"), png_rgb(&sheet())?)?;
+    // For looking at: every icon size side by side, at 1:1 and enlarged, and Setup's pictures.
+    std::fs::write(out.join("icon-sheet.png"), sheet().png()?)?;
+    std::fs::write(out.join("installer-sheet.png"), welcome.beside(&header).png()?)?;
     println!("wrote the icon ({} sizes) and the installer art to {}", ICON_SIZES.len(), out.display());
     Ok(())
 }
@@ -41,11 +37,6 @@ fn png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image.write_to(&mut bytes, image::ImageFormat::Png)?;
     Ok(bytes.into_inner())
-}
-
-fn png_rgb(c: &Canvas) -> Result<Vec<u8>> {
-    let rgba: Vec<u8> = c.pixels.iter().flat_map(|p| [p[0].round() as u8, p[1].round() as u8, p[2].round() as u8, 255]).collect();
-    png(c.width, c.height, &rgba)
 }
 
 /// An .ico with a PNG image per size (Windows Vista and later read those at every size).
@@ -72,73 +63,50 @@ fn write_ico(path: &Path) -> Result<()> {
     std::fs::write(path, file).with_context(|| format!("writing {}", path.display()))
 }
 
-/// A small RGB drawing surface (floating point, sRGB values 0..255).
+/// A picture without a cover, from its upper left.
 struct Canvas {
     width: u32,
     height: u32,
-    pixels: Vec<[f32; 3]>,
+    pixels: Vec<[u8; 3]>,
 }
 
 impl Canvas {
-    fn new(width: u32, height: u32, color: [f32; 3]) -> Canvas {
+    fn new(width: u32, height: u32, color: [u8; 3]) -> Canvas {
         Canvas { width, height, pixels: vec![color; (width * height) as usize] }
     }
 
-    fn blend(&mut self, x: i32, y: i32, color: [f32; 3], alpha: f32) {
-        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
-            return;
-        }
-        let p = &mut self.pixels[(y as u32 * self.width + x as u32) as usize];
-        for k in 0..3 {
-            p[k] += (color[k] - p[k]) * alpha.clamp(0.0, 1.0);
+    fn rect(&mut self, x: u32, y: u32, w: u32, h: u32, color: [u8; 3]) {
+        for row in y..(y + h).min(self.height) {
+            self.pixels[(row * self.width + x) as usize..][..w.min(self.width - x) as usize].fill(color);
         }
     }
 
-    /// Quiet gunmetal with a soft pool of warm light behind the emblem. Grain is low
-    /// contrast and drawn at the master resolution, so it never becomes a coarse grid.
-    fn metal(&mut self, light_x: f32, light_y: f32, radius: f32) {
-        for y in 0..self.height {
-            let t = y as f32 / (self.height - 1).max(1) as f32;
-            for x in 0..self.width {
-                let dx = (x as f32 - light_x) / radius;
-                let dy = (y as f32 - light_y) / radius;
-                let light = (-(dx * dx + dy * dy) * 2.0).exp();
-                let grain = (hash(x as i32 / 3, y as i32) - 0.5) * 1.3;
-                self.pixels[(y * self.width + x) as usize] = [0, 1, 2].map(|k| {
-                    PANEL[k] + (DEEP[k] - PANEL[k]) * t + [24.0, 17.0, 5.0][k] * light + grain
-                });
+    /// Puts a square straight-alpha RGBA picture over what is there.
+    fn image(&mut self, x: u32, y: u32, size: u32, rgba: &[u8]) {
+        for (k, texel) in rgba.chunks_exact(4).enumerate() {
+            let (px, py) = (x + k as u32 % size, y + k as u32 / size);
+            if px < self.width && py < self.height {
+                let pixel = &mut self.pixels[(py * self.width + px) as usize];
+                let cover = u32::from(texel[3]);
+                *pixel = std::array::from_fn(|c| ((u32::from(texel[c]) * cover + u32::from(pixel[c]) * (255 - cover) + 127) / 255) as u8);
             }
         }
     }
 
-    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: [f32; 3], alpha: f32) {
-        for yy in y..y + h {
-            for xx in x..x + w {
-                self.blend(xx, yy, color, alpha);
+    /// The two of them side by side.
+    fn beside(&self, other: &Canvas) -> Canvas {
+        let mut both = Canvas::new(self.width + 32 + other.width, self.height.max(other.height), [255; 3]);
+        for (from, left) in [(self, 0), (other, self.width + 32)] {
+            for y in 0..from.height {
+                both.pixels[(y * both.width + left) as usize..][..from.width as usize].copy_from_slice(&from.pixels[(y * from.width) as usize..][..from.width as usize]);
             }
         }
+        both
     }
 
-    /// A fine inset frame, with a softly lit upper edge and a shaded lower edge.
-    fn frame(&mut self, inset: i32, thickness: i32) {
-        let (w, h) = (self.width as i32 - inset * 2, self.height as i32 - inset * 2);
-        self.rect(inset, inset, w, thickness, WHITE, 0.12);
-        self.rect(inset, inset, thickness, h, WHITE, 0.07);
-        self.rect(inset, inset + h - thickness, w, thickness, BLACK, 0.65);
-        self.rect(inset + w - thickness, inset, thickness, h, BLACK, 0.65);
-    }
-
-    /// Composites a straight-alpha RGBA image.
-    fn image(&mut self, x: i32, y: i32, size: u32, rgba: &[u8]) {
-        for yy in 0..size as i32 {
-            for xx in 0..size as i32 {
-                let i = ((yy as u32 * size + xx as u32) * 4) as usize;
-                let a = rgba[i + 3] as f32 / 255.0;
-                if a > 0.0 {
-                    self.blend(x + xx, y + yy, [rgba[i] as f32, rgba[i + 1] as f32, rgba[i + 2] as f32], a);
-                }
-            }
-        }
+    fn png(&self) -> Result<Vec<u8>> {
+        let rgba: Vec<u8> = self.pixels.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        png(self.width, self.height, &rgba)
     }
 
     /// A 24-bit BMP (what NSIS wants for its pictures).
@@ -169,8 +137,8 @@ impl Canvas {
         for y in (0..self.height).rev() {
             let start = out.len();
             for x in 0..self.width {
-                let p = self.pixels[(y * self.width + x) as usize];
-                out.extend([p[2].round() as u8, p[1].round() as u8, p[0].round() as u8]);
+                let [r, g, b] = self.pixels[(y * self.width + x) as usize];
+                out.extend([b, g, r]);
             }
             out.resize(start + row as usize, 0);
         }
@@ -178,57 +146,77 @@ impl Canvas {
     }
 }
 
-/// The welcome and finish picture: a four-times-resolution master for a 164 × 314 slot.
-/// A restrained brass rule and inset frame leave the emblem as the focal point.
+/// A picture for a slot of `slot` (the dialog's own pixels at 96 DPI), drawn on a page `across` points wide as the
+/// launcher draws its window: the wall, and what `add` puts on it.
+fn on_the_wall(slot: [u32; 2], across: f32, add: impl Fn(&Painter, Rect)) -> Canvas {
+    let size = slot.map(|v| v * INSTALLER_SCALE);
+    let scale = size[0] as f32 / across;
+    let picture = raster::page(vec2(across, size[1] as f32 / scale), scale, None, |ui| {
+        let (painter, page) = (ui.painter().clone(), ui.ctx().viewport_rect());
+        painter.add(steel::wall(ui.ctx(), page, BG));
+        add(&painter, page);
+    });
+    assert_eq!(picture.size, size.map(|v| v as usize));
+    Canvas { width: size[0], height: size[1], pixels: picture.pixels.iter().map(|p| [p.r(), p.g(), p.b()]).collect() }
+}
+
+/// The emblem, `size` points across, over the shadow it throws.
+fn emblem(painter: &Painter, middle: Pos2, size: f32) {
+    let ctx = painter.ctx();
+    let pixels = (size * ctx.pixels_per_point()).round() as u32;
+    let picture = ColorImage::from_rgba_unmultiplied([pixels as usize; 2], &emblem_rgba(pixels));
+    let texture = ctx.load_texture("the emblem", picture, TextureOptions::LINEAR);
+    let at = Rect::from_center_size(middle, Vec2::splat(size));
+    let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    for k in 0..24 {
+        let round = Vec2::angled(k as f32 / 24.0 * std::f32::consts::TAU) * size * if k % 2 == 0 { 0.045 } else { 0.022 };
+        painter.image(texture.id(), at.translate(vec2(0.022, 0.034) * size + round), whole, Color32::from_black_alpha(18));
+    }
+    painter.image(texture.id(), at, whole, Color32::WHITE);
+    // (The picture is drawn from it once this has returned.)
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("the emblem").with(pixels), texture));
+}
+
+/// Beside Setup's first and last page (164 x 314): the emblem and the name on the wall, conduits coming down past them.
 fn welcome() -> Canvas {
-    let s = INSTALLER_SCALE as i32;
-    let mut c = Canvas::new(164 * INSTALLER_SCALE, 314 * INSTALLER_SCALE, PANEL);
-    c.metal(82.0 * s as f32, 104.0 * s as f32, 105.0 * s as f32);
-    c.frame(7 * s, s);
-    // Fine brass corner accents echo the emblem's rim without competing with it.
-    c.rect(18 * s, 22 * s, 25 * s, s, BRASS_DIM, 0.8);
-    c.rect(121 * s, 22 * s, 25 * s, s, BRASS_DIM, 0.8);
-    let size = 108 * INSTALLER_SCALE;
-    c.image((c.width as i32 - size as i32) / 2, 58 * s, size, &emblem_rgba(size));
-    c.rect(60 * s, 185 * s, 44 * s, s, BRASS, 0.95);
-    c.rect(60 * s, 186 * s, 44 * s, s, BRASS_DIM, 0.5);
-    c.rect(30 * s, 201 * s, 104 * s, s, WHITE, 0.06);
-    // The lower panel stays calm: a small registration mark above the footer edge.
-    c.rect(79 * s, 281 * s, 6 * s, s, BRASS_DIM, 0.65);
-    c.rect(81 * s, 279 * s, 2 * s, 5 * s, BRASS_DIM, 0.65);
-    c
+    on_the_wall([164, 314], 271.0, |painter, page| {
+        let mut works = Works::new(painter.ctx(), 0.62);
+        for k in 0..4 {
+            let (x, y) = (23.0 + 8.3 * k as f32, page.max.y - 40.0 - 27.0 * k as f32);
+            works.conduit(pos2(x, -10.0), pos2(x, y));
+            works.conduit(pos2(x, y), pos2(page.max.x - 38.0, y));
+            works.put(Piece::BottomLeft, pos2(x, y));
+            works.ring(pos2(page.max.x - 38.0, y), Way::Right);
+        }
+        for at in [page.right_top() + vec2(-12.0, 13.0), page.right_bottom() + vec2(-12.0, -14.0)] {
+            works.put(Piece::Bolt, at);
+        }
+        painter.add(works.done());
+        let middle = page.min.x + 153.0;
+        emblem(painter, pos2(middle, page.min.y + 124.0), 146.0);
+        logo::flat(painter, pos2(middle - 82.0, page.min.y + 232.0), 164.0, Color32::WHITE);
+    })
 }
 
-/// The header picture: a four-times-resolution master for a 150 × 57 slot.
+/// At the right of the head of Setup's other pages (150 x 57): the Core's sign in the wall, the emblem; and to its left
+/// the wall goes over into the plain colour of the rest of the head (`MUI_BGCOLOR` in `installer/ta_reborn.nsi`).
 fn header() -> Canvas {
-    let s = INSTALLER_SCALE as i32;
-    let mut c = Canvas::new(150 * INSTALLER_SCALE, 57 * INSTALLER_SCALE, PANEL);
-    c.metal(118.0 * s as f32, 27.0 * s as f32, 62.0 * s as f32);
-    let size = 45 * INSTALLER_SCALE;
-    c.image(c.width as i32 - size as i32 - 10 * s, 6 * s, size, &emblem_rgba(size));
-    c.rect(12 * s, 14 * s, s, 29 * s, BRASS, 0.9);
-    c.rect(13 * s, 14 * s, s, 29 * s, BRASS_DIM, 0.5);
-    c.rect(22 * s, 28 * s, 51 * s, s, BRASS_DIM, 0.4);
-    c
-}
-
-/// A repeatable noise value 0..1 for a pixel.
-fn hash(x: i32, y: i32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x27d4_eb2d) ^ (y as u32).wrapping_mul(0x1656_67b1);
-    h = (h ^ (h >> 15)).wrapping_mul(0x85eb_ca6b);
-    h ^= h >> 13;
-    (h & 0xffff) as f32 / 65535.0
+    on_the_wall([150, 57], 262.0, |painter, page| {
+        painter.add(steel::sign(painter.ctx(), Rect::from_center_size(pos2(page.min.x + 104.0, page.center().y + 8.0), Vec2::splat(128.0)), false, 1.0));
+        painter.add(metal::hgrad(Rect::from_min_max(page.min, pos2(page.min.x + 118.0, page.max.y)), BG, Color32::TRANSPARENT));
+        emblem(painter, pos2(page.max.x - 56.0, page.center().y), 84.0);
+    })
 }
 
 /// Every icon size at 1:1, then the small ones enlarged ×4, on a dark and a light ground.
 fn sheet() -> Canvas {
-    let mut c = Canvas::new(1320, 992, [30.0, 34.0, 40.0]);
-    c.rect(0, 496, 1320, 496, [236.0, 238.0, 240.0], 1.0);
+    let mut c = Canvas::new(1320, 992, [30, 34, 40]);
+    c.rect(0, 496, 1320, 496, [236, 238, 240]);
     for top in [0, 496] {
         let mut x = 16;
         for &s in &ICON_SIZES {
             c.image(x, top + 16, s, &emblem_rgba(s));
-            x += s as i32 + 16;
+            x += s + 16;
         }
         let mut x = 16;
         for &s in ICON_SIZES.iter().take(6) {
@@ -238,7 +226,7 @@ fn sheet() -> Canvas {
                 .flat_map(|i| [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]])
                 .collect();
             c.image(x, top + 288, s * 4, &big);
-            x += (s * 4) as i32 + 16;
+            x += s * 4 + 16;
         }
     }
     c
@@ -261,10 +249,28 @@ mod tests {
             let stride = (field(18) * 3).div_ceil(4) * 4;
             // Check channel order and bottom-up row storage at both ends of the image.
             for (x, y) in [(0, 0), (canvas.width / 2, canvas.height / 2), (canvas.width - 1, canvas.height - 1)] {
-                let source = canvas.pixels[(y * canvas.width + x) as usize].map(|p| p.round() as u8);
+                let source = canvas.pixels[(y * canvas.width + x) as usize];
                 let offset = (field(10) + (field(22) - 1 - y) * stride + x * 3) as usize;
                 assert_eq!([bmp[offset + 2], bmp[offset + 1], bmp[offset]], source);
             }
+        }
+    }
+
+    /// The head's picture goes over into the head's own colour without an edge; and the emblem is on both.
+    #[test]
+    fn the_heads_picture_has_no_edge() {
+        let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../installer/ta_reborn.nsi")).unwrap();
+        let named = script.split("!define MUI_BGCOLOR \"").nth(1).unwrap().get(..6).unwrap();
+        let plain: [u8; 3] = std::array::from_fn(|c| u8::from_str_radix(&named[2 * c..2 * c + 2], 16).unwrap());
+        assert_eq!(plain, [BG.r(), BG.g(), BG.b()]);
+        let (header, welcome) = (header(), welcome());
+        for y in 0..header.height {
+            let first = header.pixels[(y * header.width) as usize];
+            assert!((0..3).all(|c| first[c].abs_diff(plain[c]) <= 2), "{first:?} beside {plain:?} at {y}");
+        }
+        for (name, canvas) in [("header", header), ("welcome", welcome)] {
+            let green = canvas.pixels.iter().filter(|p| p[1] > 120 && p[1] > p[0] + 60 && p[1] > p[2] + 60).count();
+            assert!(green > 500, "{name}: {green}");
         }
     }
 }

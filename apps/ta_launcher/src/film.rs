@@ -30,6 +30,10 @@
 //! key = "F10"             #   "ArrowDown", "Enter"...), with `shift`, `ctrl` or `alt` held
 //! shift = true
 //! [[step]]
+//! t = 1.8
+//! do = "type"             # `text` typed into the field with the keys, a letter after another
+//! text = "coast"          #   over `seconds` (0.1 a letter)
+//! [[step]]
 //! t = 2.0
 //! do = "wheel"            # the wheel turned `down` points down the page (up when negative)
 //! down = 600              #   over `seconds` (0.8)
@@ -42,6 +46,9 @@
 //! do = "download"         # a catalogue mod's download played over `seconds` (3), then installed
 //! id = "totalmayhem"      #   for real from `file` (the film waits for it, its clock stopped)
 //! file = "C:/Users/me/Downloads/TotalM1130.zip"
+//! [[step]]
+//! t = 6.0
+//! do = "find"             # Total Annihilation, missing until now (`--pretend-missing`), is found
 //! ```
 
 use std::fs::File;
@@ -147,6 +154,13 @@ pub enum Step {
         #[serde(default)]
         alt: bool,
     },
+    /// Words typed, a letter after another.
+    Type {
+        t: f64,
+        text: String,
+        #[serde(default)]
+        seconds: Option<f64>,
+    },
     Wheel {
         t: f64,
         down: f32,
@@ -166,12 +180,16 @@ pub enum Step {
         #[serde(default = "download_seconds")]
         seconds: f64,
     },
+    /// Total Annihilation, pretended to be missing until now, is found.
+    Find {
+        t: f64,
+    },
 }
 
 impl Step {
     fn t(&self) -> f64 {
         match self {
-            Step::Move { t, .. } | Step::Click { t, .. } | Step::Key { t, .. } | Step::Wheel { t, .. } | Step::Page { t, .. } | Step::Download { t, .. } => *t,
+            Step::Move { t, .. } | Step::Click { t, .. } | Step::Key { t, .. } | Step::Type { t, .. } | Step::Wheel { t, .. } | Step::Page { t, .. } | Step::Download { t, .. } | Step::Find { t } => *t,
         }
     }
 }
@@ -377,6 +395,16 @@ impl Film {
                     }
                     None => log::warn!("film: no key called {key}"),
                 },
+                Step::Type { t, ref text, seconds } => {
+                    let count = text.chars().count();
+                    let each = seconds.map_or(0.1, |seconds| seconds / count.max(1) as f64);
+                    for (k, letter) in text.chars().enumerate() {
+                        let when = t + k as f64 * each;
+                        if from < when && when <= to {
+                            raw.events.push(Event::Text(letter.to_string()));
+                        }
+                    }
+                }
                 Step::Wheel { t, down, seconds } => {
                     let turned = |s: f64| down * smoothstep(((s - t) / seconds.max(1e-3)).clamp(0.0, 1.0)) as f32;
                     let by = turned(to) - turned(from.max(t));
@@ -384,7 +412,7 @@ impl Film {
                         raw.events.push(Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -by), phase: TouchPhase::Move, modifiers: Modifiers::NONE });
                     }
                 }
-                Step::Page { t, .. } | Step::Download { t, .. } if from < t && t <= to => self.due.push(step.clone()),
+                Step::Page { t, .. } | Step::Download { t, .. } | Step::Find { t } if from < t && t <= to => self.due.push(step.clone()),
                 _ => {}
             }
         }
@@ -403,21 +431,29 @@ impl Film {
         }
     }
 
-    /// Once a frame, before the pages: the downloads' stages as the film's clock has them; a
-    /// finished one installed for real, the clock stopped until it is in.
+    /// Once a frame, before the pages: the downloads' stages as the film's clock has them, one
+    /// after another as the launcher takes them; a finished one installed for real, the clock
+    /// stopped until it is in.
     pub fn play_downloads(&mut self, installer: &mut Installer) {
         let now = self.now();
         let mut waiting = false;
+        let mut before = false;
         self.downloads.retain_mut(|d| {
             let id = d.entry.id;
             let total = d.entry.file.map_or(1, |f| f.bytes);
-            let at = now - d.t;
             let downloaded = CONNECTING + d.seconds;
             if d.installing {
                 let busy = installer.stages.get(id).is_some_and(Stage::active);
                 waiting |= busy;
+                before |= busy;
                 return busy;
             }
+            if std::mem::replace(&mut before, true) {
+                d.t = now;
+                installer.stages.insert(id.to_string(), Stage::Queued);
+                return true;
+            }
+            let at = now - d.t;
             let stage = if at < CONNECTING {
                 Stage::Connecting
             } else if at < downloaded {
@@ -444,15 +480,16 @@ impl Film {
         self.waiting = waiting;
     }
 
-    /// Once a pass, after the frame's interface: the pointer drawn and, once a frame (the last
-    /// pass), the frames that came back saved, the sound asked for written down and the clock
+    /// Once a pass, after the frame's interface: the pointer drawn, the frames that came back
+    /// saved and the sound asked for written down and, once a frame (the last pass), the clock
     /// moved on. `ready`: everything the film shows has loaded.
     pub fn after(&mut self, ctx: &egui::Context, ready: bool, sound: Option<String>) {
         self.paint_pointer(ctx);
-        if ctx.will_discard() || self.finished {
+        if self.finished {
             return;
         }
-        ctx.request_repaint();
+        // (A frame's events are its first pass's alone: a pass thrown away, to be laid out again,
+        // still has the only copy of the picture that came back and of a click's sound.)
         let shots: Vec<(u64, Arc<ColorImage>)> = ctx.input(|i| {
             i.raw
                 .events
@@ -476,6 +513,10 @@ impl Film {
         if let (Some(frame), Some(path)) = (self.frame, sound) {
             self.write_sound(frame, &path);
         }
+        if ctx.will_discard() {
+            return;
+        }
+        ctx.request_repaint();
         if self.kept >= self.frames() {
             self.finish(ctx);
             return;
@@ -689,6 +730,41 @@ mod tests {
         }
         film.finish(&ctx);
         drop(film);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A frame laid out twice (egui throws the first pass away) loses neither the picture that
+    /// came back with it nor its click's sound, and moves the clock on once.
+    #[test]
+    fn a_frame_laid_out_twice_loses_nothing() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("ta_launcher_film_passes_{}_{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let script = root.join("scene.toml");
+        std::fs::write(&script, "fps = 10\nseconds = 1.0\npixels = [16,12]\npoints = [16.0,12.0]\n").unwrap();
+        let mut film = Film::open(&script).unwrap();
+        film.frame = Some(3);
+        let ctx = egui::Context::default();
+        let picture = Arc::new(ColorImage::filled([16, 12], Color32::WHITE));
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(16.0, 12.0))),
+            events: vec![Event::Screenshot { viewport_id: egui::ViewportId::ROOT, user_data: UserData::new(2_u64), image: picture }],
+            ..Default::default()
+        };
+        film.input(&mut raw);
+        let mut passes = 0;
+        let output = ctx.run_ui(raw, |ui| {
+            passes += 1;
+            if passes == 1 {
+                ui.ctx().request_discard("laid out again");
+            }
+            film.after(ui.ctx(), true, (passes == 1).then(|| "sounds/click.wav".to_string()));
+        });
+        output.drop_without_applying_deltas();
+        assert_eq!((passes, film.kept, film.voices, film.frame), (2, 1, 1, Some(4)));
+        film.finish(&ctx);
+        drop(film);
+        assert!(root.join("frames/f_00002.png").is_file());
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -121,6 +121,24 @@ pub fn shown_page_item(ctx: &egui::Context) -> Option<Id> {
     ctx.data(|d| d.get_temp::<Id>(Id::new(PAGE_ANCHOR)))
 }
 
+/// The header, all there is of the window so far, is come to by going up: the keys' left and right neither
+/// lead into it nor out of it. (To egui all within 45 degrees of a way lies that way, and the header is close
+/// over a page's first line: right from there went up to it, past what stands beside.) Called once it is laid
+/// out, before anything else is.
+pub fn only_from_below(ui: &egui::Ui) {
+    let across = |event: &Event| matches!(event, Event::Key { key: Key::ArrowLeft | Key::ArrowRight, pressed: true, .. });
+    if !ui.input(|i| i.raw.events.iter().any(across)) {
+        return;
+    }
+    let parts: Vec<(Id, egui::Rect)> = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get_layer(ui.layer_id()).map(|part| (part.id, part.rect)).collect());
+    let warns = ui.ctx().options_mut(|options| std::mem::replace(&mut options.warn_on_id_clash, false));
+    for (id, rect) in parts {
+        // (Where the keys look for it this once, far over the window: it is seen, and pointed at, where it was.)
+        ui.ctx().check_for_id_clash(id, rect.translate(Vec2::new(0.0, -50_000.0)), "a part of the header");
+    }
+    ui.ctx().options_mut(|options| options.warn_on_id_clash = warns);
+}
+
 /// Where what last worked the launcher is kept ([`note_input`]).
 const KEYS_IN_USE: &str = "launcher_pad_keys_in_use";
 
@@ -178,14 +196,25 @@ pub fn keys_in_use(ctx: &egui::Context) -> bool {
 pub struct SteamKeyboard {
     /// The text field it was brought up for.
     open_for: Option<Id>,
+    /// The one Enter ended it in, which has the focus back after that (`ta_ui::pad`).
+    ended: Option<Id>,
 }
 
 impl SteamKeyboard {
     /// The keyboard brought up for the text field that has the focus now, or put away: `open`
     /// opens the Steam address it is given (the system's handler, Steam's).
     pub fn frame(&mut self, ctx: &egui::Context, mut open: impl FnMut(&str)) {
-        let field = ctx.memory(|m| m.focused()).filter(|_| ctx.text_edit_focused());
-        if field == self.open_for {
+        let focused = ctx.memory(|m| m.focused());
+        let field = focused.filter(|_| ctx.text_edit_focused());
+        // (Not up again for the field Enter ended it in, until that is come to again or touched, or A is
+        // pressed on it.)
+        let (enter, touched) = ctx.input(|i| (i.key_pressed(Key::Enter), i.pointer.any_pressed()));
+        if enter && field.is_none() {
+            self.ended = self.open_for;
+        } else if touched || focused.is_some_and(|id| Some(id) != self.ended) {
+            self.ended = None;
+        }
+        if field == self.open_for || (field.is_some() && field == self.ended) {
             return;
         }
         match field {
@@ -700,6 +729,50 @@ mod tests {
         assert!(run(None).is_empty(), "asked once");
         assert_eq!(run(Some(false)), ["steam://close/keyboard"]);
         assert!(run(None).is_empty());
+    }
+
+    /// Enter ends Steam's keyboard, and the field has the focus back a moment later (`ta_ui::pad`): it
+    /// is not brought up again for that, but it is by A on the field, by a touch of it, and when the
+    /// field is come back to.
+    #[test]
+    fn steams_keyboard_stays_away_once_enter_has_ended_it() {
+        let ctx = egui::Context::default();
+        let mut keyboard = SteamKeyboard::default();
+        let mut text = String::new();
+        // (`focus`: the field's, or the button's under it.)
+        let mut run = |events: Vec<Event>, focus: Option<bool>| {
+            let mut asked = Vec::new();
+            ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))), events, ..Default::default() }, |ui| {
+                let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(200.0));
+                let button = ui.button("SAVE");
+                match focus {
+                    Some(true) => field.request_focus(),
+                    Some(false) => button.request_focus(),
+                    None => {}
+                }
+            })
+            .drop_without_applying_deltas();
+            keyboard.frame(&ctx, |url| asked.push(url.split('?').next().unwrap_or_default().rsplit('/').nth(1).unwrap_or_default().to_string()));
+            asked
+        };
+        let enter = || [true, false].map(|pressed| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }).to_vec();
+        let touch = |pressed| Event::PointerButton { pos: Pos2::new(60.0, 10.0), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        run(Vec::new(), None);
+        assert_eq!(run(Vec::new(), Some(true)), ["open"]);
+        assert_eq!(run(enter(), None), ["close"]);
+        assert!(run(Vec::new(), Some(true)).is_empty(), "the focus is back, the keyboard stays away");
+        assert!(run(Vec::new(), None).is_empty());
+        assert!(run(enter(), None).is_empty());
+        assert_eq!(run(Vec::new(), Some(true)), ["open"], "A on the field asks for it");
+        assert_eq!(run(enter(), None), ["close"]);
+        run(Vec::new(), Some(true));
+        assert!(run(Vec::new(), Some(false)).is_empty());
+        assert_eq!(run(Vec::new(), Some(true)), ["open"], "come back to");
+        assert_eq!(run(enter(), None), ["close"]);
+        let mut asked = run(vec![Event::PointerMoved(Pos2::new(60.0, 10.0)), touch(true)], None);
+        asked.extend(run(vec![touch(false)], None));
+        asked.extend(run(Vec::new(), None));
+        assert_eq!(asked, ["open"], "touched");
     }
 
     /// The triggers scroll: the right one down the page, the left one up.

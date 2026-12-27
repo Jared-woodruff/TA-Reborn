@@ -32,12 +32,30 @@ impl std::fmt::Display for OutputInfo {
     }
 }
 
-/// A running output stream. Dropping it stops playback (and drops the mixer).
+/// An output stream, running as it is opened. Dropping it stops playback (and drops the mixer).
 pub(crate) struct DeviceOutput {
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
     pub info: OutputInfo,
     /// Set by the stream's error callback when the device is lost and must be re-opened.
     pub failed: Arc<AtomicBool>,
+}
+
+impl DeviceOutput {
+    /// Stops the stream until [`play`](Self::play). One that cannot be (some of ALSA's devices)
+    /// runs on, on what the mixer gives it.
+    pub fn pause(&self) {
+        if let Err(e) = self.stream.pause() {
+            log::debug!("the audio output cannot be paused: {e}");
+        }
+    }
+
+    /// Runs the stream again. One that will not run is lost, and re-opened as such.
+    pub fn play(&self) {
+        if let Err(e) = self.stream.play() {
+            log::warn!("audio stream error: {e}");
+            self.failed.store(true, Ordering::Release);
+        }
+    }
 }
 
 /// Opens the default output device. `make_mixer` receives the device sample rate.
@@ -85,7 +103,7 @@ pub(crate) fn open(
     }
     .map_err(|e| AudioError::Device(e.to_string()))?;
     stream.play().map_err(|e| AudioError::Device(e.to_string()))?;
-    Ok(DeviceOutput { _stream: stream, info, failed })
+    Ok(DeviceOutput { stream, info, failed })
 }
 
 fn build<T: SizedSample + FromSample<f32>>(

@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-FONTS = [os.path.join(ROOT, "crates", "ta_ui", "fonts", name) for name in ("SofiaSansSemiCondensed.ttf", "SofiaSansExtraCondensed.ttf")]
+FONTS = [os.path.join(ROOT, "crates", "ta_ui", "fonts", name) for name in ("SofiaSans-Value.ttf",)]
 
 AMBER = "#d8b456"
 AMBER_BRIGHT = "#f0d27a"
@@ -82,8 +82,8 @@ def banner():
   <rect y="398" width="{w}" height="{h - 398}" fill="url(#ground)"/>
   {floor_grid(w, 398, h, AMBER, 0.35)}
   <rect x="0" y="396" width="{w}" height="3" fill="{AMBER_BRIGHT}" opacity="0.8"/>
-  <text x="640" y="250" text-anchor="middle" font-family="Sofia Sans Semi Condensed" font-weight="800" font-size="132" letter-spacing="10" fill="{TEXT}">EXAMPLE MOD</text>
-  <text x="640" y="306" text-anchor="middle" font-family="Sofia Sans Semi Condensed" font-weight="600" font-size="34" letter-spacing="9" fill="{AMBER}">A TA REBORN MOD TEMPLATE</text>
+  <text x="640" y="250" text-anchor="middle" font-family="Sofia Sans Semi Condensed Semi Bold" font-size="132" letter-spacing="10" fill="{TEXT}">EXAMPLE MOD</text>
+  <text x="640" y="306" text-anchor="middle" font-family="Sofia Sans Semi Condensed Semi Bold" font-size="34" letter-spacing="9" fill="{AMBER}">A TA REBORN MOD TEMPLATE</text>
 </svg>'''
 
 
@@ -100,7 +100,7 @@ def icon():
   <rect x="8" y="8" width="240" height="240" rx="28" fill="url(#plate)" stroke="#5a5c62" stroke-width="4"/>
   <polygon points="{hexagon(128, 128, 92)}" fill="none" stroke="{AMBER}" stroke-width="10"/>
   <polygon points="{hexagon(128, 128, 70)}" fill="{AMBER}" fill-opacity="0.12"/>
-  <text x="128" y="166" text-anchor="middle" font-family="Sofia Sans Semi Condensed" font-weight="800" font-size="112" fill="{TEXT}">E</text>
+  <text x="128" y="166" text-anchor="middle" font-family="Sofia Sans Semi Condensed Semi Bold" font-size="112" fill="{TEXT}">E</text>
 </svg>'''
 
 
@@ -134,7 +134,7 @@ def radar(frame, frames):
   {"".join(wedge)}
   <line x1="{cx}" y1="{cy}" x2="{cx + r * math.cos(beam):.1f}" y2="{cy + r * math.sin(beam):.1f}" stroke="{AMBER_BRIGHT}" stroke-width="2.5"/>
   {"".join(blips)}
-  <text x="16" y="30" font-family="Sofia Sans Semi Condensed" font-weight="700" font-size="20" letter-spacing="3" fill="{AMBER}">EXAMPLE MOD · RADAR</text>
+  <text x="16" y="30" font-family="Sofia Sans Semi Condensed Semi Bold" font-size="20" letter-spacing="3" fill="{AMBER}">EXAMPLE MOD · RADAR</text>
 </svg>'''
 
 
@@ -156,7 +156,7 @@ def map_screenshot():
   <circle cx="120" cy="620" r="18" fill="#5c92d6" stroke="{TEXT}" stroke-width="4"/>
   <circle cx="1160" cy="120" r="18" fill="#ce4834" stroke="{TEXT}" stroke-width="4"/>
   <rect x="0" y="0" width="{w}" height="56" fill="#0d0e10" fill-opacity="0.85"/>
-  <text x="28" y="38" font-family="Sofia Sans Semi Condensed" font-weight="700" font-size="28" letter-spacing="4" fill="{TEXT}">EXAMPLE MOD · THE CAMPAIGN MAP</text>
+  <text x="28" y="38" font-family="Sofia Sans Semi Condensed Semi Bold" font-size="28" letter-spacing="4" fill="{TEXT}">EXAMPLE MOD · THE CAMPAIGN MAP</text>
 </svg>'''
 
 
@@ -169,12 +169,12 @@ def roster_screenshot():
   <polygon points="{hexagon(x + 125, 290, 70)}" fill="{AMBER}" fill-opacity="{0.15 + 0.12 * i:.2f}" stroke="{AMBER}" stroke-width="5"/>
   <rect x="{x + 30}" y="420" width="190" height="14" rx="7" fill="#3a3d44"/><rect x="{x + 30}" y="420" width="{60 + 40 * i}" height="14" rx="7" fill="{AMBER}"/>
   <rect x="{x + 30}" y="460" width="190" height="14" rx="7" fill="#3a3d44"/><rect x="{x + 30}" y="460" width="{170 - 30 * i}" height="14" rx="7" fill="#78d65c"/>
-  <text x="{x + 125}" y="540" text-anchor="middle" font-family="Sofia Sans Semi Condensed" font-weight="700" font-size="30" letter-spacing="3" fill="{TEXT}">MARK {"I" * (i + 1) if i < 3 else "IV"}</text>''')
+  <text x="{x + 125}" y="540" text-anchor="middle" font-family="Sofia Sans Semi Condensed Semi Bold" font-size="30" letter-spacing="3" fill="{TEXT}">MARK {"I" * (i + 1) if i < 3 else "IV"}</text>''')
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
   <rect width="{w}" height="{h}" fill="#141518"/>
   {floor_grid(w, 0, h, STEEL, 0.06)}
   {"".join(cards)}
-  <text x="70" y="100" font-family="Sofia Sans Semi Condensed" font-weight="800" font-size="44" letter-spacing="6" fill="{TEXT}">EXAMPLE MOD · NEW UNITS</text>
+  <text x="70" y="100" font-family="Sofia Sans Semi Condensed Semi Bold" font-size="44" letter-spacing="6" fill="{TEXT}">EXAMPLE MOD · NEW UNITS</text>
 </svg>'''
 
 
