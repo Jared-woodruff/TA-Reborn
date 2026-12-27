@@ -62,9 +62,11 @@ const SPOT_METAL: i64 = 40;
 const SPOTS_MAX: usize = 400;
 
 /// Rich metal the deposit features don't mark (maps of metal ground, painted patches): the
-/// best extractor-sized spots on a lattice an extractor apart, away from marked deposits.
+/// best extractor-sized spots on a lattice two cells apart, away from marked deposits. On metal
+/// ground, where every spot is as good as the next, the lane every building keeps apart: two cells
+/// apart, a field of extractors was a wall to every vehicle, and bases there shut their own tanks in.
 pub(crate) fn find_metal_spots(sim: &Battle, marked: &[Deposit], fp: (u32, u32), home: FxVec3) -> Vec<Deposit> {
-    let step = fp.0.max(fp.1) as i32 + 2;
+    let step = fp.0.max(fp.1) as i32 + if sim.world.metal_world() { super::LANE } else { 2 };
     let (w, h) = (sim.world.width as i32, sim.world.height as i32);
     let mut spots: Vec<(i64, i64, FxVec3)> = Vec::new();
     for z in (0..h - fp.1 as i32).step_by(step as usize) {

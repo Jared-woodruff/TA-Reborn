@@ -1118,7 +1118,8 @@ search finds a mod by its computer players' names.
   it. TA42 AI's searches for a building's place (`find_site_where`) ask the builder's reach first,
   from a map of it worked out once, then whether the game lets the building go there, then what
   the module keeps itself (planned for something else, under fire, failed there lately), and the
-  ground round the place, its lanes and a factory's way out, last.
+  ground round the place, its lanes and a factory's way out, last; and of a few dozen places at
+  most, whether a building there would shut its units in (`sdk/ta42/brain/src/ways.rs`).
   `ta-tools soak --ai` says how long each think took, and with `--details` which questions took it.
 - **Versions.** The kit and the game speak a contract (`sdk/wit`), its version in the kit's
   `wit` folder (`ta-reborn:computer-player@1.2.0`). A later version adds to an earlier one and

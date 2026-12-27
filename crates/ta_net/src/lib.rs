@@ -181,7 +181,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 169: simulation 157, a destroyed factory takes the unit it was building with it.
 /// 170: simulation 158, the D-gun's ball ends at its range.
 /// 171: simulation 159, aircraft past the map's edges, construction aircraft's flight.
-pub const PROTOCOL: u32 = 171;
+/// 172: simulation 160, computer players' bases leave their units a way out.
+pub const PROTOCOL: u32 = 172;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

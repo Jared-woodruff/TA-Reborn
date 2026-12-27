@@ -6,7 +6,8 @@
 //! `TA_LADDER_MAPS=sea` the water and island maps, and a comma-separated list of names those
 //! maps. A game is won outright when the other side is defeated, else on points: what each
 //! side owns (cost); `TA_LADDER_COMMANDER=1` plays with the Commander rule (the skirmish
-//! default) instead of to the last unit. `TA_LADDER_SEEDS=n` plays every game under n seeds
+//! default) instead of to the last unit; `TA_LADDER_BONUS=100` gives both that much more income
+//! and build power (percent, as the skirmish's bonus). `TA_LADDER_SEEDS=n` plays every game under n seeds
 //! (odd ones with B as player 0, so an even count is fairest). `TA_LADDER_BATTLES=n` plays n
 //! games at a time instead of one a core. `TA_TEST_MOD=<folder>` plays them with a mod (a folder
 //! with its mod.toml) mounted over the game, as the soak test does (its sides still ARM and CORE:
@@ -258,6 +259,12 @@ fn ladder() {
                     sim.group_formations = sim.local_avoidance;
                     // `TA_LADDER_COMMANDER=1`: the skirmish default, losing the Commander loses.
                     sim.commander_ends_game = std::env::var("TA_LADDER_COMMANDER").is_ok_and(|v| v == "1");
+                    // `TA_LADDER_BONUS=100`: that much more income and build power for both (0, 25, 50 or
+                    // 100), for the higher tiers within the minutes.
+                    if let Ok(percent) = std::env::var("TA_LADDER_BONUS") {
+                        let bonus = percent.parse().ok().and_then(ta_sim::AiBonus::from_percent).expect("TA_LADDER_BONUS: 0, 25, 50 or 100");
+                        (0..2).for_each(|p| sim.set_ai_bonus(p, bonus));
+                    }
                     for (i, p) in players.iter().enumerate() {
                         let com = if side(who(i)) == "ARM" { "ARMCOM" } else { "CORCOM" };
                         sim.spawn_unit(types.id(com).unwrap(), i as u8, p.start, 0, true);

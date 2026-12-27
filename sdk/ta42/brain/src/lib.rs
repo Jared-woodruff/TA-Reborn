@@ -57,6 +57,7 @@ mod threat;
 mod toggle;
 mod transport;
 mod upgrade;
+mod ways;
 mod zones;
 
 #[cfg(test)]
@@ -91,6 +92,18 @@ impl Clone for ReachKnown {
         ReachKnown::default()
     }
 }
+
+/// What a site search found (`SkirmishAi::look_for_site`).
+struct Found {
+    site: Option<FxVec3>,
+    /// With no site for a factory, the first place that would have done but for our units' ways
+    /// (`ways.rs`).
+    narrow: Option<FxVec3>,
+}
+
+/// The lane (cells) every building keeps round it: vehicles are three cells wide, and a base with
+/// narrower gaps traps its own constructors. (What the lane does not see to: `ways.rs`.)
+const LANE: i32 = 3;
 
 /// A map's start within this (px) of ours or an ally's is that start.
 const START_NEAR: i64 = 400;
@@ -376,6 +389,9 @@ struct Params {
     tech_eager: bool,
     /// Wreckage closing our units' way is cleared (`clear.rs`; off for experiments).
     clear_way: bool,
+    /// Buildings leave our units their ways out of the base (`ways.rs`), and extractors on metal
+    /// ground keep the lane every other building does (off for experiments).
+    ways: bool,
 }
 
 impl Params {
@@ -436,6 +452,7 @@ impl Params {
                 mex_upgrade_minute: 4,
                 tech_eager: false,
                 clear_way: true,
+                ways: true,
             },
             Difficulty::Normal => Params {
                 tech_minute: 7,
@@ -492,6 +509,7 @@ impl Params {
                 mex_upgrade_minute: 4,
                 tech_eager: false,
                 clear_way: true,
+                ways: true,
             },
             Difficulty::Hard => Params {
                 tech_minute: 7,
@@ -548,6 +566,7 @@ impl Params {
                 mex_upgrade_minute: 4,
                 tech_eager: false,
                 clear_way: true,
+                ways: true,
             },
         }
     }
@@ -833,6 +852,8 @@ pub struct SkirmishAi {
     cut_off: Vec<(ta_ai_api::world::MoveSpec, ta_ai_api::world::Region, u64)>,
     /// Strips in front of our factories that must stay free (x0, z0, x1, z1).
     lanes: Vec<(i64, i64, i64, i64)>,
+    /// What our units need of the ground to get out of the base (`ways.rs`).
+    ways: ways::Ways,
     /// Where finished units gather.
     rally: FxVec3,
     /// Room kept free for the advanced factory (position, the type it was sized for).
@@ -1328,7 +1349,7 @@ impl SkirmishAi {
     /// `reach_pct`, `tech_minute`, `expanders`, `upgrades`, `power_plants`, `extra_towers`,
     /// `transports`, `nuke_minute`, `air_doctrine` (0 or 1), `anti_minute`, `long_guns`,
     /// `long_gun_minute`, `experimentals`, `experimental_minute`, `heavy_towers`,
-    /// `heavy_minute`, `top_tier` (percent), `clear_way` (0 or 1), `tactical`,
+    /// `heavy_minute`, `top_tier` (percent), `clear_way`, `ways` (0 or 1), `tactical`,
     /// `tactical_minute`, `tactical_covers`, `save_share` (percent). False for an unknown name.
     pub fn tweak(&mut self, name: &str, value: i64) -> bool {
         let p = &mut self.p;
@@ -1370,6 +1391,7 @@ impl SkirmishAi {
             "heavy_minute" => p.heavy_minute = value.max(0) as u64,
             "top_tier" => p.top_tier = value.clamp(0, 100),
             "clear_way" => p.clear_way = value != 0,
+            "ways" => p.ways = value != 0,
             "tactical" => p.tactical = n,
             "tactical_minute" => p.tactical_minute = value.max(0) as u64,
             "tactical_covers" => p.tactical_covers = n,
@@ -1437,7 +1459,7 @@ impl SkirmishAi {
         // Forged Alliance's tiers are climbed so).
         // And what our side's army costs in energy for its metal, by tier (`energy_per_metal`), over
         // the whole tree: a tier 3 army lies six steps down (a factory and a constructor a tier).
-        let (experimentals_reachable, energy_per_metal) = {
+        let (experimentals_reachable, energy_per_metal, seen) = {
             let mut seen = vec![false; info.len()];
             let mut frontier: Vec<usize> = sim.units().filter(|u| u.owner == player && sim.unit_type(u).is_builder).map(|u| u.type_id).collect();
             let mut found = false;
@@ -1456,8 +1478,11 @@ impl SkirmishAi {
                 frontier = next;
                 depth += 1;
             }
-            (found, energy_per_metal(sim, &info, &seen))
+            let energy = energy_per_metal(sim, &info, &seen);
+            (found, energy, seen)
         };
+        let p = Params::for_difficulty(difficulty).with_persona(persona, difficulty);
+        let ways = ways::Ways::of_side(&info, &seen);
         log::debug!("P{player}: energy per metal of our army by tier {energy_per_metal:?}");
         // Which movement classes get from our start to the nearest enemy start.
         let enemy = enemy_bases.iter().copied().min_by_key(|p| ((*p - base).xz().length_sq_raw(), p.x.0, p.z.0));
@@ -1492,7 +1517,7 @@ impl SkirmishAi {
             difficulty,
             // From the game's seed: the same game replays the same way, another one doesn't.
             rng: Rng::new(0xA1 ^ ((player as u64) << 32) ^ sim.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
-            p: Params::for_difficulty(difficulty).with_persona(persona, difficulty),
+            p,
             persona,
             helper: false,
             ta42ai: ta42ai::Profile::from_persona(persona),
@@ -1556,6 +1581,7 @@ impl SkirmishAi {
             place_failed: Vec::new(),
             cut_off: Vec::new(),
             lanes: Vec::new(),
+            ways,
             rally: base,
             tech_site: None,
             upgrades: Vec::new(),
@@ -1675,6 +1701,7 @@ impl SkirmishAi {
         self.forget_defeated(sim);
         self.update_zones(sim, &s);
         self.hear_allies(sim, &s, &mut out);
+        self.note_ground(sim, &s);
         if s.now % MINUTE < THINK_TICKS {
             self.choose_rally(sim, &s);
         }
@@ -2498,13 +2525,19 @@ impl SkirmishAi {
     /// and `free`, asked as [`SkirmishAi::find_site_where`] asks it.
     #[allow(clippy::too_many_arguments)]
     fn find_site_for_where(&self, sim: &Battle, b: &Unit, type_id: usize, near: FxVec3, max_cells: i32, also: &dyn Fn(FxVec3) -> bool, free: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
-        let Some(spec) = self.info[b.type_id].spec else { return self.find_site_where(sim, type_id, near, max_cells, also, free, ok) };
+        self.look_for_site_for(sim, b, type_id, near, max_cells, also, free, ok).site
+    }
+
+    /// The same search, the site it found and the one to fall back on.
+    #[allow(clippy::too_many_arguments)]
+    fn look_for_site_for(&self, sim: &Battle, b: &Unit, type_id: usize, near: FxVec3, max_cells: i32, also: &dyn Fn(FxVec3) -> bool, free: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Found {
+        let Some(spec) = self.info[b.type_id].spec else { return self.look_for_site(sim, type_id, near, max_cells, also, free, ok) };
         let region = map::region_at(&sim.world, &spec, b.pos);
         // (The places' anchors in the builder's footprint lie within a cell or two of the
         // search's square in the building's; any outside the square is asked as ever.)
         let square = map::Near::new(&sim.world, &spec, region, World::pos_to_anchor(near, spec.footprint), max_cells.max(0) + 3, Self::build_slack(sim, b, type_id));
         let first = |p: FxVec3| also(p) && square.within(World::pos_to_anchor(p, spec.footprint)).unwrap_or_else(|| self.builder_reaches(sim, b, p, type_id));
-        self.find_site_where(sim, type_id, near, max_cells, &first, free, ok)
+        self.look_for_site(sim, type_id, near, max_cells, &first, free, ok)
     }
 
     /// The first place ring by ring out from `near` (`max_cells` at most) where `type_id` may go
@@ -2519,11 +2552,21 @@ impl SkirmishAi {
     /// it then turned away.)
     #[allow(clippy::too_many_arguments)]
     fn find_site_where(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, first: &dyn Fn(FxVec3) -> bool, free: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Option<FxVec3> {
+        self.look_for_site(sim, type_id, near, max_cells, first, free, ok).site
+    }
+
+    /// The same search, and for a factory with no site what there is to fall back on: a base is
+    /// better off with a factory in a corner than with none.
+    #[allow(clippy::too_many_arguments)]
+    fn look_for_site(&self, sim: &Battle, type_id: usize, near: FxVec3, max_cells: i32, first: &dyn Fn(FxVec3) -> bool, free: &dyn Fn(FxVec3) -> bool, ok: &dyn Fn(FxVec3) -> bool) -> Found {
         let t = sim.types.get(type_id);
         let fp = t.footprint;
         let centre = World::pos_to_anchor(near, fp);
         let resource = self.info[type_id].role == Role::Extractor || t.needs_geo;
         let factory = self.info[type_id].role == Role::Factory;
+        // Last, of so many places at most, as each costs far more to ask than all before it: whether
+        // the building would shut any of our units in, and what a factory makes gets out of it.
+        let (mut ways, mut narrow) = (self.ways_asked(sim, type_id), None);
         for r in 0..=max_cells {
             for dz in -r..=r {
                 // (Each ring's edge alone, in the order of the square's rows: a row inside the
@@ -2562,13 +2605,24 @@ impl SkirmishAi {
                     if self.failed.iter().any(|(ft, fp, _)| *ft == type_id && fp.within_xz(pos, fx(32))) {
                         continue;
                     }
-                    if ok(pos) {
-                        return Some(pos);
+                    if !ok(pos) {
+                        continue;
+                    }
+                    let Some(ways) = &mut ways else { return Found { site: Some(pos), narrow: None } };
+                    if self.leaves_ways(sim, ways, anchor, fp) {
+                        return Found { site: Some(pos), narrow: None };
+                    }
+                    if factory {
+                        narrow = narrow.or(Some(pos));
+                    }
+                    if ways.spent() {
+                        log::debug!("P{} gives up on a site for {} {r} cells off", self.player, t.name);
+                        return Found { site: None, narrow };
                     }
                 }
             }
         }
-        None
+        Found { site: None, narrow }
     }
 
     /// The strip in front of a factory that its units drive out through (pixels:
@@ -2589,6 +2643,16 @@ impl SkirmishAi {
         self.lanes.iter().any(|&(x0, z0, x1, z1)| x + hx > x0 && x - hx < x1 && z + hz > z0 && z - hz < z1)
     }
 
+    /// How the biggest unit a factory of type `t` makes moves (of those as big, the one the gentlest
+    /// slope stops: the Arm's advanced kbot lab makes a spider too, which climbs out of anywhere), of
+    /// those it can send out at all: no ship from a factory on dry land (`run_factories`). (TA:
+    /// Escalation's Core gantry offers an amphibious transport kbot that floats, which the simulation
+    /// takes for a ship: as the biggest it let no site on dry land do, and the gantry went up nowhere.)
+    fn biggest_product(&self, sim: &Battle, t: &ta_ai_api::UnitType) -> Option<ta_ai_api::world::MoveSpec> {
+        let ships = self.launches_ships(sim, t.id);
+        t.ai_build_options.iter().filter(|&&o| ships || self.info[o].kind != Locomotion::Naval).filter_map(|&o| self.info[o].spec).max_by_key(|sp| (sp.footprint.0 * sp.footprint.1, Reverse(sp.max_slope), Reverse(sp.max_depth)))
+    }
+
     /// Whether the ground in front of a new factory (units leave southwards) is open, and
     /// stays so (no deposit or vent an extractor or plant would later go on).
     fn exit_open(&self, sim: &Battle, t: &ta_ai_api::UnitType, pos: FxVec3) -> bool {
@@ -2600,14 +2664,8 @@ impl SkirmishAi {
         if self.deposits.iter().any(|d| d.marked && inside(d.pos)) || self.vents.iter().any(|v| inside(v.pos)) {
             return false;
         }
-        // The biggest unit it makes must be able to drive a few cells straight out. (Of those it
-        // can send out at all: no ship from a factory on dry land, `run_factories`. TA: Escalation's
-        // Core gantry offers an amphibious transport kbot that floats, which the simulation takes
-        // for a ship: as the biggest it let no site on dry land do, and the gantry went up nowhere.)
-        let ships = self.launches_ships(sim, t.id);
-        let Some(spec) = t.ai_build_options.iter().filter(|&&o| ships || self.info[o].kind != Locomotion::Naval).filter_map(|&o| self.info[o].spec).max_by_key(|sp| (sp.footprint.0 * sp.footprint.1, sp.max_slope, sp.max_depth)) else {
-            return true;
-        };
+        // The biggest unit it makes must be able to drive a few cells straight out.
+        let Some(spec) = self.biggest_product(sim, t) else { return true };
         let fp = t.footprint;
         let origin = World::footprint_origin(World::pos_to_anchor(pos, fp), fp);
         let cx = origin.0 + fp.0 as i32 / 2;
@@ -2615,10 +2673,8 @@ impl SkirmishAi {
         (0..4).all(|dz| (-1..=1).all(|dx| sim.world.passable(&spec, (cx + dx, first + dz), None)))
     }
 
-    /// No building (or map edge) within `LANE` cells of a footprint: vehicles are three
-    /// cells wide, and a base with narrower gaps traps its own constructors.
+    /// No building (or map edge) within [`LANE`] cells of a footprint.
     fn lane_free(sim: &Battle, anchor: (i32, i32), fp: (u32, u32)) -> bool {
-        const LANE: i32 = 3;
         let o = World::footprint_origin(anchor, fp);
         let (w, h) = (fp.0 as i32, fp.1 as i32);
         for z in o.1 - LANE..o.1 + h + LANE {
@@ -2704,11 +2760,22 @@ impl SkirmishAi {
                 && also(site)
         };
         let reaches = |site: FxVec3| self.builder_reaches(sim, b, site, type_id);
-        let site = points
-            .iter()
-            .find_map(|&p| self.find_site_for_where(sim, b, type_id, p, 20, &|_| true, &free, &reaches))
-            // A crowded base: search outwards from the centre.
-            .or_else(|| self.find_site_for_where(sim, b, type_id, self.base, 64, &|_| true, &free, &reaches));
+        // (Then, a crowded base: outwards from the centre. And a factory, with no place that leaves
+        // our units their ways, on the first that does not.)
+        let mut narrow = None;
+        let site = [(points[0], 20), (points[1], 20), (self.base, 64)]
+            .into_iter()
+            .find_map(|(p, cells)| {
+                let found = self.look_for_site_for(sim, b, type_id, p, cells, &|_| true, &free, &reaches);
+                narrow = narrow.or(found.narrow);
+                found.site
+            })
+            .or_else(|| {
+                if narrow.is_some() {
+                    log::debug!("P{} takes a narrow site for {}", self.player, sim.types.get(type_id).name);
+                }
+                narrow
+            });
         // Room there was, but not where the builder can get to, nor can it get home: the ground
         // it stands on is cut off from the base (its other builders too), not the base full.
         // (The searches above left the places out of reach out first: whether one would have

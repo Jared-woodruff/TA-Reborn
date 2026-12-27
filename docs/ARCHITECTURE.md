@@ -2169,6 +2169,29 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   before); and more tech 3 engineers as the income grows.
   The way to experimentals (`experimentals_reachable`) follows a factory's upgrades and an
   engineering suite's menu as well as what builds what.
+* Ways out of the base (`ways.rs`): every building keeps a lane of three cells round it (`LANE`,
+  `SkirmishAi::lane_free`), which lets by what is as wide as TA's vehicles, where there is ground
+  beside it to go on. A mod's units may be wider (TA: Escalation's heavier tanks are four and five
+  cells across, its experimentals up to thirteen). The lane is not made to their measure, which
+  would spread every base over several times the ground: a site is asked besides, last of all and
+  of 48 places of a search at most (`TRIES`), whether the building would shut in anything of ours
+  (`shuts_nothing_in`: of two places beside it that lead to each other now and would no longer, 40
+  cells round it, one leads nowhere and holds neither a unit of ours nor the front of a factory
+  that makes one so wide), and of a factory whether all it makes gets away from it (`gets_out`: to
+  2,000 places, or where the ground itself has fewer, there and round our start, to half of them,
+  followed along lanes and valleys for eight looks of 40 cells each). What stands or is to stand in
+  the way besides what the map shows (the factories' yards, the room kept for the advanced factory,
+  the free deposits and vents, the sites given out) is noted as each think begins (`note_ground`,
+  `plan_site`). A factory for which no such place is found goes on the first that would have done
+  but for this: a base is better off with a factory in a corner than with none. Nothing else does:
+  a wind generator shut six experimentals in for a quarter of an hour. The ground is read once a
+  think, a bit a cell, and what leads to what is found a row at a time, so that a place costs some
+  thousands of steps, whatever stands there. On ground that is metal all over
+  (`World::metal_world`) the extractors' spots lie a lane apart (`map::find_metal_spots`), and an
+  extractor keeps the lane, the factories' ways out and our units' ways like any building
+  (`spot_site`), and a better one put in its place our units' ways (`room_for_better`): two cells
+  apart they closed the base off, TA's own units with it. `tests/room.rs` (ignored: a report) plays
+  long battles and counts the units held up, by type, by size and by what stands in their way.
 * Clearing the way (`clear.rs`): a unit whose route stops short of where it was sent though the
   ground leads there (`Unit::path_goal` far from the move's goal), or that has stood stalled on
   its way, has its way searched (`Sim::way_blockers`, `ta_sim`'s `sim/blockers.rs`: an A* back
