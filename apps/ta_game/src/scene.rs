@@ -405,10 +405,9 @@ struct Motion {
     bank: f32,
     /// It hovers, but flies where it points (a construction aircraft): it banks by [`CONSTRUCTOR_BANK`].
     nose_first: bool,
-    /// How fast it turns at most (radians a tick), and its top speed (px a tick).
+    /// How fast it turns at most (radians a tick).
     turns: f32,
-    top: f32,
-    /// The speed it comes round in a turn at (`UnitType::turning_speed`).
+    /// The speed it comes round in a turn at (`UnitType::turning_speed`, px a tick).
     turning: f32,
     /// In the air (not landed on the ground).
     flying: bool,
@@ -439,7 +438,6 @@ impl Motion {
             bank: t.def.bank_scale.clamp(0.0, 2.0) as f32,
             nose_first: t.is_air_constructor(),
             turns: t.flight_turn_rate() as f32 * ANGLE_TO_RAD,
-            top: t.max_speed.to_f32(),
             turning: t.turning_speed().to_f32(),
             flying: false,
             fresh: true,

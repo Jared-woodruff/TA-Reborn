@@ -1526,6 +1526,26 @@ fn aircraft_past_the_maps_edge_are_hit() {
     panic!("nothing {hunter:?} fired reached it");
 }
 
+/// An aircraft that leaves a wreck leaves none past the map's edge, where nothing on the ground could
+/// come to it; over the map it does.
+#[test]
+fn an_aircraft_destroyed_past_the_maps_edge_leaves_no_wreck() {
+    let data = data_of(&[
+        unit("GIANT", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; FootprintX=2; FootprintZ=2; Corpse=GIANT_DEAD;"),
+        ("features/all/corpses.tdf".into(), "[GIANT_DEAD] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=50; damage=500; }".into()),
+    ]);
+    let mut sim = sim_of(data, 1);
+    let ((w, _), kind) = (sim.world.size_px(), sim.types.id("GIANT").unwrap());
+    for (x, wrecks) in [(Fx::from_int(-200), 0), (w + Fx::from_int(200), 0), (Fx::from_int(400), 1)] {
+        let id = sim.spawn_airborne(kind, 0, FxVec3::from_ints(400, 60, 300), 0, None).unwrap();
+        let u = sim.unit_mut(id).unwrap();
+        (u.pos.x, u.health, u.last_damage, u.dead) = (x, Fx::ZERO, Fx::ONE, true);
+        let before = sim.features.len();
+        sim.step(&[]);
+        assert_eq!(sim.features.len() - before, wrecks, "destroyed at {x:?}");
+    }
+}
+
 /// A fighter keeps its speed from one patrol point, or one queued order, to the next: between them it
 /// has nowhere to go for a tick, and its brakes took over half its speed in it.
 #[test]

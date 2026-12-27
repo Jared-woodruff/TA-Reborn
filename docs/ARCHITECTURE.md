@@ -949,7 +949,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   unloading. Like ground units they leave their factory once clear of its yard (a transport
   or bomber out on a long errand no longer holds up the next unit). Coming round in a turn, or
   running out from an attack, they fly past the map's edges, up to `air::BEYOND_EDGES` (1024 px),
-  though every order ends on the map; one left out there with nothing to do comes back to land.
+  though every order ends on the map; one left out there with nothing to do comes back to land, and
+  one destroyed there leaves no wreck (`Sim::spawn_wreck`: nothing on the ground could come to it).
   Between two orders, or two patrol points, a plane has nowhere to go for a tick: under orders it slows
   down gently (`air::glide_brake`), so that it flies on smoothly.
   What is fired from out there, or at an aircraft, goes on past the edge too. Planes attack in passes

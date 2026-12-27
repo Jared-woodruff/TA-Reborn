@@ -2608,9 +2608,11 @@ impl Sim {
     }
 
     /// Places the corpse feature of unit `of`, dead (`corpse_type` 1 = wreck, 2 = heap, 3 =
-    /// nothing): a blocking one on the ground a building held, which it gives up to it.
+    /// nothing): a blocking one on the ground a building held, which it gives up to it. An aircraft
+    /// destroyed past the map's edge leaves none: nothing on the ground could come to it.
     fn spawn_wreck(&mut self, corpse: &str, corpse_type: i32, pos: FxVec3, heading: i32, of: UnitId) {
-        if corpse.is_empty() || corpse_type >= 3 {
+        let (w, h) = self.world.size_px();
+        if corpse.is_empty() || corpse_type >= 3 || pos.x < Fx::ZERO || pos.x > w || pos.z < Fx::ZERO || pos.z > h {
             return;
         }
         let Some(mut def_id) = self.data.feature_id(corpse) else { return };
