@@ -37,6 +37,8 @@
   briefing from there.
 - A benchmark's score arrives with a medal for its class, over the pictures of the run. SHARE SCORE
   makes a picture of it to paste or to keep, with the scene you like best.
+- Getting into a unit in first person, and climbing back out, is heard: wind flying by, low and
+  soft.
 - Settings and the game's OPTIONS mark what you have changed, with a way back for each setting
   alone, and CHANGED lists them all. CONTROLS has the keyboard drawn: click a key to find what it
   does, or to give it to the action waiting for one. A volume is heard as you set it.
@@ -139,6 +141,11 @@
   goes to its battle, or to wearing it, and Left comes back.
 - On the launcher's Maps page the chosen map stands on a table in relief, each start on a pin, with
   its name and QUICK BATTLE under it. Drag it to turn and tip it; double-click to set it straight.
+- In first person the battle sounds close: guns, blasts and the wind have more bass and more edge,
+  the unit's own guns most of all, the bigger the gun the deeper, in the bang and not in the
+  rumble after it. Near sounds are full and sharp, and
+  far ones lose their edge to a dull rumble. The interface, the units' replies and the music are as ever, and
+  so is the battle from the view behind the unit.
 - Dragging a mod in the launcher's load order lifts it, and the others slide apart to show where it
   will land. The list runs on when you hold it near an edge or turn the wheel, Escape puts it back,
   and on a touch screen a mod is taken by its grip. It could be dragged only among the rows in view,
