@@ -89,6 +89,27 @@ fn original_on_off_units_rest_while_off_and_work_again_when_on() {
     println!("{checked} original on/off units rest while off and work again when on");
 }
 
+/// What has an `EnergyUse` that never counts (`UnitType::uses_energy`), as the interface leaves it out, is
+/// never switched on and never pays it: the campaigns' Galactic Gates. What does count is still told.
+#[test]
+fn original_units_whose_energy_use_never_counts_idle_for_free() {
+    let Some((data, types)) = original() else { eprintln!("TA install not found; skipping"); return };
+    let free: Vec<&UnitType> = types.types.iter().filter(|t| t.def.energy_use != 0.0 && !t.uses_energy()).collect();
+    println!("free: {:?}", free.iter().map(|t| (&t.name, t.def.energy_use)).collect::<Vec<_>>());
+    for name in ["ARMGATE", "CORGATE"] {
+        assert!(free.iter().any(|t| t.name == name), "{name}");
+    }
+    for t in free {
+        let (sim, id) = standing(data, types, t);
+        let u = sim.unit(id).unwrap();
+        assert!(!u.activated && sim.unit_flows(u).energy_use.is_zero(), "{} is switched on", t.name);
+    }
+    for name in ["ARMMAKR", "ARMRAD", "ARMSOLAR", "ARMMEX", "ARMTARG"] {
+        let t = types.get(types.id(name).unwrap());
+        assert!(t.def.energy_use != 0.0 && t.uses_energy(), "{name}");
+    }
+}
+
 /// TA's metal makers show their work by an animated texture, not a moving piece: their `Go`
 /// lets the glow play (`dont-cache`) and their `Stop` holds it (`cache`). The moho makers and
 /// the Core floating maker close their lids, flaps or doors over a glow that plays on.

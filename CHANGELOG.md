@@ -206,6 +206,12 @@
   over every ring. Rings ran through their words where several units' ranges met, and names lay on the
   tags of units on duty, on "IDLE" and on the words over a building being placed. The name of a shot's
   blast stands over the pointer, which hid it.
+- Ctrl with + or - (or 0) no longer makes the whole screen jump for a moment, in the game and in the
+  launcher. INTERFACE SCALE in the settings sets the size of the interface, as before.
+- A unit is said to use energy only where it does. The campaigns' Galactic Gate said "Uses 3000 energy
+  a second" and takes none; most tanks, Kbots and ships named a small use that is never taken either.
+- A constructor's build menu opens at ECONOMY the first time you select it, and after that at the tab
+  you left it at. It opened at the tab last looked at with any constructor of its kind.
 - The tutorial's last lesson says where the fire order now is, on the screen and spoken, in every
   language.
 - In the launcher's Settings, GRAPHICS, and on the Benchmark page, the settings that APPLY changes

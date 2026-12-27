@@ -801,7 +801,8 @@ take up to all 32 bits of a texel.
 * Solar collectors have *negative* `EnergyUse` (production while open). `EnergyUse` counts only
   while the unit is switched on (`ActivateWhenBuilt`, the player, or its script's ACTIVATION):
   TM's fusion reactor, `EnergyMake=1050` and `EnergyUse=-1050` and nothing to switch it on, makes
-  1,050 ("Produces Energy (1K)"). A unit with no `EnergyUse` and no switch extracts and makes
+  1,050 ("Produces Energy (1K)"), and the campaigns' Galactic Gate, `EnergyUse=3000`, uses none
+  (`UnitType::uses_energy`: the interface tells only a use that counts). A unit with no `EnergyUse` and no switch extracts and makes
   metal as it stands. A factory that is `TEDClass=PLANT` (every one of TA's, none of them
   `ActivateWhenBuilt`) opens for work and closes up idle; a mod's other building that builds is
   switched on when built as its file says, and keeps its switch, its work being on (TM's moho

@@ -624,6 +624,7 @@ pub fn install(ctx: &egui::Context) {
     install_fonts(ctx);
     follow_language(ctx);
     crate::zoom::settle(ctx);
+    crate::zoom::settings_only(ctx);
     // A single, dark identity regardless of the OS theme.
     ctx.set_theme(Theme::Dark);
     as_reborn(|| ctx.style_mut_of(Theme::Dark, apply_style));
@@ -636,6 +637,7 @@ pub fn install_compact(ctx: &egui::Context) {
     install_fonts(ctx);
     follow_language(ctx);
     crate::zoom::settle(ctx);
+    crate::zoom::settings_only(ctx);
     crate::pad::keep_focus(ctx);
     ctx.set_theme(Theme::Dark);
     as_reborn(|| {

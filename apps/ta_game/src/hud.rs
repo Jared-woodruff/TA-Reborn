@@ -131,10 +131,8 @@ pub struct Hud {
     controls_touched: f64,
     /// The kinds of builder the column shows the orders of (ORDERS): it shows any other what it builds.
     telling: std::collections::HashSet<usize>,
-    /// The build menu's tab last shown, per kind of constructor.
-    build_tab: HashMap<usize, deck::Purpose>,
-    /// The kinds of unit whose build menu shows their enhancements (the ENHANCE tab).
-    enhancing: std::collections::HashSet<usize>,
+    /// The tab each builder's build menu was left at.
+    menu_tabs: deck::MenuTabs,
     /// Enhancements' pictures (`unitpics/<name>.pcx`), by name.
     enhancement_pics: HashMap<String, Option<TextureHandle>>,
     /// The building being placed whose tab the build menu last turned to: it turns there once,
@@ -426,13 +424,14 @@ impl Hud {
     }
 
     /// The transmissions waiting and shown go (a new battle, a replay sought back), and what the
-    /// interface kept of the battle before: the units by group, which builders' orders it showed, the
-    /// economy's panel.
+    /// interface kept of the battle before: the units by group, which builders' orders it showed, where
+    /// each builder's menu was left, the economy's panel.
     pub fn clear_transmissions(&mut self) {
         self.comms = Default::default();
         self.forces_cache = None;
         self.telling.clear();
         self.economy_open = false;
+        self.menu_tabs.clear();
     }
 
     /// The top bar's MENU, or the classic interface's OPTIONS, was clicked (the app opens the
@@ -2690,8 +2689,7 @@ pub(crate) fn unit_fact_lines(sim: &ta_sim::Sim, t: &ta_sim::UnitType, economy_p
     let mut economy = Vec::new();
     // Rates per second: small ones keep a decimal.
     let rate = |v: f64| if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") };
-    // Net energy (solar plants "use" negative energy; many units make what they use).
-    let energy = t.def.energy_make - t.def.energy_use;
+    let energy = info::net_energy(t);
     let whole_economy = economy_part == Economy::Type;
     if energy >= 0.05 && whole_economy {
         economy.push(tf("+{rate} energy", &[("rate", &rate(energy))]));
