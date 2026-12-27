@@ -195,6 +195,8 @@
 ### Fixed
 - Players in black and in dark blue can be told on the statistics' graphs and the allies' and companion
   screens: their lines and bars have a pale edge.
+- The D-gun's ball goes as far as in TA: 240 pixels, the D-gun's range, ordered or fired by hand. It
+  ran on for more than three times as far, destroying all in its way.
 - Seen from a unit's own eyes, the ground in the middle distance is calm: streaks of red, green and
   violet ran across it, plainest on deserts and metal worlds.
 - Rain and moonlight change the ground close to the camera as they do farther off. Zooming in on wet

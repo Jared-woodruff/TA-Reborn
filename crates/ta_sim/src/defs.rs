@@ -1250,6 +1250,13 @@ pub struct Stun {
 }
 
 impl WeaponType {
+    /// Whether its shots end at its range: a piercing one's (TA's `noexplode`: the Commanders' D-gun),
+    /// which nothing in its way ends sooner, unless it says `noautorange`. TA's D-gun ball goes out
+    /// 240 px from the Commander and is gone, for all its `weapontimer` of 4 s (800 px).
+    pub fn ends_at_range(&self) -> bool {
+        self.no_explode && self.trajectory == Trajectory::Straight && !self.def.interceptor && !self.def.no_auto_range && self.def.flight_time <= 0.0
+    }
+
     /// Protected radius of an anti-missile weapon, distinct from its missile's travel range.
     /// Older mods without `coverage` keep the existing fallback, capped at 2000 pixels. None for a
     /// range circle drawn with one, which shoots nothing down (`WeaponDef::range_ring`).

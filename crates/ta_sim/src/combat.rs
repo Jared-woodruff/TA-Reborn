@@ -1323,6 +1323,7 @@ impl Sim {
     /// on as far as 450 px, half as far again as its sight: at a unit, as ordered, it stops at its
     /// target.) Meeting nothing by then, it fizzles out (`projectiles.rs`).
     fn driven_reach(&self, ty: &crate::defs::UnitType, w: &WeaponType) -> Option<Fx> {
+        if w.ends_at_range() { return Some(w.range); }
         (ty.def.is_commander && !w.command_fire && w.trajectory == Trajectory::Straight).then(|| ty.sight.max(w.range))
     }
 
@@ -2194,10 +2195,15 @@ impl Sim {
             vel = heading_vector(unit_heading).scale(unit_speed);
         }
         // (Fired by hand, no farther than its unit holds it to: `Sim::driven_reach`.)
-        let ttl = match self.unit(id).filter(|u| u.direct_control.is_some()).and_then(|u| self.driven_reach(self.types.get(u.type_id), w)) {
+        let ttl = if w.ends_at_range() {
+            // (Its range, measured across the map as any weapon's is: aimed down at the ground it
+            // runs along, it is as long on its way as that takes.)
+            let across = vel.length_xz().max(Fx::from_ratio(1, 16));
+            w.flight_ticks.min((w.range / across + Fx::from_ratio(1, 2)).to_int().max(1) as u32)
+        } else { match self.unit(id).filter(|u| u.direct_control.is_some()).and_then(|u| self.driven_reach(self.types.get(u.type_id), w)) {
             Some(reach) => w.flight_ticks.min((reach / w.velocity.max(Fx::EPSILON)).to_int().max(0) as u32 + 1),
             None => w.flight_ticks,
-        };
+        } };
         let pid = self.next_projectile_id;
         self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
         self.projectiles.push(Projectile {
