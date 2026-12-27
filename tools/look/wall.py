@@ -1,6 +1,7 @@
 """The wall every page hangs on: etched machine plates, original art, a tile that meets itself on all
-sides (crates/ta_ui/steel/wall.jpg), and the two sides' signs as they stand out of it (signs.png, light
-and shade over nothing). Drawn by crates/ta_ui/src/steel.rs.
+sides (crates/ta_ui/steel/wall.jpg), the two sides' signs as they stand out of it (signs.png, light
+and shade over nothing), and the same signs cast in steel, as they hang in the launcher's hall (cast.png).
+Drawn by crates/ta_ui/src/steel.rs and hall.rs.
 
     python tools/look/wall.py [--out crates/ta_ui/steel] [--preview scratch/look]
 
@@ -158,6 +159,41 @@ def sign(shapes, middle):
     return np.stack([(tone * 235).astype(np.uint8), (alpha * 255).astype(np.uint8)], -1)
 
 
+CAST = 2.6      # how much lighter than the metal's own tone a cast sign's lightest places may be
+
+
+def cast(shapes, middle, tile):
+    """A sign cast in steel and hung on the wall: rounded edges that take the light, a face as worn as the
+    plates (`tile`) are, its shadow under it. How light each place is (1 / CAST: the metal's own tone), and
+    how much it covers; the shadow covers and has no light."""
+    k = 4
+    big = Image.new("L", (SIGN * k, SIGN * k), 0)
+    d = ImageDraw.Draw(big)
+    u = SIGN * k * .94 / 720
+    for s in shapes:
+        d.polygon([((x - middle[0]) * u + SIGN * k / 2, (y - middle[1]) * u + SIGN * k / 2) for x, y in s], fill=255)
+    solid = big.resize((SIGN, SIGN), Image.LANCZOS)
+    a = np.asarray(solid, np.float32) / 255
+
+    def soft(r):
+        return np.asarray(solid.filter(ImageFilter.GaussianBlur(r)), np.float32) / 255
+
+    height = np.clip(sum(soft(r) for r in (1.4, 2.8, 4.4, 6.4)) / 4 * 2 - 1, 0, 1)
+    gx, gy = np.gradient(height, axis=1) * 8.5, np.gradient(height, axis=0) * 8.5
+    n = np.stack([-gx, -gy, np.ones_like(gx)], -1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    sun = np.array([-.52, -.66, .54], np.float32)
+    sun /= np.linalg.norm(sun)
+    facing = np.clip(n @ sun, 0, 1) / sun[2]
+    grain = tile[300:300 + SIGN, 420:420 + SIGN].mean(-1).astype(np.float32)
+    grain = .60 + .40 * grain / grain.mean()
+    tone = np.clip(grain * (.30 + .70 * facing ** 1.5) / CAST, 0, 1)
+    shadow = np.roll(soft(9), (9, 8), (0, 1)) * (1 - a) * .62
+    cover = np.clip(a + shadow, 0, 1)
+    light = np.where(cover > 0, tone * a / np.maximum(cover, 1e-4), 0)
+    return np.stack([(light * 255 + .5).astype(np.uint8), (cover * 255 + .5).astype(np.uint8)], -1)
+
+
 def main():
     ask = argparse.ArgumentParser()
     ask.add_argument("--out", default="crates/ta_ui/steel")
@@ -168,7 +204,9 @@ def main():
     Image.fromarray(tile).save(os.path.join(a.out, "wall.jpg"), quality=86, subsampling=0, optimize=True)
     both = np.concatenate([sign(ARM, (365, 390)), sign(CORE, (303, 400))], 1)
     Image.fromarray(both, "LA").save(os.path.join(a.out, "signs.png"), optimize=True)
-    print("wall", tile.shape, "mean", tile.mean().round(1), os.path.getsize(os.path.join(a.out, "wall.jpg")) // 1024, "KB; signs", os.path.getsize(os.path.join(a.out, "signs.png")) // 1024, "KB")
+    hung = np.concatenate([cast(ARM, (365, 390), tile), cast(CORE, (303, 400), tile)], 1)
+    Image.fromarray(hung, "LA").save(os.path.join(a.out, "cast.png"), optimize=True)
+    print("wall", tile.shape, "mean", tile.mean().round(1), ", ".join(f"{name} {os.path.getsize(os.path.join(a.out, name)) // 1024} KB" for name in ("wall.jpg", "signs.png", "cast.png")))
     if a.preview:
         os.makedirs(a.preview, exist_ok=True)
         page = np.tile(tile, (2, 3, 1))[:1800, :3200].astype(np.float32)

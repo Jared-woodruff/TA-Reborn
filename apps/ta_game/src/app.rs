@@ -23,6 +23,7 @@ mod spy;
 mod memory_guard;
 mod pause;
 mod career;
+pub(crate) mod launcher_pictures;
 
 use crate::Args;
 use crate::audio::GameAudio;
@@ -372,6 +373,8 @@ struct State {
     war_queue: Vec<(u64, ta_sim::Command)>,
     /// `--demo stage`: the scene being played (see `stage.rs`).
     stage: Option<crate::stage::StageRun>,
+    /// `--launcher-pictures`: the scene that stands for its pictures (`launcher_pictures.rs`).
+    posing: Option<launcher_pictures::Posing>,
     /// `--benchmark`: the run (see `benchmark.rs`).
     benchmark: Option<crate::benchmark::Benchmark>,
     /// The last frame's time as it was (not held to the game's longest step): the benchmark's.
@@ -1776,7 +1779,7 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
             let worker_settings = settings.clone();
             let reading = self.reading.take();
             self.start_loading(event_loop, window, loader_gpu, &settings, None, String::new(), Show::World(Left::default()), move |status| {
-                State::prepare(args, vfs, mods, worker_settings, gpu, reading, status).map(Loaded::Startup)
+                State::prepare(args, vfs, mods, worker_settings, gpu, reading, status, None).map(Loaded::Startup)
             })
         })();
         if let Err(e) = start { self.error = Some(e); event_loop.exit(); }
@@ -2145,7 +2148,7 @@ impl State {
         // graphics level, the screen's own size and full screen (`Config::set_up_for`). After
         // that the settings are the player's.
         let mut first = config.clone();
-        if first.graphics.preset == ta_config::Preset::Auto && args.screenshot.is_none() {
+        if first.graphics.preset == ta_config::Preset::Auto && !args.capture() {
             let hw = ta_config::hardware::Hardware::detect();
             if first.first_start() {
                 set_up_first_start(&mut first, &hw);
@@ -2178,7 +2181,7 @@ impl State {
         // Shader compilation and asset loading can take seconds. Windows otherwise exposes
         // an unpainted white client area until the first frame is ready.
         let mut attrs = Window::default_attributes().with_title("TA Reborn").with_inner_size(PhysicalSize::new(w, h)).with_window_icon(icon).with_visible(false);
-        if args.screenshot.is_none() {
+        if !args.capture() {
             attrs = match g.window_mode {
                 ta_config::WindowMode::Windowed => attrs,
                 ta_config::WindowMode::Borderless | ta_config::WindowMode::Fullscreen => {
@@ -2206,7 +2209,7 @@ impl State {
         // more pixels than its graphics draw the battlefield at in time; the launcher picked the
         // level before the game had a window, and on a Mac without knowing the screen).
         // (Not with safe graphics: their level is this run's alone, nothing to fit or keep.)
-        if args.screenshot.is_none() && !args.safe_graphics {
+        if !args.capture() && !args.safe_graphics {
             let before = settings.graphics.render_scale;
             if settings.graphics.fit_render_scale_once(gpu_kind(info.device_type), &info.name, pixels) {
                 noted = true;
@@ -2215,13 +2218,16 @@ impl State {
                 }
             }
         }
-        if (auto_graphics(&mut settings.graphics, &info, pixels) || noted) && args.screenshot.is_none() && !args.safe_graphics && let Err(e) = settings.save() {
+        if (auto_graphics(&mut settings.graphics, &info, pixels) || noted) && !args.capture() && !args.safe_graphics && let Err(e) = settings.save() {
             log::warn!("could not save settings: {e}");
         }
         Ok((window, gpu, settings))
     }
 
-    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress) -> Result<PreparedStartup> {
+    /// Everything the game needs before its first frame, a battle or the menus' backdrop with it. (`posed`: the launcher's
+    /// first picture's scene, `launcher_pictures.rs`.)
+    #[allow(clippy::too_many_arguments)]
+    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress, posed: Option<crate::stage::Stage>) -> Result<PreparedStartup> {
         let size = PhysicalSize::new(gpu.config.width, gpu.config.height);
         let g = &settings.graphics;
         progress(&status, ta_ui::i18n::n("Preparing graphics"), "");
@@ -2282,7 +2288,7 @@ impl State {
             (Some(b), None) => Some(b.stage().setup(None, &assets)?),
             (_, setup) => setup,
         };
-        let staged = crate::stage::current().filter(|_| args.demo.as_deref() == Some("stage"));
+        let staged = posed.as_ref().or_else(|| crate::stage::current().filter(|_| args.demo.as_deref() == Some("stage")));
         let mission_setup = match (mission_setup, staged) {
             (None, Some(stage)) => Some(stage.setup(args.map.as_deref(), &assets)?),
             (setup, _) => setup,
@@ -2339,7 +2345,7 @@ impl State {
         let (stage, on) = if screen == Screen::Playing { (ta_ui::i18n::n("Preparing battlefield"), setup.map.as_str()) } else { (ta_ui::i18n::n("Preparing command centre"), "") };
         progress(&status, stage, on);
         // (Straight into a battle: its own loading screen, its map on the table, under the game's.)
-        if screen == Screen::Playing && benchmark.is_none() && let Some((taken, table)) = crate::sand_table::take_up(&status.screen, &renderer.gpu.device, &assets, &setup.map) {
+        if screen == Screen::Playing && benchmark.is_none() && posed.is_none() && let Some((taken, table)) = crate::sand_table::take_up(&status.screen, &renderer.gpu.device, &assets, &setup.map) {
             let showing = tutorial_lesson.map_or(Showing::Fought, Showing::Lesson);
             let _ = status.words.send(Word::Battle(Box::new((Told::of(&assets, &setup, showing), taken))));
             if let Some(table) = table {
@@ -2406,7 +2412,7 @@ impl State {
         if screen == Screen::Playing || args.classic {
             let style = if args.classic {
                 ta_config::CameraStyle::Classic
-            } else if staged.is_some() || benchmark.is_some() {
+            } else if staged.is_some() || benchmark.is_some() || args.launcher_pictures.is_some() {
                 ta_config::CameraStyle::Modern
             } else {
                 g.camera
@@ -2419,6 +2425,7 @@ impl State {
 
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
+        ta_ui::title::set_pages(&ctx, crate::menu::on_the_wall);
         ta_ui::sound::enable(&ctx, true);
         let egui_state = egui_winit::State::new(
             ctx.clone(),
@@ -3025,7 +3032,7 @@ impl State {
             frames: 0,
             screenshot_path: args.screenshot.clone(),
             screenshot_frame: args.frames,
-            exit_after_screenshot: args.screenshot.is_some(),
+            exit_after_screenshot: args.capture(),
             shots: args.screenshot.as_ref().and_then(|p| Shots::from_env(p)),
             script,
             demo_keys: Vec::new(),
@@ -3042,6 +3049,7 @@ impl State {
             siege_middle: None,
             war_queue: Vec::new(),
             stage: None,
+            posing: None,
             benchmark,
             frame_ms: 0.0,
             frame_work_ms: 0.0,
@@ -3072,7 +3080,7 @@ impl State {
             tips_shown: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
             show_ranges: false,
             coach: None,
-            gamepad: crate::gamepad::Gamepad::new(config.gameplay.gamepad && args.screenshot.is_none()),
+            gamepad: crate::gamepad::Gamepad::new(config.gameplay.gamepad && !args.capture()),
             pad: Default::default(),
             pad_focus: false,
             pad_follow: Default::default(),
@@ -4094,15 +4102,20 @@ impl State {
     fn log_held_up(&mut self, now: Instant) {
         let outside = self.frame_ms - self.frame_work_ms;
         let watched = self.window_shown && self.focused() && self.window.is_minimized() != Some(true)
-            && self.screenshot_path.is_none() && self.benchmark.is_none() && self.film.is_none();
+            && self.screenshot_path.is_none() && !self.unmanned() && self.film.is_none();
         if outside > HELD_UP_MS && watched && self.held_up_logged.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_secs(60)) {
             log::warn!("frames: {outside:.0} ms between two frames outside the game's own work (the last frame took {work:.0} ms): held up by something else", work = self.frame_work_ms);
             self.held_up_logged = Some(now);
         }
     }
 
+    /// A run nobody plays in, by itself from start to end: the benchmark, the launcher's pictures.
+    fn unmanned(&self) -> bool {
+        self.benchmark.is_some() || self.posing.is_some()
+    }
+
     fn keyboard_pointer_available(&self) -> bool {
-        self.screen == Screen::Playing && self.benchmark.is_none() && (self.window.has_focus() || self.exit_after_screenshot)
+        self.screen == Screen::Playing && !self.unmanned() && (self.window.has_focus() || self.exit_after_screenshot)
             && !self.game.spectator && self.game.playback.is_none() && !self.battle_overlay_open()
             && self.perspective.is_none() && self.photo.is_none() && self.reel.is_none()
             && !self.egui.ctx.text_edit_focused()
@@ -5063,9 +5076,12 @@ impl State {
     fn stage_begin(&mut self) {
         let stage = match &self.benchmark {
             Some(b) => b.stage(),
-            None => match crate::stage::current() {
+            None => match self.posing.as_ref().map(|p| &p.stage) {
                 Some(stage) => stage,
-                None => return,
+                None => match crate::stage::current() {
+                    Some(stage) => stage,
+                    None => return,
+                },
             },
         };
         let texts = stage.texts.clone();
@@ -6249,10 +6265,11 @@ impl State {
     }
 
     /// A single-player battle under way written to the autosave before the game closes (the
-    /// graphics device lost): whether one was.
+    /// graphics device lost, the memory running out): whether one was. (Never a battle nobody plays: the
+    /// autosave is the player's.)
     fn save_before_closing(&mut self) -> bool {
         let g = &self.game;
-        if self.screen != Screen::Playing || g.net.is_some() || g.playback.is_some() || g.spectator || g.outcome.is_some() || g.tutorial {
+        if self.screen != Screen::Playing || self.unmanned() || !g.can_save() || g.outcome.is_some() {
             return false;
         }
         let Some(ticks) = g.record.snapshot() else { return false };
@@ -6380,7 +6397,7 @@ impl State {
         self.dev.fps = self.dev.fps * 0.95 + (1.0 / dt.max(1e-4)) * 0.05;
         // A benchmark: Escape or the quit key stops it (with no report: the launcher says so);
         // nothing else reaches the battle, which plays the same on every computer.
-        if self.benchmark.is_some() {
+        if self.unmanned() {
             if self.input.pressed(KeyCode::Escape) || self.game.keys.pressed(&self.input, "quit") {
                 log::info!("benchmark stopped");
                 self.pending = Some(Transition::Quit);
@@ -6594,7 +6611,7 @@ impl State {
                 if self.game.radial.is_some() && (self.photo.is_some() || self.perspective.is_some() || self.reel.is_some() || self.battle_overlay_open() || self.game.perspective_request.is_some()) {
                     self.game.radial = None;
                 }
-                if self.benchmark.is_none() && self.photo.is_none() && self.perspective.is_none() && self.reel.is_none()
+                if !self.unmanned() && self.photo.is_none() && self.perspective.is_none() && self.reel.is_none()
                     && (!self.battle_overlay_open() || self.game.history_open || self.in_game_menu)
                     && !self.options_open && !self.controls_open && self.game.chat_input.is_none()
                     && !self.egui.ctx.text_edit_focused() && self.game.keys.pressed(&self.input, "event_history")
@@ -6766,7 +6783,7 @@ impl State {
                     let mut letters = if keyboard_free && !m.control_key() && !m.alt_key() { self.input.pressed_keys() } else { Vec::new() };
                     letters.retain(|&key| !self.game.keys.chose(key));
                     self.hud.set_classic_keys(letters);
-                    if self.benchmark.is_some() || !input_free {
+                    if self.unmanned() || !input_free {
                         self.game.cancel_pointer_gestures();
                     } else {
                         self.game.handle_input(&self.input, &self.camera, &self.renderer, ui_pointer);
@@ -6897,7 +6914,7 @@ impl State {
         self.memory_watch(now);
         // Autosave: single-player games, every five minutes of game time, one rolling file.
         let g = &self.game;
-        if self.screen == Screen::Playing && self.settings.gameplay.autosave && g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && self.script.is_empty() {
+        if self.screen == Screen::Playing && self.settings.gameplay.autosave && g.can_save() && g.outcome.is_none() && self.script.is_empty() {
             if self.autosave.due(g.sim.tick, now) && let Some(ticks) = g.record.snapshot() {
                 let title = record_title(g, &self.assets);
                 let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_client_state(g);
@@ -6919,7 +6936,7 @@ impl State {
         // battle catches up, a saved game's: it was told that only single-player games can be saved.)
         if self.screen == Screen::Playing && self.game.catch_up_progress().is_none() && self.game.keys.pressed(&self.input, "quick_save") {
             let g = &self.game;
-            if g.net.is_none() && g.playback.is_none() && !g.spectator && g.outcome.is_none() && !g.tutorial && let Some(ticks) = g.record.snapshot() {
+            if g.can_save() && g.outcome.is_none() && let Some(ticks) = g.record.snapshot() {
                 let title = ta_ui::i18n::tf("Quick save · {game}", &[("game", &record_title(g, &self.assets))]);
                 let record = crate::replay::Record::new(crate::replay::RecordKind::Save, self.assets.data_hash, self.assets.mods.record_for(&g.setup), g.setup.clone(), ticks, g.sim.tick, title).with_profile(g).with_client_state(g);
                 match record.write_as("quicksave") {
@@ -7720,7 +7737,8 @@ impl State {
         // A staged scene after the frame's ticks: its explosions, its frames drawn as far built as
         // it has them, and its camera (on the capture's fixed clock, else the game's; not while
         // riding in a unit or taking photos).
-        let fixed_clock = self.capture_dt().is_some().then_some(self.capture_clock as f32);
+        // (The launcher's pictures': one scene after another, each on its battle's own clock.)
+        let fixed_clock = (self.capture_dt().is_some() && self.posing.is_none()).then_some(self.capture_clock as f32);
         let mut stage_hours = None;
         let mut ride = None;
         if self.screen == Screen::Playing
@@ -7732,6 +7750,13 @@ impl State {
             ride = run.ride_cue(&self.game.sim, clock);
             if self.perspective.is_none() && self.photo.is_none() {
                 run.camera(&self.game, &mut self.camera, clock);
+            }
+            if let Some(posing) = &self.posing {
+                posing.place(&mut self.camera);
+                // (In TA's painted light it is TA's own hour.)
+                if self.settings.graphics.terrain_relight <= 0.0 {
+                    stage_hours = None;
+                }
             }
         }
         // A scene's ride: into its unit (as the player's key goes in, the next frame; an enemy's
@@ -7839,6 +7864,7 @@ impl State {
         let effect_dt = if self.battle_still() || self.game.catch_up_progress().is_some() { 0.0 } else { dt * self.game.speed };
         self.game.effects.view = Some((view_min, view_max));
         self.game.effects.detail = crate::effects::Detail::from_settings(&self.settings.graphics);
+        self.game.effects.detail.prints = self.posing.is_none();
         self.game.effects.modern = self.camera.mode == ta_render::CameraMode::Perspective;
         self.game.effects.eye = self.game.effects.modern.then(|| self.camera.eye());
         self.game.effects.focus = self.game.effects.modern.then(|| Vec2::new(self.camera.focus.x, self.camera.focus.z));
@@ -7846,7 +7872,8 @@ impl State {
         // (A matter of taste, outside the graphics levels: the benchmark has it, so that a player
         // who turned it off scores as everyone does.)
         self.game.effects.directional_impacts = self.settings.graphics.directional_impacts || crate::benchmark::running();
-        self.game.scene.reduced_flashes = self.settings.gameplay.reduced_flashes;
+        // (A unit lit up pale by the shot that has just hit it: a moment in a battle, a fault in a picture of one.)
+        self.game.scene.reduced_flashes = self.settings.gameplay.reduced_flashes || self.posing.is_some();
         // Burning 3D trees burn in their crowns (last frame's, see `FeatureView::flames`).
         self.game.effects.tree_flames.clone_from(self.game.features.flames());
         // (The camera the units are posed for: walkers too small on it keep their scripts' walk.)
@@ -8045,6 +8072,10 @@ impl State {
                 None => photo.failed(now),
             }
         }
+        // The launcher's picture of this frame, if one is wanted of it.
+        if let Some(posing) = self.posing.as_mut() && let Some((width, height)) = posing.wanted.take() {
+            posing.shot = self.renderer.render_image(&self.camera, width, height);
+        }
         // A film's picture of this frame, and its sound.
         if self.film.as_ref().is_some_and(|f| f.rolling()) {
             self.film_picture();
@@ -8143,6 +8174,8 @@ impl State {
             // (`TA_RENDER_FROM=n`: a capture draws nothing before its frame n, the game playing on
             // as fast as it can: a staged battle's armies moving up before the shot.)
             None if self.exit_after_screenshot && self.frames < render_from() => self.renderer.skip_frame(),
+            // (The launcher's pictures: none of it is for a screen, but its fires burn on.)
+            None if self.posing.is_some() => self.renderer.unseen_frame(&self.camera),
             // (While a film is made: its page alone, some twenty times a second, so that waiting on
             // the screen does not hold the film back.)
             None if film_window == Some(true) => self.renderer.render_ui(ui_pass),
@@ -8756,7 +8789,7 @@ impl State {
     /// Reads the gamepads into the input: the cursor (the system's follows where it can),
     /// clicks unless over the interface, keys, actions and bumpers.
     fn poll_gamepad(&mut self) {
-        if self.benchmark.is_some() {
+        if self.unmanned() {
             self.pad = Default::default();
             return;
         }
@@ -9057,7 +9090,7 @@ impl State {
     fn companion_setting(&mut self, event_loop: &ActiveEventLoop) {
         let capture = std::env::var("TA_COMPANION").is_ok_and(|v| v == "1") || self.companion_capture;
         let second = || !self.exit_after_screenshot && crate::companion::other_display(&self.window, &self.settings.gameplay.companion_display).is_some();
-        let battle = self.screen == Screen::Playing && self.benchmark.is_none();
+        let battle = self.screen == Screen::Playing && !self.unmanned();
         match crate::companion::follows_setting(self.settings.gameplay.companion, self.companion.is_some(), battle, || capture || second()) {
             Some(true) => {
                 self.toggle_companion(event_loop);
@@ -9076,7 +9109,7 @@ impl State {
     /// so (captures: `TA_COMPANION=1`, or `overlay` its page over the battle), or the player is
     /// told, once (kept in the settings), that it can be had.
     fn companion_at_battle(&mut self, event_loop: &ActiveEventLoop) {
-        if self.companion.is_some() || self.benchmark.is_some() {
+        if self.companion.is_some() || self.unmanned() {
             return;
         }
         if self.exit_after_screenshot && overlay_capture() {
@@ -9933,8 +9966,8 @@ impl State {
     fn archive_replay(&mut self) {
         self.checkpoint_profile(true);
         self.flush_progress(true);
-        // (The benchmark's battles are nobody's to watch again.)
-        if self.benchmark.is_some() {
+        // (The benchmark's battles are nobody's to watch again, nor the launcher's pictures'.)
+        if self.unmanned() {
             return;
         }
         let g = &self.game;
@@ -9963,7 +9996,7 @@ impl State {
     /// fail loudly). Where it was written.
     fn keep_crashed_battle(&self) -> Option<std::path::PathBuf> {
         let g = &self.game;
-        if self.screen != Screen::Playing || self.benchmark.is_some() || !g.keeps_replay() || g.replay_kept || !self.script.is_empty() {
+        if self.screen != Screen::Playing || self.unmanned() || !g.keeps_replay() || g.replay_kept || !self.script.is_empty() {
             return None;
         }
         let ticks = g.record.snapshot()?;
@@ -10050,7 +10083,11 @@ fn follow_unit() -> Option<&'static str> {
 impl State {
     /// `TA_CAPTURE_FPS=n` with `--screenshot`: each frame moves the game on 1/n of a second,
     /// however long it took to draw and save, so a strip (`TA_SHOTS`) plays back smoothly.
+    /// (The launcher's pictures' battles too, as fast as they go.)
     fn capture_dt(&self) -> Option<f32> {
+        if self.posing.is_some() {
+            return Some(launcher_pictures::FRAME);
+        }
         static DT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
         let dt = *DT.get_or_init(|| std::env::var("TA_CAPTURE_FPS").ok().and_then(|v| v.parse::<f32>().ok()).filter(|&f| f > 0.0).map(|f| 1.0 / f));
         dt.filter(|_| self.exit_after_screenshot)
@@ -10107,7 +10144,7 @@ fn hud_hidden() -> bool {
     static HIDDEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *HIDDEN.get_or_init(|| match std::env::var("TA_HUD") {
         Ok(v) => v == "0",
-        Err(_) => crate::stage::current().is_some_and(|s| !s.hud) || crate::benchmark::running(),
+        Err(_) => crate::stage::current().is_some_and(|s| !s.hud) || crate::benchmark::running() || launcher_pictures::running(),
     })
 }
 
@@ -10121,7 +10158,7 @@ fn icons_hidden() -> bool {
     static HIDDEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *HIDDEN.get_or_init(|| match std::env::var("TA_ICONS") {
         Ok(v) => v == "0",
-        Err(_) => crate::stage::current().is_some_and(|s| !s.icons),
+        Err(_) => crate::stage::current().is_some_and(|s| !s.icons) || launcher_pictures::running(),
     })
 }
 

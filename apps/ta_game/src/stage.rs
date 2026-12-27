@@ -48,6 +48,11 @@
 //!                            #   left out, with the orders and events only they were in
 //!                            #   (default "error": the scene does not play)
 //!
+//! [picture]                  # one of the launcher's (`launcher_pictures/*.toml`): the scene is played, undrawn, to
+//! at = 4.2                   #   this second and photographed there as its camera has it, and in TA's own view from
+//! above = [5840, 5890, 760]  #   above: the middle of that picture on the ground and how wide a stretch of land it
+//!                            #   shows (`app/launcher_pictures.rs`; `--demo stage` ignores it)
+//!
 //! [[player]]                 # optional: a side's player (one for each `side` used, at least 2)
 //! index = 1                  #   which (as a unit's `side`)
 //! faction = "CORE"           #   ARM for even players, CORE for odd by default
@@ -369,6 +374,20 @@ pub struct Stage {
     pub camera: CameraSpec,
     #[serde(default, rename = "ride")]
     pub rides: Vec<RideSpec>,
+    /// How the launcher's Play page has its picture of it (`app/launcher_pictures.rs`).
+    #[serde(default)]
+    pub picture: Option<PictureSpec>,
+}
+
+/// A picture of a scene for the launcher (`[picture]`; a scene's play ignores it): from the scene's own camera, or from above
+/// in TA's view.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureSpec {
+    /// When, in seconds from the scene's start.
+    pub at: f32,
+    /// From above: the middle of the picture, and how wide a stretch of land it shows (world px).
+    pub above: [f32; 3],
 }
 
 /// The camera into a unit (perspective): from `t` it dives in and rides along, out again at

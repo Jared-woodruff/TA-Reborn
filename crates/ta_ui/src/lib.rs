@@ -19,6 +19,7 @@ pub mod benchmark;
 pub mod credits;
 pub mod faction;
 pub mod fresh;
+pub mod hall;
 pub mod i18n;
 pub mod icon;
 pub mod keys;

@@ -1828,6 +1828,9 @@ impl Media {
         self.fetch(cache, offline);
     }
 
+    /// All there is to fetch has been gone through, whether it came or not (offline, only what is kept does).
+    pub fn over(&self) -> bool { self.started && self.updates.is_none() }
+
     /// Fetches what the cache does not have, or has too old, on a thread of its own.
     fn fetch(&mut self, cache: PathBuf, offline: bool) {
         self.missing = None;

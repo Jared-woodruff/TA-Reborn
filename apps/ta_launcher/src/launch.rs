@@ -192,6 +192,23 @@ pub fn launch(game_dir: &Path, log_dir: &Path, profile_root: &Path, profile_id: 
     }
 }
 
+/// Starts the game unseen, for the pictures `order` asks for (`scenes`): no battle of the player's, so nothing of it is
+/// kept as one, and behind whatever the player is at. It writes a log of its own (`pictures.log`, beside `game.log`).
+pub fn take_pictures(order: &crate::scenes::Order) -> std::io::Result<Box<dyn crate::scenes::Game>> {
+    let shots: Vec<String> = order.shots.iter().map(ToString::to_string).collect();
+    let extra = ["--launcher-pictures".into(), order.folder.clone().into_os_string(), "--shots".into(), shots.join(",").into()];
+    let mut command = game_command(&order.exe, &order.game_dir, &order.profile_root, order.profile_id.as_deref(), &extra, None)?;
+    command.env_remove("TA_LOG_REDIRECTED").stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    Ok(Box::new(command.spawn()?))
+}
+
 /// Notes in the logs that the game was started now ([`STARTED`]).
 fn mark_start(log_dir: &Path) {
     if let Err(e) = File::create(log_dir.join(STARTED)) {

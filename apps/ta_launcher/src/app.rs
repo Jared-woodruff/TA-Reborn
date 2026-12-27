@@ -32,7 +32,7 @@ pub(crate) mod driven;
 #[cfg(test)]
 mod rest;
 #[cfg(test)]
-mod stands;
+pub(crate) mod stands;
 mod events;
 pub(crate) use events::UpdateWait;
 mod profile_page;
@@ -611,8 +611,10 @@ pub struct LauncherApp {
     pub(crate) land: crate::pages::Land,
     /// How the Maps page's chosen map stands on its table.
     pub(crate) map_table: crate::pages::MapTable,
-    /// The pictures of the ways into the game.
+    /// The pictures of the ways into the game: those that come with the launcher, and the battles the player's own
+    /// game is photographed for.
     pub(crate) posters: crate::pages::Posters,
+    pub(crate) scenes: crate::scenes::Scenes,
     /// The box for everything (Ctrl+K).
     pub(crate) finder: crate::pages::Finder,
     /// The page with no game found, and the moment it is.
@@ -836,6 +838,8 @@ impl LauncherApp {
             start.game_found(config.gameplay.reduced_motion);
         }
         let mod_faces = crate::mod_faces::Faces::new(&store.dir()).into();
+        // (None are taken in the tests, which start no game.)
+        let scenes = crate::scenes::Scenes::new(&store.dir(), crate::scenes::Way::of(unattended), cfg!(not(test)).then(|| std::sync::Arc::new(launch::take_pictures) as crate::scenes::Start));
         LauncherApp {
             skins: crate::skins::Library::new(store.dir().join("skins"), [config.graphics.unit_skin.clone(), config.graphics.enemy_skin().to_string()]),
             confirm_uninstall: None,
@@ -900,6 +904,7 @@ impl LauncherApp {
             land: Default::default(),
             map_table: Default::default(),
             posters: Default::default(),
+            scenes,
             finder: Default::default(),
             start,
             foundry: Default::default(),
@@ -2235,8 +2240,6 @@ impl LauncherApp {
         Ok(())
     }
 
-    /// Starts the game (with `extra` arguments), then does as the player has the launcher do
-    /// when the game starts.
     /// Whether a game is running: this launcher's own, or another seen by its lock (one running
     /// when the launcher was opened, its own started again with a battle's mods). While one runs
     /// the mods, maps and profiles are left as they are, and no other game is started.
@@ -2358,6 +2361,8 @@ impl LauncherApp {
         }
     }
 
+    /// Starts the game (with `extra` arguments), then does as the player has the launcher do
+    /// when the game starts.
     fn play(&mut self, extra: &[OsString]) {
         self.play_on(extra, None);
     }
@@ -2437,6 +2442,7 @@ impl LauncherApp {
         // (Only here is what the last start was refused for over with: a start that something holds back
         // leaves it said, and it goes once it is put right.)
         self.refused = None;
+        self.scenes.stop();
         self.game = launch::launch(&root, &self.log_dir(), &self.store.dir(), self.profiles.active.as_ref().map(|p| p.id.as_str()), &extra, api);
         if !self.game.is_running() {
             self.show_outcome();
@@ -3160,7 +3166,7 @@ impl LauncherApp {
 
     /// Work under way whose progress moves on screen: a download, an install, an import, a
     /// check, the game starting. (The idle animations never settle meanwhile.)
-    fn working(&self) -> bool {
+    pub(crate) fn working(&self) -> bool {
         self.installer.moving() || !self.drops.is_empty() || self.maps.busy() || self.skins.busy() || self.mod_validation.busy() || self.launching.is_some()
             || self.supcom.any_importing()
             || self.download.as_ref().is_some_and(|download| matches!(download.step, Step::Downloading { .. } | Step::Checking))
@@ -3254,7 +3260,7 @@ impl LauncherApp {
                 if let Some(offset) = offset { area = area.vertical_scroll_offset(offset); }
                 let mut whole = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
                 whole.multiply_opacity(eased);
-                ta_ui::scroll::show_page(&mut whole, area, WALL, |ui| {
+                ta_ui::scroll::show_page(&mut whole, area, |ui| {
                     // (The margin all round it scrolls with it, as on the other pages.)
                     let margin = page_margin(compact);
                     let column = (ui.available_width() - 2.0 * margin).clamp(200.0, content_width(page_id));
@@ -3287,7 +3293,7 @@ impl LauncherApp {
         } else if let Some(offset) = self.capture_scroll {
             scroll_area = scroll_area.vertical_scroll_offset(offset);
         }
-        ta_ui::scroll::show_page(ui, scroll_area, WALL, |ui| {
+        ta_ui::scroll::show_page(ui, scroll_area, |ui| {
             // A centred column, the page's margin from the frame, at most the page's width wide.
             let width = ui.available_width();
             let margin = page_margin(compact);
@@ -4005,6 +4011,7 @@ impl eframe::App for LauncherApp {
         if self.skins.busy() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
+        self.follow_the_scenes(ctx);
         if self.update.poll() {
             ctx.request_repaint();
         } else if matches!(self.update, UpdateState::Checking(_)) {
@@ -4222,12 +4229,12 @@ impl eframe::App for LauncherApp {
             Page::About => !self.about.loading(),
             Page::Benchmark => !self.benchmarks.loading() && !self.bench.busy() && !self.stills.loading() && self.foundry.idle(&ctx),
             _ => true,
-        } && self.finder_ready() && self.import_as_far() && self.tray_ready() && ta_ui::badges::idle(&ctx);
+        } && !self.scenes.loading() && self.finder_ready() && self.import_as_far() && self.tray_ready() && ta_ui::badges::idle(&ctx);
         if let Some(capture) = &mut self.capture {
             capture.tick(&ctx, !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready && !self.skins.busy() && self.mod_validation.selected.as_ref().is_none_or(|id| !matches!(self.mod_validation.status(id), crate::validation::ValidationStatus::Queued | crate::validation::ValidationStatus::Checking)) && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile) && bundled_pictures_ready && self.supcom.capture_ready());
         }
         let pictures = crate::catalogue::MODS.iter().filter(|e| !e.image.is_empty() || e.bundled_image().is_some()).count();
-        let ready = self.sounds.ready() && self.media.pictures.len() >= pictures && !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready
+        let ready = self.sounds.ready() && (self.media.pictures.len() >= pictures || self.media.over()) && !self.battles.loading() && !self.hero.loading() && !self.day.loading() && play_ready
             && (self.page != Page::Maps || self.maps.ready()) && self.profiles.capture_ready(self.page == Page::Profile);
         if let Some(film) = &mut self.film {
             let sound = self.sounds.take_named(ui.ctx());
@@ -4239,6 +4246,7 @@ impl eframe::App for LauncherApp {
         // (A launcher started from now on waits for this one's work to end, and opens then.)
         if let Some(instance) = &self.instance { instance.leaving(); }
         self.mod_validation.shutdown();
+        self.scenes.shutdown();
         // (The wizard's parts not made yet, the launcher closing under it, an update's say:
         // kept, to be offered again at the next start.)
         self.keep_wizard_pending();

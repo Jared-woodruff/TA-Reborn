@@ -186,7 +186,7 @@ impl LauncherApp {
         let well = (wide * WELL).round();
         let (row, _) = ui.allocate_exact_size(vec2(across, well + by(weight, WORDS.0, WORDS.1).round()), Sense::hover());
         if shown == 0 {
-            none_yet(ui, row, self.posters.picture(ui.ctx(), Mode::Skirmish));
+            none_yet(ui, row, self.way_picture(ui.ctx(), Mode::Skirmish));
             library::rack(ui, screen, row, 1);
             return asked;
         }

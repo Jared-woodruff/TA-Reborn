@@ -3242,10 +3242,15 @@ where the units go (`hud/domain.rs`, below).
   `body`, `value`, `label`, `strong` and `display`), the spacing scale (`space`) and the egui style
   (`install` for the launcher's roomy one; the game's `install_compact` keeps the HUD, tooltips and
   drop-downs dense). `steel` is the steelwork: parts modelled and lit in Blender
-  (`tools/look/steel.py`, the wall and both sides' signs by `wall.py`, packed by `pack.py` into
+  (`tools/look/steel.py`, the wall's metal and both sides' signs by `wall.py`, packed by `pack.py` into
   `crates/ta_ui/steel/`), made for each display once, at its own pixels and at the few weights the
   interface uses, and put up one to one by `Works` in a single mesh: a conduit goes into its fitting
-  without a step at any scale. `metal` puts the materials up by what they are for, as shapes so that
+  without a step at any scale. `hall` is the wall that all of it stands on, in the launcher and behind the
+  game's own pages: riveted plates, their sizes drawn by lot for the window's (the same each time), in the light
+  of a few lamps, the signs cast in the same steel. It is made once for a window and drawn again as it is. No seam
+  runs through words that stand straight on it: a page tells where it has some (`Stands`; the game's pages all
+  hang on one wall, `title::stands`, which stays as it is while one gives way to another), and a page that fades out
+  under a header fades into it (`veil`). `metal` puts the materials up by what they are for, as shapes so that
   panels can paint them behind contents laid out first (`Painter::set` on a `Shape::Noop`): `slab`
   (`Slab`: a plain button, the main one with green light behind its glass, one that ends or deletes
   something, a field, an order's plate), `screen`, `bezel`, `seam`, `lamp`; and the lettering,
@@ -5736,19 +5741,34 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   clock. A driver that takes the launcher down with it is found out at the next start (`Latch`) and
   not asked again; then, and with `TA_SAND_TABLE_OFF=1`, the pages have their flat pictures.
   `stills.rs` has the same worker draw each battlefield once, for the cards, and keeps it on disk.
-* **The Play page** (`pages/play.rs`): its banner is a land in relief (`pages/land.rs`), the map of
-  the last battle or of the day (`hero::map_of_the_day`, TA Reborn's own maps only), the last start's
-  picture kept so that it is there at once. PLAY brings the night down on it and sends the armies'
-  light out of their columns until the game's window is there. Back from a battle the banner's words
-  are the battle's (`pages/debrief.rs`, from the commander's service record). The ways into the game
-  are posters (`pages/posters.rs`; `apps/ta_launcher/posters/*.jpg`, baked from TA Reborn's own maps
-  and space scenes by `tools/launcher/posters.py`). YOUR BATTLES is a wall of battlefields
-  (`pages/reels.rs`), each there once: its saved game and its replay are told to be one battle's by
-  the match their trailers name (`ta_ui::profiles::match_of`).
-* **The Experience's switch** stands over PLAY (`pages/experience.rs`), and the banner's land shows
-  what is chosen, whatever the mixture (`relief::Way`): from straight above with TA's camera, flat
-  where TA's worlds are chosen too, by day in TA's light; it climbs there and comes down again in a
-  second and a half. CUSTOM opens a dialog with both sides of every part and the same land over them.
+* **The Play page** (`pages/play.rs`): its banner is a battle of the player's own game, and so is the
+  picture of each way into the game (`pages/battle_pictures.rs`). TA's units may not come with TA
+  Reborn, so the pictures are taken on the player's computer (`scenes.rs`): the game is started for
+  them unseen (`--launcher-pictures`, the game's `app/launcher_pictures.rs`: no window shown, no
+  sound, no mods), plays a staged scene for each to its moment
+  (`apps/ta_game/launcher_pictures/*.toml`, a `[picture]` in `--demo stage`'s format) and photographs
+  it in every look asked for. It is started when nothing else has gone on for some seconds, and ended
+  as soon as anything does, PLAY above all; what it has made by then stays. A look is a set of
+  pictures, named for all that shows in them (`ta_config::pictures`: the experience, the skins and
+  which edition of their files, colour-blind mode, and `VERSION`, to be raised with the scenes). Both
+  experiences' are taken in one go, so that the switch goes over from one to the other at once; a
+  mixture has its own where a picture would show it. A set that came to nothing twice is given up
+  until the next version, or until BATTLE PICTURES (Settings, LAUNCHER) is switched off and on.
+  Without them the banner is a land in relief (`pages/land.rs`), the map of the last battle or of the
+  day (`hero::map_of_the_day`, TA Reborn's own maps only), the last start's picture kept so that it is
+  there at once, and the ways into the game are posters (`pages/posters.rs`;
+  `apps/ta_launcher/posters/*.jpg`, baked from TA Reborn's own maps and space scenes by
+  `tools/launcher/posters.py`). PLAY goes over to the land in any case, brings the night down on it
+  and sends the armies' light out of their columns until the game's window is there; and back from a
+  battle it is that battle's land, under its words (`pages/debrief.rs`, from the commander's service
+  record). YOUR BATTLES is a wall of battlefields (`pages/reels.rs`), each there once: its saved game
+  and its replay are told to be one battle's by the match their trailers name
+  (`ta_ui::profiles::match_of`).
+* **The Experience's switch** stands over PLAY (`pages/experience.rs`), and the banner shows what is
+  chosen, whatever the mixture: its battle in that look or, where it is a land, that
+  (`relief::Way`): from straight above with TA's camera, flat where TA's worlds are chosen too, by
+  day in TA's light; it climbs there and comes down again in a second and a half. CUSTOM opens a
+  dialog with both sides of every part and the same land over them.
   It remembers the settings as it opened, so that a part turned there and back is as the player had
   it. Where everything of the page stands is worked out before any of it is drawn
   (`pages/ready_plan.rs`): in a low window the switch gives way only to a battle that waits for the

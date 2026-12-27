@@ -1,0 +1,75 @@
+# TUTORIAL: Highland Rift in the evening light. The Arm Commander raises its first buildings on the meadow.
+map = "Highland Rift"
+time = 17.0
+rain = false
+seed = 5
+missing = "skip"
+
+[picture]
+at = 8.0
+above = [5580, 5850, 380]
+
+[[clear]]
+at = [5560, 5880]
+radius = 460
+
+[[clear]]
+at = [5880, 6060]
+radius = 220
+
+[[unit]]
+type = "ARMWIN"
+side = 0
+at = [5760, 5700]
+
+[[unit]]
+type = "ARMWIN"
+side = 0
+at = [5700, 5640]
+
+[[unit]]
+type = "ARMSOLAR"
+side = 0
+at = [5420, 5760]
+
+[[unit]]
+type = "ARMSOLAR"
+side = 0
+at = [5420, 5690]
+
+[[unit]]
+type = "ARMRAD"
+side = 0
+at = [5560, 5660]
+
+[[unit]]
+type = "ARMCOM"
+side = 0
+at = [5500, 5900]
+heading = 80
+label = "com"
+
+[[unit]]
+type = "ARMLAB"
+side = 0
+at = [5640, 5860]
+heading = 180
+label = "lab"
+built = 0.04
+builder = "com"
+build_seconds = 13
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [15800, 15800]
+hold = true
+
+# Beside the Commander, at what it raises.
+[[camera.key]]
+t = 0
+eye = [5470, 6030]
+height = 42
+look = [5572, 5862]
+look_height = 18
+fov = 30

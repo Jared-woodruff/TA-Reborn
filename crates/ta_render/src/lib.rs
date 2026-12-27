@@ -909,6 +909,11 @@ fn ray_trace_buffer_sizes_fit(vertices: u64, indices: u64, binding_limit: u64) -
     vertices <= binding_limit && indices <= binding_limit
 }
 
+/// What a point is multiplied with for how deep in `camera`'s view it lies.
+fn view_depth(camera: &Camera) -> glam::Vec4 {
+    if camera.mode == CameraMode::Perspective { -camera.view().row(2) } else { camera.view_proj().row(2) }
+}
+
 impl Renderer {
     pub fn new(window: impl wgpu::DisplayAndWindowHandle + 'static, width: u32, height: u32) -> anyhow::Result<Self> {
         Self::with_gpu(Gpu::new(window, width, height, true, false)?, width, height, RendererOptions::default())
@@ -2412,6 +2417,25 @@ impl Renderer {
         self.gpu.queue.submit(std::iter::empty());
     }
 
+    /// For a frame nobody sees of a battle that is looked at later (the launcher's pictures, whose scenes are played undrawn
+    /// to their moment): as [`Renderer::skip_frame`], but what the battle let loose in it (fire, sparks, smoke) lives on as if
+    /// it had been drawn from `camera`.
+    pub fn unseen_frame(&mut self, camera: &Camera) {
+        self.heat_sources.clear();
+        let liquid = self.liquid();
+        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("unseen") });
+        if self.particles.prepare(&self.gpu.device, &self.gpu.queue, liquid, view_depth(camera).to_array(), None) {
+            self.particles.encode(&mut encoder, None);
+        }
+        self.gpu.queue.submit(Some(encoder.finish()));
+        self.particles.after_submit();
+    }
+
+    /// The height of the sea or lava particles die in, where its surface is drawn.
+    fn liquid(&self) -> Option<f32> {
+        self.terrain.as_ref().filter(|_| self.water_visible()).map(|t| t.field.sea_level)
+    }
+
     /// Puts up the cockpit a Perspective view is seen from (see [`cockpit`]), or takes it down.
     pub fn set_cockpit(&mut self, model: Option<&cockpit::CockpitModel>) {
         self.cockpit_frame = None;
@@ -2692,9 +2716,8 @@ impl Renderer {
         self.write_frame_uniform(camera, &grid, fx, material_time);
         let sky_on = self.sky_visible(camera);
         let water_on = self.water_visible();
-        // Particles die in the sea or lava where its surface is drawn.
-        let liquid = self.terrain.as_ref().filter(|_| water_on).map(|t| t.field.sea_level);
-        let view_depth = if camera.mode == CameraMode::Perspective { -camera.view().row(2) } else { camera.view_proj().row(2) };
+        let liquid = self.liquid();
+        let view_depth = view_depth(camera);
         let reflected_depth = fx.reflections.then(|| {
             let sea = self.terrain.as_ref().map_or(0.0, |t| t.field.sea_level);
             (reflection::mirror(sea).transpose() * view_depth).to_array()

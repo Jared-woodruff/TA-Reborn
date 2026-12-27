@@ -85,11 +85,12 @@ fn master() -> &'static Master {
     })
 }
 
-/// Reads the parts' picture and the wall's on a thread of its own, ahead of the first frame that draws them.
+/// Reads the parts' picture, the wall's and the signs' on a thread of its own, ahead of the first frame that draws them.
 pub fn read_ahead() {
     let _ = std::thread::Builder::new().name("steelwork".into()).spawn(|| {
         master();
         wall_picture();
+        crate::hall::castings();
     });
 }
 
@@ -951,9 +952,11 @@ impl Works {
 /// The wall's tile, points across and down: it meets itself.
 const WALL_POINTS: f32 = 640.0;
 
-/// How much brighter its texture is than it is ever seen: what lights a place more than another is a vertex's
-/// colour, which only darkens.
-const WALL_LIGHT: f32 = 1.2;
+/// How much brighter its texture is than its picture: what lights a place more than another is a vertex's colour, which
+/// only darkens. (Its lightest texel is 77: none of them is cut.)
+pub(crate) const WALL_LIGHT: f32 = 2.2;
+/// The most of that a page's own wall ([`wall`]) has of it.
+const PAGE_LIGHT: f32 = 1.2;
 
 fn wall_picture() -> &'static image::RgbImage {
     static PICTURE: OnceLock<image::RgbImage> = OnceLock::new();
@@ -963,7 +966,7 @@ fn wall_picture() -> &'static image::RgbImage {
 /// The light on the wall down a screen, at how far down it is: cooler above, browner towards the foot.
 const DAYLIGHT: [(f32, [f32; 3]); 4] = [(0.0, [1.04, 1.05, 1.14]), (0.34, [1.0, 0.99, 1.0]), (0.7, [0.97, 0.95, 0.86]), (1.0, [1.02, 0.97, 0.78])];
 
-fn daylight(down: f32) -> [f32; 3] {
+pub(crate) fn daylight(down: f32) -> [f32; 3] {
     let down = down.clamp(0.0, 1.0);
     let next = DAYLIGHT.iter().position(|(at, _)| *at >= down).unwrap_or(DAYLIGHT.len() - 1).max(1);
     let ((a, from), (b, to)) = (DAYLIGHT[next - 1], DAYLIGHT[next]);
@@ -1030,11 +1033,16 @@ pub fn cool_wall(ctx: &Context, rect: Rect, base: Color32) -> Shape {
     lit_wall(ctx, rect, base, |_| DAYLIGHT[0].1)
 }
 
+/// The wall's tile as a texture that goes on where it ends, and how many pixels a side it is.
+pub(crate) fn wall_texture(ctx: &Context) -> (egui::TextureId, i32) {
+    let side = (WALL_POINTS * ctx.pixels_per_point()).round().max(1.0) as i32;
+    (kept(ctx, "wall", [side as usize; 2], TextureOptions::LINEAR_REPEAT, |[side, _]| wall_tile(side)), side)
+}
+
 /// The wall in the light there is so far down the screen.
 fn lit_wall(ctx: &Context, rect: Rect, base: Color32, daylight: impl Fn(f32) -> [f32; 3]) -> Shape {
     let ppp = ctx.pixels_per_point();
-    let side = (WALL_POINTS * ppp).round().max(1.0) as i32;
-    let texture = kept(ctx, "wall", [side as usize; 2], TextureOptions::LINEAR_REPEAT, |[side, _]| wall_tile(side));
+    let (texture, side) = wall_texture(ctx);
     let px = |v: f32| (v * ppp).round() as i32;
     let (x0, y0, x1, y1) = (px(rect.min.x), px(rect.min.y), px(rect.max.x), px(rect.max.y));
     if x1 <= x0 || y1 <= y0 { return Shape::Noop; }
@@ -1053,8 +1061,8 @@ fn lit_wall(ctx: &Context, rect: Rect, base: Color32, daylight: impl Fn(f32) -> 
         let day = daylight((y as f32 / ppp - screen.min.y) / screen.height().max(1.0));
         let lit: [f32; 3] = std::array::from_fn(|c| day[c] * toned[c]);
         // (The picture is drawn no lighter than it was made: a base lighter than that gives it its hue alone.)
-        let most = lit.into_iter().fold(WALL_LIGHT, f32::max);
-        let [r, g, b] = lit.map(|v| (v / most * 255.0).round().clamp(0.0, 255.0) as u8);
+        let over = lit.into_iter().fold(PAGE_LIGHT, f32::max) / PAGE_LIGHT;
+        let [r, g, b] = lit.map(|v| (v / over / WALL_LIGHT * 255.0).round().clamp(0.0, 255.0) as u8);
         Color32::from_rgb(r, g, b)
     };
     let mut mesh = Mesh::with_texture(texture);

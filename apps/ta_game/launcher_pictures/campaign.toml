@@ -1,0 +1,107 @@
+# CAMPAIGN: Sunscar Dunes toward evening. A column of the Core's rolls over the sand into the low sun, shells coming down
+# round it.
+map = "Sunscar Dunes"
+time = 17.3
+rain = false
+seed = 7
+missing = "skip"
+
+[picture]
+at = 3.0
+above = [3205, 3045, 440]
+
+# (Nobody falls but those told to: the picture is the same however the battle would have gone.)
+[[player]]
+index = 0
+invulnerable = true
+
+[[player]]
+index = 1
+invulnerable = true
+
+[[clear]]
+at = [3072, 3072]
+radius = 560
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [3190, 3090]
+heading = 262
+label = "core"
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [3270, 3030]
+heading = 262
+label = "core"
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [3370, 3085]
+heading = 262
+label = "core"
+
+[[unit]]
+type = "CORRAID"
+side = 1
+at = [3240, 2965]
+heading = 262
+label = "core"
+count = 2
+spacing = 60
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [3350, 2980]
+heading = 262
+label = "core"
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [3290, 3150]
+heading = 262
+label = "core"
+count = 6
+rows = 2
+spacing = 36
+
+[[unit]]
+type = "CORMIST"
+side = 1
+at = [3450, 3020]
+heading = 262
+label = "core"
+count = 3
+spacing = 60
+
+[[order]]
+t = 0
+units = "core"
+do = "move"
+by = [-520, 60]
+
+[[event]]
+t = 2.8
+do = "explosion"
+at = [3230, 3000]
+weapon = "BIG_UNITEX"
+
+[[event]]
+t = 2.2
+do = "explosion"
+at = [3330, 3130]
+weapon = "LARGE_BUILDINGEX"
+
+# Low before the column, the leading tank coming past.
+[[camera.key]]
+t = 0
+eye = [3060, 3152]
+height = 20
+look = [3155, 3088]
+look_height = 16
+fov = 36

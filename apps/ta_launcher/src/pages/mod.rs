@@ -4,6 +4,7 @@
 mod about;
 pub(crate) use about::About;
 mod about_art;
+mod battle_pictures;
 mod bay;
 pub(crate) use bay::Hangar;
 mod benchmark;

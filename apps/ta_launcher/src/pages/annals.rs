@@ -141,7 +141,7 @@ impl LauncherApp {
     pub(crate) fn annals(&mut self, ui: &mut Ui, data: &CareerData, read: u64, list: &Screen, stand: Option<&Stand>, tools: Rect) -> Option<Asked> {
         if data.history.is_empty() {
             list.glass(ui);
-            none_yet(ui, list.path, self.posters.picture(ui.ctx(), Mode::Skirmish));
+            none_yet(ui, list.path, self.way_picture(ui.ctx(), Mode::Skirmish));
             list.steel(ui, |_| {});
             if let Some(stand) = stand { stand.unlit(ui); }
             return None;
