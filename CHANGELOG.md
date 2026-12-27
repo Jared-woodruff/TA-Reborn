@@ -238,6 +238,8 @@
 - With orders on the left button, a box dragged round nobody keeps the units you have selected. An
   order clicked as the mouse moved drew a small box, and let go of them. A box round units of yours
   selects those as before, and the right button still clears the selection.
+- Constructors on REPAIR duty no longer help factories build their units, and leave one they were
+  helping. They mend what is damaged and finish buildings left unfinished.
 - On Linux the game closes at once. With an NVIDIA card it sometimes hung for 5 to 10 seconds first:
   the graphics driver crashed as it shut down while still at work on shaders, and the system wrote
   the whole game's memory to disk.
