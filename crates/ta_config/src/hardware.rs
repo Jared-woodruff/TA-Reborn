@@ -5,7 +5,7 @@
 //! size, full screen; on a handheld also the interface's scale and the launcher maximised.
 //! After that the settings are the player's ([`crate::Graphics::set_up`]).
 
-use crate::{Config, GpuKind, Graphics, Preset, WindowMode, limits};
+use crate::{Config, Experience, GpuKind, Graphics, Preset, WindowMode, limits};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hardware {
@@ -457,11 +457,17 @@ impl Config {
     }
 
     /// These settings as they came to this computer, which the settings screens hold them against to tell
-    /// what the player changed: what each begins with, and what the first start sets up for the computer
+    /// what the player changed: what each begins with in the experience they are of ([`Config::experience_from`]:
+    /// CLASSIC TA's own values are no change of the player's), and what the first start sets up for the computer
     /// ([`Config::set_up_for`]; `screen` and `kind`: its screen's size and its graphics, as far as they are
     /// known). A graphics level picked is one choice, not the twelve options it sets: those are the level's
     /// nearest to them.
     pub fn as_it_came(&self, screen: Option<(u32, u32)>, kind: Option<GpuKind>) -> Config {
+        self.as_it_comes(self.experience_from(), screen, kind)
+    }
+
+    /// [`Config::as_it_came`], but in `experience`, CLASSIC or REBORN, whichever they are of.
+    pub fn as_it_comes(&self, experience: Experience, screen: Option<(u32, u32)>, kind: Option<GpuKind>) -> Config {
         static HANDHELD: std::sync::OnceLock<Option<Handheld>> = std::sync::OnceLock::new();
         let own = &self.graphics;
         let display = |g: &Graphics| (g.width, g.height, g.window_mode);
@@ -474,7 +480,8 @@ impl Config {
             let (width, height) = if screen.is_some() || handheld.is_some() { (set.width, set.height) } else { (own.width, own.height) };
             came.graphics = Graphics { width, height, window_mode: set.window_mode, vsync: set.vsync, ..Graphics::default() };
         }
-        let level = own.nearest_level();
+        // (What lights a battle tells nothing of the level where all of it was put out.)
+        let level = if self.experience_from() == Experience::Classic { own.level_for_speed() } else { own.nearest_level() };
         if level != Preset::Auto {
             let g = &mut came.graphics;
             level.apply(g);
@@ -485,6 +492,7 @@ impl Config {
                 None => g.render_scale = g.render_scale.min(own.render_scale),
             }
         }
+        came.put_experience(experience);
         came
     }
 }

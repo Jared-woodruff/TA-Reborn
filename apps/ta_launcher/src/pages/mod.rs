@@ -11,6 +11,7 @@ mod benchmark;
 pub(crate) use benchmark::Bench;
 mod score;
 mod deck;
+mod experience;
 pub(crate) mod getmods;
 mod lathe;
 mod loadouts;

@@ -196,6 +196,10 @@ struct KeptSkirmish {
     map: String,
     slots: Vec<KeptSlot>,
     rules: Option<ta_sim::GameRules>,
+    /// How its units move was chosen for it, other than the settings had it: else it goes by the settings of the day it is
+    /// fought again. (Kept before there was the setting: chosen where it was TA's movement.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own_movement: Option<bool>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -454,6 +458,8 @@ pub struct Menu {
     choosing: Option<crate::map_dialog::Choosing>,
     seed: u64,
     pub rules: ta_sim::GameRules,
+    /// What the rules are in a new skirmish, with what the settings give of them ([`crate::setup::new_rules`]).
+    usual: ta_sim::GameRules,
     /// The newest saved game, for "Continue": its file, when it was written, and its title
     /// (re-read only when a newer file appears).
     latest_save: Option<(std::path::PathBuf, std::time::SystemTime, crate::replay::SaveCard)>,
@@ -732,6 +738,7 @@ impl Menu {
             // A new series of games every session (the computer players draw from it).
             seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64),
             rules: Default::default(),
+            usual: Default::default(),
             latest_save: None,
             saves_known: false,
             fought: None,
@@ -1069,6 +1076,20 @@ impl Menu {
         self.page = Page::Conquest;
     }
 
+    /// What the settings give the rules of new battles, as the game starts and whenever they change: the skirmish being set up
+    /// has the change too, and keeps what was chosen for it while they stay as they are.
+    pub fn take_settings(&mut self, gameplay: &ta_config::Gameplay) {
+        let usual = crate::setup::new_rules(gameplay);
+        if usual.unit_limit != self.usual.unit_limit {
+            self.rules.unit_limit = usual.unit_limit;
+        }
+        if usual.give_way != self.usual.give_way {
+            self.rules.give_way = usual.give_way;
+        }
+        self.usual = usual;
+        self.connect.rules = crate::setup::hosted_rules(gameplay);
+    }
+
     /// A profile's allegiance is the initial choice, not a restriction on playable factions.
     pub fn use_profile(&mut self, assets: &Assets, profile: &ta_config::profiles::Profile) {
         self.connect.name = profile.name.clone();
@@ -1360,7 +1381,10 @@ impl Menu {
                     self.page = Page::Title;
                     MenuAction::None
                 }
-                crate::conquest_ui::ConquestAction::Start(setup) => MenuAction::Start(setup),
+                crate::conquest_ui::ConquestAction::Start(mut setup) => {
+                    setup.rules.give_way = self.usual.give_way;
+                    MenuAction::Start(setup)
+                }
             },
             Page::Tutorial => match crate::tutorial::page(ui.ctx(), &progress.tutorials) {
                 crate::tutorial::PageAction::None => MenuAction::None,
@@ -1814,6 +1838,7 @@ impl Menu {
                 })
                 .collect(),
             rules: Some(self.rules.clone()),
+            own_movement: Some(self.rules.give_way != self.usual.give_way),
         };
         match toml::to_string(&kept) {
             Ok(text) => {
@@ -1826,7 +1851,7 @@ impl Menu {
     }
 
     /// The skirmish last set up (see [`Menu::keep_skirmish`]), if any: its map, players and
-    /// rules, but the unit limit the settings give.
+    /// rules, but the unit limit the settings give, and their movement unless it had one of its own.
     pub fn restore_skirmish(&mut self, assets: &Assets) {
         self.fought = None;
         let Ok(text) = std::fs::read_to_string(ta_config::player_data_dir().join(KEPT_SKIRMISH)) else { return };
@@ -1869,9 +1894,9 @@ impl Menu {
             self.slots = slots;
         }
         if let Some(rules) = kept.rules {
-            let limit = self.rules.unit_limit;
-            self.rules = rules;
-            self.rules.unit_limit = limit;
+            let own = kept.own_movement.unwrap_or(!rules.give_way);
+            let give_way = if own { rules.give_way } else { self.usual.give_way };
+            self.rules = ta_sim::GameRules { unit_limit: self.rules.unit_limit, give_way, ..rules };
         }
     }
 

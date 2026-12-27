@@ -631,6 +631,11 @@ fn run() -> Result<()> {
     if let Some(skin) = &args.skin_in_battle {
         config.change_for_this_run(|c| wear(c, skin));
     }
+    // (A benchmark is TA Reborn's whatever the player likes better, its camera, art, light and interface: every score is for
+    // the same picture.)
+    if args.benchmark.is_some() {
+        config.change_for_this_run(|c| c.put_experience(ta_config::Experience::Reborn));
+    }
     // (Computer players made as mods: compiled once, kept for the next battles and runs.)
     ta_ai_host::compiled::keep_in(ta_config::config_dir().join("cache").join("computer-players"));
     // The interface's language (`TA_LANG` overrides it, e.g. for captures).

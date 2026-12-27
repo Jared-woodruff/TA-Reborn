@@ -19,8 +19,8 @@ use egui::{
     Slider, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use ta_config::{
-    ArtStyle, Audio, CameraStyle, Config, Driving, Gameplay, Graphics, HealthBars, Keys, Launcher, MenuBackdrop, MenuTheme, OnPlay, OrderButton, Preset, Quality, RadialOpens,
-    RangeOverlays, Reflections, SeasonalTheme, Soundtrack, TimeOfDay, UserMusic, WindowMode, limits,
+    ArtStyle, Audio, CameraStyle, Config, Driving, Experience, Gameplay, Graphics, HealthBars, Keys, Launcher, MenuBackdrop, MenuTheme, Movement, OnPlay, OrderButton, Preset, Quality,
+    RadialOpens, RangeOverlays, Reflections, SeasonalTheme, Soundtrack, TimeOfDay, UserMusic, WindowMode, limits,
 };
 
 use crate::i18n::{n, t, tf};
@@ -76,7 +76,7 @@ impl Category {
     /// What is in it, under its title.
     fn blurb(self) -> &'static str {
         match self {
-            Category::Gameplay => n("Your name, new games' unit limit and speed, saving, the enemy's transmissions and the coach"),
+            Category::Gameplay => n("Classic TA or TA Reborn, your name, how units move and how many there may be, saving and the coach"),
             Category::Controls => n("Mouse buttons, scrolling, the gamepad and every key"),
             Category::Interface => n("Language, health bars, icons, the classic interface and the seasons"),
             Category::Accessibility => n("Readability, motion, flashes, cursors and message timing"),
@@ -227,8 +227,9 @@ pub struct SettingsView {
     waited_on: Option<&'static str>,
     /// Editing a resolution of one's own.
     custom_resolution: bool,
-    /// "Restore defaults" clicked once, for this category.
+    /// "Restore defaults" clicked once, for this category, and whether all of its question has been brought into sight.
     confirm_reset: Option<Category>,
+    question_seen: bool,
     /// When the list last changed (the category or the search), for its entrance.
     switched_at: f64,
     /// The search box had the keyboard last frame (Escape then empties it).
@@ -485,6 +486,10 @@ impl SettingsView {
             } else {
                 ui.ctx().request_repaint_after_secs((at - now) as f32);
             }
+        }
+        // (Made whole one of the two by hand, they are of that one from now on.)
+        if *config != before {
+            config.note_experience();
         }
         let (g0, g1) = (&before.graphics, &config.graphics);
         Changes {
@@ -970,6 +975,7 @@ impl SettingsView {
         let place = Id::new("ta_ui::settings::restore_defaults");
         if self.confirm_reset == Some(category) {
             let fresh = crate::fresh::just_up(ui.ctx(), place);
+            let from = ui.cursor().min;
             let kept = kept(category);
             ui.add(Label::new(RichText::new(tf("Restore every {category} setting to its default?", &[("category", &t(category.label()))])).font(body(12.5)).color(TEXT)).wrap());
             if !kept.is_empty() {
@@ -990,11 +996,20 @@ impl SettingsView {
                     crate::pad::gives_way(answer, place);
                 }
             });
+            // (Taller than the button it came up for, at a list's foot it has its answers below the edge: the list goes
+            // on to them. Not at once: the second click of a double click would be on what has come to lie there.)
+            if fresh {
+                ui.ctx().request_repaint_after_secs(0.05);
+            } else if !std::mem::replace(&mut self.question_seen, true) {
+                let how = if motion::reduced(ui.ctx()) { egui::style::ScrollAnimation::none() } else { ui.style().scroll_animation };
+                let across = ui.max_rect().x_range();
+                ui.scroll_to_rect_animation(Rect::from_x_y_ranges(across, from.y..=ui.cursor().min.y + space::S), None, how);
+            }
         } else {
             let ask = ui.add(ActionButton::secondary("RESTORE DEFAULTS").size(width, 30.0)).hover_tip(t("This category's settings back to how they came"));
             crate::pad::takes_over(&ask, place);
             if ask.clicked() {
-                self.confirm_reset = Some(category);
+                (self.confirm_reset, self.question_seen) = (Some(category), false);
                 crate::pad::gives_way(&ask, place);
             }
         }
@@ -1061,11 +1076,14 @@ impl SettingsView {
         rows.lead = elsewhere;
         let categories: Vec<Category> = if rows.apart() { Category::shown(!host.in_game).collect() } else { vec![self.category] };
         let graphics_before = config.graphics.clone();
-        let mut level_picked = false;
+        let (mut level_picked, mut chosen) = (false, false);
         for category in categories {
             rows.begin(category);
             match category {
-                Category::Gameplay => gameplay(ui, &mut rows, &mut config.gameplay, &self.taken_names),
+                Category::Gameplay => {
+                    chosen = experience(ui, &mut rows, config);
+                    gameplay(ui, &mut rows, &mut config.gameplay, &self.taken_names);
+                }
                 Category::Controls => self.controls(ui, &mut rows, &mut config.gameplay, &mut config.keys),
                 Category::Interface => interface(ui, &mut rows, &mut config.gameplay, &mut config.launcher, host),
                 Category::Accessibility => accessibility(ui, &mut rows, &mut config.gameplay),
@@ -1132,8 +1150,8 @@ impl SettingsView {
             self.led = None;
         }
         // An option of the graphics level set on its own makes the level Custom (or the one
-        // the options now match).
-        if !level_picked && config.graphics.level_options_differ(&graphics_before) {
+        // the options now match). (An experience chosen sees to its level itself.)
+        if !level_picked && !chosen && config.graphics.level_options_differ(&graphics_before) {
             config.graphics.preset = config.graphics.matching_preset();
         }
         (rows.looked, rows.tallest)
@@ -1950,6 +1968,25 @@ fn name_problem(name: &str, taken: &[String]) -> Option<String> {
     Some(tf("Another commander on this device is called {name}. Choose another: this one is not kept.", &[("name", other)]))
 }
 
+/// The experiences there are to choose between, each with its name and what it is.
+pub const EXPERIENCES: [(Experience, &str, &str); 3] = [
+    (Experience::Classic, n("CLASSIC TA"), n("Total Annihilation as it was in 1997: seen from above, in its own art and light, with its interface, its left mouse button, its movement and 250 units a player. A setting changed against it makes this CUSTOM.")),
+    (Experience::Reborn, n("TA REBORN"), n("TA Reborn with everything it brings: the free camera, units and worlds painted anew, today's light and effects, its own interface and armies that march in formation. A setting changed against it makes this CUSTOM.")),
+    (Experience::Custom, n("CUSTOM"), n("Your own mixture of the two. CLASSIC TA and TA REBORN come back as you left them, and so does this.")),
+];
+
+/// The experience: 1997's, TA Reborn's or a mixture. What a player changes below, on whichever page, makes it CUSTOM where
+/// it is against the one chosen. Whether one was chosen.
+fn experience(ui: &mut Ui, rows: &mut Rows, config: &mut Config) -> bool {
+    let now = config.experience();
+    let mut choice = now;
+    let hint = EXPERIENCES.iter().find(|(experience, ..)| *experience == now).map_or("", |(_, _, hint)| hint);
+    setting_row(ui, rows, "EXPERIENCE", hint, "experience classic original 1997 old school retro nostalgia vanilla authentic modern reborn custom mixture mode preset style top down", |ui| {
+        widgets::segmented_fill(ui, &mut choice, &EXPERIENCES.map(|(experience, name, _)| (experience, name)));
+    });
+    choice != now && config.choose_experience(choice)
+}
+
 fn gameplay(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, taken: &[String]) {
     setting_row(ui, rows, "COMMANDER NAME", "Your name in multiplayer games", "player name multiplayer nickname", |ui| {
         let field = widgets::field(ui, TextEdit::singleline(&mut p.player_name).char_limit(limits::PLAYER_NAME_CHARS).hint_text(t("Commander")).margin(Margin::symmetric(10, 6)).min_size(vec2(0.0, widgets::CONTROL_HEIGHT)).vertical_align(egui::Align::Center).desired_width(ui.available_width()));
@@ -2002,6 +2039,13 @@ fn gameplay(ui: &mut Ui, rows: &mut Rows, p: &mut Gameplay, taken: &[String]) {
         if let Some(error) = ui.ctx().data(|d| d.get_temp::<String>(picture_error_id())) {
             ui.add(Label::new(RichText::new(error).font(body(12.0)).color(RED)).wrap());
         }
+    });
+    let moves = match p.movement {
+        Movement::Modern => n("Groups march in formation, and units make way for each other. New battles are played so (the campaigns' missions always as in 1997); a skirmish's own rules may have it otherwise."),
+        Movement::Classic => n("As in Total Annihilation: each unit finds its own way, and they queue where it is narrow. New battles are played so; a skirmish's own rules may have it otherwise."),
+    };
+    setting_row(ui, rows, "HOW UNITS MOVE", moves, "movement formation formations march pathfinding path group give way queue classic modern 1997", |ui| {
+        widgets::segmented_fill(ui, &mut p.movement, &[(Movement::Modern, n("IN FORMATION")), (Movement::Classic, n("AS IN TA"))]);
     });
     let value_box = rows.value_box;
     setting_row(ui, rows, "UNIT LIMIT", "Units per player that new skirmishes start with. The 1997 original allowed 250.", "cap maximum units population", |ui| {
@@ -2417,16 +2461,18 @@ fn resolution_text(width: u32, height: u32, native: Option<(u32, u32)>) -> Strin
 }
 
 /// Every category's settings back to their defaults (the launcher's RESET ALL SETTINGS): what each
-/// category's RESTORE DEFAULTS puts back, the keys included, and nothing else. The player's name and
+/// category's RESTORE DEFAULTS puts back, the keys included, and nothing else, in the experience the game
+/// comes in, TA REBORN (CLASSIC TA and a mixture of the player's own forgotten as they were). The player's name and
 /// language stay, and so does what is not a setting here: the game folder, the mods, the units'
 /// skins (the Skins page's), the graphics card found and whether it traces rays, the multiplayer
 /// games joined lately, the launcher's window. `screen`: the display's own size, where it is known.
 pub fn restore_all(config: &mut Config, screen: Option<(u32, u32)>) {
     // (Not known, the display's go to before the first start, which sets them up for it.)
-    let came = if screen.is_some() { config.as_it_came(screen, None) } else { Config::default() };
+    let came = if screen.is_some() { config.as_it_comes(Experience::Reborn, screen, None) } else { Config::default() };
     for category in Category::ALL {
         restore(category, config, &came);
     }
+    config.forget_experiences();
 }
 
 /// The settings [`restore_all`] puts back, and no others, as they are in `from`: its UNDO, from the
@@ -2435,13 +2481,19 @@ pub fn take_all(config: &mut Config, from: &Config) {
     for category in Category::ALL {
         take(category, config, from.clone());
     }
+    config.experiences = from.experiences.clone();
 }
 
 /// Puts a category's settings back to how they `came` (the player's name and the language stay):
 /// the display to the screen's own size, and the graphics' to before the first start, for the game to
-/// set them up for the card again.
+/// set them up for the card again, in the same experience.
 fn restore(category: Category, config: &mut Config, came: &Config) {
-    take(category, config, if category == Category::Graphics { Config::default() } else { came.clone() });
+    let mut back = came.clone();
+    if category == Category::Graphics {
+        back = Config::default();
+        back.put_experience(came.experience_from());
+    }
+    take(category, config, back);
 }
 
 /// A category's settings as they are in `d`.
@@ -2449,6 +2501,7 @@ fn take(category: Category, config: &mut Config, d: Config) {
     match category {
         Category::Gameplay => {
             let p = &mut config.gameplay;
+            p.movement = d.gameplay.movement;
             p.unit_limit = d.gameplay.unit_limit;
             p.speed = d.gameplay.speed;
             p.autosave = d.gameplay.autosave;
@@ -3477,6 +3530,78 @@ mod tests {
         assert_eq!(window.view.changed.count(), 0, "{:?}", window.view.changed.names());
     }
 
+    /// CLASSIC TA chosen, everything is 1997's and nothing is marked as changed; a setting changed against it, on
+    /// whichever page, makes it CUSTOM, and changed back CLASSIC TA again. TA REBORN comes back as it was left, and so
+    /// does the mixture.
+    #[test]
+    fn the_experience_goes_with_the_settings() {
+        use ta_config::Experience;
+        let choice = |window: &Window, name: &str| window.spoken.iter().find(|c| c.role != Role::Label && c.name.starts_with(name)).unwrap_or_else(|| panic!("{name}: {:?}", window.spoken)).name.clone();
+        let mut window = Window::fitted(Category::Gameplay, vec2(1280.0, 900.0));
+        window.config.gameplay.player_name = "Kestrel".into();
+        window.config.gameplay.autosave = false;
+        window.config.gameplay.unit_limit = 2000;
+        window.settle();
+        let mine = window.config.clone();
+        assert_eq!(window.config.experience(), Experience::Reborn);
+        window.click(&choice(&window, "CLASSIC TA"));
+        assert_eq!(window.config.experience(), Experience::Classic);
+        let p = &window.config.gameplay;
+        assert_eq!((p.player_name.as_str(), p.autosave, p.unit_limit, p.movement), ("Kestrel", false, 250, Movement::Classic), "what it has no say in stays");
+        window.settle();
+        assert_eq!(window.view.changed.names(), ["AUTOSAVE"], "the experience is nothing changed");
+
+        window.click(&choice(&window, "IN FORMATION"));
+        assert_eq!(window.config.experience(), Experience::Custom);
+        window.settle();
+        assert_eq!(window.view.changed.names(), ["HOW UNITS MOVE", "AUTOSAVE"]);
+        window.click(&choice(&window, "AS IN TA"));
+        assert_eq!(window.config.experience(), Experience::Classic);
+        window.view.open(Category::Graphics);
+        window.settle();
+        window.config.graphics.bloom = true;
+        window.settle();
+        assert_eq!(window.config.experience(), Experience::Custom);
+        window.view.open(Category::Gameplay);
+        window.settle();
+
+        window.click(&choice(&window, "TA REBORN"));
+        let mut there = window.config.clone();
+        there.experiences = mine.experiences.clone();
+        assert_eq!(there, mine, "as it was left");
+        window.click(&choice(&window, "CUSTOM"));
+        assert_eq!((window.config.experience(), window.config.graphics.bloom, window.config.graphics.camera), (Experience::Custom, true, CameraStyle::Classic));
+    }
+
+    /// RESTORE DEFAULTS puts a page back to how it came in the experience it is in; RESET ALL SETTINGS puts all of it
+    /// back to TA REBORN, and its UNDO brings the player's back.
+    #[test]
+    fn restoring_goes_by_the_experience() {
+        use ta_config::Experience;
+        let mut config = Config::default().as_it_came(host().native, host().gpu_kind);
+        assert!(config.choose_experience(Experience::Classic));
+        let classic = config.clone();
+        config.gameplay.speed = 1.5;
+        config.gameplay.classic_interface = false;
+        config.graphics.camera = CameraStyle::Modern;
+        config.gameplay.order_button = OrderButton::Right;
+        config.gameplay.movement = Movement::Modern;
+        config.note_experience();
+        for category in Category::ALL {
+            restore_category(category, &mut config, host().native, host().gpu_kind);
+        }
+        assert_eq!(config.experience(), Experience::Classic);
+        assert_eq!((&config.gameplay, config.graphics.camera, config.graphics.unlit()), (&classic.gameplay, CameraStyle::Classic, true));
+
+        let before = config.clone();
+        restore_all(&mut config, host().native);
+        assert_eq!(config.experience(), Experience::Reborn);
+        assert_eq!(config.gameplay, Config::default().gameplay);
+        // (CLASSIC TA is forgotten as it was left: chosen again it is as it comes.)
+        take_all(&mut config, &before);
+        assert_eq!(config, before);
+    }
+
     /// The plaque tells of what the pointer is on, or the keys, whichever moved last; of a category that is
     /// pointed at; and of what was looked at last while nothing is.
     #[test]
@@ -3778,6 +3903,8 @@ mod tests {
                 assert!(window.named(yes).is_none() && window.named(ask).is_some(), "{ask} at {pixels:?}: asked anew");
                 window.click(ask);
                 window.wait(0.6);
+                // (All of the question is in sight by then, wherever its button was.)
+                window.settle();
                 window.click(yes);
                 assert_ne!(window.config, own, "{ask} at {pixels:?}: a yes is a yes");
                 assert_eq!(window.config.keys.bindings.is_empty(), category == Category::Controls);

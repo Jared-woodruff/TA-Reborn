@@ -1601,6 +1601,14 @@ impl Renderer {
         building.done("the units' pipelines");
     }
 
+    /// Other skins on the units, the player's and the enemies': on the models made from now on (a battle's scene makes its
+    /// own again).
+    pub fn set_skins(&mut self, skin: Option<&ta_skins::Pack>, enemy_skin: Option<&ta_skins::Pack>) {
+        if let Some(m) = &mut self.models {
+            m.set_skins(&self.gpu.device, &self.gpu.queue, skin, enemy_skin);
+        }
+    }
+
     /// Lets go of the paint of the models with surfaces of their own (`model::surfaced`): a
     /// battle's units' paint is held for that battle, and read again for the next one's as its
     /// models are first drawn.

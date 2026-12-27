@@ -1012,6 +1012,19 @@ impl GameSetup {
     }
 }
 
+/// The rules a new battle begins with: TA Reborn's own, with the unit limit and the movement the player's settings have. (A
+/// skirmish's, Conquest's, a game's that is hosted: the campaigns' missions and the scenarios play with TA's movement.)
+pub fn new_rules(gameplay: &ta_config::Gameplay) -> ta_sim::GameRules {
+    ta_sim::GameRules { unit_limit: gameplay.unit_limit, give_way: gameplay.movement == ta_config::Movement::Modern, ..Default::default() }
+}
+
+/// The rules a game hosted here begins with: [`new_rules`], but armies no larger than TA Reborn's own (the host may raise
+/// them in the lobby): what the host's computer keeps up with, a guest's may not.
+pub fn hosted_rules(gameplay: &ta_config::Gameplay) -> ta_sim::GameRules {
+    let rules = new_rules(gameplay);
+    ta_sim::GameRules { unit_limit: rules.unit_limit.min(ta_sim::GameRules::default().unit_limit), ..rules }
+}
+
 /// The launcher's QUICK BATTLE (`--map` with `--side`, `--opponents`, `--difficulty`, `--bonus`,
 /// `--seed`): the player on their commander's side against computer players allied on another,
 /// starting where the seed puts them. Chosen once, as the battle is set up: the battle itself
@@ -1287,6 +1300,19 @@ impl MapEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// New battles have the unit limit and the movement the player's settings have, and TA Reborn's own rules for the rest;
+    /// a hosted one no larger armies than TA Reborn's, whatever the host's settings allow.
+    #[test]
+    fn new_battles_go_by_the_settings() {
+        let own = ta_sim::GameRules::default();
+        assert_eq!(new_rules(&Default::default()), own);
+        let classic = ta_config::Gameplay { movement: ta_config::Movement::Classic, unit_limit: 250, ..Default::default() };
+        let theirs = ta_sim::GameRules { give_way: false, unit_limit: 250, ..own.clone() };
+        assert_eq!((new_rules(&classic), hosted_rules(&classic)), (theirs.clone(), theirs));
+        let large = ta_config::Gameplay { unit_limit: 5000, ..Default::default() };
+        assert_eq!((new_rules(&large).unit_limit, hosted_rules(&large).unit_limit), (5000, own.unit_limit));
+    }
 
     /// A mod's computer player's seat holds to what the wire and the records carry: the same most
     /// bytes and options as `ta_net`'s and the manifest's, a mod's id of the most letters within

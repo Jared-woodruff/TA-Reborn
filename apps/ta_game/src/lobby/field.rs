@@ -107,7 +107,7 @@ impl NetLobby {
         let half = ((across - 8.0) / 2.0).floor();
         let (left, right) = (Rect::from_min_size(row.min, vec2(half, RULES)), Rect::from_min_max(pos2(row.max.x - half, row.min.y), row.max));
         let editable = v.host && !v.counting;
-        let rules = rules::rules_plate(ui, left, &self.state.rules, editable);
+        let rules = rules::rules_plate(ui, left, &self.state.rules, &self.usual, editable);
         let mutators = rules::mutators_plate(ui, right, &self.state.rules.mutators, v.assets.mods.presets(&v.assets.vfs), editable);
         for (pressed, tab) in [(rules, Tab::Rules), (mutators, Tab::Mutators)] {
             if pressed {
@@ -298,7 +298,7 @@ impl NetLobby {
         }
         let editable = v.host && !v.counting;
         let subtitle = if editable { n("HOW THIS BATTLE IS FOUGHT") } else { n("SET BY THE HOST") };
-        let (changed, closed) = crate::menu::rules::rules_dialog(ctx, LOBBY, subtitle, &mut self.state.rules, editable, v.assets);
+        let (changed, closed) = crate::menu::rules::rules_dialog(ctx, LOBBY, subtitle, &mut self.state.rules, &self.usual, editable, v.assets);
         v.changed |= changed;
         self.rules_open = !closed;
     }

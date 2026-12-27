@@ -37,6 +37,8 @@ pub struct ConnectForm {
     /// The battle's name and password when we host.
     pub host_title: String,
     host_password: String,
+    /// The rules it begins with ([`crate::setup::hosted_rules`]).
+    pub rules: ta_sim::GameRules,
     /// Why the last try failed, shown beside what it was about.
     error: Option<(Place, String)>,
     /// Games heard on the local network (`None` when the LAN port is taken on this PC).
@@ -104,6 +106,7 @@ impl Default for ConnectForm {
             password: String::new(),
             host_title: String::new(),
             host_password: String::new(),
+            rules: Default::default(),
             error: None,
             lan: None,
             lan_tried: false,
@@ -301,6 +304,7 @@ impl ConnectForm {
             form.port = gameplay.host_port.to_string();
         }
         form.recent = gameplay.recent_games.iter().take(RECENT).map(|g| (g.address.clone(), g.title.clone())).collect();
+        form.rules = crate::setup::hosted_rules(gameplay);
         form
     }
 
@@ -463,7 +467,7 @@ impl ConnectForm {
                     h.set_password(Some(&self.host_password));
                     let title = if self.host_title.trim().is_empty() { tf("{name}'s battle", &[("name", &self.name)]) } else { self.host_title.trim().to_string() };
                     self.keep = Some(Keep::Hosted { port, title: self.host_title.trim().to_string() });
-                    action = ConnectAction::Lobby(NetLobby::hosting(h, &self.name, assets, &title));
+                    action = ConnectAction::Lobby(NetLobby::hosting(h, &self.name, assets, &title, &self.rules));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => self.error = Some((Place::Hosting, tf("Port {port} is already in use on this computer (another game hosting?): choose another.", &[("port", &port)]))),
                 Err(e) => self.error = Some((Place::Hosting, tf("Could not host on port {port}: {error}", &[("port", &port), ("error", &e)]))),

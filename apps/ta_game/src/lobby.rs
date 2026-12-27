@@ -126,6 +126,9 @@ pub struct NetLobby {
     closing: bool,
     /// The dialog of the rules is open; the host's of the maps, and the one pointed out in it.
     rules_open: bool,
+    /// What the rules are in a new battle, as this player would host it: what differs from them is lit. (A guest's: TA Reborn's
+    /// own.)
+    usual: ta_sim::GameRules,
     choosing: Option<crate::map_dialog::Choosing>,
     /// Host: our maps' digests by file stem, to tell who has the battle's map, and their names
     /// (told with the lobby, for those without a copy).
@@ -191,7 +194,8 @@ fn refusal_text(reason: &ta_net::Refusal, assets: &Assets) -> String {
 }
 
 impl NetLobby {
-    fn hosting(host: Host, name: &str, assets: &Assets, title: &str) -> NetLobby {
+    /// A new lobby, its battle's rules `rules` to begin with.
+    fn hosting(host: Host, name: &str, assets: &Assets, title: &str, rules: &ta_sim::GameRules) -> NetLobby {
         let map = assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case("Painted Desert")).or(assets.selectable_maps.first()).map(|m| m.name.clone()).unwrap_or_default();
         let sides = side_keys(assets);
         let slot = |kind, seat: usize| LobbySlot { kind, side: seat_side(&sides, seat), color: seat as u8, ready: false, team: seat as u8 };
@@ -201,7 +205,7 @@ impl NetLobby {
                 LobbySlot { ready: true, ..slot(SlotKind::Human { peer: 0, name: name.to_string() }, 0) },
                 slot(SlotKind::Open, 1),
             ],
-            rules: Default::default(),
+            rules: rules.clone(),
             spectators: Vec::new(),
             title: title.to_string(),
             countdown: None,
@@ -209,11 +213,11 @@ impl NetLobby {
             map_title: String::new(),
             computer_mods: Vec::new(),
         };
-        NetLobby::hosting_with(host, name, assets, state)
+        NetLobby::hosting_with(host, name, assets, state, rules)
     }
 
-    /// The host's lobby as `state` has it.
-    fn hosting_with(mut host: Host, name: &str, assets: &Assets, state: Lobby) -> NetLobby {
+    /// The host's lobby as `state` has it; `usual`: the rules it would begin with anew.
+    fn hosting_with(mut host: Host, name: &str, assets: &Assets, state: Lobby, usual: &ta_sim::GameRules) -> NetLobby {
         host.set_host_name(name);
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         // (A lobby staged for a capture is nobody's to join.)
@@ -223,7 +227,7 @@ impl NetLobby {
         let titles = assets.maps.iter().map(|m| (m.name.clone(), m.title.clone())).collect();
         let seats = assets.maps.iter().map(|m| (m.name.clone(), start_positions(assets, &m.name))).collect();
         let own_computer_mods = data::our_computer_mods(assets);
-        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), title_sent: state.title.clone(), state, me: 0, ..NetLobby::new(Role::Host(host), name, None) }
+        NetLobby { beacon, address, seed, own_maps, titles, seats, own_computer_mods, sides: side_keys(assets), seen: state.clone(), title_sent: state.title.clone(), state, me: 0, usual: usual.clone(), ..NetLobby::new(Role::Host(host), name, None) }
     }
 
     fn joined(client: Client, name: &str, key: reconnect::Key, address: Option<String>) -> NetLobby {
@@ -246,8 +250,9 @@ impl NetLobby {
     /// Back from a battle to its lobby. The host takes everyone still connected back (their
     /// seats and choices kept, nobody ready, the seats of those who left open again) and tells
     /// them; a player follows the host, once it has gone back. None when there is no lobby to
-    /// go back to (a player whose host has not gone back, or is gone).
-    pub fn after_battle(session: Session, name: &str, assets: &Assets) -> Option<NetLobby> {
+    /// go back to (a player whose host has not gone back, or is gone). `usual`: the rules a lobby hosted here
+    /// begins with.
+    pub fn after_battle(session: Session, name: &str, assets: &Assets, usual: &ta_sim::GameRules) -> Option<NetLobby> {
         if !session.is_host() {
             let server = session.rejoin_address.clone();
             let (client, state) = session.into_client()?;
@@ -273,7 +278,7 @@ impl NetLobby {
         state.computer_mods.retain(|(peer, ..)| here.contains(peer));
         state.countdown = None;
         host.broadcast(&Msg::Rematch(state.clone()));
-        let mut lobby = NetLobby::hosting_with(host, name, assets, state);
+        let mut lobby = NetLobby::hosting_with(host, name, assets, state, usual);
         lobby.chat.push(chat::What::Back);
         Some(lobby)
     }
@@ -309,6 +314,7 @@ impl NetLobby {
             told_connected: false,
             closing: false,
             rules_open: false,
+            usual: Default::default(),
             choosing: None,
             own_maps: BTreeMap::new(),
             titles: BTreeMap::new(),
@@ -336,19 +342,19 @@ impl NetLobby {
     /// Hosts a lobby directly (command line; `TA_LOBBY_PASSWORD` locks it, `TA_LOBBY_MAP=<map
     /// file stem>` chooses its battlefield, for captures; those also fill it, or show it as one of
     /// its guests sees it: `staged.rs`).
-    pub fn host_now(port: u16, name: &str, assets: &Assets) -> std::io::Result<NetLobby> {
+    pub fn host_now(port: u16, name: &str, assets: &Assets, rules: &ta_sim::GameRules) -> std::io::Result<NetLobby> {
         if staged::as_a_guest() {
             return staged::joined_as_a_guest(port, name, assets);
         }
-        let lobby = NetLobby::hosted_now(port, name, assets)?;
+        let lobby = NetLobby::hosted_now(port, name, assets, rules)?;
         staged::people_join(port, assets);
         Ok(lobby)
     }
 
-    fn hosted_now(port: u16, name: &str, assets: &Assets) -> std::io::Result<NetLobby> {
+    fn hosted_now(port: u16, name: &str, assets: &Assets, rules: &ta_sim::GameRules) -> std::io::Result<NetLobby> {
         let mut host = bind_host(port, assets)?;
         host.set_password(std::env::var("TA_LOBBY_PASSWORD").ok().as_deref());
-        let mut lobby = NetLobby::hosting(host, name, assets, &ta_ui::i18n::tf("{name}'s battle", &[("name", &name)]));
+        let mut lobby = NetLobby::hosting(host, name, assets, &ta_ui::i18n::tf("{name}'s battle", &[("name", &name)]), rules);
         if let Some(wanted) = staged::wanted_map()
             && let Some(map) = assets.selectable_maps.iter().find(|m| m.name.eq_ignore_ascii_case(&wanted) || m.title.eq_ignore_ascii_case(&wanted))
         {
@@ -984,7 +990,7 @@ mod tests {
         let assets = empty_assets();
         let host = Host::bind(0, 7).unwrap();
         let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", 7).unwrap();
-        let mut lobby = NetLobby::hosting(host, "Host", &assets, "Test");
+        let mut lobby = NetLobby::hosting(host, "Host", &assets, "Test", &Default::default());
         let deadline = Instant::now() + Duration::from_secs(5);
         while client.peer.is_none() {
             lobby.pump(&assets);
@@ -1019,7 +1025,7 @@ mod tests {
         let assets = empty_assets();
         let host = Host::bind(0, 7).unwrap();
         let mut client = Client::connect(([127, 0, 0, 1], host.port).into(), "Guest", 7).unwrap();
-        let mut lobby = NetLobby::hosting(host, "Host", &assets, "Test");
+        let mut lobby = NetLobby::hosting(host, "Host", &assets, "Test", &Default::default());
         let deadline = Instant::now() + Duration::from_secs(5);
         // (The guest's lobby, once it has one whose name is `title`.)
         let mut told = |lobby: &mut NetLobby, title: &str| loop {
@@ -1120,7 +1126,7 @@ mod tests {
         assert_ne!(host_assets.data_hash, guest_assets.data_hash, "records' hash still tells them apart");
         let transport = bind_host(0, &host_assets).unwrap();
         let port = transport.port;
-        let mut host = NetLobby::hosting(transport, "Host", &host_assets, "Test");
+        let mut host = NetLobby::hosting(transport, "Host", &host_assets, "Test", &Default::default());
         assert_eq!(host.state.map, "battle");
         let client = Client::connect(([127, 0, 0, 1], port).into(), "Guest", guest_assets.network_hash()).unwrap();
         let mut guest = NetLobby { me: u8::MAX, ..NetLobby::new(Role::Client(client), "Guest", None) };

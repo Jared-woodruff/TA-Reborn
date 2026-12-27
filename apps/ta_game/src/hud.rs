@@ -593,6 +593,12 @@ impl Hud {
         self.portraits.insert(key, id);
     }
 
+    /// Every portrait drawn so far let go, to be asked for again: their textures, for the interface's renderer to free
+    /// once this frame is drawn.
+    pub fn forget_portraits(&mut self) -> Vec<egui::TextureId> {
+        self.portraits.drain().filter_map(|(_, id)| id).collect()
+    }
+
     /// TA's cursor stands in for the system's this frame (the app keeps the system's hidden
     /// to the frame's end).
     pub fn ta_cursor_drawn(&self) -> bool {

@@ -536,7 +536,7 @@ impl LauncherApp {
     pub(crate) fn asking(&self) -> bool {
         self.profiles.dialog_open() || self.show_shortcuts || self.whats_new.is_some()
             || self.confirm_uninstall.is_some() || self.confirm_roll_back.is_some() || !self.confirm_replace.is_empty() || self.mod_validation.selected.is_some() || self.turn_on_prompt.is_some() || self.battle_prompt.is_some() || self.show_mod_folders || self.confirm_clear_extra || self.mod_set_dialog.is_some()
-            || self.confirm_close || self.confirm_end_game || self.confirm_reset.is_some() || self.show_progress
+            || self.confirm_close || self.confirm_end_game || self.confirm_reset.is_some() || self.experience_was.is_some() || self.show_progress
             || self.skins.ask.is_some() || self.supcom.open || self.bench.sharing()
     }
 

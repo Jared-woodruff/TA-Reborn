@@ -1,7 +1,9 @@
 //! The Play page's banner as a land in relief: the map of the player's last battle, or of the day, seen
 //! from low over it at dusk, a column of light standing at each start (`crate::relief` draws it, on the
-//! graphics card). It turns slowly to either side, and leans with the pointer. PLAY brings the night down
-//! on it, and the armies' light goes out over it from their columns while the game starts.
+//! graphics card), turning slowly to either side. It is shown as the player has the game show its battles
+//! (`relief::Way`): with TA's camera the view climbs until it looks straight down, with TA's worlds the land
+//! sinks flat under it, as it was painted, with TA's light day comes over it; and all of it back again. PLAY
+//! brings the night down on it, and the armies' light goes out over it from their columns while the game starts.
 //!
 //! The first of its pictures takes a moment, so the last start's is kept on disk and shown at once; the
 //! live one takes over where that left off. A map not seen here before rises out of its flat picture.
@@ -14,13 +16,16 @@ use egui::{Color32, Context, Mesh, Rect, Shape, TextureHandle, Vec2, pos2, vec2}
 use ta_ui::motion;
 
 use crate::app::LauncherApp;
-use crate::relief::{Look, Place, Source, View, War};
+use crate::relief::{Look, Place, Source, View, War, Way};
 
 /// The hour the banner's land lies in: the columns glow, and the land still has its colours.
 const DUSK: f32 = Look::STANDING.war.night;
 /// How long a new land takes to rise, and a live picture to take over from the one kept (seconds).
 const RISE: f32 = 1.3;
 const HAND_OVER: f32 = 0.35;
+/// How long the view takes to climb from low over the land to straight above it, or back, and the land to sink flat or rise
+/// again (seconds).
+const CLIMBS: f32 = 1.5;
 /// How long a banner stands as it is before its picture is kept for the next start (seconds).
 const SETTLED: f64 = 2.5;
 /// The water's clock as the land first shows (seconds).
@@ -43,12 +48,10 @@ pub(crate) struct Land {
     drift: f64,
     /// It took over from a picture kept: it does not rise.
     stood: bool,
-    /// How it leans after the pointer (each axis -1 to 1).
-    lean: Vec2,
-    /// Its light, and how near it is seen: as the launch and what comes after have brought it.
+    /// Its light, and how it is seen: as the launch and what comes after have brought it, and the player's choices.
     light: Option<Light>,
-    /// The size it is kept at, since when (egui's time), and whether that has been done.
-    size: ([usize; 2], f64, bool),
+    /// The size it is kept at and the way it is shown, since when (egui's time), and whether that has been done.
+    size: (([usize; 2], Way), f64, bool),
     /// Not seen before then (egui's time): the page with no game found came down on it.
     not_before: f64,
     /// The banner, most of it, is in sight: it tells of a launch itself.
@@ -57,39 +60,65 @@ pub(crate) struct Land {
     pub(super) ways: Vec<super::play::BattleWay>,
 }
 
-/// The light on the land, and how far the camera has gone in to it (each 0..1).
+/// The light on the land, how far the camera has gone in to it, how far it has climbed to straight above it, and how far
+/// the land has sunk flat under it (each 0..1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Light {
     night: f32,
     lit: f32,
     wave: f32,
     near: f32,
+    above: f32,
+    sunk: f32,
 }
 
 impl Light {
-    /// As the armies stand by, and once they are away.
-    const STANDING: Light = Light { night: DUSK, lit: 0.0, wave: 0.0, near: 0.0 };
-    const AWAY: Light = Light { night: 1.0, lit: 1.0, wave: 0.0, near: 0.0 };
+    /// As the armies stand by, on a land shown this `way`.
+    fn standing(way: Way) -> Light {
+        let whole = |on: bool| if on { 1.0 } else { 0.0 };
+        Light { night: if way.day { 0.0 } else { DUSK }, lit: 0.0, wave: 0.0, near: 0.0, above: whole(way.above), sunk: whole(way.flat()) }
+    }
 
-    /// `dt` seconds on: a launch `launched` seconds under way, or with none going back to
-    /// [`Light::STANDING`].
-    fn step(self, dt: f32, launched: Option<f32>) -> Light {
+    /// Once they are away.
+    fn away(way: Way) -> Light {
+        Light { night: 1.0, lit: 1.0, ..Light::standing(way) }
+    }
+
+    /// `dt` seconds on, on a land shown this `way`: a launch `launched` seconds under way, or with none going back to
+    /// [`Light::standing`].
+    fn step(self, dt: f32, launched: Option<f32>, way: Way) -> Light {
         let to = |from: f32, target: f32, a_second: f32| from + (target - from).clamp(-a_second * dt, a_second * dt);
+        let rest = Light::standing(way);
+        let (above, sunk) = (to(self.above, rest.above, 1.0 / CLIMBS), to(self.sunk, rest.sunk, 1.0 / CLIMBS));
         match launched {
             // (From wherever the last one left it.)
             Some(t) => Light {
-                night: to(self.night, 1.0, (1.0 - DUSK) / 0.45),
+                night: to(self.night, 1.0, (1.0 - rest.night) / 0.45),
                 lit: self.lit.max(motion::smooth(t / GOES_OUT)),
                 wave: motion::clamp01((t - CRESTS) / CROSSES),
                 near: self.near.max(motion::in_out_cubic(motion::clamp01(t / (CRESTS + CROSSES)))),
+                above,
+                sunk,
             },
             None => Light {
-                night: to(self.night, DUSK, (1.0 - DUSK) / 0.9),
+                night: to(self.night, rest.night, (1.0 - DUSK) / 0.9),
                 lit: to(self.lit, 0.0, 1.0 / 0.9),
                 wave: 0.0,
                 near: to(self.near, 0.0, 1.0 / 1.6),
+                above,
+                sunk,
             },
         }
+    }
+
+    /// The war on the land in it. (By day no column of light stands at a start: they come with the dusk.)
+    fn war(self) -> War {
+        War { night: self.night, columns: motion::clamp01(self.night / DUSK), lit: self.lit, wave: self.wave }
+    }
+
+    /// How far the land stands out of its flat picture: it sinks once the view is on its way up.
+    fn rise(self) -> f32 {
+        1.0 - motion::smooth(motion::clamp01((self.sunk - 0.15) / 0.75))
     }
 }
 
@@ -165,43 +194,31 @@ impl LauncherApp {
         let moving = !still && !held && !pace.stands();
         let source = self.land_source()?;
         let shown = self.hero.shown.as_ref()?;
+        let way = Way::of(&self.config);
+        // (One kept as it was shown another way is none of it now.)
+        let under = shown.kept.as_ref().filter(|(_, of)| *of == way).map(|(kept, _)| kept.clone());
         if self.land.map != shown.map {
-            self.land = Land { map: shown.map.clone(), stood: shown.kept.is_some(), ..Land::default() };
+            self.land = Land { map: shown.map.clone(), stood: under.is_some(), ..Land::default() };
         }
         self.land.in_sight = ui.clip_rect().intersect(inside).height() > inside.height() * 0.6;
-        let (under, file) = (shown.kept.clone(), shown.file.clone());
+        let file = shown.keep.file(way);
         let size = crate::relief::pixels(inside.size(), ctx.pixels_per_point());
-        if self.land.size.0 != size {
-            self.land.size = (size, now, under.as_ref().is_some_and(|kept| kept.size() == size));
+        if self.land.size.0 != (size, way) {
+            self.land.size = ((size, way), now, under.as_ref().is_some_and(|kept| kept.size() == size));
         }
 
-        // The light: dusk, until the armies are sent for.
-        let target = if stage == Stage::Standing { Light::STANDING } else { Light::AWAY };
+        // The light, until the armies are sent for the hour's of a land shown so; and how it is seen.
+        let target = if stage == Stage::Standing { Light::standing(way) } else { Light::away(way) };
         let launched = self.launching.map(|since| (now - since) as f32);
         let light = match self.land.light {
-            Some(light) if moving && stage != Stage::Away => light.step(ctx.input(|i| i.stable_dt).min(0.05), launched),
+            Some(light) if moving && stage != Stage::Away => light.step(ctx.input(|i| i.stable_dt).min(0.05), launched, way),
             _ => target,
         };
         // (A launch's light has all gone out while the game still loads: the land only drifts then, and
         // leaves the card to it.)
-        let brightens = moving && if stage == Stage::Deploying { launched.is_some_and(|t| t < CRESTS + CROSSES + 0.1) } else { light != target };
+        let climbs = light.above != target.above || light.sunk != target.sunk;
+        let brightens = moving && if stage == Stage::Deploying { climbs || launched.is_some_and(|t| t < CRESTS + CROSSES + 0.1) } else { light != target };
         self.land.light = Some(light);
-        let war = War { night: light.night, columns: 1.0, lit: light.lit, wave: light.wave };
-        // The lean, after the pointer.
-        let target = match ctx.pointer_hover_pos().filter(|at| moving && stage != Stage::Away && inside.contains(*at) && ui.rect_contains_pointer(inside)) {
-            Some(at) => (at - inside.center()) / (inside.size() * 0.5),
-            None if pace.stands() => self.land.lean,
-            None => Vec2::ZERO,
-        };
-        let leans = self.land.lean != target;
-        if leans {
-            let dt = ctx.input(|i| i.stable_dt).min(0.05);
-            self.land.lean += (target - self.land.lean) * (1.0 - (-dt * 4.0).exp());
-            if (self.land.lean - target).length() < 0.003 {
-                self.land.lean = target;
-            }
-            ctx.request_repaint();
-        }
 
         // (While the game runs the card is its own: the last picture stays.)
         let last = self.reliefs.last(Place::Banner).filter(|shown| shown.key == source.key);
@@ -210,9 +227,9 @@ impl LauncherApp {
             return Some(Scene { under: under.filter(|_| live.is_none()), live });
         }
         let since = |length: f32| last.as_ref().map_or(0.0, |shown| if still || held { 1.0 } else { motion::progress(now, shown.since.max(self.land.not_before), length) });
-        let rise = if self.land.stood || still || held { 1.0 } else { motion::out_cubic(since(RISE)) };
+        let risen = if self.land.stood || still || held { 1.0 } else { motion::out_cubic(since(RISE)) };
         let come = motion::smooth(since(HAND_OVER));
-        let moves = leans || rise < 1.0 || come < 1.0 || brightens;
+        let moves = risen < 1.0 || come < 1.0 || brightens;
         // It drifts from where it was first seen, so that the live picture is at first the one kept; by
         // itself, a picture at a time as far apart as the card can well do. Standing still it stays where it
         // has come to, and would go on from there.
@@ -225,7 +242,8 @@ impl LauncherApp {
             _ => 0.0,
         };
         let drift = self.land.drift as f32;
-        let look = Look { view: View::Low { drift, leaning: (self.land.lean.x, -self.land.lean.y), near: light.near }, rise, time: WATER + drift, war };
+        let view = View::Low { drift, near: light.near, above: motion::in_out_cubic(light.above) };
+        let look = Look { view, rise: risen * light.rise(), time: WATER + drift, war: light.war() };
         let drawn = self.reliefs.pixels(Place::Banner, inside.size(), ctx.pixels_per_point());
         let live = self.reliefs.show(&ctx, Place::Banner, &source, look, drawn, !moves && moving);
         if live.is_some() && self.land.from.is_none() {
@@ -239,9 +257,9 @@ impl LauncherApp {
             let left = SETTLED - (now - self.land.size.1);
             if left > 0.0 {
                 ctx.request_repaint_after(Duration::from_secs_f64(left + 0.05));
-            } else if let Some(file) = file {
+            } else {
                 self.land.size.2 = true;
-                self.reliefs.keep(&source, Look::STANDING, size, file);
+                self.reliefs.keep(&source, way.standing(), size, file);
             }
         }
         Some(Scene { under: under.filter(|_| live.is_none() || come < 1.0), live: live.map(|shown| (shown.texture, come)) })
@@ -254,11 +272,13 @@ impl LauncherApp {
             return;
         }
         let (Some(source), Some(shown)) = (self.land_source(), self.hero.shown.as_ref()) else { return };
+        let way = Way::of(&self.config);
         if self.land.map != shown.map {
-            self.land = Land { map: shown.map.clone(), stood: shown.kept.is_some(), ..Land::default() };
+            self.land = Land { map: shown.map.clone(), stood: shown.kept.as_ref().is_some_and(|(_, of)| *of == way), ..Land::default() };
         }
         let size = self.reliefs.pixels(Place::Banner, vec2(width, (ctx.content_rect().height() * 0.4).max(210.0)), ctx.pixels_per_point());
-        let look = Look { rise: if self.land.stood { 1.0 } else { 0.0 }, ..Look::STANDING };
+        let standing = way.standing();
+        let look = Look { rise: if self.land.stood { standing.rise } else { 0.0 }, ..standing };
         self.reliefs.show(ctx, Place::Banner, &source, look, size, true);
     }
 
@@ -346,26 +366,56 @@ mod tests {
         }
     }
 
+    /// TA's way of showing a battlefield, TA Reborn's, and two mixtures.
+    const WAYS: [Way; 4] = [
+        Way { above: false, painted: false, day: false },
+        Way { above: true, painted: true, day: true },
+        Way { above: true, painted: false, day: false },
+        Way { above: false, painted: true, day: true },
+    ];
+
     /// A launch brings the night down, lets the armies' light out from their columns and sends the wave across
-    /// at the end of it, none of it ever going back; once the game is over the light goes and the dusk is
-    /// there again.
+    /// at the end of it, none of it ever going back; once the game is over the light goes and the hour the land
+    /// is shown in is there again.
     #[test]
     fn a_launch_is_lit_from_dusk_to_the_wave() {
         const DT: f32 = 1.0 / 60.0;
-        let mut light = Light::STANDING;
-        for k in 0..=((CRESTS + CROSSES) / DT) as usize + 6 {
-            let next = light.step(DT, Some(k as f32 * DT));
-            assert!(next.night >= light.night && next.lit >= light.lit && next.wave >= light.wave && next.near >= light.near, "{k}: {light:?} {next:?}");
-            assert!(next.wave == 0.0 || next.lit > 0.9, "the wave sets out once the light is there: {next:?}");
-            light = next;
-        }
-        assert_eq!(light, Light { wave: 1.0, near: 1.0, ..Light::AWAY });
-        // (Back from the game: from where the launch left it, or from the light as it stands while one runs.)
-        for mut light in [light, Light::AWAY] {
-            for _ in 0..240 {
-                light = light.step(DT, None);
+        for way in WAYS {
+            let mut light = Light::standing(way);
+            for k in 0..=((CRESTS + CROSSES) / DT) as usize + 6 {
+                let next = light.step(DT, Some(k as f32 * DT), way);
+                assert!(next.night >= light.night && next.lit >= light.lit && next.wave >= light.wave && next.near >= light.near, "{k}: {light:?} {next:?}");
+                assert!(next.wave == 0.0 || next.lit > 0.9 && next.war().columns == 1.0, "the wave sets out once the light is there: {next:?}");
+                assert_eq!((next.above, next.sunk), (light.above, light.sunk), "seen as it was");
+                light = next;
             }
-            assert_eq!(light, Light::STANDING);
+            assert_eq!(light, Light { wave: 1.0, near: 1.0, ..Light::away(way) });
+            // (Back from the game: from where the launch left it, or from the light as it stands while one runs.)
+            for mut light in [light, Light::away(way)] {
+                for _ in 0..240 {
+                    light = light.step(DT, None, way);
+                }
+                assert_eq!(light, Light::standing(way));
+            }
+        }
+    }
+
+    /// Another way of showing it chosen, the land goes over to that without a step, in a second and a half, and stands then
+    /// as one that was shown so from the first: what the next start is shown at once.
+    #[test]
+    fn a_land_goes_over_to_another_way_of_showing_it() {
+        const DT: f32 = 1.0 / 60.0;
+        for (from, to) in WAYS.iter().flat_map(|from| WAYS.map(|to| (*from, to))) {
+            let mut light = Light::standing(from);
+            for _ in 0..(CLIMBS / DT) as usize + 2 {
+                let next = light.step(DT, None, to);
+                assert!((next.rise() - light.rise()).abs() < 0.04 && (next.night - light.night).abs() < 0.02, "{from:?} to {to:?}: {light:?} {next:?}");
+                light = next;
+            }
+            let (stands, look) = (Light::standing(to), to.standing());
+            assert_eq!(light, stands, "{from:?} to {to:?}");
+            assert_eq!((stands.war(), stands.rise()), (look.war, look.rise), "{to:?}");
+            assert_eq!(look.view, View::Low { drift: 0.0, near: 0.0, above: stands.above });
         }
     }
 

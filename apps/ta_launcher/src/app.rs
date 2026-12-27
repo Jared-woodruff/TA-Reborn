@@ -434,6 +434,9 @@ pub struct LauncherApp {
     pub(crate) browse_error: Option<(PathBuf, Vec<String>)>,
     /// Actions requested during this frame.
     pub(crate) actions: Vec<Action>,
+    /// What is behind CUSTOM of the switch between TA's way and TA Reborn's is open, both side by side, part by part: the
+    /// settings as they were then ([`ta_config::Config::switch_part`]).
+    pub(crate) experience_was: Option<Box<Config>>,
     /// Settings page: "Reset all" awaiting confirmation.
     pub(crate) confirm_reset: Option<crate::pages::Resetting>,
     /// Settings page: the settings screen (shared with the game's options).
@@ -943,6 +946,7 @@ impl LauncherApp {
                 (_, true) => vec![Action::Benchmark],
                 _ => Vec::new(),
             },
+            experience_was: None,
             confirm_reset: None,
             settings_view: {
                 let mut view = ta_ui::settings::SettingsView::default();
@@ -1149,6 +1153,15 @@ impl LauncherApp {
                 self.maps.open_quick_battle = true;
             }
             ("progress", _) => self.show_progress = true,
+            // (The switch between TA's way and TA Reborn's at one of them, or at CUSTOM with what is behind it.)
+            ("experience", which) => match which {
+                "classic" => { self.config.choose_experience(ta_config::Experience::Classic); }
+                "reborn" => { self.config.choose_experience(ta_config::Experience::Reborn); }
+                _ => {
+                    self.config.choose_experience(ta_config::Experience::Custom);
+                    self.open_experience();
+                }
+            },
             ("search", query) => match self.page {
                 Page::Mods => self.mod_library.query = query.to_string(),
                 Page::Skins => self.skins.browser.query = query.to_string(),
@@ -3124,7 +3137,7 @@ impl LauncherApp {
             let field = told.or_else(|| self.field_of(newest?));
             // (A newcomer's map of the day is another: it is known in a moment which it is.)
             if field.is_none() && !self.profiles.newcomer_known() { return; }
-            self.hero.want(root.as_deref(), field.as_ref(), &self.mods, cache.clone(), today, newcomer);
+            self.hero.want(root.as_deref(), field.as_ref(), &self.mods, cache.clone(), today, newcomer, crate::relief::Way::of(&self.config));
         }
         // (One after the other: the banner's is what the eye goes to.)
         self.day.want(root.as_deref(), self.hero.shown.as_ref(), (!self.hero.loading()).then(|| cache.clone()), today, newcomer);
@@ -4121,6 +4134,7 @@ impl eframe::App for LauncherApp {
         self.battle_dialog(&ctx);
         self.mod_folders_dialog(&ctx);
         self.clear_extra_dialog(&ctx);
+        self.experience_dialog(&ctx);
         self.reset_dialog(&ctx);
         self.mod_set_dialog(&ctx);
         self.supcom_dialog(&ctx);

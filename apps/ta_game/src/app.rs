@@ -510,6 +510,8 @@ struct State {
     /// drawn (a cockpit's screens show them too, through a renderer of their own).
     portrait_studio: Option<ta_render::portrait::PortraitStudio>,
     portrait_views: rustc_hash::FxHashMap<crate::hud::PortraitKey, wgpu::TextureView>,
+    /// Portraits let go this frame ([`State::forget_portraits`]), which it may still draw: freed at its end.
+    old_portraits: Vec<egui::TextureId>,
 }
 
 /// The most portraits of units drawn in a frame (the rest wait for the next).
@@ -1654,7 +1656,7 @@ impl App {
                 // After a multiplayer battle, back to its lobby: the battle's connections become
                 // the lobby's before the warm-up (nothing is polled during it).
                 if matches!(t, Transition::ToLobby) && let Some(session) = state.game.net.take() {
-                    state.menu.lobby = crate::lobby::NetLobby::after_battle(session, &state.menu.connect.name, &state.assets);
+                    state.menu.lobby = crate::lobby::NetLobby::after_battle(session, &state.menu.connect.name, &state.assets, &state.menu.connect.rules);
                 }
                 t.leave_network_for_menu(&mut state.game.net);
                 let title = if menu_backdrop { String::new() } else { state.battle_title(&t).unwrap_or_else(|| setup.map.clone()) };
@@ -2219,12 +2221,7 @@ impl State {
         Ok((window, gpu, settings))
     }
 
-    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, mut settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress) -> Result<PreparedStartup> {
-        // (A benchmark draws units and worlds as the game comes, whatever the player likes better: every
-        // score is for the same picture.)
-        if args.benchmark.is_some() {
-            (settings.graphics.unit_style, settings.graphics.world_style) = (ta_config::ArtStyle::UNITS, ta_config::ArtStyle::WORLDS);
-        }
+    fn prepare(args: Args, vfs: Arc<Vfs>, mods: crate::record_mods::InPlay, settings: ta_config::Config, gpu: ta_render::Gpu, reading: Option<crate::setup::Reading>, status: LoadProgress) -> Result<PreparedStartup> {
         let size = PhysicalSize::new(gpu.config.width, gpu.config.height);
         let g = &settings.graphics;
         progress(&status, ta_ui::i18n::n("Preparing graphics"), "");
@@ -2248,21 +2245,11 @@ impl State {
         progress(&status, ta_ui::i18n::n("Loading units and textures"), "");
         // Skins are presentation-only and never enter the VFS, simulation data or
         // multiplayer fingerprint. Benchmarks keep the player's selected paint as well.
-        let load_skin = |id: &str, side: &str| match ta_skins::load(id, &ta_config::config_dir().join("skins")) {
-            Ok(pack) => { log::info!("{side} unit skin: {}", pack.manifest.id); Some(pack) }
-            Err(e) => { log::warn!("{side} unit skin {id:?}: {e}; using Reborn"); None }
-        };
-        // (`TA_SKIN=<id>`, and `TA_ENEMY_SKIN=<id>` for the enemy, else the same: the skins a
-        // capture is drawn with, whatever the settings say.)
-        let own_id = std::env::var("TA_SKIN").unwrap_or_else(|_| g.unit_skin.clone());
-        let enemy_id = std::env::var("TA_ENEMY_SKIN").unwrap_or_else(|_| if std::env::var("TA_SKIN").is_ok() { own_id.clone() } else { g.enemy_skin().to_string() });
-        let skin = load_skin(&own_id, "your");
-        let same_skin = enemy_id == own_id;
-        let enemy_skin = if same_skin { None } else { load_skin(&enemy_id, "enemy") };
-        let assets = Assets::finish(reading, vfs.clone(), mods, &mut renderer, skin.as_ref(), if same_skin { skin.as_ref() } else { enemy_skin.as_ref() }, &settings.maps)?;
+        let skins = WornSkins::read(g);
+        let assets = Assets::finish(reading, vfs.clone(), mods, &mut renderer, skins.own(), skins.enemy(), &settings.maps)?;
         // (`--skin-in-battle`: named by its scene's caption.)
-        let shown_skins = args.skin_in_battle.as_ref().map(|_| crate::backdrop::Skins::of(skin.as_ref(), if same_skin { skin.as_ref() } else { enemy_skin.as_ref() }));
-        drop((skin, enemy_skin)); // Decoded pixel copies are needed only while uploading.
+        let shown_skins = args.skin_in_battle.as_ref().map(|_| crate::backdrop::Skins::of(skins.own(), skins.enemy()));
+        drop(skins); // Decoded pixel copies are needed only while uploading.
         steps::reached(Step::Assets);
         // `--benchmark`: its scenes (what is not installed of them left out), the memory measured.
         let benchmark = match &args.benchmark {
@@ -2313,7 +2300,8 @@ impl State {
                 } else {
                     GameSetup::duel(map)
                 };
-                duel.rules.unit_limit = settings.gameplay.unit_limit;
+                let usual = crate::setup::new_rules(&settings.gameplay);
+                (duel.rules.unit_limit, duel.rules.give_way) = (usual.unit_limit, usual.give_way);
                 // Captures: `TA_TRUE_SIGHT=1` plays it with TA's "true" line of sight;
                 // `TA_MUTATORS=no_rush=5,resources=8` with a skirmish's mutators.
                 duel.rules.true_sight = std::env::var_os("TA_TRUE_SIGHT").is_some();
@@ -2893,13 +2881,13 @@ impl State {
         }
         let mut menu = Menu::new(&assets);
         menu.failure = failure;
-        menu.rules.unit_limit = config.gameplay.unit_limit;
         menu.connect = crate::lobby::ConnectForm::remembered(&config.gameplay);
+        menu.take_settings(&config.gameplay);
         // `--host PORT` / `--join ADDRESS` go straight to the lobby.
         let setup_required = profile.is_none() && crate::profile_progress::ordinary_run(args);
         let lobby = match (&args.host, &args.join) {
             _ if setup_required => None,
-            (Some(port), _) => Some(crate::lobby::NetLobby::host_now(*port, &menu.connect.name, &assets)),
+            (Some(port), _) => Some(crate::lobby::NetLobby::host_now(*port, &menu.connect.name, &assets, &menu.connect.rules)),
             (None, Some(addr)) => Some(crate::lobby::NetLobby::join_now(addr, &menu.connect.name, &assets).map(|mut l| {
                 l.auto_ready = args.auto_start.is_some() || args.net_check_tick.is_some();
                 l.auto_watch = args.watch;
@@ -3125,6 +3113,7 @@ impl State {
             instruments: None,
             portrait_studio: None,
             portrait_views: Default::default(),
+            old_portraits: Vec::new(),
         };
         if let Some(lesson) = tutorial_lesson {
             let mut t = crate::tutorial::Tutorial::start(lesson, &mut state.game);
@@ -8187,6 +8176,9 @@ impl State {
         if self.benchmark.is_some() {
             self.benchmark_frame(event_loop, (t_render - t_update).as_secs_f32() * 1000.0)?;
         }
+        for id in self.old_portraits.drain(..) {
+            self.egui.renderer.free_texture(&id);
+        }
         for id in textures_delta.free.drain() {
             self.egui.renderer.free_texture(&id);
         }
@@ -9695,7 +9687,7 @@ impl State {
                 let page = self.menu.page;
                 self.menu = Menu::new(&self.assets);
                 self.menu.page = page;
-                self.menu.rules.unit_limit = self.settings.gameplay.unit_limit;
+                self.menu.take_settings(&self.settings.gameplay);
                 self.menu.use_profile(&self.assets, &profile);
                 self.game.player_name = profile.name.clone();
                 self.game.profile_allegiance = Some(profile.allegiance);
@@ -9710,7 +9702,7 @@ impl State {
                 }
                 if let Some((host, join)) = self.profile_network.take() {
                     let lobby = match (host, join) {
-                        (Some(port), _) => Some(crate::lobby::NetLobby::host_now(port, &self.menu.connect.name, &self.assets)),
+                        (Some(port), _) => Some(crate::lobby::NetLobby::host_now(port, &self.menu.connect.name, &self.assets, &self.menu.connect.rules)),
                         (None, Some(address)) => Some(crate::lobby::NetLobby::join_now(&address, &self.menu.connect.name, &self.assets)),
                         _ => None,
                     };
@@ -10491,6 +10483,43 @@ fn classic_look(p: &ta_config::Gameplay) -> crate::hud_classic_scale::Look {
     if pixels { crate::hud_classic_scale::Look::Pixels } else { crate::hud_classic_scale::Look::Smooth }
 }
 
+/// The skins the units wear, read from their folders (or the game's own): the player's, and the enemies' where it is
+/// another.
+struct WornSkins {
+    own: Option<ta_skins::Pack>,
+    enemy: Option<ta_skins::Pack>,
+    same: bool,
+}
+
+impl WornSkins {
+    /// Which they are: the settings', or `TA_SKIN=<id>`, and `TA_ENEMY_SKIN=<id>` for the enemy (else the same), for
+    /// captures.
+    fn ids(g: &ta_config::Graphics) -> (String, String) {
+        let said = std::env::var("TA_SKIN").ok();
+        let own = said.clone().unwrap_or_else(|| g.unit_skin.clone());
+        let enemy = std::env::var("TA_ENEMY_SKIN").unwrap_or_else(|_| if said.is_some() { own.clone() } else { g.enemy_skin().to_string() });
+        (own, enemy)
+    }
+
+    fn read(g: &ta_config::Graphics) -> WornSkins {
+        let load = |id: &str, side: &str| match ta_skins::load(id, &ta_config::config_dir().join("skins")) {
+            Ok(pack) => { log::info!("{side} unit skin: {}", pack.manifest.id); Some(pack) }
+            Err(e) => { log::warn!("{side} unit skin {id:?}: {e}; using Reborn"); None }
+        };
+        let (own, enemy) = WornSkins::ids(g);
+        let same = own == enemy;
+        WornSkins { own: load(&own, "your"), enemy: if same { None } else { load(&enemy, "enemy") }, same }
+    }
+
+    fn own(&self) -> Option<&ta_skins::Pack> {
+        self.own.as_ref()
+    }
+
+    fn enemy(&self) -> Option<&ta_skins::Pack> {
+        if self.same { self.own.as_ref() } else { self.enemy.as_ref() }
+    }
+}
+
 /// Whether the units are drawn as Reborn draws them, and whether the world is: the settings, or a
 /// staged scene's `style`, or `TA_ART_STYLE=<both>` or `<units>,<world>` (each reborn or classic) for
 /// repeatable captures.
@@ -10650,6 +10679,30 @@ impl State {
         }
     }
 
+    /// The units in the skins the settings name now, in the battle under way (the menus' behind them, too) as in those to
+    /// come. (Their models are made in them: a few tenths of a second.)
+    fn wear_skins(&mut self) {
+        let started = Instant::now();
+        let skins = WornSkins::read(&self.settings.graphics);
+        self.renderer.set_skins(skins.own(), skins.enemy());
+        let vfs = self.assets.vfs.clone();
+        self.game.scene.repaint(&self.game.sim, &mut self.renderer, &|p| vfs.read_opt(p));
+        log::info!("the units in other skins in {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    /// The units' portraits drawn so far are of units painted otherwise: they are drawn anew.
+    fn forget_portraits(&mut self) {
+        self.portrait_views.clear();
+        self.old_portraits.extend(self.hud.forget_portraits());
+        self.old_portraits.extend(self.menu.portraits.forget());
+        if let Some(overlay) = self.companion_overlay.as_mut() {
+            self.old_portraits.extend(overlay.hud.forget_portraits());
+        }
+        if let Some(companion) = self.companion.as_mut() {
+            companion.forget_portraits();
+        }
+    }
+
     fn apply_settings(&mut self, before: &ta_config::Config, changes: ta_ui::settings::Changes) {
         // (Without a profile the name is the settings' alone: the Multiplayer page and the
         // battle take it at once, as they do a profile's.)
@@ -10709,7 +10762,16 @@ impl State {
             self.renderer.set_art_style(units, world);
             { let renderer = &mut *self.renderer; apply_effect_settings(g, &mut renderer.lighting, &mut renderer.post.settings); }
             self.renderer.lighting.terrain_relight = g.terrain_relight;
+            // (CLASSIC TA takes the units' skins off, and TA REBORN has them back on.)
+            let repainted = WornSkins::ids(g) != WornSkins::ids(&before.graphics);
+            if repainted {
+                self.wear_skins();
+            }
+            if repainted || before.graphics.unit_style != self.settings.graphics.unit_style {
+                self.forget_portraits();
+            }
         }
+        let g = &self.settings.graphics;
         if changes.display {
             let b = &before.graphics;
             if g.vsync != b.vsync {
@@ -10727,9 +10789,7 @@ impl State {
         if changes.camera && self.screen != Screen::Menu {
             set_camera_style(&mut self.camera, g.camera);
         }
-        if self.settings.gameplay.unit_limit != before.gameplay.unit_limit {
-            self.menu.rules.unit_limit = self.settings.gameplay.unit_limit;
-        }
+        self.menu.take_settings(&self.settings.gameplay);
         // The enemy's transmissions turned off (or on): at once, in the battle under way too;
         // their card on the screen goes with them (a scenario's story stays).
         if before.gameplay.ai_chatter != self.settings.gameplay.ai_chatter {
@@ -10885,7 +10945,7 @@ impl State {
                 crate::map_preview::forget(&self.egui.ctx, &name);
                 // (The editor waits as it is, its undo history and all, for the battle to end.)
                 self.test_editor = Some(editor);
-                self.pending = Some(Transition::StartGame(GameSetup::duel(&name)));
+                self.pending = Some(Transition::StartGame(GameSetup { rules: crate::setup::new_rules(&self.settings.gameplay), ..GameSetup::duel(&name) }));
             }
         }
         self.frames += 1;

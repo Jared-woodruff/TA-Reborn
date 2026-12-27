@@ -248,6 +248,22 @@ fn the_rules_are_set_on_the_page() {
     assert_eq!(page.menu.rules.unit_limit, 750, "the player's own, from the options");
 }
 
+/// The rules are held against a new battle's as the player's settings have it: with TA's movement chosen there, it is no
+/// change here, and DEFAULTS comes back to it.
+#[test]
+fn the_usual_rules_are_the_settings() {
+    let mut page = Shown::new(vec2(1280.0, 720.0), vec![seat(SlotKind::Human, 0), seat(SlotKind::AiNormal, 1)]);
+    page.menu.take_settings(&ta_config::Gameplay { movement: ta_config::Movement::Classic, unit_limit: 250, ..Default::default() });
+    let there = page.settled();
+    assert_eq!((there.at("As in Total Annihilation").len(), there.at("250").len()), (1, 1), "{:?}", there.all());
+    assert!(there.at("DEFAULTS").is_empty(), "nothing to put back");
+    page.menu.rules.give_way = true;
+    let defaults = page.settled().at("DEFAULTS");
+    assert_eq!(defaults.len(), 1);
+    page.click(defaults[0].center());
+    assert!(!page.menu.rules.give_way);
+}
+
 /// START BATTLE's button and the keys: START begins the battle the page shows, Escape goes back to the title, LOAD to the
 /// saved games and from there back here.
 #[test]

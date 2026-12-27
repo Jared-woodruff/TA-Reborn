@@ -7,7 +7,7 @@ use ta_ui::tooltip::TooltipExt as _;
 
 use egui::{Align, Color32, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use ta_config::profiles::MatchMode;
-use ta_config::{CameraStyle, WindowMode};
+use ta_config::WindowMode;
 use ta_ui::i18n::{n, t, tf};
 use ta_vfs::install::{Content, InstallSource, TaInstall};
 
@@ -121,10 +121,9 @@ impl LauncherApp {
                 };
                 (format!("{} × {}, {mode}", g.width, g.height), settings())
             }
-            Line::Camera => (match g.camera { CameraStyle::Modern => t("Modern"), CameraStyle::Classic => t("Classic") }.to_string(), settings()),
             Line::Units => (ta_ui::i18n::grouped(u64::from(self.config.gameplay.unit_limit)), settings()),
             Line::Skins => {
-                let name = |id: &str| crate::pages::builtin_skin_name(id)
+                let name = |id: &str| (id == "reborn" && !self.units_reborn()).then(|| t("TA's own colours").to_string()).or_else(|| crate::pages::builtin_skin_name(id))
                     .or_else(|| self.skins.catalog.entries.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone()))
                     .unwrap_or_else(|| id.to_string());
                 let (ours, theirs) = (name(&g.unit_skin), name(g.enemy_skin()));
@@ -154,9 +153,9 @@ impl LauncherApp {
     pub(super) fn open_line(&mut self, line: Line) {
         use ta_ui::settings::Category;
         match line {
-            Line::Display | Line::Camera | Line::Units => {
+            Line::Display | Line::Units => {
                 self.page = crate::app::Page::Settings;
-                self.settings_view.open(match line { Line::Display => Category::Display, Line::Camera => Category::Graphics, _ => Category::Gameplay });
+                self.settings_view.open(if line == Line::Display { Category::Display } else { Category::Gameplay });
             }
             Line::Skins => self.open_page(crate::app::Page::Skins),
             Line::Mods if self.config.mods.enabled.is_empty() => {
@@ -795,6 +794,9 @@ pub(super) enum BattleWay {
 }
 
 impl BattleWay {
+    /// Whether it waits for the player: one begun, just fought or next in line, not one to begin with.
+    pub(super) fn waits(&self) -> bool { !matches!(self, BattleWay::Day(_) | BattleWay::Lessons | BattleWay::First(_)) }
+
     /// Its map; none of a mission's yet to be fought.
     pub(super) fn map(&self, debriefs: &super::Debriefs) -> Option<String> {
         match self {
@@ -810,7 +812,6 @@ impl BattleWay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Line {
     Display,
-    Camera,
     Units,
     Skins,
     Mods,
@@ -818,14 +819,13 @@ pub(super) enum Line {
 }
 
 impl Line {
-    const ALL: [Line; 6] = [Line::Display, Line::Camera, Line::Units, Line::Skins, Line::Mods, Line::Set];
+    const ALL: [Line; 5] = [Line::Display, Line::Units, Line::Skins, Line::Mods, Line::Set];
     /// Those left out first where there is no room for all of them.
-    pub(super) const SPARED: [Line; 5] = [Line::Skins, Line::Camera, Line::Units, Line::Set, Line::Display];
+    pub(super) const SPARED: [Line; 4] = [Line::Skins, Line::Units, Line::Set, Line::Display];
 
     pub(super) fn caption(self) -> &'static str {
         t(match self {
             Line::Display => n("DISPLAY"),
-            Line::Camera => n("CAMERA"),
             Line::Units => n("UNIT LIMIT"),
             Line::Skins => n("SKINS"),
             Line::Mods => n("MODS"),
@@ -1515,8 +1515,10 @@ mod tests {
         let (width, height) = (app.config.graphics.width, app.config.graphics.height);
         let (page, words) = led(&mut app, "DISPLAY · ");
         assert!(page == Page::Settings && words.contains(&format!("{width} × {height}")), "{words}");
-        for line in ["CAMERA · ", "UNIT LIMIT · "] { assert_eq!(led(&mut app, line).0, Page::Settings, "{line}"); }
-        assert_eq!(led(&mut app, "SKINS · ").0, Page::Skins);
+        assert_eq!(led(&mut app, "UNIT LIMIT · ").0, Page::Settings);
+        assert_eq!(led(&mut app, "SKINS · "), (Page::Skins, "SKINS · Reborn".to_string()));
+        app.config.choose_experience(ta_config::Experience::Classic);
+        assert_eq!(led(&mut app, "SKINS · ").1, "SKINS · TA's own colours", "TA's paint is no skin of ours");
         app.mods_tab = crate::app::ModsTab::LoadOrder;
         let (page, words) = led(&mut app, "MODS · ");
         assert_eq!((page, app.mods_tab), (Page::Mods, crate::app::ModsTab::Library));
@@ -1537,7 +1539,7 @@ mod tests {
         let (root, ctx, mut app) = app_in("held");
         let picture = crate::hero::Picture::new(egui::ColorImage::filled([260, 100], Color32::GREEN), crate::hero::map_light).load(&ctx, "test");
         let id = picture.sharp.id();
-        app.hero.shown = Some(crate::hero::Shown { map: "Moon Base".into(), source: crate::hero::Source::OfTheDay, picture, kept: None, file: None, land: crate::relief::Source::installed(std::path::Path::new(""), None, "Moon Base", Vec::new()), since: -10.0 });
+        app.hero.shown = Some(crate::hero::Shown { map: "Moon Base".into(), source: crate::hero::Source::OfTheDay, picture, kept: None, keep: Default::default(), land: crate::relief::Source::installed(std::path::Path::new(""), None, "Moon Base", Vec::new()), since: -10.0 });
         // (Where the picture's corner is, in the banner's first mesh of it.)
         let corner = |app: &mut LauncherApp, clock: f64| {
             app.ambient = clock;
@@ -1810,7 +1812,7 @@ mod tests {
     fn the_pictures_plate_stands_on_the_great_screens_lower_conduit() {
         let (root, ctx, mut app) = app_in("plate");
         let picture = crate::hero::Picture::new(egui::ColorImage::filled([260, 100], Color32::GREEN), crate::hero::map_light).load(&ctx, "test");
-        app.hero.shown = Some(crate::hero::Shown { map: "The Pass of a Thousand Sorrows".into(), source: crate::hero::Source::LastBattle, picture, kept: None, file: None, land: crate::relief::Source::installed(std::path::Path::new(""), None, "Moon Base", Vec::new()), since: -10.0 });
+        app.hero.shown = Some(crate::hero::Shown { map: "The Pass of a Thousand Sorrows".into(), source: crate::hero::Source::LastBattle, picture, kept: None, keep: Default::default(), land: crate::relief::Source::installed(std::path::Path::new(""), None, "Moon Base", Vec::new()), since: -10.0 });
         app.has_fought();
         app.day.map = Some("Sapphire Reach".into());
         for (width, height) in [(420.0, 900.0), (700.0, 600.0), (1100.0, 720.0), (1600.0, 900.0)] {

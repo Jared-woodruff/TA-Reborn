@@ -92,7 +92,7 @@ pub(super) fn joined_as_a_guest(port: u16, name: &str, assets: &Assets) -> std::
         theirs.maps.push(map.clone());
         theirs.selectable_maps.push(map);
     }
-    let mut host = NetLobby::hosted_now(port, HOST.0, &theirs)?;
+    let mut host = NetLobby::hosted_now(port, HOST.0, &theirs, &Default::default())?;
     host.portrait_sent = true;
     if let Some(png) = picture(assets, HOST.1) {
         host.portraits.insert(0, png);

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod achievements;
 pub mod benchmark;
+mod experience;
 pub mod hardware;
 pub mod keys;
 pub mod maps;
@@ -18,6 +19,7 @@ pub mod records;
 pub mod running;
 mod validation;
 
+pub use experience::{Experience, Experiences, Part};
 pub use keys::Keys;
 
 pub const APP_DIR_NAME: &str = "TA Reborn";
@@ -419,6 +421,10 @@ pub struct Config {
     pub keys: Keys,
     pub updates: Updates,
     pub launcher: Launcher,
+    /// Which of CLASSIC TA and TA REBORN these settings came from, and how each was left (which they are now, the
+    /// settings themselves tell: [`Config::experience`]).
+    #[serde(rename = "experience", skip_serializing_if = "Experiences::as_it_comes")]
+    pub experiences: Experiences,
     /// The last values this instance loaded or saved, used to merge edits from the game
     /// with changes made by the launcher. This is bookkeeping, never part of the file.
     #[serde(skip)]
@@ -813,6 +819,17 @@ pub enum OrderButton {
     Left,
 }
 
+/// How units move in the battles a player sets up (a skirmish's own rules may have it the other way; the campaigns'
+/// missions always play as in 1997).
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Movement {
+    /// Groups march in formation, and units make way for each other.
+    #[default]
+    Modern,
+    /// As in Total Annihilation: each unit finds its own way, and they queue where it is narrow.
+    Classic,
+}
+
 /// How a unit taken control of in the first-person view (E) is driven.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Driving {
@@ -1024,7 +1041,8 @@ impl Preset {
         }
     }
 
-    /// Sets the options of this level (Auto and Custom leave them as they are).
+    /// Sets the options of this level (Auto and Custom leave them as they are). A battle in TA's own painted light stays
+    /// in it ([`Graphics::unlit`]): a level is how much the computer draws, not what the player wants to see.
     pub fn apply(self, g: &mut Graphics) {
         let (msaa, shadows, effects) = match self {
             Preset::Low => (1, Quality::Low, Quality::Low),
@@ -1039,6 +1057,9 @@ impl Preset {
         g.shadows = shadows;
         g.effects = effects;
         g.render_scale = scale;
+        if g.unlit() {
+            return;
+        }
         g.bloom = at_least(Preset::Medium);
         g.weather = at_least(Preset::Medium);
         g.cloud_shadows = at_least(Preset::Medium);
@@ -1639,6 +1660,8 @@ pub struct RecentGame {
 pub struct Gameplay {
     /// Per-player unit cap (TA: 250; TA Reborn supports far more).
     pub unit_limit: u32,
+    /// How units move in new battles.
+    pub movement: Movement,
     /// Game speed multiplier applied at start (1.0 = TA's 30 ticks per second).
     pub speed: f32,
     /// Edge-of-screen scrolling.
@@ -1767,6 +1790,7 @@ impl Default for Gameplay {
     fn default() -> Self {
         Gameplay {
             unit_limit: 1500,
+            movement: Movement::Modern,
             speed: 1.0,
             edge_scroll: true,
             scroll_speed: 1.0,

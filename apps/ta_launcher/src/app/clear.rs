@@ -111,7 +111,7 @@ fn what_lies_over_what() {
     copy(&from, &root);
     let mut states: Vec<(Page, String)> = PAGES.iter().map(|page| (*page, String::new())).collect();
     for (page, shows) in [
-        (Page::Play, &["find:coast", "find:", "crash", "update", "updating", "update-failed", "whats-new", "found:2.4", "tray:all", "tray:failed", "running", "debrief", "music", "profile-menu", "close", "shortcuts", "battle-mods", "steam-install"][..]),
+        (Page::Play, &["find:coast", "find:", "crash", "update", "updating", "update-failed", "whats-new", "found:2.4", "tray:all", "tray:failed", "running", "debrief", "music", "profile-menu", "close", "shortcuts", "battle-mods", "steam-install", "experience", "experience:classic"][..]),
         (Page::Mods, &["load-order", "mods-list", "mod-details:naval-additions", "mod-details:balance-overhaul-ce", "mod-report:balance-overhaul-ce", "mod-folders", "clear-extra", "hidden:naval-additions", "mod-set", "conversion:naval-additions", "remove:naval-additions", "roll-back:naval-additions", "errors-notice:naval-additions,ship-hulls", "tray:all", "computer-players"][..]),
         (Page::Maps, &["maps-list", "maps-details:Coast To Coast", "quick-battle", "supcom", "supcom-wizard:choose", "search:zzz"][..]),
         (Page::Skins, &["skin-list", "skin:builtin:desert", "skin-new", "skin-customize:builtin:desert", "skin-surprise:12", "skin-save-as:builtin:desert"][..]),

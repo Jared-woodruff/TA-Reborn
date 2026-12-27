@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- EXPERIENCE on the launcher's Play page: CLASSIC TA or TA REBORN, in one click. CLASSIC TA is the
+  game as it was in 1997: seen from above, in its own art and light, with its interface, its left
+  mouse button, its movement and 250 units a player. TA REBORN is all that this project brings. The
+  picture beside the switch shows which of them you will get.
+- CUSTOM, the switch's third place, takes what you like from both: the camera, the units, the worlds,
+  the light, the interface, the mouse, the help in battle, the movement and the size of the armies,
+  each by itself. A setting you change against the experience you chose makes it CUSTOM by itself.
+  Each of the three comes back as you left it. EXPERIENCE is in the settings and in the game's
+  OPTIONS as well, under GAMEPLAY, where a battle under way changes over at once.
+- HOW UNITS MOVE (Settings, GAMEPLAY): in formation, or as in Total Annihilation. New skirmishes,
+  quick battles, Conquest and the games you host go by it, and a skirmish can still have it
+  otherwise on its own page.
 - The launcher's first page, before Total Annihilation is found, is a world at war seen from orbit.
   It says what is needed in a sentence, has both shops, and takes the game's folder dropped anywhere
   on the window. It finds a copy by itself as soon as it is installed, and then the sun comes up.
@@ -118,9 +130,8 @@
   starts where, what kind of battle it is, who fights, and how far the loading is.
 - A map rises on the menus' table about three times as soon after you choose it.
 - The launcher's Play page is new. The map of your last battle, or the one of the day, stands in
-  relief on a great screen, its water moving, and leans as you move the pointer. Beside it stands
-  what the game starts with. PLAY sends night and light across the map until the game's window is
-  there.
+  relief on a great screen, its water moving. Beside it stands what the game starts with. PLAY sends
+  night and light across the map until the game's window is there.
 - Back from a battle, the launcher's first words are VICTORY or DEFEAT, with the time, the score and
   the XP you earned, and the ways on: a rematch, the next mission, the replay. After a crash the
   ways back into the battle stand there, over its map.
