@@ -70,6 +70,21 @@
   steel and glass, and the companion's map and plates have more of its page.
 - In the radial menu, units and buildings are the build menu's pictures with their costs along their
   feet, larger than before and whole on their plates. The name and what it is stand under the ring.
+- The skirmish page is laid out as Total Annihilation's battle room was: a table with a row for each
+  player and a column for each thing to choose, side, colour, team, difficulty, character and bonus. A
+  click on any of them opens its list. A start nobody has taken is a row too, and a click there adds a
+  computer player. The map stands in relief under the table with everyone's start on it, and the usual
+  match-ups stand at the table's foot.
+- Every rule of a skirmish is in sight on its page, on a plate that says what it is set to and opens
+  its choices: losing the Commander, starting places, the map, sight, starting stores, how units move,
+  units a player, and the mutators. They were behind a tab. The lobby has plates for them too.
+- CHANGE MAP on the skirmish page opens the lobby's list of maps, with the one pointed at in relief
+  beside it, and ANY MAP draws one with room for everybody.
+- A battle ends on a new page. VICTORY or DEFEAT is struck in armour plate over the battlefield, a
+  lost battle's scorched, with plates blown off it; then a wall comes down, and the word hangs on it over
+  everyone's figures, the key moments, the graphs, what the battle did for your career and the ways on.
+  A click or a key goes straight there. Missions, scenarios, Conquest and multiplayer have it too, and
+  the statistics page and the companion screen show the same table.
 - A mod's interface theme puts its `panel_texture` behind the whole column and its `bar_texture`
   behind both bars. The launcher's preview of a theme shows a corner of that screen, and a mod's
   check tells when the lettering is hard to read on either picture.
@@ -171,6 +186,8 @@
 - A unit you capture, and what it carries, takes the fire order of the unit that captured it.
 
 ### Fixed
+- Players in black and in dark blue can be told on the statistics' graphs and the allies' and companion
+  screens: their lines and bars have a pale edge.
 - Seen from a unit's own eyes, the ground in the middle distance is calm: streaks of red, green and
   violet ran across it, plainest on deserts and metal worlds.
 - Rain and moonlight change the ground close to the camera as they do farther off. Zooming in on wet

@@ -63,6 +63,25 @@ pub fn team_color(i: u8) -> Color32 {
     rgb(table[i as usize % table.len()])
 }
 
+/// What edges a player's colour on the interface's dark glass: a pale line round TA's black and its dark blue, which are
+/// not to be seen there by themselves, a dark one round every other.
+pub fn edge_on_glass(colour: Color32) -> Color32 {
+    let light = 0.2126 * f32::from(colour.r()) + 0.7152 * f32::from(colour.g()) + 0.0722 * f32::from(colour.b());
+    if light < 60.0 { Color32::from_rgba_unmultiplied(214, 216, 190, 190) } else { Color32::from_black_alpha(150) }
+}
+
+/// A bar in a player's colour on the interface's dark glass, edged so that every colour is seen.
+pub fn bar_on_glass(painter: &egui::Painter, bar: egui::Rect, colour: Color32) {
+    painter.rect_filled(bar.expand(1.0), 0.0, edge_on_glass(colour));
+    painter.rect_filled(bar, 0.0, colour);
+}
+
+/// A player's line on a graph, `wide`, edged so that every colour is seen.
+pub fn line_on_glass(painter: &egui::Painter, points: Vec<egui::Pos2>, wide: f32, colour: Color32) {
+    painter.add(egui::Shape::line(points.clone(), egui::Stroke::new(wide + 1.7, edge_on_glass(colour))));
+    painter.add(egui::Shape::line(points, egui::Stroke::new(wide, colour)));
+}
+
 /// A health bar's colour: full, hurt, nearly gone.
 pub fn health_color(frac: f32) -> Color32 {
     let [full, hurt, low] = if colour_blind() { [[86, 180, 233], [240, 228, 66], [213, 94, 0]] } else { [[80, 220, 90], [230, 200, 60], [230, 70, 50]] };

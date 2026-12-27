@@ -126,7 +126,7 @@ pub struct NetLobby {
     closing: bool,
     /// The dialog of the rules is open; the host's of the maps, and the one pointed out in it.
     rules_open: bool,
-    choosing: Option<maps::Choosing>,
+    choosing: Option<crate::map_dialog::Choosing>,
     /// Host: our maps' digests by file stem, to tell who has the battle's map, and their names
     /// (told with the lobby, for those without a copy).
     own_maps: BTreeMap<String, u64>,

@@ -576,7 +576,7 @@ pub(super) fn allies(ui: &mut egui::Ui, game: &mut Game, census: &Census) {
             if attacked.is_some() {
                 p.add(crate::hud::allies::alarm_ground(ui.ctx(), rect));
             }
-            p.rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(4.0, ALLY - 8.0)), 0.0, colour);
+            crate::palette::bar_on_glass(p, Rect::from_min_size(rect.min + vec2(1.0, 4.0), vec2(4.0, ALLY - 8.0)), colour);
             let left = rect.left() + 12.0;
             // Its name, with LOOK at the right while it is under attack.
             let top = rect.top() + 12.0;

@@ -322,6 +322,9 @@ struct State {
     menu_look: Option<crate::menu_theme::Look>,
     menu_theme_installed: bool,
     menu_pictures_shown: bool,
+    /// The wall of a battle's result stood before the whole battlefield last frame: it is not drawn or
+    /// heard behind that, and a battle of one player's waits.
+    result_walled: bool,
     /// How far the battle has stepped back behind a dialog over it (0..1, eased; see
     /// [`App::battle_veiled`]), and whether its blur is the lens in the picture.
     veil: f32,
@@ -2999,6 +3002,7 @@ impl State {
             menu_look: None,
             menu_theme_installed: false,
             menu_pictures_shown: false,
+            result_walled: false,
             veil: 0.0,
             veil_lens: false,
             assets,
@@ -6784,7 +6788,9 @@ impl State {
                     // (A battle that does not show yet waits, and what is said of it, from its second
                     // tick on: its first works out what the player sees, which the picture over it has
                     // the fog of war close in round. Over the network it goes on for everybody.)
-                    let waits = arriving && single_player && self.game.sim.tick > 0;
+                    // (Nor does one go on behind the wall of its result: a replay does, whose end is its own.)
+                    let walled = self.result_walled && self.game.playback.is_none();
+                    let waits = (arriving && self.game.sim.tick > 0 || walled) && single_player;
                     self.game.update(if waits { 0.0 } else { dt });
                     if let Some(t) = self.tutorial.as_mut().filter(|_| !waits) {
                         t.update(&mut self.game, &self.camera, dt);
@@ -6982,13 +6988,14 @@ impl State {
             .as_ref()
             .filter(|_| self.screen == Screen::Menu && self.showroom.is_none())
             .map(|f| if silent { 0.0 } else { f.sound_level(&self.game, on_title) * if self.menu.wall { self.menu.film.as_ref().map_or(0.0, |f| f.watch) } else { 1.0 } });
-        // (Quiet while the EXPORT CLIP dialog's pictures are taken: the battle jumps about behind it.)
-        let previews = self.clip_previews.is_some() && self.screen == Screen::Playing;
+        // (Quiet while the EXPORT CLIP dialog's pictures are taken: the battle jumps about behind it; and behind the
+        // wall of its result.)
+        let hushed = (self.clip_previews.is_some() || self.result_walled) && self.screen == Screen::Playing;
         self.audio.scene_level = if let Some(level) = self.credits_sound_level().filter(|_| self.screen == Screen::Menu) {
             level
         } else if let Some(level) = film_level {
             level
-        } else if previews {
+        } else if hushed {
             0.0
         } else {
             1.0
@@ -7177,7 +7184,7 @@ impl State {
         let mut menu_pictures_shown = false;
         // (How many of the interface's shapes, its first ones, are the wall's.)
         let mut wall_shapes = 0;
-        menu.wall = wall;
+        (menu.wall, menu.themed, menu.walled) = (wall, pictures_cover, false);
         menu.film = self.menu_film.as_ref().filter(|_| self.showroom.is_none() && !pictures_cover).map(|f| f.showing(game));
         menu.credits = self.credits_show.as_ref().map(|s| s.showing());
         let (now_playing, music_on) = audio.now_playing();
@@ -7319,7 +7326,7 @@ impl State {
                 // The battle decided: its result takes the screen, the interface stepped aside.
                 Screen::Playing if game.outcome.is_some() && !*options_open && !game.history_open => {
                     hud.accessibility.show(ui.ctx(), game, settings.gameplay.screen_reader_announcements);
-                    let best = game.debrief.best_type().and_then(|ty| hud.unit_pic_of(ui.ctx(), &assets.vfs, game, ty, 64.0, game.local_player));
+                    let best = game.debrief.best_type().and_then(|ty| hud.unit_pic_of(ui.ctx(), &assets.vfs, game, ty, 256.0, game.local_player));
                     use crate::result::Choice;
                     // (Its way home goes where the battle menu's way out does: named so.)
                     let next = match crate::result::draw(ui.ctx(), game, best, back_label(back_to)) {
@@ -7625,7 +7632,8 @@ impl State {
         }
         // (The menus' theme's art for this pass alone; whether its pictures stood behind them.)
         ta_ui::panel::set_art(None);
-        self.menu_pictures_shown = menu_pictures_shown;
+        self.menu_pictures_shown = menu_pictures_shown || self.menu.walled;
+        self.result_walled = self.game.debrief.take_walled() && self.screen == Screen::Playing;
         crate::ui_walk::frame(&self.egui.ctx, &output, self.frames);
         // Multiplayer: what the interface ordered goes out now, with the frame's other orders,
         // rather than with the next frame's.
@@ -8152,9 +8160,9 @@ impl State {
             // (The menus' theme's pictures over the whole window: the battlefield behind them not
             // drawn.)
             None if self.screen == Screen::Menu && self.menu_pictures_shown => self.renderer.render_ui(ui_pass),
-            // (The companion screen's page over the whole battle window, opaque: the battlefield
-            // under it not drawn.)
-            None if covered => self.renderer.render_ui(ui_pass),
+            // (The companion screen's page over the whole battle window, opaque, or the wall of the
+            // battle's result: the battlefield under it not drawn.)
+            None if covered || self.result_walled => self.renderer.render_ui(ui_pass),
             None => self.renderer.render(&self.camera, ui_pass),
         }
         let t_end = Instant::now();
@@ -10066,10 +10074,11 @@ impl State {
     fn capture_time(&mut self, raw: &mut egui::RawInput) {
         raw.focused |= self.exit_after_screenshot;
         if let Some(dt) = self.capture_dt() {
-            // (The medals and rank plates the last frame asked for are struck on other threads. They get
+            // (The medals and rank plates the last frame asked for are struck on other threads, a result's
+            // great word cut on one of its own. They get
             // a moment here, or a notice was over in some pictures before its medal came. Only so often in
             // a row: one that left the page before it was done stays on the list.)
-            self.medals_awaited = if ta_ui::badges::idle(&self.egui.ctx) { 0 } else { self.medals_awaited + 1 };
+            self.medals_awaited = if ta_ui::badges::idle(&self.egui.ctx) && self.game.debrief.ready() { 0 } else { self.medals_awaited + 1 };
             if (1..=20).contains(&self.medals_awaited) {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }

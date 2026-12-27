@@ -407,62 +407,6 @@ fn a_smaller_map_keeps_the_player_in_the_battle() {
     assert_eq!(menu.build_setup(&assets, "Second map", 2).local_player, None);
 }
 
-/// A computer's seat says who plays it ("Reborn AI", TA Reborn's own) and, on a line under it, its difficulty, the
-/// three side by side, and its persona, its bonus on the next: a click on HARD makes it Hard and
-/// keeps its persona, +50% chosen in its bonus's drop-down gives it that bonus, and the battle set
-/// up carries them all.
-#[test]
-fn a_computer_seats_difficulty_and_persona_are_chosen_under_it() {
-    let assets = assets();
-    let mut menu = Menu::new(&assets);
-    menu.page = Page::Skirmish;
-    menu.slots[1].persona = ta_ai::Persona::Turtle;
-    let ctx = egui::Context::default();
-    ta_ui::theme::install(&ctx);
-    ctx.enable_accesskit();
-    let mut time = 0.0;
-    let mut frame = |menu: &mut Menu, events: Vec<egui::Event>| {
-        time += 1.0 / 30.0;
-        let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), events, ..Default::default() };
-        let mut out = ctx.run_ui(input, |ui| {
-            menu.skirmish(ui, &assets);
-        });
-        let update = out.platform_output.accesskit_update.take();
-        out.drop_without_applying_deltas();
-        update
-    };
-    let mut tree = None;
-    for _ in 0..45 {
-        tree = frame(&mut menu, Vec::new()).or(tree);
-    }
-    let tree = tree.expect("the page's accessibility tree");
-    let named = |tree: &egui::accesskit::TreeUpdate, name: &str| tree.nodes.iter().filter(|(_, node)| node.label() == Some(name) || node.value() == Some(name)).map(|(id, _)| *id).collect::<Vec<_>>();
-    assert_eq!(named(&tree, "HARD").len(), 1, "one computer seat, one row of difficulties");
-    assert!(!named(&tree, "Turtle").is_empty(), "its persona shown beside them");
-    assert!(named(&tree, "Computer — Normal").is_empty(), "who plays a seat and how well are no longer one choice");
-    assert!(!named(&tree, "Reborn AI").is_empty(), "TA Reborn's own computer player goes by its name");
-    assert_eq!(named(&tree, "No bonus").len(), 1, "one computer seat, one choice of bonus");
-    let click = |node| egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: node, data: None };
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named(&tree, "HARD")[0]))]);
-    frame(&mut menu, Vec::new());
-    assert_eq!((menu.slots[1].kind, menu.slots[1].persona, menu.slots[1].bonus), (SlotKind::AiHard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Off));
-    // (The bonus's drop-down opened, +50% chosen in it.)
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(named(&tree, "No bonus")[0]))]);
-    let mut open = None;
-    for _ in 0..3 {
-        open = frame(&mut menu, Vec::new()).or(open);
-    }
-    let open = open.expect("the page's accessibility tree, the drop-down open");
-    let fifty = named(&open, "Bonus +50%");
-    assert_eq!(fifty.len(), 1, "the bonuses offered in the drop-down");
-    frame(&mut menu, vec![egui::Event::AccessKitActionRequest(click(fifty[0]))]);
-    frame(&mut menu, Vec::new());
-    assert_eq!((menu.slots[1].kind, menu.slots[1].persona, menu.slots[1].bonus), (SlotKind::AiHard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Plus50));
-    let setup = menu.build_setup(&assets, "First map", 2);
-    assert_eq!(setup.players[1].controller, Controller::Ai(ta_ai::Difficulty::Hard, ta_ai::Persona::Turtle, ta_sim::AiBonus::Plus50));
-    assert_eq!(setup.players[0].controller, Controller::Human, "the player's seat has none");
-}
-
 /// A map saved in the map editor joins the maps on offer in title order: the skirmish's choice
 /// stays on its map (kept by its place in the list, it went to the map that came to that place).
 #[test]
@@ -540,7 +484,7 @@ fn the_mods_presets_are_read_with_their_mods() {
     assert_eq!(presets[0].words(&presets[0].description), "Dig in.");
     assert_eq!(presets[1].mutators, ta_sim::Mutators { no_naval: true, ..Default::default() });
     assert_eq!(in_play.presets(&ta_vfs::Vfs::new()).len(), 2, "read once");
-    assert!(mutator_presets().iter().all(|(name, _, _)| presets.iter().all(|p| p.name != *name)), "TA Reborn's own come first, by their own names");
+    assert!(rules::mutator_presets().iter().all(|(name, _, _)| presets.iter().all(|p| p.name != *name)), "TA Reborn's own come first, by their own names");
 }
 
 /// However many mods are on, the title's foot keeps to its room: the names that fit and how many
@@ -674,45 +618,4 @@ fn the_title_knows_which_plate_is_looked_at() {
     assert_eq!(seen.1, Some((0, ("CAMPAIGN".into(), "Arm · mission 3 of 25".into()))));
     let (first, way) = seen.2.unwrap();
     assert_eq!(first, Some(way), "the arrow keys start on the way back into the war");
-}
-
-/// In a narrow window each computer player's level is a drop-down list of its own: the second row's opens
-/// as the first's does.
-#[test]
-fn every_seats_level_list_opens() {
-    use egui::{Event, Modifiers, PointerButton};
-    let ctx = egui::Context::default();
-    ta_ui::theme::install(&ctx);
-    let mut time = 0.0;
-    // What is written, and where, with each row's lists.
-    let mut frame = |events: Vec<Event>| {
-        time += 0.1;
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 600.0))), time: Some(time), events, ..Default::default() };
-        let mut output = ctx.run_ui(input, |ui| {
-            for k in 0..2usize {
-                ui.horizontal(|ui| {
-                    ui.set_width(300.0);
-                    ai_choice(ui, ("persona", k), &mut ta_ai::Difficulty::Normal, &mut ta_ai::Persona::Balanced, 160.0);
-                });
-                ui.add_space(60.0);
-            }
-        });
-        output.textures_delta.clear();
-        output.shapes.into_iter().filter_map(|c| match c.shape {
-            Shape::Text(text) => Some((text.galley.text().to_owned(), text.galley.rect.translate(text.pos.to_vec2()))),
-            _ => None,
-        }).collect::<Vec<_>>()
-    };
-    let there = frame(Vec::new());
-    assert!(there.iter().all(|(words, _)| !words.contains("ID")), "two of one name: {there:?}");
-    let levels: Vec<Rect> = there.iter().filter(|(words, _)| words == "NORMAL").map(|(_, at)| *at).collect();
-    assert_eq!(levels.len(), 2, "a list a row: {there:?}");
-    let at = levels[1].center();
-    let button = |pressed: bool| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    frame(vec![Event::PointerMoved(at)]);
-    frame(vec![button(true)]);
-    frame(vec![button(false)]);
-    let open = frame(Vec::new());
-    let hard = open.iter().find(|(words, _)| words == "HARD").unwrap_or_else(|| panic!("the second row's list is not open: {open:?}")).1;
-    assert!(hard.center().y > levels[1].center().y, "it opens under its own row: {hard:?} under {:?}", levels[1]);
 }
