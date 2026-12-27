@@ -44,6 +44,23 @@ const SEAT_OUT: f32 = 0.25;
 const SLIDE: f32 = 1.0;
 /// Seconds after getting in that the cockpit's lamps and screens come on (as it settles).
 pub const LAMPS_AT: f32 = 1.0;
+/// The camera on its way into a unit, or back out of it: heard as a rush of air.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dive {
+    In,
+    Out,
+}
+
+impl Dive {
+    /// Seconds it takes.
+    pub fn seconds(self) -> f32 {
+        match self {
+            Dive::In => ENTER_TIME,
+            Dive::Out => LEAVE_TIME,
+        }
+    }
+}
+
 /// Seconds a lost signal shows before the camera pulls away.
 const LOST_TIME: f64 = 2.4;
 /// Seconds after getting in that the view's keys are hinted (once the link's message has gone),
@@ -471,6 +488,8 @@ pub struct Perspective {
     alt: AltKey,
     /// The D-gun just refused, to be heard (`take_refusal`).
     refusal: bool,
+    /// The dive just begun, or the climb out, to be heard (`take_dive`).
+    dive: Option<Dive>,
     /// Whether the D-gun could fire as last seen (none: not driving a Commander), when it last
     /// beeped ready, and whether that beep is due (`take_ready`).
     dgun_ready: Option<bool>,
@@ -621,6 +640,7 @@ impl Perspective {
             fire_pending: false,
             alt: AltKey::default(),
             refusal: false,
+            dive: Some(Dive::In),
             dgun_ready: None,
             ready_beeped: f64::MIN,
             ready: false,
@@ -748,6 +768,7 @@ impl Perspective {
             return;
         }
         self.leaving = true;
+        self.dive = Some(Dive::Out);
         self.release_control(game);
     }
 
@@ -1169,6 +1190,17 @@ impl Perspective {
     /// Whether the D-gun has refused since this was last asked: its sound is due.
     pub fn take_refusal(&mut self) -> bool {
         std::mem::take(&mut self.refusal)
+    }
+
+    /// The dive or the climb begun since this was last asked: its rush is due.
+    pub fn take_dive(&mut self) -> Option<Dive> {
+        self.dive.take()
+    }
+
+    /// Whether the ears are inside the unit: its hull closed round the eye as the dive ends (not
+    /// from behind it, nor on the way out, nor the signal lost).
+    pub fn inside(&self) -> bool {
+        !self.chase && !self.leaving && self.lost.is_none() && self.blend >= SEAT_AT
     }
 
     /// Whether the D-gun has come ready since this was last asked: its beep is due.

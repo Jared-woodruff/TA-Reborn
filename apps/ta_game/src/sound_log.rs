@@ -26,7 +26,8 @@
 //!   pan law applied to `gain`, as the mixer plays it); `pitch` its playback rate; `at` the
 //!   seconds into it it starts from and `fade` the seconds it fades in over (a loop resumed);
 //!   `pos` where it is in the world (placed sounds), `muffle` the hertz its highs are cut off
-//!   above where it is heard muffled (a blast on the water). A sound the game makes itself (the wind)
+//!   above where it is heard muffled (a blast on the water). How the mixer brings the world
+//!   close inside a unit is left out of it, as the volumes are. A sound the game makes itself (the wind)
 //!   is in none of its files: `file` names a WAV of it beside the log.
 //! * `{"t":..,"frame":..,"ev":"gains","id":17,"gain":..,"pan":..,"gains":[..,..]}`: new gains,
 //!   reached over the mixer's next block (about 10 ms): the camera moved, or another request

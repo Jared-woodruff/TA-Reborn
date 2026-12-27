@@ -84,8 +84,8 @@ pub struct Applied {
     /// The theme's font as last read (kept from one battle to the next while its file is the
     /// same).
     font: Option<ReadFont>,
-    /// The pictures behind the plates and the top bar (none: the side's own metal), as the HUDs
-    /// are given them: a new one only when they change.
+    /// The pictures behind the column and the bars (none: the etched wall), as the HUDs are given
+    /// them: a new one only when they change.
     pub pictures: Arc<ThemePictures>,
 }
 

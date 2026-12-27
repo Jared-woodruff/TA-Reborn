@@ -83,8 +83,10 @@ pub mod translations;
 /// importing them a computer player the game runs), and a mod's files under `ai/` beside its own
 /// computer players' modules theirs to read (`engine.ai_files`), not TA's own computer players';
 /// 35: a missing weapon an error only where it leaves a unit that fights, or a commander, with none
-/// (else a warning), and a small texture whole to its last mip level not noted.
-pub const SCHEMA_VERSION: u32 = 35;
+/// (else a warning), and a small texture whole to its last mip level not noted; 36: a theme's
+/// lettering held to its picture behind the bars as well as the column's, and to the etched wall
+/// where it gives one of them none (`theme.contrast`).
+pub const SCHEMA_VERSION: u32 = 36;
 
 /// The keys of the sound tables' categories the game plays (`ta_audio`'s sound events: TA's, then
 /// TA Reborn's own), each with or without a variant number (`select1`, `select2`…), with

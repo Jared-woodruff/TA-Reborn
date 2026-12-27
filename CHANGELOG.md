@@ -37,6 +37,8 @@
   briefing from there.
 - A benchmark's score arrives with a medal for its class, over the pictures of the run. SHARE SCORE
   makes a picture of it to paste or to keep, with the scene you like best.
+- Getting into a unit in first person, and climbing back out, is heard: wind flying by, low and
+  soft.
 - Settings and the game's OPTIONS mark what you have changed, with a way back for each setting
   alone, and CHANGED lists them all. CONTROLS has the keyboard drawn: click a key to find what it
   does, or to give it to the action waiting for one. A volume is heard as you set it.
@@ -53,6 +55,41 @@
   Each button says in a line what it opens. MENU BACKDROP (Options, INTERFACE) puts the film or a
   battle behind the menu in place of the wall. WATCH shows the film, and so does a menu left alone
   for a while.
+- The battle's screen is laid out as Total Annihilation's was: a column of steel at the left, a bar
+  over the battlefield and one under it, and the battlefield the rest, with next to nothing lying
+  over it. The column holds the map, the orders and, at its foot, a screen with the chosen unit
+  itself in it. The bar over the battlefield has the stores of metal and energy in letters of light,
+  with the menus at its end; the one under it tells of the chosen unit, and shows your forces.
+- ORDERS and BUILD are two pages of that column. ORDERS has the standing orders, a lamp for each of
+  their settings, and the orders in words with their keys. BUILD has the pictures of what can be
+  built, larger than before, with the orders as icons under them. A constructor or a factory opens at
+  BUILD, and each kind stays at the page you left it at for the rest of the battle.
+- What a factory builds, what a constructor has queued and what a transport carries stand in a strip
+  over the chosen unit's picture.
+- Your allies are one screen at the corner of the battlefield, a row for each: their army, their
+  Commander's health, and a red light on whoever is under attack.
+- The companion screen, the economy's charts, the cheats and F1's page on a unit are made of the same
+  steel and glass, and the companion's map and plates have more of its page.
+- In the radial menu, units and buildings are the build menu's pictures with their costs along their
+  feet, larger than before and whole on their plates. The name and what it is stand under the ring.
+- The skirmish page is laid out as Total Annihilation's battle room was: a table with a row for each
+  player and a column for each thing to choose, side, colour, team, difficulty, character and bonus. A
+  click on any of them opens its list. A start nobody has taken is a row too, and a click there adds a
+  computer player. The map stands in relief under the table with everyone's start on it, and the usual
+  match-ups stand at the table's foot.
+- Every rule of a skirmish is in sight on its page, on a plate that says what it is set to and opens
+  its choices: losing the Commander, starting places, the map, sight, starting stores, how units move,
+  units a player, and the mutators. They were behind a tab. The lobby has plates for them too.
+- CHANGE MAP on the skirmish page opens the lobby's list of maps, with the one pointed at in relief
+  beside it, and ANY MAP draws one with room for everybody.
+- A battle ends on a new page. VICTORY or DEFEAT is struck in armour plate over the battlefield, a
+  lost battle's scorched, with plates blown off it; then a wall comes down, and the word hangs on it over
+  everyone's figures, the key moments, the graphs, what the battle did for your career and the ways on.
+  A click or a key goes straight there. Missions, scenarios, Conquest and multiplayer have it too, and
+  the statistics page and the companion screen show the same table.
+- A mod's interface theme puts its `panel_texture` behind the whole column and its `bar_texture`
+  behind both bars. The launcher's preview of a theme shows a corner of that screen, and a mod's
+  check tells when the lettering is hard to read on either picture.
 - The interface has the same letters on every platform, those that Linux and the Mac had.
 - Reborn's units and buildings are painted anew. The raised plates, seams and bolts are gone: TA's
   own shapes stand in worn, matte paint over cold steel, bare at the edges, scratched and stained,
@@ -104,6 +141,11 @@
   goes to its battle, or to wearing it, and Left comes back.
 - On the launcher's Maps page the chosen map stands on a table in relief, each start on a pin, with
   its name and QUICK BATTLE under it. Drag it to turn and tip it; double-click to set it straight.
+- In first person the battle sounds close: guns, blasts and the wind have more bass and more edge,
+  the unit's own guns most of all, the bigger the gun the deeper, in the bang and not in the
+  rumble after it. Near sounds are full and sharp, and
+  far ones lose their edge to a dull rumble. The interface, the units' replies and the music are as ever, and
+  so is the battle from the view behind the unit.
 - Dragging a mod in the launcher's load order lifts it, and the others slide apart to show where it
   will land. The list runs on when you hold it near an edge or turn the wheel, Escape puts it back,
   and on a touch screen a mod is taken by its grip. It could be dragged only among the rows in view,
@@ -151,6 +193,10 @@
 - A unit you capture, and what it carries, takes the fire order of the unit that captured it.
 
 ### Fixed
+- Players in black and in dark blue can be told on the statistics' graphs and the allies' and companion
+  screens: their lines and bars have a pale edge.
+- The D-gun's ball goes as far as in TA: 240 pixels, the D-gun's range, ordered or fired by hand. It
+  ran on for more than three times as far, destroying all in its way.
 - Seen from a unit's own eyes, the ground in the middle distance is calm: streaks of red, green and
   violet ran across it, plainest on deserts and metal worlds.
 - Rain and moonlight change the ground close to the camera as they do farther off. Zooming in on wet
@@ -173,6 +219,9 @@
 - A unit you drove in first person no longer turns round and goes back once you leave it: driven
   off, it drops the order it had and stays where you left it. One you only looked round from,
   without moving, goes on with what it was doing (a constructor with its building).
+- A factory that is destroyed takes the unit it was building with it. The unfinished unit stood there
+  among the wreckage, slowly coming apart. A unit already finished and on its way out lives, and
+  reclaiming a factory still leaves its unfinished unit for a constructor to complete.
 - A Rocko's wreck slumps a little, its body and launcher drooping. TA's file has the Rocko itself,
   standing whole in a wreck's colours.
 - Enemy shots hit a building where its model is, piece by piece as it moves. They went off in the air
@@ -183,6 +232,14 @@
 - In first person your shots hit whatever they meet, your own and your allies' units and buildings as
   the enemy's: lasers and flames flew through them. Units you are not driving still fire past their
   own side as before.
+- Aircraft bank as they turn around. Bombers leaned so little, and transports, gunships and
+  construction aircraft hardly at all, that from above they turned flat.
+- Aircraft fly on past the edge of the map as they turn or come away from an attack. They slid along
+  it, as if along a wall. They still cannot be sent past it, and can be shot at out there.
+- Planes fly on smoothly from one patrol point, or one queued order, to the next. Fighters lost half
+  their speed for a moment at each.
+- Construction aircraft slow down, turn round and fly to where they are sent nose first, and glide to a stop at
+  their work. They slid there sideways or backwards, whichever way they pointed, and stopped dead.
 - A unit in more than one control group shows the number of each of them beside its health bar; it
   showed only the lowest, so putting it in another group as well seemed to do nothing.
 - Saved games keep your control groups. Loading one lost them all. (Saves made before this load as
@@ -191,6 +248,11 @@
   longer count as units you built in your profile: not towards FAVOURITE UNITS, nor the achievements
   for kinds of unit, buildings, aircraft and ships built. Nor do those raised from wrecks, which a
   battle's BUILT total never counted either. What was counted before stays.
+- With constructors selected, or REPAIR chosen, a click on the unit a factory is building goes to that
+  unit, with Shift and with orders on either button too: it often went to the factory. Click the
+  factory beside the unit to help with all it builds.
+- With orders on the left button and constructors selected, Shift and a click on a building of yours
+  queues its repair, and the cursor over it says so. It added the building to the selection.
 - Going through the maps with the arrow keys moves the list one way only. Where the list held an even
   number of rows, it went on past the map and half a row back again at every step up. The same for
   the scenarios, the missions, the lobby's maps, the units and the timeline's archive; the last two
@@ -202,6 +264,8 @@
 - With orders on the left button, a box dragged round nobody keeps the units you have selected. An
   order clicked as the mouse moved drew a small box, and let go of them. A box round units of yours
   selects those as before, and the right button still clears the selection.
+- Constructors on REPAIR duty no longer help factories build their units, and leave one they were
+  helping. They mend what is damaged and finish buildings left unfinished.
 - On Linux the game closes at once. With an NVIDIA card it sometimes hung for 5 to 10 seconds first:
   the graphics driver crashed as it shut down while still at work on shaders, and the system wrote
   the whole game's memory to disk.

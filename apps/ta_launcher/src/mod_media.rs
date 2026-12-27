@@ -507,7 +507,7 @@ impl ModMedia {
         self.picture(info, &named, Use::Icon).ready()
     }
 
-    /// The picture its interface theme puts behind the HUD's plates (`panel`) or top bar (`bar`),
+    /// The picture its interface theme puts behind the HUD's column (`panel`) or its bars (`bar`),
     /// read as the HUD reads it, to be repeated as the HUD repeats it (a texel a point).
     pub fn theme_picture(&mut self, info: &ModInfo, which: &str) -> Option<TextureHandle> {
         let named = info.manifest.theme.texture("", which)?.to_string();

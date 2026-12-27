@@ -1,42 +1,51 @@
-//! Our allies in the interface: their cards under the minimap, each with their army, their
-//! Commander and an alarm while they are under attack; and SHARE, what may be sent to them (the
-//! panel, and the menu of the top bar and of TA's own interface).
+//! Our allies in the interface: a screen of their own under the top bar's right end, a row each with
+//! their army, their Commander and an alarm while they are under attack; and SHARE, what may be sent
+//! to them (the panel, and the menu of the top bar and of TA's own interface).
 
-use egui::{Color32, CornerRadius, Rect, RichText, Stroke, Vec2 as EVec2};
+use egui::{Color32, Rect, RichText, Sense, Shape, Vec2 as EVec2, pos2, vec2};
 use glam::Vec3;
 use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::metal;
 
+use super::companion::one_line;
 use super::{Clearance, Gift, Hud};
 use crate::game::Game;
-use crate::theme::pal;
+use crate::hud_skin;
+use crate::theme::{pal, strong};
 
-/// How wide an ally's card is inside its margins, the gap between two, and how high the line for
-/// those there is no room for is.
-const CARD: f32 = 196.0;
-const CARD_GAP: f32 = 6.0;
+/// How wide the allies' screen is with its frame, how high a row of it, and the line at its foot for those there
+/// is no room for.
+const WIDE: f32 = 236.0;
+const ROW: f32 = 44.0;
 const MORE: f32 = 20.0;
-/// How far the cards reach in from the screen's right edge: the gap there, their margins and their edges.
-const CARDS_REACH: f32 = CARD + 12.0 + 20.0 + 3.0;
+/// The room at the screen's right edge, and over and under theirs.
+const APART: f32 = 10.0;
 
-/// Which of the allies' cards stand in `room` points, each `height` high: all of them in their order
-/// where they fit, else as many as do with the line for the rest under them, those under attack
-/// first (`alarmed`).
-fn cards_shown(allies: &[u8], alarmed: impl Fn(u8) -> bool, height: f32, room: f32) -> Vec<u8> {
-    let fits = |room: f32| ((room + CARD_GAP) / (height + CARD_GAP)).floor().max(0.0) as usize;
+/// Which of the allies' rows stand in `room` points: all of them in their order where they fit, else as many as do
+/// with the line for the rest under them, those under attack first (`alarmed`).
+fn rows_shown(allies: &[u8], alarmed: impl Fn(u8) -> bool, room: f32) -> Vec<u8> {
+    let fits = |room: f32| (room / ROW).floor().max(0.0) as usize;
     if allies.len() <= fits(room) {
         return allies.to_vec();
     }
     let mut first: Vec<u8> = allies.to_vec();
     first.sort_by_key(|&a| !alarmed(a));
-    first.truncate(fits(room - MORE - CARD_GAP).max(1));
+    first.truncate(fits(room - MORE).max(1));
     first
 }
 
+/// The ground of an ally's row while they are under attack: a red light that beats (held with reduced flashes).
+pub(super) fn alarm_ground(ctx: &egui::Context, rect: Rect) -> Shape {
+    let clock = ctx.input(|i| i.time) as f32;
+    let beat = if ta_ui::motion::reduced_flashes(ctx) { 0.7 } else { ctx.request_repaint(); 0.5 + 0.5 * (clock * 6.0).sin() };
+    Shape::rect_filled(rect, 0.0, pal().bad_deep.gamma_multiply(0.45 + 0.55 * beat))
+}
+
 impl Hud {
-    /// Our allies at a glance (the modern interface; not watching): a card each under the minimap,
-    /// in their colour, with their army and their Commander, an alarm while they are under
-    /// attack; a click looks where they were attacked, or at their Commander. As many as stand over
-    /// the deck, those under attack before the others.
+    /// Our allies at a glance (the modern interface; not watching): a row each on a screen of their own, with their
+    /// colour, their army and their Commander, or UNDER ATTACK while they are; a click looks where they
+    /// were attacked, or at their Commander. As many as the battlefield is high for, those under attack
+    /// before the others.
     pub(super) fn ally_strip(&mut self, ctx: &egui::Context, game: &mut Game, clear: Clearance) {
         if game.spectator || game.playback.is_some() || game.outcome.is_some() || game.show_players {
             return;
@@ -61,84 +70,69 @@ impl Hud {
             }
         }
         let now = game.sim.tick as f32 / 30.0;
-        let clock = ctx.input(|i| i.time) as f32;
         let attacked = |a: u8| game.attacks.iter().rev().find(|(_, t, who)| *who == Some(a) && now - *t < 8.0).map(|(at, ..)| *at);
-        // (A card is as high as the last one drawn: its lettering is the same for all of them.)
-        let height_id = egui::Id::new("ally_card_height");
-        let height = ctx.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(50.0);
-        let top = clear.top + clear.right_top + 10.0;
-        let shown = cards_shown(&allies, |a| attacked(a).is_some(), height, ctx.content_rect().height() - clear.bottom - top);
+        let (top, inset) = (clear.top + APART, hud_skin::screen_inset());
+        let shown = rows_shown(&allies, |a| attacked(a).is_some(), ctx.content_rect().height() - clear.bottom - APART - top - 2.0 * inset);
+        let rest: Vec<u8> = allies.iter().copied().filter(|a| !shown.contains(a)).collect();
+        let size = vec2(WIDE, 2.0 * inset + shown.len() as f32 * ROW + if rest.is_empty() { 0.0 } else { MORE });
         let mut look = None;
-        let mut alarm = false;
-        egui::Area::new(egui::Id::new("ally_strip")).anchor(egui::Align2::RIGHT_TOP, [-12.0, top]).interactable(true).show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = CARD_GAP;
-            for &a in &shown {
+        egui::Area::new(egui::Id::new("ally_strip")).anchor(egui::Align2::RIGHT_TOP, [-APART, top]).interactable(true).show(ctx, |ui| {
+            let (screen, _) = ui.allocate_exact_size(size, Sense::hover());
+            ui.painter().add(hud_skin::screen(ctx, screen));
+            let glass = screen.shrink(inset);
+            for (i, &a) in shown.iter().enumerate() {
+                let row = Rect::from_min_size(glass.min + vec2(0.0, i as f32 * ROW), vec2(glass.width(), ROW));
+                let (name, attacked) = (game.player_label(a), attacked(a));
+                let commander = commander[a as usize];
+                let response = ui.interact(row, ui.id().with(("ally", a)), Sense::click());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, if attacked.is_some() { format!("{name}, {}", t("UNDER ATTACK")) } else { name.to_string() }));
+                let p = ui.painter();
+                if attacked.is_some() {
+                    p.add(alarm_ground(ctx, row));
+                }
+                if response.hovered() {
+                    p.rect_filled(row, 0.0, Color32::from_white_alpha(16));
+                }
+                if i > 0 {
+                    p.add(metal::seam(row.x_range().shrink(6.0), row.top()));
+                }
                 let colour = crate::palette::team_color(game.sim.players[a as usize].color);
-                let attacked = attacked(a);
-                alarm |= attacked.is_some();
-                let pulse = if ta_ui::motion::reduced_flashes(ctx) { 0.6 } else { 0.5 + 0.5 * (clock * 6.0).sin() };
-                let edge = if attacked.is_some() { Color32::from_rgb(255, 70, 50).gamma_multiply(0.4 + 0.6 * pulse) } else { Color32::from_white_alpha(30) };
-                let frame = egui::Frame::new().fill(Color32::from_black_alpha(170)).stroke(Stroke::new(if attacked.is_some() { 1.5 } else { 1.0 }, edge)).inner_margin(egui::Margin { left: 10, right: 10, top: 5, bottom: 5 });
-                let card = frame.show(ui, |ui| {
-                    ui.set_width(CARD);
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.horizontal(|ui| {
-                        let (chip, _) = ui.allocate_exact_size(EVec2::new(10.0, 10.0), egui::Sense::hover());
-                        ui.painter().rect_filled(chip, 0.0, colour);
-                        let name = egui::Label::new(RichText::new(game.player_label(a)).font(crate::theme::strong(13.0)).color(pal().text_bright)).truncate();
-                        if attacked.is_some() {
-                            // The alarm at the right first, then the name, cut short in the room it
-                            // leaves (put after the name, the alarm lay over one too long for both:
-                            // a computer player's, "Reborn AI (Hard)").
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ta_ui::widgets::tag(ui, "UNDER ATTACK", pal().bad);
-                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(name));
-                            });
-                        } else {
-                            ui.add(name);
-                        }
-                    });
-                    let worth = army[a as usize];
-                    let worth = if worth >= 1000.0 { format!("{:.1}k", worth / 1000.0) } else { format!("{worth:.0}") };
-                    let line = match commander[a as usize] {
-                        Some((health, _)) => tf("ARMY {army} · COMMANDER {health}%", &[("army", &worth), ("health", &((health * 100.0).round() as i32))]),
-                        None => tf("ARMY {army}", &[("army", &worth)]),
-                    };
-                    ui.label(RichText::new(line).font(crate::theme::strong(10.5)).color(pal().steel));
-                    // (The bar's place is kept once the Commander is gone: the cards are all one height.)
-                    let (bar, _) = ui.allocate_exact_size(EVec2::new(ui.available_width(), 3.0), egui::Sense::hover());
-                    if let Some((health, _)) = commander[a as usize] {
-                        ui.painter().rect_filled(bar, 0.0, Color32::from_white_alpha(25));
-                        let tone = if health > 0.5 { pal().good } else if health > 0.25 { crate::theme::caution() } else { pal().bad };
-                        ui.painter().rect_filled(Rect::from_min_size(bar.min, EVec2::new(bar.width() * health, bar.height())), 0.0, tone);
-                    }
-                });
-                ctx.data_mut(|d| d.insert_temp(height_id, card.response.rect.height()));
-                // (The click has a place of its own over the card: asked of the card itself, which takes no
-                // clicks as it is laid out, it lost the keyboard's focus every frame.)
-                let response = ui.interact(card.response.rect, ui.id().with(("ally_card", a)), egui::Sense::click());
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, game.player_label(a)));
+                crate::palette::bar_on_glass(p, Rect::from_min_size(row.min + vec2(4.0, 6.0), vec2(4.0, ROW - 12.0)), colour);
+                let (left, right) = (row.left() + 15.0, row.right() - 8.0);
+                let title = one_line(p, name.to_string(), strong(13.0), pal().text_bright, right - left);
+                p.galley(pos2(left, row.top() + 5.0), title, pal().text_bright);
+                let worth = army[a as usize];
+                let worth = if worth >= 1000.0 { format!("{:.1}k", worth / 1000.0) } else { format!("{worth:.0}") };
+                let (line, tone) = match commander {
+                    _ if attacked.is_some() => (t("UNDER ATTACK").to_string(), pal().bad),
+                    Some((health, _)) => (tf("ARMY {army} · COMMANDER {health}%", &[("army", &worth), ("health", &((health * 100.0).round() as i32))]), pal().steel),
+                    None => (tf("ARMY {army}", &[("army", &worth)]), pal().steel),
+                };
+                let line = one_line(p, line, strong(10.5), tone, right - left);
+                p.galley(pos2(left, row.top() + 21.0), line, tone);
+                // (Their Commander's health, along the row's foot.)
+                if let Some((health, _)) = commander {
+                    let bar = Rect::from_min_max(pos2(left, row.bottom() - 8.0), pos2(right, row.bottom() - 5.0));
+                    p.rect_filled(bar, 0.0, Color32::from_black_alpha(150));
+                    p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * health, bar.height())), 0.0, hud_skin::health_color(health));
+                }
+                ta_ui::widgets::focus_ring(ui, &response, row.shrink(4.0));
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if attacked.is_some() { t("Look where they are under attack") } else { t("Look at their Commander") });
                 if response.clicked() {
-                    look = attacked.or(commander[a as usize].map(|c| c.1));
+                    look = attacked.or(commander.map(|c| c.1));
                 }
             }
-            let rest: Vec<u8> = allies.iter().copied().filter(|a| !shown.contains(a)).collect();
             if !rest.is_empty() {
-                let words = ta_ui::widgets::galley(ui, RichText::new(tf("+{n} MORE", &[("n", &rest.len())])).font(crate::theme::strong(10.5)));
-                let (rect, response) = ui.allocate_exact_size(EVec2::new(CARD + 20.0, MORE), egui::Sense::hover());
-                ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(170));
-                ui.painter().galley(rect.center() - words.size() / 2.0, words, pal().steel);
-                response.on_hover_ui(|ui| {
+                let foot = Rect::from_min_max(pos2(glass.left(), glass.bottom() - MORE), glass.max);
+                ui.painter().add(metal::seam(foot.x_range().shrink(6.0), foot.top()));
+                ui.painter().text(foot.center(), egui::Align2::CENTER_CENTER, tf("+{n} MORE", &[("n", &rest.len())]), strong(10.5), pal().steel);
+                ui.interact(foot, ui.id().with("more allies"), Sense::hover()).on_hover_ui(|ui| {
                     for a in rest {
                         ui.label(game.player_label(a));
                     }
                 });
             }
         });
-        if alarm {
-            ctx.request_repaint();
-        }
         if let Some(at) = look {
             game.focus_request = Some(at);
         }
@@ -154,16 +148,11 @@ impl Hud {
             return;
         }
         let mut close = false;
-        // (Under the minimap where the whole of it stands clear of the deck there, else beside it; on
-        // a screen too short for that too it scrolls.)
+        // (Beside the allies' screen, which says how those stand that it goes to; in a window too short for
+        // it, it scrolls.)
         let screen = ctx.content_rect();
-        let under = clear.top + clear.right_top + 12.0;
-        let tall = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("share_panel_height"))).unwrap_or(330.0);
-        // (And clear of the allies' cards under the minimap, which are the wider in a small window: the panel lay
-        // over their names.)
-        let beside = self.minimap_rect.filter(|_| !self.classic).map_or(0.0, |m| (screen.right() - m.left()).max(CARDS_REACH));
-        let (right, top) = if beside == 0.0 || under + tall <= screen.height() - clear.bottom { (14.0, under) } else { (beside + 14.0, clear.top + 12.0) };
-        let shown = egui::Area::new(egui::Id::new("share_panel")).anchor(egui::Align2::RIGHT_TOP, [-right, top]).order(egui::Order::Foreground).show(ctx, |ui| {
+        let (right, top) = (if self.classic { 14.0 } else { WIDE + 2.0 * APART }, clear.top + APART);
+        egui::Area::new(egui::Id::new("share_panel")).anchor(egui::Align2::RIGHT_TOP, [-right, top]).order(egui::Order::Foreground).show(ctx, |ui| {
             let subtitle = game.keys.tip(n("WITH YOUR ALLIES · {key} CLOSES"), "share");
             let page = ta_ui::panel::Panel::new("SHARE").subtitle(&subtitle).width(SHARE).exit(ta_ui::panel::Exit::Close).max_height(screen.height() - top - 8.0);
             let response = page.show(ui, |ui| {
@@ -193,7 +182,6 @@ impl Hud {
             });
             close = response.exit;
         });
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("share_panel_height"), shown.response.rect.height()));
         if close {
             game.share_panel = false;
         }
@@ -210,7 +198,7 @@ pub(crate) fn share_menu(ui: &mut egui::Ui, game: &Game) -> Option<Gift> {
     let picked_id = egui::Id::new("share_with");
     let mut to = ui.data(|d| d.get_temp::<u8>(picked_id)).filter(|a| allies.contains(a)).or(allies.first().copied())?;
     let width = SHARE.min(ui.available_width().max(260.0));
-    let gap = CARD_GAP;
+    let gap = 6.0;
     let half = (width - gap) / 2.0;
     ui.spacing_mut().item_spacing = EVec2::splat(gap);
     let side = |a: u8| game.sim.players.get(a as usize).map_or("", |p| td(&p.side)).to_string();
@@ -282,20 +270,19 @@ fn ally_button(ui: &mut egui::Ui, name: &str, side: &str, colour: Color32, chose
 mod tests {
     use super::*;
 
-    /// However many allies there are, their cards end over the deck; those there is no room for give
+    /// However many allies there are, their screen ends within the battlefield; those there is no room for give
     /// way to those under attack, and with room for all each keeps its place whoever is attacked.
     #[test]
-    fn the_allies_cards_keep_over_the_deck() {
-        let height = 50.0;
-        let tall = |n: usize, all: usize| n as f32 * (height + CARD_GAP) - CARD_GAP + if n < all { MORE + CARD_GAP } else { 0.0 };
+    fn the_allies_rows_keep_to_the_battlefield() {
+        let tall = |n: usize, all: usize| n as f32 * ROW + if n < all { MORE } else { 0.0 };
         for room in [120.0, 213.0, 317.0, 600.0] {
             for count in 1..=9u8 {
                 let allies: Vec<u8> = (1..=count).collect();
-                let shown = cards_shown(&allies, |_| false, height, room);
+                let shown = rows_shown(&allies, |_| false, room);
                 assert!(!shown.is_empty() && tall(shown.len(), allies.len()) <= room, "{count} allies in {room}: {}", shown.len());
                 assert!(allies.starts_with(&shown), "in their order: {shown:?}");
                 // The last of them under attack: always among those shown.
-                let alarmed = cards_shown(&allies, |a| a == count, height, room);
+                let alarmed = rows_shown(&allies, |a| a == count, room);
                 assert_eq!(alarmed.len(), shown.len());
                 assert!(alarmed.contains(&count));
                 if shown.len() == allies.len() {
@@ -304,6 +291,6 @@ mod tests {
             }
         }
         // (One at least, whatever the room.)
-        assert_eq!(cards_shown(&[3, 4], |a| a == 4, height, 10.0), [4]);
+        assert_eq!(rows_shown(&[3, 4], |a| a == 4, 10.0), [4]);
     }
 }

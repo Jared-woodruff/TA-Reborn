@@ -1,15 +1,15 @@
-//! The selection's card on the command deck, beside the forces: who is selected, large.
+//! The selection's card on the companion screen, beside the forces: who is selected, large. (The battle's own column has it
+//! on a screen, `chosen.rs`, and in the bar along the foot, `foot.rs`: they take its queue, its pictures and its switches.)
 //!
-//! * One kind of unit: its picture, as tall as the deck lets it be and never cut, over its gauges
+//! * One kind of unit: its picture, as tall as the card lets it be and never cut, over its gauges
 //!   (health, a shield, a stockpile); beside it its name, what it is doing, its rank and what it
 //!   carries; then a factory's or a constructor's queue, or what the kind is good for in figures.
 //! * Several kinds: how many units, their health together, a picture of each kind with its count
-//!   (a click keeps only that kind, Shift+click drops it), as large as they fit, and beside them
-//!   (under them on the companion screen's, narrow and tall) the switches that narrow the selection
-//!   down, each with how many it would keep.
+//!   (a click keeps only that kind, Shift+click drops it), as large as they fit, and under them the
+//!   switches that narrow the selection down, each with how many it would keep.
 //!
 //! Nothing on it scrolls: what does not fit is left out whole, the least needed first
-//! ([`keep`]); the information page (its key at the card's corner) has everything.
+//! ([`keep`]); the information page has everything.
 
 use std::sync::Arc;
 
@@ -19,17 +19,11 @@ use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::metal::{self, Slab};
 use ta_vfs::Vfs;
 
-use super::deck::{FRAME, SelectionSummary, activity, section_seam};
+use super::deck::{SelectionSummary, activity, section_seam};
 use super::{Hud, UnitPic, count, counted, hud_skin, pic_button, pic_frame, unit_facts};
 use crate::game::{Game, SelectionFilter};
 use crate::theme::*;
 
-/// The card's width at the least, from which on it is worth more than a wider forces' plate, for
-/// one kind of unit, and for a mixed selection.
-pub(super) const LEAST: f32 = 236.0;
-pub(super) const WANTED: f32 = 250.0;
-const ONE: f32 = 400.0;
-const MIXED: (f32, f32) = (350.0, 520.0);
 /// The gauges under the picture: health, then a shield's and a stockpile's, and the gap over each.
 const HEALTH: f32 = 15.0;
 const SHIELD: f32 = 12.0;
@@ -41,7 +35,7 @@ const BEZEL: f32 = 2.0;
 /// pictures.
 const QUEUED: f32 = 34.0;
 const KIND: (f32, f32) = (92.0, 26.0);
-const PIC_GAP: f32 = 3.0;
+pub(super) const PIC_GAP: f32 = 3.0;
 /// The line under a mixed selection's pictures that says what they are, where they stand in one row
 /// at least so large.
 const NAME: f32 = 17.0;
@@ -51,25 +45,12 @@ const NAMED: f32 = 44.0;
 const EASY: f32 = 38.0;
 const UNDER: f32 = 2.0 * CHIP_LEAST + 3.0 * CHIP_GAP;
 /// The switches that narrow the selection down: how high one is in a row, how low they go in a column
-/// beside a mixed selection's pictures or under them and how wide that column is, and the gap
-/// between two.
+/// or under a mixed selection's pictures, and the gap between two.
 const CHIP: f32 = 22.0;
 const CHIP_LEAST: f32 = 17.0;
-const CHIPS: f32 = 104.0;
 const CHIP_GAP: f32 = 4.0;
 /// A mixed selection's title, its health beside it, over the rest of the card.
 const TITLE: f32 = 26.0;
-
-/// How wide the card wants to be in a deck `deck` tall, for a selection of `kinds` kinds of unit.
-pub(super) fn width(kinds: usize, deck: f32) -> f32 {
-    if kinds <= 1 {
-        return ONE;
-    }
-    // (As wide as its pictures come out with the most room there is for them.)
-    let beside = 2.0 * FRAME + CHIPS + 2.0 * CHIP_GAP;
-    let (side, across, _) = pictures(kinds, EVec2::new(MIXED.1 - beside, deck - 2.0 * FRAME - TITLE));
-    (across as f32 * (side + PIC_GAP) - PIC_GAP + beside).ceil().clamp(MIXED.0, MIXED.1)
-}
 
 /// How tall the card of `kinds` kinds of unit wants to be on the companion screen, `width` wide: its
 /// pictures in one row or two, as large as [`EASY`], over its switches.
@@ -86,14 +67,14 @@ fn least_across(width: f32) -> usize {
 
 /// How large `count` pictures can be in `room`, [`KIND`]'s least to most, how many stand side by
 /// side, and whether their names stand under them: in the number of rows that makes them largest
-/// (one row with their names, where they are large enough to be named).
-fn pictures(count: usize, room: EVec2) -> (f32, usize, bool) {
+/// (one row with their names, where `names` are wanted and they are large enough to be named).
+fn pictures(count: usize, room: EVec2, names: bool) -> (f32, usize, bool) {
     let mut best = (0.0, 1, false);
     for rows in 1..=count.max(1) {
         let across = count.div_ceil(rows).max(1);
         let side = |tall: f32| ((room.x + PIC_GAP) / across as f32 - PIC_GAP).min((tall + PIC_GAP) / rows as f32 - PIC_GAP).min(KIND.0).floor();
         let under = side(room.y - NAME);
-        let (side, named) = if rows == 1 && under >= NAMED { (under, true) } else { (side(room.y), false) };
+        let (side, named) = if names && rows == 1 && under >= NAMED { (under, true) } else { (side(room.y), false) };
         if side > best.0 {
             best = (side, across, named);
         }
@@ -104,7 +85,7 @@ fn pictures(count: usize, room: EVec2) -> (f32, usize, bool) {
 
 /// Which of the rows, each so needed (0 the most) and so tall, stand in `room`: the least needed
 /// go first, of equals the last, until the rest fit.
-fn keep(rows: &[(u8, f32)], room: f32) -> Vec<bool> {
+pub(super) fn keep(rows: &[(u8, f32)], room: f32) -> Vec<bool> {
     let mut kept = vec![true; rows.len()];
     let mut height: f32 = rows.iter().map(|r| r.1).sum();
     while height > room + 0.5 {
@@ -148,20 +129,19 @@ struct Row {
 }
 
 impl Hud {
-    /// The selection's card in `ui`'s room, inside its plate's steel; with the information page's key
-    /// at its corner when `keyed` (the companion screen's card, narrow and tall, has none: the page
-    /// opens over the battle).
-    pub(super) fn selection_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, keyed: bool) {
+    /// The selection's card in `ui`'s room, inside its plate's steel. (No key of the information page's
+    /// on it: that opens over the battle.)
+    pub(super) fn selection_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game) {
         let summary = self.selection_now(ctx, game);
         match summary.kinds.len() {
             0 => {}
-            1 => self.unit_card(ui, ctx, vfs, game, &summary, keyed),
-            _ => self.group_card(ui, ctx, vfs, game, &summary, keyed),
+            1 => self.unit_card(ui, ctx, vfs, game, &summary),
+            _ => self.group_card(ui, ctx, vfs, game, &summary),
         }
     }
 
     /// One kind of unit: its picture over its gauges, and beside them what it is and does.
-    fn unit_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, of: &SelectionSummary, keyed: bool) {
+    fn unit_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, of: &SelectionSummary) {
         let Some(u) = game.selection.iter().find_map(|&id| game.sim.unit(id)) else { return };
         let types = game.sim.types.clone();
         let (first, owner, ty) = (u.id, u.owner, types.get(u.type_id));
@@ -213,11 +193,9 @@ impl Hud {
         }
         // The words beside it: who it is, and under those its queue or its figures.
         let beside = Rect::from_min_max(Pos2::new(picture.right() + BEZEL + 9.0, room.top()), room.max);
-        let corner = if keyed { info_key(ui, beside.right_top(), game, ty, (many == 1).then_some(first)) } else { 0.0 };
-        let queue = self.queue_of(game, ty, first, many);
+        let queue = self.queue_of(game, ty, first, many, 2);
         let cargo: Vec<usize> = game.sim.unit(first).filter(|_| many == 1).map(|u| u.cargo.iter().filter_map(|&id| game.sim.unit(id)).map(|c| c.type_id).collect()).unwrap_or_default();
-        // (The name keeps clear of the information page's key.)
-        let mut rows = self.who_rows(ui, game, ty, first, of, beside.width(), beside.width() - corner - 5.0, status);
+        let mut rows = self.who_rows(ui, game, ty, first, of, beside.width(), status);
         if queue.is_some() {
             rows.push(Row { piece: Piece::Queue, height: CAPTION + QUEUED, need: 1 });
         }
@@ -242,7 +220,7 @@ impl Hud {
     /// The words that say who is selected, top to bottom: the name, what TA calls it, what it is
     /// doing, a weapon short of its price, its duty, why its shield is down, its rank, its cargo.
     #[allow(clippy::too_many_arguments)]
-    fn who_rows(&self, ui: &egui::Ui, game: &Game, ty: &UnitType, first: UnitId, of: &SelectionSummary, width: f32, name_room: f32, status: Option<(String, Color32)>) -> Vec<Row> {
+    fn who_rows(&self, ui: &egui::Ui, game: &Game, ty: &UnitType, first: UnitId, of: &SelectionSummary, width: f32, status: Option<(String, Color32)>) -> Vec<Row> {
         let painter = ui.painter();
         let words = |text: String, font: egui::FontId, color: Color32| painter.layout(text, font, color, width);
         let mut rows = Vec::new();
@@ -253,8 +231,8 @@ impl Hud {
         let name = crate::chat::unit_label(&game.sim, ty.id);
         let title = if of.many == 1 { name.clone() } else { tf("{name} × {n}", &[("name", &name), ("n", &of.many)]) };
         // (A long name in smaller letters, then on two lines.)
-        let size = [16.0, 15.0, 14.0].into_iter().find(|&size| painter.layout_no_wrap(title.clone(), strong(size), Color32::WHITE).size().x <= name_room).unwrap_or(14.0);
-        let title = painter.layout(title, strong(size), pal().button_text, name_room);
+        let size = [16.0, 15.0, 14.0].into_iter().find(|&size| painter.layout_no_wrap(title.clone(), strong(size), Color32::WHITE).size().x <= width - 5.0).unwrap_or(14.0);
+        let title = painter.layout(title, strong(size), hud_skin::name_ink(), width - 5.0);
         row(title, 3.0, 0, None);
         // What TA calls it, on one line: the whole of it on the pointer.
         let about = ty.def.description.trim();
@@ -340,7 +318,7 @@ impl Hud {
                 Piece::Words(galley, embossed, hover) => {
                     let rect = Rect::from_min_size(at, galley.size());
                     if embossed {
-                        metal::embossed(ui.painter(), at, galley, pal().button_text);
+                        metal::embossed(ui.painter(), at, galley, hud_skin::name_ink());
                     } else {
                         ui.painter().galley(at, galley, pal().text);
                     }
@@ -377,31 +355,36 @@ impl Hud {
                     y += height;
                     continue;
                 }
-                Piece::Cargo => {
-                    let across = (((room.width() + PIC_GAP) / (QUEUED + PIC_GAP)).floor() as usize).max(1);
-                    for (i, &kind) in cargo.iter().take(across).enumerate() {
-                        let slot = Rect::from_min_size(at + EVec2::new(i as f32 * (QUEUED + PIC_GAP), 2.0), EVec2::splat(QUEUED));
-                        if i + 1 == across && cargo.len() > across {
-                            // (The rest of them, counted.)
-                            ui.painter().text(slot.center(), Align2::CENTER_CENTER, format!("+{}", cargo.len() - i), strong(12.0), pal().text);
-                            break;
-                        }
-                        if let Some(pic) = self.unit_pic_of(ctx, vfs, game, kind, QUEUED, owner) {
-                            pic.paint(ui.painter(), slot, Color32::WHITE);
-                        }
-                        ui.painter().add(pic_frame(slot, false));
-                        ui.interact(slot, ui.id().with(("cargo", i)), egui::Sense::hover()).on_hover_text(crate::chat::unit_label(&game.sim, kind));
-                    }
-                }
+                Piece::Cargo => self.cargo(ui, ctx, vfs, game, cargo, Rect::from_min_size(at + EVec2::new(0.0, 2.0), EVec2::new(room.width(), QUEUED)), owner),
             }
             y += row.height;
         }
         y
     }
 
-    /// What the first of the selection has queued: a factory's units, or a constructor's buildings
-    /// past the one it is at (none: nothing).
-    fn queue_of(&self, game: &Game, ty: &UnitType, first: UnitId, many: usize) -> Option<Queue> {
+    /// What a transport carries, a picture each along `room`, as large as that is tall.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn cargo(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &Game, cargo: &[usize], room: Rect, owner: u8) {
+        let side = room.height();
+        let across = (((room.width() + PIC_GAP) / (side + PIC_GAP)).floor() as usize).max(1);
+        for (i, &kind) in cargo.iter().take(across).enumerate() {
+            let slot = Rect::from_min_size(room.min + EVec2::new(i as f32 * (side + PIC_GAP), 0.0), EVec2::splat(side));
+            if i + 1 == across && cargo.len() > across {
+                // (The rest of them, counted.)
+                ui.painter().text(slot.center(), Align2::CENTER_CENTER, format!("+{}", cargo.len() - i), strong(12.0), pal().text);
+                break;
+            }
+            if let Some(pic) = self.unit_pic_of(ctx, vfs, game, kind, side, owner) {
+                pic.paint(ui.painter(), slot, Color32::WHITE);
+            }
+            ui.painter().add(pic_frame(slot, false));
+            ui.interact(slot, ui.id().with(("cargo", i)), egui::Sense::hover()).on_hover_text(crate::chat::unit_label(&game.sim, kind));
+        }
+    }
+
+    /// What the first of the selection has queued: a factory's units, or a constructor's buildings from
+    /// `least` of them on, the one it is at among them (none: nothing).
+    pub(super) fn queue_of(&self, game: &Game, ty: &UnitType, first: UnitId, many: usize, least: usize) -> Option<Queue> {
         let u = game.sim.unit(first)?;
         if ty.is_factory {
             let queue: Vec<usize> = u.factory_queue.iter().copied().collect();
@@ -414,24 +397,29 @@ impl Hud {
             return None;
         }
         let later = game.builder_queue(first);
-        (later.len() > 1).then(|| {
+        (later.len() >= least.max(1)).then(|| {
             // (How far the one it is at has come, once its frame stands.)
             let making = u.build.and_then(|b| game.sim.unit(b.target)).filter(|b| !b.is_complete() && later.first().is_some_and(|&(_, kind)| kind == b.type_id)).map(|b| (b.id, b.build_progress.to_f32()));
             Queue::Buildings { later, making }
         })
     }
 
-    /// A queue under its caption in `room`, in order. A factory's: the unit on the pad first, filling
+    /// A queue under its caption in `room` ([`Hud::queued`]).
+    #[allow(clippy::too_many_arguments)]
+    fn queue(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, queue: &Queue, room: Rect, first: UnitId, owner: u8) {
+        section_seam(ui, Rect::from_min_size(room.min, EVec2::new(room.width(), CAPTION - 2.0)), queue.caption());
+        self.queued(ui, ctx, vfs, game, queue, room.with_min_y(room.top() + CAPTION), QUEUED, first, owner);
+    }
+
+    /// A queue's pictures in `pictures`, each `side` large, in order. A factory's: the unit on the pad first, filling
     /// as it is made, the same unit several times over as one picture with its count; a click builds
     /// it next, a right-click takes one of those off ([`take_out`]). A constructor's buildings: the
     /// one it is at first; a click does one next, a right-click drops it. Someone else's battle
     /// watched: the pictures alone, named.
     #[allow(clippy::too_many_arguments)]
-    fn queue(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, queue: &Queue, room: Rect, first: UnitId, owner: u8) {
-        section_seam(ui, Rect::from_min_size(room.min, EVec2::new(room.width(), CAPTION - 2.0)), if matches!(queue, Queue::Units { .. }) { n("QUEUE") } else { n("BUILD QUEUE") });
-        let pictures = Rect::from_min_max(Pos2::new(room.left(), room.top() + CAPTION), room.max);
-        let across = (((room.width() + PIC_GAP) / (QUEUED + PIC_GAP)).floor() as usize).max(1);
-        let down = (((pictures.height() + PIC_GAP) / (QUEUED + PIC_GAP)).floor() as usize).max(1);
+    pub(super) fn queued(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, queue: &Queue, pictures: Rect, side: f32, first: UnitId, owner: u8) {
+        let across = (((pictures.width() + PIC_GAP) / (side + PIC_GAP)).floor() as usize).max(1);
+        let down = (((pictures.height() + PIC_GAP) / (side + PIC_GAP)).floor() as usize).max(1);
         let shown = across * down;
         let entries: Vec<(usize, usize)> = match queue {
             Queue::Units { runs, .. } => runs.iter().map(|&(_, kind, many)| (kind, many)).collect(),
@@ -440,14 +428,14 @@ impl Hud {
         let works = !game.spectator;
         let mut act = None;
         for (i, &(kind, many)) in entries.iter().take(shown).enumerate() {
-            let slot = Rect::from_min_size(pictures.min + EVec2::new((i % across) as f32, (i / across) as f32) * (QUEUED + PIC_GAP), EVec2::splat(QUEUED));
+            let slot = Rect::from_min_size(pictures.min + EVec2::new((i % across) as f32, (i / across) as f32) * (side + PIC_GAP), EVec2::splat(side));
             if i + 1 == shown && entries.len() > shown {
                 let rest: usize = entries[i..].iter().map(|e| e.1).sum();
                 ui.painter().text(slot.center(), Align2::CENTER_CENTER, format!("+{rest}"), strong(12.0), pal().text);
                 break;
             }
             let label = crate::chat::unit_label(&game.sim, kind);
-            let pic = self.unit_pic_of(ctx, vfs, game, kind, QUEUED, owner);
+            let pic = self.unit_pic_of(ctx, vfs, game, kind, side, owner);
             let resp = picture_at(ui, slot, ("queued", i), pic, &label, works);
             // (The one being made fills from its foot up.)
             let making = match queue {
@@ -486,19 +474,16 @@ impl Hud {
 
     /// Several kinds of unit: how many, their health together, a picture of each kind and the
     /// switches that narrow them down.
-    fn group_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, of: &SelectionSummary, keyed: bool) {
-        let Some(u) = game.selection.iter().find_map(|&id| game.sim.unit(id)) else { return };
-        let types = game.sim.types.clone();
-        let (owner, ty) = (u.owner, types.get(u.type_id));
+    fn group_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, of: &SelectionSummary) {
+        let Some(owner) = game.selection.iter().find_map(|&id| game.sim.unit(id)).map(|u| u.owner) else { return };
         let room = ui.max_rect();
         // How many, their health beside it, and what they make and use a second, all told.
-        let corner = if keyed { info_key(ui, room.right_top(), game, ty, None) } else { 0.0 };
         let painter = ui.painter().clone();
-        let title = painter.layout_no_wrap(tf("{n} units", &[("n", &of.many)]), strong(16.0), pal().button_text);
+        let title = painter.layout_no_wrap(tf("{n} units", &[("n", &of.many)]), strong(16.0), hud_skin::name_ink());
         let named = Rect::from_min_size(room.min, title.size());
-        metal::embossed(&painter, room.min + EVec2::new(1.0, -1.0), title, pal().button_text);
+        metal::embossed(&painter, room.min + EVec2::new(1.0, -1.0), title, hud_skin::name_ink());
         let middle = room.top() + 9.0;
-        let (mut left, mut right) = (named.right() + 14.0, room.right() - corner - if corner > 0.0 { 7.0 } else { 0.0 });
+        let (mut left, mut right) = (named.right() + 14.0, room.right());
         let output = super::figure_rows(&of.flows);
         let mut about = Vec::new();
         for row in output.iter().rev() {
@@ -525,24 +510,25 @@ impl Hud {
         health_gauge(ui, Rect::from_min_max(Pos2::new(left, middle - 8.0), Pos2::new(right, middle + 8.0)), of, self.card_of.1);
         about.insert(0, tf("{n} kinds of unit", &[("n", &of.kinds.len())]));
         ui.interact(Rect::from_min_max(room.min, Pos2::new(right, room.top() + TITLE - 4.0)), ui.id().with("card flows"), egui::Sense::hover()).on_hover_text(about.join("\n"));
-        // The switches beside the pictures; on the companion screen's card under them, two over two,
-        // while every picture still has its room.
+        // The switches under the pictures, two over two, while every picture still has its room.
         let rest = Rect::from_min_max(Pos2::new(room.left(), room.top() + TITLE), room.max);
-        let (kinds, chips) = if keyed {
-            let split = rest.right() - CHIPS;
-            (rest.with_max_x(split - 2.0 * CHIP_GAP), Some((rest.with_min_x(split), 1)))
-        } else {
-            let over = rest.with_max_y(rest.bottom() - UNDER);
-            let rows = ((over.height() + PIC_GAP) / (KIND.1 + PIC_GAP)).floor().max(0.0) as usize;
-            let holds = rows * least_across(over.width()) >= of.kinds.len();
-            if holds { (over, Some((rest.with_min_y(over.bottom() + 2.0 * CHIP_GAP), 2))) } else { (rest, None) }
-        };
-        // A picture of each kind with its count, its health along the foot once it is worn: a click
-        // keeps only that kind, Shift+click drops it. (A row of them alone stands in the middle, with
-        // their names if there is the room; kinds past the foot are counted in the last place.)
-        let (side, across, named) = pictures(of.kinds.len(), kinds.size());
+        let over = rest.with_max_y(rest.bottom() - UNDER);
+        let rows = ((over.height() + PIC_GAP) / (KIND.1 + PIC_GAP)).floor().max(0.0) as usize;
+        let holds = rows * least_across(over.width()) >= of.kinds.len();
+        self.kinds(ui, ctx, vfs, game, of, if holds { over } else { rest }, true, owner);
+        if holds {
+            self.narrow_chips(ui, game, of, rest.with_min_y(over.bottom() + 2.0 * CHIP_GAP), 2);
+        }
+    }
+
+    /// A picture of each kind of the selection's with its count in `room`, its health along the foot once it is worn:
+    /// a click keeps only that kind, Shift+click drops it. A row of them alone stands in the middle, with their names
+    /// if they are wanted (`names`) and there is the room; kinds past the foot are counted in the last place.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn kinds(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, vfs: &Vfs, game: &mut Game, of: &SelectionSummary, room: Rect, names: bool, owner: u8) {
+        let (side, across, named) = pictures(of.kinds.len(), room.size(), names);
         let tall = side + if named { NAME } else { 0.0 };
-        let kinds = if across >= of.kinds.len() { kinds.with_min_y(kinds.top() + ((kinds.height() - tall) / 2.0).clamp(0.0, 12.0).floor()) } else { kinds };
+        let kinds = if across >= of.kinds.len() { room.with_min_y(room.top() + ((room.height() - tall) / 2.0).clamp(0.0, 12.0).floor()) } else { room };
         let places = across * (((kinds.height() + PIC_GAP + 1.0) / (side + PIC_GAP)).floor() as usize).max(1);
         let mut keep: Option<(usize, bool)> = None;
         for (i, &(kind, k)) in of.kinds.iter().take(places).enumerate() {
@@ -571,9 +557,6 @@ impl Hud {
             if resp.clicked() {
                 keep = Some((kind, ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift));
             }
-        }
-        if let Some((room, across)) = chips {
-            self.narrow_chips(ui, game, of, room, across);
         }
         if let Some((kind, drop)) = keep {
             let sim = &game.sim;
@@ -606,7 +589,7 @@ impl Hud {
 /// What is queued: a factory's units, the same again and again as one entry ([`runs`]); or a
 /// constructor's buildings (each its order's number and its type). And the frame of the first,
 /// once it has one, with how far that has come.
-enum Queue {
+pub(super) enum Queue {
     Units { runs: Vec<(usize, usize, usize)>, making: Option<(UnitId, f32)> },
     Buildings { later: Vec<(usize, usize)>, making: Option<(UnitId, f32)> },
 }
@@ -639,6 +622,11 @@ fn take_out(player: u8, factory: UnitId, runs: &[(usize, usize, usize)], i: usiz
 }
 
 impl Queue {
+    /// What it is called.
+    fn caption(&self) -> &'static str {
+        if matches!(self, Queue::Units { .. }) { n("QUEUE") } else { n("BUILD QUEUE") }
+    }
+
     /// How many pictures it takes.
     fn len(&self) -> usize {
         match self {
@@ -653,7 +641,7 @@ const CAPTION: f32 = 17.0;
 const STARS: f32 = 42.0;
 
 /// The words of a selection's constructors that work by themselves (none: none do).
-fn on_duty(of: &SelectionSummary) -> Option<String> {
+pub(super) fn on_duty(of: &SelectionSummary) -> Option<String> {
     let duty = &of.duty;
     if duty.idle > 0 {
         Some(tf("{n} on duty ({idle} idle)", &[("n", &duty.on_duty), ("idle", &duty.idle)]))
@@ -712,21 +700,6 @@ fn figures(ui: &mut egui::Ui, game: &Game, ty: &UnitType, unit: Option<UnitId>, 
     }
 }
 
-/// The information page's key at the card's corner (`at`, its top right): a click opens the page
-/// on what is selected. How wide it is.
-fn info_key(ui: &mut egui::Ui, at: Pos2, game: &mut Game, ty: &UnitType, unit: Option<UnitId>) -> f32 {
-    let key = game.keys.text_or("help", "?");
-    let corner = Rect::from_min_max(Pos2::new(at.x - 90.0, at.y + 1.0), Pos2::new(at.x, at.y + 18.0));
-    let resp = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(corner).id_salt("card info").layout(egui::Layout::right_to_left(egui::Align::Min)), |ui| super::deck::key_button(ui, &key))
-        .inner
-        .on_hover_text(t("Information on the selected unit (with none, the controls reference)"));
-    if resp.clicked() {
-        game.unit_info = Some(crate::game::UnitInfo { type_id: ty.id, unit });
-    }
-    resp.rect.width()
-}
-
 /// A unit's picture as a button at `rect` (its name in place of one that could not be drawn); not
 /// `live`, the picture alone.
 fn picture_at(ui: &mut egui::Ui, rect: Rect, salt: impl egui::AsIdSalt, pic: Option<UnitPic>, label: &str, live: bool) -> egui::Response {
@@ -760,11 +733,11 @@ fn gauge_words(ui: &egui::Ui, rect: Rect, words: &str, size: f32) {
 
 /// A switch that narrows a selection down: what it keeps, its words, what it says on the pointer, and
 /// how many units it would keep.
-type Narrowing = (SelectionFilter, &'static str, &'static str, usize);
+pub(super) type Narrowing = (SelectionFilter, &'static str, &'static str, usize);
 
 /// The switches that narrow a selection down. For one kind of unit, only those that part it: the
 /// damaged and the idle.
-fn narrowing(of: &SelectionSummary) -> Vec<Narrowing> {
+pub(super) fn narrowing(of: &SelectionSummary) -> Vec<Narrowing> {
     use SelectionFilter as F;
     let all = [
         (F::Combat, n("COMBAT"), n("Keep only the armed units")),
@@ -792,7 +765,7 @@ fn chips_fit(painter: &egui::Painter, filters: &[Narrowing], width: f32, across:
 /// One of the switches that narrow a selection down, at `rect`, lettered `size` points high, with
 /// how many units it would keep (at its right end in a `column` of them); dimmed and not to be clicked
 /// unless `live`.
-fn chip(ui: &mut egui::Ui, rect: Rect, label: &str, many: usize, size: f32, live: bool, column: bool) -> egui::Response {
+pub(super) fn chip(ui: &mut egui::Ui, rect: Rect, label: &str, many: usize, size: f32, live: bool, column: bool) -> egui::Response {
     let response = ui.interact(rect, ui.id().with(("narrow", label)), if live { egui::Sense::click() } else { egui::Sense::hover() });
     let hot = if live && response.hovered() { 1.0 } else { 0.0 };
     let down = live && response.is_pointer_button_down_on();
@@ -889,30 +862,32 @@ mod tests {
     }
 
     /// A mixed selection's pictures are as large as fit, all of them shown, in rows as even as they
-    /// come, inside their room beside the switches.
+    /// come, inside their room: the card's, and the chosen units' screen in the battle's column.
     #[test]
     fn a_mixed_selections_pictures_fill_their_room() {
-        let room = |count: usize, deck: f32| EVec2::new(width(count, deck) - 2.0 * FRAME - CHIPS - 2.0 * CHIP_GAP, deck - 2.0 * FRAME - TITLE);
-        for deck in [141.0, 155.0, 181.0] {
-            assert!(deck - 2.0 * FRAME - TITLE >= 4.0 * CHIP_LEAST + 3.0 * CHIP_GAP, "the switches stand beside them");
+        for room in [EVec2::new(330.0, 117.0), EVec2::new(218.0, 90.0), EVec2::new(169.0, 88.0), EVec2::new(169.0, 63.0)] {
             for count in 2..=24 {
-                let room = room(count, deck);
-                let (side, across, _) = pictures(count, room);
-                let rows = count.div_ceil(across);
-                assert!((KIND.1..=KIND.0).contains(&side), "{count} in {room:?}: {side}");
-                assert!(across as f32 * (side + PIC_GAP) - PIC_GAP <= room.x + 0.01, "{count} in {room:?}: {across} of {side}");
-                assert!(rows as f32 * (side + PIC_GAP) - PIC_GAP <= room.y + 0.01, "{count} in {room:?}: {rows} rows of {side}");
-                assert!((MIXED.0..=MIXED.1).contains(&width(count, deck)));
+                for names in [false, true] {
+                    let (side, across, named) = pictures(count, room, names);
+                    let rows = count.div_ceil(across);
+                    let what = format!("{count} in {room:?}: {across} of {side}, {rows} rows");
+                    assert!((KIND.1..=KIND.0).contains(&side), "{what}");
+                    assert!(across as f32 * (side + PIC_GAP) - PIC_GAP <= room.x + 0.01, "{what}");
+                    // (Those past the foot, of very many kinds in a low room, are counted in the last place.)
+                    assert!(rows as f32 * (side + PIC_GAP) - PIC_GAP <= room.y + 0.01 || side == KIND.1, "{what}");
+                    assert!(names || !named, "{what}");
+                }
             }
         }
-        // A few are large; the usual army's ten kinds stand five over five, half as large again as they were.
-        let (side, across, named) = pictures(10, room(10, 155.0));
-        assert!(across == 5 && side >= 50.0 && !named, "{across} across at {side}");
-        let (side, across, named) = pictures(3, room(3, 155.0));
-        assert!(across == 3 && side >= 80.0 && named, "a few have their names under them");
-        // More kinds than there is room for stay at their least, inside the card's width.
+        // A few are large, with their names under them where those are wanted.
+        let (side, across, named) = pictures(3, EVec2::new(330.0, 117.0), true);
+        assert!(across == 3 && side >= 80.0 && named, "{across} across at {side}");
+        // The usual army's ten kinds in the column: five over five.
+        let (side, across, _) = pictures(10, EVec2::new(169.0, 88.0), false);
+        assert!(across == 5 && side >= 31.0, "{across} across at {side}");
+        // More kinds than there is room for stay at their least, inside the room's width.
         let small = EVec2::new(392.0, 99.0);
-        let (side, across, _) = pictures(60, small);
+        let (side, across, _) = pictures(60, small, true);
         assert!(side == KIND.1 && across as f32 * (side + PIC_GAP) - PIC_GAP <= small.x, "{across} of {side}");
     }
 
@@ -924,13 +899,13 @@ mod tests {
         for width in [210.0, 218.0, 260.0, 330.0] {
             for kinds in 2..=2 * least_across(width) {
                 let over = height(kinds, width) - TITLE - UNDER;
-                let (side, across, named) = pictures(kinds, EVec2::new(width, over));
+                let (side, across, named) = pictures(kinds, EVec2::new(width, over), true);
                 let rows = kinds.div_ceil(across) as f32;
                 assert!(rows * (side + PIC_GAP) - PIC_GAP <= over + 0.01 && across as f32 * (side + PIC_GAP) - PIC_GAP <= width + 0.01, "{kinds} kinds in {width}: {across} across at {side}");
                 assert!(!named || side >= NAMED);
             }
         }
         // (The usual army's ten kinds, five over five at their largest there.)
-        assert_eq!(pictures(10, EVec2::new(218.0, height(10, 218.0) - TITLE - UNDER)), (EASY, 5, false));
+        assert_eq!(pictures(10, EVec2::new(218.0, height(10, 218.0) - TITLE - UNDER), true), (EASY, 5, false));
     }
 }

@@ -203,10 +203,8 @@ impl Hud {
     /// The players head to head across the top (two), or a row each (more).
     fn scoreboard(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, players: &[&Standing], clear: Clearance, shown: f32) {
         let screen = ctx.content_rect();
-        // (Narrower in a small window, to keep clear of the minimap at the top right.)
-        let clear_of_map = self.minimap_rect.filter(|_| !self.classic).map_or(f32::MAX, |m| 2.0 * (m.left() - 8.0 - screen.center().x));
-        let width = BOARD.min(screen.width() - 32.0).min(clear_of_map).max(420.0);
-        let at = pos2(screen.center().x - width / 2.0, screen.top() + clear.top + 8.0);
+        let width = BOARD.min(clear.view.width() - 32.0).max(420.0);
+        let at = pos2(clear.view.center().x - width / 2.0, screen.top() + clear.top + 8.0);
         let pics = self.making_pictures(ctx, vfs, game, players);
         let pic = |kind: usize, player: u8| pics.iter().find(|(k, p, _)| *k == kind && *p == player).and_then(|(_, _, pic)| *pic);
         let clock = battle_clock(game);
@@ -223,7 +221,7 @@ impl Hud {
         self.board_share = Some(((board.response.rect.bottom() - screen.top()) / screen.height().max(1.0)).clamp(0.0, 1.0));
     }
 
-    /// The notable kills, newest first, down the right under the minimap (under the scoreboard,
+    /// The notable kills, newest first, down the right of the battlefield (under the scoreboard,
     /// where the window is too narrow for both side by side): each on a plate as wide as what it
     /// says, at the right edge.
     fn kill_feed(&mut self, ctx: &egui::Context, vfs: &Vfs, game: &Game, clear: Clearance, now: f64) {
@@ -246,7 +244,7 @@ impl Hud {
         let board = ctx.memory(|m| m.area_rect(egui::Id::new("cast_scoreboard")));
         let top = match board {
             Some(b) if screen.right() - GAP - width < b.right() + 8.0 => b.bottom() - screen.top() + 10.0,
-            _ => clear.top + clear.right_top + 12.0,
+            _ => clear.top + 12.0,
         };
         egui::Area::new(egui::Id::new("cast_feed")).order(egui::Order::Middle).anchor(Align2::RIGHT_TOP, [-GAP, top]).fade_in(false).interactable(false).show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;

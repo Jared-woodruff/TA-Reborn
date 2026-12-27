@@ -221,26 +221,34 @@ fn hurt_solar(scene: &mut Scene, at: FxVec3) -> (UnitId, Fx, Fx) {
 }
 
 #[test]
-fn a_constructor_helping_at_a_busy_factory_still_goes_to_what_needs_mending() {
+fn a_constructor_on_repair_duty_leaves_the_factories_alone_and_mends() {
     let Some(mut scene) = Scene::new() else { return };
     let builder = scene.spawn("ARMCK", 60, 60);
     let lab = scene.spawn("ARMLAB", -200, 120);
     let kbot = scene.types_id("ARMPW");
     scene.sim.step(&[Command::Produce { player: 0, factory: lab, type_id: kbot, count: 60 }]);
-    // Nothing to mend: it lends a hand at the busy lab.
+    // The player had it helping at the busy lab: nothing to mend, it leaves the lab, and stays off it.
+    scene.play_with(3, &[Command::Order { player: 0, units: vec![builder], order: Order::Guard(lab), queue: false }]);
     scene.officer.set(builder, Some(Duty::Repair));
-    scene.play(40);
-    let helping: Vec<Order> = scene.sim.unit(builder).unwrap().orders.iter().cloned().collect();
-    println!("repair duty with nothing to mend: {helping:?}");
-    assert!(!helping.is_empty(), "it helps at the lab");
+    let mut ordered = scene.play(4);
+    let at_lab = |scene: &Scene| {
+        let b = scene.sim.unit(builder).unwrap();
+        b.orders.iter().any(|o| matches!(o, Order::Guard(_))) || b.build.and_then(|j| scene.sim.unit(j.target)).is_some_and(|f| f.factory == Some(lab))
+    };
+    assert!(!at_lab(&scene), "off the lab: {:?}", scene.sim.unit(builder).unwrap().orders);
+    for _ in 0..12 {
+        ordered.extend(scene.play(3));
+        assert!(!at_lab(&scene), "still off it: {:?}", scene.sim.unit(builder).unwrap().orders);
+    }
+    assert!(!ordered.iter().any(|(_, c)| matches!(c, Command::Order { order: Order::Guard(_), .. })), "never told to help: {ordered:?}");
     // Then a solar collector near the base is hurt: it goes to mend it, within the half minute.
     let at = scene.sim.unit(lab).unwrap().pos + FxVec3::from_ints(0, 0, -130);
     let (solar, hurt, max) = hurt_solar(&mut scene, at);
     assert!(hurt < max);
     scene.play(30);
     let after = scene.sim.unit(solar).unwrap().health;
-    println!("a helper at the lab: the solar collector hurt to {:.0} of {:.0}, mended to {:.0} in half a minute", hurt.to_f32(), max.to_f32(), after.to_f32());
-    assert!(after > hurt, "it left the lab to mend");
+    println!("repair duty by a busy lab: the solar collector hurt to {:.0} of {:.0}, mended to {:.0} in half a minute", hurt.to_f32(), max.to_f32(), after.to_f32());
+    assert!(after > hurt, "it mends");
 }
 
 #[test]

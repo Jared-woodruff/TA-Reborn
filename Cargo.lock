@@ -4661,6 +4661,7 @@ dependencies = [
  "log",
  "rayon",
  "rfd",
+ "skrifa",
  "ta_config",
  "ta_data",
  "toml",

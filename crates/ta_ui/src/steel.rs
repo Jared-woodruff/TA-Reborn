@@ -434,6 +434,8 @@ pub struct Works {
     sheet: Arc<Sheet>,
     mesh: Mesh,
     tint: Color32,
+    /// What it covers nothing of ([`Works::clear_of`]).
+    clear: Option<Area>,
 }
 
 /// What the first two vertices of a work's mesh have in place of a texture's coordinates: no face has them for a corner,
@@ -476,7 +478,7 @@ impl Works {
         let sheet = sheet(ctx, weight);
         let mut mesh = Mesh::with_texture(sheet.texture.id());
         mesh.vertices.extend([Vertex { pos: Pos2::ZERO, uv: MARK, color: Color32::TRANSPARENT }; 2]);
-        Works { sheet, mesh, tint: Color32::WHITE }
+        Works { sheet, mesh, tint: Color32::WHITE, clear: None }
     }
 
     /// What goes up is the body of what is in `rect`: a list keeps that whole at its edges, not the shadows round it.
@@ -491,6 +493,13 @@ impl Works {
     /// What goes up from here on is seen in `tint` (white: as it is).
     pub fn tint(&mut self, tint: Color32) -> &mut Self {
         self.tint = tint;
+        self
+    }
+
+    /// What goes up from here on covers nothing of `rect`, nor throws a shadow on it: what is seen there is not on the wall
+    /// the steel hangs on (the battlefield, between the bars of a battle's interface).
+    pub fn clear_of(&mut self, rect: Rect) -> &mut Self {
+        self.clear = Some(self.area(rect));
         self
     }
 
@@ -510,8 +519,21 @@ impl Works {
     }
 
     /// `to` on the display covered by `from` of the sheet (its left and right, its top and bottom may be the other
-    /// way round), both in pixels.
+    /// way round), both in pixels; what it is to be clear of left out.
     fn quad(&mut self, to: Area, from: [f32; 4]) {
+        let Some(hole) = self.clear.map(|clear| clear.within(to)).filter(|hole| hole.is_there()) else { return self.face(to, from) };
+        let share = |at: i32, (lo, hi): (i32, i32), (a, b): (f32, f32)| a + (b - a) * (at - lo) as f32 / (hi - lo) as f32;
+        let beside = Area { y0: hole.y0, y1: hole.y1, ..to };
+        for part in [Area { y1: hole.y0, ..to }, Area { y0: hole.y1, ..to }, Area { x1: hole.x0, ..beside }, Area { x0: hole.x1, ..beside }] {
+            if part.is_there() {
+                let u = |x: i32| share(x, (to.x0, to.x1), (from[0], from[2]));
+                let v = |y: i32| share(y, (to.y0, to.y1), (from[1], from[3]));
+                self.face(part, [u(part.x0), v(part.y0), u(part.x1), v(part.y1)]);
+            }
+        }
+    }
+
+    fn face(&mut self, to: Area, from: [f32; 4]) {
         let (ppp, [w, h]) = (self.sheet.ppp, self.sheet.size.map(|side| side as f32));
         let first = self.mesh.vertices.len() as u32;
         for (x, y, u, v) in [(to.x0, to.y0, from[0], from[1]), (to.x1, to.y0, from[2], from[1]), (to.x0, to.y1, from[0], from[3]), (to.x1, to.y1, from[2], from[3])] {
@@ -587,7 +609,7 @@ impl Works {
         if !to.is_there() { return; }
         let first = self.mesh.vertices.len();
         let white = self.sheet.white;
-        self.quad(to, [white.x, white.y, white.x, white.y]);
+        self.face(to, [white.x, white.y, white.x, white.y]);
         for (vertex, colour) in self.mesh.vertices[first..].iter_mut().zip(corners) { vertex.color = colour; }
     }
 
@@ -1000,6 +1022,16 @@ pub(crate) fn kept(ctx: &Context, name: &'static str, pixels: [usize; 2], option
 /// little cooler at the top of the screen and browner towards its foot. `base` is what it is to be on the whole
 /// ([`crate::theme::BG`]: as it was made).
 pub fn wall(ctx: &Context, rect: Rect, base: Color32) -> Shape {
+    lit_wall(ctx, rect, base, daylight)
+}
+
+/// [`wall`] where it is no page's but goes round something else (the battlefield): as cool all over as at the top.
+pub fn cool_wall(ctx: &Context, rect: Rect, base: Color32) -> Shape {
+    lit_wall(ctx, rect, base, |_| DAYLIGHT[0].1)
+}
+
+/// The wall in the light there is so far down the screen.
+fn lit_wall(ctx: &Context, rect: Rect, base: Color32, daylight: impl Fn(f32) -> [f32; 3]) -> Shape {
     let ppp = ctx.pixels_per_point();
     let side = (WALL_POINTS * ppp).round().max(1.0) as i32;
     let texture = kept(ctx, "wall", [side as usize; 2], TextureOptions::LINEAR_REPEAT, |[side, _]| wall_tile(side));
@@ -1018,9 +1050,12 @@ pub fn wall(ctx: &Context, rect: Rect, base: Color32) -> Shape {
     let (xs, ys) = (cuts(x0, x1, &[]), cuts(y0, y1, &bends));
     let toned: [f32; 3] = std::array::from_fn(|c| f32::from(base.to_array()[c]) / f32::from(crate::theme::BG.to_array()[c]).max(1.0));
     let light = |y: i32| {
-        let [r, g, b] = daylight((y as f32 / ppp - screen.min.y) / screen.height().max(1.0));
-        let byte = |v: f32, tone: f32| (v * tone / WALL_LIGHT * 255.0).round().clamp(0.0, 255.0) as u8;
-        Color32::from_rgb(byte(r, toned[0]), byte(g, toned[1]), byte(b, toned[2]))
+        let day = daylight((y as f32 / ppp - screen.min.y) / screen.height().max(1.0));
+        let lit: [f32; 3] = std::array::from_fn(|c| day[c] * toned[c]);
+        // (The picture is drawn no lighter than it was made: a base lighter than that gives it its hue alone.)
+        let most = lit.into_iter().fold(WALL_LIGHT, f32::max);
+        let [r, g, b] = lit.map(|v| (v / most * 255.0).round().clamp(0.0, 255.0) as u8);
+        Color32::from_rgb(r, g, b)
     };
     let mut mesh = Mesh::with_texture(texture);
     for down in ys.windows(2) {

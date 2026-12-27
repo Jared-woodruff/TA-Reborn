@@ -21,6 +21,7 @@ pub use ta_ai_api::Feature;
 
 pub mod adjacency;
 mod air;
+pub(crate) use air::{BEYOND_EDGES, within_flight};
 pub mod aura;
 pub mod drones;
 mod mobile_factory;
@@ -4229,6 +4230,17 @@ impl Sim {
     fn move_to_work(&mut self, id: UnitId, t: &UnitType, pos: FxVec3, footprint: (u32, u32)) {
         if t.locomotion == Locomotion::Air {
             self.move_to(id, t, pos, 0);
+            // It glides to a stop short of the work, half its reach from it, on the side it comes from
+            // (sent for its middle, it was still at speed over the edge of its reach, and braked there).
+            let stop = Fx::from_int(footprint.0.max(footprint.1) as i64 * CELL) / 2 + (t.build_distance + t.radius) / 2;
+            if t.is_air_constructor() && let Some(u) = self.unit_mut(id) {
+                let out = (u.pos - pos).xz();
+                let dist = out.length_xz();
+                if dist > stop {
+                    let short = FxVec3::new(pos.x + out.x * stop / dist, pos.y, pos.z + out.z * stop / dist);
+                    u.path_goal = Some(short);
+                }
+            }
             return;
         }
         let Some(u) = self.unit(id) else { return };

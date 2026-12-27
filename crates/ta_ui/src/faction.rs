@@ -2,6 +2,11 @@
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, vec2};
 use ta_config::profiles::Allegiance;
 
+/// Which of TA's two armies the side `key` is, for its sign; none for a mod's own sides.
+pub fn of_side(key: &str) -> Option<Allegiance> {
+    if key.eq_ignore_ascii_case("ARM") { Some(Allegiance::Arm) } else if key.eq_ignore_ascii_case("CORE") { Some(Allegiance::Core) } else { None }
+}
+
 pub fn paint(painter: &Painter, rect: Rect, allegiance: Allegiance) {
     let scale = rect.width().min(rect.height()) / 14.0;
     let center = rect.center();

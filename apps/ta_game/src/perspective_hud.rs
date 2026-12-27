@@ -539,7 +539,7 @@ fn glass_self_test(painter: &Painter, r: Rect, name: Option<&str>, progress: f32
     segment_bar(painter, bar, 12, progress, col, fade(PHOSPHOR_DIM, 0.4));
 }
 
-/// What the unit is doing, as its status page says it: the command deck's words, without naming
+/// What the unit is doing, as its status page says it: the battle interface's words, without naming
 /// again what its guns are on (the sight brackets it, named, in the window).
 fn doing(game: &Game, u: &ta_sim::Unit, p: &Perspective) -> (String, Color32) {
     let (text, colour) = crate::hud::activity(game, u);

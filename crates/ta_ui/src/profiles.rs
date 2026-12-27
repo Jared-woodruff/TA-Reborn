@@ -20,7 +20,7 @@ pub use career::{CampaignSummary, CareerAction, CareerData, CareerTab, CareerVie
 pub use hero::{HeroSize, hero};
 pub use overview::{Table, tables_note, xp_shares};
 pub use pictures::{Picture, known as picture_known, texture as picture};
-pub use record::{BattleRecord, battle_record, battle_record_line};
+pub use record::BattleRecord;
 pub use toast::CareerNotices;
 
 pub struct ProfileDraft {

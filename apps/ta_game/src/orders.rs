@@ -70,6 +70,16 @@ impl Def {
         game.keys.text_or(self.action, "")
     }
 
+    /// Its name.
+    pub fn name(&self, game: &Game) -> &'static str {
+        match self.kind {
+            Kind::Stop => t("Stop"),
+            Kind::Mode(mode) => t(mode.label_for(game)),
+            Kind::Perspective(_) => t("Perspective"),
+            Kind::Upgrade => t("Upgrade"),
+        }
+    }
+
     /// Its name, key and what it does, for the pointer.
     pub fn tip(&self, game: &Game) -> String {
         let named = |name: &str| game.keys.with_key(name, self.action);
