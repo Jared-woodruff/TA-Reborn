@@ -184,8 +184,8 @@ pub fn hint(ctx: &egui::Context, view: egui::Rect, keys: &ta_config::Keys) {
     use ta_ui::i18n::n;
     let line = |words| crate::keys::parts(words, keys).join(" · ");
     let width = view.width().min(350.0).max(160.0) - 20.0;
-    // The HUD's free view excludes both the modern command deck and the classic bottom
-    // bar. Keep the persistent hint below the transient notices at the top of the battle.
+    // (The view is the battlefield between the interface's panels: this stands at its foot, below
+    // the notices that come and go at its top.)
     egui::Area::new(egui::Id::new("keyboard_pointer_hint")).order(egui::Order::Foreground).interactable(false).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(egui::pos2(view.left() + 10.0, view.bottom() - 10.0)).show(
         ctx,
         |ui| {

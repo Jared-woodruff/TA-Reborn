@@ -1,12 +1,12 @@
 //! The companion screen's page (its window is `companion.rs`'s): the battle's map at the size of
 //! the screen, beside the intel a commander keeps glancing at.
 //!
-//! * Across the top, the battle's title, its clock and pace and whose battle it is; under them a
-//!   campaign mission's or a scenario's goals. An alarm (the Commander under attack, a nuclear
-//!   launch) goes up over them in red, with LOOK.
-//! * The map is the minimap's, as large as the page has room for (`companion_map.rs`): a click
-//!   looks there, a right-click sends the selection, Alt+click pings.
-//! * Beside it or under it (`companion/layout.rs`), plates each as tall as what it holds: the
+//! * Across the top, a bar as the battle has it: the battle's title, its clock and pace and whose
+//!   battle it is; under them a campaign mission's or a scenario's goals. An alarm (the Commander
+//!   under attack, a nuclear launch) goes up over them in red, with LOOK.
+//! * The map is the minimap's, in its frame on the wall, as large as the page has room for
+//!   (`companion_map.rs`): a click looks there, a right-click sends the selection, Alt+click pings.
+//! * Beside it or under it (`companion/layout.rs`), screens each as tall as what it holds: the
 //!   economy (what is stored, coming in and going out, what spends the most, its charts over the
 //!   last three minutes or the whole battle, what is being built and when it will be done); the
 //!   forces (the control groups, the selection, the groups of units: a click selects them); the
@@ -24,12 +24,14 @@
 use egui::{Align, Align2, Color32, Layout, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 use ta_render::Camera;
 use ta_ui::i18n::{t, tf};
+use ta_ui::steel::{self, Piece, Works};
 use ta_vfs::Vfs;
 
-use super::Hud;
+use super::{Hud, column, frame};
 use super::companion_cards::CompanionView;
 use crate::battle_history::Topic;
 use crate::game::Game;
+use crate::hud_skin::{self, Ground};
 use crate::minimap::Minimap;
 use crate::theme::*;
 
@@ -41,9 +43,11 @@ mod over;
 
 use layout::{GAP, Mode, PAD, Plate, Want};
 
-/// Points round the page, the header's first row, a row of goals under it.
+/// Points at the page's sides and foot; the bar across its top with one row of words, how tall that is, and a row of goals
+/// under it.
 const MARGIN: f32 = 10.0;
-const HEADER: f32 = 42.0;
+const HEADER: f32 = 48.0;
+const LINE: f32 = 22.0;
 const GOALS_ROW: f32 = 24.0;
 /// How long an alarm stays up over the header (seconds of the battle).
 const ALARM_SECONDS: u64 = 15;
@@ -86,12 +90,11 @@ impl Hud {
     pub fn companion_page(&mut self, ui: &mut egui::Ui, vfs: &Vfs, game: &mut Game, camera: &mut Camera, minimap: &mut Minimap, view: CompanionView) {
         let ctx = ui.ctx().clone();
         let screen = ctx.content_rect();
-        ui.painter().rect_filled(screen, 0.0, Color32::from_rgb(10, 11, 12));
         if super::companion_cards::card(ui, screen, view, game) {
             return;
         }
-        let side = game.sim.players.get(game.hud_player() as usize).map_or("", |p| p.side.as_str());
-        self.skin.load(&ctx, vfs, side, &self.theme_pictures);
+        self.skin.load(&ctx, &self.theme_pictures);
+        ui.painter().add(self.skin.ground(&ctx, screen, Ground::Column));
         // (A page new to a battle under way starts its charts from the battle's records.)
         let player = game.hud_player();
         if self.trend.wants_seed(player, game.sim.tick)
@@ -115,21 +118,21 @@ impl Hud {
         // The header: the title, the clock and whose battle; the goals under them.
         let goals = goals(game);
         let width = screen.width() - 2.0 * MARGIN;
-        let rows = goal_rows(ui, &goals, width - 2.0 * PAD);
-        let header = Rect::from_min_size(screen.min + vec2(MARGIN, MARGIN), vec2(width, HEADER + rows.len() as f32 * GOALS_ROW));
-        self.companion_plate(ui, header, false, |hud, ui| {
-            let line = Rect::from_min_size(ui.max_rect().min, vec2(ui.max_rect().width(), HEADER - 2.0 * PAD));
-            hud.companion_close |= header_line(ui, line, game);
-            goal_chips(ui, pos2(line.left(), line.bottom() + 6.0), &goals, &rows);
-            alarm(ui, line, game);
-        });
+        let rows = goal_rows(ui, &goals, width);
+        let bar = screen.with_max_y(screen.top() + HEADER + rows.len() as f32 * GOALS_ROW);
+        self.header_bar(ui.painter(), bar);
+        let line = Rect::from_min_size(pos2(screen.left() + MARGIN, bar.top() + (HEADER - 2.0 * steel::half(frame::ROWS) - LINE) / 2.0), vec2(width, LINE));
+        self.companion_close |= header_line(ui, line, game);
+        goal_chips(ui, pos2(line.left(), line.bottom() + 6.0), &goals, &rows);
+        alarm(ui, line, game);
 
         // The map, and the plates beside it or under it.
-        let page = Rect::from_min_max(pos2(header.left(), header.bottom() + GAP), pos2(header.right(), screen.bottom() - MARGIN));
+        let page = Rect::from_min_max(pos2(line.left(), bar.bottom() + GAP), pos2(line.right(), screen.bottom() - MARGIN));
         let aspect = game.map.height_px() as f32 / game.map.width_px().max(1) as f32;
         let regions = layout::regions(page, aspect, layout::chrome(super::companion_map::LEGEND), 4);
-        self.companion_plate(ui, regions.map, true, |hud, ui| hud.companion_map(ui, vfs, game, camera, minimap, watching));
-        // (The forces' groups as the deck keeps them, a few ticks at a time.)
+        let mut place = ui.new_child(UiBuilder::new().id_salt("companion_map").max_rect(regions.map));
+        self.companion_map(&mut place, vfs, game, camera, minimap, watching);
+        // (The forces' groups as the battle's foot bar keeps them, a few ticks at a time.)
         let forces_key = (game.hud_player(), game.sim.tick / super::deck::FORCES_EVERY, game.shown_version);
         let forces = self.forces_now(game, forces_key);
         // (A plate's room inside: as wide as a column of them, less its padding.)
@@ -137,7 +140,7 @@ impl Hud {
         let kinds = self.companion_kinds(ui.ctx(), game);
         let wants = self.wants(game, &state, mode, forces.len(), kinds, inside);
         for (plate, rect) in layout::place(&regions, mode, &wants) {
-            self.companion_plate(ui, rect, true, |hud, ui| match plate {
+            self.companion_plate(ui, rect, |hud, ui| match plate {
                 Plate::Players => hud.players_plate(ui, vfs, game),
                 Plate::Economy => hud.companion_economy(ui, vfs, game, &mut state.span, &state.census),
                 Plate::Forces => hud.companion_forces(ui, vfs, game, &forces),
@@ -176,13 +179,26 @@ impl Hud {
         wants
     }
 
-    /// A plate of the page at `rect`: the side's panel metal (riveted when `rivets`), and what
-    /// `add` puts in it inside its padding.
-    fn companion_plate(&mut self, ui: &mut egui::Ui, rect: Rect, rivets: bool, add: impl FnOnce(&mut Hud, &mut egui::Ui)) {
-        let back = self.skin.deck(ui.ctx(), rect, rivets);
-        ui.painter().add(back);
+    /// The bar across the top of the page, as the battle has its own: the wall, darker behind its letters, and a conduit
+    /// along its foot.
+    fn header_bar(&self, painter: &egui::Painter, bar: Rect) {
+        painter.add(self.skin.ground(painter.ctx(), bar, Ground::Bar));
+        let y = bar.bottom() - steel::half(frame::ROWS);
+        let mut works = Works::new(painter.ctx(), frame::ROWS);
+        works.conduit(pos2(bar.left() - 8.0, y), pos2(bar.right() + 8.0, y));
+        let mut along = bar.left() + column::COUPLINGS;
+        while along < bar.right() - 40.0 {
+            works.put(Piece::SleeveH, pos2(along, y));
+            along += column::COUPLINGS;
+        }
+        painter.add(works.done());
+    }
+
+    /// A plate of the page at `rect`: a screen in thin conduits, and what `add` puts on its glass inside its padding.
+    fn companion_plate(&mut self, ui: &mut egui::Ui, rect: Rect, add: impl FnOnce(&mut Hud, &mut egui::Ui)) {
+        ui.painter().add(hud_skin::screen(ui.ctx(), rect));
         let mut inner = ui.new_child(UiBuilder::new().max_rect(rect.shrink(PAD)).layout(Layout::top_down(Align::Min)));
-        inner.set_clip_rect(rect.shrink(2.0));
+        inner.set_clip_rect(rect.shrink(6.0));
         add(self, &mut inner);
     }
 }
@@ -253,7 +269,7 @@ fn header_line(ui: &mut egui::Ui, rect: Rect, game: &Game) -> bool {
 }
 
 /// `text` on one line at most `width` wide, cut short with an ellipsis.
-fn one_line(painter: &egui::Painter, text: String, font: egui::FontId, colour: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+pub(super) fn one_line(painter: &egui::Painter, text: String, font: egui::FontId, colour: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple(text, font, colour, width.max(1.0));
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -361,7 +377,7 @@ fn alarm(ui: &mut egui::Ui, line: Rect, game: &mut Game) {
     let Some(entry) = game.event_history.entries().rev().take_while(|e| now.saturating_sub(e.tick) < ALARM_SECONDS * 30).find(|e| e.topic == Topic::Alarm) else { return };
     let (text, link, repeats) = (entry.text.clone(), entry.link, entry.repeats);
     // (Over the title and the clock: whose battle and the close button stay.)
-    let band = Rect::from_min_max(line.min - vec2(PAD - 3.0, PAD - 3.0), pos2(line.left() + line.width() * 0.62, line.bottom() + PAD - 3.0));
+    let band = Rect::from_min_max(line.min - vec2(4.0, 7.0), pos2(line.left() + line.width() * 0.62, line.bottom() + 7.0));
     let time = ui.input(|i| i.time);
     let pulse = (0.6 + 0.4 * (time * 4.0).sin()) as f32;
     let p = ui.painter();

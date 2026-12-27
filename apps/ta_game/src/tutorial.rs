@@ -298,12 +298,11 @@ pub const LESSONS: [Lesson; 5] = [
             )
             .hint(n("Push the pointer against an edge of the screen to scroll, or turn the mouse wheel to zoom.")),
             Step::new(
-                n("Everything is made of metal and energy. Metal comes from extractors on metal deposits. Select the Commander, pick the Metal Extractor from the ECONOMY tab of the build menu at the bottom right and place it on the marked deposit."),
+                n("Everything is made of metal and energy. Metal comes from extractors on metal deposits. Select the Commander, pick the Metal Extractor from the build menu on the left and place it on the marked deposit."),
                 Check::Owns(Kind::Extractor),
             )
             .marker(Marker::Metal)
             .aim(Aim::Build("ARMMEX"))
-            .classic(Classic::Text(n("Everything is made of metal and energy. Metal comes from extractors on metal deposits. Select the Commander, pick the Metal Extractor from the build menu on the left and place it on the marked deposit.")))
             .hint(n("The outline turns green where the extractor can stand. Bring it onto the marked ring and click to place it.")),
             Step::new(
                 n("Energy comes from solar collectors and wind generators. Build a Solar Collector next to your Commander. The bars at the top show your stores and how fast they fill or drain; they warn you when one runs dry."),
@@ -384,7 +383,7 @@ pub const LESSONS: [Lesson; 5] = [
                 .aim(Aim::Build("ARMSOLAR"))
                 .hint(n("Pick the Solar Collector, then hold Alt, press on the ground and drag: a block of outlines follows the pointer. Let go to place them all.")),
             Step::new(
-                n("The Commander's queued buildings show under BUILD QUEUE, beside its picture at the bottom of the screen. Click one to build it next (right-click drops it). A factory's queue works the same way."),
+                n("The Commander's queued buildings stand in a strip over its picture, at the bottom left. Click one to build it next (right-click drops it). A factory's queue works the same way."),
                 Check::QueueEdit,
             )
             .aim(Aim::Queue)
@@ -453,7 +452,7 @@ pub const LESSONS: [Lesson; 5] = [
                 .aim(Aim::Order("patrol"))
                 .hint(n("With the Construction Kbot selected, press {patrol}, then click on the ground: it walks back and forth between there and where it stood.")),
             Step::new(
-                n("Units keep standing orders. Select your Peewees and set their fire order to Hold fire in the row under the orders: they will not shoot until you say."),
+                n("Units keep standing orders. Select your Peewees and set their fire order, on the left, to Hold fire: they will not shoot until you say."),
                 Check::HoldFire,
             )
             .aim(Aim::FireState)
@@ -1270,7 +1269,7 @@ fn draw_pointer(ctx: &egui::Context, game: &Game, camera: &Camera, view: Rect, s
     }
     if let Pointer::Ui(rect) = pointer {
         painter.rect_stroke(rect.expand(2.0 + 2.0 * wave), CornerRadius::ZERO, Stroke::new(2.5, LIVE_BRIGHT.gamma_multiply(0.55 + 0.45 * wave)), StrokeKind::Outside);
-        // The arrow from just past TA's side panel for what is on it, else from above, else from
+        // The arrow from just past the panel down the left edge for what is on it, else from above, else from
         // below (the top of the screen).
         let screen = ctx.content_rect();
         if let Some(panel) = side_panel.filter(|p| p.contains(rect.center())) {
@@ -1583,13 +1582,15 @@ mod tests {
         t.folded = true;
         t.stuck_for = HINT_AFTER;
         assert_eq!(t.take_line(), None);
-        // The extractor's step on TA's own interface: its classic words.
+        // A step that says something else on TA's own interface: its classic words there.
+        let other = |(at, l): (usize, &Lesson)| l.steps.iter().enumerate().find_map(|(step, s)| if let Classic::Text(words) = s.classic { Some((at, step, words)) } else { None });
+        let (at, step, classic) = LESSONS.iter().enumerate().find_map(other).expect("some step has classic words");
+        let mut t = lesson(at);
         t.classic = true;
-        t.step = 2;
-        let Classic::Text(classic) = steps[2].classic else { panic!("the extractor's step has classic words") };
+        t.step = step;
         assert_eq!(t.take_line(), Some(classic));
         t.finished = true;
-        t.step = 3;
+        t.step = step + 1;
         assert_eq!(t.take_line(), None);
     }
 

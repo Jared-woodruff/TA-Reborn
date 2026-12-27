@@ -192,9 +192,9 @@ impl Egui {
 /// Forgets the input of the passes so far (held buttons, queued events), keeping the time of
 /// the last: what the input state's clock must go on from once rebuilt. egui fades each panel
 /// in from the time it last appeared, kept from pass to pass; on a clock started again from
-/// zero, the panels up when a battle was left (the lesson's instructions, the deck, the
-/// minimap, back since the cockpit view was left minutes in) stayed see-through in the next
-/// battle until it had run as long.
+/// zero, the panels up when a battle was left (the lesson's instructions, the allies' cards,
+/// back since the cockpit view was left minutes in) stayed see-through in the next battle until
+/// it had run as long.
 ///
 /// What the window is stays too: its size, its scale, the card's largest texture. A state made
 /// new has egui's placeholder for a size, 10,000 points square, and a zoom change waiting for
@@ -2752,7 +2752,7 @@ impl State {
             Some("tutorial-select") => vec![(5, DemoAction::SelectAll)],
             Some("nuke") => vec![(2, DemoAction::NukeSetup), (40, DemoAction::NukeLaunch)],
             Some("stats") => vec![(2, DemoAction::Battle(2750.0, 800.0)), (3, DemoAction::Speed(8.0)), (1500, DemoAction::ShowStats)],
-            // The command deck with nothing selected: the Commander building, some economy.
+            // The interface with nothing selected: the Commander building, some economy.
             Some("overview") => vec![
                 (5, DemoAction::SelectCommander),
                 (10, DemoAction::BuildNear("ARMSOLAR", 120.0, 40.0)),
@@ -5396,13 +5396,11 @@ impl State {
         self.screen == Screen::Playing && self.stage.is_none() && self.film.is_none() && self.reel.is_none() && self.photo.is_none()
     }
 
-    /// The part of the window (two corners, pixels) a battle shows in: under our resource bar, down
-    /// to the window's foot, where the deck's plates stand over it; between the bars of TA's own
-    /// interface.
+    /// The part of the window (two corners, pixels) a battle shows in: beside the interface's column,
+    /// between its bars.
     fn battle_picture(&self) -> (Vec2, Vec2) {
         let interface = self.screen == Screen::Playing && !hud_hidden() && self.photo.is_none();
-        let free = free_view(self.game.battle_view.filter(|_| interface), self.camera.viewport);
-        if self.hud.classic { free } else { (free.0, self.camera.viewport) }
+        free_view(self.game.battle_view.filter(|_| interface), self.camera.viewport)
     }
 
     fn clamp_camera(&mut self, dt: f32) {
@@ -6667,7 +6665,7 @@ impl State {
                 let now_ui = self.egui.ctx.input(|i| i.time);
                 let keyboard_free = !self.egui.ctx.egui_wants_keyboard_input() && self.game.chat_input.is_none();
                 let perspective_key = !self.game.history_open && self.game.keys.pressed(&self.input, "perspective") && keyboard_free;
-                // (Asked for by the deck's button, a unit's radial menu or a staged scene: now or
+                // (Asked for by the unit's button, its radial menu or a staged scene: now or
                 // not at all, not once a dialog in the way has closed.)
                 let request = self.game.perspective_request.take();
                 // A dialog, page or menu open (F10's, F1's, the jukebox, the window's close asked
@@ -6767,9 +6765,7 @@ impl State {
                     self.game.ppp = self.egui.ctx.pixels_per_point();
                     let ppp = self.game.ppp;
                     let pixels = |r: egui::Rect| Some((Vec2::new(r.min.x, r.min.y) * ppp, Vec2::new(r.max.x, r.max.y) * ppp));
-                    let free = pixels(self.hud.free_view(&self.egui.ctx));
-                    // (A box is dragged on down between the deck's plates, to the window's foot.)
-                    self.game.battle_view = pixels(self.hud.box_view(&self.egui.ctx));
+                    self.game.battle_view = pixels(self.hud.free_view(&self.egui.ctx));
                     // The classic interface's page takes TA's own letters (from its last frame).
                     self.game.keys.claimed = self.hud.classic_claims();
                     let keyboard_free = input_free && !self.egui.ctx.egui_wants_keyboard_input();
@@ -6785,7 +6781,6 @@ impl State {
                             self.hud.stop_pressed();
                         }
                     }
-                    self.game.battle_view = free;
                     // (A battle that does not show yet waits, and what is said of it, from its second
                     // tick on: its first works out what the player sees, which the picture over it has
                     // the fog of war close in round. Over the network it goes on for everybody.)
@@ -7076,7 +7071,7 @@ impl State {
         self.battle_keys_only(&mut raw);
         let screen = self.screen;
         // (The hints on the interface come when the pointer rests a moment, a little longer in a
-        // battle, where it crosses the deck on its way to the map.)
+        // battle, where it crosses the orders on its way to the map.)
         let hint_delay = if screen == Screen::Playing { 0.8 } else { 0.5 };
         if (self.egui.ctx.global_style().interaction.tooltip_delay - hint_delay).abs() > 0.001 {
             self.egui.ctx.all_styles_mut(|style| style.interaction.tooltip_delay = hint_delay);
@@ -7444,7 +7439,7 @@ impl State {
             // Achievements earned: their notices at the top right (in the menus, under the
             // commander's plate, or where that would be).
             if !minimal_view && loading.is_none() && matches!(screen, Screen::Menu | Screen::Playing) && !achievement_toasts.is_empty() {
-                let room = if screen == Screen::Playing && !hud_hidden() { hud.notices_room(ui.ctx()) } else {
+                let room = if screen == Screen::Playing && !hud_hidden() { hud.free_view(ui.ctx()) } else {
                     let r = ui.ctx().content_rect();
                     egui::Rect::from_min_max(egui::pos2(r.min.x, r.min.y + if screen == Screen::Menu { jukebox_top } else { 0.0 }), r.max)
                 };
@@ -8230,8 +8225,7 @@ fn sample_battle_record(career: &ta_config::profiles::Career) -> Option<ta_ui::p
 }
 
 /// Pause menu, the end-of-battle panel and the notices over a battle, in the middle of `room`,
-/// the part of the screen the battle's interface leaves free (over it, the statistics covered
-/// the deck's charts).
+/// the part of the screen the battle's interface leaves free.
 #[allow(clippy::too_many_arguments)]
 fn in_game_overlays(
     ctx: &egui::Context,
@@ -11135,14 +11129,15 @@ mod tests {
         assert!((y - ground).abs() < 0.3, "{y}");
     }
 
-    /// The battle's window as our interface has it: the camera centred between the resource bar and
-    /// the deck, the picture under the bar down to the window's foot.
+    /// The battle's window as our interface has it: the picture beside the column and between the two
+    /// bars, the camera centred on it.
     fn battle_window(viewport: Vec2) -> (Camera, (Vec2, Vec2)) {
         let mut camera = battle_camera(viewport);
-        // (Their heights at 1920 by 1080.)
-        let (bar, deck) = (56.0 / 1080.0 * viewport.y, 297.0 / 1080.0 * viewport.y);
-        camera.view_offset = Vec2::new(0.0, (bar - deck) * 0.5);
-        (camera, (Vec2::new(0.0, bar), viewport))
+        // (Their sizes at 1920 by 1080.)
+        let sized = viewport.y / 1080.0;
+        let picture = (Vec2::new(317.0, 63.0) * sized, viewport - Vec2::new(0.0, 51.0) * sized);
+        camera.view_offset = (picture.0 + picture.1 - viewport) * 0.5;
+        (camera, picture)
     }
 
     /// Where a spot of the map (level ground) is in the window.
@@ -11279,10 +11274,11 @@ mod tests {
                     let most = pulls.iter().copied().fold(0.0, f32::max);
                     let share = (8.0 / pulls.len() as f32).max(1.0);
                     assert!(most <= 0.135 * share, "{most:.3} of the window in a notch: {pulls:.3?}, {map} in {viewport} from {start}");
-                    // From a corner of Coast To Coast, the same at every notch (the last is a part of one).
+                    // From a corner of Coast To Coast, the same at every notch, and then to rest (its
+                    // height is all in view a notch before its width; the last is a part of one).
                     if start == Vec2::ZERO && (x, z) == (3360.0, 2016.0) && viewport.x == 1920.0 {
-                        let whole = &pulls[..pulls.len() - 1];
-                        assert!(whole.len() == 7 && whole.iter().all(|p| (p / whole[0] - 1.0).abs() < 0.15), "{pulls:.2?}");
+                        let (whole, last) = pulls.split_at(pulls.len() - 2);
+                        assert!(whole.len() == 7 && whole.iter().all(|p| (p / whole[0] - 1.0).abs() < 0.15) && last[0] < whole[0] && last[1] < last[0], "{pulls:.2?}");
                     }
                     let whole = viewport.y / limit >= map.y * 0.999;
                     let (top, foot) = (seen_at(&camera, Vec2::new(map.x * 0.5, 0.0)).y, seen_at(&camera, Vec2::new(map.x * 0.5, map.y)).y);
@@ -11301,11 +11297,13 @@ mod tests {
             let (mut camera, picture) = battle_window(Vec2::new(1920.0, 1080.0));
             let limit = zoom_out_limit(camera.viewport, picture, Some(map));
             while camera.zoom > limit {
-                let before = view_bounds(Reach::of(&camera, picture), map).0;
+                let (before, beyond) = view_bounds(Reach::of(&camera, picture), map);
                 camera.zoom = (camera.zoom / 1.15).max(limit);
                 let reach = Reach::of(&camera, picture);
-                let pull = (view_bounds(reach, map).0 - before) * camera.zoom / camera.viewport;
-                assert!(pull.max_element() <= 0.135, "{pull} of the window in a notch at {}, {map}", camera.zoom);
+                // (From the map's west and north, and from its east and south.)
+                let bounds = view_bounds(reach, map);
+                let pull = (bounds.0 - before).max(beyond - bounds.1) * camera.zoom / camera.viewport;
+                assert!(pull.max_element() <= 0.16, "{pull} of the window in a notch at {}, {map}", camera.zoom);
                 // (The frame of the notch, it stays where it was; then it eases in.)
                 let at = |c: &Camera| Vec2::new(c.focus.x, c.focus.z);
                 (camera.focus.x, camera.focus.z) = (before.x, before.y);
@@ -11542,7 +11540,7 @@ mod tests {
         assert!(meter.shown.unwrap().0 >= 0.99);
     }
 
-    /// The user's tutorial bug: lesson 2's instructions, and the deck and minimap with them,
+    /// The user's tutorial bug: lesson 2's instructions, and the interface's panels with them,
     /// did not show (the guide's arrow did) after the cockpit view was tried in lesson 1.
     #[test]
     fn panels_up_before_a_loading_screen_show_after_it() {

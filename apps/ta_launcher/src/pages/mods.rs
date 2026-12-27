@@ -1449,65 +1449,20 @@ impl LauncherApp {
         });
     }
 
-    /// A mod's interface theme, as its battles' HUD shows it: its top bar (its picture, or its
-    /// panels' colour; the side's name in its accent, its metal and energy), its panels' picture,
-    /// its colours (each named, with its value), the sides of its own.
+    /// A mod's interface theme, as its battles' HUD shows it: a corner of that HUD in its colours
+    /// and pictures ([`crate::theme_preview`]), its colours (each named, with its value), the
+    /// sides of its own.
     fn mod_theme_preview(&mut self, ui: &mut Ui, info: &ta_vfs::mods::ModInfo) {
         let theme = &info.manifest.theme;
         let p = ta_ui::theme::Palette::REBORN.themed(&|key| theme.colour("", key).and_then(ta_ui::theme::parse_colour));
         ui.add_space(space::XS);
         ui.label(widgets::caption("INTERFACE THEME"));
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(460.0), 46.0), Sense::hover());
-        let painter = ui.painter_at(rect);
-        let (bar, panel) = {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(460.0), crate::theme_preview::HEIGHT), Sense::hover());
+        let (bar, column) = {
             let mut media = self.mod_media.borrow_mut();
             (media.theme_picture(info, "bar"), media.theme_picture(info, "panel"))
         };
-        // (As the HUD draws its pictures, a texel a point: the bar's repeated across and
-        // stretched to the bar's height, its first and last rows' middles at the ends; the
-        // panels' repeated both ways.)
-        match &bar {
-            Some(bar) => {
-                let size = bar.size_vec2().max(vec2(1.0, 1.0));
-                let uv = Rect::from_min_max(pos2(0.0, 0.5 / size.y), pos2(rect.width() / size.x, 1.0 - 0.5 / size.y));
-                painter.image(bar.id(), rect, uv, Color32::WHITE);
-            }
-            None => { painter.rect_filled(rect, CornerRadius::ZERO, p.panel); }
-        }
-        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, p.line_hi), StrokeKind::Inside);
-        // Its side's name, its metal and its energy, as the HUD's top bar has them.
-        let y = rect.center().y;
-        let mut x = rect.left() + 12.0;
-        let name = painter.layout_no_wrap("ARM".into(), display(20.0), p.accent);
-        let width = name.size().x;
-        painter.galley(pos2(x, y - name.size().y / 2.0), name, p.accent);
-        x += width + 16.0;
-        let bars = [(t("METAL"), p.metal_bar, 0.7f32), (t("ENERGY"), p.energy_bar, 0.45)].map(|(label, colour, fill)| (painter.layout_no_wrap(label.to_string(), strong(11.0), p.steel), colour, fill));
-        // (The two bars as wide as each other in what the words leave.)
-        let words: f32 = bars.iter().map(|(words, _, _)| words.size().x + 8.0).sum();
-        let width = ((rect.right() - 12.0 - x - words - 14.0) / 2.0).clamp(30.0, 140.0);
-        for (words, colour, fill) in bars {
-            let w = words.size().x;
-            painter.galley(pos2(x, y - words.size().y / 2.0), words, p.steel);
-            x += w + 8.0;
-            let bar = Rect::from_min_size(pos2(x, y - 6.0), vec2(width, 12.0));
-            if bar.right() > rect.right() - 8.0 { break; }
-            painter.rect_filled(bar, CornerRadius::ZERO, p.inset);
-            painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * fill, bar.height())), CornerRadius::ZERO, colour);
-            x = bar.right() + 14.0;
-        }
-        // Its panels' picture, as on the command deck's plates: lit along its top and left edges,
-        // shaded opposite.
-        if let Some(panel) = &panel {
-            let (plate, _) = ui.allocate_exact_size(vec2(rect.width(), 30.0), Sense::hover());
-            let painter = ui.painter_at(plate);
-            let size = panel.size_vec2().max(vec2(1.0, 1.0));
-            painter.image(panel.id(), plate, Rect::from_min_max(pos2(0.0, 0.0), pos2(plate.width() / size.x, plate.height() / size.y)), Color32::WHITE);
-            painter.hline(plate.x_range(), plate.min.y + 0.5, Stroke::new(1.0, Color32::from_white_alpha(48)));
-            painter.vline(plate.min.x + 0.5, plate.y_range(), Stroke::new(1.0, Color32::from_white_alpha(24)));
-            painter.hline(plate.x_range(), plate.max.y - 0.5, Stroke::new(1.0, Color32::from_black_alpha(160)));
-            painter.vline(plate.max.x - 0.5, plate.y_range(), Stroke::new(1.0, Color32::from_black_alpha(130)));
-        }
+        crate::theme_preview::paint(ui, rect, &p, crate::theme_preview::Pictures { column: column.as_ref(), bar: bar.as_ref() });
         // Its colours, each with its name in mod.toml and its value (to screen readers too).
         let colours = [("accent", p.accent), ("text", p.text), ("dim", p.steel), ("panel", p.panel), ("metal", p.metal_bar), ("energy", p.energy_bar), ("good", p.good), ("bad", p.bad), ("info", p.info)];
         ui.horizontal_wrapped(|ui| {

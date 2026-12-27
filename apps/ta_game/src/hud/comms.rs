@@ -32,6 +32,8 @@ const SLIDE: f64 = 0.28;
 const WAIT: f64 = 6.0;
 /// The card's widest, its padding, and its screen.
 const WIDTH: f32 = 400.0;
+/// Between the battlefield's left edge and the card.
+const BESIDE: f32 = 14.0;
 const PAD: f32 = 10.0;
 const SCREEN: f32 = 88.0;
 
@@ -129,7 +131,7 @@ impl Hud {
         // Where: the top left of the battlefield, under a goals or lesson panel up in that
         // corner (as laid out last frame).
         let free = self.free_view(ctx);
-        let width = WIDTH.min(free.width() - 28.0).max(260.0);
+        let width = width_in(free.width());
         let top = ["scenario_goals", "conquest_goals", "tutorial", "ceasefire"]
             .iter()
             .filter_map(|id| ctx.memory(|m| m.area_rect(egui::Id::new(*id))))
@@ -144,7 +146,7 @@ impl Hud {
         let ease = 1.0 - (1.0 - enter).powi(3);
         let slide = if still { 0.0 } else { (1.0 - ease) * (width + 30.0) + (1.0 - leave) * 24.0 };
         let opacity = if still { enter.min(leave) } else { leave.min(0.35 + 0.65 * ease) };
-        let at = pos2(free.left() + 14.0 - slide, top);
+        let at = pos2(free.left() + BESIDE - slide, top);
         let side = game.sim.players.get(shown.player as usize).map(|p| p.side.to_uppercase()).unwrap_or_default();
         let colour = game.sim.players.get(shown.player as usize).map_or(pal().accent, |p| crate::palette::team_color(p.color));
         egui::Area::new(egui::Id::new("transmission")).order(egui::Order::Middle).fixed_pos(at).interactable(false).show(ctx, |ui| {
@@ -153,6 +155,15 @@ impl Hud {
             card(ui, shown, width, now, still, pic, &side, colour);
         });
     }
+}
+
+/// How wide a transmission's card is in a battlefield `free` points wide, and how far into it that reaches.
+fn width_in(free: f32) -> f32 {
+    WIDTH.min(free - 2.0 * BESIDE).max(260.0)
+}
+
+pub(super) fn reach(free: f32) -> f32 {
+    BESIDE + width_in(free)
 }
 
 /// The card: plate, screen, header, name and title, the words typed so far, the voice's trace.

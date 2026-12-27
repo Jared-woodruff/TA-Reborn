@@ -1,5 +1,5 @@
-//! The modern HUD's top bar. From the left: the side, the stores of metal and energy
-//! ([`super::economy`]), the units, the clock, the wind and the idle counters; at its right end the
+//! The bar over the battlefield (see [`super::frame`]). From the left: the stores of metal and energy
+//! ([`super::economy`]), the units, the wind, the clock and the idle counters; at its right end the
 //! menus (MENU, the map's overlays, SHARE with allies), the pace when it is not the battle's own and
 //! the connection.
 //!
@@ -23,31 +23,31 @@ use crate::theme::*;
 /// it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Tier {
-    /// The stores with the least gauges and without their names, the units without their limit and
+    /// The stores with the shortest bars and without their names, the units without their limit and
     /// the idle counters.
     Bare,
-    /// The stores named, and the unit limit too.
+    /// The stores named.
+    Named,
+    /// The unit limit too.
     Least,
     /// The clock too.
     Tight,
-    /// The side too, and gauges with room for a warning beside the amount.
+    /// The wind too: everything, and from here on with longer bars.
     Narrow,
-    /// The wind too.
     Medium,
-    /// Everything: the stores' last minutes too, as sparklines.
     Wide,
 }
 
 impl Tier {
     /// The fullest first.
-    pub(super) const ALL: [Tier; 6] = [Tier::Wide, Tier::Medium, Tier::Narrow, Tier::Tight, Tier::Least, Tier::Bare];
+    pub(super) const ALL: [Tier; 7] = [Tier::Wide, Tier::Medium, Tier::Narrow, Tier::Tight, Tier::Least, Tier::Named, Tier::Bare];
 
-    /// The gap before each part (a little less where the wind has its place too: in English, with a
-    /// limit of four figures, it has one on a full HD screen at 150% then).
+    /// The gap before each part.
     fn gap(self) -> f32 {
         match self {
-            Tier::Wide | Tier::Narrow => 20.0,
-            Tier::Medium => 18.0,
+            Tier::Wide => 24.0,
+            Tier::Medium => 20.0,
+            Tier::Narrow => 16.0,
             _ => 12.0,
         }
     }
@@ -55,10 +55,9 @@ impl Tier {
     fn parts(self) -> &'static [Part] {
         use Part::*;
         match self {
-            Tier::Wide | Tier::Medium => &[Side, Metal, Energy, Units, Clock, Wind, Builders, Factories],
-            Tier::Narrow => &[Side, Metal, Energy, Units, Clock, Builders, Factories],
+            Tier::Wide | Tier::Medium | Tier::Narrow => &[Metal, Energy, Units, Wind, Clock, Builders, Factories],
             Tier::Tight => &[Metal, Energy, Units, Clock, Builders, Factories],
-            Tier::Least | Tier::Bare => &[Metal, Energy, Units, Builders, Factories],
+            Tier::Least | Tier::Named | Tier::Bare => &[Metal, Energy, Units, Builders, Factories],
         }
     }
 }
@@ -66,7 +65,6 @@ impl Tier {
 /// What stands on the bar's left end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
-    Side,
     Metal,
     Energy,
     Units,
@@ -78,7 +76,6 @@ enum Part {
 
 /// What the left end says, for its places to be measured by.
 struct Says {
-    side: String,
     units: u32,
     /// The battle's unit limit, when it has one.
     limit: Option<u32>,
@@ -92,12 +89,14 @@ const WIND_TIP: &str = n("How hard the wind blows now: what each wind generator 
 
 /// The bar's gap between two buttons that stand together.
 const CHIP_GAP: f32 = 6.0;
-/// How high the bar's buttons are.
+/// How high the bar's buttons are; and where the middle of its line is from its top (the stores' figures stand under that,
+/// [`economy::UNDER`]).
 const BUTTON: f32 = 22.0;
+pub(super) const LINE: f32 = 16.0;
 
 impl Says {
     fn units(&self, tier: Tier) -> String {
-        self.limit.filter(|_| tier > Tier::Bare).map_or_else(|| self.units.to_string(), |limit| format!("{} / {limit}", self.units))
+        self.limit.filter(|_| tier > Tier::Named).map_or_else(|| self.units.to_string(), |limit| format!("{} / {limit}", self.units))
     }
 
     fn clock(&self) -> String {
@@ -125,7 +124,7 @@ impl Says {
         match part {
             Part::Units => {
                 let most = digits(self.limit.unwrap_or(0).max(self.units), 3);
-                if self.limit.is_some() && tier > Tier::Bare { format!("{most} / {most}") } else { most }
+                if self.limit.is_some() && tier > Tier::Named { format!("{most} / {most}") } else { most }
             }
             Part::Clock => if self.secs >= 36_000 { "00:00:00" } else if self.secs >= 3600 { "0:00:00" } else { "00:00" }.to_string(),
             Part::Wind => digits(self.wind.max(0) as u32, 2),
@@ -136,36 +135,30 @@ impl Says {
     /// How wide `part`'s place is in `tier`.
     fn width(&self, ui: &egui::Ui, part: Part, tier: Tier) -> f32 {
         match part {
-            Part::Side => galley(ui, side_name(&self.side)).size().x + 2.0,
             Part::Metal => economy::readout_width(ui, n("METAL"), &self.figures[0], tier),
             Part::Energy => economy::readout_width(ui, n("ENERGY"), &self.figures[1], tier),
             Part::Units => stat_width(ui, n("UNITS"), &self.most(part, tier)),
-            Part::Clock => stat_width(ui, n("TIME"), &self.most(part, tier)),
+            Part::Clock => stat_width(ui, "", &self.most(part, tier)),
             Part::Wind => stat_width(ui, n("WIND"), &self.most(part, tier)),
             Part::Builders | Part::Factories => 40.0 + 2.0 * figure_width(ui.painter(), &strong(12.0)),
         }
     }
 
-    /// The parts `tier` shows from the left, each with where its place begins and ends; and how wide
-    /// they are together.
-    fn places(&self, ui: &egui::Ui, tier: Tier) -> (Vec<(Part, egui::Rangef)>, f32) {
+    /// The parts `tier` shows from the left, each with where its place begins and ends, the stores' so much `longer` than
+    /// they have to be; and how wide they are together.
+    fn places(&self, ui: &egui::Ui, tier: Tier, longer: f32) -> (Vec<(Part, egui::Rangef)>, f32) {
         let mut x = 0.0;
         let mut places = Vec::new();
         for &part in tier.parts() {
             if x > 0.0 {
                 x += if part == Part::Factories { CHIP_GAP } else { tier.gap() };
             }
-            let width = self.width(ui, part, tier).ceil();
+            let width = self.width(ui, part, tier).ceil() + if matches!(part, Part::Metal | Part::Energy) { longer } else { 0.0 };
             places.push((part, egui::Rangef::new(x, x + width)));
             x += width;
         }
         (places, x)
     }
-}
-
-/// The side's name, as the bar's title.
-fn side_name(side: &str) -> RichText {
-    RichText::new(ta_ui::i18n::upper(side)).font(display(20.0))
 }
 
 /// How wide a caption with its value is, `most` the most the value can say (a 0 for any figure).
@@ -174,17 +167,21 @@ fn stat_width(ui: &egui::Ui, label: &str, most: &str) -> f32 {
     let rest: String = most.chars().filter(|c| *c != '0').collect();
     // (The interface's figures are all as wide as each other; those of a mod's own lettering may not be.)
     let figures = wide(most).max(most.matches('0').count() as f32 * figure_width(ui.painter(), &value(12.5)) + wide(&rest));
-    galley(ui, caption(label)).size().x + 5.0 + figures + 1.0
+    figures + 1.0 + if label.is_empty() { 0.0 } else { galley(ui, caption(label)).size().x + 5.0 }
 }
 
-/// A caption and its value in their place ("UNITS 12 / 1500").
-fn stat(ui: &egui::Ui, place: Rect, label: &'static str, value: String, color: Color32) -> egui::Response {
+/// A caption and its value in their place ("UNITS 12 / 1500"); not `named`, the value alone (the clock's, which needs none
+/// but for a screen reader).
+fn stat(ui: &egui::Ui, place: Rect, label: &'static str, named: bool, value: String, color: Color32) -> egui::Response {
     let said = format!("{} {value}", t(label));
-    let label_galley = galley(ui, caption(label));
     let value = galley(ui, RichText::new(value).font(crate::theme::value(12.5)).color(color));
     let painter = ui.painter();
-    let x = place.left() + label_galley.size().x + 5.0;
-    painter.galley(pos2(place.left(), place.center().y - label_galley.size().y / 2.0), label_galley, pal().steel);
+    let mut x = place.left();
+    if named {
+        let label = galley(ui, caption(label));
+        x += label.size().x + 5.0;
+        painter.galley(pos2(place.left(), place.center().y - label.size().y / 2.0), label, pal().steel);
+    }
     painter.galley(pos2(x, place.center().y - value.size().y / 2.0), value, color);
     let response = ui.interact(place, ui.id().with(label), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &said));
@@ -265,19 +262,32 @@ impl Ends {
     }
 }
 
-/// How the bar's two ends share its `width`: whether the right one is shown short, how much of the
-/// bar is left to the other and what that shows. The right end gives way first where the left's
-/// stores would lose their names beside it.
-fn fit(ui: &egui::Ui, width: f32, says: &Says, ends: &Ends) -> (bool, f32, Tier) {
-    let left = |short: bool| width - ends.width(ui, short) - ENDS_GAP;
-    let tier = |room: f32| Tier::ALL.into_iter().find(|&tier| says.places(ui, tier).1 <= room).unwrap_or(Tier::Bare);
-    let (room, whole) = (left(false), tier(left(false)));
-    if whole > Tier::Bare { (false, room, whole) } else { (true, left(true), tier(left(true))) }
+/// How the bar's two ends share it.
+struct Shares {
+    /// The right one is shown short.
+    short: bool,
+    /// How much of the bar is left to the other, what that shows, and how much longer its stores' bars are than they have
+    /// to be: what room there is over is theirs.
+    room: f32,
+    tier: Tier,
+    longer: f32,
+}
+
+/// How they share its `width`: the right end gives way first where the left's stores would lose their names beside it.
+fn fit(ui: &egui::Ui, width: f32, says: &Says, ends: &Ends) -> Shares {
+    let left = |short: bool| {
+        let room = width - ends.width(ui, short) - ENDS_GAP;
+        let tier = Tier::ALL.into_iter().find(|&tier| says.places(ui, tier, 0.0).1 <= room).unwrap_or(Tier::Bare);
+        let over = ((room - says.places(ui, tier, 0.0).1) / 2.0).floor();
+        Shares { short, room, tier, longer: over.min(economy::bar_length(Tier::Wide) - economy::bar_length(tier)).max(0.0) }
+    };
+    let whole = left(false);
+    if whole.tier > Tier::Bare { whole } else { left(true) }
 }
 
 /// The least gap between the bar's two ends, and the space each side of a menu's word.
 const ENDS_GAP: f32 = 14.0;
-const MENU_PAD: f32 = 9.0;
+const MENU_PAD: f32 = 11.0;
 
 fn menu_words(ui: &egui::Ui, words: &str) -> std::sync::Arc<egui::Galley> {
     galley(ui, RichText::new(words).font(strong(11.0)))
@@ -311,22 +321,15 @@ fn pace_width(ui: &egui::Ui, short: bool) -> f32 {
 }
 
 impl Hud {
-    pub(super) fn top_bar(&mut self, root: &mut egui::Ui, game: &Game) {
-        let frame = egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 5, bottom: 6 });
-        let bar = egui::Panel::top("resources").frame(frame).show(root, |ui| {
-            // (The side's panel metal goes here, behind, once the bar's size is known.)
-            let background = ui.painter().add(egui::Shape::Noop);
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BUTTON), Sense::hover());
-            let says = self.says(ui, game);
-            let (short, room, tier) = fit(ui, rect.width(), &says, &Ends::of(ui, game));
-            let mut right = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-            right.spacing_mut().item_spacing.x = CHIP_GAP;
-            self.bar_menus(&mut right, game, short);
-            self.bar_left(ui, Rect::from_min_size(rect.min, vec2(room, rect.height())), game, &says, tier);
-            background
-        });
-        root.painter().set(bar.inner, self.skin.top(root.ctx(), bar.response.rect));
-        self.top_bar_bottom = bar.response.rect.bottom();
+    /// The bar's contents over `rect`.
+    pub(super) fn top_bar(&mut self, ui: &mut egui::Ui, rect: Rect, game: &Game) {
+        let says = self.says(ui, game);
+        let shares = fit(ui, rect.width(), &says, &Ends::of(ui, game));
+        let line = Rect::from_min_size(rect.min + vec2(0.0, LINE - BUTTON / 2.0), vec2(rect.width(), BUTTON));
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(line).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        right.spacing_mut().item_spacing.x = CHIP_GAP;
+        self.bar_menus(&mut right, game, shares.short);
+        self.bar_left(ui, Rect::from_min_size(rect.min, vec2(shares.room, rect.height())), line, game, &says, &shares);
     }
 
     /// What the bar's left end says now, the places of its figures as wide as they have come to need.
@@ -336,7 +339,6 @@ impl Hud {
             economy::figure_places(ui, store, &mut self.figure_widths[k]);
         }
         Says {
-            side: p.side.clone(),
             units: p.unit_count,
             limit: (game.sim.unit_limit < u32::MAX).then_some(game.sim.unit_limit),
             secs: (game.sim.tick / 30) as u32,
@@ -345,23 +347,21 @@ impl Hud {
         }
     }
 
-    /// The bar's left end in `room`, as much of it as `tier` shows.
-    fn bar_left(&mut self, ui: &egui::Ui, room: Rect, game: &Game, says: &Says, tier: Tier) {
-        let time = ui.input(|i| i.time);
+    /// The bar's left end in `room`, as much of it as there is room for (`shares`): on the bar's `line` all but the stores,
+    /// which are as tall as the bar.
+    fn bar_left(&mut self, ui: &egui::Ui, room: Rect, line: Rect, game: &Game, says: &Says, shares: &Shares) {
+        let (tier, time) = (shares.tier, ui.input(|i| i.time));
         let stores = self.stores(game, time);
         let mut readouts = [Rect::NOTHING; 2];
-        for (part, xs) in says.places(ui, tier).0 {
-            let place = Rect::from_x_y_ranges(egui::Rangef::new(room.left() + xs.min, room.left() + xs.max), room.y_range());
+        for (part, xs) in says.places(ui, tier, shares.longer).0 {
+            let down = if matches!(part, Part::Metal | Part::Energy) { room.y_range() } else { line.y_range() };
+            let place = Rect::from_x_y_ranges(egui::Rangef::new(room.left() + xs.min, room.left() + xs.max), down);
             match part {
-                Part::Side => {
-                    let name = galley(ui, side_name(&says.side));
-                    metal::embossed(ui.painter(), pos2(place.left() + 1.0, place.center().y - name.size().y / 2.0), name, pal().accent);
-                }
                 Part::Metal => readouts[0] = place,
                 Part::Energy => readouts[1] = place,
                 Part::Units => {
                     let full = says.limit.is_some_and(|limit| says.units >= limit);
-                    let units = stat(ui, place, n("UNITS"), says.units(tier), if full { pal().bad } else { pal().text });
+                    let units = stat(ui, place, n("UNITS"), true, says.units(tier), if full { pal().bad } else { pal().text });
                     let limit = says.limit.map(|_| t("Factories and builders wait while you are at the unit limit.").to_string());
                     let rest = says.left_out(tier).filter(|_| !tier.parts().contains(&Part::Clock));
                     if limit.is_some() || rest.is_some() {
@@ -369,13 +369,11 @@ impl Hud {
                     }
                 }
                 Part::Clock => {
-                    let clock = stat(ui, place, n("TIME"), says.clock(), pal().text);
-                    if let Some(rest) = says.left_out(tier) {
-                        clock.on_hover_text(rest);
-                    }
+                    let clock = stat(ui, place, n("TIME"), false, says.clock(), pal().text);
+                    clock.on_hover_text(std::iter::once(t("TIME").to_string()).chain(says.left_out(tier)).collect::<Vec<_>>().join("\n"));
                 }
                 Part::Wind => {
-                    stat(ui, place, n("WIND"), says.wind.to_string(), pal().text).on_hover_text(t(WIND_TIP));
+                    stat(ui, place, n("WIND"), true, says.wind.to_string(), pal().text).on_hover_text(t(WIND_TIP));
                 }
                 Part::Builders => {
                     let idle = game.idle_builders().len();
@@ -397,7 +395,7 @@ impl Hud {
                 }
             }
         }
-        self.economy_readout(ui, game.hud_player(), readouts, &stores, tier, time);
+        self.economy_readout(ui, game.hud_player(), readouts, &stores, tier, shares.longer, time);
     }
 
     /// The menus at the bar's right end (the map overlays in one, the one shown named on it; with
@@ -455,16 +453,17 @@ impl Hud {
 mod tests {
     use super::*;
 
-    /// How the bar shares `width` points of screen between its ends, as the game lays it out: the
+    /// How the bar beside the column shares its room between its ends in a window `width` points wide, as the game lays it out: the
     /// room its left end has, what that shows and its places; the right end drawn, to hold its width to
     /// what was reckoned.
     fn laid_out(ctx: &egui::Context, width: f32, says: &Says, overlay: Option<Overlay>, allies: bool) -> (bool, f32, Tier, Vec<(Part, egui::Rangef)>, f32) {
         let mut out = None;
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.0))), ..Default::default() };
         ctx.run_ui(input, |ui| {
-            let rect = Rect::from_min_size(pos2(10.0, 5.0), vec2(width - 20.0, BUTTON));
+            let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, (width * 9.0 / 16.0).round()));
+            let rect = Rect::from_min_size(pos2(10.0, 5.0), vec2(width - crate::hud::frame::column_width(window) - 18.0, BUTTON));
             let ends = Ends { overlay, allies, net: 0.0 };
-            let (short, room, tier) = fit(ui, rect.width(), says, &ends);
+            let Shares { short, room, tier, longer } = fit(ui, rect.width(), says, &ends);
             let mut right = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
             right.spacing_mut().item_spacing.x = CHIP_GAP;
             menu_button(&mut right, t("MENU"), false);
@@ -474,7 +473,7 @@ mod tests {
             }
             let drawn = right.min_rect().width() + CHIP_GAP + pace_width(ui, short);
             assert!((drawn - ends.width(ui, short)).abs() < 1.0, "drawn {drawn}, reckoned {}", ends.width(ui, short));
-            let (places, takes) = says.places(ui, tier);
+            let (places, takes) = says.places(ui, tier, longer);
             out = Some((short, room, tier, places, takes));
         })
         .drop_without_applying_deltas();
@@ -485,14 +484,14 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install_compact(&ctx);
         let mut wide = 0.0;
-        ctx.run_ui(egui::RawInput::default(), |ui| wide = galley(ui, RichText::new(figure).font(value(12.0))).size().x).drop_without_applying_deltas();
-        Says { side: "CORE".into(), units, limit, secs, wind: 27, figures: [[wide; 2]; 2] }
+        ctx.run_ui(egui::RawInput::default(), |ui| wide = galley(ui, RichText::new(figure).font(economy::rate_font())).size().x).drop_without_applying_deltas();
+        Says { units, limit, secs, wind: 27, figures: [[wide; 2]; 2] }
     }
 
     /// Where the bar has no place for the clock or the wind, a tip tells them.
     #[test]
     fn what_the_bar_leaves_out_is_in_a_tip() {
-        let says = says(3, Some(250), 65, "-888.8");
+        let says = says(3, Some(250), 65, "-88.8");
         assert_eq!(says.left_out(Tier::Wide), None);
         assert_eq!(says.left_out(Tier::Medium), None);
         assert!(says.left_out(Tier::Tight).is_some_and(|tip| tip.starts_with("WIND 27")));
@@ -527,7 +526,7 @@ mod tests {
         crate::hud::languages::each("hud::top_bar::tests::the_left_end_keeps_clear_of_the_menus", &crate::hud::languages::ALL, |code| {
             let ctx = egui::Context::default();
             crate::theme::install_compact(&ctx);
-            for (what, says) in [("a battle's start", says(3, Some(250), 5, "-888.8")), ("a war", says(5001, Some(1500), 5000, "-1234.5")), ("a greater war", says(12_345, Some(20_000), 40_000, "+12345.6"))] {
+            for (what, says) in [("a battle's start", says(3, Some(250), 5, "-88.8")), ("a war", says(5001, Some(1500), 5000, "-1,234")), ("a greater war", says(12_345, Some(20_000), 40_000, "+12,345"))] {
                 for width in [1024.0, 1067.0, 1160.0, 1280.0, 1297.0, 1440.0, 1600.0, 1920.0, 2293.0, 2560.0] {
                     for (overlay, allies) in [(None, false), (None, true), (Some(Overlay::Path), true)] {
                         let (short, room, tier, places, takes) = laid_out(&ctx, width, &says, overlay, allies);
