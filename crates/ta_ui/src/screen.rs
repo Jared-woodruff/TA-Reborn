@@ -7,6 +7,7 @@ use std::sync::Arc;
 use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, Galley, Id, Layout, Pos2, Rect, Response, RichText, Sense, Shape, Ui, UiBuilder, Vec2, pos2, vec2};
 
+use crate::i18n::{n, tf};
 use crate::steel::{self, Lamp, Piece, Works};
 use crate::theme::*;
 use crate::{metal, motion, widgets};
@@ -92,9 +93,12 @@ impl Screen {
     }
 
     /// Its glass, before what it holds.
-    pub fn glass(&self, ui: &Ui) {
+    pub fn glass(&self, ui: &Ui) { self.glass_of(ui, PANEL); }
+
+    /// [`Screen::glass`], in `colour` (a warm one, for words).
+    pub fn glass_of(&self, ui: &Ui, colour: Color32) {
         let mut works = Works::new(ui.ctx(), self.weight);
-        works.of(self.path.expand(steel::reach(self.weight))).glass(self.path, PANEL);
+        works.of(self.path.expand(steel::reach(self.weight))).glass(self.path, colour);
         ui.painter().add(works.done());
     }
 
@@ -220,8 +224,31 @@ impl<'a> Fact<'a> {
     pub fn lit(mut self, lit: bool) -> Self { self.lit = lit; self }
 }
 
+/// The ends of the scales a world is measured on: about the most of any of TA's maps (nine in ten have winds up to 50,
+/// tides up to 30 and a gravity of 80 to 125).
+const WINDIEST: f64 = 60.0;
+const STRONGEST_TIDES: f64 = 45.0;
+const HEAVIEST: f64 = 200.0;
+
+/// What a world is like to build and to fight on, each on its scale: its winds from the least to the most, its tides and
+/// its gravity, in whole numbers.
+pub fn climate(winds: (f64, f64), tides: f64, gravity: f64) -> [Fact<'static>; 3] {
+    let whole = |value: f64| format!("{value:.0}");
+    let (low, high) = (whole(winds.0), whole(winds.1));
+    let winds_told = if low == high { low } else { tf("{low} to {high}", &[("low", &low), ("high", &high)]) };
+    let share = |value: f64, most: f64| (value / most) as f32;
+    [
+        Fact::new(n("WIND"), winds_told).scale(share(winds.0, WINDIEST), share(winds.1, WINDIEST)),
+        Fact::new(n("TIDES"), whole(tides)).scale(0.0, share(tides, STRONGEST_TIDES)),
+        Fact::new(n("GRAVITY"), whole(gravity)).scale(0.0, share(gravity, HEAVIEST)),
+    ]
+}
+
 /// Facts one under the other, on lines of their own; the lights of those that are measured stand in one column.
-pub fn facts(ui: &mut Ui, facts: &[Fact<'_>]) {
+pub fn facts(ui: &mut Ui, facts: &[Fact<'_>]) { facts_on(ui, facts, FACT); }
+
+/// [`facts`] on lines so `high`: closer than [`FACT`], where there is little room for them.
+pub fn facts_on(ui: &mut Ui, facts: &[Fact<'_>], high: f32) {
     const LIGHTS: Vec2 = vec2(86.0, 8.0);
     let width = ui.available_width();
     let words: Vec<_> = facts.iter().map(|fact| {
@@ -235,7 +262,7 @@ pub fn facts(ui: &mut Ui, facts: &[Fact<'_>]) {
     let lights = width - widest(&|at| words[at].1.size().x) - 14.0 - LIGHTS.x;
     let shown = lights >= widest(&|at| words[at].0.size().x) + 14.0;
     for (fact, (caption, value)) in facts.iter().zip(words) {
-        let (rect, response) = ui.allocate_exact_size(vec2(width, FACT), Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, high), Sense::hover());
         let middle = rect.center().y;
         ui.painter().galley_with_override_text_color(level_with(&caption, rect.left(), middle), caption, if fact.lit { CREAM_BRIGHT } else { CREAM_DIM });
         if let Some((from, to)) = fact.scale.filter(|_| shown) {

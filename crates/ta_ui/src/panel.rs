@@ -766,6 +766,55 @@ fn page_shown<R>(ctx: &egui::Context, id: Id, panel: Panel<'_>, add_contents: im
     shown.inner
 }
 
+/// A page without a panel round it: its screens and controls stand straight on what is behind it, all over the window. It
+/// comes in and goes out as a [`page`] does; `add` is given the room there is, the whole window, and no less than `least`:
+/// a smaller window shows all of it smaller. (The way back is the page's own to give, and to ask Escape for:
+/// [`escape_goes_back`].)
+pub fn open_page<R>(ctx: &egui::Context, id: impl Hash + std::fmt::Debug, least: Vec2, add: impl FnOnce(&mut Ui, Rect) -> R) -> R {
+    // (TA Reborn's own look, as a panel has.)
+    crate::theme::reborn_on(ctx, || open_page_shown(ctx, Id::new(id), least, true, add))
+}
+
+/// An [`open_page`] with an entrance of its own (a battle's result, whose wall comes down): it is there at once, for
+/// `add` to bring in what it shows; it goes out as any other.
+pub fn standing_page<R>(ctx: &egui::Context, id: impl Hash + std::fmt::Debug, least: Vec2, add: impl FnOnce(&mut Ui, Rect) -> R) -> R {
+    crate::theme::reborn_on(ctx, || open_page_shown(ctx, Id::new(id), least, false, add))
+}
+
+/// The room of a page laid out for no less than `least` in a window of `screen`, and how it is brought into that.
+fn open_room(screen: Rect, least: Vec2) -> (Rect, TSTransform) {
+    let scale = (screen.width() / least.x.max(1.0)).min(screen.height() / least.y.max(1.0)).min(1.0);
+    if scale >= 0.995 {
+        return (screen, TSTransform::IDENTITY);
+    }
+    let from = screen.min.to_vec2();
+    (Rect::from_min_size(screen.min, screen.size() / scale), TSTransform::from_translation(from) * TSTransform::from_scaling(scale) * TSTransform::from_translation(-from))
+}
+
+fn open_page_shown<R>(ctx: &egui::Context, id: Id, least: Vec2, slides: bool, add: impl FnOnce(&mut Ui, Rect) -> R) -> R {
+    let (t, direction) = if slides { entrance_held(ctx, id, PAGE_TIME, exits_run(ctx) && !settled(ctx, id)) } else { (1.0, Direction::Forward) };
+    let slide = if direction == Direction::Back { -PAGE_SLIDE } else { PAGE_SLIDE };
+    let (room, transform) = open_room(ctx.content_rect(), least);
+    let layer = egui::LayerId::new(Order::Middle, id);
+    if ctx.layer_transform_to_global(layer).unwrap_or(TSTransform::IDENTITY) != transform {
+        ctx.set_transform_layer(layer, transform);
+    }
+    let shown = Area::new(id).order(Order::Middle).fixed_pos(room.min).constrain(false).fade_in(false).show(ctx, |ui| {
+        // (What runs off the window's edge goes on past it: the clip slides with the page.)
+        ui.set_clip_rect(room.expand(PAGE_BEYOND));
+        ui.set_min_size(room.size());
+        crate::pad::page_on(ctx, ui.layer_id());
+        ui.multiply_opacity(t);
+        ui.with_visual_transform(TSTransform::from_translation(vec2(slide * (1.0 - t), 0.0)), |ui| ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| add(ui, room)).inner).inner
+    });
+    settle(ctx, id, room);
+    remember(ctx, layer, Leaves::Page);
+    shown.inner
+}
+
+/// How far beyond the window's edge what runs off an [`open_page`] goes: its end is not seen as the page slides.
+pub const PAGE_BEYOND: f32 = PAGE_SLIDE + 24.0;
+
 /// Space kept round a page that has to shrink to fit.
 const FIT_MARGIN: f32 = 10.0;
 
@@ -1113,6 +1162,41 @@ fn row(ui: &mut Ui, selected: bool, enabled: bool, number: Option<(usize, usize)
         painter.galley(pos2(rect.max.x - 10.0 - right.size().x, rect.center().y - right.size().y / 2.0), right, if enabled { STEEL } else { STEEL_DIM });
     }
     focus_ring(ui, &response, rect.shrink(7.0));
+    if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
+}
+
+/// One of the choices of a list that says what each of them comes to: its `name`, `about` it in a sentence or two under
+/// that (nothing: it is a line high), and `tag` at its right, a word ("STANDARD"); all of them translated. The one chosen
+/// has green light behind it.
+pub fn choice(ui: &mut Ui, name: &str, about: &str, tag: Option<&str>, on: bool) -> Response {
+    const IN: f32 = 12.0;
+    let (width, enabled) = (ui.available_width(), ui.is_enabled());
+    let tag = tag.map(|tag| galley(ui, RichText::new(tag).font(label(10.5))));
+    let room = width - 2.0 * IN - tag.as_ref().map_or(0.0, |tag| tag.size().x + 10.0);
+    let title = crate::widgets::fitted_galley(ui, |size| RichText::new(name).font(value(size)), 15.0, room.max(1.0), 0.75);
+    let words = (!about.is_empty()).then(|| wrapped_galley(ui, RichText::new(about).font(body(12.5)), (width - 2.0 * IN).max(1.0)));
+    let height = words.as_ref().map_or(LIST_ROW, |words| (title.size().y + words.size().y + 13.0).round());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, enabled, on, if about.is_empty() { name.to_owned() } else { format!("{name}: {about}") }));
+    reveal_focus(ui, &response);
+    if response.clicked() {
+        sound::play(ui.ctx(), UiSound::Toggle);
+    }
+    if ui.is_rect_visible(rect) {
+        let hot = enabled && (response.hovered() || response.has_focus());
+        let painter = ui.painter();
+        row_state(painter, rect, on, hot);
+        let top = if words.is_some() { rect.min.y + 6.0 } else { rect.center().y - title.size().y / 2.0 };
+        let level = top + title.size().y / 2.0;
+        painter.galley(pos2(rect.min.x + IN, top), title, if on { CREAM_BRIGHT } else if hot { TEXT_BRIGHT } else { TEXT });
+        if let Some(words) = words {
+            painter.galley(pos2(rect.min.x + IN, rect.max.y - 7.0 - words.size().y), words, if hot || on { STEEL } else { STEEL_DIM });
+        }
+        if let Some(tag) = tag {
+            painter.galley(pos2(rect.max.x - IN - tag.size().x, level - tag.size().y / 2.0), tag, STEEL_DIM);
+        }
+        focus_ring(ui, &response, rect.shrink(4.0));
+    }
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
 }
 

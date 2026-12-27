@@ -3208,10 +3208,15 @@ where the units go (`hud/domain.rs`, below).
   (`Slab`: a plain button, the main one with green light behind its glass, one that ends or deletes
   something, a field, an order's plate), `screen`, `bezel`, `seam`, `lamp`; and the lettering,
   `embossed` and `slab_text`. `screen::Screen` is a great screen in its frame, joined to the next by
-  conduits, its steel lighter in a small window; `logo` the game's name, whole and as far as the
+  conduits, its steel lighter in a small window, and `panel::open_page` a page of such screens that stand on
+  the wall itself, with no panel round them (the skirmish's; `standing_page` with an entrance of its own, the
+  result's): laid out for the window, shown smaller where that has less than the page's least room, and what
+  runs off it drawn as far as `PAGE_BEYOND`; `logo` the game's name, whole and as far as the
   nanolathe has built it (`great`) or flat for a header (`tools/branding/logo.py`, `render.py`); `mint`
-  strikes the medals and insignia from their dies at the size they are shown at; `progress` is the row
-  of lights. `specimen` draws them all on sheets, for looking at.
+  strikes the medals and insignia from their dies at the size they are shown at, and in `mint::armour` cuts
+  great words out of armour plate, whole or scorched, from the letters' own outlines (the system's for the
+  scripts Sofia Sans lacks): one word's plates are the same in every size of it asked for at once; `progress`
+  is the row of lights. `specimen` draws them all on sheets, for looking at.
   `widgets` has the buttons (`ActionButton`), cards, switches, segmented selectors, drop-downs and the
   navigation (three lamps alight on the page shown); `panel` the chrome: `Panel` (a screen in its
   frame; a header with the title, a subtitle, lamps where something is wrong or wants seeing to, back
@@ -4351,12 +4356,23 @@ where the units go (`hud/domain.rs`, below).
   ends the game, unit limit, random start positions (`setup::assign_starts`, drawn from
   the game seed so every peer agrees), movement (`GameRules::give_way`, "Formations, units
   give way": `Sim::local_avoidance` and `Sim::group_formations`; off keeps TA's movement bit
-  for bit; missions and scenarios keep it off). The skirmish page shows them under two tabs,
-  RULES and MUTATORS (`menu::battle_options`, the lobby's too), keeps the last setup in the
-  profile's `skirmish.toml` (`Menu::keep_skirmish`, `restore_skirmish`: map, players, rules,
-  not the unit limit the settings give; `--rematch`, the launcher's REMATCH, starts it again at
-  once: `Menu::rematch`), picks a map at random with room for the players and sets the teams at
-  a click (free for all, the player against the rest).
+  for bit; missions and scenarios keep it off). In words, on their plates and in their dialog they
+  are `menu/rules.rs`'s, the skirmish's and the lobby's alike: `Rule`, what each can be and what that
+  comes to; `rule_plate`, one of them, which opens the list of its choices; `mutators_plate`, and the
+  lobby's `rules_plate` for all of them; `rules_dialog`, everything at once under two tabs, RULES and
+  MUTATORS.
+* **The skirmish's page** (`menu/skirmish.rs`, `--open-skirmish`), after TA's battle room. Where everything
+  stands is worked out without drawing any of it (`skirmish/plan.rs`: `Plan::of(window, rows)`, tested over
+  every window and every number of players). The table (`table.rs`) has a row for each start the map has: the
+  player's, the computer players' with what each can be in columns of its own, every cell opening its list, and
+  the starts nobody has, a click on which adds a computer player; at its foot the usual match-ups and what still
+  stands in a battle's way. Under it (`field.rs`) the map on its sand table with everyone's start: a click
+  begins there, a drag swaps two, a right-click lets the game deal it again; and what there is to tell of the map.
+  CHANGE MAP is the lobby's dialog too (`map_dialog.rs`), ANY MAP draws one with room for everybody
+  (`map_dialog::at_random`). At the right the rules, a plate each. The page stands on the wall whatever is behind
+  the menus, so the 3D behind it waits (`Menu::walled`). The last setup is kept in the profile's `skirmish.toml`
+  (`Menu::keep_skirmish`, `restore_skirmish`: map, players, rules, not the unit limit the settings give;
+  `--rematch`, the launcher's REMATCH, starts it again at once: `Menu::rematch`).
 * **Mutators** (`ta_sim::Mutators` in `GameRules`, `Sim::set_mutators`, mutators.rs), as
   Supreme Commander: Forged Alliance's lobby offered: income in quarters of TA's (applied per
   unit in the economy's tick), build power so many times (`mutator_work_rate`), damage divided
@@ -4372,13 +4388,13 @@ where the units go (`hud/domain.rs`, below).
   more than 45 s of ceasefire remain (`Survey::peace`). Presets (Blitz, Peacetime, Arms race,
   Ground war, No superweapons, Ironclad, Glass cannons, and the mods' `mutators/*.toml` after
   them under each mod's name: `menu::read_mod_presets`, read once into `InPlay::presets`) set
-  several at once; the battlefield
-  column, the pause menu's card and a HUD strip with the ceasefire's clock list what is set.
+  several at once; the setup page's plate, the lobby's, the pause menu's card and a HUD strip with the
+  ceasefire's clock list what is set.
   `Mutators::parse` reads `resources=8,no_rush=5,no_air` (`TA_MUTATORS` for `--map` captures,
   `TA_TEST_MUTATORS` in the AI soak test).
 * **A computer player's bonus** (`ta_sim::AiBonus`, bonus.rs; Forged Alliance's AIx), chosen for
-  each computer player of a skirmish (the seat's BONUS under its difficulty and persona,
-  `menu/skirmish.rs`; the lobby's card of a computer's seat, `lobby/seats.rs`; QUICK BATTLE's ▾,
+  each computer player of a skirmish (the BONUS column of its page's table,
+  `menu/skirmish/table.rs`; the lobby's card of a computer's seat, `lobby/seats.rs`; QUICK BATTLE's ▾,
   `--bonus`): off, +25%, +50% or +100%. `Sim::set_ai_bonus` as the game is made, from
   `GameSetup::bonus_of` (a skirmish's alone: none in missions, scenarios or Conquest, whatever a
   record says). Its units' income in the
@@ -4391,33 +4407,42 @@ where the units go (`hud/domain.rs`, below).
   it (`setup::Controller::Ai`'s third field: record version 48, older records read as off), the
   lobby's seat too (`ta_net::SlotKind::Ai::bonus`, protocol 131, its percent on the wire), and
   `skirmish.toml` keeps each seat's (`--rematch`). Never hidden: players are named with it ("AI
-  (Hard +50%)", `Game::player_label`, `setup::level_words`), the result's banner and the
-  statistics page's subtitle list them (`GameSetup::bonus_words`), and so does the list of saved
+  (Hard +50%)", `Game::player_label`, `setup::level_words`), in the result's table too, and the
+  statistics page's subtitle lists them (`GameSetup::bonus_words`), as does the list of saved
   games and replays. `TA_TEST_BONUS`
   (`TA_TEST_BONUS2`) in the AI soak test.
-* **Statistics** (`stats.rs`): totals (`table`) and graphs (`chart`: a key, round quarter lines
-  (`rounded_top`), the time along its foot, every player's reading under the pointer) on the
-  result's pages and the pause menu's statistics page.
-* **The battle's result** (`result.rs`, `--open victory|defeat` with `--map`): once
-  `Game::outcome` is set the HUD steps aside (the Playing frame draws `result::draw` in its
-  place), the battle is graded down behind it (`post.backdrop` 0.8, eased slowly so the
-  decisive moment is seen first) and the camera glides to where it was decided (the last
-  enemy Commander to fall, or ours, within the last minute: `App::result_glide`; a perspective
-  camera then turns slowly). Over it the title (glowing, rays behind a victory) with what decided
-  the battle (`verdict`) and its captions (a scenario's, a Conquest battle's own), then the
-  debrief in a panel whose footer stays in sight: SUMMARY (the player's figures counting up, the
-  best of every player's in brass; the best unit and the key moments from the chronicle; the
-  service record, in a line on a short screen: `ta_ui::profiles::battle_record_line`), PLAYERS
-  and GRAPHS, both frozen at the moment of the result (`Debrief`'s summary keeps the players and
-  their last readings: the battle goes on behind). The footer: WATCH HIGHLIGHTS, the way home
-  and the next step (REMATCH for a skirmish of the player's own; scenarios', missions' and
-  Conquest's as before; KEEP WATCHING after a defeat others fight on). It comes in after a beat
-  (title at 0.6 s, debrief at 1.3 s, figures from 1.6 s; at once with reduced motion). The
-  chronicle (`chronicle.rs`, kept in the tally and noted with it, also when fast-forwarding;
-  `Game::restore` forgets what came after) keeps each enemy unit destroyed and by which unit,
-  the first blood, the Commanders that fell and the nuclear launches. Captures:
-  `TA_RESULT_MINUTES=n` plays the battle's first n minutes with a computer player on the
-  player's side too, fast-forwarded, before the result (`TA_BATTLE_RECORD` its career record).
+* **Statistics** (`stats.rs`): totals (`table`: the best of each figure in white, each team's row with its
+  players' colours) and graphs (`OnGlass`: round quarter lines (`rounded_top`), the time along the foot, the key
+  moments marked there, every player's reading under the pointer), on the result's page, the pause menu's
+  statistics page and the companion screen. A player's colour is put on dark glass by `palette.rs`
+  (`line_on_glass`, `bar_on_glass`, `edge_on_glass`): a pale edge round TA's black and dark blue.
+* **The battle's result** (`result.rs`, `--open victory|defeat` with `--map`): once `Game::outcome` is set
+  the HUD steps aside (the Playing frame draws `result::draw` in its place) and the camera glides to where it
+  was decided (the last enemy Commander to fall, or ours, within the last minute: `App::result_glide`) while the
+  battle is graded down behind it. `result/show.rs` has the order of things: the word (VICTORY, DEFEAT, a
+  mission's, a siege's) struck over the battlefield in armour plate (`ta_ui::mint::armour`, a lost battle's
+  scorched; made on a thread of its own at both the sizes it is shown at, in some hundredths of a second, which
+  captures wait for), the wall coming down
+  before that with the page's screens dark in it, the word going to its place at the top, the screens lit. A key,
+  a click or a gamepad's button goes on to the page; with reduced motion all of it is there at once. Behind the
+  closed wall only the interface is drawn, the battle's sounds are hushed, and a battle against computer players
+  waits (`App::result_walled`; a replay and a multiplayer battle go on).
+  * Where the page's parts stand is worked out without drawing (`result/plan.rs`, tested over every window and
+    number of players). The great screen has three pages: PLAYERS (`table.rs`: everyone's figures counting up,
+    the victorious first and how each came out, the teams' totals after them; under those what decided
+    the battle, the best unit and the graph of the armies, as far as there is room), KEY MOMENTS (`moments.rs`,
+    the chronicle's, with the best unit's portrait) and GRAPHS. All are frozen at the moment of the result
+    (`Debrief`'s summary keeps the players and their last readings).
+  * Beside it what the battle did for the career (`career.rs`: the rank's lights filling from where the battle
+    began, through a promotion on the way; the points by what earned them, or the medals won), and the ways on
+    (`ways.rs`: the main one great, the others two abreast, the way home last): REMATCH for a skirmish of the
+    player's own, CONTINUE for a campaign, KEEP WATCHING after a defeat others fight on, WATCH HIGHLIGHTS.
+  * The chronicle (`chronicle.rs`, kept in the tally and noted with it, also when fast-forwarding;
+    `Game::restore` forgets what came after) keeps each enemy unit destroyed and by which unit, the first blood,
+    the Commanders that fell and the nuclear launches.
+  * Captures: `TA_RESULT_MINUTES=n` plays the battle's first n minutes with a computer player on the player's side
+    too, fast-forwarded, before the result (`TA_BATTLE_RECORD` its career record); `TA_RESULT_AT=<seconds>` holds
+    it exactly that far into its show.
 * **Tutorial** (`tutorial.rs`, TUTORIAL on the title menu or `--tutorial N`): five lessons
   on Painted Desert against a CORE player with no computer behind it (a non-local
   `Controller::Human` slot): the basics, a first fight, orders like a veteran, defence (a
@@ -4651,10 +4676,11 @@ where the units go (`hud/domain.rs`, below).
   turn (a mod's own, not ARM and CORE).
 * **The lobby's page** (`lobby/page.rs`): at the left the battlefield (`field.rs`: the map on its
   sand table, everyone's start a pin with their picture, allies' joined; the rules, and the host's
-  address to share), at the right a plate a seat (`seats.rs`: two across, two teams facing each
+  address to share; RULES and MUTATORS a plate each, `menu/rules.rs`'s), at the right a plate a seat (`seats.rs`: two across, two teams facing each
   other), the chat and the way into battle always at the bottom right. The plates and the table
   take the room the window leaves, so a low window has a layout of its own rather than a page
-  shrunk. The host chooses the map in a dialog (`maps.rs`). `staged.rs` fills a lobby with people
+  shrunk. The host chooses the map in a dialog (`map_dialog.rs`, the skirmish's too; `maps.rs` tells it who
+  lacks which). `staged.rs` fills a lobby with people
   for captures (`TA_LOBBY_PEOPLE`, `TA_LOBBY_COMPUTERS`, `TA_LOBBY_TEAMS`, `TA_LOBBY_SEAT=guest`).
 * **The battle's map**: once welcomed, a guest tells the host its maps (`Msg::Maps`: each map's
   file stem with the digest of its `.tnt` and `.ota`, `Compatibility::map_digests`, at most

@@ -159,12 +159,17 @@ pub fn forget(ctx: &egui::Context, name: &str) {
 /// Draws `picture` as large as fits in `frame`, centred, in a riveted steel bezel that hugs
 /// it; returns where the picture is, and how to put a point of the ground on it.
 pub fn show(painter: &egui::Painter, picture: &Picture, frame: Rect) -> Placed {
-    let room = frame.shrink(5.0);
+    let placed = bare(painter, picture, frame.shrink(5.0));
+    painter.add(ta_ui::metal::bezel(painter.ctx(), placed.rect, 4.0, true));
+    placed
+}
+
+/// [`show`] without its bezel, as large as fits in `room`.
+pub fn bare(painter: &egui::Painter, picture: &Picture, room: Rect) -> Placed {
     let aspect = picture.aspect();
     let size = if room.width() / room.height() > aspect { vec2(room.height() * aspect, room.height()) } else { vec2(room.width(), room.width() / aspect) };
     let rect = Rect::from_center_size(room.center(), size).round_to_pixels(painter.pixels_per_point());
     painter.image(picture.texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    painter.add(ta_ui::metal::bezel(painter.ctx(), rect, 4.0, true));
     Placed { rect, area: picture.area, table: None }
 }
 

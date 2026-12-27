@@ -18,6 +18,8 @@ use rayon::prelude::*;
 use ta_config::achievements::{self, Category, Tier};
 use ta_config::profiles::RANKS;
 
+pub mod armour;
+
 /// A piece there is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Piece {

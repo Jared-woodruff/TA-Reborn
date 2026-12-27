@@ -237,7 +237,7 @@ fn header_line(ui: &mut egui::Ui, rect: Rect, game: &Game) -> bool {
         let side = p.layout_no_wrap(pl.side.to_uppercase(), strong(10.5), pal().steel);
         let side_x = right - side.size().x;
         let name_x = side_x - 6.0 - name.size().x;
-        p.rect_filled(Rect::from_center_size(pos2(name_x - 10.0, mid), vec2(5.0, 22.0)), 0.0, colour);
+        crate::palette::bar_on_glass(p, Rect::from_center_size(pos2(name_x - 10.0, mid), vec2(5.0, 22.0)), colour);
         p.galley(pos2(name_x, mid - name.size().y / 2.0), name, Color32::WHITE);
         p.galley(pos2(side_x, mid - side.size().y / 2.0 + 1.0), side, Color32::WHITE);
         right = name_x - 22.0;

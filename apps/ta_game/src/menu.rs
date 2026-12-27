@@ -15,6 +15,7 @@ use crate::theme::*;
 
 mod medals;
 mod record_prompt;
+pub(crate) mod rules;
 pub(crate) mod scenarios;
 mod skirmish;
 mod way_back;
@@ -25,7 +26,8 @@ mod tests;
 pub(crate) use tests::assets as test_assets;
 
 pub use record_prompt::installed_now;
-pub(crate) use skirmish::{free_marker, map_facts, marker, rules_dialog, rules_strip, spanning_tree, you_label};
+pub(crate) use rules::{ModPreset, mutator_tags, read_mod_presets};
+pub(crate) use skirmish::{free_marker, marker, spanning_tree, you_label};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -448,6 +450,8 @@ pub struct Menu {
     starts_map: String,
     /// The skirmish's rules are open in their dialog.
     rules_open: bool,
+    /// The dialog of the maps, while the skirmish's is being chosen.
+    choosing: Option<crate::map_dialog::Choosing>,
     seed: u64,
     pub rules: ta_sim::GameRules,
     /// The newest saved game, for "Continue": its file, when it was written, and its title
@@ -479,8 +483,14 @@ pub struct Menu {
     title_keys: (Option<usize>, bool),
     /// The menus stand on the wall (`MenuBackdrop::Wall`), not over a picture: said each frame.
     pub wall: bool,
+    /// A menu theme's own pictures stand behind the menus: said each frame.
+    pub themed: bool,
+    /// The page now stands on the wall, which covers whatever the menus stand on: the skirmish's, drawn this frame.
+    pub walled: bool,
     /// Saved games or replays: which the records page lists.
     records_kind: crate::replay::RecordKind,
+    /// The page the records page goes back to: the one it was opened from.
+    records_back: Page,
     /// A gamepad is in use (the title's footer says how it works the menus).
     pub pad: bool,
     /// The records page's search (by name or map) and its list's order.
@@ -718,6 +728,7 @@ impl Menu {
             ],
             starts_map: String::new(),
             rules_open: false,
+            choosing: None,
             // A new series of games every session (the computer players draw from it).
             seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64),
             rules: Default::default(),
@@ -735,7 +746,10 @@ impl Menu {
             title_menu: TitleMenu::Main,
             title_keys: (None, false),
             wall: true,
+            themed: false,
+            walled: false,
             records_kind: crate::replay::RecordKind::Save,
+            records_back: Page::Title,
             pad: false,
             records_filter: String::new(),
             records_sort: RecordSort::Newest,
@@ -981,7 +995,7 @@ impl Menu {
         if response.exit {
             self.delete_armed = None;
             self.delete_all_asked = None;
-            self.page = Page::Title;
+            self.page = self.records_back;
         }
         if let Some(armed) = arm {
             self.delete_armed = armed;
@@ -1191,6 +1205,7 @@ impl Menu {
             });
         }
         self.records_kind = kind;
+        self.records_back = if self.page == Page::Skirmish { Page::Skirmish } else { Page::Title };
         self.page = Page::Records;
     }
 
@@ -1299,6 +1314,10 @@ impl Menu {
         self.title_fade = if ta_ui::motion::reduced(&ctx) { 1.0 } else { title };
         let behind_page = !matches!(self.page, Page::Title | Page::Units | Page::Credits | Page::Conquest);
         let dim = ctx.animate_bool_with_time_and_easing(egui::Id::new("menu_page_dim"), behind_page, panel::PAGE_TIME, ease);
+        // (The skirmish's page is set in a wall of its own, whatever the menus stand on: it comes up behind it. In a menu
+        // theme it is on the theme's pictures.)
+        let set_in = self.page == Page::Skirmish && !self.themed;
+        let walled = ctx.animate_bool_with_time_and_easing(egui::Id::new("menu_page_wall"), set_in, panel::PAGE_TIME, ease);
         let watch = self.film.as_ref().map_or(0.0, |f| f.watch);
         if let Some(landing) = &mut self.landing {
             landing.step(&ctx);
@@ -1311,9 +1330,13 @@ impl Menu {
             if stands > 0.0 {
                 title::shade(ui.painter(), screen, &title::Layout::new(screen, ground), stands);
             }
-            if dim > 0.0 {
+            if dim > 0.0 && walled < 1.0 {
                 panel::page_backdrop(ui.painter(), screen, dim);
             }
+            if walled > 0.0 {
+                title::wall(&faded(ui, walled), screen, 0.0);
+            }
+            self.walled = walled >= 1.0;
         }
         // The film's cut from scene to scene, through black (under the menus; on the wall as far as the
         // film has come from behind it).
@@ -1323,7 +1346,7 @@ impl Menu {
         }
         // A new page slides in from the right going deeper in, from the left coming back.
         if self.page != self.shown {
-            let back = self.page.depth() < self.shown.depth();
+            let back = self.page.depth() < self.shown.depth() || self.shown == Page::Records && self.page == self.records_back;
             panel::set_direction(ui.ctx(), if back { panel::Direction::Back } else { panel::Direction::Forward });
             self.shown = self.page;
             self.reveal = true;
@@ -1764,31 +1787,6 @@ impl Menu {
         Some((t("EXTRAS").to_owned(), t("Units · the galactic war · replays · map editor").to_owned()))
     }
 
-    /// A map at random (not the one chosen) with a start for each player set up, or for two.
-    fn random_map(&mut self, assets: &Assets) {
-        let players = self.slots.iter().filter(|s| s.kind != SlotKind::Closed).count().max(2);
-        let maps = &assets.selectable_maps;
-        // (Of the maps the list shows, those with room for the players; else of them all.)
-        let fits = |pool: Vec<usize>| -> Vec<usize> { pool.into_iter().filter(|&i| i != self.selected_map && maps[i].start_positions >= players).collect() };
-        let mut pool = fits(self.map_choice.shown(maps));
-        if pool.is_empty() {
-            pool = fits((0..maps.len()).collect());
-        }
-        if pool.is_empty() {
-            pool = (0..maps.len()).filter(|&i| i != self.selected_map).collect();
-        }
-        if pool.is_empty() {
-            return;
-        }
-        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        self.selected_map = pool[((self.seed >> 33) % pool.len() as u64) as usize];
-        // (One the list does not show: all of them shown again.)
-        if !self.map_choice.accepts(&maps[self.selected_map]) {
-            self.map_choice.clear();
-        }
-        self.reveal = true;
-    }
-
     /// Keeps the skirmish as set up for the next (`skirmish.toml`, the profile's): its map,
     /// players and rules.
     fn keep_skirmish(&mut self, assets: &Assets, map: &str) {
@@ -1930,376 +1928,6 @@ impl Menu {
         }
         GameSetup { map: map.to_string(), players, local_player: local, seed, mission: None, rules: self.rules.clone(), conquest: None, scenario: None }
     }
-}
-
-/// The width of a drop-down choosing a computer player's persona ([`ai_choice`]'s).
-pub fn persona_width(ui: &egui::Ui) -> f32 {
-    w::combo_width(ui, ta_ai::Persona::ALL.map(|p| t(crate::setup::persona_name(p))), 96.0)
-}
-
-/// A computer player's difficulty, its three levels side by side, and its persona in a
-/// drop-down after them (`persona_width` wide), each saying what it means under the pointer;
-/// true when either changed. (The skirmish's seats; the lobby's have a card, `lobby/seats.rs`.)
-pub fn ai_choice(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug + Copy, difficulty: &mut ta_ai::Difficulty, persona: &mut ta_ai::Persona, persona_width: f32) -> bool {
-    use ta_ai::{Difficulty, Persona};
-    use crate::setup::{persona_hint, persona_name};
-    // (The levels as wide as their lettering needs where the persona would not fit after them.)
-    let room = (ui.available_width() - persona_width - ui.spacing().item_spacing.x).max(0.0);
-    // (Known by its row: in a narrow window they are a drop-down list, and every row's was the same one
-    // to the interface, so that only the first opened.)
-    let levels = ui.push_id((id, "level"), |ui| {
-        ui.allocate_ui_with_layout(vec2(room, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            w::segmented(ui, difficulty, &[(Difficulty::Easy, "EASY"), (Difficulty::Normal, "NORMAL"), (Difficulty::Hard, "HARD")])
-        })
-        .inner
-    });
-    let mut changed = levels.inner.on_hover_text(t(crate::setup::DIFFICULTY_HINT)).changed();
-    let chosen = *persona;
-    let combo = egui::ComboBox::from_id_salt(id).selected_text(t(persona_name(chosen))).width(persona_width).show_list(ui, |ui| {
-        for p in Persona::ALL {
-            if ui.selectable_label(chosen == p, t(persona_name(p))).on_hover_text(t(persona_hint(p))).clicked() && chosen != p {
-                *persona = p;
-                changed = true;
-            }
-        }
-    });
-    combo.response.on_hover_text(format!("{}\n\n{}", t(crate::setup::PERSONA_HINT), t(persona_hint(chosen))));
-    changed
-}
-
-/// Skirmish options: starting resources, fog, mapping, the commander rule and the unit
-/// limit. Returns whether anything changed; read-only unless `editable`.
-pub fn rules_editor(ui: &mut egui::Ui, rules: &mut ta_sim::GameRules, editable: bool) -> bool {
-    let before = rules.clone();
-    // Every rule's drop-down one width, the widest choice's, so the column ends at one edge.
-    let resources = |m: u64, e: u64| tf("{metal} metal / {energy} energy", &[("metal", &m), ("energy", &e)]);
-    let choices: Vec<String> = [(1000, 1000), (2500, 2500), (5000, 5000), (10000, 10000), (1000, 5000)]
-        .iter()
-        .map(|&(m, e)| resources(m, e))
-        .chain(["Permanent (no fog)", "True: hills hide", "Circular", "Mapped", "Unmapped", "Game ends", "Game continues", "In slot order", "Random", "Formations, units give way", "As in TA (they queue)"].map(|c| t(c).to_owned()))
-        .chain([20_000u32].map(|n| tf("{n} per player", &[("n", &n)])))
-        .collect();
-    let width = w::combo_width(ui, choices, 200.0);
-    ui.add_enabled_ui(editable, |ui| {
-        egui::Grid::new("rules").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-            ui.label(w::caption("STARTING RESOURCES"));
-            egui::ComboBox::from_id_salt("rules_res").selected_text(resources(rules.start_metal, rules.start_energy)).width(width).show_list(ui, |ui| {
-                for (m, e) in [(1000, 1000), (2500, 2500), (5000, 5000), (10000, 10000), (1000, 5000)] {
-                    if ui.selectable_label(rules.start_metal == m && rules.start_energy == e, resources(m, e)).clicked() {
-                        rules.start_metal = m;
-                        rules.start_energy = e;
-                    }
-                }
-            });
-            ui.end_row();
-            // TA's own choices: circular, true (hills hide what is behind them), permanent.
-            ui.label(w::caption("LINE OF SIGHT"));
-            let sight = |fog: bool, true_sight: bool| if !fog { t("Permanent (no fog)") } else if true_sight { t("True: hills hide") } else { t("Circular") };
-            egui::ComboBox::from_id_salt("rules_los")
-                .selected_text(sight(rules.fog_of_war, rules.true_sight))
-                .width(width)
-                .show_list(ui, |ui| {
-                    for (fog, true_sight) in [(true, false), (true, true), (false, false)] {
-                        let on = rules.fog_of_war == fog && (!fog || rules.true_sight == true_sight);
-                        if ui.selectable_label(on, sight(fog, true_sight)).clicked() {
-                            rules.fog_of_war = fog;
-                            rules.true_sight = true_sight;
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(t("Circular: each unit sees round itself. True: hills hide what is behind them, and high ground sees further. Permanent: the whole battle in view"));
-            ui.end_row();
-            ui.label(w::caption("MAPPING"));
-            ui.add_enabled_ui(rules.fog_of_war, |ui| {
-                egui::ComboBox::from_id_salt("rules_mapping").selected_text(if rules.mapped { t("Mapped") } else { t("Unmapped") }).width(width).show_list(ui, |ui| {
-                    ui.selectable_value(&mut rules.mapped, true, t("Mapped"));
-                    ui.selectable_value(&mut rules.mapped, false, t("Unmapped"));
-                })
-                .response
-                .on_hover_text(t("Mapped: the ground is known from the start. Unmapped: dark until explored"))
-                .on_disabled_hover_text(t("Only with the fog of war on"));
-            });
-            ui.end_row();
-            ui.label(w::caption("COMMANDER DIES"));
-            egui::ComboBox::from_id_salt("rules_com").selected_text(if rules.commander_ends_game { t("Game ends") } else { t("Game continues") }).width(width).show_list(ui, |ui| {
-                ui.selectable_value(&mut rules.commander_ends_game, true, t("Game ends"));
-                ui.selectable_value(&mut rules.commander_ends_game, false, t("Game continues"));
-            });
-            ui.end_row();
-            ui.label(w::caption("START POSITIONS"));
-            egui::ComboBox::from_id_salt("rules_starts").selected_text(if rules.random_starts { t("Random") } else { t("In slot order") }).width(width).show_list(ui, |ui| {
-                ui.selectable_value(&mut rules.random_starts, false, t("In slot order"));
-                ui.selectable_value(&mut rules.random_starts, true, t("Random"));
-            });
-            ui.end_row();
-            ui.label(w::caption("MOVEMENT"));
-            egui::ComboBox::from_id_salt("rules_traffic").selected_text(if rules.give_way { t("Formations, units give way") } else { t("As in TA (they queue)") }).width(width).show_list(ui, |ui| {
-                ui.selectable_value(&mut rules.give_way, true, t("Formations, units give way"));
-                ui.selectable_value(&mut rules.give_way, false, t("As in TA (they queue)"));
-            });
-            ui.end_row();
-            ui.label(w::caption("UNIT LIMIT"));
-            egui::ComboBox::from_id_salt("rules_cap").selected_text(tf("{n} per player", &[("n", &rules.unit_limit)])).width(width).show_list(ui, |ui| {
-                for n in [250, 500, 1000, 1500, 2500, 5000, 10_000, 20_000] {
-                    ui.selectable_value(&mut rules.unit_limit, n, tf("{n} per player", &[("n", &n)]));
-                }
-            });
-            ui.end_row();
-        });
-    });
-    *rules != before
-}
-
-/// What a skirmish's mutators can be set to: resources (quarters of TA's), build speed (times
-/// TA's), how tough units are (quarters) and the ceasefire (minutes; 0: none). (The mod check
-/// holds a mod's presets to them.)
-use ta_data::mutators::{BUILD_SPEEDS, NO_RUSH, RESOURCES, TOUGHNESS};
-
-/// Quarters of TA's as a multiple: "Half", "As in TA", "×1.5", "×2".
-fn quarters(q: u8) -> String {
-    match q {
-        2 => t("Half").to_owned(),
-        4 => t("As in TA").to_owned(),
-        q if q.is_multiple_of(4) => format!("×{}", q / 4),
-        q => format!("×{}", f32::from(q) / 4.0),
-    }
-}
-
-/// The mutators' presets: a name, what it makes of a battle, and the mutators.
-fn mutator_presets() -> [(&'static str, &'static str, ta_sim::Mutators); 8] {
-    let ta = ta_sim::Mutators::default();
-    [
-        (n("As in TA"), n("No mutators: Total Annihilation's own rules."), ta),
-        (n("Blitz"), n("Double the resources and double the build speed: a fast and furious battle."), ta_sim::Mutators { resources: 8, build_speed: 2, ..ta }),
-        (n("Peacetime"), n("Ten minutes of ceasefire to build up before the war."), ta_sim::Mutators { no_rush_minutes: 10, ..ta }),
-        (n("Arms race"), n("Five minutes of ceasefire, then triple the resources and build speed: a race to the biggest guns."), ta_sim::Mutators { resources: 12, build_speed: 3, no_rush_minutes: 5, ..ta }),
-        (n("Ground war"), n("No aircraft and no ships: the war is fought on land."), ta_sim::Mutators { no_air: true, no_naval: true, ..ta }),
-        (n("No superweapons"), n("No missile silos, long-range cannons or experimentals."), ta_sim::Mutators { no_nukes: true, no_artillery: true, no_experimentals: true, ..ta }),
-        (n("Ironclad"), n("Units twice as tough: long, grinding battles."), ta_sim::Mutators { toughness: 8, ..ta }),
-        (n("Glass cannons"), n("Units half as tough: every shot counts."), ta_sim::Mutators { toughness: 2, ..ta }),
-    ]
-}
-
-/// A mod's mutator preset (`mutators/*.toml`, read as `ta_data::mutators` reads it), listed after
-/// TA Reborn's own under the mod's name: the mod, the preset's name and words as the mod gives
-/// them, and its mutators as the game reads them (`ta_sim::Mutators::parse`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModPreset {
-    pub mod_id: String,
-    pub mod_name: String,
-    pub name: String,
-    pub description: String,
-    pub mutators: ta_sim::Mutators,
-}
-
-impl ModPreset {
-    /// Its words (its name, what it makes of a battle) as the player reads them: in the player's
-    /// language where the mods in play translate them (`ta_ui::i18n::td`), else as the mod gives
-    /// them.
-    pub fn words<'a>(&self, text: &'a str) -> &'a str {
-        ta_ui::i18n::td(text)
-    }
-}
-
-/// The presets the mods in play bring (`mutators/*.toml`): each mod's, in their load order, its
-/// own files by name (a file of the same name in a later mod takes nothing from it). A file that
-/// does not read is logged and left out: the launcher's check of the mod names it, and why.
-pub fn read_mod_presets(vfs: &ta_vfs::Vfs, mods: &[ta_vfs::mods::ModInfo]) -> Vec<ModPreset> {
-    let mut out = Vec::new();
-    for m in mods {
-        let id = &m.manifest.id;
-        for path in vfs.layer_list(id, "mutators", Some("toml")) {
-            let read = vfs.read_layer(id, &path).map_err(|e| e.to_string()).and_then(|bytes| ta_data::mutators::Preset::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string()));
-            match read {
-                Ok(preset) => out.push(ModPreset { mod_id: id.clone(), mod_name: m.manifest.name.clone(), mutators: ta_sim::Mutators::parse(&preset.spec()), name: preset.name, description: preset.description }),
-                Err(e) => log::warn!("mutator preset {id}: {path}: {e}"),
-            }
-        }
-    }
-    out
-}
-
-/// The kinds of unit a battle can leave out: the switch's name, what it stands for, and
-/// whether they are out.
-fn unit_kinds(m: &mut ta_sim::Mutators) -> [(&'static str, &'static str, &mut bool); 5] {
-    [
-        (n("AIRCRAFT"), n("Aircraft, and the plants that build them"), &mut m.no_air),
-        (n("SHIPS"), n("Ships and submarines, and the shipyards that build them"), &mut m.no_naval),
-        (n("MISSILES"), n("Nuclear and EMP missile silos, and the defences against them"), &mut m.no_nukes),
-        (n("LONG-RANGE GUNS"), n("Long-range plasma cannons: the Big Bertha, the Intimidator, the Vulcan and the Buzzsaw"), &mut m.no_artillery),
-        (n("EXPERIMENTALS"), n("The experimental units: the Krogoth, and its gantry"), &mut m.no_experimentals),
-    ]
-}
-
-/// How many of the mutators are set (counted on their tab).
-fn mutators_set(m: &ta_sim::Mutators) -> usize {
-    let ta = ta_sim::Mutators::default();
-    [m.resources != ta.resources, m.build_speed != ta.build_speed, m.toughness != ta.toughness, m.no_rush_minutes > 0, m.no_air, m.no_naval, m.no_nukes, m.no_artillery, m.no_experimentals]
-        .into_iter()
-        .filter(|&on| on)
-        .count()
-}
-
-/// The mutators set, as tags ("RESOURCES ×2", "NO AIRCRAFT").
-pub fn mutator_tags(m: &ta_sim::Mutators) -> Vec<String> {
-    let ta = ta_sim::Mutators::default();
-    let upper = |s: String| ta_ui::i18n::upper(&s);
-    let mut tags = Vec::new();
-    if m.resources != ta.resources {
-        tags.push(tf("RESOURCES {x}", &[("x", &upper(quarters(m.resources)))]));
-    }
-    if m.build_speed != ta.build_speed {
-        tags.push(tf("BUILD SPEED ×{n}", &[("n", &m.build_speed)]));
-    }
-    if m.toughness != ta.toughness {
-        tags.push(tf("TOUGHNESS {x}", &[("x", &upper(quarters(m.toughness)))]));
-    }
-    if m.no_rush_minutes > 0 {
-        tags.push(tf("CEASEFIRE {n} MIN", &[("n", &m.no_rush_minutes)]));
-    }
-    let mut m = *m;
-    for (name, _, out) in unit_kinds(&mut m) {
-        if *out {
-            tags.push(tf("NO {kind}", &[("kind", &t(name))]));
-        }
-    }
-    tags
-}
-
-/// A skirmish's mutators (`ta_sim::Mutators`): a preset (TA Reborn's own, then the mods'
-/// `mods`, each under its mod's name), the resources, the build speed, how tough units are, a
-/// ceasefire to start with, and the kinds of unit in the battle. Returns whether anything
-/// changed; read-only unless `editable`.
-pub fn mutators_editor(ui: &mut egui::Ui, m: &mut ta_sim::Mutators, editable: bool, mods: &[ModPreset]) -> bool {
-    let before = *m;
-    let presets = mutator_presets();
-    let minutes = |n: u8| if n == 0 { t("Off").to_owned() } else { tf("{n} minutes", &[("n", &n)]) };
-    let times = |n: u8| if n == 1 { t("As in TA").to_owned() } else { format!("×{n}") };
-    let choices: Vec<String> = presets.iter().map(|p| t(p.0).to_owned()).chain(mods.iter().map(|p| p.words(&p.name).to_owned())).chain([t("Custom").to_owned()]).chain(RESOURCES.map(quarters)).chain(NO_RUSH.map(minutes)).collect();
-    let width = w::combo_width(ui, choices, 200.0);
-    ui.add_enabled_ui(editable, |ui| {
-        egui::Grid::new("mutators").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-            ui.label(w::caption("PRESET"));
-            let chosen = presets.iter().find(|p| p.2 == *m).map(|p| t(p.0)).or_else(|| mods.iter().find(|p| p.mutators == *m).map(|p| p.words(&p.name))).unwrap_or(t("Custom"));
-            // (With the mods' presets, the list as tall as the room above or below it allows: it
-            // opens where it fits.)
-            let (screen, at) = (ui.ctx().content_rect(), ui.cursor().top());
-            let room = (screen.bottom() - at - 60.0).max(at - screen.top() - 30.0);
-            let height = if mods.is_empty() { ui.spacing().combo_height } else { room.max(ui.spacing().combo_height) };
-            egui::ComboBox::from_id_salt("mutators_preset").selected_text(chosen).width(width).height(height).show_list(ui, |ui| {
-                for (name, about, preset) in &presets {
-                    if ui.selectable_label(*m == *preset, t(name)).on_hover_text(t(about)).clicked() {
-                        *m = *preset;
-                    }
-                }
-                // The mods', under each mod's name.
-                for (i, preset) in mods.iter().enumerate() {
-                    if i == 0 || mods[i - 1].mod_id != preset.mod_id {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(ta_ui::i18n::upper(ta_ui::i18n::td(&preset.mod_name))).font(strong(10.5)).color(crate::map_list::color(ta_data::map::Origin::Mod)));
-                    }
-                    let chip = ui.selectable_label(*m == preset.mutators, preset.words(&preset.name));
-                    let chip = if preset.description.is_empty() { chip } else { chip.on_hover_text(preset.words(&preset.description)) };
-                    if chip.clicked() {
-                        *m = preset.mutators;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label(w::caption("RESOURCES"));
-            egui::ComboBox::from_id_salt("mutators_resources")
-                .selected_text(quarters(m.resources))
-                .width(width)
-                .show_list(ui, |ui| {
-                    for q in RESOURCES {
-                        ui.selectable_value(&mut m.resources, q, quarters(q));
-                    }
-                })
-                .response
-                .on_hover_text(t("The metal and energy every extractor, generator and maker brings in, against TA's"));
-            ui.end_row();
-            ui.label(w::caption("BUILD SPEED"));
-            egui::ComboBox::from_id_salt("mutators_build").selected_text(times(m.build_speed)).width(width).show_list(ui, |ui| {
-                for n in BUILD_SPEEDS {
-                    ui.selectable_value(&mut m.build_speed, n, times(n));
-                }
-            });
-            ui.end_row();
-            ui.label(w::caption("UNIT TOUGHNESS"));
-            egui::ComboBox::from_id_salt("mutators_tough")
-                .selected_text(quarters(m.toughness))
-                .width(width)
-                .show_list(ui, |ui| {
-                    for q in TOUGHNESS {
-                        ui.selectable_value(&mut m.toughness, q, quarters(q));
-                    }
-                })
-                .response
-                .on_hover_text(t("How much punishment every unit takes: twice as tough, battles last twice as long"));
-            ui.end_row();
-            ui.label(w::caption("NO RUSH"));
-            egui::ComboBox::from_id_salt("mutators_rush")
-                .selected_text(minutes(m.no_rush_minutes))
-                .width(width)
-                .show_list(ui, |ui| {
-                    for n in NO_RUSH {
-                        ui.selectable_value(&mut m.no_rush_minutes, n, minutes(n));
-                    }
-                })
-                .response
-                .on_hover_text(t("A ceasefire to start with: until it ends, weapons do enemies no harm and nobody builds near an enemy base"));
-            ui.end_row();
-        });
-        ui.add_space(10.0);
-        ui.label(w::caption("UNITS IN THE BATTLE"));
-        ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for (name, about, out) in unit_kinds(m) {
-                if w::chip(ui, name, !*out).on_hover_text(t(about)).clicked() {
-                    *out = !*out;
-                }
-            }
-        });
-    });
-    *m != before
-}
-
-/// Which of a battle's options show: its rules, or its mutators.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum OptionsTab {
-    #[default]
-    Rules,
-    Mutators,
-}
-
-/// A battle's rules and mutators, a tab each (`id` keeps which shows, and the room the taller
-/// takes, so that what follows stays where it is), the mods' mutator presets `presets` after TA
-/// Reborn's own. Returns whether anything changed; read-only unless `editable` (the tabs still
-/// turn).
-pub fn battle_options(ui: &mut egui::Ui, id: &str, rules: &mut ta_sim::GameRules, editable: bool, presets: &[ModPreset]) -> bool {
-    let key = egui::Id::new(("battle_options", id));
-    let mut tab = ui.data(|d| d.get_temp::<OptionsTab>(key)).unwrap_or_default();
-    let set = mutators_set(&rules.mutators);
-    let mutators = if set == 0 { t("MUTATORS").to_owned() } else { tf("MUTATORS · {n}", &[("n", &set)]) };
-    if w::segmented_raw_fill(ui, &mut tab, &[(OptionsTab::Rules, t("RULES")), (OptionsTab::Mutators, &mutators)]).changed() {
-        ui.data_mut(|d| d.insert_temp(key, tab));
-    }
-    ui.add_space(10.0);
-    let room = ui.data(|d| d.get_temp::<f32>(key.with("room"))).unwrap_or(0.0);
-    let top = ui.cursor().top();
-    let changed = match tab {
-        OptionsTab::Rules => rules_editor(ui, rules, editable),
-        OptionsTab::Mutators => mutators_editor(ui, &mut rules.mutators, editable, presets),
-    };
-    let used = ui.cursor().top() - top;
-    if used > room + 0.5 {
-        ui.data_mut(|d| d.insert_temp(key.with("room"), used));
-    } else if room > used {
-        ui.add_space(room - used);
-    }
-    changed
 }
 
 /// "5 min ago", "3 h ago", "2 days ago".

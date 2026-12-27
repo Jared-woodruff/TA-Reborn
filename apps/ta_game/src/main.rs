@@ -63,6 +63,7 @@ mod lore;
 mod macos;
 #[cfg(any(target_os = "macos", test))]
 mod pointer_refresh;
+mod map_dialog;
 mod map_list;
 mod map_preview;
 mod menu;

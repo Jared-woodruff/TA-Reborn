@@ -97,7 +97,7 @@ impl Hud {
                     p.add(metal::seam(row.x_range().shrink(6.0), row.top()));
                 }
                 let colour = crate::palette::team_color(game.sim.players[a as usize].color);
-                p.rect_filled(Rect::from_min_size(row.min + vec2(4.0, 6.0), vec2(4.0, ROW - 12.0)), 0.0, colour);
+                crate::palette::bar_on_glass(p, Rect::from_min_size(row.min + vec2(4.0, 6.0), vec2(4.0, ROW - 12.0)), colour);
                 let (left, right) = (row.left() + 15.0, row.right() - 8.0);
                 let title = one_line(p, name.to_string(), strong(13.0), pal().text_bright, right - left);
                 p.galley(pos2(left, row.top() + 5.0), title, pal().text_bright);
