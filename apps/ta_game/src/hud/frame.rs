@@ -33,6 +33,8 @@ const TAB: f32 = 21.0;
 pub(super) const SEAM: f32 = 4.0;
 /// The builder's or the factory's queue over the chosen unit's screen.
 const QUEUE: f32 = 34.0;
+/// The lowest a plate with an order's word may be: where there is no room for that, the small plates stand in their place.
+const WORD_LEAST: f32 = 17.0;
 
 /// What the interface has to show this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -66,7 +68,8 @@ pub(super) struct Frame {
     pub glass: Rect,
     /// ORDERS and BUILD.
     pub switch: Option<Rect>,
-    /// Shown while it builds: the tabs, the pictures, and the orders as small plates under them.
+    /// Shown while it builds: the tabs, the pictures, and the orders as small plates under them (those in a window too
+    /// low for their words as well).
     pub tabs: Option<Rect>,
     pub build: Option<Rect>,
     pub icons: Option<Rect>,
@@ -140,22 +143,26 @@ impl Frame {
         let map = left.down(picture.y + 2.0 * inset(), GAP);
         let glass = Rect::from_center_size(map.center(), picture);
         let switch = asked.orders.then(|| left.down(SWITCH, GAP));
-        let (mut tabs, mut stances) = (None, None);
+        let chosen = asked.chosen.then(|| left.up(chosen_height(screen, asked.building), GAP));
+        // The orders in words: a row to each of the standing orders, two of the others to a row, all of one height, as
+        // tall as what is left lets them be. In a low window the queue, which is BUILD's, makes room for them; and where
+        // they would still be too low to read, they are the small plates BUILD has.
+        let in_words = asked.orders && !asked.building;
+        let rows = [asked.stances, asked.words.div_ceil(2)];
+        let tall = |room: f32| ((room + 2.0 * SEAM - GAP) / rows.iter().sum::<usize>().max(1) as f32 - SEAM).floor().min(word_height(screen));
+        let small = in_words && tall(left.0.height()) < WORD_LEAST;
+        let queue = (asked.queue && (!in_words || small || tall(left.0.height() - QUEUE - GAP) >= WORD_LEAST)).then(|| left.up(QUEUE, GAP));
+        let (mut tabs, mut icons, mut stances, mut words) = (None, None, None, None);
         if asked.building {
             tabs = (asked.tabs > 0).then(|| left.down(asked.tabs as f32 * (TAB + SEAM) - SEAM, SEAM));
-        } else if asked.stances > 0 {
-            stances = Some(left.down(asked.stances as f32 * (word_height(screen) + SEAM) - SEAM, GAP));
-        }
-        let chosen = asked.chosen.then(|| left.up(chosen_height(screen, asked.building), GAP));
-        let queue = asked.queue.then(|| left.up(QUEUE, GAP));
-        let (mut icons, mut words) = (None, None);
-        if asked.orders && asked.building {
-            icons = Some(left.up(icons_height(screen, across), GAP));
-        } else if asked.orders && asked.words > 0 {
-            let rows = asked.words.div_ceil(2) as f32;
-            // (In a low window the plates are lower rather than over the standing orders.)
-            let tall = word_height(screen).min((left.0.height() + SEAM) / rows - SEAM).max(16.0).floor();
-            words = Some(left.up(rows * (tall + SEAM) - SEAM, GAP));
+            icons = asked.orders.then(|| left.up(icons_height(across, (screen.height() * 0.0375).round().max(24.0)), GAP));
+        } else if small {
+            icons = Some(left.up(icons_height(across, f32::INFINITY), GAP));
+        } else if in_words {
+            let tall = tall(left.0.height());
+            let [standing, given] = rows.map(|rows| (rows > 0).then(|| rows as f32 * (tall + SEAM) - SEAM));
+            stances = standing.map(|high| left.down(high, GAP));
+            words = given.map(|high| left.up(high, GAP));
         }
         let wall = left.0;
         let build = asked.building.then_some(wall);
@@ -163,10 +170,11 @@ impl Frame {
     }
 }
 
-/// How tall the orders are as small plates in the column's width: two lines of six, and the standing orders' line.
-/// (In a low window lower than they are wide: the height is the pictures'.)
-fn icons_height(screen: Rect, across: f32) -> f32 {
-    let side = ((across + SEAM) / 6.0 - SEAM).floor().min((screen.height() * 0.0375).round().max(24.0));
+/// How tall the orders are as small plates in the column's width, each no taller than `most`: two lines of six, and the
+/// standing orders' line. (Under what a builder builds they are lower than they are wide in a low window: the height is
+/// the pictures'.)
+fn icons_height(across: f32, most: f32) -> f32 {
+    let side = ((across + SEAM) / 6.0 - SEAM).floor().min(most);
     (3.0 * (side + SEAM) - SEAM + GAP).round()
 }
 
@@ -185,7 +193,7 @@ mod tests {
         std::iter::once(("map", f.map)).chain(named.into_iter().filter_map(|(name, rect)| Some((name, rect?)))).collect()
     }
 
-    fn asked(aspect: f32) -> [(&'static str, Asked); 6] {
+    fn asked(aspect: f32) -> [(&'static str, Asked); 8] {
         let bare = Asked { aspect, ..Asked::default() };
         let army = Asked { chosen: true, orders: true, stances: 3, words: 8, ..bare };
         let builder = Asked { stances: 4, words: 12, queue: true, ..army };
@@ -193,6 +201,8 @@ mod tests {
             ("nothing chosen", bare),
             ("watched", Asked { chosen: true, ..bare }),
             ("an army", army),
+            ("a Commander's orders", Asked { stances: 5, words: 13, ..builder }),
+            ("every order there is", Asked { stances: 7, words: 18, ..builder }),
             ("a builder's orders", builder),
             ("a builder's menu", Asked { building: true, tabs: 2, ..builder }),
             ("a factory's menu", Asked { building: true, tabs: 1, ..builder }),
@@ -214,7 +224,7 @@ mod tests {
     /// Whatever is chosen, on a map of any shape, the column's parts keep inside it and off each other.
     #[test]
     fn the_columns_parts_keep_apart() {
-        for (w, h) in WINDOWS.into_iter().filter(|&(_, h)| h >= 576.0) {
+        for (w, h) in WINDOWS.into_iter().chain([(1067.0, 600.0), (1138.0, 640.0), (1067.0, 667.0)]) {
             for aspect in [0.5, 1.0, 2.0] {
                 for (what, asked) in asked(aspect) {
                     let f = Frame::of(screen(w, h), &asked);
@@ -226,6 +236,27 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// A selection's orders stand in words, on plates of one height that are tall enough to read, as long as the window
+    /// lets them: a Commander's in every window but the lowest, with its queue under them in the usual one. In a window
+    /// too low for that they are small plates, in a block as large as the column is wide.
+    #[test]
+    fn the_orders_are_in_words_where_there_is_room() {
+        for (w, h) in WINDOWS.into_iter().chain([(1067.0, 600.0), (1138.0, 640.0), (1067.0, 667.0)]) {
+            for (what, asked) in asked(1.0).into_iter().filter(|(_, asked)| asked.orders && !asked.building) {
+                let f = Frame::of(screen(w, h), &asked);
+                let Some((stances, words)) = f.stances.zip(f.words) else {
+                    assert!(f.icons.is_some_and(|icons| icons.height() >= 90.0) && f.stances.is_none() && f.words.is_none(), "{w}x{h}, {what}: {f:?}");
+                    assert!(h < 500.0 || asked.words > 13 && h < 720.0, "{w}x{h}, {what}: no words");
+                    continue;
+                };
+                let high = |room: Rect, rows: usize| (room.height() + SEAM) / rows as f32 - SEAM;
+                let [standing, given] = [high(stances, asked.stances), high(words, asked.words.div_ceil(2))];
+                assert!(f.icons.is_none() && (standing - given).abs() < 0.01 && given >= WORD_LEAST && given <= word_height(screen(w, h)), "{w}x{h}, {what}: {standing} and {given}");
+                assert!(h < 720.0 || asked.words > 13 || given >= 20.0 && f.queue.is_some() == asked.queue, "{w}x{h}, {what}: {given}, {:?}", f.queue);
             }
         }
     }
@@ -258,7 +289,7 @@ mod tests {
         // On a small screen a constructor's eleven at once, four abreast (a laptop's 1366 by 768, a handheld's 1280 by 800);
         // in the smallest window at its usual size, two rows over the pager.
         for (w, h, rows) in [(1138.0, 640.0, 3.0), (1067.0, 667.0, 3.0), (1067.0, 600.0, 2.0)] {
-            let room = Frame::of(screen(w, h), &asked(1.0)[4].1).build.unwrap();
+            let room = Frame::of(screen(w, h), &asked(1.0)[6].1).build.unwrap();
             let (across, tall) = super::super::deck::pictures(4, rows as usize, rows < 3.0);
             assert!(room.width() >= across && room.height() >= tall, "{w}x{h}: {room:?} for {across} by {tall}");
         }

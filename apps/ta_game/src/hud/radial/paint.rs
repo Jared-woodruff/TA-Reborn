@@ -331,13 +331,17 @@ pub fn wedge(p: &Painter, ctx: &Context, sp: &Space, i: usize, count: usize, e: 
     }
 }
 
-/// How a plate's contents are stacked for words `word` points tall: the glyph's size, and from the
-/// middle of the stack down the top of the glyph and that of the words. Round the top of the ring the
-/// words stand over the glyph (`over`), elsewhere under it: on the side towards the rim, where a plate
-/// is widest.
-fn stack(sp: &Space, over: bool, word: f32) -> (f32, f32, f32) {
+/// How large a picture is that stands on a plate with its words, at the ring's smallest size (a kind of building's:
+/// that of its first).
+pub const PICTURE: f32 = 34.0;
+
+/// How a plate's contents are stacked for words `word` points tall: the size of the glyph, or of the
+/// picture in its place (`pictured`), and from the middle of the stack down its top and that of the
+/// words. Round the top of the ring the words stand over it (`over`), elsewhere under it: on the side
+/// towards the rim, where a plate is widest.
+fn stack(sp: &Space, pictured: bool, over: bool, word: f32) -> (f32, f32, f32) {
     let gap = sp.pt(2.0);
-    let icon = sp.pt(26.0).min((sp.r1 - sp.r0 - sp.pt(18.0) - gap - word).max(sp.pt(18.0)));
+    let icon = sp.pt(if pictured { PICTURE } else { 26.0 }).min((sp.r1 - sp.r0 - sp.pt(18.0) - gap - word).max(sp.pt(18.0)));
     let top = -(icon + gap + word) / 2.0;
     if over { (icon, top + word + gap, top) } else { (icon, top, top + icon + gap) }
 }
@@ -352,14 +356,14 @@ fn middle(sp: &Space, centre: Pos2, a: f32, (r0, r1): (f32, f32), over: bool) ->
     polar(centre, a, (r0 + r1) / 2.0 - sp.pt(2.0)) - vec2(0.0, sp.pt(if over { 1.0 } else { 2.0 }))
 }
 
-/// Where words of `size` stand on the plate `rest`, a margin clear of its edges: over or under the middle
-/// of it, or as little to the side of that as gives them the room (a plate at a slant has more on its
-/// outer side); none where it has no room for them.
-fn word_box(sp: &Space, rest: &Sector, size: EVec2) -> Option<Rect> {
+/// Where words of `size` stand on the plate `rest`, a margin clear of its edges: over or under the glyph
+/// or the picture (`pictured`) in the middle of it, or as little to the side of that as gives them the room
+/// (a plate at a slant has more on its outer side); none where it has no room for them.
+fn word_box(sp: &Space, rest: &Sector, pictured: bool, size: EVec2) -> Option<Rect> {
     let a = (rest.a0 + rest.a1) / 2.0;
     let over = words_over(a);
     let at = middle(sp, rest.centre, a, (rest.r0, rest.r1), over);
-    let top = at.y + stack(sp, over, size.y).2;
+    let top = at.y + stack(sp, pictured, over, size.y).2;
     let holds = |from: f32, to: f32| rest.holds(Rect::from_min_max(pos2(from, top), pos2(to, top + size.y)), sp.pt(1.6));
     if !holds(at.x, at.x) {
         return None;
@@ -387,10 +391,10 @@ fn arrow_turn(sp: &Space, rest: &Sector, on: Option<Rect>) -> f32 {
 
 /// A plate's words, in the room it has where they stand: in capitals, as on the command plate.
 fn words_on(p: &Painter, sp: &Space, rest: &Sector, e: &Entry, ink: Color32) -> Arc<Galley> {
-    worded(p, &ta_ui::i18n::upper(&e.label), sp.text(10.5), ink, &|size| word_box(sp, rest, size).is_some())
+    worded(p, &ta_ui::i18n::upper(&e.label), sp.text(10.5), ink, &|size| word_box(sp, rest, e.picture.is_some(), size).is_some())
 }
 
-/// The glyph and the words, or the picture with its cost, and the badges of a plate: `plate` as it stands
+/// The glyph (or a small picture) and the words, or the picture with its cost, and the badges of a plate: `plate` as it stands
 /// now, at the angle `a`, and `rest` as it is in its place (what its words are fitted to: they keep their
 /// size as it comes, rises and shakes).
 #[allow(clippy::too_many_arguments)]
@@ -424,14 +428,19 @@ fn content(p: &Painter, sp: &Space, a: f32, plate: &Sector, rest: &Sector, e: &E
     let over = words_over((rest.a0 + rest.a1) / 2.0);
     let label = words_on(p, sp, rest, e, ink);
     // (Where long words have to stand a little to the side, the glyph goes with them.)
-    let on = word_box(sp, rest, label.size());
+    let on = word_box(sp, rest, e.picture.is_some(), label.size());
     let side = on.map_or(0.0, |b| b.center().x - middle(sp, rest.centre, (rest.a0 + rest.a1) / 2.0, (rest.r0, rest.r1), over).x);
     let at = middle(sp, centre, a, (r0, r1), over) + vec2(side, 0.0);
-    let (icon, icon_top, word_top) = stack(sp, over, label.size().y);
+    let (icon, icon_top, word_top) = stack(sp, e.picture.is_some(), over, label.size().y);
     // (As the plate rises its glyph swells and its word moves off it, towards the rim.)
     let off = sp.pt(1.4) * hot * if over { -1.0 } else { 1.0 };
     let icon_rect = Rect::from_center_size(pos2(at.x, at.y + icon_top + icon / 2.0), EVec2::splat(icon * (1.0 + 0.1 * hot)));
-    if let Some(glyph) = e.glyph {
+    if let Some(pic) = pic {
+        pic.paint_on(p, icon_rect, Color32::WHITE.gamma_multiply(alpha * if e.disabled { 0.5 } else { 1.0 }), e.ground);
+        if alpha > 0.5 {
+            p.add(crate::hud::pic_frame(icon_rect, hot > 0.5));
+        }
+    } else if let Some(glyph) = e.glyph {
         stamp(p, icon_rect, glyph, ink, alpha, skin.dark_ink_lit && hot > 0.5);
     }
     outlined(p, pos2(at.x, at.y + word_top + off), label, ink, alpha, !(skin.dark_ink_lit && hot > 0.5));
@@ -1172,6 +1181,34 @@ mod tests {
         });
     }
 
+    /// A kind of building stands on its plate as the picture of its first over its words (it has no cost of its own):
+    /// the picture inside the plate, and larger than a glyph.
+    #[test]
+    fn a_kind_of_building_shows_its_picture() {
+        let pic = UnitPic { id: egui::TextureId::User(7), portrait: false, allegiance: None };
+        for scale in [1.0f32, 1.5] {
+            for count in [3usize, 4, 6] {
+                let sp = Space { centre: pos2(640.0, 360.0), scale, r0: radial::INNER * scale, r1: radial::OUTER * scale, alpha: 1.0, calm: false };
+                let shown = |i: usize| {
+                    let e = Entry { id: Id::Place(i), glyph: None, picture: Some(i), count: 11, opens: true, ..entry("Economy", Glyph::Build) };
+                    let ctx = Context::default();
+                    crate::theme::install_compact(&ctx);
+                    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+                    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), max_texture_side: Some(8192), ..Default::default() }, |ui| {
+                        wedge(ui.painter(), ui.ctx(), &sp, i, count, &e, Some(pic), Tiles::of(ui.painter(), &sp, std::slice::from_ref(&e)), &Look::REST, 1);
+                    });
+                    let shapes = std::mem::take(&mut out.shapes);
+                    out.drop_without_applying_deltas();
+                    shapes.iter().find(|s| s.shape.texture_id() == pic.id).map(|s| s.shape.visual_bounding_rect())
+                };
+                for i in 0..count {
+                    let at = shown(i).unwrap_or_else(|| panic!("plate {i} of {count} at {scale} has no picture"));
+                    assert!(at.width() > 26.0 * scale && plate_at(&sp, i, count).holds(at, 0.0), "plate {i} of {count} at {scale}: {at:?}");
+                }
+            }
+        }
+    }
+
     /// Whatever a ring offers says it on its own plate in every language, wherever the plate stands and
     /// however many there are, on three lines at the most: an order in capitals (the few words broken for it
     /// are listed).
@@ -1188,7 +1225,7 @@ mod tests {
                             for word in &words {
                                 let e = entry(word, Glyph::Move);
                                 let lines = words_on(p, &sp, &rest, &e, Color32::WHITE);
-                                let on = word_box(&sp, &rest, lines.size());
+                                let on = word_box(&sp, &rest, false, lines.size());
                                 assert!(on.is_some() && lines.rows.len() <= 3, "{code}, plate {i} of {count} at {scale}: {:?} takes {:?}", lines.text(), lines.size());
                                 // (And the arrowhead of one that opens a ring stands clear of them.)
                                 let tip = polar(rest.centre, (rest.a0 + rest.a1) / 2.0 + arrow_turn(&sp, &rest, on), rest.r1 - sp.pt(4.2));

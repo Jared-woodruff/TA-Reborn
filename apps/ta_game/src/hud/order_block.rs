@@ -747,7 +747,7 @@ mod tests {
                 let room = frame::Frame::of(screen(w, h), &asked).words.unwrap();
                 let places = word_places(room, words);
                 assert_eq!(places.len(), words);
-                assert!(places.iter().all(|r| room.expand(0.5).contains_rect(*r) && r.height() >= 15.0), "{w}x{h}, {words}: {places:?} in {room:?}");
+                assert!(places.iter().all(|r| room.expand(0.5).contains_rect(*r) && r.height() >= 17.0), "{w}x{h}, {words}: {places:?} in {room:?}");
                 assert!(apart(&places), "{w}x{h}, {words}");
                 let last = places[words - 1];
                 assert!((last.right() - room.right()).abs() < 0.5 && places.iter().all(|r| r.top() <= last.top()), "{w}x{h}, {words}: {last:?}");

@@ -241,7 +241,7 @@ impl Hud {
         view.anim.follow(dt, &tm, count, hovered, None, middle, health);
 
         // Pictures for the choices that have one, and for the middle.
-        let pic_size = paint::Tiles::MOST * scale;
+        let pic_size = if entries.iter().any(|e| e.cost.is_some()) { paint::Tiles::MOST } else { paint::PICTURE } * scale;
         let pics: Vec<Option<UnitPic>> = entries.iter().map(|e| e.picture.and_then(|ty| self.unit_pic(ctx, vfs, game, ty, pic_size))).collect();
         let owner = game.sim.unit(radial.unit).map_or(game.local_player, |u| u.owner);
         let centre_pic = game.sim.unit(radial.unit).and_then(|u| self.unit_pic_of(ctx, vfs, game, u.type_id, 40.0 * scale, owner));
