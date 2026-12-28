@@ -799,53 +799,6 @@ fn world_graded(c: vec3<f32>) -> vec3<f32> {
     return mix(c, world_grade(c), reborn);
 }
 
-// ---- Ore ------------------------------------------------------------------------------------
-
-// Metal crystals in the rock of a deposit `ore` rich (0..1, none where it is 0) at world `xz`:
-// in some of the cells a few units across, a crystal whose facet, tilted at random (and swaying
-// a little over time), flashes when it mirrors the light `l` into the eye `v`. A glint is a
-// couple of pixels across at the least (`footprint`: world units per pixel), the same light
-// spread wider and dimmer, not a single pixel clipped to white that pops as the eye moves; it
-// is taken from its own cell and the three nearest round the point, so none is cut off at a
-// cell's edge. Too small to see from further away: a faint, even glitter then. Returns the
-// flash's strength (times the sun's light).
-fn ore_glints(xz: vec2<f32>, v: vec3<f32>, l: vec3<f32>, footprint: f32, t: f32, ore: f32) -> f32 {
-    let cell = 3.0;
-    let p = xz / cell;
-    let half = normalize(l + v);
-    // From far away: the mean of the flashes, a faint glitter.
-    let even = pow(saturate(half.y), 6.0) * 0.12 * ore;
-    let fine = 1.0 - smoothstep(0.27, 0.4, footprint / cell);
-    if (fine <= 0.0) {
-        return even;
-    }
-    let r = max(0.12, 1.75 * footprint / cell);
-    let side = select(vec2<i32>(1), vec2<i32>(-1), fract(p) < vec2<f32>(0.5));
-    let base = vec2<i32>(floor(p));
-    var flashes = 0.0;
-    for (var k = 0; k < 4; k++) {
-        let c = base + vec2<i32>(k & 1, k >> 1u) * side;
-        var h = bitcast<u32>(c.x) * 73856093u ^ bitcast<u32>(c.y) * 19349663u ^ 0x9e3779b9u;
-        h = (h ^ (h >> 16u)) * 0x7feb352du;
-        h = (h ^ (h >> 15u)) * 0x846ca68bu;
-        h = h ^ (h >> 16u);
-        let r1 = f32(h & 255u) / 255.0;
-        let r2 = f32((h >> 8u) & 255u) / 255.0;
-        if (fract(r1 * 7.13 + r2 * 3.7) > ore * 0.5) {
-            continue;
-        }
-        let r3 = f32((h >> 16u) & 255u) / 255.0;
-        let r4 = f32((h >> 24u) & 255u) / 255.0;
-        let d = length(p - (vec2<f32>(c) + 0.3 + vec2<f32>(r1, r2) * 0.4)) / r;
-        let q = saturate(1.0 - d * d);
-        let spot = q * q * (0.12 / r) * (0.12 / r);
-        let tilt = vec2<f32>(r3, r4) * 2.0 - 1.0 + 0.25 * vec2<f32>(sin(t * 0.7 + r1 * 6.3), cos(t * 0.9 + r2 * 6.3));
-        let facet = normalize(vec3<f32>(tilt.x * 0.6, 1.0, tilt.y * 0.6));
-        flashes += spot * pow(saturate(dot(facet, half)), 50.0) * 10.0;
-    }
-    return mix(even, flashes, fine);
-}
-
 // ---- Dynamic point lights ------------------------------------------------------------------
 //
 // Lights are binned on the CPU into a coarse world-space (xz) grid covering only the union of

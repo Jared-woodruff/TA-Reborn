@@ -936,7 +936,6 @@ impl Game {
 
         // (The game's features and this map's own alone: their numbers the same for every player.)
         let mut sim = Sim::new(assets.types.clone(), assets.data.for_map(vfs, map_name), &map, &info, schema_index, &players, setup.seed);
-        let (ore_w, ore_h, ore) = crate::ore::deposits(&sim);
         for (i, slot) in setup.players.iter().enumerate() {
             sim.set_team(i as u8, slot.team);
         }
@@ -1032,7 +1031,6 @@ impl Game {
             _ => None,
         };
         renderer.sprites.reset_atlas();
-        renderer.set_ore(ore_w, ore_h, &ore);
         reached(Step::Ground);
         let mut scene = Scene::default();
         // (The last battle's units' paint let go: this one's is read as they are first drawn.)

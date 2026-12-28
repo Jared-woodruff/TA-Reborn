@@ -389,13 +389,6 @@ fn fs_decal(in: VOut) -> @location(0) vec4<f32> {
         let calm = around.rgb / max(around.a, 1e-4);
         var albedo = t.rgb * in.tint.rgb;
         albedo = mix(albedo, calm * in.tint.rgb * clamp(dot(t.rgb, lum) / max(dot(calm, lum), 1e-4), 0.4, 2.0), 0.7);
-        // A metal deposit's patch is ore in the ground beside its 3D crystals: steel grey, its
-        // pastel palette tints and its brightest painted sheen toned down (`1 - tint.a`: how
-        // rich it is; the colour stays the classic camera's).
-        if (in.tint.a < 1.0) {
-            let l = dot(albedo, lum);
-            albedo = mix(albedo, vec3<f32>(l) * vec3<f32>(0.9, 0.95, 1.05), 0.6) * mix(1.0, 0.72, smoothstep(0.25, 0.7, l));
-        }
         // In the world's colour grade, as the ground it lies on (see `world_graded`).
         albedo = world_graded(albedo);
         // Lit as the ground it lies on: the units' and buildings' shadows (ray traced or the
@@ -417,16 +410,6 @@ fn fs_decal(in: VOut) -> @location(0) vec4<f32> {
         c = fog_of_war(albedo * ((sun + frame.night.rgb) * ao + point_lighting(in.world, up) * rt.point), in.world);
     } else {
         c = fog_of_war(world_graded(t.rgb * in.tint.rgb) * (frame.sun_dir.w * frame.daylight.rgb + frame.night.rgb + point_lighting(in.world, vec3<f32>(0.0, 1.0, 0.0))), in.world);
-    }
-    // Metal deposits (perspective camera): the ore glints in the sun, twinkling as it and the
-    // eye move (see `ore_glints`); `1 - tint.a` says how rich the deposit is.
-    let ore = 1.0 - in.tint.a;
-    if (ore > 0.0 && frame.camera_pos.w > 0.5) {
-        let footprint = max(length(dpdx(in.world.xz)), length(dpdy(in.world.xz)));
-        let v = view_dir(in.world);
-        let metal = smoothstep(0.08, 0.3, dot(t.rgb, vec3<f32>(0.333)));
-        let sun = frame.sun_color.rgb * frame.sun_dir.w * terrain_sunlight(in.world) * mix(0.55, 1.0, cloud_light(in.world));
-        c += sun * vec3<f32>(0.9, 0.95, 1.0) * ore_glints(in.world.xz, v, frame.sun_dir.xyz, footprint, frame.world.x, ore) * metal * los_light(in.world);
     }
     // Into the distance haze as the ground under it (a dark mark would otherwise darken it).
     c = mix(c, fog_color_at(in.world), fog_factor(in.world));

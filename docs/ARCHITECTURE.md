@@ -1692,12 +1692,31 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   off, those under 20 high: presents, a sleigh, lanterns on the snow, not its cottages) the perspective camera lays on the
   ground as TA showed them, north up and draped over the ground in 8 × 8 cells, their outlines
   smooth and lit as the ground they lie on (`SpriteLayer::Lying`, `vs_lying`/`fs_lying`); the
-  classic camera shows them as TA did. A metal deposit's painted patch is the classic camera's
-  alone: the perspective camera lays a bed of ore in the ground itself (terrain.wgsl, `ore_k`:
-  steel-grey gravel, veins, a stain round it, a little metal in its finish, glints of a couple
-  of pixels at least, none off it) where the game's `ore::deposits` says each deposit's bed
-  covers the cells (a disc round its middle as wide as TA paints a deposit), its crystal
-  cluster (`ore::cluster`) standing on it.
+  classic camera shows them as TA did.
+* **Metal deposits** (`ore.rs`, `ore/assay.rs`, `ore/grow.rs`, `shaders/ore.wgsl`; the game's
+  `ore.rs`): under the perspective camera, over a world drawn as Reborn draws it, a deposit richer
+  than the plain ground is native metal breaking through the ground, grown at load from its own
+  painting in the player's install or mod (the classic camera, and a world as TA painted it, show
+  the painting, a decal). Nothing of TA's is shipped: no shape or colour is in the program.
+  * `assay` tells which of the painting's texels are metal. TA's artists painted metal the same on
+    every world, a glitter of steel, white and lavender, and so much lavender in so middling and cool
+    a grey is in no world's ground; where they painted it through water, or as a smooth pool, it is
+    what is lighter, greyer or cooler than the painting's own rim (`installed_deposits_told_apart`
+    pictures all of them, `TA_ORE_OUT=<folder>`, a mod's with `TA_TEST_MOD`). From that come both
+    outlines, drawn smooth and told as distances (a texel is a world unit), the stain's colour with
+    its dither smoothed out, going on under the metal, and the metal's own light and shade.
+  * `grow` makes the metal within the outline a mound of a few grains, each cleft its own two ways
+    into blocks as galena is, large and high in its heart, small and low at its edge and broken off
+    along it, a grain's tops tilted alike so that whole grains flash together: 300 to 3,600 faces a
+    kind, 4 to 15 ms each, on every core beside the rest of the load (`FeatureView::new`).
+  * Each deposit in view (`ore::seen`, 68 bytes) is drawn as a bed, the stain and the bare metal, on
+    the ground's own cells right after the ground, and the mass, which stands out of it once a world
+    unit covers half a pixel or more. A building takes the metal it stands on as it rises
+    (`Deposit::taken`, `gone`). Under water the light fades on its way down and takes the water's hue.
+  * `ground_mesh.wgsl` has the ground's heights exactly as its mesh is drawn, for what lies on it
+    cell by cell (common.wgsl's `ground_height` is a coarser picture of them: what is laid by it
+    sinks into the ground at a bend, or hangs over it); `surfaces.wgsl` how what is neither a unit nor
+    the ground takes the battle's light (the deposits, the steel letters, the words on the ground).
 * **Huge maps**: maps go to 16384 cells a side. `Renderer::map_fits` says when the device's
   largest texture is too small for one (the game refuses the battle with that message), and
   the minimap's fog stays within 1024 texels a side (`minimap/fog.rs`: up to four texels a vision

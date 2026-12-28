@@ -7946,6 +7946,7 @@ impl State {
             self.game.effects.fireworks(&racks, lamps, time, effect_dt);
         }
         self.game.features.modern = self.camera.mode == ta_render::CameraMode::Perspective;
+        self.game.features.reborn = art_styles(&self.settings.graphics).1;
         let foliage = self.foliage_view();
         // Reflections and long shadows need objects beyond the visible ground. Keep this
         // expansion out of the HUD/effect bounds above, which describe the picture itself.
@@ -7959,6 +7960,7 @@ impl State {
         // (So do they in the showroom, between the camera and the unit on show.)
         let showroom_sight = self.showroom.as_ref().filter(|_| self.screen == Screen::Menu).map(|r| (r.centre, r.radius() * 1.6 + 24.0));
         renderer.prepare_foliage(self.game.features.foliage(), self.perspective.as_ref().filter(|p| p.chase).map(|p| (p.centre, SIGHT_RADIUS)).or(showroom_sight));
+        renderer.prepare_ore(self.game.features.deposits());
         let (decals, billboards, lying) = self.game.features.sprites();
         // Map decals (metal patches, painted shadows) under the battle's scorch marks.
         let mut all_decals = Vec::with_capacity(decals.len() + self.game.effects.decals.len());

@@ -95,6 +95,11 @@ pub fn with_common_for(source: &str, ray_traced: bool) -> String {
     format!("{}\n{}\n{}", crate::wgsl!("common.wgsl"), rt, source)
 }
 
+/// `source` with the light of what is neither a unit nor the ground (`surfaces.wgsl`) before it.
+pub fn with_surfaces(source: &str) -> String {
+    format!("{}\n{}", crate::wgsl!("surfaces.wgsl"), source)
+}
+
 /// Creates a shader module without the shared frame declarations.
 pub fn shader_standalone(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -176,20 +176,6 @@ fn made(in: VOut, part: Part, kind: u32, close: vec4<f32>, broad: vec4<f32>) -> 
     return m;
 }
 
-// How much of the light from `l` a rough surface throws towards `v` (GGX, its shine alone).
-fn shine(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> vec3<f32> {
-    let h = normalize(l + v);
-    let nh = saturate(dot(n, h));
-    let nv = max(dot(n, v), 1e-3);
-    let nl = saturate(dot(n, l));
-    let a = rough * rough;
-    let d = nh * nh * (a * a - 1.0) + 1.0;
-    let k = (rough + 1.0) * (rough + 1.0) / 8.0;
-    let g = 1.0 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-    let f = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(h, v)), 5.0);
-    return f * min(a * a / (3.14159 * d * d) * g * 0.25, 12.0) * nl;
-}
-
 fn lit(in: VOut, m_in: Made, part: Part, kind: u32, close: vec4<f32>, broad: vec4<f32>) -> vec3<f32> {
     var m = m_in;
     let l = frame.sun_dir.xyz;
@@ -229,12 +215,7 @@ fn lit(in: VOut, m_in: Made, part: Part, kind: u32, close: vec4<f32>, broad: vec
     var color = body * (ambient * open + sun * max(ndl, 0.0) * shadow * 1.1 + point_lighting(in.world, n) + lava_on(lava_light(in.world), n) + melt_glow(in.world, n, above) * open + frame.night.rgb * open);
     // What it mirrors: the sun, and the sky and the ground dimly.
     color += sun * shadow * shine(n, v, l, m.rough, f0) * open;
-    let back = reflect(-v, n);
-    var env = frame.ambient.rgb * 1.3;
-    if (frame.sky.w > 0.5) {
-        env = mix(frame.fog.rgb, frame.sky_zenith.rgb, saturate(back.y * 1.4));
-        env = mix(frame.ground_bounce.rgb, env, smoothstep(-0.25, 0.15, back.y));
-    }
+    let env = mirrored(reflect(-v, n));
     let nv = saturate(dot(n, v));
     let fresnel = f0 + (max(vec3<f32>(1.0 - m.rough), f0) - f0) * pow(1.0 - nv, 5.0);
     color += env * fresnel * (1.0 - 0.55 * m.rough) * open;

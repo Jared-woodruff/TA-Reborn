@@ -443,7 +443,7 @@ impl LettersRenderer {
         });
         let parts = Self::buffer(device, "letters' parts", wgpu::BufferUsages::STORAGE, 64 * std::mem::size_of::<PartGpu>());
         let group = Self::group(device, &layout, &parts, &material, &sampler);
-        let shader = crate::util::shader(device, "letters", crate::wgsl!("letters.wgsl"));
+        let shader = crate::util::shader(device, "letters", &crate::util::with_surfaces(crate::wgsl!("letters.wgsl")));
         let pipelines = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("letters"), bind_group_layouts: &[Some(frame_layout), Some(&layout)], immediate_size: 0 });
         let buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as u64,
