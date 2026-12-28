@@ -1029,6 +1029,18 @@ fn backdrop_setup(assets: &Assets, settings: &ta_config::Config, last: Option<&s
     (attract_setup(assets, seed), None)
 }
 
+/// Whether the world that is about to load will be seen with the perspective camera: what only that draws is
+/// then made while it loads (`Renderer::make_shores`). The `menus`' is, but for where they stand before the
+/// wall, which hides it: they need not wait for what may never be looked at. Of battles, `staged` scenes are,
+/// whatever camera the player chose.
+fn seen_in_perspective(settings: &ta_config::Config, menus: bool, staged: bool) -> bool {
+    if menus {
+        settings.gameplay.menu_backdrop != ta_config::MenuBackdrop::Wall || backdrop_asked_for()
+    } else {
+        staged || settings.graphics.camera == ta_config::CameraStyle::Modern
+    }
+}
+
 /// A film or a battle asked for by its name (`TA_BACKDROP`, `TA_ATTRACT_MAP`, for captures) stands behind the
 /// menus whatever MENU BACKDROP says.
 fn backdrop_asked_for() -> bool {
@@ -1687,6 +1699,7 @@ impl App {
                 let named = title.clone();
                 // (The companion screen's card while it loads: the battle's name and its map.)
                 let battle = (!menu_backdrop).then(|| (title.clone(), setup.map.clone()));
+                let perspective = seen_in_perspective(&settings, menu_backdrop, stage.is_some());
                 let left = std::mem::take(&mut state.left);
                 let show = if menu_backdrop {
                     Show::World(left)
@@ -1708,6 +1721,9 @@ impl App {
                     // (Now, not in the battle's first frame: refused there, nobody asked, and the
                     // window stayed black.)
                     renderer.hand_over_models();
+                    if perspective {
+                        renderer.make_shores();
+                    }
                     let menu_film = if menu_backdrop { prepare_attract(&mut game, film_plan, &status) } else { None };
                     let run = stage.as_ref().map(|s| crate::stage::StageRun::begin(s, &mut game));
                     Ok(Loaded::Battle(renderer, game, run, menu_film))
@@ -2380,6 +2396,9 @@ impl State {
             Err(e) => return Err(e),
         };
         renderer.hand_over_models();
+        if !args.classic && seen_in_perspective(&settings, screen != Screen::Playing, benchmark.is_some() || staged.is_some()) {
+            renderer.make_shores();
+        }
         if screen == Screen::Playing {
             game.speed = lifecycle::starting_speed(settings.gameplay.speed, setup.local_player, benchmark.is_some() || staged.is_some());
             meet_the_enemy(&mut game, &settings, crate::profile_progress::ordinary_run(&args));
@@ -11138,6 +11157,21 @@ mod tests {
             ("modern,classic", (false, false)),
         ] {
             assert_eq!(styles_wanted(wanted, set), styles, "{wanted:?}");
+        }
+    }
+
+    /// What only the perspective camera draws is made while a world loads that it will look at: not for the
+    /// menus before their wall, nor for a battle seen with TA's own camera, but for a staged scene there too.
+    #[test]
+    fn a_world_nobody_will_see_in_perspective_loads_without_its_shores() {
+        let mut settings = ta_config::Config::default();
+        for (backdrop, seen) in [(ta_config::MenuBackdrop::Wall, false), (ta_config::MenuBackdrop::Film, true), (ta_config::MenuBackdrop::Battle, true)] {
+            settings.gameplay.menu_backdrop = backdrop;
+            assert_eq!(seen_in_perspective(&settings, true, false), seen, "{backdrop:?}");
+        }
+        for (camera, staged, seen) in [(ta_config::CameraStyle::Modern, false, true), (ta_config::CameraStyle::Classic, false, false), (ta_config::CameraStyle::Classic, true, true)] {
+            settings.graphics.camera = camera;
+            assert_eq!(seen_in_perspective(&settings, false, staged), seen, "{camera:?}, staged: {staged}");
         }
     }
 

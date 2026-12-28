@@ -716,6 +716,8 @@ struct FrameEffects {
     reflections: bool,
     /// Shadows and ambient occlusion are ray traced (see raytrace.rs).
     ray_traced: bool,
+    /// The shores are drawn (see [`Renderer::shores_drawn`]).
+    shores: bool,
 }
 
 pub struct Renderer {
@@ -1106,12 +1108,14 @@ impl Renderer {
         let terrain_detail = building.step("the ground's detail materials", || terrain_detail::TerrainDetail::new(device, &gpu.queue));
         let terrain_layout = TerrainPipeline::bind_group_layout(device);
         let water_scene = WaterScene::new(device, samples);
+        // (The shores' too, but on Direct3D 12: see `make_shores`.)
+        let shores = gpu.adapter.get_info().backend != wgpu::Backend::Dx12;
         // (Where their shaders take long to compile, the water's pipelines are built while the
         // terrain's are: see `util::side_by_side`.)
         let (terrain_pipeline, water_pipeline) = std::thread::scope(|scope| {
-            let water = || WaterPipeline::new(device, &frame_layout, &terrain_layout, &reflections.layout, &water_scene.layout, util::HDR_FORMAT, samples);
+            let water = || WaterPipeline::new(device, &frame_layout, &terrain_layout, &reflections.layout, &water_scene.layout, util::HDR_FORMAT, samples, shores);
             let early = util::builds_side_by_side().then(|| std::thread::Builder::new().name("pipeline builder".into()).spawn_scoped(scope, water).ok()).flatten();
-            let terrain = building.step("the terrain's pipelines", || TerrainPipeline::new(device, &frame_layout, terrain_layout.clone(), &terrain_detail, util::HDR_FORMAT, samples));
+            let terrain = building.step("the terrain's pipelines", || TerrainPipeline::new(device, &frame_layout, terrain_layout.clone(), &terrain_detail, util::HDR_FORMAT, samples, shores));
             let water = building.step("the water's pipelines", || match early {
                 Some(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
                 None => water(),
@@ -1435,8 +1439,12 @@ impl Renderer {
         if let Err(e) = self.map_fits(map) {
             log::error!("{e}");
         }
-        let terrain = TerrainGpu::new(&self.gpu.device, &self.gpu.queue, &self.terrain_pipeline, map, palette);
+        let mut terrain = TerrainGpu::new(&self.gpu.device, &self.gpu.queue, &self.terrain_pipeline, map, palette);
         self.water = WaterSurface::new(&self.gpu.device, &terrain.field, map, palette);
+        terrain.tell_shores(self.water.as_ref().and_then(|w| w.painted).and_then(|p| {
+            let (sea, land) = p.shore_uniforms();
+            (land[3] > 0.0).then(|| [land, sea].map(|c| Vec3::new(c[0], c[1], c[2])))
+        }));
         // (No wakes of the last map's ships until the game gives this one's.)
         self.wakes.prepare(&self.gpu.device, &self.gpu.queue, &[], &[]);
         self.map_average = Some(Vec3::from(terrain.average_color));
@@ -1595,6 +1603,42 @@ impl Renderer {
     /// Whether a water (or lava) surface is drawn this frame.
     fn water_visible(&self) -> bool {
         self.lighting.water.enabled && self.fluid().is_some_and(|f| f != Fluid::Void)
+    }
+
+    /// Whether `camera` sees the shores as they are drawn (beaches, shallows and surf: "The shore as
+    /// drawn" in water_common.wgsl, `shores_drawn` there), not as TA painted them: with the perspective
+    /// camera, on Reborn's worlds, by any sea but lava.
+    fn shores_drawn(&self, camera: &Camera) -> bool {
+        camera.mode == CameraMode::Perspective && self.shores_to_draw() && self.shores_made()
+    }
+
+    /// Whether this map, in this style, has shores to draw.
+    fn shores_to_draw(&self) -> bool {
+        self.world_reborn && self.water_visible() && self.fluid() != Some(Fluid::Lava)
+    }
+
+    /// Whether what draws them is there.
+    fn shores_made(&self) -> bool {
+        std::sync::LazyLock::get(&self.terrain_pipeline.by_shores).is_some() && std::sync::LazyLock::get(&self.water_pipeline.by_shores).is_some()
+    }
+
+    /// Makes the pipelines that draw the shores, if the map just loaded has any and they are not there yet:
+    /// for the worker that loads it. Everywhere but on Direct3D 12 they are made with the others, when the
+    /// game starts. Its compiler takes about two seconds over each, one after another and again at every
+    /// start: there they wait for the first map that needs them. (A frame does not make them, which would
+    /// hold the window still for as long: in a battle whose WORLD STYLE is changed under way, say, the shores
+    /// stay as TA painted them until the next one loads.)
+    pub fn make_shores(&self) {
+        if self.shores_made() || !self.shores_to_draw() {
+            return;
+        }
+        let started = Instant::now();
+        // (The window keeps its surface as it is meanwhile: see `Gpu::fit_surface`.)
+        let _at_work = self.gpu.compiling.read().unwrap_or_else(|p| p.into_inner());
+        util::with_later(&self.water_pipeline.by_shores, || {
+            std::sync::LazyLock::force(&self.terrain_pipeline.by_shores);
+        });
+        log::info!("the shores' pipelines built in {:.1} s", started.elapsed().as_secs_f64());
     }
 
     /// Creates the model renderer from the game's texture GAFs (`textures/*.gaf`).
@@ -2795,15 +2839,17 @@ impl Renderer {
         self.update_skirt();
         let grid = self.upload_lights(camera);
         let (min, max) = camera.ground_bounds(260.0);
+        let shores = self.shores_drawn(camera);
         self.strands_view = camera.mode == CameraMode::Perspective;
         if let Some(t) = &mut self.terrain {
             t.set_strands(&self.gpu.queue, self.world_reborn && self.ground_strands && self.strands_view);
-            t.cull(&self.gpu.queue, min, max);
+            t.cull(&self.gpu.queue, min, max, shores);
         }
         if let Some(w) = &mut self.water {
-            w.cull(&self.gpu.queue, min, max);
+            w.cull(&self.gpu.queue, min, max, self.terrain.as_ref().filter(|_| shores).map(|t| t.chunks_by_shores()));
         }
         let mut fx = self.prepare_effects(camera);
+        fx.shores = shores;
         fx.reflections = self.prepare_reflections(camera, min, max);
         fx.ray_traced = self.prepare_ray_tracing(camera);
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
@@ -3037,7 +3083,7 @@ impl Renderer {
                 // battle's shelf is drawn over the clouds it sinks into: below).
                 if let (Some(skirt), true) = (&self.skirt, sky_on && !self.shelf()) {
                     pass.set_bind_group(2, &self.terrain_pipeline.detail, &[]);
-                    skirt.draw(&mut pass, &self.terrain_pipeline.skirt, t.bind_group());
+                    skirt.draw(&mut pass, self.terrain_pipeline.skirt(fx.shores), t.bind_group());
                 }
             }
             // The metal deposits' beds; and the text and signs lying on the ground, under the decals
@@ -3060,7 +3106,7 @@ impl Renderer {
             // The shelf the map stands on, dissolving into the clouds just drawn.
             if let (Some(t), Some(skirt), true) = (&self.terrain, &self.skirt, sky_on && self.shelf()) {
                 pass.set_bind_group(2, &self.terrain_pipeline.detail, &[]);
-                skirt.draw(&mut pass, &self.terrain_pipeline.skirt, t.bind_group());
+                skirt.draw(&mut pass, self.terrain_pipeline.skirt(fx.shores), t.bind_group());
             }
             if water_scene.is_none() && !text_over {
                 self.draw_translucent(&mut pass, &fx, sky_on, None);
@@ -3162,17 +3208,21 @@ impl Renderer {
         // Translucent water over the finished opaque scene, below smoke and effects. Its
         // pipelines read the reflection as group 2 (stand-ins when none was drawn) and the scene
         // behind the water as group 3.
-        let water = |pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, outer: &'a wgpu::RenderPipeline| {
+        let water = |pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, by_shores: Option<&'a wgpu::RenderPipeline>, outer: &'a wgpu::RenderPipeline| {
             if let (Some(w), Some(t), Some(scene)) = (&self.water, &self.terrain, water_scene) {
                 pass.set_bind_group(2, self.reflections.water_group(fx.reflections), &[]);
                 pass.set_bind_group(3, scene, &[]);
-                w.draw_with(pass, pipeline, t);
+                w.draw(pass, pipeline, by_shores, t);
                 if let (Some(skirt), true) = (&self.skirt, sky_on) {
                     skirt.draw(pass, outer, t.bind_group());
                 }
             }
         };
-        water(pass, &self.water_pipeline.pipeline, &self.water_pipeline.outer);
+        let p = &self.water_pipeline;
+        match fx.shores {
+            true => water(pass, &p.pipeline, Some(&p.by_shores[0]), &p.by_shores[1]),
+            false => water(pass, &p.pipeline, None, &p.outer),
+        }
         // Shields' domes over the water (a fleet's), under the smoke and the blasts on them.
         self.shields.draw(pass);
         self.sprites.draw(pass, SpriteLayer::Smoke);
@@ -3186,7 +3236,7 @@ impl Renderer {
             self.heat.draw(pass);
             self.shocks.draw_air(pass);
             if fx.lava_heat {
-                water(pass, &self.water_pipeline.heat, &self.water_pipeline.heat_outer);
+                water(pass, &p.heat, None, &p.heat_outer);
             }
         }
     }
@@ -3339,6 +3389,18 @@ mod tests {
         }
     }
 
+    /// The ground's and the water's shaders, each with and without the land beyond the map and the
+    /// shores: their names and their sources.
+    fn ground_and_water() -> Vec<(String, String)> {
+        let mut shaders = Vec::new();
+        for (far_land, shores) in [(false, false), (false, true), (true, false), (true, true)] {
+            let what = format!("{}{}", if far_land { "_far" } else { "" }, if shores { "_shores" } else { "" });
+            shaders.push((format!("terrain{what}"), terrain::shader_source_for(far_land, shores)));
+            shaders.push((format!("water{what}"), water::shader_source_for(far_land, shores)));
+        }
+        shaders
+    }
+
     /// Parses and validates a shader exactly as the renderer assembles it (no GPU needed).
     fn validated(label: &str, source: &str) -> naga::Module {
         validated_for(label, source, false)
@@ -3365,23 +3427,18 @@ mod tests {
     fn dump_hlsl() {
         let out = std::path::PathBuf::from(std::env::var("TA_HLSL_OUT").expect("TA_HLSL_OUT=<folder>"));
         std::fs::create_dir_all(&out).unwrap();
-        // (`TA_WGSL_IN=<file.wgsl>`: that shader, whole as written, in place of the four; each of
-        // the four is otherwise also written whole as WGSL, to be changed and given back so.)
+        // (`TA_WGSL_IN=<file.wgsl>`: that shader, whole as written, in place of these; each of
+        // them is otherwise also written whole as WGSL, to be changed and given back so.)
         let shaders: Vec<(String, String)> = match std::env::var("TA_WGSL_IN") {
             Ok(file) => vec![(std::path::Path::new(&file).file_stem().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&file).unwrap())],
-            Err(_) => [
-                ("terrain", terrain::shader_source_for(false)),
-                ("terrain_far", terrain::shader_source_for(true)),
-                ("water", water::shader_source_for(false)),
-                ("water_far", water::shader_source_for(true)),
-            ]
-            .into_iter()
-            .map(|(name, source)| {
-                let full = util::with_common_for(&source, false);
-                std::fs::write(out.join(format!("{name}.wgsl")), &full).unwrap();
-                (name.to_string(), full)
-            })
-            .collect(),
+            Err(_) => ground_and_water()
+                .into_iter()
+                .map(|(name, source)| {
+                    let full = util::with_common_for(&source, false);
+                    std::fs::write(out.join(format!("{name}.wgsl")), &full).unwrap();
+                    (name, full)
+                })
+                .collect(),
         };
         for (name, full) in shaders {
             let name = name.as_str();
@@ -3506,15 +3563,7 @@ mod tests {
         let top: usize = std::env::var("TA_INLINE_TOP").ok().and_then(|v| v.parse().ok()).unwrap_or(25);
         let shaders: Vec<(String, String)> = match std::env::var("TA_WGSL_IN") {
             Ok(file) => vec![(std::path::Path::new(&file).file_stem().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&file).unwrap())],
-            Err(_) => [
-                ("terrain", terrain::shader_source_for(false)),
-                ("terrain_far", terrain::shader_source_for(true)),
-                ("water", water::shader_source_for(false)),
-                ("water_far", water::shader_source_for(true)),
-            ]
-            .into_iter()
-            .map(|(name, source)| (name.to_string(), util::with_common_for(&source, false)))
-            .collect(),
+            Err(_) => ground_and_water().into_iter().map(|(name, source)| (name, util::with_common_for(&source, false))).collect(),
         };
         for (name, full) in shaders {
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
@@ -3669,11 +3718,10 @@ mod tests {
 
     #[test]
     fn all_shaders_validate() {
-        validated("terrain", &terrain::shader_source());
-        validated("terrain (the map's)", &terrain::shader_source_for(false));
-        validated("water", &water::shader_source());
-        validated("water (the map's)", &water::shader_source_for(false));
-        validated("water (no antialiasing)", &water::scene_source(&water::shader_source(), 1));
+        for (name, source) in ground_and_water() {
+            validated(&name, &source);
+        }
+        validated("water (no antialiasing)", &water::scene_source(&water::shader_source_for(true, true), 1));
         validated("sky", &sky::shader_source());
         validated("unit", &model::unit_source());
         validated("sprites", &sprites::shader_source());
@@ -3705,10 +3753,9 @@ mod tests {
     #[test]
     fn ray_traced_shaders_validate() {
         let has = |module: &naga::Module, name: &str| module.entry_points.iter().any(|e| e.name == name);
-        validated_for("terrain (ray traced)", &terrain::shader_source(), true);
-        validated_for("terrain (the map's, ray traced)", &terrain::shader_source_for(false), true);
-        validated_for("water (ray traced)", &water::shader_source(), true);
-        validated_for("water (the map's, ray traced)", &water::shader_source_for(false), true);
+        for (name, source) in ground_and_water() {
+            validated_for(&format!("{name} (ray traced)"), &source, true);
+        }
         validated_for("sky (ray traced)", &sky::shader_source(), true);
         validated_for("unit (ray traced)", &model::unit_source(), true);
         validated_for("sprites (ray traced)", &sprites::shader_source(), true);
@@ -3728,7 +3775,7 @@ mod tests {
     #[test]
     fn pipeline_entry_points_exist() {
         let has = |module: &naga::Module, name: &str| module.entry_points.iter().any(|e| e.name == name);
-        let terrain = validated("terrain", &terrain::shader_source());
+        let terrain = validated("terrain", &terrain::shader_source_for(true, true));
         for name in ["vs_main", "vs_skirt", "fs_main", "fs_reflection"] {
             assert!(has(&terrain, name), "terrain: {name}");
         }
@@ -3751,7 +3798,7 @@ mod tests {
         for name in ["vs_fullscreen", "fs_reflection_first", "fs_reflection_down"] {
             assert!(has(&filter, name), "reflection filter: {name}");
         }
-        let water = validated("water", &water::shader_source());
+        let water = validated("water", &water::shader_source_for(true, true));
         for name in ["vs_water", "fs_water", "vs_water_outer", "fs_water_outer"] {
             assert!(has(&water, name), "water: {name}");
         }
@@ -3783,11 +3830,11 @@ mod tests {
         let module = validated("common", "");
         assert_eq!(type_size(&module, "Frame"), std::mem::size_of::<FrameUniform>());
         assert_eq!(type_size(&module, "PointLightGpu"), std::mem::size_of::<GpuLight>());
-        let terrain = validated("terrain", &terrain::shader_source());
+        let terrain = validated("terrain", &terrain::shader_source_for(true, true));
         assert_eq!(type_size(&terrain, "TerrainParams"), std::mem::size_of::<terrain::TerrainParams>());
         assert_eq!(type_size(&terrain, "PlainTiles"), std::mem::size_of::<terrain::PlainTiles>());
         assert_eq!(type_size(&terrain, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
-        let water = validated("water", &water::shader_source());
+        let water = validated("water", &water::shader_source_for(true, true));
         assert_eq!(type_size(&water, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
         assert_eq!(type_size(&validated("sprites", &sprites::shader_source()), "Sprite"), std::mem::size_of::<SpriteInstance>());
         assert_eq!(type_size(&terrain, "DetailWorld"), std::mem::size_of::<terrain_detail::WorldUniform>());
@@ -3797,7 +3844,7 @@ mod tests {
     #[test]
     fn cloud_shadows_use_the_sky_clouds() {
         let clouds = include_str!("shaders/clouds.wgsl");
-        assert!(sky::shader_source().contains(clouds) && water::shader_source().contains(clouds));
+        assert!(sky::shader_source().contains(clouds) && water::shader_source_for(true, true).contains(clouds));
         assert!(clouds::shader_source().contains(clouds));
         let sky_model = include_str!("shaders/sky_common.wgsl");
         for f in ["cloud_warp(p)", "cloud_fbm(p + warp, footprint, 5)", "cloud_threshold(cover)"] {

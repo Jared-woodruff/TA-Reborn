@@ -150,6 +150,10 @@
   desert, jagged on Mars, with the dust or moss of the ground they lie on. They were rounded lumps.
 - The ground has new sand, soil, rock, gravel, snow, ice, lava rock and steel close up. The weave of
   coloured dots that Total Annihilation painted its ground with no longer shows when you zoom in.
+- Coasts have shores. Beaches run out under the water in pale shallows; waves come in, break and run up
+  the sand, which stays wet where they have been. White water slaps at the foot of cliffs, and ponds lie
+  still. An even white line ran along every coast. This is what the perspective camera sees; the classic
+  camera and the Classic world are as they were.
 - Units and worlds have a style each: UNIT STYLE and WORLD STYLE (Options, GRAPHICS) take the place
   of ART STYLE, so TA's own units can stand on Reborn's ground, or the other way round. If you had
   chosen Enhanced Classic, both stay with it.

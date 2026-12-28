@@ -50,10 +50,11 @@ struct Surroundings {
     sea: array<vec4<f32>, 128>,
 };
 @group(1) @binding(6) var<uniform> surroundings: Surroundings;
-// Sky visibility of every heightmap vertex (ambient occlusion of the relief, baked at load;
-// see `terrain_visibility` in occlusion.rs), and its distance from the waterline (g, see
-// `shore_distance`).
-@group(1) @binding(11) var terrain_ao: texture_2d<f32>;
+// Sky visibility of every heightmap vertex (r: ambient occlusion of the relief, baked at load;
+// see `terrain_visibility` in occlusion.rs), and the shore near it (`water::shores`): its distance
+// from the waterline (g near it, b further away), how that shore lies (a), and in the second layer
+// what it is made of (sRGB) and how open its water is (a). See `Shore`.
+@group(1) @binding(11) var terrain_ao: texture_2d_array<f32>;
 // Map overlay colours per heightmap cell (straight alpha; see TerrainGpu::set_overlay).
 @group(1) @binding(12) var map_overlay: texture_2d<f32>;
 
@@ -61,19 +62,124 @@ struct Surroundings {
 // vertices; beyond the map (`beyond` units out) it eases to 1 over a few cells.
 fn terrain_occlusion(xz: vec2<f32>, beyond: f32) -> f32 {
     let uv = (xz / 16.0 + 0.5) / vec2<f32>(params.cells);
-    let v = textureSampleLevel(terrain_ao, linear_clamp, uv, 0.0).r;
+    let v = textureSampleLevel(terrain_ao, linear_clamp, uv, 0, 0.0).r;
     return mix(v, 1.0, smoothstep(0.0, 64.0, beyond));
 }
 
-// (`FAR_LAND`, defined before this file: whether the shader draws the ground beyond the map, the
-// skirt's and the water's, or only the map's; see `terrain::shader_source_for`. Without it the
-// lookups beyond the map below are left out: no point the map's own shader looks at lies there.)
+// (`FAR_LAND` and `SHORES`, defined before this file: see `terrain::shader_source_for`. `FAR_LAND`:
+// whether the shader draws the ground beyond the map, the skirt's and the water's, or only the map's.
+// Without it the lookups beyond the map below are left out: no point the map's own shader looks at
+// lies there. `SHORES`: whether it draws the shores, see "The shore as drawn" in water_common.wgsl.)
+
+// Whether the map's sea is lava (whose shores are never drawn by `SHORES`).
+fn molten() -> bool {
+    return !SHORES && frame.water_extra.y > 0.5;
+}
+
+// The shore near a place (`water::shores`).
+struct Shore {
+    // Distance (world units) from the waterline, the sea-level contour of the terrain mesh: > 0
+    // under water, < 0 on land, up to 255 (exact within some 26 units of it).
+    out: f32,
+    // Which way that grows, and how fast (over a cell or two): about a unit a unit, straight out to
+    // sea; hardly at all where the waters of two shores meet.
+    seaward: vec2<f32>,
+    // How the shore lies: 0 a cliff, some 0.4 a beach falling steeply away under the water, 1 one
+    // that goes on as gently there.
+    gentle: f32,
+    // What it is made of: the colour of its barest ground (linear).
+    strand: vec3<f32>,
+    // The share of water in what lies round (0..1; about a half on a straight coast of the sea).
+    open: f32,
+    // Whether the place has a shore the map knows of: 1 on it and next to it, 0 on the far land.
+    known: f32,
+};
+
+// How much of what is drawn by the unit along a shore (its wet sand, its shallows and its surf) is
+// there: all of it on the map and wherever the ground beyond is its mirror image, none before the far
+// land has a say in where the shore lies. That is told from how much of the ground round a place lies
+// under the sea, which goes from land to sea over hundreds of units on a flat coast: a strand drawn by
+// it was as wide.
+fn shore_measured(shore: Shore) -> f32 {
+    return smoothstep(0.88, 1.0, shore.known);
+}
+
+// The shore near world `xz`. (Measured at the heightmap's vertices; beyond the map, next to it at
+// the mirror image the ground there is drawn from, see `mirror_point`; further out from how much of
+// the ground there lies under the sea, as its coasts are drawn per pixel, see `beyond_wet`.)
+fn shore_at(world_xz: vec2<f32>) -> Shore {
+    // (Each lookup written once: see `beyond_ground_from`.)
+    var at = world_xz;
+    var flip = vec2<f32>(1.0);
+    var k = 0.0;
+    var far = 0.0;
+    if (FAR_LAND) {
+        let d = beyond_distance(world_xz);
+        if (d > 0.0) {
+            k = far_mix(world_xz, d);
+            let mirrored = mirror_point(world_xz, d);
+            at = mirrored.at;
+            flip = mirrored.flip;
+            if (k > 0.0) {
+                // (By the ground as it lies there: see `beyond_ground_from`.)
+                let land = far_ground(world_xz, d, false).y;
+                let there = select(mix(height_mip(at, mix(beyond_lod(d), 5.0, k)).y, land, k), land, k >= 1.0);
+                far = clamp((beyond_wet_from(there, world_xz, d) - 0.5) * 128.0, -32.0, 32.0);
+                if (k >= 1.0) {
+                    return Shore(far, vec2<f32>(0.0), 0.5, vec3<f32>(0.0), 0.5, 0.0);
+                }
+            }
+        }
+    }
+    let uv = (at / 16.0 + 0.5) / vec2<f32>(params.cells);
+    let made = textureSampleLevel(terrain_ao, linear_clamp, uv, 1, 0.0);
+    // (One look first: a chunk with a shore near has much ground and sea that lies further off it than
+    // anything is drawn by it: 128 units out to sea, and on land some 60, past which only the sea TA
+    // painted there asks how far it is.)
+    let first = textureSampleLevel(terrain_ao, linear_clamp, uv, 0, 0.0);
+    let ashore = first.g < 0.5;
+    if (first.b > select(0.5, 0.29, ashore) && k <= 0.0) {
+        return Shore(select(255.0, -255.0, ashore) * first.b, vec2<f32>(0.0), first.a, made.rgb * made.rgb, made.a, 1.0);
+    }
+    // (Nor does anything further off than the surf ask which way it lies.)
+    let lie = shore_lie(at, first.b < 0.33 || k > 0.0);
+    let near = abs(lie.near);
+    let side = select(-1.0, 1.0, lie.near > 0.0);
+    let out = side * mix(near, max(lie.wide, near), smoothstep(26.0, 31.0, near));
+    // (Before the nearer one ends at 32 a cell or two further out; the other knows no side.)
+    let seaward = mix(lie.near_grows, side * lie.wide_grows, smoothstep(12.0, 20.0, near)) * flip;
+    return Shore(select(out, mix(out, far, smoothstep(0.1, 0.3, k)), k > 0.0), seaward, lie.gentle, made.rgb * made.rgb, made.a, 1.0 - k);
+}
+
+// Where a texture of the heightmap's vertices is read for a cubic B-spline between them at `xz`: four
+// bilinear taps (Sigg and Hadwiger), at the corners of `near`..`far`, `far` weighing `weight`. (The
+// contours of a bilinear field kink at every cell, of this one they curve smoothly, rounding the
+// mesh's sharpest corners by a unit or two.)
+struct SplineTaps {
+    near: vec2<f32>,
+    far: vec2<f32>,
+    weight: vec2<f32>,
+};
+
+fn spline_taps(xz: vec2<f32>) -> SplineTaps {
+    let p = xz / 16.0;
+    let i = floor(p);
+    let f = p - i;
+    let f2 = f * f;
+    let f3 = f2 * f;
+    let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+    let w3 = f3 / 6.0;
+    let size = vec2<f32>(params.cells);
+    return SplineTaps((i - 0.5 + w1 / (w0 + w1)) / size, (i + 1.5 + w3 / (w2 + w3)) / size, w2 + w3);
+}
 
 // Distance (world units) from world `xz` to the waterline, the sea-level contour of the terrain
-// mesh: > 0 under water, < 0 on land, saturating at ±32 (`water::shore_distances`, measured at
-// the heightmap's vertices; beyond the map, next to it at the mirror image the ground there is
-// drawn from, see `mirror_point`; further out from how much of the far land lies under the sea
-// there, whose coasts are drawn per pixel, see `beyond_wet`).
+// mesh, for what is drawn at a shore without `SHORES`: > 0 under water, < 0 on land, saturating at
+// ±32 (measured at the heightmap's vertices; beyond the map, next to it at the mirror image the
+// ground there is drawn from, see `mirror_point`; further out from how much of the far land lies
+// under the sea there, whose coasts are drawn per pixel, see `beyond_wet`).
 fn shore_distance(world_xz: vec2<f32>) -> f32 {
     // (Each lookup written once: see `beyond_ground_from`.)
     var at = world_xz;
@@ -92,34 +198,54 @@ fn shore_distance(world_xz: vec2<f32>) -> f32 {
             at = mirror_point(world_xz, d).at;
         }
     }
-    let near = shore_distance_at(at);
+    let taps = spline_taps(at);
+    let a = textureSampleLevel(terrain_ao, linear_clamp, taps.near, 0, 0.0).g;
+    let b = textureSampleLevel(terrain_ao, linear_clamp, vec2<f32>(taps.far.x, taps.near.y), 0, 0.0).g;
+    let c = textureSampleLevel(terrain_ao, linear_clamp, vec2<f32>(taps.near.x, taps.far.y), 0, 0.0).g;
+    let d = textureSampleLevel(terrain_ao, linear_clamp, taps.far, 0, 0.0).g;
+    let near = (mix(mix(a, b, taps.weight.x), mix(c, d, taps.weight.x), taps.weight.y) * 255.0 - 128.0) * 0.25;
     return select(near, mix(near, far, k), k > 0.0);
 }
 
-// `shore_distance` at map position `xz`. Between the vertices a cubic B-spline (four bilinear
-// taps, Sigg and Hadwiger): the contours of a bilinear field kink at every cell, of this one
-// they curve smoothly (rounding the mesh's sharpest corners by a unit or two).
-fn shore_distance_at(xz: vec2<f32>) -> f32 {
-    let p = xz / 16.0;
-    let i = floor(p);
-    let f = p - i;
-    let f2 = f * f;
-    let f3 = f2 * f;
-    let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
-    let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
-    let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
-    let w3 = f3 / 6.0;
-    let g0 = w0 + w1;
-    let g1 = w2 + w3;
-    let size = vec2<f32>(params.cells);
-    let h0 = (i - 0.5 + w1 / g0) / size;
-    let h1 = (i + 1.5 + w3 / g1) / size;
-    let a = textureSampleLevel(terrain_ao, linear_clamp, h0, 0.0).g;
-    let b = textureSampleLevel(terrain_ao, linear_clamp, vec2<f32>(h1.x, h0.y), 0.0).g;
-    let c = textureSampleLevel(terrain_ao, linear_clamp, vec2<f32>(h0.x, h1.y), 0.0).g;
-    let d = textureSampleLevel(terrain_ao, linear_clamp, h1, 0.0).g;
-    let v = (a * g0.x + b * g1.x) * g0.y + (c * g0.x + d * g1.x) * g1.y;
-    return (v * 255.0 - 128.0) * 0.25;
+// What the texture holds of the shore at a place of the map.
+struct ShoreLie {
+    // Distance from the waterline up to ±32 (> 0 under water), and up to 255 on either side.
+    near: f32,
+    wide: f32,
+    // See `Shore`.
+    gentle: f32,
+    // How each distance grows eastwards and southwards (a unit).
+    near_grows: vec2<f32>,
+    wide_grows: vec2<f32>,
+};
+
+// That at map position `xz`, by the spline between the vertices (`spline_taps`); how fast the
+// distances grow, only if asked (`sloped`), from a cell either way: what lies between the spline's own
+// four taps jumps from cell to cell where the shore turns, and cut the surf off along the cells' edges.
+// (Nor is it taken from pixel to pixel: the card's filter moves by a 256th of a texel at a time, a
+// sixteenth of a unit, and between two pixels close by that is a step or none.)
+fn shore_lie(xz: vec2<f32>, sloped: bool) -> ShoreLie {
+    let taps = spline_taps(xz);
+    let a = textureSampleLevel(terrain_ao, linear_clamp, taps.near, 0, 0.0).gba;
+    let b = textureSampleLevel(terrain_ao, linear_clamp, vec2<f32>(taps.far.x, taps.near.y), 0, 0.0).gba;
+    let c = textureSampleLevel(terrain_ao, linear_clamp, vec2<f32>(taps.near.x, taps.far.y), 0, 0.0).gba;
+    let d = textureSampleLevel(terrain_ao, linear_clamp, taps.far, 0, 0.0).gba;
+    let v = mix(mix(a, b, taps.weight.x), mix(c, d, taps.weight.x), taps.weight.y);
+    var east = vec2<f32>(0.0);
+    var south = vec2<f32>(0.0);
+    if (sloped) {
+        let texel = 1.0 / vec2<f32>(params.cells);
+        let uv = (xz / 16.0 + 0.5) * texel;
+        // (In a loop, the lookup written once: see `noise_sum`.)
+        for (var k = 0u; k < 4u; k++) {
+            let along = select(vec2<f32>(texel.x, 0.0), vec2<f32>(0.0, texel.y), k >= 2u);
+            let one = select(-1.0, 1.0, (k & 1u) == 0u);
+            let there = textureSampleLevel(terrain_ao, linear_clamp, uv + along * one, 0, 0.0).gb * one * vec2<f32>(63.75, 255.0) / 32.0;
+            east += select(there, vec2<f32>(0.0), k >= 2u);
+            south += select(vec2<f32>(0.0), there, k >= 2u);
+        }
+    }
+    return ShoreLie((v.x * 255.0 - 128.0) * 0.25, v.y * 255.0, v.z, vec2<f32>(east.x, south.x), vec2<f32>(east.y, south.y));
 }
 
 // (The heights themselves: ground_mesh.wgsl.)

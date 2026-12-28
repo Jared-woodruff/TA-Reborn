@@ -1157,7 +1157,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   overrides). The terrain's, the water's and the models' pipelines are built on threads of their
   own, side by side (`util::side_by_side`, `util::set_side_by_side`), on every backend but
   Direct3D 12 with DXC: FXC is a function keeping nothing between calls, while DXC is one compiler
-  object wgpu shares (`TA_PIPELINES_ONE_BY_ONE=1` turns it off).
+  object wgpu shares (`TA_PIPELINES_ONE_BY_ONE=1` turns it off). Direct3D 12 keeps no compiled pipelines
+  from one start to the next either, so the four that draw the shores, eight to ten seconds beside the
+  other pipelines' twenty on the reference computer, are not made at the start there: the worker that
+  loads the first map with shores to draw makes them (`Renderer::make_shores`), and until then a frame
+  draws shores as TA painted them (the map editor's, if it is opened first). On the other backends they
+  are made with the rest, a few hundredths of a second more from the driver's cache.
 * **Debug layers**: every wgpu instance ta_render opens, the game's windows and the GPU tests
   alike, comes from `gpu::open_instance`. With debug layers on (debug builds and the tests, or
   `WGPU_VALIDATION=1`) and more than one backend to choose from, it chooses the backend first, on
@@ -1191,8 +1196,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   on one side of the sea stay there. Lone spikes become low mounds, crests and notches round
   off; the heightmap texture (half floats, each rounded down: a half holds a height to 0.12 at
   worst, and rounded to the nearest the ground levelled under a building came up through its
-  runway, `terrain::halves`) carries these drawn heights to every shader, the waterline's
-  distances follow them, and `terrain::drawn_height` gives them to what stands on
+  runway, `terrain::halves`) carries these drawn heights to every shader, the shores
+  (`water::shores`) follow them, and `terrain::drawn_height` gives them to what stands on
   the ground (`ta_game::scene::drawn_ground`); the simulation keeps TA's.
   The map editor changes it in place: `TerrainGpu::update_heights` / `update_tiles` upload
   the changed region of every mip level (from CPU copies kept for this; the drawn heights
@@ -1225,7 +1230,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   redrawn: `set_built`, the editor); pads are indexed by blocks of 16 vertices, and a new one
   redraws only the vertices it reaches (whatever rectangle a vertex is drawn in, it comes out
   the same) and pushes them everywhere: the height field and `drawn_height`'s copy (in place),
-  the heightmap's levels, the waterline's distances, the chunk bounds, and the ground map,
+  the heightmap's levels, the shores round them, the chunk bounds, and the ground map,
   filled again over that area and a shadow's length beyond it
   (`TerrainShadow::heights_changed_in`, its compute pass dispatched over a part of the map).
   Many at once (a game loaded or caught up) are drawn as the one rectangle round them all.
@@ -1804,6 +1809,45 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   cracks a few pixels wide in grainy basalt glowing beside them, the rim a thin line); the game
   makes acid worlds' water (OTA `waterdoesdamage`) acid: tinted reflections, a murkier body,
   slower waves and drifting scum.
+* **Shores as drawn** (`shores_drawn`: the perspective camera on Reborn's worlds, but for lava;
+  the classic camera and the Classic world keep the surf above, pixel for pixel): TA painted a coast
+  for a camera straight above, one line between a beach and a dark sea, and its beds fall away under
+  that like the foot of a cliff. Here the coast is drawn, from what is known of the shore at every
+  heightmap vertex, baked at load (`water::shores`, some 20 ms on the largest maps; renewed round whatever
+  the editor or a building changes) into the two layers of the terrain's occlusion texture (`terrain_ao`:
+  the water's shaders may bind no texture more): the distance from the mesh's waterline to a
+  sixteenth of the way close by and to 255 units, how gently the shore lies (0 a cliff, 1 a beach),
+  what it is made of (`strand_paint`: the barest low ground painted near it; never the sea TA
+  painted over a beach's rim, told by its hue; earth on a meadow's bank; the map's own low land where
+  there is nothing else) and how much of what lies round is water. The shaders read it through a cubic
+  B-spline (`shore_at`: a bilinear field's contours kink at every cell), and which way the shore lies from
+  a cell either way.
+  * The water begins a little way out from the mesh's waterline, in points and coves, and never leaves
+    that for the land (`tide_at`): so its shader alone draws water and foam, and the ground left dry
+    under the sea's level is the ground's to draw, as strand. Waves come in every six seconds or so, a
+    stretch of shore after the next, break (`surf`: a white front, lace behind it), run up the beach and
+    drain away; against rock they slap; a pond has none, by how open the water is.
+  * `ground_color` draws the strand: sand in place of the sea or the meadow painted there, dark and
+    shining as far up as the waves reach, its edge inland ragged. What TA painted as beach stays; the
+    sea it painted further inland on ground as low as the sea stands there as pools (Luschaven's marsh).
+  * Off it lies a shelf, whatever the heights do (`shelf_depth`, `shelf_bed`: the strand's sand, weed and
+    stones further out, losing its red and then its green with depth, `shelf_clear`), over up to 100 units
+    from a beach and 24 from a cliff. Next to the edge the ground's shader draws it, further out the
+    water's, over a bed that has long fallen away (but for what stands in it). TA's own shallows show
+    where they are the lighter.
+  * Beyond the map's edges the same shore is read at the mirrored place, both shaders by one measure
+    (`Shore.out`), and gives way to the far land's coasts (`shore_measured`), which are not measured in
+    units: nothing is drawn by the unit along those.
+  * The ground's and the water's shaders come with all this and without (`SHORES`, as `FAR_LAND` below;
+    `terrain::shader_source_for`). Code a fragment shader never runs still costs it: the shores in the
+    one shader slowed the ground by a tenth on maps without any water. Only the 512-unit chunks with a
+    shore near are drawn by the shaders that have them: those with land and water within 9 cells (nothing
+    is drawn by a shore from further off than 128 units), or with low land that has sea painted on it
+    (`terrain::chunks_by_shores`, told again round every change; `TerrainGpu::cull` lists them after the
+    others, `WaterSurface::cull` too). Both join without a seam: by the time the shore's shader reaches
+    the end of what it draws it draws what the other does. In it each step is worked out only where it
+    tells (the strand's ragged end about where that lies, the coves and the wet as far up as waves run,
+    the ground's caustics where the water draws no bed over them).
 * **Reflections** (`reflection.rs`, perspective camera, water only): every sea is the plane
   `y = sea level`, so the ground, units, 3D trees and rocks, painted trees, effects, smoke,
   particles and beams are drawn once more
