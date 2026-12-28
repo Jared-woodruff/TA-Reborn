@@ -1,7 +1,7 @@
 //! Device, queue and window surface management, and what the card does when its memory runs out.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use anyhow::{Context, Result};
 
@@ -436,6 +436,9 @@ pub struct Gpu {
     /// What the window's surface was last configured as, shared with the presenters
     /// [`Gpu::loading_clone`] makes (see [`Gpu::open`]).
     surface_ready: Arc<SurfaceReady>,
+    /// Held (to read) while the driver compiles for a [`crate::workshop::Workshop`], and (to write) while the
+    /// surface is configured: never both at once ([`Gpu::fit_surface`]).
+    pub(crate) compiling: Arc<RwLock<()>>,
 }
 
 /// What a window's surface was last configured as, by whichever of its presenters did it; none
@@ -596,7 +599,7 @@ impl Gpu {
         let tiled = adapter.get_info().backend == wgpu::Backend::Metal;
         let surface = Arc::new(Mutex::new(WindowSurface::from(surface)));
         let surface_ready = Arc::default();
-        Ok(Gpu { instance, adapter, device, queue, surface, window, config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false, surface_ready })
+        Ok(Gpu { instance, adapter, device, queue, surface, window, config, view_format, ray_tracing: traced, tiled, presented: false, needs_reconfigure: false, surface_ready, compiling: Arc::default() })
     }
 
     /// Configures the window's surface if it never was (see [`Gpu::open`]).
@@ -617,8 +620,10 @@ impl Gpu {
         self.surface_ready.wait();
     }
 
-    /// Configures the window's surface with this presenter's configuration.
+    /// Configures the window's surface with this presenter's configuration. (Once no workshop has the
+    /// driver compile any more: a second or two at most, if a window is resized just then.)
     fn configure(&self) {
+        let _quiet = self.compiling.write().unwrap_or_else(|p| p.into_inner());
         log::debug!("the window's surface: {} x {}, {:?}", self.config.width, self.config.height, self.config.present_mode);
         self.surface().configure(&self.device, &self.config);
         self.surface_ready.set(&self.config);
@@ -659,6 +664,7 @@ impl Gpu {
             presented: false,
             needs_reconfigure: false,
             surface_ready: self.surface_ready.clone(),
+            compiling: self.compiling.clone(),
         }
     }
 
@@ -731,6 +737,7 @@ impl Gpu {
     fn remake_surface(&mut self) {
         match self.instance.create_surface(self.window.clone()) {
             Ok(surface) => {
+                let _quiet = self.compiling.write().unwrap_or_else(|p| p.into_inner());
                 let mut shared = self.surface();
                 *shared = surface.into();
                 shared.configure(&self.device, &self.config);
@@ -959,7 +966,19 @@ mod tests {
         gpu.set_vsync(false);
         assert_eq!(times(&gpu), before + 2, "shown another way");
         gpu.set_vsync(true);
+        // While a workshop has the driver compile, the surface is left as it is: a new size waits for it.
+        let shop = crate::workshop::Workshop::new(&gpu, 1);
+        let (begun, begins) = std::sync::mpsc::channel();
+        let work = std::thread::spawn(move || {
+            let _at_work = shop.at_work();
+            begun.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            std::time::Instant::now()
+        });
+        begins.recv().unwrap();
         gpu.resize(640, 480);
+        let resized = std::time::Instant::now();
+        assert!(work.join().unwrap() <= resized, "the surface replaced while shaders were made");
         drop(loading);
         // A rock west of x = 32 in the void.
         let (w, h) = (64u32, 64u32);

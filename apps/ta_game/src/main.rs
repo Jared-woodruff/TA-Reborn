@@ -102,6 +102,7 @@ mod showroom;
 mod sound_log;
 mod space;
 mod stage;
+mod steel_letters;
 mod stats;
 mod strategic;
 mod team_markers;

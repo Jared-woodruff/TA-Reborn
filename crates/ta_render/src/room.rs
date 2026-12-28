@@ -80,6 +80,12 @@ const LAVA_SCALE: f32 = 4.0;
 /// The moonlight (irradiance, linear colour), as the bakes had it.
 const MOON_IRRADIANCE: f32 = 3.0;
 const MOON_COLOR: [f32; 3] = [0.55, 0.68, 1.0];
+/// The sun as it comes in where the moon did, by morning ([`RoomFrame::dawn`]), and the light the open sky then gives the
+/// whole room beside the night's.
+const SUN_IRRADIANCE: f32 = 13.0;
+const SUN_COLOR: [f32; 3] = [1.0, 0.55, 0.24];
+const NIGHT_AMBIENT: f32 = 0.0012;
+const DAWN_AMBIENT: f32 = 0.03;
 /// The lava lamp's light.
 const LAVA_COLOR: [f32; 3] = [1.0, 0.42, 0.12];
 /// How near white the tube's white shows (its glass shows the movies in their own colours,
@@ -446,10 +452,15 @@ pub struct RoomFrame {
     pub glows: [f32; GLOWS],
     /// The moonlight: 0 behind a cloud .. 1 clear.
     pub moon: f32,
+    /// How far the morning has come (0 night .. 1): the sun low in the window in the moon's place, its light in the
+    /// blinds' stripes.
+    pub dawn: f32,
     /// The lava lamp's light, 0..1 (its wax's warmth flickers it).
     pub lava: f32,
     /// The tube's degaussing as it comes on (the picture's colours swirl), 1 .. 0.
     pub degauss: f32,
+    /// How white the tube flares while its picture opens or closes (1 as a tube does, 0 not at all: reduced flashes).
+    pub flare: f32,
     /// The lens's depth of field, focused on the tube: its largest blur's radius as a fraction
     /// of the picture's height (0: all sharp).
     pub dof: f32,
@@ -931,6 +942,15 @@ impl RoomRenderer {
         }
     }
 
+    /// A picture made on the graphics card, with its smaller copies, on the tube from now on (the battle's, `tube.rs`).
+    pub fn show(&mut self, device: &wgpu::Device, texture: &wgpu::Texture, view: &wgpu::TextureView) {
+        if self.picture.as_ref().is_some_and(|p| p.0 == *texture) {
+            return;
+        }
+        self.picture = Some((texture.clone(), view.clone(), texture.width(), texture.height()));
+        self.rebind(device);
+    }
+
     /// The targets for a picture `width` × `height` and the scene's depth (`depth`).
     fn size(&mut self, device: &wgpu::Device, width: u32, height: u32, depth: &wgpu::TextureView) {
         if self.sized.as_ref().is_some_and(|s| s.width == width && s.height == height && s.depth == *depth) {
@@ -1008,7 +1028,12 @@ impl RoomRenderer {
             }
         }
         let (lo, hi) = self.window;
-        let moon = MOON_IRRADIANCE * frame.moon.clamp(0.0, 1.0);
+        let dawn = frame.dawn.clamp(0.0, 1.0);
+        let by_day = |night: f32, day: f32| night + (day - night) * dawn;
+        let moon = by_day(MOON_IRRADIANCE * frame.moon.clamp(0.0, 1.0), SUN_IRRADIANCE);
+        let moon_color: [f32; 3] = std::array::from_fn(|k| by_day(MOON_COLOR[k], SUN_COLOR[k]));
+        // (What it throws back from floor and walls was baked for the moon's colour.)
+        let bounce: [f32; 3] = std::array::from_fn(|k| moon_color[k] / MOON_COLOR[k]);
         let u = RoomUniform {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
@@ -1025,22 +1050,22 @@ impl RoomRenderer {
             look: [exposure.max(1e-3), crate::post::ROOM_TOE, crate::post::ROOM_SHOULDER, 0.0],
             seat: v4(self.seat, 0.0),
             moon_dir: v4(self.moon_dir, moon),
-            moon_color: [MOON_COLOR[0], MOON_COLOR[1], MOON_COLOR[2], frame.degauss],
+            moon_color: [moon_color[0], moon_color[1], moon_color[2], frame.degauss],
             moon_map: [MOON_DEPTH, MOON_RADIUS.tan(), self.moon_texel, MOON_MAP as f32],
             tube_map: [TUBE_NEAR, TUBE_FAR, (TUBE_FOV.to_radians() * 0.5).tan(), TUBE_MAP as f32],
             lava: v4(self.lava_at, frame.lava),
-            lava_color: [LAVA_COLOR[0], LAVA_COLOR[1], LAVA_COLOR[2], 0.0],
+            lava_color: [LAVA_COLOR[0], LAVA_COLOR[1], LAVA_COLOR[2], dawn],
             window: v4((lo + hi) * 0.5, 0.0),
             window_half: v4((hi - lo) * 0.5, 0.0),
-            scales: [BOUNCE_SCALE, TUBE_SCALE, LAVA_SCALE, 0.0012],
+            scales: [BOUNCE_SCALE, TUBE_SCALE, LAVA_SCALE, by_day(NIGHT_AMBIENT, DAWN_AMBIENT)],
             glows,
             steam: v4(self.steam_at, MOTES as f32),
             pixel: [1.0 / size.0.max(1) as f32, 1.0 / size.1.max(1) as f32, near, far],
-            season: [self.season as u32 as f32, 0.0, 0.0, 0.0],
+            season: [self.season as u32 as f32, bounce[0], bounce[1], bounce[2]],
             festive,
             festive_color,
             bursts: frame.bursts,
-            flash: [frame.flash[0], frame.flash[1], frame.flash[2], 0.0],
+            flash: [frame.flash[0], frame.flash[1], frame.flash[2], frame.flare],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         (near, far)

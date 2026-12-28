@@ -1,37 +1,24 @@
 #!/usr/bin/env python3
-"""The credits' song: "The War Reborn" by Hadal Static (used with permission; see
-assets/reborn/music/NOTICE.txt). From the band's master (a WAV, not in the repository) this writes
-the song the game ships, assets/reborn/music/the_war_reborn.ogg (Ogg Vorbis, quality 8), and its
-cue sheet, apps/ta_game/credits/song.toml, which the credits' film (credits_show.rs) is timed to:
+"""The credits' song: "The War Reborn" by Hadal Static (its second recording, "2.0"; used with
+permission, see assets/reborn/music/NOTICE.txt). From the band's file (not in the repository) this
+writes the song the game ships, assets/reborn/music/the_war_reborn.ogg (Ogg Vorbis, quality 8), and
+its cue sheet, apps/ta_game/credits/song.toml, which the credits' film (credits_show.rs) is cut to:
 
-* every bar's first beat, tracked through the whole song (its tempo drifts from 135 to 141 BPM):
-  dynamic programming over the onset envelope (Ellis 2007), the bar's first beat where the band
-  comes in, the break falls and the finale hits (the launch trailer's grid);
-* the song's moments the film lands on: the band coming in, the break, the drop after it, the
-  loudest bar, the bar after it, the flash, the dead stop;
-* the song made longer for a film that needs it ("arrangements"): the film is about twice the
-  song, so some of its bars play again. The song has no bar-for-bar repeats, but its two long
-  sections (B, bars 20-46, and C after the drop, 48-71) share their riff and chords: a jump back
-  from a bar of C into B (or within C, or from B into A) can land where the music is as it would
-  have been. Every jump back between two bar starts is scored at its seam (the spectrum, the bass
-  note and the chord just before against just after, each as a percentile of the same change at
-  the song's own bar lines) and over the two bars around it (what is heard after the seam against
-  what it replaces, and what was heard before against what leads into it); the jumps that pass
-  (JUMPS) are aligned to the sample on their downbeats (the incoming bar's rhythm against the
-  outgoing one's), and joined by a short crossfade ending just before the downbeat's kick, which
-  then plays whole. The arrangements, shortest first, string them together.
+* the beats, tracked through the whole song (it was played, not programmed: it drifts from 136 to
+  143 a minute): dynamic programming over the onset envelope (Ellis 2007);
+* the moments the film lands on, measured where the low end or the whole leaps or falls: the band
+  coming in, the sections, the breaks and what comes back after them, the last hit;
+* the film's parts (PARTS below: which moments an act runs between) and in each of them the cuts:
+  the beats its shots begin on, two bars apart or nearly, chosen so that they fall where the music
+  itself turns (the drums' and the bass's leaps, the sound's colour changing).
 
-    python tools/credits/song.py <master.wav> [--preview <dir>] [--no-ogg]
+    python tools/credits/song.py <the recording> [--no-ogg] [--table]
 
-(From the repository root; ffmpeg on the PATH, numpy.) --preview renders every arrangement as the
-game plays it (WAV) and prints each seam's figures.
+(From the repository root; ffmpeg on the PATH, numpy.) --table prints every beat with its accent.
 """
 import argparse
-import json
-import math
 import os
 import subprocess
-import sys
 
 import numpy as np
 
@@ -41,86 +28,89 @@ CUE = os.path.join(ROOT, 'apps', 'ta_game', 'credits', 'song.toml')
 # The path the game reads it by (assets/reborn is mounted over the install).
 GAME_PATH = 'music/the_war_reborn.ogg'
 
-RATE = 48000
-# The tempo the beat tracker expects (the launch trailer's measure), and the place of the band's
-# entry (the bar's first beat there).
-BPM = 135.95
-BAND_NEAR = 5.40
-# The moments the film lands on (seconds; measured for the launch trailer, which cut on them).
-MOMENTS = {
-    'band': 5.383,      # the band comes in
-    'break': 82.57,     # the break: near silence and a riser
-    'drop': 84.17,      # the drop after it: the strongest hit
-    'loudest': None,    # the loudest bar: bar 72's first beat (filled in from the bars)
-    'after': None,      # bar 73's
-    'flash': 131.47,    # the flash: the finale comes back in
-    'stop': 140.3,      # the song stops dead
-}
-LOUDEST_BAR = 72
-# The crossfade at a seam (seconds) and how far before the incoming downbeat's kick it ends.
-CROSSFADE = 0.012
-BEFORE_KICK = 0.003
-# The playback gain against the master (-3.5 dB: the trailer's level; the master is mastered at
-# -10.5 LUFS, TA's own music at -13 to -17).
+# The tempo the beat tracker expects.
+BPM = 139.5
+# The playback gain (dB): the recording is mastered at -10.5 LUFS, TA's own music at -13 to -17.
 GAIN_DB = -3.5
-# The jumps back the arrangements are made of: (from bar, back to bar), found by `scores()` and
-# `match()`: each passes every seam check (spectrum, bass and chord at the seam at most the 50th
-# percentile of the song's own bar changes; the two bars either side alike) and the two passages'
-# low end (kick and bass) and onsets line up once aligned (`match`'s r: 0.7 and more within C,
-# where eight bars come round again nearly as they were; 0.3 from C back into B, which shares its
-# riff and chords: an edit on the downbeat, the same chord either side).
-JUMPS = [
-    (65, 61),  # within C: four bars again
-    (65, 57),  # within C: eight bars again
-    (66, 57),  # within C: nine
-    (39, 31),  # within B: eight bars again
-    (61, 39),  # from C back into B's last phrase: the break and the drop again
-    (53, 39),  # ... from earlier in C
-    (53, 31),  # ... further back
-    (53, 19),  # from C back to B's first hit
-    (54, 22),  # from C back into the start of B
+
+# The moments: about when (they are looked for an eighth of a second round that), whether the sound leaps or falls
+# there, and whether that is told by its low end (the kick and the bass) or by all of it.
+MOMENTS = [
+    ('note', 0.10, 'leap', 'whole'),        # the first note
+    ('low', 9.69, 'leap', 'low'),           # the low hits begin, and end
+    ('hush', 11.44, 'fall', 'low'),
+    ('band', 16.73, 'leap', 'low'),         # the band comes in
+    ('beat', 23.74, 'leap', 'low'),         # the beat begins
+    ('second', 38.77, 'leap', 'low'),       # the next section
+    ('third', 59.67, 'leap', 'low'),        # and the next
+    ('pause', 88.17, 'leap', 'low'),        # the last stroke before the break
+    ('fourth', 90.70, 'leap', 'whole'),     # all of it back at once
+    ('held', 131.99, 'leap', 'low'),        # the last stroke before one long note
+    ('fifth', 136.99, 'leap', 'low'),       # the strokes after it
+    ('breath', 139.50, 'fall', 'low'),
+    ('again', 142.11, 'leap', 'low'),
+    ('second_breath', 146.27, 'fall', 'low'),
+    ('back', 148.90, 'leap', 'low'),
+    ('fill', 150.77, 'fall', 'low'),
+    ('sixth', 152.44, 'leap', 'low'),       # the loudest of it
+    ('last_held', 182.79, 'leap', 'low'),   # the last long note
+    ('hits', 191.17, 'leap', 'low'),
+    ('last_breath', 193.68, 'fall', 'low'),
+    ('last', 194.79, 'leap', 'low'),
+    ('final', 199.97, 'leap', 'low'),       # the last two strokes, and the end
+    ('final_second', 200.26, 'leap', 'low'),
+    ('stop', 200.76, 'fall', 'whole'),
 ]
-# A seam is risked only where the passages match this well (`match`, the lower of its two r).
-LEAST_MATCH = 0.25
+
+# The film's parts: which moment each begins and ends at (or so many beats after one); how its cuts are found (over so
+# many beats a shot, or on the moments named); and how many of its last beats the doors have, shut before the next (or
+# where they shut).
+PARTS = [
+    ('prologue', 'note', 'band', None, 0),
+    ('one', 'band', 'second', 8, 4),
+    ('two', 'second', 'third', 8, 4),
+    ('three', 'third', 'fourth', 8, 'pause'),
+    ('four', 'fourth', ('held', 2), 8, 'held'),
+    ('space', ('held', 2), 'fifth', None, 0),
+    ('five', 'fifth', 'sixth', ['fifth', 'again', 'second_breath'], 'fill'),
+    ('six', 'sixth', 'last_held', 8, 4),
+    ('finale', 'last_held', 'stop', None, 0),
+]
 
 
-def load(path):
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:a', '-ac', '2', '-ar', str(RATE), '-f', 'f32le', '-'],
+def decode(path, rate):
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:a', '-ac', '1', '-ar', str(rate), '-f', 'f32le', '-'],
                          capture_output=True, check=True).stdout
-    return np.frombuffer(raw, np.float32).reshape(-1, 2)
+    return np.frombuffer(raw, np.float32).astype(np.float64)
 
-
-# ---- Beats and bars ---------------------------------------------------------------------------
 
 def track(path):
-    """Beats and bars as the launch trailer measured them (its edit's grid): the song in mono at
-    22.05 kHz, the onset envelope of its log spectrum's rise."""
-    sr, hop, win = 22050, 256, 2048
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:a', '-ac', '1', '-ar', str(sr), '-f', 'f32le', '-'],
-                         capture_output=True, check=True).stdout
-    a = np.frombuffer(raw, np.float32)
+    """The beats (seconds)."""
+    rate, hop, win = 22050, 256, 2048
+    a = decode(path, rate).astype(np.float32)
     n = (len(a) - win) // hop
-    idx = np.arange(win)[None, :] + hop * np.arange(n)[:, None]
-    spec = np.abs(np.fft.rfft(a[idx] * np.hanning(win), axis=1))
+    spec = np.empty((n, win // 2 + 1), np.float32)
+    window = np.hanning(win).astype(np.float32)
+    for c in range(0, n, 4000):
+        at = np.arange(win)[None, :] + hop * np.arange(c, min(n, c + 4000))[:, None]
+        spec[c:c + at.shape[0]] = np.abs(np.fft.rfft(a[at] * window, axis=1))
     logspec = np.log1p(spec * 20)
-    flux = np.maximum(np.diff(logspec, axis=0, prepend=logspec[:1]), 0)
-    onset = flux.sum(axis=1)
+    onset = np.maximum(np.diff(logspec, axis=0, prepend=logspec[:1]), 0).sum(1)
     k = 64
     onset = onset - np.convolve(onset, np.ones(k) / k, mode='same')
     onset = np.maximum(onset, 0) / (onset.std() + 1e-9)
-    fps = sr / hop
+    fps = rate / hop
     period = 60 / BPM * fps
-    alpha = 400.0
     score = onset.copy()
     back = np.full(n, -1)
     lo, hi = int(round(period / 2)), int(round(period * 2))
     offsets = np.arange(-hi, -lo + 1)
-    penalty = -alpha * np.log(-offsets / period) ** 2
+    penalty = -400.0 * np.log(-offsets / period) ** 2
     for i in range(hi, n):
-        cand = score[i + offsets] + penalty
-        j = int(np.argmax(cand))
-        if cand[j] > 0:
-            score[i] = onset[i] + cand[j]
+        came = score[i + offsets] + penalty
+        j = int(np.argmax(came))
+        if came[j] > 0:
+            score[i] = onset[i] + came[j]
             back[i] = i + offsets[j]
     tail = np.arange(n - int(period * 2), n)
     i = int(tail[np.argmax(score[tail])])
@@ -128,340 +118,157 @@ def track(path):
     while i >= 0:
         beats.append(i)
         i = back[i]
-    bt = np.array(beats[::-1]) / fps
-    start = int(np.searchsorted(bt, BAND_NEAR - 0.2))
-    phase = int(np.argmin([abs(bt[start + p] - BAND_NEAR) for p in range(4)]))
-    bars = bt[start + phase::4]
-    step = np.diff(bars[:8]).mean()
-    pre = [round(bars[0] - k * step, 3) for k in range(int(bars[0] / 1.7) + 1, 0, -1)]
-    return [round(float(x), 3) for x in bt], [x for x in pre if x > 0] + [round(float(x), 3) for x in bars]
+    return np.array(beats[::-1]) / fps
 
 
-# ---- Seams -------------------------------------------------------------------------------------
+class Levels:
+    """The song's levels over time, in 2 ms steps: its low end, and all of it; and its colour."""
 
-class Features:
-    """The song's spectrum (40 log bands), bass notes and chords, frame by frame."""
+    FPS = 500
 
-    def __init__(self, stereo):
-        mono = stereo.mean(1)
-        self.win, self.hop = 4096, 512
-        n = (len(mono) - self.win) // self.hop
-        frames = np.lib.stride_tricks.sliding_window_view(mono, self.win)[::self.hop][:n] * np.hanning(self.win).astype(np.float32)
-        spec = np.abs(np.fft.rfft(frames, axis=1)).astype(np.float32) ** 2
-        freqs = np.fft.rfftfreq(self.win, 1 / RATE)
-        edges = np.geomspace(30, 18000, 41)
-        self.mel = np.stack([np.log(spec[:, (freqs >= a) & (freqs < b)].sum(1) + 1e-7) for a, b in zip(edges[:-1], edges[1:])], 1)
+    def __init__(self, path):
+        self.rate = 24000
+        self.x = decode(path, self.rate)
+        self.length = len(self.x) / self.rate
+        spectrum, freq = np.fft.rfft(self.x), np.fft.rfftfreq(len(self.x), 1 / self.rate)
+        keep = 1 / (1 + np.exp(np.clip(-(freq - 35) / 2.8, -60, 60))) / (1 + np.exp(np.clip((freq - 130) / 6.5, -60, 60)))
+        self.low = self.envelope(np.fft.irfft(spectrum * keep, len(self.x)))
+        self.whole = self.envelope(self.x)
 
-        def chroma(lo, hi):
-            sel = (freqs > lo) & (freqs < hi)
-            pc = (np.round(12 * np.log2(freqs[sel] / 440.0)) % 12).astype(int)
-            out = np.zeros((n, 12), np.float32)
-            sub = spec[:, sel]
-            for k in range(12):
-                out[:, k] = sub[:, pc == k].sum(1)
-            return out / (out.sum(1, keepdims=True) + 1e-12)
+    def envelope(self, x):
+        n = int(self.rate * 0.024)
+        return np.sqrt(np.convolve(x * x, np.ones(n) / n, 'same'))[::self.rate // self.FPS]
 
-        self.bass, self.full, self.n = chroma(35, 250), chroma(100, 3000), n
-        self.fps = RATE / self.hop
+    @staticmethod
+    def db(e):
+        return 20 * np.log10(e + 1e-6)
 
-    def span(self, feat, t0, t1):
-        f0, f1 = max(0, int(round(t0 * self.fps))), min(self.n, int(round(t1 * self.fps)))
-        return feat[f0:max(f1, f0 + 1)].mean(0)
+    def step(self, e, i, k=25):
+        """How much louder (dB) the 50 ms from step `i` on are than those before it."""
+        return self.db(e[i:i + k].mean()) - self.db(e[i - k:i].mean())
 
+    def moment(self, near, how, which):
+        """The time close to `near` where the level leaps (or falls) the most."""
+        e = self.low if which == 'low' else self.whole
+        sign = 1 if how == 'leap' else -1
+        steps = range(max(int((near - 0.125) * self.FPS), 25), min(int((near + 0.125) * self.FPS), len(e) - 25))
+        return max(steps, key=lambda i: sign * self.step(e, i)) / self.FPS
 
-def cos_d(x, y):
-    return 1 - float(np.dot(x, y) / (np.linalg.norm(x) * np.linalg.norm(y) + 1e-12))
+    def bands(self, t, n=4096):
+        """The spectrum at `t` in thirds of an octave (dB)."""
+        i = max(int(t * self.rate), 0)
+        s = self.x[i:i + n]
+        s = np.pad(s, (0, n - len(s))) * np.hanning(n)
+        spec, freq = np.abs(np.fft.rfft(s)), np.fft.rfftfreq(n, 1 / self.rate)
+        edges = 60 * 2 ** (np.arange(0, 22) / 3)
+        return np.array([self.db(np.sqrt((spec[(freq >= a) & (freq < b)] ** 2).mean())) for a, b in zip(edges[:-1], edges[1:])])
 
-
-def scores(f, bars):
-    """Every jump back (from bar j to bar i): its seam's three changes as percentiles of the song's
-    own bar changes, and the two bars around it alike or not."""
-    w = 0.35
-
-    def seam(t_out, t_in):
-        return (float(np.mean(np.abs(f.span(f.mel, t_out - w, t_out) - f.span(f.mel, t_in, t_in + w)))),
-                cos_d(f.span(f.bass, t_out - 2 * w, t_out), f.span(f.bass, t_in, t_in + 2 * w)),
-                cos_d(f.span(f.full, t_out - 2 * w, t_out), f.span(f.full, t_in, t_in + 2 * w)))
-
-    nb = len(bars) - 1
-    natural = np.array([seam(bars[k], bars[k]) for k in range(2, nb - 1)])
-    out = {}
-    L = 2 * 1.73
-    for i in range(3, nb - 2):
-        for j in range(i + 2, nb - 1):
-            s = seam(bars[j], bars[i])
-            pct = [float((natural[:, c] < s[c]).mean() * 100) for c in range(3)]
-            after = float(np.mean(np.abs(f.span(f.mel, bars[i], bars[i] + L) - f.span(f.mel, bars[j], bars[j] + L))))
-            before = float(np.mean(np.abs(f.span(f.mel, bars[i] - L, bars[i]) - f.span(f.mel, bars[j] - L, bars[j]))))
-            ab = cos_d(f.span(f.bass, bars[i], bars[i] + L), f.span(f.bass, bars[j], bars[j] + L))
-            bb = cos_d(f.span(f.bass, bars[i] - L, bars[i]), f.span(f.bass, bars[j] - L, bars[j]))
-            out[(j, i)] = dict(seam=pct, after=after, before=before, bass_after=ab, bass_before=bb)
-    return out
+    def accent(self, t):
+        """How much the music turns at a beat: its colour's change over it, and its low end's leap (0 none, 1 much)."""
+        change = np.abs(self.bands(t + 0.05) + self.bands(t + 0.20) - self.bands(t - 0.38) - self.bands(t - 0.20)).mean() / 2
+        i = int(t * self.FPS)
+        leap = max((self.step(self.low, j) for j in range(max(i - 30, 25), min(i + 30, len(self.low) - 25), 5)), default=0.0)
+        return float(np.clip((change - 2.0) / 4.0, 0, 1) * 0.6 + np.clip(leap / 20.0, 0, 1) * 0.4)
 
 
-def passes(s):
-    return max(s['seam']) <= 50 and s['after'] <= 0.6 and s['before'] <= 0.6 and s['bass_after'] <= 0.12 and s['bass_before'] <= 0.12
-
-
-class Rhythm:
-    """The song's low end (kick and bass: under 160 Hz, as a waveform) and its onsets (the
-    spectrum's rise, 1 ms apart), to line two passages up by."""
-
-    def __init__(self, stereo):
-        mono = stereo.mean(1).astype(np.float64)
-        spec = np.fft.rfft(mono)
-        freqs = np.fft.rfftfreq(len(mono), 1 / RATE)
-        self.low = np.fft.irfft(spec * (freqs < 160), n=len(mono)).astype(np.float32)
-        self.hop, win = 48, 1024
-        n = (len(mono) - win) // self.hop
-        env = np.zeros(n, np.float32)
-        prev = None
-        for c0 in range(0, n, 20000):
-            c1 = min(n, c0 + 20000)
-            idx = np.arange(win)[None, :] + self.hop * np.arange(c0, c1)[:, None]
-            s = np.log1p(np.abs(np.fft.rfft(mono[idx] * np.hanning(win), axis=1)) * 10)
-            prev = s[:1] if prev is None else prev
-            env[c0:c1] = np.maximum(np.diff(np.concatenate([prev, s]), axis=0), 0).sum(1)
-            prev = s[-1:]
-        self.env = env
-        self.win = win
-
-
-def ncc(x, y):
-    x = x - x.mean()
-    y = y - y.mean()
-    return float(np.dot(x, y) / (np.linalg.norm(x) * np.linalg.norm(y) + 1e-12))
-
-
-def match(r, t_out, t_in, pre=0.25, post=0.9):
-    """How the passage from bar t_in lines up with the one from t_out: the lag (|lag| <= 40 ms) at
-    which the low end and the onsets correlate best together, and each one's correlation there."""
-    o0 = int((t_out - pre) * RATE)
-    xo = r.low[o0:o0 + int((pre + post) * RATE)]
-    e0 = int((t_out - pre) * RATE / r.hop)
-    eo = r.env[e0:e0 + int((pre + post) * RATE / r.hop)]
-    best = (-9.0, 0.0, 0.0, 0.0)
-    for lag in np.arange(-0.040, 0.04025, 0.00025):
-        i0 = int(round((t_in + lag - pre) * RATE))
-        a = ncc(xo, r.low[i0:i0 + len(xo)])
-        j0 = int(round((t_in + lag - pre) * RATE / r.hop))
-        b = ncc(eo, r.env[j0:j0 + len(eo)])
-        if a + b > best[0]:
-            best = (a + b, lag, a, b)
-    return best[1], best[2], best[3]
-
-
-def align(stereo, r, t_out, t_in):
-    """The seam's two places, to the sample: the incoming bar lined up with the outgoing one
-    (`match`), the join just before the incoming downbeat's kick (the strongest rise of the low
-    band within 50 ms of the aligned bar line), the outgoing side cut as far before its own."""
-    lag, rl, ro = match(r, t_out, t_in)
-    aligned_in = t_in + lag
-    # The low end's level (2 ms windows) round the aligned bar line; the kick where it rises most
-    # over 4 ms.
-    a0 = int((aligned_in - 0.05) * RATE)
-    seg = r.low[a0:a0 + int(0.1 * RATE)].astype(np.float64)
-    w = 96
-    level = 10 * np.log10(np.convolve(seg ** 2, np.ones(w) / w, mode='same') + 1e-12)
-    d = 192
-    rise = level[d:] - level[:-d]
-    k = int(np.argmax(rise)) + d // 2
-    kick = (a0 + k) / RATE
-    seam_in = kick - BEFORE_KICK
-    seam_out = t_out + (seam_in - aligned_in)
-    return round(seam_out, 6), round(seam_in, 6), lag, rl, ro
-
-
-# ---- Arrangements -------------------------------------------------------------------------------
-
-def walks(nb, jumps, max_jumps):
-    """Every way through the song taking jumps back in turn (each jump's from-bar reached going
-    forward from where the last landed), as lists of jumps; the plays of each bar at most four, a
-    span between two jumps at least eight bars."""
-    out = [[]]
-
-    def grow(path, at):
-        if len(path) >= max_jumps:
-            return
-        for (j, i) in jumps:
-            if j - at < 8:
-                continue
-            new = path + [(j, i)]
-            plays = bar_plays(nb, new)
-            if plays.max() > 4:
-                continue
-            out.append(new)
-            grow(new, i)
-
-    grow([], 0)
-    return out
-
-
-def spans_of(nb, path):
-    """The bars played, as [start, end) spans of bar indices."""
-    spans, at = [], 0
-    for (j, i) in path:
-        spans.append((at, j))
-        at = i
-    spans.append((at, nb))
-    return spans
-
-
-def bar_plays(nb, path):
-    plays = np.zeros(nb, int)
-    for a, b in spans_of(nb, path):
-        plays[a:b] += 1
-    return plays
-
-
-def drops(nb, path):
-    return sum(1 for a, b in spans_of(nb, path) if a <= 48 < b)
-
-
-def cost(nb, path, quality):
-    """How much an arrangement risks and repeats: each seam's risk (how little its passages match)
-    and a little for each seam at all; a bar heard a third time, more for a fourth; a fourth break
-    and drop."""
-    plays = bar_plays(nb, path)
-    return (sum(quality[jp] for jp in path) + 0.15 * len(path) + 0.04 * int(np.maximum(plays - 2, 0).sum())
-            + 0.1 * int(np.maximum(plays - 3, 0).sum()) + 0.5 * max(0, drops(nb, path) - 3))
-
-
-def family(nb, jumps, quality):
-    """The arrangements: for every length from the song's on, in steps of four bars, the one that
-    risks and repeats least (`cost`)."""
-    best = {}
-    for path in walks(nb, jumps, max_jumps=8):
-        n = sum(b - a for a, b in spans_of(nb, path))
-        bucket = (n - nb) // 4
-        c = cost(nb, path, quality)
-        if bucket not in best or c < best[bucket][0]:
-            best[bucket] = (c, path, n)
-    return [best[k][1:] for k in sorted(best)]
-
-
-def render(stereo, spans_s, gain):
-    """The arrangement as the game plays it: each span of the song in turn, joined by a linear
-    crossfade over the CROSSFADE before each join (the outgoing span's last samples fading out,
-    the incoming span's samples before its start fading in)."""
-    x = int(round(CROSSFADE * RATE))
-    pieces = []
-    for k, (s, e) in enumerate(spans_s):
-        a, b = int(round(s * RATE)), min(int(round(e * RATE)), len(stereo))
-        seg = stereo[a:b].copy()
-        if k + 1 < len(spans_s):
-            nxt = int(round(spans_s[k + 1][0] * RATE))
-            ramp = (np.arange(x, dtype=np.float32) / x)[:, None]
-            seg[-x:] = seg[-x:] * (1 - ramp) + stereo[nxt - x:nxt] * ramp
-        pieces.append(seg)
-    return np.concatenate(pieces) * (10 ** (gain / 20))
-
-
-def write_wav(path, y):
-    pcm = (np.clip(y, -1, 1) * 32767).astype('<i2')
-    import wave
-    with wave.open(path, 'wb') as w:
-        w.setnchannels(2)
-        w.setsampwidth(2)
-        w.setframerate(RATE)
-        w.writeframes(pcm.tobytes())
+def cuts(beats, accents, start, end, every):
+    """The beats a part's shots begin on: the first at its start, then `every` beats or nearly, where the accents are."""
+    first = int(np.argmin(np.abs(beats - start)))
+    last = int(np.argmin(np.abs(beats - end)))
+    cost = {0: 0.0, 1: 0.28, 2: 0.7}
+    best, back = {first: 0.0}, {}
+    for k in range(first + 1, last + 1):
+        ways = []
+        for apart in range(every - 2, every + 3):
+            if k - apart in best:
+                ways.append((best[k - apart] + (accents[k] if k < last else 0.0) - cost[abs(apart - every)], k - apart))
+        if ways:
+            best[k], back[k] = max(ways)
+    chosen = [last]
+    while chosen[-1] != first:
+        chosen.append(back[chosen[-1]])
+    return chosen[::-1]
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('master')
-    ap.add_argument('--preview', default=None)
-    ap.add_argument('--no-ogg', action='store_true')
-    a = ap.parse_args()
-    stereo = load(a.master)
-    length = len(stereo) / RATE
-    beats, bars = track(a.master)
-    nb = len(bars) - 1
-    print(f'{len(beats)} beats, {len(bars)} bars, {length:.2f} s')
-    moments = dict(MOMENTS)
-    moments['loudest'] = bars[LOUDEST_BAR]
-    moments['after'] = bars[LOUDEST_BAR + 1]
+    args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    args.add_argument('recording')
+    args.add_argument('--no-ogg', action='store_true')
+    args.add_argument('--table', action='store_true')
+    args = args.parse_args()
 
-    f = Features(stereo)
-    found = scores(f, bars)
-    rhythm = Rhythm(stereo)
-    quality = {}
-    seams = {}
-    for (j, i) in JUMPS:
-        s = found[(j, i)]
-        if not passes(s):
-            sys.exit(f'the jump back from bar {j} to bar {i} no longer passes the seam checks: {s}')
-        so, si, lag, rl, ro = align(stereo, rhythm, bars[j], bars[i])
-        if min(rl, ro) < LEAST_MATCH:
-            sys.exit(f'the jump back from bar {j} to bar {i}: its passages match too little (low end {rl:.2f}, onsets {ro:.2f})')
-        seams[(j, i)] = (so, si)
-        # (A seam's risk: how little its passages match.)
-        quality[(j, i)] = 1.0 - min(rl, ro)
-        print(f'jump {j:2d} -> {i:2d} (+{j - i:2d} bars): seam {so:.4f} -> {si:.4f} (bars {bars[j]:.3f} -> {bars[i]:.3f}, aligned {lag * 1000:+.1f} ms); '
-              f'match: low end {rl:.2f}, onsets {ro:.2f}; seam percentiles {s["seam"][0]:.0f}/{s["seam"][1]:.0f}/{s["seam"][2]:.0f}, '
-              f'two bars after {s["after"]:.2f} before {s["before"]:.2f}')
-    arrangements = []
-    for path, n in family(nb, JUMPS, quality):
-        spans_s = []
-        at = 0.0
-        for (j, i) in path:
-            so, si = seams[(j, i)]
-            spans_s.append((at, so))
-            at = si
-        spans_s.append((at, round(length, 6)))
-        arrangements.append((path, n, spans_s))
-    print(f'{len(arrangements)} arrangements, {arrangements[0][1]} to {arrangements[-1][1]} bars')
+    beats, levels = track(args.recording), Levels(args.recording)
+    moments = {name: levels.moment(near, how, which) for name, near, how, which in MOMENTS}
+    # (The beats said to be where the moments are: a drop is on its beat, whatever the tracker made of it.)
+    for t in moments.values():
+        k = int(np.argmin(np.abs(beats - t)))
+        if abs(beats[k] - t) < 0.12:
+            beats[k] = t
+    accents = np.array([levels.accent(t) for t in beats])
+    if args.table:
+        for k, (t, a) in enumerate(zip(beats, accents)):
+            print(f'{k:4d} {t:8.3f} {a:5.2f} {"#" * int(a * 40)}')
 
-    # The cue sheet.
-    out = []
-    w = out.append
-    w('# The credits\' song: "The War Reborn" by Hadal Static, (c) Hadal Static, used with permission')
-    w('# in TA Reborn (assets/reborn/music/NOTICE.txt). Written by tools/credits/song.py from the band\'s')
-    w('# master; the credits\' film (credits_show.rs) is timed to it. Seconds of the song.')
-    w(f'path = "{GAME_PATH}"')
-    w(f'length = {length:.6f}')
-    w(f'gain_db = {GAIN_DB}')
-    w(f'crossfade = {CROSSFADE}')
-    w('# Every bar\'s first beat.')
-    w('bars = [' + ', '.join(f'{b:.3f}' for b in bars) + ']')
-    w('')
-    w('# The moments the film lands on.')
-    w('[moments]')
-    for k, v in moments.items():
-        w(f'{k} = {v:.3f}')
-    w('')
-    w('# The song made longer, shortest first: the spans of it played in turn ([from, to], seconds),')
-    w('# each join a jump back between two bars where the music is as it would have been.')
-    for path, n, spans_s in arrangements:
-        w('[[arrangement]]')
-        w(f'bars = {n}')
-        w('jumps = [' + ', '.join(f'[{j}, {i}]' for j, i in path) + ']')
-        w('spans = [' + ', '.join(f'[{s:.6f}, {e:.6f}]' for s, e in spans_s) + ']')
-        w('')
-    text = '\n'.join(out)
-    with open(CUE, 'w', encoding='utf-8', newline='\n') as fh:
-        fh.write(text + '\n')
-    print(CUE)
+    def at(when):
+        if isinstance(when, str):
+            return moments[when]
+        moment, after = when
+        return beats[int(np.argmin(np.abs(beats - moments[moment]))) + after]
 
-    if not a.no_ogg:
-        os.makedirs(os.path.dirname(OGG), exist_ok=True)
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', a.master, '-map', '0:a', '-ac', '2', '-ar', str(RATE),
-                        '-c:a', 'libvorbis', '-q:a', '8',
-                        '-metadata', 'title=The War Reborn', '-metadata', 'artist=Hadal Static',
-                        '-metadata', 'copyright=(c) Hadal Static, used with permission in TA Reborn. All rights reserved.',
-                        OGG], check=True)
-        print(OGG, os.path.getsize(OGG), 'bytes')
+    parts = []
+    for name, start, end, how, doors in PARTS:
+        a, b = at(start), at(end)
+        # (Where its last shot ends: where its doors shut, or with the part.)
+        shut = b
+        if isinstance(doors, str):
+            shut = moments[doors]
+        elif doors:
+            shut = beats[int(np.argmin(np.abs(beats - b))) - doors]
+        if isinstance(how, int):
+            places = [beats[k] for k in cuts(beats, accents, a, shut, how)]
+            places[0], places[-1] = a, shut
+        else:
+            places = [at(m) for m in how or [start]] + [shut]
+        parts.append((name, places, (shut, b) if doors else None))
+        gaps = ' '.join(f'{y - x:.2f}' for x, y in zip(places, places[1:]))
+        print(f'{name:9s} {a:7.2f} to {b:7.2f}: {len(places) - 1:2d} shots of {gaps}' + (f'; the doors {b - shut:.2f}' if doors else ''))
 
-    if a.preview:
-        os.makedirs(a.preview, exist_ok=True)
-        for path, n, spans_s in arrangements:
-            y = render(stereo, spans_s, 0.0)
-            name = os.path.join(a.preview, f'arrangement_{n:03d}.wav')
-            write_wav(name, y)
-            print(f'{name}: {len(y) / RATE:.1f} s, jumps {path}')
-        json.dump({'bars': bars, 'beats': beats, 'moments': moments,
-                   'arrangements': [{'bars': n, 'jumps': p, 'spans': s} for p, n, s in arrangements]},
-                  open(os.path.join(a.preview, 'song.json'), 'w'), indent=1)
+    with open(CUE, 'w', encoding='utf-8', newline='\n') as f:
+        w = lambda line='': f.write(line + '\n')
+        w('# The credits\' song: "The War Reborn" by Hadal Static, (c) Hadal Static, used with permission')
+        w('# in TA Reborn (assets/reborn/music/NOTICE.txt). Written by tools/credits/song.py from the band\'s')
+        w('# recording; the credits\' film (credits_show.rs) is cut to it. Seconds of the song.')
+        w(f'path = "{GAME_PATH}"')
+        w(f'length = {levels.length:.3f}')
+        w(f'gain_db = {GAIN_DB}')
+        w('# Every beat.')
+        w('beats = [')
+        for k in range(0, len(beats), 12):
+            w('    ' + ' '.join(f'{t:.3f},' for t in beats[k:k + 12]))
+        w(']')
+        w()
+        w('# The moments the film lands on.')
+        w('[moments]')
+        for name, *_ in MOMENTS:
+            w(f'{name} = {moments[name]:.3f}')
+        w()
+        w('# The film\'s parts: where the shots of each begin (the last: where the last of them ends), and when the doors shut')
+        w('# after them and open on the next.')
+        for name, places, doors in parts:
+            w('[[part]]')
+            w(f'id = "{name}"')
+            w('cuts = [' + ', '.join(f'{t:.3f}' for t in places) + ']')
+            if doors:
+                w(f'doors = [{doors[0]:.3f}, {doors[1]:.3f}]')
+    print(f'{len(beats)} beats, {levels.length:.2f} s: {os.path.relpath(CUE, ROOT)}')
+
+    if not args.no_ogg:
+        # (No tags but whose it is: the band's file carries its maker's.)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', args.recording, '-map', '0:a', '-map_metadata', '-1',
+                        '-metadata', 'TITLE=The War Reborn', '-metadata', 'ARTIST=Hadal Static',
+                        '-metadata', 'COPYRIGHT=(c) Hadal Static. Used with permission in TA Reborn.',
+                        '-ar', '48000', '-ac', '2', '-c:a', 'libvorbis', '-q:a', '8', OGG], check=True)
+        print(f'{os.path.relpath(OGG, ROOT)}: {os.path.getsize(OGG) / 1e6:.2f} MB')
 
 
 if __name__ == '__main__':
