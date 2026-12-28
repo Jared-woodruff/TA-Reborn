@@ -682,6 +682,166 @@ fn shore_foam(art_px: vec2<f32>, xz: vec2<f32>, height_dist: f32, rise: f32, t: 
     return vec2<f32>(alpha * (1.0 - 0.5 * far), f.y);
 }
 
+// ---- The shore as drawn -------------------------------------------------------------------
+//
+// With the perspective camera on Reborn's worlds a shore is not left as TA painted it (for a camera
+// straight above, one line between a beach and a dark sea) but drawn: the water begins in points and
+// coves, waves come in, break and run up the strand, which is wet as far as they reach, and its sand
+// goes on under the water, paler to darker, until the painted sea takes over. All of it goes by the
+// distance from the mesh's waterline and what `water::shores` knows of the shore there. The water never
+// leaves the mesh's waterline for the land: it begins a little way out from it, and the ground left dry
+// under the sea's level is strand (so only the water's shader draws water, foam and all).
+//
+// The chunks of the ground and of the water that have a shore near are drawn by shaders of their own,
+// which hold all that and nothing of what goes by TA's painted shoreline (`SHORES`; `chunks_by_shores`
+// in terrain.rs): a fragment shader runs as slowly as its longest path makes it, however rarely taken,
+// and the shores in the one shader slowed the ground down on maps without any water.
+
+// Whether the shores are drawn in the view the frame is (as `Renderer::shores_drawn` has it).
+fn shores_drawn() -> bool {
+    return beyond_on() && frame.ao.w > 0.5 && frame.water_extra.y < 0.5;
+}
+
+// How far (world units) a wave runs up a beach.
+const RUN_UP: f32 = 6.0;
+// The waves that come in: how far apart (world units), and how long one after the other (seconds).
+const SURF_APART: f32 = 27.0;
+const SURF_EVERY: f32 = 5.8;
+// How far from the water's edge there may be surf.
+const SURF_OUT: f32 = 56.0;
+
+// The water at a shore.
+struct Tide {
+    // Distance from the water's edge were the sea still (world units, > 0 out on the water).
+    still: f32,
+    // How far up the shore from there the last wave has run by now.
+    run: f32,
+    // The waves' phase at the edge: a whole number as each comes in.
+    phase: f32,
+    // How much of the open sea's swell reaches this shore: none on a river or a pond.
+    swell: f32,
+};
+
+fn tide_at(xz: vec2<f32>, shore: Shore, t: f32) -> Tide {
+    let coves = noise_sum(array<vec2<f32>, 4>(xz / 53.0, xz / 21.0 + vec2<f32>(3.7, 8.1), xz / 8.7 + vec2<f32>(9.2, 1.4), vec2<f32>(0.0)), vec4<f32>(0.55, 0.32, 0.17, 0.0), 3u, 0.0);
+    // (A little further out than any wave runs up: round a headland's tip the mesh comes out of the
+    // water in corners, which the distance rounds off.)
+    let begins = shore.gentle * shore_measured(shore) * (RUN_UP + 2.5 + 7.5 * saturate(0.45 + 2.6 * coves));
+    let still = shore.out - begins;
+    let swell = smoothstep(0.2, 0.52, shore.open);
+    // (Past the surf no wave is told from the next.)
+    if (still > SURF_OUT) {
+        return Tide(still, 0.0, 0.0, swell);
+    }
+    let n = noise_at(array<vec2<f32>, 4>(xz / 230.0 + vec2<f32>(4.7, 9.3), xz / 61.0 + vec2<f32>(1.9, 6.1), vec2<f32>(0.0), vec2<f32>(0.0)), 2u);
+    let phase = t / SURF_EVERY + 1.5 * n.x + 0.7 * n.y;
+    let wave = floor(phase);
+    let since = phase - wave;
+    // (Each wave has a reach of its own along the shore.)
+    let reach = clamp(0.7 + 1.5 * noise(xz / 34.0 + wave * vec2<f32>(5.13, 2.71)), 0.25, 1.0);
+    let run = RUN_UP * shore.gentle * shore_measured(shore) * mix(0.25, 1.0, swell) * reach * smoothstep(0.0, 0.28, since) * (1.0 - smoothstep(0.28, 1.0, since));
+    return Tide(still, run * (1.0 - smoothstep(30.0, SURF_OUT, still)), phase, swell);
+}
+
+// Whether a shore is a beach (1) or rock and steep bank (0).
+fn shore_beach(gentle: f32) -> f32 {
+    return smoothstep(0.05, 0.3, gentle);
+}
+
+// How deep the water looks `out` units from its edge (world units): a beach shelves away gently,
+// whatever TA's heights do under the sea (its beds fall away like cliffs), a bank steeply.
+fn shelf_depth(out: f32, gentle: f32) -> f32 {
+    let d = max(out, 0.0);
+    let far = max(d - 22.0, 0.0);
+    return mix(0.55 * d, 0.1 * d + 0.0036 * far * far, shore_beach(gentle));
+}
+
+// How far down the ground may be part of a shelf's bed (world units): deeper, none of it is.
+const SHELF_BED: f32 = 32.0;
+
+// How fast the water over a shelf hides it (a unit of its depth as it looks).
+const SHELF_MURK: f32 = 0.13;
+
+// How much that counts there, rather than the ground's own depth (1 by the shore, 0 out at sea).
+fn shelf_share(out: f32, gentle: f32) -> f32 {
+    let reach = mix(24.0, 100.0, shore_beach(gentle));
+    return 1.0 - smoothstep(0.35 * reach, reach, out);
+}
+
+// What is left of a colour seen through `deep` units of a shelf's water: it loses its red, then its
+// green, in a blue sea; in another whatever is not that sea's own.
+fn shelf_clear(deep: f32) -> vec3<f32> {
+    let hue = liquid_hue();
+    let most = max(max(hue.r, hue.g), hue.b);
+    let kept = vec3<f32>(hue.r, mix(hue.g, most, 0.6 * smoothstep(0.0, 0.3, hue.g - hue.r)), hue.b) / most;
+    return exp(-deep * (vec3<f32>(0.04) + 0.3 * (vec3<f32>(1.0) - kept)));
+}
+
+// How dark the wet strand is, as a share of its dry colour, `still` units out from the water's edge.
+fn wet_strand(beach: f32, still: f32) -> f32 {
+    return mix(1.0, mix(0.5, 0.6, beach), 1.0 - 0.7 * smoothstep(0.0, 26.0, still));
+}
+
+// A shelf's bed at `xz`, `still` units out from the water's edge (unlit, seen through no water): the
+// sand of the strand, and weed and stones on it in patches, further out than the waves stir it.
+fn shelf_bed(xz: vec2<f32>, strand: vec3<f32>, still: f32) -> vec3<f32> {
+    let n = noise_at(array<vec2<f32>, 4>(xz / 47.0 + vec2<f32>(8.8, 5.2), xz / 17.0 + vec2<f32>(2.6, 7.9), xz / 4.3, vec2<f32>(0.0)), 3u);
+    let weed = smoothstep(0.06, 0.2, n.x + 0.5 * n.y) * smoothstep(12.0, 34.0, still);
+    return strand * (1.0 + 0.3 * n.z + 0.25 * n.y) * mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.5, 0.4), 0.7 * weed);
+}
+
+// Foam breaking up into lace: a sheet of it with holes, a net, threads as `cover` falls from 1 to 0:
+// the ground between the noise's level lines `w` either side of its zero, as much of that as the pixel
+// `px` covers (`n.lost`: what of the noise is finer than the pixel).
+fn foam_lace(n: FoamNoise, cover: f32, px: FoamPixel) -> f32 {
+    let along_x = dot(n.g, px.dx);
+    let along_y = dot(n.g, px.dy);
+    let soft = 1.9 * sqrt(0.012 + 0.2 * (along_x * along_x + along_y * along_y) + n.lost);
+    let w = (1.6 * cover + 0.35) * cover;
+    return smoothstep(-soft, soft, w - n.v) - smoothstep(-soft, soft, -w - n.v);
+}
+
+// The surf at a point of the water off a shore: x = opacity (0..1), y = how thick the foam is (see
+// `foam_color`). Out on the open coast lines of breakers, each breaking further out here than there,
+// white along its front and trailing lace; at the edge the rim of the sheet of water running up the
+// strand; round rocks a collar that swells as each wave comes in. In sheltered water only a thin,
+// broken rim, and where two shores' waters meet no wave has a front.
+fn surf(xz: vec2<f32>, tide: Tide, shore: Shore, t: f32, px: FoamPixel) -> vec2<f32> {
+    let footprint = max(length(px.dx), length(px.dy));
+    let aa = max(px.band, 0.3);
+    let beach = shore_beach(shore.gentle);
+    // The last wave to have gone by here: how far behind its front this lies, and where that is now.
+    let phi = tide.still / SURF_APART + tide.phase;
+    let wave = floor(phi);
+    let past = (phi - wave) * SURF_APART;
+    let front = tide.still - past;
+    let own = noise_at(array<vec2<f32>, 4>(xz / 83.0 + wave * vec2<f32>(7.31, 3.17), xz / 15.0 + wave * vec2<f32>(2.33, 5.91), xz / 43.0 + vec2<f32>(0.0, t * 0.02), vec2<f32>(0.0)), 3u);
+    let behind = past - 3.5 * saturate(0.5 + 2.0 * own.y);
+    let breaks = tide.swell * (9.0 + 36.0 * saturate(0.45 + 2.4 * own.x));
+    let white = (1.0 - smoothstep(0.5 * breaks, breaks + 0.01, front)) * smoothstep(0.35, 0.85, length(shore.seaward));
+    let breaker = white * smoothstep(0.0, aa, behind) * exp(-max(behind, 0.0) / 7.0) * mix(0.55, 1.0, beach);
+    // The rim of the sheet of water on the strand, thicker while it runs up.
+    let covered = tide.still + tide.run;
+    let since = tide.phase - floor(tide.phase);
+    let rising = 1.0 - smoothstep(0.2, 0.55, since);
+    let gaps = saturate(0.62 + 2.2 * own.z);
+    let rim = beach * smoothstep(0.0, aa, covered) * exp(-max(covered, 0.0) / 1.7) * mix(0.3, 0.6 + 0.4 * rising, tide.swell) * gaps;
+    // What lies about on the water between them.
+    let left = beach * tide.swell * 0.34 * exp(-max(tide.still, 0.0) / 13.0) * gaps;
+    // Against rock.
+    let width = 1.8 + tide.swell * (2.0 + 5.0 * smoothstep(0.0, 0.15, since) * (1.0 - smoothstep(0.15, 0.8, since))) * saturate(0.55 + 2.0 * own.y);
+    let slap = (1.0 - beach) * smoothstep(0.0, aa, shore.out) * (1.0 - smoothstep(0.25 * width, width, shore.out)) * mix(0.35, 0.85, tide.swell) * gaps;
+    let cover = saturate(max(max(breaker, rim), max(left, slap)));
+    if (cover <= 0.01) {
+        return vec2<f32>(0.0);
+    }
+    let n = foam_noise(xz, t, footprint);
+    let lace = foam_lace(n, cover, px);
+    // (Zoomed far out it is a pixel or two wide: fainter, so that the coasts never read as outlined.)
+    let far = smoothstep(0.8, 2.4, footprint);
+    return vec2<f32>(lace * mix(0.55, 0.95, cover) * (1.0 - 0.45 * far), cover * saturate(0.6 + 0.35 * n.v));
+}
+
 // ---- Lava ---------------------------------------------------------------------------------
 //
 // On TA's lava worlds the "sea" below sea level is molten rock. Instead of reflections and

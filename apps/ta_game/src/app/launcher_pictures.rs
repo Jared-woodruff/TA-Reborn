@@ -236,6 +236,9 @@ impl State {
             renderer.set_art_style(units, world);
             apply_effect_settings(&taken.graphics, &mut renderer.lighting, &mut renderer.post.settings);
             renderer.lighting.terrain_relight = taken.graphics.terrain_relight;
+            if taken.graphics.camera == ta_config::CameraStyle::Modern {
+                renderer.make_shores();
+            }
         }
         if WornSkins::ids(&taken.graphics) != WornSkins::ids(&before) {
             self.wear_skins();

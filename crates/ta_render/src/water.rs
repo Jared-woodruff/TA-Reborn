@@ -135,6 +135,9 @@ pub struct WaterPipeline {
     pub(crate) pipeline: wgpu::RenderPipeline,
     /// Sea level over the extended ground beyond the map (sky.rs), drawn with the skirt mesh.
     pub(crate) outer: wgpu::RenderPipeline,
+    /// Those two where the shores are drawn: for the chunks that have one near, and beyond the map. (Not
+    /// there yet on Direct3D 12: [`crate::Renderer::make_shores`].)
+    pub(crate) by_shores: crate::util::Later<[wgpu::RenderPipeline; 2]>,
     /// The heat haze's hot air over lava, on the map and beyond it (alpha only, see heat.rs).
     pub(crate) heat: wgpu::RenderPipeline,
     pub(crate) heat_outer: wgpu::RenderPipeline,
@@ -142,19 +145,14 @@ pub struct WaterPipeline {
 
 /// Water shader: terrain bindings (heightmap for the water depth, art for the painted
 /// shoreline), noise, procedural waves and foam, the sky model (reflections), then the water
-/// entry points. `common.wgsl` is prepended by [`crate::util::shader`]. The water beyond the
-/// map's edges shades as [`shader_source_for`] with `far_land` has it.
-#[cfg(test)]
-pub(crate) fn shader_source() -> String {
-    shader_source_for(true)
-}
-
+/// entry points. `common.wgsl` is prepended by [`crate::util::shader`].
+///
 /// The water shader for the water beyond the map's edges (`far_land`: the outer pipelines) or
-/// for the map's own, without what only the water beyond it needs (as
-/// [`crate::terrain::shader_source_for`]).
-pub(crate) fn shader_source_for(far_land: bool) -> String {
+/// for the map's own, without what only the water beyond it needs; and with the shores drawn
+/// (`shores`) or as TA painted them (as [`crate::terrain::shader_source_for`]).
+pub(crate) fn shader_source_for(far_land: bool, shores: bool) -> String {
     format!(
-        "const FAR_LAND: bool = {far_land};\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "const FAR_LAND: bool = {far_land};\nconst SHORES: bool = {shores};\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         crate::wgsl!("ground_mesh.wgsl"),
         crate::wgsl!("terrain_common.wgsl"),
         crate::wgsl!("noise.wgsl"),
@@ -369,9 +367,54 @@ fn sqrt3(v: Vec3) -> Vec3 {
     Vec3::new(v.x.max(0.0).sqrt(), v.y.max(0.0).sqrt(), v.z.max(0.0).sqrt())
 }
 
+/// What the water's pipelines are made with.
+#[derive(Clone)]
+struct WaterPipelines {
+    device: wgpu::Device,
+    layout: wgpu::PipelineLayout,
+    hdr_format: wgpu::TextureFormat,
+    samples: u32,
+}
+
+impl WaterPipelines {
+    fn shader(&self, label: &str, far_land: bool, shores: bool) -> wgpu::ShaderModule {
+        crate::util::shader(&self.device, label, &scene_source(&shader_source_for(far_land, shores), self.samples))
+    }
+
+    /// A pipeline of the map's water or (`outer`) of the water beyond it, whose shader `shader` is: the
+    /// water's own or, with `heat`, the hot air over lava.
+    fn make(&self, label: &str, shader: &wgpu::ShaderModule, outer: bool, heat: bool) -> wgpu::RenderPipeline {
+        let buffers = [Some(if outer { crate::sky::SKIRT_VERTEX_LAYOUT } else { crate::terrain::CHUNK_INSTANCES })];
+        let (blend, write_mask) = if heat { (crate::heat::HEAT_BLEND, wgpu::ColorWrites::ALPHA) } else { (wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING, wgpu::ColorWrites::ALL) };
+        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState { module: shader, entry_point: Some(if outer { "vs_water_outer" } else { "vs_water" }), buffers: &buffers, compilation_options: Default::default() },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            // Depth test against the opaque scene, but never occlude what is drawn later.
+            depth_stencil: Some(crate::util::depth_state(false)),
+            multisample: wgpu::MultisampleState { count: self.samples, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(match (heat, outer) {
+                    (false, false) => "fs_water",
+                    (false, true) => "fs_water_outer",
+                    (true, false) => "fs_heat_water",
+                    (true, true) => "fs_heat_outer",
+                }),
+                targets: &[Some(wgpu::ColorTargetState { format: self.hdr_format, blend: Some(blend), write_mask })],
+                compilation_options: wgpu::PipelineCompilationOptions { constants: &[("SCENE_SAMPLES", self.samples as f64)], ..Default::default() },
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+}
+
 impl WaterPipeline {
     /// The water's pipelines; `terrain_layout`: the terrain's bind group's (see
-    /// [`crate::terrain::TerrainPipeline::bind_group_layout`]), which they share.
+    /// [`crate::terrain::TerrainPipeline::bind_group_layout`]), which they share; `shores`: as there.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         frame_layout: &wgpu::BindGroupLayout,
@@ -380,52 +423,35 @@ impl WaterPipeline {
         scene_layout: &wgpu::BindGroupLayout,
         hdr_format: wgpu::TextureFormat,
         samples: u32,
+        shores: bool,
     ) -> Self {
-        let shader = crate::util::shader(device, "water", &scene_source(&shader_source_for(false), samples));
-        let outer_shader = crate::util::shader(device, "water beyond the map", &scene_source(&shader_source_for(true), samples));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("water"),
             bind_group_layouts: &[Some(frame_layout), Some(terrain_layout), Some(reflection_layout), Some(scene_layout)],
             immediate_size: 0,
         });
-        let chunk_instances = wgpu::VertexBufferLayout {
-            array_stride: 8,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![0 => Uint32x2],
-        };
-        // (`shader`: the map's water's or the water's beyond it.)
-        let make = |label: &str, shader: &wgpu::ShaderModule, vs: &str, fs: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], blend: wgpu::BlendState, write_mask: wgpu::ColorWrites| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState { module: shader, entry_point: Some(vs), buffers, compilation_options: Default::default() },
-                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-                // Depth test against the opaque scene, but never occlude what is drawn later.
-                depth_stencil: Some(crate::util::depth_state(false)),
-                multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some(fs),
-                    targets: &[Some(wgpu::ColorTargetState { format: hdr_format, blend: Some(blend), write_mask })],
-                    compilation_options: wgpu::PipelineCompilationOptions { constants: &[("SCENE_SAMPLES", samples as f64)], ..Default::default() },
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let (over, all) = (wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING, wgpu::ColorWrites::ALL);
-        let (heat, alpha) = (crate::heat::HEAT_BLEND, wgpu::ColorWrites::ALPHA);
-        let chunks = [Some(chunk_instances)];
-        let skirt = [Some(crate::sky::SKIRT_VERTEX_LAYOUT)];
+        let water = WaterPipelines { device: device.clone(), layout, hdr_format, samples };
+        let shader = water.shader("water", false, false);
+        let outer_shader = water.shader("water beyond the map", true, false);
         // (Side by side where their shaders take long to compile: see `util::side_by_side`.)
         let builds: [&(dyn Fn() -> wgpu::RenderPipeline + Sync); 4] = [
-            &|| make("water", &shader, "vs_water", "fs_water", &chunks, over, all),
-            &|| make("water beyond the map", &outer_shader, "vs_water_outer", "fs_water_outer", &skirt, over, all),
-            &|| make("lava heat", &shader, "vs_water", "fs_heat_water", &chunks, heat, alpha),
-            &|| make("lava heat beyond the map", &outer_shader, "vs_water_outer", "fs_heat_outer", &skirt, heat, alpha),
+            &|| water.make("water", &shader, false, false),
+            &|| water.make("water beyond the map", &outer_shader, true, false),
+            &|| water.make("lava heat", &shader, false, true),
+            &|| water.make("lava heat beyond the map", &outer_shader, true, true),
         ];
-        let [pipeline, outer, heat, heat_outer] = crate::util::side_by_side(builds);
-        WaterPipeline { pipeline, outer, heat, heat_outer }
+        let by_shores = {
+            let water = water.clone();
+            crate::util::Later::new(Box::new(move || {
+                crate::util::side_by_side([
+                    &|| water.make("water by a shore", &water.shader("water by a shore", false, true), false, false),
+                    &|| water.make("water beyond the map with shores", &water.shader("water beyond the map with shores", true, true), true, false),
+                ])
+            }))
+        };
+        let build = || crate::util::side_by_side(builds);
+        let [pipeline, outer, heat, heat_outer] = if shores { crate::util::with_later(&by_shores, build) } else { build() };
+        WaterPipeline { pipeline, outer, by_shores, heat, heat_outer }
     }
 }
 
@@ -436,8 +462,10 @@ pub struct WaterSurface {
     pub painted: Option<PaintedSea>,
     chunks: UVec2,
     wet: Vec<bool>,
+    /// This frame's visible chunks, those drawn with their shores last (from `plain` on).
     instance_buffer: wgpu::Buffer,
     visible: u32,
+    plain: u32,
 }
 
 impl WaterSurface {
@@ -454,7 +482,7 @@ impl WaterSurface {
         });
         let painted = PaintedSea::measure(map, palette, field);
         log::info!("water: sea level {}, {count} of {} chunks under water, painted {:?}", field.sea_level, wet.len(), painted);
-        Some(WaterSurface { sea_level: field.sea_level, painted, chunks, wet, instance_buffer, visible: 0 })
+        Some(WaterSurface { sea_level: field.sea_level, painted, chunks, wet, instance_buffer, visible: 0, plain: 0 })
     }
 
     /// The liquid to render: the settings' override, else the painted classification.
@@ -495,40 +523,44 @@ impl WaterSurface {
         self.visible
     }
 
-    /// Selects wet chunks overlapping the visible ground rectangle (same rule as the terrain).
-    pub fn cull(&mut self, queue: &wgpu::Queue, min: Vec2, max: Vec2) {
+    /// Selects wet chunks overlapping the visible ground rectangle (same rule as the terrain); where
+    /// the shores are drawn, those with one near (`by_shore`, a chunk each) apart from the others.
+    pub fn cull(&mut self, queue: &wgpu::Queue, min: Vec2, max: Vec2, by_shore: Option<&[bool]>) {
         let size = CHUNK_CELLS as f32 * 16.0;
         let x0 = ((min.x / size).floor() as i32).clamp(0, self.chunks.x as i32) as u32;
         let x1 = ((max.x / size).ceil() as i32).clamp(0, self.chunks.x as i32) as u32;
         let z0 = ((min.y / size).floor() as i32 - 1).clamp(0, self.chunks.y as i32) as u32;
         let z1 = ((max.y / size).ceil() as i32 + 1).clamp(0, self.chunks.y as i32) as u32;
         let mut list: Vec<[u32; 2]> = Vec::new();
+        let mut shores: Vec<[u32; 2]> = Vec::new();
         for z in z0..z1 {
             for x in x0..x1 {
-                if self.wet[(z * self.chunks.x + x) as usize] {
-                    list.push([x, z]);
+                let i = (z * self.chunks.x + x) as usize;
+                if self.wet[i] {
+                    if by_shore.is_some_and(|by| by[i]) { &mut shores } else { &mut list }.push([x, z]);
                 }
             }
         }
+        self.plain = list.len() as u32;
+        list.append(&mut shores);
         if !list.is_empty() {
             queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&list));
         }
         self.visible = list.len() as u32;
     }
 
-    pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a WaterPipeline, terrain: &'a TerrainGpu) {
-        self.draw_with(pass, &pipeline.pipeline, terrain);
-    }
-
-    /// Draws the wet chunks with `pipeline` (the water's own, or the lava heat's).
-    pub(crate) fn draw_with<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, terrain: &'a TerrainGpu) {
-        if self.visible == 0 {
-            return;
+    /// Draws the wet chunks with `pipeline` (the water's own, or the lava heat's); where the shores are
+    /// drawn, those that have one near with `by_shores`'.
+    pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline: &'a wgpu::RenderPipeline, by_shores: Option<&'a wgpu::RenderPipeline>, terrain: &'a TerrainGpu) {
+        for (pipeline, chunks) in [(pipeline, 0..self.plain), (by_shores.unwrap_or(pipeline), self.plain..self.visible)] {
+            if chunks.is_empty() {
+                continue;
+            }
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(1, terrain.bind_group(), &[]);
+            pass.set_vertex_buffer(0, self.instance_buffer.slice(chunks.start as u64 * 8..));
+            pass.draw(0..6, 0..chunks.end - chunks.start);
         }
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(1, terrain.bind_group(), &[]);
-        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-        pass.draw(0..6, 0..self.visible);
     }
 }
 
@@ -580,8 +612,329 @@ fn graded_sea(sea: [f32; 3]) -> [f32; 3] {
 }
 
 /// How far (world units) [`shore_distances`] measures: further from the waterline they read
-/// as this (the surf and the water's fade at its edge never reach as far).
+/// as this.
 pub(crate) const SHORE_REACH: f32 = 32.0;
+
+/// How far (cells) from a vertex [`shores`] looks for the shore; over how many cells round it the
+/// lie and the colour of a shore are measured; and over how many, from vertex to vertex, evened out.
+const SHORE_CELLS: i32 = 16;
+const SHORE_LIE: i32 = 2;
+const SHORE_EVEN: i32 = 2;
+/// How far from a vertex a change of its height reaches in [`shores`] (cells; [`shore_distances`]
+/// itself looks two cells round).
+pub(crate) const SHORE_SPREAD: u32 = (SHORE_CELLS + SHORE_LIE + SHORE_EVEN + 2) as u32;
+/// How wide a stretch of water a shore lies open to is judged over (cells, either way).
+const OPEN_CELLS: i32 = 24;
+
+/// A map's ground as [`shores`] reads it.
+pub(crate) struct ShoreGround<'a> {
+    pub width: u32,
+    pub height: u32,
+    /// The drawn heights, a vertex a cell.
+    pub heights: &'a [f32],
+    pub sea: f32,
+}
+
+/// The shores of the vertices of a rectangle, row by row (see [`shores`]).
+pub(crate) struct Shores {
+    /// How far each vertex lies from the waterline near it, signed ([`shore_distances`]); how far
+    /// further away, on either side (a unit a step, up to 255); and how the nearest shore lies: 0 a
+    /// cliff, some 100 a beach falling steeply away under the water, 255 one that goes on as gently.
+    pub lie: Vec<[u8; 3]>,
+    /// What the nearest shore is made of (the square root of its linear colour), and the share of
+    /// water in what lies round.
+    pub strand: Vec<[u8; 4]>,
+}
+
+fn smooth(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// What the shaders know of the shore at each vertex of `rect` (x0, z0, x1, z1), row by row.
+///
+/// `paint`: the mean colours of the map's tiles (32 px each, linear, row by row), for the strands;
+/// none, and they are left out.
+pub(crate) fn shores(ground: &ShoreGround, paint: Option<&[[f32; 3]]>, rect: [u32; 4]) -> Shores {
+    use rayon::prelude::*;
+    let &ShoreGround { width, height, heights, sea } = ground;
+    let grown = |r: [u32; 4], by: i32| [r[0].saturating_sub(by as u32), r[1].saturating_sub(by as u32), (r[2] + by as u32).min(width), (r[3] + by as u32).min(height)];
+    // The vertices whose nearest shore is asked for, those among which it may lie, and those its lie
+    // is measured by.
+    let asked = grown(rect, SHORE_EVEN);
+    let among = grown(asked, SHORE_CELLS);
+    let known = grown(among, SHORE_LIE);
+    let size = |r: [u32; 4]| ((r[2].saturating_sub(r[0])) as usize, (r[3].saturating_sub(r[1])) as usize);
+    let ((rw, rh), (aw, ah), (nw, nh), (kw, _)) = (size(rect), size(asked), size(among), size(known));
+    let level = |x: u32, z: u32| heights[(z * width + x) as usize] - sea;
+    let painted = paint.and_then(|p| PaintedLand::measure(ground, p));
+    // (What the sea painted far from any shore gives way to: the map's low land.)
+    let none_near = painted.map_or([0.0; 3], |p| p.low.to_array());
+    let texel = |c: [f32; 3], open: u8| {
+        let c = c.map(|v| (v.max(0.0).sqrt() * 255.0).round().min(255.0) as u8);
+        [c[0], c[1], c[2], open]
+    };
+    // (All dry, or all under water: no shore near.)
+    let first = level(known[0].min(width - 1), known[1].min(height - 1)) < 0.0;
+    if (known[1]..known[3]).into_par_iter().all(|z| (known[0]..known[2]).all(|x| (level(x, z) < 0.0) == first)) {
+        let far = [if first { 255 } else { 0 }, 255, 255];
+        return Shores { lie: vec![far; rw * rh], strand: if paint.is_some() { vec![texel(none_near, if first { 255 } else { 0 }); rw * rh] } else { Vec::new() } };
+    }
+    let near = shore_distances(width, height, heights, sea, known);
+    let near_at = |x: u32, z: u32| near[(z - known[1]) as usize * kw + (x - known[0]) as usize];
+    let wet = |x: u32, z: u32| level(x, z) < 0.0;
+
+    // Along each row: how far to the nearest vertex on dry land, and to the nearest under water
+    // (`FAR`: none within reach).
+    const FAR: i8 = i8::MAX;
+    let mut along = vec![[FAR; 2]; aw * nh];
+    along.par_chunks_mut(aw.max(1)).enumerate().for_each(|(row, out)| {
+        let z = among[1] + row as u32;
+        for side in [false, true] {
+            let k = side as usize;
+            let mut last = i32::MIN / 2;
+            for x in among[0]..among[2] {
+                if wet(x, z) == side {
+                    last = x as i32;
+                }
+                if x >= asked[0] && x < asked[2] && x as i32 - last <= SHORE_CELLS {
+                    out[(x - asked[0]) as usize][k] = (last - x as i32) as i8;
+                }
+            }
+            let mut next = i32::MAX / 2;
+            for x in (among[0]..among[2]).rev() {
+                if wet(x, z) == side {
+                    next = x as i32;
+                }
+                if x >= asked[0] && x < asked[2] {
+                    let out = &mut out[(x - asked[0]) as usize][k];
+                    if next - x as i32 <= SHORE_CELLS.min((*out as i32).abs() - 1) {
+                        *out = (next - x as i32) as i8;
+                    }
+                }
+            }
+        }
+    });
+
+    // The shore by each vertex that has the waterline next to it.
+    let edge = |x: u32, z: u32| {
+        let w = wet(x, z);
+        (z.saturating_sub(1)..(z + 2).min(height)).any(|vz| (x.saturating_sub(1)..(x + 2).min(width)).any(|vx| wet(vx, vz) != w))
+    };
+    let mut by_shore = vec![([0.0f32; 3], 0.0f32); nw * nh];
+    by_shore.par_chunks_mut(nw.max(1)).enumerate().for_each(|(row, out)| {
+        let z = among[1] + row as u32;
+        for (k, out) in out.iter_mut().enumerate() {
+            let x = among[0] + k as u32;
+            if !edge(x, z) {
+                continue;
+            }
+            let round = |v: u32, end: u32| v.saturating_sub(SHORE_LIE as u32)..(v + SHORE_LIE as u32 + 1).min(end);
+            // How steeply the land rises from the waterline, and the bed falls.
+            let (mut land, mut bed) = ([0.0f32; 2], [0.0f32; 2]);
+            for vz in round(z, height) {
+                for vx in round(x, width) {
+                    let from = ((near_at(vx, vz) as f32 - 128.0).abs() * 0.25).max(4.0);
+                    let h = level(vx, vz);
+                    let side = if h < 0.0 { &mut bed } else { &mut land };
+                    side[0] += h.abs();
+                    side[1] += from;
+                }
+            }
+            let flat = 1.0 - smooth(0.2, 0.8, land[0] / land[1].max(1.0));
+            let shelving = 1.0 - smooth(0.3, 1.5, bed[0] / bed[1].max(1.0));
+            out.1 = flat * (0.4 + 0.6 * shelving);
+            out.0 = paint.map_or([0.0; 3], |p| strand_paint(ground, p, painted, x, z));
+        }
+    });
+
+    // The nearest vertex on the other side of the waterline, over the rows round each: the shore
+    // lies that far less what it is from it itself.
+    let mut found = vec![(255u8, u32::MAX); aw * ah];
+    found.par_chunks_mut(aw.max(1)).enumerate().for_each(|(row, out)| {
+        let z = asked[1] + row as u32;
+        let around = z.saturating_sub(SHORE_CELLS as u32).max(among[1])..(z + SHORE_CELLS as u32 + 1).min(among[3]);
+        for (k, out) in out.iter_mut().enumerate() {
+            let x = asked[0] + k as u32;
+            let other = !wet(x, z) as usize;
+            let mut best = (SHORE_CELLS * SHORE_CELLS + 1, 0, 0);
+            for r in around.clone() {
+                let dx = along[(r - among[1]) as usize * aw + k][other] as i32;
+                let dz = r as i32 - z as i32;
+                let d = dx * dx + dz * dz;
+                if d < best.0 {
+                    best = (d, dx, r);
+                }
+            }
+            if best.0 > SHORE_CELLS * SHORE_CELLS {
+                continue;
+            }
+            let at = (x as i32 + best.1) as u32;
+            let from = |x: u32, z: u32| (near_at(x, z) as f32 - 128.0).abs() * 0.25;
+            let far = ((best.0 as f32).sqrt() * 16.0 - from(at, best.2)).max(from(x, z));
+            *out = (far.round().clamp(0.0, 255.0) as u8, (best.2 - among[1]) * nw as u32 + (at - among[0]));
+        }
+    });
+
+    // Evened out: where one stretch of shore hands over to the next they would jump.
+    let mut lie = vec![[0u8; 3]; rw * rh];
+    let mut strand = vec![[0u8; 4]; if paint.is_some() { rw * rh } else { 0 }];
+    let even = |x: u32, z: u32| -> ([f32; 3], f32) {
+        let (mut colour, mut gentle, mut n) = ([0.0f32; 3], 0.0, 0.0);
+        for vz in z.saturating_sub(SHORE_EVEN as u32).max(asked[1])..(z + SHORE_EVEN as u32 + 1).min(asked[3]) {
+            for vx in x.saturating_sub(SHORE_EVEN as u32).max(asked[0])..(x + SHORE_EVEN as u32 + 1).min(asked[2]) {
+                let at = found[(vz - asked[1]) as usize * aw + (vx - asked[0]) as usize].1;
+                if at != u32::MAX {
+                    let (c, g) = by_shore[at as usize];
+                    colour = std::array::from_fn(|k| colour[k] + c[k]);
+                    gentle += g;
+                    n += 1.0;
+                }
+            }
+        }
+        if n > 0.0 { (colour.map(|c| c / n), gentle / n) } else { (none_near, 1.0) }
+    };
+    let evened: Vec<([f32; 3], f32)> = (0..rw * rh).into_par_iter().map(|i| even(rect[0] + (i % rw) as u32, rect[1] + (i / rw) as u32)).collect();
+    lie.par_iter_mut().enumerate().for_each(|(i, out)| {
+        let (x, z) = (rect[0] + (i % rw) as u32, rect[1] + (i / rw) as u32);
+        let far = found[(z - asked[1]) as usize * aw + (x - asked[0]) as usize].0;
+        *out = [near_at(x, z), far, (evened[i].1 * 255.0).round() as u8];
+    });
+    if paint.is_some() {
+        let open = open_water(ground, rect);
+        strand.par_iter_mut().enumerate().for_each(|(i, out)| {
+            *out = texel(evened[i].0, open[i]);
+        });
+    }
+    Shores { lie, strand }
+}
+
+/// The mean colour of the tile painted where vertex (`x`, `z`) of `ground` stands (TA's camera sees
+/// the ground half its height further up the picture).
+fn paint_at(ground: &ShoreGround, paint: &[[f32; 3]], x: u32, z: u32) -> [f32; 3] {
+    let (tw, th) = ((ground.width / 2).max(1), (ground.height / 2).max(1));
+    let up = (ground.heights[(z * ground.width + x) as usize] * 0.5 / 16.0) as u32;
+    let (tx, tz) = ((x / 2).min(tw - 1), (z.saturating_sub(up) / 2).min(th - 1));
+    paint.get((tz * tw + tx) as usize).copied().unwrap_or([0.0; 3])
+}
+
+/// The mean colours a map is painted in: its sea, where it is deep, its dry land, and the lowest of
+/// that, bare rather than green and not painted as the sea (sampled over the whole map).
+#[derive(Clone, Copy)]
+struct PaintedLand {
+    sea: Vec3,
+    land: Vec3,
+    low: Vec3,
+}
+
+impl PaintedLand {
+    fn measure(ground: &ShoreGround, paint: &[[f32; 3]]) -> Option<PaintedLand> {
+        let places = || (0..ground.height).step_by(4).flat_map(|z| (0..ground.width).step_by(4).map(move |x| (x, z)));
+        let level = |x: u32, z: u32| ground.heights[(z * ground.width + x) as usize] - ground.sea;
+        let mean = |weight: &dyn Fn(f32, Vec3) -> f32| {
+            let (mut sum, mut n) = (Vec3::ZERO, 0.0f32);
+            for (x, z) in places() {
+                let c = Vec3::from_array(paint_at(ground, paint, x, z));
+                let w = weight(level(x, z), c);
+                (sum, n) = (sum + c * w, n + w);
+            }
+            (n > 8.0).then(|| sum / n)
+        };
+        let sea = mean(&|above, _| (above < -12.0) as u32 as f32)?;
+        let land = mean(&|above, _| (above >= 12.0) as u32 as f32)?;
+        let own = PaintedLand { sea, land, low: land };
+        let low = mean(&|above, c| if (0.0..24.0).contains(&above) { own.bare(c) } else { 0.0 }).unwrap_or(land);
+        Some(PaintedLand { low, ..own })
+    }
+
+    /// How much a painted colour has the sea's hue rather than the land's (0..1), as light or as dark
+    /// as it may be: water TA painted, its shallows too (`sea_hued` in terrain.wgsl).
+    fn sea_hued(&self, c: Vec3) -> f32 {
+        let hue = |c: Vec3| sqrt3(c.max(Vec3::ZERO)).normalize_or_zero();
+        let (own, sea, land) = (hue(c), hue(self.sea), hue(self.land));
+        let axis = sea - land;
+        smooth(0.25, 0.5, (own - land).dot(axis) / axis.length_squared().max(1e-4)) * (1.0 - smooth(0.3, 0.45, own.distance(sea))) * smooth(0.15, 0.3, axis.length())
+    }
+
+    /// How much it tells what a shore is made of (1 a colour half as light again as the sea's and
+    /// more): none of the sea's own, little of a meadow's.
+    fn bare(&self, c: Vec3) -> f32 {
+        let unlike = sqrt3(c).distance(sqrt3(self.sea)) / 0.8;
+        unlike.min(1.25).powi(4) * (1.0 - 0.998 * self.sea_hued(c)) * (1.0 - 0.85 * smooth(0.01, 0.07, green(c)))
+    }
+}
+
+/// How much greener than anything else a colour is (of its square roots).
+fn green(c: Vec3) -> f32 {
+    let r = sqrt3(c);
+    r.y - r.x.max(r.z)
+}
+
+/// What the shore by vertex (`x`, `z`) is made of: the mean colour the dry land within six cells is
+/// painted in, that of its nearest, barest, lowest ground above all, least like the sea's (a beach
+/// rather than the meadow behind it, and not the sea painted over its rim, nor its shallows: half of
+/// them in a tile turned the sand grey); where the sea is painted as far as that, what the map's low
+/// land is. All green, a green world's banks: earth and gravel as light as it.
+fn strand_paint(ground: &ShoreGround, paint: &[[f32; 3]], painted: Option<PaintedLand>, x: u32, z: u32) -> [f32; 3] {
+    let (mut sum, mut total) = (Vec3::ZERO, 0.0f32);
+    // (Every other vertex: the paint is known a tile of two cells at a time.)
+    for dz in (-6..=6i32).step_by(2) {
+        for dx in (-6..=6i32).step_by(2) {
+            let (vx, vz) = (x as i32 + dx, z as i32 + dz);
+            if vx < 0 || vz < 0 || vx >= ground.width as i32 || vz >= ground.height as i32 {
+                continue;
+            }
+            let above = ground.heights[(vz as u32 * ground.width + vx as u32) as usize] - ground.sea;
+            if above < 0.0 {
+                continue;
+            }
+            let c = Vec3::from_array(paint_at(ground, paint, vx as u32, vz as u32));
+            let bare = painted.map_or_else(|| 1.0 - 0.85 * smooth(0.01, 0.07, green(c)), |p| p.bare(c));
+            let w = bare * (1.0 - 0.8 * smooth(8.0, 40.0, above)) / (1.0 + (dx * dx + dz * dz) as f32 / 6.0);
+            (sum, total) = (sum + c * w, total + w);
+        }
+    }
+    let own = sum / total.max(1e-6);
+    let c = match painted {
+        Some(p) => p.low.lerp(own, smooth(0.0, 0.25, total)),
+        None => own,
+    };
+    let light = c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let earth = Vec3::new(1.32, 0.96, 0.6) * light * 1.15;
+    c.lerp(earth, 0.75 * smooth(0.0, 0.06, green(c))).to_array()
+}
+
+/// The share of water round each vertex of `rect`, row by row (255: all of it), over a square
+/// [`OPEN_CELLS`] either way: what a shore there lies open to.
+fn open_water(ground: &ShoreGround, rect: [u32; 4]) -> Vec<u8> {
+    use rayon::prelude::*;
+    let by = OPEN_CELLS as u32;
+    let (x0, z0) = (rect[0].saturating_sub(by), rect[1].saturating_sub(by));
+    let (x1, z1) = ((rect[2] + by).min(ground.width), (rect[3] + by).min(ground.height));
+    let w = (x1 - x0) as usize + 1;
+    // (How much of it lies up and to the left of each corner.)
+    let mut sums = vec![0u32; w * ((z1 - z0) as usize + 1)];
+    for z in z0..z1 {
+        let (above, row) = sums[(z - z0) as usize * w..].split_at_mut(w);
+        let mut run = 0;
+        for x in x0..x1 {
+            run += (ground.heights[(z * ground.width + x) as usize] < ground.sea) as u32;
+            let i = (x - x0) as usize + 1;
+            row[i] = above[i] + run;
+        }
+    }
+    let across = (rect[2] - rect[0]) as usize;
+    (0..across * (rect[3] - rect[1]) as usize)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = (rect[0] + (i % across) as u32, rect[1] + (i / across) as u32);
+            let (l, r) = ((x.saturating_sub(by) - x0) as usize, ((x + by + 1).min(x1) - x0) as usize);
+            let (t, b) = ((z.saturating_sub(by) - z0) as usize, ((z + by + 1).min(z1) - z0) as usize);
+            let wet = sums[b * w + r] + sums[t * w + l] - sums[t * w + r] - sums[b * w + l];
+            (wet as f32 * 255.0 / ((r - l) * (b - t)) as f32).round() as u8
+        })
+        .collect()
+}
 
 /// Signed distance from heightmap vertices to the waterline: the sea-level contour of the
 /// terrain mesh (each cell split along its (0,0)-(1,1) diagonal, as the mesh and
@@ -717,6 +1070,105 @@ pub fn wet_chunks(field: &HeightField) -> Option<Vec<bool>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How far the shore is, how it lies and what it is made of, from any vertex: the same whether
+    /// the whole map is asked about or a part of it.
+    #[test]
+    fn shores_know_how_far_how_steep_and_of_what() {
+        // Land in the west, sea in the east, a beach in the north and a cliff in the south.
+        let (w, h) = (80u32, 80u32);
+        let heights: Vec<f32> = (0..h)
+            .flat_map(|z| {
+                (0..w).map(move |x| {
+                    let steep = if z < 40 { 2.0 } else { 20.0 };
+                    (50.0 + (30.5 - x as f32) * steep).clamp(0.0, 255.0)
+                })
+            })
+            .collect();
+        // Sand along the northern shore before a meadow, grass down to the water in the south.
+        let paint: Vec<[f32; 3]> = (0..h / 2)
+            .flat_map(|z| (0..w / 2).map(move |x| if x >= 15 { [0.01, 0.03, 0.2] } else if z < 20 && x >= 13 { [0.6, 0.5, 0.3] } else { [0.05, 0.2, 0.03] }))
+            .collect();
+        let ground = ShoreGround { width: w, height: h, heights: &heights, sea: 50.0 };
+        let all = shores(&ground, Some(&paint), [0, 0, w, h]);
+        let at = |x: u32, z: u32| all.lie[(z * w + x) as usize];
+        let of = |x: u32, z: u32| all.strand[(z * w + x) as usize];
+        // The waterline runs through x = 30.5: 8 units from the vertices beside it.
+        for z in [4, 74] {
+            assert_eq!(at(31, z)[0], 128 + 4 * 8, "{z}");
+            assert_eq!(at(30, z)[0], 128 - 4 * 8, "{z}");
+            for n in 0..15 {
+                assert_eq!(at(31 + n, z)[1] as u32, 8 + 16 * n, "{n} cells out to sea at {z}");
+                assert_eq!(at(30 - n, z)[1] as u32, 8 + 16 * n, "{n} cells inland at {z}");
+            }
+            assert_eq!(at(60, z)[1], 255, "nothing near");
+        }
+        assert!(at(34, 8)[2] > 250, "a slope of an eighth is a beach: {}", at(34, 8)[2]);
+        assert!(at(34, 70)[2] < 5, "one of more than one is a cliff: {}", at(34, 70)[2]);
+        assert!((20..235).contains(&at(31, 40)[2]), "between them: {}", at(31, 40)[2]);
+        // The strand: sand, and earth where the grass comes down to the water, never the sea's blue.
+        let (sand, bank) = (of(36, 8), of(36, 70));
+        assert!(sand[0] > 170 && sand[0] > sand[1] && sand[1] > sand[2], "sand: {sand:?}");
+        assert!(bank[0] >= bank[1] && bank[1] > bank[2], "earth: {bank:?}");
+        // How open the water is: a straight coast has it on one side; out at sea it is all there is.
+        assert!((110..150).contains(&of(30, 40)[3]), "{}", of(30, 40)[3]);
+        assert_eq!((of(79, 40)[3], of(2, 40)[3]), (255, 0));
+        // Far from any shore: the map's low land (all of it, on this one, the sand and the meadow's edge).
+        assert_eq!(of(79, 40)[..3], of(2, 40)[..3]);
+        assert!(of(2, 40)[0] > of(2, 40)[2] && of(2, 40)[2] > 20, "{:?}", of(2, 40));
+        // A part of it is as the whole has it.
+        for rect in [[20, 30, 50, 60], [31, 40, 32, 41], [0, 0, 5, 80], [70, 70, 80, 80]] {
+            let part = shores(&ground, Some(&paint), rect);
+            assert_eq!(part.lie.len(), part.strand.len());
+            for (k, v) in part.lie.iter().enumerate() {
+                let (x, z) = (rect[0] + k as u32 % (rect[2] - rect[0]), rect[1] + k as u32 / (rect[2] - rect[0]));
+                assert_eq!(*v, at(x, z), "{x}, {z} of {rect:?}");
+                // (The colour of a strand counts where there is one.)
+                if v[1] < 255 {
+                    assert_eq!(part.strand[k], of(x, z), "{x}, {z} of {rect:?}");
+                }
+            }
+            assert!(shores(&ground, None, rect).strand.is_empty());
+        }
+        // No sea, no shore; nor any where all is sea.
+        for (level, expected) in [(60.0, [0, 255, 255]), (40.0, [255, 255, 255])] {
+            let flat = shores(&ShoreGround { width: 8, height: 8, heights: &[level; 64], sea: 50.0 }, Some(&[[0.1; 3]; 16]), [0, 0, 8, 8]);
+            assert!(flat.lie.iter().all(|v| *v == expected) && flat.strand.len() == 64);
+        }
+    }
+
+    /// TA's coasts and its heights' differ: the sea, its shallows above all, is painted some cells up the
+    /// beach. A strand is made of the sand beside that, or, where there is none as near, of what the
+    /// map's low land is; never of the sea, nor of the two mixed to a grey.
+    #[test]
+    fn a_strand_is_not_made_of_the_sea_painted_over_it() {
+        // A beach along x = 30.5, rising two units a cell.
+        let (w, h) = (80u32, 80u32);
+        let heights: Vec<f32> = (0..h).flat_map(|_| (0..w).map(|x| 50.0 + (30.5 - x as f32) * 2.0)).collect();
+        let (deep, shallows, sand, meadow) = ([0.02, 0.05, 0.25], [0.15, 0.35, 0.5], [0.6, 0.5, 0.3], [0.05, 0.2, 0.03]);
+        // (A tile two cells wide: in the north the shallows reach seven cells up the beach, in the south two.)
+        let paint: Vec<[f32; 3]> = (0..h / 2)
+            .flat_map(|z| {
+                (0..w / 2).map(move |x| {
+                    let rim = if z < 20 { 12 } else { 14 };
+                    if x >= 20 { deep } else if x >= rim { shallows } else if x >= 8 { sand } else { meadow }
+                })
+            })
+            .collect();
+        let ground = ShoreGround { width: w, height: h, heights: &heights, sea: 50.0 };
+        let all = shores(&ground, Some(&paint), [0, 0, w, h]);
+        let own = sand.map(|v: f32| v.sqrt() * 255.0);
+        for (place, z) in [("none of the sand near", 8), ("the sand two cells up", 70)] {
+            for x in [24, 30, 31, 38] {
+                let s = all.strand[(z * w + x) as usize];
+                assert!((0..3).all(|k| (s[k] as f32 - own[k]).abs() < 12.0), "{place}, at {x}: {s:?}, not {own:?}");
+            }
+        }
+        // (A sea as grey as its land has no hue to tell the two by: nothing is made up.)
+        let grey = vec![[0.2; 3]; paint.len()];
+        let s = shores(&ground, Some(&grey), [0, 0, w, h]).strand[(8 * w + 30) as usize];
+        assert!(s[0].abs_diff(114) < 3 && s[0] == s[1] && s[1] == s[2], "{s:?}");
+    }
 
     fn field(width: u32, height: u32, sea: f32, f: impl Fn(u32, u32) -> u8) -> HeightField {
         let heights = (0..height).flat_map(|z| (0..width).map(move |x| (x, z))).map(|(x, z)| f(x, z)).collect();

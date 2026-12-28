@@ -83,6 +83,27 @@ pub(crate) fn side_by_side<T: Send, const N: usize>(builds: [&(dyn Fn() -> T + S
     })
 }
 
+/// Pipelines made when they are asked for (`LazyLock::force`), and once: the shores', which not every
+/// map needs (see [`crate::Renderer::make_shores`]).
+pub(crate) type Later<T> = std::sync::LazyLock<T, Box<dyn FnOnce() -> T + Send>>;
+
+/// Runs `work`, building pipelines, and makes `later`: on a thread of its own beside it, where
+/// pipelines may be built side by side ([`side_by_side`]), else after it.
+pub(crate) fn with_later<L: Send + Sync, T>(later: &Later<L>, work: impl FnOnce() -> T) -> T {
+    std::thread::scope(|scope| {
+        let make = || {
+            std::sync::LazyLock::force(later);
+        };
+        if builds_side_by_side() {
+            // (Where no thread could be had, made below.)
+            let _ = std::thread::Builder::new().name("pipeline builder".into()).spawn_scoped(scope, make);
+        }
+        let done = work();
+        make();
+        done
+    })
+}
+
 /// `source` with the shared frame declarations (`common.wgsl`) prepended.
 pub fn with_common(source: &str) -> String {
     with_common_for(source, ray_traced())

@@ -201,6 +201,28 @@ fn luminance(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
+// Whether any sea at all is painted about art pixel `px`, by the mean colours of the tiles there (one
+// look, where `sea_hued` of the paint itself takes a dozen, and most ground has none).
+fn sea_about(px: vec2<f32>) -> bool {
+    let land = normalize(frame.shore_land.rgb + vec3<f32>(1e-5));
+    let axis = normalize(frame.shore_water.rgb + vec3<f32>(1e-5)) - land;
+    let own = normalize(sqrt(art_sample(px, 5.0, 0.0)) + vec3<f32>(1e-4));
+    return dot(own - land, axis) > 0.012 * dot(axis, axis);
+}
+
+// How far a painted colour's hue goes from the land's towards the sea's (0..1), as light or as dark as
+// it may be: water TA painted, its shallows too. (Another hue altogether, or a sea too grey to have
+// one: 0.)
+fn sea_hued(c: vec3<f32>) -> f32 {
+    let s = sqrt(max(c, vec3<f32>(0.0)));
+    let hue = normalize(frame.shore_water.rgb + vec3<f32>(1e-5));
+    let land = normalize(frame.shore_land.rgb + vec3<f32>(1e-5));
+    let own = s / max(length(s), 1e-4);
+    let apart = distance(hue, land);
+    return saturate(dot(own - land, hue - land) / max(apart * apart, 1e-4))
+        * (1.0 - smoothstep(0.3, 0.45, distance(own, hue))) * smoothstep(0.15, 0.3, apart);
+}
+
 // How much a painted colour looks like the painted sea (0..1): far along the beach-to-sea
 // colour axis *and* close to it, or deeper still: darker than the sea's colour (the mean of
 // the open sea) and of its hue, as TA painted its deepest water (Acid Pools' deep acid, purer
@@ -311,7 +333,7 @@ fn ground_albedo(a: vec2<f32>, lod: f32, sharp: f32, xz: vec2<f32>, beyond: f32,
         // no such surface to be drawn as: ground standing out of them is dry, never flat paint.)
         var wet = smoothstep(0.5, 6.0, depth);
         var dry = smoothstep(-0.5, 0.5, -depth);
-        if (frame.water.w < 0.5 || frame.water_extra.y > 0.5) {
+        if (frame.water.w < 0.5 || molten()) {
             wet = min(wet, smoothstep(0.5, 6.0, sea - height));
             dry = max(dry, smoothstep(sea - 0.5, sea + 0.5, height));
         }
@@ -559,10 +581,10 @@ struct GroundMaterial {
 
 // What the ground is made of where its painted colour (averaged over eight art pixels or so,
 // linear: the dither's speckle would make the guess speckle too) is `c`, the slope `steep` (0
-// level) and `stony` how much of a hillside of rock TA painted there (see `ground_color`): scores
-// for each material from the colour's lightness, saturation and hue and the slope, times the
-// world's weights; the best two.
-fn ground_material(c: vec3<f32>, steep: f32, stony: f32) -> GroundMaterial {
+// level), `stony` how much of a hillside of rock TA painted there and `strand` how much of a beach it
+// is (see `ground_color`; loose ground, however grey): scores for each material from the colour's
+// lightness, saturation and hue and the slope, times the world's weights; the best two.
+fn ground_material(c: vec3<f32>, steep: f32, stony: f32, strand: f32) -> GroundMaterial {
     let s = sqrt(max(c, vec3<f32>(0.0)));
     let l = dot(s, vec3<f32>(0.2126, 0.7152, 0.0722));
     let hi = max(max(s.r, s.g), s.b);
@@ -595,8 +617,9 @@ fn ground_material(c: vec3<f32>, steep: f32, stony: f32) -> GroundMaterial {
     score[8] = max(score[8], select(0.0, 0.75, detail_world.flags.x > 0.5));
     score[9] = max(score[9], smoothstep(1.0, 1.6, detail_weight(9u)) * 0.62);
     // (A hillside's red and pale beds are its rock, whatever sand and soil have their colours.)
-    score[0] *= 1.0 - 0.75 * stony;
-    score[1] *= 1.0 - 0.75 * stony;
+    score[0] = max(score[0], 0.6 * strand * smoothstep(0.35, 0.55, l)) * (1.0 - 0.75 * stony);
+    score[1] = max(score[1], 0.6 * strand * (1.0 - smoothstep(0.35, 0.55, l))) * (1.0 - 0.75 * stony);
+    score[3] *= 1.0 - 0.85 * strand;
     var g: GroundMaterial;
     var best = 0.0;
     var second = 0.0;
@@ -1170,6 +1193,65 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // (The extended ground's sea bed only gets them right next to the map.)
     let water_fx = frame.water.w * frame.water_extra.x * (1.0 - smoothstep(16.0, 64.0, in_beyond));
     let art_px = in.art_px;
+    // The art shown: beyond the map, the mirrored ground's (see `shown_art`), with its detail
+    // (materials, HD surfaces, rock, occlusion) as on the map near it, gone where it blurs or the
+    // far land takes over (a thousand units or so out).
+    let beyond = select(0.0, beyond_distance(in.world.xz), in_beyond > 0.0);
+    let shown = shown_art(art_px, in.world.xz, beyond);
+    // The shore as drawn: the strand's bare ground on land (`bare`), and out from it, under the water,
+    // how deep the bed looks and how much of the strand it is made of. (Not on the deep's bed, further
+    // down than any shelf looks, nor in the ground's chunks that have no shore near, whose shader has
+    // none of this, see `SHORES`.)
+    let above = in.world.y - frame.world.y;
+    let shores = SHORES || (shores_drawn() && water_on && !mirror);
+    let strand_here = SHORES && in_beyond * 0.45 < FAR_FULL && above < 40.0 && above > -SHELF_BED;
+    var shore = Shore(-255.0, vec2<f32>(0.0), 0.0, vec3<f32>(0.0), 0.0, 0.0);
+    var tide = Tide(-255.0, 0.0, 0.0, 0.0);
+    var seen_depth = depth;
+    var shelving = 0.0;
+    var by_shore = 0.0;
+    var bare = 0.0;
+    // (How much of all that is drawn here: all of it on the map, see `shore_measured`.)
+    var drawn_here = 0.0;
+    // (And how much of the ground under the water is the shelf's bed: not the flank of an isle that
+    // falls away under it, as TA's do. The water draws the shelf over those itself; they are the deep's.)
+    var on_shelf = 1.0;
+    // (How much of what is painted on dry land there is TA's sea and gives way to the strand: its
+    // coasts and the heights' differ; and how much stays, water standing on the land.)
+    var sea_painted = 0.0;
+    var pooled = 0.0;
+    var sea_near = false;
+    // (Where the strand ends inland, ragged: further up here than there.)
+    var edge = 0.0;
+    if (strand_here) {
+        // (Beyond the map where the eye's ray meets the water in front of this ground, as the depth of
+        // that is judged there: see `beyond_ground_depth`.)
+        var at = in.world.xz;
+        if (in_beyond > 0.0) {
+            let v = view_dir(in.world);
+            at += v.xz * (max(depth, 0.0) / max(v.y, 0.05));
+        }
+        shore = shore_at(at);
+        sea_near = frame.shore_land.a > 0.0 && shore.out < 48.0 && (shore.out > -110.0 || above < 5.0 || in_beyond > 0.0) && sea_about(shown.px);
+        // (Each of all this is worked out only where it tells: the end of the strand about where it
+        // ends, and where the sea painted inland of it does; the coves as far up as waves run.)
+        if (abs(shore.out + 10.0) < 28.0 || (sea_near && abs(shore.out + 69.0) < 32.0)) {
+            edge = noise_sum(array<vec2<f32>, 4>(in.world.xz / 41.0 + vec2<f32>(6.3, 2.2), in.world.xz / 11.0, in.world.xz / 3.7, vec2<f32>(0.0)), vec4<f32>(26.0, 11.0, 5.0, 0.0), 3u, 9.0);
+        }
+        drawn_here = shore_measured(shore);
+        tide.still = shore.out;
+        if (shore.out > -48.0 && drawn_here > 0.0) {
+            if (shore.out > -22.0) {
+                tide = tide_at(in.world.xz, shore, liquid_time(t));
+            }
+            let bed_depth = shelf_depth(tide.still, shore.gentle);
+            on_shelf = 1.0 - smoothstep(3.0, 12.0, depth - bed_depth);
+            shelving = shelf_share(tide.still, shore.gentle) * drawn_here * on_shelf;
+            seen_depth = max(mix(depth, min(depth, bed_depth), shelving), 0.0);
+            by_shore = (1.0 - smoothstep(12.0, 32.0, tide.still)) * drawn_here * on_shelf;
+            bare = shore_beach(shore.gentle) * smoothstep(-2.0, 2.0, edge + shore.out) * by_shore;
+        }
+    }
     var caustic = 0.0;
     // How much the water between the eye and the bed softens it: light scattered in the water
     // blurs the painted bed more the deeper it lies (TA's painted shallows lose their hard
@@ -1185,10 +1267,12 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         lod = max(lod, mix(lod, blur, water_fx));
         sharp *= 1.0 - murk;
         // Caustics: focused sunlight on the shallow shelf, strongest a unit or few down, faded
-        // out by 26.
-        let band = smoothstep(0.5, 3.0, depth) * exp(-depth / 10.0) * (1.0 - smoothstep(14.0, 26.0, depth));
+        // out by 26. (None where the water draws a shelf's bed over this one, and their light on it:
+        // see `bed_share` in water.wgsl.)
+        let hidden = shelving * smoothstep(6.0, 22.0, tide.still);
+        let band = smoothstep(0.5, 3.0, seen_depth) * exp(-seen_depth / 10.0) * (1.0 - smoothstep(14.0, 26.0, seen_depth)) * (1.0 - smoothstep(0.0, 0.7, hidden));
         if (band > 0.0) {
-            caustic = caustics(in.world.xz, liquid_time(t), footprint, depth) * band * water_fx;
+            caustic = caustics(in.world.xz, liquid_time(t), footprint, seen_depth) * band * water_fx * (1.0 - 0.4 * shelving);
         }
     }
     // Swash zone: the strip of ground (often painted water) that lies just above sea level gets
@@ -1208,10 +1292,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // (Where the swash, the low banks and the wet beaches below are drawn, and the distance from
     // the waterline and the slope of the ground they read, each worked out once, for whichever of
     // them asks: see `beyond_ground_from` in terrain_common.wgsl.)
-    let above = in.world.y - frame.world.y;
-    let swash_here = water_on && frame.water.y > 0.0 && depth <= seam && depth > -13.0 && in_beyond < 64.0 && !mirror;
-    let bank_here = water_on && frame.water_extra.y < 0.5 && frame.shore_land.a > 0.0 && in_beyond < 64.0 && above > 0.0 && above < 8.0;
-    let beach_here = beyond_on() && water_on && frame.water_extra.y < 0.5 && in_beyond < 64.0 && above > -0.5 && above < 3.0;
+    // (None of it where the shores are drawn.)
+    let swash_here = !shores && water_on && frame.water.y > 0.0 && depth <= seam && depth > -13.0 && in_beyond < 64.0 && !mirror;
+    let bank_here = !shores && water_on && !molten() && frame.shore_land.a > 0.0 && in_beyond < 64.0 && above > 0.0 && above < 8.0;
+    let beach_here = !shores && beyond_on() && water_on && !molten() && in_beyond < 64.0 && above > -0.5 && above < 3.0;
     var waterline = 0.0;
     if (swash_here || bank_here || beach_here) {
         // (The distance from the waterline, as on the water.)
@@ -1233,11 +1317,6 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
             foam = vec2<f32>(f.x * frame.water.y * lies * (1.0 - smoothstep(16.0, 64.0, in_beyond)), f.y);
         }
     }
-    // The art shown: beyond the map, the mirrored ground's (see `shown_art`), with its detail
-    // (materials, HD surfaces, rock, occlusion) as on the map near it, gone where it blurs or the
-    // far land takes over (a thousand units or so out).
-    let beyond = select(0.0, beyond_distance(in.world.xz), in_beyond > 0.0);
-    let shown = shown_art(art_px, in.world.xz, beyond);
     var detail_k = art_edge_fade(art_px);
     if (beyond_on()) {
         detail_k = (1.0 - smoothstep(0.25, 1.0, shown.blur)) * (1.0 - shown.far);
@@ -1246,8 +1325,36 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     var water_depth = depth;
     if (beyond > 0.0 && frame.world.y > 0.0) {
         water_depth = beyond_ground_depth(in.world.xz, in.world.y, beyond, shown);
+        if (strand_here) {
+            // (The water lies there where its shore says.)
+            water_depth = select(min(water_depth, shore.out), max(water_depth, 0.25 * shore.out), shore.out > 0.0);
+        }
     }
     var albedo = ground_albedo(art_px, lod, sharp, in.world.xz, beyond, in.world.y, shown, water_depth);
+    // (What TA painted as a beach there stays as painted; its meadow, and the sea it painted over the
+    // rim, give way to the strand. Further inland, on ground as low as the sea, the sea's paint is a
+    // marsh's pools, Luschaven's: they stand there as painted, and mirror the sky.)
+    if (sea_near) {
+        // (By the paint round it, a little further out to sea: a painted coast ends in a line of foam
+        // and shadow and single blue pixels, which go with the sea.)
+        let round = sea_hued(art_sample(shown.px + shore.seaward * shown.mirrored * (9.0 * smoothstep(-70.0, -50.0, shore.out)), 3.0, 0.0));
+        let own = sea_hued(albedo);
+        let wet_paint = max(smoothstep(0.03, 0.14, round), smoothstep(0.06, 0.2, own));
+        let low = 1.0 - smoothstep(3.0, 5.0, above);
+        // (Out under the water too, over the dark line TA drew along its coasts; and everywhere beyond
+        // the map, where the mirrored painting's sea and the heights' part further.)
+        var near = select((1.0 - smoothstep(16.0, 44.0, tide.still)) * drawn_here * on_shelf, smoothstep(-4.0, 4.0, 60.0 + edge + shore.out), shore.out < 0.0);
+        near = max(near, smoothstep(0.0, 160.0, in_beyond) * step(shore.out, 0.0));
+        sea_painted = wet_paint * mix(max(1.0 - smoothstep(70.0, 110.0, -shore.out), smoothstep(0.0, 160.0, in_beyond)), near, low) * shore.known;
+        pooled = max(smoothstep(0.2, 0.4, round), smoothstep(0.25, 0.5, own) * smoothstep(0.05, 0.15, round)) * low * (1.0 - near) * step(shore.out, 0.0) * shore.known;
+        bare = max(bare, sea_painted);
+    }
+    if (bare > 0.0) {
+        // (Painted sea goes whatever has come of its colour by now: beyond the map it is a beach's
+        // already, see `ground_albedo`, and up close the painting itself is looked at again.)
+        bare = max(bare * smoothstep(0.05, 0.16, distance(sqrt(max(albedo, vec3<f32>(0.0))), sqrt(shore.strand))), sea_painted);
+        albedo = mix(albedo, shore.strand, bare);
+    }
     // How much of the HD surfaces up close shows (`hd`: see `hd_ground`, and where they are drawn
     // below), and how much their colour comes from the art averaged over a few pixels (`calmed`):
     // very close (a unit's own eyes, the closest zoom) the dither, magnified tenfold and more, is
@@ -1269,7 +1376,8 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     let streaks = detail_here * grazing * smoothstep(0.3, 1.2, art.rho)
         * (1.0 - smoothstep(0.6, 1.1, least)) * (1.0 - smoothstep(2.0, 3.0, lod));
     if (streaks > 0.0) {
-        albedo = mix(albedo, calmed_paint(albedo, shown_color(art_soft(shown.px, 1u), shown), grazing, reborn), streaks);
+        let soft = mix(shown_color(art_soft(shown.px, 1u), shown), shore.strand, bare);
+        albedo = mix(albedo, calmed_paint(albedo, soft, grazing, reborn), streaks);
     }
     // The far land's own surface (see `far_surface`), on its dry ground: its shade here, its
     // relief with the walls' below.
@@ -1286,7 +1394,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // waterline falls short of the painted shore), which the water pass cannot draw: it is drawn
     // here, as the surface is (see `lava_melt`), not left as red paint smeared over the bank.
     var dry_melt = 0.0;
-    if (water_on && frame.water_extra.y > 0.5 && frame.shore_land.a > 0.0 && in_beyond <= 0.0 && depth <= 0.0 && depth > -12.0) {
+    if (molten() && water_on && frame.shore_land.a > 0.0 && in_beyond <= 0.0 && depth <= 0.0 && depth > -12.0) {
         dry_melt = lava_melt(in.art_px, depth, footprint);
     }
     let painted_albedo = albedo;
@@ -1412,11 +1520,12 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         if (shown.far < 1.0) {
             seen = mix(shown_color(art_soft(shown.px, 3u), shown), painted_albedo, shown.far);
         }
-        let gm = ground_material(seen, 1.0 - n.y, stony);
+        seen = mix(seen, shore.strand, bare);
+        let gm = ground_material(seen, 1.0 - n.y, stony, max(bare, by_shore) * shore_beach(shore.gentle) * smoothstep(-24.0, -4.0, shore.out));
         if (detail_world.flags.y > 0.5) {
             mat_check = vec4<f32>(material_check_colour(gm.a), gm.sure * mat_k);
         }
-        mat_k *= gm.sure;
+        mat_k *= gm.sure * (1.0 - pooled);
         if (mat_k > 0.0) {
             // (The second material's mixed in, `material_detail` written once: see `noise_sum`.)
             for (var j = 0u; j < select(1u, 2u, gm.mix_b > 0.02); j++) {
@@ -1479,7 +1588,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let paint = max(g.color + (g.color - soft2) * 0.6 * large, 0.25 * g.color);
         let color_shown = shown_color(paint, shown);
         var color = mix(color_shown, calmed_paint(paint, shown_color(soft2, shown), grazing, reborn), calmed);
-        color = weathered(color, weather);
+        color = weathered(mix(color, shore.strand, bare), weather);
         // Grain as strong as the painted speckle there (smooth painted ground stays smooth);
         // little of it where a material's own shows.
         let micro = micro_detail(art_px, art.rho) * g.energy * (1.0 + close * 1.3) * (1.0 - 0.6 * grazing)
@@ -1511,7 +1620,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
             }
             calm = mix(shown_color(soft2, shown), painted_albedo, shown.far);
         }
-        calm = weathered(calm, weather);
+        calm = weathered(mix(calm, shore.strand, bare), weather);
         let calm_l = max(luminance(calm), 1e-3);
         let l = mix(luminance(albedo), calm_l, mat_k * mat_smooth * mix(0.15, 1.0, reborn));
         albedo = mix(albedo, calm / calm_l * l, mat_k * mix(0.12, 0.85, reborn));
@@ -1531,6 +1640,11 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         albedo *= mix(1.0, life.shade, moving);
         albedo = mix(albedo, albedo * life.tone, life.cover * moving);
         relief_n = normalize(relief_n + vec3<f32>(-life.tilt.x, 0.0, -life.tilt.y) * moving * lit);
+    }
+    if (pooled > 0.0) {
+        // (Water has no grain: a pool's colour, not its paint's speckle nor the turf's blades.)
+        albedo = mix(albedo, weathered(shown_color(art_soft(shown.px, 3u), shown), weather) * 0.8, pooled);
+        relief_n = normalize(mix(relief_n, n, pooled));
     }
     // The world's broad look (Reborn; see `macro_ground`) over its open ground: none on
     // features, roads, markings and hills painted on it, on walls or under the water; and a
@@ -1593,10 +1707,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // Enhanced Classic keeps more of its paint where it painted the face.
     var wall_k = 0.0;
     if (wall > 0.0) {
-        let wide = shown_color(art_sample(shown.px, 4.5 + shown.blur, 0.0), shown);
+        let wide = mix(shown_color(art_sample(shown.px, 4.5 + shown.blur, 0.0), shown), shore.strand, sea_painted);
         let region = shown_color(art_sample(shown.px, 8.0, 0.0), shown);
         // The ground that lies on its ledges: what is painted round it, not the sea by it.
-        var ground = shown_color(art_sample(shown.px, 6.0, 0.0), shown);
+        var ground = mix(shown_color(art_sample(shown.px, 6.0, 0.0), shown), shore.strand, sea_painted);
         let m = wall_material();
         let keep = detail_world.flags.z;
         var base = mix(vec3<f32>(luminance(wide)), wide, keep) * MATERIAL_TINT[m];
@@ -1618,7 +1732,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         }
         // (Where TA's painting is good for the slope, its colours a little calmed.)
         if (turned < 1.0) {
-            let paint = shown_color(art_sample(shown.px, 2.5, 0.0), shown);
+            let paint = mix(shown_color(art_sample(shown.px, 2.5, 0.0), shown), shore.strand, sea_painted);
             base = mix(mix(vec3<f32>(luminance(paint)), paint, 0.85), base, turned);
         }
         let rock = wall_surface(n, base, face, ground, reborn);
@@ -1641,7 +1755,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let sea_light = max(luminance(frame.shore_water.rgb * frame.shore_water.rgb), 1e-4);
         // (Not by the melt: a lava world's banks are dark basalt. How near the sea, only where
         // it is asked.)
-        let rimmed = step(frame.water_extra.y, 0.5) * unseen;
+        let rimmed = select(unseen, 0.0, molten());
         var near = 0.0;
         var rim = (1.0 - smoothstep(0.35, 0.7, luminance(painted_albedo) / sea_light)) * rimmed;
         if (rim > 0.0) {
@@ -1667,8 +1781,37 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // beach, the bank's face) dozens of units down, and through the water it was a pale sheet
     // over the sea, ending where the painting's sea began. Below the depth of TA's painted
     // shallows it takes the painted sea's colour, as the ground beyond the map does.
-    if (water_on && beyond_on() && frame.water_extra.y < 0.5 && frame.beyond_sea.a > 0.0 && in_beyond <= 0.0 && depth > 12.0) {
+    if (water_on && beyond_on() && !molten() && frame.beyond_sea.a > 0.0 && in_beyond <= 0.0 && depth > 12.0) {
         albedo = mix(albedo, frame.beyond_sea.rgb, (1.0 - painted_water(painted_albedo)) * smoothstep(12.0, 30.0, depth));
+    }
+
+    // The strand, wet as far up as the waves reach, and on under the water, where its sand is the
+    // shelf's (see `shelf_bed`; further out the water's shader draws that).
+    if (strand_here && shore.known > 0.0 && shore.out > -22.0) {
+        // (Far out, and far down, as the deep's bed, below: further than that no shore is asked for.)
+        let deep = max(smoothstep(80.0, 124.0, shore.out), smoothstep(0.6 * SHELF_BED, SHELF_BED, depth));
+        let beach = mix(shore_beach(shore.gentle), 0.5, deep);
+        let top = -RUN_UP * shore.gentle;
+        var n = vec4<f32>(0.0);
+        if (tide.still < 4.0) {
+            n = noise_at(array<vec2<f32>, 4>(in.world.xz / 23.0 + vec2<f32>(4.3, 1.1), in.world.xz / 4.3, vec2<f32>(0.0), vec2<f32>(0.0)), 2u);
+        }
+        let soak = mix(3.0, 4.0 + 9.0 * saturate(0.45 + 2.2 * n.x), beach);
+        let soaked = smoothstep(top - soak, top - 0.35 * soak, tide.still + 2.5 * n.y * beach) * drawn_here;
+        // (And wherever the strand already took the paint's place, above: that lies under water.)
+        let bed = step(0.0, shore.out) * max(by_shore, sea_painted) * smoothstep(0.0, 3.0, shore.out + 3.0 * beach) * shore.known;
+        if (bed > 0.0) {
+            let sand = mix(shelf_bed(in.world.xz, shore.strand, tide.still), albedo, by_shore * beach) * shelf_clear(seen_depth);
+            albedo = mix(albedo, sand, bed);
+            relief_n = normalize(mix(relief_n, vec3<f32>(0.0, 1.0, 0.0), 0.8 * bed));
+            wall_k *= 1.0 - bed;
+        }
+        albedo *= mix(1.0, wet_strand(beach, mix(tide.still, 26.0, deep)), soaked);
+        // (Where a wave ran and drained away the sand shines; not under the water, which does.)
+        shore_wet = max(shore_wet, soaked * mix(0.5, 1.6, smoothstep(top - 1.0, top + 2.0, tide.still) * beach) * (1.0 - smoothstep(0.5, 2.0, depth)) * (1.0 - smoothstep(60.0, 120.0, shore.out)));
+    } else if (shores && !strand_here && depth > 0.0 && in_beyond * 0.45 < FAR_FULL) {
+        // (As dark there as the strand's bed is far out.)
+        albedo *= wet_strand(0.5, 26.0);
     }
 
     // The world's colour grade (Reborn, see `world_graded` in common.wgsl), over the ground's
@@ -1800,7 +1943,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // (Not on the far land's: its band lies under the water a vertex spacing or two inland, wide
     // flats that gleamed like the sea round the land standing out of them.)
     var awash = 0.0;
-    if (water_on && frame.water_extra.y < 0.5 && beyond > 0.0) {
+    if (water_on && !molten() && beyond > 0.0) {
         let standing = smoothstep(0.5, 2.0, water_depth) * (1.0 - smoothstep(-0.25, 0.25, depth));
         let flats = smoothstep(-0.5, 0.0, -water_depth) * smoothstep(0.0, 0.25, depth) * (1.0 - smoothstep(0.02, 0.06, view_dir(in.world).y))
             * (1.0 - shown.far);
@@ -1809,7 +1952,9 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     }
     // Wet ground gleams with the sky; puddles mirror it, rain rings spreading over them, and
     // catch the sun.
-    let gleam = max(max(wet, shore_wet * 0.3), awash);
+    pooled *= smoothstep(0.95, 0.985, n.y);
+    puddle = max(puddle, pooled);
+    let gleam = max(max(wet, shore_wet * 0.3), max(awash, pooled));
     if (gleam > 0.0) {
         let v = view_dir(in.world);
         let rip = rain_ripples(in.world.xz, t, frame.rain.y, footprint);
@@ -1851,7 +1996,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // Lava worlds: the melt lights up the rock around it (its own surface glows in the water
     // pass, so the painted melt below the surface is left alone). Beyond the map the melt
     // nearby is the mirrored ground's.
-    if (water_on && frame.water_extra.y > 0.5 && frame.shore_land.a > 0.0 && depth > -80.0 && depth < 1.0) {
+    if (molten() && water_on && frame.shore_land.a > 0.0 && depth > -80.0 && depth < 1.0) {
         var near = painted_water(art_sample(shown.px, 5.5, 0.0));
         var around = painted_water(art_sample(shown.px, 7.0, 0.0));
         if (beyond > 0.0) {
