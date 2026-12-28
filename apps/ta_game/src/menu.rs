@@ -510,8 +510,9 @@ pub struct Menu {
     /// it goes on to the next act.
     pub credits_restart: bool,
     pub credits_skip: bool,
-    /// TA Reborn's closing words, which the film shows over its emblem.
-    pub credits_disclaimer: Option<String>,
+    /// Whether the credits' film has the screen to itself: nobody has touched the mouse or a key for a while (BACK is
+    /// gone, and so is the pointer).
+    pub credits_alone: bool,
     /// The unit encyclopaedia.
     pub encyclopaedia: crate::encyclopaedia::Encyclopaedia,
     /// Units' portraits for the pages (the Archives', Conquest's veterans).
@@ -570,6 +571,9 @@ fn film_hint(ui: &Ui, screen: Rect, leaves: bool, alpha: f32) {
     let words = if leaves { t("Esc or a click goes back to the launcher") } else { t("Any key, click or move brings the menu back") };
     film_hint_with(ui, screen, words, alpha);
 }
+
+/// How long the credits' BACK stays after the mouse was moved or a key pressed (seconds).
+const BACK_STAYS: f32 = 2.4;
 
 /// A hint in the bar over the picture's foot, on the left.
 fn film_hint_with(ui: &Ui, screen: Rect, words: &str, alpha: f32) {
@@ -640,73 +644,6 @@ fn foot_line(ui: &mut Ui, room: Rect, middle: f32, scale: f32, opacity: f32) {
     }
 }
 
-/// The numerals of the acts.
-fn roman(n: usize) -> String {
-    const NUMERALS: [(usize, &str); 5] = [(10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
-    let (mut n, mut out) = (n, String::new());
-    for (value, text) in NUMERALS {
-        while n >= value {
-            out.push_str(text);
-            n -= value;
-        }
-    }
-    out
-}
-
-/// The card between acts, on the black: the act's number, the world's name in worn cream metal, the
-/// moment under it.
-fn chapter_card(ui: &Ui, screen: Rect, chapter: &crate::credits_show::Chapter) {
-    let mut painter = ui.painter().clone();
-    painter.multiply_opacity(chapter.alpha.clamp(0.0, 1.0));
-    let still = ta_ui::motion::still(ui.ctx());
-    let rise = if still { 0.0 } else { (1.0 - chapter.alpha) * 10.0 };
-    let middle = screen.center().x;
-    let top = screen.min.y + screen.height() * 0.4 + rise;
-    let number = w::galley(ui, RichText::new(roman(chapter.number)).font(display(26.0)));
-    let world = painter.layout_no_wrap(chapter.world.to_uppercase(), display(if screen.height() < 700.0 { 40.0 } else { 56.0 }), Color32::WHITE);
-    let moment = w::galley(ui, RichText::new(t(chapter.moment)).font(body(18.0)));
-    let number_at = pos2((middle - number.size().x / 2.0).round(), top.round());
-    ta_ui::metal::outlined(&painter, number_at, number, CREAM);
-    let rule = Rect::from_center_size(pos2(middle, top + 44.0), vec2(56.0, 3.0));
-    painter.rect_filled(rule.expand(1.0), CornerRadius::ZERO, ta_ui::metal::STEEL_EDGE);
-    painter.add(ta_ui::metal::vgrad(rule, CREAM, CREAM_DIM));
-    let (name_top, name_foot) = ta_ui::metal::cap_band(&world);
-    let at = pos2((middle - world.size().x / 2.0).round(), (top + 66.0 - name_top).round());
-    let name_height = name_foot - name_top;
-    ta_ui::metal::embossed(&painter, at, world, CREAM_BRIGHT);
-    ta_ui::metal::outlined(&painter, pos2((middle - moment.size().x / 2.0).round(), (top + 66.0 + name_height + 24.0).round()), moment, TEXT);
-}
-
-/// TA Reborn's closing words over the finale's emblem: what it needs, and what it is not.
-fn credits_disclaimer(ui: &Ui, screen: Rect, text: Option<&str>, alpha: f32) {
-    let mut painter = ui.painter().clone();
-    painter.multiply_opacity(alpha.clamp(0.0, 1.0));
-    let width = (screen.width() - 160.0).clamp(320.0, 820.0);
-    let first = painter.layout(t("TA Reborn needs your own copy of Total Annihilation to play.").to_string(), strong(24.0), CREAM_BRIGHT, width);
-    let second = text.map(|text| painter.layout(text.to_string(), body(18.5), TEXT_BRIGHT, width));
-    let height = first.size().y + second.as_ref().map_or(0.0, |s| s.size().y + 8.0);
-    let top = screen.max.y - 84.0 - height;
-    let panel = Rect::from_min_size(pos2(screen.center().x - width / 2.0 - 26.0, top - 16.0), vec2(width + 52.0, height + 32.0));
-    painter.add(panel::scrim(panel));
-    let first_height = first.size().y;
-    painter.galley(pos2(screen.center().x - first.size().x / 2.0, top), first, CREAM_BRIGHT);
-    if let Some(second) = second {
-        painter.galley(pos2(screen.center().x - second.size().x / 2.0, top + first_height + 8.0), second, TEXT_BRIGHT);
-    }
-}
-
-/// TA's own last word, on the black at the end.
-fn credits_last_word(ui: &Ui, screen: Rect, alpha: f32) {
-    let mut painter = ui.painter().clone();
-    painter.multiply_opacity(alpha.clamp(0.0, 1.0));
-    let thanks = painter.layout_no_wrap(t("Thank you for playing.").to_string(), body(24.0), TEXT_BRIGHT);
-    let nice = painter.layout_no_wrap(t("Have a nice day.").to_string(), strong(18.0), CREAM);
-    let top = screen.center().y - 34.0;
-    let thanks_height = thanks.size().y;
-    painter.galley(pos2(screen.center().x - thanks.size().x / 2.0, top), thanks, TEXT_BRIGHT);
-    painter.galley(pos2(screen.center().x - nice.size().x / 2.0, top + thanks_height + 12.0), nice, CREAM);
-}
-
 impl Menu {
     pub fn new(assets: &Assets) -> Menu {
         let default_map = assets.selectable_maps.iter().position(|m| m.name.eq_ignore_ascii_case("Painted Desert")).unwrap_or(0);
@@ -764,7 +701,7 @@ impl Menu {
             credits: None,
             credits_restart: false,
             credits_skip: false,
-            credits_disclaimer: None,
+            credits_alone: false,
             encyclopaedia: crate::encyclopaedia::Encyclopaedia::new(assets),
             portraits: Default::default(),
             timeline: Default::default(),
@@ -1479,48 +1416,38 @@ impl Menu {
         if ui.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
             self.credits_skip = true;
         }
+        let ended = self.credits.as_ref().is_some_and(|s| s.buttons);
         match self.credits.clone() {
             Some(s) => {
-                let painter = ui.painter().clone();
-                if s.black > 0.0 {
-                    painter.rect_filled(screen, 0.0, Color32::from_black_alpha((s.black.clamp(0.0, 1.0) * 255.0).round() as u8));
-                }
-                if let Some(chapter) = &s.chapter {
-                    chapter_card(ui, screen, chapter);
-                }
-                if let Some((world, moment, alpha)) = &s.caption {
-                    film_caption(ui, screen, world, t(moment), *alpha, screen.max.y - 52.0);
-                }
-                if s.disclaimer > 0.0 {
-                    credits_disclaimer(ui, screen, self.credits_disclaimer.as_deref(), s.disclaimer);
-                }
-                if s.last_word > 0.0 {
-                    credits_last_word(ui, screen, s.last_word);
+                if crate::credits_show::page::paint(ui, screen, &s).again {
+                    self.credits_restart = true;
                 }
                 if s.hint > 0.0 {
                     film_hint_with(ui, screen, t("Esc leaves the credits, the right arrow skips ahead"), s.hint);
-                }
-                // How far the film has got: a thin line along the window's foot.
-                if s.progress > 0.0 {
-                    let line = Rect::from_min_size(pos2(screen.min.x, screen.max.y - 3.0), vec2(screen.width() * s.progress, 3.0));
-                    painter.rect_filled(line, 0.0, LIVE_DIM.gamma_multiply(0.7));
-                }
-                if s.buttons {
-                    let again = egui::Area::new(egui::Id::new("credits_again")).anchor(Align2::CENTER_BOTTOM, [0.0, -56.0]).show(ui.ctx(), |ui| ui.add(ActionButton::secondary("FROM THE TOP")).clicked()).inner;
-                    if again {
-                        self.credits_restart = true;
-                    }
                 }
             }
             None => {
                 ui.painter().rect_filled(screen, 0.0, Color32::BLACK);
             }
         }
-        // Back, top right; Escape too.
-        let back = egui::Area::new(egui::Id::new("credits_back")).anchor(Align2::RIGHT_TOP, [-28.0, 24.0]).show(ui.ctx(), |ui| ta_ui::panel::back_button(ui, "BACK").on_hover_text(t("Back (Esc)")).clicked()).inner;
+        // Back, top right; Escape too. (While the film plays only for a while after the mouse moved, or a key or a
+        // button was pressed: the picture is the film's.)
+        let awake = egui::Id::new("credits_awake");
+        let now = ui.input(|i| i.time);
+        if ended || ui.input(|i| !i.events.is_empty() || i.pointer.time_since_last_movement() < 0.1) {
+            ui.data_mut(|d| d.insert_temp(awake, now));
+        }
+        let since = (now - ui.data(|d| d.get_temp::<f64>(awake)).unwrap_or(now)) as f32;
+        let shown = 1.0 - ((since - BACK_STAYS) / 0.4).clamp(0.0, 1.0);
+        self.credits_alone = shown <= 0.0;
+        let back = shown > 0.0 && egui::Area::new(egui::Id::new("credits_back")).anchor(Align2::RIGHT_TOP, [-28.0, 24.0]).show(ui.ctx(), |ui| {
+            ui.multiply_opacity(shown);
+            ta_ui::panel::back_button(ui, "BACK").on_hover_text(t("Back (Esc)")).clicked()
+        }).inner;
         if back || leave_key {
             self.page = Page::Title;
             self.credits = None;
+            self.credits_alone = false;
         }
         MenuAction::None
     }

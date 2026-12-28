@@ -18,6 +18,7 @@ use winit::window::{Window, WindowId};
 mod progress;
 mod lifecycle;
 mod credits_play;
+mod steel_play;
 mod clip_play;
 mod spy;
 mod memory_guard;
@@ -466,6 +467,11 @@ struct State {
     world_text: crate::world_text::WorldText,
     /// The credits' film, while the credits' page is open (`credits_show.rs`, `app/credits_play.rs`).
     credits_show: Option<crate::credits_show::Show>,
+    /// The world from orbit in it, and whether its battle is lit as in 1997 just now.
+    credits_orbit: Option<credits_play::Orbit>,
+    credits_then: bool,
+    /// The signs of steel letters standing in the battle: a staged scene's, or the credits' (`app/steel_play.rs`).
+    signs: crate::steel_letters::Signs,
     /// The jukebox (J).
     jukebox: crate::jukebox::Jukebox,
     /// The wallpapers' words: an interface of their own, drawn at the picture's size.
@@ -712,13 +718,13 @@ struct FrameTimes {
     /// measured, and how many, in the order they first came; the frame last summed.
     gpu: Vec<(&'static str, f64, u32)>,
     gpu_frame: u64,
-    /// `TA_FRAME_LOG=<file.csv>`: every battle frame written down there ([`FrameTimes::log`]),
+    /// `TA_FRAME_LOG=<file.csv>`: every frame of a battle or of the credits' film written down there ([`FrameTimes::log`]),
     /// once asked for.
     log: Option<Option<std::io::BufWriter<std::fs::File>>>,
 }
 
 impl FrameTimes {
-    /// A battle frame written down where `TA_FRAME_LOG` says, a line each: its milliseconds (the
+    /// A frame written down where `TA_FRAME_LOG` says, a line each: its milliseconds (the
     /// frame, the game's update, the preparation, the drawing) and the ticks it ran with theirs,
     /// to judge a change by its worst frames as well as by its average.
     fn log(&mut self, frame: f32, update: f32, prepare: f32, render: f32, ticks: u32, tick_ms: f32) {
@@ -3104,6 +3110,9 @@ impl State {
             showroom: None,
             world_text: Default::default(),
             credits_show: None,
+            credits_orbit: None,
+            credits_then: false,
+            signs: Default::default(),
             jukebox: Default::default(),
             wallpaper_ui: None,
             open_photo: false,
@@ -3421,7 +3430,9 @@ impl State {
         if self.settings.graphics.intro_room {
             self.movie = None;
             self.audio.stop_movie_audio();
-            self.intro_room = Some(crate::intro_room::IntroRoom::new(&self.assets, crate::intro_room::season(&self.settings.launcher), self.settings.gameplay.reduced_flashes));
+            // (No workshop: the window may still be finding its size, and is not to while the driver compiles
+            // elsewhere: `Gpu::fit_surface`.)
+            self.intro_room = Some(crate::intro_room::IntroRoom::new(&self.assets, crate::intro_room::season(&self.settings.launcher), self.settings.gameplay.reduced_flashes, None));
             self.screen = Screen::Intro;
         } else {
             self.next_movie();
@@ -3520,9 +3531,12 @@ impl State {
         }
         self.drop_perspective();
         self.reel = None;
-        // (A staged scene is the battle it was set up in: it ends with it, and its moon.)
+        // (A staged scene is the battle it was set up in: it ends with it, its moon, its signs and the
+        // words on its ground.)
         if !matches!(t, Transition::Quit) && self.stage.take().is_some() {
             self.renderer.lighting.moon_dir = None;
+            self.raise_signs(Vec::new());
+            self.world_text.clear();
         }
         match t {
             Transition::Benchmark(n) => {
@@ -5115,7 +5129,9 @@ impl State {
         self.renderer.lighting.moon_dir = stage.moon_dir();
         run.place_camera(&self.game, &mut self.camera);
         self.tip = None;
+        let signs = run.signs(&self.game);
         self.stage = Some(run);
+        self.raise_signs(signs);
         self.add_stage_texts(&texts);
     }
 
@@ -7085,7 +7101,7 @@ impl State {
         self.game.keys.sync(&self.settings.keys);
         crate::theme::set_zoom(&self.egui.ctx, self.ui_zoom());
         self.renderer.set_render_scale(self.settings.graphics.render_scale);
-        let (units, world) = art_styles(&self.settings.graphics);
+        let (units, world) = self.credits_styles().unwrap_or_else(|| art_styles(&self.settings.graphics));
         self.renderer.set_art_style(units, world);
         crate::palette::set_colour_blind(self.settings.gameplay.colour_blind);
         self.renderer.set_colour_blind(self.settings.gameplay.colour_blind);
@@ -7684,7 +7700,8 @@ impl State {
         let mut platform = output.platform_output;
         // (Nor while the menu's film plays on its own, once the menu has stepped aside: a move
         // brings both back.)
-        let film_alone = self.screen == Screen::Menu && self.menu_film.as_ref().is_some_and(|f| f.watching && f.watched() > crate::backdrop::HIDE_POINTER_AFTER);
+        let film_alone = self.screen == Screen::Menu
+            && (self.menu.credits_alone || self.menu_film.as_ref().is_some_and(|f| f.watching && f.watched() > crate::backdrop::HIDE_POINTER_AFTER));
         // (Nor in a unit's eyes: the mouse looks round there. Shown again, a grabbed pointer was
         // pushed to the window's edge as the view turned, and edge scrolling took the map away
         // from the unit once it was left.)
@@ -7914,12 +7931,14 @@ impl State {
             crate::night::lights(&self.game, lamps, alpha, time, (view_min, view_max), &mut night);
             self.game.effects.lights.extend(night);
         }
-        // The credits' searchlights, sweeping their road.
-        if let Some(show) = self.credits_show.as_ref().filter(|s| s.run.is_some()) {
-            let clock = show.run.as_ref().map_or(0.0, |r| r.seconds(&self.game).max(0.0));
-            let world = &self.game.sim.world;
-            show.searchlights(clock, &|x, z| crate::scene::drawn_ground(world, x, z), &mut self.game.effects.lights);
-        }
+        // The signs of steel letters standing in it, a staged scene's or the credits'.
+        let signs_clock = match (&self.credits_show, &self.stage) {
+            (Some(show), _) => Some(show.clock),
+            (None, Some(run)) if self.screen == Screen::Playing => Some(fixed_clock.unwrap_or_else(|| run.seconds(&self.game))),
+            _ => None,
+        };
+        if let Some(clock) = signs_clock { self.signs_frame(clock, time); }
+        let picked = self.credits_rings(alpha);
         // And over TA Reborn's racks of fireworks the New Year is seen in.
         let racks = self.game.features.fireworks_in_view(&self.game.sim, (view_min, view_max));
         // (The shells in flight go on when the racks they came from are out of view.)
@@ -7950,6 +7969,7 @@ impl State {
         // (The selection's rings, and the effects': ripples on the water; under them the big
         // blasts' shock fronts.)
         let mut rings = self.hud.rings().to_vec();
+        rings.extend(picked);
         rings.extend_from_slice(&self.game.effects.rings);
         renderer.prepare_rings(&rings);
         renderer.prepare_shocks(&self.game.effects.shock_fronts);
@@ -8143,8 +8163,10 @@ impl State {
                 let picture = self.movie.as_ref().is_some_and(|m| m.showing()) || self.room_tube.is_some();
                 Some(room.frame(dt, mouse, picture))
             }
-            _ => None,
+            // (The credits' film has a room of its own.)
+            _ => self.credits_room_frame(dt),
         };
+        let space_frame = self.credits_space_frame();
         let screenshot = self.renderer.screenshot_pending();
         let film_window = self.film.as_mut().map(|f| f.window_due() || screenshot);
         let covered = self.screen == Screen::Playing && self.companion_overlay_open();
@@ -8197,6 +8219,9 @@ impl State {
         };
         match room_frame {
             Some(frame) => self.renderer.render_room(&frame, ui_pass),
+            None if space_frame.is_some() => {
+                if let Some(frame) = &space_frame { self.renderer.render_space(frame, ui_pass); }
+            }
             // (`TA_RENDER_FROM=n`: a capture draws nothing before its frame n, the game playing on
             // as fast as it can: a staged battle's armies moving up before the shot.)
             None if self.exit_after_screenshot && self.frames < render_from() => self.renderer.skip_frame(),
@@ -8220,7 +8245,7 @@ impl State {
         let companion_ms = self.companion_frame();
         self.frame_work_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
         self.dev.times.push(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0);
-        if self.screen == Screen::Playing {
+        if self.screen == Screen::Playing || self.credits_show.is_some() {
             self.dev.times.log(dt * 1000.0, (t_prepare - t_update).as_secs_f32() * 1000.0, (t_render - t_prepare).as_secs_f32() * 1000.0, (t_end - t_render).as_secs_f32() * 1000.0, self.game.frame_ticks, self.game.frame_tick_ms);
         }
         self.dev.times.push_companion(companion_ms);

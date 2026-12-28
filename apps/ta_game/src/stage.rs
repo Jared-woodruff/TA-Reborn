@@ -45,8 +45,10 @@
 //! orders_per_tick = 10       # orders sending units somewhere of their own given a tick (10 by
 //!                            #   default; thousands moving up in formation want hundreds)
 //! missing = "skip"           # units of a type the game data lacks (an expansion not installed)
-//!                            #   left out, with the orders and events only they were in
-//!                            #   (default "error": the scene does not play)
+//!                            #   left out, with the orders and events only they were in, and a
+//!                            #   `weapon` it lacks (a mod with arms of its own) giving way to one
+//!                            #   with a blast of the event's `size` (default "error": the scene
+//!                            #   does not play)
 //!
 //! [picture]                  # one of the launcher's (`launcher_pictures/*.toml`): the scene is played, undrawn, to
 //! at = 4.2                   #   this second and photographed there as its camera has it, and in TA's own view from
@@ -158,6 +160,8 @@
 //!                            #   the trees and the like within `size` px (160) set alight,
 //!                            #   fireworks: the racks within `size` px (500) of it sending their
 //!                            #   shells up one after another, by night, for `seconds` (5),
+//!                            #   firework: one shell that bursts over the place at `t`, `size` px
+//!                            #   up (240), whatever stands there: it goes up two seconds before,
 //!                            #   lightning: it strikes there (in a scene with `rain`; the storm's
 //!                            #   own strikes fall anywhere in view, every 7 to 23 seconds),
 //!                            #   signal: a player's signal to their allies at a place (`side`,
@@ -165,7 +169,7 @@
 //!                            #   need_metal, need_energy), computer allies acting on it,
 //!                            #   duty: the player's constructors `units` go on a duty (`duty`:
 //!                            #   economy, repair, reclaim, defence; none: back under command)
-//! at = [1950, 1180]          # explosion, nuke, fire, lightning: where (or rel = [dx, dz])
+//! at = [1950, 1180]          # explosion, nuke, fire, firework, lightning: where (or rel = [dx, dz])
 //! size = 120                 # explosion: the blast's radius in px (the weapon whose blast is
 //!                            #   nearest that; 48 by default)...
 //! weapon = "ATOMIC_BLAST"    #   ...or a weapon's own blast, by name
@@ -194,13 +198,33 @@
 //! floor = 0.0                # how much of its paint shows in the dark (0..1)
 //!
 //! [act]                      # a credits scene's own part (`credits_show.rs`; playing the scene
-//! title = "First light"      #   ignores it): its caption, the words of the roles it suits, the time
-//! themes = ["art"]           #   of day at its start and end, how its cards look, the camera's height
-//! hours = [5.7, 7.2]         #   over a card and distance from it (px) and lens, the clearing round
-//! style = "burn"             #   each station (px), the least light painted cards show in, searchlights
-//! [[station]]                # where a credits card goes: the middle of its block, the way the camera
-//! at = [1500, 1200]          #   looks at it (degrees, 0 north), its look if not the act's, and where
-//! heading = 90               #   the blast that sets it alight falls (`blast`)
+//! part = "one"               #   ignores it): which part of the song's cue sheet it is played to,
+//! lead = 4.0                 #   the scene's seconds when that part begins, and what is said of its
+//! title = "First light"      #   world's hour
+//! over = [[0, 1500, 1200]]   #   where TA's own camera is over it while it is on a tube: t, x, z
+//!
+//! [[shot]]                   # a shot with a sign of steel letters in it (`steel_letters.rs`), the
+//! t = 0                      #   camera's while it lasts: from `t` to `until`, seconds of the scene
+//! until = 3.6
+//! at = [1500, 1200]          # where the middle of the sign's foot stands, and the way its front
+//! facing = 270               #   looks (degrees, 0 north, 90 east); `lean` degrees back
+//! room = [420, 170]          # the most it is wide and high (world px); `foot` px over the ground
+//! come = "gather"            # stand, gather (out of the wreckage), slam (from the sky), spring
+//! whole = 1.0                #   (up, as targets), nano, rise (out of the ground or sea), forge
+//!                            #   (red hot); all of it there at `whole` (default t + 1)
+//! go = "blast"               # stay, blast, topple, drop, dgun, sink, trample (by whatever walks
+//! leave = 3.2                #   through it), at `leave` (default until)
+//! blast = [0, 20, -50]       # where what blows it apart goes off: right, up and out of its foot
+//! weapon = "BIG_UNITEX"      #   (px, as one reads it), and which weapon's blast that is
+//! lamps = 0.0                # lamps at its foot (how strong), and how much its paint shines of
+//! shine = 0.0                #   itself, for the night
+//! words = [["# Lead artist", "Somebody"]] # its columns, line by line, for trying it out: `#` what
+//!                            #   they did, `!` a title; in the credits it is a card of theirs
+//! [[shot.key]]               # the camera's keys: `t` seconds of the scene, the eye and what it
+//! t = 0                      #   looks at right, up and out of the sign's foot (px), `fov` vertical
+//! eye = [-80, 60, 340]       #   degrees (at 16:9; a narrower window sees as much across), `roll`
+//! look = [0, 90, 0]          #   degrees; eased between, the last two carried on from the key before
+//! fov = 34
 //!
 //! [camera]
 //! start = "1500,1200,6,30,12" # as --camera (`camera` names it too): x,z,zoom,yaw,pitch: the
@@ -272,6 +296,7 @@ use ta_sim::{Cheat, Command, Fx, FxVec3, Locomotion, Order, Sim, SimEvent, Targe
 
 use crate::game::Game;
 use crate::setup::{Assets, Controller, GameSetup, SlotSetup};
+use crate::steel_letters::{self, Come, Go};
 
 /// Simulation ticks a second.
 const TICKS: f32 = 30.0;
@@ -287,6 +312,9 @@ const FIRE_RADIUS: f32 = 160.0;
 /// A `fireworks` event: the racks within this far of its place (px), and for how long (s).
 const VOLLEY_REACH: f32 = 500.0;
 const VOLLEY_SECONDS: f32 = 5.0;
+/// A `firework` event: how high over its place it bursts (px), and how long it takes to get there (s).
+const FIREWORK_UP: f32 = 240.0;
+const FIREWORK_CLIMB: f32 = 2.0;
 
 /// How long a build ordered by the scene is looked out for (its builder may first walk there).
 const WATCH_TICKS: u64 = 60 * 30;
@@ -373,11 +401,12 @@ pub struct Stage {
     pub events: Vec<EventSpec>,
     #[serde(default, rename = "text")]
     pub texts: Vec<TextEntry>,
-    /// The credits' acts (`credits_show.rs`): which a scene is, and where its cards go.
+    /// The credits' acts (`credits_show.rs`): which part of the film a scene is.
     #[serde(default)]
     pub act: Option<ActSpec>,
-    #[serde(default, rename = "station")]
-    pub stations: Vec<StationSpec>,
+    /// Its shots, each with a sign of steel letters in it.
+    #[serde(default, rename = "shot")]
+    pub shots: Vec<ShotSpec>,
     #[serde(default)]
     pub camera: CameraSpec,
     #[serde(default, rename = "ride")]
@@ -684,6 +713,13 @@ pub struct OrderSpec {
     pub formation: bool,
 }
 
+impl EventSpec {
+    /// The second it is set off at: its own, but a firework goes up before it bursts.
+    fn begins(&self) -> f32 {
+        if self.what == Happening::Firework { (self.t - FIREWORK_CLIMB).max(0.0) } else { self.t }
+    }
+}
+
 /// What happens at an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -694,6 +730,7 @@ pub enum Happening {
     Select,
     Fire,
     Fireworks,
+    Firework,
     Lightning,
     Signal,
     Duty,
@@ -752,56 +789,160 @@ impl SignalName {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActSpec {
-    /// What the caption says of the moment (translatable), and what the act is about (the words
-    /// of a role it suits: "programming", "art", "music"...).
+    /// Which part of the song's cue sheet it is played to.
+    pub part: String,
+    /// How long its battle has been going when that part begins (seconds): the scene's own clock then.
+    #[serde(default)]
+    pub lead: f32,
+    /// What is said of its world's hour (translatable).
+    #[serde(default)]
     pub title: String,
+    /// Where TA's own camera is over its battle while it is on the tube in the room: `[t, x, z]`.
     #[serde(default)]
-    pub themes: Vec<String>,
-    /// The time of day (hours) at the start and at the end of the act.
-    #[serde(default)]
-    pub hours: Option<[f32; 2]>,
-    /// How its names look unless a station says (default burn).
-    #[serde(default = "burning")]
-    pub style: TextStyle,
-    /// The picture the camera makes of each card: how high over it and how far back (world px),
-    /// and its lens (vertical degrees).
-    #[serde(default)]
-    pub height: Option<f32>,
-    #[serde(default)]
-    pub back: Option<f32>,
-    #[serde(default)]
-    pub fov: Option<f32>,
-    /// Trees and rocks taken away round each station (px; default 300).
-    #[serde(default)]
-    pub clear: Option<f32>,
-    /// The widest a card is laid (px; default `credits_show::ROAD`): the road the armies stand
-    /// clear of, either side.
-    #[serde(default)]
-    pub road: Option<f32>,
-    /// The least light its painted cards show in (0..1: how much they show in the dark; default
-    /// 0.6), and how many searchlights sweep its road (pools of light that reveal them).
-    #[serde(default)]
-    pub floor: Option<f32>,
-    #[serde(default)]
-    pub searchlights: u32,
+    pub over: Vec<[f32; 3]>,
 }
 
-/// Where a credits card goes (`[[station]]`): the middle of its block on the ground, and the way
-/// the camera looks at it (degrees, 0 north: the card reads left to right across it).
+/// A shot with a sign in it (`[[shot]]`; see the module's notes).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct StationSpec {
+pub struct ShotSpec {
+    pub t: f32,
+    pub until: f32,
+    pub at: [f32; 2],
     #[serde(default)]
-    pub at: Option<[f32; 2]>,
+    pub facing: f32,
     #[serde(default)]
-    pub rel: Option<[f32; 2]>,
+    pub lean: f32,
+    #[serde(default = "sign_room")]
+    pub room: [f32; 2],
+    #[serde(default = "sign_foot")]
+    pub foot: f32,
     #[serde(default)]
-    pub heading: f32,
+    pub come: Come,
     #[serde(default)]
-    pub style: Option<TextStyle>,
-    /// A burning card's blast falls here (default: a little ahead of the block).
+    pub whole: Option<f32>,
     #[serde(default)]
-    pub blast: Option<[f32; 2]>,
+    pub go: Go,
+    #[serde(default)]
+    pub leave: Option<f32>,
+    #[serde(default = "sign_blast")]
+    pub blast: [f32; 3],
+    #[serde(default)]
+    pub weapon: Option<String>,
+    #[serde(default)]
+    pub lamps: f32,
+    #[serde(default)]
+    pub shine: f32,
+    #[serde(default)]
+    pub boards: bool,
+    #[serde(default)]
+    pub words: Vec<Vec<String>>,
+    #[serde(default, rename = "key")]
+    pub keys: Vec<ShotKey>,
+}
+
+/// A key of a shot's camera, from the sign's foot: right, up and out of it, as one reads it.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShotKey {
+    pub t: f32,
+    pub eye: [f32; 3],
+    pub look: [f32; 3],
+    #[serde(default)]
+    pub fov: Option<f32>,
+    #[serde(default)]
+    pub roll: Option<f32>,
+}
+
+fn sign_room() -> [f32; 2] {
+    [420.0, 170.0]
+}
+
+fn sign_foot() -> f32 {
+    12.0
+}
+
+fn sign_blast() -> [f32; 3] {
+    [0.0, 20.0, -50.0]
+}
+
+/// How long a beat is taken to be where a scene does not say (the credits' song's).
+const BEAT: f32 = 0.43;
+
+impl ShotSpec {
+    /// Its sign, a card on it that may be set out in any of `ways`; `ground` the height of the ground or the sea at x, z.
+    pub fn sign(&self, ways: Vec<steel_letters::Arrangement>, beat: f32, ground: &dyn Fn(f32, f32) -> f32) -> steel_letters::Spec {
+        let [x, z] = self.at;
+        steel_letters::Spec {
+            ways,
+            at: Vec3::new(x, ground(x, z), z),
+            facing: self.facing.to_radians(),
+            lean: self.lean.to_radians(),
+            room: Vec2::from(self.room),
+            foot: self.foot,
+            come: self.come,
+            go: self.go,
+            from: self.t,
+            whole: self.whole.unwrap_or(self.t + 1.0),
+            leave: self.leave.unwrap_or(self.until),
+            until: self.until,
+            beat,
+            blast: Vec3::from(self.blast),
+            weapon: self.weapon.as_deref().map(Into::into),
+            lamps: self.lamps,
+            shine: self.shine,
+            boards: self.boards,
+        }
+    }
+
+    /// Its own `words`, set out.
+    fn own(&self) -> steel_letters::Arrangement {
+        use steel_letters::{Line, Paint};
+        let columns = self.words.iter().map(|column| {
+            column.iter().map(|line| match line.split_at_checked(1) {
+                Some(("#", role)) => Line { words: role.trim().to_uppercase(), size: 0.42, paint: Paint::Lichen, gap: 0.45, cut: false },
+                Some(("!", title)) => Line { words: title.trim().to_uppercase(), size: 1.0, paint: Paint::Cream, gap: 0.12, cut: true },
+                _ => Line { words: line.trim().to_uppercase(), size: 1.0, paint: Paint::Cream, gap: 0.0, cut: false },
+            }).collect()
+        }).collect();
+        steel_letters::Arrangement { head: Vec::new(), columns }
+    }
+
+    /// Its camera at `clock` seconds of the scene, if it has one: `aspect` how much wider than high the window is.
+    pub fn view(&self, clock: f32, aspect: f32, ground: &dyn Fn(f32, f32) -> f32) -> Option<FreeView> {
+        if self.keys.is_empty() {
+            return None;
+        }
+        let along = |f: &dyn Fn(&ShotKey) -> f32| eased(&self.keys.iter().map(|k| (k.t, f(k))).collect::<Vec<_>>(), clock);
+        let carried = |f: &dyn Fn(&ShotKey) -> Option<f32>, first: f32| {
+            let mut last = first;
+            eased(&self.keys.iter().map(|k| { last = f(k).unwrap_or(last); (k.t, last) }).collect::<Vec<_>>(), clock)
+        };
+        let [x, z] = self.at;
+        let foot = Vec3::new(x, ground(x, z), z);
+        let (s, c) = self.facing.to_radians().sin_cos();
+        let (right, out) = (Vec3::new(c, 0.0, s) * -1.0, Vec3::new(s, 0.0, -c));
+        let place = |f: &dyn Fn(&ShotKey) -> [f32; 3]| {
+            let [r, u, o] = [0, 1, 2].map(|k| along(&|key| f(key)[k]));
+            foot + right * r + Vec3::Y * u + out * o
+        };
+        let (mut eye, look) = (place(&|k| k.eye), place(&|k| k.look));
+        let floor = ground(eye.x, eye.z);
+        eye.y = eye.y.max(floor + 5.0);
+        let d = look - eye;
+        let fov = carried(&|k| k.fov, 34.0).to_radians();
+        // (Made for a window sixteen to nine: a narrower one sees as far across, and more up and down.)
+        let fov = if aspect < 16.0 / 9.0 { 2.0 * ((fov / 2.0).tan() * (16.0 / 9.0) / aspect.max(0.5)).atan() } else { fov };
+        Some(FreeView {
+            eye,
+            yaw: d.x.atan2(-d.z),
+            pitch: -d.y.atan2(Vec2::new(d.x, d.z).length()),
+            roll: carried(&|k| k.roll, 0.0).to_radians(),
+            fov,
+            distance: d.length().clamp(16.0, 20_000.0),
+            near: ((eye.y - floor) * 0.5).clamp(1.0, 10.0),
+        })
+    }
 }
 
 /// Words in the world (`[[text]]`).
@@ -842,10 +983,6 @@ pub struct TextEntry {
 
 fn text_size() -> f32 {
     48.0
-}
-
-fn burning() -> TextStyle {
-    TextStyle::Burn
 }
 
 /// How a `[[text]]` looks.
@@ -898,7 +1035,7 @@ impl TextEntry {
         });
         let mut lines = Vec::new();
         if let Some(kicker) = &self.kicker {
-            lines.push(LineSpec::new(kicker.to_uppercase(), 0.42, Weight::Strong, crate::credits_show::LICHEN).tracking(0.16).gap(0.0));
+            lines.push(LineSpec::new(kicker.to_uppercase(), 0.42, Weight::Strong, crate::world_text::LICHEN).tracking(0.16).gap(0.0));
         }
         for (i, line) in self.text.split('\n').enumerate() {
             lines.push(LineSpec::new(line, 1.0, weight, color).gap(if i == 0 && self.kicker.is_some() { 0.15 } else { 0.0 }));
@@ -1203,7 +1340,7 @@ impl Stage {
                 bail!("{}: `t` is seconds from the start, 0 or more", what());
             }
             match e.what {
-                Happening::Explosion | Happening::Fire | Happening::Fireworks | Happening::Lightning => place(e.at, e.rel, &what)?,
+                Happening::Explosion | Happening::Fire | Happening::Fireworks | Happening::Firework | Happening::Lightning => place(e.at, e.rel, &what)?,
                 Happening::Signal => place(e.at, e.rel, &what)?,
                 Happening::Nuke => {
                     place(e.at, e.rel, &what)?;
@@ -1225,8 +1362,8 @@ impl Stage {
             if e.duty.is_some() && e.what != Happening::Duty {
                 bail!("{}: `duty` goes with `duty`", what());
             }
-            if e.weapon.is_some() && e.what != Happening::Explosion || e.size.is_some() && !matches!(e.what, Happening::Explosion | Happening::Fire | Happening::Fireworks) {
-                bail!("{}: `size` goes with `explosion`, `fire` and `fireworks`, `weapon` with `explosion`", what());
+            if e.weapon.is_some() && e.what != Happening::Explosion || e.size.is_some() && !matches!(e.what, Happening::Explosion | Happening::Fire | Happening::Fireworks | Happening::Firework) {
+                bail!("{}: `size` goes with `explosion`, `fire`, `fireworks` and `firework`, `weapon` with `explosion`", what());
             }
             if e.seconds.is_some() && e.what != Happening::Fireworks || e.seconds.is_some_and(|s| !s.is_finite() || s <= 0.0) {
                 bail!("{}: `seconds` goes with `fireworks`, more than 0", what());
@@ -1376,6 +1513,7 @@ impl Stage {
         }
         for e in &self.events {
             if let Some(w) = &e.weapon
+                && self.missing != Missing::Skip
                 && !assets.data.weapons.iter().any(|d| d.name.eq_ignore_ascii_case(w))
             {
                 bail!("event at {} s: no weapon {w}", e.t);
@@ -1642,7 +1780,7 @@ pub fn apply_path(camera: &mut ta_render::Camera, path: &[CameraKey], t: f32, gr
 /// struck by them, `credits_show.rs`; one long past when a film catches up with its song is seen
 /// as it would be by now, and not heard).
 pub fn explode(game: &mut Game, weapon: Option<&str>, size: f32, x: f32, z: f32, heard: bool) {
-    let Some(weapon) = blast_weapon(&game.sim, weapon, Some(size)).or_else(|| blast_weapon(&game.sim, None, Some(size))) else { return };
+    let Some(weapon) = blast_weapon(&game.sim, weapon, size) else { return };
     let p = fx_point((x, z));
     let world = &game.sim.world;
     let ground = world.height_at(p.x, p.z);
@@ -1655,15 +1793,18 @@ pub fn explode(game: &mut Game, weapon: Option<&str>, size: f32, x: f32, z: f32,
     }
 }
 
-/// The weapon whose blast an explosion borrows: the one named, or the one whose blast is nearest
-/// `size` px in radius among those that go off with a burst of fire and a bang.
-fn blast_weapon(sim: &Sim, name: Option<&str>, size: Option<f32>) -> Option<usize> {
+/// How large an explosion is that names neither a size nor a weapon the game has: its radius, px.
+const BLAST: f32 = 48.0;
+
+/// The weapon whose blast an explosion borrows: the one named, or (none named, or none of that name in the
+/// game: a mod's arms) the one whose blast is nearest `size` px in radius among those that go off with a
+/// burst of fire and a bang.
+fn blast_weapon(sim: &Sim, name: Option<&str>, size: f32) -> Option<usize> {
     let types = &sim.weapon_types.types;
-    if let Some(name) = name {
-        return types.iter().position(|w| w.name.eq_ignore_ascii_case(name));
+    if let Some(named) = name.and_then(|name| types.iter().position(|w| w.name.eq_ignore_ascii_case(name))) {
+        return Some(named);
     }
     use ta_data::RenderType as R;
-    let size = size.unwrap_or(48.0);
     types
         .iter()
         .filter(|w| !w.def.explosion_gaf.is_empty() && !w.def.sound_hit.is_empty() && !w.def.paralyzer && !w.def.no_explode)
@@ -1797,6 +1938,8 @@ pub struct StageRun {
     volleys: Vec<(Vec3, f32, f32)>,
     /// Lightning due, and where, for the game's effects.
     strikes: Vec<Vec3>,
+    /// Single fireworks due: where from, how high they burst, and how long from now.
+    shells: Vec<(Vec3, f32, f32)>,
 }
 
 /// The free camera at a moment.
@@ -1851,6 +1994,7 @@ impl StageRun {
             rides: stage.rides.iter().map(|_| 0).collect(),
             volleys: Vec::new(),
             strikes: Vec::new(),
+            shells: Vec::new(),
         };
         run.keys = stage.camera.keys.clone();
         run.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -1976,9 +2120,10 @@ impl StageRun {
                     }
                 }
             }
-            let weapon = (e.what == Happening::Explosion).then(|| blast_weapon(sim, e.weapon.as_deref(), e.size)).flatten();
-            if let Some(w) = weapon.filter(|_| e.weapon.is_none()) {
-                log::info!("stage: an explosion of {:.0} px at {} s: {}'s blast ({:.0} px)", e.size.unwrap_or(48.0), e.t, sim.weapon_types.get(w).name, sim.weapon_types.get(w).aoe_radius.to_f32());
+            let size = e.size.unwrap_or(BLAST);
+            let weapon = (e.what == Happening::Explosion).then(|| blast_weapon(sim, e.weapon.as_deref(), size)).flatten();
+            if let Some(w) = weapon.map(|w| sim.weapon_types.get(w)).filter(|w| !e.weapon.as_ref().is_some_and(|name| name.eq_ignore_ascii_case(&w.name))) {
+                log::info!("stage: an explosion of {size:.0} px at {} s: {}'s blast ({:.0} px)", e.t, w.name, w.aoe_radius.to_f32());
             }
             run.weapons.push(weapon);
         }
@@ -1987,7 +2132,7 @@ impl StageRun {
             .iter()
             .enumerate()
             .map(|(i, o)| (tick_at(start, o.t), Cue::Order(i)))
-            .chain(stage.events.iter().enumerate().map(|(i, e)| (tick_at(start, e.t), Cue::Event(i))))
+            .chain(stage.events.iter().enumerate().map(|(i, e)| (tick_at(start, e.begins()), Cue::Event(i))))
             .collect();
         run.cues.sort_by_key(|(t, _)| *t);
         log::info!(
@@ -2390,6 +2535,11 @@ impl StageRun {
                 let ground = sim.world.height_at(p.x, p.z).to_f32();
                 self.volleys.push((Vec3::new(p.x.to_f32(), ground, p.z.to_f32()), e.size.unwrap_or(VOLLEY_REACH), e.seconds.unwrap_or(VOLLEY_SECONDS)));
             }
+            Happening::Firework => {
+                let Some(p) = spot else { return };
+                let ground = sim.world.height_at(p.x, p.z).max(sim.world.sea_level).to_f32();
+                self.shells.push((Vec3::new(p.x.to_f32(), ground, p.z.to_f32()), e.size.unwrap_or(FIREWORK_UP), e.t - e.begins()));
+            }
             Happening::Lightning => {
                 let Some(p) = spot else { return };
                 let ground = sim.world.height_at(p.x, p.z).max(sim.world.sea_level).to_f32();
@@ -2525,6 +2675,9 @@ impl StageRun {
         }
         for foot in self.strikes.drain(..) {
             game.effects.lightning(foot, now);
+        }
+        for (from, up, seconds) in self.shells.drain(..) {
+            game.effects.firework(from, up, seconds, now);
         }
         for (weapon, p) in blasts {
             let world = &game.sim.world;
@@ -2694,10 +2847,39 @@ impl StageRun {
         })
     }
 
-    /// The scene's camera this frame: the free camera's view; or on the units it follows (their
-    /// middle), along its path at `clock` seconds.
+    /// Where TA's own camera is over the scene at `clock` seconds of it (`[act]`'s `over`, eased; without it, over the
+    /// first shot's sign).
+    pub fn over(&self, clock: f32) -> Option<Vec2> {
+        let keys = self.stage.act.as_ref().map(|a| a.over.as_slice()).unwrap_or_default();
+        if keys.is_empty() { return self.stage.shots.first().map(|s| Vec2::from_array(s.at)); }
+        let along = |k: usize| eased(&keys.iter().map(|key| (key[0], key[k])).collect::<Vec<_>>(), clock);
+        Some(Vec2::new(along(1), along(2)))
+    }
+
+    /// The shot of the scene at `clock` seconds of it.
+    pub fn shot_at(&self, clock: f32) -> Option<(usize, &ShotSpec)> {
+        self.stage.shots.iter().enumerate().find(|(_, s)| clock >= s.t && clock < s.until)
+    }
+
+    /// The camera of the shot at `clock` seconds, if there is one.
+    pub fn shot_view(&self, game: &Game, clock: f32, aspect: f32) -> Option<FreeView> {
+        let world = &game.sim.world;
+        let sea = world.sea_level.to_f32();
+        self.shot_at(clock)?.1.view(clock, aspect, &|x, z| crate::scene::drawn_ground(world, x, z).max(sea))
+    }
+
+    /// The signs of the scene's own shots, their words as the scene has them.
+    pub fn signs(&self, game: &Game) -> Vec<steel_letters::Spec> {
+        let world = &game.sim.world;
+        let sea = world.sea_level.to_f32();
+        self.stage.shots.iter().filter(|s| !s.words.is_empty()).map(|s| s.sign(vec![s.own()], BEAT, &|x, z| crate::scene::drawn_ground(world, x, z).max(sea))).collect()
+    }
+
+    /// The scene's camera this frame: a shot's; the free camera's view; or on the units it follows
+    /// (their middle), along its path at `clock` seconds.
     pub fn camera(&mut self, game: &Game, camera: &mut ta_render::Camera, clock: f32) {
-        if let Some(v) = self.free_view(game, clock) {
+        let aspect = camera.viewport.x / camera.viewport.y.max(1.0);
+        if let Some(v) = self.shot_view(game, clock, aspect).or_else(|| self.free_view(game, clock)) {
             camera.fov_y = v.fov;
             camera.roll = v.roll;
             camera.near = Some(v.near);
@@ -2874,6 +3056,8 @@ follow = "com"
             "[[event]]\nt = 1\ndo = \"kill\"",
             "[[event]]\nt = 1\ndo = \"nuke\"\nat = [1, 2]",
             "[[event]]\nt = 1\ndo = \"fireworks\"",
+            "[[event]]\nt = 1\ndo = \"firework\"",
+            "[[event]]\nt = 1\ndo = \"firework\"\nat = [1, 2]\nseconds = 3",
             "[[event]]\nt = 1\ndo = \"fireworks\"\nat = [1, 2]\nseconds = 0",
             "[[event]]\nt = 1\ndo = \"duty\"\nunits = \"a\"",
             "[[event]]\nt = 1\ndo = \"duty\"\nduty = \"economy\"",
@@ -2941,6 +3125,9 @@ follow = "com"
         assert_eq!(stage.rides.len(), 2);
         assert_eq!(stage.rides[0].leave, Some(5.0));
         assert_eq!(stage.events[0].what, Happening::Fireworks);
+        // (A single one bursts at its second: it goes up before, from the first at the earliest.)
+        let single = Stage::parse("[[event]]\nt = 5\ndo = \"firework\"\nat = [1, 2]\n[[event]]\nt = 0.5\ndo = \"firework\"\nat = [1, 2]\n[[event]]\nt = 5\ndo = \"explosion\"\nat = [1, 2]").unwrap();
+        assert_eq!(single.events.iter().map(|e| e.begins()).collect::<Vec<_>>(), [5.0 - FIREWORK_CLIMB, 0.0, 5.0]);
         // (Leaving the ride's units out leaves the ride out.)
         let mut pruned = Stage::parse("[[unit]]\ntype = \"ARMPW\"\nat = [1, 2]\nlabel = \"lead\"\n[[unit]]\ntype = \"CORKROG\"\nat = [1, 2]\nlabel = \"big\"\n[[ride]]\nt = 2\nunit = \"big\"\nmissing = \"skip\"").ok();
         assert!(pruned.is_none(), "`missing` is the scene's, not the ride's");
@@ -3297,22 +3484,21 @@ altitude = 0",
         }
     }
 
-    /// The credits' scenes (`apps/ta_game/credits/`): their units are all in the game, and stand
-    /// where they can; their `[[text]]`s and stations parse.
+    /// The credits' scenes (`apps/ta_game/credits/`): their units are all in the game, put down where they can stand and
+    /// go from, every one of them; their signs stand on the map.
     #[test]
     fn the_credits_scenes_put_every_unit_where_it_can_stand() {
         let Some(assets) = test_assets() else {
             eprintln!("TA install not found; skipping");
             return;
         };
-        let mut on_cards = Vec::new();
-        for scene in crate::credits_show::scenes() {
-            let stage = scene.stage.clone();
+        for (act, stage) in crate::credits_show::scenes().expect("the credits' scenes") {
+            let name = &act.part;
             let missing: Vec<&str> = stage.units.iter().map(|u| u.kind.as_str()).filter(|k| assets.types.id(k).is_none()).collect();
-            assert!(missing.is_empty(), "{}: not in the game: {missing:?}", scene.id);
+            assert!(missing.is_empty(), "{name}: not in the game: {missing:?}");
             let mut sim = battle(&assets, &stage);
             let asked: usize = stage.units.iter().map(|u| u.count as usize).sum();
-            let mut run = StageRun::start(&stage, &mut sim);
+            let run = StageRun::start(&stage, &mut sim);
             let mut stuck = Vec::new();
             let mut sizes = RegionSizes::new();
             for m in &run.cast {
@@ -3324,55 +3510,78 @@ altitude = 0",
                     stuck.push(format!("{} at ({:.0}, {:.0}): {why}", m.kind, u.pos.x.to_f32(), u.pos.z.to_f32()));
                 }
             }
-            assert!(stuck.is_empty(), "{}: {} units where they cannot stand: {stuck:?}", scene.id, stuck.len());
-            assert!(run.cast.len() + run.due.len() >= asked, "{}: {} of {asked} units put down", scene.id, run.cast.len() + run.due.len());
-            // And the battle stands off the names: a while into the act (its works raised, every unit
-            // where it ended up: moved off a cliff, pushed aside by its neighbours), nothing on the
-            // ground of a card (`credits_show::card_ground`). Aircraft fly over.
-            play(&mut sim, &mut run, (12.0 * TICKS) as u64, |_| {});
-            for u in sim.units() {
-                let t = sim.types.get(u.type_id);
-                if t.locomotion == Locomotion::Air && !u.landed {
-                    continue;
-                }
-                let (x, z) = (u.pos.x.to_f32(), u.pos.z.to_f32());
-                let reach = t.footprint.0.max(t.footprint.1) as f32 * 8.0;
-                for (i, st) in scene.stations.iter().enumerate() {
-                    let (Some((half_road, half_ground)), Some([sx, sz])) = (crate::credits_show::card_ground(&scene, i), st.at) else { continue };
-                    // (Along the road ahead, and across it to the right: `credits_show::basis`.)
-                    let (s, c) = st.heading.to_radians().sin_cos();
-                    let (ahead, across) = ((x - sx) * s - (z - sz) * c, (x - sx) * c + (z - sz) * s);
-                    if across.abs() - reach < half_road && ahead.abs() - reach < half_ground {
-                        on_cards.push(format!("{}: {} at ({x:.0}, {z:.0}): station {i}, {across:+.0} across, {ahead:+.0} along", scene.id, t.name));
-                    }
-                }
-            }
-            // Every station stands on the map, on land.
+            assert!(stuck.is_empty(), "{name}: {} units where they cannot stand: {stuck:?}", stuck.len());
+            assert!(run.cast.len() + run.due.len() >= asked, "{name}: {} of {asked} units put down", run.cast.len() + run.due.len());
             let (w, h) = sim.world.size_px();
-            for (i, st) in scene.stations.iter().enumerate() {
-                let [x, z] = st.at.expect("a place");
-                assert!(x > 0.0 && z > 0.0 && x < w.to_f32() && z < h.to_f32(), "{}: station {i} off the map", scene.id);
-                let ground = sim.world.height_at(Fx::from_f32(x), Fx::from_f32(z));
-                assert!(ground >= sim.world.sea_level, "{}: station {i} at ({x:.0}, {z:.0}) is under the sea", scene.id);
+            for (k, shot) in stage.shots.iter().enumerate() {
+                let [x, z] = shot.at;
+                assert!(x > 100.0 && z > 100.0 && x < w.to_f32() - 100.0 && z < h.to_f32() - 100.0, "{name}: the sign of shot {k} at ({x:.0}, {z:.0})");
             }
         }
-        assert!(on_cards.is_empty(), "{} units on the cards' ground: {on_cards:#?}", on_cards.len());
     }
 
-    /// `[[text]]`, `[act]` and `[[station]]` read.
+    /// In the credits' last scene two armies run into TA's own last word: by the first of the song's last strokes every
+    /// one of them stands on its dot, and there they stay.
     #[test]
-    fn text_acts_and_stations_read() {
+    fn the_credits_armies_have_said_it_by_the_last_strokes() {
+        let Some(assets) = test_assets() else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let sheet = crate::credits_song::Sheet::load().unwrap();
+        let part = sheet.parts.last().expect("the last part");
+        let (act, stage) = crate::credits_show::scenes().unwrap().into_iter().find(|(act, _)| act.part == part.id).expect("the last act");
+        let mut sim = battle(&assets, &stage);
+        let mut run = StageRun::start(&stage, &mut sim);
+        let seconds = |song: f64| song - part.start() + act.lead as f64;
+        let mut played = 0;
+        assert_eq!(stage.orders.len(), stage.units.len(), "each of them its own dot");
+        for (at, most) in [(sheet.moments.hits, 22.0f32), (sheet.moments.stop, 22.0)] {
+            let ticks = (seconds(at) * TICKS as f64) as u64;
+            play(&mut sim, &mut run, ticks - played, |_| {});
+            played = ticks;
+            let mut off: Vec<(f32, String)> = Vec::new();
+            for order in &stage.orders {
+                let [x, z] = order.at.expect("a dot");
+                let men = run.find(&order.units, &sim);
+                assert_eq!(men.len(), 1, "{:?}", order.units);
+                let u = sim.unit(men[0]).expect("alive");
+                off.push(((u.pos.x.to_f32() - x).hypot(u.pos.z.to_f32() - z), format!("{:?}", order.units)));
+            }
+            off.sort_by(|a, b| b.0.total_cmp(&a.0));
+            println!("at {at:.2}: the farthest off its dot: {:?}", &off[..6.min(off.len())]);
+            assert!(off[0].0 < most, "at {at:.2}: {:?}", &off[..6]);
+        }
+    }
+
+    /// `[[text]]`, `[act]` and `[[shot]]` read; a shot's camera goes by its sign.
+    #[test]
+    fn text_acts_and_shots_read() {
         let stage = Stage::parse(
-            r#"
+            r##"
 map = "Highland Rift"
 [act]
-title = "t"
-themes = ["art"]
-hours = [5.0, 7.0]
-[[station]]
-at = [100, 200]
-heading = 90
-style = "nano"
+part = "one"
+lead = 2.0
+title = "First light"
+[[shot]]
+t = 2.0
+until = 5.5
+at = [1000, 2000]
+facing = 180
+come = "gather"
+go = "blast"
+weapon = "BIG_UNITEX"
+words = [["# Lead artist", "Somebody"], ["! A title"]]
+[[shot.key]]
+t = 2.0
+eye = [100, 60, 300]
+look = [0, 90, 0]
+fov = 40
+[[shot.key]]
+t = 5.5
+eye = [-100, 60, 300]
+look = [0, 90, 0]
 [[text]]
 t = 1.5
 text = "A"
@@ -3380,11 +3589,24 @@ kicker = "k"
 at = [10, 20]
 style = "burn"
 blast = [0, 0]
-"#,
+"##,
         )
         .unwrap();
-        assert_eq!(stage.stations.len(), 1);
-        assert_eq!(stage.act.as_ref().map(|a| a.style), Some(TextStyle::Burn), "burning by default");
+        assert_eq!(stage.act.as_ref().map(|a| (a.part.as_str(), a.lead)), Some(("one", 2.0)));
+        let shot = &stage.shots[0];
+        let ground = |_: f32, _: f32| 50.0;
+        // The sign's front looks south: what is out of it is south of it, and its right, as one reads it, is east.
+        let view = shot.view(2.0, 16.0 / 9.0, &ground).unwrap();
+        assert!((view.eye - Vec3::new(1100.0, 110.0, 2300.0)).length() < 0.1, "{}", view.eye);
+        assert!((view.fov - 40f32.to_radians()).abs() < 1e-4);
+        let view = shot.view(9.0, 16.0 / 9.0, &ground).unwrap();
+        assert!((view.eye - Vec3::new(900.0, 110.0, 2300.0)).length() < 0.1, "{}", view.eye);
+        // (A narrower window sees as far across, not up.)
+        let narrow = shot.view(2.0, 4.0 / 3.0, &ground).unwrap();
+        assert!(((narrow.fov / 2.0).tan() * 4.0 / 3.0 - (20f32.to_radians()).tan() * 16.0 / 9.0).abs() < 1e-4);
+        let sign = shot.sign(vec![shot.own()], 0.43, &ground);
+        assert_eq!((sign.ways[0].columns.len(), sign.ways[0].columns[0][0].words.as_str(), sign.ways[0].columns[1][0].cut), (2, "LEAD ARTIST", true));
+        assert_eq!((sign.at, sign.from, sign.whole, sign.leave), (Vec3::new(1000.0, 50.0, 2000.0), 2.0, 3.0, 5.5));
         let spec = stage.texts[0].spec(10.0, (0.0, 0.0)).unwrap();
         assert_eq!(spec.lines.len(), 2, "its kicker and its line");
         assert!((spec.born - 11.5).abs() < 1e-4 && (spec.life - 8.0).abs() < 1e-4);

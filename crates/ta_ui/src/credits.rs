@@ -46,6 +46,10 @@ pub const TEAM: [Credit; 5] = [
     Credit { role: n("VOICE"), line: n("Voice: {name}"), name: "Chatterbox by Resemble AI" },
 ];
 
+/// Who else wrote code for TA Reborn, in the order their first changes went in: as they are called on
+/// GitHub, never translated.
+pub const CONTRIBUTORS: [&str; 4] = ["Hendar23", "nl-saw", "RosTeHeA", "theykeeponrising"];
+
 /// A model's time at work on TA Reborn (the About page tells of them behind the plaques of their roles).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shift {

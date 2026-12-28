@@ -336,6 +336,8 @@ mod nano;
 mod damage;
 #[path = "effects_impacts.rs"]
 mod impacts;
+#[path = "effects_letters.rs"]
+mod letters;
 #[path = "effects_mods.rs"]
 mod mods;
 #[path = "effects_particles.rs"]

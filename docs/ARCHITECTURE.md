@@ -1063,15 +1063,25 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   a decal is, worn, dark round its edge to read over any ground, `ember` heat for burning
   coals, cracked and breathing), light (projected: lines and a glow, added, a scan crossing
   it), lattice (a nanolathe's work: solid as far as it is built, its frame green above), a
-  picture, cloth. A stage's `[[text]]` puts text in a scene (`stage.rs`); the credits' film
-  lays its cards out with it. The pass writes no depth. A second, lighter pass after the opaque
-  scene (`fs_text_over`, in the pass that keeps the depth read-only) draws the glyphs again where
+  picture, cloth. A stage's `[[text]]` puts text in a scene (`stage.rs`). The pass writes no depth.
+  A second, lighter pass after the opaque scene (`fs_text_over`, in the pass that keeps the depth
+  read-only) draws the glyphs again where
   something was drawn in front of them (the depth test the other way round, with the same bias)
   as far as that something stands on the letter's ground: the scene's depth unprojected at the
   nearest sample, over its own ground by more than the ground's own unevenness (not a ridge) and
   within a tank's or kbot's height over the letter (not a building far in front, nor an aircraft):
   so a name reads through the units on it, still the ground's letter, lit as the ground under it
   (`TA_TEXT_OVER=0` leaves it out).
+* **Steel letters** (`letters.rs`, `shaders/letters.wgsl`): great words standing on the battlefield,
+  the credits' (`apps/ta_game/src/steel_letters.rs`). `ta_ui::mint::armour::pieces` cuts a line out of
+  plate, as the great words over a battle's result are cut (the interface's letters, every curve cut
+  straight; the system's faces for the scripts those lack; seams across them, rivets), and `Shapes`
+  makes each plate solid: its front, its edge taken off, its sides, its rivets' heads
+  (`Shapes::plate`), and bars for the frames (`Shapes::bar`). All of a scene's are one mesh and one
+  draw a pass, a vertex knowing its part and a storage buffer each part's place, paint, soot and
+  glow this frame (`Renderer::{set_letters, place_letters, drop_letters}`). They stand in the
+  battle's light as its trees do, cast its shadows, are mirrored in its water, and wear the units'
+  worn paint.
 * **GPU particles** (`gpu_particles.rs`): the game queues `ParticleBurst`s
   (`Renderer::emit_particles`, 9 kinds from sparks to fireballs); one compute pass emits,
   moves (gravity, drag, wind, swirl), bounces off the heightmap and compacts survivors
@@ -1842,6 +1852,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   their own colours. The composite's room look (`PostFrame::room`): a toe-and-shoulder curve
   that keeps the dark readable, softer glow, lens fringes, film grain; photo mode's lens depth
   of field focused on the tube (`RoomFrame::dof`).
+  For the credits' film it can be morning (`RoomFrame::dawn`: the sun low in the window in the
+  moon's place, through the same map, its bounce the moon's bake in the sun's colour) and a battle
+  can be on the tube (`tube.rs`, `Renderer::battle_on_tube`): each frame drawn as the window would
+  show it, made into a monitor's 640 × 480 of the day with its mipmaps, its ninths' colours read
+  back a frame or two later for the light it throws round the room (`Renderer::tube_colours`).
+  `RoomFrame::flare` is how white the tube turns as its picture opens or closes (next to nothing
+  with reduced flashes).
   The seasons: one model holds three rooms. A node named `season.<name>.<material>` (`christmas`,
   `newyear`) is put up in that season only; `RoomModel::from_glb(bytes, season)` leaves out what
   the season does not show, so a room carries only what it shows (`Season`).
@@ -3169,62 +3186,69 @@ where the units go (`hud/domain.rs`, below).
   and back (`chapter_of`).
 * **Credits** (`credits.rs`, `credits_show.rs`, `app/credits_play.rs`, the title screen's
   footer, `--open credits`): a film. `credits.rs` reads what the credits say: Total Annihilation's
-  own credits screen in full (the texts of `guis/credits.gui`: the name, "Copyright 1997 Cavedog,
-  Inc.", "Have a nice day"), the teams of The Core Contingency, Battle Tactics and the editor from
-  the readmes in the install's folder (`readme_credits`: what follows the last "Credits" heading
-  up to the legal small print, roles on a line of their own or before a colon; `install_root`),
-  and TA Reborn's (`reborn`: the names in `ta_ui::credits`, which the launcher's About page shows
-  too, the libraries by what they do, the tools; its last block, the disclaimer, is taken out by
-  `disclaimer` for the finale). Nothing of the original is in the repository: it is read when the
-  credits open, and a section whose readme is missing is left out. `credits_show.rs` packs the
-  sections into cards (a title; roles and their names, up to eight lines; a few lines of words),
-  deals the cards out to acts (`plan`: each act a scene of `apps/ta_game/credits/*.toml`, in
-  `stage.rs`'s format with an `[act]` and `[[station]]`s, written by `tools/credits/acts.py`:
-  a road of stations through a battle on one of TA Reborn's maps at its own time of day, the two
-  players' armies drawn up along its flanks and firing across it, invulnerable so the fight
-  never ends, clear of the road the cards lie on: an act's `road` is the widest a card is laid,
-  `card_ground` the ground a card may cover, which a test keeps every unit off, where it ends up
-  standing; nothing marches down the road), and makes each act's camera from its stations (`build_stage`: a key for each card
-  to read it by, one of four rigs in turn, so each is framed by its own distance and angle, held
-  still while it is read). The names are in the world (`world_text.rs`, `ta_render::world_text`):
-  each card laid on the ground at its station, as big as its rig and its act's road let it be
-  read, struck by a blast beside it that sets its letters burning in a ripple across it (embers
-  that cool and keep their glow; `card_blasts`, whose scorch marks lie on no card's ground), or
-  painted (lit as the ground is, shown by the blasts' and the searchlights' light at night), or
-  projected as light, or built from the ground up as a nanolathe builds; hills hide letters as
-  they hide anything on the ground, and a unit on a name has the name drawn over it, lighter
-  (`ta_render::world_text`'s second pass). An act's world is made under a black chapter card
-  (`Game::new`, as the showroom does, the card standing on the screen meanwhile). The film plays
-  to its song, Hadal Static's "The War Reborn" (the launch trailer's; `credits_song.rs`;
-  `assets/reborn/music/the_war_reborn.ogg`, © Hadal Static, used with permission, not under
-  the GPL: `NOTICE.txt` beside it). Its cue sheet `apps/ta_game/credits/song.toml`, written by
-  `tools/credits/song.py` from the band's master, has every bar line, the song's moments (the
-  band coming in, the break and the drop, the loudest bar, the flash, the dead stop) and its
-  arrangements: the film is about twice the song, so it is made longer on bar lines, spans of
-  it played in turn (`ta_audio::Arrangement`, a score: `MusicPlayer::play_score`, its stream
-  `stream::spawn_arranged` joining them with a short crossfade before each join), each join a
-  jump back between two bars whose music matches (checked at the seam against the song's own
-  bar changes, and aligned to the sample on the downbeat's kick). `plan` lays the film on the
-  shortest arrangement that holds it: each card from a bar line for whole bars (its reading time,
-  rounded), each act coming in a bar before its first card, three bars of black between acts
-  (`lay_out`, a dynamic programme, gives out the bars spare so that a card or an act lands on
-  each drop after a break: the battle goes up either side, `hit_blasts`); the first act's
-  picture comes in with the song's first note and its first card burns in on the band coming
-  in; the finale's last card is read to the loudest bar, where the war's last (nuclear) blast
-  goes off on the horizon, the emblem burns into the ground on the flash with the disclaimer
-  over it, and the picture is cut to black on the song's dead stop; the last word is TA's, in
-  the silence after (FROM THE TOP plays it again). The film follows the song's clock as the
-  mixer plays it (`Show::follow`, `AudioEngine::score_position`), not its frames: an act whose
-  world took long to make comes in where the song is, its battle moved on to it a step at a time
-  (`Show::catch_up`: each blast on its own time among the steps, what is long past by then seen
-  but not heard, a blast whose fire would be out left out); on a capture's
-  fixed clock, or with no sound, it keeps its own time, and a sound log (`TA_SOUND_LOG`) writes
-  the song's spans down as music at their exact times (`sound_log::ScoreLog`). The menu's music
-  steps aside as the credits open and comes back as they close. Escape (or BACK) leaves, the
-  right arrow skips to the next act (the song from its place); with reduced motion the camera
-  cuts from card to card and holds still. Captures:
-  `TA_CREDITS_ACT=<n>` starts at act n (the song from its place), `TA_CREDITS_DIR=<folder>` reads
-  the scenes and the cue sheet from that folder (no rebuild while they are written).
+  own credits screen (the texts of `guis/credits.gui`: the name, "Copyright 1997 Cavedog, Inc.",
+  "Have a nice day"), the teams of The Core Contingency, Battle Tactics and the editor from the
+  readmes in the install's folder (`readme_credits`: what follows the last "Credits" heading up to
+  the legal small print, roles on a line of their own or before a colon; `install_root`). Nothing
+  of the original is in the repository: it is read when the credits open, and a section whose
+  readme is missing is left out. TA Reborn's own cards are written for their shots one by one
+  (`cards::reborn`; the names in `ta_ui::credits`, which the launcher's About page shows too), the
+  disclaimer stands on the last page (`small_print`).
+  * **The story.** A night in 1997: a dark room (the intro's, `room.rs`), Total Annihilation on its
+    tube, in TA's own look and from TA's own camera (`Show::in_1997`). As the band comes in the
+    picture goes through the glass into the war as it is today, where every name stands on the
+    battlefield in letters of steel, blown apart and put together again on the beat: six acts, each
+    a battle on a world of TA Reborn's own at an hour of its own, steel doors shutting between
+    them, and over the song's one long note the world from orbit (`credits/space.toml`). In the
+    finale two armies stop fighting and stand in TA's own last words, seen as TA saw them; then it
+    is morning in the room, and the song's last strokes switch the set off. The last page has the
+    thanks, the small print and FROM THE TOP.
+  * **The song** is Hadal Static's "The War Reborn" in its second recording (`credits_song.rs`;
+    `assets/reborn/music/the_war_reborn.ogg`, © Hadal Static, used with permission, not under the
+    GPL: `NOTICE.txt` beside it), played once and whole; the film is cut to it. Its cue sheet,
+    `credits/song.toml`, written by `tools/credits/song.py` from the recording, has every beat
+    (tracked: it was played, not programmed), the song's moments, and the film's parts: for each
+    the cuts between its shots and when the doors after it shut and open.
+  * **An act** is a staged scene (`stage.rs`; `credits/*.toml`, written by `tools/credits/acts.py`)
+    with a `[[shot]]` for each cut of its part: a sign's place, how its letters come and go, the
+    camera's keys, all given from the sign and in the shot's own time. A scene never says whose
+    name it shows: `cards::deal` deals the roll out to the shots there are, long or short, TA's to
+    the acts before the long note and TA Reborn's after it. Both sides are invulnerable, so that
+    the fight never ends; what dies, dies on cue.
+  * **The signs** (`steel_letters.rs`, `effects_letters.rs`, `app/steel_play.rs`; the renderer's
+    steel letters): a card is set out in the way that makes its letters largest
+    (`cards::arrangements`), every line on a rail between posts, with riveted boards behind it by
+    day. Its plates come (`Come`: leaping together out of the wreckage, slammed down, sprung up,
+    built by the nanolathe, risen from the ground or the sea, cooling from red heat) so that the
+    last of them locks on a beat, and go (`Go`: blown apart, toppled, dropped, burnt by a D-gun,
+    sunk, trampled by what marches through it), by the scene's clock alone; what is knocked loose
+    falls and comes to lie on the ground. Presentation only.
+  * **`Show`** is where the film is: a second of the song, and what that asks for: which act's
+    world has to be there, how far shut the doors are, what the picture is of. A world is made
+    (`credits_world`: 0.2 to 0.7 s) while the doors are shut and nothing on the screen moves; late,
+    the doors stay shut for it and the battle is moved on to where the song is, a step at a time
+    (`Show::catch_up`). The room and the world from orbit are made on threads of their own beside
+    the film (`ta_render::workshop`: the driver takes seconds over their pipelines the first time
+    it meets them), but where the driver makes one thing at a time; the window's surface is not
+    replaced meanwhile (`Gpu::fit_surface`). An act whose world cannot be made (its map is not
+    there, the graphics card is out of memory, a mod is without the last act's armies) is told on
+    the doors: they stay shut for it, its cards on them one after the other (`Show::lose`). The
+    clock follows the song as the mixer plays it (`Show::follow`, `AudioEngine::score_position`);
+    on a capture's fixed clock, or with no sound, it keeps its own time, and a sound log
+    (`TA_SOUND_LOG`) writes the song down as music at its exact time (`sound_log::ScoreLog`). The
+    menu's music steps aside as the credits open and comes back as they close.
+  * **`credits_show/page.rs`** draws what lies over the picture: the doors (each leaf half of the
+    menus' wall, the side's sign or the emblem on it, a riveted plate with the act, its world and
+    the hour there, a lamp for each beat till they open), the captions, the last page.
+  * Escape (or BACK, which shows with the pointer) leaves, the right arrow skips to the next act.
+    With reduced motion the camera stands still, the letters stand there and the doors are cuts;
+    with reduced flashes nothing turns white and the set comes on without its flare.
+  * The tests hold the scenes to the song (`credits_show/tests.rs`), every unit to ground it can
+    stand on and leave, the finale's armies to their letters by the song's last strokes
+    (`stage.rs`), and the page's words clear of each other in every language. Captures:
+    `TA_CREDITS_ACT=<n>` starts at act n (from 0; the song from its place), `TA_CREDITS_AT=<seconds>`
+    at that second of the song, `TA_CREDITS_DIR=<folder>` reads the scenes, the cue sheet and the
+    world from orbit from that folder (no rebuild while they are written).
 * **Opening files**: a replay (`.tarep`) or saved game (`.tasav`) named on the command line
   (what Explorer passes for the file types the installer registers) opens straight away,
   without the intro; one that can't be read (another version's, say) says why in a message
@@ -5655,8 +5679,9 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   of values and labels all as wide as each other. Sofia Sans draws Cyrillic in its Bulgarian forms by
   default and keeps the Russian ones behind its Russian `locl`, which egui's shaping (no language) never
   asks for: those 30 characters are mapped to their Russian forms (`fonts/README.md` says what else and
-  why). The third-party notices carry its licence (`ta-tools notices`). Photo captions and the credits'
-  letters take the same faces (`ui_face`).
+  why). The third-party notices carry its licence (`ta-tools notices`). Photo captions take the same
+  faces (`ui_face`), and the credits' signs and the words over a battle's result are cut out of
+  them (`mint/armour.rs`).
 * Chinese, Japanese and Korean (`theme::cjk_faces`): Sofia Sans has none of them, so the
   system's own faces follow it in every family, read at runtime (Windows: Microsoft YaHei UI,
   Microsoft JhengHei UI, Yu Gothic UI, Malgun Gothic, regular and bold; elsewhere Noto Sans

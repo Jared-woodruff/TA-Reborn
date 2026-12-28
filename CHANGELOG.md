@@ -78,6 +78,12 @@
   thunderstorm at nightfall, a station high over a planet, a nuclear strike between two armies of
   thousands. While it runs, a panel of steel shows the frame rate and where the time goes. Scores stay
   comparable: the reference computer still scores 10,000, and earlier runs keep the scores they had.
+- The credits are a new film, cut to Hadal Static's new recording of "The War Reborn". It begins in a
+  dark room in 1997, with Total Annihilation on the screen, and goes through the glass into the war as it
+  is today. There the names of everyone who made the game, then and now, stand on the battlefield in
+  letters of steel, blown apart and rebuilt on the beat, on six worlds from first light to high noon. The
+  armies have the last word. The right arrow skips to the next act, and FROM THE TOP plays it again.
+- The credits have a card for those who have contributed code to TA Reborn.
 - TA Reborn has a new look, made of what Total Annihilation was made of. The launcher, the title
   menu, the loading screens and the game's pages are cold steel bolted together, with dark green
   screens, segmented lights and letters of scuffed metal. They all stand in one hall: a wall of great

@@ -57,6 +57,7 @@ pub mod gpu_particles;
 pub mod heat;
 pub mod icons;
 mod land_beyond;
+pub mod letters;
 pub mod lights;
 pub mod map_preview;
 pub mod model;
@@ -81,10 +82,12 @@ pub mod terrain_shadow;
 mod terrain_strands;
 pub mod terrain_surface;
 pub mod timing;
+pub mod tube;
 pub mod turntable;
 pub mod util;
 pub mod wakes;
 pub mod water;
+pub mod workshop;
 pub mod world_text;
 
 use std::time::Instant;
@@ -797,6 +800,9 @@ pub struct Renderer {
     pub models: Option<ModelRenderer>,
     /// TA Reborn's own trees, bushes and rocks (see [`foliage`]); none if they failed to load.
     pub foliage: Option<foliage::FoliageRenderer>,
+    /// Great letters of steel standing in the scene (see [`letters`]); made when there first are
+    /// some ([`Renderer::set_letters`]).
+    letters: Option<letters::LettersRenderer>,
     pub sprites: SpriteRenderer,
     pub beams: BeamRenderer,
     /// Rings on the ground round selected units (see [`rings`]).
@@ -836,6 +842,8 @@ pub struct Renderer {
     rt_storage_warning: bool,
     /// The room the intro plays in, while it is up (see [`room`]).
     room: Option<room::RoomRenderer>,
+    /// The battle as it is on the room's tube ([`Renderer::battle_on_tube`]).
+    tube: Option<tube::Tube>,
     /// A space scene, while one is up (see [`space`]).
     space: Option<space::SpaceRenderer>,
     /// Perspective: the cockpit round the view, and how it is this frame (none: not drawn).
@@ -1168,6 +1176,7 @@ impl Renderer {
             cloud_offset: Vec2::ZERO,
             models: None,
             foliage,
+            letters: None,
             sprites,
             beams,
             rings,
@@ -1190,6 +1199,7 @@ impl Renderer {
             ray_tracing,
             rt_storage_warning: false,
             room: None,
+            tube: None,
             space: None,
             cockpit: None,
             cockpit_kit: None,
@@ -1746,6 +1756,25 @@ impl Renderer {
         self.shields.prepare(&self.gpu.device, &self.gpu.queue, shields);
     }
 
+    /// The great letters of steel there are in the scene from now on (see [`letters`]), in place of
+    /// those there were; seen once [`Renderer::place_letters`] says where they are. (The first ones
+    /// take a moment: what draws them is made then.)
+    pub fn set_letters(&mut self, shapes: &letters::Shapes) {
+        let (gpu, layout, samples) = (&self.gpu, &self.frame_layout, self.post.samples);
+        let letters = self.letters.get_or_insert_with(|| letters::LettersRenderer::new(&gpu.device, &gpu.queue, layout, util::HDR_FORMAT, samples));
+        letters.set(&gpu.device, &gpu.queue, shapes);
+    }
+
+    /// What is seen of them this frame, where each part is and how it looks.
+    pub fn place_letters(&mut self, runs: &[letters::Run]) {
+        if let Some(l) = &mut self.letters { l.place(&self.gpu.queue, runs); }
+    }
+
+    /// No letters any more, nor what draws them.
+    pub fn drop_letters(&mut self) {
+        self.letters = None;
+    }
+
     /// This frame's text and signs in the world (see [`world_text`]).
     pub fn prepare_world_text(&mut self, glyphs: &[GlyphInstance]) {
         self.world_text.prepare(&self.gpu.device, &self.gpu.queue, glyphs);
@@ -2281,6 +2310,9 @@ impl Renderer {
         if let Some(f) = &self.foliage {
             f.draw_reflection(&mut pass);
         }
+        if let Some(l) = &self.letters {
+            l.draw_reflection(&mut pass);
+        }
         self.sprites.draw_reflection(&mut pass, SpriteLayer::Billboard);
         if let Some(t) = &self.terrain {
             t.draw_reflection(&mut pass, &self.terrain_pipeline);
@@ -2326,13 +2358,28 @@ impl Renderer {
             return;
         };
         let shot = std::mem::take(&mut self.screenshot_request);
-        // Where ray tracing may build new pieces (they are first seen, and built, in the frame),
-        // or the relief's shadows are filled, the frame is checked: refused (out of memory),
-        // what it made is made again with the next.
+        let pixels = self.draw_checked(camera, &frame.texture, Some(ui), shot, true);
+        if shot {
+            self.last_screenshot = pixels;
+        }
+        self.gpu.present(frame);
+    }
+
+    /// As [`Renderer::draw`]. Where ray tracing may build new pieces (they are first seen, and built, in the frame),
+    /// or the relief's shadows are filled, the frame is checked: refused (out of memory), what it made is made again
+    /// with the next.
+    fn draw_checked(
+        &mut self,
+        camera: &Camera,
+        texture: &wgpu::Texture,
+        ui: Option<impl FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView)>,
+        readback: bool,
+        timed: bool,
+    ) -> Option<Screenshot> {
         let filling = self.terrain_shadow.will_fill();
         let checked = self.ray_tracing.is_some() || filling;
         let scopes = checked.then(|| (self.gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory), self.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation)));
-        let pixels = self.draw(camera, &frame.texture, Some(ui), shot, true);
+        let pixels = self.draw(camera, texture, ui, readback, timed);
         if let Some((memory, invalid)) = scopes {
             let failed = [pollster::block_on(invalid.pop()), pollster::block_on(memory.pop())];
             if let Some(e) = failed.iter().flatten().next() {
@@ -2340,10 +2387,7 @@ impl Renderer {
                 self.forget_frame(filling);
             }
         }
-        if shot {
-            self.last_screenshot = pixels;
-        }
-        self.gpu.present(frame);
+        pixels
     }
 
     /// A frame failed (its submission refused): what it built (and, `filled`, the relief's
@@ -2503,7 +2547,20 @@ impl Renderer {
 
     /// Builds the room the intro plays in (see [`room`]), or takes it down (`None`).
     pub fn set_room(&mut self, scene: Option<&room::RoomScene>) {
+        self.tube = None;
         self.room = scene.map(|s| room::RoomRenderer::new(&self.gpu.device, &self.gpu.queue, s, self.post.samples));
+    }
+
+    /// What makes rooms and space scenes for this renderer on other threads. None where the graphics driver makes one
+    /// thing at a time: they are made here then ([`Renderer::set_room`], [`Renderer::set_space`]).
+    pub fn workshop(&self) -> Option<workshop::Workshop> {
+        util::builds_side_by_side().then(|| workshop::Workshop::new(&self.gpu, self.post.samples))
+    }
+
+    /// Puts up a room made in this renderer's [`Renderer::workshop`].
+    pub fn put_up_room(&mut self, room: workshop::MadeRoom) {
+        self.tube = None;
+        self.room = Some(room.0);
     }
 
     /// Whether the room is up.
@@ -2516,6 +2573,30 @@ impl Renderer {
         if let Some(r) = &mut self.room {
             r.set_picture(&self.gpu.device, &self.gpu.queue, width, height, rgba);
         }
+    }
+
+    /// This frame of the battle on the room's tube, in place of a movie's: drawn as `camera` shows it in the window,
+    /// the middle of it as wide as a tube is. Call it before [`Renderer::render_room`]; does nothing while the room is down.
+    pub fn battle_on_tube(&mut self, camera: &Camera) {
+        if self.room.is_none() {
+            return;
+        }
+        let mut tube = self.tube.take().unwrap_or_else(|| tube::Tube::new(&self.gpu.device));
+        tube.collect(&self.gpu.device);
+        let whole = tube.whole(&self.gpu.device, (self.gpu.config.width, self.gpu.config.height), self.gpu.config.format, self.gpu.view_format);
+        self.draw_checked(camera, &whole, None::<fn(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView)>, false, false);
+        tube.make(&self.gpu.device, &self.gpu.queue);
+        if let Some(r) = &mut self.room {
+            let (texture, view) = tube.picture();
+            r.show(&self.gpu.device, texture, view);
+        }
+        self.tube = Some(tube);
+    }
+
+    /// The colours of the battle on the tube, a ninth of its picture each (linear, row by row from the top left), a frame
+    /// or two old: [`room::RoomFrame::glow`]'s.
+    pub fn tube_colours(&self) -> Option<[[f32; 3]; 9]> {
+        self.tube.as_ref().and_then(tube::Tube::colours)
     }
 
     /// Renders the room (in place of the battlefield) with the interface over it, and presents
@@ -2572,6 +2653,11 @@ impl Renderer {
             self.space = Some(space::SpaceRenderer::new(&self.gpu.device, &self.gpu.queue, scene, self.post.samples)?);
         }
         Ok(())
+    }
+
+    /// Puts up a space scene made in this renderer's [`Renderer::workshop`].
+    pub fn put_up_space(&mut self, space: workshop::MadeSpace) {
+        self.space = Some(space.0);
     }
 
     /// Whether a space scene is up.
@@ -2824,6 +2910,9 @@ impl Renderer {
             if let Some(f) = &self.foliage {
                 f.draw_shadow(&mut pass);
             }
+            if let Some(l) = &self.letters {
+                l.draw_shadow(&mut pass);
+            }
         }
         // Ray traced: the 3D features' shadows again, alone, for the traced surfaces.
         if let (Some(map), Some(f), true) = (&self.feature_shadow_map, &self.foliage, fx.ray_traced) {
@@ -2841,6 +2930,9 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.shadow_pass_bind_group, &[]);
             f.draw_shadow(&mut pass);
+            if let Some(l) = &self.letters {
+                l.draw_shadow(&mut pass);
+            }
         }
         if fx.clouds {
             self.cloud_shadows.draw(&mut encoder);
@@ -3037,6 +3129,9 @@ impl Renderer {
         }
         if let Some(f) = &self.foliage {
             f.draw(pass);
+        }
+        if let Some(l) = &self.letters {
+            l.draw(pass);
         }
         self.sprites.draw(pass, SpriteLayer::Billboard);
     }
@@ -3565,6 +3660,8 @@ mod tests {
         validated("rings", include_str!("shaders/ring.wgsl"));
         validated("shock fronts", &shocks::shader_source());
         validated("shields", include_str!("shaders/shield.wgsl"));
+        validated("letters", include_str!("shaders/letters.wgsl"));
+        validated_standalone("tube", include_str!("shaders/tube.wgsl"));
         validated("world text", include_str!("shaders/world_text.wgsl"));
         validated("world text (no antialiasing)", &world_text::scene_source(1));
         validated("wakes", &wakes::shader_source());
@@ -3593,6 +3690,7 @@ mod tests {
         validated_for("unit (ray traced)", &model::unit_source(), true);
         validated_for("sprites (ray traced)", include_str!("shaders/sprite.wgsl"), true);
         validated_for("foliage (ray traced)", include_str!("shaders/foliage.wgsl"), true);
+        validated_for("letters (ray traced)", include_str!("shaders/letters.wgsl"), true);
         validated_for("world text (ray traced)", include_str!("shaders/world_text.wgsl"), true);
         validated_for("world text (no antialiasing, ray traced)", &world_text::scene_source(1), true);
         validated_for("particle draw (ray traced)", &gpu_particles::draw_source(), true);
