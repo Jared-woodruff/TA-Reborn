@@ -95,6 +95,9 @@
 //!                            #   this second of the scene, a Commander arriving (default 0);
 //!                            #   not in the game at all before (its lattice appears as a
 //!                            #   build's does)
+//! arrive = 6                 # a finished unit that comes into the game at this second of the
+//!                            #   scene: reinforcements, out of the picture (they are simply there,
+//!                            #   500 of them a tick at most; orders for them after that)
 //! hold = true                # holds its fire (and its position) until it is first ordered
 //! stockpile = 1              # missiles ready (a nuclear silo, an anti-missile defence)
 //! airborne = true            # an aircraft already flying: at its height over `at`, heading
@@ -155,12 +158,14 @@
 //!                            #   the trees and the like within `size` px (160) set alight,
 //!                            #   fireworks: the racks within `size` px (500) of it sending their
 //!                            #   shells up one after another, by night, for `seconds` (5),
+//!                            #   lightning: it strikes there (in a scene with `rain`; the storm's
+//!                            #   own strikes fall anywhere in view, every 7 to 23 seconds),
 //!                            #   signal: a player's signal to their allies at a place (`side`,
 //!                            #   0 by default; `signal`: look, attack, defend, on_my_way,
 //!                            #   need_metal, need_energy), computer allies acting on it,
 //!                            #   duty: the player's constructors `units` go on a duty (`duty`:
 //!                            #   economy, repair, reclaim, defence; none: back under command)
-//! at = [1950, 1180]          # explosion, nuke, fire: where (or rel = [dx, dz])
+//! at = [1950, 1180]          # explosion, nuke, fire, lightning: where (or rel = [dx, dz])
 //! size = 120                 # explosion: the blast's radius in px (the weapon whose blast is
 //!                            #   nearest that; 48 by default)...
 //! weapon = "ATOMIC_BLAST"    #   ...or a weapon's own blast, by name
@@ -272,6 +277,9 @@ use crate::setup::{Assets, Controller, GameSetup, SlotSetup};
 const TICKS: f32 = 30.0;
 /// Most commands that send units somewhere of their own given in a tick (see the module notes).
 const PER_TICK: usize = 10;
+/// Most units put down later (`arrive`, `rise_at`) in a tick: an army of thousands comes in within
+/// a second, and no frame of it is held up.
+const ARRIVE_PER_TICK: usize = 500;
 /// Where units face unless told: south, as TA places them.
 const SOUTH: f32 = 180.0;
 /// How far round a `fire` event's place the trees and the like catch (px).
@@ -581,6 +589,8 @@ pub struct UnitSpec {
     #[serde(default)]
     pub rise_at: Option<f32>,
     #[serde(default)]
+    pub arrive: Option<f32>,
+    #[serde(default)]
     pub hold: bool,
     #[serde(default)]
     pub stockpile: u32,
@@ -684,6 +694,7 @@ pub enum Happening {
     Select,
     Fire,
     Fireworks,
+    Lightning,
     Signal,
     Duty,
 }
@@ -1113,6 +1124,12 @@ impl Stage {
             if u.rise_at.is_some_and(|t| !t.is_finite() || t < 0.0) {
                 bail!("{}: `rise_at` is seconds into the scene, 0 or more", what());
             }
+            if u.arrive.is_some() && u.built < 1.0 {
+                bail!("{}: `arrive` is for finished units (`built` 1; a frame has `rise_at`)", what());
+            }
+            if u.arrive.is_some_and(|t| !t.is_finite() || t < 0.0) {
+                bail!("{}: `arrive` is seconds into the scene, 0 or more", what());
+            }
             if u.airborne && u.built < 1.0 {
                 bail!("{}: what is in the air is finished (`built` 1)", what());
             }
@@ -1186,7 +1203,7 @@ impl Stage {
                 bail!("{}: `t` is seconds from the start, 0 or more", what());
             }
             match e.what {
-                Happening::Explosion | Happening::Fire | Happening::Fireworks => place(e.at, e.rel, &what)?,
+                Happening::Explosion | Happening::Fire | Happening::Fireworks | Happening::Lightning => place(e.at, e.rel, &what)?,
                 Happening::Signal => place(e.at, e.rel, &what)?,
                 Happening::Nuke => {
                     place(e.at, e.rel, &what)?;
@@ -1268,8 +1285,26 @@ impl Stage {
         Ok(())
     }
 
-    /// Names the scene's orders, events, builders and camera may use: its units' labels, the
-    /// labels its builds give, and its units' types.
+    /// How many units the scene has put down by each second that more of them arrive (`arrive`),
+    /// from its start: a battle that grows. (Frames count from the start, whenever they rise.)
+    pub fn arrivals(&self) -> Vec<(f32, u32)> {
+        let mut at: Vec<(f32, u32)> = vec![(0.0, 0)];
+        for u in &self.units {
+            let t = u.arrive.unwrap_or(0.0);
+            match at.iter_mut().find(|(s, _)| *s == t) {
+                Some((_, n)) => *n += u.count,
+                None => at.push((t, u.count)),
+            }
+        }
+        at.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut all = 0;
+        for (_, n) in &mut at {
+            all += *n;
+            *n = all;
+        }
+        at
+    }
+
     /// With `missing = "skip"`: the units of a type `installed` does not know left out, with the
     /// builds of such types and the orders, events, builders and camera tracks that were only
     /// theirs. Returns the types left out (none otherwise).
@@ -1317,6 +1352,8 @@ impl Stage {
         gone
     }
 
+    /// Names the scene's orders, events, builders and camera may use: its units' labels, the
+    /// labels its builds give, and its units' types.
     fn known_names(&self) -> Vec<String> {
         let labels = self.units.iter().filter_map(|u| u.label.clone()).chain(self.orders.iter().filter_map(|o| o.label.clone()));
         labels.chain(self.units.iter().map(|u| u.kind.clone())).collect()
@@ -1472,8 +1509,8 @@ struct Raise {
     alone: Option<u64>,
 }
 
-/// A frame rising on its own later (`rise_at`): the tick it starts, its unit in the scene, its
-/// type and its place.
+/// A unit put down later, a frame rising on its own (`rise_at`) or a finished one (`arrive`): the
+/// tick it is in the game from, its unit in the scene, its type and its place.
 #[derive(Clone)]
 struct Due {
     from: u64,
@@ -1730,11 +1767,13 @@ pub struct StageRun {
     cast: Vec<Member>,
     /// Orders and events in the order of their ticks.
     cues: Vec<(u64, Cue)>,
-    /// Commands for their ticks (sent the tick before, to be carried out on it).
+    /// Commands for their ticks (sent the tick before, to be carried out on it), and how many
+    /// there are for each.
     outbox: Vec<(u64, Command)>,
+    posted: std::collections::BTreeMap<u64, usize>,
     raises: Vec<Raise>,
-    /// Frames rising on their own later, put down when their time comes.
-    due: Vec<Due>,
+    /// Units put down later, in the order of their ticks.
+    due: std::collections::VecDeque<Due>,
     watches: Vec<Watch>,
     /// Frames drawn finished: to be finished in the game.
     risen: Vec<UnitId>,
@@ -1756,6 +1795,8 @@ pub struct StageRun {
     rides: Vec<u8>,
     /// Fireworks volleys due (round where, how far, how long), for the game's effects.
     volleys: Vec<(Vec3, f32, f32)>,
+    /// Lightning due, and where, for the game's effects.
+    strikes: Vec<Vec3>,
 }
 
 /// The free camera at a moment.
@@ -1794,8 +1835,9 @@ impl StageRun {
             cast: Vec::new(),
             cues: Vec::new(),
             outbox: Vec::new(),
+            posted: Default::default(),
             raises: Vec::new(),
-            due: Vec::new(),
+            due: Default::default(),
             watches: Vec::new(),
             risen: Vec::new(),
             select: None,
@@ -1808,6 +1850,7 @@ impl StageRun {
             tracked: Vec::new(),
             rides: stage.rides.iter().map(|_| 0).collect(),
             volleys: Vec::new(),
+            strikes: Vec::new(),
         };
         run.keys = stage.camera.keys.clone();
         run.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -1866,11 +1909,6 @@ impl StageRun {
                 log::warn!("stage: {} for player {}, of {players}", spec.kind, spec.side);
                 continue;
             }
-            let heading = ta_heading(spec.heading);
-            let complete = spec.built >= 1.0;
-            let kind = sim.types.get(type_id).name.to_ascii_uppercase();
-            // A frame nobody builds rises on its own, from the start or from `rise_at`.
-            let alone = (!complete && spec.builder.is_none() && spec.build_seconds.is_some()).then(|| start + (spec.rise_at.unwrap_or(0.0) * TICKS).round() as u64);
             let mut frames = Vec::new();
             let mut moved: Vec<(f32, f32, f32)> = Vec::new();
             for spot in spots {
@@ -1891,45 +1929,15 @@ impl StageRun {
                         }
                     },
                 };
-                let pos = fx_point(spot);
-                // Rising later: not in the game at all until then (nothing there to see, to bump
-                // into or to shoot at), put down when its time comes.
-                if let Some(from) = alone.filter(|&from| from > sim.tick) {
-                    run.due.push(Due { from, spec: i, type_id, pos });
-                    continue;
-                }
-                let altitude = spec.altitude.map(Fx::from_f32);
-                let spawned = if spec.airborne { sim.spawn_airborne(type_id, spec.side, pos, heading, altitude) } else { sim.spawn_unit(type_id, spec.side, pos, heading, complete) };
-                let Some(id) = spawned else { continue };
-                if !spec.airborne && altitude.is_some() {
-                    sim.set_cruise_alt(id, altitude);
-                }
-                // In the air: it flies on straight ahead (to the map's edge) until ordered.
-                if spec.airborne && sim.types.get(type_id).locomotion == Locomotion::Air {
-                    let (s, c) = spec.heading.to_radians().sin_cos();
-                    let (w, h) = (w.to_f32(), h.to_f32());
-                    let ahead = ((spot.0 + s * FLY_ON).clamp(32.0, w - 32.0), (spot.1 - c * FLY_ON).clamp(32.0, h - 32.0));
-                    run.outbox.push((start, Command::Order { player: spec.side, units: vec![id], order: Order::Move(fx_point(ahead)), queue: false }));
-                }
-                run.cast.push(Member { id, label: spec.label.clone(), kind: kind.clone() });
-                if spec.stockpile > 0 {
-                    sim.grant_stockpile(id, spec.stockpile);
-                }
-                if complete {
-                    install(sim, id, &spec.enhancements);
-                }
-                if let Some(share) = spec.health.filter(|_| complete) {
-                    let most = sim.types.get(type_id).max_health;
-                    sim.set_health(id, most * Fx::from_f32(share.clamp(0.0, 1.0)));
-                }
-                if spec.hold {
-                    run.held.push(id);
-                }
-                if !complete {
-                    let per_tick = spec.build_seconds.map(|s| (1.0 - spec.built) / (s * TICKS));
-                    let mut raise = Raise::new(sim, id, spec.built, per_tick);
-                    raise.alone = alone;
-                    run.raises.push(raise);
+                // Later: not in the game at all until then (nothing there to see, to bump into or to
+                // shoot at), put down when its time comes.
+                let from = start + (spec.rise_at.or(spec.arrive).unwrap_or(0.0) * TICKS).round() as u64;
+                let due = Due { from, spec: i, type_id, pos: fx_point(spot) };
+                if from > sim.tick {
+                    run.due.push_back(due);
+                } else if let Some(id) = run.put_down(&due, sim)
+                    && spec.built < 1.0
+                {
                     frames.push(id);
                 }
             }
@@ -1937,16 +1945,9 @@ impl StageRun {
                 builds.push((builders.clone(), frames));
             }
         }
-        // Standing orders: everyone holds position; fire at will, or held.
+        run.due.make_contiguous().sort_by_key(|d| d.from);
         let cast: Vec<UnitId> = run.cast.iter().map(|m| m.id).collect();
-        for (owner, ids) in by_owner(sim, &cast) {
-            let (held, free): (Vec<UnitId>, Vec<UnitId>) = ids.iter().partition(|id| run.held.contains(id));
-            for (units, fire) in [(free, 2), (held, 0)] {
-                if !units.is_empty() {
-                    run.outbox.push((start, Command::SetStates { player: owner, units, fire: Some(fire), movement: Some(0) }));
-                }
-            }
-        }
+        run.standing_orders(start, &cast, sim);
         // Builders at their frames, one after another (several builders share them out).
         for (names, frames) in builds {
             let builders = run.find(&names, sim);
@@ -1960,11 +1961,11 @@ impl StageRun {
         }
         if stage.unlimited {
             for p in 0..players as u8 {
-                run.outbox.push((start, Command::Cheat { player: p, cheat: Cheat::Unlimited(true) }));
+                run.post(start, Command::Cheat { player: p, cheat: Cheat::Unlimited(true) });
             }
         }
         for p in stage.players.iter().filter(|p| p.invulnerable) {
-            run.outbox.push((start, Command::Cheat { player: p.index, cheat: Cheat::Invulnerable(true) }));
+            run.post(start, Command::Cheat { player: p.index, cheat: Cheat::Invulnerable(true) });
         }
         // Silos to launch from have a missile ready; the explosions their weapons.
         for e in &stage.events {
@@ -1990,8 +1991,9 @@ impl StageRun {
             .collect();
         run.cues.sort_by_key(|(t, _)| *t);
         log::info!(
-            "stage: {} units placed ({} [[unit]] entries) for {players} players, {cleared} trees and rocks cleared; {} orders and {} events to come",
+            "stage: {} units placed and {} to come ({} [[unit]] entries) for {players} players, {cleared} trees and rocks cleared; {} orders and {} events to come",
             run.cast.len(),
+            run.due.len(),
             stage.units.len(),
             stage.orders.len(),
             stage.events.len()
@@ -2026,7 +2028,6 @@ impl StageRun {
         run
     }
 
-    /// The units `names` call for, alive: those so labelled, or else those of that type.
     /// A ride's cue due at `clock` seconds of the scene: into the first of its units still there,
     /// or back out of it. (One a frame; a ride whose units are all gone is passed over.)
     pub fn ride_cue(&mut self, sim: &Sim, clock: f32) -> Option<RideCue> {
@@ -2050,6 +2051,7 @@ impl StageRun {
         None
     }
 
+    /// The units `names` call for, alive: those so labelled, or else those of that type.
     fn find(&self, names: &Names, sim: &Sim) -> Vec<UnitId> {
         let mut out = Vec::new();
         for name in names.list() {
@@ -2063,8 +2065,10 @@ impl StageRun {
             }
             let labelled: Vec<UnitId> = self.cast.iter().filter(|m| m.label.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(name))).map(|m| m.id).collect();
             let chosen = if labelled.is_empty() { self.cast.iter().filter(|m| m.kind.eq_ignore_ascii_case(name)).map(|m| m.id).collect() } else { labelled };
+            // (One name calls for no unit twice: only the names before it could have it already.)
+            let before = out.len();
             for id in chosen {
-                if sim.unit(id).is_some_and(|u| !u.dead) && !out.contains(&id) {
+                if sim.unit(id).is_some_and(|u| !u.dead) && !out[..before].contains(&id) {
                     out.push(id);
                 }
             }
@@ -2078,22 +2082,44 @@ impl StageRun {
         let flying = matches!(&command, Command::Order { units, .. } if units.iter().all(|&id| sim.unit(id).is_some_and(|u| sim.unit_type(u).locomotion == Locomotion::Air)));
         let per_tick = self.stage.orders_per_tick.unwrap_or(PER_TICK).max(1);
         let mut at = tick;
-        while !flying && self.outbox.iter().filter(|(t, _)| *t == at).count() >= per_tick {
+        while !flying && self.posted.get(&at).is_some_and(|&n| n >= per_tick) {
             at += 1;
         }
-        self.outbox.push((at, command));
+        self.post(at, command);
+    }
+
+    /// A command for `tick` itself.
+    fn post(&mut self, tick: u64, command: Command) {
+        *self.posted.entry(tick).or_default() += 1;
+        self.outbox.push((tick, command));
+    }
+
+    /// The cast's standing orders for `units`, from `tick`: everyone holds position; fire at will,
+    /// or held.
+    fn standing_orders(&mut self, tick: u64, units: &[UnitId], sim: &Sim) {
+        for (owner, ids) in by_owner(sim, units) {
+            let (held, free): (Vec<UnitId>, Vec<UnitId>) = ids.iter().partition(|id| self.held.contains(id));
+            for (units, fire) in [(free, 2), (held, 0)] {
+                if !units.is_empty() {
+                    self.post(tick, Command::SetStates { player: owner, units, fire: Some(fire), movement: Some(0) });
+                }
+            }
+        }
     }
 
     /// The commands to give now, to be carried out on the next tick: the orders and events due
     /// by then, and what was waiting.
     pub fn commands(&mut self, sim: &mut Sim) -> Vec<Command> {
         let next = sim.tick + 1;
-        // Frames rising from the coming tick put down first (orders for it find them).
-        let (due, later): (Vec<Due>, Vec<Due>) = std::mem::take(&mut self.due).into_iter().partition(|d| d.from <= next);
-        self.due = later;
-        for d in due {
-            self.put_down(d, sim);
+        // Units due by the coming tick put down first (orders for it find them), under the cast's
+        // standing orders; a large army over several ticks.
+        let mut arrived = Vec::new();
+        for _ in 0..ARRIVE_PER_TICK {
+            let Some(d) = self.due.front().filter(|d| d.from <= next).cloned() else { break };
+            self.due.pop_front();
+            arrived.extend(self.put_down(&d, sim));
         }
+        self.standing_orders(next, &arrived, sim);
         while self.cues.first().is_some_and(|(t, _)| *t <= next) {
             let (tick, cue) = self.cues.remove(0);
             match cue {
@@ -2103,34 +2129,59 @@ impl StageRun {
         }
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.outbox).into_iter().partition(|(t, _)| *t <= next);
         self.outbox = later;
+        self.posted = self.posted.split_off(&(next + 1));
         due.into_iter().map(|(_, c)| c).collect()
     }
 
-    /// A frame due to rise put down in the game, rising on its own from its tick, under the
-    /// cast's standing orders (holding position; fire at will, or held).
-    fn put_down(&mut self, d: Due, sim: &mut Sim) {
+    /// A unit of the scene put down in the game: finished (in the air if it is one flying, with all
+    /// the scene gives it), or a frame, which rises on its own from its tick if nobody builds it.
+    fn put_down(&mut self, d: &Due, sim: &mut Sim) -> Option<UnitId> {
         let spec = &self.stage.units[d.spec];
-        let Some(id) = sim.spawn_unit(d.type_id, spec.side, d.pos, ta_heading(spec.heading), false) else {
-            log::warn!("stage: {} could not be put down to rise", spec.kind);
-            return;
+        let heading = ta_heading(spec.heading);
+        let complete = spec.built >= 1.0;
+        let altitude = spec.altitude.map(Fx::from_f32);
+        let spawned = if spec.airborne { sim.spawn_airborne(d.type_id, spec.side, d.pos, heading, altitude) } else { sim.spawn_unit(d.type_id, spec.side, d.pos, heading, complete) };
+        let Some(id) = spawned else {
+            log::warn!("stage: {} could not be put down", spec.kind);
+            return None;
         };
-        if let Some(altitude) = spec.altitude {
-            sim.set_cruise_alt(id, Some(Fx::from_f32(altitude)));
+        if !spec.airborne && altitude.is_some() {
+            sim.set_cruise_alt(id, altitude);
         }
+        // In the air: it flies on straight ahead (to the map's edge) until ordered.
+        let ahead = (spec.airborne && sim.types.get(d.type_id).locomotion == Locomotion::Air).then(|| {
+            let (s, c) = spec.heading.to_radians().sin_cos();
+            let (w, h) = sim.world.size_px();
+            let (w, h) = (w.to_f32(), h.to_f32());
+            let (x, z) = (d.pos.x.to_f32(), d.pos.z.to_f32());
+            let ahead = ((x + s * FLY_ON).clamp(32.0, w - 32.0), (z - c * FLY_ON).clamp(32.0, h - 32.0));
+            Command::Order { player: spec.side, units: vec![id], order: Order::Move(fx_point(ahead)), queue: false }
+        });
+        let kind = sim.types.get(d.type_id).name.to_ascii_uppercase();
+        self.cast.push(Member { id, label: spec.label.clone(), kind });
         if spec.stockpile > 0 {
             sim.grant_stockpile(id, spec.stockpile);
+        }
+        if complete {
+            install(sim, id, &spec.enhancements);
+        }
+        if let Some(share) = spec.health.filter(|_| complete) {
+            let most = sim.types.get(d.type_id).max_health;
+            sim.set_health(id, most * Fx::from_f32(share.clamp(0.0, 1.0)));
         }
         if spec.hold {
             self.held.push(id);
         }
-        let fire = if spec.hold { 0 } else { 2 };
-        self.outbox.push((d.from, Command::SetStates { player: spec.side, units: vec![id], fire: Some(fire), movement: Some(0) }));
-        let kind = sim.types.get(d.type_id).name.to_ascii_uppercase();
-        self.cast.push(Member { id, label: spec.label.clone(), kind });
-        let per_tick = spec.build_seconds.map(|s| (1.0 - spec.built) / (s * TICKS));
-        let mut raise = Raise::new(sim, id, spec.built, per_tick);
-        raise.alone = Some(d.from);
-        self.raises.push(raise);
+        if !complete {
+            let per_tick = spec.build_seconds.map(|s| (1.0 - spec.built) / (s * TICKS));
+            let mut raise = Raise::new(sim, id, spec.built, per_tick);
+            raise.alone = (spec.builder.is_none() && spec.build_seconds.is_some()).then_some(d.from);
+            self.raises.push(raise);
+        }
+        if let Some(command) = ahead {
+            self.post(d.from, command);
+        }
+        Some(id)
     }
 
     fn order(&mut self, i: usize, sim: &mut Sim, tick: u64) {
@@ -2339,6 +2390,11 @@ impl StageRun {
                 let ground = sim.world.height_at(p.x, p.z).to_f32();
                 self.volleys.push((Vec3::new(p.x.to_f32(), ground, p.z.to_f32()), e.size.unwrap_or(VOLLEY_REACH), e.seconds.unwrap_or(VOLLEY_SECONDS)));
             }
+            Happening::Lightning => {
+                let Some(p) = spot else { return };
+                let ground = sim.world.height_at(p.x, p.z).max(sim.world.sea_level).to_f32();
+                self.strikes.push(Vec3::new(p.x.to_f32(), ground, p.z.to_f32()));
+            }
             Happening::Nuke => {
                 let (Some(&silo), Some(p)) = (units.first(), spot) else {
                     log::warn!("stage: no silo left to launch at {} s", e.t);
@@ -2466,6 +2522,9 @@ impl StageRun {
         let now = crate::scene::game_seconds(game.sim.tick, game.alpha()) as f32;
         for (round, reach, seconds) in self.volleys.drain(..) {
             game.effects.firework_volley(round, reach, now + seconds);
+        }
+        for foot in self.strikes.drain(..) {
+            game.effects.lightning(foot, now);
         }
         for (weapon, p) in blasts {
             let world = &game.sim.world;
@@ -3212,18 +3271,26 @@ altitude = 0",
             let (name, stage) = (scene.id, crate::benchmark::scene_stage(scene));
             let mut sim = battle(&assets, &stage);
             let asked: usize = stage.units.iter().filter(|u| sim.types.id(&u.kind).is_some()).map(|u| u.count as usize).sum();
-            let run = StageRun::start(&stage, &mut sim);
-            let mut stuck = Vec::new();
+            let mut run = StageRun::start(&stage, &mut sim);
+            let (mut stuck, mut looked_at) = (Vec::new(), 0);
             let mut sizes = RegionSizes::new();
-            for m in &run.cast {
-                let Some(u) = sim.unit(m.id) else { continue };
-                if !u.landed && sim.types.get(u.type_id).locomotion == Locomotion::Air {
-                    continue;
+            loop {
+                for m in &run.cast[looked_at..] {
+                    let Some(u) = sim.unit(m.id) else { continue };
+                    if !u.landed && sim.types.get(u.type_id).locomotion == Locomotion::Air {
+                        continue;
+                    }
+                    // (A building put down occupies its own ground.)
+                    if let Some(why) = cannot_stand_or_leave(&sim, u.type_id, u.pos, &mut sizes).filter(|why| why != "Occupied") {
+                        stuck.push(format!("{} at ({:.0}, {:.0}): {why}", m.kind, u.pos.x.to_f32(), u.pos.z.to_f32()));
+                    }
                 }
-                // (A building put down occupies its own ground.)
-                if let Some(why) = cannot_stand_or_leave(&sim, u.type_id, u.pos, &mut sizes).filter(|why| why != "Occupied") {
-                    stuck.push(format!("{} at ({:.0}, {:.0}): {why}", m.kind, u.pos.x.to_f32(), u.pos.z.to_f32()));
+                looked_at = run.cast.len();
+                // (Reinforcements as they come in, the battle going on.)
+                if run.due.iter().all(|d| stage.units[d.spec].arrive.is_none()) {
+                    break;
                 }
+                play(&mut sim, &mut run, 1, |_| {});
             }
             assert!(stuck.is_empty(), "{name}: {} units where they cannot stand: {stuck:?}", stuck.len());
             assert!(run.cast.len() + run.due.len() >= asked, "{name}: {} of {asked} units put down", run.cast.len() + run.due.len());
@@ -3355,7 +3422,7 @@ at = [10, 20]
             eprintln!("TA install not found; skipping");
             return;
         };
-        for scene in crate::benchmark::SCENES.iter().filter(|s| !matches!(s.id, "swarm" | "cinder")) {
+        for scene in crate::benchmark::SCENES.iter().filter(|s| !matches!(s.id, "war" | "cinder")) {
             let stage = crate::benchmark::scene_stage(scene);
             let mut sim = battle(&assets, &stage);
             let mut run = StageRun::start(&stage, &mut sim);
@@ -3689,6 +3756,77 @@ count = 40
         assert!(shortest > own_time(&sim, hammer) * 0.9, "a Hammer finished in {shortest} s: {hammers:?}");
     }
 
+    /// Reinforcements (`arrive`): not in the game before their second, then there, finished, under
+    /// their label and the scene's standing orders, and marching when they are told to. A large
+    /// army comes in over several ticks, in the order of the scene, whole.
+    #[test]
+    fn reinforcements_arrive() {
+        let Some(assets) = test_assets() else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let scene = r#"
+map = "The Desert Triad"
+[[clear]]
+at = [2400, 480]
+radius = 700
+[[unit]]
+type = "ARMPW"
+at = [2400, 480]
+heading = 90
+label = "first"
+count = 3
+[[unit]]
+type = "ARMPW"
+at = [2400, 640]
+heading = 90
+label = "second"
+count = 4
+health = 0.5
+hold = true
+arrive = 2
+[[order]]
+t = 3
+units = "second"
+do = "move"
+by = [120, 0]
+"#;
+        let stage = Stage::parse(scene).unwrap();
+        assert_eq!(stage.arrivals(), [(0.0, 3), (2.0, 7)], "the sizes the battle comes to");
+        let mut sim = battle(&assets, &stage);
+        let mut run = StageRun::start(&stage, &mut sim);
+        let second = |run: &StageRun, sim: &Sim| run.find(&Names::One("second".into()), sim);
+        play(&mut sim, &mut run, 58, |_| {});
+        assert_eq!((sim.units().filter(|u| !u.dead).count(), second(&run, &sim).len()), (3, 0), "not in the game yet");
+        play(&mut sim, &mut run, 4, |_| {});
+        let ids = second(&run, &sim);
+        assert_eq!((sim.units().filter(|u| !u.dead).count(), ids.len()), (7, 4));
+        for &id in &ids {
+            let u = sim.unit(id).unwrap();
+            let share = (u.health / sim.unit_type(u).max_health).to_f32();
+            // (Four of them in a line through z 640; the first three stand in theirs through 480.)
+            assert!(u.is_complete() && (0.45..0.56).contains(&share) && u.pos.z.to_f32() > 545.0, "finished, as the scene has it: {share}, at {:?}", u.pos);
+            assert_eq!(u.fire_state as i32, 0, "holding its fire until it is ordered");
+        }
+        let from: Vec<f32> = ids.iter().map(|&id| sim.unit(id).unwrap().pos.x.to_f32()).collect();
+        play(&mut sim, &mut run, 5 * 30, |_| {});
+        for (id, x) in ids.iter().zip(from) {
+            let u = sim.unit(*id).unwrap();
+            assert!(u.pos.x.to_f32() > x + 80.0 && u.fire_state as i32 != 0, "it marched when told to, free to fire");
+        }
+        // More than come in at once: over several ticks.
+        let many = format!("map = \"The Desert Triad\"\norders_per_tick = 5000\n[[unit]]\ntype = \"ARMPEEP\"\nat = [2400, 1400]\nairborne = true\ncount = {}\nrows = 30\nspacing = 40\narrive = 1\n", ARRIVE_PER_TICK + 100);
+        let stage = Stage::parse(&many).unwrap();
+        let mut sim = battle(&assets, &stage);
+        let mut run = StageRun::start(&stage, &mut sim);
+        play(&mut sim, &mut run, 30, |_| {});
+        assert_eq!(run.cast.len(), ARRIVE_PER_TICK);
+        play(&mut sim, &mut run, 1, |_| {});
+        assert_eq!((run.cast.len(), run.due.len()), (ARRIVE_PER_TICK + 100, 0));
+        assert!(Stage::parse("[[unit]]\ntype = \"ARMCOM\"\nat = [1, 2]\nbuilt = 0\nbuild_seconds = 2\narrive = 1").is_err(), "a frame rises instead");
+        assert!(Stage::parse("[[unit]]\ntype = \"ARMCOM\"\nat = [1, 2]\narrive = -1").is_err());
+    }
+
     /// A frame nobody builds, rising on its own on the scene's clock from `rise_at`: not in the
     /// game at all before, drawn (and as sturdy) as far as its time says while it rises, then
     /// finished in the game (whole, and taking its orders).
@@ -3796,6 +3934,25 @@ size = 100
         assert_eq!(burning.len(), 2, "the two trees near the place alight, not the one far off: {burning:?}");
         assert!(Stage::parse("[[event]]\nt = 1\ndo = \"fire\"").is_err(), "fire needs a place");
         assert!(Stage::parse("[[feature]]\ntype = \"Tree1\"").is_err(), "a feature needs a place");
+    }
+
+    /// Lightning strikes where a scene has it, on its time and once.
+    #[test]
+    fn lightning_strikes_where_it_is_staged() {
+        assert!(Stage::parse("rain = true\n[[event]]\nt = 1\ndo = \"lightning\"").is_err(), "it needs a place");
+        assert!(Stage::parse("rain = true\n[[event]]\nt = 1\ndo = \"lightning\"\nat = [1, 2]\nsize = 300").is_err(), "it has no size");
+        let Some(assets) = test_assets() else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        let stage = Stage::parse("map = \"The Desert Triad\"\nrain = true\n[[unit]]\ntype = \"ARMCOM\"\nat = [2400, 480]\n[[event]]\nt = 1\ndo = \"lightning\"\nat = [2300, 500]").unwrap();
+        let mut sim = battle(&assets, &stage);
+        let mut run = StageRun::start(&stage, &mut sim);
+        play(&mut sim, &mut run, 20, |_| {});
+        assert!(run.strikes.is_empty(), "before its time");
+        play(&mut sim, &mut run, 40, |_| {});
+        assert_eq!(run.strikes.len(), 1, "one strike");
+        assert_eq!((run.strikes[0].x, run.strikes[0].z), (2300.0, 500.0));
     }
 
     /// A `select` event hands the game the units to select, on its time.

@@ -22,7 +22,7 @@ const HEADINGS: [&str; FIGURES] = [n("BUILT"), n("LOST"), n("KILLS"), n("METAL")
 /// Of this one of them the least is the best.
 const LOST: usize = 1;
 /// The hairline between one row and the next.
-pub(super) const HAIR: Color32 = Color32::from_rgba_unmultiplied_const(120, 150, 90, 43);
+pub(crate) const HAIR: Color32 = Color32::from_rgba_unmultiplied_const(120, 150, 90, 43);
 
 /// What became of a player by the time the battle was decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

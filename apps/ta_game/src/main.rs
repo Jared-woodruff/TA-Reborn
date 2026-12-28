@@ -157,9 +157,10 @@ pub struct Args {
     /// closes: the launcher's BENCHMARK.
     #[arg(long, value_name = "FILE")]
     pub benchmark: Option<PathBuf>,
-    /// The benchmark's length: `full` (every scene and both tests, about five minutes) or `quick`
-    /// (what the scores are made of, about a minute and a half).
-    #[arg(long, value_name = "MODE", default_value = "full", value_parser = ["full", "quick"])]
+    /// The benchmark's kind: `full` (every scene and both tests, about five minutes), `quick`
+    /// (what the scores are made of, about a minute and a half) or `stress` (the storm over and over
+    /// for ten minutes: whether the computer keeps its pace).
+    #[arg(long, value_name = "MODE", default_value = "full", value_parser = ["full", "quick", "stress"])]
     pub benchmark_mode: String,
     /// Photographs staged battles into this folder, for the launcher's Play page, and closes: no window shown, no sound,
     /// nothing else written (`app/launcher_pictures.rs`). Which: `--shots`.

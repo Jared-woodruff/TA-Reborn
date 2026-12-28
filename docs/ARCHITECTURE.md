@@ -5796,9 +5796,15 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   The maps it shows are `fields::Field`s, a map and the mods a battle on it was fought with: a
   mod's archives are opened for one map at a time and let go at once, as one held open would keep
   the mod from being updated.
-* **The Benchmark page** (`pages/benchmark.rs`): over it stands the plate with the score
-  (`pages/score.rs`), its class a medal, over the pictures the run took; a run just ended arrives
-  on it once, in three seconds. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
+* **The Benchmark page** (`pages/benchmark.rs`; what a run measures is **Benchmark** below) has five
+  tabs. SCORE is the plate (`pages/score.rs`): the class a medal, the four scales, the road from
+  class to class, over the pictures the run took; a run just ended arrives on it once, its scenes
+  lighting up and BEST YET stamped on (the climb itself was the game's to show). WHAT IT CAN DO
+  (`benchmark/ability.rs`) sets the battle's size against the frame rate, with the graphics levels
+  at three screen sizes and the recommendation; THE RUN (`run.rs`) the run in time and each scene's
+  figures; HARDWARE (`hardware.rs`) this computer, the scores with their reasons, and the stress
+  test; ALL RUNS (`runs.rs`) the scores over time and one run against another. `sheet.rs` lays the
+  four out in cells divided by steel. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
   without a graphics card (`raster.rs`: egui's own shapes laid out in a context of its own), so that
   it is the same from every window. **The About page** opens on the great logo as it hangs in its
   yard, the nanolathe building its last letter over and over (`pages/yard.rs`): layers rendered by
@@ -5946,50 +5952,76 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   as in an installation). The game reloads nothing from the launcher while running; the
   launcher reloads the settings when the game exits (the game may have changed them).
 * **Benchmark** (`benchmarks.rs`, `pages/benchmark.rs`; the game's `benchmark.rs`, the
-  report's `ta_config::benchmark`): RUN BENCHMARK starts the game with
-  `--benchmark <settings>/benchmarks/benchmark-<seconds>.json --no-mods` (the launcher goes
-  down to the taskbar, never closes: it waits for the report). The game plays the three staged
-  scenes of `apps/ta_game/benchmark/` (Sapphire Reach at dawn, Highland Rift in the rain,
-  Cinder Basin at nightfall with 3,500 units; written by `tools/benchmark/scenes.py`, units of
-  a missing expansion left out: `missing = "skip"`) at the player's settings, vertical sync
-  and the frame-rate limit off, the battle's interface hidden and its input ignored (Esc or
-  the quit key stops it, with no report). Between the second and the third, the settings
-  test: the highland battle is copied at its 16th second (`Sim` and the computer players, as
+  report's `ta_config::benchmark`; what both show alike `ta_ui::benchmark`): the launcher starts the
+  game with `--benchmark <settings>/benchmarks/benchmark-<seconds>.json --no-mods` and goes down to
+  the taskbar, never closes: it waits for the report. `--benchmark-mode full` plays eight staged
+  scenes and two tests in about five minutes, `quick` the storm to its copy, the settings test and the
+  war in a minute and a half, `stress` ten minutes of the storm's heaviest seconds. Vertical sync and
+  the frame-rate limit are off, the player's settings stand otherwise, the battle's interface is
+  hidden and its input ignored (Esc or the quit key stops it, with no report).
+  *The scenes* are `apps/ta_game/benchmark/*.toml`, written by `tools/benchmark/scenes.py` (units of a
+  missing expansion left out: `missing = "skip"`): a landing at dawn, a ride in a Stumpy, a storm by
+  night, a station in space, a base rising, a war that grows, nightfall over 3,550 units and a nuclear
+  strike, midnight's fireworks. A test in `stage.rs` holds them to it that every unit stands where it
+  can (`the_benchmarks_battles_put_every_unit_where_it_can_stand`); `benchmark_units_that_never_moved`,
+  run by hand, lists those that were sent and never got going.
+  *The war* (`war.toml`, the machine's `War`) has 1,250 units, then 2,500, 5,000, 10,000 and 20,000:
+  each army comes in (a stage's `arrive`) as the one before has been measured. Each size settles, then
+  is measured until just before the next comes; one played at under eight frames or fifteen ticks a
+  second, or two and a half times slower than it should be, is the last. `Report::battle(fps)` reads
+  from it the largest battle whose nine frames in ten hold that rate, on the line between two sizes:
+  SMOOTH BATTLES at 60, the largest at 30.
+  (The run's whole average and its histogram leave the war out: its rate is a matter of its size.)
+  *The settings test*: the storm is copied at its 16th second (`Sim` and the computer players, as
   the highlights copy it, and the scene's `StageRun`) and played again from the copy at Low,
   Medium, High and Ultra, then at High drawing about 1080p's pixels (the reference pass:
   `reference_scale`), each settling 1.5 s and measured 5 s; MSAA stays as the game started
-  (it changes only then), the player's settings come back after. Every frame is measured: its
-  time, the processor's work before drawing (`t_update`..`t_render`), the graphics card's
-  (the timestamp queries' "frame" pass, taken when a new one comes), the simulation's ticks
-  and their time; the memory is measured first (copying on up to 16 threads, a chain of
-  random reads through 256 MB). The report (JSON) has each part's statistics (average, 1%
-  and 0.1% lows, p99), a timeline in quarter seconds, the levels, the reference pass and the
-  computer (`Hardware::detect`, the adapter's name and driver, the screen's refresh rate).
-  The scores (`Report::scores`) compare it with the reference computer's (RTX 4080, Ryzen 9
-  5950X, 64 GB: 10,000 each, the average of six runs at four MSAA levels and three window
-  sizes, all within 2%): the graphics card by the reference pass's time, made 1080p's by a
-  cost model (a fixed part, one per megapixel drawn, one per megapixel shown) and 4x MSAA's
-  by a measured factor; the processor by the largest battle's simulation tick and the rest of
-  a frame's work (geometric mean); the memory by bandwidth and latency (square roots) and its
+  (it changes only then), the player's settings come back after. *The effects test* plays the same
+  seconds without one effect after another: what each costs the graphics card. *The stress test* plays them
+  in rounds of ten seconds: how much of its best pace the computer keeps as it warms
+  (`Report::steadiness`: the middle one of three rounds against the best before it).
+  Every frame is measured: its time, the processor's work before drawing (`t_update`..`t_render`),
+  the graphics card's (the timestamp queries' "frame" pass, taken when a new one comes), the
+  simulation's ticks and their time; the memory is measured first (copying on up to 16 threads, a
+  chain of random reads through 256 MB). The report (JSON, `FORMAT` and `CONTENT` 3; those of
+  earlier benchmarks are still read, and scored as they were) has each part's statistics (average, 1%
+  and 0.1% lows, p90, p99), a timeline in quarter seconds, the levels, the effects, the war's sizes,
+  the rounds, the reference pass and the computer (`Hardware::detect`, the adapter's name and driver,
+  the screen's refresh rate).
+  *The scores* (`Report::scores`) compare it with the reference computer's (RTX 4080, Ryzen 9
+  5950X, 64 GB: 10,000 each, the average of quick runs at several MSAA levels and window sizes:
+  `tools/benchmark/calibrate.sh`, `fit.py`): the graphics card by the reference pass's time, made
+  1080p's by a cost model (a fixed part, one per megapixel drawn, one per megapixel shown) and 4x
+  MSAA's by a measured factor; the processor by the simulation's tick at ten thousand units and the
+  rest of a frame's work (geometric mean); the memory by bandwidth and latency (square roots) and its
   size; overall, their geometric mean weighted 0.5 / 0.35 / 0.15, with a class from Peewee to
-  Krogoth. `Report::recommend` takes the highest level whose slowest 1% held 90% of 60 frames
+  Krogoth.
+  What other programs took of the processor meanwhile is written down too (`Report::others`, in threads:
+  all the computer's work but the game's own, `hardware::processor_time`; a Mac is not asked). Once it is more than a
+  twelfth of the threads (`Report::disturbed`) the page says that the scores are the lower for it, and
+  offers the run once more.
+  `Report::recommend` takes the highest level whose slowest 1% held 90% of 60 frames
   a second, MSAA no more than tested, vertical sync when the game outruns the screen, and a
-  unit limit no higher than the processor keeps up with (two players at it, a tick within
-  25 ms, cost growing as units^1.2); APPLY THESE SETTINGS writes them into config.toml, every
+  unit limit no higher than the processor keeps up with (two players at it: a tick within 25 ms, and
+  its work within a frame at 30 a second, cost growing as units^1.2); `Report::expected` works the levels
+  out for screens larger than the one tested. APPLY THESE SETTINGS writes them into config.toml, every
   setting it changes listed before and after (`ta_ui::benchmark::changes`), the player's own kept
   in memory for UNDO until anything it set changes (`Benchmarks::apply`, `undo_offered`), and only
   for a run of the graphics card the game last started on and this version (`benchmarks::stale`).
-  The page shows the scores (dials), the run in time (frame rate and its slowest frames over
-  the processor's and the graphics card's milliseconds, each part's band, the values under
-  the pointer), each battle, the settings test, the recommendation, the computer and the
-  last ten runs (forty kept). RUN AGAIN runs as the run shown ran (quick or full), the other kind
-  beside it; what keeps a run from starting (`LauncherApp::start_waits_for`, as PLAY is told it)
+  *In the game* a panel of steel stands in the corner (`benchmark/panels.rs`) with the scene, the test
+  or the war's size, its frame rate and where the milliseconds go; it is part of what is measured, as it is
+  on every computer. The end is a result like a battle's (`benchmark/ending.rs`, on `result`'s wall):
+  the score climbs through the classes, its medal struck anew at each; after a stress test how much of its
+  pace it kept. It closes by itself after a quarter of a minute, or at a key.
+  *Kept*: forty runs and ten stress tests, those apart from the runs (`Benchmarks::tests`): they have
+  no score. What keeps a run from starting (`LauncherApp::start_waits_for`, as PLAY is told it)
   is said under the buttons, and a run that does not start says why on the page; STOP ends a run
   under way, closing its game. The settings' GRAPHICS shows OPTIMISE FOR THIS PC
   (`ta_ui::benchmark::optimise_card`, given through `settings::Host::optimise`, the launcher's
   alone): the latest run of this computer (`Benchmarks::latest_for`), its changes, APPLY and UNDO,
   or QUICK RUN where there is none. `--autobenchmark` runs it as the launcher starts;
-  `--show benchmark-running[:quick]` shows a run under way for a capture.
+  `--show benchmark-running[:quick|:stress]` shows a run under way for a capture,
+  `--show benchmark:score|ability|run|hardware|runs|runs-whole` a tab.
 * **The loading screens** (`ta_game::loading`; their words `ta_ui::loading::{battle, opening}`; what
   loads, and where, is **Loading** below). Each is one shot that goes on over the first frames of what
   was loaded (`arrival.rs`): nothing is held back for it, and all it adds to a load is its picture.

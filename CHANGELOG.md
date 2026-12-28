@@ -52,8 +52,19 @@
 - The match history shows each battle's battlefield and can be searched. A press on a battle watches
   its replay. The campaigns are roads, a plate a mission, and any mission you have reached opens its
   briefing from there.
-- A benchmark's score arrives with a medal for its class, over the pictures of the run. SHARE SCORE
-  makes a picture of it to paste or to keep, with the scene you like best.
+- The benchmark says how large a battle your computer can take. A war grows before your eyes, from 1,250
+  units to 20,000, and SMOOTH BATTLES is the size that still runs at 60 frames a second. The Benchmark
+  page shows the frame rate at every size.
+- STRESS TEST, on the Benchmark page under HARDWARE, plays the benchmark's heaviest seconds for ten
+  minutes and tells how much of its pace the computer keeps as it gets warm.
+- A benchmark ends in the game with its result: the score climbs from class to class, a medal struck
+  for each. SHARE SCORE in the launcher makes a picture of it to paste or to keep, with the scene you
+  like best.
+- The Benchmark page has five tabs: the score, what the computer can do (battles, and every graphics
+  level at three screen sizes), the run in time, the hardware, and all runs. Any run can be set against
+  another, scene by scene, with what was different: the driver, the version, the settings.
+- A benchmark notices when other programs were busy beside it, says so, and offers to run again. (On
+  Windows and Linux.)
 - DEVELOPMENT and QUALITY ASSURANCE on the launcher's About page open a timeline: the AI models that
   have written TA Reborn's code and checked it, each in its time, beside every release there has been.
 - Getting into a unit in first person, and climbing back out, is heard: wind flying by, low and
@@ -63,6 +74,10 @@
   does, or to give it to the action waiting for one. A volume is heard as you set it.
 
 ### Changed
+- The benchmark's scenes are staged, lit and filmed anew: a landing under a fortress's guns at dawn, a
+  thunderstorm at nightfall, a station high over a planet, a nuclear strike between two armies of
+  thousands. While it runs, a panel of steel shows the frame rate and where the time goes. Scores stay
+  comparable: the reference computer still scores 10,000, and earlier runs keep the scores they had.
 - TA Reborn has a new look, made of what Total Annihilation was made of. The launcher, the title
   menu, the loading screens and the game's pages are cold steel bolted together, with dark green
   screens, segmented lights and letters of scuffed metal. They all stand in one hall: a wall of great

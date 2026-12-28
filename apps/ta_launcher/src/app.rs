@@ -347,6 +347,8 @@ pub enum Action {
     Benchmark,
     /// Its quick run: what the scores are made of.
     QuickBenchmark,
+    /// Its stress test: whether the computer keeps its pace.
+    StressTest,
     /// The settings the run of this report file recommends, put into the player's (those before
     /// kept for UNDO); not a run of another graphics card or version.
     ApplyRecommendation(PathBuf),
@@ -1241,11 +1243,13 @@ impl LauncherApp {
             ("drop", _) => self.show_drop = true,
             // The game running, as one the launcher follows by its lock shows it.
             ("running", _) => self.elsewhere = Elsewhere::Shown,
-            // A run of the benchmark under way (`benchmark-running:quick`: a quick run), its game
-            // shown running as above.
+            // The benchmark's tab of this name (`benchmark:ability|run|hardware|runs|runs-whole`).
+            ("benchmark", tab) => self.bench.open(tab),
+            // A run of the benchmark under way (`benchmark-running:quick`: a quick run, `:stress` the
+            // stress test), its game shown running as above.
             ("benchmark-running", mode) => {
                 self.benchmarks.running = Some(self.benchmarks.next_file());
-                self.benchmarks.running_mode = if mode == "quick" { ta_config::benchmark::Mode::Quick } else { ta_config::benchmark::Mode::Full };
+                self.benchmarks.running_mode = ta_config::benchmark::Mode::from_name(mode).unwrap_or_default();
                 self.elsewhere = Elsewhere::Shown;
             }
             // The newest run of the benchmark as one that has just come in.
@@ -1779,6 +1783,7 @@ impl LauncherApp {
             Action::Play => self.play(&[]),
             Action::Benchmark => self.run_benchmark(ta_config::benchmark::Mode::Full),
             Action::QuickBenchmark => self.run_benchmark(ta_config::benchmark::Mode::Quick),
+            Action::StressTest => self.run_benchmark(ta_config::benchmark::Mode::Stress),
             Action::ApplyRecommendation(file) => self.apply_recommendation(&file),
             Action::UndoRecommendation => self.undo_recommendation(),
             Action::UndoReset(commander, before) => {
@@ -5255,22 +5260,23 @@ mod tests {
     /// scenes' passes, the effects test), the settings test's levels, the reference pass; or as
     /// the first benchmark wrote one (`first`: three battles).
     fn sample_report(when: u64, first: bool) -> ta_config::benchmark::Report {
-        use ta_config::benchmark::{CONTENT, Effect, EffectRun, FIRST_PARTS, FULL_PARTS, LEVELS, LevelRun, Memory, Part, PassTime, Report, Sample, Stats, System};
+        use ta_config::benchmark::{CONTENT, Effect, EffectRun, FIRST_PARTS, FORMAT, FULL_PARTS, LEVELS, LevelRun, Memory, Part, PassTime, Report, Sample, Stats, System, WAR, WarStep};
         let stats = |fps: f32, units: u32| Stats { frames: 4000, fps, low1: fps * 0.7, low01: fps * 0.6, frame_ms: 1000.0 / fps, frame_p99: 1400.0 / fps, frame_p50: 1000.0 / fps, frame_p90: 1200.0 / fps, hitches: (fps < 80.0) as u32 * 3, cpu_ms: 4.0, gpu_ms: 900.0 / fps, tick_ms: units as f32 / 900.0, ticks_per_second: 30.0, units };
         let ids: &[&str] = if first { &FIRST_PARTS } else { &FULL_PARTS };
         let passes = |fps: f32| ["shadow", "scene", "reflection", "water and effects", "bloom"].iter().zip([0.1, 0.55, 0.12, 0.08, 0.02]).map(|(pass, share)| PassTime { pass: pass.to_string(), ms: 900.0 / fps * share }).collect();
         let parts: Vec<Part> = ids.iter().enumerate().map(|(i, id)| {
             let fps = 60.0 + i as f32 * 10.0;
-            Part { id: id.to_string(), start: i as f32 * 30.0, seconds: 30.0, stats: stats(fps, match *id { "cinder" => 3544, "swarm" => 20_000, _ => 213 }), passes: if first { Vec::new() } else { passes(fps) }, picture: None }
+            Part { id: id.to_string(), start: i as f32 * 30.0, seconds: 30.0, stats: stats(fps, match *id { "cinder" => 3544, "swarm" | "war" => 20_000, _ => 213 }), passes: if first { Vec::new() } else { passes(fps) }, picture: None }
         }).collect();
         let timeline = (0..640).map(|k| Sample { t: k as f32 * 0.25, part: (k * ids.len() / 640) as u8, fps: 80.0 + (k % 37) as f32, low: 60.0, cpu_ms: 4.0, gpu_ms: 9.0, tick_ms: 0.5, units: 213 }).collect();
         let effects = if first { Vec::new() } else { Effect::ALL.iter().zip([10.0, 8.6, 9.2, 8.1, 10.3, 7.1, 9.1, 10.2, 10.3, 7.9]).map(|(&effect, gpu_ms)| EffectRun { effect, stats: Stats { gpu_ms, frame_ms: gpu_ms + 1.0, ..stats(90.0, 199) } }).collect() };
         Report {
-            format: if first { 1 } else { 2 },
+            format: if first { 1 } else { FORMAT },
             content: if first { 0 } else { CONTENT },
             version: env!("CARGO_PKG_VERSION").into(),
             when,
             effects,
+            war: if first { Vec::new() } else { WAR.iter().zip([320.0, 210.0, 140.0, 76.0, 22.0]).map(|(&units, fps)| WarStep { units, stats: stats(fps, units) }).collect() },
             histogram: if first { Vec::new() } else { vec![900, 1400, 800, 120, 40, 10, 3] },
             system: System { gpu: "NVIDIA GeForce RTX 4080".into(), backend: "Vulkan".into(), driver: "NVIDIA 617.42".into(), cpu: "AMD Ryzen 9 5950X 16-Core Processor".into(), threads: 32, ram_mb: 65_461, vram_mb: 16_048 },
             width: 3840,

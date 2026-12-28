@@ -1880,7 +1880,7 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
             return;
         }
         let Some(state) = &mut self.state else { return };
-        if state.benchmark.is_some() && state.input.benchmark_event(&event) {
+        if state.benchmark.as_ref().is_some_and(|b| !b.ended()) && state.input.benchmark_event(&event) {
             state.window.set_cursor_visible(false);
             return;
         }
@@ -2015,7 +2015,8 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
             return;
         }
         if let Some(s) = &self.state {
-            let capturing = s.screenshot_path.is_some() || s.benchmark.is_some() || s.film.is_some();
+            let ended = s.benchmark.as_ref().is_some_and(|b| b.ended());
+            let capturing = s.screenshot_path.is_some() || s.benchmark.is_some() && !ended || s.film.is_some();
             // Minimised: nothing to draw, and Windows sends no redraws, but the battle goes on (a
             // multiplayer game's above all), and so does a film being made: its frames come from
             // here, thirty a second. (The loop spun a whole core asking for frames, and a film
@@ -2037,6 +2038,10 @@ impl ApplicationHandler<egui_winit::accesskit_winit::Event> for App {
             let mut gap = (!g.vsync && g.fps_limit > 0).then(|| std::time::Duration::from_secs_f64(1.0 / g.fps_limit as f64));
             if g.save_power_in_background && !s.focused() || s.screen == Screen::Playing && s.companion_overlay_open() {
                 gap = Some(gap.map_or(BACKGROUND_FRAME, |g| g.max(BACKGROUND_FRAME)));
+            }
+            // (What a benchmark came to: a page, on a swapchain that does not wait for the screen.)
+            if ended {
+                gap = Some(gap.map_or(PAGE_FRAME, |g| g.max(PAGE_FRAME)));
             }
             if let Some(gap) = gap.filter(|_| !capturing) {
                 let due = s.last_frame + gap;
@@ -2071,6 +2076,8 @@ const HELD_UP_MS: f32 = 500.0;
 /// The time between frames in the background (minimised, or with another window in front and
 /// power saved): thirty a second.
 const BACKGROUND_FRAME: std::time::Duration = std::time::Duration::from_micros(33_333);
+/// A page's, where nothing else holds its frames back.
+const PAGE_FRAME: std::time::Duration = std::time::Duration::from_micros(8_333);
 
 /// The battle behind a dialog over it (see `App::battle_veiled`): how far it is graded down (as
 /// the menus' backdrop, 1), how much it blurs (a fraction of the picture's height), and how dark
@@ -4979,6 +4986,13 @@ impl State {
     fn benchmark_frame(&mut self, event_loop: &ActiveEventLoop, cpu_ms: f32) -> Result<()> {
         use crate::benchmark::Next;
         let Some(bench) = self.benchmark.as_mut() else { return Ok(()) };
+        // (What it came to is on the screen: nothing is measured any more.)
+        if bench.ended() {
+            if bench.closes() {
+                event_loop.exit();
+            }
+            return Ok(());
+        }
         let gpu_ms = self.renderer.gpu_timings().iter().find(|p| p.pass == "frame").map(|p| p.ms);
         let gpu_ms = bench.gpu_sample(self.renderer.gpu_timings_frame(), gpu_ms);
         // The scene's picture, read back on this frame (asked for the frame before).
@@ -5000,6 +5014,12 @@ impl State {
                 }
             }
             Next::Level(_) | Next::Reference | Next::Effect(_) => self.pending_pass = Some(next),
+            Next::Again => {
+                if let Some(copy) = bench.copy() {
+                    self.game.restore(&copy.sim, &copy.ais, copy.sim.tick, None, &mut self.renderer);
+                    self.stage = Some(copy.run.clone());
+                }
+            }
             Next::Load(n) => {
                 // (After the settings test, the player's settings back.)
                 if let Some(saved) = bench.saved.take() {
@@ -5028,7 +5048,12 @@ impl State {
                 ta_config::write_atomic(&bench.out, &serde_json::to_string(&report)?)?;
                 let s = report.scores();
                 log::info!("benchmark: {} (processor {}, graphics {}, memory {}): report written to {}", s.overall, s.cpu, s.gpu, s.ram, bench.out.display());
-                event_loop.exit();
+                bench.end(report);
+                // (A battle that is much for this computer stands still under it, or the word would come in jerks.)
+                self.game.paused |= bench.labours();
+                if bench.closes() {
+                    event_loop.exit();
+                }
             }
         }
         Ok(())
@@ -5047,6 +5072,7 @@ impl State {
         match next {
             Next::Level(level) => level.apply(&mut g),
             Next::Effect(effect) => effect.apply(&mut g),
+            // (The reference pass.)
             _ => {
                 let size = self.window.inner_size();
                 ta_config::Preset::High.apply(&mut g);
@@ -6399,7 +6425,7 @@ impl State {
         // nothing else reaches the battle, which plays the same on every computer.
         if self.unmanned() {
             if self.input.pressed(KeyCode::Escape) || self.game.keys.pressed(&self.input, "quit") {
-                log::info!("benchmark stopped");
+                log::info!("{}", if self.benchmark.as_ref().is_some_and(|b| b.ended()) { "benchmark closed" } else { "benchmark stopped" });
                 self.pending = Some(Transition::Quit);
             }
             self.input.ignore();
@@ -7207,7 +7233,7 @@ impl State {
         let jukebox = &mut self.jukebox;
         let mut jukebox_requests = Vec::new();
         let room = self.intro_room.as_ref().map(|r| (r.ready, r.fade()));
-        let bench = self.benchmark.as_ref();
+        let mut bench = self.benchmark.as_mut();
         let bench_seconds = self.stage.as_ref().filter(|_| screen == Screen::Playing).map(|r| r.seconds(game));
         // (TA's cursor is drawn afresh each frame, if at all.)
         hud.begin_frame();
@@ -7266,8 +7292,8 @@ impl State {
                 career_action = career_window.show(ui.ctx(), profile);
                 return;
             }
-            if let Some(b) = bench {
-                b.overlay(ui.ctx(), bench_seconds, dev.fps, "Esc");
+            if let Some(b) = bench.as_deref_mut() {
+                b.overlay(ui.ctx(), bench_seconds, "Esc");
             }
             match screen {
                 Screen::Intro => {
@@ -7640,7 +7666,7 @@ impl State {
         // (The menus' theme's art for this pass alone; whether its pictures stood behind them.)
         ta_ui::panel::set_art(None);
         self.menu_pictures_shown = menu_pictures_shown || self.menu.walled;
-        self.result_walled = self.game.debrief.take_walled() && self.screen == Screen::Playing;
+        self.result_walled = (self.game.debrief.take_walled() || self.benchmark.as_ref().is_some_and(|b| b.walled())) && self.screen == Screen::Playing;
         crate::ui_walk::frame(&self.egui.ctx, &output, self.frames);
         // Multiplayer: what the interface ordered goes out now, with the frame's other orders,
         // rather than with the next frame's.
@@ -7662,7 +7688,7 @@ impl State {
         // (Nor in a unit's eyes: the mouse looks round there. Shown again, a grabbed pointer was
         // pushed to the window's edge as the view turned, and edge scrolling took the map away
         // from the unit once it was left.)
-        if self.benchmark.is_some() || (self.screen == Screen::Playing && (self.hud.ta_cursor_drawn() || self.perspective.is_some())) || film_alone {
+        if self.benchmark.as_ref().is_some_and(|b| !b.pointed()) || (self.screen == Screen::Playing && (self.hud.ta_cursor_drawn() || self.perspective.is_some())) || film_alone {
             platform.cursor_icon = egui::CursorIcon::None;
         }
         self.egui.state.handle_platform_output(&self.window, platform);
@@ -10108,7 +10134,7 @@ impl State {
             // great word cut on one of its own. They get
             // a moment here, or a notice was over in some pictures before its medal came. Only so often in
             // a row: one that left the page before it was done stays on the list.)
-            self.medals_awaited = if ta_ui::badges::idle(&self.egui.ctx) && self.game.debrief.ready() { 0 } else { self.medals_awaited + 1 };
+            self.medals_awaited = if ta_ui::badges::idle(&self.egui.ctx) && self.game.debrief.ready() && self.benchmark.as_ref().is_none_or(|b| b.ready()) { 0 } else { self.medals_awaited + 1 };
             if (1..=20).contains(&self.medals_awaited) {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }

@@ -1021,6 +1021,11 @@ pub fn back_button_width(ui: &Ui, label: &str) -> f32 {
 /// The button a page is for ("START BATTLE"): its words in worn cream metal between bolted ends, five lamps at its
 /// right, alight while it can be pressed; dim and inert when `enabled` is false.
 pub fn hero_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Response {
+    hero_button_lit(ui, label, size, enabled, 1.0)
+}
+
+/// [`hero_button`] with `lit` (0 to 1) of its lamps alight: one that is pressed by itself once they are out.
+pub fn hero_button_lit(ui: &mut Ui, label: &str, size: Vec2, enabled: bool, lit: f32) -> Response {
     let label = t(label);
     let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
@@ -1040,7 +1045,7 @@ pub fn hero_button(ui: &mut Ui, label: &str, size: Vec2, enabled: bool) -> Respo
         hot,
         down: enabled && response.is_pointer_button_down_on(),
         colour: if enabled { TEXT_BRIGHT } else { STEEL_DIM },
-        lamps: Some([if enabled { 1.0 } else { 0.0 }; 5]),
+        lamps: Some(std::array::from_fn(|k| if enabled { (lit * 5.0 - k as f32).clamp(0.0, 1.0) } else { 0.0 })),
         light: Lamp::Green,
         off: !enabled,
     });
