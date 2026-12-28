@@ -1030,7 +1030,7 @@ fn backdrop_setup(assets: &Assets, settings: &ta_config::Config, last: Option<&s
 }
 
 /// Whether the world that is about to load will be seen with the perspective camera: what only that draws is
-/// then made while it loads (`Renderer::make_shores`). The `menus`' is, but for where they stand before the
+/// then made while it loads (`Renderer::make_ground`). The `menus`' is, but for where they stand before the
 /// wall, which hides it: they need not wait for what may never be looked at. Of battles, `staged` scenes are,
 /// whatever camera the player chose.
 fn seen_in_perspective(settings: &ta_config::Config, menus: bool, staged: bool) -> bool {
@@ -1722,7 +1722,7 @@ impl App {
                     // window stayed black.)
                     renderer.hand_over_models();
                     if perspective {
-                        renderer.make_shores();
+                        renderer.make_ground();
                     }
                     let menu_film = if menu_backdrop { prepare_attract(&mut game, film_plan, &status) } else { None };
                     let run = stage.as_ref().map(|s| crate::stage::StageRun::begin(s, &mut game));
@@ -2397,7 +2397,7 @@ impl State {
         };
         renderer.hand_over_models();
         if !args.classic && seen_in_perspective(&settings, screen != Screen::Playing, benchmark.is_some() || staged.is_some()) {
-            renderer.make_shores();
+            renderer.make_ground();
         }
         if screen == Screen::Playing {
             game.speed = lifecycle::starting_speed(settings.gameplay.speed, setup.local_player, benchmark.is_some() || staged.is_some());

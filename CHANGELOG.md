@@ -154,6 +154,10 @@
   the sand, which stays wet where they have been. White water slaps at the foot of cliffs, and ponds lie
   still. An even white line ran along every coast. This is what the perspective camera sees; the classic
   camera and the Classic world are as they were.
+- Metal worlds are made of metal. Metal Heck, Core Prime and the rest are a dark, worn hull: steel
+  plates with sunken seams and bolts that catch the light, soot, rust, hazard stripes, and gunfire
+  flashing back from the deck at night. Every plate lies where Total Annihilation painted it; up close
+  they were a quilt of pale pink and green. The classic camera and the Classic world are as they were.
 - Units and worlds have a style each: UNIT STYLE and WORLD STYLE (Options, GRAPHICS) take the place
   of ART STYLE, so TA's own units can stand on Reborn's ground, or the other way round. If you had
   chosen Enhanced Classic, both stay with it.
