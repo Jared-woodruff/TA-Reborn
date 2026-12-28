@@ -251,12 +251,7 @@ fn vs_bed(@builtin(vertex_index) vi: u32, d: Deposit) -> BedOut {
         out.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
         return out;
     }
-    let flipped = split_flipped(height_at(origin), height_at(origin + vec2<i32>(1, 0)), height_at(origin + vec2<i32>(0, 1)), height_at(origin + vec2<i32>(1, 1)));
-    var corners = array<vec2<i32>, 6>(vec2<i32>(0, 0), vec2<i32>(1, 1), vec2<i32>(1, 0), vec2<i32>(0, 0), vec2<i32>(0, 1), vec2<i32>(1, 1));
-    if (flipped) {
-        corners = array<vec2<i32>, 6>(vec2<i32>(0, 0), vec2<i32>(0, 1), vec2<i32>(1, 0), vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1));
-    }
-    let cell = min(origin + corners[vi % 6u], heightmap_cells());
+    let cell = mesh_corner(origin, vi % 6u);
     let world = vec3<f32>(f32(cell.x) * 16.0, height_at(cell), f32(cell.y) * 16.0);
     out.world = world;
     out.clip = frame.view_proj * vec4<f32>(world, 1.0);

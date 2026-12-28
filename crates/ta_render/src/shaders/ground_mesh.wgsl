@@ -19,6 +19,17 @@ fn split_flipped(h00: f32, h10: f32, h01: f32, h11: f32) -> bool {
     return range >= 16.0 && abs(h10 - h01) < abs(h00 - h11);
 }
 
+// The heightmap's vertex that vertex `vi` (0 to 5) of cell `origin`'s two triangles is at: they are
+// split along the diagonal `split_flipped` picks. (Both splits wind the same way.)
+fn mesh_corner(origin: vec2<i32>, vi: u32) -> vec2<i32> {
+    let flipped = split_flipped(height_at(origin), height_at(origin + vec2<i32>(1, 0)), height_at(origin + vec2<i32>(0, 1)), height_at(origin + vec2<i32>(1, 1)));
+    var corners = array<vec2<i32>, 6>(vec2<i32>(0, 0), vec2<i32>(1, 1), vec2<i32>(1, 0), vec2<i32>(0, 0), vec2<i32>(0, 1), vec2<i32>(1, 1));
+    if (flipped) {
+        corners = array<vec2<i32>, 6>(vec2<i32>(0, 0), vec2<i32>(0, 1), vec2<i32>(1, 0), vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1));
+    }
+    return min(origin + corners[vi], heightmap_cells());
+}
+
 // Ground height exactly as the terrain mesh interpolates it, at fraction `t` of a cell with
 // those corner heights (HeightField::sample on the CPU matches this).
 fn cell_height(h00: f32, h10: f32, h01: f32, h11: f32, t: vec2<f32>) -> f32 {

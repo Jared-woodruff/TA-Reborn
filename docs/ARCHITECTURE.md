@@ -1247,9 +1247,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * **HD surfaces** (`Lighting::hd_surfaces`, setting `graphics.hd_surfaces`; both
   cameras): once the art is magnified, the ground is sampled with a Catmull-Rom spline through
   the 4×4 art pixels (a quarter blended with a B-spline, overshoot clamped), so the dithered
-  squares become smooth colour with every painted pixel's hue kept; fine grain in proportion
-  to the painted speckle fades in octave by octave as it grows past a few screen pixels, and
-  the smoothed luminance's slope (plus the grain's) relights the ground as relief. Seen grazing,
+  squares become smooth colour with every painted pixel's hue kept. Magnified more (from 0.9
+  down to 0.45 art pixels to one of the screen's), the dither itself is taken out: TA wove its
+  colours from pixels of two or three of its palette, and drawn large that is a cloth of dots.
+  `unwoven` is a quadratic B-spline drawn out by a pixel, whose even and odd weights come to a
+  half each, so a weave of alternate pixels is the one colour it stands for, across, down and
+  both; what the paint has of its own is drawn out again from what lies round it. Fine grain in
+  proportion to the painted speckle fades in octave by octave as it grows past a few screen
+  pixels, and the smoothed luminance's slope (plus the grain's) relights the ground as relief.
+  Seen grazing,
   as from a unit's own eyes, the art is squeezed along the view, and its dither would lie across
   the ground as streaks of colour: there the colours are the art's averaged over a few pixels
   (`calmed_paint`), over two past the HD surfaces' reach. Rain and moonlight (`weathered`) change
@@ -1264,8 +1270,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     art drawn by `tools/terrain/detail.py`): sand, soil, grass, rock, gravel, snow, ice,
     volcanic rock, worn metal and lunar dust, each a tileable 512² map of height and
     brightness, uploaded as one texture array (brightness, the height's slopes across and down,
-    height; the mips fade to level and plain) in the terrain pipeline's group 2 (the water
-    pipeline shares the terrain group and already binds the 16 textures a stage may have). At
+    height; the mips fade to level and plain) with the walls' four faces after them (below) in
+    the terrain pipeline's group 2 (the water pipeline shares the terrain group and already
+    binds the 16 textures a stage may have). At
     each place the shader takes the two materials whose scores (the art averaged over about
     eight pixels: lightness, saturation and hue; the slope) times the world's weights
     (`world_weights` from the OTA's `planet`, set by `Renderer::set_ground_world`) are highest.
@@ -1274,32 +1281,47 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     real places: every ground from sand to snow), with conservative unknown-world fallbacks. This
     operates over the whole map roster; no map is individually repainted. Detail fades
     with the art's screen footprint and grazing-angle anisotropy. Each material is
-    sampled at its own tile (12 to 72 world units) and, for brightness only, as a turned copy
-    3.3 times larger, with explicit gradients (sand's wind ripples keep their direction: its
-    copy is unturned, 1.13 times larger, and takes over in patches, relief and all, so crests
-    fork and the tile does not repeat; the ripples lie low in sheltered patches and fade out
-    before they are too fine on the screen to draw). Where a material applies, the paint's dither
-    gives way to its four-pixel average (light and shade kept), its grain lightens and darkens
-    that, and its slopes relight it as relief. Walls (perspective camera: faces edge-on to or
-    hidden from TA's oblique camera, or steep whatever their facing, judged from the bilinear
-    heightmap's slope so a step a cell wide counts at its full slope) take no top-down material:
-    they are the world's wall material (`wall_surface`: rock, volcanic or lunar rock, plating
-    on metal worlds) projected along the x and z axes, in the region's ground colour with the
-    paint's shade and smears taken out (much less saturated, but on the red planets, whose
-    rock is as red as their ground, and on slate and ice worlds, `terrain_detail::world_wall_colour`;
-    at least three quarters as light as the region's ground, as TA painted the faces towards its
-    camera dark, but on slate and ice worlds, whose ridges and crevasses are dark rock and ice,
-    `world_wall_lift`), rock in beds that
-    are a solid texture in world space
-    (`bedding`: shade, formations, a recess under each ledge, joints, each filtered by its rate
-    on the screen), plating in rows of plates; lit by the sun as it falls on them, the half sky
-    they face and the ground's bounce. Reborn applies more material-specific roughness,
+    sampled at its own tile (12 to 72 world units) and as a turned copy 3.3 times larger, with
+    explicit gradients: the copy evens the tile's repeats out up close, and stands in for it,
+    relief and all, where the camera is too far for the tile's own stones (sand's wind ripples
+    keep their direction: its copy is unturned, 1.13 times larger, and takes over in patches, so
+    crests fork and the tile does not repeat; the ripples lie low in sheltered patches and fade
+    out before they are too fine on the screen to draw). Where a material applies, the paint's
+    dither gives way to its four-pixel average (light and shade kept), its grain lightens and
+    darkens that, the stronger the more speckled the paint is, and its slopes relight it as
+    relief. A hillside TA painted as anything but the map's plain ground, its grass or its snow is
+    rock from ten degrees or so on, whatever its colours. Reborn applies more material-specific roughness,
     relief and cavity shading across a wider useful viewing range; Enhanced Classic keeps
     more painted pattern with gentler detail. The mip chain fades brightness, slopes and
     height toward neutral at distance, with slope filtering to control shimmer. The
     expensive material/relief path is gated by HD surfaces in both cameras; a cheap Reborn
     palette adjustment remains when HD is off. `TA_GROUND_DETAIL=0` leaves the materials out and
-    `TA_GROUND_DEBUG=1` colours each place by its material.
+    `TA_GROUND_DEBUG=1` colours each place by its material; `TA_GROUND_MATERIALS=<folder>` takes
+    that folder's PNGs in place of the shipped ones (`sand.png`, `crag.png`...), no rebuild.
+  * **Walls** (perspective camera; `wall_face` and `wall_surface` in terrain.wgsl, the faces drawn
+    by `tools/terrain/walls.py` with the engine the materials share, `tools/terrain/stone.py`):
+    faces edge-on to or hidden from TA's oblique camera, or steep whatever their facing (judged
+    from the bilinear heightmap's slope, so a step a cell wide counts at its full slope), and in
+    Reborn the painted hillsides of rock from some 25 degrees on, take no top-down material. TA's
+    painting has nothing there but a smear of what lay above. They are one of four faces of stone,
+    512² each (how light it is, its relief's slope across and down, its height):
+    `crag`, broken rock in blocks and ledges, on green, lush, ice, slate, lunar and all other
+    worlds; `strata`, a canyon's jointed beds, on deserts and the red planets; `columns`, basalt
+    broken off in columns, on lava worlds (their gentler slopes crag); `hull`, plates, pipes and
+    ribs, on metal and urban ones (`terrain_detail::world_walls`). A face stands upright on the wall at
+    the nearest of four bearings and two leans, a cliff's and a mountainside's, the next mixed in
+    where it fits nearly as well, the stones that stand out further showing: it is never
+    stretched, and it is drawn at two sizes at once (150 and 43 units on most worlds), the great
+    copy's forms leading and the fine one giving them their grain. Where a wall begins and ends its own
+    stones say so: the furthest out stand in the grass before the rest of the rock does. The
+    ground lies on its ledges, thinning out to their edges (moss, sand, snow; none on a hull). The
+    rock's colour is the region's ground with the paint's shade and smears taken out, or a
+    hillside's own painting, softened (much less saturated, but on the red planets, whose rock is
+    as red as their ground, and on slate and ice worlds, `world_wall_colour`; at least three quarters as
+    light as the region's ground, as TA painted the faces towards its camera dark, but on slate
+    and ice worlds, whose ridges and crevasses are dark rock and ice, `world_wall_lift`), lit by
+    the sun as it falls on them, the half sky they face and the ground's bounce. On Low, without
+    HD surfaces, the walls are their great copy alone.
   * **The world's broad look** (Reborn style, `terrain_detail::world_look` per world family,
     `macro_ground` in terrain.wgsl): painted maps are mosaics of a few plain tiles, flat over
     hundreds of units, so the open ground (where the art's tile is close to one of the map's
@@ -1398,6 +1420,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     uses the same seeded branch layout and leaf texture, so reducing detail does not regrow
     the tree. The cut-out layers' mips keep their coverage (alpha scaled per level). A rock's
     extras give where it meets the ground (`contact`).
+    Boulders and rubble are cut from the solid (`tools/features/boulders.py`): a block or a few
+    split apart, given beds, joints, chipped edges and hollows by a field of distances, and meshed from
+    that so that its edges stay sharp (dual contouring), 1,500 to 3,000 triangles close up and 100 to 270
+    far off: `boulder_round`, `_crag`, `_slab`, `_jag`, `rubble`. The rock's layer holds no
+    colour but its relief (`textures.py`'s `rock`: how light it is, its slope, how weathered),
+    laid on along the world's axes; the four boulders and the rock of before are
+    space's asteroids (`asteroid_*`, `asteroid.png`; an old scene's `boulder_x` is taken for
+    one). `TA_FEATURES=<folder>` takes that folder's `features.glb` and layers in place of the
+    built-in ones, no rebuild.
   * **Choosing** (the game's `features.rs`): TA Reborn's own features (`rebornmodel`: the
     festive ones) are their own models, as made, turned as painted, in their own colours
     (`FoliageModel::own`: the needles and bark as their textures are, the snow and the festive
@@ -1409,7 +1440,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     of the crown's lit three fifths), foot and all. Its kind comes from its world and shape
     (`kind_of`: green worlds' narrow trees are conifers, lush worlds' wide ones jungle giants,
     Oolok trees tubers, archipelago trees tropical; shrubs bushes; lush and tropical foliage
-    ground plants, not vines; rocks boulders (tall ones pillars; not rubble), spires rock
+    ground plants, not vines; rocks boulders (tall ones pillars; not rubble), by world as TA
+    painted them (`boulders_of`: worn round and flat on deserts, jagged on Mars, worn and broken
+    on the moons, blocks broken off the hills elsewhere), the variants stretched least out of
+    their shape, spires rock
     spires, slate's fog strata clusters of blades, crystal worlds' spires crystals over a plate,
     ice chunks shards (ice shines; crystals have a material of their own, see Shading); acid gasbags as TA paints them (a round camouflage bag on a braided tether, rooted in a pod: five variants by tether length, the one whose height fits the painting picked and the bag kept round), lava energy
     nodes (crystal tubes, their tips glowing: COLOR_0's alpha on opaque layers), Mars plants as TA paints them (a knot of small bulbs, thin tendrils winding flat over the ground and following its slope: `FoliageInstance::extra.y`),
@@ -1479,7 +1513,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     blue. Where a rock meets the ground the contact occlusion map darkens the ground under its
     own outline, a mask of its lower half as a unit's (`Footprint::of_rock`,
     `occlusion::rock_occluder`; a square as wide as a cluster's farthest splinter lay round ice
-    and spires like a stain). A burning tree chars and glows,
+    and spires like a stain), and the ground's own dust lies on it (`weathered`: the painted
+    ground's colour at its foot, read from the tiles' mean colours, on what is turned up, where
+    it has weathered and round its foot), so that a rock belongs where it lies. A burning tree
+    chars and glows,
     its flames in its crown (`FeatureView::flames` → `Effects::tree_flames`).
     Reborn emphasizes leaf transmission and physical crystal sheen; Enhanced Classic uses
     more wrapped crown light and restrained transmission/gloss. Both keep the source-derived
@@ -1690,9 +1727,14 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   nodes: `sprites::painted_lying`, low or no taller than half again their footprint's length
   with their painting round the anchor, and no 3D stand-in; of TA Reborn's own, with 3D trees
   off, those under 20 high: presents, a sleigh, lanterns on the snow, not its cottages) the perspective camera lays on the
-  ground as TA showed them, north up and draped over the ground in 8 × 8 cells, their outlines
-  smooth and lit as the ground they lie on (`SpriteLayer::Lying`, `vs_lying`/`fs_lying`); the
-  classic camera shows them as TA did.
+  ground as TA showed them, north up, their outlines smooth and lit as the ground they lie on
+  (`SpriteLayer::Lying`, `fs_lying`); the classic camera shows them as TA did. They and the decals
+  (scorch and tread marks, painted shadows) lie on the ground's own triangles under the perspective
+  camera: `SpriteRenderer::lay` lists the heightmap's cells under each picture in view, one
+  instance a cell, `vs_laid` puts the cell's corners where the ground's mesh has them
+  (`ground_mesh.wgsl`) and finds the picture for them, and what of a cell lies past the picture's
+  edge is left out. (Draped by corners of their own they cut into every slope that bends under
+  them, a scorch mark on a hillside in hard-edged shards.)
 * **Metal deposits** (`ore.rs`, `ore/assay.rs`, `ore/grow.rs`, `shaders/ore.wgsl`; the game's
   `ore.rs`): under the perspective camera, over a world drawn as Reborn draws it, a deposit richer
   than the plain ground is native metal breaking through the ground, grown at load from its own

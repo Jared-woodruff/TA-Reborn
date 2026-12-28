@@ -536,7 +536,7 @@ impl FeatureView {
                         Kind::Pipe => strokes.get(&id).and_then(|s| pipework(library, p, s)),
                         Kind::Barrier => strokes.get(&id).and_then(|s| barriers(library, p, s)),
                         k if k.vehicle() => vehicle(library, kind, p),
-                        _ => stand_in(library, kind, p, v.upright),
+                        _ => stand_in(library, kind, p, v.upright, &def.world),
                     };
                     stand_ins += v.stand_in.is_some() as usize;
                 }
@@ -917,10 +917,27 @@ pub(crate) const BURNT_OUT: (u32, u32, f32) = (BURNT_TEAM, BURNT_LIGHTS, BURNT_S
 /// A climatic optimizer's lamp (linear): the pale yellow TA paints it.
 const OPTIMIZER_LAMP: [f32; 3] = [0.79, 0.66, 0.15];
 
-/// The 3D stand-in of a kind for a painting `p`, if the kind has models. A painting drawn flat
-/// on the ground (not `upright`) sizes its model by its width alone.
-fn stand_in(library: &FoliageLibrary, kind: Kind, p: &Painting, upright: bool) -> Option<StandIn> {
-    let variants = library.variants(kind.prefix());
+/// The boulders that stand in for a world's rocks, as TA painted them there: worn round and
+/// flat on its deserts, jagged on Mars, worn and broken on its moons, flat beds and blocks on
+/// slate, and blocks broken off the hills everywhere else.
+fn boulders_of(world: &str) -> [&'static str; 2] {
+    let world = world.to_ascii_lowercase();
+    let has = |names: &[&str]| names.iter().any(|n| world.contains(n));
+    if has(&["mars"]) {
+        ["boulder_jag_", "boulder_crag_"]
+    } else if has(&["desert"]) {
+        ["boulder_round_", "boulder_slab_"]
+    } else if has(&["moon", "lunar"]) {
+        ["boulder_round_", "boulder_crag_"]
+    } else {
+        ["boulder_crag_", "boulder_slab_"]
+    }
+}
+
+/// The 3D stand-in of a kind for a painting `p` on a `world` of that name, if the kind has
+/// models. A painting drawn flat on the ground (not `upright`) sizes its model by its width alone.
+fn stand_in(library: &FoliageLibrary, kind: Kind, p: &Painting, upright: bool, world: &str) -> Option<StandIn> {
+    let variants = if kind == Kind::Boulder { boulders_of(world).iter().flat_map(|b| library.variants(b)).collect() } else { library.variants(kind.prefix()) };
     if variants.is_empty() {
         return None;
     }
@@ -951,9 +968,9 @@ fn stand_in(library: &FoliageLibrary, kind: Kind, p: &Painting, upright: bool) -
         let best = models.iter().map(misfit).fold(f32::MAX, f32::min);
         models.retain(|v| misfit(v) <= best + 0.08);
     }
-    if kind == Kind::Hoodoos {
-        // (The clusters stretched least out of their shape: a wide painting's spires in a row,
-        // not a few stretched fat.)
+    if matches!(kind, Kind::Hoodoos | Kind::Boulder) {
+        // (Those stretched least out of their shape: a wide painting's spires in a row, not a few
+        // stretched fat; a low painting's boulder a slab, not a block flattened.)
         let stretch = |&(_, s): &(FoliageModelId, [f32; 3])| (s[1] / s[0]).ln().abs();
         let best = models.iter().map(stretch).fold(f32::MAX, f32::min);
         models.retain(|v| stretch(v) <= best + 0.25);
@@ -1483,6 +1500,18 @@ mod tests {
     }
 
     #[test]
+    fn every_world_has_boulders_of_its_own() {
+        // (The worlds TA's rocks and the maps' name.)
+        for world in ["greenworld", "desert", "wetdesert", "lush", "mars", "moon", "lava", "slate", "Archipelago", "", "a mod's"] {
+            let kinds = boulders_of(world);
+            assert_ne!(kinds[0], kinds[1], "{world}");
+        }
+        assert_eq!(boulders_of("Mars"), boulders_of("mars"));
+        assert_ne!(boulders_of("mars"), boulders_of("moon"));
+        assert_ne!(boulders_of("desert"), boulders_of("greenworld"));
+    }
+
+    #[test]
     fn wreck_ground_contact_follows_rest_hierarchy_and_ignores_selection_plate() {
         use ta_formats::model3do::{Model3do, Piece, Primitive};
         let fixed = |y: i32| [0, y * 65536, 0];
@@ -1729,7 +1758,7 @@ mod tests {
             }
             // The leaves as bright as the painting's lit side (if a little less saturated), which
             // is brighter than the crown's mean.
-            let si = stand_in(&library, kind, &p, true).unwrap();
+            let si = stand_in(&library, kind, &p, true, &def.world).unwrap();
             let lum = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
             assert!((lum(si.leaf) - lum(p.crown_lit)).abs() < 1e-4, "{name}: leaves {:?}, painted {:?}", si.leaf, p.crown_lit);
         }

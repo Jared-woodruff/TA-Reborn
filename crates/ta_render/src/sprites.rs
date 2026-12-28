@@ -6,11 +6,9 @@ use ta_formats::image::Palette;
 
 use crate::util::{DEPTH_FORMAT, depth_state};
 
-/// Vertices of a lying sprite: 8 x 8 cells of two triangles (see `vs_lying` in sprite.wgsl).
-const LYING_VERTICES: u32 = 8 * 8 * 6;
-/// Vertices of a decal: up to 4 x 4 cells of two triangles, draped over the ground by the
-/// perspective camera (see `vs_decal` in sprite.wgsl).
-const DECAL_VERTICES: u32 = 4 * 4 * 6;
+/// The most cells of the ground that pictures are laid on in a frame (four megabytes of them): a
+/// battle's four hundred scorch marks come to some twenty thousand.
+const MOST_LAID: usize = 1 << 19;
 
 /// Side the atlas starts at; it grows as big mods fill it (see [`SpriteAtlas::grow`]).
 const ATLAS_START: u32 = 4096;
@@ -87,6 +85,48 @@ impl SpriteInstance {
         self.params[2] = s.clamp(0.0, 1.0);
         self
     }
+}
+
+/// A cell of the ground that a flat picture lies on (`vs_laid` in sprite.wgsl): the picture, by its
+/// place among the frame's sprites, and the cell, x and z from the map's north-west corner in 16
+/// bits each.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq, Eq)]
+struct LaidCell {
+    sprite: u32,
+    cell: u32,
+}
+
+/// Calls `each` with every cell (16 units a side, of a map of `cells`) that the picture `s` of the
+/// frame `f` lies on, laid flat round its anchor and turned as `vs_laid` in sprite.wgsl turns it,
+/// but for those out of the view (`min` to `max`, on the ground).
+fn cells_under(s: &SpriteInstance, f: &FrameInfo, cells: [u32; 2], (min, max): (glam::Vec2, glam::Vec2), mut each: impl FnMut(u32, u32)) {
+    let [w, h, origin_x, origin_y] = f.geom;
+    let scale = s.params[1];
+    let (sin, cos) = s.params[3].sin_cos();
+    // The picture's middle from its anchor, along its own axes, and its half size.
+    let (u, v) = ((w * 0.5 - origin_x) * scale, (h * 0.5 - origin_y) * scale);
+    let (across, down) = (w * 0.5 * scale.abs(), h * 0.5 * scale.abs());
+    let middle = [s.pos[0] + u * cos - v * sin, s.pos[2] + u * sin + v * cos];
+    let reach = [across * cos.abs() + down * sin.abs(), across * sin.abs() + down * cos.abs()];
+    // (A place that is no number gives no cells.)
+    let from = |i: usize, seen: f32| ((middle[i] - reach[i]).max(seen) / 16.0).floor().max(0.0) as u32;
+    let to = |i: usize, seen: f32| ((middle[i] + reach[i]).min(seen) / 16.0).ceil().clamp(0.0, cells[i] as f32) as u32;
+    // How far a cell reaches from its middle along either of the picture's axes.
+    let cell = 8.0 * (sin.abs() + cos.abs());
+    for z in from(1, min.y)..to(1, max.y) {
+        for x in from(0, min.x)..to(0, max.x) {
+            let d = [x as f32 * 16.0 + 8.0 - middle[0], z as f32 * 16.0 + 8.0 - middle[1]];
+            if (d[0] * cos + d[1] * sin).abs() <= across + cell && (d[1] * cos - d[0] * sin).abs() <= down + cell {
+                each(x, z);
+            }
+        }
+    }
+}
+
+/// The sprites' shader: how the ground's mesh is made comes before it (`vs_laid` lies on it).
+pub(crate) fn shader_source() -> String {
+    format!("{}\n{}", crate::wgsl!("ground_mesh.wgsl"), crate::wgsl!("sprite.wgsl"))
 }
 
 /// Whether a feature standing `height` tall on a footprint `footprint` squares across (its
@@ -626,8 +666,10 @@ pub struct SpriteRenderer {
     frame_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
+    /// The classic camera's decals; and what the perspective camera lays on the ground, decals and
+    /// features painted lying.
     decal: wgpu::RenderPipeline,
-    lying: wgpu::RenderPipeline,
+    laid: [wgpu::RenderPipeline; 2],
     cutout: wgpu::RenderPipeline,
     additive: wgpu::RenderPipeline,
     smoke: wgpu::RenderPipeline,
@@ -637,6 +679,14 @@ pub struct SpriteRenderer {
     /// Each layer's instances (first, count): decals, billboards, effects, smoke, lying.
     batches: [(u32, u32); 5],
     staging: Vec<SpriteInstance>,
+    /// The ground the flat pictures lie on: its heights, and its size in cells.
+    ground: (wgpu::TextureView, [u32; 2]),
+    /// The ground's cells under this frame's decals and lying features (`lay`; first, count), and
+    /// whether the decals lie on them (the perspective camera) or are drawn flat (the classic one).
+    cells: Vec<LaidCell>,
+    cell_buffer: wgpu::Buffer,
+    cell_batches: [(u32, u32); 2],
+    draped: bool,
     reflection_instances: wgpu::Buffer,
     reflection_staging: Vec<SpriteInstance>,
     reflection_batches: [(u32, u32); 2],
@@ -665,9 +715,22 @@ impl SpriteRenderer {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: S::FRAGMENT, ty: B::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                // (This frame's sprites, and the ground's heights: see `vs_laid`.)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: S::VERTEX,
+                    ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: S::VERTEX,
+                    ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
-        let shader = crate::util::shader(device, "sprites", crate::wgsl!("sprite.wgsl"));
+        let shader = crate::util::shader(device, "sprites", &shader_source());
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprites"),
             bind_group_layouts: &[Some(frame_layout), Some(&layout)],
@@ -678,6 +741,11 @@ impl SpriteRenderer {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32, 2 => Float32x4, 3 => Float32x4],
         })];
+        let cell_layout = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<LaidCell>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Uint32, 1 => Uint32],
+        })];
         // The scene pass's pipelines, or with `mirrored` those of the reflection pass.
         let make_for = |label: &str, vs: &str, fs: &str, blend: Option<wgpu::BlendState>, depth: wgpu::DepthStencilState, mirrored: bool| {
             // Billboards' outlines become coverage (anti-aliased edges) when multisampling.
@@ -685,7 +753,7 @@ impl SpriteRenderer {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers: &instance_layout, compilation_options: Default::default() },
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers: if vs == "vs_laid" { &cell_layout } else { &instance_layout }, compilation_options: Default::default() },
                 primitive: if mirrored { crate::reflection::primitive() } else { wgpu::PrimitiveState { cull_mode: None, ..Default::default() } },
                 depth_stencil: Some(depth),
                 multisample: wgpu::MultisampleState { count: if mirrored { 1 } else { samples }, alpha_to_coverage_enabled: coverage, ..Default::default() },
@@ -714,7 +782,10 @@ impl SpriteRenderer {
             ..depth_state(false)
         };
         let decal = make("sprite decal", "vs_decal", "fs_decal", premultiplied, decal_depth.clone());
-        let lying = make("sprite lying", "vs_lying", "fs_lying", premultiplied, decal_depth);
+        let laid = [
+            make("sprite decal on the ground", "vs_laid", "fs_decal", premultiplied, decal_depth.clone()),
+            make("sprite lying", "vs_laid", "fs_lying", premultiplied, decal_depth),
+        ];
         let cutout = make("sprite billboard", "vs_billboard", "fs_cutout", None, depth_state(true));
         let additive = make("sprite additive", "vs_effect", "fs_additive", additive_blend, wgpu::DepthStencilState { depth_write_enabled: Some(false), ..depth_state(false) });
         let smoke = make("sprite smoke", "vs_effect", "fs_smoke", premultiplied, wgpu::DepthStencilState { depth_write_enabled: Some(false), ..depth_state(false) });
@@ -741,8 +812,20 @@ impl SpriteRenderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let bind_group = Self::make_bind_group(device, &layout, &frame_buffer, &texture, &sampler);
         let instance_buffer = Self::make_instances(device, 4096);
+        // (No ground before a map is loaded.)
+        let nowhere = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sprites, no ground"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let ground = (nowhere.create_view(&Default::default()), [0; 2]);
+        let bind_group = Self::make_bind_group(device, &layout, &frame_buffer, &texture, &sampler, &instance_buffer, &ground.0);
         SpriteRenderer {
             atlas,
             max_side,
@@ -753,7 +836,7 @@ impl SpriteRenderer {
             bind_group,
             sampler,
             decal,
-            lying,
+            laid,
             cutout,
             additive,
             smoke,
@@ -761,6 +844,11 @@ impl SpriteRenderer {
             instance_buffer,
             batches: [(0, 0); 5],
             staging: Vec::new(),
+            ground,
+            cells: Vec::new(),
+            cell_buffer: Self::make_cells(device, 4096),
+            cell_batches: [(0, 0); 2],
+            draped: false,
             reflection_instances: Self::make_instances(device, 1024),
             reflection_staging: Vec::new(),
             reflection_batches: [(0, 0); 2],
@@ -790,6 +878,16 @@ impl SpriteRenderer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sprite instances"),
             size: (n * std::mem::size_of::<SpriteInstance>()) as u64,
+            // (Read by their place too: see `LaidCell`.)
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn make_cells(device: &wgpu::Device, n: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sprites' ground cells"),
+            size: (n * std::mem::size_of::<LaidCell>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
@@ -801,6 +899,8 @@ impl SpriteRenderer {
         frames: &wgpu::Buffer,
         texture: &wgpu::Texture,
         sampler: &wgpu::Sampler,
+        instances: &wgpu::Buffer,
+        heights: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sprites"),
@@ -812,8 +912,21 @@ impl SpriteRenderer {
                     resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
                 },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: instances.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(heights) },
             ],
         })
+    }
+
+    /// The bind group anew, one of what it holds having been made anew.
+    fn rebind(&mut self, device: &wgpu::Device) {
+        self.bind_group = Self::make_bind_group(device, &self.layout, &self.frame_buffer, &self.texture, &self.sampler, &self.instance_buffer, &self.ground.0);
+    }
+
+    /// The ground there is from now on: its heights, and its size in cells.
+    pub(crate) fn set_ground(&mut self, device: &wgpu::Device, heights: &wgpu::TextureView, cells: [u32; 2]) {
+        self.ground = (heights.clone(), cells);
+        self.rebind(device);
     }
 
     /// Uploads the atlas and this frame's instances (decals, billboards, effects, smoke and the
@@ -845,9 +958,9 @@ impl SpriteRenderer {
                     usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
-                self.bind_group = Self::make_bind_group(device, &self.layout, &self.frame_buffer, &self.texture, &self.sampler);
+                self.rebind(device);
             } else if resized {
-                self.bind_group = Self::make_bind_group(device, &self.layout, &self.frame_buffer, &self.texture, &self.sampler);
+                self.rebind(device);
             }
             queue.write_buffer(&self.frame_buffer, 0, bytemuck::cast_slice(&self.atlas.frames));
             self.atlas.dirty = false;
@@ -865,25 +978,65 @@ impl SpriteRenderer {
         let bytes = (self.staging.len() * std::mem::size_of::<SpriteInstance>()) as u64;
         if bytes > self.instance_buffer.size() {
             self.instance_buffer = Self::make_instances(device, self.staging.len().next_power_of_two());
+            self.rebind(device);
         }
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&self.staging));
     }
 
+    /// Lays this frame's flat pictures on the ground, for the camera drawing it: finds the ground's
+    /// cells under each that are in its view (`min` to `max`, on the ground). Under the classic
+    /// camera (`perspective` false) the decals are drawn flat, as TA's are.
+    pub(crate) fn lay(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, perspective: bool, view: (glam::Vec2, glam::Vec2)) {
+        self.draped = perspective;
+        self.cells.clear();
+        for (batch, layer) in [0usize, 4].into_iter().enumerate() {
+            let start = self.cells.len();
+            let (first, count) = self.batches[layer];
+            if perspective || layer != 0 {
+                for sprite in first..first + count {
+                    let s = &self.staging[sprite as usize];
+                    let Some(frame) = self.atlas.frames.get(s.frame as usize) else { continue };
+                    let cells = &mut self.cells;
+                    cells_under(s, frame, self.ground.1, view, |x, z| {
+                        if cells.len() < MOST_LAID {
+                            cells.push(LaidCell { sprite, cell: x | z << 16 });
+                        }
+                    });
+                }
+            }
+            self.cell_batches[batch] = (start as u32, (self.cells.len() - start) as u32);
+        }
+        if self.cells.is_empty() {
+            return;
+        }
+        if std::mem::size_of_val(self.cells.as_slice()) as u64 > self.cell_buffer.size() {
+            self.cell_buffer = Self::make_cells(device, self.cells.len().next_power_of_two());
+        }
+        queue.write_buffer(&self.cell_buffer, 0, bytemuck::cast_slice(&self.cells));
+    }
+
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, layer: SpriteLayer) {
         let (index, pipeline) = match layer {
+            SpriteLayer::Decal if self.draped => return self.draw_laid(pass, 0),
             SpriteLayer::Decal => (0, &self.decal),
             SpriteLayer::Billboard => (1, &self.cutout),
             SpriteLayer::Effect => (2, &self.additive),
             SpriteLayer::Smoke => (3, &self.smoke),
-            SpriteLayer::Lying => (4, &self.lying),
+            SpriteLayer::Lying => return self.draw_laid(pass, 1),
         };
-        // (A lying sprite is a grid of 8 x 8 cells, a decal of up to 4 x 4, draped over the ground.)
-        let vertices = match layer {
-            SpriteLayer::Lying => LYING_VERTICES,
-            SpriteLayer::Decal => DECAL_VERTICES,
-            _ => 6,
-        };
-        self.draw_batch(pass, index, pipeline, vertices);
+        self.draw_batch(pass, index, pipeline);
+    }
+
+    /// Draws the pictures laid on the ground: the decals (0) or the features painted lying (1).
+    fn draw_laid<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, batch: usize) {
+        let (first, count) = self.cell_batches[batch];
+        if count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.laid[batch]);
+        pass.set_bind_group(1, &self.bind_group, &[]);
+        pass.set_vertex_buffer(0, self.cell_buffer.slice(..));
+        pass.draw(0..6, first..first + count);
     }
 
     /// Sort translucent layers for the camera actually drawing this frame (including photos).
@@ -934,10 +1087,10 @@ impl SpriteRenderer {
             }
             return;
         }
-        self.draw_batch(pass, index, pipeline, 6);
+        self.draw_batch(pass, index, pipeline);
     }
 
-    fn draw_batch<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, index: usize, pipeline: &'a wgpu::RenderPipeline, vertices: u32) {
+    fn draw_batch<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, index: usize, pipeline: &'a wgpu::RenderPipeline) {
         let (first, count) = self.batches[index];
         if count == 0 {
             return;
@@ -945,7 +1098,7 @@ impl SpriteRenderer {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(1, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-        pass.draw(0..vertices, first..first + count);
+        pass.draw(0..6, first..first + count);
     }
 }
 
@@ -973,6 +1126,39 @@ mod tests {
         assert_eq!(sprites.map(|s| s.frame), [0, 1, 2], "a mirrored view can reverse two plumes");
     }
 
+    /// Every cell of the ground a flat picture touches is told, once, however the picture is turned,
+    /// and hardly any that it does not; none beyond the map or out of the view.
+    #[test]
+    fn a_picture_lies_on_every_cell_it_touches() {
+        use glam::Vec2;
+        use std::collections::HashSet;
+        let frame = FrameInfo { uv: [0.0; 4], geom: [64.0, 40.0, 10.0, 30.0] };
+        let everywhere = (Vec2::splat(-1e6), Vec2::splat(1e6));
+        let under = |s: &SpriteInstance, cells: [u32; 2], view: (Vec2, Vec2)| {
+            let mut told = HashSet::new();
+            cells_under(s, &frame, cells, view, |x, z| assert!(told.insert((x, z)), "{x}, {z} told twice"));
+            told
+        };
+        for turn in [0.0f32, 0.4, 1.57, 3.0, -2.2] {
+            let s = SpriteInstance::new([200.0, 5.0, 150.0], SpriteId(0)).scale(1.5).rotation(turn);
+            let told = under(&s, [64, 64], everywhere);
+            // (Where the picture's texels fall, as `vs_decal` in sprite.wgsl turns them.)
+            let (sin, cos) = turn.sin_cos();
+            let texels = (0..=160).flat_map(|v| (0..=256).map(move |u| [(u as f32 / 4.0 - 10.0) * 1.5, (v as f32 / 4.0 - 30.0) * 1.5]));
+            let touched: HashSet<(u32, u32)> = texels.map(|[u, v]| (((200.0 + u * cos - v * sin) / 16.0) as u32, ((150.0 + u * sin + v * cos) / 16.0) as u32)).collect();
+            assert!(touched.is_subset(&told), "turned {turn}: {:?} left out", touched.difference(&told));
+            assert!(told.len() <= touched.len() + 14, "turned {turn}: {} cells for the {} it touches", told.len(), touched.len());
+            // What is out of the view, or beyond the map's edges, is left out.
+            let near = under(&s, [64, 64], (Vec2::new(208.0, 0.0), Vec2::new(1024.0, 1024.0)));
+            assert!(near.iter().all(|c| c.0 >= 13) && near == told.iter().copied().filter(|c| c.0 >= 13).collect());
+            assert!(under(&s, [13, 9], everywhere).iter().all(|c| c.0 < 13 && c.1 < 9));
+            assert!(under(&s, [0, 0], everywhere).is_empty(), "no map, no ground");
+        }
+        for corner in [[-300.0, 0.0, 40.0], [f32::NAN, 0.0, 40.0]] {
+            assert!(under(&SpriteInstance::new(corner, SpriteId(0)), [64, 64], everywhere).is_empty(), "{corner:?}");
+        }
+    }
+
     #[test]
     #[ignore = "requires a GPU; run explicitly for rendering changes"]
     fn gpu_sprite_filter_stays_in_frame_and_effects_do_not_sway() {
@@ -993,7 +1179,7 @@ mod tests {
 struct Frame {{ view_proj: mat4x4<f32>, billboard_right: vec4<f32>, billboard_up: vec4<f32>, camera_pos: vec4<f32>, wind: vec4<f32>, }};
 var<private> frame: Frame;
 fn wind_bend(p: vec3<f32>, h: f32, rise: f32) -> vec3<f32> {{ return vec3<f32>(2.0, 0.0, 0.0); }}
-@group(0) @binding(3) var<storage, read_write> results: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> results: array<vec4<f32>>;
 @compute @workgroup_size(1)
 fn check() {{
     frame.view_proj = mat4x4<f32>(vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0));
@@ -1034,7 +1220,7 @@ fn check() {{
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: frames.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 3, resource: results.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: results.as_entire_binding() },
             ],
         });
         let mut encoder = device.create_command_encoder(&Default::default());

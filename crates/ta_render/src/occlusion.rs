@@ -440,7 +440,7 @@ struct OcclusionUniform {
 /// with a mask), and the rows after them, the 3D rocks' and vehicles'.
 const ATLAS_COLUMNS: usize = 32;
 const ATLAS_ROWS: usize = 64;
-const ROCK_ROWS: usize = 2;
+const ROCK_ROWS: usize = 3;
 
 /// The contact occlusion map and the pass that draws it.
 pub(crate) struct OcclusionMap {

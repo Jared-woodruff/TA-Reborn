@@ -141,6 +141,15 @@
   ground in the shape Total Annihilation painted for each world, veins and nuggets and splashes, with
   the ground stained round it. It was a ring of grey stones with a few crystals. The classic camera and
   the Classic world keep the paintings themselves, and the map editor shows what a battle will.
+- Rock is rock. Cliffs, canyon walls and rocky hillsides are drawn in relief, each world in its own
+  stone: broken crags with moss or snow on their ledges, a canyon's jointed beds in the desert and
+  on Mars, columns of basalt on lava worlds, and plates, pipes and ribs down the walls of a metal
+  world. They were smooth, or smeared with stripes. This is what the perspective camera sees; the
+  classic camera and TA's paintings are as they were.
+- Boulders are broken off those hills: blocks with sharp edges, beds and cracks, worn round in the
+  desert, jagged on Mars, with the dust or moss of the ground they lie on. They were rounded lumps.
+- The ground has new sand, soil, rock, gravel, snow, ice, lava rock and steel close up. The weave of
+  coloured dots that Total Annihilation painted its ground with no longer shows when you zoom in.
 - Units and worlds have a style each: UNIT STYLE and WORLD STYLE (Options, GRAPHICS) take the place
   of ART STYLE, so TA's own units can stand on Reborn's ground, or the other way round. If you had
   chosen Enhanced Classic, both stay with it.
@@ -243,6 +252,8 @@
 ### Fixed
 - An explosion leaves a burnt patch with ragged edges on the ground. It was made of small square
   blocks, plain to see from low over the battlefield.
+- Burnt patches, tank tracks and all that is painted flat on the ground lie on a hillside whole. They
+  broke into shards there.
 - Players in black and in dark blue can be told on the statistics' graphs and the allies' and companion
   screens: their lines and bars have a pale edge.
 - The D-gun's ball goes as far as in TA: 240 pixels, the D-gun's range, ordered or fired by hand. It
