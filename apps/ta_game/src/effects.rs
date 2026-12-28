@@ -113,6 +113,15 @@ impl LookSum {
         }
     }
 
+    /// Another sum's frames as well.
+    fn and(&mut self, other: LookSum) {
+        self.biggest = self.biggest.max(other.biggest);
+        self.weight += other.weight;
+        for (sum, theirs) in self.sum.iter_mut().zip(other.sum) {
+            *sum += theirs;
+        }
+    }
+
     fn colour(&mut self, [r, g, b]: [u8; 3], pixels: f64) {
         let w = (r as f64 + g as f64 + b as f64) / 765.0 * pixels;
         self.sum[0] += r as f64 * w;

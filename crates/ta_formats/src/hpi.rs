@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use memmap2::Mmap;
+use rayon::prelude::*;
 
 use crate::bin::{Budget, cstr_at, slice, table, u32_at, u8_at};
 use crate::{FormatError, Result};
@@ -31,6 +32,9 @@ const SQSH_MARKER: u32 = 0x4853_5153; // "SQSH"
 const HEADER_LEN: usize = 20;
 const CHUNK_LEN: usize = 65536;
 const CHUNK_HEADER_LEN: usize = 19;
+/// From how many chunks on a file is worth reading on every core (1 MiB: a few milliseconds'
+/// work, see [`HpiArchive::read_on_every_core`]).
+const MANY_CHUNKS: usize = 16;
 const MAX_DIR_DEPTH: usize = 32;
 const MAX_DIRECTORY_BYTES: usize = 64 << 20;
 /// Whole-file readers reject larger entries before allocating (also used by the VFS).
@@ -174,6 +178,64 @@ impl HpiArchive {
         let mut out = Vec::new();
         self.read_with(file, |piece| out.extend_from_slice(piece))?;
         Ok(out)
+    }
+
+    /// [`HpiArchive::read`] for a large file whose reader waits for the whole of it (a mod's
+    /// explosions may be 200 MiB of animation): its chunks, each packed on its own, are
+    /// decompressed side by side. It returns what `read` returns, and fails as it fails.
+    ///
+    /// The thread may take up other work of rayon's while it waits: never call it while holding
+    /// what that work may wait for (a lock, a cell being filled).
+    pub fn read_on_every_core(&self, file: &HpiFile) -> Result<Vec<u8>> {
+        match self.chunks_side_by_side(file) {
+            Some(bytes) => Ok(bytes),
+            None => self.read(file),
+        }
+    }
+
+    /// A large file's chunks read side by side. Nothing if it is too small to be worth it, or is
+    /// not laid out as packers lay a file out (a chunk to each 64 KiB of it), or is damaged:
+    /// [`HpiArchive::read`] reads such a one, or says what is wrong with it.
+    fn chunks_side_by_side(&self, file: &HpiFile) -> Option<Vec<u8>> {
+        let size = file.size as usize;
+        let count = size.div_ceil(CHUNK_LEN);
+        if count < MANY_CHUNKS || size > MAX_FILE_BYTES {
+            return None;
+        }
+        // Where each chunk's bytes are, every one of them in the archive before any is read.
+        let packed = file.compression != Compression::None;
+        let mut at = file.offset as usize;
+        let mut chunks = Vec::with_capacity(count);
+        let mut lengths = Vec::new();
+        if packed {
+            lengths.resize(count * 4, 0);
+            self.read_decrypted_into(at, &mut lengths).ok()?;
+            at += lengths.len();
+        }
+        for i in 0..count {
+            let len = if packed { u32_at(&lengths, i * 4).ok()? as usize } else { CHUNK_LEN.min(size - i * CHUNK_LEN) };
+            if packed && !(CHUNK_HEADER_LEN..=CHUNK_LEN * 2).contains(&len) {
+                return None;
+            }
+            slice(self.backing.bytes(), at, len).ok()?;
+            chunks.push((at, len));
+            at += len;
+        }
+        let mut bytes = vec![0u8; size];
+        bytes.par_chunks_mut(CHUNK_LEN).zip(chunks).with_min_len(4).try_for_each_init(
+            || (Vec::new(), Vec::new(), None),
+            |(chunk, plain, zlib), (out, (at, len))| {
+                if !packed {
+                    return self.read_decrypted_into(at, out).ok();
+                }
+                chunk.resize(len, 0);
+                self.read_decrypted_into(at, chunk).ok()?;
+                plain.clear();
+                decode_chunk(chunk, plain, out.len(), zlib).ok()?;
+                (plain.len() == out.len()).then(|| out.copy_from_slice(plain))
+            },
+        )?;
+        Some(bytes)
     }
 
     /// Reads a file a piece at a time (at most 64 KiB each, in order), handing each piece to
