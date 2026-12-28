@@ -15,18 +15,12 @@ struct VsOut {
     @location(5) life_b: vec4<f32>,
 };
 
-// Six vertices a cell, its two triangles, split along the diagonal `split_flipped` picks.
+// Six vertices a cell, its two triangles (see `mesh_corner`).
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32, @location(0) chunk: vec2<u32>) -> VsOut {
     let q = vi / 6u;
     let origin = vec2<i32>(chunk * params.chunk_cells + vec2<u32>(q % params.chunk_cells, q / params.chunk_cells));
-    let flipped = split_flipped(height_at(origin), height_at(origin + vec2<i32>(1, 0)), height_at(origin + vec2<i32>(0, 1)), height_at(origin + vec2<i32>(1, 1)));
-    // (Both splits wind the same way.)
-    var corners = array<vec2<i32>, 6>(vec2<i32>(0, 0), vec2<i32>(1, 1), vec2<i32>(1, 0), vec2<i32>(0, 0), vec2<i32>(0, 1), vec2<i32>(1, 1));
-    if (flipped) {
-        corners = array<vec2<i32>, 6>(vec2<i32>(0, 0), vec2<i32>(0, 1), vec2<i32>(1, 0), vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1));
-    }
-    let cell = min(origin + corners[vi % 6u], vec2<i32>(params.cells));
+    let cell = mesh_corner(origin, vi % 6u);
     let h = height_at(cell);
     let world = vec3<f32>(f32(cell.x) * 16.0, h, f32(cell.y) * 16.0);
 
@@ -79,111 +73,105 @@ struct Rock {
 // TA's art was painted for one oblique view from the south: a steep face turned from it (east,
 // west, north, and a single-cell step) only gets a smear of what lay above it in the picture,
 // and a steep face towards it was painted dark. Walls are drawn as a material of their own
-// instead, in the colours of the ground around: the world's wall material (rock, volcanic rock,
-// lunar rock or plating) projected on the wall along fixed axes (never stretched), rock in
-// layered beds, plating in rows of plates.
+// instead, in the colours of the ground around: the world's face (`world_walls` in
+// terrain_detail.rs: broken crag, a canyon's jointed beds, basalt columns, a metal world's hull)
+// stood upright on them, never stretched, at two sizes at once: the great copy's forms lead, the
+// fine one gives them their grain.
 
-// Bedding of a rock wall at `world`: beds a few units thick (their surfaces a solid texture in
-// world space, waving gently, so they run on across the mesh's facets), grouped in formations;
-// each bed its own shade, a shadowed recess under each ledge, joints through alternate beds.
-// Every term fades to its mean as it gets finer than the pixels (`dwx`, `dwy`: the world
-// position's change per pixel; `footprint` the horizontal one). x = shade, y = the ledges'
-// tilt of the normal (up), z = joints (0..1).
-fn bedding(world: vec3<f32>, dwx: vec3<f32>, dwy: vec3<f32>, footprint: f32) -> vec3<f32> {
-    let w1 = noise_d(world.xz * 0.006);
-    let w2 = noise_d(world.xz * 0.03 + vec2<f32>(7.1, 3.3));
-    let s = (world.y + w1.x * 5.0 + w2.x * 0.8) * 0.16;
-    // Beds 3.5 to 9 units thick (`depth` keeps rising: 1 + 0.276 cos > 0).
-    let depth = s + 0.12 * sin(2.3 * s);
-    let ds = 1.0 + 0.276 * cos(2.3 * s);
-    let grad = vec3<f32>(w1.y * 0.03 + w2.y * 0.024, 1.0, w1.z * 0.03 + w2.z * 0.024) * 0.16 * ds;
-    // Beds per pixel.
-    let rate = max(abs(dot(grad, dwx)), abs(dot(grad, dwy)));
-    let bed = floor(depth);
-    let bed_k = 1.0 - smoothstep(0.2, 0.5, rate);
-    var shade = 1.0 + (hash01(bed) - 0.5) * 0.26 * bed_k;
-    // Formations of about four beds, their edges softened as they get finer.
-    let d2 = depth * 0.25 + 0.37;
-    let f2 = floor(d2);
-    let form = mix(hash01(f2 + 1000.0 - 1.0), hash01(f2 + 1000.0), smoothstep(0.0, 0.2 + rate * 0.25, fract(d2)));
-    shade *= 1.0 + (form - 0.5) * 0.3 * (1.0 - smoothstep(0.25, 0.7, rate * 0.25));
-    // A recess under each ledge (the top fifth of each bed), its edges filtered over the
-    // pixel; far off, its mean.
-    let lip_k = 1.0 - smoothstep(0.12, 0.35, rate);
-    let w = max(rate, 0.05);
-    let recess = pulse_filtered(depth, 0.8, 0.2, w);
-    shade *= 1.0 - 0.3 * mix(0.2, recess, lip_k);
-    let tilt = (pulse_filtered(depth, 0.0, 0.08, w) - 0.5 * recess) * 0.5 * lip_k;
-    let joint = (1.0 - smoothstep(0.0, 0.06, abs(noise(world.xz * 0.07 + vec2<f32>(bed * 3.1, bed * 1.7)))))
-        * step(0.5, fract(bed * 0.618)) * (1.0 - smoothstep(0.8, 2.0, footprint));
-    return vec3<f32>(shade, tilt, joint);
-}
+// A wall's face at a place: how light it is there (a factor on the rock's colour, 1 on average),
+// its relief's slope (units of height a unit, a vector in the world) and its height (0 deepest,
+// 1 furthest out of the wall).
+struct Face {
+    light: f32,
+    slope: vec3<f32>,
+    height: f32,
+};
 
-// A random number (0..1) for a whole number `b`.
-fn hash01(b: f32) -> f32 {
-    return f32(hash_u32(bitcast<u32>(i32(b)))) / 4294967295.0;
-}
+// The slope at either end of a channel of the faces' texture (`SLOPE` in tools/terrain/walls.py),
+// and where the faces lie in it (`WALLS` in terrain_detail.rs, after the ten materials).
+const FACE_SLOPE: f32 = 2.5;
+const FACE_CRAG: f32 = 10.0;
+const FACE_STRATA: f32 = 11.0;
+const FACE_COLUMNS: f32 = 12.0;
 
-// The integral of a pulse train (1 over [a, a + b) of every unit), and its mean over a window
-// `w` wide around `x`: the pulse filtered by a pixel.
-fn pulse_integral(x: f32, a: f32, b: f32) -> f32 {
-    return floor(x) * b + clamp(fract(x) - a, 0.0, b);
-}
-
-fn pulse_filtered(x: f32, a: f32, b: f32, w: f32) -> f32 {
-    return (pulse_integral(x + w * 0.5, a, b) - pulse_integral(x - w * 0.5, a, b)) / w;
-}
-
-// A wall at `world` (normal `n`) in colour `base`, of material `m` (see `wall_material`):
-// the material's grain and relief projected on the wall along the x and z axes (weighted by
-// how far the wall faces along each), rock in beds (`strata`: how much, 0..1), plating in rows
-// (`plates`). `hd` = the HD surfaces' share (the material's texture only with them).
-fn wall_surface(world: vec3<f32>, n: vec3<f32>, base: vec3<f32>, m: u32, art: ArtFilter, hd: f32, reborn: f32, strata: f32, plates: bool) -> Rock {
-    var r: Rock;
-    var color = base;
-    var normal = n;
-    if (hd > 0.0) {
-        var wa = n.z * n.z;
-        var wb = n.x * n.x;
-        wa *= wa;
-        wb *= wb;
-        let sum = max(wa + wb, 1e-4);
-        wa /= sum;
-        wb /= sum;
-        // (Its two faces' detail in a loop, `material_detail` written once: see `noise_sum`.)
-        var da = vec4<f32>(0.0);
-        var db = vec4<f32>(0.0);
-        for (var j = 0u; j < 2u; j++) {
-            let face = material_detail(m, select(world.xy, world.zy, j == 1u), select(art.dwx.xy, art.dwx.zy, j == 1u), select(art.dwy.xy, art.dwy.zy, j == 1u));
-            if (j == 0u) {
-                da = face;
-            } else {
-                db = face;
-            }
+// The world's face at `world` on a wall that faces `n` (`dwx`, `dwy`: the position's change per
+// screen pixel), `fine` of its fine copy (0..1).
+fn wall_face(world: vec3<f32>, n: vec3<f32>, dwx: vec3<f32>, dwy: vec3<f32>, fine: f32) -> Face {
+    // It stands one of four ways round the compass and as steep as a cliff or a mountainside
+    // (drawn out down the slope, so that it is not squeezed there): the way that fits most nearly,
+    // and, where the next fits nearly as well, that mixed in, the stones that stand out further
+    // showing.
+    let level = length(n.xz);
+    let facing = n.xz / max(level, 1e-4);
+    var ways = array<vec2<f32>, 4>(vec2<f32>(0.0, 1.0), vec2<f32>(0.70711, 0.70711), vec2<f32>(1.0, 0.0), vec2<f32>(0.70711, -0.70711));
+    // (The cosines of how far the wall's lean is from 72 and from 40 degrees.)
+    let leans = vec2<f32>(0.951 * level + 0.309 * n.y, 0.643 * level + 0.766 * n.y);
+    var first = 0u;
+    var second = 0u;
+    var near = -1.0;
+    var next = -1.0;
+    for (var i = 0u; i < 8u; i++) {
+        let k = abs(dot(facing, ways[i % 4u])) * leans[i / 4u];
+        if (k > near) {
+            next = near;
+            second = first;
+            near = k;
+            first = i;
+        } else if (k > next) {
+            next = k;
+            second = i;
         }
-        let d = da * wa + db * wb;
-        color *= (1.0 + d.x * MATERIAL_GRAIN[m] * mix(0.16, 0.76, reborn) * hd) * (1.0 - max(d.w, 0.0) * 0.15 * reborn * hd);
-        let lit = clamp(frame.sun_color.a / 0.35, 0.0, 2.0);
-        normal = normalize(normal - (vec3<f32>(da.y, da.z, 0.0) * wa + vec3<f32>(0.0, db.z, db.y) * wb) * lit * mix(0.45, 0.88, reborn) * hd);
     }
-    if (plates) {
-        // Rows of plates every 12 units up the wall, seams every 32 along it, grime streaking
-        // down; the seams filtered over the pixel.
-        let up = max(abs(art.dwx.y), abs(art.dwy.y));
-        let along = select(world.z, world.x, abs(n.z) > abs(n.x));
-        let across = max(length(art.dwx.xz), length(art.dwy.xz));
-        let row = pulse_filtered(world.y / 12.0, 0.0, 0.05, max(up / 12.0, 0.02));
-        let seam = pulse_filtered(along / 32.0, 0.0, 0.02, max(across / 32.0, 0.01));
-        let streak = noise(vec2<f32>(along * 0.15, world.y * 0.01)) * 0.5 + 0.5;
-        color *= (1.0 - 0.45 * max(row, seam)) * mix(1.0, 0.82, streak);
-    } else if (strata > 0.0) {
-        let b = bedding(world, art.dwx, art.dwy, art.footprint);
-        color *= mix(1.0, b.x * (1.0 - 0.35 * b.z), strata);
-        normal = normalize(normal + vec3<f32>(0.0, b.y * strata, 0.0));
+    let down = vec3<f32>(facing.x * n.y, -level, facing.y * n.y);
+    let share = 0.5 - 0.5 * smoothstep(0.0, 0.07, near - next);
+    var out = Face(0.0, vec3<f32>(0.0), 0.0);
+    var total = 0.0;
+    for (var j = 0u; j < select(1u, 2u, share > 0.01); j++) {
+        let which = select(first, second, j == 1u);
+        let along = vec2<f32>(ways[which % 4u].y, -ways[which % 4u].x);
+        // (A canyon's beds alike on both, so that they run on level from a cliff to a slope; basalt
+        // stands in columns on a cliff only, and lies broken on a slope.)
+        let drawn = select(select(1.05, 1.5, which >= 4u), 1.25, detail_world.walls.x == FACE_STRATA);
+        let layer = i32(select(detail_world.walls.x, FACE_CRAG, which >= 4u && detail_world.walls.x == FACE_COLUMNS));
+        // (Bent slowly, a few units, so that its repeats do not stand in line; a bed of rock stays
+        // nearly level.)
+        let u = dot(world.xz, along);
+        let bent = vec2<f32>(u + 7.0 * sin(world.y * 0.024 + u * 0.011), -world.y * drawn + 5.0 * sin(u * 0.0103 + 2.0) + 2.0 * sin(u * 0.031));
+        let dx = vec2<f32>(dot(dwx.xz, along), -dwx.y * drawn);
+        let dy = vec2<f32>(dot(dwy.xz, along), -dwy.y * drawn);
+        var light = 1.0;
+        var slope = vec2<f32>(0.0);
+        var height = 0.0;
+        for (var i = 0u; i < select(1u, 2u, fine > 0.0); i++) {
+            let size = select(detail_world.walls.y, detail_world.walls.z, i == 1u);
+            let k = select(1.0, WALL_FINE * fine, i == 1u);
+            let t = textureSampleGrad(detail_maps, detail_sampler, bent / size + select(vec2<f32>(0.0), vec2<f32>(0.37, 0.11), i == 1u), layer, dx / size, dy / size);
+            light *= 1.0 + (t.r * 255.0 / 128.0 - 1.0) * k;
+            slope += (t.gb * 255.0 - 128.0) / 127.0 * FACE_SLOPE * k;
+            height += select(t.a, (t.a - 0.5) * 0.5 * k, i == 1u);
+        }
+        let w = select(1.0 - share, share, j == 1u) * (0.05 + height * height * height);
+        out.light += light * w;
+        out.slope += (vec3<f32>(along.x, 0.0, along.y) * slope.x + down * slope.y) * w;
+        out.height += height * w;
+        total += w;
     }
-    r.color = color;
-    r.normal = normal;
-    return r;
+    return Face(out.light / total, out.slope / total, saturate(out.height / total));
+}
+
+// How much of its fine copy a face takes: its grain, not more forms (none that show on a hull,
+// whose pipes and plates have one size).
+const WALL_FINE: f32 = 0.45;
+
+// A wall of colour `base` facing `n` with the face `face` on it, `ground` the colour of the ground of
+// the region, which lies on its ledges (moss, sand, snow; `walls.w`, how much).
+fn wall_surface(n: vec3<f32>, base: vec3<f32>, face: Face, ground: vec3<f32>, reborn: f32) -> Rock {
+    let lit = clamp(frame.sun_color.a / 0.35, 0.0, 1.2);
+    let normal = normalize(n - (face.slope - n * dot(n, face.slope)) * lit * mix(0.6, 1.0, reborn));
+    // (Thinning out towards a ledge's edge and into its cracks: with a hard edge it was
+    // camouflage paint.)
+    let ledge = smoothstep(0.42, 0.98, normal.y) * smoothstep(0.4, 1.15, face.light) * detail_world.walls.w * mix(0.6, 1.0, reborn);
+    return Rock(mix(base, ground, ledge) * mix(1.0, face.light, mix(0.7, 1.0, reborn)), normal);
 }
 
 // The world's wall material: plating on metal worlds, volcanic rock on lava worlds, lunar rock
@@ -381,10 +369,11 @@ fn seam_calm(xz: vec2<f32>, beyond: f32) -> f32 {
 // HD surfaces, up close: magnified, TA's ground art is a grid of square pixels, reduced to 256
 // colours with dithering. A Catmull-Rom spline through the 4×4 art pixels around the sample
 // keeps every painted pixel's colour (the sand's grains, the rocks' speckle) but joins them
-// with smooth curves instead of square steps; a quarter of a cubic B-spline (which averages
-// the dither pattern out) calms the dithering's harshest contrast, and the spline's overshoot
-// is clamped to the pixels around. The smoothed luminance's slope becomes relief under the
-// dynamic sun.
+// with smooth curves instead of square steps, its overshoot clamped to the pixels around. The
+// more it is magnified, the more a softer curve takes over that the dither's weave of every
+// other pixel does not pass at all (`unwoven`): red and olive threads knitted over Mars, tweed
+// over a desert were the ground as first painted, before its colours were reduced. The softer
+// curve's slope becomes relief under the dynamic sun.
 struct HdGround {
     color: vec3<f32>,
     // Luminance gradient (per art pixel) of the smoothed art.
@@ -400,28 +389,37 @@ fn catmull_rom(t: f32) -> vec4<f32> {
     return vec4<f32>(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2) * 0.5;
 }
 
-// Uniform cubic B-spline weights for the four texels around fraction `t`, and their
-// derivatives.
+// Weights for the four texels around fraction `t` of a smooth curve (a quadratic B-spline drawn
+// out by a pixel) whose even weights and odd ones each come to a half, so that what differs from
+// one pixel to the next and is alike in every other one averages out wherever it is sampled; and
+// their derivatives.
+fn unwoven(t: f32) -> vec4<f32> {
+    let u = 1.0 - t;
+    let m = 0.375 - 0.5 * (0.5 - t) * (0.5 - t);
+    return vec4<f32>(0.25 * u * u, 0.25 * u * u + m, 0.25 * t * t + m, 0.25 * t * t);
+}
+
+fn unwoven_d(t: f32) -> vec4<f32> {
+    return 0.5 * vec4<f32>(t - 1.0, -t, 1.0 - t, t);
+}
+
+// Uniform cubic B-spline weights for the four texels around fraction `t`.
 fn bspline(t: f32) -> vec4<f32> {
     let u = 1.0 - t;
     return vec4<f32>(u * u * u, 3.0 * t * t * t - 6.0 * t * t + 4.0, -3.0 * t * t * t + 3.0 * t * t + 3.0 * t + 1.0, t * t * t) / 6.0;
 }
 
-fn bspline_d(t: f32) -> vec4<f32> {
-    let u = 1.0 - t;
-    return vec4<f32>(-u * u, 3.0 * t * t - 4.0 * t, -3.0 * t * t + 2.0 * t + 1.0, t * t) * 0.5;
-}
-
-fn hd_ground(px: vec2<f32>) -> HdGround {
+// The art at `px` as an HD surface, `large` how much it is magnified (0..1, see `unwoven`).
+fn hd_ground(px: vec2<f32>, large: f32) -> HdGround {
     let p = px - 0.5;
     let base = vec2<i32>(floor(p));
     let f = p - floor(p);
-    let bx = bspline(f.x);
-    let by = bspline(f.y);
+    let bx = unwoven(f.x);
+    let by = unwoven(f.y);
     let cx = catmull_rom(f.x);
     let cy = catmull_rom(f.y);
-    let dx = bspline_d(f.x);
-    let dy = bspline_d(f.y);
+    let dx = unwoven_d(f.x);
+    let dy = unwoven_d(f.y);
     var sharp = vec3<f32>(0.0);
     var soft = vec3<f32>(0.0);
     var lo = vec3<f32>(1e9);
@@ -446,7 +444,7 @@ fn hd_ground(px: vec2<f32>) -> HdGround {
             }
         }
     }
-    out.color = mix(clamp(sharp, lo, hi), soft, 0.25);
+    out.color = mix(clamp(sharp, lo, hi), soft, mix(0.25, 1.0, large));
     m /= 16.0;
     out.energy = sqrt(max(m2 / 16.0 - m * m, 0.0));
     return out;
@@ -522,16 +520,19 @@ struct DetailWorld {
     // at luminance 1, a its value), strength (xyz theirs, w 1 for dark flows), grade (x
     // desaturation, y value swing, z patch size, w region size).
     look: array<vec4<f32>, 5>,
+    // The walls' face (WorldWalls in terrain_detail.rs): x its layer of `detail_maps`, y and z the
+    // sizes of its two copies (world units a tile), w how much of the ground lies on its ledges.
+    walls: vec4<f32>,
 };
 @group(2) @binding(2) var<uniform> detail_world: DetailWorld;
 
 // Each material's tile (world units), how much its grain lightens and darkens the painted colour,
 // and its relief (world units of height over its range).
 var<private> MATERIAL_TILE: array<f32, 10> = array<f32, 10>(36.0, 18.0, 12.0, 56.0, 18.0, 72.0, 72.0, 26.0, 40.0, 56.0);
-var<private> MATERIAL_GRAIN: array<f32, 10> = array<f32, 10>(0.55, 0.6, 0.7, 0.6, 0.7, 0.3, 0.45, 0.6, 0.5, 0.55);
+var<private> MATERIAL_GRAIN: array<f32, 10> = array<f32, 10>(0.65, 0.95, 0.7, 0.6, 0.7, 0.3, 0.45, 0.6, 0.5, 0.65);
 // (The relief tilts the surface a few tens of degrees at most where the material's texture is
 // sharp: sand, soil, grass, gravel and volcanic grit are fine stuff, rock and regolith rougher.)
-var<private> MATERIAL_RELIEF: array<f32, 10> = array<f32, 10>(0.5, 0.35, 0.65, 0.8, 0.3, 2.4, 1.4, 0.35, 0.75, 1.0);
+var<private> MATERIAL_RELIEF: array<f32, 10> = array<f32, 10>(0.5, 0.6, 0.65, 0.8, 0.3, 2.4, 1.4, 0.35, 0.75, 1.0);
 // How much of the paint's light and shade a material evens out (its own grain stands in): much on
 // sand and snow, little on rock, where the painted cracks and ledges are the point.
 var<private> MATERIAL_SMOOTH: array<f32, 10> = array<f32, 10>(0.6, 0.3, 0.35, 0.12, 0.2, 0.6, 0.45, 0.2, 0.3, 0.35);
@@ -557,10 +558,11 @@ struct GroundMaterial {
 };
 
 // What the ground is made of where its painted colour (averaged over eight art pixels or so,
-// linear: the dither's speckle would make the guess speckle too) is `c` and the slope `steep` (0
-// level): scores for each material from the colour's lightness, saturation and hue and the slope,
-// times the world's weights; the best two.
-fn ground_material(c: vec3<f32>, steep: f32) -> GroundMaterial {
+// linear: the dither's speckle would make the guess speckle too) is `c`, the slope `steep` (0
+// level) and `stony` how much of a hillside of rock TA painted there (see `ground_color`): scores
+// for each material from the colour's lightness, saturation and hue and the slope, times the
+// world's weights; the best two.
+fn ground_material(c: vec3<f32>, steep: f32, stony: f32) -> GroundMaterial {
     let s = sqrt(max(c, vec3<f32>(0.0)));
     let l = dot(s, vec3<f32>(0.2126, 0.7152, 0.0722));
     let hi = max(max(s.r, s.g), s.b);
@@ -575,7 +577,7 @@ fn ground_material(c: vec3<f32>, steep: f32) -> GroundMaterial {
     score[1] = smoothstep(0.0, 0.08, warm) * smoothstep(0.1, 0.22, l) * (1.0 - smoothstep(0.42, 0.58, l)) * (1.0 - smoothstep(0.03, 0.1, green));
     score[2] = smoothstep(0.01, 0.07, green);
     // Rock: grey, or steep. Gravel: greyish (only worlds of it weigh it much).
-    score[3] = (1.0 - smoothstep(0.1, 0.3, sat)) * 0.6 + smoothstep(0.3, 0.6, steep);
+    score[3] = max((1.0 - smoothstep(0.1, 0.3, sat)) * 0.6 + smoothstep(0.3, 0.6, steep), stony);
     score[4] = (1.0 - smoothstep(0.2, 0.4, sat)) * 0.55;
     // Snow: near white. Ice: light and blue.
     score[5] = smoothstep(0.68, 0.85, l) * (1.0 - smoothstep(0.15, 0.3, sat));
@@ -592,6 +594,9 @@ fn ground_material(c: vec3<f32>, steep: f32) -> GroundMaterial {
     score[7] = max(score[7], smoothstep(1.0, 1.5, detail_weight(7u)) * (1.0 - smoothstep(0.45, 0.7, l)) * 0.58);
     score[8] = max(score[8], select(0.0, 0.75, detail_world.flags.x > 0.5));
     score[9] = max(score[9], smoothstep(1.0, 1.6, detail_weight(9u)) * 0.62);
+    // (A hillside's red and pale beds are its rock, whatever sand and soil have their colours.)
+    score[0] *= 1.0 - 0.75 * stony;
+    score[1] *= 1.0 - 0.75 * stony;
     var g: GroundMaterial;
     var best = 0.0;
     var second = 0.0;
@@ -723,7 +728,8 @@ fn far_surface(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> FarSurface {
 fn material_detail(m: u32, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let tile = MATERIAL_TILE[m];
     let t = textureSampleGrad(detail_maps, detail_sampler, xz / tile, m, dx / tile, dy / tile);
-    // A copy three times larger and turned lightens and darkens it, so the tiling does not show.
+    // A copy three times larger and turned lightens and darkens it, so the tiling does not show,
+    // and stands in for it, relief and all, where the camera is too far for its own stones.
     // (Sand's is not turned, only a little larger: its ripples keep the wind's direction.)
     let sand = m == 0u;
     var rot = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
@@ -732,10 +738,18 @@ fn material_detail(m: u32, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<
     }
     let big = tile * select(3.3, 1.13, sand);
     let t2 = textureSampleGrad(detail_maps, detail_sampler, rot * xz / big + vec2<f32>(0.37, 0.71), m, rot * dx / big, rot * dy / big);
-    var bright = mix(t.r, t2.r, 0.35) * 2.0 - 1.0;
-    // (Stored as the height's change per texel times six; a texel is tile / 512 world units.)
-    var slope = ((t.gb * 255.0 - 128.0) / 127.0) * (512.0 / (6.0 * tile)) * MATERIAL_RELIEF[m];
-    var height = t.a;
+    // (Texels of its own to a pixel: from two or so on, it blurs. Not a metal world's plates,
+    // which would lie across themselves.)
+    let rho = max(length(dx), length(dy));
+    let off = select(smoothstep(1.5, 7.0, rho * 512.0 / tile), 0.0, sand || m == 8u);
+    var bright = mix(t.r, t2.r, mix(0.35, 0.7, off)) * 2.0 - 1.0;
+    // (Stored as the height's change per texel times six; a texel is tile / 512 world units. The
+    // copy's stones are as much taller as they are wider, and its slopes are turned back.)
+    let steepness = 512.0 / (6.0 * tile) * MATERIAL_RELIEF[m];
+    let slope1 = ((t.gb * 255.0 - 128.0) / 127.0) * steepness;
+    let slope3 = ((t2.gb * 255.0 - 128.0) / 127.0) * steepness;
+    var slope = mix(slope1, slope3 * rot, 0.7 * off);
+    var height = mix(t.a, t2.a, 0.7 * off);
     // (The sand's noise, or the turf's, in one loop: see `noise_sum`.)
     var points = array<vec2<f32>, 4>(xz / 26.0, vec2<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
     if (sand) {
@@ -748,7 +762,7 @@ fn material_detail(m: u32, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<
         // low; and they fade out before a ripple is too narrow on the screen to draw (into
         // corduroy, or a shimmer).
         let swap = smoothstep(-0.12, 0.12, wild.x + 0.5 * wild.y);
-        let slope2 = ((t2.gb * 255.0 - 128.0) / 127.0) * (512.0 / (6.0 * big)) * MATERIAL_RELIEF[m];
+        let slope2 = slope3 / 1.13;
         let lie = mix(0.4, 1.0, smoothstep(-0.2, 0.15, wild.z + 0.5 * wild.w));
         let fine = 1.0 - smoothstep(0.15, 0.4, min(length(dx), length(dy)));
         bright = (mix(t.r, t2.r, swap) * 2.0 - 1.0) * mix(0.6, 1.0, lie) * mix(0.5, 1.0, fine);
@@ -762,14 +776,12 @@ fn material_detail(m: u32, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<
         let turf = saturate(frame.ao.w);
         let growth = mix(0.45, 0.9, smoothstep(-0.35, 0.4, wild.x));
         bright = mix(bright, (mix(t.r, t2.r, 0.45) * 2.0 - 1.0) * 0.85, turf);
-        let broad_slope = transpose(rot) * ((t2.gb * 255.0 - 128.0) / 127.0)
-            * (512.0 / (6.0 * big)) * MATERIAL_RELIEF[m];
-        slope = mix(slope, (slope * 0.28 + broad_slope * 0.3) * growth, turf);
+        slope = mix(slope, (slope * 0.28 + slope3 * rot * 0.09) * growth, turf);
     }
     // Relief and cavities disappear gradually as the texture footprint grows. This keeps
     // distant gravel, snow crystals and brushed metal from turning into sparkling noise.
-    let rho = max(length(dx), length(dy));
-    let relief_filter = 1.0 - smoothstep(tile / 48.0, tile / 10.0, rho);
+    let reach = mix(tile, big, off);
+    let relief_filter = 1.0 - smoothstep(reach / 48.0, reach / 10.0, rho);
     // (Limited by its length, not per axis: clamped per axis, the steepest texels' normals all
     // snapped to the four diagonals, a grid of scales in the sun.)
     slope *= min(1.0, 0.9 / max(length(slope), 1e-4));
@@ -777,13 +789,14 @@ fn material_detail(m: u32, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<
 }
 
 // How much the art at `a` is the map's plain ground (1) rather than a feature, a road, a
-// marking or a hill painted on it (0): how near its tile's mean colour is to a plain tile's.
-fn plain_ground(a: vec2<f32>) -> f32 {
+// marking or a hill painted on it (0): how near its colour (at mip `lod`: 5, a tile's mean) is to a
+// plain tile's.
+fn plain_ground(a: vec2<f32>, lod: f32) -> f32 {
     let count = min(plain_tiles.count.x, 16u);
     if (count == 0u) {
         return 0.0;
     }
-    let s = sqrt(max(art_sample(a, 5.0, 0.0), vec3<f32>(0.0)));
+    let s = sqrt(max(art_sample(a, lod, 0.0), vec3<f32>(0.0)));
     var d = 1e9;
     for (var i = 0u; i < count; i++) {
         d = min(d, distance(s, plain_tiles.tiles[i].rgb));
@@ -1319,8 +1332,9 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     var n = normalize(in.normal);
     var stretched = 0.0;
     var steep = 0.0;
+    var stony = 0.0;
+    var rocky = 0.0;
     var painted = 1.0;
-    var rise = 0.0;
     if (beyond_on()) {
         var gs: vec2<f32>;
         if (in_beyond <= 0.0) {
@@ -1335,10 +1349,38 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         painted = (1.0 - 0.5 * gs.y * shown.mirrored.y) * inv;
         stretched = 1.0 - smoothstep(0.22, 0.45, painted);
         steep = 1.0 - smoothstep(0.38, 0.6, inv);
-        rise = 16.0 * length(gs);
-        n = normalize(mix(n, vec3<f32>(-gs.x, 1.0, -gs.y) * inv, max(stretched, steep)));
+        // Gentler slopes are rock too (Reborn) where TA painted them as anything but the map's own
+        // plain ground, its grass or its snow: a hillside of stones, in the painting's colours, and
+        // where it is gentler still (from ten degrees or so on) ground of rock, not of sand or soil.
+        // (Not a metal world's: ramps, with their markings.)
+        let slope_k = reborn * (1.0 - smoothstep(0.955, 0.985, inv)) * (1.0 - smoothstep(0.25, 1.0, shown.blur)) * (1.0 - shown.far)
+            * (1.0 - detail_world.flags.x);
+        if (slope_k > 0.0) {
+            let paint = sqrt(max(shown_color(art_sample(shown.px, 3.5, 0.0), shown), vec3<f32>(0.0)));
+            let grass = smoothstep(0.01, 0.05, paint.g - max(paint.r, paint.b)) * saturate(detail_weight(2u));
+            let white = smoothstep(0.6, 0.78, dot(paint, vec3<f32>(0.2126, 0.7152, 0.0722))) * saturate(detail_weight(5u));
+            stony = slope_k * (1.0 - plain_ground(shown.px, 4.0)) * (1.0 - max(grass, white));
+            rocky = stony * (1.0 - smoothstep(0.78, 0.9, inv));
+        }
+        n = normalize(mix(n, vec3<f32>(-gs.x, 1.0, -gs.y) * inv, max(max(stretched, steep), rocky)));
     }
-    let wall = max(stretched, steep);
+    var wall = max(max(stretched, steep), rocky);
+    // (How much of it the painting is no guide to, neither for its colour nor for its light.)
+    let turned = max(stretched, steep) / max(wall, 1e-3);
+    var wall_share = max(max(stretched * mix(0.8, 1.0, reborn), steep * mix(0.35, 1.0, reborn)), rocky);
+    var face = Face(1.0, vec3<f32>(0.0), 0.5);
+    if (wall > 0.0) {
+        face = wall_face(in.world, n, art.dwx, art.dwy, finish * detail_k);
+        // Where a wall begins and ends, its own stones say: the furthest out stand in the grass
+        // before the rest of the rock does, and the ground lies in between them (as long as the
+        // pixels are fine enough to show them, else an even edge).
+        let broken = (1.0 - smoothstep(1.5, 5.0, footprint)) * (1.0 - smoothstep(0.25, 1.0, shown.blur));
+        let gap = (1.0 - saturate(0.5 + (face.height - 0.5) * 1.8)) * 0.7;
+        wall = mix(wall, saturate((wall - gap) / 0.3), broken);
+        wall_share = mix(wall_share, saturate((wall_share - gap) / 0.3) , broken);
+        face.light = mix(1.0, face.light, 1.0 - smoothstep(0.25, 1.0, shown.blur));
+        face.slope *= 1.0 - smoothstep(0.25, 1.0, shown.blur);
+    }
     if (far_k > 0.0) {
         n = normalize(n + vec3<f32>(-far_surf.slope.x, 0.0, -far_surf.slope.y) * far_k);
     }
@@ -1370,7 +1412,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         if (shown.far < 1.0) {
             seen = mix(shown_color(art_soft(shown.px, 3u), shown), painted_albedo, shown.far);
         }
-        let gm = ground_material(seen, 1.0 - n.y);
+        let gm = ground_material(seen, 1.0 - n.y, stony);
         if (detail_world.flags.y > 0.5) {
             mat_check = vec4<f32>(material_check_colour(gm.a), gm.sure * mat_k);
         }
@@ -1425,15 +1467,18 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // the materials' read it alike, at the same place; looked up once, by whichever asks first.
     // Never negative once looked up.)
     var soft2 = vec3<f32>(-1.0);
+    // How speckled the paint is there: a coarser ground, its material's grain as much stronger.
+    var speckled = 0.0;
     if (hd > 0.0) {
-        let g = hd_ground(shown.px);
-        // (Where the colour is calmed, the texture comes from the grain below instead: turned up
-        // very close, down where the view grazes.)
-        var color = shown_color(g.color, shown);
-        if (calmed > 0.0) {
-            soft2 = art_soft(shown.px, 2u);
-            color = mix(color, calmed_paint(g.color, shown_color(soft2, shown), grazing, reborn), calmed);
-        }
+        let large = smoothstep(0.9, 0.45, art.rho);
+        let g = hd_ground(shown.px, large);
+        // (Unwoven, what the paint has of its own is drawn out from what lies round it, as clear as
+        // before; where the colour is calmed, the texture comes from the grain below instead:
+        // turned up very close, down where the view grazes.)
+        soft2 = art_soft(shown.px, 2u);
+        let paint = max(g.color + (g.color - soft2) * 0.6 * large, 0.25 * g.color);
+        let color_shown = shown_color(paint, shown);
+        var color = mix(color_shown, calmed_paint(paint, shown_color(soft2, shown), grazing, reborn), calmed);
         color = weathered(color, weather);
         // Grain as strong as the painted speckle there (smooth painted ground stays smooth);
         // little of it where a material's own shows.
@@ -1452,6 +1497,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         // subdued as its contrast on the unpainted strip.)
         let slope = g.grad * shown.flip * shown.keep * (1.0 - edge_calm) + micro.yz * 0.15;
         relief_n = normalize(n + vec3<f32>(-slope.x, 0.0, -slope.y) * relief);
+        speckled = hd * smoothstep(0.045, 0.14, g.energy);
     }
     if (mat_k > 0.0) {
         // The material's own grain takes the place of the dither's: the colour from the paint
@@ -1474,7 +1520,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let physical = mix(vec3<f32>(luminance(albedo)), albedo, 0.87) * mat_tint;
         let preserved_value = physical * luminance(albedo) / max(luminance(physical), 1e-3);
         albedo = mix(albedo, preserved_value, reborn * mat_k * 0.72);
-        albedo *= 1.0 + mat_d.x * mat_grain * mat_k * mix(0.16, 0.76, grain_style);
+        albedo *= 1.0 + mat_d.x * mat_grain * mat_k * mix(0.16, 0.76, grain_style) * (1.0 + 0.7 * speckled);
         albedo *= 1.0 - max(mat_d.w, 0.0) * reborn * mat_k * 0.15;
         let lit = clamp(frame.sun_color.a / 0.35, 0.0, 2.0);
         relief_n = normalize(relief_n + vec3<f32>(-mat_d.y, 0.0, -mat_d.z) * mat_k * lit * mix(0.45, 0.88, grain_style));
@@ -1494,7 +1540,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         // (Past 64 units out, all of it: the art's plain ground is the map's.)
         var plain = 1.0;
         if (beyond < 64.0) {
-            plain = mix(plain_ground(shown.px), 1.0, smoothstep(0.0, 64.0, beyond));
+            plain = mix(plain_ground(shown.px, 5.0), 1.0, smoothstep(0.0, 64.0, beyond));
         }
         let open = reborn * select(plain, 0.0, mirror) * smoothstep(0.55, 0.8, n.y)
             * (1.0 - smoothstep(0.0, 3.0, depth)) * (1.0 - smoothstep(1500.0, 4000.0, beyond));
@@ -1549,6 +1595,8 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     if (wall > 0.0) {
         let wide = shown_color(art_sample(shown.px, 4.5 + shown.blur, 0.0), shown);
         let region = shown_color(art_sample(shown.px, 8.0, 0.0), shown);
+        // The ground that lies on its ledges: what is painted round it, not the sea by it.
+        var ground = shown_color(art_sample(shown.px, 6.0, 0.0), shown);
         let m = wall_material();
         let keep = detail_world.flags.z;
         var base = mix(vec3<f32>(luminance(wide)), wide, keep) * MATERIAL_TINT[m];
@@ -1559,19 +1607,22 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         // world's crater walls red-brown, not grey).)
         let average = frame.ground_bounce.rgb / max(frame.sun_color.rgb * frame.sun_dir.w * max(frame.sun_dir.y, 0.0) + frame.ambient.rgb, vec3<f32>(1e-3));
         let want = detail_world.flags.w * max(luminance(region), luminance(average) * frame.ground_bounce.a);
+        ground = mix(ground, average, max(painted_sea_likeness(ground) * frame.shore_land.a, 0.35 * frame.ground_bounce.a));
         base *= clamp(want / max(luminance(base), 1e-3), 1.0, 2.2);
         let hue = mix(vec3<f32>(1.0), average / max(luminance(average), 1e-4), saturate((keep - 0.4) / 0.6) * frame.ground_bounce.a);
         base = mix(MATERIAL_TINT[m] * hue * want, base, smoothstep(0.35, 0.8, luminance(base) / max(want, 1e-3)));
         let own = smoothstep(0.55, 0.8, painted);
         if (own > 0.0) {
             let detail = clamp(luminance(art_sample(shown.px, lod, 0.0)) / max(luminance(art_soft(shown.px, 3u)), 1e-3), 0.6, 1.5);
-            base *= mix(1.0, detail, 0.7 * own);
+            base *= mix(1.0, detail, mix(0.7, 0.35, reborn) * own);
         }
-        // (Beds only on faces near upright that rise a good way: small steps and slopes are
-        // plain rock.)
-        let strata = (1.0 - smoothstep(0.5, 0.72, n.y)) * smoothstep(20.0, 60.0, rise) * (1.0 - smoothstep(0.25, 1.0, shown.blur));
-        let rock = wall_surface(in.world, n, base, m, art, finish * detail_k, reborn, strata, detail_world.flags.x > 0.5);
-        wall_k = max(stretched * mix(0.8, 1.0, reborn), steep * mix(0.35, 1.0, reborn)) * (1.0 - murk);
+        // (Where TA's painting is good for the slope, its colours a little calmed.)
+        if (turned < 1.0) {
+            let paint = shown_color(art_sample(shown.px, 2.5, 0.0), shown);
+            base = mix(mix(vec3<f32>(luminance(paint)), paint, 0.85), base, turned);
+        }
+        let rock = wall_surface(n, base, face, ground, reborn);
+        wall_k = wall_share * (1.0 - murk);
         albedo = mix(albedo, rock.color, wall_k);
         relief_n = normalize(mix(relief_n, rock.normal, wall_k));
     }
@@ -1676,7 +1727,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let ground = frame.ground_bounce.rgb / max(frame.sun_color.rgb * frame.sun_dir.w * max(l.y, 0.0) + frame.ambient.rgb, vec3<f32>(1e-3));
         let deep = sky_in_shadow(ndl, shadow);
         let wall_light = (vec3<f32>(1.0) - fill) * min(ndl / flat_ndl, 1.7) * shadow + fill * sky_view * deep + ground * (0.5 - 0.5 * relief_n.y) * frame.ground_bounce.w;
-        sun = mix(sun, wall_light, wall_k);
+        sun = mix(sun, wall_light, wall_k * turned);
     }
     sun *= frame.sun_dir.w;
     // Caustics redistribute sunlight (brighter filaments, dimmer cells; same average): light,

@@ -1446,7 +1446,11 @@ impl Renderer {
         self.cloud_offset = Vec2::new((seed % 100_003) as f32, ((seed >> 24) % 100_019) as f32);
         self.particles.set_ground(&self.gpu.device, &terrain.height_view, Some(&terrain.tile_colors));
         self.ore.set_ground(&self.gpu.device, &terrain.height_view);
+        self.sprites.set_ground(&self.gpu.device, &terrain.height_view, [terrain.field.width, terrain.field.height]);
         self.shocks.set_ground(&self.gpu.device, &terrain.tile_colors);
+        if let Some(f) = &mut self.foliage {
+            f.set_ground(&self.gpu.device, &terrain.tile_colors);
+        }
         let highest = terrain.field.highest();
         self.terrain_shadow.set_map(&self.gpu.device, &terrain.height_view, (terrain.field.width, terrain.field.height), highest);
         // How much sea lies around each cell: on lava worlds the melt's glow (`lava_light`).
@@ -2824,6 +2828,7 @@ impl Renderer {
             (reflection::mirror(sea).transpose() * view_depth).to_array()
         });
         self.sprites.sort_transparency(&self.gpu.device, &self.gpu.queue, view_depth.to_array(), reflected_depth);
+        self.sprites.lay(&self.gpu.device, &self.gpu.queue, camera.mode == CameraMode::Perspective, (min, max));
         let particles_on = self.particles.prepare(&self.gpu.device, &self.gpu.queue, liquid, view_depth.to_array(), reflected_depth);
         let cockpit_on = camera.mode == CameraMode::Perspective && self.cockpit.is_some() && self.cockpit_frame.is_some() && self.prepare_cockpit();
         let mut timestamps = |label| self.timer.as_mut().filter(|_| timed).and_then(|t| t.pass(label));
@@ -3416,9 +3421,9 @@ mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn sample_masks_are_arrays_in_spirv() {
-        let unit = model::unit_source();
+        let (unit, sprites) = (model::unit_source(), sprites::shader_source());
         let shaders = [
-            ("sprites", include_str!("shaders/sprite.wgsl"), "fs_cutout"),
+            ("sprites", sprites.as_str(), "fs_cutout"),
             ("units", unit.as_str(), "fs_main"),
             ("foliage", include_str!("shaders/foliage.wgsl"), "fs_cutout"),
             ("foliage", include_str!("shaders/foliage.wgsl"), "fs_opaque"),
@@ -3671,7 +3676,7 @@ mod tests {
         validated("water (no antialiasing)", &water::scene_source(&water::shader_source(), 1));
         validated("sky", &sky::shader_source());
         validated("unit", &model::unit_source());
-        validated("sprites", include_str!("shaders/sprite.wgsl"));
+        validated("sprites", &sprites::shader_source());
         validated("foliage", include_str!("shaders/foliage.wgsl"));
         validated("beams", include_str!("shaders/beam.wgsl"));
         validated("rings", include_str!("shaders/ring.wgsl"));
@@ -3706,7 +3711,7 @@ mod tests {
         validated_for("water (the map's, ray traced)", &water::shader_source_for(false), true);
         validated_for("sky (ray traced)", &sky::shader_source(), true);
         validated_for("unit (ray traced)", &model::unit_source(), true);
-        validated_for("sprites (ray traced)", include_str!("shaders/sprite.wgsl"), true);
+        validated_for("sprites (ray traced)", &sprites::shader_source(), true);
         validated_for("foliage (ray traced)", include_str!("shaders/foliage.wgsl"), true);
         validated_for("ore (ray traced)", &ore::shader_source(), true);
         validated_for("letters (ray traced)", &util::with_surfaces(include_str!("shaders/letters.wgsl")), true);
@@ -3730,8 +3735,8 @@ mod tests {
         // The reflection pass's own fragment entry points (reflection.rs).
         let unit = validated("unit", &model::unit_source());
         assert!(has(&unit, "fs_main") && has(&unit, "fs_reflection"));
-        let sprites = validated("sprites", include_str!("shaders/sprite.wgsl"));
-        for name in ["fs_cutout_reflection", "fs_additive_reflection", "fs_smoke_reflection"] {
+        let sprites = validated("sprites", &sprites::shader_source());
+        for name in ["vs_decal", "vs_laid", "fs_decal", "fs_lying", "fs_cutout_reflection", "fs_additive_reflection", "fs_smoke_reflection"] {
             assert!(has(&sprites, name), "sprites: {name}");
         }
         let foliage = validated("foliage", include_str!("shaders/foliage.wgsl"));
@@ -3784,6 +3789,7 @@ mod tests {
         assert_eq!(type_size(&terrain, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
         let water = validated("water", &water::shader_source());
         assert_eq!(type_size(&water, "Surroundings"), std::mem::size_of::<surroundings::Surroundings>());
+        assert_eq!(type_size(&validated("sprites", &sprites::shader_source()), "Sprite"), std::mem::size_of::<SpriteInstance>());
         assert_eq!(type_size(&terrain, "DetailWorld"), std::mem::size_of::<terrain_detail::WorldUniform>());
     }
 

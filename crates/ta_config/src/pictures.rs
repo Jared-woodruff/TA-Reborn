@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::experience::Light;
 use crate::{Config, Experience, Graphics, Preset, Reflections};
 
-/// Raised when the scenes change, or how they are photographed: the pictures made before are made anew.
-pub const VERSION: u32 = 1;
+/// Raised when the scenes change, or how they are photographed or drawn: the pictures made before are made anew.
+pub const VERSION: u32 = 2;
 
 /// What a picture is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
