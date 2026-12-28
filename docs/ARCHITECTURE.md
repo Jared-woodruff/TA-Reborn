@@ -1667,7 +1667,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   budget (TA: Escalation's, 1.2 Gi texels painted) has its animations larger than TA's own
   drawn at one density, each frame reduced as its rows are read and drawn as big as painted
   (`SpriteAtlas::add_reduced`: fewer texels, the same `geom`); everything else exactly as
-  painted. TA's own `fx/explode2`-`explode4`, which Reborn's own effects use for a dying
+  painted. Every battle loads them anew, so all of it is done on every core: a large file's
+  64 KiB chunks are decompressed side by side (`Vfs::read_on_every_core`, never called while
+  holding what other work of rayon's may wait for), and each frame's texels are made ready apart
+  from the atlas (`ReadyFrame`), then put in in order. TA's own `fx/explode2`-`explode4`, which
+  Reborn's own effects use for a dying
   unit, its pieces and its wreck, are used only at TA's sizes (Escalation's are shield
   bubbles 760 to 1140 px across). Camera-facing
   billboards whose depth is flattened to their ground anchor (TA sprites are paintings), what

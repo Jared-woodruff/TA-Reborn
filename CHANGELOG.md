@@ -172,6 +172,9 @@
 - What was set up for your computer at the first start, and what is new after an update, hang in a
   strip under the great screen of the launcher's Play page. The ways into the game stay on the first
   screen.
+- Battles with large mods load faster: TA: Escalation's explosions, over a gigabyte of them, are read
+  on every core of the processor. On our reference computer a battle with it that took 7 seconds to
+  load takes 3.5.
 - The launcher starts a battle while it is still reading your maps, and while it downloads and
   installs mods. PLAY waited for the last of them. An update that is ready while the game runs goes
   in once it has closed, and is not downloaded again.

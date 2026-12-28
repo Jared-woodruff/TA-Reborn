@@ -157,18 +157,59 @@ pub struct SpriteAtlas {
 }
 
 /// A GAF frame's texels made ready for the atlas, as [`SpriteAtlas::add_gaf`],
-/// [`SpriteAtlas::add_gaf_decal`] and [`SpriteAtlas::add_gaf_outlined`] make them, apart from the
-/// atlas (on every core, say), for [`SpriteAtlas::add_ready`] to place in turn.
+/// [`SpriteAtlas::add_gaf_decal`], [`SpriteAtlas::add_gaf_outlined`] and
+/// [`SpriteAtlas::add_reduced`] make them, apart from the atlas (on every core, say), for
+/// [`SpriteAtlas::add_ready`] to place in turn.
 pub struct ReadyFrame {
     width: u32,
     height: u32,
     rgba: Vec<u8>,
     origin: [f32; 2],
+    /// How big it is drawn, in pixels (world units at scale 1).
+    drawn: [f32; 2],
 }
 
 impl ReadyFrame {
     fn of(frame: &GafFrame, rgba: Vec<u8>) -> ReadyFrame {
-        ReadyFrame { width: frame.image.width, height: frame.image.height, rgba, origin: [frame.origin_x as f32, frame.origin_y as f32] }
+        let (width, height) = (frame.image.width, frame.image.height);
+        ReadyFrame { width, height, rgba, origin: [frame.origin_x as f32, frame.origin_y as f32], drawn: [width as f32, height as f32] }
+    }
+
+    /// [`SpriteAtlas::add_reduced`]'s. None for a frame of no pixels.
+    pub fn reduced(frame: ReducedFrame) -> Option<ReadyFrame> {
+        let (w, h) = (frame.width as usize, frame.height as usize);
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let (origin, scale) = ([frame.origin_x as f32, frame.origin_y as f32], frame.scale as f32);
+        let mut rgba = frame.rgba;
+        const RINGS: usize = 2;
+        bleed_from(w as i32, h as i32, &mut rgba, RINGS as i32, 1);
+        // What it covers: from its first row and column of texels to its last.
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        for (y, row) in rgba.chunks_exact(w * 4).enumerate() {
+            let covered = |t: &[u8; 4]| t[3] > 0;
+            let row = row.as_chunks::<4>().0;
+            if let (Some(first), Some(last)) = (row.iter().position(covered), row.iter().rposition(covered)) {
+                (x0, y0, x1, y1) = (x0.min(first), y0.min(y), x1.max(last), y);
+            }
+        }
+        if y0 == h {
+            return Some(ReadyFrame { width: 1, height: 1, rgba: vec![0; 4], origin, drawn: [scale, scale] });
+        }
+        let (x0, y0, x1, y1) = (x0.saturating_sub(RINGS), y0.saturating_sub(RINGS), (x1 + RINGS).min(w - 1), (y1 + RINGS).min(h - 1));
+        let (cw, ch) = (x1 - x0 + 1, y1 - y0 + 1);
+        let mut cropped = Vec::with_capacity(cw * ch * 4);
+        for row in rgba.chunks_exact(w * 4).skip(y0).take(ch) {
+            cropped.extend_from_slice(&row[x0 * 4..(x1 + 1) * 4]);
+        }
+        Some(ReadyFrame {
+            width: cw as u32,
+            height: ch as u32,
+            rgba: cropped,
+            origin: [origin[0] - x0 as f32 * scale, origin[1] - y0 as f32 * scale],
+            drawn: [cw as f32 * scale, ch as f32 * scale],
+        })
     }
 
     /// [`SpriteAtlas::add_gaf`]'s.
@@ -321,7 +362,7 @@ impl SpriteAtlas {
 
     /// Adds a frame made ready apart ([`ReadyFrame`]).
     pub fn add_ready(&mut self, frame: &ReadyFrame) -> Option<SpriteId> {
-        self.add_rgba(frame.width, frame.height, &frame.rgba, frame.origin[0], frame.origin[1])
+        self.add_rgba_drawn(frame.width, frame.height, &frame.rgba, frame.origin, frame.drawn)
     }
 
     /// Adds an animation frame read reduced (`GafReader::reduced`: a mod's explosion painted
@@ -330,32 +371,8 @@ impl SpriteAtlas {
     /// transparent texels round it as [`Self::add_gaf`]'s are (from every texel it covers at
     /// all: its edge is soft), and the transparent margin beyond them is left out. A frame
     /// with nothing opaque is one transparent texel, so its animation keeps its length.
-    pub fn add_reduced(&mut self, frame: &ReducedFrame) -> Option<SpriteId> {
-        let (w, h) = (frame.width as i32, frame.height as i32);
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let (origin, scale) = ([frame.origin_x as f32, frame.origin_y as f32], frame.scale as f32);
-        let mut rgba = frame.rgba.clone();
-        const RINGS: i32 = 2;
-        bleed_from(w, h, &mut rgba, RINGS, 1);
-        let covered = |i: i32| rgba[(i * 4 + 3) as usize] > 0;
-        let (mut x0, mut y0, mut x1, mut y1) = (w, h, -1, -1);
-        for i in (0..w * h).filter(|&i| covered(i)) {
-            let (x, y) = (i % w, i / w);
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-        }
-        if x1 < 0 {
-            return self.add_rgba_drawn(1, 1, &[0; 4], origin, [scale, scale]);
-        }
-        let (x0, y0, x1, y1) = ((x0 - RINGS).max(0), (y0 - RINGS).max(0), (x1 + RINGS).min(w - 1), (y1 + RINGS).min(h - 1));
-        let (cw, ch) = (x1 - x0 + 1, y1 - y0 + 1);
-        let mut cropped = Vec::with_capacity((cw * ch * 4) as usize);
-        for y in y0..=y1 {
-            cropped.extend_from_slice(&rgba[((y * w + x0) * 4) as usize..((y * w + x1 + 1) * 4) as usize]);
-        }
-        let origin = [origin[0] - x0 as f32 * scale, origin[1] - y0 as f32 * scale];
-        self.add_rgba_drawn(cw as u32, ch as u32, &cropped, origin, [cw as f32 * scale, ch as f32 * scale])
+    pub fn add_reduced(&mut self, frame: ReducedFrame) -> Option<SpriteId> {
+        self.add_ready(&ReadyFrame::reduced(frame)?)
     }
 
     pub fn add_rgba(&mut self, w: u32, h: u32, rgba: &[u8], origin_x: f32, origin_y: f32) -> Option<SpriteId> {
@@ -391,19 +408,20 @@ impl SpriteAtlas {
             }
         }
         let (x0, y0) = (self.cursor.0 + PAD, self.cursor.1 + PAD);
-        // Copy with edge replication into the padding so bilinear filtering never bleeds.
+        // Copied a row at a time, its edges repeated in the padding (fully transparent there) so
+        // that bilinear filtering never bleeds.
+        let (row, stride) = (w as usize * 4, self.width as usize * 4);
         for y in 0..ph {
-            let sy = (y as i32 - PAD as i32).clamp(0, h as i32 - 1) as u32;
-            for x in 0..pw {
-                let sx = (x as i32 - PAD as i32).clamp(0, w as i32 - 1) as u32;
-                let src = ((sy * w + sx) * 4) as usize;
-                let dst = ((self.cursor.1 + y) as usize * self.width as usize + (self.cursor.0 + x) as usize) * 4;
-                let mut px = [rgba[src], rgba[src + 1], rgba[src + 2], rgba[src + 3]];
-                // Padding texels are fully transparent copies of the edge colour.
-                if x < PAD || y < PAD || x >= w + PAD || y >= h + PAD {
-                    px[3] = 0;
-                }
-                self.pixels[dst..dst + 4].copy_from_slice(&px);
+            let from = &rgba[y.saturating_sub(PAD).min(h - 1) as usize * row..][..row];
+            let to = &mut self.pixels[(self.cursor.1 + y) as usize * stride + self.cursor.0 as usize * 4..][..pw as usize * 4];
+            let (left, rest) = to.split_at_mut(PAD as usize * 4);
+            let (middle, right) = rest.split_at_mut(row);
+            middle.copy_from_slice(from);
+            if y < PAD || y >= h + PAD {
+                middle.as_chunks_mut::<4>().0.iter_mut().for_each(|t| t[3] = 0);
+            }
+            for (side, edge) in [(left, &from[..4]), (right, &from[row - 4..])] {
+                side.as_chunks_mut::<4>().0.iter_mut().for_each(|t| *t = [edge[0], edge[1], edge[2], 0]);
             }
         }
         self.cursor.0 += pw;
@@ -1152,7 +1170,7 @@ fn check() {{
         rgba[(2 * 8 + 4) * 4..(2 * 8 + 4) * 4 + 4].copy_from_slice(&[0, 0, 255, 64]);
         let frame = ReducedFrame { width: 8, height: 6, rgba, scale: 2.5, full_width: 20, full_height: 15, origin_x: 10, origin_y: 7, duration: 0 };
         let mut atlas = SpriteAtlas::new(64, 64);
-        let id = atlas.add_reduced(&frame).unwrap();
+        let id = atlas.add_reduced(frame.clone()).unwrap();
         let f = *atlas.frame(id);
         // Texels 1 to 6 across, 0 to 4 down (two round what it covers): 15 x 12.5 pixels, its
         // corner 2.5 pixels in from the frame's, so its origin 2.5 nearer.
@@ -1167,8 +1185,30 @@ fn check() {{
         assert_eq!(texel(4, 2), [0, 0, 255, 0], "its colour carried out, transparent");
         assert_eq!(texel(0, 0), [255, 0, 0, 0], "two rings out");
         let empty = ReducedFrame { rgba: vec![0; 8 * 6 * 4], ..frame };
-        let id = atlas.add_reduced(&empty).unwrap();
+        let id = atlas.add_reduced(empty).unwrap();
         assert_eq!(atlas.frame(id).geom, [2.5, 2.5, 10.0, 7.0], "one texel, drawing nothing");
+    }
+
+    #[test]
+    fn a_frames_edges_go_on_unseen_in_its_padding() {
+        let mut atlas = SpriteAtlas::new(16, 16);
+        // (Two texels by two, each of a colour of its own.)
+        let texels: Vec<[u8; 4]> = (1..=4).map(|k| [k * 10, k * 20, k * 30, 200 + k]).collect();
+        atlas.add_rgba(1, 1, &[9; 4], 0.0, 0.0).unwrap();
+        atlas.add_rgba(2, 2, texels.as_flattened(), 0.0, 0.0).unwrap();
+        let left = 1 + 2 * PAD;
+        for y in 0..2 + 2 * PAD {
+            for x in 0..2 + 2 * PAD {
+                let inside = |n: u32| (PAD..2 + PAD).contains(&n);
+                let nearest = |n: u32| n.saturating_sub(PAD).min(1);
+                let mut wanted = texels[(nearest(y) * 2 + nearest(x)) as usize];
+                if !(inside(x) && inside(y)) {
+                    wanted[3] = 0;
+                }
+                let at = ((y * atlas.width + left + x) * 4) as usize;
+                assert_eq!(atlas.pixels[at..at + 4], wanted, "{x}, {y}");
+            }
+        }
     }
 
     /// A full atlas grows (taller, then wider), keeping every frame where it was and their uvs
