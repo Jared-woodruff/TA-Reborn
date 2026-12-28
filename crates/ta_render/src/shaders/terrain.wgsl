@@ -396,9 +396,13 @@ fn seam_calm(xz: vec2<f32>, beyond: f32) -> f32 {
 // other pixel does not pass at all (`unwoven`): red and olive threads knitted over Mars, tweed
 // over a desert were the ground as first painted, before its colours were reduced. The softer
 // curve's slope becomes relief under the dynamic sun.
+//
+// (How high plating stands, over its alpha's range, beside what the painted light of other ground is
+// taken for; see terrain_plating.rs.)
+const PLATE_RELIEF: f32 = 2.6;
 struct HdGround {
     color: vec3<f32>,
-    // Luminance gradient (per art pixel) of the smoothed art.
+    // Luminance gradient (per art pixel) of the smoothed art, or plating's slope.
     grad: vec2<f32>,
     // Local contrast of the painted speckle (standard deviation of the luminance).
     energy: f32,
@@ -453,10 +457,12 @@ fn hd_ground(px: vec2<f32>, large: f32) -> HdGround {
     let block = art_block(base - 1, 3, 0u);
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
-            let t = art_block_texel(block, base + vec2<i32>(x - 1, y - 1));
+            let texel = art_block_texel(block, base + vec2<i32>(x - 1, y - 1));
+            let t = texel.rgb;
             sharp += t * (cx[x] * cy[y]);
             soft += t * (bx[x] * by[y]);
-            let l = sqrt(max(luminance(t), 0.0));
+            // (Plating comes with its heights: its seams and bolts stand out, not its stains.)
+            let l = select(sqrt(max(luminance(t), 0.0)), texel.a * PLATE_RELIEF, PLATED);
             out.grad += l * vec2<f32>(dx[x] * by[y], bx[x] * dy[y]);
             m += l;
             m2 += l * l;
@@ -484,7 +490,7 @@ fn art_soft(px: vec2<f32>, lod: u32) -> vec3<f32> {
     let block = art_block(base - 1, 3, lod);
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
-            c += art_block_texel(block, base + vec2<i32>(x - 1, y - 1)) * (bx[x] * by[y]);
+            c += art_block_texel(block, base + vec2<i32>(x - 1, y - 1)).rgb * (bx[x] * by[y]);
         }
     }
     return c;
@@ -1652,8 +1658,9 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // installed painting's original pigments.
     if (reborn > 0.0) {
         // (Past 64 units out, all of it: the art's plain ground is the map's.)
+        // (And plating has no features painted on it: soot and rust lie over all of it.)
         var plain = 1.0;
-        if (beyond < 64.0) {
+        if (beyond < 64.0 && !PLATED) {
             plain = mix(plain_ground(shown.px, 5.0), 1.0, smoothstep(0.0, 64.0, beyond));
         }
         let open = reborn * select(plain, 0.0, mirror) * smoothstep(0.55, 0.8, n.y)
@@ -1818,6 +1825,17 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // whole palette: open ground, the features and markings painted on it, walls and banks alike.
     albedo = world_graded(albedo);
 
+    // Plating (see terrain_plating.rs): how much of it is bare steel here, by its colour, rather than
+    // rust or a marking; the lighter, the cleaner, and the better polished.
+    var steel = 0.0;
+    if (PLATED) {
+        let shade = luminance(albedo);
+        steel = (1.0 - smoothstep(0.35, 0.95, (albedo.r - albedo.b) / max(shade, 1e-3))) * (1.0 - wall) * (1.0 - murk) * detail_k * finish;
+        mat_metal = 0.8 * steel;
+        mat_rough = mix(0.85, mix(0.55, 0.36, smoothstep(0.03, 0.2, shade)), steel);
+        mat_k = max(mat_k, steel);
+    }
+
     // The art already contains painted lighting for a flat surface lit from above. Re-light
     // relative to that: flat ground is unchanged, slopes facing the sun brighten, slopes
     // facing away darken, and dynamic shadows are added.
@@ -1881,7 +1899,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // the painted ground, and at night the sky adds its own (both nothing by TA's light).
     // (Up close they catch the relief of the ground; with ray tracing what stands in the way
     // of the brightest shadows it.)
-    let point = point_lighting(in.world, relief_n) * rt.point;
+    // (Bare steel catches their glint as well.)
+    let eye = view_dir(in.world);
+    let lights = point_lights_eval(in.world, relief_n, eye, select(0.0, 22.0, steel > 0.0));
+    let point = lights.diffuse * rt.point;
     let sunlit = sun * frame.daylight.rgb;
     var lit = albedo_sun * sunlit + albedo * (frame.night.rgb + point);
     // Ambient occlusion (perspective camera): the relief's creases, and whatever stands on the
@@ -1906,15 +1927,23 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // (Reflections are taken about a normal bent just enough to face the eye: a facet of the
     // relief turned away from it shows nothing of the sky, it is hidden behind the bumps in front.
     // Without that, every such facet mirrored the sky at full Fresnel, a field of bright specks.)
-    let eye = view_dir(in.world);
-    let spec_n = normalize(relief_n + eye * max(0.08 - dot(relief_n, eye), 0.0));
+    var sheet = relief_n;
+    if (steel > 0.0) {
+        // (Sheet metal is never quite flat: the sheen lies on it in broad, soft patches.)
+        let buckled = noise_d(in.world.xz / 27.0).yz * 0.05 * steel;
+        sheet += vec3<f32>(buckled.x, 0.0, buckled.y);
+    }
+    let spec_n = normalize(sheet + eye * max(0.08 - dot(sheet, eye), 0.0));
     if (reborn * mat_k > 0.0 && depth <= 0.5) {
         let v = eye;
         let h = normalize(v + frame.sun_dir.xyz);
         // (Relief the pixel no longer resolves roughens the surface instead.)
         let rough = clamp(mat_rough + 0.25 * (1.0 - mat_detail_kept) + 0.1 * abs(mat_d.x), 0.26, 1.0);
-        let exponent = mix(72.0, 5.0, rough * rough);
-        let f0 = mix(vec3<f32>(0.025), clamp(albedo, vec3<f32>(0.05), vec3<f32>(0.55)), mat_metal);
+        // (Plating's highlight is that of its roughness, tight on clean steel: a broad one lay over the
+        // whole view as a veil. And steel mirrors more of the light than its dark paint says.)
+        let alpha = rough * rough;
+        let exponent = select(mix(72.0, 5.0, alpha), 2.0 / (alpha * alpha) - 2.0, PLATED);
+        let f0 = mix(vec3<f32>(0.025), clamp(albedo * select(1.0, 2.4, PLATED), vec3<f32>(0.05), vec3<f32>(0.55)), mat_metal);
         // Bounded: a rough surface's Fresnel rises to no more than its smoothness at grazing
         // (Schlick, roughness-aware), masked by its own bumps (Smith-Schlick); the plain's own
         // grazing sheen from its broad normal.
@@ -1930,7 +1959,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let lobe = pow(saturate(dot(spec_n, h)), exponent) * (exponent + 2.0) / 30.0 * saturate(dot(spec_n, frame.sun_dir.xyz)) * g1;
         let sheen = env_f * environment * ao * (0.08 + mat_metal * 0.22 + mat_ice * 0.08)
             + f_rough * frame.sun_color.rgb * frame.sun_dir.w * shadow * lobe * (1.0 - rough * 0.5);
-        lit = lit * (1.0 - mat_metal * 0.08 * mat_k) + sheen * reborn * mat_k;
+        lit = lit * (1.0 - mat_metal * 0.08 * mat_k) + (sheen + lights.specular * rt.point * f0 * 1.6 * steel) * reborn * mat_k;
     }
     // Beyond the map, ground standing out of the water where the water pass draws sea (where the
     // mesh's triangles cut its per-pixel shoreline) is drawn as the water is there: painted as

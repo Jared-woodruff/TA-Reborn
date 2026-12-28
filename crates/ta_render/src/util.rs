@@ -83,23 +83,25 @@ pub(crate) fn side_by_side<T: Send, const N: usize>(builds: [&(dyn Fn() -> T + S
     })
 }
 
-/// Pipelines made when they are asked for (`LazyLock::force`), and once: the shores', which not every
-/// map needs (see [`crate::Renderer::make_shores`]).
+/// Pipelines made when they are asked for (`LazyLock::force`), and once: the shores' and the plating's,
+/// which not every map needs (see [`crate::Renderer::make_ground`]).
 pub(crate) type Later<T> = std::sync::LazyLock<T, Box<dyn FnOnce() -> T + Send>>;
 
-/// Runs `work`, building pipelines, and makes `later`: on a thread of its own beside it, where
+/// Runs `work`, building pipelines, and makes each of `laters`: on a thread of its own beside it, where
 /// pipelines may be built side by side ([`side_by_side`]), else after it.
-pub(crate) fn with_later<L: Send + Sync, T>(later: &Later<L>, work: impl FnOnce() -> T) -> T {
+pub(crate) fn with_laters<L: Send + Sync, T>(laters: &[&Later<L>], work: impl FnOnce() -> T) -> T {
     std::thread::scope(|scope| {
-        let make = || {
-            std::sync::LazyLock::force(later);
-        };
-        if builds_side_by_side() {
+        for later in laters.iter().copied().filter(|_| builds_side_by_side()) {
             // (Where no thread could be had, made below.)
+            let make = || {
+                std::sync::LazyLock::force(later);
+            };
             let _ = std::thread::Builder::new().name("pipeline builder".into()).spawn_scoped(scope, make);
         }
         let done = work();
-        make();
+        for later in laters {
+            std::sync::LazyLock::force(later);
+        }
         done
     })
 }

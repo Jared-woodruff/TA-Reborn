@@ -1160,9 +1160,12 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   object wgpu shares (`TA_PIPELINES_ONE_BY_ONE=1` turns it off). Direct3D 12 keeps no compiled pipelines
   from one start to the next either, so the four that draw the shores, eight to ten seconds beside the
   other pipelines' twenty on the reference computer, are not made at the start there: the worker that
-  loads the first map with shores to draw makes them (`Renderer::make_shores`), and until then a frame
+  loads the first map with shores to draw makes them (`Renderer::make_ground`), and until then a frame
   draws shores as TA painted them (the map editor's, if it is opened first). On the other backends they
-  are made with the rest, a few hundredths of a second more from the driver's cache.
+  are made with the rest, a few hundredths of a second more from the driver's cache. Those that light a
+  metal world's plating are made by that worker on every backend; where it takes no worker's while (the
+  camera or WORLD STYLE changed in a battle, the map editor), a thread beside the frames makes what is
+  missing (`Renderer::want_ground`), but on Direct3D 12 with DXC.
 * **Debug layers**: every wgpu instance ta_render opens, the game's windows and the GPU tests
   alike, comes from `gpu::open_instance`. With debug layers on (debug builds and the tests, or
   `WGPU_VALIDATION=1`) and more than one backend to choose from, it chooses the backend first, on
@@ -1346,6 +1349,23 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     ground beside them; the changed tiles go back into the atlas while the perspective camera
     draws (Enhanced Classic, and TA's own camera, whose distance reads them as the shading
     they are, show them as painted). `TA_STRANDS=0` leaves them as painted.
+  * **Metal worlds' plating** (Reborn style, `terrain_plating.rs`): TA painted its metal worlds as one
+    dense hull, in the pale pinks and greens its palette had for steel, dithered. From its distance they mix
+    to worn grey; drawn larger they were a quilt of pastel patches. When such a map loads (its planet is
+    Metal, `terrain_detail::world_plated`: TA's, the mods' and TA Reborn's own) its tiles are forged: every
+    plate, seam and bolt stays where it was painted, in the greys of steel, the dither gone, with rust where
+    the paint is brown and grime along the seams; what is painted on them in a strong and bright colour, as
+    none of TA's plating is, is a marking and keeps it (hazard stripes). Each texel is given a height as
+    well, in the atlas's alpha. A seam is told from the dither by its run (seven pixels); a light dot is a
+    bolt, but where dots lie thick they are the glints TA painted over its sunlit slopes, and go. That takes
+    10 to 80 ms a map on the reference computer's cores. The plates are kept for the battle (4 KB a tile),
+    for the classic camera and the Classic world show the painting itself (`TerrainGpu::show_tiles`, some
+    10 ms). The ground's shader lights them by their heights (`PLATED`, see the shores' below), with a tight
+    highlight on clean steel, of the sun and of blasts and lamps, and none on rust; soot and rust lie over
+    all of it in patches (`WorldLook::PLATING`); and its grade is dark and cold, by the light of the forged
+    ground (`WorldGrade::PLATING`), so that units stand out from it. Its shores are walls: they get no beach
+    and no shelf. `TA_PLATING=0` leaves it out; the ignored test `installed_metal_maps_forged` pictures it
+    (`TA_PLATE_OUT=<dir>`).
   * **The ground in the wind** (perspective camera, `ground_life` in terrain.wgsl; the frame's
     `rain.z`, `Lighting::ground_life`): the painted ground used to stand still. Where the ground's
     material is grass (soil as green as its paint counts as grass: a meadow's dark turf), sand or
@@ -1839,8 +1859,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     (`Shore.out`), and gives way to the far land's coasts (`shore_measured`), which are not measured in
     units: nothing is drawn by the unit along those.
   * The ground's and the water's shaders come with all this and without (`SHORES`, as `FAR_LAND` below;
-    `terrain::shader_source_for`). Code a fragment shader never runs still costs it: the shores in the
-    one shader slowed the ground by a tenth on maps without any water. Only the 512-unit chunks with a
+    `terrain::shader_source_for`), the ground's with a metal world's plating and without as well (`PLATED`):
+    a pipeline for each `terrain::GroundKind`. Code a fragment shader never runs still costs it: the shores
+    in the one shader slowed the ground by a tenth on maps without any water, the plating by a twentieth on
+    maps without any. Only the 512-unit chunks with a
     shore near are drawn by the shaders that have them: those with land and water within 9 cells (nothing
     is drawn by a shore from further off than 128 units), or with low land that has sea painted on it
     (`terrain::chunks_by_shores`, told again round every change; `TerrainGpu::cull` lists them after the

@@ -136,8 +136,8 @@ pub struct WaterPipeline {
     /// Sea level over the extended ground beyond the map (sky.rs), drawn with the skirt mesh.
     pub(crate) outer: wgpu::RenderPipeline,
     /// Those two where the shores are drawn: for the chunks that have one near, and beyond the map. (Not
-    /// there yet on Direct3D 12: [`crate::Renderer::make_shores`].)
-    pub(crate) by_shores: crate::util::Later<[wgpu::RenderPipeline; 2]>,
+    /// there yet on Direct3D 12: [`crate::Renderer::make_ground`].)
+    pub(crate) by_shores: std::sync::Arc<crate::util::Later<[wgpu::RenderPipeline; 2]>>,
     /// The heat haze's hot air over lava, on the map and beyond it (alpha only, see heat.rs).
     pub(crate) heat: wgpu::RenderPipeline,
     pub(crate) heat_outer: wgpu::RenderPipeline,
@@ -442,15 +442,15 @@ impl WaterPipeline {
         ];
         let by_shores = {
             let water = water.clone();
-            crate::util::Later::new(Box::new(move || {
+            std::sync::Arc::new(crate::util::Later::new(Box::new(move || {
                 crate::util::side_by_side([
                     &|| water.make("water by a shore", &water.shader("water by a shore", false, true), false, false),
                     &|| water.make("water beyond the map with shores", &water.shader("water beyond the map with shores", true, true), true, false),
                 ])
-            }))
+            })))
         };
         let build = || crate::util::side_by_side(builds);
-        let [pipeline, outer, heat, heat_outer] = if shores { crate::util::with_later(&by_shores, build) } else { build() };
+        let [pipeline, outer, heat, heat_outer] = if shores { crate::util::with_laters(&[&*by_shores], build) } else { build() };
         WaterPipeline { pipeline, outer, by_shores, heat, heat_outer }
     }
 }

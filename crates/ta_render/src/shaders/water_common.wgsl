@@ -762,10 +762,11 @@ const SHELF_BED: f32 = 32.0;
 // How fast the water over a shelf hides it (a unit of its depth as it looks).
 const SHELF_MURK: f32 = 0.13;
 
-// How much that counts there, rather than the ground's own depth (1 by the shore, 0 out at sea).
+// How much that counts there, rather than the ground's own depth (1 by the shore, 0 out at sea; none
+// by a plated world's walls, which stand in the deep).
 fn shelf_share(out: f32, gentle: f32) -> f32 {
     let reach = mix(24.0, 100.0, shore_beach(gentle));
-    return 1.0 - smoothstep(0.35 * reach, reach, out);
+    return (1.0 - smoothstep(0.35 * reach, reach, out)) * (1.0 - params.plated);
 }
 
 // What is left of a colour seen through `deep` units of a shelf's water: it loses its red, then its

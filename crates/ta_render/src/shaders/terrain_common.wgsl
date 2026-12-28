@@ -18,7 +18,7 @@ struct TerrainParams {
     atlas_cols: u32,        // tiles per atlas row
     chunk_cells: u32,       // cells per chunk edge
     detail: f32,            // strength of zoomed-in detail enhancement
-    _pad: u32,
+    plated: f32,            // 1: the tiles are plating, their alpha its height (terrain_plating.rs)
 };
 
 @group(1) @binding(0) var<uniform> params: TerrainParams;
@@ -84,8 +84,8 @@ struct Shore {
     // Which way that grows, and how fast (over a cell or two): about a unit a unit, straight out to
     // sea; hardly at all where the waters of two shores meet.
     seaward: vec2<f32>,
-    // How the shore lies: 0 a cliff, some 0.4 a beach falling steeply away under the water, 1 one
-    // that goes on as gently there.
+    // How the shore lies: 0 a cliff (as every one of a plated world, whose land ends in walls), some 0.4
+    // a beach falling steeply away under the water, 1 one that goes on as gently there.
     gentle: f32,
     // What it is made of: the colour of its barest ground (linear).
     strand: vec3<f32>,
@@ -108,6 +108,7 @@ fn shore_measured(shore: Shore) -> f32 {
 // the mirror image the ground there is drawn from, see `mirror_point`; further out from how much of
 // the ground there lies under the sea, as its coasts are drawn per pixel, see `beyond_wet`.)
 fn shore_at(world_xz: vec2<f32>) -> Shore {
+    let built = 1.0 - params.plated;
     // (Each lookup written once: see `beyond_ground_from`.)
     var at = world_xz;
     var flip = vec2<f32>(1.0);
@@ -126,7 +127,7 @@ fn shore_at(world_xz: vec2<f32>) -> Shore {
                 let there = select(mix(height_mip(at, mix(beyond_lod(d), 5.0, k)).y, land, k), land, k >= 1.0);
                 far = clamp((beyond_wet_from(there, world_xz, d) - 0.5) * 128.0, -32.0, 32.0);
                 if (k >= 1.0) {
-                    return Shore(far, vec2<f32>(0.0), 0.5, vec3<f32>(0.0), 0.5, 0.0);
+                    return Shore(far, vec2<f32>(0.0), 0.5 * built, vec3<f32>(0.0), 0.5, 0.0);
                 }
             }
         }
@@ -139,7 +140,7 @@ fn shore_at(world_xz: vec2<f32>) -> Shore {
     let first = textureSampleLevel(terrain_ao, linear_clamp, uv, 0, 0.0);
     let ashore = first.g < 0.5;
     if (first.b > select(0.5, 0.29, ashore) && k <= 0.0) {
-        return Shore(select(255.0, -255.0, ashore) * first.b, vec2<f32>(0.0), first.a, made.rgb * made.rgb, made.a, 1.0);
+        return Shore(select(255.0, -255.0, ashore) * first.b, vec2<f32>(0.0), first.a * built, made.rgb * made.rgb, made.a, 1.0);
     }
     // (Nor does anything further off than the surf ask which way it lies.)
     let lie = shore_lie(at, first.b < 0.33 || k > 0.0);
@@ -148,7 +149,7 @@ fn shore_at(world_xz: vec2<f32>) -> Shore {
     let out = side * mix(near, max(lie.wide, near), smoothstep(26.0, 31.0, near));
     // (Before the nearer one ends at 32 a cell or two further out; the other knows no side.)
     let seaward = mix(lie.near_grows, side * lie.wide_grows, smoothstep(12.0, 20.0, near)) * flip;
-    return Shore(select(out, mix(out, far, smoothstep(0.1, 0.3, k)), k > 0.0), seaward, lie.gentle, made.rgb * made.rgb, made.a, 1.0 - k);
+    return Shore(select(out, mix(out, far, smoothstep(0.1, 0.3, k)), k > 0.0), seaward, lie.gentle * built, made.rgb * made.rgb, made.a, 1.0 - k);
 }
 
 // Where a texture of the heightmap's vertices is read for a cubic B-spline between them at `xz`: four
@@ -313,13 +314,14 @@ fn atlas_slot(tile: u32) -> vec2<u32> {
 }
 
 // Texel `p` of the map image, one of block `b`'s (at its mip; clamped to the image).
-fn art_block_texel(b: ArtBlock, p: vec2<i32>) -> vec3<f32> {
+// (Its alpha the height of plating, see `params.plated`.)
+fn art_block_texel(b: ArtBlock, p: vec2<i32>) -> vec4<f32> {
     let tile_size = 32u >> b.lod;
     let size = vec2<i32>(params.tiles * tile_size);
     let t = vec2<u32>(clamp(p, vec2<i32>(0), size - 1));
     let across = t / tile_size != b.first;
     let slot = select(select(b.s00, b.s10, across.x), select(b.s01, b.s11, across.x), across.y);
-    return textureLoad(tile_atlas, slot * tile_size + t % tile_size, i32(b.lod)).rgb;
+    return textureLoad(tile_atlas, slot * tile_size + t % tile_size, i32(b.lod));
 }
 
 // Atlas tile at `slot` (its tile coordinates in the atlas) repeated with a 32 px period,
@@ -363,7 +365,7 @@ fn art_bilinear(px: vec2<f32>, lod: u32, sharp: f32) -> vec3<f32> {
     var d = vec3<f32>(0.0);
     let block = art_block(i, 1, lod);
     for (var k = 0u; k < 4u; k++) {
-        let texel = art_block_texel(block, i + vec2<i32>(i32(k & 1u), i32(k >> 1u)));
+        let texel = art_block_texel(block, i + vec2<i32>(i32(k & 1u), i32(k >> 1u))).rgb;
         if (k == 0u) {
             a = texel;
         } else if (k == 1u) {

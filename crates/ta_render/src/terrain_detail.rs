@@ -123,6 +123,18 @@ pub struct WorldLook {
     pub grade: [f32; 4],
 }
 
+impl WorldLook {
+    /// A metal world's while its ground is shown as plating (see [`world_plated`]): fields of rust, and
+    /// soot of ages.
+    pub const PLATING: WorldLook = WorldLook {
+        dry: [1.27, 0.965, 0.762, 0.95],
+        dark: [1.0, 1.0, 1.0, 0.6],
+        shore: [1.0; 4],
+        strength: [0.2, 0.55, 0.0, 0.0],
+        grade: [0.045, 0.06, 190.0, 1100.0],
+    };
+}
+
 /// A world's broad look ([`WorldLook`]) from its OTA's `planet`, as [`world_weights`] reads it.
 /// Worlds it does not know take patches of value only, never a hue (a mod's alien world is
 /// never tinted green).
@@ -195,6 +207,10 @@ pub struct WorldGrade {
 impl WorldGrade {
     /// The ground as painted.
     pub const NONE: WorldGrade = WorldGrade { key: 0.05, pull: 0.0, balance: [0.0; 3], balance_pull: 0.0, contrast: 1.0, saturation: 1.0, shade: [1.0; 3], light: [1.0; 3], split: 0.0 };
+    /// A metal world's while its ground is shown as plating (see [`world_plated`]): steel under a black
+    /// sky, cold in the shade, only its rust warm.
+    pub const PLATING: WorldGrade =
+        WorldGrade { key: 0.062, pull: 0.8, contrast: 1.2, saturation: 1.1, shade: [0.86, 0.965, 1.19], light: [1.0, 0.99, 0.98], split: 0.6, ..WorldGrade::NONE };
     /// The most a grade brightens or darkens a map's key, and a channel of its balance.
     pub const MAX_GAIN: f32 = 3.0;
     pub const MAX_BALANCE: f32 = 1.6;
@@ -285,6 +301,13 @@ pub fn world_strands(planet: &str) -> bool {
     let p = planet.to_ascii_lowercase();
     let has = |w: &str| p.contains(w);
     !["metal", "urban", "lunar", "moon", "regolith", "crystal", "ice", "snow", "arctic", "frozen", "tundra", "slate", "lava", "volcan", "basalt", "acid", "alien", "barren"].iter().any(|w| has(w)) && !space_world(&p)
+}
+
+/// Whether a world's ground is one great hull of plating, which TA painted in the pale pinks and greens
+/// its palette had for it: made steel of in Reborn's perspective view (see terrain_plating.rs). Not an
+/// urban world's asphalt and concrete.
+pub fn world_plated(planet: &str) -> bool {
+    planet.to_ascii_lowercase().contains("metal")
 }
 
 /// Whether a world (its `planet`, lower case) is one in space: rocks floating in the void (TA
@@ -418,7 +441,7 @@ impl TerrainDetail {
             ],
         });
         let detail = TerrainDetail { layout, bind_group, world };
-        detail.set_world(queue, "", WorldGrade::NONE.key, [1.0; 3]);
+        detail.set_world(queue, "", false, WorldGrade::NONE.key, [1.0; 3]);
         detail
     }
 
@@ -429,7 +452,7 @@ impl TerrainDetail {
     /// contrast, z the saturation, w the key after the gain; the shade's tint, w how strongly
     /// the tints show; the light's tint, w 1 when there is a grade at all). (`TA_GROUND_DETAIL=0`
     /// leaves the materials out, to compare.)
-    pub fn set_world(&self, queue: &wgpu::Queue, planet: &str, key: f32, balance: [f32; 3]) -> ([f32; 3], [[f32; 4]; 3]) {
+    pub fn set_world(&self, queue: &wgpu::Queue, planet: &str, plated: bool, key: f32, balance: [f32; 3]) -> ([f32; 3], [[f32; 4]; 3]) {
         let (mut w, mut metal) = world_weights(planet);
         if std::env::var("TA_GROUND_DETAIL").is_ok_and(|v| v == "0") {
             (w, metal) = ([0.0; 10], false);
@@ -441,7 +464,7 @@ impl TerrainDetail {
             u.weights[i / 4][i % 4] = *v;
         }
         // (`TA_GROUND_MACRO=0` leaves the broad look out, to compare.)
-        let mut look = world_look(planet);
+        let mut look = if plated { WorldLook::PLATING } else { world_look(planet) };
         if std::env::var("TA_GROUND_MACRO").is_ok_and(|v| v == "0") {
             look.strength = [0.0; 4];
             look.grade[1] = 0.0;
@@ -450,7 +473,7 @@ impl TerrainDetail {
         let walls = world_walls(planet);
         u.walls = [(MATERIALS.len() + walls.face) as f32, walls.great, walls.fine, walls.cover];
         // (`TA_WORLD_GRADE=0` leaves the grade out, to compare.)
-        let mut grade = world_grade(planet);
+        let mut grade = if plated { WorldGrade::PLATING } else { world_grade(planet) };
         if std::env::var("TA_WORLD_GRADE").is_ok_and(|v| v == "0") {
             grade = WorldGrade::NONE;
         }
@@ -458,7 +481,7 @@ impl TerrainDetail {
         // (The balance's gains multiply both tints, shown in full: the shader's tint, mixed
         // between them, is then the balance times the tint as the split shows it.)
         let b = grade.balance_gains(balance);
-        log::info!("world {planet:?}: land key {key:.4}, balance {balance:.3?}, grade gain {gain:.2}, balance gains {b:.3?}");
+        log::info!("world {planet:?}{}: land key {key:.4}, balance {balance:.3?}, grade gain {gain:.2}, balance gains {b:.3?}", if plated { " as plating" } else { "" });
         let tint = |t: [f32; 3]| [0, 1, 2].map(|i| b[i] * (1.0 + (t[i] - 1.0) * grade.split));
         let (shade, light) = (tint(grade.shade), tint(grade.light));
         let shown = [
