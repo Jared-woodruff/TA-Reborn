@@ -87,13 +87,6 @@ impl SpriteInstance {
         self.params[2] = s.clamp(0.0, 1.0);
         self
     }
-
-    /// Decals: how rich (0..1) the metal deposit it shows is; its ore glints in the sun
-    /// (perspective camera; 0 = no ore, the default).
-    pub fn ore(mut self, o: f32) -> Self {
-        self.tint[3] = 1.0 - o.clamp(0.0, 1.0);
-        self
-    }
 }
 
 /// Whether a feature standing `height` tall on a footprint `footprint` squares across (its

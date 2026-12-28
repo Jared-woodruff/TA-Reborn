@@ -58,6 +58,7 @@ pub mod heat;
 pub mod icons;
 mod land_beyond;
 pub mod letters;
+pub mod ore;
 pub mod lights;
 pub mod map_preview;
 pub mod model;
@@ -803,6 +804,8 @@ pub struct Renderer {
     /// Great letters of steel standing in the scene (see [`letters`]); made when there first are
     /// some ([`Renderer::set_letters`]).
     letters: Option<letters::LettersRenderer>,
+    /// The metal deposits in the ground (see [`ore`]).
+    ore: ore::OreRenderer,
     pub sprites: SpriteRenderer,
     pub beams: BeamRenderer,
     /// Rings on the ground round selected units (see [`rings`]).
@@ -1123,6 +1126,7 @@ impl Renderer {
         let shocks = building.step("the shock fronts' pipelines", || shocks::ShockRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples));
         let shields = building.step("the shields' pipelines", || shields::ShieldRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
         let world_text = building.step("the world text's pipelines", || WorldTextRenderer::new(device, &gpu.queue, &frame_layout, util::HDR_FORMAT, samples));
+        let ore = building.step("the metal deposits' pipelines", || ore::OreRenderer::new(device, &frame_layout, &terrain_detail, util::HDR_FORMAT, samples));
         let wakes = building.step("the wakes' pipelines", || wakes::WakeRenderer::new(device, &frame_layout));
         let icons = building.step("the icons' pipelines", || icons::IconRenderer::new(device, gpu.view_format));
         let heat = building.step("the heat haze's pipelines", || HeatRenderer::new(device, &frame_layout, util::HDR_FORMAT, samples));
@@ -1177,6 +1181,7 @@ impl Renderer {
             models: None,
             foliage,
             letters: None,
+            ore,
             sprites,
             beams,
             rings,
@@ -1317,6 +1322,11 @@ impl Renderer {
         }
     }
 
+    /// Whether the world is drawn as Reborn draws it (else as TA painted it).
+    pub fn world_reborn(&self) -> bool {
+        self.world_reborn
+    }
+
     /// Sets (or with `None` clears) the fog of war: every lit surface is shown by the state of
     /// its visibility cell (in sight, explored, in radar range), filtered bilinearly and shaped
     /// into soft edges. Call whenever the viewer's visibility changes, or the fog's fades move on;
@@ -1435,6 +1445,7 @@ impl Renderer {
         let seed = map.heights.iter().step_by(97).fold(0xcbf2_9ce4_8422_2325u64 ^ ((map.width as u64) << 32 | map.height as u64), |h, &v| (h ^ v as u64).wrapping_mul(0x0100_0000_01b3));
         self.cloud_offset = Vec2::new((seed % 100_003) as f32, ((seed >> 24) % 100_019) as f32);
         self.particles.set_ground(&self.gpu.device, &terrain.height_view, Some(&terrain.tile_colors));
+        self.ore.set_ground(&self.gpu.device, &terrain.height_view);
         self.shocks.set_ground(&self.gpu.device, &terrain.tile_colors);
         let highest = terrain.field.highest();
         self.terrain_shadow.set_map(&self.gpu.device, &terrain.height_view, (terrain.field.width, terrain.field.height), highest);
@@ -1449,13 +1460,6 @@ impl Renderer {
         self.terrain = Some(terrain);
         self.rebuild_frame_groups();
         self.update_skirt();
-    }
-
-    /// The map's metal deposits: how rich each heightmap cell is (0 = plain ground, 255 = the
-    /// richest), `width` × `height` cells row by row. With the perspective camera they glint in
-    /// the rock. Call after [`Renderer::load_map`].
-    pub fn set_ore(&mut self, width: u32, height: u32, ore: &[u8]) {
-        self.terrain_shadow.set_ore(&self.gpu.device, &self.gpu.queue, width, height, ore);
     }
 
     /// (Re)builds the ground beyond the map edges when the map or its reach changed.
@@ -1768,6 +1772,17 @@ impl Renderer {
     /// What is seen of them this frame, where each part is and how it looks.
     pub fn place_letters(&mut self, runs: &[letters::Run]) {
         if let Some(l) = &mut self.letters { l.place(&self.gpu.queue, runs); }
+    }
+
+    /// The kinds of metal deposit there are on the map from now on (see [`ore`]), in place of those
+    /// there were; seen where [`Renderer::prepare_ore`] says.
+    pub fn set_lodes(&mut self, lodes: &[ore::Lode]) {
+        self.ore.set(&self.gpu.device, &self.gpu.queue, lodes);
+    }
+
+    /// This frame's metal deposits.
+    pub fn prepare_ore(&mut self, deposits: &[ore::Deposit]) {
+        self.ore.prepare(&self.gpu.device, &self.gpu.queue, deposits);
     }
 
     /// No letters any more, nor what draws them.
@@ -3020,8 +3035,9 @@ impl Renderer {
                     skirt.draw(&mut pass, &self.terrain_pipeline.skirt, t.bind_group());
                 }
             }
-            // Text and signs lying on the ground, under the decals (the blasts' scorch marks) and
-            // everything that stands on it.
+            // The metal deposits' beds; and the text and signs lying on the ground, under the decals
+            // (the blasts' scorch marks) and everything that stands on it.
+            self.ore.draw_beds(&mut pass, &self.terrain_pipeline.detail);
             self.world_text.draw(&mut pass);
             self.sprites.draw(&mut pass, SpriteLayer::Decal);
             self.sprites.draw(&mut pass, SpriteLayer::Lying);
@@ -3133,6 +3149,7 @@ impl Renderer {
         if let Some(l) = &self.letters {
             l.draw(pass);
         }
+        self.ore.draw_mass(pass, &self.terrain_pipeline.detail);
         self.sprites.draw(pass, SpriteLayer::Billboard);
     }
 
@@ -3660,9 +3677,10 @@ mod tests {
         validated("rings", include_str!("shaders/ring.wgsl"));
         validated("shock fronts", &shocks::shader_source());
         validated("shields", include_str!("shaders/shield.wgsl"));
-        validated("letters", include_str!("shaders/letters.wgsl"));
+        validated("ore", &ore::shader_source());
+        validated("letters", &util::with_surfaces(include_str!("shaders/letters.wgsl")));
         validated_standalone("tube", include_str!("shaders/tube.wgsl"));
-        validated("world text", include_str!("shaders/world_text.wgsl"));
+        validated("world text", &world_text::scene_source(4));
         validated("world text (no antialiasing)", &world_text::scene_source(1));
         validated("wakes", &wakes::shader_source());
         validated_standalone("icons", include_str!("shaders/icon.wgsl"));
@@ -3690,8 +3708,9 @@ mod tests {
         validated_for("unit (ray traced)", &model::unit_source(), true);
         validated_for("sprites (ray traced)", include_str!("shaders/sprite.wgsl"), true);
         validated_for("foliage (ray traced)", include_str!("shaders/foliage.wgsl"), true);
-        validated_for("letters (ray traced)", include_str!("shaders/letters.wgsl"), true);
-        validated_for("world text (ray traced)", include_str!("shaders/world_text.wgsl"), true);
+        validated_for("ore (ray traced)", &ore::shader_source(), true);
+        validated_for("letters (ray traced)", &util::with_surfaces(include_str!("shaders/letters.wgsl")), true);
+        validated_for("world text (ray traced)", &world_text::scene_source(4), true);
         validated_for("world text (no antialiasing, ray traced)", &world_text::scene_source(1), true);
         validated_for("particle draw (ray traced)", &gpu_particles::draw_source(), true);
         let rt = validated_standalone("ray tracing", &raytrace::shader_source());
@@ -3721,7 +3740,7 @@ mod tests {
         }
         let beams = validated("beams", include_str!("shaders/beam.wgsl"));
         assert!(has(&beams, "fs_beam") && has(&beams, "fs_beam_reflection"));
-        let text = validated("world text", include_str!("shaders/world_text.wgsl"));
+        let text = validated("world text", &world_text::scene_source(4));
         assert!(has(&text, "vs_text") && has(&text, "fs_text") && has(&text, "fs_text_over"));
         let filter = validated("reflection filter", &reflection::filter_source());
         for name in ["vs_fullscreen", "fs_reflection_first", "fs_reflection_down"] {

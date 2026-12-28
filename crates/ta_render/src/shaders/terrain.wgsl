@@ -930,42 +930,6 @@ fn low_view(p: vec3<f32>) -> f32 {
     return 1.0 - smoothstep(0.3, 0.6, abs(view_dir(p).y));
 }
 
-// How many world units across a metal deposit's stones of ore are (see the ore bed in
-// `ground_color`).
-const ORE_STONE: f32 = 5.0;
-
-// The stones of an ore bed at `p` (in stones): cells round random points, most of them holding a
-// lump of ore of its own size (not a paving of cells: rubble round and between them). x: how high
-// a lump is here (1 over most of it, 0 in the rubble and the crevices between lumps), yz: its
-// slope here (outwards from its middle, steeper towards its edge), w: a random value of its own.
-fn ore_stones(p: vec2<f32>) -> vec4<f32> {
-    let cell = floor(p);
-    var f1 = 9.0;
-    var f2 = 9.0;
-    var middle = p;
-    var own = 0.0;
-    for (var j = -1; j <= 1; j++) {
-        for (var i = -1; i <= 1; i++) {
-            let c = cell + vec2<f32>(f32(i), f32(j));
-            let h = hash_u32(bitcast<u32>(i32(c.x)) ^ hash_u32(bitcast<u32>(i32(c.y)) + 0x51ED27u));
-            let at = c + 0.1 + 0.8 * vec2<f32>(f32(h & 0xFFFu), f32((h >> 12u) & 0xFFFu)) / 4095.0;
-            let d = distance(p, at);
-            if (d < f1) {
-                f2 = f1;
-                f1 = d;
-                middle = at;
-                own = f32(h >> 24u) / 255.0;
-            } else if (d < f2) {
-                f2 = d;
-            }
-        }
-    }
-    let size = 0.3 + 0.4 * fract(own * 7.3);
-    let height = smoothstep(0.0, 0.2, f2 - f1) * smoothstep(size, size - 0.15, f1) * step(0.25, own);
-    let slope = (p - middle) / max(f1, 1e-3) * smoothstep(0.05, size, f1) * height;
-    return vec4<f32>(height, slope, own);
-}
-
 // ---- The ground in the wind (perspective camera; `Lighting::ground_life`) ------------------------
 //
 // The painted ground stood still. With the perspective camera, grass, sand and snow move in the
@@ -1656,51 +1620,6 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         albedo = mix(albedo, frame.beyond_sea.rgb, (1.0 - painted_water(painted_albedo)) * smoothstep(12.0, 30.0, depth));
     }
 
-    // Ore (perspective camera): a metal deposit's bed in the ground (TA's painted patch is not
-    // drawn there, see the game's features.rs; the classic camera keeps it), as TA paints one: a
-    // dark stain of rubble (the ground's own colour, greyed) with stones of steel-grey ore in it,
-    // each a lump lit on its sun side, crevices between them, some lighter than others (smaller
-    // than a pixel, their mean), brighter veins here and there in its heart; darker than bright
-    // ground and lighter than ash. Shaped from the beds' cover of the cells (see the game's
-    // ore.rs; four taps round, for a round shape) into a ragged bed whose edge goes round its
-    // stones, a faint stain round it, a little metal in its stones' finish; lit, shadowed and
-    // hazed as the ground. (`ore_k`: how much of it is bed; its glints below keep to it.)
-    var ore_k = 0.0;
-    if (frame.camera_pos.w > 0.5 && in_beyond <= 0.0) {
-        let cover = textureSampleLevel(ground_map, los_sampler, in.world.xz * frame.terrain_shadow.yz, 0.0).b;
-        if (cover > 0.001) {
-            var dome = 0.0;
-            for (var k = 0; k < 4; k++) {
-                let o = vec2<f32>(select(-6.0, 6.0, (k & 1) == 1), select(-6.0, 6.0, k >= 2));
-                dome += textureSampleLevel(ground_map, los_sampler, (in.world.xz + o) * frame.terrain_shadow.yz, 0.0).b * 0.25;
-            }
-            let shape = mix(dome, cover, 0.4);
-            let ragged = noise_sum(array<vec2<f32>, 4>(in.world.xz / 13.0, in.world.xz / 5.0 + vec2<f32>(17.3), vec2<f32>(0.0), vec2<f32>(0.0)), vec4<f32>(0.65, 0.35, 0.0, 0.0), 2u, 0.0) * 0.9;
-            let st = ore_stones(in.world.xz / ORE_STONE);
-            let seen = 1.0 - smoothstep(0.3, 0.7, footprint / ORE_STONE);
-            let lump = mix(0.4, st.x, seen);
-            ore_k = smoothstep(0.36, 0.52, shape + ragged + (lump - 0.4) * 0.3) * (1.0 - 0.5 * smoothstep(0.0, 24.0, depth));
-            let ground_l = luminance(albedo);
-            let rubble = mix(albedo, vec3<f32>(ground_l), 0.5) * 0.5;
-            let bed_l = max(mix(0.11, ground_l, 0.35), luminance(rubble) * 1.4);
-            var bed = mix(rubble, vec3<f32>(0.9, 0.95, 1.03) * bed_l * mix(1.0, 0.75 + 0.5 * st.w, seen), lump);
-            if (finish > 0.0) {
-                let grain = material_detail(4u, in.world.xz, art.dwx.xz, art.dwy.xz);
-                bed *= 1.0 + 0.45 * grain.x * finish;
-                relief_n = normalize(relief_n + vec3<f32>(-grain.y, 0.0, -grain.z) * ore_k * finish);
-            }
-            // (Its stones' lumps catch the sun.)
-            relief_n = normalize(relief_n + vec3<f32>(st.y, 0.0, st.z) * 0.6 * ore_k * seen);
-            let q = mat2x2<f32>(0.8, 0.6, -0.6, 0.8) * in.world.xz;
-            let veins = noise_at(array<vec2<f32>, 4>(q / vec2<f32>(4.0, 12.0), q / 19.0 + vec2<f32>(5.1), vec2<f32>(0.0), vec2<f32>(0.0)), 2u);
-            let vein = smoothstep(0.9, 0.97, 1.0 - abs(veins.x)) * smoothstep(0.05, 0.3, veins.y) * smoothstep(0.7, 0.95, shape);
-            bed = mix(bed, vec3<f32>(0.85, 0.92, 1.0) * bed_l * 1.6, vein * lump);
-            albedo *= 1.0 - 0.2 * smoothstep(0.2, 0.36, shape + ragged) * (1.0 - ore_k);
-            albedo = mix(albedo, bed, ore_k);
-            mat_metal = max(mat_metal, 0.6 * ore_k * lump);
-            mat_rough = mix(mat_rough, 0.45, ore_k * lump);
-        }
-    }
     // The world's colour grade (Reborn, see `world_graded` in common.wgsl), over the ground's
     // whole palette: open ground, the features and markings painted on it, walls and banks alike.
     albedo = world_graded(albedo);
@@ -1818,16 +1737,6 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let sheen = env_f * environment * ao * (0.08 + mat_metal * 0.22 + mat_ice * 0.08)
             + f_rough * frame.sun_color.rgb * frame.sun_dir.w * shadow * lobe * (1.0 - rough * 0.5);
         lit = lit * (1.0 - mat_metal * 0.08 * mat_k) + sheen * reborn * mat_k;
-    }
-    // Ore (perspective camera): metal glints in a deposit's bed (see `ore_k` above), twinkling
-    // as the sun and the eye move, and a metallic sheen of the sky over it; none off it.
-    if (ore_k > 0.0) {
-        let v = view_dir(in.world);
-        let g = ore_glints(in.world.xz, v, frame.sun_dir.xyz, footprint, t, ore_k);
-        let sun = frame.sun_color.rgb * frame.sun_dir.w * shadow;
-        let r = reflect(-v, spec_n);
-        let sheen = (0.04 + 0.5 * pow(1.0 - saturate(dot(spec_n, v)), 5.0)) * ore_k * 0.35;
-        lit += sun * vec3<f32>(0.9, 0.95, 1.0) * g + wet_sky(r) * sheen * ao;
     }
     // Beyond the map, ground standing out of the water where the water pass draws sea (where the
     // mesh's triangles cut its per-pixel shoreline) is drawn as the water is there: painted as

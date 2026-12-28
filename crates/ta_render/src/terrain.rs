@@ -344,7 +344,8 @@ pub(crate) fn shader_source() -> String {
 /// taken, and the map's ground drew some tenth slower for the far land's.
 pub(crate) fn shader_source_for(far_land: bool) -> String {
     format!(
-        "const FAR_LAND: bool = {far_land};\n{}\n{}\n{}\n{}",
+        "const FAR_LAND: bool = {far_land};\n{}\n{}\n{}\n{}\n{}",
+        crate::wgsl!("ground_mesh.wgsl"),
         crate::wgsl!("terrain_common.wgsl"),
         crate::wgsl!("noise.wgsl"),
         crate::wgsl!("water_common.wgsl"),

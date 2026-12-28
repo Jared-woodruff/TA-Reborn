@@ -137,6 +137,10 @@
   with soot at their exhausts and dust about their tracks. Camouflage has sharp patches where it was
   a blur, and domes, globes and barrels are truly round. Their models take a fifth of the graphics
   memory they did.
+- Metal deposits are metal: silver, cleft into blocks that flash in the sun, breaks through the
+  ground in the shape Total Annihilation painted for each world, veins and nuggets and splashes, with
+  the ground stained round it. It was a ring of grey stones with a few crystals. The classic camera and
+  the Classic world keep the paintings themselves, and the map editor shows what a battle will.
 - Units and worlds have a style each: UNIT STYLE and WORLD STYLE (Options, GRAPHICS) take the place
   of ART STYLE, so TA's own units can stand on Reborn's ground, or the other way round. If you had
   chosen Enhanced Classic, both stay with it.

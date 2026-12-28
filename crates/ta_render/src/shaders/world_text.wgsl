@@ -130,32 +130,9 @@ fn ember(heat: f32) -> vec3<f32> {
     return vec3<f32>(r * 1.7, g * 1.15, b * 0.95) * (0.2 + h * 3.2) * smoothstep(0.0, 0.05, h);
 }
 
-// The slope of the ground at `p` (for lighting what lies on it).
-fn ground_normal(p: vec2<f32>) -> vec3<f32> {
-    let e = 6.0;
-    let dx = ground_height(p + vec2<f32>(e, 0.0)) - ground_height(p - vec2<f32>(e, 0.0));
-    let dz = ground_height(p + vec2<f32>(0.0, e)) - ground_height(p - vec2<f32>(0.0, e));
-    return normalize(vec3<f32>(-dx, 2.0 * e, -dz));
-}
-
-// The light a surface lying in the world takes, as a decal takes it (see `fs_decal` in
-// sprite.wgsl): the sun's or moon's through the shadows of the units and the relief and the
-// clouds, the sky's fill in the shade, the night's, the blasts' and lamps'; no less than `least`.
+// The light a surface lying in the world takes (see surfaces.wgsl); no less than `least`.
 fn surface_light(world: vec3<f32>, n: vec3<f32>, clip: vec4<f32>, least: f32) -> vec3<f32> {
-    let rt = rt_visibility(clip);
-    var shadow = 1.0;
-    if (rt.traced) {
-        shadow = min(min(mix(1.0, rt.sun, frame.screen.w), rt_feature_shadow(world, n)), terrain_sunlight(world));
-    } else {
-        shadow = shadow_factor(world, n);
-    }
-    if (frame.clouds.x > 0.0) {
-        shadow *= cloud_light(world);
-    }
-    let sun = mix(shadow_fill(), vec3<f32>(1.0), shadow) * frame.sun_dir.w * frame.daylight.rgb;
-    let ao = contact_occlusion(world.xz) * rt.ao;
-    let light = (sun + frame.night.rgb) * ao + point_lighting(world, n) * rt.point;
-    return max(light, vec3<f32>(least));
+    return max(lying_light(world, n, light_reaching(world, n, clip)), vec3<f32>(least));
 }
 
 // Into the distance haze, as the ground under it.
