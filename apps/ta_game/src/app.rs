@@ -3531,9 +3531,12 @@ impl State {
         }
         self.drop_perspective();
         self.reel = None;
-        // (A staged scene is the battle it was set up in: it ends with it, and its moon.)
+        // (A staged scene is the battle it was set up in: it ends with it, its moon, its signs and the
+        // words on its ground.)
         if !matches!(t, Transition::Quit) && self.stage.take().is_some() {
             self.renderer.lighting.moon_dir = None;
+            self.raise_signs(Vec::new());
+            self.world_text.clear();
         }
         match t {
             Transition::Benchmark(n) => {
