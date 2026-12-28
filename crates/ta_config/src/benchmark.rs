@@ -558,6 +558,29 @@ fn on_the_line(points: &[(f32, f32)], x: f32) -> Option<f32> {
     Some(y.exp())
 }
 
+/// How many units there are in a battle that takes `time`, by what the sizes it was tried in took (the units and the
+/// time, both rising: [`Report::by_size`]): on the line between the two either side of it, past the ends as the two there
+/// go on; from one time alone, its cost growing a little faster than the units. Of sizes that took the same the largest;
+/// but where even the smallest took longer than `time`, always fewer than there were in that. None without any size.
+fn units_in(by_size: &[(f32, f32)], time: f32) -> Option<f32> {
+    let &(smallest, fastest) = by_size.first()?;
+    // (The units by the time: the sizes that took the same are one point of that line.)
+    let mut by_time: Vec<(f32, f32)> = Vec::new();
+    for &(units, ms) in by_size {
+        match by_time.last_mut() {
+            Some(at) if ms - at.0 < 0.01 => at.1 = units,
+            _ => by_time.push((ms, units)),
+        }
+    }
+    if time < fastest {
+        by_time[0].1 = smallest;
+    }
+    match by_time[..] {
+        [(ms, units)] => Some(units * (time / ms).powf(1.0 / GROWS)),
+        ref points => on_the_line(points, time),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Memory {
@@ -917,15 +940,7 @@ impl Report {
         if fastest > time {
             return Some(Battle::Under(self.war.first()?.units));
         }
-        // (The other way round: the units by the time. Where two sizes took the same, the larger.)
-        let mut by_time: Vec<(f32, f32)> = Vec::new();
-        for (units, ms) in by_size {
-            match by_time.last_mut() {
-                Some(at) if ms - at.0 < 0.01 => at.1 = units,
-                _ => by_time.push((ms, units)),
-            }
-        }
-        let units = on_the_line(&by_time, time)?.clamp(first, last);
+        let units = units_in(&by_size, time)?.clamp(first, last);
         let round = if units < 10_000.0 { 100.0 } else { 500.0 };
         Some(Battle::About(((units / round).round() * round) as u32))
     }
@@ -1106,16 +1121,12 @@ impl Report {
         // war was measured, by the ticks alone, from the largest battle's, their cost growing a
         // little faster than the units. In round steps.
         const TICK: f32 = 25.0;
-        let units_in = |of: &dyn Fn(&Stats) -> f32, time: f32| {
-            let by_time: Vec<(f32, f32)> = self.by_size(of).into_iter().map(|(units, ms)| (ms, units)).collect();
-            on_the_line(&by_time, time)
-        };
         let guessed = || if big.tick_ms > 0.0 { big.units.max(1) as f32 * (TICK / big.tick_ms).powf(1.0 / GROWS) } else { 40_000.0 };
         let own = |s: &Stats| {
             let uneven = if s.frame_ms > 0.0 { (s.frame_p90 / s.frame_ms).max(1.0) } else { 1.0 };
             if self.gpu_timed && s.gpu_ms < PACED_BY_THE_CARD * s.frame_ms { s.frame_p90 } else { s.cpu_ms * uneven }
         };
-        let units = units_in(&|s| s.tick_ms, TICK).unwrap_or_else(guessed).min(units_in(&own, 1000.0 / LEAST_FPS).unwrap_or(f32::INFINITY));
+        let units = units_in(&self.by_size(|s| s.tick_ms), TICK).unwrap_or_else(guessed).min(units_in(&self.by_size(own), 1000.0 / LEAST_FPS).unwrap_or(f32::INFINITY));
         let unit_limit = [250, 500, 1_000, 1_500, 2_000, 3_000, 5_000, 10_000, 20_000].into_iter().rev().find(|&n| 2.0 * n as f32 <= units).unwrap_or(250);
         Recommendation { level, msaa, render_scale, vsync, unit_limit, target_fps: target, expected_fps: expected, notes }
     }
@@ -1344,6 +1355,42 @@ mod tests {
         // The same processor beside a slow graphics card: smaller battles, but the same limit.
         let card = of(war([(18.0, 1.7, 55.0, 2.7), (16.0, 2.8, 62.0, 4.4), (13.0, 4.6, 76.0, 7.0), (9.0, 9.7, 110.0, 11.1), (5.0, 44.3, 200.0, 19.3)]));
         assert_eq!((card.battle(LEAST_FPS), card.recommend().unit_limit), (Some(Battle::Under(1_250)), 5_000));
+        // A processor too slow for the smallest of them, whatever the next took: as long (or, by the wavering of what is
+        // measured, a little less), longer, or never tried, the war having ended there. The limit is never one that two
+        // players could fill with more units than it could not keep up with.
+        let slow = |frames: &[f32]| of(WAR.into_iter().zip(frames).map(|(units, &ms)| {
+            WarStep { units, stats: Stats { frames: 90, fps: 1000.0 / ms, frame_ms: ms, frame_p90: ms, cpu_ms: ms * 0.9, gpu_ms: 4.0, tick_ms: 8.0, ticks_per_second: 30.0, units, ..Default::default() } }
+        }).collect());
+        for frames in [&[110.0, 104.5, 121.0, 154.0, 220.0][..], &[110.0, 110.0, 110.0, 110.0, 110.0], &[36.0, 36.0, 40.0], &[40.0, 50.0, 70.0], &[34.0], &[300.0]] {
+            let run = slow(frames);
+            assert_eq!(run.battle(LEAST_FPS), Some(Battle::Under(1_250)), "{frames:?}");
+            assert!(2 * run.recommend().unit_limit < 1_250, "{frames:?}: {}", run.recommend().unit_limit);
+        }
+        // (In time for sizes that took the same, the largest of them is the one that counts.)
+        assert_eq!(slow(&[30.0, 30.0, 30.0, 50.0]).battle(LEAST_FPS), Some(Battle::About(5_800)));
+        assert_eq!(slow(&[30.0, 30.0, 30.0, 50.0]).recommend().unit_limit, 2_000);
+    }
+
+    /// The units in a battle that takes some time, by the sizes it was tried in.
+    #[test]
+    fn the_units_go_by_the_time() {
+        let near = |a: Option<f32>, b: f32| assert!(a.is_some_and(|a| (a / b - 1.0).abs() < 0.001), "{a:?}, not {b}");
+        assert_eq!(units_in(&[], 10.0), None);
+        // Between two sizes, at them, and past both ends as the two there go on.
+        let rising = [(1_000.0, 10.0), (4_000.0, 20.0), (16_000.0, 40.0)];
+        for (time, units) in [(10.0, 1_000.0), (20.0, 4_000.0), (40.0, 16_000.0), (10.0 * 2.0f32.sqrt(), 2_000.0), (5.0, 250.0), (80.0, 64_000.0)] {
+            near(units_in(&rising, time), units);
+        }
+        // Two that took the same: the larger in that time and in more, fewer than the smaller in less.
+        let level = [(1_000.0, 20.0), (4_000.0, 20.0), (16_000.0, 40.0)];
+        near(units_in(&level, 20.0), 4_000.0);
+        near(units_in(&level, 40.0), 16_000.0);
+        assert!(units_in(&level, 19.9).unwrap() < 1_000.0 && units_in(&level, 10.0).unwrap() < 100.0);
+        // One time alone, of one size or of all of them.
+        near(units_in(&[(1_000.0, 20.0)], 20.0), 1_000.0);
+        for sizes in [&[(1_000.0, 20.0)][..], &[(1_000.0, 20.0), (4_000.0, 20.0)]] {
+            assert!((100.0..1_000.0).contains(&units_in(sizes, 10.0).unwrap()) && units_in(sizes, 40.0).unwrap() > sizes.last().unwrap().0);
+        }
     }
 
     /// Applied, the recommendation is the level it names, in the settings too, whatever the
