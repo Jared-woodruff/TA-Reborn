@@ -117,7 +117,7 @@ fn what_lies_over_what() {
         (Page::Skins, &["skin-list", "skin:builtin:desert", "skin-new", "skin-customize:builtin:desert", "skin-surprise:12", "skin-save-as:builtin:desert"][..]),
         (Page::Profile, &["achievements", "achievement:battle_kills", "career-campaign", "career-history", "commanders", "profile", "profile-edit", "profile-delete:", "achievement-toast:battle_kills"][..]),
         (Page::Settings, &["category:0", "category:1", "category:2", "category:3", "category:4", "category:5", "category:6", "category:7", "search:sound"][..]),
-        (Page::Benchmark, &["benchmark-share", "benchmark-running", "benchmark-running:quick", "benchmark-scored"][..]),
+        (Page::Benchmark, &["benchmark:ability", "benchmark:run", "benchmark:hardware", "benchmark:runs", "benchmark:runs-whole", "benchmark-share", "benchmark-running", "benchmark-running:quick", "benchmark-running:stress", "benchmark-scored"][..]),
         (Page::About, &["models"][..]),
     ] {
         states.extend(shows.iter().map(|what| (page, what.to_string())));

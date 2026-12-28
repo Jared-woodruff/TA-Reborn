@@ -8,14 +8,14 @@ use ta_ui::screen::{Screen, by};
 use ta_ui::steel;
 
 /// The least room the page is laid out for (points): a smaller window shows it smaller.
-pub(super) const LEAST: Vec2 = vec2(1000.0, 580.0);
+pub(crate) const LEAST: Vec2 = vec2(1000.0, 580.0);
 /// How many figures there are of each player.
 pub(super) const FIGURES: usize = 5;
 /// Where their columns begin, as shares of the screen's width; who they are of stands before the first.
 const COLUMNS: [f32; FIGURES] = [0.390, 0.516, 0.638, 0.758, 0.880];
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Plan {
+pub(crate) struct Plan {
     /// How heavy the steel is, .62 in the smallest window to 1.
     pub weight: f32,
     /// The room of the great word: its letters stand on the foot of it, from its left on.

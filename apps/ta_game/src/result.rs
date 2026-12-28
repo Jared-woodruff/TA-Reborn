@@ -6,8 +6,8 @@
 
 mod career;
 mod moments;
-mod plan;
-mod show;
+pub(crate) mod plan;
+pub(crate) mod show;
 mod table;
 mod ways;
 
@@ -31,6 +31,8 @@ use plan::Plan;
 use show::{Great, Show};
 use table::{Fate, Row, Said};
 use ways::{Way, Ways};
+
+pub(crate) use table::HAIR;
 
 /// The pages of the great screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,7 +184,7 @@ pub fn word(game: &Game, outcome: Outcome) -> (&'static str, bool) {
 }
 
 /// `TA_RESULT_AT=<seconds>`: the result as it is that far in, held there (captures).
-fn held_at() -> Option<f32> {
+pub(crate) fn held_at() -> Option<f32> {
     static AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *AT.get_or_init(|| std::env::var("TA_RESULT_AT").ok().and_then(|v| v.parse().ok()))
 }
@@ -460,7 +462,7 @@ impl Page<'_> {
 
 /// The steel the page hangs in: the conduits from the great screen to the one beside it, to the way on, off the window at
 /// its left and down to the one the wall stands on, and those that go on from the others to the window's right edge.
-fn steelwork(ui: &Ui, window: Rect, plan: &Plan) {
+pub(crate) fn steelwork(ui: &Ui, window: Rect, plan: &Plan) {
     let beyond = window.expand(panel::PAGE_BEYOND);
     let mut works = Works::new(ui.ctx(), plan.weight);
     works.of(beyond);

@@ -778,9 +778,10 @@ mod tests {
         ]);
         // What they say: the map, or the mission by its name; how many fought, or what kind of battle it was.
         let words = |k: usize| { let (name, details) = reels[k].words(); (name, details[0].clone(), details.len()) };
-        let days = battles::age(SystemTime::UNIX_EPOCH);
-        assert_eq!(words(0), ("Metal Heck".into(), format!("3 players · 12:34 · {days}"), 3));
-        assert_eq!(words(3), ("The Hydra Gambit".into(), format!("Campaign · 12:34 · {days}"), 3));
+        // (Each its own age: a day begins between two of them once every day.)
+        let days = |k: usize| battles::age(reels[k].record().when);
+        assert_eq!(words(0), ("Metal Heck".into(), format!("3 players · 12:34 · {}", days(0)), 3));
+        assert_eq!(words(3), ("The Hydra Gambit".into(), format!("Campaign · 12:34 · {}", days(3)), 3));
         assert_eq!((reels[3].mode(), reels[4].mode()), (Mode::Campaign, Mode::Skirmish));
         assert_eq!((debriefs.map_of(&lost).as_deref(), debriefs.map_of(&unknown).as_deref()), (Some("AC05"), Some("Gods of War")));
     }
