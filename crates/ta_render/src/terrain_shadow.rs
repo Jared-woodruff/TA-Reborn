@@ -1,9 +1,8 @@
 //! The ground's heights and the shadows the relief casts, in one map every pass can read (the
 //! frame bind group's `ground_map`): r = the ground height, g = how far above the ground the
 //! light (the sun, or the moon at night) clears the hills between that point and the light,
-//! b = how rich the metal deposit there is (see [`TerrainShadow::set_ore`]), a = how much of the
-//! ground around lies under the sea (on lava worlds: how much melt glows nearby, see
-//! [`lava_nearness`]).
+//! b = nothing, a = how much of the ground around lies under the sea (on lava worlds: how much
+//! melt glows nearby, see [`lava_nearness`]).
 //! A compute pass fills it when a map loads and, with the perspective camera, whenever the
 //! light has moved; every lit surface compares its own height above the ground with the
 //! clearance (`terrain_sunlight` in common.wgsl), so ridges shade the valleys and the units,
@@ -56,14 +55,13 @@ pub struct TerrainShadow {
     layout: wgpu::BindGroupLayout,
     params: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    /// r = ground height / 255, g = clearance / 255 (world units), b = ore; a flat, lit 1×1
+    /// r = ground height / 255, g = clearance / 255 (world units); a flat, lit 1×1
     /// texel before a map is loaded.
     pub target: util::Target,
     bind_group: Option<wgpu::BindGroup>,
-    /// The heightmap the map is made from, the ore per heightmap cell (0..1; 1×1 none) and how
-    /// much sea lies around each cell (0..1; 1×1 none, see [`lava_nearness`]).
+    /// The heightmap the map is made from, and how much sea lies around each heightmap cell
+    /// (0..1; 1×1 none, see [`lava_nearness`]).
     heights: Option<wgpu::TextureView>,
-    ore: util::Target,
     sea_near: util::Target,
     size: (u32, u32),
     texel: f32,
@@ -101,16 +99,6 @@ impl TerrainShadow {
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: S::COMPUTE, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
-                    visibility: S::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
                     visibility: S::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -163,8 +151,7 @@ impl TerrainShadow {
             target: Self::texture(device, 1, 1),
             bind_group: None,
             heights: None,
-            ore: Self::ore_texture(device, 1, 1),
-            sea_near: Self::ore_texture(device, 1, 1),
+            sea_near: Self::cells_texture(device, 1, 1),
             size: (1, 1),
             texel: TEXEL,
             cells: (1, 1),
@@ -174,8 +161,8 @@ impl TerrainShadow {
         }
     }
 
-    /// An R8 map per heightmap cell (ore, the sea around).
-    fn ore_texture(device: &wgpu::Device, width: u32, height: u32) -> util::Target {
+    /// An R8 map per heightmap cell (the sea around).
+    fn cells_texture(device: &wgpu::Device, width: u32, height: u32) -> util::Target {
         util::Target::new(device, "ground cells", width, height, wgpu::TextureFormat::R8Unorm, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST)
     }
 
@@ -196,7 +183,7 @@ impl TerrainShadow {
     /// per axis and highest ground. The next [`TerrainShadow::update`] fills it.
     pub fn set_map(&mut self, device: &wgpu::Device, heights: &wgpu::TextureView, cells: (u32, u32), max_height: f32) {
         // (Nor any sea, until it is given.)
-        self.sea_near = Self::ore_texture(device, 1, 1);
+        self.sea_near = Self::cells_texture(device, 1, 1);
         let extent = (cells.0.max(1) as f32 * 16.0, cells.1.max(1) as f32 * 16.0);
         let texel = TEXEL.max(extent.0.max(extent.1) / MAX_SIDE as f32);
         let size = ((extent.0 / texel).ceil().max(1.0) as u32, (extent.1 / texel).ceil().max(1.0) as u32);
@@ -206,19 +193,6 @@ impl TerrainShadow {
         self.cells = cells;
         self.max_height = max_height;
         self.heights = Some(heights.clone());
-        // (A new map has no ore until it is given.)
-        self.ore = Self::ore_texture(device, 1, 1);
-        self.rebind(device);
-    }
-
-    /// The metal deposits of the map: how rich each heightmap cell is (0 = plain ground, 255 =
-    /// the richest), `width` × `height` cells row by row. They glint in the rock (terrain.wgsl).
-    pub fn set_ore(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, ore: &[u8]) {
-        if width == 0 || height == 0 || ore.len() < (width * height) as usize {
-            return;
-        }
-        self.ore = Self::ore_texture(device, width, height);
-        util::write_texture_level(queue, &self.ore.texture, 0, width, height, &ore[..(width * height) as usize], 1);
         self.rebind(device);
     }
 
@@ -228,7 +202,7 @@ impl TerrainShadow {
         if width == 0 || height == 0 || near.len() < (width * height) as usize {
             return;
         }
-        self.sea_near = Self::ore_texture(device, width, height);
+        self.sea_near = Self::cells_texture(device, width, height);
         util::write_texture_level(queue, &self.sea_near.texture, 0, width, height, &near[..(width * height) as usize], 1);
         self.rebind(device);
     }
@@ -277,8 +251,7 @@ impl TerrainShadow {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(heights) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.target.view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.ore.view) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.sea_near.view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.sea_near.view) },
             ],
         }));
     }

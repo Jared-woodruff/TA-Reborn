@@ -27,7 +27,7 @@ mod connectors;
 mod halves;
 mod joints;
 mod kit;
-mod material;
+pub(crate) mod material;
 mod pads;
 mod plates;
 mod remaster;

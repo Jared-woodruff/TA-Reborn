@@ -617,6 +617,19 @@ def camera(samples, exposure):
 BUILT = ((1262, 470), (.86, .51))
 
 
+def behind(stuff):
+    """The plate's bolts, and what ran behind it, seen through the hole; none of it sticks out over its edges."""
+    for x, y in ((190, 148), (1410, 148), (190, 752), (1410, 752)):
+        bolt(x, y, 16, -112, stuff.pale)
+    for x, y in ((190, 300), (190, 600), (520, 126), (520, 774), (880, 774)):
+        bolt(x, y, 11, -112, stuff.pale)
+    for x, r, a, b, mat in ((900, 24, 100, 800, stuff.gun), (996, 30, 100, 800, stuff.pipe), (1090, 20, 120, 780, stuff.gun), (1180, 27, 100, 800, stuff.gun)):
+        pipe((x, a), (x + 6, b), r, -190, mat)
+        for k in range(3):
+            y = a + (b - a) * (.2 + .3 * k)
+            pipe((x, y - 7), (x, y + 7), r + 5, -190, mat)
+
+
 def logo(stuff, samples, begun):
     way = Vector((*BUILT[1], 0)).normalized()
     plane = (V(-400, 470, 0) if begun else V(*BUILT[0], 0), way)
@@ -629,16 +642,7 @@ def logo(stuff, samples, begun):
     else:
         torn_plate(stuff)
         plate_to_come(stuff, left_of_it)
-        for x, y in ((190, 148), (1410, 148), (190, 752), (1410, 752)):
-            bolt(x, y, 16, -112, stuff.pale)
-        for x, y in ((190, 300), (190, 600), (520, 126), (520, 774), (880, 774)):
-            bolt(x, y, 11, -112, stuff.pale)
-        # (What ran behind the plate, seen through the hole; none of it sticks out over the plate's edges.)
-        for x, r, a, b, mat in ((900, 24, 100, 800, stuff.gun), (996, 30, 100, 800, stuff.pipe), (1090, 20, 120, 780, stuff.gun), (1180, 27, 100, 800, stuff.gun)):
-            pipe((x, a), (x + 6, b), r, -190, mat)
-            for k in range(3):
-                y = a + (b - a) * (.2 + .3 * k)
-                pipe((x, y - 7), (x, y + 7), r + 5, -190, mat)
+        behind(stuff)
     if not begun:
         sparks(plane[0], way, 420, 1.3, (-20, 70), (900, 1600), (170, 720), stuff)
     light(True, ((1300, 470, 150, 62), (1220, 690, 120, 34), (1400, 300, 140, 44)))
@@ -696,4 +700,5 @@ def main():
         print("RENDERED", what, flush=True)
 
 
-main()
+if __name__ == "__main__":
+    main()

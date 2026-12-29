@@ -14,6 +14,7 @@ pub(crate) use ta_relief::looks::{Painting, painted_lying};
 use ta_render::foliage::{FoliageInstance, FoliageLibrary, FoliageModelId};
 
 use crate::feature_strokes::{Junction, Stroke, Strokes, dist};
+use ta_render::ore::{Deposit, Lode};
 use ta_render::sprites::ReadyFrame;
 use ta_render::{DrawInstance, ModelId, Renderer, SpriteId, SpriteInstance};
 use ta_sim::Sim;
@@ -33,8 +34,8 @@ struct FeatureVisual {
     lies: bool,
     /// Sways in the wind (trees and bushes: upright and burnable).
     sways: bool,
-    /// A metal deposit: how rich (0..1), its ore glinting in the sun.
-    ore: f32,
+    /// A metal deposit: which of the kinds the renderer was given its is (see ore.rs).
+    lode: Option<u32>,
     translucent: bool,
     model: Option<ModelId>,
     /// A wreck drawn from its unit's own model with a surface of its own (a mod's: the Supreme
@@ -288,10 +289,12 @@ pub struct FeatureView {
     billboards: Vec<SpriteInstance>,
     /// The features painted lying, laid on the ground (perspective camera).
     lying: Vec<SpriteInstance>,
-    /// Crystal clusters for the metal deposits (see ore.rs).
-    ore_models: Vec<ModelId>,
-    /// The modern camera is on: the deposits get their crystals.
+    /// This frame's metal deposits as Reborn draws them (see ore.rs).
+    deposits: Vec<Deposit>,
+    /// The modern camera is on.
     pub modern: bool,
+    /// The world is drawn as Reborn draws it (else as TA painted it).
+    pub reborn: bool,
     /// Features made during the battle (wrecks, heaps, burnt trees) and when (game seconds):
     /// they come down glowing and cool to soot.
     born: rustc_hash::FxHashMap<usize, f32>,
@@ -368,7 +371,7 @@ impl FeatureView {
         let calm = renderer.sprites.atlas.calm_paintings;
         let models = renderer.models.as_mut();
         let used = &used;
-        let (mut read, (gafs, mut ready)) = rayon::join(
+        let (mut read, (gafs, mut ready, mut lodes)) = rayon::join(
             || {
                 // The models not in the library yet read and built, then added in the loop below
                 // one at a time in its order: the same models, under the same ids. (One with a
@@ -421,15 +424,30 @@ impl FeatureView {
                         def.object.is_empty().then(|| (def_id, ReadySprites::of(def, gaf, palette, calm)))
                     })
                     .collect();
-                (gafs, ready)
+                // The metal deposits grown from their paintings.
+                let lodes: HashMap<usize, Lode> = used
+                    .par_iter()
+                    .filter(|&&def_id| sim.data.features[def_id].is_metal_deposit())
+                    .filter_map(|&def_id| {
+                        let def = &sim.data.features[def_id];
+                        let frame = gafs.get(&def.filename.to_ascii_lowercase())?.as_ref()?.entry(&def.seq_name)?.frames.first()?;
+                        Some((def_id, crate::ore::grown(frame, palette, &def.name)?))
+                    })
+                    .collect();
+                (gafs, ready, lodes)
             },
         );
+        let mut grown: Vec<Lode> = Vec::new();
         for &def_id in used {
             let def = &sim.data.features[def_id];
+            let lode = lodes.remove(&def_id).map(|lode| {
+                grown.push(lode);
+                grown.len() as u32 - 1
+            });
             let mut v = FeatureVisual {
                 upright: upright(def),
                 sways: upright(def) && def.flamable,
-                ore: if def.is_metal_deposit() { (def.metal / 40.0).sqrt().clamp(0.35, 1.0) as f32 } else { 0.0 },
+                lode,
                 translucent: def.anim_trans,
                 light: def.reborn_light,
                 fireworks: def.reborn_fireworks,
@@ -524,24 +542,19 @@ impl FeatureView {
                         Kind::Pipe => strokes.get(&id).and_then(|s| pipework(library, p, s)),
                         Kind::Barrier => strokes.get(&id).and_then(|s| barriers(library, p, s)),
                         k if k.vehicle() => vehicle(library, kind, p),
-                        _ => stand_in(library, kind, p, v.upright),
+                        _ => stand_in(library, kind, p, v.upright, &def.world),
                     };
                     stand_ins += v.stand_in.is_some() as usize;
                 }
             }
         }
         log::info!("features: {} instances of {} types ({stand_ins} types with 3D stand-ins) in {:.0} ms", sim.features.len(), visuals.len(), started.elapsed().as_secs_f64() * 1000.0);
-        let ore_models = match renderer.models.as_mut() {
-            Some(models) if sim.features.iter().any(|f| sim.data.features[f.def].is_metal_deposit()) => {
-                (0..crate::ore::VARIANTS).map(|i| models.library.add(&format!("(ore {i})"), &crate::ore::cluster(i, palette), &models.textures, palette)).collect()
-            }
-            _ => Vec::new(),
-        };
+        renderer.set_lodes(&grown);
         let crowns = renderer.foliage.as_ref().map_or_else(Vec::new, |f| f.library.models.iter().map(|m| m.crown).collect());
         let foliage_height = visuals.values().filter_map(|v| v.stand_in.as_ref()).flat_map(|s| s.heights.iter()).copied().fold(0.0f32, f32::max) * 1.2;
         let model_height = renderer.models.as_ref().map_or(0.0, |models| models.library.models.iter().map(|m| m.height).fold(0.0f32, f32::max));
         let source_height = 260.0 + foliage_height.max(model_height);
-        FeatureView { visuals, matrices: Vec::new(), decals: Vec::new(), billboards: Vec::new(), lying: Vec::new(), ore_models, modern: false, born: Default::default(), foliage: Vec::new(), flames: Vec::new(), crowns, seats: Default::default(), near: Vec::new(), near_for: None, source_height }
+        FeatureView { visuals, matrices: Vec::new(), decals: Vec::new(), billboards: Vec::new(), lying: Vec::new(), deposits: Vec::new(), modern: false, reborn: false, born: Default::default(), foliage: Vec::new(), flames: Vec::new(), crowns, seats: Default::default(), near: Vec::new(), near_for: None, source_height }
     }
 
     pub fn source_height(&self) -> f32 {
@@ -575,6 +588,7 @@ impl FeatureView {
         self.decals.clear();
         self.billboards.clear();
         self.lying.clear();
+        self.deposits.clear();
         self.matrices.clear();
         self.foliage.clear();
         self.flames.clear();
@@ -596,6 +610,7 @@ impl FeatureView {
             self.decals.extend_from_slice(&found.decals);
             self.billboards.extend_from_slice(&found.billboards);
             self.lying.extend_from_slice(&found.lying);
+            self.deposits.extend_from_slice(&found.deposits);
             self.foliage.extend_from_slice(&found.foliage);
             self.flames.extend_from_slice(&found.flames);
             self.seats.extend(found.seats);
@@ -741,15 +756,15 @@ impl FeatureView {
                 let def = &sim.data.features[f.def];
                 found.billboards.push(if v.sways { inst.sway(1.0) } else if is_rock(def) && !self.modern { inst.rock((def.footprint_x, def.footprint_z)) } else { inst });
             } else if shown3d < 1.0 {
-                // (Perspective camera: a deposit richer than the plain ground is a bed in the
-                // ground itself, see terrain.wgsl; TA's painted patch, its pastel dither and the
-                // ground it was painted on round it, is the classic camera's.)
+                // (Reborn's world under the perspective camera: a deposit richer than the plain
+                // ground is metal in the ground, see ore.rs. Its painting is the classic camera's,
+                // and the world's as TA painted it.)
                 let def = &sim.data.features[f.def];
-                if v.ore > 0.0 && self.modern && sim.world.ore_under(f.origin, (def.footprint_x, def.footprint_z)) {
+                if let Some(kind) = v.lode.filter(|_| self.modern && self.reborn && sim.world.ore_under(f.origin, (def.footprint_x, def.footprint_z))) {
+                    found.deposits.push(crate::ore::seen(sim, f, kind, p, look.view));
                     continue;
                 }
-                let inst = if v.stand_in.is_some() { inst.alpha(inst.params[0] * (1.0 - shown3d)) } else { inst };
-                found.decals.push(if v.ore > 0.0 { inst.ore(v.ore) } else { inst });
+                found.decals.push(if v.stand_in.is_some() { inst.alpha(inst.params[0] * (1.0 - shown3d)) } else { inst });
             }
         }
         found
@@ -796,6 +811,11 @@ impl FeatureView {
         &self.foliage
     }
 
+    /// This frame's metal deposits as Reborn draws them (none where their paintings are drawn).
+    pub fn deposits(&self) -> &[Deposit] {
+        &self.deposits
+    }
+
     /// This frame's burning trees drawn in 3D: feature index and the middle of its crown, where
     /// its flames are.
     pub fn flames(&self) -> &Vec<(usize, Vec3)> {
@@ -830,31 +850,6 @@ impl FeatureView {
         }
         let near = std::mem::take(&mut self.near);
         let ground = crate::scene::Ground::of(&sim.world);
-        // Crystals on the metal deposits no building stands on (modern camera).
-        if self.modern && !self.ore_models.is_empty() {
-            for f in near.iter().map(|&i| &sim.features[i as usize]).filter(|f| f.alive) {
-                let def = &sim.data.features[f.def];
-                if !def.is_metal_deposit() {
-                    continue;
-                }
-                let p = f.pos.to_f32();
-                if p[0] < view_min.x - margin || p[0] > view_max.x + margin || p[2] < view_min.y - margin || p[2] > view_max.y + margin {
-                    continue;
-                }
-                let centre = (f.origin.0 + def.footprint_x as i32 / 2, f.origin.1 + def.footprint_z as i32 / 2);
-                if matches!(sim.world.occupant(centre.0, centre.1), ta_sim::world::Occupant::Unit(_)) {
-                    continue;
-                }
-                let h = (f.origin.0 as u32).wrapping_mul(73_856_093) ^ (f.origin.1 as u32).wrapping_mul(19_349_663);
-                let yaw = (h % 628) as f32 / 100.0;
-                let drawn = ground.drawn(p[0], p[2]);
-                self.matrices.push(vec![Mat4::from_translation(Vec3::new(p[0], drawn, p[2])) * Mat4::from_rotation_y(yaw)]);
-                ids.push(self.ore_models[(h >> 8) as usize % self.ore_models.len()]);
-                heats.push(0.0);
-                burnt.push(false);
-                keys.push(0);
-            }
-        }
         for &i in &near {
             let (i, f) = (i as usize, &sim.features[i as usize]);
             if !f.alive || waiting.contains(&i) {
@@ -929,10 +924,27 @@ pub(crate) const BURNT_OUT: (u32, u32, f32) = (BURNT_TEAM, BURNT_LIGHTS, BURNT_S
 /// A climatic optimizer's lamp (linear): the pale yellow TA paints it.
 const OPTIMIZER_LAMP: [f32; 3] = [0.79, 0.66, 0.15];
 
-/// The 3D stand-in of a kind for a painting `p`, if the kind has models. A painting drawn flat
-/// on the ground (not `upright`) sizes its model by its width alone.
-fn stand_in(library: &FoliageLibrary, kind: Kind, p: &Painting, upright: bool) -> Option<StandIn> {
-    let variants = library.variants(kind.prefix());
+/// The boulders that stand in for a world's rocks, as TA painted them there: worn round and
+/// flat on its deserts, jagged on Mars, worn and broken on its moons, flat beds and blocks on
+/// slate, and blocks broken off the hills everywhere else.
+fn boulders_of(world: &str) -> [&'static str; 2] {
+    let world = world.to_ascii_lowercase();
+    let has = |names: &[&str]| names.iter().any(|n| world.contains(n));
+    if has(&["mars"]) {
+        ["boulder_jag_", "boulder_crag_"]
+    } else if has(&["desert"]) {
+        ["boulder_round_", "boulder_slab_"]
+    } else if has(&["moon", "lunar"]) {
+        ["boulder_round_", "boulder_crag_"]
+    } else {
+        ["boulder_crag_", "boulder_slab_"]
+    }
+}
+
+/// The 3D stand-in of a kind for a painting `p` on a `world` of that name, if the kind has
+/// models. A painting drawn flat on the ground (not `upright`) sizes its model by its width alone.
+fn stand_in(library: &FoliageLibrary, kind: Kind, p: &Painting, upright: bool, world: &str) -> Option<StandIn> {
+    let variants = if kind == Kind::Boulder { boulders_of(world).iter().flat_map(|b| library.variants(b)).collect() } else { library.variants(kind.prefix()) };
     if variants.is_empty() {
         return None;
     }
@@ -963,9 +975,9 @@ fn stand_in(library: &FoliageLibrary, kind: Kind, p: &Painting, upright: bool) -
         let best = models.iter().map(misfit).fold(f32::MAX, f32::min);
         models.retain(|v| misfit(v) <= best + 0.08);
     }
-    if kind == Kind::Hoodoos {
-        // (The clusters stretched least out of their shape: a wide painting's spires in a row,
-        // not a few stretched fat.)
+    if matches!(kind, Kind::Hoodoos | Kind::Boulder) {
+        // (Those stretched least out of their shape: a wide painting's spires in a row, not a few
+        // stretched fat; a low painting's boulder a slab, not a block flattened.)
         let stretch = |&(_, s): &(FoliageModelId, [f32; 3])| (s[1] / s[0]).ln().abs();
         let best = models.iter().map(stretch).fold(f32::MAX, f32::min);
         models.retain(|v| stretch(v) <= best + 0.25);
@@ -1464,6 +1476,7 @@ struct Found {
     decals: Vec<SpriteInstance>,
     billboards: Vec<SpriteInstance>,
     lying: Vec<SpriteInstance>,
+    deposits: Vec<Deposit>,
     foliage: Vec<(FoliageModelId, f32, FoliageInstance)>,
     flames: Vec<(usize, Vec3)>,
     seats: Vec<(usize, Seats)>,
@@ -1491,6 +1504,18 @@ mod tests {
             rest.push(piece.parent.map_or(local, |p| rest[p] * local));
         }
         model_ground_sink(&rest, &crate::scene::PieceSurface::of(model))
+    }
+
+    #[test]
+    fn every_world_has_boulders_of_its_own() {
+        // (The worlds TA's rocks and the maps' name.)
+        for world in ["greenworld", "desert", "wetdesert", "lush", "mars", "moon", "lava", "slate", "Archipelago", "", "a mod's"] {
+            let kinds = boulders_of(world);
+            assert_ne!(kinds[0], kinds[1], "{world}");
+        }
+        assert_eq!(boulders_of("Mars"), boulders_of("mars"));
+        assert_ne!(boulders_of("mars"), boulders_of("moon"));
+        assert_ne!(boulders_of("desert"), boulders_of("greenworld"));
     }
 
     #[test]
@@ -1740,7 +1765,7 @@ mod tests {
             }
             // The leaves as bright as the painting's lit side (if a little less saturated), which
             // is brighter than the crown's mean.
-            let si = stand_in(&library, kind, &p, true).unwrap();
+            let si = stand_in(&library, kind, &p, true, &def.world).unwrap();
             let lum = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
             assert!((lum(si.leaf) - lum(p.crown_lit)).abs() < 1e-4, "{name}: leaves {:?}, painted {:?}", si.leaf, p.crown_lit);
         }

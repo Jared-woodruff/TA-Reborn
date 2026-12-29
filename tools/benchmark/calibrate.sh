@@ -26,6 +26,6 @@ for spec in "$@"; do
     out="scratch/bench/cal/$name.json"
     rm -rf "$out" "${out%.json}"
     start=$(date +%s)
-    APPDATA="$(cygpath -w "$PWD/$dir")" timeout 900 target/release/ta-reborn.exe --benchmark "$out" --benchmark-mode quick --no-mods > "scratch/bench/cal/$name.log" 2>&1
+    APPDATA="$(cygpath -w "$PWD/$dir")" TA_BENCHMARK_ENDING=0 timeout 900 target/release/ta-reborn.exe --benchmark "$out" --benchmark-mode quick --no-mods > "scratch/bench/cal/$name.log" 2>&1
     echo "$name: exit $? after $(( $(date +%s) - start )) s"
 done

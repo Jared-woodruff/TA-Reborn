@@ -5,11 +5,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{Color32, Context, Painter, Rect, RichText, Shape, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
+use ta_config::profiles::Allegiance;
+use ta_ui::hall::{self, Sign, Stands};
 use ta_ui::metal;
 use ta_ui::mint::armour::{self, Plate, Word};
 use ta_ui::motion::{in_cubic, in_out_cubic, out_cubic};
 use ta_ui::panel::PAGE_BEYOND;
-use ta_ui::steel::{self, Works};
+use ta_ui::steel::Works;
 use ta_ui::widgets as w;
 
 use super::plan::Plan;
@@ -22,14 +24,14 @@ const FALLS: f32 = 2.3;
 const DOWN: f32 = 2.85;
 const SET: f32 = 3.2;
 const LIT: f32 = 3.0;
-pub(super) const WHOLE: f32 = 6.5;
+pub(crate) const WHOLE: f32 = 6.5;
 
 /// How far below the window's foot the wall's own ends, so that nothing is seen of that once it is down.
 pub(super) const FOOT: f32 = 26.0;
 
 /// Where the show is.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Show {
+pub(crate) struct Show {
     pub t: f32,
     /// A lost battle's.
     lost: bool,
@@ -102,7 +104,7 @@ impl Show {
 }
 
 /// A wall that has come down makes the sound of it: whether it began to, or landed, since `before`.
-pub(super) fn sounds(before: f32, now: f32) -> Option<ta_ui::sound::UiSound> {
+pub(crate) fn sounds(before: f32, now: f32) -> Option<ta_ui::sound::UiSound> {
     let passed = |at: f32| before < at && now >= at;
     if passed(DOWN) { Some(ta_ui::sound::UiSound::BigButton) } else if passed(FALLS) { Some(ta_ui::sound::UiSound::Panel) } else { None }
 }
@@ -131,7 +133,7 @@ type Cast = Arc<Mutex<Option<Option<[Word; 2]>>>>;
 /// The great word: a picture of it for its place on the wall and a larger one for the battlefield, made on a thread of
 /// its own; those there are stay until new ones are made (the window's size changed), a pair at a time.
 #[derive(Default)]
-pub(super) struct Great {
+pub(crate) struct Great {
     wanted: Option<Wanted>,
     cast: Cast,
     /// None in it: the typefaces lack one of its signs, and it is lettered as any title.
@@ -226,7 +228,7 @@ fn paint(painter: &Painter, picture: &Picture, faces: Rect, strong: f32) {
 // ---- The wall ------------------------------------------------------------------------------
 
 /// The battlefield darkened behind the word, more for a defeat, until the wall hides it.
-pub(super) fn darken(painter: &Painter, window: Rect, show: &Show) {
+pub(crate) fn darken(painter: &Painter, window: Rect, show: &Show) {
     if show.walled() {
         return;
     }
@@ -238,19 +240,20 @@ pub(super) fn darken(painter: &Painter, window: Rect, show: &Show) {
 }
 
 /// How far up out of its place all that hangs in the wall is by now; nothing of it is seen before that falls.
-pub(super) fn up(window: Rect, show: &Show) -> Option<Vec2> {
+pub(crate) fn up(window: Rect, show: &Show) -> Option<Vec2> {
     let fallen = show.fallen();
     (fallen > 0.0).then(|| vec2(0.0, -(window.height() + FOOT + 60.0) * (1.0 - fallen) + show.jolt()))
 }
 
-/// The wall in its place: etched plates over the whole window and a little more, on the heavy conduit it comes down on,
-/// whose shadow goes before it.
-pub(super) fn wall(ui: &Ui, window: Rect) {
+/// The wall in its place: the hall's plates over the whole window and a little more, the `victor`'s sign on them, on the
+/// heavy conduit it comes down on, whose shadow goes before it.
+pub(crate) fn wall(ui: &Ui, window: Rect, plan: &Plan, victor: Option<Allegiance>) {
     let foot = window.max.y + FOOT;
     // (The blow of its landing moves it: it goes on past the window's edges.)
     let plates = Rect::from_min_max(pos2(window.min.x - 8.0, window.min.y - 12.0), pos2(window.max.x + 8.0, foot));
     let painter = ui.painter();
-    painter.add(steel::wall(ui.ctx(), plates, BG));
+    let sign = victor.map(|side| Sign { rect: plan.sign, arm: side == Allegiance::Arm, strength: 0.9, plate: None });
+    hall::paint(painter, plates, &Stands { column: None, words: vec![plan.word, plan.line] }, sign.as_slice());
     painter.add(metal::vgrad(Rect::from_min_max(pos2(plates.min.x, foot), pos2(plates.max.x, foot + 36.0)), Color32::from_black_alpha(190), Color32::TRANSPARENT));
     let mut works = Works::new(ui.ctx(), 1.0);
     works.of(plates.expand(PAGE_BEYOND));

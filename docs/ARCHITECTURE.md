@@ -146,8 +146,9 @@ Medals, rank plates, the benchmark's class medals and the emblem are struck by t
 launcher and the game alike (`ta_ui::mint`): the devices come as one picture of dies
 (`crates/ta_ui/dies/dies.png`: how far each place lies from a shape's edge, cut by
 `tools/profiles/badges.py`), the frames, the metal and the light are worked out at the size a piece
-is shown at. `ta_ui::badges` keeps pictures of them, made on worker threads; what turns to the
-pointer in the launcher is its relief lit anew (`foundry.rs`). The game's dossier (`CareerWindow`) draws `ta_ui::profiles::hero`
+is shown at. `ta_ui::badges` keeps pictures of them, made on worker threads; in the
+launcher the lamp goes round a piece once as the pointer comes to it, its relief lit anew
+(`foundry.rs`). The game's dossier (`CareerWindow`) draws `ta_ui::profiles::hero`
 (the head, sized by `HeroSize`) over the `CareerView`'s tabs.
 `ProfileStore::release` lets go of a profile about to be deleted; the launcher moves its
 folder to the Recycle Bin. `ta_ui::i18n::grouped` groups a number's digits as the language
@@ -1062,15 +1063,25 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   a decal is, worn, dark round its edge to read over any ground, `ember` heat for burning
   coals, cracked and breathing), light (projected: lines and a glow, added, a scan crossing
   it), lattice (a nanolathe's work: solid as far as it is built, its frame green above), a
-  picture, cloth. A stage's `[[text]]` puts text in a scene (`stage.rs`); the credits' film
-  lays its cards out with it. The pass writes no depth. A second, lighter pass after the opaque
-  scene (`fs_text_over`, in the pass that keeps the depth read-only) draws the glyphs again where
+  picture, cloth. A stage's `[[text]]` puts text in a scene (`stage.rs`). The pass writes no depth.
+  A second, lighter pass after the opaque scene (`fs_text_over`, in the pass that keeps the depth
+  read-only) draws the glyphs again where
   something was drawn in front of them (the depth test the other way round, with the same bias)
   as far as that something stands on the letter's ground: the scene's depth unprojected at the
   nearest sample, over its own ground by more than the ground's own unevenness (not a ridge) and
   within a tank's or kbot's height over the letter (not a building far in front, nor an aircraft):
   so a name reads through the units on it, still the ground's letter, lit as the ground under it
   (`TA_TEXT_OVER=0` leaves it out).
+* **Steel letters** (`letters.rs`, `shaders/letters.wgsl`): great words standing on the battlefield,
+  the credits' (`apps/ta_game/src/steel_letters.rs`). `ta_ui::mint::armour::pieces` cuts a line out of
+  plate, as the great words over a battle's result are cut (the interface's letters, every curve cut
+  straight; the system's faces for the scripts those lack; seams across them, rivets), and `Shapes`
+  makes each plate solid: its front, its edge taken off, its sides, its rivets' heads
+  (`Shapes::plate`), and bars for the frames (`Shapes::bar`). All of a scene's are one mesh and one
+  draw a pass, a vertex knowing its part and a storage buffer each part's place, paint, soot and
+  glow this frame (`Renderer::{set_letters, place_letters, drop_letters}`). They stand in the
+  battle's light as its trees do, cast its shadows, are mirrored in its water, and wear the units'
+  worn paint.
 * **GPU particles** (`gpu_particles.rs`): the game queues `ParticleBurst`s
   (`Renderer::emit_particles`, 9 kinds from sparks to fireballs); one compute pass emits,
   moves (gravity, drag, wind, swirl), bounces off the heightmap and compacts survivors
@@ -1146,7 +1157,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   overrides). The terrain's, the water's and the models' pipelines are built on threads of their
   own, side by side (`util::side_by_side`, `util::set_side_by_side`), on every backend but
   Direct3D 12 with DXC: FXC is a function keeping nothing between calls, while DXC is one compiler
-  object wgpu shares (`TA_PIPELINES_ONE_BY_ONE=1` turns it off).
+  object wgpu shares (`TA_PIPELINES_ONE_BY_ONE=1` turns it off). Direct3D 12 keeps no compiled pipelines
+  from one start to the next either, so the four that draw the shores, eight to ten seconds beside the
+  other pipelines' twenty on the reference computer, are not made at the start there: the worker that
+  loads the first map with shores to draw makes them (`Renderer::make_ground`), and until then a frame
+  draws shores as TA painted them (the map editor's, if it is opened first). On the other backends they
+  are made with the rest, a few hundredths of a second more from the driver's cache. Those that light a
+  metal world's plating are made by that worker on every backend; where it takes no worker's while (the
+  camera or WORLD STYLE changed in a battle, the map editor), a thread beside the frames makes what is
+  missing (`Renderer::want_ground`), but on Direct3D 12 with DXC.
 * **Debug layers**: every wgpu instance ta_render opens, the game's windows and the GPU tests
   alike, comes from `gpu::open_instance`. With debug layers on (debug builds and the tests, or
   `WGPU_VALIDATION=1`) and more than one backend to choose from, it chooses the backend first, on
@@ -1180,8 +1199,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   on one side of the sea stay there. Lone spikes become low mounds, crests and notches round
   off; the heightmap texture (half floats, each rounded down: a half holds a height to 0.12 at
   worst, and rounded to the nearest the ground levelled under a building came up through its
-  runway, `terrain::halves`) carries these drawn heights to every shader, the waterline's
-  distances follow them, and `terrain::drawn_height` gives them to what stands on
+  runway, `terrain::halves`) carries these drawn heights to every shader, the shores
+  (`water::shores`) follow them, and `terrain::drawn_height` gives them to what stands on
   the ground (`ta_game::scene::drawn_ground`); the simulation keeps TA's.
   The map editor changes it in place: `TerrainGpu::update_heights` / `update_tiles` upload
   the changed region of every mip level (from CPU copies kept for this; the drawn heights
@@ -1214,7 +1233,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   redrawn: `set_built`, the editor); pads are indexed by blocks of 16 vertices, and a new one
   redraws only the vertices it reaches (whatever rectangle a vertex is drawn in, it comes out
   the same) and pushes them everywhere: the height field and `drawn_height`'s copy (in place),
-  the heightmap's levels, the waterline's distances, the chunk bounds, and the ground map,
+  the heightmap's levels, the shores round them, the chunk bounds, and the ground map,
   filled again over that area and a shadow's length beyond it
   (`TerrainShadow::heights_changed_in`, its compute pass dispatched over a part of the map).
   Many at once (a game loaded or caught up) are drawn as the one rectangle round them all.
@@ -1236,9 +1255,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
 * **HD surfaces** (`Lighting::hd_surfaces`, setting `graphics.hd_surfaces`; both
   cameras): once the art is magnified, the ground is sampled with a Catmull-Rom spline through
   the 4×4 art pixels (a quarter blended with a B-spline, overshoot clamped), so the dithered
-  squares become smooth colour with every painted pixel's hue kept; fine grain in proportion
-  to the painted speckle fades in octave by octave as it grows past a few screen pixels, and
-  the smoothed luminance's slope (plus the grain's) relights the ground as relief. Seen grazing,
+  squares become smooth colour with every painted pixel's hue kept. Magnified more (from 0.9
+  down to 0.45 art pixels to one of the screen's), the dither itself is taken out: TA wove its
+  colours from pixels of two or three of its palette, and drawn large that is a cloth of dots.
+  `unwoven` is a quadratic B-spline drawn out by a pixel, whose even and odd weights come to a
+  half each, so a weave of alternate pixels is the one colour it stands for, across, down and
+  both; what the paint has of its own is drawn out again from what lies round it. Fine grain in
+  proportion to the painted speckle fades in octave by octave as it grows past a few screen
+  pixels, and the smoothed luminance's slope (plus the grain's) relights the ground as relief.
+  Seen grazing,
   as from a unit's own eyes, the art is squeezed along the view, and its dither would lie across
   the ground as streaks of colour: there the colours are the art's averaged over a few pixels
   (`calmed_paint`), over two past the HD surfaces' reach. Rain and moonlight (`weathered`) change
@@ -1253,8 +1278,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     art drawn by `tools/terrain/detail.py`): sand, soil, grass, rock, gravel, snow, ice,
     volcanic rock, worn metal and lunar dust, each a tileable 512² map of height and
     brightness, uploaded as one texture array (brightness, the height's slopes across and down,
-    height; the mips fade to level and plain) in the terrain pipeline's group 2 (the water
-    pipeline shares the terrain group and already binds the 16 textures a stage may have). At
+    height; the mips fade to level and plain) with the walls' four faces after them (below) in
+    the terrain pipeline's group 2 (the water pipeline shares the terrain group and already
+    binds the 16 textures a stage may have). At
     each place the shader takes the two materials whose scores (the art averaged over about
     eight pixels: lightness, saturation and hue; the slope) times the world's weights
     (`world_weights` from the OTA's `planet`, set by `Renderer::set_ground_world`) are highest.
@@ -1263,32 +1289,47 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     real places: every ground from sand to snow), with conservative unknown-world fallbacks. This
     operates over the whole map roster; no map is individually repainted. Detail fades
     with the art's screen footprint and grazing-angle anisotropy. Each material is
-    sampled at its own tile (12 to 72 world units) and, for brightness only, as a turned copy
-    3.3 times larger, with explicit gradients (sand's wind ripples keep their direction: its
-    copy is unturned, 1.13 times larger, and takes over in patches, relief and all, so crests
-    fork and the tile does not repeat; the ripples lie low in sheltered patches and fade out
-    before they are too fine on the screen to draw). Where a material applies, the paint's dither
-    gives way to its four-pixel average (light and shade kept), its grain lightens and darkens
-    that, and its slopes relight it as relief. Walls (perspective camera: faces edge-on to or
-    hidden from TA's oblique camera, or steep whatever their facing, judged from the bilinear
-    heightmap's slope so a step a cell wide counts at its full slope) take no top-down material:
-    they are the world's wall material (`wall_surface`: rock, volcanic or lunar rock, plating
-    on metal worlds) projected along the x and z axes, in the region's ground colour with the
-    paint's shade and smears taken out (much less saturated, but on the red planets, whose
-    rock is as red as their ground, and on slate and ice worlds, `terrain_detail::world_wall_colour`;
-    at least three quarters as light as the region's ground, as TA painted the faces towards its
-    camera dark, but on slate and ice worlds, whose ridges and crevasses are dark rock and ice,
-    `world_wall_lift`), rock in beds that
-    are a solid texture in world space
-    (`bedding`: shade, formations, a recess under each ledge, joints, each filtered by its rate
-    on the screen), plating in rows of plates; lit by the sun as it falls on them, the half sky
-    they face and the ground's bounce. Reborn applies more material-specific roughness,
+    sampled at its own tile (12 to 72 world units) and as a turned copy 3.3 times larger, with
+    explicit gradients: the copy evens the tile's repeats out up close, and stands in for it,
+    relief and all, where the camera is too far for the tile's own stones (sand's wind ripples
+    keep their direction: its copy is unturned, 1.13 times larger, and takes over in patches, so
+    crests fork and the tile does not repeat; the ripples lie low in sheltered patches and fade
+    out before they are too fine on the screen to draw). Where a material applies, the paint's
+    dither gives way to its four-pixel average (light and shade kept), its grain lightens and
+    darkens that, the stronger the more speckled the paint is, and its slopes relight it as
+    relief. A hillside TA painted as anything but the map's plain ground, its grass or its snow is
+    rock from ten degrees or so on, whatever its colours. Reborn applies more material-specific roughness,
     relief and cavity shading across a wider useful viewing range; Enhanced Classic keeps
     more painted pattern with gentler detail. The mip chain fades brightness, slopes and
     height toward neutral at distance, with slope filtering to control shimmer. The
     expensive material/relief path is gated by HD surfaces in both cameras; a cheap Reborn
     palette adjustment remains when HD is off. `TA_GROUND_DETAIL=0` leaves the materials out and
-    `TA_GROUND_DEBUG=1` colours each place by its material.
+    `TA_GROUND_DEBUG=1` colours each place by its material; `TA_GROUND_MATERIALS=<folder>` takes
+    that folder's PNGs in place of the shipped ones (`sand.png`, `crag.png`...), no rebuild.
+  * **Walls** (perspective camera; `wall_face` and `wall_surface` in terrain.wgsl, the faces drawn
+    by `tools/terrain/walls.py` with the engine the materials share, `tools/terrain/stone.py`):
+    faces edge-on to or hidden from TA's oblique camera, or steep whatever their facing (judged
+    from the bilinear heightmap's slope, so a step a cell wide counts at its full slope), and in
+    Reborn the painted hillsides of rock from some 25 degrees on, take no top-down material. TA's
+    painting has nothing there but a smear of what lay above. They are one of four faces of stone,
+    512² each (how light it is, its relief's slope across and down, its height):
+    `crag`, broken rock in blocks and ledges, on green, lush, ice, slate, lunar and all other
+    worlds; `strata`, a canyon's jointed beds, on deserts and the red planets; `columns`, basalt
+    broken off in columns, on lava worlds (their gentler slopes crag); `hull`, plates, pipes and
+    ribs, on metal and urban ones (`terrain_detail::world_walls`). A face stands upright on the wall at
+    the nearest of four bearings and two leans, a cliff's and a mountainside's, the next mixed in
+    where it fits nearly as well, the stones that stand out further showing: it is never
+    stretched, and it is drawn at two sizes at once (150 and 43 units on most worlds), the great
+    copy's forms leading and the fine one giving them their grain. Where a wall begins and ends its own
+    stones say so: the furthest out stand in the grass before the rest of the rock does. The
+    ground lies on its ledges, thinning out to their edges (moss, sand, snow; none on a hull). The
+    rock's colour is the region's ground with the paint's shade and smears taken out, or a
+    hillside's own painting, softened (much less saturated, but on the red planets, whose rock is
+    as red as their ground, and on slate and ice worlds, `world_wall_colour`; at least three quarters as
+    light as the region's ground, as TA painted the faces towards its camera dark, but on slate
+    and ice worlds, whose ridges and crevasses are dark rock and ice, `world_wall_lift`), lit by
+    the sun as it falls on them, the half sky they face and the ground's bounce. On Low, without
+    HD surfaces, the walls are their great copy alone.
   * **The world's broad look** (Reborn style, `terrain_detail::world_look` per world family,
     `macro_ground` in terrain.wgsl): painted maps are mosaics of a few plain tiles, flat over
     hundreds of units, so the open ground (where the art's tile is close to one of the map's
@@ -1308,6 +1349,23 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     ground beside them; the changed tiles go back into the atlas while the perspective camera
     draws (Enhanced Classic, and TA's own camera, whose distance reads them as the shading
     they are, show them as painted). `TA_STRANDS=0` leaves them as painted.
+  * **Metal worlds' plating** (Reborn style, `terrain_plating.rs`): TA painted its metal worlds as one
+    dense hull, in the pale pinks and greens its palette had for steel, dithered. From its distance they mix
+    to worn grey; drawn larger they were a quilt of pastel patches. When such a map loads (its planet is
+    Metal, `terrain_detail::world_plated`: TA's, the mods' and TA Reborn's own) its tiles are forged: every
+    plate, seam and bolt stays where it was painted, in the greys of steel, the dither gone, with rust where
+    the paint is brown and grime along the seams; what is painted on them in a strong and bright colour, as
+    none of TA's plating is, is a marking and keeps it (hazard stripes). Each texel is given a height as
+    well, in the atlas's alpha. A seam is told from the dither by its run (seven pixels); a light dot is a
+    bolt, but where dots lie thick they are the glints TA painted over its sunlit slopes, and go. That takes
+    10 to 80 ms a map on the reference computer's cores. The plates are kept for the battle (4 KB a tile),
+    for the classic camera and the Classic world show the painting itself (`TerrainGpu::show_tiles`, some
+    10 ms). The ground's shader lights them by their heights (`PLATED`, see the shores' below), with a tight
+    highlight on clean steel, of the sun and of blasts and lamps, and none on rust; soot and rust lie over
+    all of it in patches (`WorldLook::PLATING`); and its grade is dark and cold, by the light of the forged
+    ground (`WorldGrade::PLATING`), so that units stand out from it. Its shores are walls: they get no beach
+    and no shelf. `TA_PLATING=0` leaves it out; the ignored test `installed_metal_maps_forged` pictures it
+    (`TA_PLATE_OUT=<dir>`).
   * **The ground in the wind** (perspective camera, `ground_life` in terrain.wgsl; the frame's
     `rain.z`, `Lighting::ground_life`): the painted ground used to stand still. Where the ground's
     material is grass (soil as green as its paint counts as grass: a meadow's dark turf), sand or
@@ -1387,6 +1445,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     uses the same seeded branch layout and leaf texture, so reducing detail does not regrow
     the tree. The cut-out layers' mips keep their coverage (alpha scaled per level). A rock's
     extras give where it meets the ground (`contact`).
+    Boulders and rubble are cut from the solid (`tools/features/boulders.py`): a block or a few
+    split apart, given beds, joints, chipped edges and hollows by a field of distances, and meshed from
+    that so that its edges stay sharp (dual contouring), 1,500 to 3,000 triangles close up and 100 to 270
+    far off: `boulder_round`, `_crag`, `_slab`, `_jag`, `rubble`. The rock's layer holds no
+    colour but its relief (`textures.py`'s `rock`: how light it is, its slope, how weathered),
+    laid on along the world's axes; the four boulders and the rock of before are
+    space's asteroids (`asteroid_*`, `asteroid.png`; an old scene's `boulder_x` is taken for
+    one). `TA_FEATURES=<folder>` takes that folder's `features.glb` and layers in place of the
+    built-in ones, no rebuild.
   * **Choosing** (the game's `features.rs`): TA Reborn's own features (`rebornmodel`: the
     festive ones) are their own models, as made, turned as painted, in their own colours
     (`FoliageModel::own`: the needles and bark as their textures are, the snow and the festive
@@ -1398,7 +1465,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     of the crown's lit three fifths), foot and all. Its kind comes from its world and shape
     (`kind_of`: green worlds' narrow trees are conifers, lush worlds' wide ones jungle giants,
     Oolok trees tubers, archipelago trees tropical; shrubs bushes; lush and tropical foliage
-    ground plants, not vines; rocks boulders (tall ones pillars; not rubble), spires rock
+    ground plants, not vines; rocks boulders (tall ones pillars; not rubble), by world as TA
+    painted them (`boulders_of`: worn round and flat on deserts, jagged on Mars, worn and broken
+    on the moons, blocks broken off the hills elsewhere), the variants stretched least out of
+    their shape, spires rock
     spires, slate's fog strata clusters of blades, crystal worlds' spires crystals over a plate,
     ice chunks shards (ice shines; crystals have a material of their own, see Shading); acid gasbags as TA paints them (a round camouflage bag on a braided tether, rooted in a pod: five variants by tether length, the one whose height fits the painting picked and the bag kept round), lava energy
     nodes (crystal tubes, their tips glowing: COLOR_0's alpha on opaque layers), Mars plants as TA paints them (a knot of small bulbs, thin tendrils winding flat over the ground and following its slope: `FoliageInstance::extra.y`),
@@ -1468,7 +1538,10 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     blue. Where a rock meets the ground the contact occlusion map darkens the ground under its
     own outline, a mask of its lower half as a unit's (`Footprint::of_rock`,
     `occlusion::rock_occluder`; a square as wide as a cluster's farthest splinter lay round ice
-    and spires like a stain). A burning tree chars and glows,
+    and spires like a stain), and the ground's own dust lies on it (`weathered`: the painted
+    ground's colour at its foot, read from the tiles' mean colours, on what is turned up, where
+    it has weathered and round its foot), so that a rock belongs where it lies. A burning tree
+    chars and glows,
     its flames in its crown (`FeatureView::flames` → `Effects::tree_flames`).
     Reborn emphasizes leaf transmission and physical crystal sheen; Enhanced Classic uses
     more wrapped crown light and restrained transmission/gloss. Both keep the source-derived
@@ -1656,7 +1729,11 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   budget (TA: Escalation's, 1.2 Gi texels painted) has its animations larger than TA's own
   drawn at one density, each frame reduced as its rows are read and drawn as big as painted
   (`SpriteAtlas::add_reduced`: fewer texels, the same `geom`); everything else exactly as
-  painted. TA's own `fx/explode2`-`explode4`, which Reborn's own effects use for a dying
+  painted. Every battle loads them anew, so all of it is done on every core: a large file's
+  64 KiB chunks are decompressed side by side (`Vfs::read_on_every_core`, never called while
+  holding what other work of rayon's may wait for), and each frame's texels are made ready apart
+  from the atlas (`ReadyFrame`), then put in in order. TA's own `fx/explode2`-`explode4`, which
+  Reborn's own effects use for a dying
   unit, its pieces and its wreck, are used only at TA's sizes (Escalation's are shield
   bubbles 760 to 1140 px across). Camera-facing
   billboards whose depth is flattened to their ground anchor (TA sprites are paintings), what
@@ -1675,14 +1752,38 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   nodes: `sprites::painted_lying`, low or no taller than half again their footprint's length
   with their painting round the anchor, and no 3D stand-in; of TA Reborn's own, with 3D trees
   off, those under 20 high: presents, a sleigh, lanterns on the snow, not its cottages) the perspective camera lays on the
-  ground as TA showed them, north up and draped over the ground in 8 × 8 cells, their outlines
-  smooth and lit as the ground they lie on (`SpriteLayer::Lying`, `vs_lying`/`fs_lying`); the
-  classic camera shows them as TA did. A metal deposit's painted patch is the classic camera's
-  alone: the perspective camera lays a bed of ore in the ground itself (terrain.wgsl, `ore_k`:
-  steel-grey gravel, veins, a stain round it, a little metal in its finish, glints of a couple
-  of pixels at least, none off it) where the game's `ore::deposits` says each deposit's bed
-  covers the cells (a disc round its middle as wide as TA paints a deposit), its crystal
-  cluster (`ore::cluster`) standing on it.
+  ground as TA showed them, north up, their outlines smooth and lit as the ground they lie on
+  (`SpriteLayer::Lying`, `fs_lying`); the classic camera shows them as TA did. They and the decals
+  (scorch and tread marks, painted shadows) lie on the ground's own triangles under the perspective
+  camera: `SpriteRenderer::lay` lists the heightmap's cells under each picture in view, one
+  instance a cell, `vs_laid` puts the cell's corners where the ground's mesh has them
+  (`ground_mesh.wgsl`) and finds the picture for them, and what of a cell lies past the picture's
+  edge is left out. (Draped by corners of their own they cut into every slope that bends under
+  them, a scorch mark on a hillside in hard-edged shards.)
+* **Metal deposits** (`ore.rs`, `ore/assay.rs`, `ore/grow.rs`, `shaders/ore.wgsl`; the game's
+  `ore.rs`): under the perspective camera, over a world drawn as Reborn draws it, a deposit richer
+  than the plain ground is native metal breaking through the ground, grown at load from its own
+  painting in the player's install or mod (the classic camera, and a world as TA painted it, show
+  the painting, a decal). Nothing of TA's is shipped: no shape or colour is in the program.
+  * `assay` tells which of the painting's texels are metal. TA's artists painted metal the same on
+    every world, a glitter of steel, white and lavender, and so much lavender in so middling and cool
+    a grey is in no world's ground; where they painted it through water, or as a smooth pool, it is
+    what is lighter, greyer or cooler than the painting's own rim (`installed_deposits_told_apart`
+    pictures all of them, `TA_ORE_OUT=<folder>`, a mod's with `TA_TEST_MOD`). From that come both
+    outlines, drawn smooth and told as distances (a texel is a world unit), the stain's colour with
+    its dither smoothed out, going on under the metal, and the metal's own light and shade.
+  * `grow` makes the metal within the outline a mound of a few grains, each cleft its own two ways
+    into blocks as galena is, large and high in its heart, small and low at its edge and broken off
+    along it, a grain's tops tilted alike so that whole grains flash together: 300 to 3,600 faces a
+    kind, 4 to 15 ms each, on every core beside the rest of the load (`FeatureView::new`).
+  * Each deposit in view (`ore::seen`, 68 bytes) is drawn as a bed, the stain and the bare metal, on
+    the ground's own cells right after the ground, and the mass, which stands out of it once a world
+    unit covers half a pixel or more. A building takes the metal it stands on as it rises
+    (`Deposit::taken`, `gone`). Under water the light fades on its way down and takes the water's hue.
+  * `ground_mesh.wgsl` has the ground's heights exactly as its mesh is drawn, for what lies on it
+    cell by cell (common.wgsl's `ground_height` is a coarser picture of them: what is laid by it
+    sinks into the ground at a bend, or hangs over it); `surfaces.wgsl` how what is neither a unit nor
+    the ground takes the battle's light (the deposits, the steel letters, the words on the ground).
 * **Huge maps**: maps go to 16384 cells a side. `Renderer::map_fits` says when the device's
   largest texture is too small for one (the game refuses the battle with that message), and
   the minimap's fog stays within 1024 texels a side (`minimap/fog.rs`: up to four texels a vision
@@ -1728,6 +1829,47 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   cracks a few pixels wide in grainy basalt glowing beside them, the rim a thin line); the game
   makes acid worlds' water (OTA `waterdoesdamage`) acid: tinted reflections, a murkier body,
   slower waves and drifting scum.
+* **Shores as drawn** (`shores_drawn`: the perspective camera on Reborn's worlds, but for lava;
+  the classic camera and the Classic world keep the surf above, pixel for pixel): TA painted a coast
+  for a camera straight above, one line between a beach and a dark sea, and its beds fall away under
+  that like the foot of a cliff. Here the coast is drawn, from what is known of the shore at every
+  heightmap vertex, baked at load (`water::shores`, some 20 ms on the largest maps; renewed round whatever
+  the editor or a building changes) into the two layers of the terrain's occlusion texture (`terrain_ao`:
+  the water's shaders may bind no texture more): the distance from the mesh's waterline to a
+  sixteenth of the way close by and to 255 units, how gently the shore lies (0 a cliff, 1 a beach),
+  what it is made of (`strand_paint`: the barest low ground painted near it; never the sea TA
+  painted over a beach's rim, told by its hue; earth on a meadow's bank; the map's own low land where
+  there is nothing else) and how much of what lies round is water. The shaders read it through a cubic
+  B-spline (`shore_at`: a bilinear field's contours kink at every cell), and which way the shore lies from
+  a cell either way.
+  * The water begins a little way out from the mesh's waterline, in points and coves, and never leaves
+    that for the land (`tide_at`): so its shader alone draws water and foam, and the ground left dry
+    under the sea's level is the ground's to draw, as strand. Waves come in every six seconds or so, a
+    stretch of shore after the next, break (`surf`: a white front, lace behind it), run up the beach and
+    drain away; against rock they slap; a pond has none, by how open the water is.
+  * `ground_color` draws the strand: sand in place of the sea or the meadow painted there, dark and
+    shining as far up as the waves reach, its edge inland ragged. What TA painted as beach stays; the
+    sea it painted further inland on ground as low as the sea stands there as pools (Luschaven's marsh).
+  * Off it lies a shelf, whatever the heights do (`shelf_depth`, `shelf_bed`: the strand's sand, weed and
+    stones further out, losing its red and then its green with depth, `shelf_clear`), over up to 100 units
+    from a beach and 24 from a cliff. Next to the edge the ground's shader draws it, further out the
+    water's, over a bed that has long fallen away (but for what stands in it). TA's own shallows show
+    where they are the lighter.
+  * Beyond the map's edges the same shore is read at the mirrored place, both shaders by one measure
+    (`Shore.out`), and gives way to the far land's coasts (`shore_measured`), which are not measured in
+    units: nothing is drawn by the unit along those.
+  * The ground's and the water's shaders come with all this and without (`SHORES`, as `FAR_LAND` below;
+    `terrain::shader_source_for`), the ground's with a metal world's plating and without as well (`PLATED`):
+    a pipeline for each `terrain::GroundKind`. Code a fragment shader never runs still costs it: the shores
+    in the one shader slowed the ground by a tenth on maps without any water, the plating by a twentieth on
+    maps without any. Only the 512-unit chunks with a
+    shore near are drawn by the shaders that have them: those with land and water within 9 cells (nothing
+    is drawn by a shore from further off than 128 units), or with low land that has sea painted on it
+    (`terrain::chunks_by_shores`, told again round every change; `TerrainGpu::cull` lists them after the
+    others, `WaterSurface::cull` too). Both join without a seam: by the time the shore's shader reaches
+    the end of what it draws it draws what the other does. In it each step is worked out only where it
+    tells (the strand's ragged end about where that lies, the coves and the wet as far up as waves run,
+    the ground's caustics where the water draws no bed over them).
 * **Reflections** (`reflection.rs`, perspective camera, water only): every sea is the plane
   `y = sea level`, so the ground, units, 3D trees and rocks, painted trees, effects, smoke,
   particles and beams are drawn once more
@@ -1841,6 +1983,13 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   their own colours. The composite's room look (`PostFrame::room`): a toe-and-shoulder curve
   that keeps the dark readable, softer glow, lens fringes, film grain; photo mode's lens depth
   of field focused on the tube (`RoomFrame::dof`).
+  For the credits' film it can be morning (`RoomFrame::dawn`: the sun low in the window in the
+  moon's place, through the same map, its bounce the moon's bake in the sun's colour) and a battle
+  can be on the tube (`tube.rs`, `Renderer::battle_on_tube`): each frame drawn as the window would
+  show it, made into a monitor's 640 × 480 of the day with its mipmaps, its ninths' colours read
+  back a frame or two later for the light it throws round the room (`Renderer::tube_colours`).
+  `RoomFrame::flare` is how white the tube turns as its picture opens or closes (next to nothing
+  with reduced flashes).
   The seasons: one model holds three rooms. A node named `season.<name>.<material>` (`christmas`,
   `newyear`) is put up in that season only; `RoomModel::from_glb(bytes, season)` leaves out what
   the season does not show, so a room carries only what it shows (`Season`).
@@ -2356,7 +2505,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   more transports. The Commander out of the base (500 px) goes home, its job there left three
   minutes (the wreck, the site), when an armed building of the enemy's in sight reaches it or it is
   hit with no armed unit of theirs in sight about it (a tower or a gun out of sight, bombers): it
-  had walked to wrecks under Forged Alliance's point defences and died there.
+  had walked to wrecks under Forged Alliance's point defences and died there. Its fight
+  (`run_commander`, `Fight`): at its nano-lathe a unit fires on nothing, so with something armed
+  of theirs in reach of its gun it lays its work down and attacks that, the weakest first, and has
+  no other job until three seconds after: for ten seconds, and for as long as it, or what stands
+  within 400 px of it, is hit (one across a cliff, which none of its shots gets to, does not keep it from
+  its work). Its D-gun goes, with the energy for it, at a mobile unit within 120 px, and on Normal
+  and Hard at anything armed within five sixths of its reach, as few come closer to fire. Six
+  rushes (four to eight K-bots or tanks at two to four and a half minutes, 48 battles each) killed
+  it within 90 s in 96 of 288 battles; in 152 without this, and in 119 when units at work still fired.
 * Defence against the air (`air.rs`): the threat is the most armed enemy aircraft seen at once
   lately (`air_pressure`: one fewer every 30 s once fewer are in sight), and an enemy air plant
   seen (`air_threat` from then on); heavy (`air_heavy`) from four, or after a raid from the air
@@ -3085,8 +3242,7 @@ where the units go (`hud/domain.rs`, below).
   leaves a narration, the interface and the wind alone), the next scene's cast put down in its
   weather (`Effects::scene_weather`: its rain, else the world's own, timed from the scene's
   start whenever in the battle it comes) with its moon. The camera is the scene's free camera
-  (`StageRun::free_view`), its lens focused on what it looks at (a gentle depth of field, `backdrop::lens`), the eye leaning a little
-  towards the pointer, still looking at the same place (`lean`); with reduced motion each
+  (`StageRun::free_view`), its lens focused on what it looks at (a gentle depth of field, `backdrop::lens`); with reduced motion each
   scene holds its first view. The film's battles play under the menu's music
   (`GameAudio::scene_level`, `SOUND_LEVEL` of the effects) and step back only a little behind
   the title menu (`Post::backdrop` at `TITLE_BACKDROP`), fully behind its pages. A caption
@@ -3169,62 +3325,69 @@ where the units go (`hud/domain.rs`, below).
   and back (`chapter_of`).
 * **Credits** (`credits.rs`, `credits_show.rs`, `app/credits_play.rs`, the title screen's
   footer, `--open credits`): a film. `credits.rs` reads what the credits say: Total Annihilation's
-  own credits screen in full (the texts of `guis/credits.gui`: the name, "Copyright 1997 Cavedog,
-  Inc.", "Have a nice day"), the teams of The Core Contingency, Battle Tactics and the editor from
-  the readmes in the install's folder (`readme_credits`: what follows the last "Credits" heading
-  up to the legal small print, roles on a line of their own or before a colon; `install_root`),
-  and TA Reborn's (`reborn`: the names in `ta_ui::credits`, which the launcher's About page shows
-  too, the libraries by what they do, the tools; its last block, the disclaimer, is taken out by
-  `disclaimer` for the finale). Nothing of the original is in the repository: it is read when the
-  credits open, and a section whose readme is missing is left out. `credits_show.rs` packs the
-  sections into cards (a title; roles and their names, up to eight lines; a few lines of words),
-  deals the cards out to acts (`plan`: each act a scene of `apps/ta_game/credits/*.toml`, in
-  `stage.rs`'s format with an `[act]` and `[[station]]`s, written by `tools/credits/acts.py`:
-  a road of stations through a battle on one of TA Reborn's maps at its own time of day, the two
-  players' armies drawn up along its flanks and firing across it, invulnerable so the fight
-  never ends, clear of the road the cards lie on: an act's `road` is the widest a card is laid,
-  `card_ground` the ground a card may cover, which a test keeps every unit off, where it ends up
-  standing; nothing marches down the road), and makes each act's camera from its stations (`build_stage`: a key for each card
-  to read it by, one of four rigs in turn, so each is framed by its own distance and angle, held
-  still while it is read). The names are in the world (`world_text.rs`, `ta_render::world_text`):
-  each card laid on the ground at its station, as big as its rig and its act's road let it be
-  read, struck by a blast beside it that sets its letters burning in a ripple across it (embers
-  that cool and keep their glow; `card_blasts`, whose scorch marks lie on no card's ground), or
-  painted (lit as the ground is, shown by the blasts' and the searchlights' light at night), or
-  projected as light, or built from the ground up as a nanolathe builds; hills hide letters as
-  they hide anything on the ground, and a unit on a name has the name drawn over it, lighter
-  (`ta_render::world_text`'s second pass). An act's world is made under a black chapter card
-  (`Game::new`, as the showroom does, the card standing on the screen meanwhile). The film plays
-  to its song, Hadal Static's "The War Reborn" (the launch trailer's; `credits_song.rs`;
-  `assets/reborn/music/the_war_reborn.ogg`, © Hadal Static, used with permission, not under
-  the GPL: `NOTICE.txt` beside it). Its cue sheet `apps/ta_game/credits/song.toml`, written by
-  `tools/credits/song.py` from the band's master, has every bar line, the song's moments (the
-  band coming in, the break and the drop, the loudest bar, the flash, the dead stop) and its
-  arrangements: the film is about twice the song, so it is made longer on bar lines, spans of
-  it played in turn (`ta_audio::Arrangement`, a score: `MusicPlayer::play_score`, its stream
-  `stream::spawn_arranged` joining them with a short crossfade before each join), each join a
-  jump back between two bars whose music matches (checked at the seam against the song's own
-  bar changes, and aligned to the sample on the downbeat's kick). `plan` lays the film on the
-  shortest arrangement that holds it: each card from a bar line for whole bars (its reading time,
-  rounded), each act coming in a bar before its first card, three bars of black between acts
-  (`lay_out`, a dynamic programme, gives out the bars spare so that a card or an act lands on
-  each drop after a break: the battle goes up either side, `hit_blasts`); the first act's
-  picture comes in with the song's first note and its first card burns in on the band coming
-  in; the finale's last card is read to the loudest bar, where the war's last (nuclear) blast
-  goes off on the horizon, the emblem burns into the ground on the flash with the disclaimer
-  over it, and the picture is cut to black on the song's dead stop; the last word is TA's, in
-  the silence after (FROM THE TOP plays it again). The film follows the song's clock as the
-  mixer plays it (`Show::follow`, `AudioEngine::score_position`), not its frames: an act whose
-  world took long to make comes in where the song is, its battle moved on to it a step at a time
-  (`Show::catch_up`: each blast on its own time among the steps, what is long past by then seen
-  but not heard, a blast whose fire would be out left out); on a capture's
-  fixed clock, or with no sound, it keeps its own time, and a sound log (`TA_SOUND_LOG`) writes
-  the song's spans down as music at their exact times (`sound_log::ScoreLog`). The menu's music
-  steps aside as the credits open and comes back as they close. Escape (or BACK) leaves, the
-  right arrow skips to the next act (the song from its place); with reduced motion the camera
-  cuts from card to card and holds still. Captures:
-  `TA_CREDITS_ACT=<n>` starts at act n (the song from its place), `TA_CREDITS_DIR=<folder>` reads
-  the scenes and the cue sheet from that folder (no rebuild while they are written).
+  own credits screen (the texts of `guis/credits.gui`: the name, "Copyright 1997 Cavedog, Inc.",
+  "Have a nice day"), the teams of The Core Contingency, Battle Tactics and the editor from the
+  readmes in the install's folder (`readme_credits`: what follows the last "Credits" heading up to
+  the legal small print, roles on a line of their own or before a colon; `install_root`). Nothing
+  of the original is in the repository: it is read when the credits open, and a section whose
+  readme is missing is left out. TA Reborn's own cards are written for their shots one by one
+  (`cards::reborn`; the names in `ta_ui::credits`, which the launcher's About page shows too), the
+  disclaimer stands on the last page (`small_print`).
+  * **The story.** A night in 1997: a dark room (the intro's, `room.rs`), Total Annihilation on its
+    tube, in TA's own look and from TA's own camera (`Show::in_1997`). As the band comes in the
+    picture goes through the glass into the war as it is today, where every name stands on the
+    battlefield in letters of steel, blown apart and put together again on the beat: six acts, each
+    a battle on a world of TA Reborn's own at an hour of its own, steel doors shutting between
+    them, and over the song's one long note the world from orbit (`credits/space.toml`). In the
+    finale two armies stop fighting and stand in TA's own last words, seen as TA saw them; then it
+    is morning in the room, and the song's last strokes switch the set off. The last page has the
+    thanks, the small print and FROM THE TOP.
+  * **The song** is Hadal Static's "The War Reborn" in its second recording (`credits_song.rs`;
+    `assets/reborn/music/the_war_reborn.ogg`, © Hadal Static, used with permission, not under the
+    GPL: `NOTICE.txt` beside it), played once and whole; the film is cut to it. Its cue sheet,
+    `credits/song.toml`, written by `tools/credits/song.py` from the recording, has every beat
+    (tracked: it was played, not programmed), the song's moments, and the film's parts: for each
+    the cuts between its shots and when the doors after it shut and open.
+  * **An act** is a staged scene (`stage.rs`; `credits/*.toml`, written by `tools/credits/acts.py`)
+    with a `[[shot]]` for each cut of its part: a sign's place, how its letters come and go, the
+    camera's keys, all given from the sign and in the shot's own time. A scene never says whose
+    name it shows: `cards::deal` deals the roll out to the shots there are, long or short, TA's to
+    the acts before the long note and TA Reborn's after it. Both sides are invulnerable, so that
+    the fight never ends; what dies, dies on cue.
+  * **The signs** (`steel_letters.rs`, `effects_letters.rs`, `app/steel_play.rs`; the renderer's
+    steel letters): a card is set out in the way that makes its letters largest
+    (`cards::arrangements`), every line on a rail between posts, with riveted boards behind it by
+    day. Its plates come (`Come`: leaping together out of the wreckage, slammed down, sprung up,
+    built by the nanolathe, risen from the ground or the sea, cooling from red heat) so that the
+    last of them locks on a beat, and go (`Go`: blown apart, toppled, dropped, burnt by a D-gun,
+    sunk, trampled by what marches through it), by the scene's clock alone; what is knocked loose
+    falls and comes to lie on the ground. Presentation only.
+  * **`Show`** is where the film is: a second of the song, and what that asks for: which act's
+    world has to be there, how far shut the doors are, what the picture is of. A world is made
+    (`credits_world`: 0.2 to 0.7 s) while the doors are shut and nothing on the screen moves; late,
+    the doors stay shut for it and the battle is moved on to where the song is, a step at a time
+    (`Show::catch_up`). The room and the world from orbit are made on threads of their own beside
+    the film (`ta_render::workshop`: the driver takes seconds over their pipelines the first time
+    it meets them), but where the driver makes one thing at a time; the window's surface is not
+    replaced meanwhile (`Gpu::fit_surface`). An act whose world cannot be made (its map is not
+    there, the graphics card is out of memory, a mod is without the last act's armies) is told on
+    the doors: they stay shut for it, its cards on them one after the other (`Show::lose`). The
+    clock follows the song as the mixer plays it (`Show::follow`, `AudioEngine::score_position`);
+    on a capture's fixed clock, or with no sound, it keeps its own time, and a sound log
+    (`TA_SOUND_LOG`) writes the song down as music at its exact time (`sound_log::ScoreLog`). The
+    menu's music steps aside as the credits open and comes back as they close.
+  * **`credits_show/page.rs`** draws what lies over the picture: the doors (each leaf half of the
+    menus' wall, the side's sign or the emblem on it, a riveted plate with the act, its world and
+    the hour there, a lamp for each beat till they open), the captions, the last page.
+  * Escape (or BACK, which shows with the pointer) leaves, the right arrow skips to the next act.
+    With reduced motion the camera stands still, the letters stand there and the doors are cuts;
+    with reduced flashes nothing turns white and the set comes on without its flare.
+  * The tests hold the scenes to the song (`credits_show/tests.rs`), every unit to ground it can
+    stand on and leave, the finale's armies to their letters by the song's last strokes
+    (`stage.rs`), and the page's words clear of each other in every language. Captures:
+    `TA_CREDITS_ACT=<n>` starts at act n (from 0; the song from its place), `TA_CREDITS_AT=<seconds>`
+    at that second of the song, `TA_CREDITS_DIR=<folder>` reads the scenes, the cue sheet and the
+    world from orbit from that folder (no rebuild while they are written).
 * **Opening files**: a replay (`.tarep`) or saved game (`.tasav`) named on the command line
   (what Explorer passes for the file types the installer registers) opens straight away,
   without the intro; one that can't be read (another version's, say) says why in a message
@@ -3242,10 +3405,15 @@ where the units go (`hud/domain.rs`, below).
   `body`, `value`, `label`, `strong` and `display`), the spacing scale (`space`) and the egui style
   (`install` for the launcher's roomy one; the game's `install_compact` keeps the HUD, tooltips and
   drop-downs dense). `steel` is the steelwork: parts modelled and lit in Blender
-  (`tools/look/steel.py`, the wall and both sides' signs by `wall.py`, packed by `pack.py` into
+  (`tools/look/steel.py`, the wall's metal and both sides' signs by `wall.py`, packed by `pack.py` into
   `crates/ta_ui/steel/`), made for each display once, at its own pixels and at the few weights the
   interface uses, and put up one to one by `Works` in a single mesh: a conduit goes into its fitting
-  without a step at any scale. `metal` puts the materials up by what they are for, as shapes so that
+  without a step at any scale. `hall` is the wall that all of it stands on, in the launcher and behind the
+  game's own pages: riveted plates, their sizes drawn by lot for the window's (the same each time), in the light
+  of a few lamps, the signs cast in the same steel. It is made once for a window and drawn again as it is. No seam
+  runs through words that stand straight on it: a page tells where it has some (`Stands`; the game's pages all
+  hang on one wall, `title::stands`, which stays as it is while one gives way to another), and a page that fades out
+  under a header fades into it (`veil`). `metal` puts the materials up by what they are for, as shapes so that
   panels can paint them behind contents laid out first (`Painter::set` on a `Shape::Noop`): `slab`
   (`Slab`: a plain button, the main one with green light behind its glass, one that ends or deletes
   something, a field, an order's plate), `screen`, `bezel`, `seam`, `lamp`; and the lettering,
@@ -5650,8 +5818,9 @@ menu's briefing replays the narration through `MusicRequest::Narration`.
   of values and labels all as wide as each other. Sofia Sans draws Cyrillic in its Bulgarian forms by
   default and keeps the Russian ones behind its Russian `locl`, which egui's shaping (no language) never
   asks for: those 30 characters are mapped to their Russian forms (`fonts/README.md` says what else and
-  why). The third-party notices carry its licence (`ta-tools notices`). Photo captions and the credits'
-  letters take the same faces (`ui_face`).
+  why). The third-party notices carry its licence (`ta-tools notices`). Photo captions take the same
+  faces (`ui_face`), and the credits' signs and the words over a battle's result are cut out of
+  them (`mint/armour.rs`).
 * Chinese, Japanese and Korean (`theme::cjk_faces`): Sofia Sans has none of them, so the
   system's own faces follow it in every family, read at runtime (Windows: Microsoft YaHei UI,
   Microsoft JhengHei UI, Yu Gothic UI, Malgun Gothic, regular and bold; elsewhere Noto Sans
@@ -5736,19 +5905,34 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   clock. A driver that takes the launcher down with it is found out at the next start (`Latch`) and
   not asked again; then, and with `TA_SAND_TABLE_OFF=1`, the pages have their flat pictures.
   `stills.rs` has the same worker draw each battlefield once, for the cards, and keeps it on disk.
-* **The Play page** (`pages/play.rs`): its banner is a land in relief (`pages/land.rs`), the map of
-  the last battle or of the day (`hero::map_of_the_day`, TA Reborn's own maps only), the last start's
-  picture kept so that it is there at once. PLAY brings the night down on it and sends the armies'
-  light out of their columns until the game's window is there. Back from a battle the banner's words
-  are the battle's (`pages/debrief.rs`, from the commander's service record). The ways into the game
-  are posters (`pages/posters.rs`; `apps/ta_launcher/posters/*.jpg`, baked from TA Reborn's own maps
-  and space scenes by `tools/launcher/posters.py`). YOUR BATTLES is a wall of battlefields
-  (`pages/reels.rs`), each there once: its saved game and its replay are told to be one battle's by
-  the match their trailers name (`ta_ui::profiles::match_of`).
-* **The Experience's switch** stands over PLAY (`pages/experience.rs`), and the banner's land shows
-  what is chosen, whatever the mixture (`relief::Way`): from straight above with TA's camera, flat
-  where TA's worlds are chosen too, by day in TA's light; it climbs there and comes down again in a
-  second and a half. CUSTOM opens a dialog with both sides of every part and the same land over them.
+* **The Play page** (`pages/play.rs`): its banner is a battle of the player's own game, and so is the
+  picture of each way into the game (`pages/battle_pictures.rs`). TA's units may not come with TA
+  Reborn, so the pictures are taken on the player's computer (`scenes.rs`): the game is started for
+  them unseen (`--launcher-pictures`, the game's `app/launcher_pictures.rs`: no window shown, no
+  sound, no mods), plays a staged scene for each to its moment
+  (`apps/ta_game/launcher_pictures/*.toml`, a `[picture]` in `--demo stage`'s format) and photographs
+  it in every look asked for. It is started when nothing else has gone on for some seconds, and ended
+  as soon as anything does, PLAY above all; what it has made by then stays. A look is a set of
+  pictures, named for all that shows in them (`ta_config::pictures`: the experience, the skins and
+  which edition of their files, colour-blind mode, and `VERSION`, to be raised with the scenes). Both
+  experiences' are taken in one go, so that the switch goes over from one to the other at once; a
+  mixture has its own where a picture would show it. A set that came to nothing twice is given up
+  until the next version, or until BATTLE PICTURES (Settings, LAUNCHER) is switched off and on.
+  Without them the banner is a land in relief (`pages/land.rs`), the map of the last battle or of the
+  day (`hero::map_of_the_day`, TA Reborn's own maps only), the last start's picture kept so that it is
+  there at once, and the ways into the game are posters (`pages/posters.rs`;
+  `apps/ta_launcher/posters/*.jpg`, baked from TA Reborn's own maps and space scenes by
+  `tools/launcher/posters.py`). PLAY goes over to the land in any case, brings the night down on it
+  and sends the armies' light out of their columns until the game's window is there; and back from a
+  battle it is that battle's land, under its words (`pages/debrief.rs`, from the commander's service
+  record). YOUR BATTLES is a wall of battlefields (`pages/reels.rs`), each there once: its saved game
+  and its replay are told to be one battle's by the match their trailers name
+  (`ta_ui::profiles::match_of`).
+* **The Experience's switch** stands over PLAY (`pages/experience.rs`), and the banner shows what is
+  chosen, whatever the mixture: its battle in that look or, where it is a land, that
+  (`relief::Way`): from straight above with TA's camera, flat where TA's worlds are chosen too, by
+  day in TA's light; it climbs there and comes down again in a second and a half. CUSTOM opens a
+  dialog with both sides of every part and the same land over them.
   It remembers the settings as it opened, so that a part turned there and back is as the player had
   it. Where everything of the page stands is worked out before any of it is drawn
   (`pages/ready_plan.rs`): in a low window the switch gives way only to a battle that waits for the
@@ -5776,12 +5960,22 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   The maps it shows are `fields::Field`s, a map and the mods a battle on it was fought with: a
   mod's archives are opened for one map at a time and let go at once, as one held open would keep
   the mod from being updated.
-* **The Benchmark page** (`pages/benchmark.rs`): over it stands the plate with the score
-  (`pages/score.rs`), its class a medal, over the pictures the run took; a run just ended arrives
-  on it once, in three seconds. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
+* **The Benchmark page** (`pages/benchmark.rs`; what a run measures is **Benchmark** below) has five
+  tabs. SCORE is the plate (`pages/score.rs`): the class a medal, the four scales, the road from
+  class to class, over the pictures the run took; a run just ended arrives on it once, its scenes
+  lighting up and BEST YET stamped on (the climb itself was the game's to show). WHAT IT CAN DO
+  (`benchmark/ability.rs`) sets the battle's size against the frame rate, with the graphics levels
+  at three screen sizes and the recommendation; THE RUN (`run.rs`) the run in time and each scene's
+  figures; HARDWARE (`hardware.rs`) this computer, the scores with their reasons, and the stress
+  test; ALL RUNS (`runs.rs`) the scores over time and one run against another. `sheet.rs` lays the
+  four out in cells divided by steel. SHARE SCORE draws a card of 1600 by 900 (`pages/score/share.rs`)
   without a graphics card (`raster.rs`: egui's own shapes laid out in a context of its own), so that
-  it is the same from every window. **The About page** opens on the great logo, built out of its
-  lattice as the sun comes over the world behind it (`pages/dawn.rs`).
+  it is the same from every window. **The About page** opens on the great logo as it hangs in its
+  yard, the nanolathe building its last letter over and over (`pages/yard.rs`): layers rendered by
+  `tools/launcher/yard.py`, the wall and the logo and what each light adds to them. Its plaques of
+  DEVELOPMENT and QUALITY ASSURANCE open the models' timeline (`pages/shifts.rs`): their times are
+  `ta_ui::credits::SHIFTS`, whose newest of each role is the one the credits name, the releases
+  beside them the changelog's (`news::releases`).
 * **The box for everything** (`pages/finder.rs`; what it finds `pages/finder/found.rs`, how near a
   name comes `matching.rs`): Ctrl+K, Ctrl+F on pages without a search of their own, or the plate in
   the header. It is searched at a key press, not each frame; what can be done with a thing is what
@@ -5922,50 +6116,76 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   as in an installation). The game reloads nothing from the launcher while running; the
   launcher reloads the settings when the game exits (the game may have changed them).
 * **Benchmark** (`benchmarks.rs`, `pages/benchmark.rs`; the game's `benchmark.rs`, the
-  report's `ta_config::benchmark`): RUN BENCHMARK starts the game with
-  `--benchmark <settings>/benchmarks/benchmark-<seconds>.json --no-mods` (the launcher goes
-  down to the taskbar, never closes: it waits for the report). The game plays the three staged
-  scenes of `apps/ta_game/benchmark/` (Sapphire Reach at dawn, Highland Rift in the rain,
-  Cinder Basin at nightfall with 3,500 units; written by `tools/benchmark/scenes.py`, units of
-  a missing expansion left out: `missing = "skip"`) at the player's settings, vertical sync
-  and the frame-rate limit off, the battle's interface hidden and its input ignored (Esc or
-  the quit key stops it, with no report). Between the second and the third, the settings
-  test: the highland battle is copied at its 16th second (`Sim` and the computer players, as
+  report's `ta_config::benchmark`; what both show alike `ta_ui::benchmark`): the launcher starts the
+  game with `--benchmark <settings>/benchmarks/benchmark-<seconds>.json --no-mods` and goes down to
+  the taskbar, never closes: it waits for the report. `--benchmark-mode full` plays eight staged
+  scenes and two tests in about five minutes, `quick` the storm to its copy, the settings test and the
+  war in a minute and a half, `stress` ten minutes of the storm's heaviest seconds. Vertical sync and
+  the frame-rate limit are off, the player's settings stand otherwise, the battle's interface is
+  hidden and its input ignored (Esc or the quit key stops it, with no report).
+  *The scenes* are `apps/ta_game/benchmark/*.toml`, written by `tools/benchmark/scenes.py` (units of a
+  missing expansion left out: `missing = "skip"`): a landing at dawn, a ride in a Stumpy, a storm by
+  night, a station in space, a base rising, a war that grows, nightfall over 3,550 units and a nuclear
+  strike, midnight's fireworks. A test in `stage.rs` holds them to it that every unit stands where it
+  can (`the_benchmarks_battles_put_every_unit_where_it_can_stand`); `benchmark_units_that_never_moved`,
+  run by hand, lists those that were sent and never got going.
+  *The war* (`war.toml`, the machine's `War`) has 1,250 units, then 2,500, 5,000, 10,000 and 20,000:
+  each army comes in (a stage's `arrive`) as the one before has been measured. Each size settles, then
+  is measured until just before the next comes; one played at under eight frames or fifteen ticks a
+  second, or two and a half times slower than it should be, is the last. `Report::battle(fps)` reads
+  from it the largest battle whose nine frames in ten hold that rate, on the line between two sizes:
+  SMOOTH BATTLES at 60, the largest at 30.
+  (The run's whole average and its histogram leave the war out: its rate is a matter of its size.)
+  *The settings test*: the storm is copied at its 16th second (`Sim` and the computer players, as
   the highlights copy it, and the scene's `StageRun`) and played again from the copy at Low,
   Medium, High and Ultra, then at High drawing about 1080p's pixels (the reference pass:
   `reference_scale`), each settling 1.5 s and measured 5 s; MSAA stays as the game started
-  (it changes only then), the player's settings come back after. Every frame is measured: its
-  time, the processor's work before drawing (`t_update`..`t_render`), the graphics card's
-  (the timestamp queries' "frame" pass, taken when a new one comes), the simulation's ticks
-  and their time; the memory is measured first (copying on up to 16 threads, a chain of
-  random reads through 256 MB). The report (JSON) has each part's statistics (average, 1%
-  and 0.1% lows, p99), a timeline in quarter seconds, the levels, the reference pass and the
-  computer (`Hardware::detect`, the adapter's name and driver, the screen's refresh rate).
-  The scores (`Report::scores`) compare it with the reference computer's (RTX 4080, Ryzen 9
-  5950X, 64 GB: 10,000 each, the average of six runs at four MSAA levels and three window
-  sizes, all within 2%): the graphics card by the reference pass's time, made 1080p's by a
-  cost model (a fixed part, one per megapixel drawn, one per megapixel shown) and 4x MSAA's
-  by a measured factor; the processor by the largest battle's simulation tick and the rest of
-  a frame's work (geometric mean); the memory by bandwidth and latency (square roots) and its
+  (it changes only then), the player's settings come back after. *The effects test* plays the same
+  seconds without one effect after another: what each costs the graphics card. *The stress test* plays them
+  in rounds of ten seconds: how much of its best pace the computer keeps as it warms
+  (`Report::steadiness`: the middle one of three rounds against the best before it).
+  Every frame is measured: its time, the processor's work before drawing (`t_update`..`t_render`),
+  the graphics card's (the timestamp queries' "frame" pass, taken when a new one comes), the
+  simulation's ticks and their time; the memory is measured first (copying on up to 16 threads, a
+  chain of random reads through 256 MB). The report (JSON, `FORMAT` and `CONTENT` 3; those of
+  earlier benchmarks are still read, and scored as they were) has each part's statistics (average, 1%
+  and 0.1% lows, p90, p99), a timeline in quarter seconds, the levels, the effects, the war's sizes,
+  the rounds, the reference pass and the computer (`Hardware::detect`, the adapter's name and driver,
+  the screen's refresh rate).
+  *The scores* (`Report::scores`) compare it with the reference computer's (RTX 4080, Ryzen 9
+  5950X, 64 GB: 10,000 each, the average of quick runs at several MSAA levels and window sizes:
+  `tools/benchmark/calibrate.sh`, `fit.py`): the graphics card by the reference pass's time, made
+  1080p's by a cost model (a fixed part, one per megapixel drawn, one per megapixel shown) and 4x
+  MSAA's by a measured factor; the processor by the simulation's tick at ten thousand units and the
+  rest of a frame's work (geometric mean); the memory by bandwidth and latency (square roots) and its
   size; overall, their geometric mean weighted 0.5 / 0.35 / 0.15, with a class from Peewee to
-  Krogoth. `Report::recommend` takes the highest level whose slowest 1% held 90% of 60 frames
+  Krogoth.
+  What other programs took of the processor meanwhile is written down too (`Report::others`, in threads:
+  all the computer's work but the game's own, `hardware::processor_time`; a Mac is not asked). Once it is more than a
+  twelfth of the threads (`Report::disturbed`) the page says that the scores are the lower for it, and
+  offers the run once more.
+  `Report::recommend` takes the highest level whose slowest 1% held 90% of 60 frames
   a second, MSAA no more than tested, vertical sync when the game outruns the screen, and a
-  unit limit no higher than the processor keeps up with (two players at it, a tick within
-  25 ms, cost growing as units^1.2); APPLY THESE SETTINGS writes them into config.toml, every
+  unit limit no higher than the processor keeps up with (two players at it: a tick within 25 ms, and
+  its work within a frame at 30 a second, cost growing as units^1.2); `Report::expected` works the levels
+  out for screens larger than the one tested. APPLY THESE SETTINGS writes them into config.toml, every
   setting it changes listed before and after (`ta_ui::benchmark::changes`), the player's own kept
   in memory for UNDO until anything it set changes (`Benchmarks::apply`, `undo_offered`), and only
   for a run of the graphics card the game last started on and this version (`benchmarks::stale`).
-  The page shows the scores (dials), the run in time (frame rate and its slowest frames over
-  the processor's and the graphics card's milliseconds, each part's band, the values under
-  the pointer), each battle, the settings test, the recommendation, the computer and the
-  last ten runs (forty kept). RUN AGAIN runs as the run shown ran (quick or full), the other kind
-  beside it; what keeps a run from starting (`LauncherApp::start_waits_for`, as PLAY is told it)
+  *In the game* a panel of steel stands in the corner (`benchmark/panels.rs`) with the scene, the test
+  or the war's size, its frame rate and where the milliseconds go; it is part of what is measured, as it is
+  on every computer. The end is a result like a battle's (`benchmark/ending.rs`, on `result`'s wall):
+  the score climbs through the classes, its medal struck anew at each; after a stress test how much of its
+  pace it kept. It closes by itself after a quarter of a minute, or at a key.
+  *Kept*: forty runs and ten stress tests, those apart from the runs (`Benchmarks::tests`): they have
+  no score. What keeps a run from starting (`LauncherApp::start_waits_for`, as PLAY is told it)
   is said under the buttons, and a run that does not start says why on the page; STOP ends a run
   under way, closing its game. The settings' GRAPHICS shows OPTIMISE FOR THIS PC
   (`ta_ui::benchmark::optimise_card`, given through `settings::Host::optimise`, the launcher's
   alone): the latest run of this computer (`Benchmarks::latest_for`), its changes, APPLY and UNDO,
   or QUICK RUN where there is none. `--autobenchmark` runs it as the launcher starts;
-  `--show benchmark-running[:quick]` shows a run under way for a capture.
+  `--show benchmark-running[:quick|:stress]` shows a run under way for a capture,
+  `--show benchmark:score|ability|run|hardware|runs|runs-whole` a tab.
 * **The loading screens** (`ta_game::loading`; their words `ta_ui::loading::{battle, opening}`; what
   loads, and where, is **Loading** below). Each is one shot that goes on over the first frames of what
   was loaded (`arrival.rs`): nothing is held back for it, and all it adds to a load is its picture.

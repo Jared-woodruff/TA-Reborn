@@ -52,6 +52,8 @@ pub enum Behind {
     Sheet,
     /// The wall behind a page ([`metal::backdrop`]) on this colour.
     Backdrop(Color32),
+    /// The launcher's hall ([`crate::hall`]).
+    Hall,
     /// A flat colour.
     Fill(Color32),
     /// Pictures (a set of tiles): cut off cleanly, as a picture is, with no fade.
@@ -106,10 +108,10 @@ pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&
 /// How far a page's bar stands from its window's edge.
 const PAGE_EDGE: f32 = 6.0;
 
-/// [`show`] for a page as wide as its window, over the wall (`colour`): its bar stands in the page's margin, whole and
-/// clear of the window's edge.
-pub fn show_page<R>(ui: &mut Ui, area: ScrollArea, colour: Color32, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
-    show_as(ui, area, Behind::Backdrop(colour), false, PAGE_EDGE, add)
+/// [`show`] for a page as wide as its window, over the wall of the launcher's hall: its bar stands in the page's margin,
+/// whole and clear of the window's edge.
+pub fn show_page<R>(ui: &mut Ui, area: ScrollArea, add: impl FnOnce(&mut Ui) -> R) -> ScrollAreaOutput<R> {
+    show_as(ui, area, Behind::Hall, false, PAGE_EDGE, add)
 }
 
 /// [`show`] for the words of a great frame, `outer` of its right side under a conduit: its bar stands beside that.
@@ -588,7 +590,7 @@ fn whole<R>(ui: &Ui, out: &ScrollAreaOutput<R>, behind: Behind, laid: Laid, pad_
         return None;
     }
     // (Not a page over the backdrop: cards there come into sight as they are, cut or not.)
-    if matches!(behind, Behind::Picture | Behind::Backdrop(_) | Behind::Sheet) || out.content_size.y <= view.height().ceil() || view.height() < 1.0 {
+    if matches!(behind, Behind::Picture | Behind::Backdrop(_) | Behind::Hall | Behind::Sheet) || out.content_size.y <= view.height().ceil() || view.height() < 1.0 {
         return None;
     }
     let layer = ui.layer_id();
@@ -912,6 +914,7 @@ fn paint_fades(painter: &Painter, view: Rect, above: f32, below: f32, behind: Be
                     layer.add(metal::backdrop(painter.ctx(), strip, base));
                 }
             }
+            Behind::Hall => crate::hall::veil(painter, band, upper, lower),
             Behind::Picture => {}
         }
     }

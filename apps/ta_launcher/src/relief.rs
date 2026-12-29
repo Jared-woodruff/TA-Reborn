@@ -176,13 +176,11 @@ pub enum Place {
     Banner,
     /// The Maps page's details.
     Details,
-    /// The Profile page's plate.
-    Plate,
     /// None: what is only kept on disk ([`Reliefs::keep`]).
     Kept,
 }
 
-const PLACES: usize = 4;
+const PLACES: usize = 3;
 
 /// A map's land, and where its players start (world pixels).
 #[derive(Clone)]
@@ -320,13 +318,12 @@ impl Look {
         war: War { night: 0.45, columns: 1.0, lit: 0.0, wave: 0.0 },
     };
 
-    /// A land whole, a model on its plate at the same dusk: turned and tipped so far (radians) from how it
-    /// stands, in a picture of this `size`.
-    pub fn model(turned: f32, tipped: f32, size: [usize; 2]) -> Look {
+    /// A land whole, a model on its plate at the same dusk, in a picture of this `size`.
+    pub fn model(size: [usize; 2]) -> Look {
         const TURN: f32 = -0.45;
         const TIP: f32 = 0.42;
         Look {
-            view: View::Whole { pose: Pose { turn: TURN + turned, framed: TURN, tip: TIP + tipped, ..Pose::default() }, margin: size[1] as f32 * 0.022 },
+            view: View::Whole { pose: Pose { turn: TURN, framed: TURN, tip: TIP, ..Pose::default() }, margin: size[1] as f32 * 0.022 },
             war: War { night: 0.35, ..Self::STANDING.war },
             ..Self::STANDING
         }
@@ -775,9 +772,8 @@ impl Reliefs {
                 Ok(drawn) => {
                     let (size, pace) = (drawn.image.size, &mut self.paces[at]);
                     match drawn.took {
-                        // (The plate's turns with the pointer, and no longer: it may have the card as it does.)
-                        Took::Moving(took) if at != Place::Plate as usize || took.as_secs_f64() > FAR_TOO_SLOW => pace.saw(now, took),
-                        Took::Moving(_) | Took::First => {}
+                        Took::Moving(took) => pace.saw(now, took),
+                        Took::First => {}
                         Took::NoCard => pace.no_card(),
                     }
                     log::trace!("a map in relief at {at}: {size:?} in {:?}, {pace:?}", drawn.took);

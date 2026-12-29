@@ -511,7 +511,7 @@ impl LauncherApp {
         let framed = Framed::bay(ui, rect, steel::half(screen::weight(ui.ctx())), &response, on_watch);
         if let Some((picture, come)) = self.battlefield(ui, reel) {
             // (Under the steel, as far as its edges.)
-            framed.show_in(ui, &response, picture, rect, 1.0, framed.light(come, if record.playable { 0.86 } else { 0.42 }));
+            framed.show_in(ui, picture, rect, 1.0, framed.light(come, if record.playable { 0.86 } else { 0.42 }));
         }
         let note = self.note_of(record);
         let hot = ui.ctx().animate_bool_with_time(response.id.with("says"), framed.on && !on_watch, if motion::reduced(ui.ctx()) { 0.0 } else { 0.16 });
@@ -558,7 +558,7 @@ impl LauncherApp {
                 return None;
             }
         }
-        self.posters.picture(ctx, way)
+        self.way_picture(ctx, way)
     }
 
     /// Has the wall's battlefields drawn for the install at `root` (each frame of the page), once the
@@ -691,7 +691,7 @@ fn photo_picture(ui: &mut Ui, name: &str, picture: &TextureHandle, rect: Rect) -
         return response;
     }
     let framed = Framed::bay(ui, rect, steel::half(screen::weight(ui.ctx())), &response, false);
-    framed.show_in(ui, &response, picture, rect, 1.0, framed.light(1.0, 0.94));
+    framed.show_in(ui, picture, rect, 1.0, framed.light(1.0, 0.94));
     foot(ui, framed.inside, framed.hot, name, &[], None);
     framed.lit(ui.painter(), false);
     sign(ui, framed.inside, framed.hot, (t("LATEST PHOTO"), Some(CREAM)), t("LOOK AT IT"), Glyph::Look);
@@ -778,9 +778,10 @@ mod tests {
         ]);
         // What they say: the map, or the mission by its name; how many fought, or what kind of battle it was.
         let words = |k: usize| { let (name, details) = reels[k].words(); (name, details[0].clone(), details.len()) };
-        let days = battles::age(SystemTime::UNIX_EPOCH);
-        assert_eq!(words(0), ("Metal Heck".into(), format!("3 players · 12:34 · {days}"), 3));
-        assert_eq!(words(3), ("The Hydra Gambit".into(), format!("Campaign · 12:34 · {days}"), 3));
+        // (Each its own age: a day begins between two of them once every day.)
+        let days = |k: usize| battles::age(reels[k].record().when);
+        assert_eq!(words(0), ("Metal Heck".into(), format!("3 players · 12:34 · {}", days(0)), 3));
+        assert_eq!(words(3), ("The Hydra Gambit".into(), format!("Campaign · 12:34 · {}", days(3)), 3));
         assert_eq!((reels[3].mode(), reels[4].mode()), (Mode::Campaign, Mode::Skirmish));
         assert_eq!((debriefs.map_of(&lost).as_deref(), debriefs.map_of(&unknown).as_deref()), (Some("AC05"), Some("Gods of War")));
     }

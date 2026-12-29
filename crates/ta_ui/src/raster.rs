@@ -7,12 +7,18 @@
 use std::collections::HashMap;
 
 use egui::epaint::{ClippedPrimitive, ImageData, Mesh, Primitive, Vertex};
-use egui::{Color32, ColorImage, Context, Event, Pos2, RawInput, Rect, TextureId, TexturesDelta, Ui, Vec2};
+use egui::{Color32, ColorImage, Context, Event, Pos2, RawInput, Rect, TextureId, TextureWrapMode, TexturesDelta, Ui, Vec2};
 
-/// The textures what is drawn has, as egui hands them out; after each, once it has been drawn that small, the
-/// same half as large, and half of that.
+/// The textures what is drawn has, as egui hands them out.
 #[derive(Default)]
-pub struct Textures(HashMap<TextureId, Vec<ColorImage>>);
+pub struct Textures(HashMap<TextureId, Texture>);
+
+/// One of them; after it, once it has been drawn that small, the same half as large, and half of that.
+struct Texture {
+    levels: Vec<ColorImage>,
+    /// Past its edges it begins again (else what is on them goes on).
+    repeats: bool,
+}
 
 impl Textures {
     /// Takes in what has changed of them since. (None is let go of: they live as long as one picture.)
@@ -22,11 +28,11 @@ impl Textures {
                 let ImageData::Color(image) = change.image;
                 match (change.pos, self.0.get_mut(&id)) {
                     (None, _) => {
-                        self.0.insert(id, vec![ColorImage::clone(&image)]);
+                        self.0.insert(id, Texture { levels: vec![ColorImage::clone(&image)], repeats: change.options.wrap_mode == TextureWrapMode::Repeat });
                     }
-                    (Some([x, y]), Some(levels)) => {
-                        levels.truncate(1);
-                        let whole = &mut levels[0];
+                    (Some([x, y]), Some(texture)) => {
+                        texture.levels.truncate(1);
+                        let whole = &mut texture.levels[0];
                         for (row, line) in image.pixels.chunks_exact(image.size[0].max(1)).enumerate() {
                             let at = (y + row) * whole.size[0] + x;
                             whole.pixels[at..at + line.len()].copy_from_slice(line);
@@ -65,7 +71,7 @@ pub fn draw(size: [usize; 2], scale: f32, shapes: &[ClippedPrimitive], textures:
     let mut picture = ColorImage::filled(size, under);
     // The textures as small as they are drawn, made before all of the bands look at them.
     for (mesh, _) in meshes(shapes) {
-        let Some(levels) = textures.0.get_mut(&mesh.texture_id) else { continue };
+        let Some(Texture { levels, .. }) = textures.0.get_mut(&mesh.texture_id) else { continue };
         let most = corners(mesh).map(|[a, b, c]| halvings(a, b, c, scale, levels[0].size)).max().unwrap_or(0);
         while levels.len() <= most {
             levels.push(halved(&levels[levels.len() - 1]));
@@ -137,20 +143,20 @@ impl Band<'_> {
     fn draw(mut self, size: [usize; 2], scale: f32, shapes: &[ClippedPrimitive], textures: &Textures) {
         let rows = [self.top as i64, (self.top + self.pixels.len() / self.wide) as i64];
         for (mesh, clip) in meshes(shapes) {
-            let Some(levels) = textures.0.get(&mesh.texture_id).filter(|levels| levels[0].size[0] * levels[0].size[1] > 0) else { continue };
+            let Some(Texture { levels, repeats }) = textures.0.get(&mesh.texture_id).filter(|texture| texture.levels[0].size[0] * texture.levels[0].size[1] > 0) else { continue };
             let [left, top, right, foot] = pixels(clip, scale, size);
             let within = [left, top.max(rows[0]), right, foot.min(rows[1])];
             if within[1] >= within[3] {
                 continue;
             }
             for [a, b, c] in corners(mesh) {
-                triangle(&mut self, a, b, c, scale, within, &levels[halvings(a, b, c, scale, levels[0].size)]);
+                triangle(&mut self, a, b, c, scale, within, (&levels[halvings(a, b, c, scale, levels[0].size)], *repeats));
             }
         }
     }
 }
 
-fn triangle(band: &mut Band, a: &Vertex, b: &Vertex, c: &Vertex, scale: f32, within: [i64; 4], texture: &ColorImage) {
+fn triangle(band: &mut Band, a: &Vertex, b: &Vertex, c: &Vertex, scale: f32, within: [i64; 4], texture: (&ColorImage, bool)) {
     let place = |p: Pos2| ((p.x * scale * PART as f32).round() as i64, (p.y * scale * PART as f32).round() as i64);
     let (pa, mut pb, mut pc) = (place(a.pos), place(b.pos), place(c.pos));
     let (mut b, mut c) = (b, c);
@@ -203,13 +209,15 @@ fn times(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     std::array::from_fn(|k| a[k] * b[k] / 255.0)
 }
 
-/// The texture at `uv`, between its four nearest texels; past its edges what is on them.
-fn texel(texture: &ColorImage, uv: Pos2) -> [f32; 4] {
+/// The texture at `uv`, between its four nearest texels; past its edges what is on them, or, of one that `repeats`, what
+/// is at the other side.
+fn texel((texture, repeats): (&ColorImage, bool), uv: Pos2) -> [f32; 4] {
     let [wide, high] = texture.size;
     let at = [uv.x * wide as f32 - 0.5, uv.y * high as f32 - 0.5];
     let low = at.map(f32::floor);
     let part = [at[0] - low[0], at[1] - low[1]];
-    let texel = |x: f32, y: f32| texture.pixels[(y.max(0.0) as usize).min(high - 1) * wide + (x.max(0.0) as usize).min(wide - 1)].to_array();
+    let place = |v: f32, size: usize| if repeats { (v as i64).rem_euclid(size as i64) as usize } else { (v.max(0.0) as usize).min(size - 1) };
+    let texel = |x: f32, y: f32| texture.pixels[place(y, high) * wide + place(x, wide)].to_array();
     let four = [texel(low[0], low[1]), texel(low[0] + 1.0, low[1]), texel(low[0], low[1] + 1.0), texel(low[0] + 1.0, low[1] + 1.0)];
     std::array::from_fn(|k| {
         let across = |a: usize, b: usize| f32::from(four[a][k]) + (f32::from(four[b][k]) - f32::from(four[a][k])) * part[0];
@@ -317,6 +325,24 @@ mod tests {
         assert!((20..300).contains(&bright), "{bright} bright pixels of the words");
     }
 
+    /// Past its edges a picture goes on with what is on them, or, one that repeats, begins again.
+    #[test]
+    fn a_picture_that_repeats_begins_again() {
+        for (options, there) in [(egui::TextureOptions::NEAREST, 30), (egui::TextureOptions { wrap_mode: TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST }, 200)] {
+            let ctx = egui::Context::default();
+            let source = ColorImage::new([4, 1], [200, 90, 60, 30].map(Color32::from_gray).to_vec());
+            let texture = ctx.load_texture("ramp", source, options);
+            let output = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(8.0, 1.0))), ..Default::default() }, |ui| {
+                ui.painter().image(texture.id(), Rect::from_min_size(Pos2::ZERO, vec2(8.0, 1.0)), Rect::from_min_max(Pos2::ZERO, pos2(2.0, 1.0)), Color32::WHITE);
+            });
+            let shapes = ctx.tessellate(output.shapes, output.pixels_per_point);
+            let mut textures = Textures::default();
+            textures.take(output.textures_delta);
+            let picture = draw([8, 1], 1.0, &shapes, &mut textures, Color32::BLACK);
+            assert!(picture.pixels[0].r().abs_diff(200) <= 1 && picture.pixels[4].r().abs_diff(there) <= 1, "{:?}", picture.pixels);
+        }
+    }
+
     /// A picture drawn far smaller than it is has all of it in what is seen, not one texel in many.
     #[test]
     fn what_is_drawn_small_is_seen_whole() {
@@ -332,6 +358,6 @@ mod tests {
         textures.take(output.textures_delta);
         let picture = draw([32, 32], 1.0, &shapes, &mut textures, Color32::BLACK);
         assert!(picture.pixels.iter().all(|pixel| (60..=70).contains(&pixel.r())), "{:?}", &picture.pixels[..8]);
-        assert_eq!(textures.0[&texture.id()].len(), 4, "halved three times, and no more");
+        assert_eq!(textures.0[&texture.id()].levels.len(), 4, "halved three times, and no more");
     }
 }

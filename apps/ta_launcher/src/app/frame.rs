@@ -6,7 +6,8 @@
 
 use egui::emath::GuiRounding as _;
 use egui::{Id, Rangef, Vec2};
-use ta_ui::steel::{self, Lamp, Piece, Way, Works};
+use ta_ui::hall::{Sign, Stands};
+use ta_ui::steel::{Lamp, Piece, Way, Works};
 
 use super::*;
 
@@ -112,15 +113,38 @@ impl Plan {
     /// The conduit that goes to it: the last page's is the leftmost, so none crosses another.
     fn conduit(&self, place: usize) -> f32 { self.first + (PAGES.len() - 1 - place) as f32 * self.apart }
 
-    /// Where the Arm's sign stands out of the wall: under the pages' buttons, clear of PLAY (`alone`: it does not
-    /// stand there); the Core's behind the controls over the page. (Where there is the room to make them out.)
-    fn signs(&self, alone: bool) -> [Option<Rect>; 2] {
+    /// The line of words along its foot.
+    fn line(&self) -> Rect { Rect::from_x_y_ranges(self.foot.x_range(), self.foot.center().y - 9.0..=self.foot.center().y + 9.0) }
+
+    /// What its plates go by: the pages' buttons have a column of their own, which ends behind them; and no seam runs
+    /// across the words that stand straight on the wall: the page's (its title, and what is over its frames), the logo,
+    /// what PLAY has to say, the foot's line, a small window's header.
+    fn stands(&self) -> Stands {
+        let page = Rect::from_min_max(self.page.min + vec2(0.0, 8.0), pos2(self.window.max.x, self.foot.min.y + 1.0));
+        if self.compact { return Stands { column: None, words: vec![page, self.head.with_max_y(page.min.y), self.foot.with_max_y(self.window.max.y + 1.0)] }; }
+        Stands {
+            column: Some((self.across.max - 20.0).round()),
+            words: vec![page, self.logo.expand(6.0), self.play.with_min_y(self.play.min.y - PLAY_SAYS - 4.0), self.line().expand2(vec2(0.0, 2.0))],
+        }
+    }
+
+    /// Where the Arm's sign hangs on the wall: under the pages' buttons, clear of PLAY (`alone`: it does not stand
+    /// there), on a plate of its own; the Core's, fainter, behind the controls over the page and its title. (Where there
+    /// is the room to make them out.)
+    fn signs(&self, alone: bool) -> [Option<Sign>; 2] {
         if self.compact { return [None, None]; }
-        let room = Rangef::new(self.button(PAGES.len() - 1).max.y + 14.0, if alone { self.window.max.y - 22.0 } else { self.play.min.y - PLAY_SAYS - 4.0 });
-        let size = room.span().min(self.rail.width() - 72.0).min(280.0);
-        let arm = (size >= 120.0).then(|| Rect::from_center_size(pos2(self.rail.center().x, room.center()), Vec2::splat(size)));
-        let core = (self.window.height() >= 800.0 && self.page.width() >= 960.0)
-            .then(|| Rect::from_center_size(self.head.min + vec2(24.0 + self.page.width() * 0.278, 85.0), Vec2::splat(160.0)));
+        let room = Rangef::new(self.button(PAGES.len() - 1).max.y + 18.0, if alone { self.window.max.y - 20.0 } else { self.play.min.y - PLAY_SAYS - 6.0 });
+        // (The Arm's is wider than it is tall: 0.77 of its square.)
+        const TALL: f32 = 0.77;
+        let size = ((room.span() - 34.0) / TALL).min(self.rail.width() - 84.0).min(340.0);
+        let arm = (size >= 104.0).then(|| {
+            let rect = Rect::from_center_size(pos2(self.window.min.x + (self.rail.width() - 6.0) / 2.0, room.center()), Vec2::splat(size)).round_ui();
+            Sign { rect, arm: true, strength: 1.0, plate: Some(Rect::from_center_size(rect.center(), vec2(size + 36.0, size * TALL + 34.0)).round_ui()) }
+        });
+        let core = (self.window.height() >= 800.0 && self.page.width() >= 960.0).then(|| {
+            let rect = Rect::from_center_size(self.head.min + vec2(24.0 + self.page.width() * 0.295, 112.0), Vec2::splat(236.0)).round_ui();
+            Sign { rect, arm: false, strength: 0.42, plate: None }
+        });
         [arm, core]
     }
 }
@@ -132,19 +156,16 @@ impl LauncherApp {
     /// All of the frame that is only seen, behind everything else of the window.
     pub(super) fn frame_behind(&self, ui: &Ui, plan: &Plan) {
         let (ctx, painter) = (ui.ctx(), ui.painter());
-        painter.add(steel::wall(ctx, plan.window, WALL));
-        // (Where PLAY does not stand under the pages' buttons, the Arm's has its room as well.)
+        // (Where PLAY does not stand under the pages' buttons, the Arm's sign has its room as well.)
         let signs = plan.signs(self.page == Page::Play || self.detection.install().is_none());
-        for (sign, arm) in signs.into_iter().zip([true, false]) {
-            if let Some(at) = sign { painter.add(steel::sign(ctx, at, arm, 1.0)); }
-        }
+        ta_ui::hall::paint(painter, plan.window, &plan.stands(), &signs.into_iter().flatten().collect::<Vec<_>>());
         ta_ui::seasonal::background(painter, plan.page);
         if plan.compact { return; }
         let mut works = Works::new(ctx, plan.weight);
-        if let Some(sign) = signs[0] {
-            // (Four bolts hold its plate.)
-            let plate = sign.expand2(vec2(18.0, 0.0));
-            for at in [plate.left_top(), plate.right_top(), plate.left_bottom(), plate.right_bottom()] { works.put(Piece::Bolt, at); }
+        if let Some(plate) = signs[0].and_then(|sign| sign.plate) {
+            // (Four bolts hold it.)
+            let bolts = plate.shrink(11.0);
+            for at in [bolts.left_top(), bolts.right_top(), bolts.left_bottom(), bolts.right_bottom()] { works.put(Piece::Bolt, at); }
         }
         // The leftmost first: each one's shadow falls under the next.
         let over = plan.window.min.y - 20.0;
@@ -526,7 +547,29 @@ mod tests {
             }
             assert!(plan.play.min.y >= over.max.y + PLAY_SAYS, "{size:?}: PLAY {:?} clear of {over:?}", plan.play);
             assert!(plan.rail.contains_rect(plan.play), "{size:?}: {:?}", plan.play);
-            for sign in [false, true].into_iter().flat_map(|alone| plan.signs(alone)).flatten() { assert!(plan.window.contains_rect(sign), "{size:?}: {sign:?}"); }
+            for alone in [false, true] {
+                let signs = plan.signs(alone);
+                for sign in signs.iter().flatten() {
+                    // (A casting has a little room round it.)
+                    assert!(plan.window.contains_rect(sign.rect.shrink(8.0)) && sign.plate.is_none_or(|plate| plan.window.contains_rect(plate)), "{size:?}: {sign:?}");
+                }
+                // (The Arm's own plate is clear of the last button, and of what PLAY has to say.)
+                let Some(plate) = signs[0].and_then(|sign| sign.plate) else { continue };
+                assert!(plate.min.y > over.max.y && (alone || plate.max.y < plan.play.min.y - PLAY_SAYS + 0.5), "{size:?}: {plate:?}");
+            }
+        }
+    }
+
+    /// The wall behind it all has no seam through the words that stand straight on it, and one down behind the buttons.
+    #[test]
+    fn no_seam_runs_through_the_frames_words() {
+        for plan in plans() {
+            let stands = plan.stands();
+            let titles = Rect::from_min_max(plan.page.min + vec2(0.0, 10.0), pos2(plan.page.max.x, plan.page.min.y + 60.0));
+            let mut words = vec![titles, plan.line()];
+            if plan.compact { words.push(plan.head.shrink2(vec2(0.0, 2.0))) } else { words.extend([plan.logo, Rect::from_x_y_ranges(plan.play.x_range(), plan.play.min.y - PLAY_SAYS..=plan.play.max.y)]) }
+            for words in words { assert!(!stands.ends_across(plan.window, words), "{:?}: a seam through {words:?}", plan.window.size()); }
+            if !plan.compact { assert!(stands.column.is_some_and(|x| plan.across.contains(x)), "{:?}", plan.window.size()); }
         }
     }
 

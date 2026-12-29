@@ -190,7 +190,8 @@ def materials(textures):
     out = {}
     for layer in ("needles", "bark", "rock"):
         mat, nt, bsdf = base(layer)
-        img = image(nt, layer)
+        # (`rock.png` holds a relief, no colours: the stone as these were first painted.)
+        img = image(nt, "asteroid" if layer == "rock" else layer)
         if layer == "rock":
             box(nt, img, 44.0)
         _, sep = vertex(nt)

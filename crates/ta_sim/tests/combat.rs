@@ -1573,3 +1573,41 @@ fn resigning_beside_an_ally_leaves_the_army_to_them() {
     assert!(sim.unit(tank).is_some_and(|u| !u.dead && u.owner == 0), "the army fights on for the ally");
     assert!(sim.unit(com0).is_some());
 }
+
+/// A submarine sunk by torpedoes, each over half its health, leaves its wreck on the sea bed; one
+/// that blows itself up leaves none.
+#[test]
+fn a_submarine_sunk_by_torpedoes_leaves_its_wreck() {
+    use ta_sim::{Command, Order, Target};
+    for (victim, hunter) in [("ARMSUB", "CORSUB"), ("CORSUB", "ARMSUB"), ("ARMSUBK", "CORSUB"), ("CORSHARK", "ARMSUB")] {
+        for scuttled in [false, true] {
+            let Some(mut sim) = sim_on("Coast To Coast") else {
+                eprintln!("TA install not found; skipping");
+                return;
+            };
+            let at = |x| FxVec3::from_ints(x, 0, 820);
+            let prey = sim.spawn_unit(sim.types.id(victim).unwrap(), 0, at(2100), 0, true).unwrap();
+            if scuttled {
+                sim.step(&[Command::SelfDestruct { player: 0, units: vec![prey] }]);
+            } else {
+                let hunter = sim.spawn_unit(sim.types.id(hunter).unwrap(), 1, at(2280), -16384, true).unwrap();
+                sim.step(&[Command::Order { player: 1, units: vec![hunter], order: Order::Attack(Target::Unit(prey)), queue: false }]);
+            }
+            let mut wrecks = Vec::new();
+            for _ in 0..1800 {
+                sim.step(&[]);
+                wrecks.extend(sim.take_events().iter().filter_map(|e| match e {
+                    SimEvent::FeatureCreated { index, wreck_of: Some(of) } if *of == prey => Some(*index),
+                    _ => None,
+                }));
+                if sim.unit(prey).is_none() { break; }
+            }
+            assert!(sim.unit(prey).is_none(), "{victim} is destroyed");
+            assert_eq!(wrecks.len(), usize::from(!scuttled), "{victim}, scuttled: {scuttled}");
+            for i in wrecks {
+                let f = &sim.features[i];
+                assert!(f.pos.y < sim.world.sea_level && f.pos.y == sim.world.height_at(f.pos.x, f.pos.z), "{victim}'s wreck lies on the sea bed");
+            }
+        }
+    }
+}

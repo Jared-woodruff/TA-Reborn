@@ -6,17 +6,25 @@
 //! painted colour and their relief catching the sun. The texture array holds per texel the
 //! brightness (R, 0.5 none), the height's slope across and down (G and B, 0.5 level) and the
 //! height (A), with mips that fade to level and plain.
+//!
+//! After them come the faces of the worlds' walls (`tools/terrain/walls.py`), which the shader
+//! stands on the steep ground: crag, a canyon's beds, basalt columns or a metal world's hull
+//! ([`world_walls`]).
 
 use crate::terrain::byte_mips;
 
 /// The materials, in the order of the texture array's layers (and of `tools/terrain/detail.py`).
 pub const MATERIALS: [&str; 10] = ["sand", "soil", "grass", "rock", "gravel", "snow", "ice", "volcanic", "metal", "regolith"];
+/// The faces of the worlds' walls, the layers after the materials (`WALLS` in
+/// `tools/terrain/walls.py`): four channels each, as they are laid in the texture.
+pub const WALLS: [&str; 4] = ["crag", "strata", "columns", "hull"];
+const LAYERS: usize = MATERIALS.len() + WALLS.len();
 const SIZE: u32 = 512;
 /// The height's slope per texel is stored times this (it is small; the shader scales it back
 /// with each material's own relief).
 const SLOPE_GAIN: f32 = 6.0;
 
-fn pngs() -> [&'static [u8]; 10] {
+fn pngs() -> [&'static [u8]; LAYERS] {
     [
         include_bytes!("../terrain_detail/sand.png"),
         include_bytes!("../terrain_detail/soil.png"),
@@ -28,7 +36,24 @@ fn pngs() -> [&'static [u8]; 10] {
         include_bytes!("../terrain_detail/volcanic.png"),
         include_bytes!("../terrain_detail/metal.png"),
         include_bytes!("../terrain_detail/regolith.png"),
+        include_bytes!("../terrain_detail/crag.png"),
+        include_bytes!("../terrain_detail/strata.png"),
+        include_bytes!("../terrain_detail/columns.png"),
+        include_bytes!("../terrain_detail/hull.png"),
     ]
+}
+
+/// The name of layer `i` of the texture.
+fn layer_name(i: usize) -> &'static str {
+    MATERIALS.iter().chain(&WALLS).nth(i).copied().unwrap_or("")
+}
+
+/// Layer `i`'s texels: the shipped picture's, or (`TA_GROUND_MATERIALS=<folder>`, to try others
+/// without a rebuild) that folder's, where it has one.
+fn layer(i: usize, shipped: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let tried = std::env::var_os("TA_GROUND_MATERIALS").and_then(|dir| std::fs::read(std::path::Path::new(&dir).join(format!("{}.png", layer_name(i)))).ok());
+    let png = tried.as_deref().unwrap_or(shipped);
+    if i < MATERIALS.len() { texels(png) } else { wall_texels(png) }
 }
 
 /// What a world's ground is made of: a weight per material (`MATERIALS`' order), and whether
@@ -43,6 +68,41 @@ pub(crate) struct WorldUniform {
     flags: [f32; 4],
     /// The world's broad look ([`WorldLook`]): dry, dark, shore, strength, grade.
     look: [[f32; 4]; 5],
+    /// The walls' face ([`WorldWalls`]): x its layer of the texture, y and z the sizes of its two
+    /// copies (world units a tile), w how much of the ground lies on its ledges.
+    walls: [f32; 4],
+}
+
+/// The face a world's walls have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldWalls {
+    /// Which of [`WALLS`].
+    pub face: usize,
+    /// How large its great copy is, and the fine one that gives it grain (world units a tile).
+    pub great: f32,
+    pub fine: f32,
+    /// How much of the ground of the region lies on its ledges: moss and grass, sand, snow (0..1).
+    pub cover: f32,
+}
+
+/// The face a world's walls have, from its OTA's `planet`, as [`world_weights`] reads it: jointed
+/// beds over soft ones in the deserts and on the red planets, basalt columns on lava worlds, a hull
+/// of plates and pipes on metal ones, broken crag everywhere else.
+pub fn world_walls(planet: &str) -> WorldWalls {
+    let p = planet.to_ascii_lowercase();
+    let has = |w: &str| p.contains(w);
+    let walls = |face, great, fine, cover| WorldWalls { face, great, fine, cover };
+    if has("metal") || has("urban") {
+        walls(3, 128.0, 51.0, 0.0)
+    } else if has("lava") || has("volcan") || has("basalt") {
+        walls(2, 150.0, 47.0, 0.0)
+    } else if has("red") || has("mars") || has("martian") || ((has("desert") || has("arid") || has("dune")) && !ice_world(&p)) {
+        walls(1, 150.0, 43.0, 0.5)
+    } else if has("lunar") || has("moon") || has("regolith") || space_world(&p) {
+        walls(0, 170.0, 47.0, 0.45)
+    } else {
+        walls(0, 150.0, 43.0, 0.8)
+    }
 }
 
 /// A world's broad look (Reborn): over hundreds of units its open ground takes on patches of
@@ -61,6 +121,18 @@ pub struct WorldLook {
     /// x: how much the ground's colours are desaturated, y: how much its value swings over the
     /// regions and patches, z: the patches' size, w: the regions' (world units).
     pub grade: [f32; 4],
+}
+
+impl WorldLook {
+    /// A metal world's while its ground is shown as plating (see [`world_plated`]): fields of rust, and
+    /// soot of ages.
+    pub const PLATING: WorldLook = WorldLook {
+        dry: [1.27, 0.965, 0.762, 0.95],
+        dark: [1.0, 1.0, 1.0, 0.6],
+        shore: [1.0; 4],
+        strength: [0.2, 0.55, 0.0, 0.0],
+        grade: [0.045, 0.06, 190.0, 1100.0],
+    };
 }
 
 /// A world's broad look ([`WorldLook`]) from its OTA's `planet`, as [`world_weights`] reads it.
@@ -135,6 +207,10 @@ pub struct WorldGrade {
 impl WorldGrade {
     /// The ground as painted.
     pub const NONE: WorldGrade = WorldGrade { key: 0.05, pull: 0.0, balance: [0.0; 3], balance_pull: 0.0, contrast: 1.0, saturation: 1.0, shade: [1.0; 3], light: [1.0; 3], split: 0.0 };
+    /// A metal world's while its ground is shown as plating (see [`world_plated`]): steel under a black
+    /// sky, cold in the shade, only its rust warm.
+    pub const PLATING: WorldGrade =
+        WorldGrade { key: 0.062, pull: 0.8, contrast: 1.2, saturation: 1.1, shade: [0.86, 0.965, 1.19], light: [1.0, 0.99, 0.98], split: 0.6, ..WorldGrade::NONE };
     /// The most a grade brightens or darkens a map's key, and a channel of its balance.
     pub const MAX_GAIN: f32 = 3.0;
     pub const MAX_BALANCE: f32 = 1.6;
@@ -227,6 +303,13 @@ pub fn world_strands(planet: &str) -> bool {
     !["metal", "urban", "lunar", "moon", "regolith", "crystal", "ice", "snow", "arctic", "frozen", "tundra", "slate", "lava", "volcan", "basalt", "acid", "alien", "barren"].iter().any(|w| has(w)) && !space_world(&p)
 }
 
+/// Whether a world's ground is one great hull of plating, which TA painted in the pale pinks and greens
+/// its palette had for it: made steel of in Reborn's perspective view (see terrain_plating.rs). Not an
+/// urban world's asphalt and concrete.
+pub fn world_plated(planet: &str) -> bool {
+    planet.to_ascii_lowercase().contains("metal")
+}
+
 /// Whether a world (its `planet`, lower case) is one in space: rocks floating in the void (TA
 /// Reborn's asteroid maps). Its void cells show the sky in the perspective view (see
 /// [`crate::Renderer::set_ground_world`]), and its ground is the moon's.
@@ -282,7 +365,7 @@ impl TerrainDetail {
         let levels = SIZE.ilog2() + 1;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("terrain detail"),
-            size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: MATERIALS.len() as u32 },
+            size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: LAYERS as u32 },
             mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -296,11 +379,11 @@ impl TerrainDetail {
             use rayon::prelude::*;
             pngs.par_iter()
                 .enumerate()
-                .map(|(layer, png)| {
-                    let texels = match texels(png) {
+                .map(|(i, png)| {
+                    let texels = match layer(i, png) {
                         Ok(t) => t,
                         Err(e) => {
-                            log::warn!("terrain detail {}: {e}", MATERIALS[layer]);
+                            log::warn!("terrain detail {}: {e}", layer_name(i));
                             vec![128u8; (SIZE * SIZE * 4) as usize]
                         }
                     };
@@ -358,7 +441,7 @@ impl TerrainDetail {
             ],
         });
         let detail = TerrainDetail { layout, bind_group, world };
-        detail.set_world(queue, "", WorldGrade::NONE.key, [1.0; 3]);
+        detail.set_world(queue, "", false, WorldGrade::NONE.key, [1.0; 3]);
         detail
     }
 
@@ -369,7 +452,7 @@ impl TerrainDetail {
     /// contrast, z the saturation, w the key after the gain; the shade's tint, w how strongly
     /// the tints show; the light's tint, w 1 when there is a grade at all). (`TA_GROUND_DETAIL=0`
     /// leaves the materials out, to compare.)
-    pub fn set_world(&self, queue: &wgpu::Queue, planet: &str, key: f32, balance: [f32; 3]) -> ([f32; 3], [[f32; 4]; 3]) {
+    pub fn set_world(&self, queue: &wgpu::Queue, planet: &str, plated: bool, key: f32, balance: [f32; 3]) -> ([f32; 3], [[f32; 4]; 3]) {
         let (mut w, mut metal) = world_weights(planet);
         if std::env::var("TA_GROUND_DETAIL").is_ok_and(|v| v == "0") {
             (w, metal) = ([0.0; 10], false);
@@ -381,14 +464,16 @@ impl TerrainDetail {
             u.weights[i / 4][i % 4] = *v;
         }
         // (`TA_GROUND_MACRO=0` leaves the broad look out, to compare.)
-        let mut look = world_look(planet);
+        let mut look = if plated { WorldLook::PLATING } else { world_look(planet) };
         if std::env::var("TA_GROUND_MACRO").is_ok_and(|v| v == "0") {
             look.strength = [0.0; 4];
             look.grade[1] = 0.0;
         }
         u.look = [look.dry, look.dark, look.shore, look.strength, look.grade];
+        let walls = world_walls(planet);
+        u.walls = [(MATERIALS.len() + walls.face) as f32, walls.great, walls.fine, walls.cover];
         // (`TA_WORLD_GRADE=0` leaves the grade out, to compare.)
-        let mut grade = world_grade(planet);
+        let mut grade = if plated { WorldGrade::PLATING } else { world_grade(planet) };
         if std::env::var("TA_WORLD_GRADE").is_ok_and(|v| v == "0") {
             grade = WorldGrade::NONE;
         }
@@ -396,7 +481,7 @@ impl TerrainDetail {
         // (The balance's gains multiply both tints, shown in full: the shader's tint, mixed
         // between them, is then the balance times the tint as the split shows it.)
         let b = grade.balance_gains(balance);
-        log::info!("world {planet:?}: land key {key:.4}, balance {balance:.3?}, grade gain {gain:.2}, balance gains {b:.3?}");
+        log::info!("world {planet:?}{}: land key {key:.4}, balance {balance:.3?}, grade gain {gain:.2}, balance gains {b:.3?}", if plated { " as plating" } else { "" });
         let tint = |t: [f32; 3]| [0, 1, 2].map(|i| b[i] * (1.0 + (t[i] - 1.0) * grade.split));
         let (shade, light) = (tint(grade.shade), tint(grade.light));
         let shown = [
@@ -435,6 +520,14 @@ fn texels(png: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// A wall's face's texels from its PNG: its four channels as they are (`texels` in
+/// `tools/terrain/walls.py`).
+fn wall_texels(png: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let img = image::load_from_memory(png)?.to_rgba8();
+    anyhow::ensure!(img.width() == SIZE && img.height() == SIZE, "{}x{}, not {SIZE}x{SIZE}", img.width(), img.height());
+    Ok(img.into_raw())
+}
+
 /// Fine grain must converge to a plain, level surface as it becomes subpixel. A regular box
 /// mip chain retains brightness bias and accumulates byte rounding in its normal channels.
 fn detail_mips(texels: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
@@ -467,6 +560,87 @@ mod tests {
             let inside: f32 = (0..n).map(|y| (height(n / 2, y) - height(n / 2 - 1, y)).abs()).sum::<f32>() / n as f32;
             assert!(seam < inside * 3.0 + 2.0, "{name}: seam {seam} against {inside} inside");
         }
+    }
+
+    /// The number `name` is set to in `source`, a shader's `const NAME: f32 = 1.0;` or a tool's `NAME = 1.0`.
+    fn constant(source: &str, name: &str) -> f32 {
+        let line = source.lines().find_map(|l| l.strip_prefix("const ").unwrap_or(l).strip_prefix(name).filter(|rest| rest.starts_with([':', ' '])));
+        let value = line.and_then(|l| l.split('=').nth(1)).unwrap_or_else(|| panic!("no {name}"));
+        value.trim().trim_end_matches(';').parse().unwrap_or_else(|e| panic!("{name}: {value}: {e}"))
+    }
+
+    #[test]
+    fn the_walls_faces_load_and_tile() {
+        let n = SIZE as usize;
+        for (name, png) in WALLS.iter().zip(&pngs()[MATERIALS.len()..]) {
+            let t = wall_texels(png).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let at = |x: usize, y: usize, c: usize| t[(y % n * n + x % n) * 4 + c] as f32;
+            // On average as light as its rock's colour, leaning neither way, or a cliff would be
+            // darker than its world's stone and lit from the wrong side.
+            let mean = [0, 1, 2, 3].map(|c| (0..n * n).map(|i| t[i * 4 + c] as f32).sum::<f32>() / (n * n) as f32);
+            assert!((mean[0] - 128.0).abs() < 12.0, "{name}: light {}", mean[0]);
+            assert!((mean[1] - 128.0).abs() < 4.0 && (mean[2] - 128.0).abs() < 4.0, "{name}: leaning {mean:?}");
+            // What it stands out by is spread over its channel, little of it cut off at either end.
+            let cut = (0..n * n).filter(|i| matches!(t[i * 4 + 3], 0 | 255)).count() as f32 / (n * n) as f32;
+            assert!((60.0..200.0).contains(&mean[3]) && cut < 0.05, "{name}: height {}, {cut} of it cut off", mean[3]);
+            // Its edges go on on the other side: no step there that is sharper than those inside (a
+            // canyon's beds and a hull's plates have joints as long as the picture).
+            for c in 0..4 {
+                let across = |x: usize| (0..n).map(|y| (at(x, y, c) - at(x + 1, y, c)).abs()).sum::<f32>();
+                let down = |y: usize| (0..n).map(|x| (at(x, y, c) - at(x, y + 1, c)).abs()).sum::<f32>();
+                let sharpest = |step: &dyn Fn(usize) -> f32| (0..n - 1).map(step).fold(0.0, f32::max);
+                assert!(across(n - 1) <= sharpest(&across) * 1.1, "{name}: a seam at the side in channel {c}: {} against {}", across(n - 1), sharpest(&across));
+                assert!(down(n - 1) <= sharpest(&down) * 1.1, "{name}: a seam at the foot in channel {c}: {} against {}", down(n - 1), sharpest(&down));
+            }
+            // And far away it is a plain face.
+            assert_eq!(detail_mips(&t).last(), Some(&(1, 1, vec![128; 4])), "{name}: neutral minified mip");
+        }
+    }
+
+    /// The layers as the shader and the tool that draws them take them.
+    #[test]
+    fn the_shader_and_the_tool_agree_on_the_faces() {
+        let shader = include_str!("shaders/terrain.wgsl");
+        for (name, constant_name) in [("crag", "FACE_CRAG"), ("strata", "FACE_STRATA"), ("columns", "FACE_COLUMNS")] {
+            let i = WALLS.iter().position(|w| *w == name).unwrap();
+            assert_eq!(constant(shader, constant_name), (MATERIALS.len() + i) as f32, "{name}");
+        }
+        for i in 0..LAYERS {
+            assert!(!layer_name(i).is_empty());
+        }
+        assert_eq!(layer_name(LAYERS), "");
+        // (Only where the tools lie beside the crates, as in the repository.)
+        let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/terrain");
+        let Ok(walls) = std::fs::read_to_string(tools.join("walls.py")) else { return };
+        assert_eq!(constant(shader, "FACE_SLOPE"), constant(&walls, "SLOPE"));
+        // (Each entry of the list begins with its name: `("sand", sand),`.)
+        let listed = |source: &str, list: &str| -> Vec<String> {
+            let from = source.find(&format!("\n{list} = [")).unwrap_or_else(|| panic!("no {list}"));
+            let rest = &source[from..];
+            rest[..rest.find(")]").or(rest.find("\n]")).unwrap()].split("(\"").skip(1).filter_map(|e| e.split('"').next()).map(str::to_string).collect()
+        };
+        assert_eq!(listed(&walls, "WALLS"), WALLS);
+        assert_eq!(listed(&std::fs::read_to_string(tools.join("detail.py")).unwrap(), "MATERIALS"), MATERIALS);
+    }
+
+    #[test]
+    fn every_world_family_has_walls_of_its_own_stone() {
+        let cases: &[(&[&str], &str)] = &[
+            (&["Green", "Lush", "Archipelago", "Water", "Slate", "Crystal", "Acid", "Ice", "Arctic", "Frozen desert", "Alien", "A mod's world", ""], "crag"),
+            (&["Desert", "Wet Desert", "arid dunes", "Mars", "Martian", "Red Planet"], "strata"),
+            (&["Lava", "Volcanic", "Basalt"], "columns"),
+            (&["Metal", "Urban"], "hull"),
+            (&["Lunar", "Moon", "Regolith", "Asteroid Belt"], "crag"),
+        ];
+        for &(worlds, face) in cases {
+            for world in worlds {
+                let w = world_walls(world);
+                assert_eq!(WALLS[w.face], face, "{world:?}");
+                assert!(w.great > w.fine * 2.0 && w.fine > 20.0 && (0.0..=1.0).contains(&w.cover), "{world:?}: {w:?}");
+            }
+        }
+        // Moss and grass on a green world's ledges, less dust on a moon's, nothing on a hull's.
+        assert!(world_walls("Green").cover > world_walls("Lunar").cover && world_walls("Metal").cover == 0.0);
     }
 
     #[test]
@@ -573,7 +747,7 @@ mod tests {
             assert!([look.dry, look.dark, look.shore].iter().all(|t| t[0] == t[1] && t[1] == t[2]), "{name}");
         }
         assert!(world_look("Lava").dark[3] >= 0.6);
-        assert_eq!(std::mem::size_of::<WorldUniform>(), 144);
+        assert_eq!(std::mem::size_of::<WorldUniform>(), 160);
     }
 
     #[test]

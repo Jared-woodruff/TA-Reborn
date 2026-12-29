@@ -225,37 +225,37 @@ at = [3500, 5116]
 queue = true
 [[camera.key]]
 t = 0
-eye = [2700, 5376]
-height = 112
-look = [3900, 5076]
-look_height = 100
+eye = [3500, 6266]
+height = 2500
+look = [4250, 5056]
+look_height = 60
 fov = 50
 [[camera.key]]
-t = 7
-eye = [3250, 5446]
-height = 120
-look = [4200, 5056]
-look_height = 120
-fov = 50
-[[camera.key]]
-t = 14
-eye = [3600, 5636]
-height = 210
-look = [4300, 5036]
-look_height = 120
-fov = 48
-[[camera.key]]
-t = 20
-eye = [3300, 6416]
-height = 700
-look = [4700, 4816]
+t = 5.5
+eye = [3330, 5386]
+height = 122
+look = [3900, 5086]
 look_height = 100
-fov = 46
+fov = 52
+[[camera.key]]
+t = 11
+eye = [3700, 5416]
+height = 128
+look = [4060, 5086]
+look_height = 112
+fov = 52
+[[camera.key]]
+t = 18
+eye = [4250, 5536]
+height = 190
+look = [4010, 5056]
+look_height = 105
+fov = 50
 [[camera.key]]
 t = 25
-eye = [2900, 7716]
-height = 1500
-look = [5100, 5100]
+eye = [4500, 6616]
+height = 2100
+look = [4300, 5016]
 look_height = 60
-fov = 46
+fov = 48
 # Lagrange Station: Arm 44 units, Core 38

@@ -1015,6 +1015,12 @@ def rock(name, seed, lod, size, planes=14, sharp=1.0, rough=0.08, sink=0.12):
     return m
 
 
+def broken_stone(seed, size):
+    """A stone lying at a rock's foot (`boulders.stone`): its arrays, as `Part.arrays` gives them."""
+    import boulders
+    return boulders.stone(seed, size).parts["rock"].arrays()
+
+
 def contact(m):
     """How far from its foot a rock meets the ground (the `contact` of its extras). The game only
     asks whether it is over 0: then it darkens the ground under the model's own outline (its lower
@@ -1201,8 +1207,7 @@ def spire(name, seed, lod, height, radius, ridges=7.0, strata=0.06, lean=0.0, fl
             ang = rng.uniform(0, TAU)
             at = np.array([np.cos(ang), 0.0, np.sin(ang)]) * radius * rng.uniform(1.0, 1.5)
             s = radius * rng.uniform(0.18, 0.3)
-            r = rock(name, seed + 20 + k, 2, (s * 2, s * 1.2, s * 1.8), planes=9, sharp=1.6, rough=0.08)
-            p, n2, uv, c2, idx = r.parts["rock"].arrays()
+            p, n2, uv, c2, idx = broken_stone(seed + 20 + k, (s * 2, s * 1.2, s * 1.8))
             m.part("rock").add(p + at, n2, uv, c2, idx)
     m.meta = {"height": float(height), "width": float(radius * 2.0), "crown": [0.0, float(height * 0.4), 0.0, float(radius)]}
     m.meta["contact"] = contact(m)
@@ -1288,8 +1293,7 @@ def hoodoos(name, seed, lod, height, count, spread, row=1.0):
             base, radius = placed[rng.integers(len(placed))]
             at = base + np.array([np.cos(ang), 0.0, np.sin(ang)]) * radius * rng.uniform(1.1, 1.5)
             s = radius * rng.uniform(0.2, 0.35)
-            r = rock(name, seed + 20 + k, 2, (s * 2, s * 1.2, s * 1.8), planes=9, sharp=1.6, rough=0.08)
-            p, n2, uv, c2, idx = r.parts["rock"].arrays()
+            p, n2, uv, c2, idx = broken_stone(seed + 20 + k, (s * 2, s * 1.2, s * 1.8))
             part.add(p + at, n2, uv, c2, idx)
     pts = np.concatenate(part.pos)
     lo, hi = pts.min(axis=0), pts.max(axis=0)
@@ -2288,10 +2292,14 @@ def catalogue():
     add("stump_a", stump, seed=96)
     add("stump_b", stump, seed=97)
 
-    stone("boulder_round", 31, (40.0, 26.0, 34.0), planes=18, sharp=0.6, rough=0.1)
-    stone("boulder_flat", 32, (46.0, 16.0, 38.0), planes=12, sharp=1.0, rough=0.07, sink=0.15)
-    stone("boulder_angular", 33, (38.0, 30.0, 32.0), planes=9, sharp=2.0, rough=0.06)
-    stone("boulder_tall", 34, (26.0, 44.0, 24.0), planes=11, sharp=1.4, rough=0.08)
+    # The boulders (boulders.py), and the worn stones space's asteroids are made from
+    # (`ta_render::space`).
+    import boulders
+    out += boulders.catalogue()
+    stone("asteroid_round", 31, (40.0, 26.0, 34.0), planes=18, sharp=0.6, rough=0.1)
+    stone("asteroid_flat", 32, (46.0, 16.0, 38.0), planes=12, sharp=1.0, rough=0.07, sink=0.15)
+    stone("asteroid_angular", 33, (38.0, 30.0, 32.0), planes=9, sharp=2.0, rough=0.06)
+    stone("asteroid_tall", 34, (26.0, 44.0, 24.0), planes=11, sharp=1.4, rough=0.08)
 
     # TA Reborn's own festive features (festive.py), their colours their own.
     import festive
@@ -2415,7 +2423,8 @@ def preview(models, out_dir, textures):
         nt = mat.node_tree
         bsdf = nt.nodes["Principled BSDF"]
         img = nt.nodes.new("ShaderNodeTexImage")
-        img.image = bpy.data.images.load(os.path.join(textures, f"{layer}.png"))
+        # (`rock.png` holds a relief, no colours.)
+        img.image = bpy.data.images.load(os.path.join(textures, f"{'asteroid' if layer == 'rock' else layer}.png"))
         if layer in ("rock", "crystal", "hull", "metal", "trim"):
             coord = nt.nodes.new("ShaderNodeTexCoord")
             img.projection = "BOX"

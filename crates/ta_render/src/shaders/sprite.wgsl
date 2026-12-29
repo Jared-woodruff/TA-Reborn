@@ -4,7 +4,8 @@
 // One sprite pixel is one world unit. Billboards face the camera using the frame's billboard
 // basis, which for the classic projection is chosen so a billboard reproduces TA's 2D sprite
 // exactly; decals lie flat on the ground at the anchor height (again exact in classic view;
-// the perspective camera drapes them over the ground, see `vs_decal`).
+// under the perspective camera they are laid on the ground's own triangles, see `vs_laid`).
+// Prepended: ground_mesh.wgsl.
 
 struct SpriteFrame {
     // xy = uv min, zw = uv max
@@ -16,6 +17,21 @@ struct SpriteFrame {
 @group(1) @binding(0) var<storage, read> frames: array<SpriteFrame>;
 @group(1) @binding(1) var atlas: texture_2d<f32>;
 @group(1) @binding(2) var atlas_sampler: sampler;
+// This frame's sprites, for those laid on the ground, and the ground they lie on (see `vs_laid`).
+@group(1) @binding(3) var<storage, read> sprites: array<Sprite>;
+@group(1) @binding(4) var heightmap: texture_2d<f32>;
+
+// As `SpriteInstance` in sprites.rs, and `VIn` below.
+struct Sprite {
+    pos: vec3<f32>,
+    frame_index: u32,
+    params: vec4<f32>,
+    tint: vec4<f32>,
+};
+
+fn heightmap_cells() -> vec2<i32> {
+    return vec2<i32>(textureDimensions(heightmap));
+}
 
 struct VIn {
     @builtin(vertex_index) vi: u32,
@@ -162,51 +178,32 @@ fn standing_order(pos: vec3<f32>) -> f32 {
 
 const STANDING_ORDER_STEP: f32 = 0.25;
 
+// A decal in the classic camera: TA's, flat at its anchor's height. (Under the perspective camera
+// it is laid on the ground: `vs_laid`.)
 @vertex
 fn vs_decal(in: VIn) -> VOut {
     let f = frames[in.frame_index];
-    // Under the perspective camera a decal is draped over the ground (as many of its 4 x 4
-    // cells as its size needs: one for a footprint, all for a big scorch mark), every corner as
-    // high over the ground as the anchor is over the ground under it: laid flat at the anchor's
-    // height it hung in the air over a slope's downhill side (seen low, a dark slit across the
-    // hillside) and sank into its uphill side. The classic camera keeps TA's flat decal (one
-    // cell; the others are left empty).
-    let perspective = frame.camera_pos.w > 0.5;
-    let extent = max(f.geom.x, f.geom.y) * in.params.y;
-    let cells = select(1u, u32(clamp(ceil(extent / 24.0), 1.0, 4.0)), perspective);
-    let cell = vec2<u32>((in.vi / 6u) % 4u, in.vi / 24u);
-    var out: VOut;
-    if (any(cell >= vec2<u32>(cells))) {
-        // (A cell it does not need: nothing drawn.)
-        out.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-        return out;
-    }
-    let c = (vec2<f32>(cell) + corner(in.vi)) / f32(cells);
+    let c = corner(in.vi);
     let px = (c * f.geom.xy - f.geom.zw) * in.params.y;
     // Rotation about the vertical: texture v runs along (-sin r, cos r) on the ground.
     let rot = in.params.w;
     let cr = cos(rot);
     let sr = sin(rot);
-    let p = vec2<f32>(px.x * cr - px.y * sr, px.x * sr + px.y * cr);
-    var world = in.pos + vec3<f32>(p.x, 0.0, p.y);
-    if (perspective) {
-        world.y += ground_height(world.xz) - ground_height(in.pos.xz);
-    }
+    let world = in.pos + vec3<f32>(px.x * cr - px.y * sr, 0.0, px.x * sr + px.y * cr);
+    var out: VOut;
     out.clip = frame.view_proj * vec4<f32>(world, 1.0);
-    if (!perspective) {
-        // (Flat at its anchor's height, where the ground under it rises above that, a painted
-        // shadow beside a lava spire on a bump, it was cut off along the heightmap's cells, a
-        // ruler-straight edge and corner: its depth is taken nearer the eye, so it lies over the
-        // ground as TA drew it.)
-        let near = frame.view_proj * vec4<f32>(world + normalize(frame.camera_pos.xyz - world) * CLASSIC_DECAL_LIFT, 1.0);
-        out.clip.z = near.z / near.w * out.clip.w;
-    }
+    // (Flat at its anchor's height, where the ground under it rises above that, a painted
+    // shadow beside a lava spire on a bump, it was cut off along the heightmap's cells, a
+    // ruler-straight edge and corner: its depth is taken nearer the eye, so it lies over the
+    // ground as TA drew it.)
+    let near = frame.view_proj * vec4<f32>(world + normalize(frame.camera_pos.xyz - world) * CLASSIC_DECAL_LIFT, 1.0);
+    out.clip.z = near.z / near.w * out.clip.w;
     out.uv = mix(f.uv.xy, f.uv.zw, c);
     out.world = world;
     out.params = in.params;
     out.tint = in.tint;
     out.anchor_y = in.pos.y;
-    out.extent = extent;
+    out.extent = max(f.geom.x, f.geom.y) * in.params.y;
     out.rect = f.uv;
     return out;
 }
@@ -215,28 +212,48 @@ fn vs_decal(in: VIn) -> VOut {
 // `vs_decal`): more than the ground's bumps under one rise.
 const CLASSIC_DECAL_LIFT: f32 = 24.0;
 
-// Features painted lying (cars, pipes, barriers, ruins; see `painted_lying` in sprites.rs) under
-// the perspective camera: TA painted them from its camera high above, round their footprints,
-// so their paintings are laid on the ground, north up, where TA showed them, as a decal is; and
-// draped over the ground (8 x 8 cells, every corner as high over the ground as the anchor is
-// over the ground under it).
+// What lies flat on the ground under the perspective camera: the decals (scorch and tread marks,
+// painted shadows, plants pressed flat) and the features TA painted lying (cars, pipes, barriers,
+// ruins; see `painted_lying` in sprites.rs), whose paintings, made from its camera high above, are
+// laid where TA showed them, north up. Each is drawn on the ground's own triangles, a cell of it at
+// a time (`cells_under` in sprites.rs tells which): the picture is found for the ground, not the
+// ground for the picture's corners, so that no part of it cuts into a slope or hangs over one. What
+// of a cell lies beyond the picture's edge is left out by `within`.
 @vertex
-fn vs_lying(in: VIn) -> VOut {
-    let f = frames[in.frame_index];
-    let cell = in.vi / 6u;
-    let c = (vec2<f32>(f32(cell % 8u), f32(cell / 8u)) + corner(in.vi)) / 8.0;
-    let px = (c * f.geom.xy - f.geom.zw) * in.params.y;
-    var world = in.pos + vec3<f32>(px.x, 0.0, px.y);
-    world.y += ground_height(world.xz) - ground_height(in.pos.xz);
+fn vs_laid(@builtin(vertex_index) vi: u32, @location(0) sprite: u32, @location(1) packed_cell: u32) -> VOut {
+    let s = sprites[sprite];
+    let f = frames[s.frame_index];
+    let at = mesh_corner(vec2<i32>(vec2<u32>(packed_cell & 0xffffu, packed_cell >> 16u)), vi);
+    var world = vec3<f32>(f32(at.x) * 16.0, height_at(at), f32(at.y) * 16.0);
+    // As far off the ground as its anchor is, a finger's breadth; what floats on the sea stays there.
+    let over = s.pos.y - mesh_height(s.pos.xz);
+    if (over > 2.0 && abs(s.pos.y - frame.world.y) < 1.0) {
+        world.y = s.pos.y;
+    } else {
+        world.y += clamp(over, 0.1, 0.4);
+    }
+    // Where on the picture it is: `vs_decal`'s turn undone.
+    let d = world.xz - s.pos.xz;
+    let cr = cos(s.params.w);
+    let sr = sin(s.params.w);
+    let px = vec2<f32>(d.x * cr + d.y * sr, d.y * cr - d.x * sr) / s.params.y + f.geom.zw;
     var out: VOut;
     out.clip = frame.view_proj * vec4<f32>(world, 1.0);
-    out.uv = mix(f.uv.xy, f.uv.zw, c);
+    out.uv = mix(f.uv.xy, f.uv.zw, px / f.geom.xy);
     out.world = world;
-    out.params = in.params;
-    out.tint = vec4<f32>(in.tint.rgb, 1.0);
-    out.anchor_y = in.pos.y;
+    out.params = s.params;
+    out.tint = s.tint;
+    out.anchor_y = s.pos.y;
+    out.extent = max(f.geom.x, f.geom.y) * s.params.y;
     out.rect = f.uv;
     return out;
+}
+
+// How much of the pixel at `uv` lies within its picture (`rect`), for one laid on the ground: a
+// ramp a pixel wide along its edge. (`wide`: how much uv the pixel spans.)
+fn within(uv: vec2<f32>, wide: vec2<f32>, rect: vec4<f32>) -> f32 {
+    let edge = min(uv - rect.xy, rect.zw - uv) / max(wide, vec2<f32>(1e-9)) + 0.5;
+    return clamp(min(edge.x, edge.y), 0.0, 1.0);
 }
 
 // Shrunk sprites (several of their texels to a pixel: the map editor's overview, the far zoom).
@@ -390,7 +407,9 @@ fn cutout_color(in: VOut, t: vec4<f32>) -> vec4<f32> {
 // Translucent decals (premultiplied alpha): painted shadows, scorch marks, metal patches.
 @fragment
 fn fs_decal(in: VOut) -> @location(0) vec4<f32> {
-    var t = textureSample(atlas, atlas_sampler, in.uv);
+    // (Laid on the ground, its cells reach past the picture's edges.)
+    var t = textureSample(atlas, atlas_sampler, clamp(in.uv, in.rect.xy, in.rect.zw));
+    let edge = within(in.uv, fwidth(in.uv), in.rect);
     // Shrunk, the texels the pixel covers (see `footprint`).
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
@@ -410,9 +429,7 @@ fn fs_decal(in: VOut) -> @location(0) vec4<f32> {
     var a = t.a * in.params.x;
     var c: vec3<f32>;
     if (frame.camera_pos.w > 0.5) {
-        // (Where the draping cannot follow the ground, a big decal over rough relief, what
-        // hangs in the air or sinks into the ground fades away.)
-        a *= 1.0 - smoothstep(2.5, 6.0, abs(in.world.y - ground_height(in.world.xz)));
+        a *= edge;
         // Seen edge on (ground falling away beyond a crest), a painting of a texel to a world
         // unit is all stretched texels, a smear of its palette across the ground, whose own
         // detail holds up: it fades as the ground turns from the eye.
@@ -437,13 +454,6 @@ fn fs_decal(in: VOut) -> @location(0) vec4<f32> {
         let calm = around.rgb / max(around.a, 1e-4);
         var albedo = t.rgb * in.tint.rgb;
         albedo = mix(albedo, calm * in.tint.rgb * clamp(dot(t.rgb, lum) / max(dot(calm, lum), 1e-4), 0.4, 2.0), 0.7);
-        // A metal deposit's patch is ore in the ground beside its 3D crystals: steel grey, its
-        // pastel palette tints and its brightest painted sheen toned down (`1 - tint.a`: how
-        // rich it is; the colour stays the classic camera's).
-        if (in.tint.a < 1.0) {
-            let l = dot(albedo, lum);
-            albedo = mix(albedo, vec3<f32>(l) * vec3<f32>(0.9, 0.95, 1.05), 0.6) * mix(1.0, 0.72, smoothstep(0.25, 0.7, l));
-        }
         // In the world's colour grade, as the ground it lies on (see `world_graded`).
         albedo = world_graded(albedo);
         // Lit as the ground it lies on: the units' and buildings' shadows (ray traced or the
@@ -465,16 +475,6 @@ fn fs_decal(in: VOut) -> @location(0) vec4<f32> {
         c = fog_of_war(albedo * ((sun + frame.night.rgb) * ao + point_lighting(in.world, up) * rt.point), in.world);
     } else {
         c = fog_of_war(world_graded(t.rgb * in.tint.rgb) * (frame.sun_dir.w * frame.daylight.rgb + frame.night.rgb + point_lighting(in.world, vec3<f32>(0.0, 1.0, 0.0))), in.world);
-    }
-    // Metal deposits (perspective camera): the ore glints in the sun, twinkling as it and the
-    // eye move (see `ore_glints`); `1 - tint.a` says how rich the deposit is.
-    let ore = 1.0 - in.tint.a;
-    if (ore > 0.0 && frame.camera_pos.w > 0.5) {
-        let footprint = max(length(dpdx(in.world.xz)), length(dpdy(in.world.xz)));
-        let v = view_dir(in.world);
-        let metal = smoothstep(0.08, 0.3, dot(t.rgb, vec3<f32>(0.333)));
-        let sun = frame.sun_color.rgb * frame.sun_dir.w * terrain_sunlight(in.world) * mix(0.55, 1.0, cloud_light(in.world));
-        c += sun * vec3<f32>(0.9, 0.95, 1.0) * ore_glints(in.world.xz, v, frame.sun_dir.xyz, footprint, frame.world.x, ore) * metal * los_light(in.world);
     }
     // Into the distance haze as the ground under it (a dark mark would otherwise darken it).
     c = mix(c, fog_color_at(in.world), fog_factor(in.world));
@@ -509,13 +509,14 @@ fn hd_effect(uv: vec2<f32>, rect: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(sum.rgb / max(sum.a, 1e-4), sum.a);
 }
 
-// Features painted lying (see `vs_lying`): their outline smooth (its alpha is the distance to
+// Features painted lying (see `vs_laid`): their outline smooth (its alpha is the distance to
 // it, as a billboard's), their paint enlarged as a billboard's, and lit as the ground they lie
 // on: the sun past the models' shadows, the relief's and the clouds', the sky's fill in the
 // shade, the lamps and fires round them, and darker under and between what stands about.
 @fragment
 fn fs_lying(in: VOut) -> @location(0) vec4<f32> {
-    var t = textureSample(atlas, atlas_sampler, in.uv);
+    var t = textureSample(atlas, atlas_sampler, clamp(in.uv, in.rect.xy, in.rect.zw));
+    let edge = within(in.uv, fwidth(in.uv), in.rect);
     // Shrunk, the texels the pixel covers (see `footprint`).
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
@@ -523,7 +524,7 @@ fn fs_lying(in: VOut) -> @location(0) vec4<f32> {
     if (taps.x * taps.y > 1.0) {
         t = footprint(in.uv, dx, dy, in.rect, taps);
     }
-    let coverage = clamp((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5, 0.0, 1.0) * in.params.x;
+    let coverage = clamp((t.a - 0.5) / max(fwidth(t.a), 0.0001) + 0.5, 0.0, 1.0) * in.params.x * edge;
     if (coverage <= 0.0) {
         discard;
     }

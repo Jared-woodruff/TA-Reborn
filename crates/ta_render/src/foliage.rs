@@ -15,6 +15,7 @@
 //! their snow and the festive atlas never tinted, their lights glowing and twinkling, snow lying on
 //! a snowy fir's needles where they turn up to the sky (`FoliageInstance::snow`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -64,9 +65,26 @@ fn pngs() -> [&'static [u8]; LAYERS.len()] {
     ]
 }
 
-fn glb() -> &'static [u8] {
-    include_bytes!("../features/features.glb")
+/// The picture of layer `i`.
+fn layer_png(i: usize) -> Cow<'static, [u8]> {
+    feature_file(&format!("{}.png", LAYERS[i]), pngs()[i])
 }
+
+fn glb() -> Cow<'static, [u8]> {
+    feature_file("features.glb", include_bytes!("../features/features.glb"))
+}
+
+/// The file `name` of `features/`: the one built in, or (`TA_FEATURES=<folder>`, to try others
+/// without a rebuild) that folder's, where it has one.
+fn feature_file(name: &str, built_in: &'static [u8]) -> Cow<'static, [u8]> {
+    let tried = std::env::var_os("TA_FEATURES").and_then(|dir| std::fs::read(std::path::Path::new(&dir).join(name)).ok());
+    tried.map_or(Cow::Borrowed(built_in), Cow::Owned)
+}
+
+/// The rock's layer: no colour, but its relief (see [`rock_mips`] and foliage.wgsl's `ROCK_SLOPE`).
+const ROCK: usize = 9;
+/// What the rock of a model in its own colours is (linear): a warm grey.
+const ROCK_COLOUR: [f32; 3] = [0.208, 0.194, 0.175];
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
@@ -204,8 +222,8 @@ impl FoliageModel {
 pub struct FoliageLibrary {
     pub models: Vec<FoliageModel>,
     by_name: HashMap<String, FoliageModelId>,
-    /// Each layer's mean colour (linear, its covered texels): the shader takes each texture to
-    /// its instance's colours by these.
+    /// Each layer's mean colour (linear, its covered texels; the rock's, how light it is): the
+    /// shader takes each texture to its instance's colours by these.
     pub layer_mean: [[f32; 3]; LAYERS.len()],
 }
 
@@ -220,10 +238,10 @@ impl FoliageLibrary {
 
     /// The library shipped, without a GPU (the game picks and fits models with it; tests).
     pub fn load() -> Result<FoliageLibrary> {
-        let (models, _, _) = parse(glb()).context("features.glb")?;
+        let (models, _, _) = parse(&glb()).context("features.glb")?;
         let mut layer_mean = [[0.5f32; 3]; LAYERS.len()];
-        for (layer, png) in pngs().iter().enumerate() {
-            layer_mean[layer] = mean_colour(&texels(png).with_context(|| LAYERS[layer])?);
+        for (layer, mean) in layer_mean.iter_mut().enumerate() {
+            *mean = layer_colour(layer, &texels(&layer_png(layer)).with_context(|| LAYERS[layer])?);
         }
         Ok(FoliageLibrary::new(models, layer_mean))
     }
@@ -238,7 +256,8 @@ impl FoliageLibrary {
     pub fn own_colours(&self, own: &Own) -> ([f32; 3], [f32; 3]) {
         let mean = |name: &str| LAYERS.iter().position(|l| *l == name).map_or([0.5; 3], |i| self.layer_mean[i]);
         let leaf = own.leaf.unwrap_or_else(|| mean("needles").map(|c| c / LEAF_LIGHT));
-        (leaf, own.bark.map_or_else(|| mean("bark"), |i| self.layer_mean[i]).map(|c| c / BARK_LIGHT))
+        let bark = own.bark.map_or_else(|| mean("bark"), |i| if i == ROCK { ROCK_COLOUR } else { self.layer_mean[i] });
+        (leaf, bark.map(|c| c / BARK_LIGHT))
     }
 
     /// The models whose names start with `prefix` (a kind's variants). Not TA Reborn's own
@@ -360,7 +379,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<(Vec<FoliageModel>, Vec<Vertex>, Vec
 /// origin): its corners welded where they meet, and its triangles. Space's asteroids are the
 /// rocks scaled up (see [`crate::space`]).
 pub(crate) fn model_mesh(name: &str) -> Result<(Vec<Vec3>, Vec<[u32; 3]>)> {
-    let (models, vertices, indices) = parse(glb()).context("features.glb")?;
+    let (models, vertices, indices) = parse(&glb()).context("features.glb")?;
     let model = models.iter().find(|m| m.name == name).ok_or_else(|| anyhow!("features.glb has no {name}"))?;
     let lod = &model.lods[0];
     let mut points: Vec<Vec3> = Vec::new();
@@ -386,10 +405,9 @@ pub(crate) fn model_mesh(name: &str) -> Result<(Vec<Vec3>, Vec<[u32; 3]>)> {
     Ok((points, triangles))
 }
 
-/// The rock's texture (RGBA, sRGB, [`SIZE`] square) and its mean colour (linear).
-pub(crate) fn rock_texture() -> Result<(Vec<u8>, [f32; 3])> {
-    let rock = LAYERS.iter().position(|l| *l == "rock").expect("a rock layer");
-    let level0 = texels(pngs()[rock]).context("rock")?;
+/// The texture of space's asteroids (RGBA, sRGB, [`SIZE`] square) and its mean colour (linear).
+pub(crate) fn asteroid_texture() -> Result<(Vec<u8>, [f32; 3])> {
+    let level0 = texels(&feature_file("asteroid.png", include_bytes!("../features/asteroid.png"))).context("asteroid")?;
     let mean = mean_colour(&level0);
     Ok((level0, mean))
 }
@@ -443,10 +461,53 @@ fn mean_colour(texels: &[u8]) -> [f32; 3] {
     sum.map(|s| (s / weight.max(1e-9)) as f32)
 }
 
+/// What the shader divides layer `i`'s texels by, to take them to an instance's colour: its mean
+/// colour, or the rock's mean light (its red: the rest is its slope).
+fn layer_colour(i: usize, texels: &[u8]) -> [f32; 3] {
+    let mean = mean_colour(texels);
+    if i == ROCK { [light_of(texels); 3] } else { mean }
+}
+
+/// How light the rock's texels are on average (their red, linear).
+fn light_of(texels: &[u8]) -> f32 {
+    let sum: f64 = texels.as_chunks::<4>().0.iter().map(|p| crate::util::srgb_to_linear(p[0] as f32 / 255.0) as f64).sum();
+    (sum / (texels.len() / 4).max(1) as f64) as f32
+}
+
+/// The mips of the rock's relief: averaged as what the shader reads (its slopes are held about
+/// the middle of a texture that is decoded from sRGB: averaged as they are written, the rock far
+/// off would lean).
+fn rock_mips(level0: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+    let read: Vec<f32> = (0..=255).map(|v| crate::util::srgb_to_linear(v as f32 / 255.0)).collect();
+    let mut levels = vec![(SIZE, SIZE, level0.to_vec())];
+    let mut last: Vec<[f32; 4]> = level0.as_chunks::<4>().0.iter().map(|p| [read[p[0] as usize], read[p[1] as usize], read[p[2] as usize], p[3] as f32 / 255.0]).collect();
+    let mut size = SIZE as usize;
+    while size > 1 {
+        let half = size / 2;
+        last = (0..half * half)
+            .map(|i| {
+                let (x, y) = (i % half * 2, i / half * 2);
+                let four = [last[y * size + x], last[y * size + x + 1], last[(y + 1) * size + x], last[(y + 1) * size + x + 1]];
+                std::array::from_fn(|c| four.iter().map(|t| t[c]).sum::<f32>() * 0.25)
+            })
+            .collect();
+        size = half;
+        let written = crate::util::linear_to_srgb;
+        levels.push((size as u32, size as u32, last.iter().flat_map(|t| [written(t[0]), written(t[1]), written(t[2]), (t[3] * 255.0).round() as u8]).collect()));
+    }
+    levels
+}
+
 pub struct FoliageRenderer {
     pub library: FoliageLibrary,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
+    /// What its bind group is made of again for another map's ground (`set_ground`): its layout,
+    /// the texture layers, their sampler and mean colours.
+    layout: wgpu::BindGroupLayout,
+    layers: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    means: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     opaque: wgpu::RenderPipeline,
     cutout: wgpu::RenderPipeline,
@@ -468,7 +529,7 @@ pub struct FoliageRenderer {
 
 impl FoliageRenderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, frame_layout: &wgpu::BindGroupLayout, hdr: wgpu::TextureFormat, samples: u32) -> Result<FoliageRenderer> {
-        let (models, vertices, indices) = parse(glb()).context("features.glb")?;
+        let (models, vertices, indices) = parse(&glb()).context("features.glb")?;
         use crate::gpu::CheckedBufferInit;
         let vertex_buffer = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: Some("foliage vertices"), contents: bytemuck::cast_slice(&vertices), usage: wgpu::BufferUsages::VERTEX });
         let index_buffer = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: Some("foliage indices"), contents: bytemuck::cast_slice(&indices), usage: wgpu::BufferUsages::INDEX });
@@ -487,15 +548,18 @@ impl FoliageRenderer {
         let mut layer_mean = [[0.5f32; 3]; LAYERS.len()];
         // (Each layer decoded, its colour measured and its mips made on every core, then uploaded
         // in order.)
-        let pngs = pngs();
         let layers: Vec<Result<([f32; 3], Vec<(u32, u32, Vec<u8>)>)>> = {
             use rayon::prelude::*;
-            pngs.par_iter()
-                .enumerate()
-                .map(|(layer, png)| {
-                    let level0 = texels(png).with_context(|| LAYERS[layer])?;
-                    let mips = if layer < FIRST_OPAQUE { cutout_mips(&level0) } else { byte_mips(SIZE, SIZE, 4, &level0) };
-                    Ok((mean_colour(&level0), mips))
+            (0..LAYERS.len())
+                .into_par_iter()
+                .map(|layer| {
+                    let level0 = texels(&layer_png(layer)).with_context(|| LAYERS[layer])?;
+                    let mips = match layer {
+                        ROCK => rock_mips(&level0),
+                        l if l < FIRST_OPAQUE => cutout_mips(&level0),
+                        _ => byte_mips(SIZE, SIZE, 4, &level0),
+                    };
+                    Ok((layer_colour(layer, &level0), mips))
                 })
                 .collect()
         };
@@ -544,21 +608,22 @@ impl FoliageRenderer {
                     ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
+                // The painted ground's colours, for the dust on the rocks.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
         let sight = device.create_buffer(&wgpu::BufferDescriptor { label: Some("foliage sight"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let means: Vec<[f32; 4]> = layer_mean.iter().map(|m| [m[0], m[1], m[2], 1.0]).collect();
         let means = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: Some("foliage layer means"), contents: bytemuck::cast_slice(&means), usage: wgpu::BufferUsages::UNIFORM });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("foliage"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: means.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: sight.as_entire_binding() },
-            ],
-        });
+        // (Before a map: sandy ground, as the particles' stand-in.)
+        let stand_in = crate::util::Target::new(device, "foliage ground stand-in", 1, 1, wgpu::TextureFormat::Rgba8UnormSrgb, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        crate::util::write_texture_level(queue, &stand_in.texture, 0, 1, 1, &[196, 178, 146, 255], 4);
+        let bind_group = Self::group(device, &layout, [&view, &stand_in.view], &sampler, [&means, &sight]);
         let shader = crate::util::shader(device, "foliage", crate::wgsl!("foliage.wgsl"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("foliage"), bind_group_layouts: &[Some(frame_layout), Some(&layout)], immediate_size: 0 });
         let buffers = [
@@ -639,6 +704,10 @@ impl FoliageRenderer {
             library: FoliageLibrary::new(models, layer_mean),
             vertex_buffer,
             index_buffer,
+            layout,
+            layers: view,
+            sampler,
+            means,
             bind_group,
             opaque,
             cutout,
@@ -654,6 +723,28 @@ impl FoliageRenderer {
             shadow_batches: Vec::new(),
             sight,
         })
+    }
+
+    /// Its bind group: the texture `layers` and the ground's colours, the layers' sampler, their
+    /// mean colours and where the leaves give way.
+    fn group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, [layers, ground]: [&wgpu::TextureView; 2], sampler: &wgpu::Sampler, [means, sight]: [&wgpu::Buffer; 2]) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("foliage"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(layers) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: means.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: sight.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(ground) },
+            ],
+        })
+    }
+
+    /// A new map's painted ground: its tiles' colours (see `TerrainGpu::tile_colors`), which its
+    /// rocks take a little of.
+    pub(crate) fn set_ground(&mut self, device: &wgpu::Device, colors: &wgpu::TextureView) {
+        self.bind_group = Self::group(device, &self.layout, [&self.layers, colors], &self.sampler, [&self.means, &self.sight]);
     }
 
     fn make_instances(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
@@ -947,7 +1038,7 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
 
     #[test]
     fn the_models_shipped_load() {
-        let (models, vertices, indices) = parse(glb()).unwrap();
+        let (models, vertices, indices) = parse(&glb()).unwrap();
         assert!(!models.is_empty());
         for m in &models {
             // (Props fitted to their paintings, a ruin's blocks and stumps, are modelled at about a
@@ -994,8 +1085,9 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
             if own.leaf.is_none() {
                 assert!((0..3).all(|i| (leaf[i] * LEAF_LIGHT - needles[i]).abs() < 1e-5), "{name}");
             }
-            let barked = own.bark.unwrap_or(7);
-            assert!((0..3).all(|i| (bark[i] * BARK_LIGHT - library.layer_mean[barked][i]).abs() < 1e-5), "{name}");
+            // (A boulder's rock is its relief: its colour is a constant.)
+            let barked = own.bark.map_or(library.layer_mean[7], |b| if b == ROCK { ROCK_COLOUR } else { library.layer_mean[b] });
+            assert!((0..3).all(|i| (bark[i] * BARK_LIGHT - barked[i]).abs() < 1e-5), "{name}");
         }
         assert!(library.get(library.id("snowpine_a").unwrap()).own.unwrap().snow > 0.3);
         assert!(library.get(library.id("ice_star_a").unwrap()).own.unwrap().leaf.is_some());
@@ -1023,6 +1115,30 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
                 assert!(covered > 0.999, "{name}: opaque but covering {covered}");
             }
         }
+    }
+
+    /// The rock's picture holds its relief: level on average however far off, and as light, so that a
+    /// boulder keeps its colour and its shape from any distance.
+    #[test]
+    fn the_rocks_relief_stays_level_at_every_size() {
+        let read = |v: u8| crate::util::srgb_to_linear(v as f32 / 255.0);
+        let level0 = texels(pngs()[ROCK]).unwrap();
+        let light = light_of(&level0);
+        assert!((light - 0.5).abs() < 0.05, "as light as its own colour: {light}");
+        let mips = rock_mips(&level0);
+        assert_eq!(mips.len(), 10);
+        for (w, h, data) in &mips {
+            let count = (w * h) as f32;
+            let mean = [0, 1, 2].map(|c| data.as_chunks::<4>().0.iter().map(|p| read(p[c])).sum::<f32>() / count);
+            assert!((mean[0] - light).abs() < 0.02, "{w}: light {}", mean[0]);
+            assert!((mean[1] - 0.5).abs() < 0.02 && (mean[2] - 0.5).abs() < 0.02, "{w}: leaning {mean:?}");
+        }
+        assert_eq!(layer_colour(ROCK, &level0), [light; 3], "no colour of its own");
+        // The slope at a channel's ends as the tool wrote it. (Only where the tools lie beside the
+        // crates, as in the repository.)
+        let Ok(tool) = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/features/textures.py")) else { return };
+        let slope = tool.lines().find_map(|l| l.strip_prefix("ROCK_SLOPE = ")).expect("ROCK_SLOPE").trim();
+        assert!(include_str!("shaders/foliage.wgsl").contains(&format!("const ROCK_SLOPE: f32 = {slope};")), "{slope}");
     }
 
     /// The cut-out mips keep the full texture's coverage, so far trees do not thin out.

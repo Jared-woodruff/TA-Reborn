@@ -7,12 +7,13 @@
 
 use egui::{Color32, Context, CursorIcon, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 
+use crate::hall::{self, Sign, Stands};
 use crate::i18n::t;
 use crate::logo::{self, Built};
 use crate::metal::{self, Slab};
 use crate::motion::{clamp01, in_out_cubic, lerp};
 use crate::sound::{self, UiSound};
-use crate::steel::{self, Lamp, Piece, Works};
+use crate::steel::{Lamp, Piece, Works};
 use crate::theme::*;
 use crate::widgets::{self, GreatLook};
 
@@ -98,20 +99,36 @@ impl Layout {
 
 // ---- What it stands on -----------------------------------------------------------------------
 
-/// The wall over `screen`, both sides' signs standing out of it either side of the great plate, as far as they are to be seen
+/// Where the pages of a game have words straight on the menus' wall, in a window of this size.
+type Pages = fn(Rect) -> Vec<Rect>;
+
+fn pages() -> egui::Id { egui::Id::new("ta_ui::title::pages") }
+
+/// Tells `ctx` where the game's own pages have words straight on the menus' wall (once, before the first of it is seen).
+pub fn set_pages(ctx: &Context, on_the_wall: Pages) { ctx.data_mut(|d| d.insert_temp(pages(), on_the_wall)); }
+
+/// What the menus' wall goes by: where the title's words stand (along its foot from one side of the window to the other),
+/// the loading screen's, and those of the game's pages that have theirs straight on it ([`set_pages`]). One wall for them
+/// all: it stays as it is while one gives way to another.
+pub fn stands(ctx: &Context, screen: Rect) -> Stands {
+    let layout = Layout::new(screen, Ground::Wall);
+    let foot = Rect::from_x_y_ranges(screen.x_range(), layout.foot.y_range());
+    let pages = ctx.data(|d| d.get_temp::<Pages>(pages())).map_or_else(Vec::new, |on_the_wall| on_the_wall(screen));
+    Stands { column: None, words: [layout.words, foot, crate::loading::words(screen)].into_iter().chain(pages).collect() }
+}
+
+/// The hall over `screen`, both sides' signs on its wall either side of the great plate, as far as they are to be seen
 /// (`signs`, 0 to 1: none of them behind a page).
 pub fn wall(painter: &Painter, screen: Rect, signs: f32) {
-    let ctx = painter.ctx();
-    painter.add(steel::wall(ctx, screen, BG));
     let layout = Layout::new(screen, Ground::Wall);
     // (Each half beside the plate, in a window with the room for that.)
     let side = 268.0 * layout.scale;
     let beside = (screen.width() - layout.plate.width()) * 0.5;
-    if signs <= 0.0 || layout.scale < LEAST_STEEL || beside < side * 0.8 { return; }
     let y = layout.plate.center().y;
-    for (x, arm) in [(layout.plate.min.x - side * 0.47, true), (layout.plate.max.x + side * 0.47, false)] {
-        painter.add(steel::sign(ctx, Rect::from_center_size(pos2(x, y), Vec2::splat(side)), arm, signs));
-    }
+    let signs = [(layout.plate.min.x - side * 0.47, true), (layout.plate.max.x + side * 0.47, false)]
+        .map(|(x, arm)| Sign { rect: Rect::from_center_size(pos2(x, y), Vec2::splat(side)), arm, strength: signs, plate: None });
+    let seen = layout.scale >= LEAST_STEEL && beside >= side * 0.8;
+    hall::paint(painter, screen, &stands(painter.ctx(), screen), if seen { &signs } else { &[] });
 }
 
 /// The shade along a picture's foot that the menu's words and plates stand on, `amount` of it (0 to 1).
@@ -306,12 +323,6 @@ pub fn say(ui: &Ui, painter: &Painter, layout: &Layout, name: &str, line: &str) 
     }
 }
 
-/// Makes ahead of the first frame that draws it what the title stands on for `ctx`: its wall's texture and signs.
-pub fn ready(ctx: &Context, screen: Rect) {
-    let painter = Painter::new(ctx.clone(), egui::LayerId::background(), Rect::NOTHING);
-    wall(&painter, screen, 1.0);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,7 +389,8 @@ mod tests {
     /// without room for them), and apart from what is drawn on it: the game draws it before what goes between the two.
     #[test]
     fn the_wall_stands_apart_from_what_is_on_it() {
-        for (size, signs, parts) in [(vec2(1600.0, 900.0), 1.0, 3), (vec2(1600.0, 900.0), 0.0, 1), (vec2(640.0, 480.0), 1.0, 1)] {
+        // (The plates, what lies on them, their rivets; and a casting for each sign.)
+        for (size, signs, parts) in [(vec2(1600.0, 900.0), 1.0, 5), (vec2(1600.0, 900.0), 0.0, 3), (vec2(640.0, 480.0), 1.0, 3)] {
             let ctx = Context::default();
             crate::theme::install(&ctx);
             let screen = Rect::from_min_size(Pos2::ZERO, size);
@@ -398,6 +410,27 @@ mod tests {
             assert_eq!(of_the_wall.len(), parts, "{size:?}, {signs}");
             assert!(all.len() > parts);
             assert_eq!(sizes(&all[..parts]), sizes(&of_the_wall));
+        }
+    }
+
+    /// The title and the loading screen stand on one wall, whose plates end neither across their words nor across those of
+    /// the game's own pages.
+    #[test]
+    fn one_wall_serves_all_of_the_menus() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        for size in WINDOWS {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let layout = Layout::new(screen, Ground::Wall);
+            let page = Rect::from_min_size(pos2(8.0, size.y * 0.09), vec2(size.x * 0.4, size.y * 0.12));
+            ctx.data_mut(|d| d.remove::<Pages>(pages()));
+            let alone = stands(&ctx, screen);
+            set_pages(&ctx, |window| vec![Rect::from_min_size(pos2(8.0, window.height() * 0.09), vec2(window.width() * 0.4, window.height() * 0.12))]);
+            let all = stands(&ctx, screen);
+            for words in [layout.words, layout.foot.with_min_x(0.0).with_max_x(size.x), crate::loading::words(screen)] {
+                assert!(!alone.ends_across(screen, words) && !all.ends_across(screen, words), "{words:?} in {size:?}");
+            }
+            assert!(all.words.contains(&page) && !all.ends_across(screen, page), "{size:?}");
         }
     }
 

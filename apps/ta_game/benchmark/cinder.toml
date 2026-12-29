@@ -1221,15 +1221,17 @@ at = [11300, 7800]
 heading = 90
 label = "berthas"
 [[order]]
-t = 0.5
+t = 0.3
 units = "arm"
 do = "fight"
-at = [13900, 4800]
+by = [1500, 0]
+formation = false
 [[order]]
-t = 0.5
+t = 0.3
 units = "core"
 do = "fight"
-at = [13800, 4800]
+by = [-1500, 0]
+formation = false
 [[order]]
 t = 2
 units = "krogoths"
@@ -1237,50 +1239,50 @@ do = "fight"
 by = [-2200, 0]
 formation = false
 [[event]]
-t = 19.5
+t = 19.2
 do = "explosion"
-at = [15300, 4800]
+at = [14080, 4930]
 weapon = "NUCLEAR_MISSILE"
 [[camera.key]]
 t = 0
-eye = [12100, 4800]
-height = 700
-look = [13700, 4800]
-look_height = 0
-fov = 46
+eye = [12700, 4350]
+height = 70
+look = [13700, 4950]
+look_height = 20
+fov = 50
 [[camera.key]]
-t = 5
-eye = [12950, 2350]
-height = 230
-look = [13650, 4300]
+t = 6
+eye = [13250, 3500]
+height = 120
+look = [13750, 4700]
 look_height = 10
-fov = 48
+fov = 50
 [[camera.key]]
-t = 10
-eye = [13300, 5600]
-height = 160
-look = [13600, 8800]
+t = 13
+eye = [13450, 5750]
+height = 110
+look = [13500, 8800]
 look_height = 0
 fov = 50
 [[camera.key]]
-t = 14.5
-eye = [13900, 6800]
-height = 140
-look = [12800, 9300]
-look_height = 0
+t = 13.01
+eye = [13100, 6950]
+height = 90
+look = [13900, 5700]
+look_height = 20
 fov = 50
 [[camera.key]]
-t = 19
-eye = [12600, 4300]
-height = 700
-look = [15100, 4900]
-look_height = 0
-fov = 46
+t = 18.8
+eye = [13470, 5400]
+height = 120
+look = [14080, 4930]
+look_height = 120
+fov = 52
 [[camera.key]]
 t = 25
-eye = [11500, 4500]
-height = 1100
-look = [15200, 4800]
-look_height = 0
-fov = 46
+eye = [12650, 5950]
+height = 620
+look = [14100, 4850]
+look_height = 70
+fov = 48
 # Cinder Basin: Arm 1562 units, Core 1988

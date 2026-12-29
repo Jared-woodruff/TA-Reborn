@@ -375,3 +375,32 @@ fn slow_turning_torpedoes_honor_the_authored_turn_rate() {
     let p = &sim.projectiles[0];
     assert!(heading_of(p.vel).abs() <= turn + 2, "the generic missile's 200-unit floor must not override a torpedo's slow turn rate: {}", heading_of(p.vel));
 }
+
+/// Told to fire at a place on deep water, a ship's gun and a shell both come down there: aimed at
+/// the sea bed under it, they met the water well short.
+#[test]
+fn shots_at_a_place_on_the_water_come_down_on_it() {
+    for weapon in ["turret=1; lineofsight=1; range=600; weaponvelocity=300;", "turret=1; ballistic=1; range=600; weaponvelocity=300;", "turret=1; guidance=1; selfprop=1; turnrate=30000; range=600; weaponvelocity=300;"] {
+        let data = data_of(&[
+            unit("SHIP", "CanMove=1; Floater=1; MinWaterDepth=5; MaxVelocity=3; TurnRate=4096; FootprintX=2; FootprintZ=2; Weapon1=GUN;"),
+            weapon_file("GUN", weapon),
+        ]);
+        let mut map = flat_map();
+        map.sea_level = 120;
+        map.heights.fill(20);
+        let mut sim = sim_on_map(data, 1, &map);
+        // (Its gun 40 px over the water.)
+        Arc::get_mut(&mut sim.types).unwrap().types[0].model = Arc::new(crate::defs::ModelDef { height: Fx::from_int(80), ..Default::default() });
+        let ship = put(&mut sim, "SHIP", 0, 200, 500);
+        // (As a click gives it: on the sea bed.)
+        let mark = FxVec3::from_ints(560, 20, 500);
+        sim.step(&[Command::Order { player: 0, units: vec![ship], order: Order::Attack(Target::Ground(mark)), queue: false }]);
+        let mut falls = Vec::new();
+        for _ in 0..150 {
+            sim.step(&[]);
+            falls.extend(sim.take_events().into_iter().filter_map(|e| if let SimEvent::Explosion { pos, .. } = e { Some(pos) } else { None }));
+        }
+        assert!(!falls.is_empty(), "{weapon} never fired");
+        assert!(falls.iter().all(|p| p.within_xz(mark, Fx::from_int(12))), "{weapon} came down at {:?}", falls[0]);
+    }
+}
