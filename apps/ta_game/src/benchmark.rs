@@ -54,7 +54,7 @@ impl SceneDef {
 /// The scenes, in the order a full run plays them.
 pub const SCENES: [SceneDef; 8] = [
     SceneDef { id: "sapphire", text: include_str!("../benchmark/sapphire.toml"), seconds: 28.0, picture_at: 3.0 },
-    SceneDef { id: "cockpit", text: include_str!("../benchmark/cockpit.toml"), seconds: 25.0, picture_at: 12.5 },
+    SceneDef { id: "cockpit", text: include_str!("../benchmark/cockpit.toml"), seconds: 25.0, picture_at: 18.0 },
     SceneDef { id: "highland", text: include_str!("../benchmark/highland.toml"), seconds: 30.0, picture_at: 21.0 },
     SceneDef { id: "space", text: include_str!("../benchmark/space.toml"), seconds: 25.0, picture_at: 11.0 },
     SceneDef { id: "build", text: include_str!("../benchmark/build.toml"), seconds: 25.0, picture_at: 17.0 },

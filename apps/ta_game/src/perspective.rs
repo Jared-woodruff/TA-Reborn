@@ -772,6 +772,14 @@ impl Perspective {
         self.release_control(game);
     }
 
+    /// Looks that way on the compass (degrees: 0 north, 90 east), however the unit faces: a staged ride's look. (An aircraft's
+    /// view goes with its nose.)
+    pub fn face(&mut self, degrees: f32) {
+        if !self.cockpit.flies() {
+            self.look_yaw = (180.0 - degrees).to_radians();
+        }
+    }
+
     /// The camera the map view goes back to: as it was, over where the unit is now.
     pub fn camera_after(&self, game: &Game) -> Camera {
         let mut c = self.before.clone();

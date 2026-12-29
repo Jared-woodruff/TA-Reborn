@@ -105,8 +105,13 @@ class Scene:
         """A key looking at units as they move."""
         self.w(f'[[camera.key]]\nt = {t}\neye = [{eye[0]:.0f}, {eye[1]:.0f}]\nheight = {height}\ntrack = "{units}"\nlook_height = {look_height}\nfov = {fov}\n')
 
-    def ride(self, t, unit, leave=None):
-        self.w(f'[[ride]]\nt = {t}\nunit = "{unit}"\n' + (f"leave = {leave}\n" if leave is not None else ""))
+    def clear(self, at, radius):
+        """No trees or rocks within `radius` of a place."""
+        self.w(f"[[clear]]\nat = [{at[0]:.0f}, {at[1]:.0f}]\nradius = {radius:.0f}\n")
+
+    def ride(self, t, unit, leave=None, look=None):
+        """Into a unit from `t`, looking where `look` says: compass degrees, or keys of [seconds, degrees]."""
+        self.w(f'[[ride]]\nt = {t}\nunit = "{unit}"\n' + (f"leave = {leave}\n" if leave is not None else "") + (f"look = {fmt(look)}\n" if look is not None else ""))
 
     def save(self, name, note):
         text = "".join(self.lines) + f"# {note}: Arm {self.count[0]} units, Core {self.count[1]}\n"
@@ -348,52 +353,90 @@ def heading_to(a, b):
     return math.degrees(math.atan2(b[0] - a[0], -(b[1] - a[1]))) % 360
 
 
+# Greenmantle's road through the ford, from the south-west to the meadow past the far bank (a point every 60 to 100 px along
+# it, as a picture from straight above shows it). After the map is remade, look at it again: the road, the ford and the
+# forest move with the land.
+FOREST_ROAD = [(8760, 10290), (8850, 10185), (8940, 10080), (9000, 10010), (9050, 9960), (9100, 9890), (9150, 9820), (9200, 9750),
+               (9260, 9690), (9310, 9630), (9370, 9570), (9462, 9470), (9550, 9395), (9610, 9345), (9660, 9320), (9720, 9265),
+               (9780, 9200), (9820, 9140), (9860, 9070), (9890, 9010), (9910, 8960), (9930, 8900), (9950, 8820), (9975, 8720),
+               (9995, 8640), (10015, 8560), (10040, 8480)]
+FORD = (9462, 9470)
+
+
+class Road:
+    """A road by its points: places by how far along it they are from `zero` (one of them), and how far to its right."""
+
+    def __init__(self, points, zero):
+        self.points = points
+        d = [0.0]
+        for p, q in zip(points, points[1:]):
+            d.append(d[-1] + math.dist(p, q))
+        self.d = [v - d[points.index(zero)] for v in d]
+
+    def heading(self, d):
+        """Which way it goes there (degrees: 0 north, 90 east)."""
+        k = max(0, min(len(self.d) - 2, sum(1 for v in self.d[1:] if v <= d)))
+        return heading_to(self.points[k], self.points[k + 1])
+
+    def at(self, d, right=0.0):
+        k = max(0, min(len(self.d) - 2, sum(1 for v in self.d[1:] if v <= d)))
+        (x, z), h = self.points[k], math.radians(self.heading(d))
+        ahead = d - self.d[k]
+        return x + math.sin(h) * ahead + math.cos(h) * right, z - math.cos(h) * ahead + math.sin(h) * right
+
+
 def cockpit():
-    """Greenmantle in the morning: an Arm column comes up the forest road from the south-west
-    to the ford, the camera dives into its lead Bulldog and rides it through the trees, across the
-    river under the Core's fire and up the far bank; Thunders go over, the Lugers' shells too."""
+    """Greenmantle in the morning: an Arm column comes up the forest road from the south-west to the ford, the camera
+    dives into its lead Stumpy and rides it along the forest, across the river under the Core's fire and up the far bank
+    into the meadow, where a Krogoth waits; Thunders go over, the Lugers' shells too."""
     s = Scene(HEADER.format(what="Greenmantle, riding in a Stumpy", map="Greenmantle", time="[[0, 8.4], [25, 8.7]]", seed=21))
     # The Arm takes no harm: the tank ridden rides to the end on every computer.
     s.w('[[player]]\nindex = 0\nfaction = "ARM"\ninvulnerable = true')
-    ford, beyond = (9358, 9266), (10200, 8300)
-    h = heading_to(ford, beyond)
-    ux, uz = math.sin(math.radians(h)), -math.cos(math.radians(h))
-    along = lambda p, d, side=0.0: (p[0] + ux * d - uz * side, p[1] + uz * d + ux * side)
-    # (The road runs a little south-east of the line through the ford: the column on it.)
-    start = along(ford, -560, 72)
+    road = Road(FOREST_ROAD, FORD)
     rnd = lambda p: [round(p[0]), round(p[1])]
-    # The Stumpy ridden in front, two more at its shoulders (as fast: nothing overtakes it), the
-    # Bulldogs and the Lugers falling behind.
-    s.unit("ARMSTUMP", 0, *start, h, "lead")
-    s.order(0.3, "lead", "move", at=rnd(along(ford, 1100)), formation=False)
+    # The road's own verges, clear of trees all the way the column goes.
+    for d in range(-1040, 1181, 60):
+        s.clear(road.at(d), 60)
+    # Two Stumpies ahead, first into the water and under the Core's fire; the one ridden, two more at its shoulders (all as
+    # fast: nobody overtakes it); the Bulldogs and the Lugers falling behind.
+    start = -460
     for side in (-1, 1):
-        s.unit("ARMSTUMP", 0, *along(start, -80, 46 * side), h, "wing")
-    s.order(0.3, "wing", "fight", by=[round(ux * 1500), round(uz * 1500)], formation=False)
+        s.unit("ARMSTUMP", 0, *road.at(start + 250, 42 * side), road.heading(start + 250), "left" if side < 0 else "right")
+    s.order(0.3, "left", "move", at=rnd(road.at(880, -80)), formation=False)
+    s.order(0.3, "right", "move", at=rnd(road.at(560, 170)), formation=False)
+    s.unit("ARMSTUMP", 0, *road.at(start), road.heading(start), "lead")
+    s.order(0.3, "lead", "move", at=rnd(road.at(1000)), formation=False)
+    for side in (-1, 1):
+        s.unit("ARMSTUMP", 0, *road.at(start - 80, 40 * side), road.heading(start - 80), "wing")
+    s.order(0.3, "wing", "fight", at=rnd(road.at(800)), formation=False)
     for k in range(6):
-        s.unit("ARMBULL", 0, *along(start, -190 - 60 * (k // 2), 30 if k % 2 else -30), h, "column")
-    s.order(0.3, "column", "fight", by=[round(ux * 1500), round(uz * 1500)], formation=False)
+        d = start - 190 - 60 * (k // 2)
+        s.unit("ARMBULL", 0, *road.at(d, 30 if k % 2 else -30), road.heading(d), "column")
+    s.order(0.3, "column", "fight", at=rnd(road.at(700)), formation=False)
     for k in range(3):
-        s.unit("ARMMART", 0, *along(start, -420 - 60 * k), h, "lugers")
-    s.order(3, "lugers", "fight", by=[round(ux * 600), round(uz * 600)], formation=False)
-    # The Core holds the far bank: a line of tanks before two light towers and a heavy one.
-    face = (h + 180) % 360
-    s.unit("CORRAID", 1, *along(ford, 400), face, "core_line", count=5, spacing=70)
-    s.unit("CORREAP", 1, *along(ford, 480), face, "core_line", count=4, spacing=90)
-    for side in (-170, 170):
-        s.unit("CORLLT", 1, *along(ford, 620, side), face, "core_towers")
-    s.unit("CORHLT", 1, *along(ford, 720), face, "core_towers")
-    # And past the towers, in the meadow the ride comes out in, what they were there to hold the way for: a Krogoth.
-    s.unit("CORKROG", 1, 10130, 8390, face, "krogoth")
-    s.order(14, "krogoth", "move", at=[9900, 8690], formation=False)
+        d = start - 420 - 60 * k
+        s.unit("ARMMART", 0, *road.at(d), road.heading(d), "lugers")
+    s.order(3, "lugers", "fight", at=rnd(road.at(-150)), formation=False)
+    # The Core holds the far bank: tanks across the road along the forest's edge and in the glade beside it, two light
+    # towers behind them, a heavy one where the road comes out into the meadow.
+    back = lambda d: (road.heading(d) + 180) % 360
+    s.unit("CORRAID", 1, *road.at(430, 70), back(430), "core_line", count=5, spacing=62)
+    s.unit("CORREAP", 1, *road.at(580, 40), back(560), "core_line", count=4, spacing=72)
+    s.unit("CORLLT", 1, *road.at(660, 80), back(660), "core_towers")
+    s.unit("CORLLT", 1, *road.at(700, -60), back(700), "core_towers")
+    s.unit("CORHLT", 1, *road.at(900, 80), back(900), "core_towers")
+    # And what they were there to hold the way for: a Krogoth, down the road out of the meadow, to meet the ride at its end.
+    s.unit("CORKROG", 1, *road.at(1180), back(1180), "krogoth")
+    s.order(9, "krogoth", "move", at=rnd(road.at(960)), formation=False)
     # Thunders over the column at treetop height, on the towers.
-    s.unit("ARMTHUND", 0, *along(start, -1000, 140), h, "thunders", count=5, spacing=60, airborne=True, altitude=150)
+    s.unit("ARMTHUND", 0, *road.at(start - 1000), road.heading(start), "thunders", count=5, spacing=60, airborne=True, altitude=150)
     s.order(4, "thunders", "attack", target="core_towers")
-    s.order(4.1, "thunders", "patrol", at=rnd(along(ford, 700)), queue=True)
-    # The camera: low on the road ahead of the column, looking back at it as it comes up through
-    # the trees, then into the lead tank (from 3 s) to the end.
-    s.track(0, along(start, 190, 14), 9, "lead", 9, 50)
-    s.track(2.5, along(start, 165, 12), 8, "lead", 9, 48)
-    s.ride(3, "lead")
+    s.order(4.1, "thunders", "patrol", at=rnd(road.at(700)), queue=True)
+    # The camera: low on the road ahead of the column, looking back at it as it comes up along the trees, then into the lead
+    # tank (from 3 s) to the end, looking up the road as it bends round the forest, and at the Krogoth.
+    s.track(0, road.at(start + 190, 16), 9, "lead", 9, 50)
+    s.track(2.5, road.at(start + 165, 14), 8, "lead", 9, 48)
+    s.ride(3, "lead", look=[[3, 41], [8, 44], [12, 48], [16, 40], [19, 27], [22, 16], [25, 5]])
     s.save("cockpit", "Greenmantle")
 
 

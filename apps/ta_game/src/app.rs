@@ -7807,7 +7807,7 @@ impl State {
         // (The launcher's pictures': one scene after another, each on its battle's own clock.)
         let fixed_clock = (self.capture_dt().is_some() && self.posing.is_none()).then_some(self.capture_clock as f32);
         let mut stage_hours = None;
-        let mut ride = None;
+        let (mut ride, mut ride_look) = (None, None);
         if self.screen == Screen::Playing
             && let Some(run) = self.stage.as_mut()
         {
@@ -7815,6 +7815,7 @@ impl State {
             let clock = fixed_clock.unwrap_or_else(|| run.seconds(&self.game));
             stage_hours = run.hours(clock);
             ride = run.ride_cue(&self.game.sim, clock);
+            ride_look = run.ride_look(clock);
             if self.perspective.is_none() && self.photo.is_none() {
                 run.camera(&self.game, &mut self.camera, clock);
             }
@@ -7841,6 +7842,10 @@ impl State {
                 }
             }
             None => {}
+        }
+        // (Looking where the scene says, if it does.)
+        if let Some((p, degrees)) = self.perspective.as_mut().zip(ride_look) {
+            p.face(degrees);
         }
         // The menu's film: its scene's camera (the picture right of the title menu, leaning
         // towards the pointer) and time of day; its lens focused on what it looks at.

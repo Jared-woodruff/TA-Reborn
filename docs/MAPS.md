@@ -174,7 +174,11 @@ the places where, which the weathering (step 6) leaves as they were laid out.
    theirs: made once and set down over and over, some turned round, so that they lie on the tiles'
    edges and their picture costs its tiles once. Where a map's only waters are pools (an oasis, a
    tarn) each has banks of its own, low and uneven (`banks`), and no cliff is broken up beside it: a
-   shore wanders further than a pool is wide. A puddle of a few cells is filled. What a battle needs
+   shore wanders further than a pool is wide. A puddle of a few cells is filled. What stands on
+   the land keeps its ground dry until the map is painted; then the sea has what it took of the shores
+   (`Laid::to_the_sea`): the ground of the trees and stones it came round, which go with it, and
+   grains of land of a cell or a few. (Before the painting that would change tiles all over the map.)
+   What a battle needs
    stays as it was laid out
    (`free`): the bases, the deposits and vents, the tracks and the ways a tank drives between the
    bases, the harbours, the fords, the villages, the places filmed. Then it is checked: whatever a
@@ -254,9 +258,16 @@ TA's palette, but for the lamps.
 A change to the generator must leave the committed maps as they are, or remake them in the same
 change: gate new behaviour behind a recipe's settings, and check with `mapgen` into a scratch
 folder that the committed maps come out byte for byte. (Remaking them all adds some 230 MB to the
-repository for good, as git packs them: once, for a change that shows.) New land wants battles
+repository for good, as git packs them: once, for a change that shows. A change after the painting,
+of heights and features alone, costs it a few kilobytes: the tiles are packed once. Before it, a few
+cells of land have a tenth to a third of a map's places take another tile.) New land wants battles
 between computer players on the old maps and on the new (`ta-tools soak --map <name>`,
-`TA_REBORN_ASSETS=<folder>`), and a look at what is staged there (`filmed.rs`).
+`TA_REBORN_ASSETS=<folder>`), and a look at what is staged there. The roads, the fords and the woods
+lie elsewhere, and a scene staged by the old ones plays on with its camera in a tree: after the
+*last* change of a map run the tests that play every scene without its pictures and look at what its
+camera sees (`every_staged_scene_shows_its_battle` and `the_launchers_pictures_show_their_battles`
+in `apps/ta_game/src/stage/shown_tests.rs`; `what_the_scenes_show` beside them reports on each), and
+look at those they name.
 
 ## Real places
 
