@@ -825,9 +825,14 @@ fn aims(aimed: &[[bool; 6]], p: usize, ch: usize) -> bool {
 /// or `Query*` function (or `TargetCleared`, `RockUnit`, `HitByWeapon`) moves, turns or spins, or
 /// a function it calls or starts does. (Channel by channel: some units unfold as they aim,
 /// setting their legs' places, not the turns they walk with.)
+///
+/// Not what a function moves that holds its unit still ([`holds_still`]): it plays while the unit
+/// stands, and lets it go once everything is back where it was. The Supreme Commander walkers that
+/// dig their legs in to fire (the Aeon's Sprite Striker, the Seraphim's Suthanus) else left those
+/// legs out of their walk: they slid along on them, stiff.
 fn aimed_channels(script: &CobScript) -> Vec<[bool; 6]> {
     let mut out = vec![[false; 6]; script.pieces.len()];
-    let mut seen = vec![false; script.functions.len()];
+    let mut seen: Vec<bool> = (0..script.functions.len()).map(|f| holds_still(script, f)).collect();
     for (i, f) in script.functions.iter().enumerate() {
         let name = f.name.to_ascii_lowercase();
         if ["aim", "fire", "query"].iter().any(|p| name.starts_with(p)) || ["targetcleared", "rockunit", "hitbyweapon"].contains(&name.as_str()) {
@@ -845,35 +850,59 @@ pub(super) fn channels_moved(script: &CobScript, f: usize, out: &mut [[bool; 6]]
     }
     seen[f] = true;
     let code = &script.code;
+    for pc in instructions(script, f) {
+        let arg = |k: usize| code.get(pc + k).copied().unwrap_or(0) as usize;
+        match code[pc] {
+            opcode @ (op::MOVE | op::TURN | op::MOVE_NOW | op::TURN_NOW | op::SPIN | op::STOP_SPIN) => {
+                let turn = !matches!(opcode, op::MOVE | op::MOVE_NOW);
+                if let Some(o) = out.get_mut(arg(1))
+                    && arg(2) < 3
+                {
+                    o[arg(2) + if turn { 3 } else { 0 }] = true;
+                }
+            }
+            op::CALL_SCRIPT | op::START_SCRIPT => channels_moved(script, arg(1), out, seen),
+            _ => {}
+        }
+    }
+}
+
+/// Whether function `f` holds its unit still, or lets it go again: a `set` of `IMMOBILE` in it
+/// (its number pushed, then the value).
+fn holds_still(script: &CobScript, f: usize) -> bool {
+    use ta_sim::host::value::IMMOBILE;
+    let code = &script.code;
+    let at = instructions(script, f);
+    let pushed = |pc: usize| (code[pc] == op::PUSH_CONSTANT).then(|| code.get(pc + 1).copied().unwrap_or(0) as i32);
+    at.windows(3).any(|w| code[w[2]] == op::SET_VALUE && pushed(w[0]) == Some(IMMOBILE))
+}
+
+/// Where the instructions of function `f` lie in the script's code, its jumps followed (not into
+/// the functions it calls or starts).
+fn instructions(script: &CobScript, f: usize) -> Vec<usize> {
+    let code = &script.code;
     let mut visited = vec![false; code.len()];
     let mut todo = vec![script.functions[f].offset as usize];
+    let mut out = Vec::new();
     while let Some(mut pc) = todo.pop() {
         while pc < code.len() && !visited[pc] {
             visited[pc] = true;
-            let opcode = code[pc];
-            let Some(n) = operand_count(opcode) else { break };
-            let arg = |k: usize| code.get(pc + k).copied().unwrap_or(0) as usize;
-            match opcode {
-                op::MOVE | op::TURN | op::MOVE_NOW | op::TURN_NOW | op::SPIN | op::STOP_SPIN => {
-                    let turn = !matches!(opcode, op::MOVE | op::MOVE_NOW);
-                    if let Some(o) = out.get_mut(arg(1))
-                        && arg(2) < 3
-                    {
-                        o[arg(2) + if turn { 3 } else { 0 }] = true;
-                    }
-                }
-                op::CALL_SCRIPT | op::START_SCRIPT => channels_moved(script, arg(1), out, seen),
+            let Some(n) = operand_count(code[pc]) else { break };
+            out.push(pc);
+            let to = code.get(pc + 1).copied().unwrap_or(0) as usize;
+            match code[pc] {
                 op::JUMP => {
-                    pc = arg(1);
+                    pc = to;
                     continue;
                 }
-                op::JUMP_IF_FALSE => todo.push(arg(1)),
+                op::JUMP_IF_FALSE => todo.push(to),
                 op::RETURN => break,
                 _ => {}
             }
             pc += 1 + n;
         }
     }
+    out
 }
 
 /// The cycle as recorded: each channel's value at any time in it.
@@ -1249,6 +1278,39 @@ mod tests {
         code.extend([op::PUSH_CONSTANT, 100, op::SLEEP, op::JUMP, top]);
         let script = CobScript { functions, pieces: vec!["base".into(), "leg".into()], code, static_var_count: 1, sounds: Vec::new() };
         std::sync::Arc::new(CobProgram::new(script, &["base".into(), "leg".into()]))
+    }
+
+    /// What aims is left out of the walk; what a weapon moves while it holds its unit still is not:
+    /// a turret its aim turns, and the legs the function its aim starts digs in and draws up again.
+    #[test]
+    fn legs_dug_in_to_fire_still_walk() {
+        use ta_formats::cob::{Assembler, Function};
+        use ta_sim::host::value::{ACTIVATION, IMMOBILE};
+        let script = |value: i32| {
+            let mut asm = Assembler::new(vec!["base".into(), "turret".into(), "leg".into()]);
+            let (dig, draw) = (asm.declare("DigIn"), asm.declare("DrawUp"));
+            let mut aim = Function::new(2);
+            aim.start_script(dig, 0);
+            aim.push(8192).push(0).turn(1, 1).push(1).op(op::RETURN);
+            asm.define("AimPrimary", aim);
+            let mut f = Function::new(0);
+            f.push(value).push(1).op(op::SET_VALUE);
+            f.push(8192).push(4096).turn(2, 0).ret(0);
+            asm.define("DigIn", f);
+            let mut f = Function::new(0);
+            f.push(8192).push(0).turn(2, 0).push(value).push(0).op(op::SET_VALUE).ret(0);
+            asm.define("DrawUp", f);
+            let mut f = Function::new(1);
+            f.start_script(draw, 0);
+            f.ret(0);
+            asm.define("TargetCleared", f);
+            asm.finish()
+        };
+        let aimed = aimed_channels(&script(IMMOBILE));
+        assert_eq!(aimed[1], [false, false, false, false, true, false], "the turret aims");
+        assert_eq!(aimed[2], [false; 6], "the legs dug in are the walk's again once it goes");
+        // A function that sets something else holds nothing still: what it turns aims.
+        assert!(aimed_channels(&script(ACTIVATION))[2][3], "a leg turned as it aims, the unit on its way");
     }
 
     /// A leg turned 45° out and back at 90° a second, each turn waited for: a cycle of two
@@ -1661,6 +1723,84 @@ mod tests {
         assert!((a.period - b.period).abs() < 1e-3, "cycles {} and {}", a.period, b.period);
         assert!((a.distance - b.distance).abs() < b.distance * 0.1, "covers {} by its clip, {} by its script", a.distance, b.distance);
         assert!(b.channels.iter().all(|c| a.channels.contains(c)), "the clip moves what the script walks with: {:?} against {:?}", a.channels, b.channels);
+    }
+
+    /// Every walker of a mod whose model walks by a clip (the Supreme Commander factions') walks on
+    /// each of its legs: whatever the clip moves of the pieces that come down to the ground, and of
+    /// those that carry them, is in its gait, none of it left out for its guns' sake.
+    /// `TA_TEST_MOD=<mod folder>` (`cargo test --release -p ta_game --bin ta-reborn on_every_leg --
+    /// --ignored --nocapture`).
+    #[test]
+    #[ignore = "reads a mod's walkers: TA_TEST_MOD"]
+    fn a_mods_walkers_walk_on_every_leg() {
+        let (Some(dir), Ok(install)) = (std::env::var_os("TA_TEST_MOD"), ta_vfs::install::discover(None)) else {
+            eprintln!("no TA install, or no TA_TEST_MOD: skipping");
+            return;
+        };
+        let module = ta_vfs::mods::read_mod(std::path::Path::new(&dir)).unwrap().expect("TA_TEST_MOD: a mod's folder");
+        let mounted = ta_vfs::mods::mount(Some(&install.root), None, &[&module], &|m| m.manifest.id.clone());
+        mounted.install.unwrap();
+        mounted.mods.unwrap();
+        let vfs = mounted.vfs;
+        let data = ta_data::GameData::load(&vfs);
+        let types = ta_sim::UnitTypes::compile(&data, &|p| vfs.read_opt(p));
+        let (mut walkers, mut stiff) = (0, Vec::new());
+        for t in types.types.iter().filter(|t| t.locomotion == Locomotion::Ground) {
+            let object = t.def.object.to_ascii_lowercase();
+            let Some(model) = vfs.read_opt(&format!("objects3d/{object}.3do")).and_then(|b| Model3do::parse(&b).ok()) else { continue };
+            let Some(anims) = crate::scene::model_anims(&|p| vfs.read_opt(p), &object, &model) else { continue };
+            let Some(clip) = anims.clip("walk") else { continue };
+            walkers += 1;
+            let shape = Shape::of(&model);
+            // How low each piece comes, the clip played whole; the ground is as low as the model
+            // usually reaches (as `stride_of` has it).
+            const SAMPLES: usize = 32;
+            let (mut keys, mut matrices, mut lowest) = (Vec::new(), Vec::new(), Vec::new());
+            let mut reaches = vec![f32::MAX; shape.pieces.len()];
+            for k in 0..SAMPLES {
+                clip.sample(clip.seconds * k as f32 / SAMPLES as f32, true, &mut keys);
+                let mut states: Vec<PieceState> = vec![([0; 3], [0; 3], true); model.pieces.len()];
+                for (i, key) in keys.iter().enumerate() {
+                    for (ch, &x) in key.iter().enumerate() {
+                        set_channel(&mut states[clip.pieces[i] as usize], ch, if ch >= 3 { (x.round() as i32) as i16 as i32 } else { x.round() as i32 });
+                    }
+                }
+                matrices.clear();
+                piece_matrices_between(t, &states, &states, 1.0, Mat4::IDENTITY, &mut matrices);
+                let lows: Vec<f32> = shape.pieces.iter().zip(&matrices).map(|(points, m)| points.iter().map(|&p| m.transform_point3(p).y).fold(f32::MAX, f32::min)).collect();
+                lowest.push(lows.iter().copied().fold(f32::MAX, f32::min));
+                for (reach, low) in reaches.iter_mut().zip(lows) {
+                    *reach = reach.min(low);
+                }
+            }
+            lowest.sort_by(f32::total_cmp);
+            let ground = lowest[SAMPLES / 2] + 1.0 + 0.02 * t.model.height.to_f32();
+            let mut legs = vec![false; model.pieces.len()];
+            for (i, _) in reaches.iter().enumerate().filter(|(_, reach)| **reach <= ground) {
+                let mut at = Some(i);
+                while let Some(p) = at {
+                    legs[p] = true;
+                    at = model.pieces[p].parent;
+                }
+            }
+            let walk = match clip_walk(t, &shape, clip) {
+                Ok(w) => w.walk,
+                Err(why) => {
+                    stiff.push(format!("{}: {why}", t.name));
+                    continue;
+                }
+            };
+            for (k, &piece) in clip.pieces.iter().enumerate() {
+                let moved = |ch: usize| (0..clip.times.len()).any(|f| if ch < 3 { clip.frame(f)[k].moved[ch] != 0 } else { clip.frame(f)[k].turned[ch - 3] != 0 });
+                for ch in (0..6).filter(|&ch| legs[piece as usize] && moved(ch) && !walk.channels.contains(&(piece as usize, ch))) {
+                    stiff.push(format!("{}: {} keeps still ({} {})", t.name, model.pieces[piece as usize].name, if ch < 3 { "its place along" } else { "its turn about" }, ["x", "y", "z"][ch % 3]));
+                }
+            }
+            println!("{:9} {:2} of {:2} pieces are legs, {} channels in step", t.name, legs.iter().filter(|l| **l).count(), legs.len(), walk.channels.len());
+        }
+        println!("{walkers} walk by a clip");
+        assert!(walkers > 0, "none of the mod's units walks by a clip");
+        assert!(stiff.is_empty(), "legs kept out of the walk:\n{}", stiff.join("\n"));
     }
 
     /// Every walker of the install has a gait from its script; vehicles have none.

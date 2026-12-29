@@ -3,7 +3,7 @@
 //! the launcher make.
 
 use ta_formats::image::Palette;
-use ta_formats::surface::Material;
+use ta_formats::surface::{Finish, Material};
 
 use super::{abilities, anims, effects, emblem, enhance, faction, launch, model, pictures, script, sounds, states, textures, units, work, UNIT_SCALE};
 use crate::files::Files;
@@ -91,8 +91,10 @@ pub const TAGS: [&str; 3] = ["units", "factions", "supreme commander"];
 /// Alliance paints them, with their own level's paint at its own size (laid out for its own small
 /// textures: the Triad far off was a dark square on the near paint), files named without a folder
 /// read in the blueprint's own; 28: the builders work only on what they have a clear line to
-/// over the ground (`BuildLineOfSight`: the Commander had built through The Pass's ridge).
-pub const VERSION: u32 = 28;
+/// over the ground (`BuildLineOfSight`: the Commander had built through The Pass's ridge); 29: the
+/// materials' finishes (the Seraphim's player's colour a play of light on black chrome, the CZAR's
+/// lights running), the Cybran's paint a warm black.
+pub const VERSION: u32 = 29;
 
 /// What [`make`]'s watch is told it makes once the units are made: their sounds.
 pub const SOUNDS: &str = "sounds";
@@ -370,8 +372,8 @@ fn read(files: &Files, u: &UnitBlueprint, upgrades: bool) -> std::result::Result
 /// paints it: the near level's 512 to 1024 texels a side, a far level's its own side,
 /// `as_painted`), or a plain one where it has none; the colour map as bright as Forged Alliance
 /// lights it (by its shader); the Seraphim's team colour moved from their albedo's alpha into the
-/// specular map's, glowing as their ramp of light does; the colour map then BC1 (its alpha not
-/// drawn: half the bytes). `Err` where the team colour cannot be moved.
+/// specular map's; the colour map then BC1 (its alpha not drawn: half the bytes), but where its
+/// alpha cuts out its lights; and its finish. `Err` where the team colour cannot be moved.
 fn level_paint(name: &str, sources: &[Option<Vec<u8>>; 3], shader: &str, as_painted: bool) -> Result<(Material, Vec<(String, Vec<u8>)>)> {
     let (texture, plain): (fn(&[u8]) -> Result<Vec<u8>>, fn([u8; 4]) -> Vec<u8>) =
         if as_painted { (textures::texture_as_painted, textures::plain_as_painted) } else { (textures::texture, textures::plain) };
@@ -384,11 +386,14 @@ fn level_paint(name: &str, sources: &[Option<Vec<u8>>; 3], shader: &str, as_pain
         let bytes = if kind == "albedo" && source.is_some() { textures::brightened(&bytes, textures::paint_gain(shader)) } else { bytes };
         paint.push((format!("textures/supcom/{name}_{kind}.dds"), bytes));
     }
-    if shader.eq_ignore_ascii_case("seraphim") {
-        paint[1].1 = textures::team_from_alpha(&paint[1].1, &paint[0].1, textures::SERAPHIM_GLOW)?;
+    let finish = textures::finish(shader);
+    if finish == Finish::Lustre {
+        paint[1].1 = textures::team_from_alpha(&paint[1].1, &paint[0].1)?;
     }
-    let material = Material { name: name.to_string(), albedo: paint[0].0.clone(), specular: paint[1].0.clone(), normals: paint[2].0.clone(), mean: textures::mean(&paint[0].1) };
-    paint[0].1 = textures::opaque(&paint[0].1);
+    let material = Material { name: name.to_string(), albedo: paint[0].0.clone(), specular: paint[1].0.clone(), normals: paint[2].0.clone(), mean: textures::mean(&paint[0].1), finish };
+    if finish != Finish::Energy {
+        paint[0].1 = textures::opaque(&paint[0].1);
+    }
     Ok((material, paint))
 }
 
@@ -1040,7 +1045,7 @@ mod tests {
         let units: Vec<UnitBlueprint> = crate::unit::catalogue(&files).unwrap().into_iter().filter(|u| u.playable()).collect();
         let mut written: std::collections::BTreeMap<String, Vec<u8>> = Default::default();
         make(&files, &units, None, None, "test", &mut |path, bytes| {
-            if path.starts_with("textures/") {
+            if path.starts_with("textures/") || path.ends_with(".surface") {
                 written.insert(path.to_string(), bytes.to_vec());
             }
             Ok(())
@@ -1065,13 +1070,31 @@ mod tests {
             off += (0..3).map(|k| a[k].abs_diff(b[k]) as u64).sum::<u64>();
         }
         assert!(off * 2 < was.rgba.len() as u64 * 3, "{off} steps off over {} texels", was.rgba.len());
-        // (The engineer's player's colour where its colour map's alpha was, glowing.)
+        // (The engineer's player's colour where its colour map's alpha was, a play of light: its
+        // shader the Seraphim's; the tank's is paint.)
         let spec = dds::decode(&written["textures/supcom/uel0105_specteam.dds"], 0).unwrap();
         let marked = spec.rgba.iter().filter(|t| t[3] > 200).count();
         assert!(marked > 512 * 512 / 5, "{marked}");
-        // (Glowing where marked, to the colour blocks' encoding where marked texels meet others.)
-        let glowing = spec.rgba.iter().filter(|t| t[3] > 200 && t[2] as u32 + 12 >= textures::SERAPHIM_GLOW).count();
-        assert!(glowing * 100 >= marked * 95, "{glowing} of {marked} marked texels glowing");
+        let finish = |path: &str| ta_formats::surface::Surface::parse(&written[path]).unwrap().materials[0].finish;
+        assert_eq!((finish("objects3d/uel0105.surface"), finish("objects3d/uel0201.surface")), (Finish::Lustre, Finish::Paint));
+    }
+
+    /// The CZAR's colour map keeps its alpha (its lights run where it is cut out), any other's is
+    /// left out of it.
+    #[test]
+    fn a_hull_run_through_by_lights_keeps_its_cut_outs() {
+        use ta_formats::dds;
+        let mut file = dds::header(64, 64, 1, None);
+        for i in 0..64 * 64u32 {
+            file.extend_from_slice(&[40, 40, 40, if i % 64 < 32 { 0 } else { 255 }]);
+        }
+        let paint = |shader: &str| {
+            let (material, files) = level_paint("czar", &[Some(file.clone()), None, None], shader, false).unwrap();
+            let texels = dds::decode(&files[0].1, 0).unwrap().rgba;
+            (material.finish, dds::Header::parse(&files[0].1).unwrap().format, texels[20][3], texels[500][3])
+        };
+        assert_eq!(paint("AeonCZAR"), (Finish::Energy, dds::Format::Dxt5, 0, 255));
+        assert_eq!(paint("Aeon"), (Finish::Paint, dds::Format::Dxt1, 255, 255));
     }
 
     /// A far model is painted with its own level's paint, as Forged Alliance paints it: the Triad's
@@ -1155,7 +1178,7 @@ mod tests {
     }
 
     /// The hash of the test faction's mod (see the test above).
-    const EXPECTED: &str = "bd1a915717d0b36b0e271a405f2e7cf3977f1eb6900b4b18b08416fcb7f3cc65";
+    const EXPECTED: &str = "754ec6e4df3138413fdda62f29e32f4b4c131c0daf7e4638a06aabca0e38d190";
 
     /// A unit whose mesh does not read is left out, with its reason; the rest are made.
     #[test]

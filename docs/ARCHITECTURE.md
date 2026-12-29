@@ -1696,16 +1696,22 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     that refused, the rest are drawn in their colours on average. A storage buffer tells the
     shader where each of a slot's three textures is (three words: a layer, `FINE` the top bit for
     the fine array's; `u32::MAX` until read: the face in its colour on average, the vertex's;
-    `surface_texel`).
-    The shader takes the colour (in sRGB), the player's colour where the specular map's alpha
-    says, lights from its blue (out when the unit's lights are), and the normal map's relief
-    through the screen-space tangent frame (`mapped_normal`); the rest by the art style. Enhanced
-    Classic: gloss and mirroring from its green and red (strong mirroring brightens the paint to
-    polished metal: Forged Alliance added the mirrored sky over dark paint) and Forged Alliance's
-    broad, cool sheen as strong as the green. Reborn (`surfaced_finish`): greys lose most of their
+    `surface_texel`), and in two bits of the second word the material's finish (`FINISH_SHIFT`,
+    `ta_formats::surface::Finish`; two materials of the same textures and another finish have a slot
+    each).
+    The shader takes the colour (in sRGB), the player's colour laid on it, in that measure, as far as
+    the specular map's alpha says (`laid_on`), lights from its blue (out when the unit's lights are),
+    and the normal map's relief through the screen-space tangent frame (`mapped_normal`). What its red
+    says mirrors is polished metal in the paint's own tint, brighter than painted (Forged Alliance
+    added the mirrored sky over dark paint). A **lustre** (the Seraphim's) is black chrome whose
+    marks are the player's colour as light, by how squarely the surface faces the eye (`lustrous`,
+    `lustre`); an **energy** hull (the CZAR's) has lights running where its colour map is cut out
+    (`running_lights`). The rest by the art style. Enhanced Classic (`surfaced_as_painted`): the paint
+    as it is, as glossy as the green, under Forged Alliance's broad, cool sheen as strong as the
+    green. Reborn (`surfaced_finish`): cold greys lose most of their
     cast and the paint's painted highlights rise on a shoulder; matte paint as glossy as the green
     over some six texels round (a second lookup of the specular map, its gradients six times
-    larger); the green's outlines worn to bright, smoother metal; strong red polished metal; no
+    larger); the green's outlines worn to bright, smoother metal; no
     sheen, lit by the physically based light as every model is; the colour map read through a
     Catmull-Rom spline where it is magnified (`surface_sharp`: from a texel over a pixel and a
     half, five lookups of its first level and four for its nearest texels, which bound it).

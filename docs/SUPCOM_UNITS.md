@@ -190,12 +190,13 @@ Each unit's first level of detail becomes `objects3d/<id>.3do` with its surface
   the classic camera's closest was drawn from a quarter of Forged Alliance's texels, each blown up
   over two pixels and more, DXT's 4 × 4 blocks and all. The specular and normal maps are BC3, the
   colour map BC1 (`textures::opaque`: the same colours, its alpha not drawn; half the bytes). The
-  units are shaded as `Unit` (UEF), `Insect` (Cybran), `Aeon` and `Seraphim` (each LOD's
-  `ShaderName`): the Seraphim keep the player's colour in their colour map's alpha (their
-  specular map's empty), which the converter moves into the specular map's, as the others have
-  it, glowing (the specular map's blue a quarter of the alpha, `SERAPHIM_GLOW`) as Forged
-  Alliance's ramp of light over their paint does. Their dark paint mirrors the sky over most of
-  it (the specular map's red): TA Reborn draws strong mirroring as polished metal. The normal
+  units are shaded as `Unit` (UEF), `Insect` (Cybran), `Aeon`, `AeonCZAR` (the CZAR alone) and
+  `Seraphim` (each LOD's `ShaderName`): the Seraphim keep the player's colour in their colour
+  map's alpha (their specular map's empty), which the converter moves into the specular map's, as
+  the others have it. The CZAR's colour map is cut out where light runs through its hull, so it
+  stays BC3, alpha and all. Each material's **finish** (docs/FORMATS.md; `textures::finish`) says
+  which of them the game is to draw it as: the Seraphim's a lustre, the CZAR's energy, the rest
+  paint ("Light", below). The normal
   maps are Direct3D's (x along u, y along v, down the picture): across the meshes' seams, where
   the two sides' texture coordinates run different ways, the normals they give agree best read
   so (the meshes' own tangents and binormals run against u and v).
@@ -208,17 +209,44 @@ Each unit's first level of detail becomes `objects3d/<id>.3do` with its surface
 - **Light:** Forged Alliance lights its paint in its texels' own (gamma) space, by its map's
   lighting multiplier and sun (about 1.3 each on its maps): a lit face of the UEF's (`Unit`, the
   sky its specular map's red mirrors on top) some 1.6 times as bright as its texel, of the Cybran's
-  (`Insect`, the sun taken twice) 2.3 times, of the Aeon's (`Aeon`, six tenths of the sun, the
+  (`Insect`, the sun taken twice) 2.3 times, and warmer (a dark red-brown sheen goes by the light's
+  angle: their paint itself is a neutral black), of the Aeon's (`Aeon`, six tenths of the sun, the
   mirrored sky on top) and the Seraphim's (`Seraphim`, their look the sky they mirror) about as
   bright as it. TA Reborn lights a colour map as the colour of what is painted (a lit face about 1.3
   times it, in light's own measure), so the converter brightens each by its shader
-  (`textures::paint_gain`: the UEF's 1.45 times, the Cybran's twice, the others as they are) by
-  multiplying each block's two colour ends, Forged Alliance's blocks otherwise as they were made:
-  drawn as they were, the UEF's and the Cybran's units were half as bright as in their game. The
-  player's colour is laid on as the game lays it (the paint blended into the player's own colour
-  as far as the alpha says), and a model's rim light, and its highlight when selected, go by its
-  faces' own normals: lit by every turn of its normal map, a selected Commander was a pale haze,
-  the ground seeming to show through it. The rest by the art style (`unit.wgsl`):
+  (`textures::paint_gain`: the UEF's 1.45 times, the Cybran's red, green and blue 2.25, 2 and 1.77
+  times, the others as they are) by multiplying each block's two colour ends, Forged Alliance's
+  blocks otherwise as they were made: drawn as they were, the UEF's and the Cybran's units were
+  half as bright as in their game, and brightened evenly the Cybran a flat cold grey.
+  A model's rim light, and its highlight when selected, go by its faces' own normals: lit by every
+  turn of its normal map, a selected Commander was a pale haze, the ground seeming to show through
+  it. Both art styles go by these rules (`unit.wgsl`):
+  - **The player's colour** is laid on as Forged Alliance lays it (`laid_on`): the paint blended into
+    it as far as the alpha says, in the measure both are painted in. Blended as light is, the
+    Aeon's panels, marked by half over most of them, were a pale grey with an outline of the
+    colour. On matte paint it is half as bright again as the player's colour is (`worn`; no channel
+    past nine tenths, all three alike, so that it keeps its hue): Forged Alliance's light multiplies
+    it as it does the paint, which only the converter could brighten for itself.
+  - **What mirrors its surroundings** (the red, all of it from about nine tenths up) is a polished
+    metal in the paint's own tint and the player's colour's, brighter than it is painted
+    (`MIRROR_SILVER`, `MIRROR_COLOUR`), and ever less so the brighter that is. Forged Alliance adds
+    the sky it mirrors, and a broad cool highlight, to the light on the paint: the Aeon's armour is
+    painted a dark grey, and is silver in its game. Whitened as it used to be, metal showed the sky
+    and no paint: silver-lilac Aeon units and white canopies on the UEF's aircraft.
+  - **The Seraphim's lustre** (`lustrous`): their paint is nearly black and mirrors over three
+    quarters of it. Forged Alliance never shows it the sun, only the shadows' cool light, and lays
+    light over what is marked as the player's, from a picture read by how squarely the surface
+    faces the eye: near white square on, bands of the colour and of a paler one beside it as it
+    turns, dark slantwise, and bands again at the rim. TA Reborn draws black chrome
+    (`LUSTRE_CHROME`) under a play of light of its own (`lustre`), worked out from the player's
+    colour (nothing of Forged Alliance's picture is in it), which shows at night as it does in
+    their game. A black player's lines are a dull gold, as there. Drawn as the others' polished
+    metal, their mark a steady glow, the Seraphim were pale silver-blue.
+  - **The CZAR's lights** (`running_lights`): where its colour map is cut out, a twentieth of it, in
+    lines round its hull and rings, Forged Alliance slides a picture of energy across. TA Reborn
+    runs waves and sparks of its own through them. They go out with the unit's other lights.
+
+  The rest by the art style:
   - **Enhanced Classic** draws Forged Alliance's look: the specular map's green is how strongly a
     broad, cool sheen shines over the paint where the sun glances off it towards the eye (Forged
     Alliance's highlights on its units' metal, a power of 2 or 3 broad: what makes that paint read
@@ -231,9 +259,8 @@ Each unit's first level of detail becomes `objects3d/<id>.3do` with its surface
     greys lose most of their cast (gunmetal), the painted highlights rise on a shoulder (the light
     shines on the metal itself), and the paint is matte, as glossy as the green says over some six
     texels round each (its panels' gloss, not its outlines); the green's outlines (glossier than
-    round about: the panels' edges) are worn to brighter, smoother bare metal; strong mirroring
-    (the red) is polished metal, the Aeon's and the Seraphim's chrome; the player's colour a
-    little darker, as Reborn lays TA's on, so the light shapes it. The paint is lit by Reborn's
+    round about: the panels' edges) are worn to brighter, smoother bare metal. (Only cold greys lose
+    their cast: the Cybran's warm black keeps its own.) The paint is lit by Reborn's
     physically based light as every model is (no cool sheen), and where it is magnified (a texel
     over a pixel and a half) its colour map is read through a Catmull-Rom spline of its four by
     four texels (`surface_sharp`), its panel lines staying sharp rather than blurring between
@@ -804,7 +831,11 @@ Each unit becomes a TA unit (`units/<id>.fbi`, `scripts/<id>.cob`; `ta_supcom::f
   over the cycle's last quarter rather than jumping there each step. 102 of the 357 units walk or
   die by clips: 29 walks (the commanders, the support commanders, the bots, the walking
   experimentals) and 93 with deaths; with the buildings' work (below), 156 have clips, 9 MB in
-  all.
+  all. A walker steps with the ground it covers (`apps/ta_game/src/scene/walk.rs`), its script's
+  aiming left out of the walk, but not the legs that script moves while the unit is held to its
+  place: the Sprite Striker (XAL0305) and the Suthanus (XSL0304) unpack to fire, and slid about on
+  stiff legs when that counted as aiming. `TA_TEST_MOD=<the mod's folder> cargo test --release -p
+  ta_game on_every_leg -- --ignored --nocapture` checks that every walker moves every leg.
 - **Buildings at work** (`factions::work`, from the blueprints and from what each unit's script
   moves, [`motions`]): what Forged Alliance moves on a structure as it works becomes what TA
   Reborn moves on it. Its keyframed animations become clips of its model's (`active`, `open` and

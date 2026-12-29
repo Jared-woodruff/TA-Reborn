@@ -5292,7 +5292,8 @@ impl State {
         // and as far whatever its lens: a long one magnifies as much again).
         let lens = 15f32.to_radians().tan() / (self.camera.fov_y * 0.5).tan().max(1e-3);
         let map = self.renderer.terrain.as_ref().map(|t| t.field.size_px());
-        let held = self.players_view();
+        // (Nor is the gallery's tour, which comes as near as a small unit takes.)
+        let held = self.players_view() && self.tour.is_empty();
         let (min_pitch, max_pitch, zooms) = if self.photo.is_some() {
             (0.02, 1.55, (0.04 * lens, 24.0 * lens))
         } else if held {

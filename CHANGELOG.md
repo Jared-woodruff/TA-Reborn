@@ -486,6 +486,14 @@
   one.
 - With large lettering or in a low window the import's introduction no longer pushes its maps out of
   the dialog, and its mods no longer show the converter's version number as their own.
+- The units you import from Supreme Commander: Forged Alliance wear the colours they have in that game.
+  The Seraphim are black chrome, their lines light in the player's colour that changes as they turn;
+  they were a pale silver. The Aeon's armour is silver and its panels are the player's colour, where
+  only the panels' outlines were. The Cybran are a warm brown-black instead of a cold grey, the UEF's
+  canopies are dark glass, and lights run round the CZAR's hull. The launcher offers to UPDATE the
+  factions you imported before, which takes about a minute.
+- Supreme Commander's walkers that unpack to fire, the Aeon's Sprite Striker and the Seraphim's
+  Suthanus, step as they walk. They slid along on stiff legs.
 - Starring or hiding a map keeps your place in the list. The card went to the top and another came
   under the pointer; hiding went back to the start of the list.
 - In the skin editor a palette gives all its colours, + COLOUR adds the palette's next one,

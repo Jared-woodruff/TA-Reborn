@@ -363,7 +363,7 @@ mod tests {
     }
 
     fn paint() -> Material {
-        Material { name: "tank".into(), albedo: "a.dds".into(), specular: "s.dds".into(), normals: "n.dds".into(), mean: [1, 2, 3] }
+        Material { name: "tank".into(), albedo: "a.dds".into(), specular: "s.dds".into(), normals: "n.dds".into(), mean: [1, 2, 3], finish: Default::default() }
     }
 
     /// What of a mesh stands on the ground: what lies from a quarter of an ogrid under its foot to
