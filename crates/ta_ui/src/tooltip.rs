@@ -6,6 +6,7 @@
 //! focus too: what the focused control's hints say is kept ([`focus_hint`]) for a line of the
 //! host's own (the launcher's footer), and a disabled control takes the focus all the same
 //! ([`stand_in`]), so that Tab and a pad's d-pad stop on it and that line can say why it is off.
+use ta_config::BuildTooltips;
 use egui::{Context, Frame, Id, Margin, RectAlign, Response, Sense, Shape, Tooltip, Ui, UiBuilder, WidgetText};
 
 use crate::{
@@ -68,8 +69,9 @@ pub trait TooltipExt: Sized {
     /// for a rail's or a list's items, where a hint under the pointer would cover the next item.
     fn side_tip(self, text: impl Into<WidgetText>) -> Self;
     /// A hint of `content` by the widget, up as soon as the pointer is on it, moving or not: for
-    /// what is read before it is pressed (a build menu's pictures).
-    fn hover_card_at_once(self, content: impl FnOnce(&mut Ui)) -> Self;
+    /// what is read before it is pressed (a build menu's pictures). Where the player would have it
+    /// wait as every other hint does, or not come at all, it does so ([`set_cards`]).
+    fn hover_card(self, content: impl FnOnce(&mut Ui)) -> Self;
 }
 
 impl TooltipExt for Response {
@@ -102,10 +104,27 @@ impl TooltipExt for Response {
         self
     }
 
-    fn hover_card_at_once(self, content: impl FnOnce(&mut Ui)) -> Self {
-        at_once(&self, || themed(Tooltip::for_enabled(&self).gap(6.0).width(width(&self.ctx)), &self).show(|ui| plate(ui, content)));
+    fn hover_card(self, content: impl FnOnce(&mut Ui)) -> Self {
+        let show = || themed(Tooltip::for_enabled(&self).gap(6.0).width(width(&self.ctx)), &self).show(|ui| plate(ui, content));
+        match cards(&self.ctx) {
+            BuildTooltips::Instant => drop(at_once(&self, show)),
+            BuildTooltips::Rested => drop(show()),
+            BuildTooltips::Off => {}
+        }
         self
     }
+}
+
+/// Where a context keeps when its cards come.
+const CARDS: &str = "ta_ui::tooltip::cards";
+
+/// When the cards of [`TooltipExt::hover_card`] come (at once, unless a host sets this).
+pub fn set_cards(ctx: &Context, when: BuildTooltips) {
+    ctx.data_mut(|data| data.insert_temp(Id::new(CARDS), when));
+}
+
+fn cards(ctx: &Context) -> BuildTooltips {
+    ctx.data(|data| data.get_temp(Id::new(CARDS))).unwrap_or_default()
 }
 
 /// `show` with no wait for the hints of `response`, the pointer on it. (egui has one wait for all of
@@ -371,7 +390,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(f64::from(frame) / 60.0), events: vec![egui::Event::PointerMoved(at)], ..Default::default() };
                 ctx.run_ui(input, |ui| {
                     let tile = ui.add(egui::Button::new("A picture").min_size(vec2(200.0, 60.0)));
-                    let tile = if at_once { tile.hover_card_at_once(|ui| { ui.label("Its cost"); }) } else { tile.on_hover_text("Its cost") };
+                    let tile = if at_once { tile.hover_card(|ui| { ui.label("Its cost"); }) } else { tile.on_hover_text("Its cost") };
                     shown = tile.is_tooltip_open();
                 })
                 .drop_without_applying_deltas();
@@ -380,6 +399,36 @@ mod tests {
             let after = ctx.global_style().interaction.clone();
             assert_eq!((after.tooltip_delay, after.show_tooltips_only_when_still), (0.8, true));
         }
+    }
+
+    /// Told to wait, a card comes with the other hints: not while the pointer moves, but once it has
+    /// rested for their wait. Told to come at once it does, and turned off it never comes.
+    #[test]
+    fn a_card_told_to_wait_comes_when_the_other_hints_do() {
+        // (Sixty frames a second, the pointer moving for the first thirty: the frame each hint shows.)
+        let shows = |card: bool, when: BuildTooltips| {
+            let ctx = Context::default();
+            ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.8);
+            set_cards(&ctx, when);
+            (0..150_u8).find(|&frame| {
+                let mut shown = false;
+                let at = egui::pos2(20.0 + 3.0 * f32::from(frame.min(30)), 20.0);
+                let events = if frame <= 30 { vec![egui::Event::PointerMoved(at)] } else { Vec::new() };
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(f64::from(frame) / 60.0), events, ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    let tile = ui.add(egui::Button::new("A picture").min_size(vec2(200.0, 60.0)));
+                    let tile = if card { tile.hover_card(|ui| { ui.label("Its cost"); }) } else { tile.on_hover_text("Its cost") };
+                    shown = tile.is_tooltip_open();
+                })
+                .drop_without_applying_deltas();
+                shown
+            })
+        };
+        let other = shows(false, BuildTooltips::Off).expect("the other hint shows");
+        assert!(other >= 30 + 48, "0.8 s after the pointer came to rest: frame {other}");
+        assert_eq!(shows(true, BuildTooltips::Rested), Some(other));
+        assert!(shows(true, BuildTooltips::Instant).is_some_and(|frame| frame < 10));
+        assert_eq!(shows(true, BuildTooltips::Off), None);
     }
 
     /// Where a host turns them on, the hints follow the keyboard's focus: Tab stops on a disabled

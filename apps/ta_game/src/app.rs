@@ -7105,6 +7105,7 @@ impl State {
         }
         self.game.health_bars = self.settings.gameplay.health_bars;
         self.game.range_overlays = self.settings.gameplay.range_overlays;
+        ta_ui::tooltip::set_cards(&self.egui.ctx, self.settings.gameplay.build_tooltips);
         self.game.ta_cursors = self.settings.gameplay.ta_cursors;
         self.game.team_markers = self.settings.gameplay.team_markers;
         // (A benchmark's scenes have their icons or not as each was staged, whatever the player's.)

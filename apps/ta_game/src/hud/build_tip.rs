@@ -1,4 +1,5 @@
-//! The build menu's hints: a small card on glass in a steel frame, up as soon as the pointer is on a picture. The unit's
+//! The build menu's hints: a small card on glass in a steel frame, up as soon as the pointer is on a picture
+//! (or once it has rested there, as other hints, or never: BUILD TOOLTIPS in the settings). The unit's
 //! name and what it is, then what it costs and how long it takes in large figures, what it is good for, and what the
 //! clicks do.
 
@@ -32,7 +33,7 @@ pub(super) struct BuildTip {
 impl BuildTip {
     /// The card of `response`, the picture.
     pub fn over(self, response: egui::Response) -> egui::Response {
-        response.hover_card_at_once(|ui| self.show(ui))
+        response.hover_card(|ui| self.show(ui))
     }
 
     fn show(self, ui: &mut Ui) {
@@ -65,7 +66,7 @@ impl BuildTip {
 /// A hint of several lines on such a card, over `response`: the first its heading (an upgrade's, an enhancement's).
 /// `headed` false: the lines alone.
 pub(crate) fn lines_over(response: egui::Response, words: &str, headed: bool) -> egui::Response {
-    response.hover_card_at_once(|ui| {
+    response.hover_card(|ui| {
         card(ui, |ui, rules| {
             for (i, line) in words.lines().enumerate() {
                 if i == 0 && headed {

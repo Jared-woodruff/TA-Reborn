@@ -80,6 +80,8 @@
   how long it takes in large figures, what it is good for, and what the clicks do. It was a few plain
   lines. What a building uses and makes is given a second, a store of one kind no longer says that it
   stores 0 of the other, and nothing its name says already is said again.
+- BUILD TOOLTIPS (Settings, INTERFACE) has the build menu's hints come at once, once the pointer has rested
+  on a picture for 0.8 seconds, as before, or never.
 - A unit's information page (F1) has the build time of its file beside how long that takes.
 - The benchmark's scenes are staged, lit and filmed anew: a landing under a fortress's guns at dawn, a
   thunderstorm at nightfall, a station high over a planet, a nuclear strike between two armies of
