@@ -3176,7 +3176,10 @@ pings). The top bar's economy (`hud/economy.rs`) reads each store as a `Store` w
 `StoreState` (stalling from the economy's `build_factor`); `hud/deck.rs` shows a constructor's
 build menu by `Purpose` on tabs (`deck::MenuTabs`: each builder's opens at the
 economy the first time, then where it was left), each tab, and a factory's list, ordered by
-where the units go (`hud/domain.rs`, below).
+where the units go (`hud/domain.rs`, below). What a picture says is a card at the pointer
+(`hud/build_tip.rs`, `ta_ui::tooltip::TooltipExt::hover_card`), clear of the pointer however large
+the player has it (`cursor::clearance`): at once, after the other hints' wait, or never (BUILD
+TOOLTIPS), its words made for the picture pointed at alone.
 
 * **Version, logs and crashes**: both programs show the version with the commit they were
   built from ("1.0.0 (c752ef7fe)", `TA_BUILD_COMMIT` from the build script), in the main

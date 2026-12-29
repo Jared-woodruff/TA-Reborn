@@ -1,11 +1,11 @@
-//! The build menu's hints: a small card on glass in a steel frame, up as soon as the pointer is on a picture
+//! The build menu's hints: a small card on glass in a steel frame, at the pointer as soon as that is on a picture
 //! (or once it has rested there, as other hints, or never: BUILD TOOLTIPS in the settings). The unit's
 //! name and what it is, then what it costs and how long it takes in large figures, what it is good for, and what the
-//! clicks do.
+//! clicks do. Its words are made for the picture pointed at alone.
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Label, RichText, Ui, vec2};
-use ta_ui::i18n::{n, t, tf, upper};
+use ta_ui::i18n::{n, t, td, tf, upper};
 use ta_ui::metal;
 use ta_ui::tooltip::TooltipExt;
 
@@ -18,7 +18,7 @@ const WIDEST: f32 = 340.0;
 /// What a card says of a unit to build.
 pub(super) struct BuildTip {
     pub name: String,
-    /// What it is, in TA's words (nothing where they are its name).
+    /// What it is, in TA's words (not said where they are its name).
     pub about: String,
     pub metal: String,
     pub energy: String,
@@ -31,15 +31,32 @@ pub(super) struct BuildTip {
 }
 
 impl BuildTip {
-    /// The card of `response`, the picture.
-    pub fn over(self, response: egui::Response) -> egui::Response {
-        response.hover_card(|ui| self.show(ui))
+    /// What is said of the type `kind`, which `builder` makes.
+    pub fn of(sim: &ta_sim::Sim, kind: usize, builder: &ta_sim::UnitType) -> BuildTip {
+        let ty = sim.types.get(kind);
+        // How long this builder takes on its own, resources allowing.
+        let secs = if builder.worker_rate > ta_sim::Fx::ZERO { (ty.build_time / builder.worker_rate).to_f32() / 30.0 } else { 0.0 };
+        BuildTip {
+            name: crate::chat::unit_label(sim, kind),
+            about: td(ty.def.description.trim()).to_string(),
+            metal: super::info::figure(ty.cost_metal.to_f32()),
+            energy: super::info::figure(ty.cost_energy.to_f32()),
+            takes: super::duration(secs),
+            facts: facts(sim, ty),
+            clicks: builder.is_factory.then_some(n("Click: one more  ·  Shift+click: five  ·  Right-click: fewer")),
+        }
+    }
+
+    /// The card of `response`, the picture: `made` when it shows.
+    pub fn over(response: egui::Response, made: impl FnOnce() -> BuildTip) -> egui::Response {
+        response.hover_card(|ui| made().show(ui))
     }
 
     fn show(self, ui: &mut Ui) {
         card(ui, |ui, rules| {
-            metal::embossed_label(ui, RichText::new(upper(&self.name)).font(strong(17.0)), hud_skin::name_ink());
-            if !self.about.is_empty() {
+            let name = ta_ui::widgets::wrapped_galley(ui, RichText::new(upper(&self.name)).font(strong(17.0)), ui.available_width() - 2.0);
+            metal::embossed_galley(ui, name, hud_skin::name_ink());
+            if !self.about.is_empty() && self.about.to_lowercase() != self.name.to_lowercase() {
                 ui.add(Label::new(RichText::new(&self.about).font(body(12.5)).color(pal().steel)).wrap());
             }
             rule(ui, rules);
@@ -64,9 +81,10 @@ impl BuildTip {
 }
 
 /// A hint of several lines on such a card, over `response`: the first its heading (an upgrade's, an enhancement's).
-/// `headed` false: the lines alone.
-pub(crate) fn lines_over(response: egui::Response, words: &str, headed: bool) -> egui::Response {
+/// `headed` false: the lines alone. `words` gives them when it shows.
+pub(crate) fn lines_over(response: egui::Response, words: impl FnOnce() -> String, headed: bool) -> egui::Response {
     response.hover_card(|ui| {
+        let words = words();
         card(ui, |ui, rules| {
             for (i, line) in words.lines().enumerate() {
                 if i == 0 && headed {
@@ -159,6 +177,11 @@ fn figures_lit(words: &str, font: FontId) -> LayoutJob {
 mod tests {
     use super::*;
 
+    /// A bare field for a battle to be on.
+    fn field() -> ta_formats::tnt::TntMap {
+        ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; 4096], features: vec![ta_formats::tnt::FEATURE_NONE; 4096], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() }
+    }
+
     /// Storage of one kind names no other, what is used is used a second, and what TA's own words for a unit say already
     /// is not said again (a unit whose words do not say it, does).
     #[test]
@@ -181,8 +204,7 @@ mod tests {
         let data = std::sync::Arc::new(ta_data::GameData::load(&vfs));
         std::fs::remove_dir_all(&dir).ok();
         let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|_| None));
-        let map = ta_formats::tnt::TntMap { width: 64, height: 64, sea_level: 0, tiles: Vec::new(), tile_map: Vec::new(), heights: vec![60; 4096], features: vec![ta_formats::tnt::FEATURE_NONE; 4096], feature_names: Vec::new(), minimap: Default::default(), flags: Vec::new() };
-        let sim = ta_sim::Sim::new(types.clone(), data, &map, &Default::default(), 0, &[], 7);
+        let sim = ta_sim::Sim::new(types.clone(), data, &field(), &Default::default(), 0, &[], 7);
         let says = |name: &str| facts(&sim, types.by_name(name).unwrap());
         assert_eq!(says("ESTOR"), ["Stores 3000 energy"]);
         assert_eq!(says("MSTOR"), ["Stores 1000 metal"]);
@@ -191,6 +213,110 @@ mod tests {
         assert_eq!(says("MEX"), ["Uses 3.0/s energy"]);
         assert_eq!(says("PIT"), ["Extracts metal"]);
         assert!(says("TIDE").is_empty());
+    }
+
+    /// What a card says, drawn on a window's page, and how wide it comes out.
+    fn drawn(ctx: &egui::Context, tip: BuildTip) -> (Vec<(String, egui::Rect)>, egui::Rect) {
+        let (mut at, mut tip) = (egui::Rect::NOTHING, Some(tip));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1067.0, 600.0))), ..Default::default() }, |ui| {
+            if let Some(tip) = tip.take() {
+                at = ui.scope(|ui| tip.show(ui)).response.rect;
+            }
+        });
+        let said = std::mem::take(&mut out.shapes).iter().filter_map(|s| if let egui::Shape::Text(text) = &s.shape { Some((text.galley.text().to_string(), text.visual_bounding_rect())) } else { None }).collect();
+        out.drop_without_applying_deltas();
+        (said, at)
+    }
+
+    /// The menu has a card made for the picture pointed at alone, none while the pointer is elsewhere, and none at all
+    /// once the player has turned them off.
+    #[test]
+    fn a_card_is_made_for_the_picture_pointed_at_alone() {
+        for off in [false, true] {
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            if off {
+                ta_ui::tooltip::set_cards(&ctx, ta_config::BuildTooltips::Off);
+            }
+            let mut made = Vec::new();
+            for (frame, x) in [90.0, 91.0, 92.0, 93.0, 700.0, 701.0].into_iter().enumerate() {
+                let before = made.len();
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1067.0, 600.0))), time: Some(frame as f64 / 60.0), events: vec![egui::Event::PointerMoved(egui::pos2(x, 30.0))], ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    for i in 0..3 {
+                        let picture = egui::Rect::from_min_size(egui::pos2(10.0 + 60.0 * i as f32, 10.0), vec2(56.0, 56.0));
+                        let picture = ui.put(picture, egui::Button::new("A picture"));
+                        BuildTip::over(picture, || {
+                            made.push(i);
+                            BuildTip { name: "Peewee".into(), about: "Infantry Kbot".into(), metal: "53".into(), energy: "697".into(), takes: "9 s".into(), facts: Vec::new(), clicks: None }
+                        });
+                    }
+                })
+                .drop_without_applying_deltas();
+                assert_eq!(made.len() > before, !off && (1..4).contains(&frame), "off {off}, frame {frame}: {made:?}");
+            }
+            assert!(made.iter().all(|&i| i == 1), "{made:?}");
+        }
+    }
+
+    /// What a unit is, is left out where it is its name again, whatever its letters and their case.
+    #[test]
+    fn a_name_is_not_said_twice() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let says = |name: &str, about: &str| {
+            let tip = BuildTip { name: name.into(), about: about.into(), metal: "305".into(), energy: "535".into(), takes: "9 s".into(), facts: Vec::new(), clicks: None };
+            drawn(&ctx, tip).0.iter().any(|(words, _)| words == about)
+        };
+        assert!(says("Peewee", "Infantry Kbot"));
+        assert!(!says("Metal Storage", "Metal storage"));
+        assert!(!says("Хранилище Энергии", "Хранилище энергии"));
+    }
+
+    /// A name longer than a card is wide (a mod's) runs on to another line, whole.
+    #[test]
+    fn a_long_name_runs_on_to_another_line() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let name = "Experimental Heavy Amphibious Assault Transport and Mobile Repair Platform";
+        let tip = BuildTip { name: name.into(), about: String::new(), metal: "305".into(), energy: "535".into(), takes: "9 s".into(), facts: Vec::new(), clicks: None };
+        let (said, card) = drawn(&ctx, tip);
+        assert!(card.width() <= WIDEST + 1.0, "{card:?}");
+        let (_, at) = said.iter().find(|(words, _)| *words == upper(name)).expect("the whole name");
+        assert!(at.right() <= card.right() + 2.0 && at.height() > 30.0, "on two lines or more: {at:?} on {card:?}");
+    }
+
+    /// Every unit's card is whole in every language: no wider than a card gets, its three figures side by side and clear
+    /// of one another, and no word of it past its edge.
+    #[test]
+    fn every_units_card_is_whole_in_every_language() {
+        let Ok(install) = ta_vfs::install::discover(None) else {
+            eprintln!("TA install not found; skipping");
+            return;
+        };
+        crate::hud::languages::each("hud::build_tip::tests::every_units_card_is_whole_in_every_language", &crate::hud::languages::ALL, |code| {
+            let mut vfs = ta_vfs::Vfs::new();
+            vfs.mount_game_dir(&install.root, "base").unwrap();
+            let data = std::sync::Arc::new(ta_data::GameData::load(&vfs));
+            let types = std::sync::Arc::new(ta_sim::UnitTypes::compile(&data, &|p| vfs.read_opt(p)));
+            let sim = ta_sim::Sim::new(types.clone(), data, &field(), &Default::default(), 0, &[], 7);
+            let ctx = egui::Context::default();
+            crate::theme::install_compact(&ctx);
+            let builder = types.by_name("ARMLAB").unwrap();
+            for kind in 0..types.types.len() {
+                let tip = BuildTip::of(&sim, kind, builder);
+                let (name, figures) = (upper(&tip.name), [tip.metal.clone(), tip.energy.clone(), tip.takes.clone()]);
+                let (said, card) = drawn(&ctx, tip);
+                assert!(card.width() <= WIDEST + 1.0, "{code} {name}: {card:?}");
+                assert!(said.iter().any(|(words, _)| *words == name), "{code} {name}: {said:?}");
+                for (words, at) in &said {
+                    assert!(at.left() >= card.left() - 2.0 && at.right() <= card.right() + 2.0, "{code} {name}: {words:?} at {at:?} on {card:?}");
+                }
+                let row: Vec<_> = figures.iter().map(|figure| said.iter().rfind(|(words, _)| words == figure).unwrap().1).collect();
+                assert!(figures[0] == figures[1] || row[0].right() < row[1].left(), "{code} {name}: {row:?}");
+                assert!(row[1].right() < row[2].left(), "{code} {name}: {row:?}");
+            }
+        });
     }
 
     /// A line's figures stand out and its words are all there, as they were.

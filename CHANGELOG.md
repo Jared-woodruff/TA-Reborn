@@ -79,10 +79,11 @@
 ### Changed
 - What a unit or building costs and does shows as soon as the pointer is on its picture in the build
   menu, the classic interface's too. The pointer had to rest there for most of a second.
-- That hint is a card in a steel frame: the unit's name, its cost in metal's and energy's colours and
-  how long it takes in large figures, what it is good for, and what the clicks do. It was a few plain
-  lines. What a building uses and makes is given a second, a store of one kind no longer says that it
-  stores 0 of the other, and nothing its name says already is said again.
+- That hint is a card in a steel frame, at the pointer and moving with it: the unit's name, its cost in
+  metal's and energy's colours and how long it takes in large figures, what it is good for, and what the
+  clicks do. It was a few plain lines under the picture. What a building uses and makes is given a
+  second, a store of one kind no longer says that it stores 0 of the other, and nothing its name says
+  already is said again.
 - BUILD TOOLTIPS (Settings, INTERFACE) has the build menu's hints come at once, once the pointer has rested
   on a picture for 0.8 seconds, as before, or never.
 - A unit's information page (F1) has the build time of its file beside how long that takes.

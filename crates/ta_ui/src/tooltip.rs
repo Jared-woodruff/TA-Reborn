@@ -6,8 +6,8 @@
 //! focus too: what the focused control's hints say is kept ([`focus_hint`]) for a line of the
 //! host's own (the launcher's footer), and a disabled control takes the focus all the same
 //! ([`stand_in`]), so that Tab and a pad's d-pad stop on it and that line can say why it is off.
-use ta_config::BuildTooltips;
 use egui::{Context, Frame, Id, Margin, RectAlign, Response, Sense, Shape, Tooltip, Ui, UiBuilder, WidgetText};
+use ta_config::BuildTooltips;
 
 use crate::{
     metal,
@@ -68,9 +68,10 @@ pub trait TooltipExt: Sized {
     /// A hint beside the widget (to its right, else its left), its top level with the widget's:
     /// for a rail's or a list's items, where a hint under the pointer would cover the next item.
     fn side_tip(self, text: impl Into<WidgetText>) -> Self;
-    /// A hint of `content` by the widget, up as soon as the pointer is on it, moving or not: for
-    /// what is read before it is pressed (a build menu's pictures). Where the player would have it
-    /// wait as every other hint does, or not come at all, it does so ([`set_cards`]).
+    /// A hint of `content` at the pointer, up as soon as that is on the widget, moving or not, and
+    /// moving with it: for what is read before it is pressed (a build menu's pictures). Where the
+    /// player would have it wait as every other hint does, or not come at all, it does so
+    /// ([`set_cards`]).
     fn hover_card(self, content: impl FnOnce(&mut Ui)) -> Self;
 }
 
@@ -105,14 +106,20 @@ impl TooltipExt for Response {
     }
 
     fn hover_card(self, content: impl FnOnce(&mut Ui)) -> Self {
-        let show = || themed(Tooltip::for_enabled(&self).gap(6.0).width(width(&self.ctx)), &self).show(|ui| plate(ui, content));
-        match cards(&self.ctx) {
-            BuildTooltips::Instant => drop(at_once(&self, show)),
-            BuildTooltips::Rested => drop(show()),
-            BuildTooltips::Off => {}
-        }
+        card(&self, content);
         self
     }
+}
+
+/// [`TooltipExt::hover_card`]'s card, and where it stands when it shows.
+fn card(response: &Response, content: impl FnOnce(&mut Ui)) -> Option<egui::Rect> {
+    let show = || tooltip(response, false).show(|ui| plate(ui, content));
+    let shown = match cards(&response.ctx) {
+        BuildTooltips::Instant => at_once(response, show),
+        BuildTooltips::Rested => show(),
+        BuildTooltips::Off => None,
+    };
+    shown.map(|shown| shown.response.rect)
 }
 
 /// Where a context keeps when its cards come.
@@ -398,6 +405,42 @@ mod tests {
             assert_eq!(shown, at_once);
             let after = ctx.global_style().interaction.clone();
             assert_eq!((after.tooltip_delay, after.show_tooltips_only_when_still), (0.8, true));
+        }
+    }
+
+    /// A card stands at the pointer, close under it and clear of it however large the pointer is, and
+    /// moves with it over its picture; at the window's edges it stays whole, on the pointer's other
+    /// side.
+    #[test]
+    fn a_card_stands_at_the_pointer_and_moves_with_it() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        for clearance in [24.0, 54.0] {
+            for (from, below) in [(egui::pos2(60.0, 80.0), true), (egui::pos2(60.0, 540.0), false), (egui::pos2(720.0, 80.0), true), (egui::pos2(720.0, 540.0), false)] {
+                let ctx = Context::default();
+                set_pointer_clearance(&ctx, clearance);
+                let picture = Rect::from_center_size(from, vec2(64.0, 64.0));
+                let mut shown = Vec::new();
+                for frame in 0..12_u8 {
+                    let at = from + vec2(f32::from(frame), f32::from(frame));
+                    let input = egui::RawInput { screen_rect: Some(screen), time: Some(f64::from(frame) / 60.0), events: vec![egui::Event::PointerMoved(at)], ..Default::default() };
+                    ctx.run_ui(input, |ui| {
+                        let tile = ui.put(picture, egui::Button::new("A picture"));
+                        let card = card(&tile, |ui| {
+                            ui.allocate_space(vec2(240.0, 120.0));
+                        });
+                        shown.extend(card.map(|card| (at, card)));
+                    })
+                    .drop_without_applying_deltas();
+                }
+                assert!(shown.len() >= 10, "up at once, and while the pointer moves: {}", shown.len());
+                // (Its first frames are laid out before its size is known.)
+                for (at, card) in &shown[3..] {
+                    assert!(screen.contains_rect(*card), "whole in the window: {card:?}");
+                    let gap = if below { card.top() - at.y } else { at.y - card.bottom() };
+                    assert!((gap - clearance).abs() <= 1.0, "{gap} from the pointer, which is {clearance} large: {card:?} {at:?}");
+                    assert!(card.left() <= at.x + 1.0 && card.right() >= at.x - 1.0, "at it, not beside it: {card:?} {at:?}");
+                }
+            }
         }
     }
 

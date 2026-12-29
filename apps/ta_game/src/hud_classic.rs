@@ -34,6 +34,16 @@ const SIDE_W: f32 = 128.0;
 const TOP_H: f32 = 32.0;
 const BOTTOM_H: f32 = 33.0;
 
+/// What `unit` is good for, at the pointer on `resp`, its picture in the panel (what it is called and costs stands in the
+/// bar at the foot): no card where there is nothing to say.
+fn facts_over(resp: egui::Response, game: &Game, unit: usize) -> egui::Response {
+    if !resp.hovered() {
+        return resp;
+    }
+    let facts = crate::hud::build_tip::facts(&game.sim, game.sim.types.get(unit));
+    if facts.is_empty() { resp } else { crate::hud::build_tip::lines_over(resp, || facts.join("\n"), false) }
+}
+
 /// TA's layout on the window: `s` points per TA pixel from `origin`, `ppp` screen pixels to a
 /// point, the art enlarged as `look` has it.
 #[derive(Clone, Copy)]
@@ -979,8 +989,7 @@ impl ClassicHud {
         if resp.hovered() {
             self.tip = Some(Tip::Unit(unit));
         }
-        let facts = crate::hud::build_tip::facts(&game.sim, game.sim.types.get(unit));
-        let resp = if facts.is_empty() { resp } else { crate::hud::build_tip::lines_over(resp, &facts.join("\n"), false) };
+        let resp = facts_over(resp, game, unit);
         if allowed {
             build_click(game, &resp, unit, queue);
         }
@@ -1037,8 +1046,7 @@ impl ClassicHud {
         }
         let unit = zones[k].1;
         self.tip = Some(Tip::Unit(unit));
-        let facts = crate::hud::build_tip::facts(&game.sim, game.sim.types.get(unit));
-        let resp = if facts.is_empty() { resp } else { crate::hud::build_tip::lines_over(resp, &facts.join("\n"), false) };
+        let resp = facts_over(resp, game, unit);
         if game.sim.is_allowed(unit) {
             build_click(game, &resp, unit, queue);
         }

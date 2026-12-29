@@ -15,7 +15,7 @@ use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2 as 
 use glam::Vec3;
 use ta_ai::Duty;
 use ta_sim::{Fx, Locomotion, Order, Seen, Target, Unit, UnitId, UnitType};
-use ta_ui::i18n::{n, t, td, tf};
+use ta_ui::i18n::{n, t, tf};
 use ta_ui::metal::{self, Slab};
 use ta_ui::steel::{self, Works};
 use ta_vfs::Vfs;
@@ -24,7 +24,7 @@ use super::build_tip::{BuildTip, lines_over};
 use super::domain::{self, Domain};
 use super::enhance::EnhanceClick;
 use super::frame::SEAM;
-use super::{Hud, count, duration, pic_button, pic_button_on, pic_frame};
+use super::{Hud, count, pic_button, pic_button_on, pic_frame};
 use crate::game::{Game, SelectionFilter};
 use crate::hud_classic_art::SharedPlace;
 use crate::hud_skin;
@@ -1119,7 +1119,7 @@ impl Hud {
                 chosen_frame(painter, rect);
             }
         }
-        let resp = lines_over(resp, &crate::orders::upgrade_tip(game), true);
+        let resp = lines_over(resp, || crate::orders::upgrade_tip(game), true);
         resp.clicked().then(|| ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift)
     }
 
@@ -1163,7 +1163,7 @@ impl Hud {
                 count(ui, rect.right_top() + EVec2::new(-4.0, 5.0), Align2::RIGHT_TOP, queued, 15.0);
             }
         }
-        let resp = lines_over(resp, &super::enhance::tip(game, u, ty, index), true);
+        let resp = lines_over(resp, || super::enhance::tip(game, u, ty, index), true);
         if resp.clicked() && matches!(fit, Fit::Free { .. } | Fit::Needs(_)) {
             // (One needing another: that one first, then it.)
             Some(EnhanceClick::Install { index, queue: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift })
@@ -1195,7 +1195,6 @@ impl Hud {
             let _ = self.unit_pic(ctx, vfs, game, unit, side);
         }
         let kind = game.sim.types.get(o);
-        let label = crate::chat::unit_label(&game.sim, o);
         self.anchors.picture(o, rect);
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
@@ -1237,19 +1236,7 @@ impl Hud {
                 count(ui, rect.right_top() + EVec2::new(-4.0, 4.0), Align2::RIGHT_TOP, k, 18.0);
             }
         }
-        // How long this builder takes on its own, resources allowing.
-        let secs = if builder.worker_rate > Fx::ZERO { (kind.build_time / builder.worker_rate).to_f32() / 30.0 } else { 0.0 };
-        let about = td(kind.def.description.trim()).to_string();
-        let resp = BuildTip {
-            about: if about.eq_ignore_ascii_case(&label) { String::new() } else { about },
-            name: label,
-            metal: super::info::figure(kind.cost_metal.to_f32()),
-            energy: super::info::figure(kind.cost_energy.to_f32()),
-            takes: duration(secs),
-            facts: super::build_tip::facts(&game.sim, kind),
-            clicks: builder.is_factory.then_some(n("Click: one more  ·  Shift+click: five  ·  Right-click: fewer")),
-        }
-        .over(resp);
+        let resp = BuildTip::over(resp, || BuildTip::of(&game.sim, o, builder));
         if resp.clicked() {
             Some(Picked::Listed { id: o, secondary: false, shift: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift })
         } else if resp.secondary_clicked() {
