@@ -17,11 +17,12 @@ The import was an experimental feature (Settings, LAUNCHER: ENABLE EXPERIMENTAL 
   Alliance Forever's vault) with the game's own pictures of them, and makes the chosen ones, one
   after another (at first, where the pack holds maps an older converter made, those alone are
   chosen, listed first, to be made again: its update; else, while the pack holds none of them,
-  the game's own maps; once it holds some, none (twenty minutes of work is never one button away);
+  the game's own maps; once it holds some, none (minutes of work are never one button away);
   the player's own never are; after an import, only those not made stay chosen, to try again;
-  once the pack is removed, they are chosen afresh): most in seconds, the largest in about a
-  minute; all 54 of the game's take about 20 minutes and 1.2 GB on disk (the dialog says both
-  for the maps chosen), and the converter needs under 1 GB of memory at most. Without the game
+  once the pack is removed, they are chosen afresh): most in seconds, the largest in seven, all 54 of
+  the game's in three minutes on a processor of sixteen cores (each map is painted on every core
+  there is: fewer take longer) and 1.2 GB on disk (the dialog says both for the maps chosen), and the
+  converter needs under 1 GB of memory at most. Without the game
   (most players), the dialog says what it needs (the player's own installed copy of Forged
   Alliance: GOG's Gold Edition or Steam's), that nothing of it is downloaded or shipped, and
   offers both stores' pages, CHOOSE FOLDER… and LOOK AGAIN. The import checks first that
@@ -35,7 +36,7 @@ The import was an experimental feature (Settings, LAUNCHER: ENABLE EXPERIMENTAL 
   closing the launcher asks first, then ends it at once, the map in hand left out; an update of
   the launcher waits for it. The pack is put in the mods folder once its first map is made, again
   about every minute as it grows, and at the end (`make_pack`): a power cut or a crash half way
-  costs a minute's maps, not twenty minutes'. (On another drive than the launcher's settings each
+  costs a minute's maps, not all of them. (On another drive than the launcher's settings each
   time copies the pack: without the room for that, it is put there at the end alone.) Refused there
   (a program has the pack's files open),
   it is tried again after the next map; the third time in a row ends the import. Each way the maps
@@ -64,11 +65,13 @@ The import was an experimental feature (Settings, LAUNCHER: ENABLE EXPERIMENTAL 
   1 to 65,536: a place names its tile in 16 bits).
   The launcher's dialog for captures: `--page maps --show supcom` (`supcom:SCMP_012,SCMP_013`
   imports those once the game is found; `TA_SUPCOM_SHOT_IMPORTING=1` takes the picture while they
-  are made).
+  are made, `=0.3` once that share of the import is; `TA_SUPCOM_MISSING=1` finds no copy of the game).
 
 The code: `crates/ta_supcom` (finding the game, reading it, converting), `crates/ta_mapart` (the
 art in TA's form, shared with TA Reborn's own map generator), `apps/ta_launcher/src/supcom.rs` and
-`pages/supcom.rs` (the dialog), `supcom_wizard.rs` and `pages/supcom_wizard.rs` (its wizard).
+`pages/supcom.rs` (the dialog), `supcom_wizard.rs` and `pages/supcom_wizard.rs` (its wizard),
+`pages/supcom_stage.rs` (the wizard's stage, on the tabs too), `supcom_reel.rs` (what is shown there of
+the player's copy), `pages/supcom_made.rs` (the parts' pictures, raised as they are made).
 
 ## The wizard, and UPDATE ALL
 
@@ -83,30 +86,43 @@ have their tab, their choice and their import. The dialog's wizard makes them in
   it is imported: IMPORT… opens it, NOT NOW puts the card away; either way it is not offered again
   (`offered = true` in the launcher's `supcom.toml`, beside the game's folder as chosen). Nothing
   ever opens by itself.
+- **Its stage.** One large picture stands over the four parts on every step
+  (`pages/supcom_stage.rs`): a scope that sweeps while the game is looked for; then what each part
+  brings, the one under the pointer or each in turn for seven seconds: the four factions' commanders
+  before their quantum gates, the soundtrack's own theme as a sound's trace (LISTEN plays it, in the
+  place of the launcher's music), the menus' command centre, the maps passing by; and while the parts
+  are made, the thing in hand: the faction's units coming through its gate, the track being written,
+  the map being painted. Under it each part has its plate, which leads to it. All of it is the
+  player's own copy of the game, read as it is shown and let go of with the dialog
+  (`supcom_reel.rs`): the gates and the command centre are films of the game's (`ta_ui::film`), the
+  units are pictured from their models (`ta_supcom::portrait`), the theme comes from its sound bank
+  (`soundtrack::menu_theme`). What a copy has not there is none of, and the parts' own pictures stand
+  in for it. With reduced motion, and in a window nobody looks at, nothing on it moves; nothing on it
+  follows the pointer. Where there is no height for it the parts are a row each.
 - **Its steps** (named in a row at its top: FORGED ALLIANCE, WHAT TO MAKE, IMPORTING, DONE).
-  *The game:* the copy found (GOG's, Steam's or a folder, a switch each where there
-  are several) with CHANGE FOLDER…, and a picture of each part made of it, as tall as the step's
-  room leaves them (from 4:3 to 3:4), with what it makes of this copy under its name: a map, one of
-  the menus' pictures, and two drawn by the launcher (nothing of the game's art in the repository):
-  the factions' commanders, the game's own pictures of them read from the copy, each on its
-  faction's colour, and the music as a sound's trace; without the game, the card that says what is
-  needed, its stores, CHOOSE FOLDER… and LOOK AGAIN (which looks again for every part). *What to
-  make:* a card for each part, ticked, in the order they are made (the factions, the music, the
-  menus' look, the maps), each saying what it makes (all four factions and their units; the
-  soundtrack's tracks; the menus' pictures and sounds; the game's own skirmish maps, not the
-  player's own, which the MAPS tab offers), what it takes on the disk and about how long, by its
-  tab's own estimates (`time_estimate`, `size_estimate`), and the total; the music and the menus'
-  look say that once made SOUNDTRACK and MENU THEME are Forged Alliance's (where their mods are not
-  on yet: `supcom_music::follow`, `supcom_menus::follow`). A part that cannot be made says why and
-  is held unticked (TA's own install not found, for the maps; no tracks in the copy; a copy of its
-  mod an import cannot replace); where none can be, IMPORT says why rather than asking for a part
-  to be ticked. CHOOSE IN DETAIL… opens the tabs. *Importing:* every part ticked, one after
-  another, in one view: which part of how many is being made, and what all of them take; each
-  waiting, being made (its tab's own progress and words), made (its import's own words) or not
-  (why). *Done:* what each came to, turned on, with the settings it set (MENU THEME and SOUNDTRACK,
-  said in the imports' own words), a note that the tabs make or remove each part on its own, and
-  PLAY A SKIRMISH (the game opened at a skirmish's setup, on a map it made where it made some,
-  Seton's Clutch first; PLAY where neither factions nor maps were made).
+  *The game:* while a copy is looked for (GOG's, Steam's, a boxed one's), the scope; found, the wizard
+  goes on to what to make by itself, which names the copy and has CHANGE FOLDER… (and a switch each
+  where there are several); without the game, the card that says what is needed, its stores, CHOOSE
+  FOLDER… and LOOK AGAIN (which looks again for every part). *What to make:* each part's plate with its
+  picture, ticked, in the order they are made (the factions, the music, the menus' look, the maps),
+  each saying what it makes (all four factions and their units; the soundtrack's tracks; the menus'
+  film, panels, pictures and sounds; the game's own skirmish maps, not the player's own, which the
+  MAPS tab offers), what it takes on the disk and about how long, by its tab's own estimates
+  (`time_estimate`, `size_estimate`), and the total; the music and the menus' look say that once made
+  SOUNDTRACK and MENU THEME are Forged Alliance's (where their mods are not on yet:
+  `supcom_music::follow`, `supcom_menus::follow`). A part that cannot be made says why and is held
+  unticked (TA's own install not found, for the maps; no tracks in the copy; a copy of its mod an
+  import cannot replace); where none can be, IMPORT says why rather than asking for a part to be
+  ticked. CHOOSE IN DETAIL… opens the tabs. *Importing:* every part ticked, one after another: which
+  part of how many is being made, about how long is left and a rail for all of them; each part's
+  picture dark until its turn, raised from the ground up as it is made, in its colours with a tick
+  once it is, or saying why it was not. *Done:* what each came to, turned on, with the settings it set
+  (MENU THEME and SOUNDTRACK), a note that the tabs make or remove each part on its own, and PLAY A
+  SKIRMISH (the game opened at a skirmish's setup, on a map it made where it made some, Seton's Clutch
+  first; PLAY where neither factions nor maps were made).
+- **The tabs** have the same stage over their own choices: MUSIC the theme's trace with LISTEN, MENUS
+  the command centre, MAPS the map in hand while they are made and under it every map of the import, in
+  colour once it is there; FACTIONS a card for each, its commander before its gate.
 - **The import.** The wizard imports nothing itself: `LauncherApp::wizard_tick`, from the app's
   update where the imports are polled, starts each part once the one before has ended. It waits
   for its tab's look (made again where it is not current), sets its tab's choice (the maps chosen,
@@ -114,7 +130,7 @@ have their tab, their choice and their import. The dialog's wizard makes them in
   does: the mod made again where the launcher finds it, a question first over another mod of its
   id). A part waits, said why, for what passes (the game started, a mod being installed) and is
   left out, said why, for what does not (KEEP at the question, a copy in TA Reborn's program
-  folder). The maps come last: the game's 54 take twenty minutes, and the others a minute. STOP
+  folder). The maps come last: the game's 54 take minutes, and the others less than one. STOP
   ends it once the part in hand is made (the factions, the music and the menus' look are finished,
   their imports installing nothing when stopped); with the maps in hand, their import stops after
   the map in hand, those made installed. The dialog may be closed meanwhile: the footer's chip shows
@@ -146,17 +162,24 @@ have their tab, their choice and their import. The dialog's wizard makes them in
   opens its tab.
 - **Captures.** `--show supcom-wizard` (its first step, whatever is imported), `:choose` (what to
   make), `:import` and `:done` (its import of every part begun; `TA_SUPCOM_SHOT_IMPORTING=1` takes
-  the picture during it), a third field naming the maps the maps' part makes
-  (`supcom-wizard:done:SCMP_009,SCMP_003`: all 54 take twenty minutes); `--show supcom-rest[:choose…]`
-  the parts not imported yet; `--show supcom-update[:<maps>]` UPDATE ALL.
+  the picture during it, a share such as `0.3` once that much of it is made), a third field naming the
+  maps the maps' part makes (`supcom-wizard:done:SCMP_009,SCMP_003`); `--show supcom-rest[:choose…]`
+  the parts not imported yet; `--show supcom-update[:<maps>]` UPDATE ALL. `TA_SUPCOM_STAGE=factions|
+  music|menus|maps` puts that part on the stage, `=uef|cybran|aeon|seraphim` that faction's units
+  coming through their gate; a capture waits until what the stage shows is read.
 - **Tests:** `supcom_wizard::tests` (the parts' order, the import told as it went, only a part at
   work holding the game back) and `pages::supcom_wizard::tests` in the launcher: the steps walked,
   the queue's order and each part's choice set before it starts, STOP (after the part in hand; the
   maps after the map in hand), KEEP at the question, UPDATE ALL's parts and choices and UPDATE ALL
   without the game, the tabs' IMPORT IN ONE GO…, the Mods page's offer made once, the parts and
   maps left waiting offered again, what the wizard says (the settings it switches, the part in
-  hand, the total, the map PLAY A SKIRMISH opens), and every step's buttons in sight in a small
-  window (imports pretended, `Import::pretend_start`, never this computer's copy).
+  hand, the total, the map PLAY A SKIRMISH opens), and every step's buttons and parts in sight in a small
+  window (imports pretended, `Import::pretend_start`, never this computer's copy). Of its stage:
+  `pages::supcom_stage::tests` (each part's turn, a scene coming over the one before it, the units of the
+  faction in hand beside each other by their size, a sound's bars, the plates' widths), `supcom_reel::tests`
+  (a copy of the game written in the tests: every unit through its own faction's gate, one film at a time,
+  a larger portrait in a smaller one's place, the menu theme as its bank has it, and none of what a copy has not)
+  and `sounds::tests` (music listened to in the place of the launcher's, and coming back after it).
 
 ## Finding the game
 
@@ -354,7 +377,12 @@ Portable`, `convert::trig`), and nothing depends on thread order.
   shared within a budget (28,000 tiles: TA Reborn's own largest maps have about 24,000), the cliffs'
   kept whole, their seams settled over twelve rounds (`ta_mapart::tiles`, as TA Reborn's own maps
   are made; each place's candidates kept to the 64 most alike as they are found). Each tile is
-  dithered into TA's palette.
+  dithered into TA's palette. Painting and sharing are nearly all of a map's time, and are written to
+  be done many numbers at once: a tile's ground a row of its pixels at a time (`paint::tile`), the
+  colours' way to OKLab and back and the tiles' likeness over arrays (`ta_mapart::colour`, `tiles`),
+  each loop compiled twice, for every processor and for those with AVX2 (`ta_mapart::wide`). Nothing in
+  them is fused, estimated or taken in another order, so the map is the same to the byte whichever a
+  computer runs; tests hold each to the plain way, one number after another.
 - **The OTA**: the map's name and description (its size first, as TA's maps' open: `32 X 32  `,
   the menus showing the map's own in its place), its world's planet, its size in 512-pixel
   squares, rounded (`8 x 5`), the starts (at most TA's ten), tidal 20 where there is water, wind
@@ -422,7 +450,7 @@ each player has imported.
   (none of the game's), the converter end to end on a small map (twice, the same bytes, its
   features' too).
 - `cargo test --release -p ta_supcom --test installed -- --ignored --nocapture`: every map of the
-  player's copy read; `every_installed_map_converts` (about twenty minutes) makes every skirmish
+  player's copy read; `every_installed_map_converts` (minutes) makes every skirmish
   map and checks that each deposit takes an extractor, the starts the game's land units drive
   between are joined for a tank, what the map's own features leave is held to them, and the 5 km
   maps come out the same on three threads as on all; `how_each_map_matches_its_preview` (seconds)

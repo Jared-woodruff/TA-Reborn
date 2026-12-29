@@ -42,6 +42,7 @@ impl Menu {
         let mut hot_now = None;
         let action = panel::open_page(&ctx, PAGE, plan::LEAST, |ui, room| {
             let plan = Plan::of(room, rows);
+            let plan = plan.with_ways(field::ways_across(ui, &plan));
             let sides = crate::setup::side_choices(&assets.data);
             self.steelwork(ui, room, &plan, &sides);
             headings(ui, &plan);
@@ -125,7 +126,8 @@ impl Menu {
     fn ways_on(&mut self, ui: &mut Ui, assets: &Assets, plan: &Plan) -> MenuAction {
         let half = ((plan.ways.width() - screen::between(plan.weight)) / 2.0).floor();
         let ways = screen::joined(ui, plan.weight, plan.ways, &[half]);
-        let way = |ui: &mut Ui, place: Rect, label: &str| screen::placed(ui, Id::new(("skirmish_way", label)), place, |ui| ui.add(ActionButton::secondary(label).size(place.width(), place.height())));
+        let letters = field::letters_alike(ui, ["BACK", "LOAD"], &ways);
+        let way = |ui: &mut Ui, place: Rect, label: &str| screen::placed(ui, Id::new(("skirmish_way", label)), place, |ui| ui.add(ActionButton::secondary(label).size(place.width(), place.height()).letters(letters)));
         let (ctx, layer) = (ui.ctx().clone(), ui.layer_id());
         let back = way(ui, ways[0], "BACK").on_hover_text(t("Back to the main menu")).clicked();
         if back || panel::escape_goes_back(&ctx, layer) {

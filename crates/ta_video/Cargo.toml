@@ -1,6 +1,6 @@
 [package]
 name = "ta_video"
-description = "Clean-room Smacker video/audio decoder for Total Annihilation's cutscenes (.zrb/.smk)"
+description = "Clean-room film decoders: Smacker for Total Annihilation's cutscenes (.zrb/.smk), MPEG-1 for Supreme Commander's"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

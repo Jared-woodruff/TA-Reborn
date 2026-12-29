@@ -95,13 +95,19 @@ impl Land {
 }
 
 /// The height (world units) at world position (u, v), between the heightmap's vertices.
+#[inline(always)]
 pub fn height(m: &ScMap, u: f64, v: f64) -> f64 {
     let (fx, fz) = (u.floor(), v.floor());
     let (tx, tz) = (u - fx, v - fz);
+    // (The four corners, clamped to the map, as `ScMap::raw` finds them.)
+    let (w, h) = (m.width as i64 + 1, m.height as i64 + 1);
     let (x, z) = (fx as i64, fz as i64);
-    let h = |x: i64, z: i64| m.raw(x, z) as f64 * m.height_scale as f64;
-    let a = h(x, z) + (h(x + 1, z) - h(x, z)) * tx;
-    let b = h(x, z + 1) + (h(x + 1, z + 1) - h(x, z + 1)) * tx;
+    let (x0, x1) = (x.clamp(0, w - 1), (x + 1).clamp(0, w - 1));
+    let (z0, z1) = (z.clamp(0, h - 1) * w, (z + 1).clamp(0, h - 1) * w);
+    let h = |i: i64| m.heights[i as usize] as f64 * m.height_scale as f64;
+    let (h00, h10, h01, h11) = (h(z0 + x0), h(z0 + x1), h(z1 + x0), h(z1 + x1));
+    let a = h00 + (h10 - h00) * tx;
+    let b = h01 + (h11 - h01) * tx;
     a + (b - a) * tz
 }
 

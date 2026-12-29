@@ -6,20 +6,27 @@
 //!   interface theme's is, `Palette::themed`), the colours between them moved as those nearest
 //!   them; pictures, previews and portraits are drawn as they are, and the players' colours, black
 //!   and white stay;
-//! - its pictures, shown behind the menus one after another in place of the film ([`Pictures`]);
-//! - its panels' border art (`ta_ui::panel::set_art`), round the menus' panels in place of the
+//! - its make of the steelwork (`ta_ui::steel::Make`): the frames, plates and buttons everything is
+//!   built of; or, without one, its panels' border art (`ta_ui::panel::set_art`) in place of the
 //!   pipes;
-//! - its interface sounds (by TA's interface events) and its menu music (the menus' playlist).
+//! - the typeface of its titles, names and buttons (`ta_ui::theme::set_letters`);
+//! - the film behind its title page, which the game starts under too ([`film_to_start_under`]), and its
+//!   pictures, shown behind the other menus one after another, one that is a film playing ([`Pictures`]);
+//! - its interface sounds (by TA's interface events) and its menu music (the menus' playlist);
+//! - what a battle wears by its player's side in place of its own colours and steelwork ([`Skin`]), and
+//!   the picture in the wall that comes down over one decided ([`Suit::hang_the_result`]).
 //!
-//! The layouts and the widgets' shapes stay TA Reborn's. The battle takes the look too (its
-//! modern HUD, its pages and dialogs: [`battle_in_look`]; not the classic interface, TA's own),
-//! and so do the loading screens, one of the theme's pictures behind them ([`loading_look`]).
+//! The layouts stay TA Reborn's. The battle takes the look too (its modern HUD, its pages and
+//! dialogs: [`battle_in_look`]; not the classic interface, TA's own), and so do the loading screens
+//! ([`loading_look`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc;
 
 use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, pos2};
+use ta_ui::film::{self, Film};
+use ta_ui::steel::Make;
 use ta_ui::theme::{Palette, parse_colour};
 
 /// The theme's list in the game's files (the mod `supcom-menus`'s).
@@ -32,11 +39,26 @@ pub const PANEL_PLACES: [&str; 9] = ta_ui::panel::PanelArt::PLACES;
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(default)]
 struct ThemeFile {
+    film: Option<String>,
     pictures: Vec<String>,
     music: Option<String>,
+    font: Option<String>,
+    steel: Option<String>,
+    result: Option<String>,
     colours: BTreeMap<String, String>,
     panel: BTreeMap<String, String>,
     sounds: BTreeMap<String, String>,
+    skin: Vec<SkinFile>,
+}
+
+/// A `[[skin]]` of the list as written.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct SkinFile {
+    sides: Vec<String>,
+    steel: Option<String>,
+    result: Option<String>,
+    colours: BTreeMap<String, String>,
 }
 
 /// A menu theme, as its list has it.
@@ -44,7 +66,9 @@ struct ThemeFile {
 pub struct MenuTheme {
     /// TA Reborn's palette in the theme's colours.
     pub palette: Palette,
-    /// Its pictures' files.
+    /// The film behind its title page (MPEG-1 video).
+    pub film: Option<String>,
+    /// Its pictures' files, a film among them by its name ([`film::is_film`]).
     pub pictures: Vec<String>,
     /// Its panel border's nine pieces' files ([`PANEL_PLACES`]), where it has all nine.
     pub panel: Option<[String; 9]>,
@@ -52,6 +76,24 @@ pub struct MenuTheme {
     pub sounds: BTreeMap<String, String>,
     /// Its menu music's file.
     pub music: Option<String>,
+    /// The typeface of its titles, names and buttons (`ta_ui::theme::set_letters`).
+    pub font: Option<String>,
+    /// Its own make of the steelwork (`ta_ui::steel::Make`): the file of its picture and that of its table, without their
+    /// `.png` and `.txt`.
+    pub steel: Option<String>,
+    /// The picture in the wall that comes down over a battle decided (with its own steelwork, whose wall is of glass).
+    pub result: Option<String>,
+    /// What it wears in the battles of some sides in place of its own colours and steelwork.
+    pub skins: Vec<Skin>,
+}
+
+/// A theme's colours and steelwork for the battles of the players of `sides` (by their names, as `sidedata.tdf` has them).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skin {
+    pub sides: Vec<String>,
+    pub palette: Palette,
+    pub steel: Option<String>,
+    pub result: Option<String>,
 }
 
 impl MenuTheme {
@@ -59,13 +101,26 @@ impl MenuTheme {
     pub fn parse(text: &str) -> Option<MenuTheme> {
         let file: ThemeFile = toml::from_str(text).map_err(|e| log::warn!("{THEME}: {e}")).ok()?;
         let palette = Palette::REBORN.themed(&|key| file.colours.get(key).and_then(|c| parse_colour(c)));
+        // (What a skin says nothing of is as the theme has it.)
+        let skins = file.skin.into_iter().map(|skin| Skin {
+            palette: Palette::REBORN.themed(&|key| skin.colours.get(key).or(file.colours.get(key)).and_then(|c| parse_colour(c))),
+            steel: skin.steel.as_ref().or(file.steel.as_ref()).map(|s| ta_vfs::normalize(s)),
+            result: skin.result.as_ref().or(file.result.as_ref()).map(|p| ta_vfs::normalize(p)),
+            sides: skin.sides,
+        });
+        let skins = skins.collect();
         let panel = PANEL_PLACES.iter().map(|place| file.panel.get(*place).map(|p| ta_vfs::normalize(p))).collect::<Option<Vec<String>>>().and_then(|v| v.try_into().ok());
         Some(MenuTheme {
             palette,
+            film: file.film.map(|f| ta_vfs::normalize(&f)),
             pictures: file.pictures.iter().map(|p| ta_vfs::normalize(p)).collect(),
             panel,
             sounds: file.sounds.into_iter().map(|(event, path)| (event, ta_vfs::normalize(&path))).collect(),
             music: file.music.map(|m| ta_vfs::normalize(&m)),
+            font: file.font.map(|f| ta_vfs::normalize(&f)),
+            steel: file.steel.map(|s| ta_vfs::normalize(&s)),
+            result: file.result.map(|p| ta_vfs::normalize(&p)),
+            skins,
         })
     }
 
@@ -81,20 +136,147 @@ pub fn installed(vfs: &ta_vfs::Vfs) -> bool {
     vfs.exists(THEME)
 }
 
-/// A menu theme in use: its list, its colours' grade, its pictures and its panels' art.
+/// The theme's own make of the steelwork (`files`: [`MenuTheme::steel`]), or that of the folder `TA_STEEL` names (its
+/// `steel.png` and `steel.txt`), to try one while it is drawn. None where it has none, or it does not read.
+fn make_of(vfs: &ta_vfs::Vfs, files: Option<&str>) -> Option<Make> {
+    let read = |what: &str| -> Result<Vec<u8>, String> {
+        match (std::env::var_os("TA_STEEL"), files) {
+            (Some(folder), _) => std::fs::read(std::path::Path::new(&folder).join(format!("steel.{what}"))).map_err(|e| e.to_string()),
+            (None, Some(files)) => vfs.read(&format!("{files}.{what}")).map_err(|e| e.to_string()),
+            (None, None) => Err(String::new()),
+        }
+    };
+    let made = read("png").and_then(|picture| Make::read(&picture, &String::from_utf8_lossy(&read("txt")?)));
+    made.map_err(|e| if !e.is_empty() { log::warn!("the menu theme's steelwork: {e}: TA Reborn's own is used") }).ok()
+}
+
+/// The typeface of `theme`'s titles, where it has one that reads.
+fn letters_of(vfs: &ta_vfs::Vfs, theme: &MenuTheme) -> Option<Arc<Vec<u8>>> {
+    let path = theme.font.as_ref()?;
+    let read = vfs.read(path).map_err(|e| e.to_string()).and_then(|bytes| if ta_ui::theme::font_reads(&bytes) { Ok(bytes) } else { Err("no font that reads".into()) });
+    read.map(Arc::new).map_err(|e| log::warn!("the menu theme's typeface {path}: {e}: TA Reborn's own is used")).ok()
+}
+
+/// The skin `theme` has for the player of `side`, by its place in the list.
+fn skin_of(theme: &MenuTheme, side: &str) -> Option<usize> {
+    theme.skins.iter().position(|skin| skin.sides.iter().any(|of| of.eq_ignore_ascii_case(side)))
+}
+
+/// What of a theme the interface is built of while it is drawn: its panels' art, its make of the steelwork and its
+/// letters. (None of them: TA Reborn's own.) [`Dress::put_on`] before what `ctx` is to draw in it, [`Dress::take_off`]
+/// after.
+#[derive(Clone, Default)]
+pub struct Dress {
+    pub art: Option<ta_ui::panel::PanelArt>,
+    pub make: Option<Make>,
+    pub letters: Option<Arc<Vec<u8>>>,
+    /// The light on the glass of the sand table (`crate::sand_table`).
+    pub light: Option<Color32>,
+    /// The picture in the glass of its wall ([`Suit::hang_the_result`]).
+    pub wall: Option<TextureHandle>,
+}
+
+impl Dress {
+    pub fn put_on(self, ctx: &egui::Context) {
+        // (The letters stay the context's until it is dressed otherwise: its typefaces are made again as they change.)
+        ta_ui::theme::set_letters(ctx, self.letters.as_ref());
+        crate::sand_table::set_light(ctx, self.light);
+        ta_ui::panel::set_art(self.art);
+        ta_ui::steel::set_make(self.make);
+        ta_ui::hall::set_picture(self.wall);
+    }
+
+    /// What of it another window wears: not its pictures, which are the textures of the window's context they were made in.
+    pub fn abroad(&self) -> Dress {
+        Dress { art: None, wall: None, make: self.make.clone(), letters: self.letters.clone(), light: self.light }
+    }
+
+    pub fn take_off() {
+        ta_ui::panel::set_art(None);
+        ta_ui::steel::set_make(None);
+        ta_ui::hall::set_picture(None);
+    }
+}
+
+/// What the interface is drawn in: a theme's own colours and steelwork, or a skin's.
+pub struct Suit {
+    pub grade: Grade,
+    pub dress: Dress,
+    result: Hung,
+}
+
+/// The picture for the wall over a battle decided: its file, decoded once there is a wall to hang it in.
+enum Hung {
+    Kept(Option<String>),
+    Coming(mpsc::Receiver<Option<ColorImage>>),
+    Done,
+}
+
+impl Suit {
+    fn new(palette: &Palette, dress: Dress, result: Option<String>) -> Suit {
+        Suit { grade: Grade::of_look(palette, dress.make.is_some()), dress, result: Hung::Kept(result) }
+    }
+
+    /// A battle is decided: the picture for its wall is read (on a worker), and hangs there once it is.
+    pub fn hang_the_result(&mut self, ctx: &egui::Context, vfs: &Arc<ta_vfs::Vfs>) {
+        match &mut self.result {
+            Hung::Done => {}
+            Hung::Kept(file) => {
+                let Some(file) = file.take() else { return self.result = Hung::Done };
+                let (send, coming) = mpsc::channel();
+                let (vfs, ctx) = (vfs.clone(), ctx.clone());
+                let started = std::thread::Builder::new().name("result picture".into()).spawn(move || {
+                    let _ = send.send(decode_picture(&vfs, &file));
+                    ctx.request_repaint();
+                });
+                self.result = if started.is_ok() { Hung::Coming(coming) } else { Hung::Done };
+            }
+            Hung::Coming(coming) => match coming.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {}
+                read => {
+                    self.dress.wall = read.ok().flatten().map(|image| ctx.load_texture("result picture", image, TextureOptions::LINEAR));
+                    self.result = Hung::Done;
+                }
+            },
+        }
+    }
+}
+
+/// A menu theme in use: its list, its pictures, and what the interface is drawn in: its own suit, and each skin's once it is
+/// worn.
 pub struct Look {
     pub theme: MenuTheme,
-    pub grade: Grade,
-    pub pictures: Pictures,
-    pub art: Option<ta_ui::panel::PanelArt>,
+    pictures: Pictures,
+    /// Its film, once there has been a title page to show it behind.
+    film: Option<Film>,
+    /// That came from a loading screen ([`Look::go_on_with`]): it is there at once.
+    goes_on: bool,
+    own: Suit,
+    skins: Vec<Option<Suit>>,
+    vfs: Arc<ta_vfs::Vfs>,
 }
 
 impl Look {
     /// `theme` made ready for `ctx` from the game's files `vfs` (its panels' art decoded; its
     /// pictures as they are shown), the first picture chosen by `seed`.
     pub fn new(ctx: &egui::Context, vfs: &Arc<ta_vfs::Vfs>, theme: MenuTheme, seed: u64) -> Look {
-        let art = theme.panel.as_ref().and_then(|files| panel_art(ctx, vfs, files));
-        Look { grade: Grade::new(&theme.palette), pictures: Pictures::new(theme.pictures.clone(), vfs.clone(), seed), art, theme }
+        let make = make_of(vfs, theme.steel.as_deref());
+        // (With steelwork of its own its panels are of that, as everything is.)
+        let art = theme.panel.as_ref().filter(|_| make.is_none()).and_then(|files| panel_art(ctx, vfs, files));
+        let own = Suit::new(&theme.palette, Dress { art, make, letters: letters_of(vfs, &theme), light: Some(theme.palette.accent), wall: None }, theme.result.clone());
+        let skins = theme.skins.iter().map(|_| None).collect();
+        Look { pictures: Pictures::new(theme.pictures.clone(), vfs.clone(), seed), film: None, goes_on: false, own, skins, vfs: vfs.clone(), theme }
+    }
+
+    /// What it is drawn in for the player of `side` (none: off the battlefield): the skin for that side, or the theme's own.
+    pub fn suit(&mut self, side: Option<&str>) -> &mut Suit {
+        let Some(at) = side.and_then(|side| skin_of(&self.theme, side)) else { return &mut self.own };
+        self.skins[at].get_or_insert_with(|| {
+            let skin = &self.theme.skins[at];
+            let make = make_of(&self.vfs, skin.steel.as_deref());
+            let (art, letters) = (self.own.dress.art.clone().filter(|_| make.is_none()), self.own.dress.letters.clone());
+            Suit::new(&skin.palette, Dress { art, make, letters, light: Some(skin.palette.accent), wall: None }, skin.result.clone())
+        })
     }
 
     /// Whether its pictures stand behind the menus (in place of the film): not where none of them
@@ -102,6 +284,54 @@ impl Look {
     pub fn covers(&self) -> bool {
         self.pictures.readable()
     }
+
+    /// Paints what stands behind the menus over `screen` with `painter` (the background's): its film behind the title page
+    /// (`title`) once it plays, its pictures behind the others, the one coming in over the other. Whether anything was
+    /// painted (else what is behind shows).
+    pub fn paint(&mut self, painter: &egui::Painter, screen: Rect, title: bool, still: Still) -> bool {
+        let ctx = painter.ctx().clone();
+        let now = ctx.input(|i| i.time);
+        let wanted = title && !still.film && self.theme.film.is_some();
+        if wanted && self.film.is_none() {
+            self.film = self.theme.film.as_deref().map(|path| film_of(path, &self.vfs));
+        }
+        let plays = wanted && self.film.as_ref().is_some_and(Film::ready);
+        let share = ctx.animate_bool_with_time(egui::Id::new("theme film"), plays, if std::mem::take(&mut self.goes_on) { 0.0 } else { FILM_FADE });
+        let film = self.film.as_mut().and_then(|film| {
+            if !wanted && share <= 0.0 {
+                film.rest();
+                return None;
+            }
+            film.at(&ctx, now, still.captured).cloned()
+        });
+        // (Nothing under a film that covers it.)
+        let under = share < 1.0 && self.pictures.paint(&ctx, painter, screen, now, still);
+        match film.filter(|_| share > 0.0) {
+            Some(film) => behind_the_menus(painter, screen, &film, 1.0, share),
+            None => return under,
+        }
+        true
+    }
+
+    /// The title page's film goes on with `film`, the one the game started under, or came back to the menus under.
+    pub fn go_on_with(&mut self, film: Film) {
+        (self.film, self.goes_on) = (Some(film), true);
+    }
+
+    /// Lets its film and the pictures held go (the menus left).
+    pub fn let_go(&mut self) {
+        self.pictures.let_go();
+        self.film = None;
+    }
+}
+
+/// What of a theme stands still behind the menus: its pictures (with reduced motion), its film, not shown then (with reduced
+/// flashes too); and whether it is a capture that looks, which waits for the film's picture due.
+#[derive(Clone, Copy, Debug)]
+pub struct Still {
+    pub pictures: bool,
+    pub film: bool,
+    pub captured: bool,
 }
 
 // ---- The colours -------------------------------------------------------------------------------
@@ -138,6 +368,9 @@ pub struct Grade {
     /// The dark letters on a glass that is alight: no colour near theirs goes by them (the glass itself
     /// passes that near them, as the pointer comes over it).
     letters: ([f32; 3], [f32; 3]),
+    /// The shades METAL's and ENERGY's bars and names run through, each line from a shade to the next, and where it goes:
+    /// along the theme's own, not towards the colours of the letters beside them.
+    stores: Vec<[[[f32; 3]; 2]; 2]>,
     pins: Vec<[f32; 3]>,
     /// What the steelwork, drawn as it is on TA Reborn's plates, is multiplied by: the theme's lines' hue.
     steel: [f32; 3],
@@ -172,10 +405,26 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
 }
 
-/// How far `c` is from the nearest shade between two others.
-fn off_line(c: [f32; 3], [a, b]: [[f32; 3]; 2]) -> f32 {
+/// The shade between two others that is nearest `c`: how far on from the first to the second it is (0..1), and how far
+/// `c` is from it.
+fn by_line(c: [f32; 3], [a, b]: [[f32; 3]; 2]) -> (f32, f32) {
     let along: f32 = (0..3).map(|i| (c[i] - a[i]) * (b[i] - a[i])).sum();
-    distance(c, mix(a, b, (along / distance(a, b).powi(2).max(1e-3)).clamp(0.0, 1.0)))
+    let along = (along / distance(a, b).powi(2).max(1e-3)).clamp(0.0, 1.0);
+    (along, distance(c, mix(a, b, along)))
+}
+
+/// The lines of [`Grade::stores`] for one whose colour `was` goes to `is`: its bar's, from its colour to its lightest shade and
+/// to its darkest, and its name's `letters`, from the top to the foot.
+fn store_lines(was: Color32, is: Color32, letters: [Color32; 4]) -> Vec<[[[f32; 3]; 2]; 2]> {
+    let lighter = |c: Color32| [c, c.lerp_to_gamma(Color32::WHITE, 0.32)].map(rgb);
+    let darker = |c: Color32| [c, c.lerp_to_gamma(Color32::BLACK, 0.45)].map(rgb);
+    let named = letters.windows(2).map(|two| [[two[0], two[1]].map(rgb), [two[0], two[1]].map(|c| rgb(ta_ui::theme::retinted(c, was, is)))]);
+    [[lighter(was), lighter(is)], [darker(was), darker(is)]].into_iter().chain(named).collect()
+}
+
+/// How far `c` is from the nearest shade between two others.
+fn off_line(c: [f32; 3], line: [[f32; 3]; 2]) -> f32 {
+    by_line(c, line).1
 }
 
 fn eased(t: f32) -> f32 {
@@ -190,8 +439,16 @@ fn rehued(c: Color32, like: Color32) -> [f32; 3] {
 }
 
 impl Grade {
+    /// TA Reborn's colours onto the palette `to`, in a theme with a make of the steelwork of its own (`made`), which is
+    /// drawn as it is, or without one: TA Reborn's steel then in the hue of the theme's lines.
+    pub fn of_look(to: &Palette, made: bool) -> Grade {
+        let mut grade = Grade::new(to);
+        if made { grade.steel = [1.0; 3]; }
+        grade
+    }
+
     /// TA Reborn's colours onto the palette `to`.
-    pub fn new(to: &Palette) -> Grade {
+    fn new(to: &Palette) -> Grade {
         let from = Palette::REBORN;
         let mut anchors: Vec<([f32; 3], [f32; 3])> = Vec::new();
         let mut anchor = |a: Color32, b: [f32; 3]| {
@@ -207,7 +464,7 @@ impl Grade {
             (from.text_bright, to.text_bright), (from.accent, to.accent), (from.accent_bright, to.accent_bright), (from.accent_dim, to.accent_dim),
             (from.live, to.live), (from.live_bright, to.live_bright), (from.live_dim, to.live_dim), (from.good, to.good), (from.good_deep, to.good_deep), (from.bad, to.bad),
             (from.bad_deep, to.bad_deep), (from.info, to.info), (from.button_text, to.button_text), (from.faint_bg, to.faint_bg), (from.widget, to.widget),
-            (from.widget_hover, to.widget_hover), (from.selection, to.selection),
+            (from.widget_hover, to.widget_hover), (from.selection, to.selection), (from.metal_bar, to.metal_bar), (from.energy_bar, to.energy_bar),
         ];
         for (a, b) in pairs {
             anchor(a, rgb(b));
@@ -219,6 +476,8 @@ impl Grade {
         }
         let stamped = ta_ui::metal::Slab::Plate.text(0.0);
         anchor(stamped, rehued(stamped, to.accent_bright));
+        // How a thing is set, in words on glass.
+        anchor(ta_ui::theme::ON_GLASS, rgb(to.button_text));
         // What is dark until it is lit (`ta_ui::steel`'s: a rail's lights, a lamp's ring): in the accent's
         // hue, as the lamps' own glass goes by the rule for lights, though less green than that.
         for (r, g, b) in [(18, 32, 12), (29, 42, 26)] {
@@ -246,6 +505,7 @@ impl Grade {
             good: (rgb(from.good), rgb(to.good)),
             health: [[rgb(crate::hud_skin::HALF_HEALTH), rgb(from.good)], head, foot],
             letters: (rgb(from.on_live), rgb(to.on_live)),
+            stores: [(from.metal_bar, to.metal_bar, ta_ui::metal::METAL_LETTERS), (from.energy_bar, to.energy_bar, ta_ui::metal::ENERGY_LETTERS)].into_iter().flat_map(|(was, is, letters)| store_lines(was, is, letters.map(|(_, colour)| colour))).collect(),
             pins,
             steel: share.map(|v| v / most),
             cache: HashMap::new(),
@@ -288,6 +548,11 @@ impl Grade {
         let apart = |from: &[f32; 3]| (0..3).map(|i| (c[i] - from[i]).powi(2)).sum::<f32>();
         if apart(&self.letters.0) < 0.25 {
             return self.letters.1;
+        }
+        // (Of the lines the one it lies on: two meet in each shade of a name's letters.)
+        let store = self.stores.iter().map(|[from, to]| (by_line(c, *from), to)).min_by(|((_, a), _), ((_, b), _)| a.total_cmp(b));
+        if let Some(((along, off), to)) = store && off < 3.0 {
+            return mix(to[0], to[1], along);
         }
         let mut sum = [0.0f32; 3];
         let mut weights = 0.0f32;
@@ -359,16 +624,19 @@ impl Grade {
     /// text), and the steelwork's (`ta_ui::steel`, a texture of its own: its glass and its lights
     /// are coloured as shapes are, its steel white, or grey where it is dulled); not pictures,
     /// previews, portraits or the theme's own art (textures of their own).
-    /// (A battle's frame has many: a run of vertices of one colour is worked out once.)
-    pub fn apply(&mut self, prims: &mut [egui::ClippedPrimitive]) {
+    /// (A battle's frame has many: a run of vertices of one colour is worked out once.) `inked`: a texture of glyphs that
+    /// are drawn as letters are, in an ink.
+    pub fn apply(&mut self, prims: &mut [egui::ClippedPrimitive], inked: Option<egui::TextureId>) {
         for prim in prims {
             let egui::epaint::Primitive::Mesh(mesh) = &mut prim.primitive else { continue };
             let steel = ta_ui::steel::made_for(mesh).is_some();
-            if !steel && mesh.texture_id != egui::TextureId::default() {
+            if !steel && mesh.texture_id != egui::TextureId::default() && Some(mesh.texture_id) != inked {
                 continue;
             }
             let mut last: Option<(Color32, Color32)> = None;
             for v in &mut mesh.vertices {
+                // (A theme's own colour.)
+                if steel && v.uv == ta_ui::steel::OWN { continue; }
                 let to = match last {
                     Some((from, to)) if from == v.color => to,
                     _ if steel && is_grey(v.color) => self.steeled(v.color),
@@ -396,26 +664,34 @@ const PICTURE_SECONDS: f64 = 24.0;
 const FADE_SECONDS: f64 = 2.5;
 /// How much a picture grows while it is shown (with reduced motion: none).
 const DRIFT: f32 = 0.06;
+/// How long the title page's film takes to come in over the pictures, and to go.
+const FILM_FADE: f32 = 0.6;
 
 /// The theme's pictures behind the menus: one shown, growing slowly, the next fading in over it,
-/// each decoded on a worker before its turn (two held as textures at most).
+/// each decoded on a worker before its turn (two held at most).
 pub struct Pictures {
     files: Vec<String>,
     vfs: Arc<ta_vfs::Vfs>,
     /// The picture shown, and when it came in.
     shown: usize,
     since: f64,
-    textures: HashMap<usize, TextureHandle>,
+    held: HashMap<usize, Held>,
     decoding: Option<(usize, mpsc::Receiver<Option<ColorImage>>)>,
     /// The pictures that would not read: passed over.
     broken: std::collections::BTreeSet<usize>,
+}
+
+/// One of the pictures, there to be shown: as it is, or a film that plays while it is.
+enum Held {
+    Still(TextureHandle),
+    Film(Film),
 }
 
 impl Pictures {
     /// The pictures `files` of the game's files `vfs`, the first chosen by `seed`.
     pub fn new(files: Vec<String>, vfs: Arc<ta_vfs::Vfs>, seed: u64) -> Pictures {
         let shown = if files.is_empty() { 0 } else { (seed % files.len() as u64) as usize };
-        Pictures { files, vfs, shown, since: f64::NAN, textures: HashMap::new(), decoding: None, broken: Default::default() }
+        Pictures { files, vfs, shown, since: f64::NAN, held: HashMap::new(), decoding: None, broken: Default::default() }
     }
 
     /// The file of the picture shown now.
@@ -425,18 +701,18 @@ impl Pictures {
 
     /// Decodes picture `index` on a worker, unless one is decoding or it is held.
     fn want(&mut self, index: usize) {
-        if self.decoding.is_some() || self.textures.contains_key(&index) || self.broken.contains(&index) {
+        if self.decoding.is_some() || self.held.contains_key(&index) || self.broken.contains(&index) {
             return;
         }
         let Some(path) = self.files.get(index).cloned() else { return };
+        if film::is_film(&path) {
+            self.held.insert(index, Held::Film(film_of(&path, &self.vfs)));
+            return;
+        }
         let vfs = self.vfs.clone();
         let (send, receive) = mpsc::channel();
         let started = std::thread::Builder::new().name("menu picture".into()).spawn(move || {
-            let image = vfs.read(&path).ok().and_then(|bytes| ta_formats::dds::decode(&bytes, 0).map_err(|e| log::warn!("{path}: {e}")).ok()).map(|image| {
-                let pixels: Vec<u8> = image.rgba.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
-                ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &pixels)
-            });
-            let _ = send.send(image);
+            let _ = send.send(decode_picture(&vfs, &path));
         });
         if started.is_ok() {
             self.decoding = Some((index, receive));
@@ -452,7 +728,7 @@ impl Pictures {
                 self.decoding = None;
                 match image {
                     Some(image) => {
-                        self.textures.insert(index, ctx.load_texture(format!("menu picture {index}"), image, TextureOptions::LINEAR));
+                        self.held.insert(index, Held::Still(ctx.load_texture(format!("menu picture {index}"), image, TextureOptions::LINEAR)));
                     }
                     None => {
                         self.broken.insert(index);
@@ -468,9 +744,24 @@ impl Pictures {
         }
     }
 
+    /// Picture `index` as it is at `now`, where it is held: a film's is the one it has come to, or, held `still`, its first.
+    /// (A film that does not read is known broken from here on.)
+    fn at(&mut self, ctx: &egui::Context, index: usize, now: f64, still: Still) -> Option<TextureHandle> {
+        let film = match self.held.get_mut(&index)? {
+            Held::Still(texture) => return Some(texture.clone()),
+            Held::Film(film) => film,
+        };
+        let shown = if still.film { film.still(ctx, still.captured) } else { film.at(ctx, now, still.captured) }.cloned();
+        if film.broken() {
+            self.held.remove(&index);
+            self.broken.insert(index);
+        }
+        shown
+    }
+
     /// Paints the pictures over `screen` with `painter` (the background's), at time `now`:
     /// whether one was painted (else what is behind shows).
-    pub fn paint(&mut self, ctx: &egui::Context, painter: &egui::Painter, screen: Rect, now: f64, reduced_motion: bool) -> bool {
+    pub fn paint(&mut self, ctx: &egui::Context, painter: &egui::Painter, screen: Rect, now: f64, still: Still) -> bool {
         if self.files.is_empty() {
             return false;
         }
@@ -484,7 +775,7 @@ impl Pictures {
             self.since = f64::NAN;
         }
         self.want(self.shown);
-        let Some(current) = self.textures.get(&self.shown).cloned() else { return false };
+        let Some(current) = self.at(ctx, self.shown, now, still) else { return false };
         if self.since.is_nan() {
             self.since = now;
         }
@@ -497,19 +788,20 @@ impl Pictures {
         if age > PICTURE_SECONDS - FADE_SECONDS - 6.0 {
             self.want(next);
         }
-        draw(painter, screen, &current, age, reduced_motion, 1.0);
+        let grown = |age: f64| if still.pictures { 1.0 } else { 1.0 + DRIFT * (age / PICTURE_SECONDS).clamp(0.0, 1.0) as f32 };
+        behind_the_menus(painter, screen, &current, grown(age), 1.0);
         if age > PICTURE_SECONDS - FADE_SECONDS
-            && let Some(incoming) = self.textures.get(&next).cloned()
+            && let Some(incoming) = self.at(ctx, next, now, still)
         {
             let t = ((age - (PICTURE_SECONDS - FADE_SECONDS)) / FADE_SECONDS).clamp(0.0, 1.0) as f32;
-            draw(painter, screen, &incoming, 0.0, reduced_motion, t);
+            behind_the_menus(painter, screen, &incoming, 1.0, t);
             if t >= 1.0 {
-                self.textures.retain(|i, _| *i == next);
+                self.held.retain(|i, _| *i == next);
                 self.shown = next;
                 self.since = now;
             }
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(if reduced_motion { 250 } else { 33 }));
+        ctx.request_repaint_after(std::time::Duration::from_millis(if still.pictures { 250 } else { 33 }));
         true
     }
 
@@ -520,35 +812,33 @@ impl Pictures {
 
     /// Lets the pictures held go (the menus left).
     pub fn let_go(&mut self) {
-        self.textures.clear();
+        self.held.clear();
         self.decoding = None;
         self.since = f64::NAN;
     }
 }
 
-/// A picture over `screen`, covering it (cut at its sides or top and bottom), grown by its `age`
-/// (seconds shown), at `opacity`; darkened a little, more at the left where the menu stands.
-fn draw(painter: &egui::Painter, screen: Rect, texture: &TextureHandle, age: f64, reduced_motion: bool, opacity: f32) {
+/// How dark a picture behind the menus is made, from the top of the screen to its foot: at which share of the way down, by
+/// how much. (The game's name and the player's stand at the top, the title's buttons along the foot.)
+const SHADE: [(f32, f32); 4] = [(0.0, 0.42), (0.3, 0.14), (0.6, 0.18), (1.0, 0.72)];
+
+/// A picture over `screen`, covering it (cut at its sides or top and bottom), `grown` from its size there, at `opacity`;
+/// darkened a little ([`SHADE`]).
+pub(crate) fn behind_the_menus(painter: &egui::Painter, screen: Rect, texture: &TextureHandle, grown: f32, opacity: f32) {
     let size = texture.size_vec2();
-    let grow = if reduced_motion { 1.0 } else { 1.0 + DRIFT * (age / PICTURE_SECONDS).clamp(0.0, 1.0) as f32 };
-    let scale = (screen.width() / size.x).max(screen.height() / size.y) * grow;
-    let shown = size * scale;
-    let rect = Rect::from_center_size(screen.center(), shown);
+    let scale = (screen.width() / size.x).max(screen.height() / size.y) * grown;
+    let rect = Rect::from_center_size(screen.center(), size * scale);
     let tint = Color32::from_white_alpha((opacity * 255.0) as u8);
     painter.image(texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-    // (The menu stands at the left: the picture darker there, for its words.)
-    let shade = |a: f32| Color32::from_black_alpha((a * opacity * 255.0) as u8);
     let mut mesh = egui::Mesh::default();
-    let (l, r) = (screen.left(), screen.right());
-    let mid = l + screen.width() * 0.55;
-    for (x0, x1, a0, a1) in [(l, mid, 0.55, 0.25), (mid, r, 0.25, 0.15)] {
-        let at = mesh.vertices.len() as u32;
-        mesh.colored_vertex(pos2(x0, screen.top()), shade(a0));
-        mesh.colored_vertex(pos2(x1, screen.top()), shade(a1));
-        mesh.colored_vertex(pos2(x1, screen.bottom()), shade(a1));
-        mesh.colored_vertex(pos2(x0, screen.bottom()), shade(a0));
-        mesh.add_triangle(at, at + 1, at + 2);
-        mesh.add_triangle(at, at + 2, at + 3);
+    for (k, (down, dark)) in SHADE.into_iter().enumerate() {
+        let (y, shade) = (screen.top() + screen.height() * down, Color32::from_black_alpha((dark * opacity * 255.0) as u8));
+        mesh.colored_vertex(pos2(screen.left(), y), shade);
+        mesh.colored_vertex(pos2(screen.right(), y), shade);
+        if let Some(at) = (2 * k as u32).checked_sub(2) {
+            mesh.add_triangle(at, at + 1, at + 2);
+            mesh.add_triangle(at + 1, at + 2, at + 3);
+        }
     }
     painter.add(mesh);
 }
@@ -559,34 +849,71 @@ pub fn battle_in_look(look: bool, playing: bool, classic: bool) -> bool {
     look && playing && !classic
 }
 
-/// A picture of the game's files decoded at once (for a loading screen, whose window waits on
-/// nothing else): none where it does not read.
+/// A picture of the game's files decoded at once, of a film its first (on a worker, or for a loading screen, whose window
+/// waits on nothing else): none where it does not read.
 pub fn decode_picture(vfs: &ta_vfs::Vfs, path: &str) -> Option<ColorImage> {
     let bytes = vfs.read(path).map_err(|e| log::warn!("{path}: {e}")).ok()?;
+    if film::is_film(path) {
+        let first = film::first_picture(&bytes);
+        if first.is_none() { log::warn!("{path}: no MPEG-1 video that reads"); }
+        return first;
+    }
     let image = ta_formats::dds::decode(&bytes, 0).map_err(|e| log::warn!("{path}: {e}")).ok()?;
     let pixels: Vec<u8> = image.rgba.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
     Some(ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &pixels))
 }
 
-/// A loading screen in a menu theme's look: its colours, and the picture behind it.
+/// The film the game starts under, and comes back to its menus under, in a menu theme that has one: the title page's, which
+/// goes on there ([`Look::go_on_with`]). The theme in use's (`look`), else that of the game's files (`vfs`); none where the title
+/// page does not play it either (`still`: with reduced motion or reduced flashes).
+pub fn film_to_start_under(look: Option<&Look>, vfs: &Arc<ta_vfs::Vfs>, still: bool) -> Option<Film> {
+    if still { return None; }
+    let path = match look {
+        Some(look) => look.theme.film.clone(),
+        None => MenuTheme::read(vfs)?.film,
+    };
+    path.filter(|path| vfs.exists(path)).map(|path| film_of(&path, vfs))
+}
+
+/// The film `path` of the game's files `vfs`, from its beginning.
+fn film_of(path: &str, vfs: &Arc<ta_vfs::Vfs>) -> Film {
+    let (vfs, file) = (vfs.clone(), path.to_string());
+    Film::new(path, move || vfs.read(&file).map_err(|e| e.to_string()))
+}
+
+/// A loading screen in a menu theme's look: what it is drawn in, and the picture behind it.
 pub struct LoadingLook {
-    pub palette: Palette,
+    pub suit: Suit,
     pub picture: Option<ColorImage>,
 }
 
 /// The loading screen's look for a menu theme: the theme in use's (`look`, its picture shown
-/// now, the menus' screen carried on); else, at the game's start, the theme of the game's files
-/// (`vfs`) with the picture `seed` chooses. None without a theme.
-pub fn loading_look(look: Option<&Look>, vfs: &ta_vfs::Vfs, seed: u64) -> Option<LoadingLook> {
-    let (palette, file) = match look {
-        Some(look) => (look.theme.palette, look.pictures.shown_file().map(str::to_owned)),
+/// now, the menus' screen carried on), in the skin for the player of `side` where a battle loads; else, at
+/// the game's start, the theme of the game's files (`vfs`) with the picture `seed` chooses. None without a theme.
+pub fn loading_look(look: Option<&Look>, vfs: &ta_vfs::Vfs, side: Option<&str>, seed: u64) -> Option<LoadingLook> {
+    let read;
+    let (theme, file) = match look {
+        Some(look) => (&look.theme, look.pictures.shown_file().map(str::to_owned)),
         None => {
-            let theme = MenuTheme::read(vfs)?;
-            let file = (!theme.pictures.is_empty()).then(|| theme.pictures[(seed % theme.pictures.len() as u64) as usize].clone());
-            (theme.palette, file)
+            read = MenuTheme::read(vfs)?;
+            let file = (!read.pictures.is_empty()).then(|| read.pictures[(seed % read.pictures.len() as u64) as usize].clone());
+            (&read, file)
         }
     };
-    Some(LoadingLook { palette, picture: file.and_then(|f| decode_picture(vfs, &f)) })
+    let skin = side.and_then(|side| skin_of(theme, side)).map(|at| &theme.skins[at]);
+    let (palette, steel) = skin.map_or((&theme.palette, &theme.steel), |skin| (&skin.palette, &skin.steel));
+    // (Of a suit that has been worn, the make that was read for it.)
+    let worn = look.and_then(|look| match side.and_then(|side| skin_of(theme, side)) {
+        Some(at) => look.skins[at].as_ref(),
+        None => Some(&look.own),
+    });
+    let (make, letters) = match worn {
+        Some(suit) => (suit.dress.make.clone(), suit.dress.letters.clone()),
+        None => (make_of(vfs, steel.as_deref()), look.map_or_else(|| letters_of(vfs, theme), |look| look.own.dress.letters.clone())),
+    };
+    // (Its panels' art is a context's own, and a loading screen has no panel.)
+    let suit = Suit::new(palette, Dress { art: None, make, letters, light: Some(palette.accent), wall: None }, None);
+    Some(LoadingLook { suit, picture: file.and_then(|f| decode_picture(vfs, &f)) })
 }
 
 /// The panel border's pieces of the theme as textures, decoded from the game's files.
@@ -623,8 +950,502 @@ fn mean_colour(texels: &[[u8; 4]]) -> egui::Color32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// As with reduced motion.
+    const STILL: Still = Still { pictures: true, film: true, captured: false };
+    /// As a capture has them: everything moves, and is waited for.
+    const CAPTURED: Still = Still { pictures: false, film: false, captured: true };
+
+    /// A film of our own: a light disc going round, 48 by 32, 25 pictures a second, 20 of them.
+    pub(crate) const FILM: &[u8] = include_bytes!("../../../crates/ta_video/tests/data/disc.m1v");
+
+    /// The picture and the table of a made-up make: TA Reborn's own parts at a pixel a point, and `more` lines.
+    fn make_files(more: &str) -> (Vec<u8>, String) {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(560, 224, image::Rgba([200, 220, 240, 128])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        (png.into_inner(), format!("{}\n{more}\n", include_str!("../../../crates/ta_ui/steel/steel.txt").replace("scale 4", "scale 1")))
+    }
+
+    /// Such a make, up until it is dropped.
+    pub(crate) struct Up;
+
+    impl Up {
+        pub(crate) fn new() -> Up {
+            let (picture, table) = make_files("");
+            ta_ui::steel::set_make(Some(Make::read(&picture, &table).unwrap()));
+            Up
+        }
+    }
+
+    impl Drop for Up {
+        fn drop(&mut self) { ta_ui::steel::set_make(None); }
+    }
+
+    /// A made-up theme in the files of a mod of its own, gone with it: a film, a picture, which is its panels' art too,
+    /// letters, two makes of the steelwork (its own, and one skin's, whose buttons have lights of their own) and pictures
+    /// for the wall over a battle decided.
+    struct Made {
+        dir: std::path::PathBuf,
+        vfs: Arc<ta_vfs::Vfs>,
+    }
+
+    /// Its list.
+    const DRESSED: &str = r##"film = "menus/supcom/film.m1v"
+pictures = ["menus/supcom/pictures/a.dds", "Menus\\SupCom\\Film.m1v"]
+font = "menus/supcom/letters.ttf"
+steel = "menus/supcom/steel/uef"
+result = "menus/supcom/results/uef.dds"
+
+[colours]
+text = "#badbdb"
+accent = "#9cc1ff"
+panel = "#101820"
+metal = "#8fd0ff"
+energy = "#ffb020"
+
+[panel]
+top_left = "menus/supcom/pictures/a.dds"
+top = "menus/supcom/pictures/a.dds"
+top_right = "menus/supcom/pictures/a.dds"
+left = "menus/supcom/pictures/a.dds"
+middle = "menus/supcom/pictures/a.dds"
+right = "menus/supcom/pictures/a.dds"
+bottom_left = "menus/supcom/pictures/a.dds"
+bottom = "menus/supcom/pictures/a.dds"
+bottom_right = "menus/supcom/pictures/a.dds"
+
+[[skin]]
+sides = ["CORE", "Cybran"]
+steel = "menus/supcom/steel/cybran"
+result = "menus/supcom/results/cybran.dds"
+[skin.colours]
+text = "#e2b0a0"
+accent = "#ff3018"
+metal = "#ff9080"
+
+[[skin]]
+sides = ["AEON"]
+result = "menus/supcom/results/none.dds"
+[skin.colours]
+accent = "#90e020"
+
+[[skin]]
+sides = ["SERAPHIM"]
+"##;
+
+    /// The accents in it: its own, that of the Core's skin, that of the Aeon's.
+    const ACCENTS: [Color32; 3] = [Color32::from_rgb(0x9c, 0xc1, 0xff), Color32::from_rgb(0xff, 0x30, 0x18), Color32::from_rgb(0x90, 0xe0, 0x20)];
+
+    fn plain_dds(width: u32, height: u32, bgra: [u8; 4]) -> Vec<u8> {
+        let mut dds = ta_formats::dds::header(width, height, 1, None);
+        (0..width * height).for_each(|_| dds.extend_from_slice(&bgra));
+        dds
+    }
+
+    impl Made {
+        fn new(name: &str) -> Made {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("ta-made-theme-{name}-{}-{nanos}", std::process::id()));
+            let write = |path: &str, bytes: &[u8]| {
+                let path = dir.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, bytes).unwrap();
+            };
+            write(THEME, DRESSED.as_bytes());
+            write("menus/supcom/film.m1v", FILM);
+            write("menus/supcom/pictures/a.dds", &plain_dds(8, 6, [30, 60, 90, 255]));
+            write("menus/supcom/letters.ttf", ta_ui::theme::ui_face(ta_ui::theme::Weight::Regular));
+            write("menus/supcom/results/uef.dds", &plain_dds(4, 2, [200, 100, 50, 255]));
+            write("menus/supcom/results/cybran.dds", &plain_dds(6, 2, [20, 40, 200, 255]));
+            let lights = "rest #201008 #100804\nhot #ffb0a0 #a04030\ndown #c06050 #602018\nchosen #802010 #401008\nfield #180c08 #0c0604\ndanger #c03020 #601008";
+            for (faction, more) in [("uef", ""), ("cybran", lights)] {
+                let (picture, table) = make_files(more);
+                write(&format!("menus/supcom/steel/{faction}.png"), &picture);
+                write(&format!("menus/supcom/steel/{faction}.txt"), table.as_bytes());
+            }
+            let mut vfs = ta_vfs::Vfs::new();
+            vfs.mount_mod_dir(&dir, "theme").unwrap();
+            Made { dir, vfs: Arc::new(vfs) }
+        }
+
+        fn look(&self, ctx: &egui::Context) -> Look {
+            Look::new(ctx, &self.vfs, MenuTheme::read(&self.vfs).expect("its list"), 0)
+        }
+    }
+
+    impl Drop for Made {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+    }
+
+    /// Whether a texture has been written since this was last asked (or since the last frame, whose output has them): a film
+    /// that plays writes each of its pictures into its own.
+    pub(crate) fn written(ctx: &egui::Context) -> bool {
+        let mut deltas = ctx.tex_manager().write().take_delta();
+        let any = !deltas.set.is_empty();
+        deltas.clear();
+        any
+    }
+
+    /// What is asked again and again until there is something: what a worker makes.
+    fn wait_for<T>(mut there: impl FnMut() -> Option<T>) -> T {
+        let since = std::time::Instant::now();
+        loop {
+            if let Some(there) = there() { return there; }
+            assert!(since.elapsed().as_secs() < 30, "it never comes");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// What a theme is dressed in is read: its film, letters, steelwork and the wall's picture, their paths as the game
+    /// has them; and the skins, each by its sides' names, however written, what one says nothing of as the theme has it. An
+    /// older import's list names none of it.
+    #[test]
+    fn a_themes_list_names_what_it_is_dressed_in() {
+        let theme = MenuTheme::parse(DRESSED).unwrap();
+        let named = |path: &Option<String>| path.clone().unwrap_or_default();
+        assert_eq!([&theme.film, &theme.font, &theme.steel, &theme.result].map(named), ["menus/supcom/film.m1v", "menus/supcom/letters.ttf", "menus/supcom/steel/uef", "menus/supcom/results/uef.dds"]);
+        assert_eq!(theme.pictures[1], "menus/supcom/film.m1v");
+        let [core, aeon, plain] = &theme.skins[..] else { panic!("{} skins", theme.skins.len()) };
+        assert_eq!((named(&core.steel), named(&core.result)), ("menus/supcom/steel/cybran".into(), "menus/supcom/results/cybran.dds".into()));
+        assert_eq!((&aeon.steel, named(&aeon.result)), (&theme.steel, "menus/supcom/results/none.dds".into()));
+        assert_eq!((&plain.steel, &plain.result, &plain.palette), (&theme.steel, &theme.result, &theme.palette));
+        assert_eq!([theme.palette.accent, core.palette.accent, aeon.palette.accent], ACCENTS);
+        assert_eq!((core.palette.text, aeon.palette.text), (Color32::from_rgb(0xe2, 0xb0, 0xa0), theme.palette.text));
+        assert!([core, aeon].iter().all(|skin| skin.palette.panel == theme.palette.panel && skin.palette.energy_bar == theme.palette.energy_bar));
+        assert_eq!(["CORE", "core", "CYBRAN", "Aeon", "ARM", ""].map(|side| skin_of(&theme, side)), [Some(0), Some(0), Some(0), Some(1), None, None]);
+        let older = MenuTheme::parse(LIST).unwrap();
+        assert!(older.film.is_none() && older.font.is_none() && older.steel.is_none() && older.result.is_none() && older.skins.is_empty());
+    }
+
+    /// Each side fights in its own skin, everything else in the theme's: the colours, the steelwork, the light on the sand
+    /// table; the letters are the theme's in all of them. Each is made ready once.
+    #[test]
+    fn each_side_fights_in_its_own_skin() {
+        let (made, ctx) = (Made::new("skins"), egui::Context::default());
+        let mut look = made.look(&ctx);
+        let letters = look.suit(None).dress.letters.clone().expect("letters");
+        for (side, accent) in [(None, ACCENTS[0]), (Some("ARM"), ACCENTS[0]), (Some("CORE"), ACCENTS[1]), (Some("cybran"), ACCENTS[1]), (Some("AEON"), ACCENTS[2])] {
+            let suit = look.suit(side);
+            assert_eq!((suit.grade.colour(Palette::REBORN.accent), suit.dress.light), (accent, Some(accent)), "{side:?}");
+            assert!(suit.dress.make.is_some() && suit.dress.art.is_none() && suit.dress.letters.as_ref().is_some_and(|own| Arc::ptr_eq(own, &letters)), "{side:?}");
+        }
+        let mut worn = |side: &str| std::ptr::from_ref(look.suit(Some(side)));
+        assert!(worn("CORE") == worn("CYBRAN") && worn("CORE") != worn("AEON"));
+        // Steelwork that does not read: TA Reborn's, in the theme's colours all the same, its panels in the theme's art.
+        std::fs::write(made.dir.join("menus/supcom/steel/uef.txt"), "scale 1\n").unwrap();
+        let mut look = made.look(&ctx);
+        assert!(look.suit(None).dress.make.is_none() && look.suit(Some("CORE")).dress.make.is_some());
+        assert!(look.suit(None).dress.art.is_some() && look.suit(Some("CORE")).dress.art.is_none());
+        assert_eq!(look.suit(None).grade.colour(Palette::REBORN.accent), ACCENTS[0]);
+    }
+
+    /// What is put on for what is drawn in a look is taken off after it; only the letters stay the context's, until it is
+    /// dressed otherwise.
+    #[test]
+    fn what_is_put_on_is_taken_off() {
+        let (made, ctx) = (Made::new("dress"), egui::Context::default());
+        crate::theme::install_compact(&ctx);
+        let title = || {
+            let mut wide = 0.0;
+            ctx.run_ui(Default::default(), |ui| wide = ui.painter().layout_no_wrap("SKIRMISH".to_owned(), ta_ui::theme::display(30.0), Color32::WHITE).size().x).drop_without_applying_deltas();
+            wide
+        };
+        let ours = title();
+        let dress = made.look(&ctx).suit(Some("CORE")).dress.clone();
+        assert!(!ta_ui::steel::is_themed());
+        dress.put_on(&ctx);
+        assert!(ta_ui::steel::is_themed() && ta_ui::steel::behind().is_some(), "the Core's, whose buttons have lights of their own");
+        let theirs = title();
+        Dress::take_off();
+        assert!(!ta_ui::steel::is_themed() && ta_ui::steel::behind().is_none());
+        assert!((theirs - ours).abs() > 1.0 && title() == theirs, "{theirs}, not {ours}");
+        let dark = ta_render::sand_table::Tone::default();
+        assert_ne!(crate::sand_table::light(&ctx), dark, "the light on the table is the Core's");
+        Dress::default().put_on(&ctx);
+        assert!(!ta_ui::steel::is_themed() && title() == ours && crate::sand_table::light(&ctx) == dark);
+        Dress::take_off();
+    }
+
+    /// The pictures of a dress, in the wall over a battle decided and round the panels, are the window's they were made in:
+    /// they are taken off with it, and the other window wears the rest of it without them.
+    #[test]
+    fn a_dresses_pictures_stay_in_their_window() {
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        ta_ui::motion::set_reduced(&ctx, true);
+        let [hung, border] = ["hung", "border"].map(|name| ctx.load_texture(name, ColorImage::filled([4, 2], Color32::WHITE), TextureOptions::LINEAR));
+        let (picture, table) = make_files("wall #203040 #101820 #40608040 32");
+        let make = Make::read(&picture, &table).unwrap();
+        let art = ta_ui::panel::PanelArt { pieces: std::array::from_fn(|_| border.clone()), middle: Color32::BLACK };
+        let dress = Dress { art: Some(art), make: Some(make.clone()), letters: None, light: Some(ACCENTS[0]), wall: Some(hung.clone()) };
+        // Whether the picture in the wall and the art round a panel are drawn. (An area is laid out unseen first.)
+        let drawn = || {
+            let mut there = [false; 2];
+            for _ in 0..2 {
+                let output = ctx.run_ui(Default::default(), |ui| {
+                    let screen = ui.max_rect();
+                    ta_ui::title::wall(ui.painter(), screen, 0.0);
+                    ta_ui::panel::strip_in(ui.ctx(), "a strip", screen, screen.center().x, |ui| ui.label("Words"));
+                });
+                let prims = ctx.tessellate(output.shapes.clone(), 1.0);
+                there = [&hung, &border].map(|of| prims.iter().any(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == of.id())));
+                output.drop_without_applying_deltas();
+            }
+            there
+        };
+        dress.clone().put_on(&ctx);
+        assert_eq!(drawn(), [true, true]);
+        Dress::take_off();
+        // (Another make's wall after it, with nothing said of a picture.)
+        ta_ui::steel::set_make(Some(make));
+        assert_eq!(drawn(), [false, false]);
+        dress.abroad().put_on(&ctx);
+        assert!(drawn() == [false, false] && ta_ui::steel::is_themed());
+        assert_ne!(crate::sand_table::light(&ctx), ta_render::sand_table::Tone::default());
+        Dress::take_off();
+    }
+
+    /// Colours of a make's own are left as they are, the rest of its steelwork graded as ever, but for its steel, which is drawn as
+    /// it was made; a texture of glyphs in an ink goes with the letters, no other picture does.
+    #[test]
+    fn a_makes_own_colours_and_other_pictures_stay() {
+        let theme = MenuTheme::parse(DRESSED).unwrap();
+        let ctx = egui::Context::default();
+        crate::theme::install_compact(&ctx);
+        let _up = Up::new();
+        let own = Color32::from_rgb(1, 200, 3);
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(300.0, 200.0));
+            let mut works = ta_ui::steel::Works::new(ui.ctx(), 1.0);
+            works.fill(rect, Palette::REBORN.panel);
+            works.own(true).fill(rect, own);
+            works.own(false).frame(rect);
+            ui.painter().add(works.done());
+        });
+        let mut prims = ctx.tessellate(output.shapes.clone(), 1.0);
+        output.drop_without_applying_deltas();
+        let ink = Palette::REBORN.accent;
+        for texture in [7, 9] {
+            let mut picture = egui::Mesh::with_texture(egui::TextureId::User(texture));
+            picture.vertices.push(egui::epaint::Vertex { pos: egui::Pos2::ZERO, uv: egui::Pos2::ZERO, color: ink });
+            prims.push(egui::ClippedPrimitive { clip_rect: egui::Rect::EVERYTHING, primitive: egui::epaint::Primitive::Mesh(picture) });
+        }
+        let colours = |prims: &[egui::ClippedPrimitive]| -> Vec<Vec<Color32>> {
+            prims.iter().filter_map(|p| match &p.primitive { egui::epaint::Primitive::Mesh(m) => Some(m.vertices.iter().map(|v| v.color).collect()), _ => None }).collect()
+        };
+        let before = colours(&prims);
+        Grade::of_look(&theme.palette, true).apply(&mut prims, Some(egui::TextureId::User(9)));
+        let after = colours(&prims);
+        let count = |of: &[Vec<Color32>], colour: Color32| of.iter().flatten().filter(|c| **c == colour).count();
+        assert!(count(&before, own) >= 4 && count(&after, own) == count(&before, own), "the make's own");
+        assert!(count(&before, Palette::REBORN.panel) >= 4 && count(&after, Palette::REBORN.panel) == 0 && count(&after, theme.palette.panel) >= 4);
+        assert!(count(&before, Color32::WHITE) >= 32 && count(&after, Color32::WHITE) == count(&before, Color32::WHITE), "its steel as it was made");
+        let [.., picture, glyphs] = &after[..] else { panic!("no pictures") };
+        assert_eq!((picture[0], glyphs[0]), (ink, theme.palette.accent));
+    }
+
+    /// METAL's and ENERGY's bars and names run through the shades of the theme's own metal and energy, in each of its
+    /// skins, and not towards the colours of what is beside them.
+    #[test]
+    fn the_stores_run_through_the_themes_own_shades() {
+        let theme = MenuTheme::parse(DRESSED).unwrap();
+        let near = |a: Color32, b: Color32, by: u8| a.to_array().iter().zip(b.to_array()).all(|(a, b)| a.abs_diff(b) <= by);
+        let reborn = Palette::REBORN;
+        for palette in [&theme.palette, &theme.skins[0].palette, &theme.skins[1].palette] {
+            let mut grade = Grade::of_look(palette, true);
+            for (was, is, letters) in [(reborn.metal_bar, palette.metal_bar, ta_ui::metal::METAL_LETTERS), (reborn.energy_bar, palette.energy_bar, ta_ui::metal::ENERGY_LETTERS)] {
+                assert!(was != is);
+                assert_eq!(grade.colour(was), is);
+                for (to, much) in [(Color32::BLACK, 0.12), (Color32::BLACK, 0.45), (Color32::WHITE, 0.32)] {
+                    let (from, to) = (was.lerp_to_gamma(to, much), is.lerp_to_gamma(to, much));
+                    assert!(near(grade.colour(from), to, 4), "{from:?} goes to {:?}, not {to:?}", grade.colour(from));
+                }
+                for two in letters.windows(2) {
+                    for k in 0..=4 {
+                        let shade = two[0].1.lerp_to_gamma(two[1].1, k as f32 / 4.0);
+                        let ends = [two[0].1, two[1].1].map(|c| ta_ui::theme::retinted(c, was, is));
+                        let to = ends[0].lerp_to_gamma(ends[1], k as f32 / 4.0);
+                        assert!(near(grade.colour(shade), to, 8), "{shade:?} goes to {:?}, not {to:?}", grade.colour(shade));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A battle loads in the skin of its player's side, the rest in the theme's own; at the game's start as well as in a
+    /// theme in use, whose steelwork is handed on once that skin has been worn; a film's picture is its first.
+    #[test]
+    fn a_battle_loads_in_its_players_skin() {
+        let (made, ctx) = (Made::new("loads"), egui::Context::default());
+        let mut look = made.look(&ctx);
+        for round in 0..2 {
+            for used in [None, Some(&look)] {
+                for (side, accent) in [(None, ACCENTS[0]), (Some("ARM"), ACCENTS[0]), (Some("CORE"), ACCENTS[1]), (Some("AEON"), ACCENTS[2])] {
+                    let mut loading = loading_look(used, &made.vfs, side, 0).expect("a look");
+                    assert_eq!((loading.suit.grade.colour(Palette::REBORN.accent), loading.suit.dress.light), (accent, Some(accent)), "{side:?}");
+                    assert!(loading.suit.dress.letters.is_some() && loading.suit.dress.art.is_none());
+                    assert_eq!(loading.picture.expect("a picture").size, [8, 6]);
+                    ta_ui::steel::set_make(loading.suit.dress.make);
+                    let (themed, lights) = (ta_ui::steel::is_themed(), ta_ui::steel::behind().is_some());
+                    ta_ui::steel::set_make(None);
+                    assert_eq!((themed, lights), (true, side == Some("CORE")), "{side:?}, round {round}");
+                }
+            }
+            look.suit(Some("CORE"));
+        }
+        assert_eq!(loading_look(None, &made.vfs, None, 1).and_then(|look| look.picture).expect("the film's").size, [48, 32]);
+    }
+
+    /// What a look paints at `time`: whether anything, and each picture of it with how much of it is seen.
+    fn painted(ctx: &egui::Context, look: &mut Look, time: f64, title: bool, still: Still) -> (bool, Vec<(egui::TextureId, u8)>) {
+        let input = egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), ..Default::default() };
+        let mut any = false;
+        let output = ctx.run_ui(input, |ui| {
+            let painter = ui.ctx().layer_painter(egui::LayerId::background());
+            any = look.paint(&painter, ui.ctx().content_rect(), title, still);
+        });
+        let seen = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => Some((mesh.texture_id, mesh.vertices[0].color.a())),
+            _ => None,
+        }).collect();
+        output.drop_without_applying_deltas();
+        (any, seen)
+    }
+
+    /// The film plays behind the title page, coming in over the pictures and hiding them once it is there; behind the
+    /// other pages those stand, and it goes as it came. With reduced motion there is none of it.
+    #[test]
+    fn a_film_plays_behind_the_title_page() {
+        let (made, ctx) = (Made::new("film"), egui::Context::default());
+        let mut look = made.look(&ctx);
+        let mut time = 0.0;
+        // (Its picture first, which a worker decodes.)
+        wait_for(|| { time += 0.01; let (any, seen) = painted(&ctx, &mut look, time, false, CAPTURED); any.then_some(seen) });
+        assert!(look.film.is_none(), "nothing of it is read before there is a title page");
+        let mut frames = |look: &mut Look, title: bool, still: Still, count: usize| -> Vec<Vec<(egui::TextureId, u8)>> {
+            (0..count).map(|_| { time += 1.0 / 30.0; let (any, seen) = painted(&ctx, look, time, title, still); assert!(any); seen }).collect()
+        };
+        let coming = frames(&mut look, true, CAPTURED, 40);
+        let film = look.film.as_ref().and_then(Film::picture).expect("the film").id();
+        let much = |seen: &[(egui::TextureId, u8)]| seen.iter().find(|(of, _)| *of == film).map_or(0, |(_, much)| *much);
+        let share: Vec<u8> = coming.iter().map(|seen| much(seen)).collect();
+        assert!(share.windows(2).all(|two| two[1] >= two[0]) && share[2] < 128 && share[10] > 40 && share[39] == 255, "it comes in within {FILM_FADE} s: {share:?}");
+        assert!(coming[5].len() == 2 && coming[39].len() == 1, "over the pictures, which it hides once it is there");
+        let going = frames(&mut look, false, CAPTURED, 30);
+        assert!(much(&going[3]) > 0 && much(&going[29]) == 0 && going[29].len() == 1 && going[29][0].1 == 255, "{going:?}");
+        // At rest meanwhile, it goes on from the picture it stood at, not from where it would be by now.
+        let mut goes_on = |look: &mut Look, after: f64| {
+            time += after;
+            let mut another = false;
+            ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                written(ui.ctx());
+                look.paint(&ui.ctx().layer_painter(egui::LayerId::background()), ui.ctx().content_rect(), true, CAPTURED);
+                another = written(ui.ctx());
+            }).drop_without_applying_deltas();
+            another
+        };
+        assert!(!goes_on(&mut look, 5.0) && goes_on(&mut look, 0.05));
+        let mut frames = |look: &mut Look, count: usize| (0..count).map(|_| { time += 1.0 / 30.0; painted(&ctx, look, time, true, STILL).1 }).collect::<Vec<_>>();
+        assert!(frames(&mut look, 30)[29].iter().all(|(of, _)| *of != film), "none with reduced motion");
+        look.let_go();
+        assert!(look.film.is_none() && look.pictures.held.is_empty());
+    }
+
+    /// The film the game started under goes on behind the title page, there from the first frame of it.
+    #[test]
+    fn the_film_the_game_started_under_goes_on() {
+        let (made, ctx) = (Made::new("goes-on"), egui::Context::default());
+        let mut film = film_to_start_under(None, &made.vfs, false).expect("its film");
+        ctx.run_ui(Default::default(), |ui| { assert!(film.at(ui.ctx(), 0.0, true).is_some()); }).drop_without_applying_deltas();
+        let mut look = made.look(&ctx);
+        look.go_on_with(film.carried());
+        let (any, seen) = painted(&ctx, &mut look, 1.0, true, CAPTURED);
+        assert!(any && matches!(seen[..], [(_, 255)]), "{seen:?}");
+        // On the way back from a battle too, where another page than the title's was the last before it, without the film.
+        let mut time = 2.0;
+        wait_for(|| { time += 0.1; let (_, seen) = painted(&ctx, &mut look, time, false, CAPTURED); (seen.len() == 1 && look.film.as_ref().and_then(Film::picture).is_none_or(|film| film.id() != seen[0].0)).then_some(()) });
+        look.let_go();
+        let mut film = film_to_start_under(Some(&look), &made.vfs, false).expect("its film");
+        ctx.run_ui(Default::default(), |ui| { assert!(film.at(ui.ctx(), 0.0, true).is_some()); }).drop_without_applying_deltas();
+        look.go_on_with(film.carried());
+        let (any, seen) = painted(&ctx, &mut look, time + 5.0, true, CAPTURED);
+        assert!(any && matches!(seen[..], [(_, 255)]), "{seen:?}");
+        // Which film that is: the theme's in use, or that of the game's files; none where the title page plays none.
+        assert!(film_to_start_under(Some(&look), &made.vfs, false).is_some() && film_to_start_under(Some(&look), &made.vfs, true).is_none());
+        look.theme.film = None;
+        assert!(film_to_start_under(Some(&look), &made.vfs, false).is_none());
+        look.theme.film = Some("menus/supcom/gone.m1v".into());
+        assert!(film_to_start_under(Some(&look), &made.vfs, false).is_none());
+        assert!(film_to_start_under(None, &Arc::new(ta_vfs::Vfs::new()), false).is_none());
+    }
+
+    /// A picture grows slowly while it is shown; with reduced motion it stands as it is.
+    #[test]
+    fn a_picture_grows_but_not_with_reduced_motion() {
+        let (made, ctx) = (Made::new("grows"), egui::Context::default());
+        let mut look = made.look(&ctx);
+        // (Where its first corner is, and what of the picture is there.)
+        let mut corner = |time: f64, still: Still| {
+            let output = ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                look.paint(&ui.ctx().layer_painter(egui::LayerId::background()), ui.ctx().content_rect(), false, still);
+            });
+            let first = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => Some((mesh.vertices[0].pos, mesh.vertices[0].uv)),
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            first
+        };
+        let first = wait_for(|| corner(1.0, CAPTURED));
+        let on = corner(9.0, CAPTURED).expect("the same picture");
+        assert!(on != first && corner(17.0, CAPTURED).is_some_and(|later| later != on));
+        assert!(corner(18.0, STILL) == Some(first) && corner(22.0, STILL) == Some(first));
+    }
+
+    /// A film among the pictures plays while it is shown, stands at its first picture with reduced motion, and is passed over
+    /// where it does not read.
+    #[test]
+    fn a_film_among_the_pictures_plays() {
+        let made = Made::new("among");
+        std::fs::write(made.dir.join("menus/supcom/broken.m1v"), b"no film").unwrap();
+        let mut vfs = ta_vfs::Vfs::new();
+        vfs.mount_mod_dir(&made.dir, "theme").unwrap();
+        let mut pictures = Pictures::new(vec!["menus/supcom/broken.m1v".into(), "menus/supcom/film.m1v".into()], Arc::new(vfs), 0);
+        let ctx = egui::Context::default();
+        // (Whether one was painted, how large the film's is, and whether it is another than the frame before.)
+        let mut frame = |now: f64, still: Still| {
+            let (mut any, mut shown) = (false, None);
+            ctx.run_ui(Default::default(), |ui| {
+                written(ui.ctx());
+                let painter = ui.ctx().layer_painter(egui::LayerId::background());
+                any = pictures.paint(ui.ctx(), &painter, ui.ctx().content_rect(), now, still);
+                if let Some(Held::Film(film)) = pictures.held.get(&1) { shown = film.picture().map(|picture| (picture.size(), written(ui.ctx()))); }
+            }).drop_without_applying_deltas();
+            any.then_some(shown)
+        };
+        let mut now = 0.0;
+        assert_eq!(wait_for(|| { now += 0.04; frame(now, CAPTURED) }), Some(([48, 32], true)));
+        for (later, still, another) in [(0.2, CAPTURED, true), (0.4, STILL, false), (0.6, STILL, false), (0.8, CAPTURED, false), (1.0, CAPTURED, true)] {
+            assert_eq!(frame(now + later, still), Some(Some(([48, 32], another))), "{later} s later");
+        }
+        assert!(pictures.broken.contains(&0) && pictures.shown == 1);
+    }
+
+    /// The picture for the wall over a battle decided is read once there is such a wall, that of the side's own skin; one
+    /// that is not there leaves the wall bare.
+    #[test]
+    fn a_picture_hangs_over_a_battle_decided() {
+        let (made, ctx) = (Made::new("result"), egui::Context::default());
+        let mut look = made.look(&ctx);
+        for (side, size) in [("ARM", Some([4, 2])), ("CORE", Some([6, 2])), ("AEON", None)] {
+            let suit = look.suit(Some(side));
+            assert!(suit.dress.wall.is_none() && matches!(suit.result, Hung::Kept(Some(_))), "{side}: not before");
+            wait_for(|| { suit.hang_the_result(&ctx, &made.vfs); matches!(suit.result, Hung::Done).then_some(()) });
+            assert_eq!(suit.dress.wall.as_ref().map(TextureHandle::size), size, "{side}");
+        }
+    }
 
     /// The battle takes the look on the battlefield with the modern HUD; never with the classic
     /// interface (TA's own), off the battlefield, or without a theme in use.
@@ -658,13 +1479,13 @@ mod tests {
             vfs.mount_mod_dir(&dir, "menus").unwrap();
             vfs
         };
-        let look = loading_look(None, &mount(), 7).expect("a theme");
-        assert_eq!(look.palette.text, Color32::from_rgb(0xba, 0xdb, 0xdb));
+        let mut look = loading_look(None, &mount(), None, 7).expect("a theme");
+        assert_eq!(look.suit.grade.colour(Palette::REBORN.text), Color32::from_rgb(0xba, 0xdb, 0xdb));
         let picture = look.picture.expect("its picture");
         assert_eq!((picture.size, picture.pixels[0]), ([4, 2], Color32::from_rgb(200, 40, 20)));
         std::fs::write(dir.join(THEME), theme("broken.dds")).unwrap();
-        assert!(loading_look(None, &mount(), 7).is_some_and(|look| look.picture.is_none()), "its colours, without the picture");
-        assert!(loading_look(None, &ta_vfs::Vfs::new(), 7).is_none());
+        assert!(loading_look(None, &mount(), None, 7).is_some_and(|look| look.picture.is_none()), "its colours, without the picture");
+        assert!(loading_look(None, &ta_vfs::Vfs::new(), None, 7).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -749,7 +1570,7 @@ PREVIOUS = "sounds/supcom-menus/ui_back_mousedown.wav"
         for frame in 0..400 {
             ctx.run_ui(Default::default(), |ui| {
                 let painter = ui.ctx().layer_painter(egui::LayerId::background());
-                painted = shown.paint(ui.ctx(), &painter, ui.ctx().content_rect(), frame as f64 / 30.0, true);
+                painted = shown.paint(ui.ctx(), &painter, ui.ctx().content_rect(), frame as f64 / 30.0, STILL);
             }).drop_without_applying_deltas();
             if painted {
                 break;
@@ -760,7 +1581,7 @@ PREVIOUS = "sounds/supcom-menus/ui_back_mousedown.wav"
         assert!(shown.broken.contains(&0) && shown.shown == 1, "the broken one passed over");
         assert!(shown.decoding.is_none(), "nothing decoding again");
         shown.let_go();
-        assert!(shown.textures.is_empty());
+        assert!(shown.held.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -781,7 +1602,7 @@ PREVIOUS = "sounds/supcom-menus/ui_back_mousedown.wav"
             let mut painted = true;
             ctx.run_ui(Default::default(), |ui| {
                 let painter = ui.ctx().layer_painter(egui::LayerId::background());
-                painted = shown.paint(ui.ctx(), &painter, ui.ctx().content_rect(), frame as f64 / 30.0, true);
+                painted = shown.paint(ui.ctx(), &painter, ui.ctx().content_rect(), frame as f64 / 30.0, STILL);
             }).drop_without_applying_deltas();
             assert!(!painted);
             if !shown.readable() {
@@ -793,7 +1614,7 @@ PREVIOUS = "sounds/supcom-menus/ui_back_mousedown.wav"
         // (And again, now that it is known: nothing to show, at once.)
         ctx.run_ui(Default::default(), |ui| {
             let painter = ui.ctx().layer_painter(egui::LayerId::background());
-            assert!(!shown.paint(ui.ctx(), &painter, ui.ctx().content_rect(), 20.0, true));
+            assert!(!shown.paint(ui.ctx(), &painter, ui.ctx().content_rect(), 20.0, STILL));
         }).drop_without_applying_deltas();
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -865,7 +1686,7 @@ PREVIOUS = "sounds/supcom-menus/ui_back_mousedown.wav"
         };
         let before = colours(&prims);
         let works = prims.iter().position(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m) if ta_ui::steel::made_for(m).is_some())).expect("the steelwork's mesh");
-        Grade::new(&theme.palette).apply(&mut prims);
+        Grade::new(&theme.palette).apply(&mut prims, None);
         let after = colours(&prims);
         assert_eq!(after.last(), before.last(), "a picture stays");
         let mut steel = 0;

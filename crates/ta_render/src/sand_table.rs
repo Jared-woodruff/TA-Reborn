@@ -1023,6 +1023,7 @@ struct Uniform {
     home: [f32; 4],
     starts: [[f32; 4]; STARTS],
     colours: [[f32; 4]; STARTS],
+    tone: [f32; 4],
 }
 
 #[repr(C)]
@@ -1054,8 +1055,26 @@ pub struct Laid {
     card: bool,
 }
 
+/// The light of the plate the table turns on, of its glass and of the marks on it, in a look that is not TA Reborn's own:
+/// theirs turned into this colour, each as bright as it was.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tone([f32; 4]);
+
+impl Tone {
+    /// The light of `colour` (sRGB); black is TA Reborn's own.
+    pub fn of(colour: [u8; 3]) -> Tone {
+        let lut = srgb_to_linear_lut();
+        let c = colour.map(|v| lut[v as usize]);
+        let light = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        if light <= 1e-4 { return Tone::default(); }
+        Tone([c[0] / light, c[1] / light, c[2] / light, 1.0])
+    }
+}
+
 /// What draws the table: its pipelines and the targets it is drawn in.
 pub struct SandTable {
+    /// The light of its plate.
+    pub tone: Tone,
     layout: wgpu::BindGroupLayout,
     plate: wgpu::RenderPipeline,
     tray: wgpu::RenderPipeline,
@@ -1174,6 +1193,7 @@ impl SandTable {
             ..Default::default()
         });
         SandTable {
+            tone: Tone::default(),
             plate: make("sand table: plate", "vs_plate", "fs_plate", &[], false),
             tray: make("sand table: tray", "vs_box", "fs_box", &two, false),
             ground: make("sand table: ground", "vs_ground", "fs_ground", &[], false),
@@ -1321,6 +1341,7 @@ impl SandTable {
         // (The plate as wide as the slab's corners need.)
         u.lamp = [sight.lamp.x, sight.lamp.y, sight.lamp.z, sight.shape.half.length() + 0.24];
         u.stand[3] = if laid.card { 0.0 } else { sight.rise };
+        u.tone = self.tone.0;
         let gathering = gathering.filter(|g| g.night > 0.0 && !laid.card);
         if let Some(g) = gathering {
             u.war = [g.lit.clamp(0.0, 1.0), g.night.clamp(0.0, 1.0), g.columns.max(0.0), g.starts.len() as f32];
@@ -1425,6 +1446,19 @@ fn tray(half: Vec2) -> [BoxInstance; TRAY] {
 pub(crate) mod tests {
     use super::*;
     use ta_formats::tnt::FEATURE_NONE;
+
+    /// The light of a look is its colour at a lightness of one, so that what is lit in it is as bright as it was; none is TA
+    /// Reborn's own.
+    #[test]
+    fn a_tone_is_as_bright_as_what_it_tones() {
+        for colour in [[90, 160, 255], [226, 87, 58], [255, 255, 255], [3, 9, 4]] {
+            let Tone([r, g, b, much]) = Tone::of(colour);
+            assert!((0.2126 * r + 0.7152 * g + 0.0722 * b - 1.0).abs() < 1e-3 && much == 1.0, "{colour:?}: {r} {g} {b}");
+        }
+        let Tone([r, g, b, _]) = Tone::of([226, 87, 58]);
+        assert!(r > g && g > b);
+        assert_eq!((Tone::of([0, 0, 0]), Tone::default().0), (Tone::default(), [0.0; 4]));
+    }
 
     /// A map `w` × `h` cells (multiples of 2) of ground `height` high under a sea at `sea`, its
     /// art one colour but where `art` paints a tile (tile x, y).

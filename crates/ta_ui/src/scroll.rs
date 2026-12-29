@@ -18,7 +18,7 @@ use std::ops::Range;
 use egui::layers::ShapeIdx;
 use egui::scroll_area::ScrollAreaOutput;
 use egui::style::{ScrollFadeStyle, ScrollStyle};
-use egui::{Color32, FocusDirection, Id, Key, LayerId, Margin, Modifiers, Painter, Rangef, Rect, ScrollArea, Sense, Shape, Ui, WidgetInfo, WidgetType, emath, pos2};
+use egui::{Color32, FocusDirection, Id, Key, LayerId, Margin, Modifiers, Painter, Rangef, Rect, ScrollArea, Sense, Shape, Ui, UiBuilder, WidgetInfo, WidgetType, emath, pos2};
 
 use crate::metal;
 use crate::steel::{self, Works};
@@ -105,6 +105,9 @@ pub fn show<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, add: impl FnOnce(&
     show_as(ui, area, behind, false, 0.0, add)
 }
 
+/// What fills a scroll area's room is given this much less than is seen of it ([`show_as`]).
+const HAIR: f32 = 0.0625;
+
 /// How far a page's bar stands from its window's edge.
 const PAGE_EDGE: f32 = 6.0;
 
@@ -144,20 +147,25 @@ fn show_as<R>(ui: &mut Ui, area: ScrollArea, behind: Behind, rows: bool, outer: 
     let area = if lane.held.is_some() { area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible) } else { area };
     let mut width = 0.0;
     let mut laid = begin(ui);
-    // (The contents get the scroll style back, for scroll areas of their own.)
     let out = area.show_viewport(ui, |ui, seen| {
-        ui.spacing_mut().scroll = own;
-        width = ui.available_width();
-        let view = seen.translate(ui.max_rect().min.to_vec2());
-        let inner = add(ui);
-        reveal_focused_child(ui, view);
-        laid.ends(ui);
-        laid.top = ui.max_rect().top();
-        laid.foot = ui.min_rect().bottom();
-        if pad > 0.0 {
-            ui.add_space(pad);
-        }
-        inner
+        // (egui rounds the contents' edges to whole pixels, which can give them one more than is seen of them: what
+        // fills its room to the last of it had a bar with nothing to scroll.)
+        let room = Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), (seen.height() - HAIR).max(0.0)));
+        ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
+            // (The contents get the scroll style back, for scroll areas of their own.)
+            ui.spacing_mut().scroll = own;
+            width = ui.available_width();
+            let view = seen.translate(ui.max_rect().min.to_vec2());
+            let inner = add(ui);
+            reveal_focused_child(ui, view);
+            laid.ends(ui);
+            laid.top = ui.max_rect().top();
+            laid.foot = ui.min_rect().bottom();
+            if pad > 0.0 {
+                ui.add_space(pad);
+            }
+            inner
+        }).inner
     });
     ui.spacing_mut().scroll = own;
     lane.settle(out.id, width, out.content_size.y);
@@ -968,6 +976,39 @@ mod tests {
         let (offset, left) = run(key(), true);
         assert!(offset > 100.0, "focused viewport should page down: {offset}");
         assert!(!left);
+    }
+
+    /// What fills a scroll area's room to the last of it has no bar, wherever the area stands and at every scale of
+    /// the interface. (egui rounds the contents' edges to whole pixels: they were given up to one more than is seen of
+    /// them, and had a bar with nothing to scroll.)
+    #[test]
+    fn contents_that_fill_their_room_have_no_bar() {
+        let ctx = egui::Context::default();
+        let mut wrong = Vec::new();
+        for scale in [1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.4] {
+            for (top, height) in (0..12).flat_map(|top| (0..12).map(move |height| (top as f32 / 12.0, 180.0 + height as f32 / 12.0))) {
+                let (mut given, mut foot, mut seen) = (0.0, 0.0, 0.0);
+                for _ in 0..3 {
+                    let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 240.0))), ..Default::default() };
+                    raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
+                    ctx.run_ui(raw, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.add_space(top);
+                        let area = ScrollArea::vertical().id_salt(("full", scale.to_bits(), top.to_bits(), height.to_bits())).max_height(height).auto_shrink([false, false]);
+                        let out = show(ui, area, Behind::Plate, |ui| {
+                            given = ui.available_width();
+                            ui.allocate_space(egui::vec2(ui.available_width(), 31.0));
+                            ui.allocate_space(ui.available_size()).1.bottom()
+                        });
+                        (foot, seen) = (out.inner, out.inner_rect.bottom());
+                    }).drop_without_applying_deltas();
+                }
+                if given < 320.0 - LANE * 0.5 || (foot - seen).abs() > 1.0 / scale + 0.1 {
+                    wrong.push((scale, top, height, given, foot - seen));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} with a bar, or not filled: {:?}", wrong.len(), &wrong[..wrong.len().min(6)]);
     }
 
     /// The arrows scroll the view that has the focus, which keeps it until there is no more to see that

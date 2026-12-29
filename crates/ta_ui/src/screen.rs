@@ -98,7 +98,7 @@ impl Screen {
     /// [`Screen::glass`], in `colour` (a warm one, for words).
     pub fn glass_of(&self, ui: &Ui, colour: Color32) {
         let mut works = Works::new(ui.ctx(), self.weight);
-        works.of(self.path.expand(steel::reach(self.weight))).glass(self.path, colour);
+        works.of(self.path.expand(steel::reach(self.weight))).pane(self.path, colour);
         ui.painter().add(works.done());
     }
 

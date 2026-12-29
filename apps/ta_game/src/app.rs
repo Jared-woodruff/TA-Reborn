@@ -37,7 +37,7 @@ use crate::loading::arrival::Arrival;
 use crate::loading::scene::Scene;
 use crate::loading::steps::{self, Step, Work};
 use crate::loading::told::{Showing, Told};
-use crate::loading::world::{Left, Making, World};
+use crate::loading::world::{Left, Making, Of, World};
 use crate::menu::{Menu, MenuAction};
 use crate::minimap::Minimap;
 use crate::setup::{Assets, Controller, GameSetup, SlotSetup};
@@ -1287,8 +1287,18 @@ impl App {
         // (The menus' theme has a loading screen of its own look, and every benchmark the same one.)
         let themed = !benchmark && settings.gameplay.menu_theme == ta_config::MenuTheme::ForgedAlliance;
         let mut first = None;
+        // (A menu theme's film stands behind the game's own start in place of the world from orbit, and goes on behind its
+        // title page.)
+        let film = if themed && matches!(show, Show::World(_)) {
+            let still = settings.gameplay.reduced_motion || settings.gameplay.reduced_flashes;
+            let (look, vfs) = self.state.as_ref().map_or((None, &self.vfs), |state| (state.menu_look.as_ref(), &state.assets.vfs));
+            crate::menu_theme::film_to_start_under(look, vfs, still)
+        } else { None };
+        // (In a menu theme's look, a battle's is in the skin of the player's side.)
+        let mut side = None;
         match show {
             Show::Battle(scene, ticks, world, table) => {
+                side = scene.side().map(str::to_owned);
                 host.set_scene(*scene, ticks);
                 first = table;
                 if let Some(world) = world {
@@ -1296,17 +1306,18 @@ impl App {
                     host.set_world(world);
                 }
             }
-            Show::World(left) if !benchmark && !themed => {
-                let orbit = match &self.orbit {
-                    Some(orbit) => Making::There(orbit.clone()),
-                    None => {
+            Show::World(left) if !benchmark && (!themed || film.is_some()) => {
+                let of = match (film, &self.orbit) {
+                    (Some(film), _) => Of::Film(film),
+                    (None, Some(orbit)) => Of::Orbit(Making::There(orbit.clone())),
+                    (None, None) => {
                         let (making, work) = Making::begin(&host_device);
                         first = work;
-                        making
+                        Of::Orbit(making)
                     }
                 };
                 let (plain, gentle) = (settings.gameplay.reduced_motion, settings.gameplay.reduced_flashes);
-                let mut world = if self.state.is_some() { World::back(orbit, left, plain, gentle) } else { World::start(orbit, plain, gentle) };
+                let mut world = if self.state.is_some() { World::back(of, left, plain, gentle) } else { World::start(of, plain, gentle) };
                 if self.state.is_none() && straight_into_battle(&self.args) {
                     world.before_a_battle(steps::ASSETS);
                 }
@@ -1327,7 +1338,7 @@ impl App {
                 None => (None, self.vfs.clone()),
             };
             let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            if let Some(look) = crate::menu_theme::loading_look(look, &vfs, seed) {
+            if let Some(look) = crate::menu_theme::loading_look(look, &vfs, side.as_deref(), seed) {
                 picture = look.picture.clone();
                 host.set_look(look);
             }
@@ -3504,6 +3515,10 @@ impl State {
         let title = self.screen == Screen::Menu && self.pending.is_none() && self.menu.at_title() && !self.menu_film.as_ref().is_some_and(|f| f.shows_a_skin());
         let sky = self.arrival.as_mut().filter(|a| title && a.under()).and_then(Arrival::give_name);
         self.menu.take_name(sky);
+        // (In a menu theme that has a film, it is the one behind the title page that goes on.)
+        if let Some(film) = self.arrival.as_mut().and_then(Arrival::give_film) && let Some(look) = &mut self.menu_look {
+            look.go_on_with(film);
+        }
         if let Some(arrival) = &mut self.arrival && let Some(film) = &mut self.menu_film {
             film.come_from_a_picture(arrival.covers_for());
         }
@@ -7237,25 +7252,33 @@ impl State {
         // (A tip put away, and the hints the player asked to hear no more of: kept in the settings.)
         let mut tip_put_away = false;
         let mut hints_changed = false;
-        // The menus' theme (MENU THEME): its pictures behind the menus in place of the film (not
-        // while a unit is on show, nor the credits' film), its panels' art while they are drawn,
-        // its sounds while they are shown.
-        let themed_menus = screen == Screen::Menu && self.showroom.is_none() && self.credits_show.is_none();
+        // The menus' theme (MENU THEME): its panels' art while they are drawn, its sounds while they are
+        // shown (not over the credits' film); and its film and pictures behind the menus in place of ours (nor
+        // while a unit is on show, in a world of its own).
+        let themed_menus = screen == Screen::Menu && self.credits_show.is_none();
+        let pictured = themed_menus && self.showroom.is_none();
         // (And the battle, its HUD and its pages and dialogs, with the modern HUD.)
         let themed_battle = crate::menu_theme::battle_in_look(self.menu_look.is_some(), screen == Screen::Playing, hud.classic);
-        let panel_art = self.menu_look.as_ref().filter(|_| themed_menus || themed_battle).and_then(|look| look.art.clone());
+        // (In a battle, in the skin of the side of the player whose interface is shown.)
+        let side = themed_battle.then(|| game.sim.players.get(game.hud_player() as usize).map(|p| p.side.clone())).flatten();
+        let decided = themed_battle && game.outcome.is_some();
+        let dress = self.menu_look.as_mut().filter(|_| themed_menus || themed_battle).map(|look| {
+            let suit = look.suit(side.as_deref());
+            if decided { suit.hang_the_result(&self.egui.ctx, &self.assets.vfs); }
+            suit.dress.clone()
+        }).unwrap_or_default();
         // (Out of the menus, their pictures let go of: decoded again on the way back.)
-        if !themed_menus && let Some(look) = self.menu_look.as_mut() {
-            look.pictures.let_go();
+        if !pictured && let Some(look) = self.menu_look.as_mut() {
+            look.let_go();
         }
-        let mut menu_look = self.menu_look.as_mut().filter(|_| themed_menus);
+        let mut menu_look = self.menu_look.as_mut().filter(|_| pictured);
         let pictures_cover = menu_look.as_ref().is_some_and(|look| look.covers());
-        ta_ui::panel::set_art(panel_art);
+        dress.put_on(&self.egui.ctx);
         // (Its clicks with its look: in the menus, and in a battle drawn in it.)
         audio.set_in_menus(screen == Screen::Menu || themed_battle);
         let reduced_motion = settings.gameplay.reduced_motion;
         let mut menu_pictures_shown = false;
-        // (How many of the interface's shapes, its first ones, are the wall's.)
+        // (How many of the interface's shapes, its first ones, are the wall's, or a menu theme's film's and pictures'.)
         let mut wall_shapes = 0;
         (menu.wall, menu.themed, menu.walled) = (wall, pictures_cover, false);
         menu.film = self.menu_film.as_ref().filter(|_| self.showroom.is_none() && !pictures_cover).map(|f| f.showing(game));
@@ -7300,18 +7323,20 @@ impl State {
                 film_action = film.page(ui, seeking);
                 return;
             }
-            // (The menus' theme's pictures, behind everything of the menus.)
+            // (The menus' theme's film and pictures, behind everything of the menus.)
+            let title = menu.page == crate::menu::Page::Title && !*options_open;
             if let Some(look) = menu_look.as_deref_mut() {
                 let ctx = ui.ctx().clone();
                 let painter = ctx.layer_painter(egui::LayerId::background());
-                menu_pictures_shown = look.pictures.paint(&ctx, &painter, ctx.content_rect(), ctx.input(|i| i.time), reduced_motion);
+                let still = crate::menu_theme::Still { pictures: reduced_motion, film: reduced_motion || settings.gameplay.reduced_flashes, captured: capturing };
+                menu_pictures_shown = look.paint(&painter, ctx.content_rect(), title, still);
+                wall_shapes = ctx.graphics(|g| g.get(egui::LayerId::background()).map_or(0, |list| list.next_idx().0));
             }
             // The wall, behind everything of the menus, both sides' signs on it round the title; it goes as
             // the film steps forward from behind it.
             let film_watch = menu.film.as_ref().map_or(0.0, |f| f.watch);
             if wall && film_watch < 1.0 {
                 let ctx = ui.ctx().clone();
-                let title = menu.page == crate::menu::Page::Title && !*options_open;
                 let signs = if reduced_motion { if title { 1.0 } else { 0.0 } } else { ctx.animate_bool_with_time(egui::Id::new("title_signs"), title, ta_ui::panel::PAGE_TIME) };
                 let mut painter = ctx.layer_painter(egui::LayerId::background());
                 painter.multiply_opacity(1.0 - film_watch);
@@ -7704,7 +7729,7 @@ impl State {
             self.end_clip_previews();
         }
         // (The menus' theme's art for this pass alone; whether its pictures stood behind them.)
-        ta_ui::panel::set_art(None);
+        crate::menu_theme::Dress::take_off();
         self.menu_pictures_shown = menu_pictures_shown || self.menu.walled;
         self.result_walled = (self.game.debrief.take_walled() || self.benchmark.as_ref().is_some_and(|b| b.walled())) && self.screen == Screen::Playing;
         crate::ui_walk::frame(&self.egui.ctx, &output, self.frames);
@@ -7748,7 +7773,7 @@ impl State {
         let mut prims = self.egui.ctx.tessellate(output.shapes, ppp);
         // (The menus in their theme's colours, and the battle.)
         if (themed_menus || themed_battle) && let Some(look) = self.menu_look.as_mut() {
-            look.grade.apply(&mut prims);
+            look.suit(side.as_deref()).grade.apply(&mut prims, crate::hud_icons::texture(&self.egui.ctx));
         }
         // (The loading screen's picture let go of once its curtain has lifted.)
         if self.curtain.is_none() {
@@ -9259,7 +9284,8 @@ impl State {
             companion.hud.theme_pictures = self.theme_applied.pictures.clone();
         }
         let themed = !battle || crate::menu_theme::battle_in_look(true, true, self.hud.classic);
-        let grade = self.menu_look.as_mut().filter(|_| themed).map(|look| &mut look.grade);
+        let side = battle.then(|| self.game.sim.players.get(self.game.hud_player() as usize).map(|p| p.side.clone())).flatten();
+        let look = self.menu_look.as_mut().filter(|_| themed).map(|look| look.suit(side.as_deref()));
         let (game, camera, vfs) = (&mut self.game, &mut self.camera, &self.assets.vfs);
         companion.snapshot = snapshot;
         let every_battle = self.settings.gameplay.companion;
@@ -9268,7 +9294,7 @@ impl State {
         // moved the film's camera.)
         let input = self.film.is_none();
         let held = held_modifiers(self.input.modifiers);
-        let (sound, took) = companion.frame(&self.egui.ctx, input, held, grade, |ui, hud, minimap| hud.companion_page(ui, vfs, game, camera, minimap, view));
+        let (sound, took) = companion.frame(&self.egui.ctx, input, held, look, |ui, hud, minimap| hud.companion_page(ui, vfs, game, camera, minimap, view));
         if let Some(sound) = sound {
             self.audio.play_interface(sound.event());
         }
@@ -9289,10 +9315,10 @@ impl State {
         let key = self.game.keys.text_or("companion", "");
         let display = companion.display_label();
         let every_battle = self.settings.gameplay.companion;
-        let grade = self.menu_look.as_mut().map(|look| &mut look.grade);
+        let look = self.menu_look.as_mut().map(|look| look.suit(told.and_then(|told| told.side)));
         let (game, camera, assets) = (&mut self.game, &mut self.camera, &self.assets);
         let held = held_modifiers(self.input.modifiers);
-        let (sound, _) = companion.frame(&self.egui.ctx, true, held, grade, |ui, hud, minimap| {
+        let (sound, _) = companion.frame(&self.egui.ctx, true, held, look, |ui, hud, minimap| {
             // (The map as the table has it, or read and drawn on a worker: the loading screen's frames
             // never wait for it.)
             let picture = battle.and_then(|(_, map)| match told {

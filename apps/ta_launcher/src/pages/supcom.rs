@@ -1,9 +1,9 @@
 //! The dialog that imports Supreme Commander: Forged Alliance's maps (`crate::supcom`), its
 //! factions (`crate::supcom_factions`), its music (`crate::supcom_music`) and its look for the
 //! menus (`crate::supcom_menus`), a tab each: where the game is, its maps (and the player's own)
-//! with the game's pictures of them to choose from, its four factions with their units counted and
-//! their commanders' pictures, its soundtrack's tracks by their parts, or its interface's colours,
-//! pictures, art, sounds and menu music, and the import under way (or how the last went). The dialog is as tall
+//! with the game's pictures of them to choose from, its four factions with their units counted, each its
+//! commander before its gate, its soundtrack's tracks by their parts under its menu theme (to be heard, too), or its
+//! interface's film, light and pictures, and the import under way (or how the last went). The dialog is as tall
 //! on every tab: the tabs stay at its top and each tab's contents scroll under them where they run
 //! past the room. The maps are a wall of their pictures, searched by name; it ends between two rows and
 //! draws only the rows in sight, and one past either edge for the keys to reach (each map's picture uploaded
@@ -17,7 +17,8 @@ use ta_ui::i18n::{n, t, tf};
 use ta_ui::panel::{Exit, Panel};
 use ta_ui::tooltip::TooltipExt as _;
 
-use super::supcom_made::cover;
+use super::supcom_made::{LINE_GAP, Raised, Said, Tile, TileBox, cover, state_mark, tile_words};
+use super::supcom_stage::{ALONE, Caption, Scene, Shown};
 use crate::app::{Action, LauncherApp};
 use crate::library;
 use crate::supcom::{self, Phase, State, Tab};
@@ -48,11 +49,16 @@ const FOOTER: f32 = 44.0;
 const FAILED_HEIGHT: f32 = 96.0;
 /// The tallest the list of what could not be read grows (it scrolls beyond).
 const SKIPPED_HEIGHT: f32 = 120.0;
-/// A faction's commander's picture (its build picture, as the game shows it) and its card.
-const PORTRAIT: f32 = 64.0;
-const FACTION_ROW: f32 = PORTRAIT + 8.0;
-/// The narrowest a faction's card is: two stand in a row where they fit.
-const FACTION_CARD: f32 = 330.0;
+/// The narrowest a faction's picture is (the four stand in a row where they fit, else two), the least it is high, and
+/// the room between two rows of them.
+const FACTION_LEAST: f32 = 156.0;
+const FACTION_LOW: f32 = 128.0;
+const ROWS_APART: f32 = 14.0;
+/// The stage over the music's tracks: the tallest it is, and the room left under it for them (they scroll).
+const THEME: f32 = 236.0;
+const UNDER_THEME: f32 = 120.0;
+/// The shape of the menus' film, for the tallest it is shown.
+const FILM: f32 = 9.0 / 16.0;
 /// The narrowest a track's line is in the music's list (up to three stand in a row), its height,
 /// and the room between two in a row (wide: a track's length and the next one's name stay apart).
 const TRACK: f32 = 240.0;
@@ -103,34 +109,24 @@ pub(super) struct Asked {
     pub(super) actions: Vec<Action>,
 }
 
-/// A map's, a faction's or a wizard's part's card, to choose it by.
+/// A part of the wizard's as a card to choose it by, where there is no room for larger pictures.
 pub(super) struct Pick<'a> {
-    /// Its own id, the same wherever it is in the list (as rows scroll in and out of sight, an id
-    /// counted from what came before it would change, and the keys' focus be lost).
+    /// Its own id, the same whatever stands before it (an id counted from that would change, and the keys' focus be lost).
     pub(super) id: egui::Id,
     pub(super) width: f32,
-    /// Its height; with `wrap`, at least this, taller where its lines need it.
+    /// Its height at least: taller where its lines need it.
     pub(super) height: f32,
-    /// Its picture, in its square (with `crop`, its middle square, not squeezed into it); where
-    /// it has none, `glyph` on the dark square, else the square alone.
+    /// Its picture's middle square; where it has none, `glyph` on the dark square, else the square alone.
     pub(super) picture: Option<egui::TextureHandle>,
-    pub(super) crop: bool,
     pub(super) glyph: Option<widgets::Glyph>,
     pub(super) picture_side: f32,
     pub(super) title: &'a str,
-    pub(super) title_size: f32,
     /// The lines under the title: their words and colour.
     pub(super) lines: &'a [(&'a str, Color32)],
-    /// The lines wrap (else each is cut short to its room).
-    pub(super) wrap: bool,
-    /// Whether it was imported before (its mark, and the mark's colour).
-    pub(super) mark: Option<(&'a str, Color32)>,
     /// What the card says, for screen readers (its box's name).
     pub(super) spoken: &'a str,
-    /// Why it cannot be chosen now: an import under way (a wizard's part: why it cannot be made).
+    /// Why it cannot be chosen now.
     pub(super) held: Option<&'a str>,
-    /// What the pointer resting on it shows.
-    pub(super) hover: Option<&'a str>,
 }
 
 impl LauncherApp {
@@ -219,8 +215,14 @@ impl LauncherApp {
 
     pub(crate) fn supcom_dialog(&mut self, ctx: &egui::Context) {
         if !self.supcom.open {
+            self.sounds.forget_listened();
             return;
         }
+        // What the pictures and films of the game's are taken from: the copy in use.
+        if let Some(game) = self.supcom.game_at(Tab::Maps).or_else(|| self.supcom.game_at(self.supcom.tab)) {
+            self.supcom.reels.follow(game.as_ref());
+        }
+        self.supcom.reels.poll(ctx);
         // (The wizard in the tabs' place: nothing imported yet, its import under way...)
         if self.supcom.wizard.shown {
             self.wizard_dialog(ctx);
@@ -525,8 +527,11 @@ impl LauncherApp {
 
     /// Whether where the game is goes without saying: with little height, a copy found and nothing the matter with
     /// it, until its mark is pressed ([`LauncherApp::source_mark`]).
-    pub(super) fn source_folded(&self, ctx: &egui::Context) -> bool {
-        low(ctx) && self.supcom.checking().is_none() && self.supcom.folder_error.is_none()
+    pub(super) fn source_folded(&self, ctx: &egui::Context) -> bool { low(ctx) && self.source_known(ctx) }
+
+    /// The same, whatever height there is (the wizard's: its room is the stage's).
+    pub(super) fn source_known(&self, ctx: &egui::Context) -> bool {
+        self.supcom.checking().is_none() && self.supcom.folder_error.is_none()
             && self.supcom.found().is_some_and(|found| found.install.is_some() && found.picked_gone.is_none() && found.error.is_none())
             && !ctx.data(|d| d.get_temp(source_shown())).unwrap_or(false)
     }
@@ -542,7 +547,8 @@ impl LauncherApp {
         }
     }
 
-    /// The factions' tab: what it does, where the game is, and its four factions to choose from.
+    /// The factions' tab: what it does, where the game is, and its four factions to choose from, each its commander before
+    /// its gate; while they are made, their units coming through it.
     fn factions_body(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let importing = self.supcom.factions.importing();
         intro(ui, t("Its four factions, each a side to play, made from your own copy of the game."), t("Supreme Commander: Forged Alliance's four factions, made into TA Reborn units from your own copy of the game to play in skirmish, against each other and TA's own: every unit and building with the game's own model, paint and numbers, in its faction's build menus."));
@@ -574,47 +580,66 @@ impl LauncherApp {
             ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(WARN)).wrap());
         }
         ui.add_space(space::XS);
-        // The factions, two to a row where they fit.
-        let width = ui.available_width();
-        let columns = (((width + GAP) / (FACTION_CARD + GAP)).floor() as usize).clamp(1, 2);
-        let card = ((width - GAP * (columns - 1) as f32) / columns as f32).max(1.0);
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-            for row in found.factions.chunks(columns) {
-                ui.horizontal(|ui| {
-                    for entry in row {
-                        self.faction_card(ui, entry, held, card);
-                    }
-                });
-            }
-        });
-        // (Made again, the mod holds the factions chosen only.)
+        // What is said under them: made again, the mod holds the factions chosen only; and once made, it is on, and the
+        // units it adds are compared with the other players' online.
+        let mut under = Vec::new();
         if found.factions.iter().any(|e| e.state != State::New && !self.supcom.factions.is_chosen(e.side())) {
-            ui.add(egui::Label::new(RichText::new(t("The factions not chosen are taken out of the mod when it is made again.")).color(WARN)).wrap());
+            under.push((t("The factions not chosen are taken out of the mod when it is made again."), WARN));
         }
-        // (The mod is turned on once made, and the units it adds are compared with the other
-        // players' online: said where the factions are chosen.)
-        ui.add(egui::Label::new(RichText::new(t("Once made, the factions' mod is on: choose a faction as a player's side when you set up a skirmish. Online, everyone in a battle needs it, made by the same version of TA Reborn; turn it off on the Mods page to join battles without it.")).color(STEEL)).wrap());
+        under.push((t("Once made, the factions' mod is on: choose a faction as a player's side when you set up a skirmish. Online, everyone in a battle needs it, made by the same version of TA Reborn; turn it off on the Mods page to join battles without it."), STEEL));
+        let width = ui.available_width();
+        let said: f32 = under.iter().map(|(words, _)| widgets::wrapped_galley(ui, RichText::new(*words), width).size().y + ui.spacing().item_spacing.y).sum();
+        let room = ui.available_height() - said - space::S - ui.spacing().item_spacing.y - 1.0;
+        if !(importing && self.stage_alone(ui, room, |app, _| app.making_shown(Tab::Factions))) {
+            self.faction_cards(ui, &found.factions, held, room);
+        }
+        ui.add_space(space::S);
+        for (words, colour) in under {
+            ui.add(egui::Label::new(RichText::new(words).color(colour)).wrap());
+        }
     }
 
-    /// A faction: its box, its commander's picture, its name, its units by kind, and whether it
-    /// was imported before.
-    fn faction_card(&mut self, ui: &mut Ui, entry: &supcom_factions::Entry, held: Option<&'static str>, width: f32) {
+    /// The factions side by side in `room` (two in a row, or one, in a narrow window), each a switch for its box.
+    fn faction_cards(&mut self, ui: &mut Ui, factions: &[supcom_factions::Entry], held: Option<&'static str>, room: f32) {
+        let width = ui.available_width();
+        let columns = [4, 2, 1].map(|columns| columns.min(factions.len().max(1))).into_iter().find(|&columns| width >= columns as f32 * (FACTION_LEAST + GAP) - GAP).unwrap_or(1);
+        let across = ((width - GAP * (columns - 1) as f32) / columns as f32).floor().max(1.0);
+        let tiles: Vec<Tile> = factions.iter().map(|entry| self.faction_tile(entry, held)).collect();
+        let words = tiles.iter().map(|tile| tile_words(ui, tile, across, Said::ALL).0).fold(0.0, f32::max).ceil();
+        let rows = factions.len().div_ceil(columns) as f32;
+        let tall = ((room - ROWS_APART * (rows - 1.0)) / rows - words).min(across * 1.6).max(FACTION_LOW).floor();
+        let stride = vec2(across + GAP, tall + words + ROWS_APART);
+        let origin = ui.cursor().min.round();
+        for (i, (tile, entry)) in tiles.iter().zip(factions).enumerate() {
+            let whole = Rect::from_min_size(origin + stride * vec2((i % columns) as f32, (i / columns) as f32), vec2(across, tall + words));
+            let picture = Rect::from_min_size(whole.min, vec2(across, tall));
+            let words = Rect::from_min_max(egui::pos2(whole.left(), picture.bottom() + LINE_GAP), whole.max);
+            if self.part_tile(ui, tile, whole, picture, words, Said::ALL).0 {
+                let on = !self.supcom.factions.is_chosen(entry.side());
+                self.supcom.factions.choose(entry.side(), on);
+            }
+        }
+        ui.allocate_rect(Rect::from_min_size(origin, vec2(width, rows * stride.y - ROWS_APART)), Sense::hover());
+    }
+
+    /// A faction: its commander's picture with its box in it, its units by kind, and whether it was imported before.
+    fn faction_tile(&self, entry: &supcom_factions::Entry, held: Option<&'static str>) -> Tile {
         let side = entry.side();
         let units = tf("{n} units", &[("n", &entry.units())]);
         let kinds = tf("{buildings} buildings · {land} land · {air} air · {naval} naval", &[("buildings", &entry.buildings), ("land", &entry.land), ("air", &entry.air), ("naval", &entry.naval)]);
-        let mark = entry.state.label().map(|label| (t(label), if entry.state == State::Imported { GREEN } else { WARN }));
-        let spoken = match mark {
-            Some((mark, _)) => tf("{side}, {units}, {kinds}, {state}", &[("side", &side), ("units", &units), ("kinds", &kinds), ("state", &mark)]),
+        let state = entry.state.label().map(|label| (t(label), if entry.state == State::Imported { GREEN } else { WARN }));
+        let spoken = match state {
+            Some((state, _)) => tf("{side}, {units}, {kinds}, {state}", &[("side", &side), ("units", &units), ("kinds", &kinds), ("state", &state)]),
             None => tf("{side}, {units}, {kinds}", &[("side", &side), ("units", &units), ("kinds", &kinds)]),
         };
-        let mut chosen = self.supcom.factions.is_chosen(side);
-        let picture = self.supcom.factions.texture(ui.ctx(), side);
-        let lines = [(units.as_str(), TEXT), (kinds.as_str(), STEEL)];
-        let pick = Pick { id: egui::Id::new(("supcom_faction", side)), width, height: FACTION_ROW, picture, crop: false, glyph: None, picture_side: PORTRAIT, title: side, title_size: 15.0, lines: &lines, wrap: false, mark, spoken: &spoken, held, hover: None };
-        let (toggled, _) = pick_card(ui, &pick, &mut chosen);
-        if toggled {
-            self.supcom.factions.choose(side, chosen);
+        let ticked = self.supcom.factions.is_chosen(side);
+        Tile {
+            side: Some(side),
+            raised: if ticked { Raised::WHOLE } else { Raised::DARK },
+            state,
+            words: vec![(units, TEXT), (kinds, STEEL)],
+            pick: Some(TileBox { ticked, held: held.map(str::to_string), spoken }),
+            ..Tile::of(Tab::Factions)
         }
     }
 
@@ -643,6 +668,15 @@ impl LauncherApp {
         if found.state == State::Outdated {
             ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(WARN)).wrap());
         }
+        // Its menu theme, to see and to hear; while it is made, the track in hand.
+        let theme = found.tracks.iter().find(|track| track.part == ta_supcom::soundtrack::Part::Menu).map(|track| (supcom_music::track_name(track), clock(track.seconds)));
+        self.stage_alone(ui, (ui.available_height() - UNDER_THEME).clamp(ALONE, THEME), |app, _| {
+            if app.supcom.music.importing() {
+                return app.making_shown(Tab::Music);
+            }
+            let (title, end) = theme.unwrap_or_default();
+            Shown { scene: Scene::Part(Tab::Music), caption: Caption { title, end, ..Default::default() }, part: None }
+        });
         // The tracks by their parts: a heading each, the tracks under it, up to three in a row.
         let width = ui.available_width();
         let columns = (((width + TRACK_GAP) / (TRACK + TRACK_GAP)).floor() as usize).clamp(1, 3);
@@ -670,11 +704,10 @@ impl LauncherApp {
         ui.add(egui::Label::new(RichText::new(t("Once made, the music's mod is on, and SOUNDTRACK goes from TA to FORGED ALLIANCE (back to TA once the mod is turned off): in Settings, Sound, it plays Total Annihilation's music, Forged Alliance's, both, or by side (Forged Alliance's while you command one of its factions). The jukebox lists its tracks. Online, the other players need not have it.")).color(STEEL)).wrap());
     }
 
-    /// The menus' tab: what it does, where the game is, and what the copy has of the look: its
-    /// pictures (the first few), its colours as swatches, its sounds and its menu music (it is
-    /// made whole: nothing to choose).
+    /// The menus' tab: what it does, where the game is, and what the copy has of the look: its film, the light each
+    /// side's panels are in, and its pictures (the first few; it is made whole: nothing to choose).
     fn menus_body(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        intro(ui, t("Its look for TA Reborn's menus, made from your own copy of the game."), t("Supreme Commander: Forged Alliance's look for the menus in the game (this launcher keeps its own), made from your own copy of the game: its colours, its pictures behind the menus, its panels' border art, its interface sounds and its menu music. The menus keep their layout."));
+        intro(ui, t("Its look for TA Reborn's menus and battles, made from your own copy of the game."), t("Supreme Commander: Forged Alliance's look for the game itself (this launcher keeps its own), made from your own copy of it: the film behind its main menu, its panels and buttons in each faction's light, its lettering, its pictures, its interface sounds and its menu music. The menus and the battle keep their layout."));
         ui.add_space(space::S);
         self.supcom_source(ui, actions);
         let Some(found) = self.supcom.menus.found() else { return };
@@ -693,51 +726,69 @@ impl LauncherApp {
         if found.state == State::Outdated {
             ui.add(egui::Label::new(RichText::new(t(supcom::OUTDATED)).color(WARN)).wrap());
         }
-        // The pictures: as many as fit in a row.
-        ui.add_space(space::XS);
-        ui.label(widgets::caption("PICTURES"));
-        let width = ui.available_width();
-        let side = supcom_menus::PICTURE_WIDTH;
-        let fit = (((width + GAP) / (side + GAP)).floor() as usize).max(1);
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        // Its film, as it is behind the menus: as large as what stands under it leaves it (as high as that was last
+        // frame), up to the whole of it.
+        let words = supcom_menus::detail(contents);
+        let (ctx, kept) = (ui.ctx().clone(), egui::Id::new("supcom_menus_under"));
+        let under = ctx.data(|d| d.get_temp::<f32>(kept)).unwrap_or(120.0);
+        let tall = (ui.available_height() - under).min(ui.available_width() * FILM).max(ALONE).floor();
+        self.stage_alone(ui, tall, |app, _| {
+            if app.supcom.menus.importing() {
+                return app.making_shown(Tab::Menus);
+            }
+            Shown { scene: Scene::Part(Tab::Menus), caption: Caption { words, ..Default::default() }, part: None }
+        });
+        let foot = ui.cursor().top();
+        // The light each side's panels are in, with the sides it is for.
+        let lights = supcom_menus::lights(contents);
+        if !lights.is_empty() {
+            ui.add_space(space::XS);
             ui.horizontal_wrapped(|ui| {
-                for name in contents.pictures.iter().take(supcom_menus::PICTURES_SHOWN.min(fit)) {
-                    let (rect, _) = ui.allocate_exact_size(vec2(side, side * 0.75), Sense::hover());
-                    match self.supcom.menus.texture(ui.ctx(), name) {
-                        Some(texture) => {
-                            ui.painter().image(texture.id(), rect, cover(&texture, rect), Color32::WHITE);
-                        }
-                        None => {
-                            ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(120));
-                        }
-                    }
-                    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, STEEL.gamma_multiply(0.5)), StrokeKind::Inside);
+                ui.spacing_mut().item_spacing = vec2(18.0, 4.0);
+                ui.label(widgets::caption("EACH SIDE'S LIGHT"));
+                for (sides, colour) in lights {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 7.0;
+                        let (rect, _) = ui.allocate_exact_size(vec2(34.0, 12.0), Sense::hover());
+                        ui.painter().rect_filled(rect, CornerRadius::ZERO, colour);
+                        ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_black_alpha(160)), StrokeKind::Inside);
+                        ui.label(RichText::new(sides).color(TEXT));
+                    });
                 }
             });
-        });
-        // Its colours, each with what it is for.
-        ui.add_space(space::XS);
-        ui.label(widgets::caption("COLOURS"));
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
-            for (label, colour) in supcom_menus::swatches(contents) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 16.0), Sense::hover());
-                    ui.painter().rect_filled(rect, CornerRadius::ZERO, colour);
-                    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_black_alpha(160)), StrokeKind::Inside);
-                    ui.label(RichText::new(t(label)).color(TEXT));
+        }
+        // The pictures behind the menus, where the copy has no film: as many as fit in a row.
+        if !contents.film {
+            ui.add_space(space::XS);
+            ui.label(widgets::caption("PICTURES"));
+            let side = supcom_menus::PICTURE_WIDTH;
+            let fit = (((ui.available_width() + GAP) / (side + GAP)).floor() as usize).max(1);
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+                ui.horizontal_wrapped(|ui| {
+                    for name in contents.pictures.iter().take(supcom_menus::PICTURES_SHOWN.min(fit)) {
+                        let (rect, _) = ui.allocate_exact_size(vec2(side, side * 0.75), Sense::hover());
+                        match self.supcom.menus.texture(ui.ctx(), name) {
+                            Some(texture) => {
+                                ui.painter().image(texture.id(), rect, cover(&texture, rect), Color32::WHITE);
+                            }
+                            None => {
+                                ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(120));
+                            }
+                        }
+                        ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, STEEL.gamma_multiply(0.5)), StrokeKind::Inside);
+                    }
                 });
-            }
-        });
-        // Its sounds and music.
+            });
+        }
         ui.add_space(space::XS);
-        let music = contents.music_seconds.map_or_else(|| t("none").to_string(), clock);
-        ui.add(egui::Label::new(RichText::new(tf("Panel art: {panel} · Menu music: {music}", &[("panel", &if contents.panel { t("yes") } else { t("none") }), ("music", &music)])).color(STEEL)).wrap());
-        ui.add_space(space::S);
         // (Made, the mod is on, and the game's MENU THEME chooses it.)
-        ui.add(egui::Label::new(RichText::new(t("Once made, the mod is on, and MENU THEME goes to FORGED ALLIANCE (back to TA REBORN once the mod is turned off): change that in Settings, Interface. The battle keeps its own look. Online, the other players need not have it.")).color(STEEL)).wrap());
+        ui.add(egui::Label::new(RichText::new(t("Once made, MENU THEME goes to FORGED ALLIANCE: change it in Settings, Interface, or turn the mod off. In battle the panels and buttons are in your side's light. Online, the other players need not have it.")).color(STEEL)).wrap());
+        let took = (ui.min_rect().bottom() - foot + ui.spacing().item_spacing.y).ceil();
+        if (took - under).abs() > 0.5 {
+            ctx.data_mut(|d| d.insert_temp(kept, took));
+            ctx.request_repaint();
+        }
     }
 
     /// Where the game is (or that it was not found, or could not be looked for) as the tab shown
@@ -955,10 +1006,7 @@ impl LauncherApp {
         painter.galley(egui::pos2(rect.left() + 8.0, foot - facts.size().y), facts, TEXT);
         painter.galley(egui::pos2(rect.left() + 8.0, top), title, TEXT_BRIGHT);
         if let Some((mark, colour)) = mark {
-            let mark = widgets::fitted_galley(ui, |size| RichText::new(mark).font(strong(size)).color(colour), 9.5, (rect.width() - 52.0).max(1.0), 0.75);
-            let at = egui::pos2(rect.right() - mark.size().x - 9.0, rect.top() + 8.0);
-            painter.rect_filled(Rect::from_min_size(at, mark.size()).expand2(vec2(5.0, 3.0)), CornerRadius::ZERO, Color32::from_black_alpha(190));
-            painter.galley(at, mark, colour);
+            state_mark(ui, rect, mark, colour);
         }
         let (width, rim) = if chosen { (2.0, LIVE) } else if hot { (1.0, TEXT) } else { (1.0, STEEL.gamma_multiply(0.5)) };
         painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(width, rim), StrokeKind::Inside);
@@ -1008,27 +1056,18 @@ impl LauncherApp {
     }
 }
 
-/// A card to choose a map, a faction or a part of the wizard by: a click anywhere on it ticks its
-/// box; only the box takes the keys, named with all the card says. Whether it was ticked or
-/// unticked, and its box.
+/// A card to choose a part of the wizard by: a click anywhere on it ticks its box; only the box takes the keys, named
+/// with all the card says. Whether it was ticked or unticked, and its box.
 pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (bool, Response) {
-    // Its words first: its mark at the top right, its title in the room the mark leaves beside
-    // it, its lines under them (wrapped, they make the card as tall as they need).
+    // Its words first: its title, cut to its room, and its lines wrapped under it, which make the card as tall as they
+    // need.
     let text_left = 38.0 + pick.picture_side + 12.0;
     let room = (pick.width - text_left - 8.0).max(1.0);
-    let (mark, title, lines) = {
-        let galley = |words: &str, font: egui::FontId, colour: Color32, room: f32, mode: egui::TextWrapMode| egui::WidgetText::from(RichText::new(words).font(font).color(colour)).into_galley(ui, Some(mode), room, egui::TextStyle::Body);
-        let cut = egui::TextWrapMode::Truncate;
-        let mark = pick.mark.map(|(label, colour)| (galley(label, strong(9.5), colour, room, cut), colour));
-        let title_room = mark.as_ref().map_or(room, |(mark, _)| (room - mark.size().x - 8.0).max(1.0));
-        let title = galley(pick.title, strong(pick.title_size), TEXT_BRIGHT, title_room, cut);
-        let mode = if pick.wrap { egui::TextWrapMode::Wrap } else { cut };
-        let lines: Vec<_> = pick.lines.iter().map(|(words, colour)| (galley(words, body(12.5), *colour, room, mode), *colour)).collect();
-        (mark, title, lines)
-    };
+    let galley = |words: &str, font: egui::FontId, colour: Color32, mode: egui::TextWrapMode| egui::WidgetText::from(RichText::new(words).font(font).color(colour)).into_galley(ui, Some(mode), room, egui::TextStyle::Body);
+    let title = galley(pick.title, strong(15.0), TEXT_BRIGHT, egui::TextWrapMode::Truncate);
+    let lines: Vec<_> = pick.lines.iter().map(|(words, colour)| (galley(words, body(12.5), *colour, egui::TextWrapMode::Wrap), *colour)).collect();
     let tall = title.size().y + 4.0 + lines.iter().map(|(line, _)| line.size().y).sum::<f32>();
-    let height = if pick.wrap { pick.height.max(tall + 12.0) } else { pick.height };
-    let (_, rect) = ui.allocate_space(vec2(pick.width, height));
+    let (_, rect) = ui.allocate_space(vec2(pick.width, pick.height.max(tall + 12.0)));
     // (All it takes, its plate painted or not: cut at a list's foot, a card is left out, and one that
     // showed only its picture and words was as the pointer came to it. And it comes into sight whole as
     // its box takes the keys.)
@@ -1051,8 +1090,7 @@ pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (boo
     let picture = Rect::from_min_size(rect.min + vec2(38.0, (rect.height() - pick.picture_side) / 2.0), vec2(pick.picture_side, pick.picture_side));
     match &pick.picture {
         Some(texture) => {
-            let uv = if pick.crop { super::getmods::square_uv(texture) } else { Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)) };
-            painter.image(texture.id(), picture, uv, Color32::WHITE);
+            painter.image(texture.id(), picture, super::getmods::square_uv(texture), Color32::WHITE);
         }
         None => {
             painter.rect_filled(picture, CornerRadius::ZERO, Color32::from_black_alpha(120));
@@ -1072,13 +1110,9 @@ pub(super) fn pick_card(ui: &mut Ui, pick: &Pick<'_>, chosen: &mut bool) -> (boo
         painter.galley(egui::pos2(text_x, y), line, colour);
         y += height;
     }
-    if let Some((mark, colour)) = mark {
-        painter.galley(egui::pos2(rect.right() - mark.size().x - 8.0, rect.top() + 6.0), mark, colour);
-    }
-    let response = match (pick.held, pick.hover) {
-        (Some(why), _) => response.hover_tip(why),
-        (None, Some(hover)) => response.on_hover_text(hover),
-        (None, None) => response,
+    let response = match pick.held {
+        Some(why) => response.hover_tip(why),
+        None => response,
     };
     if response.clicked() && free {
         *chosen = !*chosen;
@@ -1244,14 +1278,14 @@ fn supcom_footer(ui: &mut Ui, footer: &Footer, asked: &mut Asked) {
             // (Why IMPORT cannot be pressed, in words: a greyed button takes no keys to say it.)
             let off = footer.off && !footer.importing;
             if off {
-                ui.add(egui::Label::new(RichText::new(t("Imported, but turned off on the Mods page.")).color(WARN)).wrap());
+                beside_in(ui, t("Imported, but turned off on the Mods page."), WARN, close.rect.height());
             }
             if let Some((summary, colour, _)) = outcome {
                 beside_in(ui, summary, *colour, close.rect.height());
             } else if let Some(why) = why {
-                ui.add(egui::Label::new(RichText::new(why).color(if footer.blocked.is_some() { WARN } else { STEEL })).wrap());
+                beside_in(ui, why, if footer.blocked.is_some() { WARN } else { STEEL }, close.rect.height());
             } else if footer.current && !off {
-                ui.add(egui::Label::new(RichText::new(t("Imported and up to date.")).color(GREEN)).wrap());
+                beside_in(ui, t("Imported and up to date."), GREEN, close.rect.height());
             } else if let Some(takes) = &footer.takes {
                 beside(ui, takes, close.rect.height());
             }
@@ -1262,7 +1296,7 @@ fn supcom_footer(ui: &mut Ui, footer: &Footer, asked: &mut Asked) {
 }
 
 /// What is chosen takes, beside a row of buttons `tall`: on two lines where one is too short, no taller than they
-/// are, so that what stands over them keeps its room.
+/// are, so that what stands over them keeps its room (and never on under them, a word by itself).
 pub(super) fn beside(ui: &mut Ui, takes: &str, tall: f32) {
     beside_in(ui, takes, STEEL, tall);
 }
@@ -1324,22 +1358,34 @@ fn game_needed(ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(space::XS);
     widgets::card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        ui.label(RichText::new(t("SUPREME COMMANDER: FORGED ALLIANCE NEEDED")).font(strong(15.0)).color(TEXT_BRIGHT));
-        ui.add(egui::Label::new(RichText::new(t("The maps, factions, music and menus' look are made on your computer from your own installed copy of Supreme Commander: Forged Alliance: GOG's Gold Edition, or Steam's Forged Alliance. The original Supreme Commander alone will not do. TA Reborn downloads nothing of it and includes none of it.")).color(TEXT)).wrap());
-        ui.add(egui::Label::new(RichText::new(t("It looks for GOG's, Steam's and a boxed copy. Installed it since this opened? LOOK AGAIN. Installed it somewhere else? CHOOSE FOLDER… above.")).color(STEEL)).wrap());
+        ui.label(RichText::new(t(NEEDED)).font(strong(15.0)).color(TEXT_BRIGHT));
+        needed_words(ui);
         ui.add_space(space::XS);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            for (label, url) in [(n("GET IT ON GOG"), ta_supcom::install::GOG_STORE_URL), (n("GET IT ON STEAM"), ta_supcom::install::STEAM_STORE_URL)] {
-                if ui.add(ActionButton::secondary(label)).hover_tip(url).clicked() {
-                    actions.push(Action::OpenUrl(url.into()));
-                }
-            }
-            if ui.add(ActionButton::secondary("LOOK AGAIN")).hover_tip(t("Look for Supreme Commander: Forged Alliance again.")).clicked() {
-                actions.push(Action::SupcomLookAgain);
-            }
+            stores_and_look(ui, actions);
         });
     });
+}
+
+pub(super) const NEEDED: &str = n("SUPREME COMMANDER: FORGED ALLIANCE NEEDED");
+
+/// What the import needs, and what of it is TA Reborn's.
+pub(super) fn needed_words(ui: &mut Ui) {
+    ui.add(egui::Label::new(RichText::new(t("The maps, factions, music and menus' look are made on your computer from your own installed copy of Supreme Commander: Forged Alliance: GOG's Gold Edition, or Steam's Forged Alliance. The original Supreme Commander alone will not do. TA Reborn downloads nothing of it and includes none of it.")).color(TEXT)).wrap());
+    ui.add(egui::Label::new(RichText::new(t("It looks for GOG's, Steam's and a boxed copy. Installed it since this opened? LOOK AGAIN. Installed it somewhere else? CHOOSE FOLDER…")).color(STEEL)).wrap());
+}
+
+/// Where to get the game, and LOOK AGAIN.
+pub(super) fn stores_and_look(ui: &mut Ui, actions: &mut Vec<Action>) {
+    for (label, url) in [(n("GET IT ON GOG"), ta_supcom::install::GOG_STORE_URL), (n("GET IT ON STEAM"), ta_supcom::install::STEAM_STORE_URL)] {
+        if ui.add(ActionButton::secondary(label)).hover_tip(url).clicked() {
+            actions.push(Action::OpenUrl(url.into()));
+        }
+    }
+    if ui.add(ActionButton::secondary("LOOK AGAIN")).hover_tip(t("Look for Supreme Commander: Forged Alliance again.")).clicked() {
+        actions.push(Action::SupcomLookAgain);
+    }
 }
 
 /// What a copy of the game is called on its switch: its store's name, or what it is.
@@ -1417,7 +1463,7 @@ mod tests {
     /// sounds and the music, the mod as `state`; with a picture each.
     fn menus_found(state: State) -> (supcom_menus::Found, supcom_menus::Pictures) {
         let skin = ta_supcom::menus::Skin { colours: vec![("fontColor".into(), [0xba, 0xdb, 0xdb, 0xff]), ("bodyColor".into(), [0x6f, 0xaf, 0xaf, 0xff]), ("panelColor".into(), [0x4a, 0x5d, 0x6b, 0xff])] };
-        let contents = ta_supcom::menus::Contents { skin, pictures: vec!["space_1", "painting_1", "factions"], panel: true, sounds: vec!["UI_Back_MouseDown", "UI_Menu_MouseDown"], music_seconds: Some(80.9) };
+        let contents = ta_supcom::menus::Contents { skin, pictures: vec!["space_1", "painting_1", "factions"], panel: true, sounds: vec!["UI_Back_MouseDown", "UI_Menu_MouseDown"], music_seconds: Some(80.9), film: true, letters: true, steel: vec!["uef", "cybran", "aeon", "seraphim"] };
         let install = ta_supcom::install::Install { root: PathBuf::from("C:/Game"), store: ta_supcom::install::Store::Gog };
         let pictures = ["space_1", "painting_1", "factions"].into_iter().map(|n| (n, egui::ColorImage::filled([32, 24], Color32::DARK_BLUE))).collect();
         (supcom_menus::Found { install: Some(install.clone()), copies: vec![install], contents: Some(contents), state, ..Default::default() }, pictures)
@@ -1480,6 +1526,80 @@ mod tests {
         app.apply(Action::SupcomLookAgain, &eframe::Frame::_new_kittest());
         assert!(app.supcom.scanning(), "the tab shown looks again");
         assert!(!app.supcom.factions.look.current(), "the other looks again when shown");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The game's menu theme is listened to from the stage of its tab, where there is sound and it was read: LISTEN, then
+    /// STOP; it is let go of as the dialog closes.
+    #[test]
+    fn the_menu_theme_is_listened_to_from_its_tab() {
+        let (root, ctx, mut app) = launcher("listen");
+        app.supcom.open = true;
+        app.supcom.tab = Tab::Music;
+        app.supcom.music.pretend_found(music_found(State::New));
+        let size = egui::vec2(1120.0, 720.0);
+        let words = |app: &mut LauncherApp| {
+            for _ in 0..3 { frame(&ctx, app, size, Vec::new()); }
+            frame(&ctx, app, size, Vec::new()).1
+        };
+        let found = |texts: &[(String, Rect, Rect)], words: &str| texts.iter().find(|(text, _, _)| text == words).map(|(_, rect, _)| rect.center());
+        let texts = words(&mut app);
+        assert!(found(&texts, "LISTEN").is_none() && found(&texts, "Menu theme").is_some(), "{:?}", texts_of(&texts));
+        // (Its sound read, but nothing to play it.)
+        app.supcom.reels.pretend_theme(crate::supcom_reel::tests::theme());
+        assert!(found(&words(&mut app), "LISTEN").is_none());
+        app.sounds = crate::sounds::tests::sounds_of(1);
+        let click = |app: &mut LauncherApp, at: Pos2| {
+            let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(&ctx, app, size, vec![egui::Event::PointerMoved(at), press(true)]);
+            frame(&ctx, app, size, vec![press(false)]);
+        };
+        for _ in 0..2 {
+            // (The second time its sound is held already.)
+            let listen = found(&words(&mut app), "LISTEN").expect("LISTEN");
+            click(&mut app, listen);
+            assert_eq!(app.sounds.listened(), Some(0.0));
+            let texts = words(&mut app);
+            assert!(found(&texts, "LISTEN").is_none());
+            click(&mut app, found(&texts, "STOP").expect("STOP"));
+            assert_eq!(app.sounds.listened(), None);
+        }
+        let listen = found(&words(&mut app), "LISTEN").expect("LISTEN");
+        click(&mut app, listen);
+        app.supcom.close();
+        frame(&ctx, &mut app, size, Vec::new());
+        assert!(app.sounds.listened().is_none(), "the dialog closed");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What each tab shows of the game stands still with reduced motion, and asks for nothing more; with motion the maps
+    /// and the theme's film go on for as long as they are looked at.
+    #[test]
+    fn the_tabs_pictures_come_to_rest() {
+        let (root, ctx, mut app) = launcher("rest");
+        app.supcom.open = true;
+        let (found, previews) = found(9);
+        app.supcom.pretend_found(found, previews);
+        app.supcom.factions.pretend_found(factions_found([State::New; 4]), Default::default());
+        app.supcom.music.pretend_found(music_found(State::New));
+        let (menus, pictures) = menus_found(State::New);
+        app.supcom.menus.pretend_found(menus, pictures);
+        for tab in Tab::ALL {
+            app.supcom.tab = tab;
+            let began = std::time::Instant::now();
+            // (No copy of the game is there to read: the worker says so first.)
+            loop {
+                let (output, _) = frame(&ctx, &mut app, egui::vec2(1120.0, 720.0), Vec::new());
+                let next = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                if app.supcom.reels.ready() && next >= std::time::Duration::from_secs(1) {
+                    break;
+                }
+                assert!(began.elapsed() < std::time::Duration::from_secs(20), "{tab:?}: the next frame after {next:?}, asked for by {:?}", ctx.repaint_causes());
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1567,6 +1687,45 @@ mod tests {
                 }
             }
             assert!(heights.iter().all(|h| (h - heights[0]).abs() < 1.0), "{size:?}: the dialog's height jumps between tabs: {heights:?}");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Over the maps' list nothing scrolls, whatever stands there: the tab fits its room, and the list's bar is the only
+    /// one. (There were two side by side, the outer with nothing to scroll.)
+    #[test]
+    fn the_maps_list_has_the_only_scroll_bar() {
+        let (root, ctx, mut app) = launcher("one_bar");
+        app.supcom.open = true;
+        let (found, previews) = found(54);
+        app.supcom.pretend_found(found, previews);
+        // (With an import of an older TA Reborn's: UPDATE ALL over the list.)
+        for version in [supcom_menus::VERSION.to_string(), "0".to_string()] {
+            let (id, name) = Tab::Menus.mod_of();
+            let folder = root.join("mods").join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("mod.toml"), format!("id = \"{id}\"\nname = \"{name}\"\nversion = \"{version}\"\n")).unwrap();
+            app.refresh_mods();
+            assert_eq!(app.supcom_outdated().is_empty(), version != "0");
+            for scale in [1.0, 1.25, 1.5] {
+                for height in (560..900).step_by(17) {
+                    for _ in 0..5 {
+                        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1120.0, height as f32))), ..Default::default() };
+                        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
+                        app.supcom.poll(&ctx);
+                        app.supcom.menus.poll(&ctx, true);
+                        let mut output = ctx.run_ui(input, |ui| app.supcom_dialog(ui.ctx()));
+                        output.textures_delta.clear();
+                    }
+                    // (A bar: what is dragged, as wide as its lane.)
+                    let bars: Vec<Rect> = ctx.viewport(|viewport| {
+                        let laid = viewport.prev_pass.widgets.layers().flat_map(|(_, widgets)| widgets.iter());
+                        laid.filter(|w| w.sense.senses_drag() && (w.rect.width() - ta_ui::scroll::LANE).abs() < 1.0 && w.rect.height() > 60.0).map(|w| w.rect).collect()
+                    });
+                    assert_eq!(bars.len(), 1, "version {version}, {height} high at {scale}: {bars:?}");
+                }
+            }
         }
         drop(app);
         let _ = std::fs::remove_dir_all(root);
@@ -1767,7 +1926,8 @@ mod tests {
     fn pointing_at_a_card_does_not_take_it_away() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        const TALL: f32 = PORTRAIT + 8.0;
+        const PICTURE: f32 = 64.0;
+        const TALL: f32 = PICTURE + 8.0;
         for cut in 0..40 {
             let height = 4.0 * (TALL + 6.0) - 6.0 - cut as f32;
             let names = |at: Option<Pos2>| {
@@ -1781,7 +1941,7 @@ mod tests {
                             ui.spacing_mut().item_spacing.y = 6.0;
                             for name in ["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6"] {
                                 let lines = [("What it makes", TEXT), ("What it takes", STEEL)];
-                                let pick = Pick { id: egui::Id::new(name), width: 340.0, height: TALL, picture: None, crop: true, glyph: Some(widgets::Glyph::Speaker), picture_side: PORTRAIT, title: name, title_size: 15.0, lines: &lines, wrap: true, mark: None, spoken: name, held: None, hover: None };
+                                let pick = Pick { id: egui::Id::new(name), width: 340.0, height: TALL, picture: None, glyph: Some(widgets::Glyph::Speaker), picture_side: PICTURE, title: name, lines: &lines, spoken: name, held: None };
                                 pick_card(ui, &pick, &mut false);
                             }
                         });
@@ -1803,20 +1963,21 @@ mod tests {
     #[test]
     fn a_card_with_the_keys_is_in_sight_and_stays_there_ticked() {
         let key = |key: egui::Key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
-        // (The card of a box with the keys, by its name beside it; a map's picture, by its name under it.)
-        let on = |ctx: &egui::Context, texts: &[(String, Rect, Rect)], names: &[&str], maps: bool| {
+        // (The card of a box with the keys, a map's or a faction's picture with the box in its corner, by its name under
+        // that.)
+        let on = |ctx: &egui::Context, texts: &[(String, Rect, Rect)], names: &[&str]| {
             let boxed = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).filter(|boxed| boxed.rect.width() < 40.0)?.rect;
             texts.iter().filter(|(text, _, _)| names.iter().any(|name| text.starts_with(name)))
-                .filter(|(_, rect, _)| if maps { rect.top() > boxed.bottom() && (rect.left() - boxed.left()).abs() < 2.0 } else { rect.left() > boxed.right() && (rect.center().y - boxed.center().y).abs() < 24.0 })
-                .min_by(|a, b| if maps { a.1.top().total_cmp(&b.1.top()) } else { a.1.left().total_cmp(&b.1.left()) }).map(|(text, _, _)| text.clone())
+                .filter(|(_, rect, _)| rect.top() > boxed.bottom() && (rect.left() - boxed.left()).abs() < 12.0)
+                .min_by(|a, b| a.1.top().total_cmp(&b.1.top())).map(|(text, _, _)| text.clone())
         };
         for (tab, names, size, steps) in [
             (Tab::Maps, &["Map ", "A Very"][..], egui::vec2(1120.0, 720.0), 14),
             (Tab::Maps, &["Map ", "A Very"][..], egui::vec2(900.0, 560.0), 14),
             (Tab::Maps, &["Map ", "A Very"][..], egui::vec2(900.0, 500.0), 14),
             (Tab::Maps, &["Map ", "A Very"][..], egui::vec2(723.0, 461.0), 14),
-            (Tab::Factions, &["UEF", "Cybran", "Aeon", "Seraphim"][..], egui::vec2(820.0, 430.0), 12),
-            (Tab::Factions, &["UEF", "Cybran", "Aeon", "Seraphim"][..], egui::vec2(620.0, 500.0), 12),
+            (Tab::Factions, &["UEF", "CYBRAN", "AEON", "SERAPHIM"][..], egui::vec2(820.0, 430.0), 12),
+            (Tab::Factions, &["UEF", "CYBRAN", "AEON", "SERAPHIM"][..], egui::vec2(620.0, 500.0), 12),
         ] {
             let (root, ctx, mut app) = launcher("card_keys");
             app.supcom.open = true;
@@ -1832,7 +1993,7 @@ mod tests {
                 frame(&ctx, &mut app, size, vec![key(way)]);
                 for _ in 0..16 { frame(&ctx, &mut app, size, Vec::new()); }
                 let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
-                let Some(name) = on(&ctx, &texts, names, tab == Tab::Maps) else { continue };
+                let Some(name) = on(&ctx, &texts, names) else { continue };
                 let seen = in_sight(&texts, names);
                 assert!(seen.iter().any(|(of, _)| *of == name), "{} at {size:?}, step {step}: {name} is in sight", tab.label());
                 came.push(name.clone());
@@ -2092,12 +2253,23 @@ mod tests {
         app.supcom.music.pretend_found(music_found(State::New));
         let size = egui::vec2(900.0, 900.0);
         for _ in 0..4 { frame(&ctx, &mut app, size, Vec::new()); }
-        let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
+        let (_, mut texts) = frame(&ctx, &mut app, size, Vec::new());
+        // (The menu theme over them all, as it sounds; the last of the list further down.)
+        assert!(texts.iter().filter(|(text, _, _)| text == "Menu theme").count() > 1, "on the stage and in the list: {:?}", texts_of(&texts));
+        let over = in_sight(&texts, &["THE MENUS"])[0].1.center();
+        let turn = |app: &mut LauncherApp, by: f32| {
+            let turn = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, by), phase: egui::TouchPhase::Move, modifiers: Default::default() };
+            frame(&ctx, app, size, vec![egui::Event::PointerMoved(over), turn]);
+            for _ in 0..40 { frame(&ctx, app, size, Vec::new()); }
+            frame(&ctx, app, size, Vec::new()).1
+        };
+        texts.extend(turn(&mut app, -2000.0));
         for words in ["THE MENUS", "BUILDING", "BATTLE", "BRIEFINGS", "FILMS", "Menu theme", "Building theme 2", "Battle theme 1", "Briefing 1", "Credits", "1:21", "4:02", "3:00", "IMPORT MUSIC"] {
             assert!(texts.iter().any(|(text, _, _)| text == words), "{words}: {:?}", texts_of(&texts));
         }
         assert!(texts.iter().any(|(text, _, _)| text == "7 tracks, 17 minutes: about 146 MB on the disk"), "{:?}", texts_of(&texts));
         assert!(texts.iter().any(|(text, _, _)| text.contains("SOUNDTRACK goes from TA to FORGED ALLIANCE")), "{:?}", texts_of(&texts));
+        turn(&mut app, 2000.0);
         assert!(texts.iter().any(|(text, _, _)| text.contains("Online, the other players need not have it")), "{:?}", texts_of(&texts));
         assert!(!texts.iter().any(|(text, _, _)| text == "IMPORTED"), "not in yet: {:?}", texts_of(&texts));
         // Made by this version: MAKE AGAIN, and up to date.
@@ -2118,9 +2290,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The menus' tab: the copy's pictures, its colours as swatches named for what they are for,
-    /// its sounds and music, what the mod holds and takes, and IMPORT MENUS (nothing to choose);
-    /// made by this version, MAKE AGAIN; while the music is made, why it waits.
+    /// The menus' tab: the film behind the menus (of a copy without it, its pictures), the light
+    /// each side's panels are in, what the mod holds and takes, and IMPORT MENUS (nothing to
+    /// choose); made by this version, MAKE AGAIN; while the music is made, why it waits.
     #[test]
     fn the_menus_tab_shows_the_look_and_imports_it_whole() {
         let (root, ctx, mut app) = launcher("menus");
@@ -2131,12 +2303,23 @@ mod tests {
         let size = egui::vec2(900.0, 900.0);
         for _ in 0..4 { frame(&ctx, &mut app, size, Vec::new()); }
         let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
-        for words in ["PICTURES", "COLOURS", "Lettering", "Labels", "Panels", "IMPORT MENUS"] {
+        for words in ["Forged Alliance's film behind the menus, its panels and buttons in each faction's light, its lettering, sounds and music", "EACH SIDE'S LIGHT", "UEF · ARM", "CYBRAN · CORE", "AEON", "SERAPHIM", "IMPORT MENUS"] {
             assert!(texts.iter().any(|(text, _, _)| text == words), "{words}: {:?}", texts_of(&texts));
         }
+        assert!(!texts.iter().any(|(text, _, _)| text == "PICTURES"), "the film says it all: {:?}", texts_of(&texts));
         assert!(texts.iter().any(|(text, _, _)| text.starts_with("3 pictures, 2 interface sounds, the menu music")), "{:?}", texts_of(&texts));
-        assert!(texts.iter().any(|(text, _, _)| text == "Panel art: yes · Menu music: 1:21"), "{:?}", texts_of(&texts));
         assert!(texts.iter().any(|(text, _, _)| text.contains("MENU THEME goes to FORGED ALLIANCE")), "{:?}", texts_of(&texts));
+        // A copy without the film, the letters and the panels' parts: its pictures in the film's place.
+        let (mut found, pictures) = menus_found(State::New);
+        let contents = found.contents.as_mut().unwrap();
+        (contents.film, contents.letters, contents.steel) = (false, false, Vec::new());
+        app.supcom.menus.pretend_found(found, pictures);
+        for _ in 0..4 { frame(&ctx, &mut app, size, Vec::new()); }
+        let (_, texts) = frame(&ctx, &mut app, size, Vec::new());
+        for words in ["PICTURES", "The game's menus in its colours, 3 pictures, panel art, 2 sounds and menu music", "IMPORT MENUS"] {
+            assert!(texts.iter().any(|(text, _, _)| text == words), "{words}: {:?}", texts_of(&texts));
+        }
+        assert!(!texts.iter().any(|(text, _, _)| text == "EACH SIDE'S LIGHT"), "{:?}", texts_of(&texts));
         assert_eq!(app.supcom.menus.look.held().1, 3, "the three pictures shown, as textures");
         let (found, pictures) = menus_found(State::Imported);
         app.supcom.menus.pretend_found(found, pictures);

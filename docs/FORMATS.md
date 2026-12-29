@@ -1270,6 +1270,17 @@ take up to all 32 bits of a texel.
   pointers to the sounds' names is, and how many; the names nul-ended). TA's own scripts (version
   4) have none; TA Reborn writes a script with sounds as version 6 (`ta_formats::cob`).
 
+## Supreme Commander's films (`.sfd`)
+
+Loose files in Forged Alliance's `movies/` (1,004 in GOG's copy): MPEG-1 system streams (ISO/IEC
+11172-1) of one video (11172-2), all but one of them without sound: theirs is in the sound banks. Most
+are the officers' faces, 192×192 at 30 pictures a second; the menus' are 1824×1024: the main menu's
+(`main_menu.sfd`), 2,336 pictures of it, and the factions' hall (`menu_background.sfd`). Decoder:
+`crates/ta_video/src/mpeg1.rs`, written from the standard, for the video alone: `video` takes it out of
+its packs, `Decoder` gives its pictures in the order they are shown (I, P and B pictures; not D pictures).
+What is broken in a slice stays as the picture before had it. Checked against another decoder over the
+main menu's first 300 pictures: never more than 3 of 255 apart.
+
 ## Supreme Commander's sound banks (XACT 3, version 43)
 
 Verified over the 90 sound banks and 89 wave banks of GOG's Forged Alliance (`sounds/` and

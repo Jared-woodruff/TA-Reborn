@@ -521,7 +521,8 @@ fn rail(painter: &Painter, rect: Rect, come: f32, time: f64, still: bool) {
     works.conduit(pos2(screen.min.x - 20.0, middle), pos2(rect.min.x + 3.0, middle));
     works.conduit(pos2(rect.max.x - 3.0, middle), pos2(screen.max.x + 20.0, middle));
     let glass = works.glass_of(rect);
-    works.fill(glass.expand(2.0), Color32::from_rgb(4, 8, 2));
+    // (A hair under the rails; a theme's are see-through.)
+    works.fill(if steel::is_themed() { glass } else { glass.expand(2.0) }, Color32::from_rgb(4, 8, 2));
     crate::progress::lit(&mut works, glass.shrink2(vec2(3.0, 1.5)), Some(crate::progress::fraction(come)), true, !still, time);
     works.button(rect);
     painter.add(works.done());

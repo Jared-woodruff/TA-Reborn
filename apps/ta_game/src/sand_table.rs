@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 
 use egui::{Color32, Context, CursorIcon, Id, Rect, Sense, TextureId, Vec2, vec2};
-use ta_render::sand_table::{self as table, Ground, Laid, Near, Pose, SandTable, Shot, Sight, Stance, Touch};
+use ta_render::sand_table::{self as table, Ground, Laid, Near, Pose, SandTable, Shot, Sight, Stance, Tone, Touch};
 use ta_ui::motion;
 
 use crate::loading::world::Work;
@@ -99,7 +99,7 @@ struct Slot {
     /// and how it was last drawn.
     texture: Option<(TextureId, ta_render::util::Target, f64)>,
     laid: Option<(Lying, Laid)>,
-    drawn: Option<(Lying, (u32, u32), Pose, f64)>,
+    drawn: Option<(Lying, (u32, u32), Pose, f64, Tone)>,
     pose: Pose,
 }
 
@@ -108,6 +108,16 @@ struct Slot {
 enum Lying {
     Ground(String),
     Card(TextureId),
+}
+
+/// Has the plate of the tables `ctx` shows in the light of a menu theme's `colour` (none: TA Reborn's own).
+pub fn set_light(ctx: &Context, colour: Option<Color32>) {
+    let tone = colour.map_or(Tone::default(), |c| Tone::of([c.r(), c.g(), c.b()]));
+    ctx.data_mut(|d| d.insert_temp(Id::new("sand_tables_light"), tone));
+}
+
+pub(crate) fn light(ctx: &Context) -> Tone {
+    ctx.data(|d| d.get_temp(Id::new("sand_tables_light")).unwrap_or_default())
 }
 
 fn tables(ctx: &Context) -> Arc<Mutex<Tables>> {
@@ -462,7 +472,8 @@ impl TakenUp {
                 Err(mpsc::TryRecvError::Disconnected) => self.ground = Reading::Unread,
             }
         }
-        let table = make(ctx, device, &mut self.maker)?;
+        let mut table = make(ctx, device, &mut self.maker)?;
+        if let Some(table) = table.as_mut() { table.tone = light(ctx); }
         match &self.ground {
             Reading::Read(ground) => Ok(table.map(|table| (table, ground.clone()))),
             Reading::Reading(_) => Ok(None),
@@ -508,6 +519,7 @@ pub fn draw(ctx: &Context, device: &wgpu::Device, queue: &wgpu::Queue, interface
     }
     let drawn = make(ctx, device, maker).and_then(|table| {
         let Some(table) = table else { return Ok(()) };
+        table.tone = light(ctx);
         for slot in slots.values_mut() {
             if std::mem::take(&mut slot.asked) {
                 slot.draw(ctx, device, queue, interface, table, now)?;
@@ -577,7 +589,7 @@ impl Slot {
             Some(_) => Lying::Ground(self.map.clone()),
             None => Lying::Card(self.flat.texture.id()),
         };
-        let as_drawn = (lying.clone(), self.pixels, self.pose, self.stance.clock);
+        let as_drawn = (lying.clone(), self.pixels, self.pose, self.stance.clock, table.tone);
         if self.drawn.as_ref() == Some(&as_drawn) {
             return Ok(());
         }
@@ -627,6 +639,17 @@ mod tests {
         assert!(tall[0] == 192.0 && tall[2] > 220.0 && tall[2] < 320.0 && tall[4] == 320.0, "{tall:?}");
         // (No room to speak of, as on a page's first frame: still a frame.)
         assert!(height_for(0.0, 1.0) >= 0.0 && height_for(12.0, 1.0) <= 12.0);
+    }
+
+    /// The tables of a context stand in the light of the menu theme it is dressed in, and in TA Reborn's without one.
+    #[test]
+    fn a_table_is_lit_as_its_page_is() {
+        let ctx = Context::default();
+        assert_eq!(light(&ctx), Tone::default());
+        set_light(&ctx, Some(Color32::from_rgb(90, 160, 255)));
+        assert!(light(&ctx) == Tone::of([90, 160, 255]) && light(&ctx) != Tone::default());
+        set_light(&ctx, None);
+        assert_eq!(light(&ctx), Tone::default());
     }
 
     /// Where nobody draws the tables (the companion's window, a test), a page shows the flat

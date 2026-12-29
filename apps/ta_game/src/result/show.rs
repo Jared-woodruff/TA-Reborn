@@ -119,6 +119,8 @@ struct Wanted {
     plate: Plate,
     rooms: [[usize; 2]; 2],
     line: f32,
+    /// In a theme's light, and so no pictures.
+    lit: bool,
 }
 
 /// One of them, to be painted: how large it is, and where the letters' faces stand in it (points).
@@ -131,7 +133,8 @@ struct Picture {
 type Cast = Arc<Mutex<Option<Option<[Word; 2]>>>>;
 
 /// The great word: a picture of it for its place on the wall and a larger one for the battlefield, made on a thread of
-/// its own; those there are stay until new ones are made (the window's size changed), a pair at a time.
+/// its own; those there are stay until new ones are made (the window's size changed), a pair at a time. Where the steelwork is a
+/// theme's own make it is no plate that is cut: it is lettered in the theme's light ([`Self::lettered`]).
 #[derive(Default)]
 pub(crate) struct Great {
     wanted: Option<Wanted>,
@@ -160,9 +163,11 @@ impl Great {
         let line = ctx.pixels_per_point();
         let most = ctx.input(|i| i.max_texture_side).saturating_sub(160).max(64);
         let pixels = |points: f32| ((points * line).round().max(1.0) as usize).min(most);
-        let wanted = Wanted { words: words.to_owned(), plate, rooms: rooms.map(|room| [pixels(room.x), pixels(room.y)]), line };
+        let wanted = Wanted { words: words.to_owned(), plate, rooms: rooms.map(|room| [pixels(room.x), pixels(room.y)]), line, lit: ta_ui::steel::is_themed() };
         // (A window being drawn larger wants another size every frame: the next is begun once the one before is done.)
-        if idle && self.wanted.as_ref() != Some(&wanted) {
+        if wanted.lit {
+            (self.wanted, self.made, self.cast) = (Some(wanted), Some(None), Cast::default());
+        } else if idle && self.wanted.as_ref() != Some(&wanted) {
             self.cast = Cast::default();
             let (cast, own, ctx) = (self.cast.clone(), wanted.clone(), ctx.clone());
             let make = move || {
@@ -183,14 +188,11 @@ impl Great {
     }
 
     /// The word where it is by now (its page's painter, over the wall).
-    pub fn draw(&self, ui: &Ui, plan: &Plan, show: &Show) {
+    pub fn draw(&self, ui: &mut Ui, plan: &Plan, show: &Show) {
         let (strong, larger, blow) = show.struck();
         let Some(made) = self.made.as_ref().filter(|_| strong > 0.0) else { return };
         let set = show.set();
-        let Some([place, first]) = made else {
-            self.lettered(ui, plan, strong, set);
-            return;
-        };
+        let Some([place, first]) = made else { return self.lettered(ui, plan, show) };
         let at_place = Rect::from_min_size(pos2(plan.word.min.x, plan.word.max.y - place.faces.height()), place.faces.size());
         let over = Rect::from_center_size(plan.first.center() + blow, first.faces.size() * larger);
         let faces = Rect::from_min_max(over.min.lerp(at_place.min, set), over.max.lerp(at_place.max, set));
@@ -205,16 +207,33 @@ impl Great {
         paint(ui.painter(), picture, faces, strong);
     }
 
-    /// The word in the interface's own letters, where it cannot be cut out of plate.
-    fn lettered(&self, ui: &Ui, plan: &Plan, strong: f32, set: f32) {
+    /// The word in the interface's own letters: where it cannot be cut out of plate, and in a theme's light. It is struck
+    /// and goes to its place as the plate does, its capitals where that has them.
+    fn lettered(&self, ui: &mut Ui, plan: &Plan, show: &Show) {
         let Some(wanted) = &self.wanted else { return };
-        let room = if set > 0.5 { plan.word } else { plan.first };
-        let words = w::fitted_letters(ui, |size| RichText::new(&wanted.words).font(display(size)), room.height() * 0.9, 0.0, room.width(), 0.2);
-        let (_, foot) = metal::cap_band(&words);
-        let at = if set > 0.5 { pos2(room.min.x, room.max.y - foot) } else { room.center() - words.size() / 2.0 };
-        let mut painter = ui.painter().clone();
-        painter.multiply_opacity(strong * (2.0 * (set - 0.5).abs()).min(1.0));
-        metal::embossed(&painter, at.round(), words, if wanted.plate == Plate::Burnt { RED } else { CREAM_BRIGHT });
+        let ((strong, larger, blow), set) = (show.struck(), show.set());
+        // (Its capitals as high as the room, unless that is not wide enough for them: how high they are in letters of a size is
+        // measured in some.)
+        let laid = [plan.word, plan.first].map(|room| {
+            let of = |ui: &Ui, size: f32, wide: f32| w::fitted_letters(ui, |size| RichText::new(&wanted.words).font(display(size)), size, 0.0, wide, 0.2);
+            let (top, foot) = metal::cap_band(&of(ui, room.height(), f32::INFINITY));
+            let words = of(ui, room.height() * room.height() / (foot - top).max(1.0), room.width());
+            let (top, foot) = metal::cap_band(&words);
+            (Rect::from_x_y_ranges(0.0..=words.size().x, top..=foot), words)
+        });
+        let [place, first] = &laid;
+        let at_place = Rect::from_min_size(pos2(plan.word.min.x, plan.word.max.y - place.0.height()), place.0.size());
+        let over = Rect::from_center_size(plan.first.center() + blow, first.0.size() * larger);
+        let mut faces = Rect::from_min_max(over.min.lerp(at_place.min, set), over.max.lerp(at_place.max, set)).translate(vec2(0.0, if show.walled() { show.jolt() } else { 0.0 }));
+        let (from, words) = if set >= 1.0 { place } else { first };
+        if set >= 1.0 { faces = Rect::from_min_size(faces.min.round(), faces.size()); }
+        let scaling = faces.height() / from.height().max(1.0);
+        let color = if wanted.plate == Plate::Burnt { RED } else { CREAM_BRIGHT };
+        ui.with_visual_transform(egui::emath::TSTransform::new(faces.min.to_vec2() - from.min.to_vec2() * scaling, scaling), |ui| {
+            let mut painter = ui.painter().clone();
+            painter.multiply_opacity(strong);
+            metal::embossed(&painter, egui::Pos2::ZERO, words.clone(), color);
+        });
     }
 }
 
@@ -316,10 +335,50 @@ mod tests {
     fn a_word_that_cannot_be_made_is_lettered() {
         let ctx = Context::default();
         let rooms = [vec2(200.0, 40.0), vec2(300.0, 60.0)];
-        let wanted = Wanted { words: "VICTORY".into(), plate: Plate::Whole, rooms: rooms.map(|r| [r.x as usize, r.y as usize]), line: 1.0 };
+        let wanted = Wanted { words: "VICTORY".into(), plate: Plate::Whole, rooms: rooms.map(|r| [r.x as usize, r.y as usize]), line: 1.0, lit: false };
         let mut great = Great { wanted: Some(wanted), ..Default::default() };
         great.keep(&ctx, "VICTORY", Plate::Whole, rooms);
         assert!(matches!(great.made, Some(None)) && great.ready());
+    }
+
+    /// In a theme with a make of its own the word is lettered in the theme's light, from the first frame on, with no picture made
+    /// of it: over the battlefield where the plate would be struck, and on the wall with its capitals standing where the plate
+    /// would, from the word's left on and no wider than its room; a lost battle's is red.
+    #[test]
+    fn in_a_themes_light_the_word_stands_where_the_plate_would() {
+        let _up = crate::menu_theme::tests::Up::new();
+        let ctx = Context::default();
+        crate::theme::install_compact(&ctx);
+        for (window, words, plate) in [(vec2(1280.0, 720.0), "VICTORY", Plate::Whole), (vec2(1067.0, 600.0), "SURRENDERED BY THE COMMANDER", Plate::Burnt)] {
+            let plan = Plan::of(Rect::from_min_size(egui::Pos2::ZERO, window), 4, 2);
+            let mut great = Great::default();
+            let mut at = |t: f32| {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, window)), ..Default::default() };
+                let output = ctx.run_ui(input, |ui| {
+                    great.keep(ui.ctx(), words, plate, [plan.word.size(), plan.first.size()]);
+                    assert!(great.ready() && matches!(great.made, Some(None)), "no picture is made of it");
+                    great.draw(ui, &plan, &Show::at(t, plate == Plate::Burnt));
+                });
+                // (The letters themselves, over their edges: the last text drawn.)
+                let letters = output.shapes.iter().rev().find_map(|shape| match &shape.shape { Shape::Text(text) => Some(text.clone()), _ => None });
+                output.drop_without_applying_deltas();
+                letters.map(|text| {
+                    let (top, foot) = metal::cap_band(&text.galley);
+                    let ink = text.galley.mesh_bounds.translate(text.pos.to_vec2());
+                    let colour = text.galley.rows[0].row.visuals.mesh.vertices[4].color;
+                    (Rect::from_x_y_ranges(ink.x_range(), text.pos.y + top..=text.pos.y + foot), colour)
+                })
+            };
+            assert!(at(0.2).is_none(), "nothing of it before it is struck");
+            let (over, colour) = at(2.0).expect("over the battlefield");
+            assert!((over.center() - plan.first.center()).length() < 6.0 && plan.first.expand(4.0).contains_rect(over), "{over:?} in {:?}", plan.first);
+            assert_eq!(colour.r() / 2 > colour.g(), plate == Plate::Burnt, "{colour:?}");
+            let (there, _) = at(WHOLE).expect("on the wall");
+            assert!((there.max.y - plan.word.max.y).abs() < 2.0 && (there.min.x - plan.word.min.x).abs() < 4.0, "{there:?} on the foot of {:?}", plan.word);
+            assert!(there.max.x < plan.word.max.x + 4.0 && there.height() < plan.word.height() + 2.0);
+            // (As high as the room, but where that is not wide enough for them.)
+            assert!(there.height() > plan.word.height() * 0.94 || there.width() > plan.word.width() * 0.9, "{there:?} in {:?}", plan.word);
+        }
     }
 
     /// Nothing of the wall is seen before it falls, and once it is down it stays put but for its blow, which never bares

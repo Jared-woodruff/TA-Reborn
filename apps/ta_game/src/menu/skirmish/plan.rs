@@ -136,6 +136,17 @@ impl Plan {
         }
     }
 
+    /// With the ways to another map `across` wide together, as their words need it, where they were narrower: the
+    /// battlefield beside them gives the room, as far as it has any to give.
+    pub fn with_ways(mut self, across: f32) -> Plan {
+        let spare = self.map.path.width() - by(self.weight, 250.0, 380.0);
+        let more = (across - self.maps.width()).min(spare).max(0.0).ceil();
+        self.map.path.max.x -= more;
+        self.told.path.min.x -= more;
+        self.maps.min.x -= more;
+        self
+    }
+
     /// Row `k` of the table.
     pub fn row(&self, k: usize) -> Rect {
         Rect::from_min_size(pos2(self.rows.min.x, self.rows.min.y + k as f32 * self.row), vec2(self.rows.width(), self.row))
@@ -168,7 +179,8 @@ mod tests {
     fn plans() -> impl Iterator<Item = (Rect, f32, Plan)> {
         WINDOWS.into_iter().flat_map(|(w, h)| {
             let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
-            [1.0, 2.0, 3.0, 3.4, 4.0, 5.0, 6.0, 7.5, 8.0, 9.0, 10.0].map(|rows| (window, rows, Plan::of(window, rows)))
+            // (As they are, and with words as long as any language has them on the ways to another map.)
+            [1.0, 2.0, 3.0, 3.4, 4.0, 5.0, 6.0, 7.5, 8.0, 9.0, 10.0].into_iter().flat_map(move |rows| [0.0, 420.0].map(|across| (window, rows, Plan::of(window, rows).with_ways(across))))
         })
     }
 
@@ -258,5 +270,10 @@ mod tests {
         let (a, b) = (Plan::of(window, 3.0), Plan::of(window, 3.01));
         assert!((a.map.path.min.y - b.map.path.min.y).abs() < 2.0);
         assert_eq!(a.start, b.start);
+        // (Longer words on the ways to another map take of it what they need, and no more than it can give.)
+        let wider = two.with_ways(two.maps.width() + 40.0);
+        assert_eq!((wider.maps.width(), wider.map.path.width()), (two.maps.width() + 40.0, two.map.path.width() - 40.0));
+        assert_eq!(wider.told.path.min.x - wider.map.path.max.x, two.told.path.min.x - two.map.path.max.x);
+        assert!(two.with_ways(9_000.0).map.path.width() > 240.0);
     }
 }

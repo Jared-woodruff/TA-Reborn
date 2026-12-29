@@ -14,15 +14,16 @@ use ta_ui::tooltip::TooltipExt as _;
 
 use super::supcom::{Asked, Pick, beside, failed_list, low, pick_card, progress_words};
 use super::supcom_made::{Raised, Tile, TileBox};
+use super::supcom_stage::{Caption, Scene, Shown, coming_now};
 use crate::app::{Action, LauncherApp};
 use crate::supcom::{self, Installed, Phase, State, Tab, Went};
 use crate::supcom_wizard::{Fate, Kind, ORDER, Part, Step};
 use crate::theme::*;
 use crate::widgets::{self, ActionButton, Glyph, Mark};
 
-/// The wizard's size at most: as large on every step, as wide as the tabs it stands in place of.
-const WIDTH: f32 = 880.0;
-const HEIGHT: f32 = 700.0;
+/// The wizard's size at most: as large on every step, for the picture on its stage.
+const WIDTH: f32 = 1160.0;
+const HEIGHT: f32 = 780.0;
 /// The footer's height until it has been laid out (its row of buttons).
 const FOOTER: f32 = 44.0;
 /// A part's picture in the choice's cards, and a card's height at least.
@@ -106,21 +107,20 @@ impl LauncherApp {
     fn wizard_body(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 6.0;
         let (kind, step) = (self.supcom.wizard.kind, self.supcom.wizard.step);
-        if low(ui.ctx()) {
-            // (With little height the step shown is named alone, and what else there is to do on it stands at the
-            // row's end.)
-            ui.horizontal(|ui| {
-                steps_row(ui, kind, step, true);
-                if step == Step::Choose {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
-                        self.source_mark(ui);
-                        self.in_detail(ui, actions);
-                    });
-                }
-            });
-        } else {
-            steps_row(ui, kind, step, false);
+        // (With little height the step shown is named alone. What else there is to do on the choice's stands at the
+        // row's end: the tabs, and which copy of the game it is.)
+        let low = low(ui.ctx());
+        ui.horizontal(|ui| {
+            steps_row(ui, kind, step, low || ui.available_width() < 560.0);
+            if step == Step::Choose {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    self.source_mark(ui);
+                    self.in_detail(ui, actions);
+                });
+            }
+        });
+        if !low {
             ui.add_space(space::XS);
         }
         // (All the room left: the dialog as tall on every step.)
@@ -136,25 +136,41 @@ impl LauncherApp {
         });
     }
 
-    /// The game's step: what the wizard does, and the parts' pictures, dark, while a copy of the game is looked
-    /// for (found, what to make is shown by itself: [`LauncherApp::wizard_tick`]); or what is needed without one.
+    /// The game's step: what the wizard does, and the scope over the parts it makes, dark, while a copy of the game is
+    /// looked for (found, what to make is shown by itself: [`LauncherApp::wizard_tick`]); or what is needed without one.
     fn wizard_game(&mut self, ui: &mut Ui, actions: &mut Vec<Action>, room: f32) {
         let top = ui.cursor().min.y;
         ui.add(egui::Label::new(RichText::new(t("Supreme Commander: Forged Alliance's factions, maps, soundtrack and look for the menus, made into TA Reborn's from your own copy of the game: one after another, each into a mod of its own, turned on once made.")).color(TEXT)).wrap());
         ui.add_space(space::XS);
-        self.supcom_source_of(ui, actions, Tab::Maps, false);
-        if self.supcom.game_at(Tab::Maps) == Some(None) || self.supcom.look_failed_at(Tab::Maps) {
+        let failed = self.supcom.look_failed_at(Tab::Maps);
+        let missing = self.supcom.game_at(Tab::Maps) == Some(None) || failed;
+        // (A folder chosen is looked through: that is looking, too.)
+        let checking = self.supcom.checking().map(|folder| tf("Looking through {folder}…", &[("folder", &folder.display())]));
+        let left = room - (ui.cursor().min.y - top);
+        if missing && !failed && checking.is_none() && self.game_missing(ui, actions, left) {
             return;
         }
+        let tiles = ORDER.map(|tab| Tile { words: vec![(what_it_is(tab).to_string(), STEEL)], ..Tile::of(tab) });
+        let shown = |looking: bool, title: String| Shown { scene: Scene::Scope { looking }, caption: Caption { title, ..Default::default() }, part: None };
+        // (Looked for, the stage says so, where there is room for it; else its line does.)
+        if !missing || checking.is_some() {
+            let title = checking.unwrap_or_else(|| t("Looking for Supreme Commander: Forged Alliance…").to_string());
+            if self.stage_and_plates(ui, left, &tiles, |_, _| shown(true, title)).is_ok() {
+                return;
+            }
+        }
+        self.supcom_source_of(ui, actions, Tab::Maps, false);
         ui.add_space(space::S);
-        let tiles = ORDER.map(|tab| Tile { tab, raised: Raised::DARK, mark: None, words: Vec::new(), lines: None, more: String::new(), pick: None });
-        // (No room for them, nothing: they are told of on the next step.)
-        let _ = self.part_tiles(ui, room - (ui.cursor().min.y - top), &tiles);
+        let left = room - (ui.cursor().min.y - top);
+        if self.stage_and_plates(ui, left, &tiles, |_, _| shown(false, String::new())).is_err() && !missing {
+            // (No room for them either, nothing: they are told of on the next step.)
+            let _ = self.part_tiles(ui, left, &tiles);
+        }
     }
 
-    /// What to make: the parts offered as pictures side by side, ticked, each in its colours, with what it makes
-    /// and takes under it (or why it cannot be made); which copy of the game they are made from, and the way to
-    /// the tabs to choose in detail.
+    /// What to make: the parts offered side by side, ticked, each with what it makes and takes (or why it cannot be
+    /// made), under the stage that shows what each brings; which copy of the game they are made from, and the way to the
+    /// tabs to choose in detail.
     fn wizard_choose(&mut self, ui: &mut Ui, actions: &mut Vec<Action>, room: f32) {
         let top = ui.cursor().min.y;
         if !low(ui.ctx()) {
@@ -162,19 +178,17 @@ impl LauncherApp {
                 Kind::Rest => t("The parts not imported yet: each one ticked is made in turn, into a mod of its own, turned on once made."),
                 _ => t("Each part ticked is made in turn, into a mod of its own, turned on once made."),
             };
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
-                self.in_detail(ui, actions);
-            });
+            ui.add(egui::Label::new(RichText::new(words).color(TEXT)).wrap());
         }
-        if !self.source_folded(ui.ctx()) {
+        if !self.source_known(ui.ctx()) {
             self.supcom_source_of(ui, actions, Tab::Maps, false);
             ui.add_space(space::S);
         }
         let choices: Vec<(Tab, Choice)> = self.supcom.wizard.offered.iter().map(|&tab| (tab, self.wizard_choice(tab))).collect();
         let tiles: Vec<Tile> = choices.iter().map(|(tab, choice)| self.choice_tile(*tab, choice)).collect();
-        match self.part_tiles(ui, room - (ui.cursor().min.y - top), &tiles) {
+        let left = room - (ui.cursor().min.y - top);
+        let staged = self.stage_and_plates(ui, left, &tiles, |app, ctx| app.choice_shown(ctx, &choices));
+        match staged.or_else(|()| self.part_tiles(ui, left, &tiles)) {
             Ok(None) => {}
             Ok(Some(tab)) => {
                 let on = !self.supcom.wizard.is_ticked(tab);
@@ -191,6 +205,18 @@ impl LauncherApp {
                 });
             }
         }
+    }
+
+    /// What the stage shows of the `choices`: what each part that can be made brings, the one looked at or each in turn.
+    fn choice_shown(&mut self, ctx: &egui::Context, choices: &[(Tab, Choice)]) -> Shown {
+        let offered: Vec<Tab> = choices.iter().filter(|(_, choice)| matches!(choice, Choice::Make { .. })).map(|(tab, _)| *tab).collect();
+        let part = self.part_in_turn(ctx, &offered);
+        let Some((tab, Choice::Make { detail, bytes, seconds, .. })) = choices.iter().find(|(tab, _)| Some(*tab) == part) else {
+            let looking = choices.iter().any(|(_, choice)| matches!(choice, Choice::Looking));
+            return Shown { scene: Scene::Scope { looking }, caption: Caption::default(), part: None };
+        };
+        let end = format!("{} · {}", supcom::size_text(*bytes), supcom::time_text(*seconds));
+        Shown { scene: Scene::Part(*tab), caption: Caption { title: t(tab.label()).to_string(), words: detail.clone(), end }, part }
     }
 
     /// CHOOSE IN DETAIL…, the way to the tabs.
@@ -246,7 +272,7 @@ impl LauncherApp {
             }
         }
         let ticked = held.is_none() && self.supcom.wizard.is_ticked(tab);
-        Tile { tab, raised: if ticked { Raised::WHOLE } else { Raised::DARK }, mark: None, words, lines: None, more, pick: Some(TileBox { ticked, held, spoken }) }
+        Tile { raised: if ticked { Raised::WHOLE } else { Raised::DARK }, words, more, pick: Some(TileBox { ticked, held, spoken }), ..Tile::of(tab) }
     }
 
     /// What the part `tab` makes of what is `chosen` for it, in a few words (none where only its own sentence says
@@ -262,7 +288,11 @@ impl LauncherApp {
                 tf("{n} tracks, {minutes} minutes", &[("n", &found.tracks.len()), ("minutes", &((found.seconds() / 60.0).round() as u64))])
             }).unwrap_or_default(),
             (Tab::Menus, Chosen::Whole) => self.supcom.menus.found().and_then(|found| found.contents.as_ref().map(|c| {
-                tf("Its colours, {pictures} pictures and {sounds} sounds", &[("pictures", &c.pictures.len()), ("sounds", &c.sounds.len())])
+                if c.film {
+                    tf("Its film, panels, {pictures} pictures and {sounds} sounds", &[("pictures", &c.pictures.len()), ("sounds", &c.sounds.len())])
+                } else {
+                    tf("Its colours, {pictures} pictures and {sounds} sounds", &[("pictures", &c.pictures.len()), ("sounds", &c.sounds.len())])
+                }
             })).unwrap_or_default(),
             _ => String::new(),
         }
@@ -277,7 +307,7 @@ impl LauncherApp {
         let (picture, glyph) = self.part_picture(ui.ctx(), tab, choice);
         let title = t(tab.label());
         let spoken = std::iter::once(title).chain(lines.iter().map(|(words, _)| *words)).collect::<Vec<_>>().join(", ");
-        let pick = Pick { id: egui::Id::new(("supcom_wizard_part", tab.label())), width, height: ROW, picture, crop: true, glyph, picture_side: PICTURE, title, title_size: 15.0, lines: &lines, wrap: true, mark: None, spoken: &spoken, held: held.as_deref(), hover: None };
+        let pick = Pick { id: egui::Id::new(("supcom_wizard_part", tab.label())), width, height: ROW, picture, glyph, picture_side: PICTURE, title, lines: &lines, spoken: &spoken, held: held.as_deref() };
         let (toggled, _) = pick_card(ui, &pick, &mut ticked);
         if toggled && held.is_none() {
             self.supcom.wizard.tick(tab, ticked);
@@ -305,10 +335,10 @@ impl LauncherApp {
         }
     }
 
-    /// The import's step and its last: each part's picture as it stands (dark until its turn, raised as it is made,
-    /// in its colours with a tick once it is), its words under it; over them how far all of it is, and under them
-    /// at the last what could not be made and what to do next. Without the game, what is needed: the import waits
-    /// for it.
+    /// The import's step and its last: what is made on the stage as it is made, and each part's picture under it as it
+    /// stands (dark until its turn, raised as it is made, in its colours with a tick once it is), with its words; over them
+    /// how far all of it is, and under them at the last what could not be made and what to do next. Without the game, what
+    /// is needed: the import waits for it.
     fn wizard_parts(&mut self, ui: &mut Ui, actions: &mut Vec<Action>, room: f32) {
         let top = ui.cursor().min.y;
         let done = self.supcom.wizard.step == Step::Done;
@@ -340,8 +370,10 @@ impl LauncherApp {
         let next = done.then(|| t("SUPREME COMMANDER… on the Mods and Maps pages makes or removes each part on its own: more of the game's maps and your own, the factions you choose, a part made again."));
         let folded = parts.iter().filter(|part| matches!(&part.fate, Fate::Ended { failed, .. } if !failed.is_empty())).count();
         let under = next.map_or(0.0, |next| widgets::wrapped_galley(ui, RichText::new(next), ui.available_width()).size().y + space::M + 6.0) + folded as f32 * 26.0;
+        let left = room - (ui.cursor().min.y - top) - under;
         let tiles: Vec<Tile> = parts.iter().map(|part| self.fate_tile(ui.ctx(), part, stopping, done)).collect();
-        if self.part_tiles(ui, room - (ui.cursor().min.y - top) - under, &tiles).is_err() {
+        let staged = self.stage_and_plates(ui, left, &tiles, |app, ctx| app.parts_shown(ctx, &parts, done)).is_ok();
+        if !staged && self.part_tiles(ui, left, &tiles).is_err() {
             for part in &parts {
                 self.part_line(ui, part, stopping);
             }
@@ -356,8 +388,9 @@ impl LauncherApp {
             ui.add_space(space::XS);
             ui.add(egui::Label::new(RichText::new(next).color(STEEL)).wrap());
         }
-        // (Its maps in hand, all of them come up in what room is left; nothing where the parts have taken it all.)
-        let maps = !done && self.supcom.wizard.fate(Tab::Maps) == Some(&Fate::Making);
+        // (Without the stage: its maps in hand, all of them come up in what room is left; nothing where the parts have
+        // taken it all.)
+        let maps = !staged && !done && self.supcom.wizard.fate(Tab::Maps) == Some(&Fate::Making);
         let shown = ta_ui::motion::glide(ui.ctx(), egui::Id::new("supcom_wizard_wall"), if maps { 1.0 } else { 0.0 }, 0.4);
         let left = room - (ui.cursor().min.y - top) - 2.0 * space::S;
         if maps && left >= super::supcom_made::LEAST_SHEET {
@@ -367,6 +400,53 @@ impl LauncherApp {
                 self.maps_wall(ui, left);
             });
         }
+    }
+
+    /// What the stage shows of the import's `parts`: the thing in hand; before and between them what the next brings; at the
+    /// last (`done`) what was made, the part looked at or each in turn, with what it came to.
+    fn parts_shown(&mut self, ctx: &egui::Context, parts: &[Part], done: bool) -> Shown {
+        if done {
+            let made = |part: &&Part| matches!(part.fate, Fate::Ended { went: Went::Well | Went::Partly, .. });
+            let offered: Vec<Tab> = parts.iter().filter(made).map(|part| part.tab).collect();
+            let part = self.part_in_turn(ctx, &offered);
+            let words = part.and_then(|tab| parts.iter().find(|part| part.tab == tab)).and_then(|part| match &part.fate {
+                Fate::Ended { words, .. } => Some(words.clone()),
+                _ => None,
+            });
+            let title = part.map(|tab| t(tab.label()).to_string()).unwrap_or_default();
+            return Shown { scene: part.map_or(Scene::Scope { looking: false }, Scene::Part), caption: Caption { title, words: words.unwrap_or_default(), end: String::new() }, part };
+        }
+        let Some(tab) = self.supcom.wizard.in_hand().or_else(|| self.supcom.wizard.next()) else {
+            return Shown { scene: Scene::Scope { looking: self.supcom.scanning_at(Tab::Maps) }, caption: Caption::default(), part: None };
+        };
+        if self.supcom.wizard.fate(tab) != Some(&Fate::Making) {
+            return Shown { scene: Scene::Part(tab), caption: Caption { title: t(tab.label()).to_string(), ..Default::default() }, part: Some(tab) };
+        }
+        self.making_shown(tab)
+    }
+
+    /// What the stage shows of the part `tab` while it is made: the thing in hand, by its name.
+    pub(super) fn making_shown(&self, tab: Tab) -> Shown {
+        let label = || t(tab.label()).to_string();
+        let progress = self.supcom.progress_at(tab);
+        // (The thing in hand by its name; before the first and after the last, what is done.)
+        let named = progress.phase == Phase::Making && !progress.current.is_empty();
+        let count = if named { tf("{i} of {n}", &[("i", &progress.number()), ("n", &progress.total)]) } else { String::new() };
+        let saying = || progress_words(tab, &progress, self.supcom.stopping_at(tab));
+        let (scene, title, words) = match tab {
+            Tab::Factions => {
+                let chosen = self.supcom.factions.chosen_entries();
+                let at = coming_now(&progress.unit, chosen.first().map(|entry| entry.side()));
+                let side = crate::supcom_reel::FORCES[at].side;
+                // (Its faction's name stands before a unit's own: it is said under it here.)
+                let unit = progress.current.strip_prefix(side).map_or(progress.current.as_str(), str::trim_start);
+                (Scene::Coming(at), if named { unit.to_string() } else { label() }, if named { side.to_string() } else { saying() })
+            }
+            Tab::Maps if named || progress.phase == Phase::Installing => return Shown { scene: Scene::Painting, caption: Caption::default(), part: Some(tab) },
+            Tab::Music if named => (Scene::Part(tab), progress.current.clone(), label()),
+            _ => (Scene::Part(tab), label(), saying()),
+        };
+        Shown { scene, caption: Caption { title, words, end: count }, part: Some(tab) }
     }
 
     /// The import under way, over its parts: which of how many is in hand (`words` between two), about how long is
@@ -397,7 +477,7 @@ impl LauncherApp {
     }
 
     /// A part of the import as its picture shows it: how far it is raised, what became of it, and its words (what it
-    /// came to at length once the whole import is `done`; until then it is there, and that is enough).
+    /// made, and what that switched once the whole import is `done`; all there is to say of it under the pointer).
     fn fate_tile(&self, ctx: &egui::Context, part: &Part, stopping: bool, done: bool) -> Tile {
         let tab = part.tab;
         let left = || (t("Not made: the import was stopped before it.").to_string(), STEEL);
@@ -423,9 +503,11 @@ impl LauncherApp {
             Fate::Failed(why) => (Raised::DARK, Some((Glyph::Close, RED)), (why.clone(), RED), None),
             Fate::Left => (Raised::DARK, None, left(), None),
         };
-        let well = matches!(&part.fate, Fate::Ended { went: Went::Well, .. });
-        let (words, more) = if well && !done { ((t("Made").to_string(), STEEL), words.0) } else { (words, String::new()) };
-        Tile { tab, raised, mark, words: vec![words], lines, more, pick: None }
+        if let Fate::Ended { went: Went::Well, words: said, short, .. } = &part.fate && !short.is_empty() {
+            let words = short.iter().take(if done { short.len() } else { 1 }).enumerate().map(|(i, line)| (line.clone(), if i == 0 { TEXT } else { STEEL })).collect();
+            return Tile { raised, mark, words, lines, more: said.clone(), ..Tile::of(tab) };
+        }
+        Tile { raised, mark, words: vec![words], lines, ..Tile::of(tab) }
     }
 
     /// A part of the import as it stands: its mark, its name, and its words (its progress and rail
@@ -455,7 +537,7 @@ impl LauncherApp {
                             let (rail, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
                             ta_ui::progress::paint(ui, rail, progress.fraction(), true);
                         }
-                        Fate::Ended { went, words, failed } => {
+                        Fate::Ended { went, words, failed, .. } => {
                             line(ui, words, went.colour());
                             failed_list(ui, tab, failed, "supcom_wizard_failed");
                         }
@@ -676,8 +758,7 @@ impl LauncherApp {
                 let Some(contents) = &found.contents else {
                     return Choice::Cannot(found.error.clone().unwrap_or_else(|| t("Nothing of the look was found to import.").to_string()));
                 };
-                let detail = tf("The game's menus in its colours, {pictures} pictures, panel art, {sounds} sounds and menu music", &[("pictures", &contents.pictures.len()), ("sounds", &contents.sounds.len())]);
-                Choice::Make { bytes: crate::supcom_menus::SIZE, seconds: crate::supcom_menus::SECONDS, chosen: Chosen::Whole, detail }
+                Choice::Make { bytes: crate::supcom_menus::SIZE, seconds: crate::supcom_menus::SECONDS, chosen: Chosen::Whole, detail: crate::supcom_menus::detail(contents) }
             }
         }
     }
@@ -1004,6 +1085,7 @@ impl LauncherApp {
         if self.supcom.wizard.step == Step::Import && !self.supcom.wizard.running() {
             let open = self.supcom.open;
             self.supcom.wizard.finish(open);
+            self.supcom.stage.begin();
             if !open {
                 let went = self.supcom.wizard.went();
                 let words = match went {
@@ -1062,7 +1144,7 @@ impl LauncherApp {
         }
         match choice {
             Choice::Looking | Choice::NoGame => return looking(),
-            Choice::Nothing(words) => return Fate::Ended { went: Went::Nothing, words, failed: Vec::new() },
+            Choice::Nothing(words) => return Fate::Ended { went: Went::Nothing, words, short: Vec::new(), failed: Vec::new() },
             Choice::Cannot(why) => return Fate::Failed(why),
             Choice::Make { chosen: Chosen::Maps(folders), .. } => self.supcom.chosen = Some(folders),
             Choice::Make { chosen: Chosen::Factions(sides), .. } => self.supcom.factions.chosen = Some(sides),
@@ -1095,9 +1177,45 @@ impl LauncherApp {
             Tab::Menus => self.supcom.menus.outcome.as_ref().map(|o| (o.went(), o.summary(), o.skipped.clone())),
         };
         match told {
-            Some((went, words, failed)) => Fate::Ended { went, words, failed },
+            Some((went, words, failed)) => Fate::Ended { went, words, short: self.made_lines(tab), failed },
             None => Fate::Failed(t("The import stopped unexpectedly.").to_string()),
         }
+    }
+
+    /// What the part `tab`'s import made, in few words, a line each: under its picture where all went well.
+    fn made_lines(&self, tab: Tab) -> Vec<String> {
+        let now = |setting: &str| tf("{setting} is now FORGED ALLIANCE", &[("setting", &setting)]);
+        let grouped = |n: usize| ta_ui::i18n::grouped(n as u64);
+        let mut lines = Vec::new();
+        match tab {
+            Tab::Factions => if let Some(outcome) = &self.supcom.factions.outcome {
+                let units = grouped(outcome.units);
+                if let [one] = outcome.factions.as_slice() {
+                    lines.push(format!("{one} · {}", tf("{n} units", &[("n", &units)])));
+                    lines.push(t("A side to play in skirmish").to_string());
+                } else {
+                    lines.push(tf("{n} factions, {units} units", &[("n", &outcome.factions.len()), ("units", &units)]));
+                    lines.push(t("Each a side to play in skirmish").to_string());
+                }
+            },
+            Tab::Maps => if let Some(outcome) = &self.supcom.outcome {
+                let made = outcome.imported.len();
+                lines.push(if made == 1 { t("1 map").to_string() } else { tf("{n} skirmish maps", &[("n", &made)]) });
+                lines.push(t("In the map library and in skirmish").to_string());
+            },
+            Tab::Music => {
+                lines.push(self.few_words(tab, &Chosen::Whole));
+                if self.supcom.music.outcome.as_ref().is_some_and(|outcome| outcome.switched) {
+                    lines.push(now(t("SOUNDTRACK")));
+                }
+            }
+            Tab::Menus => {
+                lines.push(self.few_words(tab, &Chosen::Whole));
+                lines.push(now(t("MENU THEME")));
+            }
+        }
+        lines.retain(|line| !line.is_empty());
+        lines
     }
 
     /// The tab `tab`'s last import forgotten, before the wizard starts it again.
@@ -1239,6 +1357,16 @@ fn put_away(ui: &mut Ui, about: &str) -> bool {
 /// A line over the Mods library with no name of its own before its words: [`super::note_bar`].
 pub(super) fn offer_bar(ui: &mut Ui, lamp: Color32, words: &str, buttons: impl Fn(&mut Ui) -> Option<Action>) -> Option<Action> {
     super::note_bar(ui, lamp, None, words, buttons)
+}
+
+/// What a part of the import brings, before anything is known of the copy it is made from.
+fn what_it_is(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Factions => t("The UEF, Cybran, Aeon and Seraphim, each a side to play"),
+        Tab::Music => t("The game's soundtrack, for your battles"),
+        Tab::Menus => t("The game's look for the menus and battles"),
+        Tab::Maps => t("The game's skirmish maps"),
+    }
 }
 
 /// The parts named as a sentence names them ("the factions and the music").
@@ -1448,7 +1576,7 @@ mod tests {
     }
 
     fn menus_found(state: State) -> menus::Found {
-        let contents = ta_supcom::menus::Contents { skin: ta_supcom::menus::Skin { colours: Vec::new() }, pictures: vec!["space_1"], panel: true, sounds: vec!["UI_Back_MouseDown"], music_seconds: Some(80.0) };
+        let contents = ta_supcom::menus::Contents { skin: ta_supcom::menus::Skin { colours: Vec::new() }, pictures: vec!["space_1"], panel: true, sounds: vec!["UI_Back_MouseDown"], music_seconds: Some(80.0), film: true, letters: true, steel: vec!["uef", "cybran", "aeon", "seraphim"] };
         menus::Found { install: Some(gog()), copies: vec![gog()], contents: Some(contents), state, ..Default::default() }
     }
 
@@ -1645,6 +1773,14 @@ mod tests {
         frame(ctx, app, size, vec![press(false)]);
     }
 
+    /// A click there, and what is drawn after it.
+    fn click_at(ctx: &egui::Context, app: &mut LauncherApp, size: egui::Vec2, at: Pos2) -> Texts {
+        let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(ctx, app, size, vec![egui::Event::PointerMoved(at), press(true)]);
+        frame(ctx, app, size, vec![press(false)]);
+        settled(ctx, app, size)
+    }
+
     /// Frames until the wizard's import has ended.
     fn until_done(ctx: &egui::Context, app: &mut LauncherApp, size: egui::Vec2) {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1678,12 +1814,25 @@ mod tests {
         // The game found, its step is past by itself; where it was found is said with what to make.
         let texts = settled(&ctx, &mut app, size);
         assert_eq!(app.supcom.wizard.step, Step::Choose);
-        for words in ["1  FORGED ALLIANCE", "2  WHAT TO MAKE", "3  IMPORTING", "4  DONE", "FORGED ALLIANCE", "GOG", "CHANGE FOLDER…", "CLOSE"] {
+        for words in ["1  FORGED ALLIANCE", "2  WHAT TO MAKE", "3  IMPORTING", "4  DONE", "CLOSE"] {
             assert!(has(&texts, words), "{words}: {:?}", self::words(&texts));
         }
+        // (Which copy it is, and another to choose, behind the folder at the steps' end: pressed, there it is, and
+        // pressed again it is not.)
+        let source = |texts: &Texts| ["FORGED ALLIANCE", "GOG", "CHANGE FOLDER…"].map(|words| has(texts, words));
+        assert_eq!(source(&texts), [false; 3], "{:?}", self::words(&texts));
+        let link = texts.iter().find(|(text, _, _)| text == "CHOOSE IN DETAIL…").expect("the way to the tabs").1;
+        let folder = egui::pos2(link.right() + 25.0, link.center().y);
+        let texts = click_at(&ctx, &mut app, size, folder);
+        assert_eq!(source(&texts), [true; 3], "{:?}", self::words(&texts));
+        let texts = click_at(&ctx, &mut app, size, folder);
+        assert_eq!(source(&texts), [false; 3], "{:?}", self::words(&texts));
         assert!(!has(&texts, "IMPORT FACTIONS"), "not the tabs: {:?}", self::words(&texts));
-        // What to make: the four side by side, in the order they are made, each ticked.
-        let order: Vec<Pos2> = ["FACTIONS", "MUSIC", "MENUS", "MAPS"].iter().map(|words| at(&texts, words)).collect();
+        // What to make: the four side by side, in the order they are made, each ticked. (The first of them on the stage
+        // over them, by its name too.)
+        let named = |words: &str| texts.iter().filter(|(text, _, _)| text == words).map(|(_, rect, _)| rect.center()).max_by(|a, b| a.y.total_cmp(&b.y)).expect(words);
+        assert!(at(&texts, "FACTIONS").y < named("FACTIONS").y - 40.0, "the factions on the stage: {:?}", self::words(&texts));
+        let order: Vec<Pos2> = ["FACTIONS", "MUSIC", "MENUS", "MAPS"].iter().map(|words| named(words)).collect();
         assert!(order.windows(2).all(|w| w[0].x < w[1].x && (w[0].y - w[1].y).abs() < 1.0), "factions, music, menus, maps: {order:?}");
         for words in ["4 factions, 356 units", "7 tracks, 18 minutes", "5 skirmish maps"] {
             assert!(has(&texts, words), "{words}: {:?}", self::words(&texts));
@@ -1724,16 +1873,21 @@ mod tests {
         let factions: Vec<String> = ["AEON", "CYBRAN", "SERAPHIM", "UEF"].map(String::from).to_vec();
         let maps: Vec<String> = (0..5).map(|i| format!("SCMP_{i:03}")).collect();
         assert_eq!(started(), [(Tab::Factions, factions), (Tab::Menus, Vec::new()), (Tab::Maps, maps)]);
-        // What each came to, in its import's own words; the settings and mods it turned on.
+        // What each came to: the first of them on the stage in its import's own words, each in few under it, and all of
+        // them under the pointer; the settings and mods it turned on.
         assert_eq!(app.supcom.wizard.step, Step::Done);
         let texts = settled(&ctx, &mut app, size);
-        for words in [
-            "Imported the UEF and AEON factions: 178 units in all. Their mod is on: choose one as a player's side when you set up a skirmish.",
-            "Imported Forged Alliance's look for the menus. Its mod is on, and MENU THEME is now FORGED ALLIANCE: change that in Settings, Interface.",
-            "Imported 1 map: it is in the map library, and in skirmish.",
-            "PLAY A SKIRMISH",
-        ] {
+        let whole = [
+            (Tab::Factions, "Imported the UEF and AEON factions: 178 units in all. Their mod is on: choose one as a player's side when you set up a skirmish."),
+            (Tab::Menus, "Imported Forged Alliance's look for the menus. Its mod is on, and MENU THEME is now FORGED ALLIANCE: change that in Settings, Interface."),
+            (Tab::Maps, "Imported 1 map: it is in the map library, and in skirmish."),
+        ];
+        for words in [whole[0].1, "2 factions, 178 units", "Each a side to play in skirmish", "MENU THEME is now FORGED ALLIANCE", "1 map", "In the map library and in skirmish", "PLAY A SKIRMISH"] {
             assert!(has(&texts, words), "{words}: {:?}", self::words(&texts));
+        }
+        for (tab, words) in whole {
+            let part = app.supcom.wizard.parts.iter().find(|part| part.tab == tab).cloned().expect("its part");
+            assert_eq!(app.fate_tile(&ctx, &part, false, true).more, words);
         }
         assert!(texts.iter().any(|(text, _, _)| text.starts_with("SUPREME COMMANDER… on the Mods and Maps pages makes or removes each part on its own")), "{:?}", self::words(&texts));
         assert!(!has(&texts, "MUSIC"), "the music left out: {:?}", self::words(&texts));
@@ -2284,8 +2438,45 @@ version = \"2\"
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// In a small window (723 × 461 points, as 940 × 600 at 1.3 times) the wizard's buttons stay
-    /// in sight on every step, and its steps above.
+    /// Where nothing is to move, the stage stands still whichever part is on it, and asks for nothing more.
+    #[test]
+    fn the_stage_comes_to_rest() {
+        let (root, ctx, mut app) = launcher("rest");
+        fake_ta(&mut app, &root);
+        with_the_game(&mut app, maps_found([State::New; 6]), factions_found([State::New; 4]), music_found(State::New), menus_found(State::New));
+        app.apply(Action::SupcomOpen(Tab::Factions), &eframe::Frame::_new_kittest());
+        let size = vec2(1120.0, 720.0);
+        let mut window = eframe::Frame::_new_kittest();
+        for (reduced, flashes) in [(true, false), (false, true)] {
+            ta_ui::motion::set_reduced(&ctx, reduced);
+            ta_ui::motion::set_reduced_flashes(&ctx, flashes);
+            for name in ["FACTIONS", "MUSIC", "MENUS", "MAPS"] {
+                // (By its plate, under the stage: its name is the lower there, once it is on the stage too.)
+                let texts = settled(&ctx, &mut app, size);
+                let plate = texts.iter().filter(|(text, ..)| text == name).map(|(_, rect, _)| rect.center()).max_by(|a, b| a.y.total_cmp(&b.y)).expect(name);
+                let mut events = vec![egui::Event::PointerMoved(plate)];
+                let began = std::time::Instant::now();
+                loop {
+                    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events: std::mem::take(&mut events), ..Default::default() };
+                    let mut output = ctx.run_ui(input, |ui| {
+                        app.logic(ui.ctx(), &mut window);
+                        app.supcom_dialog(ui.ctx());
+                    });
+                    output.textures_delta.clear();
+                    let next = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                    let named = texts_of(&output.shapes).iter().filter(|(text, ..)| text == name).count();
+                    if named == 2 && app.supcom.reels.ready() && next >= std::time::Duration::from_secs(1) {
+                        break;
+                    }
+                    assert!(began.elapsed() < std::time::Duration::from_secs(20), "{name}, there {named} times: the next frame after {next:?}, asked for by {:?}", ctx.repaint_causes());
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// With a large interface in a small window (1120×720 at 1.6 is about 700×450) too, the parts are wholly in
     /// sight under the folder, each named (their pictures were drawn under the view's foot and held out of sight,
     /// a blank under the folder).
@@ -2306,6 +2497,8 @@ version = \"2\"
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// In a small window (723 × 461 points, as 940 × 600 at 1.3 times) the wizard's buttons stay
+    /// in sight on every step, and its steps above.
     #[test]
     fn the_wizards_buttons_stay_in_sight_in_a_small_window() {
         let (root, ctx, mut app) = launcher("small");

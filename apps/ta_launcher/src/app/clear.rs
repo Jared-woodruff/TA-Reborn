@@ -112,8 +112,8 @@ fn what_lies_over_what() {
     let mut states: Vec<(Page, String)> = PAGES.iter().map(|page| (*page, String::new())).collect();
     for (page, shows) in [
         (Page::Play, &["find:coast", "find:", "crash", "update", "updating", "update-failed", "whats-new", "found:2.4", "tray:all", "tray:failed", "running", "debrief", "music", "profile-menu", "close", "shortcuts", "battle-mods", "steam-install", "experience", "experience:classic"][..]),
-        (Page::Mods, &["load-order", "mods-list", "mod-details:naval-additions", "mod-details:balance-overhaul-ce", "mod-report:balance-overhaul-ce", "mod-folders", "clear-extra", "hidden:naval-additions", "mod-set", "conversion:naval-additions", "remove:naval-additions", "roll-back:naval-additions", "errors-notice:naval-additions,ship-hulls", "tray:all", "computer-players"][..]),
-        (Page::Maps, &["maps-list", "maps-details:Coast To Coast", "quick-battle", "supcom", "supcom-wizard:choose", "search:zzz"][..]),
+        (Page::Mods, &["load-order", "mods-list", "mod-details:naval-additions", "mod-details:balance-overhaul-ce", "mod-report:balance-overhaul-ce", "mod-folders", "clear-extra", "hidden:naval-additions", "mod-set", "conversion:naval-additions", "remove:naval-additions", "roll-back:naval-additions", "errors-notice:naval-additions,ship-hulls", "tray:all", "computer-players", "supcom-factions", "supcom-music", "supcom-menus"][..]),
+        (Page::Maps, &["maps-list", "maps-details:Coast To Coast", "quick-battle", "supcom", "supcom-wizard:choose", "supcom-update", "search:zzz"][..]),
         (Page::Skins, &["skin-list", "skin:builtin:desert", "skin-new", "skin-customize:builtin:desert", "skin-surprise:12", "skin-save-as:builtin:desert"][..]),
         (Page::Profile, &["achievements", "achievement:battle_kills", "career-campaign", "career-history", "commanders", "profile", "profile-edit", "profile-delete:", "achievement-toast:battle_kills"][..]),
         (Page::Settings, &["category:0", "category:1", "category:2", "category:3", "category:4", "category:5", "category:6", "category:7", "search:sound"][..]),
@@ -136,7 +136,7 @@ fn what_lies_over_what() {
         }
         let began = std::time::Instant::now();
         driven.settle();
-        while (driven.app.working() || (*page == Page::Profile && !driven.app.profile_read())) && began.elapsed().as_secs() < 8 {
+        while (driven.app.working() || !driven.app.supcom.capture_ready() || (*page == Page::Profile && !driven.app.profile_read())) && began.elapsed().as_secs() < 20 {
             driven.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(3));
         }
