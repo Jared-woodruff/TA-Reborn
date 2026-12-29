@@ -620,8 +620,9 @@ impl GameAudio {
         self.units.arrival = next;
     }
 
-    /// The unit the player gave an order (its "ok" said): heard arriving where a move takes it.
-    pub(super) fn ordered(&mut self, sim: &Sim, unit: UnitId) {
+    /// The unit the player gave an order (its "ok" said, or left out as it queues several): heard
+    /// arriving where a move takes it.
+    pub fn ordered(&mut self, sim: &Sim, unit: UnitId) {
         self.units.arrival = Some(Arrival::Ordered { unit, since: sim.tick });
     }
 

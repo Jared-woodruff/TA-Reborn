@@ -119,7 +119,7 @@ impl Sim {
                 return;
             }
             let eco = &mut self.players[owner].economy;
-            let factor = eco.build_factor;
+            let factor = eco.pace(metal_price, energy_price);
             eco.spend_work(done, total, full, metal_price, energy_price, factor)
         };
         let worth = |price: Fx| price.share(done + work, total) - price.share(done, total);

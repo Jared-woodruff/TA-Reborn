@@ -596,7 +596,7 @@ take up to all 32 bits of a texel.
 * Linear units: 16.16 model units (BOS `[1]` = 163840 = 2.5 px). Angles: 65536 = 360°.
   Speeds are per second.
 * `Killed(severity, corpsetype)`: severity = killing blow as % of max health; scripts pick
-  corpse 1 (wreck), 2 (heap) or 3 (none).
+  corpse 1 (wreck), 2 (heap) or 3 (none). A submarine sunk by another's hand always leaves 1.
 * **`dont-cache <piece>` lets a piece's animated textures play, `cache <piece>` holds them on
   their first frame**, where every piece starts. TA's scripts `dont-cache` the pieces whose
   flashing lamps and glows should play and `cache` them again to stop them: the Arm metal

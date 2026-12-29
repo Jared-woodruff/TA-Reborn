@@ -1548,7 +1548,7 @@ fn aircraft_past_the_maps_edge_are_hit() {
 #[test]
 fn an_aircraft_destroyed_past_the_maps_edge_leaves_no_wreck() {
     let data = data_of(&[
-        unit("GIANT", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; FootprintX=2; FootprintZ=2; Corpse=GIANT_DEAD;"),
+        unit("GIANT", "CanFly=1; CanMove=1; MaxVelocity=5; Acceleration=1; BrakeRate=1; TurnRate=2048; CruiseAlt=80; FootprintX=2; FootprintZ=2; BuildCostMetal=100; Corpse=GIANT_DEAD;"),
         ("features/all/corpses.tdf".into(), "[GIANT_DEAD] { footprintx=2; footprintz=2; blocking=1; reclaimable=1; metal=50; damage=500; }".into()),
     ]);
     let mut sim = sim_of(data, 1);

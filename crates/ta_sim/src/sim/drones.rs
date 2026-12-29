@@ -316,7 +316,7 @@ impl Sim {
         }
         let done = work.filter(|&(kind, _)| kind == spec.unit_type).map_or(0, |(_, w)| w);
         let e = &mut self.players[owner as usize].economy;
-        let factor = e.build_factor;
+        let factor = e.pace(spec.cost_metal, spec.cost_energy);
         let full = TICK_WORK.min(spec.rebuild_work.saturating_sub(done));
         let paid = e.spend_work(done, spec.rebuild_work, full, spec.cost_metal, spec.cost_energy, factor);
         let done = done + paid;

@@ -2505,7 +2505,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   more transports. The Commander out of the base (500 px) goes home, its job there left three
   minutes (the wreck, the site), when an armed building of the enemy's in sight reaches it or it is
   hit with no armed unit of theirs in sight about it (a tower or a gun out of sight, bombers): it
-  had walked to wrecks under Forged Alliance's point defences and died there.
+  had walked to wrecks under Forged Alliance's point defences and died there. Its fight
+  (`run_commander`, `Fight`): at its nano-lathe a unit fires on nothing, so with something armed
+  of theirs in reach of its gun it lays its work down and attacks that, the weakest first, and has
+  no other job until three seconds after: for ten seconds, and for as long as it, or what stands
+  within 400 px of it, is hit (one across a cliff, which none of its shots gets to, does not keep it from
+  its work). Its D-gun goes, with the energy for it, at a mobile unit within 120 px, and on Normal
+  and Hard at anything armed within five sixths of its reach, as few come closer to fire. Six
+  rushes (four to eight K-bots or tanks at two to four and a half minutes, 48 battles each) killed
+  it within 90 s in 96 of 288 battles; in 152 without this, and in 119 when units at work still fired.
 * Defence against the air (`air.rs`): the threat is the most armed enemy aircraft seen at once
   lately (`air_pressure`: one fewer every 30 s once fewer are in sight), and an enemy air plant
   seen (`air_threat` from then on); heavy (`air_heavy`) from four, or after a raid from the air

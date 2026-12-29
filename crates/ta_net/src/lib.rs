@@ -185,7 +185,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 173: simulation 161, idle aircraft land sooner.
 /// 174: simulation 162, the sea bed's slopes by `MaxWaterSlope`.
 /// 175: simulation 163, patrols queued behind work, shots at the water.
-pub const PROTOCOL: u32 = 175;
+/// 176: simulation 164, what costs no metal, and builders at work holding their fire.
+pub const PROTOCOL: u32 = 176;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

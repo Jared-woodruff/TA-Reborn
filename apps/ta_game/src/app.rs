@@ -7028,8 +7028,12 @@ impl State {
         // (The units heard as they go about the battle: their moves, work and loops.)
         self.audio.update_units(&self.game.sim, viewer, local, self.battle_still());
         self.audio.sing = self.game.view_cheats.sing;
-        for (u, ev) in std::mem::take(&mut self.game.voices) {
-            self.audio.unit_voice(&self.game.sim, u, ev);
+        for (u, ev, said) in self.game.take_voices() {
+            if said {
+                self.audio.unit_voice(&self.game.sim, u, ev);
+            } else {
+                self.audio.ordered(&self.game.sim, u);
+            }
         }
         for request in std::mem::take(&mut self.game.music_requests) {
             self.audio.music_request(request);

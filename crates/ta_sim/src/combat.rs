@@ -646,7 +646,7 @@ impl Sim {
         e.energy_demand_next += worth(energy_per_shot, full);
         e.tick_metal_wanted += worth(metal_per_shot, full);
         e.tick_energy_wanted += worth(energy_per_shot, full);
-        let mut work = (e.build_factor.0.max(0) as u64).min(full);
+        let mut work = (e.pace(metal_per_shot, energy_per_shot).0.max(0) as u64).min(full);
         // Last tick's demand cannot predict a newly started silo or what another builder
         // has already spent. Limit work to the stores that remain, including rounding at
         // fractional progress, so an empty store never pays for free missile progress.
@@ -771,6 +771,27 @@ impl Sim {
             Some(Order::ManualFire(tg)) => (Some(*tg), true),
             _ => (None, false),
         };
+        // At work with its nano-lathe (building, repairing, reclaiming, capturing, resurrecting) a
+        // unit fires on nothing of its own accord, and what it had in its sights is let go: it looks
+        // round again once the work is done. (An attack order ends the work. No `TargetCleared`: its
+        // script would put the arm the lathe is in back to rest.) Not a factory, whose guns are none
+        // of its yard's, nor a gun against missiles, which goes on (`Sim::update_interceptors`: let
+        // go of its missile every tick, it would never have aimed).
+        if u.lathing() && forced.is_none() && !t.is_factory {
+            if let Some(u) = self.unit_mut(id) {
+                #[allow(clippy::needless_range_loop)]
+                for slot in 0..MAX_WEAPONS {
+                    if !slots[slot].is_some_and(|w| weapons.get(w).def.interceptor) {
+                        u.retarget(slot, None);
+                        u.weapons[slot].burst_left = 0;
+                    }
+                    let ws = &mut u.weapons[slot];
+                    ws.reload = ws.reload.saturating_sub(1);
+                    ws.burst_timer = ws.burst_timer.saturating_sub(1);
+                }
+            }
+            return;
+        }
         // A plane on patrol or attack-move: its bombs (command-fire in TA's data, otherwise
         // dropped only on an attack order) go on what it comes upon near its way.
         let roving = t.is_plane() && matches!(u.orders.front(), Some(Order::Patrol(_) | Order::Fight(_)));
@@ -2548,7 +2569,12 @@ impl Sim {
                 let most = self.unit(id).map_or(t.max_health, |u| u.max_health(t));
                 let severity = ((last_damage * Fx::from_int(100)) / most.max(Fx::ONE)).to_int().clamp(0, 100) as i32;
                 let corpse_type = self.call_script(id, "Killed", &[severity, 0]).and_then(|p| p.get(1).copied()).unwrap_or(1);
-                if complete {
+                // (A submarine sunk goes to the bottom whole, however hard the last hit: one torpedo
+                // is over half its health, which its script answers with a heap it has not got, or
+                // with nothing. One that blew itself up is gone, as its script says.)
+                let sunk = t.cost_metal > Fx::ZERO && t.waterline > Fx::ZERO && !self_destructed && self.submerged_at(type_id, pos);
+                let corpse_type = if sunk { 1 } else { corpse_type };
+                if complete && self.leaves_remains(t) {
                     self.spawn_wreck(&t.def.corpse, corpse_type, pos, heading, id);
                 }
                 // Its blast, `ExplodeAs` (`SelfDestructAs` when it blew itself up) by name. A
@@ -2609,6 +2635,13 @@ impl Sim {
             }
             self.start_script(b, "StopBuilding", &[]);
         }
+    }
+
+    /// Whether a unit of type `t` leaves its `Corpse` when it dies: not where it was built of no
+    /// metal and its wreck would give some (a mod's metal maker). TA's own metal makers' wrecks
+    /// give none, and its Scorpions' and Sea Serpents' remains energy alone: those stay.
+    fn leaves_remains(&self, t: &crate::defs::UnitType) -> bool {
+        t.cost_metal > Fx::ZERO || self.data.feature_id(&t.def.corpse).is_none_or(|f| self.data.features[f].metal <= 0.0)
     }
 
     /// Places the corpse feature of unit `of`, dead (`corpse_type` 1 = wreck, 2 = heap, 3 =
