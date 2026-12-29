@@ -18,6 +18,10 @@ struct Shown {
 /// one listens and something changed) and what it asked of the menu.
 struct Written {
     words: Vec<(String, Rect)>,
+    /// Those that end in "…", for want of room.
+    cut: Vec<String>,
+    /// The letters they are set in.
+    letters: Vec<(String, egui::FontId)>,
     said: Option<egui::accesskit::TreeUpdate>,
     action: MenuAction,
 }
@@ -46,7 +50,7 @@ impl Shown {
         let mut output = self.ctx.run_ui(input, |ui| action = self.menu.skirmish(ui, &self.assets));
         output.textures_delta.clear();
         let said = output.platform_output.accesskit_update.take();
-        let mut words = Vec::new();
+        let (mut words, mut cut, mut letters) = (Vec::new(), Vec::new(), Vec::new());
         for clipped in output.shapes {
             if let Shape::Text(text) = &clipped.shape {
                 // (Metal letters are painted several times over, their shadow black.)
@@ -56,10 +60,12 @@ impl Shown {
                 let at = text.galley.rect.translate(text.pos.to_vec2()).intersect(clipped.clip_rect);
                 if at.is_positive() {
                     words.push((text.galley.text().to_owned(), at));
+                    if text.galley.elided { cut.push(text.galley.text().to_owned()); }
+                    if let Some(section) = text.galley.job.sections.first() { letters.push((text.galley.text().to_owned(), section.format.font_id.clone())); }
                 }
             }
         }
-        Written { words, said, action }
+        Written { words, cut, letters, said, action }
     }
 
     /// The page at rest.
@@ -293,8 +299,9 @@ fn start_waits_for_a_battle_to_fight() {
     assert!(page.menu.hindrance(&page.assets).is_none());
 }
 
-/// Nothing written on the page lies over anything else written there, in any language, in the smallest window the page is
-/// laid out for and in the ones most players have, with as few players as there are and as many.
+/// Nothing written on the page lies over anything else written there, no button's words are cut and two side by side are set
+/// alike, in any language, in the smallest window the page is laid out for and in the ones most players have, with as few
+/// players as there are and as many.
 #[test]
 fn no_words_lie_over_others() {
     crate::hud::languages::each("menu::skirmish::tests::no_words_lie_over_others", &crate::hud::languages::ALL, |code| {
@@ -307,6 +314,13 @@ fn no_words_lie_over_others() {
                 page.assets.selectable_maps[0].description = "A long gorge between two high plains, metal along its floor and little of it on the heights above. ".repeat(4);
                 let there = page.settled();
                 assert!(there.words.len() > 30, "{code}: {:?}", there.all());
+                for button in ["CHANGE MAP", "ANY MAP", "BACK", "LOAD", "START"] {
+                    assert!(!there.cut.iter().any(|cut| cut == t(button)), "{code}, {window:?}, {starts} starts: {button} is cut");
+                }
+                for pair in [["CHANGE MAP", "ANY MAP"], ["BACK", "LOAD"]] {
+                    let [one, other] = pair.map(|button| there.letters.iter().find(|(words, _)| words == t(button)).map(|(_, font)| font.clone()).unwrap_or_else(|| panic!("{code}: no {button}")));
+                    assert_eq!(one, other, "{code}, {window:?}, {starts} starts: {pair:?} set unlike");
+                }
                 for (k, (a, at)) in there.words.iter().enumerate() {
                     assert!(page.window.expand(0.5).contains_rect(*at), "{code}, {window:?}, {starts} starts: {a:?} runs out of the window at {at:?}");
                     for (b, over) in &there.words[k + 1..] {

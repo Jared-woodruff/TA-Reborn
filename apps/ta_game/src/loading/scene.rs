@@ -127,6 +127,11 @@ impl Scene {
         &self.told.card
     }
 
+    /// Whose side it is dressed in, in a menu theme ([`Told::side`]).
+    pub fn side(&self) -> Option<&str> {
+        self.told.side.as_deref()
+    }
+
     /// The ground on the table, once it is there, and who starts where on it.
     pub fn land(&self) -> Option<(&Ground, &[Place])> {
         self.there.as_ref().map(|there| (&*there.ground, &there.places[..]))

@@ -268,6 +268,34 @@ fn the_decals_each_map_paints() {
     }
 }
 
+/// The menus' steelwork of the four factions, made from this computer's copy as the import makes it: each a make the
+/// interface reads, the same twice; written to `TA_STEEL_OUT` (a folder; else one in the system's temporary folder), a
+/// folder for each, to be looked at in the game (`TA_STEEL=<that folder>`).
+#[test]
+#[ignore]
+fn the_steelwork_of_the_installed_copy() {
+    use ta_supcom::menus::steelwork::{FACTIONS, sheet};
+    let Some(game) = the_game() else {
+        eprintln!("no copy of Forged Alliance found: no steelwork");
+        return;
+    };
+    let out = std::env::var_os("TA_STEEL_OUT").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("ta-supcom-steelwork"));
+    let files = Files::own(&game).unwrap();
+    for faction in &FACTIONS {
+        let started = std::time::Instant::now();
+        let made = sheet(&files, faction).unwrap();
+        eprintln!("  {}: {} KB in {:.2} s", faction.name, made.picture.len() >> 10, started.elapsed().as_secs_f32());
+        ta_ui::steel::Make::read(&made.picture, &made.table).map(|_| ()).unwrap_or_else(|e| panic!("{}: {e}", faction.name));
+        let again = sheet(&files, faction).unwrap();
+        assert!(again.picture == made.picture && again.table == made.table, "{}: the same twice", faction.name);
+        let folder = out.join(faction.name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("steel.png"), made.picture).unwrap();
+        std::fs::write(folder.join("steel.txt"), made.table).unwrap();
+    }
+    eprintln!("written to {}", out.display());
+}
+
 /// The Supreme Commander mods' banners, made from this computer's copy as the imports make them
 /// (the maps' of every map of the game's own), written to `TA_BANNER_OUT` (a folder; else one
 /// in the system's temporary folder) to be looked at; each made twice, the same.

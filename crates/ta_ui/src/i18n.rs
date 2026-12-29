@@ -220,6 +220,26 @@ pub fn language() -> String {
     CATALOG.read().ok().and_then(|g| g.as_ref().map(|c| c.code.clone())).unwrap_or_default()
 }
 
+/// The letters the interface is written in beside A to Z, in the language in use: those that stand in its translations
+/// more than now and then (a name in one of them is no reason), small and capital. Not Chinese, Japanese or Korean, which
+/// have faces of their own whatever the rest is set in.
+pub fn letters() -> Vec<char> {
+    const OFTEN: u32 = 12;
+    let mut seen = std::collections::BTreeMap::<char, u32>::new();
+    if let Ok(catalog) = CATALOG.read() {
+        for text in catalog.iter().flat_map(|c| c.strings.values()) {
+            for c in text.chars().filter(|c| !c.is_ascii() && c.is_alphabetic() && u32::from(*c) < 0x2E80) {
+                *seen.entry(c).or_default() += 1;
+            }
+        }
+    }
+    let often = seen.into_iter().filter(|(_, times)| *times >= OFTEN).map(|(c, _)| c);
+    let mut letters: Vec<char> = often.flat_map(|c| [Some(c), c.to_uppercase().next().filter(|_| c.to_uppercase().count() == 1)]).flatten().collect();
+    letters.sort_unstable();
+    letters.dedup();
+    letters
+}
+
 /// Goes up each time the language changes, and as it is first set (0: it was not yet).
 pub fn generation() -> u32 {
     GENERATION.load(Ordering::Relaxed)

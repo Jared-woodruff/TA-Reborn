@@ -5,6 +5,9 @@
 //!
 //! None of it moves: it is made once for a window's size and kept, and put up again as it is ([`paint`]). A page that
 //! goes on past its edge goes into it there ([`veil`]).
+//!
+//! Where the steelwork is a theme's own make with a wall of its own ([`steel::has_a_wall`]) it is that which stands here: its
+//! glass, a picture of the theme's as light in it ([`set_picture`]), the signs of light.
 use std::sync::{Arc, OnceLock};
 
 use egui::epaint::Vertex;
@@ -384,9 +387,52 @@ struct Kept {
 
 fn place() -> Id { Id::new("ta_ui::hall") }
 
+// ---- A theme's own wall ----------------------------------------------------------------------
+
+thread_local! {
+    static PICTURE: std::cell::RefCell<Option<egui::TextureHandle>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The picture in the glass of a make's own wall, for as long as it is up (None: the glass alone).
+pub fn set_picture(picture: Option<egui::TextureHandle>) { PICTURE.with_borrow_mut(|up| *up = picture); }
+
+/// How much of its light a picture has in the glass, by how far down the wall: less where the page's screens stand.
+const IN_THE_GLASS: [(f32, f32); 4] = [(0.0, 0.50), (0.22, 0.62), (0.55, 0.40), (1.0, 0.24)];
+
+/// The picture over `window`, covering it (cut at its sides, or at top and foot), as light in the glass.
+fn picture_in(window: Rect, picture: TextureId, size: Vec2) -> Mesh {
+    let scale = (window.width() / size.x.max(1.0)).max(window.height() / size.y.max(1.0));
+    let of = window.size() / (size * scale).max(Vec2::splat(1e-3));
+    let mut mesh = Mesh::with_texture(picture);
+    for (k, (down, much)) in IN_THE_GLASS.into_iter().enumerate() {
+        let level = (much * 255.0) as u8;
+        for side in [0.0f32, 1.0] {
+            let uv = pos2(0.5 + (side - 0.5) * of.x, 0.5 + (down - 0.5) * of.y);
+            mesh.vertices.push(Vertex { pos: window.lerp_inside(vec2(side, down)), uv, color: Color32::from_rgba_premultiplied(level, level, level, 0) });
+        }
+        if let Some(at) = (2 * k as u32).checked_sub(2) {
+            mesh.add_triangle(at, at + 1, at + 2);
+            mesh.add_triangle(at + 1, at + 2, at + 3);
+        }
+    }
+    mesh
+}
+
+/// A make's own wall behind a whole `window`, its picture in the glass, and the signs of light on it.
+fn of_glass(painter: &Painter, window: Rect, signs: &[Sign]) {
+    painter.add(steel::wall(painter.ctx(), window, crate::theme::BG));
+    if let Some((picture, size)) = PICTURE.with_borrow(|up| up.as_ref().map(|up| (up.id(), up.size_vec2()))) {
+        painter.add(Shape::mesh(picture_in(window, picture, size)));
+    }
+    for sign in signs.iter().filter(|sign| sign.strength > 0.0) {
+        painter.add(steel::sign(painter.ctx(), sign.rect, sign.arm, sign.strength));
+    }
+}
+
 /// The wall behind a whole `window`, and the signs on it, each over those before it.
 pub fn paint(painter: &Painter, window: Rect, stands: &Stands, signs: &[Sign]) {
     if !window.is_positive() || !window.is_finite() { return; }
+    if steel::has_a_wall() { return of_glass(painter, window, signs); }
     let ctx = painter.ctx();
     let ppp = ctx.pixels_per_point();
     let tile = steel::wall_texture(ctx);
@@ -423,6 +469,10 @@ pub fn paint(painter: &Painter, window: Rect, stands: &Stands, signs: &[Sign]) {
 /// A `sign` alone, in the light there is on the wall behind `window`: one that comes and goes with a page of its own.
 pub fn sign(painter: &Painter, window: Rect, sign: &Sign) {
     if !window.is_positive() || sign.strength <= 0.0 { return; }
+    if steel::has_a_wall() {
+        painter.add(steel::sign(painter.ctx(), sign.rect, sign.arm, sign.strength));
+        return;
+    }
     let texture = cast_for(painter.ctx(), sign);
     painter.add(Shape::mesh(cast_in(window, sign, texture)));
 }
@@ -430,6 +480,10 @@ pub fn sign(painter: &Painter, window: Rect, sign: &Sign) {
 /// The wall once more over what is in `band`, `upper` of it (0 to 1) along the band's top and `lower` along its foot:
 /// what goes on past there goes into the wall. Nothing where no wall is up.
 pub fn veil(painter: &Painter, band: Rect, upper: f32, lower: f32) {
+    if let Some(glass) = steel::veil_of_the_wall(painter.ctx(), band, [upper, lower]) {
+        if band.is_positive() { painter.add(glass); }
+        return;
+    }
     let Some(kept) = painter.ctx().data(|d| d.get_temp::<Kept>(place())) else { return };
     if !band.is_positive() { return; }
     let much = |y: f32| upper + (lower - upper) * ((y - band.min.y) / band.height()).clamp(0.0, 1.0);
@@ -562,6 +616,43 @@ mod tests {
             let (least, most) = etched.fold((255, 0), |(least, most), v| (v.min(least), v.max(most)));
             assert!(least > 50 && most < 255, "{least} to {most}");
         }
+    }
+
+    /// Where the steelwork is a theme's make with a wall of its own, that stands here in place of the plates: its glass, a picture as
+    /// light in it (covering the window, cut at its sides or at top and foot, its shape kept), and the signs of light; what
+    /// goes on past an edge goes into the glass.
+    #[test]
+    fn a_makes_own_wall_stands_in_the_halls_place() {
+        let _up = steel::tests::Up::new(&steel::tests::made_up("wall #203040 #04080c #5078a0 24"));
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        for size in WINDOWS {
+            let window = Rect::from_min_size(Pos2::ZERO, size);
+            let band = Rect::from_min_max(pos2(260.0, size.y - 110.0), pos2(size.x - 20.0, size.y - 70.0));
+            let shown = |picture: Option<[usize; 2]>, strength: f32| {
+                set_picture(picture.map(|size| ctx.load_texture("test", egui::ColorImage::filled(size, Color32::WHITE), Default::default())));
+                let at = Sign { rect: Rect::from_min_size(pos2(60.0, 300.0), Vec2::splat(140.0)), arm: false, strength, plate: None };
+                let output = frame(&ctx, size, 1.0, |ui| {
+                    paint(ui.painter(), window, &stands(size), &[at]);
+                    veil(ui.painter(), band, 0.0, 1.0);
+                });
+                assert!(ctx.data(|d| d.get_temp::<Kept>(place())).is_none(), "no plates are made");
+                output.shapes.into_iter().map(|shape| shape.shape).collect::<Vec<_>>()
+            };
+            assert_eq!((shown(None, 0.0).len(), shown(None, 0.4).len(), shown(Some([64, 36]), 0.4).len()), (2, 3, 4), "glass, picture, sign, veil");
+            for of in [[64, 36], [40, 90], [90, 40]] {
+                let shapes = shown(Some(of), 0.0);
+                let [Shape::Mesh(glass), Shape::Mesh(picture), Shape::Mesh(over)] = &shapes[..] else { panic!("{shapes:?}") };
+                assert!(glass.calc_bounds().contains_rect(window) && steel::made_for(glass).is_some(), "known for steelwork: what is in a make's own colours stays so");
+                assert!(picture.is_valid() && picture.calc_bounds() == window && picture.vertices.iter().all(|v| v.color.a() == 0 && v.color.r() > 0), "light in the glass");
+                let seen = picture.vertices.iter().fold(Rect::NOTHING, |all, v| all.union(Rect::from_pos(v.uv)));
+                let across = seen.size() * vec2(of[0] as f32, of[1] as f32) / size;
+                assert!((across.x - across.y).abs() < across.x * 1e-3, "{of:?} in {size:?}: its shape is kept");
+                assert!(Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)).expand(1e-4).contains_rect(seen) && seen.size().max_elem() > 0.999 && (seen.center() - pos2(0.5, 0.5)).length() < 1e-4, "and it covers the window: {seen:?}");
+                assert!(over.calc_bounds() == band && over.vertices[2..].iter().all(|v| (v.color.a() == 0) == (v.pos.y < band.min.y + 0.5)), "a page goes into it along its foot");
+            }
+        }
+        set_picture(None);
     }
 
     #[test]

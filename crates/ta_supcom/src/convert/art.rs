@@ -10,7 +10,7 @@ use ta_mapart::field::Field;
 use ta_mapart::tiles::{self, Colour, Desc, PaletteLut, Portable};
 
 use super::land::Land;
-use super::paint::Painter;
+use super::paint::{Ground, Painter};
 
 /// How many times the places choose their tiles and the tiles settle to the places: each round
 /// brings the tiles' edges nearer those of the places showing them. Four left the tile grid
@@ -30,17 +30,13 @@ pub struct Art {
 
 /// The ground's colours at a tile (sRGB, 0 to 1), from its strip's view columns.
 fn tile_pixels(p: &Painter, land: &Land, cols: &[Vec<(f32, f32)>], tx: usize, tz: usize) -> Vec<[f32; 3]> {
-    let f = land.frame;
-    let mut px = Vec::with_capacity(1024);
-    for j in 0..TILE_SIZE {
-        let row = tz * TILE_SIZE + j;
-        for (i, col) in cols.iter().enumerate() {
-            let (z, _) = col[row];
-            let (u, v) = f.world((tx * TILE_SIZE + i) as f64 + 0.5, z as f64);
-            px.push(p.colour(u, v));
+    let mut ground = Ground { u: [0.0; TILE_SIZE], v: [[0.0; TILE_SIZE]; TILE_SIZE] };
+    for (i, col) in cols.iter().enumerate() {
+        for (v, &(z, _)) in ground.v.iter_mut().zip(&col[tz * TILE_SIZE..]) {
+            (ground.u[i], v[i]) = land.frame.world((tx * TILE_SIZE + i) as f64 + 0.5, z as f64);
         }
     }
-    px
+    p.tile(&ground)
 }
 
 /// The art of `land` painted by `p`, at most `budget` tiles; `progress` is told the share done.
@@ -50,7 +46,7 @@ pub fn paint(p: &Painter, land: &Land, budget: usize, palette: &[[u8; 3]; 256], 
     let rows = h * 16;
     // The heights as the renderer draws them, which the art is seen over.
     let field = Field { w, h, data: land.heights.iter().map(|&v| v as f32).collect() };
-    let columns = |tx: usize| ta_mapart::slant::columns(|x, z| field.sample_tri(x / 16.0, z / 16.0), tx * TILE_SIZE, TILE_SIZE, rows);
+    let columns = |tx: usize| ta_mapart::slant::columns_over(&field, tx * TILE_SIZE, TILE_SIZE, rows);
     let lut = PaletteLut::new_in::<Portable>(*palette, |i| (16..240).contains(&i));
     let done = std::sync::atomic::AtomicUsize::new(0);
     let tick = |share_of: f32, base: f32| {
@@ -110,7 +106,12 @@ pub fn paint(p: &Painter, land: &Land, budget: usize, palette: &[[u8; 3]; 256], 
     let repainted: Vec<Vec<(usize, Vec<[f32; 3]>)>> = by_strip.par_iter().enumerate().map(|(tx, list)| {
         let out = if list.is_empty() { Vec::new() } else {
             let cols = columns(tx);
-            list.iter().map(|&(tz, g)| (g, tile_pixels(p, land, &cols, tx, tz))).collect()
+            // (In OKLab from here to the last of the rounds: taken there and back once.)
+            list.iter().map(|&(tz, g)| {
+                let mut px = tile_pixels(p, land, &cols, tx, tz);
+                Portable::oklab_all(&mut px);
+                (g, px)
+            }).collect()
         };
         tick(0.3, 0.6);
         out
@@ -121,15 +122,19 @@ pub fn paint(p: &Painter, land: &Land, budget: usize, palette: &[[u8; 3]; 256], 
     }
     log::debug!("repainted by {:.1}s", t0.elapsed().as_secs_f32());
     let rock_shown: Vec<f32> = reps.iter().map(|&t| rock[t as usize]).collect();
-    // (The tiles kept in OKLab through the rounds: taken there and back once, not every round.)
-    let mut kept: Vec<Vec<[f32; 3]>> = kept.into_par_iter().map(|px| px.into_iter().map(Portable::oklab).collect()).collect();
+    let described = |lab: &[[f32; 3]], t: u32| Desc { phase: descs[t as usize].phase, ..tiles::describe_lab(lab) };
+    let mut shown: Vec<Desc> = kept.par_iter().zip(&reps).map(|(lab, &t)| described(lab, t)).collect();
+    let mut stitcher = tiles::Stitcher::new(&descs, &rock, tw, k);
     for _ in 0..SETTLE_ROUNDS {
-        let shown: Vec<Desc> = kept.par_iter().zip(&reps).map(|(lab, &t)| Desc { phase: descs[t as usize].phase, ..tiles::describe_lab(lab) }).collect();
-        tiles::stitch(&descs, &shown, &rock, &rock_shown, &mut assign, tw, k);
+        stitcher.stitch(&shown, &rock_shown, &mut assign);
         let deltas = tiles::settle(&descs, &shown, &assign);
-        kept.par_iter_mut().zip(&deltas).for_each(|(lab, d)| tiles::shift_lab(lab, d));
+        // (Shifted and described again in one go: these are the most bytes there are.)
+        shown = kept.par_iter_mut().zip(&deltas).zip(&reps).map(|((lab, delta), &t)| {
+            tiles::shift_lab(lab, delta);
+            described(lab, t)
+        }).collect();
     }
-    let kept: Vec<Vec<[f32; 3]>> = kept.into_par_iter().map(|lab| lab.into_iter().map(Portable::srgb).collect()).collect();
+    kept.par_iter_mut().for_each(|lab| Portable::srgb_all(lab));
     log::debug!("settled by {:.1}s", t0.elapsed().as_secs_f32());
     progress(0.95);
     let order = tiles::compact(&mut assign, kept.len());

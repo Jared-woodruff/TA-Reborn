@@ -17,6 +17,9 @@ use crate::files::Files;
 use crate::scmap::ScMap;
 use crate::{Error, Result};
 
+mod tile;
+pub use tile::Ground;
+
 /// A stratum: its texture (the mip level that suits the map's scale) and the world units one
 /// repeat of it covers.
 struct Stratum {
@@ -31,6 +34,25 @@ struct Decal {
     /// (cos θ, sin θ) / scale.x and (-sin θ, cos θ) / scale.z.
     along: [f64; 2],
     across: [f64; 2],
+}
+
+impl Decal {
+    /// Where world position (u, v) lies on it: from 0 to 1 along each of its sides.
+    #[inline(always)]
+    fn place(&self, u: f64, v: f64) -> [f64; 2] {
+        let (dx, dz) = (u - self.corner[0], v - self.corner[1]);
+        [dx * self.along[0] + dz * self.along[1], dx * self.across[0] + dz * self.across[1]]
+    }
+
+    /// Whether some place of the box round `middle`, `half` its sides, may lie on it. (A little
+    /// more than do: no place on it is missed for how numbers are rounded.)
+    fn may_reach(&self, middle: [f64; 2], half: [f64; 2]) -> bool {
+        let at = self.place(middle[0], middle[1]);
+        [self.along, self.across].iter().zip(at).all(|(by, at)| {
+            let reach = by[0].abs() * half[0] + by[1].abs() * half[1] + 1e-6;
+            at > -reach && at < 1.0 + reach
+        })
+    }
 }
 
 /// The world is cut into squares of this many units for finding the decals over a place.
@@ -143,36 +165,44 @@ fn texture(files: &Files, path: &str, side: f64) -> Result<Option<Image>> {
 }
 
 /// `image`'s colour at texel position (x, y) (texel centres at .5), between texels; repeated
-/// (`wrap`) or clamped at the edges.
-#[inline]
-fn sample(image: &Image, x: f64, y: f64, wrap: bool) -> [f64; 4] {
+/// (`WRAP`) or clamped at the edges, as [`Image::wrapped`] and [`Image::clamped`] have it.
+#[inline(always)]
+fn sample<const WRAP: bool>(image: &Image, x: f64, y: f64) -> [f64; 4] {
     let (x, y) = (x - 0.5, y - 0.5);
     let (fx, fy) = (x.floor(), y.floor());
     let (tx, ty) = (x - fx, y - fy);
-    let (ix, iy) = (fx as i64, fy as i64);
-    let get = |dx: i64, dy: i64| if wrap { image.wrapped(ix + dx, iy + dy) } else { image.clamped(ix + dx, iy + dy) };
-    let (a, b, c, d) = (get(0, 0), get(1, 0), get(0, 1), get(1, 1));
-    std::array::from_fn(|k| {
-        let top = a[k] as f64 + (b[k] as f64 - a[k] as f64) * tx;
-        let bottom = c[k] as f64 + (d[k] as f64 - c[k] as f64) * tx;
-        (top + (bottom - top) * ty) / 255.0
-    })
+    let two = |i: i64, side: i64| if WRAP {
+        // (Most sides are powers of two: no division.)
+        let i = if side & (side - 1) == 0 { i & (side - 1) } else { i.rem_euclid(side) };
+        (i, if i + 1 == side { 0 } else { i + 1 })
+    } else {
+        (i.clamp(0, side - 1), (i + 1).clamp(0, side - 1))
+    };
+    let (w, h) = (image.width as i64, image.height as i64);
+    let ((x0, x1), (y0, y1)) = (two(fx as i64, w), two(fy as i64, h));
+    let texel = |x: i64, y: i64| image.rgba[(y * w + x) as usize].map(|c| c as f64);
+    let top = lerp(texel(x0, y0), texel(x1, y0), tx);
+    let bottom = lerp(texel(x0, y1), texel(x1, y1), tx);
+    lerp(top, bottom, ty).map(|c| c / 255.0)
 }
 
 impl Stratum {
     /// Its colour at world position (u, v).
-    #[inline]
+    #[inline(always)]
     fn at(&self, u: f64, v: f64) -> [f64; 4] {
         let (w, h) = (self.image.width as f64, self.image.height as f64);
-        sample(&self.image, u / self.scale * w, v / self.scale * h, true)
+        sample::<true>(&self.image, u / self.scale * w, v / self.scale * h)
     }
 }
 
-#[inline]
-fn lerp3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+/// (Colours are four numbers throughout, the fourth of no meaning where there is no alpha: the
+/// processor takes four together.)
+#[inline(always)]
+fn lerp(a: [f64; 4], b: [f64; 4], t: f64) -> [f64; 4] {
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
 }
 
+#[inline(always)]
 fn normalise(v: [f64; 3]) -> [f64; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     if l > 1e-9 { [v[0] / l, v[1] / l, v[2] / l] } else { [0.0, 1.0, 0.0] }
@@ -273,46 +303,46 @@ impl<'a> Painter<'a> {
         (self.decals.len(), total as f64 / self.grid.len().max(1) as f64, self.grid.iter().map(Vec::len).max().unwrap_or(0))
     }
 
+    /// The square of the world ([`GRID`]) world position (u, v) lies in, if it is in the world.
+    #[inline(always)]
+    fn square(&self, u: f64, v: f64) -> Option<usize> {
+        let (gx, gz) = ((u / GRID).floor(), (v / GRID).floor());
+        (gx >= 0.0 && gz >= 0.0 && (gx as usize) < self.grid_w && (gz as usize) < self.grid_h).then(|| gz as usize * self.grid_w + gx as usize)
+    }
+
     /// The ground's colour (sRGB, 0 to 1) at world position (u, v), unlit, as its textures and
-    /// decals paint it.
-    pub fn albedo(&self, u: f64, v: f64) -> [f64; 3] {
+    /// the decals over it paint it.
+    #[inline(always)]
+    fn albedo(&self, u: f64, v: f64) -> [f64; 4] {
         let mut c = match &self.lower {
-            Some(s) => { let t = s.at(u, v); [t[0], t[1], t[2]] }
-            None => [0.4, 0.4, 0.4],
+            Some(s) => s.at(u, v),
+            None => [0.4; 4],
         };
         if !self.strata.is_empty() {
             let (w, h) = (self.map.width as f64, self.map.height as f64);
             let mut weights = [0.0f64; 8];
             for (m, mask) in self.masks.iter().enumerate() {
                 let Some(mask) = mask else { continue };
-                let t = sample(mask, u / w * mask.width as f64, v / h * mask.height as f64, false);
-                for k in 0..4 {
-                    weights[m * 4 + k] = t[k];
-                }
+                let t = sample::<false>(mask, u / w * mask.width as f64, v / h * mask.height as f64);
+                weights[m * 4..m * 4 + 4].copy_from_slice(&t);
             }
             for (k, s) in &self.strata {
                 let weight = (2.0 * weights[*k] - 1.0).clamp(0.0, 1.0);
                 if weight > 0.0 {
-                    let t = s.at(u, v);
-                    c = lerp3(c, [t[0], t[1], t[2]], weight);
+                    c = lerp(c, s.at(u, v), weight);
                 }
             }
         }
         if let Some(s) = &self.upper {
             let t = s.at(u, v);
-            c = lerp3(c, [t[0], t[1], t[2]], t[3]);
+            c = lerp(c, t, t[3]);
         }
-        let (gx, gz) = ((u / GRID).floor(), (v / GRID).floor());
-        if gx >= 0.0 && gz >= 0.0 && (gx as usize) < self.grid_w && (gz as usize) < self.grid_h {
-            for &i in &self.grid[gz as usize * self.grid_w + gx as usize] {
-                let d = &self.decals[i as usize];
-                let (dx, dz) = (u - d.corner[0], v - d.corner[1]);
-                let a = dx * d.along[0] + dz * d.along[1];
-                let b = dx * d.across[0] + dz * d.across[1];
-                if (0.0..1.0).contains(&a) && (0.0..1.0).contains(&b) {
-                    let t = sample(&d.image, a * d.image.width as f64, b * d.image.height as f64, false);
-                    c = lerp3(c, [t[0], t[1], t[2]], t[3]);
-                }
+        for &i in self.square(u, v).map_or(&[][..], |square| self.grid[square].as_slice()) {
+            let d = &self.decals[i as usize];
+            let [a, b] = d.place(u, v);
+            if (0.0..1.0).contains(&a) && (0.0..1.0).contains(&b) {
+                let t = sample::<false>(&d.image, a * d.image.width as f64, b * d.image.height as f64);
+                c = lerp(c, t, t[3]);
             }
         }
         c
@@ -323,6 +353,7 @@ impl<'a> Painter<'a> {
     /// and the ambience; then the multiplier, and the shadows' fill for what light falls short of
     /// one (`multiplier × l + fill × (1 − l)`). Ground facing away from the sun takes the fill: on
     /// the many maps without ambience, its only light.
+    #[inline(always)]
     fn light(&self, ndl: f64) -> [f64; 3] {
         let ndl = ndl.max(0.0);
         std::array::from_fn(|k| {
@@ -359,6 +390,7 @@ impl<'a> Painter<'a> {
     }
 
     /// The cells to the ground a place of a way is painted as, if (u, v) is on one.
+    #[inline(always)]
     fn way_at(&self, u: f64, v: f64) -> Option<(i8, i8)> {
         if self.ways.is_empty() {
             return None;
@@ -374,12 +406,20 @@ impl<'a> Painter<'a> {
     /// The ground's colour (sRGB, 0 to 1) at world position (u, v): painted, lit, and under the
     /// water tinted by its depth.
     pub fn colour(&self, u: f64, v: f64) -> [f32; 3] {
+        self.colour_at(u, v)
+    }
+
+    /// [`Painter::colour`], for whoever takes many of them. ([`Painter::tile`] takes a tile's
+    /// quicker: what is changed here is changed there.)
+    #[inline(always)]
+    fn colour_at(&self, u: f64, v: f64) -> [f32; 3] {
         let m = self.map;
         let (albedo, ndl) = match self.way_at(u, v) {
             // A way for tanks through a cliff: the ground nearest it, level.
             Some((dx, dz)) => {
                 let cell = self.frame.cell();
-                (self.albedo(u + dx as f64 * cell, v + dz as f64 * cell), self.sun[1])
+                let (u, v) = (u + dx as f64 * cell, v + dz as f64 * cell);
+                (self.albedo(u, v), self.sun[1])
             }
             None => {
                 // The slope from the heights a cell apart (a world unit at the game's own scale).
@@ -391,19 +431,19 @@ impl<'a> Painter<'a> {
             }
         };
         let light = self.light(ndl);
-        let mut c: [f64; 3] = std::array::from_fn(|k| albedo[k] * light[k]);
+        let mut c = [albedo[0] * light[0], albedo[1] * light[1], albedo[2] * light[2], 0.0];
         if let Some((surface, abyss, ramp)) = &self.water {
             let h = height(m, u, v);
             if h < *surface {
                 let t = ((surface - h) / (surface - abyss)).clamp(0.0, 1.0);
                 let tint = match ramp {
-                    Some(r) => sample(r, t * (r.width as f64 - 1.0) + 0.5, r.height as f64 * 0.5, false),
+                    Some(r) => sample::<false>(r, t * (r.width as f64 - 1.0) + 0.5, r.height as f64 * 0.5),
                     None => {
                         let w = m.water.as_ref().map_or([0.0, 0.1, 0.2], |w| w.colour);
                         [w[0] as f64, w[1] as f64, w[2] as f64, 0.15 + 0.7 * t]
                     }
                 };
-                c = lerp3(c, [tint[0], tint[1], tint[2]], tint[3]);
+                c = lerp(c, tint, tint[3]);
             }
         }
         std::array::from_fn(|k| (c[k] * self.gain[k]).clamp(0.0, 1.0) as f32)
@@ -442,7 +482,7 @@ impl<'a> Painter<'a> {
                     }
                     // The picture's pixel there, and ours over the ground it covers.
                     let (px, py) = fit.at(u, v);
-                    let p = sample(&preview, px, py, false);
+                    let p = sample::<false>(&preview, px, py);
                     let span = 1.0 / fit.scale;
                     let mut c = [0.0f64; 3];
                     for (du, dv) in [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {

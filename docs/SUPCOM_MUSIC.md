@@ -10,7 +10,9 @@ repository.
 - **Players:**
   - **Making it.** The Supreme Commander dialog (SUPREME COMMANDER… on the launcher's Maps or Mods
     page) has a MUSIC tab. It finds the game as the other tabs do and lists the soundtrack's
-    tracks by their parts, each with how long it plays.
+    tracks by their parts, each with how long it plays. Over them stands its menu theme as a sound's
+    trace, read from the player's copy: LISTEN plays it before anything is made, in the place of the
+    launcher's own music, the trace lit as far as it has been heard (the wizard's stage has it too).
     - IMPORT MUSIC makes the whole soundtrack: on GOG's Gold Edition, 21 tracks, 44 minutes,
       226 MB. That took 3.4 s on the computer it was measured on.
     - The result is the mod **Supreme Commander music** (`supcom-music`), turned on once made, and
@@ -64,8 +66,10 @@ repository.
 
 The code:
 - `crates/ta_supcom/src/xact.rs`: the XACT banks.
-- `crates/ta_supcom/src/soundtrack.rs`: the tracks, and the mod made from them.
-- `apps/ta_launcher/src/supcom_music.rs` and `pages/supcom.rs`: the tab.
+- `crates/ta_supcom/src/soundtrack.rs`: the tracks, and the mod made from them; the menu theme to
+  listen to (`menu_theme`).
+- `apps/ta_launcher/src/supcom_music.rs` and `pages/supcom.rs`: the tab; `sounds.rs`: LISTEN
+  (`Sounds::listen`); `pages/supcom_stage.rs`: the trace.
 - `apps/ta_game/src/audio.rs`: SOUNDTRACK's playlists.
 - `apps/ta_game/src/jukebox.rs`: the jukebox's section.
 - `crates/ta_data/src/soundtrack.rs`: the lists, as the game and the mod check read them.

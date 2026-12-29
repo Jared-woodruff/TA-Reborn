@@ -3,9 +3,10 @@
 //! renderer keeps showing progress, animating, resizing and receiving window events.
 //!
 //! The game itself starts under a world at war seen from orbit, the sun coming up over it as the
-//! loading goes (`world.rs`); a battle has its map on the war room's table (`scene.rs`). Both go on
-//! over the first frames of what they loaded (`arrival.rs`). What is left has the bay
-//! (`ta_ui::loading`): the benchmark, a menu theme, and a graphics card that refuses either.
+//! loading goes, or under the film of a menu theme that has one (`world.rs`); a battle has its map on
+//! the war room's table (`scene.rs`). Both go on over the first frames of what they loaded
+//! (`arrival.rs`). What is left has the bay (`ta_ui::loading`): the benchmark, a staged scene, a menu
+//! theme where no film plays, and a graphics card that refuses either.
 
 pub mod arrival;
 pub mod flight;
@@ -40,6 +41,8 @@ pub struct Tells<'a> {
     pub card: &'a BattleCard,
     /// How far the loading is (0..1).
     pub come: f32,
+    /// Whose side it is dressed in, in a menu theme ([`told::Told::side`]).
+    pub side: Option<&'a str>,
     /// The ground on the table, once it is there, and who starts where on it.
     pub land: Option<(&'a Ground, &'a [Place])>,
 }
@@ -64,8 +67,9 @@ pub struct LoadingHost {
     short: bool,
     /// Explicit developer capture only; ordinary loading never reads the GPU back.
     captures: Option<LoadingCaptures>,
-    /// A menu theme's colours (MENU THEME), every mesh of the screen moved onto them.
-    grade: Option<crate::menu_theme::Grade>,
+    /// What it is drawn in where a menu theme is in use (MENU THEME): its colours, every mesh of the screen moved onto
+    /// them, its make of the steelwork and its letters.
+    suit: Option<crate::menu_theme::Suit>,
     /// A battle's own screen, its map on the table.
     scene: Option<Scene>,
     /// The game's own, the world from orbit: over a battle's, the game starting straight into one.
@@ -199,7 +203,7 @@ impl LoadingHost {
         Self {
             window, gpu, ctx, input, renderer, screen, kind, short,
             status: ta_ui::i18n::t("Starting TA Reborn").to_owned(), detail: String::new(),
-            since: Instant::now(), occluded: false, leaving_since: None, captures, grade: None,
+            since: Instant::now(), occluded: false, leaving_since: None, captures, suit: None,
             scene: None, world: None, orbit: None, loaded: None, scale: if scale.is_finite() { scale } else { 1.0 }, driver: 0.0, clock: 0.0, drawn: None, frames: 0, longest: 0.0, come: 0.0, share: 1.0, rail: (0.0, 1.0), laid_out: None, spent: Vec::new(), way_out: false, shared_card,
         }
     }
@@ -238,7 +242,7 @@ impl LoadingHost {
 
     /// What it tells of the battle that is loading: none where that has no screen of its own.
     pub fn told(&self) -> Option<Tells<'_>> {
-        self.scene.as_ref().map(|scene| Tells { card: scene.card(), come: self.filled(), land: scene.land() })
+        self.scene.as_ref().map(|scene| Tells { card: scene.card(), come: self.filled(), side: scene.side(), land: scene.land() })
     }
 
     /// Its loading takes the rail along its foot from `from` to `to` (each 0..1): the rest is another's.
@@ -328,7 +332,7 @@ impl LoadingHost {
     pub fn set_look(&mut self, look: crate::menu_theme::LoadingLook) {
         let picture = look.picture.map(|p| self.ctx.load_texture("loading picture", p, egui::TextureOptions::LINEAR));
         self.screen.set_picture(picture);
-        self.grade = Some(crate::menu_theme::Grade::new(&look.palette));
+        self.suit = Some(look.suit);
     }
 
     /// How long the screen takes to go once loading is done: none between a benchmark's scenes
@@ -538,6 +542,9 @@ impl LoadingHost {
         let leaving = self.leaving();
         let (status, detail) = catching_up.map_or((self.status.as_str(), self.detail.as_str()), |c| (c.status, c.detail));
         let (mut way_out, filled) = (false, self.filled());
+        self.suit.as_ref().map(|suit| suit.dress.clone()).unwrap_or_default().put_on(&self.ctx);
+        let captured = self.captures.as_ref().is_some_and(|c| c.step.is_some());
+        if let Some(world) = &mut self.world { world.play(&self.ctx, captured); }
         let mut output = self.ctx.run_ui(raw, |ui| {
             let ctx = ui.ctx();
             match &self.scene {
@@ -569,6 +576,7 @@ impl LoadingHost {
                 }
             }
         });
+        crate::menu_theme::Dress::take_off();
         self.way_out |= way_out;
         // Publish the accessibility tree while keeping the benchmark pointer hidden. (Over what it
         // loaded the pointer and what is read out are the game's.)
@@ -578,8 +586,8 @@ impl LoadingHost {
         }
         let pixels_per_point = output.pixels_per_point;
         let mut primitives = self.ctx.tessellate(output.shapes, pixels_per_point);
-        if let Some(grade) = self.grade.as_mut() {
-            grade.apply(&mut primitives);
+        if let Some(suit) = self.suit.as_mut() {
+            suit.grade.apply(&mut primitives, None);
         }
         for (id, deltas) in output.textures_delta.set.drain() {
             for delta in deltas {

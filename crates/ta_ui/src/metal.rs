@@ -227,13 +227,8 @@ pub fn plate(_ctx: &Context, rect: Rect, fill: Color32) -> Shape {
 /// puts a light behind it.
 pub fn riveted_plate(ctx: &Context, rect: Rect, fill: Color32, lit: f32) -> Shape {
     let mut works = Works::new(ctx, slim_weight(rect));
-    let glass = rect.shrink(SLIM_INSET * works.weight() - 1.0);
     let lit = lit.clamp(0.0, 1.0);
-    if lit > 0.0 {
-        works.lit_glass(glass, fill.lerp_to_gamma(lit_middle(), 0.75 * lit), fill.lerp_to_gamma(lit_edge(), 0.6 * lit));
-    } else {
-        works.fill(glass, fill);
-    }
+    let glass = works.slim_glass(rect, fill.lerp_to_gamma(lit_middle(), 0.75 * lit), fill.lerp_to_gamma(lit_edge(), 0.6 * lit));
     works.shade_inside(glass, 11.0, 0.7);
     works.of(rect).slim(rect);
     works.done()
@@ -308,7 +303,7 @@ pub fn screen(ctx: &Context, rect: Rect, width: f32, fill: Color32, rules: &[f32
     }
     let mut works = Works::new(ctx, steel::weight_of(width));
     let path = steel::frame_path(rect, works.weight());
-    works.fill(path, fill);
+    if !works.own_pane(path) { works.fill(path, fill); }
     let edges: Vec<f32> = [path.min.y].into_iter().chain(rules.iter().copied()).chain([path.max.y]).collect();
     for part in edges.windows(2) {
         works.shade_inside(Rect::from_x_y_ranges(path.x_range(), part[0]..=part[1]), 20.0 * works.weight(), 0.9);
@@ -410,6 +405,11 @@ impl Slab {
             Slab::Field => (pal().text, pal().text_bright),
             Slab::Plate => (Color32::from_rgb(233, 230, 192), pal().accent_bright),
         };
+        // (A theme's own glass may light up whole under the pointer: dark letters on it then, from where it is the lighter
+        // of the two on.)
+        if matches!(self, Slab::Plain | Slab::Main) && steel::behind().is_some_and(|own| own.hot[0].intensity() > 0.45) {
+            return if hot > 0.4 { Color32::BLACK } else { rest };
+        }
         rest.lerp_to_gamma(lit, hot.clamp(0.0, 1.0))
     }
 }
@@ -449,30 +449,48 @@ fn body(ctx: &Context, rect: Rect, kind: Slab, hot: f32, down: bool, bolted: boo
     if kind == Slab::Plate {
         return worn_plate(ctx, rect, hot, down, tint);
     }
-    let (middle, edge) = match (kind, down) {
-        (Slab::Danger, true) => (Color32::from_rgb(214, 66, 40), Color32::from_rgb(104, 22, 12)),
-        (_, true) => (live_shade(Color32::from_rgb(92, 188, 62)), live_shade(Color32::from_rgb(34, 92, 24))),
-        (Slab::Danger, false) => (DARK_GLASS.lerp_to_gamma(Color32::from_rgb(112, 24, 12), hot), DARK_GLASS.lerp_to_gamma(Color32::from_rgb(38, 8, 4), hot)),
-        (Slab::Main, false) => (lit_middle().lerp_to_gamma(live_shade(Color32::from_rgb(48, 96, 28)), hot), lit_edge().lerp_to_gamma(lit_middle(), 0.5 * hot)),
-        (Slab::Field, false) => (INSET.lerp_to_gamma(Color32::from_rgb(34, 29, 14), hot), INSET.lerp_to_gamma(Color32::from_rgb(20, 17, 8), hot)),
-        _ => (DARK_GLASS.lerp_to_gamma(lit_middle(), 0.6 * hot), DARK_GLASS.lerp_to_gamma(lit_edge(), 0.6 * hot)),
-    };
+    let ([middle, edge], own) = behind(kind, hot, down);
     let dark = if down { 0.4 } else if kind == Slab::Main { 0.66 } else { 0.85 };
     if bolted {
         let weight = steel::button_weight(rect.height());
         let mut works = Works::new(ctx, weight);
         let glass = works.glass_of(rect);
-        works.lit_glass(glass, middle, edge);
-        works.shade_inside(glass, 14.0 * weight, dark);
+        works.own(own).button_glass(rect, middle, edge);
+        works.own(false).shade_inside(glass, 14.0 * weight, dark);
         works.of(rect).tint(tint).button(rect);
         return works.done();
     }
     let mut works = Works::new(ctx, slim_weight(rect));
-    let glass = rect.shrink(SLIM_INSET * works.weight() - 1.0);
-    works.lit_glass(glass, middle, edge);
-    works.shade_inside(glass, 7.0, dark);
+    let glass = works.own(own).slim_glass(rect, middle, edge);
+    works.own(false).shade_inside(glass, 7.0, dark);
     works.of(rect).tint(tint).slim(rect);
     works.done()
+}
+
+/// The light behind the glass of a button, at its middle and towards its edges; and whether that is the own one of the
+/// steelwork's make that is up.
+fn behind(kind: Slab, hot: f32, down: bool) -> ([Color32; 2], bool) {
+    if let Some(own) = steel::behind() {
+        let between = |a: [Color32; 2], b: [Color32; 2], t: f32| [a[0].lerp_to_gamma(b[0], t), a[1].lerp_to_gamma(b[1], t)];
+        let light = match (kind, down) {
+            (Slab::Danger, true) => between(own.danger, own.down, 0.4),
+            (_, true) => own.down,
+            (Slab::Danger, false) => between(own.rest, own.danger, hot),
+            (Slab::Main, false) => between(own.chosen, own.hot, hot),
+            (Slab::Field, false) => between(own.field, own.hot, 0.16 * hot),
+            _ => between(own.rest, own.hot, hot),
+        };
+        return (light, true);
+    }
+    let light = match (kind, down) {
+        (Slab::Danger, true) => [Color32::from_rgb(214, 66, 40), Color32::from_rgb(104, 22, 12)],
+        (_, true) => [live_shade(Color32::from_rgb(92, 188, 62)), live_shade(Color32::from_rgb(34, 92, 24))],
+        (Slab::Danger, false) => [DARK_GLASS.lerp_to_gamma(Color32::from_rgb(112, 24, 12), hot), DARK_GLASS.lerp_to_gamma(Color32::from_rgb(38, 8, 4), hot)],
+        (Slab::Main, false) => [lit_middle().lerp_to_gamma(live_shade(Color32::from_rgb(48, 96, 28)), hot), lit_edge().lerp_to_gamma(lit_middle(), 0.5 * hot)],
+        (Slab::Field, false) => [INSET.lerp_to_gamma(Color32::from_rgb(34, 29, 14), hot), INSET.lerp_to_gamma(Color32::from_rgb(20, 17, 8), hot)],
+        _ => [DARK_GLASS.lerp_to_gamma(lit_middle(), 0.6 * hot), DARK_GLASS.lerp_to_gamma(lit_edge(), 0.6 * hot)],
+    };
+    (light, false)
 }
 
 /// How far in from its left and right a [`slab`]'s lettering may begin: past its bolted ends.
@@ -485,7 +503,11 @@ fn worn_plate(ctx: &Context, rect: Rect, hot: f32, down: bool, tint: Color32) ->
     let mut works = Works::new(ctx, steel::button_weight(rect.height()));
     works.of(rect).tint(tint).plate(rect);
     let face = rect.shrink(1.0);
-    if down {
+    if let Some(own) = steel::behind() {
+        // (Light added to a theme's glass, in its own colour.)
+        let lit = if down { own.down[1].gamma_multiply(0.5) } else { own.hot[1].gamma_multiply(0.34 * hot) };
+        works.own(true).fill(face, Color32::from_rgba_premultiplied(lit.r(), lit.g(), lit.b(), 0));
+    } else if down {
         works.fill(face, live_shade(LIVE).gamma_multiply(0.3));
     } else if hot > 0.0 {
         works.fill(face, Color32::from_rgba_premultiplied(26, 28, 18, 0).gamma_multiply(hot));
@@ -500,6 +522,11 @@ pub fn slab_text(painter: &Painter, center: Pos2, galley: Arc<Galley>, color: Co
     if down {
         painter.galley_with_override_text_color(pos + vec2(0.0, 1.0), galley.clone(), Color32::from_white_alpha(46));
         painter.galley_with_override_text_color(pos, galley, pal().on_live);
+        return;
+    }
+    // (Dark letters on a glass alight have no edge.)
+    if color == Color32::BLACK {
+        painter.galley_with_override_text_color(pos, galley, color);
         return;
     }
     for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0)] {
@@ -584,6 +611,10 @@ fn edge(painter: &Painter, alpha: u8) -> Color32 {
 /// A title in worn metal of `color`: blotched and scratched as old paint on steel is, its edge black, its shadow under
 /// it. (Small lettering is worn less, and plain where it would not read.)
 pub fn embossed(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color32) {
+    if steel::is_themed() {
+        lit_letters(painter, pos, galley, color);
+        return;
+    }
     painter.galley_with_override_text_color(pos + vec2(2.0, 3.0), galley.clone(), edge(painter, 120));
     for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 2.0), (1.0, 1.0)] {
         painter.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), edge(painter, 200));
@@ -592,6 +623,25 @@ pub fn embossed(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color3
         Some(worn) => painter.galley(pos, worn, color),
         None => painter.galley_with_override_text_color(pos, galley, color),
     }
+}
+
+/// A title where the steelwork is a theme's own make: letters of light in place of worn metal, whiter at their tops, a
+/// little of the theme's light round the larger ones.
+fn lit_letters(painter: &Painter, pos: Pos2, galley: Arc<Galley>, color: Color32) {
+    let (top, foot) = cap_band(&galley);
+    let glow = ((foot - top - WORN_FROM) / (WORN_FULL - WORN_FROM)).clamp(0.0, 1.0) * painter.opacity().clamp(0.0, 1.0);
+    if glow > 0.0 {
+        let light = pal().accent;
+        for (radius, copies, strength) in [(1.4, 6, 0.050), (3.0, 10, 0.026)] {
+            // (Light added to what is behind it, no cover.)
+            let [r, g, b] = [light.r(), light.g(), light.b()].map(|c| (f32::from(c) * strength * glow).round() as u8);
+            for k in 0..copies {
+                let (sin, cos) = (std::f32::consts::TAU * k as f32 / copies as f32).sin_cos();
+                painter.galley_with_override_text_color(pos + vec2(cos, sin) * radius, galley.clone(), Color32::from_rgba_premultiplied(r, g, b, 0));
+            }
+        }
+    }
+    graded(painter, pos, galley, &[(0.0, color.lerp_to_gamma(Color32::WHITE, 0.55)), (0.45, color), (1.0, color.lerp_to_gamma(Color32::BLACK, 0.16))]);
 }
 
 /// The least height of capitals, points, that shows any wear, and that which shows all of it.
@@ -853,6 +903,89 @@ mod tests {
             let small = ui.painter().layout_no_wrap("BATTLE".to_owned(), strong(10.0), Color32::WHITE);
             assert!(worn(&small, TEXT_BRIGHT).is_none());
         });
+    }
+
+    /// What a title of `size` points is drawn as: its texts, each its letters' colour where they are of one, or its own mesh's.
+    fn titled(size: f32) -> Vec<(Option<Color32>, Arc<Galley>)> {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let galley = ui.painter().layout_no_wrap("HAMMER".to_owned(), display(size), Color32::WHITE);
+            embossed(ui.painter(), pos2(40.0, 40.0), galley, TEXT_BRIGHT);
+        });
+        let texts = output.shapes.iter().filter_map(|shape| if let Shape::Text(text) = &shape.shape { Some((text.override_text_color, text.galley.clone())) } else { None }).collect();
+        output.drop_without_applying_deltas();
+        texts
+    }
+
+    /// In a theme with a make of its own a title is letters of light, not of worn metal: whiter at the top than at the foot, a
+    /// little of the light round a large one, light alone, without cover; none round a small one.
+    #[test]
+    fn a_title_is_of_light_in_a_theme() {
+        let metal = titled(31.0);
+        assert!(!metal.iter().any(|(colour, _)| colour.is_some_and(|c| c.a() == 0)), "no light round letters of metal");
+        let _up = crate::steel::tests::Up::new(&crate::steel::tests::made_up(""));
+        for (size, glows) in [(31.0, true), (10.0, false)] {
+            let light = titled(size);
+            let round = light.iter().filter(|(colour, _)| colour.is_some_and(|c| c.a() == 0 && c != Color32::TRANSPARENT)).count();
+            assert_eq!(round > 0, glows, "{size}: {round} of its light round it");
+            let (over, letters) = light.last().unwrap();
+            assert!(over.is_none(), "in colours of their own");
+            let mesh = &letters.rows[0].row.visuals.mesh;
+            assert!(mesh.is_valid() && mesh.vertices.len() < 20 * letters.text().len(), "plain letters cut across, not worn ones");
+            let bounds = mesh.calc_bounds();
+            let shade = |from: f32, to: f32| {
+                let of: Vec<f32> = mesh.vertices.iter().filter(|v| { let down = (v.pos.y - bounds.min.y) / bounds.height(); down >= from && down <= to }).map(|v| crate::theme::contrast(v.color, Color32::BLACK)).collect();
+                of.iter().sum::<f32>() / of.len() as f32
+            };
+            assert!(shade(0.0, 0.1) > shade(0.9, 1.0) * 1.2, "{size}: {} at the top, {} at the foot", shade(0.0, 0.1), shade(0.9, 1.0));
+        }
+    }
+
+    /// A theme's make may light its buttons in its own colours: each as its table has it at rest, under the pointer and pressed,
+    /// and on the way from one to the other between them; without its own, they are TA Reborn's.
+    #[test]
+    fn a_buttons_light_is_the_makes_own() {
+        let lights = "rest #101820 #080c10\nhot #c0e0ff #6080a0\ndown #80a0c0 #405060\nchosen #305070 #182838\nfield #081018 #04080c\ndanger #a03020 #501810";
+        let own = |kind, hot, down| {
+            let _up = crate::steel::tests::Up::new(&crate::steel::tests::made_up(lights));
+            behind(kind, hot, down)
+        };
+        let gradient = |a: u32, b: u32| [a, b].map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
+        for (kind, rest) in [(Slab::Plain, gradient(0x101820, 0x080c10)), (Slab::Danger, gradient(0x101820, 0x080c10)), (Slab::Main, gradient(0x305070, 0x182838)), (Slab::Field, gradient(0x081018, 0x04080c))] {
+            assert_eq!(own(kind, 0.0, false), (rest, true), "{kind:?}");
+        }
+        assert_eq!(own(Slab::Plain, 1.0, false).0, gradient(0xc0e0ff, 0x6080a0));
+        assert_eq!(own(Slab::Main, 1.0, false).0, gradient(0xc0e0ff, 0x6080a0));
+        assert_eq!(own(Slab::Danger, 1.0, false).0, gradient(0xa03020, 0x501810), "what cannot be undone says so");
+        assert_eq!(own(Slab::Plain, 1.0, true).0, gradient(0x80a0c0, 0x405060));
+        let half = own(Slab::Plain, 0.5, false).0[0];
+        assert!(half.r() > 0x10 && half.r() < 0xc0);
+        // (Written into, or chosen from: hardly lighter, whatever is under the pointer.)
+        assert!(own(Slab::Field, 1.0, false).0[0].intensity() < 0.25);
+        // Its light is whole under the pointer: the letters are dark on it, and light on the glass at rest.
+        let words = |hot| {
+            let _up = crate::steel::tests::Up::new(&crate::steel::tests::made_up(lights));
+            Slab::Plain.text(hot)
+        };
+        assert_eq!(words(1.0), Color32::BLACK);
+        assert!(contrast(words(1.0), gradient(0xc0e0ff, 0)[0]) > 7.0 && contrast(words(0.0), gradient(0x101820, 0)[0]) > 7.0);
+        for step in 0..=20 {
+            let hot = step as f32 / 20.0;
+            assert!(contrast(words(hot), own(Slab::Plain, hot, false).0[0]) > 2.0, "its letters are lost as it lights up, at {hot}");
+        }
+        assert!(!behind(Slab::Plain, 1.0, false).1, "TA Reborn's has none of its own");
+        assert_ne!(Slab::Plain.text(1.0), Color32::BLACK);
+        // A plate that lights up has light of its own added, no cover; in TA Reborn's steel, light in no make's colours.
+        let plate = |up: Option<&str>| {
+            let _up = up.map(|lights| crate::steel::tests::Up::new(&crate::steel::tests::made_up(lights)));
+            on_a_page(|ui| {
+                let Shape::Mesh(mesh) = slab(ui.ctx(), Rect::from_min_size(pos2(20.0, 20.0), vec2(120.0, 26.0)), Slab::Plate, 1.0, false) else { panic!("not one mesh") };
+                crate::steel::tests::own_at(&mesh, pos2(60.0, 33.0))
+            })
+        };
+        assert!(plate(Some(lights)).is_some_and(|light| light.a() == 0 && light.b() > light.r()) && plate(None).is_none());
     }
 
     /// Buttons keep inside the room they are given but for their shadows, at every size they come in, and their

@@ -47,6 +47,7 @@ mod supcom_banners;
 mod supcom_factions;
 mod supcom_menus;
 mod supcom_music;
+mod supcom_reel;
 mod supcom_wizard;
 mod taskbar;
 mod persist;

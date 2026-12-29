@@ -251,6 +251,8 @@ pub struct Progress {
     pub total: usize,
     /// The map (or unit) being made.
     pub current: String,
+    /// The id of the unit being made (the factions' only).
+    pub unit: String,
     /// The share of the current map painted (the maps' only).
     pub share: f32,
     /// Those of the maps before it that could not be made, by their place among them (the maps' only).
@@ -956,6 +958,9 @@ pub struct Import {
     /// The wizard: the four imports in one go ([`crate::supcom_wizard`]), shown in place of the
     /// tabs while nothing is imported.
     pub wizard: crate::supcom_wizard::Wizard,
+    /// What there is to show of the game's own while the dialog is open, and the wizard's stage it is shown on.
+    pub reels: crate::supcom_reel::Reels,
+    pub stage: crate::pages::supcom_stage::Stage,
     /// The Mods page's offer of the wizard, once the game is found and nothing of it imported.
     pub offer: crate::supcom_wizard::Offer,
     /// The wizard's parts left waiting when the launcher last closed while it imported (the
@@ -1001,7 +1006,7 @@ impl Import {
     pub fn time_left(&self) -> Option<u64> {
         let found = self.look.found.as_ref()?;
         let began = self.began.filter(|_| self.importing())?;
-        let each: Vec<u64> = self.making.iter().map(|folder| found.maps.iter().find(|e| &e.folder == folder).map_or(25, |e| time_estimate(&[e]))).collect();
+        let each: Vec<u64> = self.making.iter().map(|folder| found.maps.iter().find(|e| &e.folder == folder).map_or(7, |e| time_estimate(&[e]))).collect();
         let (done, share) = { let progress = self.progress.lock().unwrap(); (progress.done, progress.share) };
         let made = each.iter().take(done).sum::<u64>() as f64 + each.get(done).copied().unwrap_or(0) as f64 * f64::from(share.clamp(0.0, 1.0));
         Some(time_left(made, each.iter().sum::<u64>() as f64, began.elapsed()))
@@ -1206,6 +1211,8 @@ impl Import {
         self.factions.look.let_go();
         self.music.look.let_go();
         self.menus.look.let_go();
+        self.reels.let_go();
+        self.stage = Default::default();
         self.wizard.close();
     }
 
@@ -1368,10 +1375,10 @@ impl Import {
 
     /// Whether a capture may take its picture: the game looked for (by the dialog, and for the Mods
     /// page's offer), a capture's maps imported (or, with `TA_SUPCOM_SHOT_IMPORTING=1`, while they
-    /// are), the wizard at its step.
+    /// are), the wizard at its step, what it shows of the game read.
     pub fn capture_ready(&self) -> bool {
         let during = shot_importing().is_some();
-        let dialog = !self.open || (!self.scanning() && self.checking.is_none() && self.auto_start.is_none() && (during || !self.importing()) && self.factions.capture_ready() && self.music.capture_ready() && self.menus.capture_ready() && self.wizard.capture_ready());
+        let dialog = !self.open || (!self.scanning() && self.checking.is_none() && self.auto_start.is_none() && (during || !self.importing()) && self.factions.capture_ready() && self.music.capture_ready() && self.menus.capture_ready() && self.wizard.capture_ready() && self.reels.ready());
         // (The Mods page's offer, once the game is looked for.)
         dialog && !self.offer.seeking()
     }
@@ -2096,16 +2103,16 @@ pub fn shot_importing() -> Option<f32> {
     Some(if share < 1.0 { share } else { 0.0 })
 }
 
-/// About how long the maps take to make on a fast computer, in seconds, by their size: measured on
-/// a 32-thread desktop, where the game's 54 take about 20 minutes, a 5 km map seconds and an 81 km
-/// one about a minute.
+/// About how long the maps take to make on a fast computer, in seconds, by their size: half as much
+/// again as a 32-thread desktop takes, where the game's 54 are made in three minutes, a 5 km map in
+/// less than a second and the largest in about six.
 pub fn time_estimate(entries: &[&Entry]) -> u64 {
     entries.iter().map(|e| match e.scenario.size.0.max(e.scenario.size.1) {
-        0..=300 => 3u64,
-        301..=600 => 10,
-        601..=1100 => 25,
-        1101..=2100 => 40,
-        _ => 65,
+        0..=300 => 1u64,
+        301..=600 => 3,
+        601..=1100 => 7,
+        1101..=2100 => 8,
+        _ => 10,
     }).sum()
 }
 
@@ -2119,7 +2126,7 @@ pub fn time_left(made: f64, all: f64, took: Duration) -> u64 {
     ((all - made).max(0.0) * pace).round() as u64
 }
 
-/// A time to make as the dialog says it: under a minute, about a minute, about 20 minutes.
+/// A time to make as the dialog says it: under a minute, about a minute, about 5 minutes.
 pub fn time_text(seconds: u64) -> String {
     match (seconds + 30) / 60 {
         0 => t("under a minute").to_string(),

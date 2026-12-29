@@ -22,6 +22,21 @@ const MARKER: f32 = 10.0;
 /// What the map's starts do under the pointer.
 const MAP_HINT: &str = n("Click a start to begin there. Drag one player's start onto another's to swap them. Right-click a start you chose to let the game deal it again.");
 
+/// The ways to another map, side by side.
+const WAYS: [&str; 2] = [n("CHANGE MAP"), n("ANY MAP")];
+
+/// How wide those two are together with their words whole, both alike: in the smallest of a button's own letters at the
+/// least.
+pub(super) fn ways_across(ui: &Ui, plan: &Plan) -> f32 {
+    let widest = WAYS.map(|words| ActionButton::secondary(words).height(plan.maps.height()).letters(LABEL_BELOW).width_in(ui)).into_iter().fold(0.0, f32::max);
+    2.0 * widest.ceil() + screen::between(plan.weight)
+}
+
+/// How large the words of two buttons side by side are set, each in its place: as large as there is room for in both.
+pub(super) fn letters_alike(ui: &Ui, labels: [&str; 2], places: &[Rect]) -> f32 {
+    labels.into_iter().zip(places).map(|(label, at)| ActionButton::secondary(label).size(at.width(), at.height()).letters_in(ui)).fold(f32::INFINITY, f32::min)
+}
+
 impl Menu {
     /// The battlefield chosen, its name over it, with all there is to tell of it and the ways to another. `hot`: the seat
     /// pointed at last frame, on its row or on the map; `hot_now`: now.
@@ -46,13 +61,15 @@ impl Menu {
         let half = ((plan.maps.width() - screen::between(plan.weight)) / 2.0).floor();
         let ways = screen::joined(ui, plan.weight, plan.maps, &[half]);
         let more = assets.selectable_maps.len() > 1;
+        let letters = letters_alike(ui, WAYS, &ways);
         let way = |ui: &mut Ui, place: Rect, label: &str, about: &str| {
-            screen::placed(ui, Id::new(("skirmish_way", label)), place, |ui| ui.add_enabled(more, ActionButton::secondary(label).size(place.width(), place.height())).on_hover_text(t(about)).clicked())
+            let button = ActionButton::secondary(label).size(place.width(), place.height()).letters(letters);
+            screen::placed(ui, Id::new(("skirmish_way", label)), place, |ui| ui.add_enabled(more, button).on_hover_text(t(about)).clicked())
         };
-        if way(ui, ways[0], n("CHANGE MAP"), n("Choose another battlefield")) {
+        if way(ui, ways[0], WAYS[0], n("Choose another battlefield")) {
             self.choosing = Some(crate::map_dialog::Choosing::of(chosen.as_ref().map_or("", |m| &m.name)));
         }
-        if way(ui, ways[1], n("ANY MAP"), n("A map at random, with room for these players")) {
+        if way(ui, ways[1], WAYS[1], n("A map at random, with room for these players")) {
             self.any_map(assets);
         }
     }

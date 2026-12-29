@@ -44,8 +44,11 @@
   again.
 - SEE IT IN BATTLE on the launcher's Skins page opens the game on a battle with your units in that
   skin. Esc or a click comes back.
-- The Supreme Commander import shows what it makes, each picture rising from the ground up as it is
-  made, with the time left.
+- The Supreme Commander import has a stage. It shows what each part brings, from your own copy of the
+  game: the four factions' commanders before their gates, the soundtrack's theme, with LISTEN to hear it
+  before you import anything, the command centre of the game's main menu, and the maps. While the import
+  runs, each faction's units come through its gate as they are made, and each map is painted before you,
+  with the time left.
 - Achievements are a case of medals in the launcher. One you are still earning is being built in
   green lattice, metal as far as you have come. Beside the case stands what each asks, how far you
   are and when you earned it.
@@ -247,6 +250,16 @@
   one and said nothing of the others.
 - When a mod's install ends, the Mods page stays as you have it, and the notice has the button to
   press next: PLAY, TURN ON, ROLL BACK or SHOW.
+- MENU THEME's FORGED ALLIANCE is a look of its own. The film of that game's main menu plays behind the
+  title page, and the game starts under it and comes back to it from a battle without a cut. Panels,
+  plates and buttons are lines of light and dark glass, with that game's own clamps at their corners, and
+  titles and buttons are in its lettering. It was TA Reborn's pages in another colour. All of it is made
+  from your own copy: UPDATE the Supreme Commander menus on the launcher's Mods page.
+- In that look a battle has the light of your side, from the loading screen to the result: pale blue for
+  ARM and the UEF, red for CORE and the Cybran, green for the Aeon, gold for the Seraphim. VICTORY and
+  DEFEAT hang on a wall of your faction's glass.
+- Supreme Commander's maps import four times as fast, and come out the same to the byte: all 54 take
+  three minutes on our reference computer, where they took twelve.
 - The Supreme Commander import's maps are a wall of pictures, with a search and a filter for those
   not imported yet.
 - The launcher's Profile page is a service record: your insignia, the road to your next rank and

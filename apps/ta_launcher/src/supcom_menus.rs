@@ -24,11 +24,11 @@ pub use menus::{MOD_ID, VERSION};
 
 /// The mod's name and words as its manifest keeps them (`menus`'), marked to be translated.
 pub const MOD_NAME: &str = n("Supreme Commander menus");
-pub(crate) const MOD_DESCRIPTION: &str = n("Supreme Commander: Forged Alliance's look for TA Reborn's menus: its colours, pictures, panel art, interface sounds and menu music, made from your own copy of the game.");
+pub(crate) const MOD_DESCRIPTION: &str = n("Supreme Commander: Forged Alliance's look for TA Reborn's menus and battles: its menu film, panels and buttons in each faction's light, lettering, pictures, interface sounds and menu music, made from your own copy of the game.");
 /// The pictures' size in the tab (points wide; four to three).
 pub const PICTURE_WIDTH: f32 = 160.0;
-/// What the mod takes on the disk, about (bytes): its pictures, art, sounds and music.
-pub const SIZE: u64 = 20_000_000;
+/// What the mod takes on the disk, about (bytes): its film the most of it, its pictures, art, sounds and music.
+pub const SIZE: u64 = 66_000_000;
 /// About how long it takes to make on a fast computer, in seconds (the wizard's estimate; the tab
 /// says it in words: a moment).
 pub const SECONDS: u64 = 1;
@@ -117,11 +117,24 @@ impl Outcome {
     }
 }
 
-/// The skin's colours as swatches show them, each with what it is for (marked for translation).
-pub fn swatches(contents: &menus::Contents) -> Vec<(&'static str, egui::Color32)> {
-    let named = [("text", n("Lettering")), ("dim", n("Labels")), ("accent", n("Accent")), ("panel", n("Panels")), ("line", n("Lines")), ("good", n("Buttons"))];
-    let palette = contents.skin.palette();
-    named.iter().filter_map(|(key, label)| palette.iter().find(|(k, _)| k == key).map(|(_, c)| (*label, egui::Color32::from_rgb(c[0], c[1], c[2])))).collect()
+/// What the look brings, in a sentence.
+pub fn detail(contents: &menus::Contents) -> String {
+    if contents.film && !contents.steel.is_empty() {
+        t("Forged Alliance's film behind the menus, its panels and buttons in each faction's light, its lettering, sounds and music").to_string()
+    } else {
+        tf("The game's menus in its colours, {pictures} pictures, panel art, {sounds} sounds and menu music", &[("pictures", &contents.pictures.len()), ("sounds", &contents.sounds.len())])
+    }
+}
+
+/// The light the panels are in, by the player's side: the sides it is for, by their names in the game (the copy's own
+/// blue the UEF's and every other side's not named); none where the copy has no such panels.
+pub fn lights(contents: &menus::Contents) -> Vec<(String, egui::Color32)> {
+    if contents.steel.is_empty() {
+        return Vec::new();
+    }
+    let accent = |palette: &[(&'static str, [u8; 3])]| palette.iter().find(|(key, _)| *key == "accent").map(|(_, c)| egui::Color32::from_rgb(c[0], c[1], c[2]));
+    let own = accent(&contents.skin.palette()).map(|colour| ("UEF · ARM".to_string(), colour));
+    own.into_iter().chain(menus::SKINS.iter().filter_map(|(sides, _, palette)| Some((sides.iter().rev().copied().collect::<Vec<_>>().join(" · "), accent(palette)?)))).collect()
 }
 
 /// How many of the pictures the tab shows.

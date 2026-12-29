@@ -523,20 +523,40 @@ pub fn loudness(pcm: &[u8], bits: u16, channels: u16, rate: u32, bars: usize) ->
     if samples == 0 || bars == 0 {
         return vec![0; bars];
     }
-    let level = |i: usize| -> u64 {
-        if bits == 16 { i16::from_le_bytes([pcm[2 * i], pcm[2 * i + 1]]).unsigned_abs() as u64 } else { (pcm[i] as i32 - 128).unsigned_abs() as u64 * 256 }
-    };
-    let mean = |from: usize, to: usize| -> u64 { if to <= from { 0 } else { (from..to).map(level).sum::<u64>() / (to - from) as u64 } };
+    let mean = |from: usize, to: usize| mean_level(pcm, bits, from, to);
     // (Its loudest second, the first where two are as loud; the stretch round it, kept inside
     // the track.)
     let second = (rate as usize * channels.max(1) as usize).max(1);
     let loudest = (0..samples / second).max_by_key(|&s| (mean(s * second, (s + 1) * second), std::cmp::Reverse(s))).unwrap_or(0);
     let span = (STRETCH_SECONDS * second).min(samples);
     let start = (loudest * second + second / 2).saturating_sub(span / 2).min(samples - span);
+    levels(pcm, bits, start, span, bars)
+}
+
+/// The loudness of the whole of a track's `pcm` (as [`loudness`] has it) from its beginning to its end, in `bars` even
+/// stretches.
+pub fn loudness_through(pcm: &[u8], bits: u16, bars: usize) -> Vec<u16> {
+    levels(pcm, bits, 0, if bits == 16 { pcm.len() / 2 } else { pcm.len() }, bars)
+}
+
+/// How far the samples `from` to `to` of `pcm` are from silence, on the average.
+fn mean_level(pcm: &[u8], bits: u16, from: usize, to: usize) -> u64 {
+    let level = |i: usize| -> u64 {
+        if bits == 16 { i16::from_le_bytes([pcm[2 * i], pcm[2 * i + 1]]).unsigned_abs() as u64 } else { (pcm[i] as i32 - 128).unsigned_abs() as u64 * 256 }
+    };
+    if to <= from { 0 } else { (from..to).map(level).sum::<u64>() / (to - from) as u64 }
+}
+
+/// The loudness of the `span` samples of `pcm` from `start` on, in `bars` even stretches: each one's thousandths of the
+/// way from the quietest's to the loudest's.
+fn levels(pcm: &[u8], bits: u16, start: usize, span: usize, bars: usize) -> Vec<u16> {
+    if span == 0 {
+        return vec![0; bars];
+    }
     let means: Vec<u64> = (0..bars)
         .map(|b| {
             let from = start + span * b / bars;
-            mean(from, (start + span * (b + 1) / bars).max(from + 1).min(start + span))
+            mean_level(pcm, bits, from, (start + span * (b + 1) / bars).max(from + 1).min(start + span))
         })
         .collect();
     let (low, high) = (means.iter().copied().min().unwrap_or(0), means.iter().copied().max().unwrap_or(0));
@@ -640,21 +660,26 @@ pub fn menus(files: &Files) -> Option<Vec<u8>> {
     Some(png(&canvas))
 }
 
-/// The picture as a PNG: eight bits a colour, no alpha (laid over black), each row filtered by
-/// its neighbours (Paeth's), deflated.
+/// The picture as a PNG, no alpha (laid over black).
 fn png(canvas: &Layer) -> Vec<u8> {
-    use std::io::Write;
-    let (w, h) = (canvas.w as usize, canvas.h as usize);
     let rgb: Vec<u8> = canvas.px.iter().flat_map(|p| [p[0], p[1], p[2]].map(|v| ((v as u32 + 128) / 257) as u8)).collect();
-    let stride = w * 3;
+    png_of(canvas.w as usize, 3, &rgb)
+}
+
+/// A picture `w` wide as a PNG: eight bits a colour, three or four of them a texel (red, green, blue, and its alpha), each
+/// row filtered by its neighbours (Paeth's), deflated.
+pub(crate) fn png_of(w: usize, colours: usize, texels: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let stride = w * colours;
+    let h = texels.len() / stride;
     let mut raw = Vec::with_capacity((stride + 1) * h);
     for y in 0..h {
         raw.push(4);
         for i in 0..stride {
-            let left = if i >= 3 { rgb[y * stride + i - 3] } else { 0 };
-            let up = if y > 0 { rgb[(y - 1) * stride + i] } else { 0 };
-            let corner = if y > 0 && i >= 3 { rgb[(y - 1) * stride + i - 3] } else { 0 };
-            raw.push(rgb[y * stride + i].wrapping_sub(paeth(left, up, corner)));
+            let left = if i >= colours { texels[y * stride + i - colours] } else { 0 };
+            let up = if y > 0 { texels[(y - 1) * stride + i] } else { 0 };
+            let corner = if y > 0 && i >= colours { texels[(y - 1) * stride + i - colours] } else { 0 };
+            raw.push(texels[y * stride + i].wrapping_sub(paeth(left, up, corner)));
         }
     }
     let mut zip = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
@@ -664,7 +689,7 @@ fn png(canvas: &Layer) -> Vec<u8> {
     let mut head = Vec::with_capacity(13);
     head.extend_from_slice(&(w as u32).to_be_bytes());
     head.extend_from_slice(&(h as u32).to_be_bytes());
-    head.extend_from_slice(&[8, 2, 0, 0, 0]);
+    head.extend_from_slice(&[8, if colours == 4 { 6 } else { 2 }, 0, 0, 0]);
     for (kind, body) in [(b"IHDR", head.as_slice()), (b"IDAT", data.as_slice()), (b"IEND", &[][..])] {
         out.extend_from_slice(&(body.len() as u32).to_be_bytes());
         let mut crc = flate2::Crc::new();
@@ -848,6 +873,19 @@ mod tests {
         let bars8 = loudness(&pcm8, 8, 1, rate, 16);
         assert_eq!(bars8.iter().position(|&b| b == 1000), Some(loudest));
         assert_eq!(loudness(&[], 16, 2, rate, 4), [0; 4]);
+    }
+
+    /// The loudness of the whole of a track, from its beginning to its end: each stretch's between the quietest's and the
+    /// loudest's, eight bits a sample too; as many stretches as asked for however short it is.
+    #[test]
+    fn the_loudness_through_a_track_is_told_from_its_beginning_to_its_end() {
+        let pcm: Vec<u8> = (0..1000).flat_map(|s| [500i16, -9_000, 20_000, -2_000][s / 250].to_le_bytes()).collect();
+        assert_eq!(loudness_through(&pcm, 16, 4), [0, 435, 1000, 76]);
+        assert_eq!(loudness_through(&pcm, 16, 8), [0, 0, 435, 435, 1000, 1000, 76, 76]);
+        let pcm8: Vec<u8> = (0..1000).map(|s| [130u8, 96, 250, 140][s / 250]).collect();
+        assert_eq!(loudness_through(&pcm8, 8, 4), [0, 250, 1000, 83]);
+        assert_eq!(loudness_through(&pcm[..6], 16, 8).len(), 8);
+        assert_eq!(loudness_through(&[], 16, 4), [0; 4]);
     }
 
     /// The banners are made of the copy's pictures, as large as the launcher keeps them, the

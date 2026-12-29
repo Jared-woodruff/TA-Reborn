@@ -11,6 +11,9 @@
 //!
 //! [`Works`] puts them up: pieces in the order they go on, with flat and shaded faces between them, all in
 //! one mesh.
+//!
+//! A theme may bring a make of its own ([`Make`]): a picture of the same parts, each with the same anchor, and how it
+//! is hung ([`Manner`]). While it is up ([`set_make`]) every page is built of it, laid out as it was.
 use std::sync::{Arc, Mutex, OnceLock};
 
 use egui::epaint::Vertex;
@@ -41,6 +44,57 @@ struct Cell {
     anchor: Vec2,
 }
 
+/// How a make of the steelwork is hung, as its table says beside its parts: lengths in points at weight 1. (A table that
+/// says none of it: as TA Reborn's own is.)
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Manner {
+    /// How strong the shade is that its frames throw on what they frame (`shade`): 1 for steel lit from above, less for
+    /// what is itself a light, whose parts have no shadows of their own either.
+    shade: f32,
+    /// How far the glass in a frame is cut off at its corners (`corner`), and whether round (`round`).
+    corner: f32,
+    round: bool,
+    /// The glass in a frame at its top and its foot (`pane`), in place of the page's own.
+    pane: Option<[Color32; 2]>,
+    /// How far in from a button's ends and from its rails its glass begins (`glass`), and how far that is cut off at its
+    /// corners (`cut`), in a small frame half as far.
+    glass: [f32; 2],
+    cut: f32,
+    /// How far along a button its rail is the same all along (`rail`): from there on more of it goes into a wider one.
+    rail: f32,
+    /// The least height of a button with a keeper at each end (`keepers`), and whether the right one is the left one
+    /// turned round (`turned`).
+    keepers: f32,
+    turned: bool,
+    behind: Option<Behind>,
+    /// The face of a plate at its top and its foot (`plate`), its picture then being its edges alone: glass, its corners cut
+    /// as a button's are, in place of a painted one.
+    plate: Option<[Color32; 2]>,
+    /// The wall in place of the etched one (`wall`): its glass at a screen's top and at its foot, the lines ruled on it,
+    /// and how far they are apart.
+    wall: Option<([Color32; 3], f32)>,
+}
+
+impl Manner {
+    const OURS: Manner = Manner { shade: 1.0, corner: 0.0, round: false, pane: None, glass: [14.0, 6.0], cut: 0.0, rail: 30.0, keepers: 30.0, turned: false, behind: None, plate: None, wall: None };
+}
+
+/// The light behind the glass of a make's buttons, where it has its own and not TA Reborn's in a theme's colours: each at
+/// the glass's middle and towards its edges. (In its table all of them, or none.)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Behind {
+    /// Of a button at rest, under the pointer, and pressed.
+    pub rest: [Color32; 2],
+    pub hot: [Color32; 2],
+    pub down: [Color32; 2],
+    /// Of the main action, and of what is chosen.
+    pub chosen: [Color32; 2],
+    /// Of what is written into or chosen from.
+    pub field: [Color32; 2],
+    /// Of what cannot be undone, under the pointer.
+    pub danger: [Color32; 2],
+}
+
 /// The picture the parts are made from: its colours multiplied by how much they cover, so that nothing of
 /// what is not there comes in as it is made smaller.
 struct Master {
@@ -49,13 +103,78 @@ struct Master {
     /// Its pixels a point.
     scale: f32,
     texels: Vec<[u8; 4]>,
+    /// Each part's cell, by its place in [`PIECES`]' own names.
     cells: Vec<(&'static str, Cell)>,
+    manner: Manner,
 }
 
 impl Master {
     fn cell(&self, part: &str) -> Cell {
         self.cells.iter().find(|(name, _)| *name == part).map(|(_, cell)| *cell).unwrap_or_else(|| panic!("no part {part} in steel.txt"))
     }
+
+    /// The parts of a picture (`texels`, their colours multiplied by their cover) as `table` lists them: every part there
+    /// is, whole in the picture, each piece within its part. What it lists beside them that is not known is passed over: a
+    /// theme may be newer than the game.
+    fn new([width, height]: [usize; 2], texels: Vec<[u8; 4]>, table: &str) -> Result<Master, String> {
+        const LIGHTS: [&str; 6] = ["rest", "hot", "down", "chosen", "field", "danger"];
+        let (mut scale, mut manner, mut cells) = (4.0, Manner::OURS, Vec::new());
+        let mut lights = [None; LIGHTS.len()];
+        for line in table.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let (name, words) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+            let unread = || format!("not to be read: {line}");
+            let numbers = || words.split_whitespace().map(|word| word.parse::<f32>().ok().filter(|n| n.is_finite())).collect::<Option<Vec<f32>>>().ok_or_else(unread);
+            let one = || match numbers()?[..] { [n] => Ok(n), _ => Err(unread()) };
+            let two = || match words.split_whitespace().map(crate::theme::parse_colour).collect::<Option<Vec<Color32>>>().as_deref() { Some(&[a, b]) => Ok([a, b]), _ => Err(unread()) };
+            match name {
+                "scale" => scale = Some(one()?).filter(|scale| (0.5..=32.0).contains(scale)).ok_or_else(unread)?,
+                "shade" => manner.shade = one()?.clamp(0.0, 1.0),
+                "corner" | "round" => (manner.corner, manner.round) = (one()?.clamp(0.0, 40.0), name == "round"),
+                "pane" => manner.pane = Some(two()?),
+                "plate" => manner.plate = Some(two()?),
+                "glass" => manner.glass = match numbers()?[..] { [ends, rails] => [ends.clamp(0.0, 40.0), rails.clamp(0.0, 20.0)], _ => return Err(unread()) },
+                "cut" => manner.cut = one()?.clamp(0.0, 12.0),
+                "rail" => manner.rail = one()?.clamp(0.0, 88.0),
+                "keepers" => manner.keepers = one()?.max(0.0),
+                "turned" => manner.turned = true,
+                "wall" => {
+                    let (colours, apart) = words.rsplit_once(char::is_whitespace).ok_or_else(unread)?;
+                    let colours = colours.split_whitespace().map(crate::theme::parse_colour).collect::<Option<Vec<Color32>>>();
+                    let apart = apart.parse::<f32>().ok().filter(|apart| (4.0..=WALL_POINTS).contains(apart)).ok_or_else(unread)?;
+                    manner.wall = match colours.as_deref() { Some(&[top, foot, lines]) => Some(([top, foot, lines], apart)), _ => return Err(unread()) };
+                }
+                _ => {
+                    if let Some(at) = LIGHTS.iter().position(|light| *light == name) {
+                        lights[at] = Some(two()?);
+                    } else if let Some((_, part, ..)) = PIECES.iter().find(|(_, part, ..)| *part == name) {
+                        let [x, y, w, h, ax, ay] = numbers()?[..] else { return Err(unread()) };
+                        let inside = x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && (x + w) * scale <= width as f32 + 0.5 && (y + h) * scale <= height as f32 + 0.5;
+                        if !inside { return Err(format!("{part} is not in the picture")); }
+                        cells.push((*part, Cell { at: pos2(x, y), size: vec2(w, h), anchor: vec2(ax, ay) }));
+                    }
+                }
+            }
+        }
+        if lights.iter().any(Option::is_some) {
+            let [Some(rest), Some(hot), Some(down), Some(chosen), Some(field), Some(danger)] = lights else { return Err(format!("not all of a button's lights: {}", LIGHTS.join(", "))) };
+            manner.behind = Some(Behind { rest, hot, down, chosen, field, danger });
+        }
+        for (_, part, anchor, reach, _) in PIECES {
+            let (_, cell) = cells.iter().find(|(name, _)| name == part).ok_or_else(|| format!("no part {part}"))?;
+            let at = cell.anchor + vec2(anchor[0], anchor[1]);
+            let [left, up, right, down] = reach.unwrap_or([at.x, at.y, cell.size.x - at.x, cell.size.y - at.y]);
+            if at.x - left < 0.0 || at.y - up < 0.0 || at.x + right > cell.size.x || at.y + down > cell.size.y || left < 0.0 || up < 0.0 {
+                return Err(format!("{part} is smaller than its pieces"));
+            }
+        }
+        Ok(Master { width, height, scale, texels, cells, manner })
+    }
+}
+
+/// A colour of the picture multiplied by its cover.
+fn covered([r, g, b]: [u8; 3], cover: u8) -> [u8; 4] {
+    let [r, g, b] = [r, g, b].map(|v| ((u32::from(v) * u32::from(cover) + 127) / 255) as u8);
+    [r, g, b, cover]
 }
 
 /// The master as it is kept: decoded once, by whoever needs it first ([`read_ahead`]).
@@ -65,25 +184,55 @@ fn master() -> &'static Master {
         let colours = image::load_from_memory_with_format(COLOURS, image::ImageFormat::Jpeg).expect("the parts' colours").into_rgb8();
         let cover = image::load_from_memory_with_format(COVER, image::ImageFormat::Png).expect("the parts' cover").into_luma8();
         assert_eq!(colours.dimensions(), cover.dimensions());
-        let texels = colours.pixels().zip(cover.pixels()).map(|(colour, cover)| {
-            let cover = cover.0[0];
-            let [r, g, b] = colour.0.map(|v| ((u32::from(v) * u32::from(cover) + 127) / 255) as u8);
-            [r, g, b, cover]
-        });
-        let (mut scale, mut cells) = (4.0, Vec::new());
-        for line in TABLE.lines().filter(|line| !line.starts_with('#')) {
-            let mut words = line.split_ascii_whitespace();
-            let Some(name) = words.next() else { continue };
-            let n: Vec<f32> = words.filter_map(|word| word.parse().ok()).collect();
-            match n[..] {
-                [s] if name == "scale" => scale = s,
-                [x, y, w, h, ax, ay] => cells.push((name, Cell { at: pos2(x, y), size: vec2(w, h), anchor: vec2(ax, ay) })),
-                _ => panic!("steel.txt: {line}"),
-            }
-        }
-        Master { width: colours.width() as usize, height: colours.height() as usize, scale, texels: texels.collect(), cells }
+        let texels = colours.pixels().zip(cover.pixels()).map(|(colour, cover)| covered(colour.0, cover.0[0])).collect();
+        Master::new([colours.width() as usize, colours.height() as usize], texels, TABLE).unwrap_or_else(|e| panic!("steel.txt: {e}"))
     })
 }
+
+/// A theme's own make of the steelwork: the same parts, each with its anchor where TA Reborn's has it, in a picture of
+/// its own.
+#[derive(Clone)]
+pub struct Make {
+    /// Its number, by which a context tells its sheets from another's (TA Reborn's is 0).
+    number: u64,
+    master: Arc<Master>,
+}
+
+/// The largest picture of a make read, pixels a side.
+const MOST_MAKE: u32 = 8192;
+
+impl Make {
+    /// The make whose parts are in `picture` (a PNG) as `table` lists them, as `crates/ta_ui/steel/steel.txt` lists TA
+    /// Reborn's: `<part> <x> <y> <width> <height> <anchor across> <anchor down>`, in points, `scale` pixels each; and how
+    /// it is hung ([`Manner`]). An error says what is missing of it.
+    pub fn read(picture: &[u8], table: &str) -> Result<Make, String> {
+        static NUMBERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let mut limits = image::Limits::default();
+        (limits.max_image_width, limits.max_image_height) = (Some(MOST_MAKE), Some(MOST_MAKE));
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(picture), image::ImageFormat::Png);
+        reader.limits(limits);
+        let image = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+        let texels = image.pixels().map(|p| covered([p.0[0], p.0[1], p.0[2]], p.0[3])).collect();
+        let master = Master::new([image.width() as usize, image.height() as usize], texels, table)?;
+        Ok(Make { number: NUMBERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed), master: Arc::new(master) })
+    }
+
+}
+
+thread_local! {
+    /// The make that is up in place of TA Reborn's ([`set_make`]).
+    static MAKE: std::cell::RefCell<Option<Make>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Builds everything drawn from now on of `make`, or (none) of TA Reborn's own steel again. The game sets it while it
+/// draws its interface in a theme that has one, and takes it away for everything else.
+pub fn set_make(make: Option<Make>) { MAKE.with_borrow_mut(|up| *up = make); }
+
+/// Whether a theme's make is up ([`set_make`]).
+pub fn is_themed() -> bool { MAKE.with_borrow(Option::is_some) }
+
+/// The light behind the glass of the buttons of the make that is up, where it has its own.
+pub fn behind() -> Option<Behind> { MAKE.with_borrow(|make| make.as_ref().and_then(|make| make.master.manner.behind)) }
 
 /// Reads the parts' picture, the wall's and the signs' on a thread of its own, ahead of the first frame that draws them.
 pub fn read_ahead() {
@@ -228,15 +377,17 @@ pub struct Sheet {
     cuts: Vec<Cut>,
     /// A place in it that is white all over: for faces of one colour in the same mesh.
     white: Pos2,
+    /// The make it is of, and how that is hung.
+    make: u64,
+    manner: Manner,
 }
 
 /// The widest a sheet is, pixels (more where a piece is wider).
 const SHEET: i32 = 1024;
 
 impl Sheet {
-    fn picture(ppp: f32, weight: f32) -> (ColorImage, Vec<Cut>, Pos2) {
+    fn picture(master: &Master, ppp: f32, weight: f32) -> (ColorImage, Vec<Cut>, Pos2) {
         use rayon::prelude::*;
-        let master = master();
         let s = ppp * weight;
         let mut cuts: Vec<Cut> = PIECES.iter().map(|(_, part, anchor, reach, open)| Cut { at: [0; 2], reach: reach_at(&master.cell(part), *anchor, *reach, *open, s) }).collect();
         // On shelves, the tallest first, a pixel round each. (The white patch stands first.)
@@ -262,7 +413,7 @@ impl Sheet {
             let down = taps(y0 + (cell.anchor.y + anchor[1]) * master.scale, -cut.reach[1], cut.reach[3], step, top, bottom.min(master.height));
             // (The part as it is there, or without the shadow it throws where the piece has none.)
             let wide = right - left;
-            let bare = shadeless(*piece).map(|[beside, below]| {
+            let bare = shadeless(*piece).filter(|_| master.manner.shade >= 1.0).map(|[beside, below]| {
                 let (ax, ay) = (cell.anchor.x * master.scale, cell.anchor.y * master.scale);
                 (top..bottom.min(master.height)).flat_map(|y| {
                     let line = &master.texels[y * master.width + left..][..wide];
@@ -319,10 +470,11 @@ impl Sheet {
         (image, cuts, pos2(2.5, 2.5))
     }
 
-    fn new(ctx: &Context, ppp: f32, weight: f32) -> Sheet {
-        let (image, cuts, white) = Self::picture(ppp, weight);
+    fn new(ctx: &Context, make: Option<&Make>, ppp: f32, weight: f32) -> Sheet {
+        let (number, master) = make.map_or_else(|| (0, master()), |make| (make.number, &*make.master));
+        let (image, cuts, white) = Self::picture(master, ppp, weight);
         let size = image.size.map(|side| side as i32);
-        Sheet { texture: ctx.load_texture(format!("steelwork {weight}"), image, TextureOptions::LINEAR), ppp, weight, size, cuts, white }
+        Sheet { texture: ctx.load_texture(format!("steelwork {weight}"), image, TextureOptions::LINEAR), ppp, weight, size, cuts, white, make: number, manner: master.manner }
     }
 
     fn cut(&self, piece: Piece) -> Cut { self.cuts[piece as usize] }
@@ -335,17 +487,24 @@ struct Sheets {
     made: Vec<Arc<Sheet>>,
 }
 
-/// The parts' sheet nearest to `weight`, for `ctx` at its scale: made the first time it is asked for.
+/// The parts' sheet nearest to `weight`, for `ctx` at its scale, of the make that is up: made the first time it is asked
+/// for.
 pub fn sheet(ctx: &Context, weight: f32) -> Arc<Sheet> {
     let id = Id::new("ta_ui::steel");
     let sheets = ctx.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Sheets>>>(id).clone());
     let (ppp, weight) = (ctx.pixels_per_point(), made_at(weight));
     let mut sheets = sheets.lock().unwrap_or_else(|e| e.into_inner());
     if sheets.ppp != ppp { *sheets = Sheets { ppp, made: Vec::new() }; }
-    if let Some(sheet) = sheets.made.iter().find(|sheet| sheet.weight == weight) { return sheet.clone(); }
-    let sheet = Arc::new(Sheet::new(ctx, ppp, weight));
-    sheets.made.push(sheet.clone());
-    sheet
+    MAKE.with_borrow(|make| {
+        let number = make.as_ref().map_or(0, |make| make.number);
+        if let Some(sheet) = sheets.made.iter().find(|sheet| sheet.weight == weight && sheet.make == number) { return sheet.clone(); }
+        // (Of a theme's makes the one that is up is kept, and TA Reborn's own: a battle's page may go from the one to the
+        // other from frame to frame.)
+        if number != 0 { sheets.made.retain(|sheet| sheet.make == 0 || sheet.make == number); }
+        let sheet = Arc::new(Sheet::new(ctx, make.as_ref(), ppp, weight));
+        sheets.made.push(sheet.clone());
+        sheet
+    })
 }
 
 /// The weight parts asked for at `weight` are made at.
@@ -430,11 +589,17 @@ pub enum Way { Left, Right, Up, Down }
 
 // ---- Putting them up ------------------------------------------------------------------------
 
+/// The place in a sheet that the faces in a make's own colours are drawn from ([`Works::own`]): white there too, and no
+/// other face has it at a corner. What moves TA Reborn's colours onto a theme's leaves a vertex with it as it is.
+pub const OWN: Pos2 = Pos2::ZERO;
+
 /// Steelwork going up: pieces of one weight in the order they are put, and faces between them, all in one mesh.
 pub struct Works {
     sheet: Arc<Sheet>,
     mesh: Mesh,
     tint: Color32,
+    /// Whether what goes up in a colour is in one of the make's own ([`Works::own`]).
+    own: bool,
     /// What it covers nothing of ([`Works::clear_of`]).
     clear: Option<Area>,
 }
@@ -459,6 +624,13 @@ pub(crate) fn coloured(mesh: &Mesh, colour: Color32) -> Option<Rect> {
     all.is_positive().then_some(all)
 }
 
+/// `colour` as it is seen in the light `tint`.
+fn seen_in(colour: Color32, tint: Color32) -> Color32 {
+    let ([r, g, b, a], light) = (colour.to_array(), tint.to_array());
+    let [r, g, b, a] = [(r, light[0]), (g, light[1]), (b, light[2]), (a, light[3])].map(|(v, by)| ((u16::from(v) * u16::from(by) + 127) / 255) as u8);
+    Color32::from_rgba_premultiplied(r, g, b, a)
+}
+
 /// A rectangle in the display's pixels.
 #[derive(Clone, Copy, Debug)]
 struct Area { x0: i32, y0: i32, x1: i32, y1: i32 }
@@ -479,7 +651,7 @@ impl Works {
         let sheet = sheet(ctx, weight);
         let mut mesh = Mesh::with_texture(sheet.texture.id());
         mesh.vertices.extend([Vertex { pos: Pos2::ZERO, uv: MARK, color: Color32::TRANSPARENT }; 2]);
-        Works { sheet, mesh, tint: Color32::WHITE, clear: None }
+        Works { sheet, mesh, tint: Color32::WHITE, own: false, clear: None }
     }
 
     /// What goes up is the body of what is in `rect`: a list keeps that whole at its edges, not the shadows round it.
@@ -496,6 +668,15 @@ impl Works {
         self.tint = tint;
         self
     }
+
+    /// Faces from here on are in colours of the make's own (`own`), which stay as they are ([`OWN`]), or in TA Reborn's.
+    pub fn own(&mut self, own: bool) -> &mut Self {
+        self.own = own;
+        self
+    }
+
+    /// Where a face of one colour is drawn from, in the sheet's pixels: white.
+    fn white(&self) -> Pos2 { if self.own { OWN } else { self.sheet.white } }
 
     /// What goes up from here on covers nothing of `rect`, nor throws a shadow on it: what is seen there is not on the wall
     /// the steel hangs on (the battlefield, between the bars of a battle's interface).
@@ -542,6 +723,15 @@ impl Works {
         }
         self.mesh.add_triangle(first, first + 1, first + 2);
         self.mesh.add_triangle(first + 1, first + 3, first + 2);
+    }
+
+    /// `piece` turned round, its left to the right, with its anchor on the pixel `at`.
+    fn turned(&mut self, piece: Piece, at: [i32; 2]) {
+        let cut = self.sheet.cut(piece);
+        let [x, y] = cut.at;
+        let [w, h] = cut.size();
+        let to = Area { x0: at[0] - cut.reach[2], y0: at[1] - cut.reach[1], x1: at[0] + cut.reach[0], y1: at[1] + cut.reach[3] };
+        if to.is_there() { self.quad(to, [(x + w) as f32, y as f32, x as f32, (y + h) as f32]); }
     }
 
     /// `piece` with its anchor on the pixel `at`, as much of it as is in `within`.
@@ -609,7 +799,7 @@ impl Works {
         let to = self.area(rect);
         if !to.is_there() { return; }
         let first = self.mesh.vertices.len();
-        let white = self.sheet.white;
+        let white = self.white();
         self.face(to, [white.x, white.y, white.x, white.y]);
         for (vertex, colour) in self.mesh.vertices[first..].iter_mut().zip(corners) { vertex.color = colour; }
     }
@@ -639,8 +829,8 @@ impl Works {
         let path = self.area(frame_path(rect, self.sheet.weight));
         let (left, right) = (self.sheet.cut(Piece::TopLeft), self.sheet.cut(Piece::BottomRight));
         let (h, v) = (self.sheet.cut(Piece::PipeH).reach[2], self.sheet.cut(Piece::PipeV).reach[3]);
-        // (The upper one and the left one end where they do: their shadows would fall on what is framed.)
-        let half = self.body(CONDUIT);
+        // (The upper one and the left one end where they do: their shadows would fall on what is framed. A light's glow may.)
+        let half = if self.sheet.manner.shade < 1.0 { i32::MAX / 4 } else { self.body(CONDUIT) };
         for (y, seen) in [(path.y0, Area { y1: path.y0 + half, ..Area::ALL }), (path.y1, Area::ALL)] { self.along(Piece::PipeH, path.x0 + left.reach[2], path.x1 - right.reach[0], y, (0, h), seen); }
         for (x, seen) in [(path.x0, Area { x1: path.x0 + half, ..Area::ALL }), (path.x1, Area::ALL)] { self.down(Piece::PipeV, path.y0 + left.reach[3], path.y1 - right.reach[1], x, (0, v), seen); }
         // (Each fitting in its own quarter: a frame too small for two side by side has as much of each as there is room for.)
@@ -668,7 +858,8 @@ impl Works {
     /// The bar of a divider, level or upright from `a` to `b`, without its collars: between two bays. It throws no
     /// shadow on them.
     pub fn rib(&mut self, a: Pos2, b: Pos2) {
-        let ([ax, ay], [bx, by], half) = (self.at(a), self.at(b), self.body(BAR));
+        let half = if self.sheet.manner.shade < 1.0 { i32::MAX / 4 } else { self.body(BAR) };
+        let ([ax, ay], [bx, by]) = (self.at(a), self.at(b));
         if (bx - ax).abs() >= (by - ay).abs() {
             let length = self.sheet.cut(Piece::BarH).reach[2];
             self.along(Piece::BarH, ax.min(bx), ax.max(bx), ay, (0, length), Area { y1: ay + half, ..Area::ALL });
@@ -698,7 +889,8 @@ impl Works {
             self.down(Piece::ButtonRight, top, bottom, r.x1, (-up, low), Area { x0: mx, ..Area::ALL });
         }
         // The rails, from one end's to the other's: more of the same where it is wider than they are.
-        let rail = (self.px(self.len(30.0)), reach[2]);
+        let manner = self.sheet.manner;
+        let rail = (self.px(self.len(manner.rail)), reach[2]);
         for (left, right, y, half) in [
             (Piece::ButtonTopLeft, Piece::ButtonTopRight, r.y0, Area { y1: my.max(r.y0 + 1), ..Area::ALL }),
             (Piece::ButtonBottomLeft, Piece::ButtonBottomRight, r.y1, Area { y0: my, ..Area::ALL }),
@@ -710,13 +902,30 @@ impl Works {
         }
         // The keepers, where the bolts leave them room.
         let middle = my as f32 / self.sheet.ppp;
-        if rect.height() >= self.len(30.0) {
-            for x in [rect.min.x + self.len(7.5), rect.max.x - self.len(7.5)] { self.put(Piece::Keeper, pos2(x, middle)); }
+        if rect.height() >= self.len(manner.keepers) {
+            self.put(Piece::Keeper, pos2(rect.min.x + self.len(7.5), middle));
+            let right = pos2(rect.max.x - self.len(7.5), middle);
+            if manner.turned { self.turned(Piece::Keeper, self.at(right)); } else { self.put(Piece::Keeper, right); }
         }
     }
 
     /// Where a button's glass shows in `rect`: between its ends and rails.
-    pub fn glass_of(&self, rect: Rect) -> Rect { rect.shrink2(vec2(self.len(14.0), self.len(6.0))) }
+    pub fn glass_of(&self, rect: Rect) -> Rect {
+        let [ends, rails] = self.sheet.manner.glass;
+        rect.shrink2(vec2(self.len(ends), self.len(rails)))
+    }
+
+    /// A button's glass in `rect` ([`Works::glass_of`]) with a light behind its middle, as [`Works::lit_glass`] has it.
+    pub fn button_glass(&mut self, rect: Rect, middle: Color32, edge: Color32) {
+        self.lit(self.glass_of(rect), self.len(self.sheet.manner.cut), middle, edge);
+    }
+
+    /// The glass in a small frame round `rect` ([`Works::slim`]), with a light behind its middle: a hair under its bars.
+    pub fn slim_glass(&mut self, rect: Rect, middle: Color32, edge: Color32) -> Rect {
+        let glass = rect.shrink(SLIM_INSET * self.sheet.weight - 1.0);
+        self.lit(glass, self.len(self.sheet.manner.cut / 2.0), middle, edge);
+        glass
+    }
 
     /// A small control's frame in `rect`: four flat bars, a bolt where they meet. Its inside is [`SLIM_INSET`] in, at
     /// this weight.
@@ -741,8 +950,16 @@ impl Works {
         }
     }
 
-    /// A worn plate over `rect`, painted grey-green: an order's, a switch's.
+    /// A worn plate over `rect`, painted grey-green: an order's, a switch's. (Of glass, in a make whose plates are:
+    /// [`Manner::plate`].)
     pub fn plate(&mut self, rect: Rect) {
+        let Manner { plate, cut, round, .. } = self.sheet.manner;
+        if let Some(face) = plate {
+            let [top, foot] = face.map(|c| seen_in(c, self.tint));
+            let was = std::mem::replace(&mut self.own, true);
+            self.cut_glass(rect, self.len(cut), round, top, foot);
+            self.own = was;
+        }
         let r = self.area(rect);
         let [face, foot, corner] = [Piece::PlateTopLeft, Piece::PlateBottom, Piece::PlateCorner].map(|piece| self.sheet.cut(piece).reach);
         // The face, over and over where it is larger than one, every other one turned round; its right and lower
@@ -795,19 +1012,84 @@ impl Works {
         self.shade_inside(rect, self.len(14.0), 0.85);
     }
 
-    /// Glass over `rect` with a light behind its middle: `middle` there, `edge` at its sides and in its corners.
-    pub fn lit_glass(&mut self, rect: Rect, middle: Color32, edge: Color32) {
+    /// The glass in a frame whose conduits run along `path` ([`frame_path`]), in `glass`; or the make's own
+    /// ([`Works::own_pane`]).
+    pub fn pane(&mut self, path: Rect, glass: Color32) {
+        if !self.own_pane(path) { self.glass(path, glass); }
+    }
+
+    /// The make's own glass in a frame whose conduits run along `path`, in its own colours, cut at its corners as its
+    /// fittings are. Not (false) where it has none, as TA Reborn's: the page's own is to go there.
+    pub fn own_pane(&mut self, path: Rect) -> bool {
+        let Manner { corner, round, pane: Some([top, foot]), .. } = self.sheet.manner else { return false };
+        let was = std::mem::replace(&mut self.own, true);
+        self.cut_glass(path, self.len(corner), round, top, foot);
+        self.own = was;
+        true
+    }
+
+    /// Glass over `rect` from `top` to `foot`, its corners cut off by `corner` points, straight or `round`.
+    fn cut_glass(&mut self, rect: Rect, corner: f32, round: bool, top: Color32, foot: Color32) {
+        let corner = corner.clamp(0.0, rect.width().min(rect.height()) / 2.0);
+        // From the top down: how far in from each side the glass begins there.
+        const STEPS: usize = 6;
+        let edge: Vec<(f32, f32)> = match round {
+            _ if corner <= 0.0 => vec![(0.0, 0.0)],
+            false => vec![(0.0, corner), (corner, 0.0)],
+            true => (0..=STEPS).map(|k| {
+                let turn = k as f32 / STEPS as f32 * std::f32::consts::FRAC_PI_2;
+                (corner * (1.0 - turn.cos()), corner * (1.0 - turn.sin()))
+            }).collect(),
+        };
+        let lines = edge.iter().map(|&(down, across)| (rect.min.y + down, across)).chain(edge.iter().rev().map(|&(down, across)| (rect.max.y - down, across)));
+        let (ppp, white, [w, h]) = (self.sheet.ppp, self.white(), self.sheet.size.map(|side| side as f32));
         let to = self.area(rect);
         if !to.is_there() { return; }
-        if middle == edge { return self.fill(rect, middle); }
+        let first = self.mesh.vertices.len() as u32;
+        let mut count = 0u32;
+        for (y, across) in lines {
+            let down = ((y - rect.min.y) / rect.height()).clamp(0.0, 1.0);
+            let color = top.lerp_to_gamma(foot, down);
+            let y = (y * ppp).round().clamp(to.y0 as f32, to.y1 as f32) / ppp;
+            for x in [to.x0 as f32 / ppp + across, to.x1 as f32 / ppp - across] { self.mesh.vertices.push(Vertex { pos: pos2(x, y), uv: pos2(white.x / w, white.y / h), color }); }
+            count += 1;
+        }
+        for k in 0..count.saturating_sub(1) {
+            let at = first + 2 * k;
+            self.mesh.add_triangle(at, at + 1, at + 2);
+            self.mesh.add_triangle(at + 1, at + 3, at + 2);
+        }
+    }
+
+    /// Glass over `rect` with a light behind its middle: `middle` there, `edge` at its sides and in its corners.
+    pub fn lit_glass(&mut self, rect: Rect, middle: Color32, edge: Color32) { self.lit(rect, 0.0, middle, edge); }
+
+    /// [`Works::lit_glass`], its corners cut off by `cut` points, straight or round as the make's are.
+    fn lit(&mut self, rect: Rect, cut: f32, middle: Color32, edge: Color32) {
+        let to = self.area(rect);
+        if !to.is_there() { return; }
         let (wide, high) = ((to.x1 - to.x0) as f32, (to.y1 - to.y0) as f32);
+        let cut = (cut * self.sheet.ppp).min(wide / 2.0).min(high / 2.0);
+        if middle == edge && cut <= 0.0 { return self.fill(rect, middle); }
         let across = ((rect.width() / 14.0).ceil() as i32).clamp(4, 24);
         const DOWN: i32 = 4;
-        let (ppp, white, [w, h]) = (self.sheet.ppp, self.sheet.white, self.sheet.size.map(|side| side as f32));
+        // From the top down, in pixels: how far down each line of it is, and how far in from the sides it begins there.
+        let mut lines: Vec<(f32, f32)> = (0..=DOWN).map(|j| ((high * j as f32 / DOWN as f32).round(), 0.0)).collect();
+        if cut > 0.0 {
+            let turns: &[f32] = if self.sheet.manner.round { &[0.0, 0.25, 0.5, 0.75, 1.0] } else { &[0.0, 1.0] };
+            let corner: Vec<(f32, f32)> = turns.iter().map(|turn| {
+                let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
+                (cut * (1.0 - cos), cut * (1.0 - sin))
+            }).collect();
+            lines.retain(|(y, _)| *y > cut && *y < high - cut);
+            lines.splice(0..0, corner.iter().copied());
+            lines.extend(corner.iter().rev().map(|(y, inset)| (high - y, *inset)));
+        }
+        let (ppp, white, [w, h]) = (self.sheet.ppp, self.white(), self.sheet.size.map(|side| side as f32));
         let first = self.mesh.vertices.len() as u32;
-        for j in 0..=DOWN {
+        for &(y, inset) in &lines {
             for i in 0..=across {
-                let (x, y) = ((wide * i as f32 / across as f32).round(), (high * j as f32 / DOWN as f32).round());
+                let x = (wide * i as f32 / across as f32).round().clamp(inset, wide - inset);
                 // (An ellipse of light nearly as wide as the glass and taller than it.)
                 let away = ((x / wide - 0.5) / 0.9).hypot((y / high - 0.5) / 1.6) / 0.7;
                 self.mesh.vertices.push(Vertex {
@@ -818,7 +1100,7 @@ impl Works {
             }
         }
         let row = across as u32 + 1;
-        for j in 0..DOWN as u32 {
+        for j in 0..lines.len() as u32 - 1 {
             for i in 0..across as u32 {
                 let at = first + j * row + i;
                 self.mesh.add_triangle(at, at + 1, at + row);
@@ -830,7 +1112,8 @@ impl Works {
     /// The shade a frame throws on what it frames: `deep` points in from `rect`'s edges, darkest there.
     pub fn shade_inside(&mut self, rect: Rect, deep: f32, dark: f32) {
         let deep = deep.min(rect.width() * 0.5).min(rect.height() * 0.5);
-        if deep <= 0.0 { return; }
+        let dark = dark * self.sheet.manner.shade;
+        if deep <= 0.0 || dark <= 0.0 { return; }
         // (In three steps, as a soft shadow falls off.)
         let falls = [(0.0, 1.0), (0.3, 0.52), (0.62, 0.16), (1.0, 0.0)];
         for pair in falls.windows(2) {
@@ -844,7 +1127,7 @@ impl Works {
     /// The border between two rects, each edge of a colour: mitred at the corners.
     pub fn border(&mut self, outer: Rect, inner: Rect, outside: Color32, inside: Color32) {
         let (o, i) = (self.area(outer), self.area(inner));
-        let (ppp, white) = (self.sheet.ppp, self.sheet.white);
+        let (ppp, white) = (self.sheet.ppp, self.white());
         let [w, h] = self.sheet.size.map(|side| side as f32);
         let uv = pos2(white.x / w, white.y / h);
         let first = self.mesh.vertices.len() as u32;
@@ -863,18 +1146,24 @@ impl Works {
     /// Lamps in a row over `rect`, `lit` of `count` of them (or a share of the last) alight in `light`: a switch's,
     /// a page's in the list of pages, a bar's as it fills.
     pub fn lamps(&mut self, rect: Rect, count: usize, lit: f32, light: Lamp) {
-        let gap = self.sheet.ppp.recip() * self.px(2.0).max(1) as f32;
-        let wide = (rect.width() + gap) / count.max(1) as f32;
+        // (Each as wide as the next, in whole pixels: one a pixel wider than its neighbours is seen to be.)
+        let (r, gap, ppp) = (self.area(rect), self.px(2.0).max(1), self.sheet.ppp);
+        let (room, of) = (r.x1 - r.x0 + gap, count.max(1) as i32);
+        let wide = (room / of).max(gap + 1);
+        let from = r.x0 + (room - wide * of) / 2;
         for k in 0..count {
-            let x = rect.min.x + wide * k as f32;
-            let one = Rect::from_min_max(pos2(x, rect.min.y), pos2(x + wide - gap, rect.max.y));
+            let x = from + wide * k as i32;
+            let one = Rect::from_min_max(pos2(x as f32 / ppp, r.y0 as f32 / ppp), pos2((x + wide - gap) as f32 / ppp, r.y1 as f32 / ppp));
             self.one_lamp(one, (lit - k as f32).clamp(0.0, 1.0), light);
         }
     }
 
     /// One lamp, `on` (0 to 1): its dark glass, and its light with the glow round it.
     pub fn one_lamp(&mut self, rect: Rect, on: f32, light: Lamp) {
-        let line = self.sheet.ppp.recip() * self.px(1.0).max(1) as f32;
+        // (The rim it stands in, a point wide: less where the lamp is so slim that its light had no room between. Of the
+        // lamp's size as it is given, not of the pixels it comes to lie on: lamps of a size look alike.)
+        let slim = rect.width().min(rect.height()).max(0.0) * self.sheet.ppp;
+        let line = self.sheet.ppp.recip() * self.px(1.0).max(1).min((slim / 3.0 + 0.01) as i32) as f32;
         let [top, middle, foot] = light.shades();
         let part = |c: Color32, k: f32| c.gamma_multiply(k);
         if on > 0.0 {
@@ -1039,8 +1328,48 @@ pub(crate) fn wall_texture(ctx: &Context) -> (egui::TextureId, i32) {
     (kept(ctx, "wall", [side as usize; 2], TextureOptions::LINEAR_REPEAT, |[side, _]| wall_tile(side)), side)
 }
 
+/// Whether the make that is up has a wall of its own ([`wall`] draws it).
+pub fn has_a_wall() -> bool { MAKE.with_borrow(|make| make.as_ref().is_some_and(|make| make.master.manner.wall.is_some())) }
+
+/// A make's own wall once more over what is in `rect`, `upper` of it (0 to 1) along its top and `lower` along its foot
+/// ([`crate::hall::veil`]).
+pub(crate) fn veil_of_the_wall(ctx: &Context, rect: Rect, much: [f32; 2]) -> Option<Shape> {
+    let (colours, apart) = MAKE.with_borrow(|make| make.as_ref().and_then(|make| make.master.manner.wall))?;
+    Some(ruled_wall(ctx, rect, colours, apart, much))
+}
+
+/// A make's own wall over `rect`: smooth glass that darkens down the screen, ruled in fine squares, the same for every part
+/// of a screen that draws it; so `much` of it (0 to 1) along the rect's top and along its foot.
+fn ruled_wall(ctx: &Context, rect: Rect, [top, foot, lines]: [Color32; 3], apart: f32, much: [f32; 2]) -> Shape {
+    let screen = ctx.content_rect();
+    let at = |y: f32| top.lerp_to_gamma(foot, ((y - screen.min.y) / screen.height().max(1.0)).clamp(0.0, 1.0));
+    // (Steelwork of nothing in particular, as [`made_for`] tells it.)
+    let mark = Vertex { pos: rect.min, uv: MARK, color: Color32::TRANSPARENT };
+    let mut mesh = Mesh { vertices: vec![mark, mark], ..Mesh::default() };
+    let so_much = |y: f32| much[0] + (much[1] - much[0]) * ((y - rect.top()) / rect.height().max(1e-3)).clamp(0.0, 1.0);
+    let mut fall = |rect: Rect, [above, below]: [Color32; 2]| {
+        let first = mesh.vertices.len() as u32;
+        for (pos, color) in [(rect.left_top(), above), (rect.right_top(), above), (rect.left_bottom(), below), (rect.right_bottom(), below)] {
+            mesh.vertices.push(Vertex { pos, uv: OWN, color: color.gamma_multiply(so_much(pos.y)) });
+        }
+        mesh.add_triangle(first, first + 1, first + 2);
+        mesh.add_triangle(first + 1, first + 3, first + 2);
+    };
+    fall(rect, [at(rect.top()), at(rect.bottom())]);
+    // (A pixel wide wherever the screen's scaling puts them, each on whole pixels.)
+    let ppp = ctx.pixels_per_point();
+    let pixel = 1.0 / ppp;
+    let each = |from: f32, to: f32| ((from / apart).ceil() as i32..=(to / apart).floor() as i32).map(|k| (k as f32 * apart * ppp).round() / ppp).filter(move |at| *at >= from && at + pixel <= to);
+    for x in each(rect.left(), rect.right()) { fall(Rect::from_min_size(pos2(x, rect.top()), vec2(pixel, rect.height())), [lines; 2]); }
+    for y in each(rect.top(), rect.bottom()) { fall(Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), pixel)), [lines; 2]); }
+    Shape::mesh(mesh)
+}
+
 /// The wall in the light there is so far down the screen.
 fn lit_wall(ctx: &Context, rect: Rect, base: Color32, daylight: impl Fn(f32) -> [f32; 3]) -> Shape {
+    if let Some((colours, apart)) = MAKE.with_borrow(|make| make.as_ref().and_then(|make| make.master.manner.wall)) {
+        return ruled_wall(ctx, rect, colours, apart, [1.0; 2]);
+    }
     let ppp = ctx.pixels_per_point();
     let (texture, side) = wall_texture(ctx);
     let px = |v: f32| (v * ppp).round() as i32;
@@ -1081,7 +1410,8 @@ fn lit_wall(ctx: &Context, rect: Rect, base: Color32, daylight: impl Fn(f32) -> 
     Shape::mesh(mesh)
 }
 
-/// A side's sign standing out of the wall in `rect` (square), as strong as `strength` (1: as it was made).
+/// A side's sign standing out of the wall in `rect` (square), as strong as `strength` (1: as it was made); on a make's own
+/// wall it is of light, on the glass.
 pub fn sign(ctx: &Context, rect: Rect, arm: bool, strength: f32) -> Shape {
     let pixels = (rect.width() * ctx.pixels_per_point()).round().clamp(16.0, 640.0) as usize;
     let texture = kept(ctx, if arm { "the Arm's sign" } else { "the Core's sign" }, [pixels; 2], TextureOptions::LINEAR, |[pixels, _]| {
@@ -1095,14 +1425,297 @@ pub fn sign(ctx: &Context, rect: Rect, arm: bool, strength: f32) -> Shape {
         ColorImage::new([pixels, pixels], small.pixels().map(|p| Color32::from_rgba_premultiplied(p.0[0].min(p.0[3]), p.0[1].min(p.0[3]), p.0[2].min(p.0[3]), p.0[3])).collect())
     });
     let k = (255.0 * strength.clamp(0.0, 1.0)) as u8;
+    if let Some(([_, _, lines], _)) = MAKE.with_borrow(|make| make.as_ref().and_then(|make| make.master.manner.wall)) {
+        // (Its light the wall's own lines', at its full strength.)
+        let [r, g, b, _] = lines.to_array();
+        let most = u16::from(r.max(g).max(b).max(1));
+        let [r, g, b] = [r, g, b].map(|v| (u16::from(v) * u16::from(k) / most) as u8);
+        return Shape::image(texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_rgba_premultiplied(r, g, b, 0));
+    }
     Shape::image(texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_rgba_premultiplied(k, k, k, k))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SCALES: [f32; 6] = [1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
+
+    // ---- A theme's make ----
+
+    /// The table of a made-up make: TA Reborn's own parts at a pixel a point, and `more` lines.
+    fn table(more: &str) -> String { format!("{}\n{more}\n", TABLE.replace("scale 4", "scale 1")) }
+
+    /// Its picture: all of it one see-through colour.
+    fn picture(width: u32, height: u32) -> Vec<u8> {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(width, height, image::Rgba([200, 220, 240, 128])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        png.into_inner()
+    }
+
+    /// A made-up make, hung as `more` says.
+    pub(crate) fn made_up(more: &str) -> Make { Make::read(&picture(560, 224), &table(more)).unwrap() }
+
+    /// A make that is up until it is dropped.
+    pub(crate) struct Up;
+
+    impl Up {
+        pub(crate) fn new(make: &Make) -> Up {
+            set_make(Some(make.clone()));
+            Up
+        }
+    }
+
+    impl Drop for Up {
+        fn drop(&mut self) { set_make(None); }
+    }
+
+    /// The colour of `mesh` at `at`, of its faces in a make's own colours alone (none: none of them there).
+    pub(crate) fn own_at(mesh: &Mesh, at: Pos2) -> Option<Color32> {
+        let mut found = None;
+        for of in mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [of[0], of[1], of[2]].map(|k| mesh.vertices[k as usize]);
+            if [a, b, c].iter().any(|v| v.uv != OWN) { continue; }
+            let cross = |a: Pos2, b: Pos2, p: Pos2| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            let all = cross(a.pos, b.pos, c.pos);
+            if all.abs() < 1e-6 { continue; }
+            let share = [cross(b.pos, c.pos, at) / all, cross(c.pos, a.pos, at) / all, cross(a.pos, b.pos, at) / all];
+            if share.iter().any(|share| *share < -1e-4) { continue; }
+            let channel = |k: usize| [a, b, c].iter().zip(share).map(|(v, share)| f32::from(v.color.to_array()[k]) * share).sum::<f32>().round() as u8;
+            found = Some(Color32::from_rgba_premultiplied(channel(0), channel(1), channel(2), channel(3)));
+        }
+        found
+    }
+
+    fn near(a: Color32, b: Color32, by: u8) -> bool { a.to_array().iter().zip(b.to_array()).all(|(a, b)| a.abs_diff(b) <= by) }
+
+    const HUNG: &str = "# A comment.\nshade 0.25\nround 12\npane #102030 #010203\nplate #20304080 #101820\nglass 10 4\ncut 5\nrail 60\nkeepers 22\nturned\nwall #0a1420 #050a10 #1e3246 24\nsomething of a newer game\nrest #111111 #010101\nhot #222222 #020202\ndown #333333 #030303\nchosen #444444 #040404\nfield #555555 #050505\ndanger #660000 #060000";
+
+    /// A make's table says where its parts are and how it is hung, in lines of its own; what it does not say is as TA
+    /// Reborn's is, and what is not known is passed over. Its picture's colours are multiplied by their cover.
+    #[test]
+    fn a_makes_table_is_read() {
+        let made = made_up(HUNG);
+        let rgb = Color32::from_rgb;
+        let lights = [[0x11, 1], [0x22, 2], [0x33, 3], [0x44, 4], [0x55, 5]].map(|two| two.map(Color32::from_gray));
+        let [rest, hot, down, chosen, field] = lights;
+        let behind = Behind { rest, hot, down, chosen, field, danger: [rgb(0x66, 0, 0), rgb(6, 0, 0)] };
+        let hung = Manner {
+            shade: 0.25, corner: 12.0, round: true, pane: Some([rgb(0x10, 0x20, 0x30), rgb(1, 2, 3)]), glass: [10.0, 4.0], cut: 5.0, rail: 60.0, keepers: 22.0, turned: true, behind: Some(behind),
+            plate: Some([Color32::from_rgba_unmultiplied(0x20, 0x30, 0x40, 0x80), rgb(0x10, 0x18, 0x20)]), wall: Some(([rgb(0x0a, 0x14, 0x20), rgb(5, 0x0a, 0x10), rgb(0x1e, 0x32, 0x46)], 24.0)),
+        };
+        assert_eq!(made.master.manner, hung);
+        assert_eq!(made.master.texels[0], [100, 110, 120, 128]);
+        let plain = made_up("");
+        assert_eq!(plain.master.manner, Manner::OURS);
+        assert_eq!(made_up("corner 9").master.manner, Manner { corner: 9.0, ..Manner::OURS });
+        for (_, part, ..) in PIECES {
+            let (ours, its) = (master().cell(part), plain.master.cell(part));
+            assert!(ours.at == its.at && ours.size == its.size && ours.anchor == its.anchor, "{part}");
+        }
+        assert_ne!(made.number, plain.number);
+        assert!(!is_themed() && behind_of(None).is_none());
+        assert_eq!(behind_of(Some(&made)), Some(behind));
+        assert!(!is_themed(), "taken down again");
+    }
+
+    fn behind_of(make: Option<&Make>) -> Option<Behind> {
+        let _up = make.map(Up::new);
+        super::behind()
+    }
+
+    /// A make that lacks something says what, and is not used: a part, whole, in its picture and as large as what is cut of
+    /// it; each light of a button's; every number and colour.
+    #[test]
+    fn a_make_that_lacks_something_says_what() {
+        let picture = picture(560, 224);
+        let line = |part: &str| TABLE.lines().find(|line| line.split_whitespace().next() == Some(part)).unwrap().to_string();
+        let without = |part: &str, other: &str| table("").replace(&line(part), other);
+        let cases = [
+            (without("ring_d", ""), "no part ring_d"),
+            (without("node", "node 540 148 30 31 9 9"), "node is not in the picture"),
+            (without("node", "node -4 148 30 31 9 9"), "node is not in the picture"),
+            (without("button", "button 202 74 150 72 6 6"), "button is smaller than its pieces"),
+            (without("bolt", "bolt 504 168 20 20 9"), "not to be read: bolt"),
+            (without("bolt", "bolt 504 168 20 20 9 NaN"), "not to be read: bolt"),
+            (table("rest #111111 #010101"), "not all of a button's lights"),
+            (table("pane #102030"), "not to be read: pane"),
+            (table("pane #10203 #102030"), "not to be read: pane"),
+            (table("scale 0"), "not to be read: scale"),
+            (table("cut wide"), "not to be read: cut"),
+            (table("glass 3"), "not to be read: glass"),
+            (table("wall #0a1420 #050a10 24"), "not to be read: wall"),
+            (table("wall #0a1420 #050a10 #1e3246 0"), "not to be read: wall"),
+            (table("wall #0a1420 #050a10 #1e3246 9000"), "not to be read: wall"),
+        ];
+        for (table, about) in cases {
+            let error = Make::read(&picture, &table).err().unwrap_or_else(|| panic!("read all the same: {about}"));
+            assert!(error.starts_with(about), "{error}, not {about}");
+        }
+        assert!(Make::read(b"no picture", &table("")).is_err());
+        // (One that is larger than any make need be: not made room for.)
+        assert!(Make::read(&self::picture(MOST_MAKE + 1, 224), &table("")).is_err());
+    }
+
+    /// Each make has sheets of its own in a context: a theme's are made once, and those of the one before let go of; TA
+    /// Reborn's stay, as a battle's page may go from the one to the other from frame to frame.
+    #[test]
+    fn each_make_has_sheets_of_its_own() {
+        let ctx = Context::default();
+        ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
+        let (first, second) = (made_up(""), made_up("turned"));
+        let of = |make: Option<&Make>, weight: f32| { let _up = make.map(Up::new); sheet(&ctx, weight) };
+        let ours = of(None, 1.0);
+        let one = of(Some(&first), 1.0);
+        assert!(ours.make == 0 && one.make == first.number && !Arc::ptr_eq(&ours, &one));
+        assert!(Arc::ptr_eq(&ours, &of(None, 1.0)) && Arc::ptr_eq(&one, &of(Some(&first), 1.0)), "made once");
+        assert_ne!(of(Some(&first), WEIGHTS[0]).size, one.size, "one for each weight");
+        let two = of(Some(&second), 1.0);
+        assert!(two.manner.turned && !one.manner.turned);
+        assert!(Arc::ptr_eq(&ours, &of(None, 1.0)), "TA Reborn's is kept");
+        assert!(!Arc::ptr_eq(&one, &of(Some(&first), 1.0)), "the first's were let go of for the second's");
+    }
+
+    /// A make's own glass is in its own colours, from the top of what it is in to the foot, its corners cut as far as its table
+    /// says, straight or round: in a frame, behind a button's words, on a plate (that in the light it is seen in). TA
+    /// Reborn's steel has the page's own there.
+    #[test]
+    fn a_makes_glass_is_in_its_own_colours() {
+        let rgb = Color32::from_rgb;
+        let path = Rect::from_min_size(pos2(20.0, 30.0), vec2(200.0, 100.0));
+        for (corner, round) in [("corner 20", false), ("round 20", true)] {
+            let _up = Up::new(&made_up(&format!("{corner}\npane #406080 #102030\nplate #8090a0 #405060\ncut 8\nglass 10 4")));
+            let meshes = drawn(1.0, |ctx| {
+                let puts: [&dyn Fn(&mut Works); 4] = [
+                    &|works| works.pane(path, Color32::RED),
+                    &|works| { works.tint(rgb(128, 128, 128)).plate(path); },
+                    &|works| { let (middle, edge) = (rgb(90, 100, 110), rgb(9, 10, 11)); works.own(true).button_glass(path, middle, edge); },
+                    &|works| works.fill(path, Color32::RED),
+                ];
+                puts.map(|put| { let mut works = Works::new(ctx, 1.0); put(&mut works); works.done() }).to_vec()
+            });
+            let [pane, plate, button, page] = &meshes[..] else { panic!("{} meshes", meshes.len()) };
+            assert!(near(own_at(pane, pos2(120.0, 30.5)).unwrap(), rgb(0x40, 0x60, 0x80), 2) && near(own_at(pane, pos2(120.0, 129.5)).unwrap(), rgb(0x10, 0x20, 0x30), 2), "{corner}: from its top to its foot");
+            assert!(near(own_at(plate, pos2(120.0, 30.5)).unwrap(), rgb(0x40, 0x48, 0x50), 2) && near(own_at(plate, pos2(120.0, 129.5)).unwrap(), rgb(0x20, 0x28, 0x30), 2), "{corner}: a plate in the light it is seen in");
+            // (Its glass begins 10 in and 4 down; the light is at its middle.)
+            assert!(near(own_at(button, path.center()).unwrap(), rgb(90, 100, 110), 8) && own_at(button, pos2(28.0, 80.0)).is_none() && own_at(button, pos2(120.0, 32.0)).is_none(), "{corner}: a button's");
+            assert!(near(own_at(button, pos2(31.0, 80.0)).unwrap(), rgb(9, 10, 11), 40), "{corner}: darker at its ends");
+            for (mesh, from, cut) in [(pane, path, 20.0), (plate, path, 8.0), (button, path.shrink2(vec2(10.0, 4.0)), 8.0)] {
+                // (On the diagonal of a corner: outside both, between the two cuts, and inside both.)
+                for (corner, inward) in [(from.left_top(), vec2(1.0, 1.0)), (from.right_top(), vec2(-1.0, 1.0)), (from.left_bottom(), vec2(1.0, -1.0)), (from.right_bottom(), vec2(-1.0, -1.0))] {
+                    let there = |share: f32| own_at(mesh, corner + inward * cut * share).is_some();
+                    assert!(!there(0.2) && there(0.4) == round && there(0.6), "{round}: at {corner:?}, cut by {cut}");
+                }
+            }
+            assert!(own_at(page, path.center()).is_none(), "the page's own colours are not the make's");
+        }
+        let meshes = drawn(1.0, |ctx| {
+            let mut works = Works::new(ctx, 1.0);
+            assert!(!works.own_pane(path), "TA Reborn's has none of its own");
+            works.pane(path, rgb(1, 2, 3));
+            vec![works.done()]
+        });
+        assert!(own_at(&meshes[0], path.center()).is_none() && meshes[0].vertices.iter().any(|v| v.color == rgb(1, 2, 3)));
+    }
+
+    /// A make is hung as its table says: its light throws no shade on what it frames, and its keepers stand on buttons as low as
+    /// it has them, the right one the left one turned round.
+    #[test]
+    fn a_make_is_hung_as_its_table_says() {
+        let rect = Rect::from_min_size(pos2(20.0, 30.0), vec2(300.0, 26.0));
+        let hung = |more: &str, put: &dyn Fn(&mut Works)| {
+            let _up = Up::new(&made_up(more));
+            drawn(1.0, |ctx| { let mut works = Works::new(ctx, 1.0); put(&mut works); vec![works.done()] }).pop()
+        };
+        let shade = |works: &mut Works| works.shade_inside(rect, 8.0, 0.8);
+        assert!(hung("", &shade).is_some() && hung("shade 0", &shade).is_none());
+        // (Its pieces, the keepers last: where each is, and whether it is turned round.)
+        let quads = |mesh: Option<Mesh>| -> Vec<(f32, bool)> {
+            let mesh = mesh.unwrap();
+            mesh.vertices[2..].chunks_exact(4).map(|quad| (quad.iter().map(|v| v.pos.x).sum::<f32>() / 4.0, quad[0].uv.x > quad[1].uv.x)).collect()
+        };
+        let button = |works: &mut Works| works.button(rect);
+        let (bare, kept, turned) = (quads(hung("keepers 27", &button)), quads(hung("keepers 26", &button)), quads(hung("keepers 26\nturned", &button)));
+        assert_eq!(kept.len(), bare.len() + 2, "a keeper at each end");
+        for (of, right_one) in [(kept, false), (turned, true)] {
+            let [.., (left, no), (right, yes)] = of[..] else { panic!("no keepers") };
+            assert!(left < rect.min.x + 20.0 && right > rect.max.x - 20.0 && !no && yes == right_one, "{left} {no}, {right} {yes}");
+        }
+    }
+
+    /// A make's own wall is one sheet of glass for the whole screen: two parts of it drawn apart are the same where they meet; it is
+    /// ruled in squares, its lines a pixel wide on whole pixels; and as much of it as is asked for lies over a page's foot.
+    /// The signs on it are light.
+    #[test]
+    fn a_makes_wall_is_one_sheet_of_glass() {
+        let rgb = Color32::from_rgb;
+        let make = made_up("wall #203040 #04080c #5078a0 24");
+        assert!(!has_a_wall());
+        for ppp in SCALES {
+            let _up = Up::new(&make);
+            assert!(has_a_wall());
+            let seen = std::cell::Cell::new(Rect::ZERO);
+            let meshes = drawn(ppp, |ctx| {
+                let screen = ctx.content_rect();
+                seen.set(screen);
+                let (upper, lower) = (screen.with_max_y(300.0), screen.with_min_y(300.0));
+                vec![wall(ctx, upper, crate::theme::BG), wall(ctx, lower, Color32::RED), veil_of_the_wall(ctx, lower, [0.0, 1.0]).unwrap(), sign(ctx, Rect::from_min_size(pos2(50.0, 50.0), vec2(90.0, 90.0)), true, 0.5)]
+            });
+            let [upper, lower, veil, on_it] = &meshes[..] else { panic!("{} meshes", meshes.len()) };
+            assert!(made_for(on_it).is_none(), "a sign is a picture, not the works'");
+            let screen = seen.get();
+            let at = |mesh: &Mesh, y: f32| own_at(mesh, pos2(30.0, y)).unwrap();
+            // (Between two lines of it.)
+            assert!(near(at(upper, 2.0), rgb(0x20, 0x30, 0x40), 2) && near(at(lower, screen.max.y - 1.0), rgb(4, 8, 12), 2), "from the screen's top to its foot");
+            assert!(near(at(upper, 299.9), at(lower, 300.1), 1), "one sheet");
+            assert!(at(veil, 301.0).a() < 6 && at(veil, screen.max.y - 1.0).a() > 248, "more and more of it");
+            let lines: Vec<Rect> = upper.vertices[2..].chunks_exact(4).filter(|quad| quad[0].color == rgb(0x50, 0x78, 0xa0)).map(|quad| Rect::from_min_max(quad[0].pos, quad[3].pos)).collect();
+            assert!(lines.len() > 20);
+            for line in lines {
+                let (thin, along) = if line.width() < line.height() { (line.width(), line.min.x) } else { (line.height(), line.min.y) };
+                assert!((thin * ppp - 1.0).abs() < 0.01 && (along * ppp - (along * ppp).round()).abs() < 0.01, "{line:?} at {ppp}");
+                assert!((along / 24.0 - (along / 24.0).round()).abs() * 24.0 * ppp <= 0.51, "every 24 points: {line:?} at {ppp}");
+            }
+        }
+        // (Light, no cover: in the lines' colour, half as strong.)
+        let light = |make: Option<&Make>| {
+            let _up = make.map(Up::new);
+            let ctx = Context::default();
+            let mut fill = None;
+            ctx.run_ui(Default::default(), |ui| {
+                if let Shape::Rect(rect) = sign(ui.ctx(), Rect::from_min_size(pos2(50.0, 50.0), vec2(90.0, 90.0)), true, 0.5) { fill = Some(rect.fill); }
+                else if let Shape::Mesh(mesh) = sign(ui.ctx(), Rect::from_min_size(pos2(50.0, 50.0), vec2(90.0, 90.0)), true, 0.5) { fill = Some(mesh.vertices[0].color); }
+            }).drop_without_applying_deltas();
+            fill.unwrap()
+        };
+        assert!(near(light(Some(&make)), Color32::from_rgba_premultiplied(0x3f, 0x5f, 0x7f, 0), 1), "{:?}", light(Some(&make)));
+        assert_eq!(light(None), Color32::from_rgba_premultiplied(127, 127, 127, 127));
+    }
+
+    /// The lamps of a row are as wide as one another and as far apart, in whole pixels, whatever the room and the display's
+    /// scale (one a pixel wider than the next is seen to be), and all of them are in their room; and there is light in each of
+    /// them, however slim (a rim of a whole point left none in a slim one).
+    #[test]
+    fn the_lamps_of_a_row_are_alike() {
+        for ppp in [1.0, 1.1, 1.25, 1.333, 1.5, 1.75, 2.0, 2.25, 3.0] {
+            for (count, wide, high) in (0..40).flat_map(|k| [(1, 30.0 + k as f32 * 0.31, 2.5), (3, 21.0 + k as f32 * 0.37, 3.0), (5, 31.0 + k as f32 * 0.43, 10.0), (12, 97.0 + k as f32 * 0.7, 7.3)]) {
+                let rect = Rect::from_min_size(pos2(33.37 + wide * 0.13, 41.91), vec2(wide, high));
+                let meshes = drawn(ppp, |ctx| { let mut works = Works::new(ctx, 1.0); works.lamps(rect, count, count as f32, Lamp::Green); vec![works.done()] });
+                // (Each lamp is its glow twice, its dark slot, and its light above and below the bend.)
+                let [light, ..] = Lamp::Green.shades();
+                let lit: Vec<Rect> = meshes[0].vertices[2..].chunks_exact(4).filter(|quad| quad[0].color == light).map(|quad| Rect::from_min_max(quad[0].pos * ppp, quad[3].pos * ppp)).collect();
+                assert_eq!(lit.len(), count, "{count} of {wide}x{high} at {ppp}");
+                for one in &lit {
+                    assert!((one.width() - lit[0].width()).abs() < 0.01 && one.width() > 0.9 && one.height() > 0.9, "{count} of {wide}x{high} at {ppp}: {lit:?}");
+                    assert!(one.min.x >= (rect.min.x * ppp).round() - 0.01 && one.max.x <= (rect.max.x * ppp).round() + 0.01, "{count} of {wide}x{high} at {ppp}: outside its room");
+                }
+                let steps: Vec<f32> = lit.windows(2).map(|two| two[1].min.x - two[0].min.x).collect();
+                assert!(steps.iter().all(|step| (step - steps[0]).abs() < 0.01), "{count} of {wide}x{high} at {ppp}: {steps:?}");
+            }
+        }
+    }
+
+    // ---- TA Reborn's own ----
 
     /// The table and the picture go together: every piece's part is there, in the picture, and its anchor is in reach.
     #[test]
@@ -1125,7 +1738,7 @@ mod tests {
     fn a_conduit_goes_into_its_fitting() {
         for ppp in SCALES {
             for weight in WEIGHTS {
-                let (image, cuts, _) = Sheet::picture(ppp, weight);
+                let (image, cuts, _) = Sheet::picture(master(), ppp, weight);
                 let at = |piece: Piece, x: i32, y: i32| {
                     let cut = cuts[piece as usize];
                     image.pixels[(cut.at[1] + cut.reach[1] + y) as usize * image.size[0] + (cut.at[0] + cut.reach[0] + x) as usize].to_array().map(i32::from)
@@ -1201,7 +1814,7 @@ mod tests {
     fn a_frame_throws_no_shadow_on_what_it_frames() {
         for ppp in SCALES {
             for weight in WEIGHTS {
-                let (image, cuts, _) = Sheet::picture(ppp, weight);
+                let (image, cuts, _) = Sheet::picture(master(), ppp, weight);
                 let at = |piece: Piece, x: i32, y: i32| {
                     let cut = cuts[piece as usize];
                     image.pixels[(cut.at[1] + cut.reach[1] + y) as usize * image.size[0] + (cut.at[0] + cut.reach[0] + x) as usize]
