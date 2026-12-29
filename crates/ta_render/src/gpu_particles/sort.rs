@@ -1,6 +1,7 @@
 //! GPU draw-order sorting. Only indices and depth keys move; the simulation keeps its compact
 //! particle buffers. The main view and its reflection each have their own final order.
 
+use crate::compiling::Pipelines as _;
 use super::{Pool, entry};
 
 pub(super) const SORT_STEPS: usize = 15; // 64-entry blocks, then merges up to MAX_CAPACITY.
@@ -42,7 +43,7 @@ impl Sorter {
         });
         let shader = crate::util::shader_standalone(device, "particle sorting", &source());
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("particle sorting"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let pipeline = |entry_point| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let pipeline = |entry_point| device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(entry_point), layout: Some(&pl), module: &shader, entry_point: Some(entry_point), compilation_options: Default::default(), cache: None,
         });
         let buffer = |label, size| device.create_buffer(&wgpu::BufferDescriptor {

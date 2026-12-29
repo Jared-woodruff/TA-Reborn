@@ -234,6 +234,7 @@ fn noise(p: Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiling::Pipelines as _;
     use crate::surroundings::Surroundings;
 
     /// A made-up map 160 x 112 cells: rolling hills with a cliff across them, its south-western
@@ -346,7 +347,7 @@ fn cs_heights(@builtin(global_invocation_id) id: vec3<u32>) {
 "#
         );
         let module = crate::util::shader(&device, "land beyond", &source);
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("cs_heights"), compilation_options: Default::default(), cache: None });
+        let pipeline = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("cs_heights"), compilation_options: Default::default(), cache: None });
         let buffer = |bytes: &[u8], usage| {
             let b = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             queue.write_buffer(&b, 0, bytes);

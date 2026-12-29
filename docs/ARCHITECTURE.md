@@ -3377,8 +3377,7 @@ where the units go (`hud/domain.rs`, below).
     the doors stay shut for it and the battle is moved on to where the song is, a step at a time
     (`Show::catch_up`). The room and the world from orbit are made on threads of their own beside
     the film (`ta_render::workshop`: the driver takes seconds over their pipelines the first time
-    it meets them), but where the driver makes one thing at a time; the window's surface is not
-    replaced meanwhile (`Gpu::fit_surface`). An act whose world cannot be made (its map is not
+    it meets them), but where the driver makes one thing at a time. An act whose world cannot be made (its map is not
     there, the graphics card is out of memory, a mod is without the last act's armies) is told on
     the doors: they stay shut for it, its cards on them one after the other (`Show::lose`). The
     clock follows the song as the mixer plays it (`Show::follow`, `AudioEngine::score_position`);
@@ -6231,6 +6230,17 @@ window is in front of the launcher's, which goes down to the taskbar or closes b
   main thread configures the surface (a third of a second in NVIDIA's driver the first time),
   and waits for it (`Gpu::wait_for_surface`) before anything it does submits work to the
   queue: wgpu fails a configuration that sees another thread submit while it waits. The renderer is returned and resized before normal frames resume.
+  * **A window's pictures are never replaced while a pipeline is made** (`ta_render::compiling`). On Vulkan,
+    NVIDIA's driver (621.47) now and then never came back from the two at once: the window's thread stood in
+    `vkCreateSwapchainKHR`, waiting in the system for the old pictures to go with the driver's lock held, every
+    thread making pipelines stood waiting for that lock, and the game stood still for good on its first loading
+    screen (3 of 320 starts in full screen; the three stacks the same). A window going into full screen as the
+    game starts tells two sizes on the way there, and the loading screen configured the surface for each. Now a
+    frame fits the surface to the size the window has as it is drawn, so an ordinary start configures it once
+    (0 of 400 starts), and every pipeline is made through `compiling::Pipelines`
+    (`make_render_pipeline`, `make_compute_pipeline`; a test finds one that is not). While one is being made,
+    `compiling::replacing` says no: the window's thread does not wait, it skips its frame and asks again at the
+    next (`Gpu::acquire`), and a pipeline still to be begun waits for it.
   Benchmark scene changes and settings-pass rewinds use the same interstitial; loading
   contributes no simulation ticks or frame-time samples. Launcher and loading decorations
   share `ta_ui::seasonal`, including the calendar, enabled/theme preferences and bounded

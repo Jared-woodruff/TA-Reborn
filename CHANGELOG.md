@@ -497,6 +497,10 @@
 - On the skirmish page in a narrow window, or at a large INTERFACE SCALE, each computer player's
   list of levels opens. Only the first one's did.
 - A key held down since before a battle began is no longer taken for one pressed in it.
+- The game no longer stands still for good on its first loading screen now and then (about one start in
+  a hundred here, in full screen on an NVIDIA card). It set the window's pictures up anew while the
+  graphics driver was compiling shaders, and the driver did not always come back from that. They are
+  set up once as the game starts, and never while shaders are compiled.
 - When the graphics card stops working in the middle of a frame, the game says so, and where your
   battle was saved. It could end in a crash report instead.
 - When the graphics card has no room for the units' models, the game says so. It could leave a black

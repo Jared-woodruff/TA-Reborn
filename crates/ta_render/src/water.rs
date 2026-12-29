@@ -33,6 +33,7 @@ use glam::{UVec2, Vec2, Vec3};
 use ta_formats::image::Palette;
 use ta_formats::tnt::{TILE_SIZE, TntMap};
 
+use crate::compiling::Pipelines as _;
 use crate::terrain::{CHUNK_CELLS, HeightField, TerrainGpu};
 use crate::util::{Target, srgb_to_linear_lut};
 
@@ -386,7 +387,7 @@ impl WaterPipelines {
     fn make(&self, label: &str, shader: &wgpu::ShaderModule, outer: bool, heat: bool) -> wgpu::RenderPipeline {
         let buffers = [Some(if outer { crate::sky::SKIRT_VERTEX_LAYOUT } else { crate::terrain::CHUNK_INSTANCES })];
         let (blend, write_mask) = if heat { (crate::heat::HEAT_BLEND, wgpu::ColorWrites::ALPHA) } else { (wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING, wgpu::ColorWrites::ALL) };
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        self.device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&self.layout),
             vertex: wgpu::VertexState { module: shader, entry_point: Some(if outer { "vs_water_outer" } else { "vs_water" }), buffers: &buffers, compilation_options: Default::default() },

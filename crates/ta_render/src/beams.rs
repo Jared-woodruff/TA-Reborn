@@ -2,6 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::compiling::Pipelines as _;
 use crate::util::depth_state;
 
 #[repr(C)]
@@ -65,7 +66,7 @@ impl BeamRenderer {
         });
         // The scene pass's pipeline, or with `mirrored` the reflection pass's.
         let make = |label: &str, mirrored: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {

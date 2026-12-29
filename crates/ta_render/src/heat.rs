@@ -21,6 +21,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::compiling::Pipelines as _;
 use crate::util::depth_state;
 
 /// A source of hot air for the heat haze.
@@ -69,7 +70,7 @@ impl HeatRenderer {
             bind_group_layouts: &[Some(frame_layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("heat"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

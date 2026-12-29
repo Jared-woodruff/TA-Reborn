@@ -16,6 +16,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
+use crate::compiling::Pipelines as _;
 use crate::util::Target;
 
 /// Texels per side of the cloud shadow map.
@@ -104,7 +105,7 @@ impl CloudShadows {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("cloud shadows"),
             layout: Some(&pl),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_fullscreen"), buffers: &[], compilation_options: Default::default() },

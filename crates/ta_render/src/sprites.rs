@@ -4,6 +4,7 @@ use bytemuck::{Pod, Zeroable};
 use ta_formats::gaf::{GafFrame, ReducedFrame};
 use ta_formats::image::Palette;
 
+use crate::compiling::Pipelines as _;
 use crate::util::{DEPTH_FORMAT, depth_state};
 
 /// The most cells of the ground that pictures are laid on in a frame (four megabytes of them): a
@@ -766,7 +767,7 @@ impl SpriteRenderer {
         let make_for = |label: &str, vs: &str, fs: &str, blend: Option<wgpu::BlendState>, depth: wgpu::DepthStencilState, mirrored: bool| {
             // Billboards' outlines become coverage (anti-aliased edges) when multisampling.
             let coverage = !mirrored && samples > 1 && matches!(fs, "fs_cutout" | "fs_rock");
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers: if vs == "vs_laid" { &cell_layout } else { &instance_layout }, compilation_options: Default::default() },
@@ -1250,7 +1251,7 @@ fn check() {{
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let module = crate::util::shader_standalone(&device, "sprite regression", &shader);
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("check"), compilation_options: Default::default(), cache: None });
+        let pipeline = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("check"), compilation_options: Default::default(), cache: None });
         let frame = FrameInfo { uv: [0.25, 0.25, 0.75, 0.75], geom: [2.0, 2.0, 1.0, 1.0] };
         let frames = device.create_buffer_checked(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::bytes_of(&frame), usage: wgpu::BufferUsages::STORAGE });
         let texture = device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });

@@ -13,6 +13,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
 
+use crate::compiling::Pipelines as _;
 use crate::lights::GpuLight;
 use crate::model::{DrawInstance, ModelId, ModelRenderer};
 use crate::util::{self, Target};
@@ -300,7 +301,7 @@ impl Shop {
             ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None };
         let sampler = wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
         let layout = |label: &str, entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries });
-        let pipeline = |label: &str, entry: &str, layout: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, depth: bool| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = |label: &str, entry: &str, layout: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, depth: bool| device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(frame_layout), Some(layout)], immediate_size: 0 })),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_whole"), buffers: &[], compilation_options: Default::default() },

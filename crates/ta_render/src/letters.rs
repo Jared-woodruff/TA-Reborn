@@ -13,6 +13,8 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Vec2, Vec3, vec2, vec3};
 
+use crate::compiling::Pipelines as _;
+
 /// What a face of a part is, which is what it is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -451,7 +453,7 @@ impl LettersRenderer {
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Uint32],
         })];
         let drawn = |label: &str, fs: &str, primitive: wgpu::PrimitiveState, samples: u32| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipelines),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &buffers, compilation_options: Default::default() },
@@ -470,7 +472,7 @@ impl LettersRenderer {
         };
         let scene = drawn("letters", "fs_main", Default::default(), samples);
         let reflection = drawn("letters reflection", "fs_reflection", crate::reflection::primitive(), 1);
-        let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let shadow = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("letters shadow"),
             layout: Some(&pipelines),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_shadow"), buffers: &buffers, compilation_options: Default::default() },

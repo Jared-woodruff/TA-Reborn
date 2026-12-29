@@ -15,6 +15,7 @@
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec3};
 
+use crate::compiling::Pipelines as _;
 use crate::model::{DrawInstance, ModelId, ModelRenderer};
 use crate::util::{self, Target};
 use crate::{FrameResources, FrameUniform, Renderer, frame_group};
@@ -91,7 +92,7 @@ impl PortraitStudio {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("portrait finish"), source: wgpu::ShaderSource::Wgsl(FINISH.into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("portrait finish"), bind_group_layouts: &[Some(&finish_layout)], immediate_size: 0 });
-        let finish = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let finish = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("portrait finish"),
             layout: Some(&layout),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },

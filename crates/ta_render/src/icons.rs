@@ -7,6 +7,8 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
 
+use crate::compiling::Pipelines as _;
+
 /// The icons' shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -142,7 +144,7 @@ impl IconRenderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("icons"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {

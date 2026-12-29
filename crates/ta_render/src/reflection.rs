@@ -38,6 +38,7 @@
 
 use glam::{Mat4, Vec3};
 
+use crate::compiling::Pipelines as _;
 use crate::util::{DEPTH_FORMAT, HDR_FORMAT, Target};
 
 /// Format of the reach (distance beyond the water, world units) beside the reflection.
@@ -186,7 +187,7 @@ impl Reflections {
                 bind_group_layouts: &[Some(frame_layout), Some(sources)],
                 immediate_size: 0,
             });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_fullscreen"), buffers: &[], compilation_options: Default::default() },
@@ -358,7 +359,7 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
 }}
 "#, filter_source());
         let module = crate::util::shader_standalone(&device, "reflection reduction regression", &source);
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("check"), compilation_options: Default::default(), cache: None });
+        let pipeline = device.make_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("check"), compilation_options: Default::default(), cache: None });
         for (width, height) in [(8u32, 8u32), (9, 7), (240, 135), (961, 540)] {
             let pixels: Vec<[f32; 4]> = (0..width * height).map(|i| {
                 let (x, y) = (i % width, i / width);

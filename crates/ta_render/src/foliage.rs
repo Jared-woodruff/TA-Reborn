@@ -23,6 +23,7 @@ use anyhow::{Context, Result, anyhow};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4Swizzles};
 
+use crate::compiling::Pipelines as _;
 use crate::glb::Glb;
 use crate::occlusion::Footprint;
 use crate::terrain::byte_mips;
@@ -642,7 +643,7 @@ impl FoliageRenderer {
         // Both scene pipelines turn alpha into coverage (multisampled): the leaves' edges; the
         // crossfade with the sprite (`fade`) shares each pixel's samples out (`handover_mask`).
         let scene = |label: &str, fs: &str, cull: Option<wgpu::Face>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &buffers, compilation_options: Default::default() },
@@ -664,7 +665,7 @@ impl FoliageRenderer {
         let cutout = scene("foliage cutout", "fs_cutout", None);
         // The reflection pass's: clockwise triangles face the camera after the mirror.
         let mirrored = |label: &str, fs: &str, cull: Option<wgpu::Face>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &buffers, compilation_options: Default::default() },
@@ -684,7 +685,7 @@ impl FoliageRenderer {
         let opaque_reflection = mirrored("foliage opaque reflection", "fs_opaque_reflection", Some(wgpu::Face::Back));
         let cutout_reflection = mirrored("foliage cutout reflection", "fs_cutout_reflection", None);
         let shadow = |label: &str, fs: &str| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_shadow"), buffers: &buffers, compilation_options: Default::default() },
@@ -985,7 +986,7 @@ fn test_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) level: u3
                 let mut baseline = Vec::new();
                 for split in [-1.0, 0.0, 0.125, 0.5, 0.875, 1.0] {
                     let constants = [("TEST_DISTANCE", distance), ("TEST_COARSE_DISTANCE", coarse_distance), ("TEST_FADE", fade), ("TEST_SPLIT", split), ("SCENE_SAMPLES", samples as f64)];
-                    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    let pipeline = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: None, layout: None,
                         vertex: wgpu::VertexState { module: &module, entry_point: Some("test_vertex"), buffers: &[], compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() } },
                         primitive: Default::default(), depth_stencil: None, multisample: wgpu::MultisampleState { count: samples, alpha_to_coverage_enabled: samples > 1, ..Default::default() },

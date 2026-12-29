@@ -29,6 +29,7 @@ use rayon::prelude::*;
 use ta_formats::image::Palette;
 use ta_formats::tnt::{CELL_SIZE, TILE_SIZE, TntMap, minimap_window};
 
+use crate::compiling::Pipelines as _;
 use crate::terrain::HeightField;
 use crate::util::{DEPTH_FORMAT, Target, linear_to_srgb, srgb_to_linear_lut};
 use crate::water::{Fluid, PaintedSea};
@@ -1145,7 +1146,7 @@ impl SandTable {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("sand table"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let two = [Some(wgpu::VertexBufferLayout { array_stride: 32, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4] })];
         let make = |label: &str, vertex: &str, fragment: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], clear: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vertex), buffers, compilation_options: Default::default() },

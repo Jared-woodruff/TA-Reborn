@@ -47,6 +47,7 @@ use std::ops::Range;
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Quat, Vec3};
+use crate::compiling::Pipelines as _;
 use crate::gpu::CheckedBufferInit;
 
 use crate::util::{DEPTH_FORMAT, HDR_FORMAT};
@@ -746,7 +747,7 @@ impl SpaceRenderer {
             attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4],
         };
         let pipeline = |label: &str, vs: &str, fs: Option<&str>, buffers: &[Option<wgpu::VertexBufferLayout>], targets: &[Option<wgpu::ColorTargetState>], depth_stencil: Option<wgpu::DepthStencilState>, layout: &wgpu::PipelineLayout, multisample: wgpu::MultisampleState, cull: Option<wgpu::Face>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers, compilation_options: Default::default() },
@@ -762,7 +763,7 @@ impl SpaceRenderer {
         let sky = pipeline("space sky", "vs_fullscreen", Some("fs_sky"), &[], &opaque, depth(false, C::Always), &main_layout, multisample, None);
         let stars = pipeline("space stars", "vs_star", Some("fs_star"), &[Some(star_layout)], &add, depth(false, C::Always), &main_layout, multisample, None);
         let rocks = pipeline("space rocks", "vs_rock", Some("fs_rock"), &[Some(rock_layout.clone()), Some(instance_layout.clone())], &opaque, depth(true, C::GreaterEqual), &main_layout, multisample, Some(wgpu::Face::Back));
-        let rock_shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let rock_shadow = device.make_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("space rock shadows"),
             layout: Some(&main_layout),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_rock_shadow"), buffers: &[Some(rock_layout), Some(instance_layout)], compilation_options: Default::default() },
