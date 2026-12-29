@@ -187,7 +187,8 @@ pub use transport::{Client, Host, HostEvent};
 /// 175: simulation 163, patrols queued behind work, shots at the water.
 /// 176: simulation 164, what costs no metal, and builders at work holding their fire.
 /// 177: simulation 165, stone spires stop shots.
-pub const PROTOCOL: u32 = 177;
+/// 178: simulation 166, floating amphibians drive, some ships go ashore, the mods' submarines dive.
+pub const PROTOCOL: u32 = 178;
 pub const DEFAULT_PORT: u16 = 7890;
 /// Ticks between state hash reports (which double as progress reports).
 pub const HASH_INTERVAL: u64 = 15;

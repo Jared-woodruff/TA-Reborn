@@ -23,14 +23,22 @@ impl MoveSpecExt for MoveSpec {
             None => (t.def.max_slope, t.def.max_water_depth, t.def.min_water_depth),
         };
         let hover = t.locomotion == Locomotion::Hover;
-        let draft = Fx(t.waterline.0.saturating_add(Fx::ONE.0 - 1)).to_int().min(i32::MAX as i64) as i32;
+        // (The draft its file gives a ship. A submarine that is given none goes wherever its class lets it,
+        // on the sea bed where the water is less deep than it runs.)
+        let draft = Fx(Fx::from_f64(t.def.water_line).0.saturating_add(Fx::ONE.0 - 1)).to_int().min(i32::MAX as i64) as i32;
         MoveSpec {
             footprint: t.footprint,
             max_slope: max_slope as i32,
             // Water-only units commonly omit MaxWaterDepth, as water buildings do.
             // Zero there means no maximum, rather than a contradictory dry-only limit.
             max_depth: if hover || t.locomotion == Locomotion::Naval && max_depth <= 0.0 { 10_000 } else { max_depth as i32 },
-            min_depth: if t.locomotion == Locomotion::Naval { (min_depth as i32).max(draft).max(1) } else { -10_000 },
+            // (A ship needs some water, a submarine enough to be under it; one that goes ashore goes
+            // as far up the land as its class lets it.)
+            min_depth: match t.locomotion {
+                Locomotion::Naval if t.goes_ashore => min_depth as i32,
+                Locomotion::Naval => (min_depth as i32).max(draft).max(1),
+                _ => -10_000,
+            },
             hover,
         }
     }

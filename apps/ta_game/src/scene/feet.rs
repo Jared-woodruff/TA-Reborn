@@ -88,10 +88,11 @@ const FLAT: f32 = 0.05;
 
 /// Whether a ground unit walks (leaves footprints, not tread marks): kbots and Commanders.
 /// Movement classes can't tell them apart (many kbots use TANKSH2); Upright and the TED class can
-/// (a few walkers, the Fido and the Sumo, aren't marked Upright), and the rule for big walkers
+/// (a few walkers, the Fido and the Sumo, aren't marked Upright; the mods' amphibious tanks are, for
+/// the water: `ta_sim::defs`' `stands_upright`), and the rule for big walkers
 /// (`ta_sim::defs::big_walker`: the mods' giant spiders are tanks by their TED class).
 pub fn walks(t: &ta_sim::UnitType) -> bool {
-    t.def.upright || t.big_walker || matches!(t.def.tedclass.as_str(), "KBOT" | "COMMANDER")
+    t.stands_upright || t.big_walker || matches!(t.def.tedclass.as_str(), "KBOT" | "COMMANDER")
 }
 
 /// The pieces of a unit type's model its script hides once the unit is built (as

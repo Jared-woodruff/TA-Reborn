@@ -190,10 +190,12 @@ impl Effects {
         let ground = height_at(sim, pos);
         let sea = sim.world.sea_level.to_f32();
         let wet = ground < sea - 4.0;
+        // (A ship that has gone ashore dies there as a ground unit does: it burns, and leaves its wreck.)
+        let beached = t.goes_ashore && ground >= sea;
         // What it leaves on the ground burns a while, then smoulders, the longer the bigger it
         // was (a sinking ship and a crashing aircraft have fates of their own; a unit without a
         // death blast is already burning, see `SimEvent::UnitExploded`).
-        let grounded = matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Static) || remnant.as_ref().is_some_and(|r| !r.flying);
+        let grounded = beached || matches!(t.locomotion, Locomotion::Ground | Locomotion::Hover | Locomotion::Static) || remnant.as_ref().is_some_and(|r| !r.flying);
         if grounded && !wet && !t.def.is_feature && !self.burning.iter().any(|b| b.pos.distance(pos) < 8.0 && now - b.start < 1.0) {
             let fire = (2.5 + size * 0.15).min(12.0);
             let smoulder = (10.0 + size * 0.5).min(45.0);
@@ -202,7 +204,7 @@ impl Effects {
         let Some(r) = remnant else { return };
         // A death of its model's own, on the ground (not out of the sky, not sinking).
         let clip = clips.filter(|c| !c.is_empty() && death.complete && !r.flying && !(wet && matches!(t.locomotion, Locomotion::Naval | Locomotion::Hover)));
-        let fate = if clip.is_some() { Some(Fate::Clip) } else { fate_of(t.locomotion, r.flying, wet, death) };
+        let fate = if clip.is_some() { Some(Fate::Clip) } else { fate_of(t.locomotion, r.flying, wet, death).filter(|_| !beached) };
         let Some(fate) = fate else {
             // A building whose wreck stands in its place: only the dust it throws up and the rumble.
             if t.locomotion == Locomotion::Static && !wet && death.complete {
@@ -237,7 +239,7 @@ impl Effects {
             // Over onto one side, the bow or stern coming up.
             Fate::Sink => {
                 let tilt = Vec3::new(self.rand() - 0.5, 0.0, self.rand() - 0.5).normalize_or(Vec3::X);
-                (tilt, side, Vec3::ZERO, if t.def.water_line > 0.0 { 4.0 } else { 5.5 + size / 40.0 })
+                (tilt, side, Vec3::ZERO, if t.waterline.is_zero() { 5.5 + size / 40.0 } else { 4.0 })
             }
             Fate::Collapse => {
                 let tilt = Vec3::new(self.rand() - 0.5, 0.0, self.rand() - 0.5).normalize_or(Vec3::X);

@@ -2004,13 +2004,37 @@ The modern interface lays the same menu out on its own tabs (by what each buildi
 lists each tab, and a factory's units, by where they go: land first, then what goes on both, then
 the sea's, then aircraft, in the pages' order within each. Each picture stands on that ground
 (grass, grass and water, water, sky). Where a unit goes is read from its data as the game plays
-it: an aircraft (`CanFly`) the air; a hovercraft (`CanHover`) both; a unit that needs water
-(`MinWaterDepth` above 0, or `Floater` without a `MaxWaterDepth`) the sea; another unit both when
+it: an aircraft (`CanFly`) the air; a hovercraft (`CanHover`) both; a ship the sea (see "Ships and
+amphibians" below); another unit both when
 its `MovementClass` (else its own `MaxWaterDepth`) lets it go 50 or more under the water, else land;
 a building the sea when it has a `MinWaterDepth` above 0, both when its `MaxWaterDepth` is 50 or
 more, else land. There is no key to order a menu otherwise. A unit with a picture of its own
 ground (a model with a surface and a `unitpics` picture, as the Supreme Commander factions' are) is
 shown as its picture is.
+
+**Ships and amphibians.** Whether a unit is a ship is decided by its movement class
+(`gamedata/moveinfo.tdf`) before its own file:
+
+- A ship needs water: its class or its own file has a `MinWaterDepth` above 0. A `Floater=1` unit with
+  neither a `MovementClass` nor a `MaxWaterDepth` is one too.
+- `Floater=1` on a class with no `MinWaterDepth` is an amphibian. It drives on land and along the sea
+  bed as deep as the class's `MaxWaterDepth`, whatever its own file leaves out. TA: Escalation's Triton
+  and Total Mayhem's Mammoth are made so, with `Upright=1` and `Digger=1`. A vehicle so made lies on
+  the slopes it climbs in spite of `Upright`; a kbot, or a unit whose model has pieces named for legs
+  (`leg`, `foot`, `thigh`), stands upright on them.
+- `Floater=1` on a class with a `MinWaterDepth` under 0 is a ship that goes ashore, up to that many
+  pixels over the sea and on slopes up to the class's `MaxSlope`: -40 for TA: Escalation's Monitor. On
+  land its base lies 2 pixels under the ground, so its script can tell: `GROUND_HEIGHT` at its base less
+  the base's `PIECE_Y` is above 0 ashore, and not above 0 on the water.
+- A ship without `Floater=1` is a submarine: only sonar finds it and only weapons with `WaterWeapon=1`
+  reach it. It runs `WaterLine` pixels under the surface; one that says none, as deep as its
+  `MinWaterDepth` and at least wholly under the water, or on the sea bed where that is less deep: with
+  its top out of the water there, it is seen and hit like any ship. A
+  surface ship needs `Floater=1`; its `WaterLine`, if it has one, is its draft. (`Floater=1` with
+  `Upright=1` and a `MinWaterDepth` is a submarine as well: Total Mayhem's Poseidon.)
+
+A script with a `SetSFXoccupy` is told what its unit moves over each time that changes: 4 land or air, 1 on
+the water or in it up to 8 px deep, 2 deeper, 3 wholly under the water, 0 carried.
 
 **Build power makes a builder.** A unit with a `WorkerTime` above 0 has a menu and builds what it
 offers, whatever its `Builder` flag says: the mods' buildings that build their own upgrades have

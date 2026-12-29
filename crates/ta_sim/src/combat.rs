@@ -2583,7 +2583,7 @@ impl Sim {
                 // (A submarine sunk goes to the bottom whole, however hard the last hit: one torpedo
                 // is over half its health, which its script answers with a heap it has not got, or
                 // with nothing. One that blew itself up is gone, as its script says.)
-                let sunk = t.cost_metal > Fx::ZERO && t.waterline > Fx::ZERO && !self_destructed && self.submerged_at(type_id, pos);
+                let sunk = t.cost_metal > Fx::ZERO && t.waterline > Fx::ZERO && !self_destructed && self.in_water_at(type_id, pos);
                 let corpse_type = if sunk { 1 } else { corpse_type };
                 if complete && self.leaves_remains(t) {
                     self.spawn_wreck(&t.def.corpse, corpse_type, pos, heading, id);

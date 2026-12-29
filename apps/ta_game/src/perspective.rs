@@ -135,12 +135,12 @@ impl Cockpit {
             Locomotion::Static => Cockpit::Emplacement,
             Locomotion::Air if t.is_plane() => Cockpit::Canopy,
             Locomotion::Air => Cockpit::Gunship,
-            Locomotion::Naval if t.def.water_line > 0.0 => Cockpit::Periscope,
-            Locomotion::Naval => Cockpit::Bridge,
+            Locomotion::Naval if t.waterline.is_zero() => Cockpit::Bridge,
+            Locomotion::Naval => Cockpit::Periscope,
             Locomotion::Hover => Cockpit::Hover,
             Locomotion::Ground if t.def.is_commander => Cockpit::Commander,
-            Locomotion::Ground if t.def.upright && t.max_health >= Fx::from_int(TITAN_HEALTH) => Cockpit::Titan,
-            Locomotion::Ground if t.def.upright => Cockpit::Walker,
+            Locomotion::Ground if t.stands_upright && t.max_health >= Fx::from_int(TITAN_HEALTH) => Cockpit::Titan,
+            Locomotion::Ground if t.stands_upright => Cockpit::Walker,
             Locomotion::Ground => Cockpit::Vehicle,
         }
     }

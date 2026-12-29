@@ -309,8 +309,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   `SetSpeed` to extractors (their draw) and wind generators (with `SetDirection`, whenever
   the wind turns), `SetMaxReloadTime` after `Create`, `MoveRate0..3` for aircraft,
   `RockUnit` on each shot and `HitByWeapon` on each hit (500 × the direction of the push, in
-  the unit's frame: a jolt of about 3°), `SetSFXoccupy` (land, shallow, deep, carried:
-  amphibians change form), `TargetCleared`, and `QueryNanoPiece` while building, or while a
+  the unit's frame: a jolt of about 3°), `SetSFXoccupy` (`Sim::occupies`: land, shallow, deep,
+  wholly under water, carried: amphibians change form), `TargetCleared`, and `QueryNanoPiece` while building, or while a
   repair pad mends an aircraft (`Unit::mending`; the client sprays from the piece named:
   factories and TA's pads alternate). `tests/animation.rs` checks each
   against the shipped scripts.
@@ -407,8 +407,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   over one target used to shoot each other down) and shells pass under planes overhead; no shot
   strikes a friendly plane in flight, and a plane shot down in the air blows up without touching
   the aircraft flying round it. Only `waterweapon`s reach what is wholly under the water
-  (`Sim::submerged`, `Sim::submerged_at`: submarines, TA's underwater buildings standing on the sea
-  bed whatever their height, other units on the sea bed covered by it), by shot or blast, of their
+  (`Sim::submerged`, `Sim::submerged_at`: submarines as deep as they run, TA's underwater buildings
+  standing on the sea bed whatever their height, other units, and submarines aground, on the sea bed
+  covered by it), by shot or blast, of their
   own accord or by an order (an attack order none of a unit's weapons can reach ends at once; a
   destroyer sent at a submarine closes to its depth charges' reach, not its guns'). Torpedoes reach
   only what reaches into the water (`Sim::in_water`). A unit partly in the water is met where it
@@ -3044,8 +3045,8 @@ own (over a pad's bank they ride the bank); buildings on land stand at their bas
 they lay (`scene::ground_pad`, laid as each is first seen). On top of
 the simulation's pose it adds motion for the eye (`Motion`: springs on pitch and roll
 chasing the terrain's tilt and the leans of speeding up, braking and turning, per `Body`
-kind; the swell and hover bob; submarines drawn at their `WaterLine` and ships a little
-in the water (their draft), whole models tinted
+kind; the swell and hover bob; submarines drawn as deep as they run (`UnitType::waterline`) and
+ships a little in the water (their draft), whole models tinted
 as under water by `FLAG_SUBMERGED`). Jolts rock every unit but a building on a lively spring
 of their own (`Jolt`, `Scene::jolt`, fed each tick's events after `after_tick`): a gun's
 `WeaponFired` kicks its unit back from where it fired, as hard as the shot's damage over the
@@ -3922,7 +3923,8 @@ where the units go (`hud/domain.rs`, below).
     sea, the two split on the diagonal (land at the top left) for both, sky for aircraft. The
     domain is the simulation's reading of the unit (`Domain::of`, one function): an aircraft
     (`Locomotion::Air`, seaplanes too) the air, a hovercraft both, a ship or a submarine
-    (`Locomotion::Naval`) the sea; a unit on the ground both when its movement class (as
+    (`Locomotion::Naval`, those that go up a beach too: `defs::is_ship`, `defs::goes_ashore`) the sea; a
+    unit on the ground both when its movement class (as
     `MoveSpec::for_type` reads it, its own `MaxWaterDepth` with none) lets it go at least
     `DEEP` (50) under the water, else land: TA's wading classes go 12 to 23 deep (the mods' up to
     27), its amphibians' 100 (the Commanders and their decoys, the Triton and the Crock, the

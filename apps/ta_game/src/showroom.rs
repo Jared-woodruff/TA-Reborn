@@ -190,7 +190,7 @@ pub fn place(game: &mut Game, name: &str) -> Result<Placed, Missing> {
     let (wet, sea, depth, reach, radius, height, side) = {
         let ty = game.sim.types.get(type_id);
         let wet = ty.def.min_water_depth > 0.0 || ty.locomotion == Locomotion::Naval;
-        let sea = match (wet, ty.def.floater) {
+        let sea = match (wet, ty.def.floater && ty.waterline.is_zero()) {
             (false, _) => Sea::Open,
             (true, true) => Sea::Hull,
             (true, false) => Sea::Under,
