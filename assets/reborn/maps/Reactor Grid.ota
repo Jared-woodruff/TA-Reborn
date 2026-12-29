@@ -43,37 +43,37 @@
 			[special0]
 				{
 				specialwhat=StartPos1;
-				XPos=1032;
-				ZPos=9160;
+				XPos=2184;
+				ZPos=1096;
 				}
 			[special1]
 				{
 				specialwhat=StartPos2;
-				XPos=9208;
-				ZPos=1080;
+				XPos=8056;
+				ZPos=9144;
 				}
 			[special2]
 				{
 				specialwhat=StartPos3;
-				XPos=1928;
-				ZPos=1864;
+				XPos=1032;
+				ZPos=8136;
 				}
 			[special3]
 				{
 				specialwhat=StartPos4;
-				XPos=8312;
-				ZPos=8376;
+				XPos=9208;
+				ZPos=2104;
 				}
 			[special4]
 				{
 				specialwhat=StartPos5;
-				XPos=4360;
+				XPos=4488;
 				ZPos=6984;
 				}
 			[special5]
 				{
 				specialwhat=StartPos6;
-				XPos=5880;
+				XPos=5752;
 				ZPos=3256;
 				}
 			}

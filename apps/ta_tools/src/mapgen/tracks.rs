@@ -1,19 +1,25 @@
 //! Tracks: paths worn into the ground between the bases and the middle of the map, as convoys
-//! would wear them. Each runs where it is easiest to go (cheapest by slope, water and forest,
-//! with a little wander so it bends as paths do) on a grid of two cells, the later ones reusing
-//! the first, then smoothed. Only painted (and kept clear of trees and rocks): the heights are
-//! the land's. On a symmetric map the first half's are found and their twins turned round.
+//! would wear them. Each is found where it is easiest to go (cheapest by slope, water and forest)
+//! on a grid of two cells, then eased into long bends that wander a little, as wheels leave them.
+//! A later one runs along those there are as far as it can and forks from them where it must, so
+//! no two lie side by side. Only painted (and kept clear of trees and rocks): the heights are the
+//! land's. On a symmetric map the first half's are found and their twins turned round.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 use super::field::Field;
-use super::noise::{fbm, smoothstep};
+use super::noise::{fbm, smoothstep, turned};
 use super::terrain::Land;
 
 /// How far (cells) from a track its distance is kept; beyond, the field holds [`FAR`].
 const REACH: f32 = 8.0;
 pub const FAR: f32 = 1e6;
+/// How near (coarse cells) a way comes to a track to run along it; over how many it leaves one or joins it; and how
+/// short a stretch beside one merely crosses it.
+const BESIDE: usize = 2;
+const FORK: usize = 6;
+const CROSSING: usize = 8;
 
 /// The tracks' distance field (cells to the nearest track's middle, [`FAR`] away from them),
 /// their courses (cells; all the lines' points in one list, `joined[k]` whether point `k` runs
@@ -163,19 +169,51 @@ pub fn tracks(land: &Land, forest: &Field, seed: u32) -> Tracks {
             to(p);
         }
     }
+    // (The ground as it is before any track is worn into it; and where one runs already, and a little about it.)
+    let ground = cost.clone();
+    let mut worn = vec![false; gw * gh];
+    let turned_round = |c: usize| (gh - 1 - c / gw) * gw + (gw - 1 - c % gw);
+    let middle_of = |c: usize| ((c % gw) as f32 * 2.0 + 1.0, (c / gw) as f32 * 2.0 + 1.0);
+    // (Straight on over a gantry, and on to it and off it.)
+    let straight = |x: f32, z: f32| !land.gantry.is_empty() && (0..9).any(|k| land.gantry[((z as usize + k / 3 * 5).saturating_sub(5)).min(h - 1) * w + ((x as usize + k % 3 * 5).saturating_sub(5)).min(w - 1)]);
     for (from, to) in routes {
         let Some(path) = cheapest(&cost, gw, gh, from.1 * gw + from.0, to) else { continue };
-        // Later tracks join the earlier ones where they can (on them, far cheaper than the
-        // ground beside, rather than alongside).
-        for &g in &path {
-            cost[g] = (cost[g] * 0.2).max(0.3);
+        // (A track to the hub and its twin meet in the very middle, one running on into the other.)
+        let to_the_middle = sym.on && Some(to) == hub;
+        for (a, b) in own_stretches(&path, gw, gh, &worn, (sym.on && !to_the_middle).then_some(&turned_round)) {
+            // From the track it leaves, a little back along it, and on along the one it comes to.
+            let back = a.saturating_sub(FORK);
+            let on = (b + FORK).min(path.len() - 1);
+            let mut way: Vec<(f32, f32)> = path[back..=on].iter().map(|&c| middle_of(c)).collect();
+            let last = way.len() - 1;
+            if a > 0 {
+                way[0] = closest(&lines, way[0]);
+            }
+            if b + 1 < path.len() {
+                way[last] = closest(&lines, way[last]);
+            } else if to_the_middle {
+                way[last] = (w as f32 / 2.0, h as f32 / 2.0);
+            }
+            let line = smooth(&eased(way, &|x, z| lie(&ground, gw, gh, x, z), &straight, seed ^ 0x7C));
+            let mut wear = |line: &[(f32, f32)]| {
+                for &(x, z) in line {
+                    let c = (z.max(0.0) as usize / 2).min(gh - 1) * gw + (x.max(0.0) as usize / 2).min(gw - 1);
+                    // Later tracks join the earlier ones where they can (on them, far cheaper than the ground beside,
+                    // rather than alongside).
+                    if ground[c].is_finite() {
+                        cost[c] = (ground[c] * 0.2).max(0.3);
+                    }
+                    about(c, gw, gh, |g| worn[g] = true);
+                }
+            };
+            wear(&line);
+            if sym.on {
+                let twin: Vec<(f32, f32)> = line.iter().map(|&(x, z)| (w as f32 - x, h as f32 - z)).collect();
+                wear(&twin);
+                lines.push(twin);
+            }
+            lines.push(line);
         }
-        let pts: Vec<(f32, f32)> = path.iter().map(|&g| ((g % gw) as f32 * 2.0 + 1.0, (g / gw) as f32 * 2.0 + 1.0)).collect();
-        let line = smooth(&pts);
-        if sym.on {
-            lines.push(line.iter().map(|&(x, z)| sym.twin(x, z)).collect());
-        }
-        lines.push(line);
     }
     let mut points = Vec::new();
     let mut joined = Vec::new();
@@ -213,7 +251,108 @@ pub fn tracks(land: &Land, forest: &Field, seed: u32) -> Tracks {
     Tracks { dist, points, joined, nearest, w, h }
 }
 
-/// The cheapest way from coarse cell `from` to `to` (Dijkstra over 8 neighbours), as cells.
+/// Every coarse cell within [`BESIDE`] of `c`.
+fn about(c: usize, gw: usize, gh: usize, mut f: impl FnMut(usize)) {
+    let (x, z) = (c % gw, c / gw);
+    for z in z.saturating_sub(BESIDE)..=(z + BESIDE).min(gh - 1) {
+        for x in x.saturating_sub(BESIDE)..=(x + BESIDE).min(gw - 1) {
+            f(z * gw + x);
+        }
+    }
+}
+
+/// The stretches (first and last) of a way through coarse cells that run on ground of their own: not along a track there
+/// is (`worn`), nor along the twin of a stretch further back (on a symmetric map, whose `twin` gives a cell's). What
+/// merely crosses a track runs on, and a bend beside one is none.
+fn own_stretches(path: &[usize], gw: usize, gh: usize, worn: &[bool], twin: Option<&dyn Fn(usize) -> usize>) -> Vec<(usize, usize)> {
+    let n = path.len();
+    let mut shared: Vec<bool> = path.iter().map(|&c| worn[c]).collect();
+    if let Some(twin) = twin {
+        let mut first = vec![usize::MAX; gw * gh];
+        for (k, &c) in path.iter().enumerate() {
+            about(twin(c), gw, gh, |g| first[g] = first[g].min(k));
+        }
+        for (k, &c) in path.iter().enumerate() {
+            shared[k] |= first[c] < k.saturating_sub(CROSSING);
+        }
+    }
+    let runs = |shared: &[bool]| {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for k in 0..n {
+            match runs.last_mut() {
+                Some(r) if shared[r.0] == shared[k] => r.1 = k,
+                _ => runs.push((k, k)),
+            }
+        }
+        runs
+    };
+    for (a, b) in runs(&shared) {
+        if shared[a] && a > 0 && b + 1 < n && b - a < CROSSING {
+            shared[a..=b].fill(false);
+        }
+    }
+    runs(&shared).into_iter().filter(|&(a, b)| !shared[a] && (a == 0 || b + 1 == n || b - a >= CROSSING)).collect()
+}
+
+/// The point of the tracks there are nearest `p` (itself where there is none).
+fn closest(lines: &[Vec<(f32, f32)>], p: (f32, f32)) -> (f32, f32) {
+    let far = |q: &(f32, f32)| (q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1);
+    lines.iter().flatten().copied().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(p)
+}
+
+/// How the ground is to go by at (x, z) (cells): what the coarse cells round it cost on the whole; endless where it
+/// cannot be crossed.
+fn lie(ground: &[f32], gw: usize, gh: usize, x: f32, z: f32) -> f32 {
+    let (x, z) = ((x / 2.0).floor() as i64, (z / 2.0).floor() as i64);
+    let at = |x: i64, z: i64| if x < 0 || z < 0 || x >= gw as i64 || z >= gh as i64 { f32::INFINITY } else { ground[z as usize * gw + x as usize] };
+    if !at(x, z).is_finite() {
+        return f32::INFINITY;
+    }
+    (0..9).map(|k| at(x - 1 + k % 3, z - 1 + k / 3).min(30.0)).sum::<f32>() / 9.0
+}
+
+/// A way found through coarse cells as wheels would wear it (`way` in cells; its ends stay): eased into long bends, which
+/// wander a little but where they are to run `straight`, as far as the ground (`lie`) is not much worse there than
+/// where it was found.
+fn eased(mut way: Vec<(f32, f32)>, lie: &dyn Fn(f32, f32) -> f32, straight: &dyn Fn(f32, f32) -> bool, seed: u32) -> Vec<(f32, f32)> {
+    let n = way.len();
+    let most: Vec<f32> = way.iter().map(|&(x, z)| lie(x, z) * 1.2 + 0.6).collect();
+    let ease = |way: &mut Vec<(f32, f32)>, times: usize| {
+        for _ in 0..times {
+            let was = way.clone();
+            for k in 1..n.max(2) - 1 {
+                let (a, m, b) = (was[k - 1], was[k], was[k + 1]);
+                let to = ((a.0 + m.0 * 2.0 + b.0) / 4.0, (a.1 + m.1 * 2.0 + b.1) / 4.0);
+                if lie(to.0, to.1) <= most[k] {
+                    way[k] = to;
+                }
+            }
+        }
+    };
+    ease(&mut way, 60);
+    let was = way.clone();
+    for k in 1..n.max(2) - 1 {
+        let (x, z) = was[k];
+        if straight(x, z) {
+            continue;
+        }
+        let (a, b) = (was[k.saturating_sub(2)], was[(k + 2).min(n - 1)]);
+        let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+        let far = (7.0 * turned(x / 100.0, z / 100.0, None, seed) + 3.0 * turned(x / 36.0, z / 36.0, None, seed ^ 0x51)) * (k.min(n - 1 - k) as f32 / 12.0).min(1.0) / dx.hypot(dz).max(1e-3);
+        for part in [1.0, 0.5] {
+            let to = (x - dz * far * part, z + dx * far * part);
+            if lie(to.0, to.1) <= most[k] {
+                way[k] = to;
+                break;
+            }
+        }
+    }
+    ease(&mut way, 8);
+    way
+}
+
+/// The cheapest way from coarse cell `from` to `to` (Dijkstra over 16 neighbours, those beside, aslant and a knight's move
+/// off, so that a way across open ground runs nearly straight for where it goes), as cells.
 fn cheapest(cost: &[f32], gw: usize, gh: usize, from: usize, to: usize) -> Option<Vec<usize>> {
     let mut best = vec![f32::INFINITY; gw * gh];
     let mut prev = vec![u32::MAX; gw * gh];
@@ -229,18 +368,27 @@ fn cheapest(cost: &[f32], gw: usize, gh: usize, from: usize, to: usize) -> Optio
             continue;
         }
         let (x, z) = ((at % gw) as i64, (at / gw) as i64);
-        for (dx, dz) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
-            let (nx, nz) = (x + dx, z + dz);
-            if nx < 0 || nz < 0 || nx >= gw as i64 || nz >= gh as i64 {
-                continue;
-            }
-            let n = nz as usize * gw + nx as usize;
-            let step = if dx != 0 && dz != 0 { std::f32::consts::SQRT_2 } else { 1.0 };
-            let nc = c + step * (cost[at] + cost[n]) * 0.5;
-            if nc < best[n] {
-                best[n] = nc;
-                prev[n] = at as u32;
-                heap.push(Node { cost: nc, at: n as u32 });
+        for dz in -2i64..=2 {
+            for dx in -2i64..=2 {
+                let (nx, nz) = (x + dx, z + dz);
+                let knight = dx.abs() + dz.abs() == 3;
+                if !(knight || dx.abs().max(dz.abs()) == 1) || nx < 0 || nz < 0 || nx >= gw as i64 || nz >= gh as i64 {
+                    continue;
+                }
+                let n = nz as usize * gw + nx as usize;
+                let nc = c + if knight {
+                    // (Over the two cells between.)
+                    let (hx, hz) = (dx / 2, dz / 2);
+                    let between = cost[((z + hz) * gw as i64 + x + hx) as usize] + cost[((nz - hz) * gw as i64 + nx - hx) as usize];
+                    5.0f32.sqrt() * (cost[at] + cost[n] + between) * 0.25
+                } else {
+                    ((dx * dx + dz * dz) as f32).sqrt() * (cost[at] + cost[n]) * 0.5
+                };
+                if nc < best[n] {
+                    best[n] = nc;
+                    prev[n] = at as u32;
+                    heap.push(Node { cost: nc, at: n as u32 });
+                }
             }
         }
     }
@@ -257,16 +405,15 @@ fn cheapest(cost: &[f32], gw: usize, gh: usize, from: usize, to: usize) -> Optio
     Some(path)
 }
 
-/// A path through grid cells smoothed into a curve (Chaikin's corner cutting, after thinning
-/// the cells to every third), points about half a cell apart.
-fn smooth(pts: &[(f32, f32)]) -> Vec<(f32, f32)> {
-    let mut p: Vec<(f32, f32)> = pts.iter().copied().step_by(4).collect();
-    if let Some(&last) = pts.last()
+/// A way smoothed into a curve (every other point, Chaikin's corner cutting), points about half a cell apart.
+fn smooth(way: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let mut p: Vec<(f32, f32)> = way.iter().copied().step_by(2).collect();
+    if let Some(&last) = way.last()
         && p.last() != Some(&last)
     {
         p.push(last);
     }
-    for _ in 0..5 {
+    for _ in 0..4 {
         if p.len() < 3 {
             break;
         }
@@ -291,4 +438,85 @@ fn smooth(pts: &[(f32, f32)]) -> Vec<(f32, f32)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mapgen::terrain::Sym;
+
+    /// The lines of a map's tracks, apart.
+    fn lines(t: &Tracks) -> Vec<Vec<(f32, f32)>> {
+        let mut lines = vec![Vec::new()];
+        for (k, &p) in t.points.iter().enumerate() {
+            lines.last_mut().unwrap().push(p);
+            if !t.joined[k] {
+                lines.push(Vec::new());
+            }
+        }
+        lines.pop();
+        lines
+    }
+
+    fn open_land(w: usize, h: usize, starts: &[(f32, f32)]) -> (Land, Field) {
+        let mut land = Land::level(w, h);
+        land.starts = starts.to_vec();
+        (land, Field::new(w, h, 0.0))
+    }
+
+    #[test]
+    fn a_track_bends_and_two_never_run_side_by_side() {
+        let (land, forest) = open_land(400, 360, &[(40.0, 40.0), (350.0, 60.0), (60.0, 310.0), (340.0, 300.0)]);
+        let lines = lines(&tracks(&land, &forest, 5));
+        assert!(lines.len() >= 4, "{} lines", lines.len());
+        for (i, a) in lines.iter().enumerate() {
+            // (No kink: over some three cells it turns by less than a third of a right angle.)
+            for p in a.windows(13).step_by(3) {
+                let ((ax, az), (bx, bz)) = ((p[6].0 - p[0].0, p[6].1 - p[0].1), (p[12].0 - p[6].0, p[12].1 - p[6].1));
+                let turn = (ax * bz - az * bx).atan2(ax * bx + az * bz).to_degrees().abs();
+                assert!(turn < 30.0, "line {i} turns by {turn} at {:?}", p[6]);
+            }
+            // Beside another, two or three cells off, for no longer than a fork is.
+            for (j, b) in lines.iter().enumerate().filter(|&(j, _)| j != i) {
+                let mut beside = 0;
+                for p in a {
+                    let far = b.iter().map(|q| (q.0 - p.0).hypot(q.1 - p.1)).fold(f32::MAX, f32::min);
+                    beside = if (1.5..4.0).contains(&far) { beside + 1 } else { 0 };
+                    assert!(beside < 40, "lines {i} and {j} run side by side at {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_symmetric_map_s_tracks_run_on_into_their_twins() {
+        let (mut land, forest) = open_land(300, 260, &[(30.0, 40.0), (40.0, 200.0), (269.0, 219.0), (259.0, 59.0)]);
+        land.sym = Sym::halves(300, 260, std::f32::consts::PI);
+        let lines = lines(&tracks(&land, &forest, 9));
+        assert_eq!(lines.len() % 2, 0);
+        for pair in lines.chunks(2) {
+            for (p, q) in pair[0].iter().zip(&pair[1]) {
+                assert!((p.0 + q.0 - 300.0).abs() < 1e-3 && (p.1 + q.1 - 260.0).abs() < 1e-3);
+            }
+        }
+        // (The first runs to the middle.)
+        assert_eq!(lines[1].last(), Some(&(150.0, 130.0)));
+        assert_eq!(lines[0].last(), Some(&(150.0, 130.0)));
+    }
+
+    #[test]
+    fn a_track_keeps_off_what_it_cannot_cross() {
+        let (mut land, forest) = open_land(200, 200, &[(20.0, 100.0), (180.0, 100.0)]);
+        // A wall right across, but for a gap of ten cells far from the straight way.
+        for z in (0..200).filter(|z| !(30..40).contains(z)) {
+            for x in 98..102 {
+                land.height.set(x, z, 200.0);
+            }
+        }
+        let t = tracks(&land, &forest, 3);
+        assert!(!t.points.is_empty());
+        for &(x, z) in &t.points {
+            assert!(!(97.0..102.0).contains(&x) || (30.0..40.0).contains(&z), "({x}, {z}) is in the wall");
+        }
+    }
 }

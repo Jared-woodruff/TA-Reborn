@@ -7,7 +7,7 @@
 
 use super::field::Field;
 use super::noise::{fbm, smoothstep, unit};
-use super::terrain::Land;
+use super::terrain::{self, Drive, Land};
 
 /// A world's features by role (names as in the game's `features/` TDFs), each with its footprint.
 #[derive(Clone, Default)]
@@ -84,6 +84,10 @@ pub struct EarthKit {
 }
 
 impl EarthKit {
+    pub fn trees(&self) -> Vec<&'static str> {
+        [&self.tropical, &self.boreal, &self.palms].into_iter().flatten().copied().collect()
+    }
+
     pub fn metal(&self) -> Vec<&'static str> {
         self.desert_metal.iter().chain(&self.cold_metal).copied().collect()
     }
@@ -198,6 +202,13 @@ pub struct Placed {
     pub blocked: Vec<bool>,
     /// The villages' squares (cells: their middles and radii), both halves', for the painter.
     pub squares: Vec<(f32, f32, f32)>,
+}
+
+impl Placed {
+    /// Nothing on a land of `w` by `h` cells.
+    pub fn none(w: usize, h: usize) -> Placed {
+        Placed { cells: vec![0xFFFF; w * h], names: Vec::new(), forest: Field::new(w, h, 0.0), count: 0, blocked: vec![false; w * h], squares: Vec::new() }
+    }
 }
 
 /// How thick the forest grows at each cell (0 to 1): where it is wet enough and not too steep,
@@ -419,9 +430,13 @@ pub fn place(land: &Land, kit: &Kit, forest: Field, avoid: Option<&Field>, seed:
             }
         }
         let fields = ((w * h) as f32 * share * if kit.metal_fields > 0.0 { kit.metal_fields } else { 1.0 }) as usize / 14_000;
-        let mut placed = 0;
+        // (In space most of the tries fall into the void or by a rock's edge: there it goes by the deposits laid, one to
+        // some 1,800 cells of rock.)
+        let rock = if land.void.is_empty() { 0 } else { (0..w * h).filter(|&i| !land.void[i] && !land.gantry[i] && sym.first((i % w) as f32, (i / w) as f32)).count() };
+        let most = if rock > 0 { 20_000 } else { fields * 40 };
+        let (mut placed, mut laid) = (0, 0);
         let mut tries = 0;
-        while placed < fields && tries < fields * 40 {
+        while (if rock > 0 { laid < rock / 1800 } else { placed < fields }) && tries < most {
             tries += 1;
             let x = (unit(tries as i32, 1, seed ^ 0x51) * (w - 20) as f32) as usize + 10;
             let z = (unit(tries as i32, 2, seed ^ 0x52) * (h - 20) as f32) as usize + 10;
@@ -437,6 +452,7 @@ pub fn place(land: &Land, kit: &Kit, forest: Field, avoid: Option<&Field>, seed:
                     && put(kit.metal[(tries + j) % kit.metal.len()], x + dx, z + dz, 3, 3, &mut cells, &mut taken)
                 {
                     reserve(at, &mut taken);
+                    laid += 1;
                 }
             }
             placed += 1;
@@ -855,4 +871,106 @@ pub fn place(land: &Land, kit: &Kit, forest: Field, avoid: Option<&Field>, seed:
         }
     }
     Placed { cells, names, forest, count, blocked, squares }
+}
+
+/// Clears a way to what a forest has walled in: where the ground joins a base, or one of `sites` (where a tank would
+/// stand right over a deposit or a vent), to the first base there and a tank cannot get there round what stands on it,
+/// the trees on the way that costs the fewest go, and their twins. `small` tells the kinds that may (a cell each).
+/// Returns how many went.
+pub fn open_ways(land: &Land, placed: &mut Placed, small: &[bool], sites: &[(usize, usize)], tank: &Drive) -> usize {
+    const NONE: u32 = u32::MAX;
+    let (w, h, sym) = (land.w, land.h, land.sym);
+    let void = |i: usize| land.void.get(i) == Some(&true);
+    let goes = |placed: &Placed, i: usize| small.get(placed.cells[i] as usize) == Some(&true);
+    let hard: Vec<bool> = (0..w * h).map(|i| void(i) || placed.blocked[i] && !goes(placed, i)).collect();
+    let drivable = |closed: &[bool]| terrain::drivable_by(&land.height, land.sea, Some(closed), tank);
+    let foot = tank.foot;
+    let bare = drivable(&hard);
+    // (The first base of each stretch of ground, isles apart: what everything else on it is to be joined to.)
+    let ground = terrain::label_regions(w, h, &bare).0;
+    let at = |s: &(f32, f32)| terrain::foot_at(*s, w, h);
+    let firsts: Vec<usize> = land.starts.iter().enumerate().filter(|&(k, s)| land.starts[..k].iter().all(|t| ground[at(t)] != ground[at(s)])).map(|(_, s)| at(s)).collect();
+    let bases: Vec<(usize, usize)> = land.starts.iter().map(|s| (at(s) % w, at(s) / w)).collect();
+    let mut gone = 0;
+    let mut now: Option<(Vec<u32>, Vec<bool>)> = None;
+    for &(sx, sz) in bases.iter().chain(sites) {
+        // The ground a tank drives over from those bases as things stand.
+        let (label, home) = now.get_or_insert_with(|| {
+            let closed: Vec<bool> = (0..w * h).map(|i| void(i) || placed.blocked[i]).collect();
+            let (label, sizes) = terrain::label_regions(w, h, &drivable(&closed));
+            let mut home = vec![false; sizes.len()];
+            for l in firsts.iter().map(|&i| label[i]).filter(|&l| l != NONE) {
+                home[l as usize] = true;
+            }
+            (label, home)
+        });
+        let homely = |i: usize| label[i] != NONE && home[label[i] as usize];
+        // Where a builder may stand to it.
+        let round = (0..121i64).filter_map(|k| {
+            let (dx, dz) = (k % 11 - 5, k / 11 - 5);
+            let (x, z) = (sx as i64 + dx, sz as i64 + dz);
+            (x >= 0 && z >= 0 && x < w as i64 && z < h as i64).then_some((dx * dx + dz * dz, z as usize * w + x as usize))
+        });
+        if round.clone().any(|(_, i)| homely(i)) {
+            continue;
+        }
+        let Some((_, from)) = round.filter(|&(_, i)| bare[i]).min() else { continue };
+        // (Only ever asked where a tank may stand: all of it on the map.)
+        let under = |i: usize| (0..foot * foot).map(move |k| i + k % foot + k / foot * w);
+        let cost: Vec<f32> = (0..w * h).map(|i| if bare[i] { 1.0 + 4.0 * under(i).filter(|&j| goes(placed, j)).count() as f32 } else { f32::INFINITY }).collect();
+        let Some(path) = terrain::cheapest_to_by(&cost, w, h, from, homely, false) else { continue };
+        for at in path {
+            let (x, z) = ((at % w) as i64, (at / w) as i64);
+            let broad = foot as i64;
+            for (dx, dz) in (-1..=broad).flat_map(|dz| (-1..=broad).map(move |dx| (dx, dz))) {
+                let (xx, zz) = (x + dx, z + dz);
+                if xx < 0 || zz < 0 || xx >= w as i64 || zz >= h as i64 {
+                    continue;
+                }
+                // (A tank's breadth, and here and there a tree beside it.)
+                let beside = !(0..broad).contains(&dx) || !(0..broad).contains(&dz);
+                if beside && unit(xx as i32, zz as i32, 0x3a7) > 0.4 {
+                    continue;
+                }
+                let i = zz as usize * w + xx as usize;
+                for i in if sym.on { vec![i, sym.twin_index(i)] } else { vec![i] } {
+                    if goes(placed, i) {
+                        placed.cells[i] = 0xFFFF;
+                        placed.blocked[i] = false;
+                        placed.count -= 1;
+                        gone += 1;
+                    }
+                }
+            }
+        }
+        now = None;
+    }
+    gone
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_base_walled_in_by_a_forest_gets_a_way_out() {
+        let (w, h) = (60, 40);
+        let mut land = Land::level(w, h);
+        land.starts = vec![(10.0, 20.0), (50.0, 20.0)];
+        // A belt of trees right across, six cells deep, but for a great rock in the straight way.
+        let mut placed = Placed::none(w, h);
+        placed.names = vec!["Tree".into(), "Rock".into()];
+        for i in (0..w * h).filter(|i| (27..33).contains(&(i % w))) {
+            placed.cells[i] = (18..24).contains(&(i / w)) as u16;
+            placed.blocked[i] = true;
+            placed.count += 1;
+        }
+        let reach = |placed: &Placed| terrain::reachable(&land.height, land.sea, &land.starts, Some(&placed.blocked));
+        assert_eq!(reach(&placed), [true, false]);
+        let gone = open_ways(&land, &mut placed, &[true, false], &[], &terrain::TANK);
+        assert!((18..60).contains(&gone), "{gone} trees went");
+        assert_eq!(reach(&placed), [true, true]);
+        assert_eq!(placed.cells.iter().filter(|&&c| c == 1).count(), 36, "a rock went");
+        assert_eq!(open_ways(&land, &mut placed, &[true, false], &[], &terrain::TANK), 0);
+    }
 }

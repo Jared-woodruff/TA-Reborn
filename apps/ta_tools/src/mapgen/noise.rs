@@ -55,6 +55,53 @@ pub fn perlin(x: f32, y: f32, seed: u32) -> f32 {
     (a + (b - a) * v) * 0.72
 }
 
+/// [`perlin`] that repeats every `n` units each way.
+#[inline]
+pub fn ring(x: f32, y: f32, n: i32, seed: u32) -> f32 {
+    ring2(x, y, (n, n), seed)
+}
+
+/// The same, repeating every `n.0` across and every `n.1` down.
+pub fn ring2(x: f32, y: f32, n: (i32, i32), seed: u32) -> f32 {
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let (ix, iy) = (x0 as i32, y0 as i32);
+    let at = |a: i32, b: i32| hash(a.rem_euclid(n.0), b.rem_euclid(n.1), seed);
+    let (u, v) = (fade(fx), fade(fy));
+    let n00 = grad(at(ix, iy), fx, fy);
+    let n10 = grad(at(ix + 1, iy), fx - 1.0, fy);
+    let n01 = grad(at(ix, iy + 1), fx, fy - 1.0);
+    let n11 = grad(at(ix + 1, iy + 1), fx - 1.0, fy - 1.0);
+    let a = n00 + (n10 - n00) * u;
+    let b = n01 + (n11 - n01) * u;
+    (a + (b - a) * v) * 0.72
+}
+
+/// Gradient noise on a grid turned by 27 degrees, some 2.24 cells to a unit, that repeats every `n` units across and
+/// down: its features stand in no rows along the axes.
+pub fn turned(x: f32, y: f32, n: Option<i32>, seed: u32) -> f32 {
+    let (a, b) = (2.0 * x + y, x - 2.0 * y);
+    let (a0, b0) = (a.floor(), b.floor());
+    let (fa, fb) = (a - a0, b - b0);
+    let (ia, ib) = (a0 as i32, b0 as i32);
+    let at = |i: i32, j: i32| match n {
+        // (`n` units across are 2n and n cells, `n` down n and -2n: what lies those apart is one and the same.)
+        Some(n) => {
+            let (s, t) = ((2 * i + j).div_euclid(5 * n), (i - 2 * j).div_euclid(5 * n));
+            hash(i - 2 * n * s - n * t, j - n * s + 2 * n * t, seed)
+        }
+        None => hash(i, j, seed),
+    };
+    let (u, v) = (fade(fa), fade(fb));
+    let n00 = grad(at(ia, ib), fa, fb);
+    let n10 = grad(at(ia + 1, ib), fa - 1.0, fb);
+    let n01 = grad(at(ia, ib + 1), fa, fb - 1.0);
+    let n11 = grad(at(ia + 1, ib + 1), fa - 1.0, fb - 1.0);
+    let top = n00 + (n10 - n00) * u;
+    let foot = n01 + (n11 - n01) * u;
+    (top + (foot - top) * v) * 0.72
+}
+
 /// Smooth value noise in [0, 1].
 #[inline]
 pub fn value(x: f32, y: f32, seed: u32) -> f32 {
@@ -118,12 +165,22 @@ pub struct Cell {
 
 #[allow(dead_code)]
 pub fn worley(x: f32, y: f32, seed: u32, jitter: f32) -> Cell {
+    cells(x, y, jitter, |a, b| hash(a, b, seed))
+}
+
+/// The same, repeating every `n` either way.
+pub fn ring_worley(x: f32, y: f32, n: i32, seed: u32, jitter: f32) -> Cell {
+    cells(x, y, jitter, |a, b| hash(a.rem_euclid(n), b.rem_euclid(n), seed))
+}
+
+#[inline]
+fn cells(x: f32, y: f32, jitter: f32, number: impl Fn(i32, i32) -> u32) -> Cell {
     let (ix, iy) = (x.floor() as i32, y.floor() as i32);
     let mut best = Cell { f1: f32::MAX, f2: f32::MAX, id: 0, dx: 0.0, dy: 0.0 };
     for oy in -1..=1 {
         for ox in -1..=1 {
             let (cx, cy) = (ix + ox, iy + oy);
-            let h = hash(cx, cy, seed);
+            let h = number(cx, cy);
             let px = cx as f32 + 0.5 + (((h & 0xFFFF) as f32 / 65535.0) - 0.5) * jitter;
             let py = cy as f32 + 0.5 + (((h >> 16) as f32 / 65535.0) - 0.5) * jitter;
             let (dx, dy) = (px - x, py - y);
@@ -150,14 +207,28 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-#[inline]
-pub fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noise_on_a_turned_grid_comes_round_every_so_many_units() {
+        for n in 1..=8 {
+            for k in 0..200 {
+                let (x, y) = (k as f32 * 0.37 - 20.0, k as f32 * 0.21 + 3.0);
+                let here = turned(x, y, Some(n), 7);
+                for (across, down) in [(1, 0), (0, 1), (-3, 2)] {
+                    let there = turned(x + (across * n) as f32, y + (down * n) as f32, Some(n), 7);
+                    assert!((here - there).abs() < 2e-3, "{n}: {here} at {x}, {y}, {there} {across} rounds across and {down} down");
+                }
+                assert!(here.abs() <= 1.0);
+            }
+        }
+        // (Not one and the same thing five times over within a round.)
+        let row: Vec<f32> = (0..64).map(|k| turned(k as f32 * 0.05 + 0.3, 0.4, Some(3), 7)).collect();
+        let (low, high) = row.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+        assert!(high - low > 0.3, "{low} to {high}");
+    }
 
     #[test]
     fn noise_is_bounded_and_repeatable() {
@@ -177,154 +248,5 @@ mod tests {
             assert!(c.f1 <= c.f2 && c.f1 < 1.2 && c == worley(x, y, 5, 0.9));
         }
         assert!(lo > -1.2 && hi < 1.2 && hi - lo > 1.0, "{lo} {hi}");
-    }
-}
-
-/// The art's fine texture repeats every this many pixels across and down (in the art's own
-/// rows, not the ground's z), a whole number of tiles: then every tile of a stretch of uniform
-/// ground is one of `(PERIOD / 32)^2` alike tiles that meet seamlessly whichever way they are
-/// laid, as TA's own ground tiles do, and the map's tiles are spent on what is its own (shores,
-/// cliffs, tracks, the edges between grounds). See [`super::tiles::group`]'s phases.
-pub const PERIOD: f32 = 256.0;
-
-/// The hash of a lattice point wrapped to `n` points a period (so the noise built on it repeats).
-#[inline]
-fn whash(x: i32, y: i32, n: i32, seed: u32) -> u32 {
-    hash(x.rem_euclid(n), y.rem_euclid(n), seed)
-}
-
-/// How many lattice cells a period holds for features about `size` pixels apart, and the
-/// lattice coordinates of art pixel (x, y).
-#[inline]
-fn lattice(x: f32, y: f32, size: f32) -> (f32, f32, i32) {
-    let n = (PERIOD / size).round().max(1.0);
-    let k = n / PERIOD;
-    (x * k, y * k, n as i32)
-}
-
-/// Value noise in [0, 1] at art pixel (x, y), features about `size` pixels apart, repeating
-/// every [`PERIOD`].
-pub fn tvalue(x: f32, y: f32, size: f32, seed: u32) -> f32 {
-    let (x, y, n) = lattice(x, y, size);
-    let (x0, y0) = (x.floor(), y.floor());
-    let (fx, fy) = (x - x0, y - y0);
-    let (ix, iy) = (x0 as i32, y0 as i32);
-    let u = |h: u32| (h >> 8) as f32 / (1u32 << 24) as f32;
-    let (a, b, c, d) = (u(whash(ix, iy, n, seed)), u(whash(ix + 1, iy, n, seed)), u(whash(ix, iy + 1, n, seed)), u(whash(ix + 1, iy + 1, n, seed)));
-    let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-    let top = a + (b - a) * sx;
-    let bottom = c + (d - c) * sx;
-    top + (bottom - top) * sy
-}
-
-/// [`tvalue`] with features `sx` pixels apart across and `sy` down.
-pub fn tvalue2(x: f32, y: f32, sx: f32, sy: f32, seed: u32) -> f32 {
-    let (nx, ny) = ((PERIOD / sx).round().max(1.0), (PERIOD / sy).round().max(1.0));
-    let (x, y) = (x * nx / PERIOD, y * ny / PERIOD);
-    let (nx, ny) = (nx as i32, ny as i32);
-    let (x0, y0) = (x.floor(), y.floor());
-    let (fx, fy) = (x - x0, y - y0);
-    let (ix, iy) = (x0 as i32, y0 as i32);
-    let u = |a: i32, b: i32| (hash(a.rem_euclid(nx), b.rem_euclid(ny), seed) >> 8) as f32 / (1u32 << 24) as f32;
-    let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-    let top = u(ix, iy) + (u(ix + 1, iy) - u(ix, iy)) * sx;
-    let bottom = u(ix, iy + 1) + (u(ix + 1, iy + 1) - u(ix, iy + 1)) * sx;
-    top + (bottom - top) * sy
-}
-
-/// Gradient noise, about -1 to 1, at art pixel (x, y), features about `size` pixels apart,
-/// repeating every [`PERIOD`].
-pub fn tperlin(x: f32, y: f32, size: f32, seed: u32) -> f32 {
-    let (x, y, n) = lattice(x, y, size);
-    let (x0, y0) = (x.floor(), y.floor());
-    let (fx, fy) = (x - x0, y - y0);
-    let (ix, iy) = (x0 as i32, y0 as i32);
-    let (u, v) = (fade(fx), fade(fy));
-    let n00 = grad(whash(ix, iy, n, seed), fx, fy);
-    let n10 = grad(whash(ix + 1, iy, n, seed), fx - 1.0, fy);
-    let n01 = grad(whash(ix, iy + 1, n, seed), fx, fy - 1.0);
-    let n11 = grad(whash(ix + 1, iy + 1, n, seed), fx - 1.0, fy - 1.0);
-    let a = n00 + (n10 - n00) * u;
-    let b = n01 + (n11 - n01) * u;
-    (a + (b - a) * v) * 0.72
-}
-
-/// Fractal sum of [`tperlin`]: `octaves` layers from features `size` pixels apart, each twice as
-/// fine and half as strong, each shifted (a whole number of its lattice cells, so the sum still
-/// repeats every [`PERIOD`]). About -1 to 1.
-pub fn tfbm(x: f32, y: f32, size: f32, seed: u32, octaves: u32) -> f32 {
-    let (mut sum, mut amp, mut s, mut norm) = (0.0, 1.0, size, 0.0);
-    for o in 0..octaves {
-        let shift = (hash(o as i32, 7, seed) % 64) as f32 * s;
-        sum += tperlin(x + shift, y - shift * 0.5, s, seed.wrapping_add(o * 1013)) * amp;
-        norm += amp;
-        amp *= 0.5;
-        s *= 0.5;
-    }
-    sum / norm * 1.6
-}
-
-/// Cellular noise ([`worley`]) at art pixel (x, y), cells about `sx` by `sy` pixels, repeating
-/// every [`PERIOD`].
-pub fn tworley(x: f32, y: f32, sx: f32, sy: f32, seed: u32, jitter: f32) -> Cell {
-    let (nx, ny) = ((PERIOD / sx).round().max(1.0), (PERIOD / sy).round().max(1.0));
-    let (x, y) = (x * nx / PERIOD, y * ny / PERIOD);
-    let (nx, ny) = (nx as i32, ny as i32);
-    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
-    let mut best = Cell { f1: f32::MAX, f2: f32::MAX, id: 0, dx: 0.0, dy: 0.0 };
-    for oy in -1..=1 {
-        for ox in -1..=1 {
-            let (cx, cy) = (ix + ox, iy + oy);
-            let h = hash(cx.rem_euclid(nx), cy.rem_euclid(ny), seed);
-            let px = cx as f32 + 0.5 + (((h & 0xFFFF) as f32 / 65535.0) - 0.5) * jitter;
-            let py = cy as f32 + 0.5 + (((h >> 16) as f32 / 65535.0) - 0.5) * jitter;
-            let (dx, dy) = (px - x, py - y);
-            let d = (dx * dx + dy * dy).sqrt();
-            if d < best.f1 {
-                best.f2 = best.f1;
-                best = Cell { f1: d, f2: best.f2, id: h, dx, dy };
-            } else if d < best.f2 {
-                best.f2 = d;
-            }
-        }
-    }
-    best
-}
-
-/// A hash per art pixel, in [0, 1), repeating every [`PERIOD`].
-#[inline]
-pub fn tunit(x: f32, y: f32, seed: u32) -> f32 {
-    let p = PERIOD as i32;
-    unit((x.floor() as i32).rem_euclid(p), (y.floor() as i32).rem_euclid(p), seed)
-}
-
-/// A wave across art pixel (x, y), its crests `(a, b)` periods to the period along x and y
-/// (whole numbers, so it repeats every [`PERIOD`]): the phase, in waves.
-#[inline]
-pub fn twave(x: f32, y: f32, a: f32, b: f32) -> f32 {
-    (x * a + y * b) / PERIOD
-}
-
-#[cfg(test)]
-mod periodic {
-    use super::*;
-
-    #[test]
-    fn the_fine_texture_repeats_every_period() {
-        for i in 0..400 {
-            let (x, y) = (i as f32 * 3.7 + 0.5, (i % 37) as f32 * 7.1 + 0.5);
-            for (dx, dy) in [(PERIOD, 0.0), (0.0, PERIOD), (-PERIOD, 2.0 * PERIOD)] {
-                let (u, v) = (x + dx, y + dy);
-                assert!((tvalue(x, y, 4.3, 9) - tvalue(u, v, 4.3, 9)).abs() < 1e-4);
-                assert!((tperlin(x, y, 19.0, 9) - tperlin(u, v, 19.0, 9)).abs() < 1e-4);
-                assert!((tfbm(x, y, 40.0, 9, 4) - tfbm(u, v, 40.0, 9, 4)).abs() < 1e-3);
-                let (a, b) = (tworley(x, y, 6.5, 5.5, 9, 0.9), tworley(u, v, 6.5, 5.5, 9, 0.9));
-                assert!((a.f1 - b.f1).abs() < 1e-3 && a.id == b.id);
-                assert_eq!(tunit(x, y, 3), tunit(u, v, 3));
-                let d = twave(u, v, 38.0, 15.0) - twave(x, y, 38.0, 15.0);
-                assert!((d - d.round()).abs() < 1e-3);
-                assert!((tvalue2(x, y, 9.0, 3.2, 9) - tvalue2(u, v, 9.0, 3.2, 9)).abs() < 1e-4);
-            }
-        }
     }
 }

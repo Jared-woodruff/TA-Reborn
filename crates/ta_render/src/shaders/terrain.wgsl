@@ -15,6 +15,16 @@ struct VsOut {
     @location(5) life_b: vec4<f32>,
 };
 
+// Rocks adrift in space (`SPACE`) have no ground beyond their map's edges, so there `beyond` tells what a place is: 0 its
+// rocks, up to 1 at the void's nearest vertices, down to this where something is built across it.
+const BUILT: f32 = -1.0;
+
+// Whether heightmap vertex `c` of a world in space is void: 2, else 0.
+fn ground_mark(c: vec2<i32>) -> f32 {
+    let mark = textureLoad(heightmap, clamp(c, vec2<i32>(0), vec2<i32>(params.cells) - 1), 0).g;
+    return select(mark, mark - 4.0, mark > 3.5);
+}
+
 // Six vertices a cell, its two triangles (see `mesh_corner`).
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32, @location(0) chunk: vec2<u32>) -> VsOut {
@@ -26,16 +36,23 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(0) chunk: vec2<u32>) -> VsO
 
     var out: VsOut;
     out.clip = frame.view_proj * vec4<f32>(world, 1.0);
-    // In space a cell whose four corners are void (marked in the heightmap's second channel,
-    // terrain.rs's VOID_MARK) is nothing: its triangles fall outside the view, and the sky shows
-    // through.
-    if (frame.liquid.y > 0.5 && textureLoad(heightmap, clamp(origin, vec2<i32>(0), vec2<i32>(params.cells) - 1), 0).g > 1.5) {
-        out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
-    }
     out.world = world;
     out.art_px = vec2<f32>(world.x, world.z - h * 0.5);
     out.normal = vertex_normal(cell);
     out.beyond = 0.0;
+    // In space a triangle whose three corners are void (marked in the heightmap's second channel,
+    // terrain.rs's VOID_MARK) is nothing: it falls outside the view, and the sky shows through.
+    // (What is built across the void between rocks is marked too: BUILT_MARK.)
+    if (frame.liquid.y > 0.5) {
+        let first = vi % 6u / 3u * 3u;
+        if (min(ground_mark(mesh_corner(origin, first)), min(ground_mark(mesh_corner(origin, first + 1u)), ground_mark(mesh_corner(origin, first + 2u)))) > 1.5) {
+            out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+        }
+        if (SPACE) {
+            let mark = textureLoad(heightmap, clamp(cell, vec2<i32>(0), vec2<i32>(params.cells) - 1), 0).g;
+            out.beyond = select(select(0.0, 1.0, mark > 1.5), BUILT, mark > 3.5);
+        }
+    }
     out.life_a = vec4<f32>(0.0);
     out.life_b = vec4<f32>(0.0);
     if (frame.rain.z > 0.0) {
@@ -93,10 +110,12 @@ const FACE_SLOPE: f32 = 2.5;
 const FACE_CRAG: f32 = 10.0;
 const FACE_STRATA: f32 = 11.0;
 const FACE_COLUMNS: f32 = 12.0;
+const FACE_HULL: f32 = 13.0;
 
 // The world's face at `world` on a wall that faces `n` (`dwx`, `dwy`: the position's change per
-// screen pixel), `fine` of its fine copy (0..1).
-fn wall_face(world: vec3<f32>, n: vec3<f32>, dwx: vec3<f32>, dwy: vec3<f32>, fine: f32) -> Face {
+// screen pixel), `fine` of its fine copy (0..1); a hull's where the wall is `built`.
+fn wall_face(world: vec3<f32>, n: vec3<f32>, dwx: vec3<f32>, dwy: vec3<f32>, fine: f32, built: bool) -> Face {
+    let own = select(detail_world.walls.xyz, vec3<f32>(FACE_HULL, 128.0, 51.0), built);
     // It stands one of four ways round the compass and as steep as a cliff or a mountainside
     // (drawn out down the slope, so that it is not squeezed there): the way that fits most nearly,
     // and, where the next fits nearly as well, that mixed in, the stones that stand out further
@@ -131,19 +150,20 @@ fn wall_face(world: vec3<f32>, n: vec3<f32>, dwx: vec3<f32>, dwy: vec3<f32>, fin
         let along = vec2<f32>(ways[which % 4u].y, -ways[which % 4u].x);
         // (A canyon's beds alike on both, so that they run on level from a cliff to a slope; basalt
         // stands in columns on a cliff only, and lies broken on a slope.)
-        let drawn = select(select(1.05, 1.5, which >= 4u), 1.25, detail_world.walls.x == FACE_STRATA);
-        let layer = i32(select(detail_world.walls.x, FACE_CRAG, which >= 4u && detail_world.walls.x == FACE_COLUMNS));
+        let drawn = select(select(1.05, 1.5, which >= 4u), 1.25, own.x == FACE_STRATA);
+        let layer = i32(select(own.x, FACE_CRAG, which >= 4u && own.x == FACE_COLUMNS));
         // (Bent slowly, a few units, so that its repeats do not stand in line; a bed of rock stays
-        // nearly level.)
+        // nearly level, and a hull's beams are straight.)
         let u = dot(world.xz, along);
-        let bent = vec2<f32>(u + 7.0 * sin(world.y * 0.024 + u * 0.011), -world.y * drawn + 5.0 * sin(u * 0.0103 + 2.0) + 2.0 * sin(u * 0.031));
+        let bend = vec2<f32>(7.0 * sin(world.y * 0.024 + u * 0.011), 5.0 * sin(u * 0.0103 + 2.0) + 2.0 * sin(u * 0.031));
+        let bent = vec2<f32>(u, -world.y * drawn) + bend * select(1.0, 0.0, PLATED || built);
         let dx = vec2<f32>(dot(dwx.xz, along), -dwx.y * drawn);
         let dy = vec2<f32>(dot(dwy.xz, along), -dwy.y * drawn);
         var light = 1.0;
         var slope = vec2<f32>(0.0);
         var height = 0.0;
         for (var i = 0u; i < select(1u, 2u, fine > 0.0); i++) {
-            let size = select(detail_world.walls.y, detail_world.walls.z, i == 1u);
+            let size = select(own.y, own.z, i == 1u);
             let k = select(1.0, WALL_FINE * fine, i == 1u);
             let t = textureSampleGrad(detail_maps, detail_sampler, bent / size + select(vec2<f32>(0.0), vec2<f32>(0.37, 0.11), i == 1u), layer, dx / size, dy / size);
             light *= 1.0 + (t.r * 255.0 / 128.0 - 1.0) * k;
@@ -164,13 +184,13 @@ fn wall_face(world: vec3<f32>, n: vec3<f32>, dwx: vec3<f32>, dwy: vec3<f32>, fin
 const WALL_FINE: f32 = 0.45;
 
 // A wall of colour `base` facing `n` with the face `face` on it, `ground` the colour of the ground of
-// the region, which lies on its ledges (moss, sand, snow; `walls.w`, how much).
-fn wall_surface(n: vec3<f32>, base: vec3<f32>, face: Face, ground: vec3<f32>, reborn: f32) -> Rock {
+// the region, which lies on its ledges (moss, sand, snow; `cover`, how much).
+fn wall_surface(n: vec3<f32>, base: vec3<f32>, face: Face, ground: vec3<f32>, cover: f32, reborn: f32) -> Rock {
     let lit = clamp(frame.sun_color.a / 0.35, 0.0, 1.2);
     let normal = normalize(n - (face.slope - n * dot(n, face.slope)) * lit * mix(0.6, 1.0, reborn));
     // (Thinning out towards a ledge's edge and into its cracks: with a hard edge it was
     // camouflage paint.)
-    let ledge = smoothstep(0.42, 0.98, normal.y) * smoothstep(0.4, 1.15, face.light) * detail_world.walls.w * mix(0.6, 1.0, reborn);
+    let ledge = smoothstep(0.42, 0.98, normal.y) * smoothstep(0.4, 1.15, face.light) * cover * mix(0.6, 1.0, reborn);
     return Rock(mix(base, ground, ledge) * mix(1.0, face.light, mix(0.7, 1.0, reborn)), normal);
 }
 
@@ -853,7 +873,7 @@ fn macro_ground(c: vec3<f32>, xz: vec2<f32>, footprint: f32, beyond: f32) -> vec
     let fade = 1.0 - smoothstep(0.0, 128.0, beyond);
     let fine_h = textureSampleLevel(heightmap, linear_clamp, uv, 1.0);
     let hollow = clamp((textureSampleLevel(heightmap, linear_clamp, uv, 4.0).r - fine_h.r) * 255.0 / 10.0, -1.0, 1.0) * fade;
-    let shore = smoothstep(0.02, 0.35, textureSampleLevel(heightmap, linear_clamp, uv, 3.5).g) * (1.0 - fine_h.g) * fade;
+    let shore = smoothstep(0.02, 0.35, textureSampleLevel(heightmap, linear_clamp, uv, 3.5).g) * saturate(1.0 - fine_h.g) * fade;
     // (Its noise in loops, written once each: see `noise_sum`.)
     let region = noise_sum(array<vec2<f32>, 4>(xz / g.w, xz / (0.45 * g.w) + vec2<f32>(3.7, 1.3), vec2<f32>(0.0), vec2<f32>(0.0)), vec4<f32>(1.0, 0.5, 0.0, 0.0), 2u, 0.0);
     let warp = noise_at(array<vec2<f32>, 4>(xz / (1.6 * g.z) + vec2<f32>(5.1, 2.2), xz / (1.6 * g.z) + vec2<f32>(-3.3, 8.4), vec2<f32>(0.0), vec2<f32>(0.0)), 2u).xy * 0.6 * g.z;
@@ -949,6 +969,35 @@ fn map_overlay_color(lit: vec3<f32>, world: vec3<f32>, footprint: f32) -> vec3<f
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return ground_color(in, art_filter(in), false);
+}
+
+// How far inside its rock's ragged edge a place in space lies (in shares of the slab's side, below 0 outside): the
+// side ends where the stone broke off, further down here than there, not along the cells.
+fn rock_edge(in: VsOut) -> f32 {
+    let p = in.world.xz + in.world.y * vec2<f32>(0.41, -0.33);
+    let at = array<vec2<f32>, 4>(p / 23.0, p / 9.0 + 3.7, p / 3.6 + 8.1, p / 1.5 + 1.3);
+    return noise_sum(at, vec4<f32>(0.55, 0.38, 0.17, 0.08), 4u, 0.74) - in.beyond;
+}
+
+// The ground of rocks adrift in space.
+@fragment
+fn fs_space(in: VsOut) -> Covered {
+    let art = art_filter(in);
+    let edge = rock_edge(in);
+    let share = saturate(edge / max(fwidth(edge), 1e-4) + 0.5);
+    if (in.beyond > 0.0 && share <= 0.0) {
+        discard;
+    }
+    let all = (1u << SCENE_SAMPLES) - 1u;
+    return Covered(ground_color(in, art, false), select(all, handover_mask(in.clip.xy, share, SCENE_SAMPLES), in.beyond > 0.0));
+}
+
+// Its depth, for ray tracing.
+@fragment
+fn fs_space_depth(in: VsOut) {
+    if (in.beyond > 0.0 && rock_edge(in) < 0.0) {
+        discard;
+    }
 }
 
 // The ground mirrored in the water (the reflection pass, see reflection.rs): only what lies
@@ -1174,12 +1223,21 @@ fn snow_life(xz: vec2<f32>, h: Heading, f: LifeFields, footprint: f32, wind: f32
     return l;
 }
 
+// How much of the paint is a lamp's, on plating: the purest and brightest colours alone, which the forge
+// leaves whole (`lamp` in terrain_plating.rs) as nothing else.
+fn lamp_of(paint: vec3<f32>) -> f32 {
+    let most = max(paint.r, max(paint.g, paint.b));
+    let least = min(paint.r, min(paint.g, paint.b));
+    return smoothstep(0.7, 0.92, most) * smoothstep(0.55, 0.8, 1.0 - least / max(most, 1e-3));
+}
+
 // The ground's colour at a fragment; `mirror` in the water's reflection (the swash zone's foam,
 // a sliver lying on the beach, is left out of it there).
 fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     // How far beyond the map the ground lies (0 on the map): only the skirt's shader has ground
     // there (`FAR_LAND`), and the map's leaves out everything beyond it.
     let in_beyond = select(0.0, in.beyond, FAR_LAND);
+    let built = SPACE && in.beyond < 0.5 * BUILT;
     var lod = art.lod;
     var sharp = art.sharp;
     let footprint = art.footprint;
@@ -1484,7 +1542,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     var wall_share = max(max(stretched * mix(0.8, 1.0, reborn), steep * mix(0.35, 1.0, reborn)), rocky);
     var face = Face(1.0, vec3<f32>(0.0), 0.5);
     if (wall > 0.0) {
-        face = wall_face(in.world, n, art.dwx, art.dwy, finish * detail_k);
+        face = wall_face(in.world, n, art.dwx, art.dwy, finish * detail_k, built);
         // Where a wall begins and ends, its own stones say: the furthest out stand in the grass
         // before the rest of the rock does, and the ground lies in between them (as long as the
         // pixels are fine enough to show them, else an even edge).
@@ -1706,6 +1764,17 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         albedo = mix(vec3<f32>(luminance(albedo)), mat_check.rgb, mat_check.a);
     }
 
+    // How much of it is a lamp's, on plating and in space (not on the sides TA's camera had edge-on, down which the paint
+    // is drawn out).
+    var lamp = 0.0;
+    if ((PLATED || SPACE) && beyond_on()) {
+        lamp = lamp_of(painted_albedo) * smoothstep(0.1, 0.3, painted);
+        // (Nor on a rock's side below a deck, where the picture shows what hangs under that.)
+        if (SPACE && !built) {
+            lamp *= 1.0 - wall;
+        }
+    }
+
     // Walls: the world's wall material in the ground's colours around, the paint's own light
     // and smears gone (the art averaged over 16 px or so, much less saturated on most worlds,
     // at least three quarters as light as the ground of the region on most worlds: TA painted
@@ -1718,7 +1787,7 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
         let region = shown_color(art_sample(shown.px, 8.0, 0.0), shown);
         // The ground that lies on its ledges: what is painted round it, not the sea by it.
         var ground = mix(shown_color(art_sample(shown.px, 6.0, 0.0), shown), shore.strand, sea_painted);
-        let m = wall_material();
+        let m = select(wall_material(), 8u, built);
         let keep = detail_world.flags.z;
         var base = mix(vec3<f32>(luminance(wide)), wide, keep) * MATERIAL_TINT[m];
         // (Where TA painted a whole slope near black, its shade, the region is no guide: as
@@ -1742,8 +1811,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
             let paint = mix(shown_color(art_sample(shown.px, 2.5, 0.0), shown), shore.strand, sea_painted);
             base = mix(mix(vec3<f32>(luminance(paint)), paint, 0.85), base, turned);
         }
-        let rock = wall_surface(n, base, face, ground, reborn);
+        let rock = wall_surface(n, base, face, ground, select(detail_world.walls.w, 0.0, built), reborn);
         wall_k = wall_share * (1.0 - murk);
+        // (The lamps in a hull's sides stay where they are painted.)
+        wall_k *= 1.0 - lamp;
         albedo = mix(albedo, rock.color, wall_k);
         relief_n = normalize(mix(relief_n, rock.normal, wall_k));
     }
@@ -1920,6 +1991,10 @@ fn ground_color(in: VsOut, art: ArtFilter, mirror: bool) -> vec4<f32> {
     }
     if (ao < 1.0) {
         lit = (albedo_sun * sunlit + albedo * frame.night.rgb) * ao + albedo * point * (0.5 + 0.5 * ao);
+    }
+    if (PLATED || SPACE) {
+        // The hull's lamps shine by themselves, by day as well, and at night as bright as then.
+        lit += painted_albedo * lamp * mix(0.45, 1.5, frame.night.a) * (1.0 - murk);
     }
     // Dry surfaces have material response too: broad metal reflections, a restrained ice
     // sheen, and faint dielectric highlights. Finite-width lobes and filtered relief keep

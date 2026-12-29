@@ -324,23 +324,23 @@ do = "lightning"
 at = [5150, 7650]
 [[camera.key]]
 t = 0
-eye = [5670, 8815]
+eye = [6030, 8815]
 height = 13
-look = [5640, 8620]
+look = [5960, 8620]
 look_height = 38
 fov = 52
 [[camera.key]]
 t = 4.5
-eye = [5560, 9010]
-height = 34
-look = [5740, 8770]
+eye = [5990, 9010]
+height = 44
+look = [5920, 8770]
 look_height = 34
 fov = 50
 [[camera.key]]
 t = 9
-eye = [5080, 9330]
-height = 110
-look = [5820, 9130]
+eye = [5330, 9400]
+height = 130
+look = [5860, 9130]
 look_height = 10
 fov = 48
 [[camera.key]]

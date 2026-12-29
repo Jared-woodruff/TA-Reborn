@@ -158,6 +158,16 @@
   plates with sunken seams and bolts that catch the light, soot, rust, hazard stripes, and gunfire
   flashing back from the deck at night. Every plate lies where Total Annihilation painted it; up close
   they were a quilt of pale pink and green. The classic camera and the Classic world are as they were.
+- TA Reborn's own 29 maps have new land and new art, painted as Total Annihilation's artists painted
+  theirs. Crags, buttresses and gullies break up the cliffs, coves and points the coasts, roads bend
+  from base to base, and in the open lie hills, buttes, pools and craters, and on the worlds of
+  fire heaps of lava and pits still burning. The three metal maps are hulls of plates, ducts, fans and
+  tanks, with silos, domes, stepped towers and wells of coolant on their decks. The three in space are
+  rocks with torn edges, joined by long steel gantries with lamps along them. The land has moved, so games
+  saved and battles recorded on these maps before no longer match them: the game says so, and asks before
+  it opens one.
+- On those maps a tank can drive to every deposit and vent that lies on a base's ground. Forests had
+  walled in 137 of them, on 14 of the maps.
 - Units and worlds have a style each: UNIT STYLE and WORLD STYLE (Options, GRAPHICS) take the place
   of ART STYLE, so TA's own units can stand on Reborn's ground, or the other way round. If you had
   chosen Enhanced Classic, both stay with it.
@@ -444,6 +454,8 @@
   by themselves as cards came into view, and the keyboard lost the one it was on.
 - The south shore of The Gauntlet, and the bottom edge of many other maps, is no longer cut into
   squares, and the modern camera no longer shows square patches of sand there.
+- The map editor's red over impassable ground lies evenly. Over the void of a map in space it was full
+  of streaks.
 - An enemy's metal extractor in sight no longer shows a second, jerking mill over its own.
 - A submarine's pieces sink through the water when it is destroyed instead of flying out of it.
 - With hundreds of mods installed the load order is drawn faster, and the names of the mods a mod

@@ -193,7 +193,7 @@ pub fn drawn_field(width: u32, height: u32) -> Option<std::sync::Arc<HeightField
 /// is split along the diagonal whose ends differ less, so a slope running across the other
 /// diagonal is drawn as the straight slope it is, not as a step a cell (a cliff's lip running
 /// from south-west to north-east was a staircase); gentle ground keeps the one split. The
-/// terrain shaders (`split_flipped` in terrain_common.wgsl) and TA Reborn's map generator
+/// terrain shaders (`split_flipped` in ground_mesh.wgsl) and TA Reborn's map generator
 /// (`Field::sample_tri`) use the same rule. (The simulation keeps the one split: things
 /// standing on a flipped cell are drawn at the drawn ground's height.)
 pub fn split_flipped([h00, h10, h01, h11]: [f32; 4]) -> bool {
@@ -314,6 +314,9 @@ struct TerrainEdit {
     /// as nothing (a world in space, see `set_space`).
     void: Vec<bool>,
     space: bool,
+    /// Its vertices' [`void_marks`], once it is, and whether they are those of a `built` world.
+    marks: Vec<f32>,
+    marks_built: bool,
     /// The tile atlas, its tiles a row, and what showing the tiles otherwise than painted needs (see
     /// `show_tiles`): the tiles (palette indices) and the palette, the tile shown at each tile
     /// position, and the tiles whose strands are painted over (once asked for).
@@ -351,27 +354,32 @@ pub(crate) struct GroundKind {
     pub shores: bool,
     /// It is a metal world's, shown as plating (see terrain_plating.rs).
     pub plated: bool,
+    /// It is that of rocks adrift in space ([`TerrainGpu::in_space`]): their edges are ragged, and what is built across
+    /// the void is of steel. (No ground lies beyond such a map, nor has it shores.)
+    pub space: bool,
 }
 
 impl GroundKind {
     /// Every kind, in the order of its [`GroundKind::index`].
-    pub(crate) const ALL: [GroundKind; 8] = {
-        let mut all = [GroundKind { beyond: false, shores: false, plated: false }; 8];
+    pub(crate) const ALL: [GroundKind; 9] = {
+        let mut all = [GroundKind { beyond: false, shores: false, plated: false, space: false }; 9];
         let mut i = 0;
         while i < 8 {
-            all[i] = GroundKind { beyond: i & 1 != 0, shores: i & 2 != 0, plated: i & 4 != 0 };
+            all[i] = GroundKind { beyond: i & 1 != 0, shores: i & 2 != 0, plated: i & 4 != 0, space: false };
             i += 1;
         }
+        all[8].space = true;
         all
     };
 
     fn index(self) -> usize {
-        self.beyond as usize | (self.shores as usize) << 1 | (self.plated as usize) << 2
+        if self.space { 8 } else { self.beyond as usize | (self.shores as usize) << 1 | (self.plated as usize) << 2 }
     }
 
     /// Its name, for its pipeline's label and its shader's in the tests.
     pub(crate) fn name(self) -> String {
-        format!("terrain{}{}{}", if self.beyond { "_far" } else { "" }, if self.shores { "_shores" } else { "" }, if self.plated { "_plated" } else { "" })
+        let told = [(self.space, "_space"), (self.beyond, "_far"), (self.shores, "_shores"), (self.plated, "_plated")];
+        told.iter().filter(|(is, _)| *is).fold("terrain".to_owned(), |name, (_, word)| name + word)
     }
 }
 
@@ -379,13 +387,15 @@ pub struct TerrainPipeline {
     pub layout: wgpu::BindGroupLayout,
     /// The scene pass's, one for each [`GroundKind`]: the plain ones and, but on Direct3D 12, the shores'
     /// are made with the renderer, the rest for the first map that needs them ([`crate::Renderer::make_ground`]).
-    scene: [std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>>; 8],
+    scene: [std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>>; 9],
     /// The map's ground and the ground beyond it mirrored in the water (reflection.rs): only what
     /// stands above it, its shores as TA painted them.
     pub(crate) reflection: wgpu::RenderPipeline,
     pub(crate) skirt_reflection: wgpu::RenderPipeline,
-    /// Ray tracing's depth prepass (raytrace.rs): the map's ground, depth only, single-sampled.
+    /// Ray tracing's depth prepass (raytrace.rs): the map's ground, depth only, single-sampled; and a world's in
+    /// space, made for the first one.
     pub(crate) prepass: Option<wgpu::RenderPipeline>,
+    space_prepass: Option<std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>>>,
     /// The ground's detail materials (group 2 of the terrain's pipelines).
     pub detail: wgpu::BindGroup,
 }
@@ -395,13 +405,13 @@ pub struct TerrainPipeline {
 /// points. `common.wgsl` is prepended by [`crate::util::shader`].
 ///
 /// The terrain shader for one kind of ground: with what only the ground beyond the map's edges needs,
-/// or its shores drawn, or a metal world's plating, or without. Only the pipelines that need it carry
+/// or its shores drawn, or a metal world's plating, or a world in space, or without. Only the pipelines that need it carry
 /// that code: a fragment shader runs as slowly as its longest path makes it, however rarely taken, and
 /// the map's ground drew some tenth slower for the far land's, again for the shores' and a twentieth for
 /// the plating's.
-pub(crate) fn shader_source_for(GroundKind { beyond, shores, plated }: GroundKind) -> String {
+pub(crate) fn shader_source_for(GroundKind { beyond, shores, plated, space }: GroundKind) -> String {
     format!(
-        "const FAR_LAND: bool = {beyond};\nconst SHORES: bool = {shores};\nconst PLATED: bool = {plated};\n{}\n{}\n{}\n{}\n{}",
+        "const FAR_LAND: bool = {beyond};\nconst SHORES: bool = {shores};\nconst PLATED: bool = {plated};\nconst SPACE: bool = {space};\n{}\n{}\n{}\n{}\n{}",
         crate::wgsl!("ground_mesh.wgsl"),
         crate::wgsl!("terrain_common.wgsl"),
         crate::wgsl!("noise.wgsl"),
@@ -515,40 +525,133 @@ pub(crate) fn height_texels(display: &[f32], sea: f32) -> Vec<f32> {
     display.iter().flat_map(|&h| [h / 255.0, if h < sea { 1.0 } else { 0.0 }]).collect()
 }
 
-/// On a world in space: how far below the rock beside it the edge of a rock is drawn (its slab's
-/// thickness), and the mark (in the heightmap's second channel, the under-sea mask, which a
-/// world without a sea has no other use for) of a cell drawn as nothing: the terrain's vertex
-/// shader (`vs_main`) leaves the cells whose four corners are all void out.
+/// On a world in space: how far below what is built across the void (see [`bridges`]) its sides are
+/// drawn, and what a void vertex is marked with in the heightmap's second channel, over the under-sea
+/// mask: the terrain's vertex shader (`vs_main`) leaves out the triangles whose three corners are all
+/// void. (By the triangle, not by the cell: beside a rock's edge that runs aslant half a cell of nothing
+/// hung under every step of it, a row of teeth.) [`BUILT_MARK`] is added to it by what is built.
 pub const VOID_SLAB: f32 = 30.0;
 pub const VOID_MARK: f32 = 2.0;
+pub const BUILT_MARK: f32 = 4.0;
 
-/// A world in space's ground (`drawn`, the heights as drawn, `w` x `h` vertices; `void`, the void
-/// cells): each void vertex beside the rock drawn a slab's thickness below the rock round it (the
-/// rock's edge a level slab, not dropping to the void's own height). Returns which cells have all
-/// four corners void, to be left out.
-fn space_ground(drawn: &mut [f32], void: &[bool], w: usize, h: usize) -> Vec<bool> {
-    let (wi, hi) = (w as i64, h as i64);
-    let at = |x: i64, z: i64| (z.clamp(0, hi - 1) * wi + x.clamp(0, wi - 1)) as usize;
-    let rock = drawn.to_vec();
-    for z in 0..hi {
-        for x in 0..wi {
-            let i = at(x, z);
-            if !void[i] {
+/// How thick a rock is drawn at its edge over the void at vertex (`x`, `z`): between 22 and 66 units, wandering
+/// from place to place, so that it ends below as broken as above.
+fn rock_slab(x: i64, z: i64) -> f32 {
+    let at = |x: i64, z: i64| {
+        let v = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77);
+        let v = (v ^ v >> 15).wrapping_mul(0x2C1B_3C6D);
+        ((v ^ v >> 13) & 0xFFFF) as f32 / 65535.0
+    };
+    // (Forms some five cells wide, and each cell's own.)
+    let (cx, cz) = (x.div_euclid(5), z.div_euclid(5));
+    let (s, t) = (x.rem_euclid(5) as f32 / 5.0, z.rem_euclid(5) as f32 / 5.0);
+    let (s, t) = (s * s * (3.0 - 2.0 * s), t * t * (3.0 - 2.0 * t));
+    let row = |z: i64| at(cx, z) + (at(cx + 1, z) - at(cx, z)) * s;
+    22.0 + 34.0 * (row(cz) + (row(cz + 1) - row(cz)) * t) + 10.0 * at(x + 7919, z)
+}
+
+/// What is built across the void, as far as a map tells: ground no wider than a bridge, void on both its sides, its
+/// edges straight for eight cells or more (along the map's axes or aslant). No rock is as straight.
+fn bridges(void: &[bool], w: usize, h: usize) -> Vec<bool> {
+    const WIDE: usize = 14;
+    const LONG: usize = 8;
+    let mut built = vec![false; w * h];
+    // (Along x, then along z; `at` the vertex `k` along and `j` across.)
+    for (along, across, turned) in [(w, h, false), (h, w, true)] {
+        let at = |k: usize, j: usize| if turned { k * w + j } else { j * w + k };
+        // The narrow stretches of ground across at each place along: from where to where.
+        let runs: Vec<Vec<(i64, i64)>> = (0..along)
+            .map(|k| {
+                let mut list = Vec::new();
+                let mut from = None;
+                for j in 1..across {
+                    let (now, before) = (void[at(k, j)], void[at(k, j - 1)]);
+                    if before && !now {
+                        from = Some(j);
+                    } else if now && !before && let Some(a) = from.take() && j - a <= WIDE * 3 / 2 {
+                        list.push((a as i64, j as i64));
+                    }
+                }
+                list
+            })
+            .collect();
+        for lean in [0i64, 1, -1] {
+            // (Those aslant are found along x alone: they are the same along z.)
+            if lean != 0 && turned {
                 continue;
             }
-            let (mut sum, mut n) = (0.0f32, 0.0f32);
-            for (dx, dz) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
-                if !void[at(x + dx, z + dz)] {
-                    sum += rock[at(x + dx, z + dz)];
-                    n += 1.0;
+            let wide = if lean == 0 { WIDE } else { WIDE * 3 / 2 } as i64;
+            let mut k = 0;
+            // How long each stretch runs on straight: counted from its first place along.
+            let mut seen: Vec<Vec<bool>> = runs.iter().map(|r| vec![false; r.len()]).collect();
+            while k < along {
+                for n in 0..runs[k].len() {
+                    if seen[k][n] || runs[k][n].1 - runs[k][n].0 > wide {
+                        continue;
+                    }
+                    let mut chain = vec![(k, runs[k][n])];
+                    seen[k][n] = true;
+                    while let Some(&(at, (a, b))) = chain.last()
+                        && let Some(m) = runs.get(at + 1).and_then(|r| r.iter().position(|&r| r == (a + lean, b + lean)))
+                    {
+                        seen[at + 1][m] = true;
+                        chain.push((at + 1, runs[at + 1][m]));
+                    }
+                    if chain.len() >= LONG {
+                        for (k, (a, b)) in chain {
+                            (a..b).for_each(|j| built[at(k, j as usize)] = true);
+                        }
+                    }
                 }
-            }
-            if n > 0.0 {
-                drawn[i] = sum / n - VOID_SLAB;
+                k += 1;
             }
         }
     }
-    (0..hi).flat_map(|z| (0..wi).map(move |x| (x, z))).map(|(x, z)| void[at(x, z)] && void[at(x + 1, z)] && void[at(x, z + 1)] && void[at(x + 1, z + 1)]).collect()
+    built
+}
+
+/// The marks of a world in space's vertices (`void`, the void cells of its `w` x `h`): 0, [`VOID_MARK`] on the
+/// void, [`BUILT_MARK`] more on what is built across it and on the void beside that. (A metal world, `metal`, is all
+/// built, its shafts cut square: nothing there is told from anything.)
+fn void_marks(void: &[bool], w: usize, h: usize, metal: bool) -> Vec<f32> {
+    if metal {
+        return void.iter().map(|&v| if v { VOID_MARK } else { 0.0 }).collect();
+    }
+    let built = bridges(void, w, h);
+    let (wi, hi) = (w as i64, h as i64);
+    (0..w * h)
+        .map(|i| {
+            if !void[i] {
+                return if built[i] { BUILT_MARK } else { 0.0 };
+            }
+            let round = ground_round(|k| !void[k], (i % w) as i64, (i / w) as i64, wi, hi);
+            let (n, laid) = round.fold((0, 0), |(n, laid), k| (n + 1, laid + built[k] as i32));
+            VOID_MARK + if laid * 2 > n { BUILT_MARK } else { 0.0 }
+        })
+        .collect()
+}
+
+/// The vertices round (`x`, `z`) that `ground` says are ground.
+fn ground_round(ground: impl Fn(usize) -> bool, x: i64, z: i64, w: i64, h: i64) -> impl Iterator<Item = usize> {
+    [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+        .into_iter()
+        .map(move |(dx, dz)| ((z + dz).clamp(0, h - 1) * w + (x + dx).clamp(0, w - 1)) as usize)
+        .filter(move |&k| ground(k))
+}
+
+/// A world in space's ground (`drawn`, the heights as drawn, `w` x `h` vertices, the first of them the map's vertex
+/// `first`; `marks`, theirs, see [`void_marks`]): each void vertex beside the rock drawn a slab's thickness below the
+/// rock round it (the rock's edge a slab, not dropping to the void's own height).
+fn space_ground(drawn: &mut [f32], marks: &[f32], w: usize, h: usize, first: [u32; 2], metal: bool) {
+    let rock = drawn.to_vec();
+    let is_void = |k: usize| marks[k] % BUILT_MARK >= VOID_MARK;
+    for i in (0..w * h).filter(|&i| is_void(i)) {
+        let (x, z) = (i % w, i / w);
+        let (sum, n) = ground_round(|k| !is_void(k), x as i64, z as i64, w as i64, h as i64).fold((0.0f32, 0.0f32), |(sum, n), k| (sum + rock[k], n + 1.0));
+        if n > 0.0 {
+            drawn[i] = sum / n - if metal || marks[i] > BUILT_MARK { VOID_SLAB } else { rock_slab(first[0] as i64 + x as i64, first[1] as i64 + z as i64) };
+        }
+    }
 }
 
 /// Box-filtered mip chain of a `width` x `height` image of `channels` interleaved floats per
@@ -592,9 +695,9 @@ fn update_float_mips(levels: &mut [(u32, u32, Vec<f32>)], channels: usize, rect:
 
 /// Writes the drawn heights of the vertices of `rect` (`[x0, z0, x1, z1)` of `display`, `width`
 /// a row) into the heightmap's levels (level 0 as [`height_texels`] lays it out) and filters the
-/// coarser ones again; the rectangle changed at each level. The cells left out in space keep
-/// their [`VOID_MARK`]: which they are is the map's void, not its heights (see
-/// [`TerrainGpu::redraw`]).
+/// coarser ones again; the rectangle changed at each level. The void's vertices in space keep
+/// their [`VOID_MARK`], and what is built there its own: which they are is the map's void, not its
+/// heights (see [`TerrainGpu::redraw`]).
 fn update_height_mips(levels: &mut [(u32, u32, Vec<f32>)], display: &[f32], width: u32, rect: [u32; 4], sea: f32) -> Vec<[u32; 4]> {
     let [x0, z0, x1, z1] = rect;
     for z in z0..z1 {
@@ -603,7 +706,7 @@ fn update_height_mips(levels: &mut [(u32, u32, Vec<f32>)], display: &[f32], widt
             let d = display[i];
             let texel = &mut levels[0].2[i * 2..i * 2 + 2];
             texel[0] = d / 255.0;
-            if texel[1] != VOID_MARK {
+            if texel[1] < VOID_MARK {
                 texel[1] = if d < sea { 1.0 } else { 0.0 };
             }
         }
@@ -709,10 +812,11 @@ impl GroundPipelines {
     /// A pipeline of the scene pass, or with `mirrored` of the reflection pass, for the map's ground or
     /// (`skirt`) for the ground beyond it, whose shader `shader` is. The skirt's is blended by its
     /// alpha: 1 but where a battle's shelf dissolves into the clouds (see `shelf` in
-    /// terrain_common.wgsl).
-    fn make(&self, label: &str, shader: &wgpu::ShaderModule, skirt: bool, mirrored: bool) -> wgpu::RenderPipeline {
+    /// terrain_common.wgsl). In `space` it picks the samples it covers: its rocks' edges are ragged.
+    fn make(&self, label: &str, shader: &wgpu::ShaderModule, skirt: bool, mirrored: bool, space: bool) -> wgpu::RenderPipeline {
         let blended = skirt && !mirrored;
         let buffers = [Some(if skirt { crate::sky::SKIRT_VERTEX_LAYOUT } else { CHUNK_INSTANCES })];
+        let constants = [("SCENE_SAMPLES", self.samples as f64)];
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&self.layout),
@@ -722,14 +826,29 @@ impl GroundPipelines {
             multisample: wgpu::MultisampleState { count: if mirrored { 1 } else { self.samples }, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: shader,
-                entry_point: Some(if mirrored { "fs_reflection" } else { "fs_main" }),
+                entry_point: Some(if mirrored { "fs_reflection" } else if space { "fs_space" } else { "fs_main" }),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.hdr_format,
                     blend: blended.then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: if blended { wgpu::ColorWrites::COLOR } else { wgpu::ColorWrites::ALL },
                 })],
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions { constants: if space { &constants } else { &[] }, ..Default::default() },
             }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    /// The depth prepass of the map's ground (in `space`, its rocks' edges ragged as in the scene).
+    fn make_prepass(&self, shader: &wgpu::ShaderModule, space: bool) -> wgpu::RenderPipeline {
+        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("terrain depth prepass"),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_main"), buffers: &[Some(CHUNK_INSTANCES)], compilation_options: Default::default() },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(crate::util::depth_state(true)),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: space.then(|| wgpu::FragmentState { module: shader, entry_point: Some("fs_space_depth"), targets: &[], compilation_options: Default::default() }),
             multiview_mask: None,
             cache: None,
         })
@@ -747,8 +866,17 @@ impl TerrainPipeline {
         self.scene[kind.index()].clone()
     }
 
-    /// The pipeline that draws ground of this kind, or while that is not there one with less.
+    /// What draws the depth of ground in space for ray tracing, where rays are traced, to make it.
+    pub(crate) fn space_depth(&self) -> Option<std::sync::Arc<crate::util::Later<wgpu::RenderPipeline>>> {
+        self.space_prepass.clone()
+    }
+
+    /// The pipeline that draws ground of this kind, or while that is not there one with less. (But in space, where
+    /// none other will do.)
     pub(crate) fn of(&self, kind: GroundKind) -> &wgpu::RenderPipeline {
+        if kind.space {
+            return std::sync::LazyLock::force(&self.scene[kind.index()]);
+        }
         let plain = GroundKind { plated: false, ..kind };
         let there = |kind: GroundKind| std::sync::LazyLock::get(&*self.scene[kind.index()]);
         there(kind).or_else(|| there(plain)).unwrap_or_else(|| std::sync::LazyLock::force(&self.scene[GroundKind { shores: false, ..plain }.index()]))
@@ -823,33 +951,25 @@ impl TerrainPipeline {
             immediate_size: 0,
         });
         let ground = GroundPipelines { device: device.clone(), layout: pl, hdr_format, samples };
-        let [map, beyond] = [false, true].map(|beyond| GroundKind { beyond, shores: false, plated: false });
+        let [map, beyond] = [false, true].map(|beyond| GroundKind { beyond, shores: false, plated: false, space: false });
         let (shader, skirt_shader) = (ground.shader(map), ground.shader(beyond));
-        let prepass = crate::util::ray_traced().then(|| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("terrain depth prepass"),
-                layout: Some(&ground.layout),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[Some(CHUNK_INSTANCES)], compilation_options: Default::default() },
-                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-                depth_stencil: Some(crate::util::depth_state(true)),
-                multisample: wgpu::MultisampleState::default(),
-                fragment: None,
-                multiview_mask: None,
-                cache: None,
-            })
+        let prepass = crate::util::ray_traced().then(|| ground.make_prepass(&shader, false));
+        let space_prepass = crate::util::ray_traced().then(|| {
+            let ground = ground.clone();
+            std::sync::Arc::new(crate::util::Later::new(Box::new(move || ground.make_prepass(&ground.shader(GroundKind { space: true, ..map }), true))))
         });
         let scene = GroundKind::ALL.map(|kind| {
             let ground = ground.clone();
             // (The plain kinds' shaders are the reflection's as well.)
             let shared = [(map, &shader), (beyond, &skirt_shader)].into_iter().find(|&(k, _)| k == kind).map(|(_, module)| module.clone());
-            std::sync::Arc::new(crate::util::Later::new(Box::new(move || ground.make(&kind.name(), &shared.unwrap_or_else(|| ground.shader(kind)), kind.beyond, false))))
+            std::sync::Arc::new(crate::util::Later::new(Box::new(move || ground.make(&kind.name(), &shared.unwrap_or_else(|| ground.shader(kind)), kind.beyond, false, kind.space))))
         });
         // (Side by side where their shaders take long to compile: see `util::side_by_side`.)
-        let now: Vec<_> = scene.iter().zip(GroundKind::ALL).filter(|(_, kind)| !kind.plated && (shores || !kind.shores)).map(|(later, _)| &**later).collect();
+        let now: Vec<_> = scene.iter().zip(GroundKind::ALL).filter(|(_, kind)| !kind.plated && !kind.space && (shores || !kind.shores)).map(|(later, _)| &**later).collect();
         let [reflection, skirt_reflection] = crate::util::with_laters(&now, || {
-            crate::util::side_by_side([&|| ground.make("terrain reflection", &shader, false, true), &|| ground.make("terrain skirt reflection", &skirt_shader, true, true)])
+            crate::util::side_by_side([&|| ground.make("terrain reflection", &shader, false, true, false), &|| ground.make("terrain skirt reflection", &skirt_shader, true, true, false)])
         });
-        TerrainPipeline { layout, scene, reflection, skirt_reflection, prepass, detail: detail.bind_group.clone() }
+        TerrainPipeline { layout, scene, reflection, skirt_reflection, prepass, space_prepass, detail: detail.bind_group.clone() }
     }
 }
 
@@ -1166,6 +1286,8 @@ impl TerrainGpu {
             built: false,
             void: map.features.iter().map(|&f| f == ta_formats::tnt::FEATURE_VOID).collect(),
             space: false,
+            marks: Vec::new(),
+            marks_built: false,
             atlas,
             atlas_cols,
             tiles: map.tiles.iter().map(|t| **t).collect(),
@@ -1322,7 +1444,8 @@ impl TerrainGpu {
             if chunks.is_empty() {
                 continue;
             }
-            pass.set_pipeline(pipeline.of(GroundKind { beyond: false, shores, plated }));
+            let space = self.in_space();
+            pass.set_pipeline(pipeline.of(GroundKind { beyond: false, shores: shores && !space, plated: plated && !space, space }));
             pass.set_vertex_buffer(0, self.instance_buffer.slice(chunks.start as u64 * 8..));
             pass.draw(0..CHUNK_VERTICES, 0..chunks.end - chunks.start);
         }
@@ -1334,7 +1457,10 @@ impl TerrainGpu {
         if self.visible_chunks == 0 {
             return;
         }
-        pass.set_pipeline(prepass);
+        pass.set_pipeline(match &pipeline.space_prepass {
+            Some(space) if self.in_space() => std::sync::LazyLock::force(space),
+            _ => prepass,
+        });
         pass.set_bind_group(1, &self.bind_group, &[]);
         pass.set_bind_group(2, &pipeline.detail, &[]);
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
@@ -1381,7 +1507,7 @@ impl TerrainGpu {
             }
         }
         // The drawn heights change as far as the smoothing reaches (see `drawn_around`).
-        let void = self.edit.space.then_some(&self.edit.void[..]);
+        let void = self.edit.space.then_some(&self.edit.marks[..]);
         let (changed, drawn) = drawn_around(w, h, &self.field.heights, sea, self.edit.built, void, [x0, z0, x1, z1]);
         let [ix0, iz0, ix1, iz1] = changed;
         // (Under the pads, if any, the ground without them: they are laid on it again.)
@@ -1448,16 +1574,28 @@ impl TerrainGpu {
     }
 
     /// Whether the map is a world in space: its void cells drawn as nothing (the sky showing
-    /// through), the rocks' edges as a slab [`VOID_SLAB`] thick, rather than as their painting
-    /// (the classic view still draws that). Whether it was drawn again (as [`Self::set_built`]).
+    /// through), the edges round them as a slab's ([`rock_slab`], or [`VOID_SLAB`] thick), rather
+    /// than as their painting (the classic view still draws that). To be told after
+    /// [`Self::set_built`]. Whether it was drawn again (as there).
     pub fn set_space(&mut self, queue: &wgpu::Queue, space: bool) -> bool {
-        let space = space && self.edit.void.iter().any(|&v| v);
-        if self.edit.space == space {
+        let e = &mut self.edit;
+        let space = space && e.void.iter().any(|&v| v);
+        let marked = !space || !e.marks.is_empty() && e.marks_built == e.built;
+        if !marked {
+            (e.marks, e.marks_built) = (void_marks(&e.void, self.field.width as usize, self.field.height as usize, e.built), e.built);
+        }
+        if marked && e.space == space {
             return false;
         }
         self.edit.space = space;
         self.redraw(queue);
         true
+    }
+
+    /// Whether it is rocks adrift in space ([`Self::set_space`]), ground of a kind of its own
+    /// ([`GroundKind::space`]); not a metal world, whose shafts are cut square.
+    pub(crate) fn in_space(&self) -> bool {
+        self.edit.space && !self.edit.built
     }
 
     /// The drawn heights made again from the map's (as built and in space or not), and
@@ -1467,7 +1605,10 @@ impl TerrainGpu {
         let (w, h) = (self.field.width, self.field.height);
         let sea = self.field.sea_level;
         let mut drawn = crate::terrain_surface::display_heights(w, h, &self.field.heights, sea, built);
-        let marks = if self.edit.space { space_ground(&mut drawn, &self.edit.void, w as usize, h as usize) } else { Vec::new() };
+        let marks: &[f32] = if self.edit.space { &self.edit.marks } else { &[] };
+        if self.edit.space {
+            space_ground(&mut drawn, marks, w as usize, h as usize, [0, 0], built);
+        }
         // (The pads, if any, laid on it again.)
         match self.pads.natural_mut() {
             Some(natural) => {
@@ -1476,13 +1617,11 @@ impl TerrainGpu {
             }
             None => self.field.display = drawn,
         }
-        let e = &mut self.edit;
         let mut texels = height_texels(&self.field.display, sea);
-        for (i, &m) in marks.iter().enumerate() {
-            if m {
-                texels[i * 2 + 1] = VOID_MARK;
-            }
+        for (i, &m) in marks.iter().enumerate().filter(|m| *m.1 > 0.0) {
+            texels[i * 2 + 1] = m;
         }
+        let e = &mut self.edit;
         e.height_mips = float_mips(w, h, 2, &texels);
         for (level, (lw, lh, data)) in e.height_mips.iter().enumerate() {
             crate::util::write_texture_level(queue, &e.heightmap, level as u32, *lw, *lh, &halves(data), 4);
@@ -1829,13 +1968,13 @@ fn occlusion_around(width: u32, height: u32, heights: &[u8], rect: [u32; 4]) -> 
 
 /// The drawn heights round a change to cells `rect` of a `width` × `height` heightmap (TA's
 /// `heights`, drawn as [`TerrainGpu::redraw`] draws the whole map: `built` or not, and in space
-/// with the map's `void` cells): the vertices whose drawn heights can change, and their heights
+/// with the map's [`void_marks`]): the vertices whose drawn heights can change, and their heights
 /// row by row, equal to drawing the whole map again. A height reaches [`DRAWN_REACH`] cells (in
 /// space a cell further: the void beside a rock is drawn a slab under it, see [`space_ground`]),
 /// so the vertices that far round the change are drawn again, from a window as far again round
 /// them (at the map's edges the window stops there, clamping as the whole map's drawing does).
-fn drawn_around(width: u32, height: u32, heights: &[u8], sea: f32, built: bool, void: Option<&[bool]>, rect: [u32; 4]) -> ([u32; 4], Vec<f32>) {
-    let reach = DRAWN_REACH + void.is_some() as u32;
+fn drawn_around(width: u32, height: u32, heights: &[u8], sea: f32, built: bool, marks: Option<&[f32]>, rect: [u32; 4]) -> ([u32; 4], Vec<f32>) {
+    let reach = DRAWN_REACH + marks.is_some() as u32;
     let grow = |[x0, z0, x1, z1]: [u32; 4]| [x0.saturating_sub(reach), z0.saturating_sub(reach), (x1 + reach).min(width), (z1 + reach).min(height)];
     let out = grow(rect);
     let win = grow(out);
@@ -1843,11 +1982,10 @@ fn drawn_around(width: u32, height: u32, heights: &[u8], sea: f32, built: bool, 
     let row = |z: u32| (z * width + win[0]) as usize..(z * width + win[2]) as usize;
     let window: Vec<u8> = (win[1]..win[3]).flat_map(|z| heights[row(z)].iter().copied()).collect();
     let mut drawn = crate::terrain_surface::display_heights(ww, wh, &window, sea, built);
-    if let Some(void) = void {
-        // (Which cells are left out does not change with the heights: the heightmap keeps its
-        // marks, see `update_height_mips`.)
-        let void: Vec<bool> = (win[1]..win[3]).flat_map(|z| void[row(z)].iter().copied()).collect();
-        space_ground(&mut drawn, &void, ww as usize, wh as usize);
+    if let Some(marks) = marks {
+        // (The marks do not change with the heights: the heightmap keeps them, see `update_height_mips`.)
+        let marks: Vec<f32> = (win[1]..win[3]).flat_map(|z| marks[row(z)].iter().copied()).collect();
+        space_ground(&mut drawn, &marks, ww as usize, wh as usize, [win[0], win[1]], built);
     }
     let ow = (out[2] - out[0]) as usize;
     let mut values = Vec::with_capacity(ow * (out[3] - out[1]) as usize);
@@ -2178,31 +2316,61 @@ mod space_tests {
         let (w, h) = (6usize, 6usize);
         let void: Vec<bool> = (0..w * h).map(|i| !((2..4).contains(&(i % w)) && (2..4).contains(&(i / w)))).collect();
         let mut drawn: Vec<f32> = void.iter().map(|&v| if v { 0.0 } else { 100.0 }).collect();
-        let marks = space_ground(&mut drawn, &void, w, h);
+        let marks = void_marks(&void, w, h, false);
+        space_ground(&mut drawn, &marks, w, h, [0, 0], false);
         // The rock as it was, the void round it a slab below it, the void beyond as it was.
         assert_eq!(drawn[2 * w + 2], 100.0);
-        assert_eq!(drawn[w + 1], 100.0 - VOID_SLAB);
+        assert!((100.0 - 66.0..=100.0 - 22.0).contains(&drawn[w + 1]), "{}", drawn[w + 1]);
         assert_eq!(drawn[0], 0.0);
-        // Left out: the cells whose corners are all void (none touching the rock).
-        assert!(marks[0] && !marks[w + 1] && !marks[2 * w + 2] && !marks[3 * w + 3]);
-        assert!(marks[5 * w + 5] && marks[4 * w]);
+        // The void is told from the rock, and so small a rock is no bridge.
+        assert!(marks.iter().zip(&void).all(|(&m, &v)| m == if v { VOID_MARK } else { 0.0 }));
+        // On a metal world it is cut square: a slab as thick all round.
+        assert!(void_marks(&void, w, h, true) == marks);
+        let mut drawn: Vec<f32> = void.iter().map(|&v| if v { 0.0 } else { 100.0 }).collect();
+        space_ground(&mut drawn, &marks, w, h, [0, 0], true);
+        let beside = |i: usize| (1..5).contains(&(i % w)) && (1..5).contains(&(i / w));
+        assert!((0..w * h).all(|i| drawn[i] == if !void[i] { 100.0 } else if beside(i) { 100.0 - VOID_SLAB } else { 0.0 }));
+    }
+
+    #[test]
+    fn a_bridge_across_the_void_is_told_from_the_rocks_by_its_straight_edges() {
+        // Two rocks either side of a map 60 x 60, their shores bent; from one to the other a bridge 9 wide, and one
+        // aslant, 45 degrees.
+        let (w, h) = (60usize, 60usize);
+        let shore = |z: usize| 10 + (z * 7 % 5) + z % 3;
+        let level = |x: usize, z: usize| (20..29).contains(&z) && x < 58;
+        let aslant = |x: usize, z: usize| (x as i64 - z as i64 + 30).abs() <= 5 && x < 40;
+        let rock = |x: usize, z: usize| x < shore(z) || x >= 60 - shore(59 - z);
+        let void: Vec<bool> = (0..w * h).map(|i| (i % w, i / w)).map(|(x, z)| !(rock(x, z) || level(x, z) || aslant(x, z))).collect();
+        let marks = void_marks(&void, w, h, false);
+        let built = |x: usize, z: usize| marks[z * w + x] >= BUILT_MARK;
+        // The bridge from edge to edge and the void beside it; not the rocks.
+        assert!((22..38).all(|x| built(x, 20) && built(x, 28) && built(x, 19) && built(x, 29)));
+        assert!((0..60).filter(|z| !(18..31).contains(z)).all(|z| !built(3, z) && !built(56, z)));
+        // The one aslant, where nothing else is near.
+        assert!((18..22).all(|x| built(x, x + 30) && built(x, x + 35) && built(x, x + 25)));
+        // Its sides hang as thick as what is built, the rocks' as they will.
+        let mut drawn: Vec<f32> = void.iter().map(|&v| if v { 0.0 } else { 100.0 }).collect();
+        space_ground(&mut drawn, &marks, w, h, [0, 0], false);
+        assert_eq!(drawn[29 * w + 30], 100.0 - VOID_SLAB);
     }
 
     /// A building by a rock's edge in space: the ground its pad levels goes to the heightmap as
     /// drawing the whole map again with the pad draws it, and the void round it stays nothing
-    /// (its cells' marks kept), not ground.
+    /// (its marks kept), not ground.
     #[test]
     fn a_building_by_a_rock_s_edge_in_space_leaves_the_void_round_it_out() {
         // A 24 x 24 map: a rock at 100 west of x = 12, the void east of it.
         let (w, h) = (24u32, 24u32);
         let void: Vec<bool> = (0..w * h).map(|i| i % w >= 12).collect();
         let mut drawn: Vec<f32> = void.iter().map(|&v| if v { 0.0 } else { 100.0 }).collect();
-        let marks = space_ground(&mut drawn, &void, w as usize, h as usize);
+        let marks = void_marks(&void, w as usize, h as usize, false);
+        space_ground(&mut drawn, &marks, w as usize, h as usize, [0, 0], false);
         // The heightmap's levels as `TerrainGpu::redraw` makes them.
         let levels_of = |display: &[f32]| {
             let mut texels = height_texels(display, 0.0);
-            for (i, _) in marks.iter().enumerate().filter(|&(_, &m)| m) {
-                texels[i * 2 + 1] = VOID_MARK;
+            for (i, &m) in marks.iter().enumerate().filter(|m| *m.1 > 0.0) {
+                texels[i * 2 + 1] = m;
             }
             float_mips(w, h, 2, &texels)
         };
@@ -2215,7 +2383,7 @@ mod space_tests {
         pads.apply(reach, &mut display);
         assert!(display != drawn, "the pad levels the ground");
         let reach = reach.map(|v| v as u32);
-        assert!(marks[(12 * w + 14) as usize] && reach[0] <= 14 && 14 < reach[2], "a cell left out lies in the pad's reach");
+        assert!(marks[(12 * w + 14) as usize] == VOID_MARK && reach[0] <= 14 && 14 < reach[2], "the void lies in the pad's reach");
         update_height_mips(&mut levels, &display, w, reach, 0.0);
         assert!(levels == levels_of(&display), "the heightmap as drawing the whole map again with the pad makes it");
     }
@@ -2575,8 +2743,8 @@ mod edit_tests {
             assert!(back <= h, "{h}: drawn at {back}, above it");
             assert!(h - back <= 0.125, "{h}: drawn at {back}, more than a half's step under it");
         }
-        // (The under-sea marks, 0, 1 and 2, kept exactly.)
-        for mark in [0.0f32, 1.0, 2.0] {
+        // (The marks beside them, kept exactly.)
+        for mark in [0.0f32, 1.0, VOID_MARK, BUILT_MARK, VOID_MARK + BUILT_MARK] {
             assert_eq!(half_value(half_bits_floor(mark)), mark);
         }
     }
@@ -2665,15 +2833,16 @@ mod edit_tests {
     fn the_ground_drawn_round_a_change_equals_the_whole_map_drawn_again() {
         let (w, h) = (96u32, 80u32);
         let hills: Vec<u8> = (0..w * h).map(|i| ((((i % w) as f32 * 0.21).sin() + ((i / w) as f32 * 0.17).cos()) * 50.0 + 110.0) as u8).collect();
-        // In space: a rock west of x = 48 (a hole in it) in the void.
+        // In space: a rock west of x = 48 (a hole in it) in the void; the same of steel.
         let void: Vec<bool> = (0..w * h).map(|i| (i % w) >= 48 || ((20..26).contains(&(i % w)) && (50..55).contains(&(i / w)))).collect();
-        for (space, built) in [(false, false), (false, true), (true, false)] {
-            let void = space.then_some(&void[..]);
+        for (space, built) in [(false, false), (false, true), (true, false), (true, true)] {
+            let marks = void_marks(&void, w as usize, h as usize, built);
+            let void = space.then_some(&marks[..]);
             // As `TerrainGpu::redraw` draws it.
             let whole = |heights: &[u8]| {
                 let mut drawn = crate::terrain_surface::display_heights(w, h, heights, 0.0, built);
-                if let Some(void) = void {
-                    space_ground(&mut drawn, void, w as usize, h as usize);
+                if let Some(marks) = void {
+                    space_ground(&mut drawn, marks, w as usize, h as usize, [0, 0], built);
                 }
                 drawn
             };

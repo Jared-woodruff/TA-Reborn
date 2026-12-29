@@ -18,14 +18,14 @@ index = 1
 invulnerable = true
 
 [[clear]]
-at = [2552, 824]
+at = [320, 3392]
 radius = 430
 
 [[shot]]
 t = 5
 until = 8.411
-at = [2552, 824]
-facing = 270
+at = [320, 3392]
+facing = 300
 room = [250, 96]
 foot = 30
 come = "nano"
@@ -66,8 +66,8 @@ fov = 45
 [[unit]]
 type = "ARMVP"
 side = 0
-at = [2622, 634]
-heading = 270
+at = [476, 3262]
+heading = 300
 label = "plant"
 arrive = 1
 
@@ -81,8 +81,8 @@ seconds = 5
 [[unit]]
 type = "CORVP"
 side = 1
-at = [2632, 1019]
-heading = 270
+at = [292, 3601]
+heading = 300
 label = "works"
 arrive = 1
 
@@ -96,28 +96,28 @@ seconds = 5
 [[unit]]
 type = "ARMCV"
 side = 0
-at = [2492, 704]
-heading = 153
+at = [328, 3258]
+heading = 183
 label = "u1"
 arrive = 3
 
 [[unit]]
 type = "CORCV"
 side = 1
-at = [2488, 954]
-heading = 27
+at = [200, 3473]
+heading = 57
 label = "u2"
 arrive = 3
 
 [[clear]]
-at = [1272, 3992]
+at = [832, 2464]
 radius = 430
 
 [[shot]]
 t = 8.411
 until = 11.882
-at = [1272, 3992]
-facing = 250
+at = [832, 2464]
+facing = 300
 room = [250, 96]
 foot = 30
 come = "forge"
@@ -163,8 +163,8 @@ roll = 1.164
 [[unit]]
 type = "CORGOL"
 side = 1
-at = [1241, 4099]
-heading = 340
+at = [730, 2509]
+heading = 30
 label = "u3"
 arrive = 6.411
 
@@ -172,14 +172,14 @@ arrive = 6.411
 t = 6.451
 units = "u3"
 do = "move"
-by = [-130, -357]
+by = [190, -329]
 formation = false
 
 [[unit]]
 type = "CORGOL"
 side = 1
-at = [1261, 4156]
-heading = 340
+at = [700, 2561]
+heading = 30
 label = "u4"
 arrive = 6.411
 
@@ -187,14 +187,14 @@ arrive = 6.411
 t = 6.451
 units = "u4"
 do = "move"
-by = [-130, -357]
+by = [190, -329]
 formation = false
 
 [[unit]]
 type = "CORGOL"
 side = 1
-at = [1282, 4212]
-heading = 340
+at = [670, 2613]
+heading = 30
 label = "u5"
 arrive = 6.411
 
@@ -202,14 +202,14 @@ arrive = 6.411
 t = 6.451
 units = "u5"
 do = "move"
-by = [-130, -357]
+by = [190, -329]
 formation = false
 
 [[unit]]
 type = "CORGOL"
 side = 1
-at = [1302, 4268]
-heading = 340
+at = [640, 2665]
+heading = 30
 label = "u6"
 arrive = 6.411
 
@@ -217,14 +217,14 @@ arrive = 6.411
 t = 6.451
 units = "u6"
 do = "move"
-by = [-130, -357]
+by = [190, -329]
 formation = false
 
 [[unit]]
 type = "CORGOL"
 side = 1
-at = [1323, 4325]
-heading = 340
+at = [610, 2717]
+heading = 30
 label = "u7"
 arrive = 6.411
 
@@ -232,18 +232,18 @@ arrive = 6.411
 t = 6.451
 units = "u7"
 do = "move"
-by = [-130, -357]
+by = [190, -329]
 formation = false
 
 [[clear]]
-at = [3736, 5320]
+at = [4224, 3776]
 radius = 430
 
 [[shot]]
 t = 11.882
 until = 15.342
-at = [3736, 5320]
-facing = 285
+at = [4224, 3776]
+facing = 225
 room = [250, 100]
 foot = 16
 come = "nano"
@@ -285,28 +285,28 @@ fov = 44.297
 [[unit]]
 type = "ARMCOM"
 side = 0
-at = [3742, 5166]
-heading = 181
+at = [4094, 3694]
+heading = 121
 label = "u8"
 arrive = 9.882
 
 [[unit]]
 type = "CORCOM"
 side = 1
-at = [3664, 5456]
-heading = 29
+at = [4306, 3906]
+heading = 329
 label = "u9"
 arrive = 9.882
 
 [[clear]]
-at = [4776, 4872]
+at = [4800, 1952]
 radius = 430
 
 [[shot]]
 t = 15.342
 until = 18.814
-at = [4776, 4872]
-facing = 245
+at = [4800, 1952]
+facing = 300
 room = [250, 96]
 foot = 38
 come = "slam"
@@ -348,8 +348,8 @@ fov = 44.297
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4665, 4800]
-heading = 245
+at = [4795, 1820]
+heading = 300
 label = "u10"
 arrive = 13.742
 
@@ -357,14 +357,14 @@ arrive = 13.742
 t = 13.782
 units = "u10"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4712, 4778]
-heading = 245
+at = [4840, 1846]
+heading = 300
 label = "u11"
 arrive = 13.742
 
@@ -372,14 +372,14 @@ arrive = 13.742
 t = 13.782
 units = "u11"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4759, 4756]
-heading = 245
+at = [4885, 1872]
+heading = 300
 label = "u12"
 arrive = 13.742
 
@@ -387,14 +387,14 @@ arrive = 13.742
 t = 13.782
 units = "u12"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4807, 4734]
-heading = 245
+at = [4930, 1898]
+heading = 300
 label = "u13"
 arrive = 13.742
 
@@ -402,14 +402,14 @@ arrive = 13.742
 t = 13.782
 units = "u13"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4854, 4712]
-heading = 245
+at = [4976, 1924]
+heading = 300
 label = "u14"
 arrive = 13.742
 
@@ -417,14 +417,14 @@ arrive = 13.742
 t = 13.782
 units = "u14"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4901, 4690]
-heading = 245
+at = [5021, 1950]
+heading = 300
 label = "u15"
 arrive = 13.742
 
@@ -432,14 +432,14 @@ arrive = 13.742
 t = 13.782
 units = "u15"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4948, 4668]
-heading = 245
+at = [5066, 1976]
+heading = 300
 label = "u16"
 arrive = 13.742
 
@@ -447,14 +447,14 @@ arrive = 13.742
 t = 13.782
 units = "u16"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4689, 4851]
-heading = 245
+at = [4767, 1869]
+heading = 300
 label = "u17"
 arrive = 13.742
 
@@ -462,14 +462,14 @@ arrive = 13.742
 t = 13.782
 units = "u17"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4736, 4829]
-heading = 245
+at = [4812, 1895]
+heading = 300
 label = "u18"
 arrive = 13.742
 
@@ -477,14 +477,14 @@ arrive = 13.742
 t = 13.782
 units = "u18"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4783, 4807]
-heading = 245
+at = [4857, 1921]
+heading = 300
 label = "u19"
 arrive = 13.742
 
@@ -492,14 +492,14 @@ arrive = 13.742
 t = 13.782
 units = "u19"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4830, 4785]
-heading = 245
+at = [4902, 1947]
+heading = 300
 label = "u20"
 arrive = 13.742
 
@@ -507,14 +507,14 @@ arrive = 13.742
 t = 13.782
 units = "u20"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4877, 4763]
-heading = 245
+at = [4948, 1973]
+heading = 300
 label = "u21"
 arrive = 13.742
 
@@ -522,14 +522,14 @@ arrive = 13.742
 t = 13.782
 units = "u21"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4925, 4741]
-heading = 245
+at = [4993, 1999]
+heading = 300
 label = "u22"
 arrive = 13.742
 
@@ -537,14 +537,14 @@ arrive = 13.742
 t = 13.782
 units = "u22"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4972, 4719]
-heading = 245
+at = [5038, 2025]
+heading = 300
 label = "u23"
 arrive = 13.742
 
@@ -552,14 +552,14 @@ arrive = 13.742
 t = 13.782
 units = "u23"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4713, 4902]
-heading = 245
+at = [4739, 1917]
+heading = 300
 label = "u24"
 arrive = 13.742
 
@@ -567,14 +567,14 @@ arrive = 13.742
 t = 13.782
 units = "u24"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4760, 4880]
-heading = 245
+at = [4784, 1943]
+heading = 300
 label = "u25"
 arrive = 13.742
 
@@ -582,14 +582,14 @@ arrive = 13.742
 t = 13.782
 units = "u25"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4807, 4858]
-heading = 245
+at = [4829, 1969]
+heading = 300
 label = "u26"
 arrive = 13.742
 
@@ -597,14 +597,14 @@ arrive = 13.742
 t = 13.782
 units = "u26"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4854, 4836]
-heading = 245
+at = [4874, 1995]
+heading = 300
 label = "u27"
 arrive = 13.742
 
@@ -612,14 +612,14 @@ arrive = 13.742
 t = 13.782
 units = "u27"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4901, 4814]
-heading = 245
+at = [4920, 2021]
+heading = 300
 label = "u28"
 arrive = 13.742
 
@@ -627,14 +627,14 @@ arrive = 13.742
 t = 13.782
 units = "u28"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4948, 4792]
-heading = 245
+at = [4965, 2047]
+heading = 300
 label = "u29"
 arrive = 13.742
 
@@ -642,14 +642,14 @@ arrive = 13.742
 t = 13.782
 units = "u29"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4995, 4770]
-heading = 245
+at = [5010, 2073]
+heading = 300
 label = "u30"
 arrive = 13.742
 
@@ -657,14 +657,14 @@ arrive = 13.742
 t = 13.782
 units = "u30"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4736, 4952]
-heading = 245
+at = [4711, 1965]
+heading = 300
 label = "u31"
 arrive = 13.742
 
@@ -672,14 +672,14 @@ arrive = 13.742
 t = 13.782
 units = "u31"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4783, 4930]
-heading = 245
+at = [4756, 1991]
+heading = 300
 label = "u32"
 arrive = 13.742
 
@@ -687,14 +687,14 @@ arrive = 13.742
 t = 13.782
 units = "u32"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4830, 4908]
-heading = 245
+at = [4801, 2017]
+heading = 300
 label = "u33"
 arrive = 13.742
 
@@ -702,14 +702,14 @@ arrive = 13.742
 t = 13.782
 units = "u33"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4878, 4886]
-heading = 245
+at = [4846, 2043]
+heading = 300
 label = "u34"
 arrive = 13.742
 
@@ -717,14 +717,14 @@ arrive = 13.742
 t = 13.782
 units = "u34"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4925, 4864]
-heading = 245
+at = [4892, 2069]
+heading = 300
 label = "u35"
 arrive = 13.742
 
@@ -732,14 +732,14 @@ arrive = 13.742
 t = 13.782
 units = "u35"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4972, 4842]
-heading = 245
+at = [4937, 2095]
+heading = 300
 label = "u36"
 arrive = 13.742
 
@@ -747,14 +747,14 @@ arrive = 13.742
 t = 13.782
 units = "u36"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [5019, 4820]
-heading = 245
+at = [4982, 2121]
+heading = 300
 label = "u37"
 arrive = 13.742
 
@@ -762,14 +762,14 @@ arrive = 13.742
 t = 13.782
 units = "u37"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4760, 5003]
-heading = 245
+at = [4683, 2014]
+heading = 300
 label = "u38"
 arrive = 13.742
 
@@ -777,14 +777,14 @@ arrive = 13.742
 t = 13.782
 units = "u38"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4807, 4981]
-heading = 245
+at = [4728, 2040]
+heading = 300
 label = "u39"
 arrive = 13.742
 
@@ -792,14 +792,14 @@ arrive = 13.742
 t = 13.782
 units = "u39"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4854, 4959]
-heading = 245
+at = [4773, 2066]
+heading = 300
 label = "u40"
 arrive = 13.742
 
@@ -807,14 +807,14 @@ arrive = 13.742
 t = 13.782
 units = "u40"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4901, 4937]
-heading = 245
+at = [4818, 2092]
+heading = 300
 label = "u41"
 arrive = 13.742
 
@@ -822,14 +822,14 @@ arrive = 13.742
 t = 13.782
 units = "u41"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4948, 4915]
-heading = 245
+at = [4864, 2118]
+heading = 300
 label = "u42"
 arrive = 13.742
 
@@ -837,14 +837,14 @@ arrive = 13.742
 t = 13.782
 units = "u42"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [4996, 4893]
-heading = 245
+at = [4909, 2144]
+heading = 300
 label = "u43"
 arrive = 13.742
 
@@ -852,14 +852,14 @@ arrive = 13.742
 t = 13.782
 units = "u43"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[unit]]
 type = "ARMPW"
 side = 0
-at = [5043, 4871]
-heading = 245
+at = [4954, 2170]
+heading = 300
 label = "u44"
 arrive = 13.742
 
@@ -867,18 +867,18 @@ arrive = 13.742
 t = 13.782
 units = "u44"
 do = "move"
-by = [-381, 177]
+by = [-364, -210]
 formation = false
 
 [[clear]]
-at = [840, 3544]
+at = [1888, 4704]
 radius = 430
 
 [[shot]]
 t = 18.814
 until = 22.273
-at = [840, 3544]
-facing = 295
+at = [1888, 4704]
+facing = 270
 room = [250, 96]
 foot = 26
 come = "spring"
@@ -914,24 +914,24 @@ fov = 60
 [[unit]]
 type = "CORHLT"
 side = 1
-at = [703, 3673]
-heading = 64
+at = [1818, 4879]
+heading = 39
 label = "u45"
 arrive = 15.814
 
 [[unit]]
 type = "CORLLT"
 side = 1
-at = [830, 3352]
-heading = 166
+at = [1798, 4534]
+heading = 141
 label = "u46"
 arrive = 15.814
 
 [[unit]]
 type = "ARMFLASH"
 side = 0
-at = [887, 3610]
-heading = 205
+at = [1958, 4744]
+heading = 180
 label = "u47"
 arrive = 17.414
 
@@ -939,14 +939,14 @@ arrive = 17.414
 t = 17.454
 units = "u47"
 do = "move"
-by = [-135, 290]
+by = [0, 320]
 formation = false
 
 [[unit]]
 type = "ARMFLASH"
 side = 0
-at = [911, 3557]
-heading = 205
+at = [1958, 4686]
+heading = 180
 label = "u48"
 arrive = 17.414
 
@@ -954,14 +954,14 @@ arrive = 17.414
 t = 17.454
 units = "u48"
 do = "move"
-by = [-135, 290]
+by = [0, 320]
 formation = false
 
 [[unit]]
 type = "ARMFLASH"
 side = 0
-at = [936, 3505]
-heading = 205
+at = [1958, 4628]
+heading = 180
 label = "u49"
 arrive = 17.414
 
@@ -969,14 +969,14 @@ arrive = 17.414
 t = 17.454
 units = "u49"
 do = "move"
-by = [-135, 290]
+by = [0, 320]
 formation = false
 
 [[unit]]
 type = "ARMFLASH"
 side = 0
-at = [960, 3452]
-heading = 205
+at = [1958, 4570]
+heading = 180
 label = "u50"
 arrive = 17.414
 
@@ -984,14 +984,14 @@ arrive = 17.414
 t = 17.454
 units = "u50"
 do = "move"
-by = [-135, 290]
+by = [0, 320]
 formation = false
 
 [[unit]]
 type = "ARMFLASH"
 side = 0
-at = [985, 3400]
-heading = 205
+at = [1958, 4512]
+heading = 180
 label = "u51"
 arrive = 17.414
 
@@ -999,18 +999,18 @@ arrive = 17.414
 t = 17.454
 units = "u51"
 do = "move"
-by = [-135, 290]
+by = [0, 320]
 formation = false
 
 [[clear]]
-at = [3384, 4904]
+at = [512, 4288]
 radius = 430
 
 [[shot]]
 t = 22.273
 until = 25.733
-at = [3384, 4904]
-facing = 270
+at = [512, 4288]
+facing = 225
 room = [250, 96]
 foot = 30
 come = "rise"
@@ -1052,8 +1052,8 @@ fov = 45
 [[unit]]
 type = "ARMCA"
 side = 0
-at = [3444, 4574]
-heading = 183
+at = [321, 4012]
+heading = 138
 label = "u52"
 arrive = 21.073
 airborne = true
@@ -1062,8 +1062,8 @@ altitude = 60
 [[unit]]
 type = "ARMCA"
 side = 0
-at = [3401, 4512]
-heading = 183
+at = [247, 3999]
+heading = 138
 label = "u53"
 arrive = 21.073
 airborne = true
@@ -1072,8 +1072,8 @@ altitude = 60
 [[unit]]
 type = "ARMCA"
 side = 0
-at = [3493, 4516]
-heading = 183
+at = [315, 3937]
+heading = 138
 label = "u54"
 arrive = 21.073
 airborne = true
@@ -1082,8 +1082,8 @@ altitude = 60
 [[unit]]
 type = "ARMFARK"
 side = 0
-at = [3314, 4844]
-heading = 180
+at = [420, 4295]
+heading = 135
 label = "u55"
 arrive = 20.673
 
@@ -1091,14 +1091,14 @@ arrive = 20.673
 t = 20.713
 units = "u55"
 do = "move"
-by = [0, 330]
+by = [233, 233]
 formation = false
 
 [[unit]]
 type = "ARMFARK"
 side = 0
-at = [3314, 4796]
-heading = 180
+at = [386, 4261]
+heading = 135
 label = "u56"
 arrive = 20.673
 
@@ -1106,14 +1106,14 @@ arrive = 20.673
 t = 20.713
 units = "u56"
 do = "move"
-by = [0, 330]
+by = [233, 233]
 formation = false
 
 [[unit]]
 type = "ARMFARK"
 side = 0
-at = [3314, 4748]
-heading = 180
+at = [352, 4227]
+heading = 135
 label = "u57"
 arrive = 20.673
 
@@ -1121,14 +1121,14 @@ arrive = 20.673
 t = 20.713
 units = "u57"
 do = "move"
-by = [0, 330]
+by = [233, 233]
 formation = false
 
 [[unit]]
 type = "ARMFARK"
 side = 0
-at = [3314, 4700]
-heading = 180
+at = [318, 4193]
+heading = 135
 label = "u58"
 arrive = 20.673
 
@@ -1136,18 +1136,18 @@ arrive = 20.673
 t = 20.713
 units = "u58"
 do = "move"
-by = [0, 330]
+by = [233, 233]
 formation = false
 
 [[clear]]
-at = [2824, 5768]
+at = [3008, 5760]
 radius = 430
 
 [[shot]]
 t = 25.733
 until = 29.193
-at = [2824, 5768]
-facing = 235
+at = [3008, 5760]
+facing = 315
 room = [250, 96]
 foot = 40
 come = "gather"
@@ -1189,8 +1189,8 @@ fov = 74.211
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [2764, 5752]
-heading = 235
+at = [3014, 5698]
+heading = 315
 label = "u59"
 arrive = 24.133
 
@@ -1198,14 +1198,14 @@ arrive = 24.133
 t = 24.173
 units = "u59"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [2818, 5714]
-heading = 235
+at = [3060, 5744]
+heading = 315
 label = "u60"
 arrive = 24.133
 
@@ -1213,14 +1213,14 @@ arrive = 24.133
 t = 24.173
 units = "u60"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [2872, 5676]
-heading = 235
+at = [3107, 5791]
+heading = 315
 label = "u61"
 arrive = 24.133
 
@@ -1228,14 +1228,14 @@ arrive = 24.133
 t = 24.173
 units = "u61"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [2926, 5638]
-heading = 235
+at = [3154, 5838]
+heading = 315
 label = "u62"
 arrive = 24.133
 
@@ -1243,14 +1243,14 @@ arrive = 24.133
 t = 24.173
 units = "u62"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMBULL"
 side = 0
-at = [2980, 5600]
-heading = 235
+at = [3200, 5884]
+heading = 315
 label = "u63"
 arrive = 24.133
 
@@ -1258,14 +1258,14 @@ arrive = 24.133
 t = 24.173
 units = "u63"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMLATNK"
 side = 0
-at = [2796, 5851]
-heading = 235
+at = [2922, 5747]
+heading = 315
 label = "u64"
 arrive = 24.133
 
@@ -1273,14 +1273,14 @@ arrive = 24.133
 t = 24.173
 units = "u64"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMLATNK"
 side = 0
-at = [2841, 5820]
-heading = 235
+at = [2960, 5785]
+heading = 315
 label = "u65"
 arrive = 24.133
 
@@ -1288,14 +1288,14 @@ arrive = 24.133
 t = 24.173
 units = "u65"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMLATNK"
 side = 0
-at = [2885, 5789]
-heading = 235
+at = [2998, 5824]
+heading = 315
 label = "u66"
 arrive = 24.133
 
@@ -1303,14 +1303,14 @@ arrive = 24.133
 t = 24.173
 units = "u66"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMLATNK"
 side = 0
-at = [2929, 5758]
-heading = 235
+at = [3036, 5862]
+heading = 315
 label = "u67"
 arrive = 24.133
 
@@ -1318,14 +1318,14 @@ arrive = 24.133
 t = 24.173
 units = "u67"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMLATNK"
 side = 0
-at = [2973, 5727]
-heading = 235
+at = [3074, 5900]
+heading = 315
 label = "u68"
 arrive = 24.133
 
@@ -1333,14 +1333,14 @@ arrive = 24.133
 t = 24.173
 units = "u68"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[unit]]
 type = "ARMLATNK"
 side = 0
-at = [3018, 5696]
-heading = 235
+at = [3113, 5938]
+heading = 315
 label = "u69"
 arrive = 24.133
 
@@ -1348,18 +1348,18 @@ arrive = 24.133
 t = 24.173
 units = "u69"
 do = "move"
-by = [-344, 241]
+by = [-297, -297]
 formation = false
 
 [[clear]]
-at = [2760, 3944]
+at = [5088, 2848]
 radius = 430
 
 [[shot]]
 t = 29.193
 until = 33.502
-at = [2760, 3944]
-facing = 280
+at = [5088, 2848]
+facing = 225
 room = [250, 96]
 foot = 30
 come = "slam"
@@ -1407,8 +1407,8 @@ fov = 44.4
 [[unit]]
 type = "ARMVULC"
 side = 0
-at = [2901, 3776]
-heading = 190
+at = [5031, 2636]
+heading = 135
 label = "u70"
 arrive = 25.193
 
@@ -1416,13 +1416,13 @@ arrive = 25.193
 t = 27.193
 units = "u70"
 do = "attack"
-at = [2795, 5473]
+at = [6361, 3697]
 
 [[unit]]
 type = "CORBUZZ"
 side = 1
-at = [2853, 4164]
-heading = 10
+at = [5321, 2897]
+heading = 315
 label = "u71"
 arrive = 25.193
 
@@ -1430,4 +1430,4 @@ arrive = 25.193
 t = 27.193
 units = "u71"
 do = "attack"
-at = [3316, 2519]
+at = [4239, 1575]

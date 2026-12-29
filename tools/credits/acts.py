@@ -392,7 +392,7 @@ def three():
     """Foundry Deck at dusk: the works."""
     a = Act("three", "three", "Foundry Deck", "The night shift", [[0, 17.0], [14, 17.6], [36, 18.6]], lead=5.0, seed=23, about="the works at dusk")
 
-    s = a.shot((2552, 824), 270, orbit(1, 40), "nano", "topple", room=(250, 96), foot=30)
+    s = a.shot((320, 3392), 300, orbit(1, 40), "nano", "topple", room=(250, 96), foot=30)
     s.unit("ARMVP", 0, -190, -70, (0, 1), label="plant", at=-4)
     s.order(-3, "plant", "produce", type="ARMSTUMP", seconds=5.0)
     s.unit("CORVP", 1, 195, -80, (0, 1), label="works", at=-4)
@@ -400,31 +400,31 @@ def three():
     s.unit("ARMCV", 0, -120, 60, (1, -0.5), at=-2)
     s.unit("CORCV", 1, 130, 64, (-1, -0.5), at=-2)
 
-    s = a.shot((1272, 3992), 250, flyby(-1), "forge", "blast", room=(250, 96), foot=30, lamps=0.4)
+    s = a.shot((832, 2464), 300, flyby(-1), "forge", "blast", room=(250, 96), foot=30, lamps=0.4)
     s.march(["CORGOL"] * 5, 1, (90, 66), (-380, 0), at=-2, gap=60)
 
-    s = a.shot((3736, 5320), 285, crane(-1, 190), "nano", "drop", room=(250, 100), foot=16, lamps=0.4)
+    s = a.shot((4224, 3776), 225, crane(-1, 190), "nano", "drop", room=(250, 100), foot=16, lamps=0.4)
     s.unit("ARMCOM", 0, -150, 34, (1, -0.25), at=-2)
     s.unit("CORCOM", 1, 150, 34, (-1, -0.25), at=-2)
 
-    s = a.shot((4776, 4872), 245, crane(1, 260), "slam", "blast", room=(250, 96), foot=38, lamps=0.5)
+    s = a.shot((4800, 1952), 300, crane(1, 260), "slam", "blast", room=(250, 96), foot=38, lamps=0.5)
     for k in range(5):
         s.march(["ARMPW"] * 7, 0, (-112 + 56 * k, 70), (0, 420), at=-1.6, gap=52)
 
-    s = a.shot((840, 3544), 295, hero(-1), "spring", "drop", room=(250, 96), foot=26, lamps=0.6)
+    s = a.shot((1888, 4704), 270, hero(-1), "spring", "drop", room=(250, 96), foot=26, lamps=0.6)
     s.unit("CORHLT", 1, 175, 70, (-1, -0.8), at=-3)
     s.unit("CORLLT", 1, -170, 90, (1, -0.8), at=-3)
     s.march(["ARMFLASH"] * 5, 0, (40, -70), (320, 0), at=-1.4, gap=58)
 
-    s = a.shot((3384, 4904), 270, orbit(1, 62), "rise", "sink", room=(250, 96), foot=30, lamps=0.7)
+    s = a.shot((512, 4288), 225, orbit(1, 62), "rise", "sink", room=(250, 96), foot=30, lamps=0.7)
     s.fly(["ARMCA"] * 3, 0, (-330, -60), (1, 0.05), 60, at=-1.2, apart=(46, 60))
     s.march(["ARMFARK"] * 4, 0, (-60, 70), (330, 0), at=-1.6, gap=48)
 
-    s = a.shot((2824, 5768), 235, under(-1), "gather", "topple", room=(250, 96), foot=40, lamps=0.8)
+    s = a.shot((3008, 5760), 315, under(-1), "gather", "topple", room=(250, 96), foot=40, lamps=0.8)
     s.march(["ARMBULL"] * 5, 0, (-48, 40), (0, 420), at=-1.6, gap=66)
     s.march(["ARMLATNK"] * 6, 0, (52, 70), (0, 420), at=-1.6, gap=54)
 
-    s = a.shot((2760, 3944), 280, whip(-190, 62, -110, 1), "slam", "blast", room=(250, 96), foot=30, lamps=0.9)
+    s = a.shot((5088, 2848), 225, whip(-190, 62, -110, 1), "slam", "blast", room=(250, 96), foot=30, lamps=0.9)
     s.guns(["ARMVULC"], 0, (-190, -110), (0, 0), (1, 0), (1500, -300), at=-4, fire=-2)
     s.guns(["CORBUZZ"], 1, (200, -130), (0, 0), (-1, 0), (-1500, -300), at=-4, fire=-2)
     return a

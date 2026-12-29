@@ -9,7 +9,9 @@ use rayon::prelude::*;
 
 use super::decks::{Built, Decks};
 use super::field::{Field, distance};
-use super::noise::{fbm, lerp, perlin, ridged, smoothstep, unit};
+use super::gantries::{Pad, Span, Works};
+use super::noise::{fbm, lerp, perlin, ridged, smoothstep, unit, worley};
+use super::pieces::Pieces;
 
 /// What the land is made of, for the painter and the placer.
 pub struct Land {
@@ -38,9 +40,16 @@ pub struct Land {
     pub void: Vec<bool>,
     pub gantry: Vec<bool>,
     pub road: Vec<bool>,
+    /// Those gantries, and the platforms the bases stand on there.
+    pub spans: Vec<Span>,
+    pub pads: Vec<Pad>,
     /// Frozen water (a winter world's lakes and rivers: level ground of ice where the water
     /// was); empty but on a winter world.
     pub ice: Vec<bool>,
+    /// How rough the ground's surface is whatever its slopes (0 to 1); empty where they tell.
+    pub rough: Vec<f32>,
+    /// The pieces of land put down on it.
+    pub pieces: Pieces,
     /// A real place's biomes, warmth and salt pans (`super::geo`); none for the rest.
     pub geo: Option<Box<super::geo::GeoLand>>,
     /// The symmetry the land was made with (the placer keeps to it).
@@ -48,6 +57,37 @@ pub struct Land {
     /// The halves are apart (two coasts across an ocean, `super::coasts`): tracks join the bases
     /// of a half, never across the middle.
     pub halves_apart: bool,
+}
+
+impl Land {
+    /// Nothing but level ground.
+    pub fn level(w: usize, h: usize) -> Land {
+        let none = |v: f32| Field::new(w, h, v);
+        Land {
+            w,
+            h,
+            sea: -1000.0,
+            height: none(0.0),
+            water_dist: none(1e6),
+            moisture: none(0.5),
+            starts: Vec::new(),
+            bed: none(1e6),
+            dune_mask: none(0.0),
+            fords: Vec::new(),
+            built: None,
+            void: Vec::new(),
+            gantry: Vec::new(),
+            road: Vec::new(),
+            spans: Vec::new(),
+            pads: Vec::new(),
+            ice: Vec::new(),
+            rough: Vec::new(),
+            pieces: Pieces::default(),
+            geo: None,
+            sym: Sym::none(w, h),
+            halves_apart: false,
+        }
+    }
 }
 
 /// How a world's land is laid out.
@@ -118,9 +158,16 @@ pub struct Shape {
     /// A built world (metal decks on a grid) in place of the grown land.
     pub decks: Option<Decks>,
     /// A world in space: the share of the map under `ocean` is void (rocks floating in it),
-    /// the rocks' rims falling away to it in faces of rock; the shoals are gantries across it,
-    /// and causeways too.
+    /// the rocks' rims falling away to it in faces of rock; the shoals are gantries across it
+    /// between the rocks at their two ends (`super::gantries`), and causeways too.
     pub space: bool,
+    /// Every rock there of some size is joined to another by a gantry of at most this many cells
+    /// (0: only the shoals).
+    pub web: f32,
+    /// Its rocks broken apart: how far apart the clefts between them run and how wide they are (cells; 0: whole).
+    pub shatter: (f32, f32),
+    /// Platforms there besides the bases': where (fractions of the map), and how many panels a side.
+    pub platforms: Vec<(f32, f32, usize)>,
     /// Impact craters: how many per million cells (pairs on a symmetric map), and the largest's
     /// radius (cells).
     pub craters: (f32, f32),
@@ -173,6 +220,9 @@ impl Default for Shape {
             causeway: None,
             decks: None,
             space: false,
+            web: 0.0,
+            shatter: (0.0, 0.0),
+            platforms: Vec::new(),
             craters: (0.0, 20.0),
             whole: false,
             frozen: false,
@@ -549,11 +599,16 @@ pub fn build(s: &Shape) -> Land {
         place_starts(&height, s.sea, &water_dist, s.players, seed)
     };
     // No dunes where a base will be built (a factory needs level ground): round each start the
-    // ground eased to its broad lie, the dunes fading out over the last stretch.
+    // ground eased to its broad lie, the dunes fading out over the last stretch, now nearer, now
+    // further off.
     let mut dune_mask = dune_mask;
     if dune_h > 0.0 {
         let broad = height.blurred(8);
-        let calm = |x: f32, z: f32| starts.iter().map(|s| smoothstep(30.0, 50.0, (x - s.0).hypot(z - s.1))).fold(1.0f32, f32::min);
+        let calm = |x: f32, z: f32| {
+            let near = starts.iter().map(|s| (x - s.0).hypot(z - s.1)).fold(f32::MAX, f32::min);
+            let edge = if near < 90.0 { sym.eval(x, z, |x, z| fbm(x / 34.0, z / 34.0, seed ^ 0x2c1a, 3)) } else { 0.0 };
+            smoothstep(36.0, 54.0, near + 30.0 * edge)
+        };
         height.data.par_iter_mut().zip(dune_mask.data.par_iter_mut()).enumerate().for_each(|(i, (ht, m))| {
             let k = calm((i % w) as f32, (i / w) as f32);
             if k < 1.0 {
@@ -607,7 +662,7 @@ pub fn build(s: &Shape) -> Land {
     // A winter world's water frozen: level ice where it was, a little above its height, and no
     // sea (the starts, the ramps and the causeways were laid round the water, as for a fleet).
     let (sea, ice) = if s.frozen { (0.0, freeze(&mut height, s.sea)) } else { (s.sea, Vec::new()) };
-    Land { w, h, sea, height, water_dist, moisture, starts, bed, dune_mask, fords, built: None, void: Vec::new(), gantry: Vec::new(), road: Vec::new(), ice, geo: None, sym, halves_apart: false }
+    Land { w, h, sea, height, water_dist, moisture, starts, bed, dune_mask, fords, built: None, void: Vec::new(), gantry: Vec::new(), road: Vec::new(), spans: Vec::new(), pads: Vec::new(), ice, rough: Vec::new(), pieces: Pieces::default(), geo: None, sym, halves_apart: false }
 }
 
 /// Freezes the water below `sea`: its cells levelled to the ice's height (a unit above the
@@ -625,18 +680,22 @@ fn freeze(height: &mut Field, sea: f32) -> Vec<bool> {
 /// How deep a rock's rim falls away to the void (units) over how many cells.
 const RIM_DROP: f32 = 24.0;
 const RIM_CELLS: f32 = 3.0;
-/// How far either side of its line a gantry reaches (cells).
-const GANTRY_HALF: f32 = 3.0;
+/// How many panels a side a base's platform on a rock is, and how large a rock must be to be joined to others
+/// (cells).
+const PLATFORM: usize = 4;
+const ROCK: usize = 900;
 
 /// A world in space: the ranked land below `ocean`'s share is void; craters pocked into the
-/// rocks; the gantries (`shoals`) laid across the void between them; the starts on the rocks;
-/// more gantries where a rock is cut off from the first start's; then the rocks' rims falling
-/// away to the void.
+/// rocks; the starts on the rocks, each on a platform; the gantries across the void between them
+/// (the recipe's `shoals`, its `web`, and more where a start is cut off from the first one); then
+/// the rocks' rims falling away to the void.
 fn space(s: &Shape, sym: &Sym, rank: Field, rank_slope: Field, mut base: Field) -> Land {
     let (w, h) = (s.w, s.h);
     let seed = s.seed;
     let cut = quantile(&rank, s.ocean);
-    let mut void: Vec<bool> = (0..w * h).map(|i| (cut - rank.data[i]) / rank_slope.data[i].max(1e-7) > 0.0).collect();
+    let ground: Vec<bool> = (0..w * h).map(|i| (cut - rank.data[i]) / rank_slope.data[i].max(1e-7) <= 0.0).collect();
+    let ground = if s.shatter.0 > 0.0 { shatter(s, sym, &ground) } else { ground };
+    let mut void = rocks(w, h, &ground, sym);
     // Craters: a bowl and a raised rim, each in the first half and its twin.
     if s.craters.0 > 0.0 {
         let wanted = (s.craters.0 * (w * h) as f32 / 1e6 * if sym.on { 0.5 } else { 1.0 }) as usize;
@@ -676,32 +735,31 @@ fn space(s: &Shape, sym: &Sym, rank: Field, rank_slope: Field, mut base: Field) 
             }
         }
     }
-    // The recipe's gantries. (`keep`: the cells a gantry or its road over the rock was laid on,
-    // which the rims leave level.)
-    let mut gantry = vec![false; w * h];
-    let mut keep = vec![false; w * h];
-    for &(x0, z0, x1, z1, half, _) in &s.shoals {
-        let (a, b) = ((x0 * (w as f32 - 1.0), z0 * (h as f32 - 1.0)), (x1 * (w as f32 - 1.0), z1 * (h as f32 - 1.0)));
-        let line = |a: (f32, f32), b: (f32, f32)| -> Vec<(f32, f32)> {
-            let n = (b.0 - a.0).hypot(b.1 - a.1).ceil().max(1.0) as usize;
-            (0..=n).map(|k| (a.0 + (b.0 - a.0) * k as f32 / n as f32, a.1 + (b.1 - a.1) * k as f32 / n as f32)).collect()
-        };
-        lay_gantry(&mut base, &mut void, &mut gantry, &mut keep, &line(a, b), half);
-        if sym.on {
-            lay_gantry(&mut base, &mut void, &mut gantry, &mut keep, &line(sym.twin(a.0, a.1), sym.twin(b.0, b.1)), half);
-        }
-    }
-    let mut height = rims(&base, &void, &keep, s.sea);
+    let mut works = Works::new(w * h);
     let water_dist = distance(w, h, &void);
+    let bare = rims(&base, &void, &works.level(), s.sea);
     let starts = if sym.on {
-        place_starts_symmetric_on(&height, s.sea, &water_dist, s.players, s.start_reach, sym, Some(&void))
+        // (Broken rocks are small: each with room for a base will do.)
+        let (least, shores): (usize, &[f32]) = if s.shatter.0 > 0.0 { (w * h / 160, &[28.0, 22.0, 16.0]) } else { (w * h / 70, &SHORES) };
+        place_starts_symmetric_on(&bare, s.sea, &water_dist, s.players, s.start_reach, sym, &Bases { void: Some(&void), least, shores })
     } else {
-        place_starts(&height, s.sea, &water_dist, s.players, seed)
+        place_starts(&bare, s.sea, &water_dist, s.players, seed)
     };
-    for &(sx, sz) in &starts {
-        level(&mut base, sx, sz, 16.0, 30.0);
+    for &(sx, sz) in starts.iter().filter(|s| sym.first(s.0, s.1)) {
+        works.pad(&mut base, &mut void, sym, (sx, sz), PLATFORM);
     }
-    height = rims(&base, &void, &keep, s.sea);
+    let at = |x: f32, z: f32| (x * (w as f32 - 1.0), z * (h as f32 - 1.0));
+    for &(x, z, panels) in &s.platforms {
+        works.pad(&mut base, &mut void, sym, at(x, z), panels);
+    }
+    for &(x0, z0, x1, z1, _, _) in &s.shoals {
+        assert!(works.link(&mut base, &mut void, sym, at(x0, z0), at(x1, z1)), "no way for a gantry from {x0}, {z0} to {x1}, {z1}");
+    }
+    if s.web > 0.0 {
+        let laid = works.web(&mut base, &mut void, sym, s.web, ROCK);
+        eprintln!("  laid {laid} gantr(ies) between the rocks");
+    }
+    let mut height = rims(&base, &void, &works.level(), s.sea);
     if s.connect {
         let mut laid = 0;
         for _ in 0..s.players.max(2) * 3 {
@@ -709,103 +767,70 @@ fn space(s: &Shape, sym: &Sym, rank: Field, rank_slope: Field, mut base: Field) 
             let reach = reachable(&judged, s.sea, &starts, Some(&void));
             let Some(k) = reach.iter().position(|&r| !r) else { break };
             let Some(path) = gantry_path(&judged, &void, starts[0], starts[k]) else { break };
-            lay_gantry(&mut base, &mut void, &mut gantry, &mut keep, &path, GANTRY_HALF);
-            if sym.on {
-                let twin: Vec<(f32, f32)> = path.iter().map(|&(x, z)| sym.twin(x, z)).collect();
-                lay_gantry(&mut base, &mut void, &mut gantry, &mut keep, &twin, GANTRY_HALF);
+            // Where the way there first goes across the void, a gantry; where it is all rock, a road.
+            let off = |p: &(f32, f32)| void[p.1 as usize * w + p.0 as usize];
+            if let Some(from) = path.iter().position(off) {
+                let to = from + path[from..].iter().position(|p| !off(p)).unwrap_or(1);
+                if !works.link(&mut base, &mut void, sym, path[from.max(1) - 1], path[to.min(path.len() - 1)]) {
+                    break;
+                }
+            } else {
+                works.way(&mut base, &void, &path, RAMP_RISE);
+                if sym.on {
+                    let twin: Vec<(f32, f32)> = path.iter().map(|&(x, z)| sym.twin(x, z)).collect();
+                    works.way(&mut base, &void, &twin, RAMP_RISE);
+                }
             }
-            height = rims(&base, &void, &keep, s.sea);
+            height = rims(&base, &void, &works.level(), s.sea);
             laid += 1;
         }
         if laid > 0 {
-            eprintln!("  laid {laid} gantr(ies) so every start can be driven to");
+            eprintln!("  laid {laid} more gantr(ies) or road(s) so every start can be driven to");
         }
+    }
+    for s in &works.spans {
+        eprintln!("  a gantry {:?} from {:.0}, {:.0} to {:.0}, {:.0} (cells), {:.0} long, {} high", s.run, s.from.0 / 16.0, s.from.1 / 16.0, s.to.0 / 16.0, s.to.1 / 16.0, s.length() / 16.0, s.level);
     }
     sym.settle(&mut height);
     let water_dist = distance(w, h, &void);
     let moisture = Field::from_fn(w, h, |x, z| sym.eval(x as f32, z as f32, |x, z| fbm(x / 160.0, z / 160.0, seed ^ 0xBB, 4)) * 0.5 + 0.5);
-    let road: Vec<bool> = keep.iter().zip(&gantry).map(|(&k, &g)| k && !g).collect();
-    Land { w, h, sea: s.sea, height, water_dist, moisture, starts, bed: Field::new(w, h, 1e6), dune_mask: Field::new(w, h, 0.0), fords: Vec::new(), built: None, void, gantry, road, ice: Vec::new(), geo: None, sym: *sym, halves_apart: false }
+    let road: Vec<bool> = works.level().iter().zip(&works.gantry).map(|(&k, &g)| k && !g).collect();
+    let Works { spans, pads, gantry, .. } = works;
+    Land { sea: s.sea, height, water_dist, moisture, starts, void, gantry, road, spans, pads, sym: *sym, ..Land::level(w, h) }
 }
 
-/// Lays a gantry along a way (cells, a cell apart), `half` cells either side of it: its cells out
-/// of the void (`gantry`: plating), the way over the rock a road graded into it, all of it
-/// (`keep`) a profile from the rock at its one end to the rock at its other (straight across the
-/// void), eased so it rises at most [`RAMP_RISE`] a cell, the rock beside it blended in.
-fn lay_gantry(base: &mut Field, void: &mut [bool], gantry: &mut [bool], keep: &mut [bool], pts: &[(f32, f32)], half: f32) {
-    let (w, h) = (base.w, base.h);
-    if pts.len() < 2 {
-        return;
+/// The land `ground` broken into rocks: clefts of the void between them, winding, here wide and there narrow.
+fn shatter(s: &Shape, sym: &Sym, ground: &[bool]) -> Vec<bool> {
+    let (size, wide) = s.shatter;
+    let seed = s.seed ^ 0x54A7;
+    (0..s.w * s.h)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = ((i % s.w) as f32, (i / s.w) as f32);
+            ground[i]
+                && sym.eval(x, z, |x, z| {
+                    let (a, b) = (fbm(x / 64.0, z / 64.0, seed ^ 1, 4), fbm(x / 64.0, z / 64.0, seed ^ 2, 4));
+                    let c = worley((x + 30.0 * a) / size, (z + 30.0 * b) / size, seed, 0.95);
+                    (c.f2 - c.f1) * size - wide * (1.0 + 0.9 * fbm(x / 90.0, z / 90.0, seed ^ 3, 2))
+                }) > 0.0
+        })
+        .collect()
+}
+
+/// The void round the rocks of `ground`: what of them is too thin to stand on left out, the necks between them and
+/// the hair at their edges, and the smallest crumbs; the same turned half round.
+fn rocks(w: usize, h: usize, ground: &[bool], sym: &Sym) -> Vec<bool> {
+    const THIN: f32 = 4.0;
+    let both: Vec<bool> = (0..w * h).map(|i| ground[i] && (!sym.on || ground[sym.twin_index(i)])).collect();
+    let off: Vec<bool> = both.iter().map(|&g| !g).collect();
+    let core: Vec<bool> = distance(w, h, &off).data.iter().map(|&d| d > THIN).collect();
+    if !core.iter().any(|&c| c) {
+        return off;
     }
-    let cell = |p: (f32, f32)| (p.1.round().clamp(0.0, h as f32 - 1.0) as usize) * w + p.0.round().clamp(0.0, w as f32 - 1.0) as usize;
-    // Along the way: the rock's heights where it is rock, a straight line across the void
-    // between the rock either side.
-    let mut along: Vec<f32> = pts.iter().map(|&p| base.data[cell(p)]).collect();
-    let solid: Vec<bool> = pts.iter().map(|&p| !void[cell(p)] || gantry[cell(p)]).collect();
-    let mut k = 0;
-    while k < pts.len() {
-        if solid[k] {
-            k += 1;
-            continue;
-        }
-        let start = k;
-        while k < pts.len() && !solid[k] {
-            k += 1;
-        }
-        let a = if start > 0 { along[start - 1] } else if k < pts.len() { along[k] } else { along[start] };
-        let b = if k < pts.len() { along[k] } else { a };
-        let n = (k - start + 1) as f32;
-        for (j, v) in along[start..k].iter_mut().enumerate() {
-            *v = a + (b - a) * (j as f32 + 1.0) / n;
-        }
-    }
-    // Eased (no step steeper than the rise, cutting and filling about the middle), smoothed.
-    let mut lo = along.clone();
-    let mut hi = along.clone();
-    for i in 1..lo.len() {
-        lo[i] = lo[i].max(lo[i - 1] - RAMP_RISE);
-        hi[i] = hi[i].min(hi[i - 1] + RAMP_RISE);
-    }
-    for i in (0..lo.len() - 1).rev() {
-        lo[i] = lo[i].max(lo[i + 1] - RAMP_RISE);
-        hi[i] = hi[i].min(hi[i + 1] + RAMP_RISE);
-    }
-    let mut p: Vec<f32> = lo.iter().zip(&hi).map(|(a, b)| (a + b) * 0.5).collect();
-    for _ in 0..3 {
-        let q = p.clone();
-        for i in 1..p.len() - 1 {
-            p[i] = (q[i - 1] + q[i] * 2.0 + q[i + 1]) * 0.25;
-        }
-    }
-    let reach = half + 3.0;
-    let mut best = vec![(f32::MAX, 0.0f32); w * h];
-    for (k, &(px, pz)) in pts.iter().enumerate() {
-        let (x0, x1) = ((px - reach).floor().max(0.0) as usize, ((px + reach).ceil() as usize).min(w - 1));
-        let (z0, z1) = ((pz - reach).floor().max(0.0) as usize, ((pz + reach).ceil() as usize).min(h - 1));
-        for z in z0..=z1 {
-            for x in x0..=x1 {
-                let d = (x as f32 - px).hypot(z as f32 - pz);
-                let i = z * w + x;
-                if d < best[i].0 {
-                    best[i] = (d, p[k]);
-                }
-            }
-        }
-    }
-    for i in 0..w * h {
-        let (d, v) = best[i];
-        if d <= half {
-            if void[i] {
-                void[i] = false;
-                gantry[i] = true;
-            }
-            keep[i] = true;
-            base.data[i] = v;
-        } else if d <= reach && !void[i] && !keep[i] {
-            // The rock beside it blended in.
-            base.data[i] = lerp(base.data[i], v, smoothstep(reach, half, d));
-        }
-    }
+    let near = distance(w, h, &core);
+    let solid: Vec<bool> = (0..w * h).map(|i| both[i] && near.data[i] <= THIN + 1.5).collect();
+    let (label, sizes) = label_regions(w, h, &solid);
+    label.iter().map(|&l| l == u32::MAX || sizes[l as usize] < 50).collect()
 }
 
 /// The heights drawn from the rocks' (`base`): the void at the sea, the rocks' last cells
@@ -836,7 +861,7 @@ fn rims(base: &Field, void: &[bool], keep: &[bool], sea: f32) -> Field {
 fn gantry_path(height: &Field, void: &[bool], a: (f32, f32), b: (f32, f32)) -> Option<Vec<(f32, f32)>> {
     let (w, h) = (height.w, height.h);
     let slope = height.ta_slope();
-    let cost: Vec<f32> = (0..w * h).map(|i| if void[i] { 6.0 } else { 1.0 + slope.data[i] * 0.3 }).collect();
+    let cost: Vec<f32> = (0..w * h).map(|i| if void[i] { 60.0 } else { 1.0 + slope.data[i] * 0.3 }).collect();
     let from = (a.1 as usize).min(h - 1) * w + (a.0 as usize).min(w - 1);
     let goal = (b.1 as usize).min(h - 1) * w + (b.0 as usize).min(w - 1);
     let path = cheapest_to(&cost, w, h, from, |i| i == goal)?;
@@ -847,7 +872,7 @@ fn gantry_path(height: &Field, void: &[bool], a: (f32, f32), b: (f32, f32)) -> O
 /// decks are level), ramps cut where a start's deck is walled off.
 fn build_decks(s: &Shape, d: &Decks, sym: &Sym) -> Land {
     let (w, h) = (s.w, s.h);
-    let (mut height, built) = super::decks::build(d, w, h, s.sea, s.seed, sym);
+    let (mut height, built) = super::decks::build(d, w, h, s.seed, sym);
     let water: Vec<bool> = height.data.iter().map(|&v| v < s.sea).collect();
     let water_dist = distance(w, h, &water);
     let starts = if sym.on { place_starts_symmetric(&height, s.sea, &water_dist, s.players, s.start_reach, sym) } else { place_starts(&height, s.sea, &water_dist, s.players, s.seed) };
@@ -859,7 +884,7 @@ fn build_decks(s: &Shape, d: &Decks, sym: &Sym) -> Land {
     }
     sym.settle(&mut height);
     let moisture = Field::from_fn(w, h, |x, z| sym.eval(x as f32, z as f32, |x, z| fbm(x / 160.0, z / 160.0, s.seed ^ 0xBB, 4)) * 0.5 + 0.5);
-    Land { w, h, sea: s.sea, height, water_dist, moisture, starts, bed: Field::new(w, h, 1e6), dune_mask: Field::new(w, h, 0.0), fords: Vec::new(), built: Some(built), void: Vec::new(), gantry: Vec::new(), road: Vec::new(), ice: Vec::new(), geo: None, sym: *sym, halves_apart: false }
+    Land { sea: s.sea, height, water_dist, moisture, starts, built: Some(built), sym: *sym, ..Land::level(w, h) }
 }
 
 /// A dune field's shape at (x, z) (cells), 0 to 1: crests across the wind `gap` cells apart, a
@@ -1084,23 +1109,33 @@ pub(super) fn meander(dense: &[(f32, f32)], seed: u32, amp: f32, bend: f32, tape
 /// with `room`, most of the ground round it gentle and dry too (a base on a butte's top or among
 /// broken ground has nowhere to build, and its AI starves).
 fn start_candidates(height: &Field, sea: f32, water_dist: &Field, margin: (usize, usize), shores: &[f32], room: bool) -> Vec<(usize, usize, f32)> {
-    start_candidates_on(height, sea, water_dist, margin, shores, room, None)
+    start_candidates_on(height, sea, water_dist, margin, room, &Bases { void: None, least: height.w * height.h / 70, shores })
 }
+
+/// Where bases may stand: not on the void, on pieces of land of at least so many cells, and how far from the water or
+/// the void (cells), the best first.
+struct Bases<'a> {
+    void: Option<&'a [bool]>,
+    least: usize,
+    shores: &'a [f32],
+}
+
+const SHORES: [f32; 4] = [40.0, 24.0, 12.0, 6.0];
 
 /// [`start_candidates`], none of them on (or reached across) `void`.
 #[allow(clippy::too_many_arguments)]
-fn start_candidates_on(height: &Field, sea: f32, water_dist: &Field, margin: (usize, usize), shores: &[f32], room: bool, void: Option<&[bool]>) -> Vec<(usize, usize, f32)> {
+fn start_candidates_on(height: &Field, sea: f32, water_dist: &Field, margin: (usize, usize), room: bool, on: &Bases) -> Vec<(usize, usize, f32)> {
     let (w, h) = (height.w, height.h);
     let slope = height.ta_slope();
     let roomy = room.then(|| Field::from_fn(w, h, |x, z| if slope.at(x, z) <= 5.0 && height.at(x, z) > sea + 4.0 { 1.0 } else { 0.0 }).blurred(7));
     // The land a tank can cross, and the largest piece of it.
-    let open: Vec<bool> = (0..w * h).map(|i| slope.data[i] <= 12.0 && height.data[i] > sea - 8.0 && !void.is_some_and(|v| v[i])).collect();
+    let open: Vec<bool> = (0..w * h).map(|i| slope.data[i] <= 12.0 && height.data[i] > sea - 8.0 && !on.void.is_some_and(|v| v[i])).collect();
     // (On land maps the largest piece; among islands, any big enough for a base.)
-    let main = regions_of(w, h, &open, w * h / 70);
+    let main = regions_of(w, h, &open, on.least);
     let calm = slope.blurred(6);
     let (margin_x, margin_z) = margin;
     let mut candidates: Vec<(usize, usize, f32)> = Vec::new();
-    for &shore in shores {
+    for &shore in on.shores {
         for z in (margin_z..h - margin_z).step_by(4) {
             for x in (margin_x..w - margin_x).step_by(4) {
                 let i = z * w + x;
@@ -1115,7 +1150,7 @@ fn start_candidates_on(height: &Field, sea: f32, water_dist: &Field, margin: (us
     }
     if room && candidates.len() < 20 {
         // (Ground this broken has no room anywhere: the level ground will have to do.)
-        return start_candidates_on(height, sea, water_dist, margin, shores, false, void);
+        return start_candidates_on(height, sea, water_dist, margin, false, on);
     }
     assert!(!candidates.is_empty(), "no level ground for the starts");
     candidates
@@ -1161,14 +1196,14 @@ fn place_starts(height: &Field, sea: f32, water_dist: &Field, players: usize, se
 /// far apart as the ground allows (or `reach` of the way out from the middle), the rest as far
 /// from those taken as can be.
 fn place_starts_symmetric(height: &Field, sea: f32, water_dist: &Field, players: usize, reach: f32, sym: &Sym) -> Vec<(f32, f32)> {
-    place_starts_symmetric_on(height, sea, water_dist, players, reach, sym, None)
+    place_starts_symmetric_on(height, sea, water_dist, players, reach, sym, &Bases { void: None, least: height.w * height.h / 70, shores: &SHORES })
 }
 
 /// [`place_starts_symmetric`], off the `void`.
-fn place_starts_symmetric_on(height: &Field, sea: f32, water_dist: &Field, players: usize, reach: f32, sym: &Sym, void: Option<&[bool]>) -> Vec<(f32, f32)> {
+fn place_starts_symmetric_on(height: &Field, sea: f32, water_dist: &Field, players: usize, reach: f32, sym: &Sym, on: &Bases) -> Vec<(f32, f32)> {
     let (w, h) = (height.w, height.h);
     let margin = (w / 10, h / 10);
-    let candidates: Vec<(usize, usize, f32)> = start_candidates_on(height, sea, water_dist, margin, &[40.0, 24.0, 12.0, 6.0], true, void)
+    let candidates: Vec<(usize, usize, f32)> = start_candidates_on(height, sea, water_dist, margin, true, on)
         .into_iter()
         .filter(|c| sym.side(c.0 as f32, c.1 as f32) > 20.0)
         .collect();
@@ -1286,6 +1321,22 @@ pub fn level(height: &mut Field, x: f32, z: f32, inner: f32, outer: f32) {
     }
 }
 
+/// The heights as a map stores them, in whole units; and along the shores never the water's own: a coast in ground that
+/// lies level with it would run along the edges of the cells.
+pub fn whole(v: f32, sea: f32) -> f32 {
+    let r = v.round().clamp(0.0, 255.0);
+    if sea > 0.0 && r == sea { if v < sea { sea - 1.0 } else { sea + 1.0 } } else { r }
+}
+
+/// `height` as the map stores it ([`whole`]), the ground falling away from the shores a little faster than it was laid
+/// out: so whole units tell better where in a cell the coast lies.
+pub fn stored(height: &Field, sea: f32) -> Field {
+    height.map(|v| {
+        let d = v - sea;
+        whole(if sea > 0.0 { sea + d * (1.0 + 2.0 * (-0.5 * d.abs()).exp()) } else { v }, sea)
+    })
+}
+
 /// The ground as a tank's way is judged on: as given, or (`whole`) as the map will store it.
 pub fn as_stored(height: &Field, whole: bool) -> Field {
     if whole { height.map(|v| v.round().clamp(0.0, 255.0)) } else { height.clone() }
@@ -1302,19 +1353,35 @@ const RAMP_RISE: f32 = 6.0;
 /// Where a tank can stand (its footprint's top-left cell): every cell of its footprint level
 /// enough and dry or shallow enough, none of them `blocked`.
 pub fn drivable(height: &Field, sea: f32, blocked: Option<&[bool]>) -> Vec<bool> {
+    drivable_by(height, sea, blocked, &TANK)
+}
+
+/// What a tank takes: slopes and water of at most so much, and a footprint so many cells a side.
+pub struct Drive {
+    pub slope: f32,
+    pub depth: f32,
+    pub foot: usize,
+}
+
+/// The tank every way is laid for, and the smallest there is at its very limits (TA's TANKSH2: the builders').
+pub const TANK: Drive = Drive { slope: DRIVE_SLOPE, depth: DRIVE_DEPTH, foot: DRIVE_FOOT };
+pub const LEAST: Drive = Drive { slope: 15.0, depth: 12.0, foot: 2 };
+
+/// [`drivable`] by what `tank` takes.
+pub fn drivable_by(height: &Field, sea: f32, blocked: Option<&[bool]>, tank: &Drive) -> Vec<bool> {
     let (w, h) = (height.w, height.h);
     let slope = height.ta_slope();
-    let open: Vec<bool> = (0..w * h).map(|i| slope.data[i] <= DRIVE_SLOPE && sea - height.data[i] <= DRIVE_DEPTH && !blocked.is_some_and(|b| b[i])).collect();
+    let open: Vec<bool> = (0..w * h).map(|i| slope.data[i] <= tank.slope && sea - height.data[i] <= tank.depth && !blocked.is_some_and(|b| b[i])).collect();
     (0..w * h)
         .map(|i| {
             let (x, z) = (i % w, i / w);
-            x + DRIVE_FOOT <= w && z + DRIVE_FOOT <= h && (0..DRIVE_FOOT).all(|dz| (0..DRIVE_FOOT).all(|dx| open[(z + dz) * w + x + dx]))
+            x + tank.foot <= w && z + tank.foot <= h && (0..tank.foot).all(|dz| (0..tank.foot).all(|dx| open[(z + dz) * w + x + dx]))
         })
         .collect()
 }
 
 /// The footprint position a start's tank stands at (its centre on the start).
-fn foot_at(s: (f32, f32), w: usize, h: usize) -> usize {
+pub fn foot_at(s: (f32, f32), w: usize, h: usize) -> usize {
     let x = (s.0 as usize).saturating_sub(1).min(w - DRIVE_FOOT);
     let z = (s.1 as usize).saturating_sub(1).min(h - DRIVE_FOOT);
     z * w + x
@@ -1885,7 +1952,7 @@ fn cheapest_to(cost: &[f32], w: usize, h: usize, from: usize, goal: impl Fn(usiz
 
 /// [`cheapest_to`], by the 4 neighbours only when not `diagonal` (as [`reachable`] connects
 /// the ground: a squeeze only a diagonal step gets through is no way).
-fn cheapest_to_by(cost: &[f32], w: usize, h: usize, from: usize, goal: impl Fn(usize) -> bool, diagonal: bool) -> Option<Vec<usize>> {
+pub fn cheapest_to_by(cost: &[f32], w: usize, h: usize, from: usize, goal: impl Fn(usize) -> bool, diagonal: bool) -> Option<Vec<usize>> {
     use std::cmp::Ordering;
     use std::collections::BinaryHeap;
     #[derive(PartialEq)]
@@ -2061,5 +2128,19 @@ mod tests {
         assert!(connect(&mut height, 30.0, &starts, &Sym::none(w, h), Some(4.0), false) >= 1);
         assert_eq!(reachable(&height, 30.0, &starts, None), vec![true, true]);
         assert!((0..h).any(|z| height.at(60, z) > 30.0), "no bridge over the melt");
+    }
+
+    #[test]
+    fn no_shore_lies_at_the_water_s_own_level() {
+        let laid = Field::from_fn(600, 1, |x, _| x as f32 * 0.25);
+        let kept = stored(&laid, 60.0);
+        for (v, r) in laid.data.iter().zip(&kept.data) {
+            assert!(*r != 60.0 && r.fract() == 0.0, "{v} is stored as {r}");
+            assert_eq!(*v < 60.0, *r < 60.0, "{v} is stored as {r}");
+            assert!((v - r).abs() < 2.6, "{v} is stored as {r}");
+        }
+        assert!(kept.data.windows(2).all(|p| p[0] <= p[1]));
+        // (With no sea there is no shore.)
+        assert_eq!(stored(&laid, 0.0).at(240, 0), 60.0);
     }
 }

@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use ta_data::{GameData, MapInfo};
 use ta_formats::tdf;
-use ta_formats::tnt::TntMap;
+use ta_formats::tnt::{FEATURE_NONE, FEATURE_VOID, TntMap};
 use ta_sim::world::{MoveSpec, World};
 use ta_sim::{Fx, FxVec3, Locomotion, PlayerSetup, Sim, UnitTypes};
 
@@ -38,7 +38,7 @@ fn game() -> Option<Game> {
 }
 
 /// The folder the maps are read from.
-fn maps_dir() -> std::path::PathBuf {
+pub(super) fn maps_dir() -> std::path::PathBuf {
     match std::env::var_os("TA_REBORN_ASSETS") {
         Some(d) => std::path::PathBuf::from(d).join("maps"),
         None => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/reborn/maps"),
@@ -104,7 +104,7 @@ fn fleet_maps_connect_submarines_in_generated_and_shipped_terrain() {
         let recipe = super::recipe(id).unwrap();
         for generated in [false, true] {
             let (map, starts) = if generated {
-                let land = super::terrain::build(&recipe.shape);
+                let land = super::lay(&recipe).unwrap().land;
                 let map = TntMap {
                     width: land.w as u32, height: land.h as u32, sea_level: land.sea as i32,
                     heights: land.height.data.iter().map(|h| h.round().clamp(0.0, 255.0) as u8).collect(),
@@ -114,7 +114,7 @@ fn fleet_maps_connect_submarines_in_generated_and_shipped_terrain() {
                 };
                 (map, land.starts)
             } else {
-                let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/reborn/maps");
+                let dir = maps_dir();
                 let map = TntMap::parse(&std::fs::read(dir.join(format!("{}.tnt", recipe.name))).unwrap()).unwrap();
                 let info = MapInfo::from_ota(&tdf::parse_bytes(&std::fs::read(dir.join(format!("{}.ota", recipe.name))).unwrap()));
                 (map, info.schemas[0].start_positions.iter().map(|&(_, x, z)| (x / 16.0, z / 16.0)).collect())
@@ -154,6 +154,9 @@ struct Judged {
     /// geothermal plant can.
     bad_deposits: Vec<String>,
     bad_vents: Vec<String>,
+    /// Deposits and vents the ground joins to a base, but a tank cannot drive to round the trees,
+    /// the rocks and what else stands there.
+    shut_in: Vec<String>,
     /// Per start: usable deposits within 36 cells and the metal they hold (what extractors on
     /// them would sum), whether a lab fits within 12 cells, the share of the ground within 20 a
     /// vehicle plant fits on, the nearest shipyard site (cells, as the crow flies and as the
@@ -367,6 +370,38 @@ fn judge(g: &Game, name: &str, coasts: bool) -> Option<Judged> {
     if !j.bad_vents.is_empty() {
         j.lines.push(format!("    unusable: {}", j.bad_vents.iter().take(12).cloned().collect::<Vec<_>>().join("; ")));
     }
+    // What a builder can drive to from a base: round what stands there, and over the bare ground.
+    let bare = {
+        let mut map = map.clone();
+        map.features.iter_mut().filter(|f| **f != FEATURE_VOID).for_each(|f| *f = FEATURE_NONE);
+        Sim::new(g.types.clone(), g.data.clone(), &map, &info, 0, &players, 1)
+    };
+    let driven = |world: &World| {
+        let open = world.passable_all(&tank);
+        let mut got = vec![false; w * h];
+        for a in start_cells.iter().filter_map(|&s| nearest_open(w, h, &open, s, 6)) {
+            if !got[a.1 as usize * w + a.0 as usize] {
+                got.iter_mut().zip(distances(w, h, &open, a)).for_each(|(g, d)| *g |= d != u32::MAX);
+            }
+        }
+        got
+    };
+    let (round, over) = (driven(world), driven(&bare.world));
+    let sites: Vec<(f32, f32)> = deposits.iter().map(|d| d.0).chain(vents.iter().map(|v| v.0)).collect();
+    // (By a site: the tank's middle within five cells of the site's.)
+    let by = |got: &[bool], at: (f32, f32)| {
+        (-5..=5).any(|dz| {
+            (-5..=5).any(|dx| {
+                let (x, z) = (at.0 as i32 + dx, at.1 as i32 + dz);
+                x >= 0 && z >= 0 && (x as usize) < w && (z as usize) < h && got[z as usize * w + x as usize]
+            })
+        })
+    };
+    j.shut_in = sites.iter().filter(|&&s| by(&over, s) && !by(&round, s)).map(|s| format!("({:.0}, {:.0})", s.0, s.1)).collect();
+    j.lines.push(format!("  a tank drives from a base to {} of the {} deposits and vents, and over {:.1}% of the map", sites.iter().filter(|&&s| by(&round, s)).count(), sites.len(), round.iter().filter(|&&r| r).count() as f64 * 100.0 / cells));
+    if !j.shut_in.is_empty() {
+        j.lines.push(format!("    {} shut in by what stands there: {}", j.shut_in.len(), j.shut_in.iter().take(12).cloned().collect::<Vec<_>>().join(", ")));
+    }
     // Tides: where either side's tidal generator can stand (the menus show the map's tides).
     for (k, t) in ["ARMTIDE", "CORTIDE"].iter().enumerate() {
         let id = tid(t);
@@ -552,6 +587,10 @@ fn the_built_in_maps_play_by_the_games_rules() {
         let new = r.kit.base_metal > 0;
         if new && !j.bad_vents.is_empty() {
             fault(format!("{} vents a side cannot build a geothermal plant on, e.g. {:?}", j.bad_vents.len(), &j.bad_vents[..j.bad_vents.len().min(3)]));
+        }
+        // No deposit or vent walled in by a forest or by rocks.
+        if !j.shut_in.is_empty() {
+            fault(format!("{} deposits and vents shut in by what stands there, e.g. {:?}", j.shut_in.len(), &j.shut_in[..j.shut_in.len().min(3)]));
         }
         // Every base: its own deposits, the same metal as every other base's, room to build.
         if !j.metal_world {

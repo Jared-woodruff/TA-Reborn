@@ -9,7 +9,8 @@
 //! the paint is rusty; the seams are cut deeper, grime gathers along them, and each texel is given a
 //! height (the tile atlas's alpha), by which the light finds the plates' edges, their seams and their
 //! bolts (`hd_ground` in terrain.wgsl). What is painted on the plates in a strong, bright colour, such
-//! as a hazard stripe, is a marking and keeps it.
+//! as a hazard stripe, is a marking and keeps it; the purest and brightest of all are lamps ([`lamp`]), left
+//! whole for the shader, which lights them (`lamp_of` there).
 //!
 //! A seam is told from speckle by its run: what is darker (or, along a lit edge, lighter) than the
 //! paint a couple of pixels to either side is one only where it goes on so for seven pixels, along
@@ -52,7 +53,8 @@ const BOLT: f32 = 0.8;
 /// How much of its own colour the steel keeps, and how dark rust is beside it.
 const COLOUR: f32 = 0.25;
 const RUST_VALUE: f32 = 0.8;
-/// How light a marking is, as a share of its paint.
+/// How light a marking is, as a share of its paint. (A lamp's is whole: that tells the two apart in the
+/// shader.)
 const MARKING: f32 = 0.85;
 /// Rust (rgb, brought to a luma of 1 where it is used), and how much of a rusty place's colour is its.
 const RUST: [f32; 3] = [1.52, 0.86, 0.56];
@@ -343,6 +345,11 @@ fn plate<'a>(tile: impl Fn(usize) -> (&'a TilePixels, &'a Marks), light: &[f32; 
     for y in 0..TILE {
         for x in 0..TILE {
             let i = (y + BORDER) * SIDE + x + BORDER;
+            let own = tile(4).0[y * TILE + x];
+            if lamp(own) {
+                out[y * TILE + x] = [own[0], own[1], own[2], 128];
+                continue;
+            }
             // The light at large there, between the tiles' middles.
             let (u, v) = ((x as f32 + 0.5) / TILE as f32 + 0.5, (y as f32 + 0.5) / TILE as f32 + 0.5);
             let (cx, cy) = (u as usize, v as usize);
@@ -389,6 +396,14 @@ fn plate<'a>(tile: impl Fn(usize) -> (&'a TilePixels, &'a Marks), light: &[f32; 
         }
     }
     out
+}
+
+/// Whether a texel is a lamp's: one of the palette's few pure colours that are as bright as it has them (the
+/// red, orange and yellow of its flames, its lightest green and cyan), in which TA painted none of its metal
+/// worlds' plating and our own maps' painter nothing but lamps (`LAMPS` in ta_tools' mapgen/art/hull.rs).
+fn lamp([r, g, b]: [u8; 3]) -> bool {
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    most as u32 >= 2 * least as u32 && (r.max(g) >= 250 || (g >= 230 && r < 92))
 }
 
 /// A painted sea's colour (the square root of linear rgb, as `PaintedSea::shore_uniforms` has it) as
@@ -447,6 +462,23 @@ mod tests {
         for x in (0..5).map(|k| 10 + k * 24) {
             let bolt = at(x, 80);
             assert!(light(bolt) > light(plate) + 0.05 && bolt[3] > plate[3] + 12, "{x}: {bolt:?} by {plate:?}");
+        }
+    }
+
+    /// Lamps keep the colours that tell the shader they shine; what is painted as strongly and nearly as bright
+    /// is a marking, and dimmer.
+    #[test]
+    fn lamps_stay_whole() {
+        let lamps = [[255, 131, 0], [255, 71, 0], [255, 191, 0], [255, 255, 0], [115, 255, 223], [87, 231, 191], [123, 255, 119]];
+        for c in lamps {
+            let at = forged(3, 3, None, |x, y| if (44..47).contains(&x) && (50..53).contains(&y) { c } else { GREY });
+            assert!(lamp(c));
+            assert_eq!(at(45, 51)[..3], c);
+        }
+        for c in [[239, 187, 51], [243, 211, 79], [231, 123, 15], [227, 199, 115], [123, 151, 255], [67, 111, 239], [235, 235, 230]] {
+            let at = forged(3, 3, None, |x, y| if (40..60).contains(&x) && (40..60).contains(&y) { c } else { GREY });
+            // (Of 218 on, 0.7 of light, the shader takes for a lamp's.)
+            assert!(!lamp(c) && at(50, 50)[..3].iter().all(|&v| v < 218), "{c:?}: {:?}", at(50, 50));
         }
     }
 

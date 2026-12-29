@@ -52,10 +52,10 @@ assets/reborn/  TA Reborn's own maps (`maps/*.tnt, *.ota`), grown by `ta-tools m
                 cut where cliffs wall one off), or for the real places from rasters of their
                 land, relief and biomes (`apps/ta_tools/geo/`, drawn by `tools/geo/outlines.py`
                 from Natural Earth's public-domain outlines; `mapgen/geo.rs`, the painter
-                `paint/earth.rs`), tracks, art painted in TA's oblique view with its
-                fine texture repeating tile for tile, cut into tiles with alike ones shared to
-                fit the tile budget, dithered into TA's palette; only the game's own features are
-                named. Mounted over the install and under the mods (`Vfs::mount_builtin`, found
+                `art/earth.rs`), tracks, the land weathered, art painted in TA's oblique view
+                as its artists made theirs (the relief in full detail under one sun, plain ground
+                a fine even grain), cut into tiles, plain ground's shared by what their corners
+                say, dithered into TA's palette; only the game's own features are named. Mounted over the install and under the mods (`Vfs::mount_builtin`, found
                 beside the program or above a build folder, or `TA_REBORN_ASSETS`); the menu's
                 battle uses the first three
 sdk/            the computer players' kit (a Cargo workspace of its own, built for WebAssembly;
@@ -1163,7 +1163,7 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   loads the first map with shores to draw makes them (`Renderer::make_ground`), and until then a frame
   draws shores as TA painted them (the map editor's, if it is opened first). On the other backends they
   are made with the rest, a few hundredths of a second more from the driver's cache. Those that light a
-  metal world's plating are made by that worker on every backend; where it takes no worker's while (the
+  metal world's plating and the one that draws rocks adrift in space are made by that worker on every backend; where it takes no worker's while (the
   camera or WORLD STYLE changed in a battle, the map editor), a thread beside the frames makes what is
   missing (`Renderer::want_ground`), but on Direct3D 12 with DXC.
 * **Debug layers**: every wgpu instance ta_render opens, the game's windows and the GPU tests
@@ -1357,14 +1357,18 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     the paint is brown and grime along the seams; what is painted on them in a strong and bright colour, as
     none of TA's plating is, is a marking and keeps it (hazard stripes). Each texel is given a height as
     well, in the atlas's alpha. A seam is told from the dither by its run (seven pixels); a light dot is a
-    bolt, but where dots lie thick they are the glints TA painted over its sunlit slopes, and go. That takes
+    bolt, but where dots lie thick they are the glints TA painted over its sunlit slopes, and go. The palette's
+    purest and brightest colours, in which TA painted none of its plating, are lamps (`lamp`): left whole in
+    the tile, which tells them from markings, and lit by the shader (`lamp_of`). TA Reborn's own metal maps
+    and gantries paint nothing but their lamps in seven of them (`LAMPS`, mapgen/art/hull.rs). That takes
     10 to 80 ms a map on the reference computer's cores. The plates are kept for the battle (4 KB a tile),
     for the classic camera and the Classic world show the painting itself (`TerrainGpu::show_tiles`, some
     10 ms). The ground's shader lights them by their heights (`PLATED`, see the shores' below), with a tight
     highlight on clean steel, of the sun and of blasts and lamps, and none on rust; soot and rust lie over
     all of it in patches (`WorldLook::PLATING`); and its grade is dark and cold, by the light of the forged
-    ground (`WorldGrade::PLATING`), so that units stand out from it. Its shores are walls: they get no beach
-    and no shelf. `TA_PLATING=0` leaves it out; the ignored test `installed_metal_maps_forged` pictures it
+    ground (`WorldGrade::PLATING`), so that units stand out from it. Its walls wear their hull's face straight,
+    without the bends rock has. Its shores are walls: they get no beach
+    and no shelf, and what stands in its channels hardly swells or foams. `TA_PLATING=0` leaves it out; the ignored test `installed_metal_maps_forged` pictures it
     (`TA_PLATE_OUT=<dir>`).
   * **The ground in the wind** (perspective camera, `ground_life` in terrain.wgsl; the frame's
     `rain.z`, `Lighting::ground_life`): the painted ground used to stand still. Where the ground's
@@ -1859,8 +1863,8 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
     (`Shore.out`), and gives way to the far land's coasts (`shore_measured`), which are not measured in
     units: nothing is drawn by the unit along those.
   * The ground's and the water's shaders come with all this and without (`SHORES`, as `FAR_LAND` below;
-    `terrain::shader_source_for`), the ground's with a metal world's plating and without as well (`PLATED`):
-    a pipeline for each `terrain::GroundKind`. Code a fragment shader never runs still costs it: the shores
+    `terrain::shader_source_for`), the ground's with a metal world's plating and without as well (`PLATED`),
+    and once more for rocks adrift in space (`SPACE`): a pipeline for each `terrain::GroundKind`. Code a fragment shader never runs still costs it: the shores
     in the one shader slowed the ground by a tenth on maps without any water, the plating by a twentieth on
     maps without any. Only the 512-unit chunks with a
     shore near are drawn by the shaders that have them: those with land and water within 9 cells (nothing
@@ -2123,10 +2127,15 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   metal world, has no horizon either: the stars all round and below, the galaxy's band, faint
   nebulae and, under an asteroid, a banded planet far beneath the map (`space_backdrop`;
   `WorldSky::planet_below`), no ground beyond the map, and its void
-  cells drawn as nothing (`TerrainGpu::set_space`: the cells whose four corners are void
-  marked in the heightmap's second channel and collapsed by the terrain's vertex shader, the
-  void beside the rock drawn a slab's thickness below it, so each rock ends in a level slab
-  edge over the stars; the classic view still draws their painting)), and each map's clouds
+  drawn as nothing (`TerrainGpu::set_space`: the void's vertices are marked in the heightmap's
+  second channel, and the terrain's vertex shader leaves out the triangles whose three corners all
+  are; by the cell, half a cell of nothing hung under every step of an edge running aslant. The void
+  beside the rock is drawn a slab's thickness below it. A metal world's shafts are cut square and
+  drawn by its own shader; on an asteroid map (`TerrainGpu::in_space`) a rock's edge is torn, the
+  samples beyond a ragged line left out (`rock_edge` in terrain.wgsl), and ends 22 to 66 units
+  down, further here than there (`rock_slab`), while what is built across the void, told by its
+  straight and narrow shape (`bridges`: gantries), keeps its edges and has sides of steel. The
+  classic view draws the void as painted)), and each map's clouds
   where its own seed puts them (an offset of the cloud field the cloud shadows share); a ring
   of ground around the map: next to it the map's own mirror image (each point shows the
   ground reflected into the map across the nearest edges, under a warp that grows with the
