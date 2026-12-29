@@ -775,15 +775,19 @@ impl Sim {
         // unit fires on nothing of its own accord, and what it had in its sights is let go: it looks
         // round again once the work is done. (An attack order ends the work. No `TargetCleared`: its
         // script would put the arm the lathe is in back to rest.) Not a factory, whose guns are none
-        // of its yard's.
+        // of its yard's, nor a gun against missiles, which goes on (`Sim::update_interceptors`: let
+        // go of its missile every tick, it would never have aimed).
         if u.lathing() && forced.is_none() && !t.is_factory {
             if let Some(u) = self.unit_mut(id) {
+                #[allow(clippy::needless_range_loop)]
                 for slot in 0..MAX_WEAPONS {
-                    u.retarget(slot, None);
+                    if !slots[slot].is_some_and(|w| weapons.get(w).def.interceptor) {
+                        u.retarget(slot, None);
+                        u.weapons[slot].burst_left = 0;
+                    }
                     let ws = &mut u.weapons[slot];
                     ws.reload = ws.reload.saturating_sub(1);
                     ws.burst_timer = ws.burst_timer.saturating_sub(1);
-                    ws.burst_left = 0;
                 }
             }
             return;
@@ -2633,15 +2637,11 @@ impl Sim {
         }
     }
 
-    /// Whether a unit of type `t` leaves its `Corpse` when it dies. One built of no metal (a metal
-    /// maker, the Immolator) has none to leave as a wreck. A creature's remains are not a wreck:
-    /// TA's Scorpions and Sea Serpents cost energy alone, and what they leave gives energy alone.
+    /// Whether a unit of type `t` leaves its `Corpse` when it dies: not where it was built of no
+    /// metal and its wreck would give some (a mod's metal maker). TA's own metal makers' wrecks
+    /// give none, and its Scorpions' and Sea Serpents' remains energy alone: those stay.
     fn leaves_remains(&self, t: &crate::defs::UnitType) -> bool {
-        t.cost_metal > Fx::ZERO
-            || self.data.feature_id(&t.def.corpse).is_some_and(|f| {
-                let f = &self.data.features[f];
-                f.energy > 0.0 && f.metal <= 0.0
-            })
+        t.cost_metal > Fx::ZERO || self.data.feature_id(&t.def.corpse).is_none_or(|f| self.data.features[f].metal <= 0.0)
     }
 
     /// Places the corpse feature of unit `of`, dead (`corpse_type` 1 = wreck, 2 = heap, 3 =

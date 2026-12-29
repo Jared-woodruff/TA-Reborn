@@ -358,3 +358,58 @@ fn the_commander_gets_away_from_guns_it_cannot_fight() {
     ai.run_commander(&w(&sim), &ai.survey(&w(&sim)), &mut out);
     assert!(!home(&sim_cmds(&out)), "in a fight it sees: it stays ({out:?})");
 }
+
+/// At its nano-lathe the Commander fires on nothing: with something armed of theirs in reach of its
+/// gun it lays the work down and fights it, and is given no other job while the fight lasts. What
+/// is there and hits nobody keeps it from its work ten seconds, no longer.
+#[test]
+fn the_commander_lays_its_work_down_to_fight() {
+    let mut sim = fixture();
+    let mut ai = at_home(&mut sim);
+    let commander = sim.units().next().unwrap().id;
+    let yard = id(&sim, "FACTORY");
+    let site = sim.snap_to_grid(yard, FxVec3::from_ints(500, 0, 400));
+    let at_work = |sim: &mut Sim| {
+        sim.step(&[Command::Order { player: 0, units: vec![commander], order: Order::Build { type_id: yard, pos: site }, queue: false }]);
+        for _ in 0..90 {
+            if sim.unit(commander).unwrap().lathing() {
+                return;
+            }
+            sim.step(&[]);
+        }
+        panic!("it never set to work: {:?}", sim.unit(commander).unwrap().orders);
+    };
+    at_work(&mut sim);
+    let orders = |ai: &mut SkirmishAi, sim: &Sim| {
+        look(ai, sim);
+        let s = ai.survey(&w(sim));
+        let mut out = Vec::new();
+        ai.run_commander(&w(sim), &s, &mut out);
+        ai.run_builders(&w(sim), &s, &mut out);
+        sim_cmds(&out).into_iter().filter_map(|c| match c {
+            Command::Order { units, order, .. } if units.contains(&commander) => Some(order),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    assert_eq!(orders(&mut ai, &sim), [], "nothing about: it goes on with its work");
+    let tank = put(&mut sim, "TANK", 1, 400, 560);
+    assert_eq!(orders(&mut ai, &sim), [Order::Attack(Target::Unit(tank))], "a tank in reach: it fights");
+    // Its work laid down, it stands there with nothing to do: no job while the fight lasts.
+    sim.step(&[Command::Order { player: 0, units: vec![commander], order: Order::Attack(Target::Unit(tank)), queue: false }]);
+    sim.step(&[Command::Order { player: 0, units: vec![commander], order: Order::Stop, queue: false }]);
+    assert!(sim.unit(commander).unwrap().orders.is_empty());
+    assert_eq!(orders(&mut ai, &sim), [], "no job in a fight");
+    // Ten seconds on, nobody hit: back to work, and left at it.
+    sim.tick += 14 * SECOND;
+    look(&mut ai, &sim);
+    ai.alerts.clear();
+    ai.fight.seen = sim.tick;
+    assert!(matches!(orders(&mut ai, &sim)[..], [Order::Build { .. } | Order::Repair(_)]), "nobody hit: back to work");
+    at_work(&mut sim);
+    ai.alerts.clear();
+    ai.fight.seen = sim.tick;
+    assert_eq!(orders(&mut ai, &sim), [], "and left at it");
+    // Hit (or what stands about it): it fights again, for as long as that goes on.
+    ai.alerts.push((FxVec3::from_ints(600, 0, 400), sim.tick));
+    assert_eq!(orders(&mut ai, &sim), [Order::Attack(Target::Unit(tank))], "hit: it fights");
+}

@@ -814,6 +814,8 @@ pub struct SkirmishAi {
     /// The commander is falling back until this tick; when it was last hurt.
     retreat_until: u64,
     commander_hit: Option<u64>,
+    /// The commander's fight with what is armed and in reach of its gun.
+    fight: army::Fight,
     /// Where a shipyard can go (once looked for), when we last looked and how often.
     naval: Option<navy::Naval>,
     naval_checked: u64,
@@ -1408,6 +1410,7 @@ impl SkirmishAi {
             paused: Vec::new(),
             retreat_until: 0,
             commander_hit: None,
+            fight: Default::default(),
             naval: None,
             naval_checked: 0,
             naval_tries: 0,

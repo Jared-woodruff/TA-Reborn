@@ -409,9 +409,12 @@
 - F5 looks again on the launcher's pages whatever has the keyboard. After a search it did nothing.
 - Hints no longer stay up over a dialog that opens over them.
 - Metal makers, and anything else that costs no metal, are built at full pace while you are out of
-  metal, and leave no metal wreck behind.
+  metal, and leave no wreck that would give you some.
 - Units hold their fire while they build, repair, reclaim or capture. An order to attack still
   interrupts the work.
+- A computer player's Commander lays its work down and fights when armed enemies come within reach
+  of its gun, in TA42 AI too, and on Normal and Hard it uses its D-gun on those that keep their
+  distance. An early raid on it succeeds less often.
 - A row of orders given with Shift held is answered once, not at every click.
 - A submarine sunk by torpedoes leaves a wreck to reclaim. One such hit was enough to leave nothing.
 - The question of RESTORE DEFAULTS no longer moves the page it is on: in the game all of the OPTIONS

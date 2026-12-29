@@ -1110,17 +1110,20 @@ fn units_built_in_the_field_at_two_sites_are_two_units_and_at_one_site_one() {
     assert!(!worked[0].is_empty() && worked[0] == worked[1], "both at the one frame: {worked:?}");
 }
 
-/// A yard with what costs no metal: a maker with a (metal) wreck of its own, as the Immolator, a
-/// creature whose remains give energy, a tank with a wreck, and an armed builder.
+/// A yard with what costs no metal: a maker with a wreck that gives some and one with a wreck that
+/// gives none, as TA's, a creature whose remains give energy, a tank with a wreck, and an armed
+/// builder.
 fn metalless_yard() -> Sim {
     let data = data_of(&[
         unit("BUILDER", "Builder=1; WorkerTime=30; CanMove=1; MaxVelocity=1; BuildDistance=128; CanReclamate=1; CanCapture=1; CanAttack=1; MaxDamage=5000; Weapon1=GUN; FootprintX=1; FootprintZ=1;"),
         unit("FRAME", "BuildTime=300; BuildCostMetal=100; BuildCostEnergy=300; MaxDamage=1000; FootprintX=2; FootprintZ=2;"),
         unit("MAKER", "BuildTime=300; BuildCostEnergy=600; MaxDamage=1000; FootprintX=2; FootprintZ=2; Corpse=MAKER_DEAD;"),
+        unit("OLDMAKER", "BuildTime=300; BuildCostEnergy=600; MaxDamage=1000; FootprintX=2; FootprintZ=2; Corpse=OLDMAKER_DEAD;"),
         unit("CREATURE", "CanMove=1; MaxVelocity=1; BuildCostEnergy=600; FootprintX=2; FootprintZ=2; Corpse=CREATURE_DEAD;"),
         unit("TANK", "CanMove=1; MaxVelocity=1; BuildTime=30000; BuildCostMetal=100; MaxDamage=100000; FootprintX=2; FootprintZ=2; Corpse=TANK_DEAD;"),
         ("weapons/gun.tdf".into(), "[GUN] { range=400; reloadtime=0.2; turret=1; beamweapon=1; rendertype=0; weaponvelocity=300; [DAMAGE] { default=1; } }".into()),
         ("features/all/dead.tdf".into(), "[MAKER_DEAD] { footprintx=2; footprintz=2; reclaimable=1; metal=132; damage=1000; }
+            [OLDMAKER_DEAD] { footprintx=2; footprintz=2; reclaimable=1; damage=1000; }
             [CREATURE_DEAD] { footprintx=2; footprintz=2; reclaimable=1; energy=300; damage=1000; }
             [TANK_DEAD] { footprintx=2; footprintz=2; reclaimable=1; metal=60; damage=1000; }".into()),
     ]);
@@ -1157,11 +1160,11 @@ fn what_costs_no_metal_is_built_at_full_pace_without_any() {
     assert_eq!(built(1000, 0).0, 0, "without energy the maker waits");
 }
 
-/// What costs no metal leaves no wreck, whatever its files say; a creature still leaves its remains
-/// (which give energy alone), and a tank its wreck.
+/// What costs no metal leaves no wreck that would give some, whatever its files say. One that gives
+/// none stays, as do a creature's remains (which give energy alone) and a tank's wreck.
 #[test]
-fn what_costs_no_metal_leaves_no_wreck() {
-    for (name, leaves) in [("MAKER", false), ("CREATURE", true), ("TANK", true)] {
+fn what_costs_no_metal_leaves_no_metal() {
+    for (name, leaves) in [("MAKER", false), ("OLDMAKER", true), ("CREATURE", true), ("TANK", true)] {
         let mut sim = metalless_yard();
         let id = put(&mut sim, name, 0, 300, true);
         sim.step(&[]);
@@ -1207,4 +1210,46 @@ fn a_builder_at_work_holds_its_fire() {
         sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Stop, queue: false }]);
         assert!(hits(&mut sim, enemy, 60), "its work done, it fires again ({work})");
     }
+}
+
+/// A gun against missiles goes on while its unit is at work: its script takes a third of a second to
+/// aim, which it never had when the missile was let go of every tick.
+#[test]
+fn a_builder_at_work_shoots_missiles_down() {
+    use crate::cob::CobProgram;
+    use ta_formats::cob::{CobFunction, CobScript, op};
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; WorkerTime=30; CanMove=1; MaxVelocity=1; BuildDistance=128; Weapon1=ANTI; FootprintX=1; FootprintZ=1;"),
+        unit("FRAME", "BuildTime=30000; BuildCostMetal=100; MaxDamage=1000; FootprintX=2; FootprintZ=2;"),
+        unit("SILO", "Weapon1=MISSILE;"),
+        weapon_file("ANTI", "interceptor=2; coverage=400; range=400; tracks=1; guidance=1; turnrate=32768; weaponvelocity=1500; startvelocity=1500; flighttime=10; reloadtime=1;"),
+        weapon_file("MISSILE", "targetable=2; stockpile=1; commandfire=1; guidance=1; turnrate=32768; weaponvelocity=100; flighttime=60;"),
+    ]);
+    let mut sim = sim_of(data, 2);
+    for player in &mut sim.players { player.endless = true; }
+    let (kind, silo_type) = (sim.types.id("BUILDER").unwrap(), sim.types.id("SILO").unwrap());
+    let script = CobScript {
+        functions: vec![CobFunction { name: "AimPrimary".into(), offset: 0 }],
+        code: vec![op::CREATE_LOCAL, op::CREATE_LOCAL, op::PUSH_CONSTANT, 330, op::SLEEP, op::PUSH_CONSTANT, 1, op::RETURN],
+        ..Default::default()
+    };
+    Arc::get_mut(&mut sim.types).unwrap().types[kind].script = Some(Arc::new(CobProgram::new(script, &[])));
+    let builder = put(&mut sim, "BUILDER", 0, 300, true);
+    let frame = put(&mut sim, "FRAME", 0, 380, false);
+    let silo = put(&mut sim, "SILO", 1, 900, true);
+    sim.step(&[Command::Order { player: 0, units: vec![builder], order: Order::Repair(frame), queue: false }]);
+    for _ in 0..15 { sim.step(&[]); }
+    assert!(sim.unit(builder).unwrap().lathing());
+    let pos = FxVec3::from_ints(640, 300, 300);
+    sim.projectiles.push(crate::Projectile {
+        id: 100, weapon: sim.types.get(silo_type).weapons[0].unwrap(), owner: silo, owner_player: 1, pos, prev_pos: pos, vel: FxVec3::from_ints(-3, 0, 0),
+        target: None, target_pos: FxVec3::from_ints(300, 60, 300), age: 3, ttl: 1800, hits: Vec::new(), dead: false, own_way: false, by_hand: false,
+    });
+    sim.take_events();
+    let fired = (0..60).any(|_| {
+        sim.step(&[]);
+        sim.take_events().iter().any(|e| matches!(e, SimEvent::WeaponFired { unit, .. } if *unit == builder))
+    });
+    assert!(sim.unit(builder).unwrap().lathing(), "still at work");
+    assert!(fired, "it shoots the missile down all the same");
 }
