@@ -1,0 +1,309 @@
+# The launcher's great screen: Highland Rift, the sun low in the west. The Arm's army holds the meadow before its base; the
+# Core comes at it with a Krogoth among its tanks. (Play it alone: --demo stage, TA_STAGE=<this file>; photograph it:
+# `apps/ta_game/src/app/launcher_pictures.rs`.)
+map = "Highland Rift"
+time = 17.3
+rain = false
+seed = 11
+missing = "skip"
+
+[picture]
+at = 4.2
+above = [5835, 5880, 720]
+
+# (Nobody falls but those told to: the picture is the same however the battle would have gone.)
+[[player]]
+index = 0
+invulnerable = true
+
+[[player]]
+index = 1
+invulnerable = true
+
+[[clear]]
+at = [5660, 5880]
+radius = 900
+
+[[unit]]
+type = "ARMCOM"
+side = 0
+at = [5420, 5930]
+heading = 90
+label = "com"
+
+[[unit]]
+type = "ARMLAB"
+side = 0
+at = [5290, 5760]
+heading = 90
+
+[[unit]]
+type = "ARMVP"
+side = 0
+at = [5270, 5960]
+heading = 90
+
+[[unit]]
+type = "ARMSOLAR"
+side = 0
+at = [5130, 5720]
+
+[[unit]]
+type = "ARMSOLAR"
+side = 0
+at = [5130, 5800]
+
+[[unit]]
+type = "ARMSOLAR"
+side = 0
+at = [5130, 5880]
+
+[[unit]]
+type = "ARMRAD"
+side = 0
+at = [5400, 5650]
+
+[[unit]]
+type = "ARMHLT"
+side = 0
+at = [5590, 5700]
+heading = 90
+
+[[unit]]
+type = "ARMANNI"
+side = 0
+at = [5520, 5790]
+heading = 90
+
+[[unit]]
+type = "ARMLLT"
+side = 0
+at = [5560, 6090]
+heading = 90
+
+[[unit]]
+type = "ARMGUARD"
+side = 0
+at = [5470, 5710]
+heading = 90
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [5670, 5765]
+heading = 95
+label = "tanks"
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [5715, 5835]
+heading = 90
+label = "tanks"
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [5645, 5880]
+heading = 88
+label = "tanks"
+
+[[unit]]
+type = "ARMBULL"
+side = 0
+at = [5700, 5935]
+heading = 84
+label = "tanks"
+
+[[unit]]
+type = "ARMZEUS"
+side = 0
+at = [5745, 5890]
+heading = 90
+label = "kbots"
+count = 3
+spacing = 40
+
+[[unit]]
+type = "ARMPW"
+side = 0
+at = [5660, 6015]
+heading = 88
+label = "kbots"
+count = 8
+rows = 2
+spacing = 34
+
+[[unit]]
+type = "ARMHAM"
+side = 0
+at = [5580, 5900]
+heading = 90
+label = "kbots"
+count = 5
+spacing = 44
+
+[[unit]]
+type = "ARMROCK"
+side = 0
+at = [5530, 5990]
+heading = 90
+label = "kbots"
+count = 4
+spacing = 44
+
+[[unit]]
+type = "CORKROG"
+side = 1
+at = [5985, 5835]
+heading = 262
+label = "core"
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [5960, 5925]
+heading = 262
+label = "core"
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [6040, 5955]
+heading = 266
+label = "core"
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [6010, 5735]
+heading = 258
+label = "core"
+
+[[unit]]
+type = "CORGOL"
+side = 1
+at = [6090, 5880]
+heading = 266
+label = "core"
+
+[[unit]]
+type = "CORAK"
+side = 1
+at = [5975, 6010]
+heading = 268
+label = "core"
+count = 8
+rows = 2
+spacing = 34
+
+[[unit]]
+type = "CORTHUD"
+side = 1
+at = [6085, 6035]
+heading = 268
+label = "core"
+count = 5
+spacing = 44
+
+[[unit]]
+type = "CORSTORM"
+side = 1
+at = [6150, 5950]
+heading = 268
+label = "core"
+count = 4
+spacing = 44
+
+[[unit]]
+type = "CORCAN"
+side = 1
+at = [6095, 5740]
+heading = 262
+label = "core"
+count = 3
+spacing = 40
+
+[[unit]]
+type = "CORREAP"
+side = 1
+at = [5840, 5905]
+heading = 262
+label = "lost"
+
+[[unit]]
+type = "CORTHUD"
+side = 1
+at = [5880, 5760]
+heading = 262
+label = "lost2"
+
+[[unit]]
+type = "ARMSTUMP"
+side = 0
+at = [5790, 5800]
+heading = 80
+label = "lost3"
+
+[[order]]
+t = 0.2
+units = "core"
+do = "fight"
+by = [-420, 0]
+
+[[order]]
+t = 0.4
+units = ["tanks", "kbots"]
+do = "fight"
+by = [130, 0]
+
+[[event]]
+t = 0.3
+do = "kill"
+units = "lost"
+
+[[event]]
+t = 0.4
+do = "kill"
+units = "lost3"
+
+[[event]]
+t = 0.6
+do = "kill"
+units = "lost2"
+
+[[event]]
+t = 3.5
+do = "explosion"
+at = [5900, 5720]
+weapon = "LARGE_BUILDINGEX"
+
+[[event]]
+t = 4.0
+do = "explosion"
+at = [5850, 5800]
+weapon = "ESTOR_BUILDINGEX"
+
+[[feature]]
+type = "armstump_dead"
+at = [5800, 6040]
+heading = 30
+
+[[feature]]
+type = "corak_dead"
+at = [5862, 6085]
+heading = 200
+
+[[feature]]
+type = "correap_dead"
+at = [5905, 5985]
+heading = 240
+
+# Over the Arm's right shoulder, across the meadow at the Core's line.
+[[camera.key]]
+t = 0
+eye = [5560, 6230]
+height = 112
+look = [5900, 5850]
+look_height = 16
+fov = 32

@@ -22,6 +22,7 @@ use std::time::Duration;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, Context, FontId, Galley, Id, LayerId, Order, Painter, Rect, Vec2, pos2, vec2};
 
+use crate::hall::{self, Sign};
 use crate::i18n::{n, t, tracking, upper};
 use crate::logo::{self, Built};
 use crate::motion::{clamp01, in_out_cubic, out_cubic, smooth};
@@ -393,6 +394,12 @@ pub fn curtain(ctx: &Context, alpha: f32, picture: Option<&egui::TextureHandle>)
     backdrop(&painter, ctx, screen, picture);
 }
 
+/// Where its words are, whatever they say: from behind the logo down to the window's foot, as wide as any of them may be.
+pub(crate) fn words(screen: Rect) -> Rect {
+    let wide = (1100.0 * scale_of(screen)).max(300.0).min(screen.width());
+    Rect::from_min_max(pos2(screen.center().x - wide * 0.5, screen.min.y + screen.height() * 0.3), pos2(screen.center().x + wide * 0.5, screen.max.y + 1.0))
+}
+
 /// What it all stands on: the wall with both sides' signs and the conduits down its sides, or a menu theme's
 /// `picture` over the whole screen (cut to fill it), darkened so that the words read over it.
 fn backdrop(painter: &Painter, ctx: &Context, screen: Rect, picture: Option<&egui::TextureHandle>) {
@@ -406,16 +413,14 @@ fn backdrop(painter: &Painter, ctx: &Context, screen: Rect, picture: Option<&egu
         painter.rect_filled(screen, 0.0, Color32::from_black_alpha(PICTURE_SHADE));
         return;
     }
-    painter.add(steel::wall(ctx, screen, BG));
     let s = scale_of(screen);
-    if s < LEAST_STEEL { return; }
+    let y = screen.min.y + screen.height() * 0.465;
+    let signs = [(-590.0, true), (605.0, false)]
+        .map(|(across, arm)| Sign { rect: Rect::from_center_size(pos2(screen.center().x + across * s, y), Vec2::splat(264.0 * s)), arm, strength: 1.0, plate: None });
     // (No signs in a window as narrow as that: the logo's plate would hide half of each.)
-    if screen.width() >= screen.height() * 1.5 {
-        let y = screen.min.y + screen.height() * 0.465;
-        for (across, arm) in [(-590.0, true), (605.0, false)] {
-            painter.add(steel::sign(ctx, Rect::from_center_size(pos2(screen.center().x + across * s, y), Vec2::splat(264.0 * s)), arm, 1.0));
-        }
-    }
+    let seen = s >= LEAST_STEEL && screen.width() >= screen.height() * 1.5;
+    hall::paint(painter, screen, &crate::title::stands(ctx, screen), if seen { &signs } else { &[] });
+    if s < LEAST_STEEL { return; }
     // Four conduits down either side, turning off the window one over the other: the outermost first, the shadow of each
     // on the one before.
     let mut works = Works::new(ctx, s);

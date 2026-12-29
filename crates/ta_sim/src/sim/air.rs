@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// Ticks an aircraft has had nothing to do before it lands.
-const IDLE_BEFORE_LANDING: u32 = 60;
+/// Ticks an aircraft has had nothing to do before it lands: a second.
+const IDLE_BEFORE_LANDING: u32 = 30;
 /// How far round it (anchor cells: 256 px) an aircraft that may not set down where it is looks
 /// for the nearest place it may. Finding none, it stays in the air (hovering, as over the sea),
 /// and looks again every [`LANDING_SEARCH_EVERY`] ticks.
@@ -75,6 +75,18 @@ impl Sim {
     fn cargo_lift(&self, u: &Unit, t: &UnitType) -> Fx {
         let Some(tallest) = u.cargo.iter().filter_map(|&c| self.unit(c)).map(|c| self.types.get(c.type_id).model.height).max() else { return Fx::ZERO };
         if t.has_slots() { self.slot_pickup_height(t, tallest) - Fx::from_int(2) } else { tallest + Fx::from_int(6) }
+    }
+
+    /// Whether an aircraft with nothing more to do has waited out its idle delay and may set down
+    /// where it is: it comes down, or is about to. (For what is seen and heard of it.)
+    pub fn may_set_down(&self, u: &Unit) -> bool {
+        let t = self.unit_type(u);
+        t.locomotion == Locomotion::Air
+            && !u.landed
+            && u.path_goal.is_none()
+            && (u.orders.is_empty() || u.holding())
+            && u.idle_ticks > IDLE_BEFORE_LANDING
+            && self.air_ground_height(t, u.pos).is_some()
     }
 
     /// Where an aircraft has taken the ground to land on, if it has: landed there (not on a

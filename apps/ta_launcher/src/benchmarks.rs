@@ -10,8 +10,9 @@ use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-/// Earlier runs kept (the oldest beyond them are deleted as a new one comes).
+/// Earlier runs kept (the oldest beyond them are deleted as a new one comes); and stress tests.
 const KEPT: usize = 40;
+const TESTS_KEPT: usize = 10;
 /// A normal five-minute report is a few hundred KiB. Bound corrupt/shared reports before
 /// allocating or constructing charts on the launcher thread.
 const MAX_REPORT_BYTES: u64 = 4 << 20;
@@ -26,6 +27,8 @@ pub struct Benchmarks {
     pub dir: PathBuf,
     /// The reports, newest first: (file, report).
     pub runs: Vec<(PathBuf, Report)>,
+    /// The stress tests, newest first: apart from the runs, which have a score.
+    pub tests: Vec<(PathBuf, Report)>,
     /// The run shown (an index into `runs`).
     pub shown: usize,
     /// The run under way: where its report is to come, and how long a run it is.
@@ -43,8 +46,9 @@ pub struct Benchmarks {
     pub pictures: Pictures,
     pub coming: Pictures,
     pub glimpses: Pictures,
-    /// A run that came in since: its page tells it once.
+    /// A run that came in since: its page tells it once. And whether a stress test did.
     pub scored: Option<PathBuf>,
+    pub tested: bool,
 }
 
 /// The settings APPLY changed (the graphics, the unit limit): as they were, and as it left them.
@@ -83,18 +87,19 @@ impl Benchmarks {
     /// The reports in `<settings_dir>/benchmarks`.
     pub fn scan(settings_dir: &Path) -> Benchmarks {
         let dir = settings_dir.join("benchmarks");
-        let mut runs: Vec<(PathBuf, Report)> = Vec::new();
+        let (mut runs, mut tests): (Vec<(PathBuf, Report)>, Vec<(PathBuf, Report)>) = Default::default();
         for path in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|entry| entry.path()) {
             if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))
                 && let Some(report) = read(&path)
             {
-                runs.push((path, report));
-                runs.sort_by(|a, b| b.1.when.cmp(&a.1.when).then_with(|| b.0.cmp(&a.0)));
+                let (kept, most) = if report.mode == Mode::Stress { (&mut tests, TESTS_KEPT) } else { (&mut runs, KEPT) };
+                kept.push((path, report));
+                kept.sort_by(|a, b| b.1.when.cmp(&a.1.when).then_with(|| b.0.cmp(&a.0)));
                 // Keep startup memory bounded even when many reports were copied here.
-                runs.truncate(KEPT);
+                kept.truncate(most);
             }
         }
-        Benchmarks { dir, runs, ..Default::default() }
+        Benchmarks { dir, runs, tests, ..Default::default() }
     }
 
     /// The report shown.
@@ -119,8 +124,18 @@ impl Benchmarks {
     /// The last run like the one at `index` before it, at the same version, content and size: against it a
     /// change of driver, settings or computer shows.
     pub fn before(&self, index: usize) -> Option<&Report> {
+        self.before_at(index).map(|k| &self.runs[k].1)
+    }
+
+    /// Which of the runs [`Benchmarks::before`] is.
+    pub fn before_at(&self, index: usize) -> Option<usize> {
         let (_, run) = self.runs.get(index)?;
-        self.runs[index + 1..].iter().map(|(_, before)| before).find(|before| alike(run, before))
+        (index + 1..self.runs.len()).find(|&k| alike(run, &self.runs[k].1))
+    }
+
+    /// The newest stress test of this computer as it is now (the graphics card `gpu`; any where it is not known yet).
+    pub fn stress_of(&self, gpu: &str) -> Option<&Report> {
+        self.tests.iter().map(|(_, report)| report).find(|report| !matches!(stale(report, gpu), Some(Stale::Card(_))))
     }
 
     /// Whether the run at `index` scored more than every other run like it, of which there is one at least.
@@ -181,6 +196,15 @@ impl Benchmarks {
         let Some(file) = self.running.take() else { return false };
         self.not_started = false;
         match read(&file) {
+            // (It has no score: it is told of beside the computer.)
+            Some(report) if report.mode == Mode::Stress => {
+                log::info!("stress test: {:?} of its pace kept in {} rounds: {}", report.steadiness(), report.rounds.len(), file.display());
+                self.tests.retain(|(path, _)| path != &file);
+                self.tests.insert(0, (file, report));
+                (self.tested, self.stopped, self.coming) = (true, None, Pictures::default());
+                delete(self.tests.drain(TESTS_KEPT.min(self.tests.len())..));
+                true
+            }
             Some(report) => {
                 log::info!("benchmark: {} (graphics card {}, processor {}, memory {}): {}", report.scores().overall, report.scores().gpu, report.scores().cpu, report.scores().ram, file.display());
                 // A repeated completion must not retain a duplicate that pruning can later
@@ -191,11 +215,7 @@ impl Benchmarks {
                 self.runs.insert(0, (file, report));
                 self.shown = 0;
                 self.stopped = None;
-                // (The oldest go, their pictures with them.)
-                for (path, _) in self.runs.drain(KEPT.min(self.runs.len())..) {
-                    let _ = std::fs::remove_dir_all(ta_config::benchmark::pictures_dir(&path));
-                    let _ = std::fs::remove_file(path);
-                }
+                delete(self.runs.drain(KEPT.min(self.runs.len())..));
                 true
             }
             None => {
@@ -219,6 +239,14 @@ impl Benchmarks {
     /// The page with their pictures has been left.
     pub fn rest(&mut self) {
         (self.pictures, self.coming, self.glimpses) = Default::default();
+    }
+}
+
+/// The oldest go, their pictures with them.
+fn delete(oldest: impl Iterator<Item = (PathBuf, Report)>) {
+    for (path, _) in oldest {
+        let _ = std::fs::remove_dir_all(pictures_dir(&path));
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -374,6 +402,10 @@ fn valid(report: &Report) -> bool {
     report.format >= 1 && !report.parts.is_empty() && report.parts.len() <= 256
         && report.levels.len() <= 16 && report.effects.len() <= 16 && report.histogram.len() <= 16 && report.timeline.len() <= MAX_SAMPLES
         && report.effects.iter().all(|run| stats(&run.stats)) && stats(&report.all)
+        // (The war's sizes come one after the other, each larger; a stress test has a round every ten seconds.)
+        && report.war.len() <= 16 && report.war.iter().all(|size| (1..=1_000_000).contains(&size.units) && stats(&size.stats))
+        && report.war.windows(2).all(|two| two[0].units < two[1].units)
+        && report.rounds.len() <= 1024 && report.rounds.iter().all(stats)
         && report.parts.iter().all(|part| part.passes.len() <= 32 && part.passes.iter().all(|p| p.pass.len() <= 64 && bounded(p.ms)) && part.picture.as_deref().is_none_or(picture))
         && std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(report.when)).is_some()
         && report.histogram.iter().try_fold(0u32, |sum, count| sum.checked_add(*count)).is_some()
@@ -439,7 +471,7 @@ mod tests {
             (PathBuf::from(format!("{when}.json")), Report {
                 when, version: version.into(), width, height: 1080, reference_scale: 1.0, tested_msaa: 4, gpu_timed: true, reference: stats,
                 memory: Memory { peak_mb: 0, bandwidth_gbs: 39.0, latency_ns: 96.0 },
-                parts: vec![Part { id: "swarm".into(), stats, ..Default::default() }], ..Report::default()
+                parts: vec![Part { id: "war".into(), stats, ..Default::default() }], ..Report::default()
             })
         };
         let runs = vec![run(600, 5.0, "2.0", 1920), run(500, 9.0, "2.0", 1920), run(400, 3.0, "1.9", 1920), run(300, 3.0, "2.0", 2560), run(200, 7.0, "2.0", 1920)];
@@ -449,6 +481,47 @@ mod tests {
         assert_eq!((0..5).map(|k| b.before(k).map(|run| run.when)).collect::<Vec<_>>(), [Some(500), Some(200), None, None, None]);
         assert_eq!((0..5).map(|k| b.best(k)).collect::<Vec<_>>(), [true, false, false, false, false], "one with none to beat is not the best of them");
         assert!(b.before(9).is_none() && !b.best(9));
+    }
+
+    /// A stress test has no score: it is kept by itself, beside the runs, and told of once; that of another
+    /// graphics card is not this computer's.
+    #[test]
+    fn stress_tests_are_kept_by_themselves() {
+        let dir = std::env::temp_dir().join(format!("ta_launcher_bench_stress_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("benchmarks")).unwrap();
+        let stats = |fps: f32| Stats { frames: 600, fps, low1: fps * 0.8, frame_ms: 1000.0 / fps, ..Default::default() };
+        let test = |when: u64, gpu: &str| {
+            let mut test = Report { mode: Mode::Stress, rounds: [140.0, 139.0, 120.0].map(stats).to_vec(), ..report(when) };
+            test.system.gpu = gpu.into();
+            test
+        };
+        let written = |when: u64, report: &Report| {
+            let file = dir.join("benchmarks").join(format!("benchmark-{when}.json"));
+            std::fs::write(&file, serde_json::to_string(report).unwrap()).unwrap();
+            file
+        };
+        written(100, &report(100));
+        written(200, &test(200, "This GPU"));
+        written(300, &test(300, "Another GPU"));
+        let mut b = Benchmarks::scan(&dir);
+        assert_eq!((b.runs.len(), b.tests.len()), (1, 2));
+        assert_eq!(b.report().map(|run| run.when), Some(100), "the newest that has a score");
+        assert_eq!(b.stress_of("This GPU").map(|test| test.when), Some(200));
+        assert_eq!(b.stress_of("").map(|test| test.when), Some(300), "not known yet: any");
+        assert!(b.stress_of("A third").is_none());
+        b.running = Some(written(400, &test(400, "This GPU")));
+        assert!(b.finished(|| unreachable!()));
+        assert!(std::mem::take(&mut b.tested) && b.scored.is_none());
+        assert_eq!((b.shown, b.runs.len(), b.stress_of("This GPU").map(|test| test.when)), (0, 1, Some(400)));
+        // (The oldest go beyond those kept, and no run with them.)
+        for when in 500..500 + TESTS_KEPT as u64 {
+            b.running = Some(written(when, &test(when, "This GPU")));
+            assert!(b.finished(|| unreachable!()));
+        }
+        assert_eq!((b.tests.len(), b.runs.len()), (TESTS_KEPT, 1));
+        assert!(!dir.join("benchmarks").join("benchmark-200.json").exists() && dir.join("benchmarks").join("benchmark-100.json").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn painted(path: &Path, width: u32, colour: [u8; 3]) {
@@ -610,6 +683,14 @@ mod tests {
         run.parts[0].stats.frames = u32::MAX;
         run.parts.push(Part { stats: Stats { frames: 1, ..Default::default() }, ..Default::default() });
         assert!(!valid(&run));
+        // The war's sizes grow, and are numbers a chart can hold; so are a stress test's rounds.
+        use ta_config::benchmark::WarStep;
+        let size = |units: u32, fps: f32| WarStep { units, stats: Stats { frames: 1, fps, ..Default::default() } };
+        for (war, good) in [(vec![size(1_250, 200.0), size(2_500, 100.0)], true), (vec![size(2_500, 100.0), size(1_250, 200.0)], false), (vec![size(0, 1.0)], false), (vec![size(1_250, f32::INFINITY)], false)] {
+            assert_eq!(valid(&Report { war, ..report(0) }), good);
+        }
+        assert!(!valid(&Report { rounds: vec![Stats { fps: f32::NAN, ..Default::default() }], ..report(0) }));
+        assert!(!valid(&Report { rounds: vec![Stats::default(); 1025], ..report(0) }));
         // A scene's picture is a file of the report's own folder, nothing that leads out of it.
         let mut shared = report(0);
         shared.parts[0].picture = Some("sapphire.jpg".into());

@@ -4228,3 +4228,63 @@ fn a_unit_with_a_foot_on_a_cliff_walks_off_it() {
     let at = sim.unit(kbot).unwrap().pos;
     assert!(at.z > Fx::from_int(700), "{at:?}");
 }
+
+/// A player may come by what its units build, or what those build, and by what it captures from its
+/// enemies or builds with that; not by what the battle does not allow, nor without a captor by theirs.
+#[test]
+fn a_player_may_come_by_what_it_builds_or_captures() {
+    let units = [
+        unit("LAB", "Builder=1; WorkerTime=30; FootprintX=2; FootprintZ=2;"),
+        unit("BUILDER", "Builder=1; WorkerTime=30; FootprintX=2; FootprintZ=2;"),
+        unit("NECRO", "CanResurrect=1; FootprintX=2; FootprintZ=2;"),
+        unit("CAPTOR", "CanCapture=1; FootprintX=2; FootprintZ=2;"),
+        unit("TANK", "FootprintX=2; FootprintZ=2;"),
+    ];
+    let may = |ours: &str, theirs: &str, barred: Option<&str>| {
+        let data = with_menu(with_menu(data_of(&units), "BUILDER", &["LAB"]), "LAB", &["NECRO"]);
+        let mut sim = sim_of(data, 2);
+        for (owner, name) in [(0, ours), (1, theirs)] {
+            sim.spawn_unit(sim.types.id(name).unwrap(), owner, FxVec3::from_ints(200 + 300 * owner as i64, 60, 200), 0, true).unwrap();
+        }
+        sim.allowed = barred.map(|b| (0..sim.types.types.len()).map(|k| sim.types.get(k).name != b).collect());
+        sim.may_come_by(0, |t| t.def.can_resurrect)
+    };
+    assert!(may("NECRO", "TANK", None) && may("LAB", "TANK", None) && may("BUILDER", "TANK", None));
+    assert!(!may("TANK", "TANK", None) && !may("BUILDER", "TANK", Some("LAB")) && !may("BUILDER", "TANK", Some("NECRO")));
+    assert!(may("CAPTOR", "NECRO", None) && may("CAPTOR", "BUILDER", None), "by capture");
+    assert!(!may("TANK", "BUILDER", None) && !may("CAPTOR", "TANK", None) && !may("CAPTOR", "BUILDER", Some("NECRO")));
+}
+
+/// A patrol queued behind a building to put up goes round between its point and where the builder
+/// was when it set out on it, not where it stood when the orders were given. (One queued behind a
+/// move closes at the move's place, known beforehand.)
+#[test]
+fn a_patrol_queued_behind_work_starts_where_the_work_ends() {
+    let data = data_of(&[
+        unit("BUILDER", "Builder=1; CanMove=1; CanPatrol=1; MaxVelocity=3; Acceleration=1; BrakeRate=1; TurnRate=32768; WorkerTime=3000; BuildDistance=60; FootprintX=2; FootprintZ=2;"),
+        unit("POST", "BuildTime=100; FootprintX=2; FootprintZ=2;"),
+    ]);
+    let mut sim = sim_of(with_menu(data, "BUILDER", &["POST"]), 1);
+    let start = FxVec3::from_ints(120, 60, 120);
+    let (site, point) = (FxVec3::from_ints(800, 60, 160), FxVec3::from_ints(800, 60, 800));
+    let builder = sim.spawn_unit(sim.types.id("BUILDER").unwrap(), 0, start, 0, true).unwrap();
+    let post = sim.types.id("POST").unwrap();
+    let order = |order: Order, queue: bool| Command::Order { player: 0, units: vec![builder], order, queue };
+    sim.step(&[order(Order::Build { type_id: post, pos: site }, false), order(Order::Patrol(point), true)]);
+    let orders = |sim: &Sim| sim.unit(builder).unwrap().orders.iter().cloned().collect::<Vec<_>>();
+    // Until it sets out, the patrol is shown from the building.
+    let Some(Order::Patrol(shown)) = orders(&sim).last().cloned() else { panic!("{:?}", orders(&sim)) };
+    assert!(shown.within_xz(site, Fx::from_int(32)), "{shown:?}");
+    let mut left = None;
+    for _ in 0..1500 {
+        sim.step(&[]);
+        if left.is_none() && matches!(orders(&sim).first(), Some(Order::Patrol(_))) {
+            left = Some(sim.unit(builder).unwrap().pos);
+        }
+    }
+    let left = left.expect("the building is put up and the patrol begun");
+    assert!(left.distance_xz(start) > Fx::from_int(500), "{left:?}");
+    let points: Vec<FxVec3> = orders(&sim).iter().map(|o| if let Order::Patrol(p) = o { *p } else { panic!("{o:?}") }).collect();
+    assert_eq!(points.len(), 2, "{points:?}");
+    assert!(points.contains(&point) && points.iter().any(|p| p.within_xz(left, Fx::from_int(8))), "{points:?}, left the site at {left:?}");
+}

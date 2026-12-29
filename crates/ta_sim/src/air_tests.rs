@@ -142,6 +142,23 @@ fn a_landing_approach_finishes_inside_the_clear_footprint() {
     assert!(u.landed && u.pos.within_xz(clear, Fx::ONE), "parking must reach the valid footprint before the goal is cleared: {:?}", u.pos);
 }
 
+/// Come to where it was sent, an aircraft hovers for a second and comes down.
+#[test]
+fn an_idle_aircraft_comes_down_after_a_second() {
+    let mut sim = airfield();
+    let fighter = put(&mut sim, "FIGHTER", 0, 300);
+    let up = sim.unit(fighter).unwrap().pos + FxVec3::from_ints(0, 80, 0);
+    let u = sim.unit_mut(fighter).unwrap();
+    (u.pos, u.landed, u.idle_ticks) = (up, false, 0);
+    let height = |sim: &Sim| sim.unit(fighter).unwrap().pos.y;
+    for _ in 0..25 { sim.step(&[]); }
+    let hovering = height(&sim);
+    for _ in 0..15 { sim.step(&[]); }
+    assert!(height(&sim) < hovering, "still up at {:?}", height(&sim));
+    for _ in 0..25 { sim.step(&[]); }
+    assert!(height(&sim) < hovering - Fx::from_int(40), "coming down: {:?} from {hovering:?}", height(&sim));
+}
+
 #[test]
 fn repair_pads_mend_landed_gunships_and_unarmed_aircraft() {
     for name in ["GUNSHIP", "TRANSPORT"] {

@@ -2173,6 +2173,7 @@ fn launcher(ui: &mut Ui, rows: &mut Rows, launcher: &mut Launcher, a: &mut Audio
     toggle_row(ui, rows, "LAUNCHER SOUNDS", "TA's own button sounds in the launcher, from your install", "launcher clicks ui sound effects", &mut a.launcher_sounds);
     toggle_row(ui, rows, "LOOK FOR UPDATES", "Ask for a newer version of TA Reborn each time the launcher starts (About has CHECK NOW)", "update version new release download automatic check", &mut updates.check);
     toggle_row(ui, rows, "THEMED LAUNCHER CURSORS", "Use Reborn cursors in the launcher. Turn off to use your system pointer.", "launcher mouse pointer cursor accessibility", &mut launcher.themed_cursor);
+    toggle_row(ui, rows, "BATTLE PICTURES", "The Play page shows battles from your own game, in the look you play in. The launcher has the game take these pictures in the background, while you are not playing.", "launcher play page pictures battle photo screenshot background", &mut launcher.battle_pictures);
     if experimental {
         toggle_row(ui, rows, "ENABLE EXPERIMENTAL FEATURES", "Try features still being tested before they become a normal part of the game. They may change, or not always work as they should.", "experimental features beta test testing early preview", &mut launcher.experimental_features);
     }
@@ -2599,6 +2600,7 @@ fn take(category: Category, config: &mut Config, d: Config) {
             config.launcher.on_play = d.launcher.on_play;
             config.launcher.skip_intro = d.launcher.skip_intro;
             config.launcher.themed_cursor = d.launcher.themed_cursor;
+            config.launcher.battle_pictures = d.launcher.battle_pictures;
             config.launcher.experimental_features = d.launcher.experimental_features;
             config.audio.launcher_sounds = d.audio.launcher_sounds;
             config.audio.launcher_music = d.audio.launcher_music;
@@ -3067,13 +3069,14 @@ mod tests {
         let mut view = SettingsView::default();
         view.open(Category::Launcher);
         let (_, texts) = frame(&mut view, &mut config, &launcher);
-        for row in ["WHEN THE GAME STARTS", "SKIP THE INTRO", "LAUNCHER MUSIC", "LOOK FOR UPDATES", "THEMED LAUNCHER CURSORS", "ENABLE EXPERIMENTAL FEATURES"] {
+        for row in ["WHEN THE GAME STARTS", "SKIP THE INTRO", "LAUNCHER MUSIC", "LOOK FOR UPDATES", "THEMED LAUNCHER CURSORS", "BATTLE PICTURES", "ENABLE EXPERIMENTAL FEATURES"] {
             assert!(texts.iter().any(|text| text == row), "{row}: {texts:?}");
         }
         config.audio.launcher_music = !config.audio.launcher_music;
         config.audio.master = 0.25;
         config.updates.check = !config.updates.check;
         config.launcher.skip_intro = !config.launcher.skip_intro;
+        config.launcher.battle_pictures = false;
         restore(Category::Sound, &mut config);
         assert_eq!(config.audio.master, Config::default().audio.master);
         assert_ne!(config.audio.launcher_music, Config::default().audio.launcher_music, "the Sound category's defaults leave the launcher's music");
@@ -3081,6 +3084,7 @@ mod tests {
         assert_eq!(config.audio.launcher_music, Config::default().audio.launcher_music);
         assert_eq!(config.updates.check, Config::default().updates.check);
         assert_eq!(config.launcher.skip_intro, Config::default().launcher.skip_intro);
+        assert!(config.launcher.battle_pictures);
         // (Found by what a player would look for.)
         let mut view = SettingsView { search: "intro movies".into(), ..Default::default() };
         let (_, texts) = frame(&mut view, &mut config, &launcher);

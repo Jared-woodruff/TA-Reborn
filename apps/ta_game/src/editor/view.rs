@@ -10,7 +10,8 @@ use glam::{Mat4, Vec2, Vec3, Vec4Swizzles};
 use ta_data::GameData;
 use ta_formats::gaf::Gaf;
 use ta_formats::image::Palette;
-use ta_render::{Camera, DrawInstance, ModelId, Renderer, SpriteId, SpriteInstance};
+use ta_render::ore::{Deposit, Lode};
+use ta_render::{Camera, CameraMode, DrawInstance, ModelId, Renderer, SpriteId, SpriteInstance};
 use ta_vfs::Vfs;
 
 use super::doc::{CELL_PX, MapDoc, MapProps};
@@ -30,6 +31,8 @@ struct Visual {
     /// A unit's wreck of its own model and surface: drawn burnt out, as in a battle
     /// (`features::BURNT_OUT`).
     burnt_out: bool,
+    /// A metal deposit: which of the view's `lodes` its is, and the metal in each of its cells.
+    lode: Option<(u32, f32)>,
 }
 
 /// A feature on the map: its type and where it stands.
@@ -52,6 +55,11 @@ pub struct View {
     models: Vec<ModelId>,
     /// Whether each of `models` is drawn burnt out (`Visual::burnt_out`).
     burnt: Vec<bool>,
+    /// The metal deposits' kinds loaded so far, drawn as the battle draws them (see ore.rs).
+    lodes: Vec<Lode>,
+    deposits: Vec<Deposit>,
+    /// Metal in every cell of bare ground: a deposit no richer shows its painting alone.
+    surface_metal: f32,
     /// Which terrain chunks were under water when the water surface was last built.
     wet: Option<Vec<bool>>,
     /// The planet and the world drawn last (its seas are the planet's, its look the world's).
@@ -65,22 +73,10 @@ impl View {
         renderer.sprites.reset_atlas();
         renderer.clear_particles();
         renderer.set_fog_of_war(None);
-        let mut view = View {
-            visuals: HashMap::new(),
-            gafs: HashMap::new(),
-            placed: Vec::new(),
-            unknown_features: 0,
-            decals: Vec::new(),
-            billboards: Vec::new(),
-            lying: Vec::new(),
-            matrices: Vec::new(),
-            models: Vec::new(),
-            burnt: Vec::new(),
-            wet: None,
-            planet: String::new(),
-            world: String::new(),
-        };
+        renderer.set_lodes(&[]);
+        let mut view = View::default();
         view.reload_terrain(renderer, doc, palette);
+        view.surface_metal = doc.props.surface_metal;
         view
     }
 
@@ -117,6 +113,7 @@ impl View {
         if changes.props && (self.planet != doc.props.planet || self.world != doc.props.drawn_as()) {
             self.set_world(renderer, &doc.props);
         }
+        self.surface_metal = doc.props.surface_metal;
         let atlas_short = renderer.terrain.as_ref().is_none_or(|t| t.tile_count() < doc.tnt.tiles.len());
         if changes.sea_level || (changes.tiles.is_some() && atlas_short) {
             self.reload_terrain(renderer, doc, palette);
@@ -201,6 +198,12 @@ impl View {
             let key = def.filename.to_ascii_lowercase();
             let gaf = self.gafs.entry(key.clone()).or_insert_with(|| vfs.read_opt(&format!("anims/{key}.gaf")).and_then(|b| Gaf::parse(&b).ok()));
             if let Some(gaf) = gaf {
+                let painting = gaf.entry(&def.seq_name).filter(|_| def.is_metal_deposit()).and_then(|e| e.frames.first());
+                if let Some(lode) = painting.and_then(|f| crate::ore::grown(f, palette, &def.name)) {
+                    v.lode = Some((self.lodes.len() as u32, def.metal as f32));
+                    self.lodes.push(lode);
+                    renderer.set_lodes(&self.lodes);
+                }
                 let (outlined, translucent) = (v.upright && !v.translucent, v.translucent);
                 let atlas = &mut renderer.sprites.atlas;
                 if let Some(entry) = gaf.entry(&def.seq_name) {
@@ -225,19 +228,23 @@ impl View {
         self.visuals.insert(def_id, v);
     }
 
-    /// Submits this frame's features in `bounds` (the ground in view, its least and greatest
-    /// corners) to the renderer (and no units, effects or lights); with `modern` (the
-    /// perspective camera) those painted lying are laid on the ground. Without
+    /// Submits this frame's features in `bounds` (the ground `camera` has in view, its least and
+    /// greatest corners) to the renderer (and no units, effects or lights); under the
+    /// perspective camera those painted lying are laid on the ground. Without
     /// `features` (the view's switch) none are drawn. `ghost`: a feature type, where it would
     /// stand and whether it fits there, drawn see-through and tinted green or red (the one about
     /// to be placed, under the pointer).
-    pub fn prepare(&mut self, renderer: &mut Renderer, (view_min, view_max): (Vec2, Vec2), time: f32, modern: bool, features: bool, ghost: Option<(usize, Vec3, bool)>) {
+    pub fn prepare(&mut self, renderer: &mut Renderer, camera: &Camera, (view_min, view_max): (Vec2, Vec2), time: f32, features: bool, ghost: Option<(usize, Vec3, bool)>) {
+        let modern = camera.mode == CameraMode::Perspective;
+        let metal = modern && renderer.world_reborn();
+        let (eye, scale) = (camera.eye(), camera.viewport.y / (2.0 * (camera.fov_y * 0.5).tan()));
         self.decals.clear();
         self.billboards.clear();
         self.lying.clear();
         self.matrices.clear();
         self.models.clear();
         self.burnt.clear();
+        self.deposits.clear();
         let margin = 128.0;
         let tint = if ghost.is_some_and(|g| g.2) { [0.8, 1.15, 0.8] } else { [1.3, 0.6, 0.55] };
         let ghost = ghost.map(|(def, pos, _)| Placed { def, pos });
@@ -269,7 +276,9 @@ impl View {
             if see_through {
                 inst = inst.tint(tint);
             }
-            if v.lies && modern {
+            if let Some((kind, _)) = v.lode.filter(|&(_, rich)| metal && !see_through && rich > self.surface_metal) {
+                self.deposits.push(crate::ore::bare(kind, p.pos.into(), eye, scale));
+            } else if v.lies && modern {
                 self.lying.push(inst);
             } else if v.upright {
                 self.billboards.push(inst);
@@ -289,6 +298,7 @@ impl View {
             .collect();
         renderer.prepare_models(instances);
         renderer.prepare_sprites(&self.decals, &self.billboards, &[], &[], &self.lying);
+        renderer.prepare_ore(&self.deposits);
         renderer.prepare_beams(&[]);
         renderer.prepare_rings(&[]);
         renderer.prepare_shields(&[]);

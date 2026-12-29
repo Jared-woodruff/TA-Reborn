@@ -12,6 +12,11 @@
   each by itself. A setting you change against the experience you chose makes it CUSTOM by itself.
   Each of the three comes back as you left it. EXPERIENCE is in the settings and in the game's
   OPTIONS as well, under GAMEPLAY, where a battle under way changes over at once.
+- The launcher's Play page shows battles from your own game, on its great screen and over each way
+  into the game: in perspective in TA Reborn's art, or from above in TA's, whichever EXPERIENCE you
+  choose, and in the skins your units wear. The launcher has the game take these pictures in the
+  background while you are not playing, once for each look, and stops it as you press PLAY.
+  BATTLE PICTURES (Settings, LAUNCHER) switches them off.
 - HOW UNITS MOVE (Settings, GAMEPLAY): in formation, or as in Total Annihilation. New skirmishes,
   quick battles, Conquest and the games you host go by it, and a skirmish can still have it
   otherwise on its own page.
@@ -42,13 +47,26 @@
 - The Supreme Commander import shows what it makes, each picture rising from the ground up as it is
   made, with the time left.
 - Achievements are a case of medals in the launcher. One you are still earning is being built in
-  green lattice, metal as far as you have come. Light follows your pointer over them, and beside the
-  case stands what each asks, how far you are and when you earned it.
+  green lattice, metal as far as you have come. Beside the case stands what each asks, how far you
+  are and when you earned it.
 - The match history shows each battle's battlefield and can be searched. A press on a battle watches
   its replay. The campaigns are roads, a plate a mission, and any mission you have reached opens its
   briefing from there.
-- A benchmark's score arrives with a medal for its class, over the pictures of the run. SHARE SCORE
-  makes a picture of it to paste or to keep, with the scene you like best.
+- The benchmark says how large a battle your computer can take. A war grows before your eyes, from 1,250
+  units to 20,000, and SMOOTH BATTLES is the size that still runs at 60 frames a second. The Benchmark
+  page shows the frame rate at every size.
+- STRESS TEST, on the Benchmark page under HARDWARE, plays the benchmark's heaviest seconds for ten
+  minutes and tells how much of its pace the computer keeps as it gets warm.
+- A benchmark ends in the game with its result: the score climbs from class to class, a medal struck
+  for each. SHARE SCORE in the launcher makes a picture of it to paste or to keep, with the scene you
+  like best.
+- The Benchmark page has five tabs: the score, what the computer can do (battles, and every graphics
+  level at three screen sizes), the run in time, the hardware, and all runs. Any run can be set against
+  another, scene by scene, with what was different: the driver, the version, the settings.
+- A benchmark notices when other programs were busy beside it, says so, and offers to run again. (On
+  Windows and Linux.)
+- DEVELOPMENT and QUALITY ASSURANCE on the launcher's About page open a timeline: the AI models that
+  have written TA Reborn's code and checked it, each in its time, beside every release there has been.
 - Getting into a unit in first person, and climbing back out, is heard: wind flying by, low and
   soft.
 - Settings and the game's OPTIONS mark what you have changed, with a way back for each setting
@@ -56,17 +74,28 @@
   does, or to give it to the action waiting for one. A volume is heard as you set it.
 
 ### Changed
+- The benchmark's scenes are staged, lit and filmed anew: a landing under a fortress's guns at dawn, a
+  thunderstorm at nightfall, a station high over a planet, a nuclear strike between two armies of
+  thousands. While it runs, a panel of steel shows the frame rate and where the time goes. Scores stay
+  comparable: the reference computer still scores 10,000, and earlier runs keep the scores they had.
+- The credits are a new film, cut to Hadal Static's new recording of "The War Reborn". It begins in a
+  dark room in 1997, with Total Annihilation on the screen, and goes through the glass into the war as it
+  is today. There the names of everyone who made the game, then and now, stand on the battlefield in
+  letters of steel, blown apart and rebuilt on the beat, on six worlds from first light to high noon. The
+  armies have the last word. The right arrow skips to the next act, and FROM THE TOP plays it again.
+- The credits have a card for those who have contributed code to TA Reborn.
 - TA Reborn has a new look, made of what Total Annihilation was made of. The launcher, the title
-  menu, the loading screens and the game's pages are cold steel bolted together over a worn wall,
-  with dark green screens, segmented lights and letters of scuffed metal. The gold, the glow and the
-  round corners are gone.
+  menu, the loading screens and the game's pages are cold steel bolted together, with dark green
+  screens, segmented lights and letters of scuffed metal. They all stand in one hall: a wall of great
+  riveted plates in lamplight, both sides' signs cast in steel on it. The gold, the glow and the round
+  corners are gone.
 - A new logo: the game's name cut from armour plate with a hole shot through it, the last of it still
   being built by the nanolathes. The icon, the Setup program and the launcher's pointers go with it.
 - The title menu is a wall of steel with both sides' signs on it. What you would most likely do next
   stands in its first row: CONTINUE, your next mission, the tutorial, or your last skirmish again.
   Each button says in a line what it opens. MENU BACKDROP (Options, INTERFACE) puts the film or a
   battle behind the menu in place of the wall. WATCH shows the film, and so does a menu left alone
-  for a while.
+  for a while. The film no longer leans after the pointer.
 - The battle's screen is laid out as Total Annihilation's was: a column of steel at the left, a bar
   over the battlefield and one under it, and the battlefield the rest, with next to nothing lying
   over it. The column holds the map, the orders and, at its foot, a screen with the chosen unit
@@ -108,6 +137,27 @@
   with soot at their exhausts and dust about their tracks. Camouflage has sharp patches where it was
   a blur, and domes, globes and barrels are truly round. Their models take a fifth of the graphics
   memory they did.
+- Metal deposits are metal: silver, cleft into blocks that flash in the sun, breaks through the
+  ground in the shape Total Annihilation painted for each world, veins and nuggets and splashes, with
+  the ground stained round it. It was a ring of grey stones with a few crystals. The classic camera and
+  the Classic world keep the paintings themselves, and the map editor shows what a battle will.
+- Rock is rock. Cliffs, canyon walls and rocky hillsides are drawn in relief, each world in its own
+  stone: broken crags with moss or snow on their ledges, a canyon's jointed beds in the desert and
+  on Mars, columns of basalt on lava worlds, and plates, pipes and ribs down the walls of a metal
+  world. They were smooth, or smeared with stripes. This is what the perspective camera sees; the
+  classic camera and TA's paintings are as they were.
+- Boulders are broken off those hills: blocks with sharp edges, beds and cracks, worn round in the
+  desert, jagged on Mars, with the dust or moss of the ground they lie on. They were rounded lumps.
+- The ground has new sand, soil, rock, gravel, snow, ice, lava rock and steel close up. The weave of
+  coloured dots that Total Annihilation painted its ground with no longer shows when you zoom in.
+- Coasts have shores. Beaches run out under the water in pale shallows; waves come in, break and run up
+  the sand, which stays wet where they have been. White water slaps at the foot of cliffs, and ponds lie
+  still. An even white line ran along every coast. This is what the perspective camera sees; the classic
+  camera and the Classic world are as they were.
+- Metal worlds are made of metal. Metal Heck, Core Prime and the rest are a dark, worn hull: steel
+  plates with sunken seams and bolts that catch the light, soot, rust, hazard stripes, and gunfire
+  flashing back from the deck at night. Every plate lies where Total Annihilation painted it; up close
+  they were a quilt of pale pink and green. The classic camera and the Classic world are as they were.
 - Units and worlds have a style each: UNIT STYLE and WORLD STYLE (Options, GRAPHICS) take the place
   of ART STYLE, so TA's own units can stand on Reborn's ground, or the other way round. If you had
   chosen Enhanced Classic, both stay with it.
@@ -129,20 +179,23 @@
 - While a battle loads, the companion screen tells what the loading screen does: the map with who
   starts where, what kind of battle it is, who fights, and how far the loading is.
 - A map rises on the menus' table about three times as soon after you choose it.
-- The launcher's Play page is new. The map of your last battle, or the one of the day, stands in
-  relief on a great screen, its water moving. Beside it stands what the game starts with. PLAY sends
-  night and light across the map until the game's window is there.
+- The launcher's Play page is new. A battle fills its great screen, and beside it stands what the
+  game starts with. PLAY brings up the map of your last battle, or the one of the day, in relief, and
+  sends night and light across it until the game's window is there.
 - Back from a battle, the launcher's first words are VICTORY or DEFEAT, with the time, the score and
   the XP you earned, and the ways on: a rematch, the next mission, the replay. After a crash the
   ways back into the battle stand there, over its map.
 - The launcher's ways into the game (SKIRMISH, CAMPAIGN, SCENARIOS, CONQUEST, MULTIPLAYER, TUTORIAL)
-  stand side by side under START A BATTLE, each with a picture of its own, painted from TA Reborn's
-  maps and its skies. YOUR BATTLES is a wall of battlefields: each saved game and replay with a
+  stand side by side under START A BATTLE, each with a picture of its own: a battle, or a view painted
+  from TA Reborn's maps and its skies until your game has taken it. YOUR BATTLES is a wall of battlefields: each saved game and replay with a
   picture of its map in relief, how it came out and when, and your latest photo beside them. Maps
   from mods, map packs and Supreme Commander have their pictures there too.
 - What was set up for your computer at the first start, and what is new after an update, hang in a
   strip under the great screen of the launcher's Play page. The ways into the game stay on the first
   screen.
+- Battles with large mods load faster: TA: Escalation's explosions, over a gigabyte of them, are read
+  on every core of the processor. On our reference computer a battle with it that took 7 seconds to
+  load takes 3.5.
 - The launcher starts a battle while it is still reading your maps, and while it downloads and
   installs mods. PLAY waited for the last of them. An update that is ready while the game runs goes
   in once it has closed, and is not downloaded again.
@@ -184,8 +237,9 @@
   and the army's colour runs along the pipes.
 - The launcher's Settings and the game's OPTIONS show about twice as many at once, and say what each
   does in one place beside them.
-- The launcher's About page opens on the world from orbit, the logo building itself before it as the
-  sun comes up.
+- The launcher's About page opens on the yard the logo is built in. The name hangs on a wall of
+  plates, cut from armour, its last letter growing under the nanolathe: green lattice first, then
+  metal. A press on it takes the letter apart and builds it again.
 - A larger INTERFACE SCALE makes the launcher's window larger with it, as far as the screen lets it.
   At 200% it stayed as it was, and showed a quarter of a page in the layout for the smallest
   windows. The footer takes one row, in small windows and at a large scale too.
@@ -204,6 +258,10 @@
 - A unit you capture, and what it carries, takes the fire order of the unit that captured it.
 
 ### Fixed
+- An explosion leaves a burnt patch with ragged edges on the ground. It was made of small square
+  blocks, plain to see from low over the battlefield.
+- Burnt patches, tank tracks and all that is painted flat on the ground lie on a hillside whole. They
+  broke into shards there.
 - Players in black and in dark blue can be told on the statistics' graphs and the allies' and companion
   screens: their lines and bars have a pale edge.
 - The D-gun's ball goes as far as in TA: 240 pixels, the D-gun's range, ordered or fired by hand. It
@@ -225,6 +283,11 @@
   you left it at. It opened at the tab last looked at with any constructor of its kind.
 - The tutorial's last lesson says where the fire order now is, on the screen and spoken, in every
   language.
+- The sound of reclaiming, and of a constructor's other work, starts with its spray. It was heard
+  while the builder still unfolded its arm.
+- An aircraft you send somewhere is heard landing as it starts down. The sound played as it got
+  there, seconds before it came down.
+- Aircraft with nothing to do hover for one second before they land, not two.
 - In the launcher's Settings, GRAPHICS, and on the Benchmark page, the settings that APPLY changes
   stand level with their values.
 - A unit you drove in first person no longer turns round and goes back once you leave it: driven
@@ -249,6 +312,11 @@
   it, as if along a wall. They still cannot be sent past it, and can be shot at out there.
 - Planes fly on smoothly from one patrol point, or one queued order, to the next. Fighters lost half
   their speed for a moment at each.
+- The computer's Tritons join the attack on Core's ninth and tenth missions. Half of them never left
+  the sea bed they were placed on. Tritons and Crocks climb steeper slopes under water than on land,
+  as TA's files give them.
+- In a campaign, a wreck's tooltip says what it can be resurrected as only in missions where you can
+  build or capture a unit that resurrects.
 - Construction aircraft slow down, turn round and fly to where they are sent nose first, and glide to a stop at
   their work. They slid there sideways or backwards, whichever way they pointed, and stopped dead.
 - A unit in more than one control group shows the number of each of them beside its health bar; it
@@ -319,6 +387,10 @@
   closes, when a key is set, when a question is answered and while a line comes and goes above the
   page. The way began again at the top of the window. A list opens on what is chosen, and Enter
   chooses and closes it.
+- A patrol given with Shift behind a building, an attack or other work goes round between its points
+  and where the work left the unit. It went back to where the unit stood when you gave the order.
+- Shots told to land on water come down on the mark. They were aimed at the sea bed under it and met
+  the water short of it.
 - The launcher's side rail keeps the keyboard's or the gamepad's place as you go from Play to another
   page and back. It was lost on the way, and the next arrow began at the top of the window.
 - The launcher's libraries go by the arrow keys, and by a gamepad, all the way: an arrow goes to the
@@ -362,6 +434,10 @@
   it.
 - In the launcher's Mods library a mod's switch stays its own as the list scrolls. Switches slid over
   by themselves as cards came into view, and the keyboard lost the one it was on.
+- The south shore of The Gauntlet, and the bottom edge of many other maps, is no longer cut into
+  squares, and the modern camera no longer shows square patches of sand there.
+- An enemy's metal extractor in sight no longer shows a second, jerking mill over its own.
+- A submarine's pieces sink through the water when it is destroyed instead of flying out of it.
 - With hundreds of mods installed the load order is drawn faster, and the names of the mods a mod
   shares files with stay as you move mods about.
 - Mods of thousands of loose files install many times faster, and the bar shows how far they are
@@ -405,6 +481,8 @@
   battle was saved. It could end in a crash report instead.
 - When the graphics card has no room for the units' models, the game says so. It could leave a black
   window with the battle going on behind it.
+- The benchmark leaves your autosave alone. On a computer that ran short of memory in it, it saved
+  its own battle over yours and stopped in the middle of the run.
 - Computer players no longer shut their own units in. What they build leaves every unit, and what each
   of their factories makes, a way out of the base. With TA: Escalation their heavier tanks and
   experimentals, four cells across and more, stood walled in behind their own solar collectors, wind

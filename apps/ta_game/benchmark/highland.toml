@@ -1,6 +1,6 @@
 # TA Reborn's benchmark: Highland Rift in a thunderstorm. Written by tools/benchmark/scenes.py (edit that, not this).
 map = "Highland Rift"
-time = [[0, 15.1], [30, 15.7]]
+time = [[0, 18.05], [16, 18.3], [30, 18.6]]
 reveal = true
 hud = false
 icons = false
@@ -298,18 +298,49 @@ t = 15
 do = "fire"
 at = [6650, 7900]
 size = 260
+[[event]]
+t = 1.3
+do = "lightning"
+at = [5620, 7950]
+[[event]]
+t = 7.4
+do = "lightning"
+at = [6750, 8900]
+[[event]]
+t = 12.2
+do = "lightning"
+at = [5480, 8150]
+[[event]]
+t = 14.6
+do = "lightning"
+at = [6250, 7950]
+[[event]]
+t = 24.4
+do = "lightning"
+at = [5900, 7700]
+[[event]]
+t = 27.2
+do = "lightning"
+at = [5150, 7650]
 [[camera.key]]
 t = 0
-eye = [5650, 8000]
-height = 24
-look = [5800, 9300]
-look_height = 30
+eye = [5670, 8815]
+height = 13
+look = [5640, 8620]
+look_height = 38
 fov = 52
 [[camera.key]]
-t = 8
-eye = [4950, 9050]
-height = 90
-look = [5850, 9200]
+t = 4.5
+eye = [5560, 9010]
+height = 34
+look = [5740, 8770]
+look_height = 34
+fov = 50
+[[camera.key]]
+t = 9
+eye = [5080, 9330]
+height = 110
+look = [5820, 9130]
 look_height = 10
 fov = 48
 [[camera.key]]
