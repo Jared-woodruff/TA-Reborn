@@ -19,6 +19,7 @@ pub(crate) mod abilities;
 pub(crate) mod adjacency;
 pub(crate) mod ai_marks;
 pub(crate) mod anchors;
+pub(crate) mod build_tip;
 mod allies;
 mod card;
 mod cast;

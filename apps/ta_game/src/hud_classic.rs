@@ -16,7 +16,6 @@ use egui::{Color32, Pos2, Rect, Sense, Vec2, pos2, vec2};
 use ta_render::Camera;
 use ta_sim::{Fx, UnitId};
 use ta_ui::i18n::{n, t, td, tf};
-use ta_ui::tooltip::TooltipExt;
 use ta_ui::widgets::ActionButton;
 use ta_vfs::Vfs;
 use winit::keyboard::KeyCode;
@@ -981,7 +980,7 @@ impl ClassicHud {
             self.tip = Some(Tip::Unit(unit));
         }
         let facts = crate::hud::unit_facts(&game.sim, game.sim.types.get(unit));
-        let resp = if facts.is_empty() { resp } else { resp.hover_text_at_once(facts.join("\n")) };
+        let resp = if facts.is_empty() { resp } else { crate::hud::build_tip::lines_over(resp, &facts.join("\n"), false) };
         if allowed {
             build_click(game, &resp, unit, queue);
         }
@@ -1039,7 +1038,7 @@ impl ClassicHud {
         let unit = zones[k].1;
         self.tip = Some(Tip::Unit(unit));
         let facts = crate::hud::unit_facts(&game.sim, game.sim.types.get(unit));
-        let resp = if facts.is_empty() { resp } else { resp.hover_text_at_once(facts.join("\n")) };
+        let resp = if facts.is_empty() { resp } else { crate::hud::build_tip::lines_over(resp, &facts.join("\n"), false) };
         if game.sim.is_allowed(unit) {
             build_click(game, &resp, unit, queue);
         }

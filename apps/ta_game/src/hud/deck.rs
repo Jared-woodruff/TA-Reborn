@@ -18,9 +18,9 @@ use ta_sim::{Fx, Locomotion, Order, Seen, Target, Unit, UnitId, UnitType};
 use ta_ui::i18n::{n, t, td, tf};
 use ta_ui::metal::{self, Slab};
 use ta_ui::steel::{self, Works};
-use ta_ui::tooltip::TooltipExt;
 use ta_vfs::Vfs;
 
+use super::build_tip::{BuildTip, lines_over};
 use super::domain::{self, Domain};
 use super::enhance::EnhanceClick;
 use super::frame::SEAM;
@@ -1119,7 +1119,7 @@ impl Hud {
                 chosen_frame(painter, rect);
             }
         }
-        let resp = resp.hover_text_at_once(crate::orders::upgrade_tip(game));
+        let resp = lines_over(resp, &crate::orders::upgrade_tip(game), true);
         resp.clicked().then(|| ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift)
     }
 
@@ -1163,7 +1163,7 @@ impl Hud {
                 count(ui, rect.right_top() + EVec2::new(-4.0, 5.0), Align2::RIGHT_TOP, queued, 15.0);
             }
         }
-        let resp = resp.hover_text_at_once(super::enhance::tip(game, u, ty, index));
+        let resp = lines_over(resp, &super::enhance::tip(game, u, ty, index), true);
         if resp.clicked() && matches!(fit, Fit::Free { .. } | Fit::Needs(_)) {
             // (One needing another: that one first, then it.)
             Some(EnhanceClick::Install { index, queue: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift })
@@ -1239,20 +1239,18 @@ impl Hud {
         }
         // How long this builder takes on its own, resources allowing.
         let secs = if builder.worker_rate > Fx::ZERO { (kind.build_time / builder.worker_rate).to_f32() / 30.0 } else { 0.0 };
-        let mut tip = vec![label];
-        if !kind.def.description.trim().is_empty() {
-            tip.push(td(kind.def.description.trim()).to_string());
+        let about = td(kind.def.description.trim()).to_string();
+        let resp = BuildTip {
+            about: if about.eq_ignore_ascii_case(&label) { String::new() } else { about },
+            name: label,
+            metal: super::info::figure(kind.cost_metal.to_f32()),
+            energy: super::info::figure(kind.cost_energy.to_f32()),
+            takes: duration(secs),
+            work: super::info::figure(kind.build_time.to_f32()),
+            facts: unit_facts(&game.sim, kind),
+            clicks: builder.is_factory.then_some(n("Click: one more  ·  Shift+click: five  ·  Right-click: fewer")),
         }
-        let (metal_cost, energy_cost, time) = (format!("{:.0}", kind.cost_metal.to_f32()), format!("{:.0}", kind.cost_energy.to_f32()), format!("{:.0}", kind.build_time.to_f32()));
-        tip.push(tf(
-            "Metal {metal}  ·  Energy {energy}  ·  Build time {time} ({duration})",
-            &[("metal", &metal_cost), ("energy", &energy_cost), ("time", &time), ("duration", &duration(secs))],
-        ));
-        tip.extend(unit_facts(&game.sim, kind));
-        if builder.is_factory {
-            tip.push(t("Click: one more  ·  Shift+click: five  ·  Right-click: fewer").to_string());
-        }
-        let resp = resp.hover_text_at_once(tip.join("\n"));
+        .over(resp);
         if resp.clicked() {
             Some(Picked::Listed { id: o, secondary: false, shift: ta_ui::widgets::click_modifiers(&resp, egui::PointerButton::Primary).shift })
         } else if resp.secondary_clicked() {

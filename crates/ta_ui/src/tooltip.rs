@@ -67,9 +67,9 @@ pub trait TooltipExt: Sized {
     /// A hint beside the widget (to its right, else its left), its top level with the widget's:
     /// for a rail's or a list's items, where a hint under the pointer would cover the next item.
     fn side_tip(self, text: impl Into<WidgetText>) -> Self;
-    /// egui's own `on_hover_text`, up as soon as the pointer is on the widget, moving or not: for
+    /// A hint of `content` by the widget, up as soon as the pointer is on it, moving or not: for
     /// what is read before it is pressed (a build menu's pictures).
-    fn hover_text_at_once(self, text: impl Into<WidgetText>) -> Self;
+    fn hover_card_at_once(self, content: impl FnOnce(&mut Ui)) -> Self;
 }
 
 impl TooltipExt for Response {
@@ -102,8 +102,9 @@ impl TooltipExt for Response {
         self
     }
 
-    fn hover_text_at_once(self, text: impl Into<WidgetText>) -> Self {
-        at_once(&self, || self.clone().on_hover_text(text))
+    fn hover_card_at_once(self, content: impl FnOnce(&mut Ui)) -> Self {
+        at_once(&self, || themed(Tooltip::for_enabled(&self).gap(6.0).width(width(&self.ctx)), &self).show(|ui| plate(ui, content)));
+        self
     }
 }
 
@@ -370,7 +371,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(f64::from(frame) / 60.0), events: vec![egui::Event::PointerMoved(at)], ..Default::default() };
                 ctx.run_ui(input, |ui| {
                     let tile = ui.add(egui::Button::new("A picture").min_size(vec2(200.0, 60.0)));
-                    let tile = if at_once { tile.hover_text_at_once("Its cost") } else { tile.on_hover_text("Its cost") };
+                    let tile = if at_once { tile.hover_card_at_once(|ui| { ui.label("Its cost"); }) } else { tile.on_hover_text("Its cost") };
                     shown = tile.is_tooltip_open();
                 })
                 .drop_without_applying_deltas();
