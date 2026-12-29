@@ -1025,7 +1025,8 @@ impl Sim {
 
     /// Whether a unit of `type_id` standing at `pos` is wholly under the water, nothing of it over
     /// the surface: a submarine (a ship that does not float, `defs::dives_to`: the simulation keeps
-    /// ships at the surface, the client draws submarines that far under it) under the surface; one of TA's
+    /// ships at the surface, the client draws submarines that far under it) as deep as it runs, or lying
+    /// on the sea bed in less water with that over the top of its model; one of TA's
     /// underwater buildings (`UnitDef::stands_on_sea_bed`: its underwater metal extractors,
     /// storages and fusion plants) with the water over its base, however tall its model (the
     /// Arm's extractor reaches 42 px over its base and may stand in 19 px of water, its fusion
@@ -1038,7 +1039,7 @@ impl Sim {
         let sea = self.world.sea_level;
         let wet = || self.world.depth_at(pos.x, pos.z) > Fx::ZERO;
         match t.locomotion {
-            Locomotion::Naval => t.waterline > Fx::ZERO && pos.y - t.waterline < sea && wet(),
+            Locomotion::Naval => t.waterline > Fx::ZERO && (pos.y <= sea || pos.y - t.waterline + t.model.height < sea) && wet(),
             Locomotion::Air | Locomotion::Hover => false,
             Locomotion::Static if t.on_sea_bed => pos.y < sea && wet(),
             _ => pos.y + t.model.height.max(Fx::from_int(8)) < sea,
@@ -4576,12 +4577,7 @@ impl Sim {
         let ground = self.world.height_at(spot.x, spot.z);
         if let Some(u) = self.unit_mut(id) {
             let t = types.get(u.type_id);
-            u.pos.x = spot.x;
-            u.pos.z = spot.z;
-            u.pos.y = match t.locomotion {
-                Locomotion::Hover | Locomotion::Naval => ground.max(sea),
-                _ => ground,
-            };
+            u.pos = FxVec3::new(spot.x, t.height_over(ground, sea), spot.z);
         }
     }
 
@@ -6247,10 +6243,7 @@ impl Sim {
     /// slope under it. (A ship lies level on the water; one that goes ashore tilts with the beach.)
     fn settle(u: &mut Unit, t: &UnitType, world: &World) {
         let ground = world.height_at(u.pos.x, u.pos.z);
-        u.pos.y = match t.locomotion {
-            Locomotion::Hover | Locomotion::Naval => t.surface(ground, world.sea_level),
-            _ => ground,
-        };
+        u.pos.y = t.height_over(ground, world.sea_level);
         // On its way out of a factory with ways out, on the factory's floor where that stands
         // higher (the pad's height, down the ramp to the ground: `Way::floor`).
         let way = u.roll_off.and_then(|r| r.way).filter(|_| u.factory.is_some());

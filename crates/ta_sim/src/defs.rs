@@ -923,6 +923,15 @@ impl UnitType {
         (if self.goes_ashore { ground - KEEL_ASHORE } else { ground + self.waterline }).max(sea)
     }
 
+    /// The height a unit that is not in the air goes at over `ground`, wherever it is put there: the ground's, or for a
+    /// hovercraft and a ship the [`surface`](Self::surface)'s.
+    pub fn height_over(&self, ground: Fx, sea: Fx) -> Fx {
+        match self.locomotion {
+            Locomotion::Hover | Locomotion::Naval => self.surface(ground, sea),
+            _ => ground,
+        }
+    }
+
     /// Whether this transport can carry a unit of type `other` (with slots: one of its class or
     /// larger).
     pub fn can_carry(&self, other: &UnitType) -> bool {

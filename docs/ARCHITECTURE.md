@@ -407,8 +407,9 @@ GOG/Steam install ──ta_vfs──► bytes ──ta_formats──► parsed f
   over one target used to shoot each other down) and shells pass under planes overhead; no shot
   strikes a friendly plane in flight, and a plane shot down in the air blows up without touching
   the aircraft flying round it. Only `waterweapon`s reach what is wholly under the water
-  (`Sim::submerged`, `Sim::submerged_at`: submarines, TA's underwater buildings standing on the sea
-  bed whatever their height, other units on the sea bed covered by it), by shot or blast, of their
+  (`Sim::submerged`, `Sim::submerged_at`: submarines as deep as they run, TA's underwater buildings
+  standing on the sea bed whatever their height, other units, and submarines aground, on the sea bed
+  covered by it), by shot or blast, of their
   own accord or by an order (an attack order none of a unit's weapons can reach ends at once; a
   destroyer sent at a submarine closes to its depth charges' reach, not its guns'). Torpedoes reach
   only what reaches into the water (`Sim::in_water`). A unit partly in the water is met where it

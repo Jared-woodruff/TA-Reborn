@@ -2028,7 +2028,8 @@ shown as its picture is.
   the base's `PIECE_Y` is above 0 ashore, and not above 0 on the water.
 - A ship without `Floater=1` is a submarine: only sonar finds it and only weapons with `WaterWeapon=1`
   reach it. It runs `WaterLine` pixels under the surface; one that says none, as deep as its
-  `MinWaterDepth` and at least wholly under the water, or on the sea bed where that is less deep. A
+  `MinWaterDepth` and at least wholly under the water, or on the sea bed where that is less deep: with
+  its top out of the water there, it is seen and hit like any ship. A
   surface ship needs `Floater=1`; its `WaterLine`, if it has one, is its draft. (`Floater=1` with
   `Upright=1` and a `MinWaterDepth` is a submarine as well: Total Mayhem's Poseidon.)
 

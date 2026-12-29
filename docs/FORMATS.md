@@ -1008,9 +1008,10 @@ take up to all 32 bits of a texel.
   buildings: in TA they go along the sea bed. In TA Reborn they run as deep as their `MinWaterDepth` (15
   to 25), at least wholly under the water, and lie on the sea bed where the water is less deep than that
   (`UnitType::surface`): their class lets them into 15 px of it. Its two capital submarines float
-  `Upright`, as the amphibians below, and ask for 25 px of water: they too. Only `waterweapon=1` weapons
-  (torpedoes, depth charges) reach a submarine, or a unit on the sea bed with the water over
-  its top; no stock weapon sets `firesubmersed`.
+  `Upright`, as the amphibians below, and ask for 25 px of water: they too. These are 31 px tall and may go
+  where it is 18 deep: aground there with their tops out of the water they are seen and fired on as a wading
+  unit is. Only `waterweapon=1` weapons (torpedoes, depth charges) reach a submarine as deep as it runs, or a
+  unit on the sea bed with the water over its top; no stock weapon sets `firesubmersed`.
 * **What is a ship** goes by the movement class before the unit's own file, as its depths and slopes do
   (`defs::is_ship`). `Floater=1` alone does not make one. TA's floaters are all ships, on classes that
   ask for 3 or 15 px of water (`MinWaterDepth`; their own files say 6 to 30); the mods' amphibians float

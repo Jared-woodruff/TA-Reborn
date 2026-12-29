@@ -60,9 +60,9 @@ fn shore_on(map: &TntMap) -> Sim {
     let mut sim = sim_on_map(data, 2, map);
     let types = Arc::get_mut(&mut sim.types).unwrap();
     // (Made-up units have no models but these.)
-    for name in ["CROC", "CROCK"] {
+    for (name, height) in [("CROC", 20), ("CROCK", 20), ("POSEIDON", 31)] {
         let kind = types.id(name).unwrap();
-        types.types[kind].model = Arc::new(crate::defs::ModelDef { height: Fx::from_int(20), ..Default::default() });
+        types.types[kind].model = Arc::new(crate::defs::ModelDef { height: Fx::from_int(height), ..Default::default() });
     }
     sim
 }
@@ -142,6 +142,54 @@ fn a_submarine_lies_on_the_sea_bed_where_the_water_is_less_deep_than_it_runs() {
         *if bed > Fx::from_int(75) { &mut shallow } else { &mut deep } += 1;
     });
     assert!(shallow > 0 && deep > 0, "{shallow} ticks on the sea bed, {deep} over it");
+}
+
+/// One lying on the sea bed with its top out of the water is not under it: the capital submarines are 31 px
+/// tall and go where it is 18 deep (here 3). Guns reach it there and it is seen; where the water closes over
+/// it they do not, though it still lies on the ground.
+#[test]
+fn a_submarine_aground_with_its_top_out_of_the_water_is_not_under_it() {
+    let mut sim = shore();
+    let sub = put(&mut sim, "POSEIDON", 900);
+    assert!(sim.submerged(sim.unit(sub).unwrap()), "in the deep");
+    let (mut out, mut under) = (0, 0);
+    go(&mut sim, sub, 460, |sim, u| {
+        let depth = sim.world.depth_at(u.pos.x, u.pos.z);
+        assert_eq!(sim.submerged(u), depth > Fx::from_int(31) || u.pos.y <= sim.world.sea_level, "in {depth:?} px of water");
+        assert!(sim.in_water(u));
+        if sim.submerged(u) { under += 1 } else { out += 1 }
+    });
+    assert!(out > 0 && under > 0, "{under} ticks under the water, {out} out of it");
+    go(&mut sim, sub, 900, |_, _| {});
+    assert!(sim.submerged(sim.unit(sub).unwrap()), "in the deep again");
+}
+
+/// What another unit pushes, or what makes room for a wreck, stands where it is put as high as it does where
+/// it sails by itself: a walking ship its keel's depth in the beach (its script takes what is higher for
+/// water, and has it lie down), a submarine on the sea bed and not in it.
+#[test]
+fn a_ship_that_is_pushed_keeps_its_height() {
+    for (name, x) in [("MONITOR", 400), ("PIKE", 500), ("MONITOR", 900), ("PIKE", 900)] {
+        let mut sim = shore();
+        let pushed = put(&mut sim, name, x);
+        let other = put(&mut sim, name, x + 100);
+        let stands = |sim: &Sim| {
+            let u = sim.unit(pushed).unwrap();
+            assert_eq!(u.pos.y, sim.unit_type(u).surface(sim.world.height_at(u.pos.x, u.pos.z), sim.world.sea_level), "{name} at {:?}", u.pos);
+            u.pos
+        };
+        let was = stands(&sim);
+        // (On top of it, as nothing gets by sailing: both are pushed apart.)
+        sim.unit_mut(other).unwrap().pos = was + FxVec3::from_ints(3, 0, 1);
+        for _ in 0..20 {
+            sim.resolve_collisions();
+            stands(&sim);
+        }
+        let moved = stands(&sim);
+        assert!(moved != was, "{name} was pushed at {x}");
+        sim.throw_clear(pushed);
+        assert!(stands(&sim) != moved, "{name} was thrown clear at {x}");
+    }
 }
 
 /// The mods' amphibious tanks say `Upright` for the water: on land they lie on their slope. What walks
